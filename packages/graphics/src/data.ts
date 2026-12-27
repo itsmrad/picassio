@@ -1,4 +1,5 @@
 import { mix } from "./color.ts";
+import { EASE, lerp } from "./ease.ts";
 import type { Box, Stage } from "./stage.ts";
 import { text } from "./text.ts";
 
@@ -106,4 +107,24 @@ export function chartFrame(s: Stage, title: string, source: string | undefined):
     );
   const top = safe.y + head + 34 * u;
   return { x: safe.x, y: top, w: safe.w, h: safe.y + safe.h - foot - top };
+}
+
+/** The time in which a figure moves to the value of a named stop. */
+export interface Stop {
+  value: number;
+  fromMs: number;
+  untilMs: number;
+}
+
+/**
+ * A figure that goes from stop to stop. `stop` is the one it stands at, and is missing on the way:
+ * then no name may be shown, or anyone who pauses there reads something false.
+ */
+export function figureAt(ms: number, stops: Stop[]): { value: number; stop?: number } {
+  const i = stops.findLastIndex((stop) => ms >= stop.fromMs);
+  if (i < 0) return { value: 0 };
+  const { value, fromMs, untilMs } = stops[i]!;
+  if (ms >= untilMs) return { value, stop: i };
+  const from = stops[i - 1]?.value ?? 0;
+  return { value: lerp(from, value, EASE.inOut((ms - fromMs) / (untilMs - fromMs))) };
 }
