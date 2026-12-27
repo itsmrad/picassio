@@ -54,6 +54,8 @@ export interface TextLayout {
   lines: { x: number; width: number }[];
   size: number;
   lineHeight: number;
+  /** A word had to be cut in two. */
+  broken: boolean;
   /** Exactly around the text. */
   box: Box;
   /** The space it was given. */
@@ -123,12 +125,12 @@ function fit(s: Stage, text: string, room: Box, options: TextOptions, font: Font
   const maxLines = options.maxLines ?? 99;
   const width = room.w * 0.985;
   const widest = Math.max(1, ...words.map((word) => measure(word.text))) / MEASURE;
-  const smallest = (options.min ?? role.min) * 0.7 * s.u;
+  const smallest = 22 * s.u;
   const wrapAt = (size: number) => wrapWords(words, (width / size) * MEASURE, measure, space);
 
   const largest = Math.min((options.max ?? role.max) * s.u, room.h / lineScale);
-  // A very long word is broken rather than shrunk to nothing.
-  let size = Math.min(largest, Math.max(width / widest, Math.min(largest, smallest)));
+  // The longest word sets the size. Only one that would be too small to see is broken.
+  let size = Math.min(largest, Math.max((width / widest) * 0.999, Math.min(largest, smallest)));
   let rows = wrapAt(size);
   while (size > 1 && (rows.length > maxLines || rows.length * lineScale * size > room.h * 1.01)) {
     size *= 0.965;
@@ -175,6 +177,7 @@ function fit(s: Stage, text: string, room: Box, options: TextOptions, font: Font
     lines,
     size,
     lineHeight,
+    broken: placed.length > words.length,
     box: { x: left, y, w: right - left, h: height },
     room,
     font,
@@ -498,6 +501,7 @@ function record(s: Stage, l: TextLayout, color: string, motion: Motion, opacity:
     color,
     on: l.options.on ?? s.colors.bg,
     opacity: opacity * s.staying,
+    broken: l.broken,
     prop: motion.prop ?? false,
   });
 }

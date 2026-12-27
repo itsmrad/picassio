@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import { addTitle, newProject, renameTo, savedTitles, signUp } from "./helpers.ts";
+import { addTitle, newProject, renameTo, savedTitles, signUp, titles } from "./helpers.ts";
 
 const widthOf = (page: Page, panel: string) =>
   page.getByRole("region", { name: panel, exact: true }).evaluate((e) => e.clientWidth);
@@ -87,4 +87,42 @@ test("settings open from the editor and from the start page", async ({ page }) =
   await page.getByRole("button", { name: "Account" }).click();
   await page.getByRole("menuitem", { name: "Settings" }).click();
   await expect(page.getByRole("link", { name: "Account" })).toHaveAttribute("aria-current", "page");
+});
+
+test("an undo that is refused says how to skip it, and the next one does", async ({ page }) => {
+  await signUp(page);
+  await newProject(page);
+  await addTitle(page, "One");
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  // Only an agent's turn can get in the way like this, so the first answer is made up.
+  const message = 'Later edits are in the way of undoing "Add title".';
+  await page.route("**/undo", (route) =>
+    route.fulfill({ status: 409, json: { error: { code: "undo_blocked", message } } }),
+  );
+  await page.keyboard.press("Control+z");
+  await expect(page.getByText(`${message} Undo again to skip it.`).first()).toBeVisible();
+  await page.unroute("**/undo");
+  const again = page.waitForRequest("**/undo");
+  await page.keyboard.press("Control+z");
+  expect((await again).postDataJSON()).toMatchObject({ skip: true });
+  await expect.poll(() => savedTitles(page)).toEqual([]);
+});
+
+test("an edit made elsewhere shows up, also after the event stream was cut", async ({ page }) => {
+  await signUp(page);
+  await newProject(page);
+  const other = await page.context().newPage();
+  await other.goto(page.url());
+  await expect(other.getByLabel("Project name")).toBeVisible();
+  // The first stream answers like a proxy whose server is away, then the page connects again.
+  let refused = 0;
+  await page.route("**/api/events?*", (route) =>
+    refused++ ? route.continue() : route.fulfill({ status: 502 }),
+  );
+  await page.reload();
+  await expect.poll(() => refused).toBe(1);
+  await addTitle(other, "Elsewhere");
+  await expect.poll(() => titles(page), { timeout: 10_000 }).toEqual(["Elsewhere"]);
+  await other.getByRole("button", { name: "Undo" }).click();
+  await expect.poll(() => titles(page)).toEqual([]);
 });
