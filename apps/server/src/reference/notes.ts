@@ -1,0 +1,218 @@
+import {
+  AssetRef,
+  Canvas,
+  CaptionStyle,
+  Clip,
+  ColorAdjust,
+  Marker,
+  Op,
+  ProjectDoc,
+  TextStyle,
+  Track,
+  Transform,
+  Transition,
+} from "@picassio/core";
+import { z } from "zod";
+
+/** What the API answers. Tests hold real answers against these. */
+const date = z.iso.datetime();
+const nullableText = z.string().nullable();
+
+export const Problem = z.object({
+  error: z.object({
+    code: z.string().describe("For programs. Does not change."),
+    message: z.string().describe("For people. May change."),
+  }),
+});
+const Ok = z.object({ ok: z.literal(true) });
+const ProjectSummary = z.object({
+  id: z.string(),
+  name: z.string(),
+  durationMs: z.int(),
+  coverAssetId: nullableText,
+  canvas: Canvas,
+  createdAt: date,
+  updatedAt: date,
+});
+const Project = ProjectSummary.omit({ canvas: true }).extend({
+  revision: z.int(),
+  doc: ProjectDoc,
+});
+const Commit = z.object({
+  revision: z.int(),
+  doc: ProjectDoc,
+  kept: z.int().optional().describe("Undo and redo: fields left alone because they changed later."),
+});
+const Revision = z.object({
+  revision: z.int(),
+  kind: z.enum(["edit", "undo", "redo"]),
+  author: z.enum(["user", "agent", "system"]),
+  label: z.string(),
+  createdAt: date,
+});
+const Change = Revision.omit({ createdAt: true }).extend({ effects: z.array(z.unknown()) });
+const Version = z.object({ id: z.string(), revision: z.int(), name: z.string() });
+const Asset = z.object({
+  id: z.string(),
+  projectId: nullableText,
+  kind: z.enum(["video", "image", "audio"]),
+  name: z.string(),
+  status: z.enum(["uploading", "processing", "ready", "failed"]),
+  error: nullableText,
+  mime: z.string(),
+  sizeBytes: z.number(),
+  durationMs: z.int().nullable(),
+  width: z.int().nullable(),
+  height: z.int().nullable(),
+  fps: z.number().nullable(),
+  hasAudio: z.boolean(),
+  tags: z.array(z.string()),
+  createdAt: date,
+});
+const Upload = z.object({ asset: Asset, partBytes: z.int() });
+const Received = z.object({ received: z.int().describe("Bytes received so far.") });
+const Job = z.object({
+  id: z.string(),
+  type: z.string(),
+  projectId: nullableText,
+  status: z.enum(["queued", "running", "succeeded", "failed", "cancelled"]),
+  progress: z.number().describe("0 to 1."),
+  message: nullableText,
+  result: z.record(z.string(), z.unknown()).nullable(),
+  error: nullableText,
+  createdAt: date,
+  finishedAt: date.nullable(),
+});
+const Share = z.object({ id: z.string(), assetId: z.string(), title: z.string(), url: z.url() });
+
+/** Schemas with a name of their own in the reference. Answers contain these parts too. */
+export const PARTS = {
+  Canvas,
+  AssetRef,
+  Track,
+  Clip,
+  Transform,
+  ColorAdjust,
+  Transition,
+  TextStyle,
+  CaptionStyle,
+  Marker,
+};
+export const ANSWERS = {
+  Problem,
+  ProjectSummary,
+  Project,
+  ProjectDoc,
+  Commit,
+  Revision,
+  Version,
+  Asset,
+  Job,
+  Share,
+};
+export const REQUESTS = { Op };
+
+export interface Note {
+  title: string;
+  about?: string;
+  answer?: z.ZodType;
+  /** For requests or answers that are a file instead of JSON. */
+  sends?: "file";
+  answers?: "file" | "events";
+}
+
+/** Words for each route open to API keys. A route without an entry is still listed. */
+export const NOTES: Record<string, Note> = {
+  "GET /projects": { title: "List projects", answer: z.array(ProjectSummary) },
+  "GET /projects/removed": { title: "List removed projects" },
+  "POST /projects": {
+    title: "Create a project",
+    about:
+      "Starts empty, with tracks trk_main, trk_overlay, trk_captions, trk_voice, and trk_music.",
+    answer: Project,
+  },
+  "GET /projects/:id": { title: "Read a project", answer: Project },
+  "PATCH /projects/:id": { title: "Rename a project", answer: Ok },
+  "DELETE /projects/:id": {
+    title: "Remove a project",
+    about: "Restore brings it back.",
+    answer: Ok,
+  },
+  "POST /projects/:id/restore": { title: "Restore a removed project", answer: Ok },
+  "POST /projects/:id/duplicate": { title: "Duplicate a project", answer: Project },
+  "POST /projects/:id/commits": {
+    title: "Edit a project",
+    about:
+      "Applies all operations, or none. Send the revision you read as baseRevision to be refused with 409 when a person has changed the same thing since.",
+    answer: Commit,
+  },
+  "GET /projects/:id/changes": {
+    title: "Read changes after a revision",
+    answer: z.array(Change),
+  },
+  "POST /projects/:id/undo": {
+    title: "Undo",
+    about: "Reverses the last edit, or the group of edits you name.",
+    answer: Commit,
+  },
+  "POST /projects/:id/redo": { title: "Redo", answer: Commit },
+  "GET /projects/:id/history": { title: "Read the history", answer: z.array(Revision) },
+  "GET /projects/:id/versions": { title: "List saved versions", answer: z.array(Version) },
+  "POST /projects/:id/versions": { title: "Save a version", answer: Version },
+  "POST /projects/:id/versions/:versionId/restore": {
+    title: "Go back to a version",
+    about: "This is a new edit, so it can be undone.",
+    answer: Commit,
+  },
+  "GET /projects/:id/jobs": { title: "List a project's jobs", answer: z.array(Job) },
+  "GET /assets": { title: "List media", answer: z.array(Asset) },
+  "POST /assets": {
+    title: "Start an upload",
+    about: "Then send the file in parts of up to partBytes, and finish.",
+    answer: Upload,
+  },
+  "GET /assets/:id": {
+    title: "Read media details",
+    about: "After an upload, wait until status is ready.",
+    answer: Asset,
+  },
+  "GET /assets/:id/upload": {
+    title: "See how much has arrived",
+    about: "Continue an interrupted upload from here.",
+    answer: Received,
+  },
+  "PUT /assets/:id/upload": {
+    title: "Send a part",
+    about: "The offset must be where the last part ended. Sending a part twice does no harm.",
+    sends: "file",
+    answer: Received,
+  },
+  "POST /assets/:id/upload/finish": { title: "Finish an upload", answer: Asset },
+  "PATCH /assets/:id": { title: "Rename or tag media", answer: Asset },
+  "DELETE /assets/:id": { title: "Remove media", answer: Ok },
+  "GET /assets/:id/download": {
+    title: "Download the original file",
+    about: "Answers with a redirect. Follow it.",
+    answers: "file",
+  },
+  "GET /assets/:id/files/:file": {
+    title: "Read a file made from the media",
+    about: "file is original, proxy, thumb, strip, or peaks.",
+    answers: "file",
+  },
+  "GET /jobs/:id": { title: "Read a job", about: "Slow work is a job.", answer: Job },
+  "POST /jobs/:id/cancel": { title: "Cancel a job", answer: Job },
+  "POST /jobs/:id/retry": { title: "Run a failed job again", answer: Job },
+  "GET /events": {
+    title: "Listen for changes",
+    about: "Server-sent events for one project, or for the account without projectId.",
+    answers: "events",
+  },
+  "GET /shares": { title: "Read a video's public link", answer: Share.nullable() },
+  "POST /shares": {
+    title: "Make a public link to a video",
+    about: "Anyone with the link can watch.",
+    answer: Share,
+  },
+  "DELETE /shares/:id": { title: "Remove a public link", answer: Ok },
+};

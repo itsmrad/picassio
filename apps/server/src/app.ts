@@ -8,6 +8,8 @@ import { secureHeaders } from "hono/secure-headers";
 import { requireScope, signIn, usesKey } from "./access/scope.ts";
 import type { Scope } from "./access/service.ts";
 import { AppError } from "./errors.ts";
+import { referencePage } from "./reference/page.ts";
+import { describeApi } from "./reference/spec.ts";
 import { apiKeyRoutes } from "./routes/api-keys.ts";
 import { assetRoutes } from "./routes/assets.ts";
 import type { AppEnv } from "./routes/context.ts";
@@ -21,7 +23,10 @@ import { sharePages } from "./share/pages.ts";
 export function createApp(services: Services) {
   const { config, log, auth, jobs, database, storage } = services;
 
-  const app = new Hono<AppEnv>();
+  // Programs use /api/v1. Today that is the same routes; a breaking change would get its own.
+  const getPath = (request: Request) =>
+    new URL(request.url).pathname.replace(/^\/api\/v1\//, "/api/");
+  const app = new Hono<AppEnv>({ getPath });
   app.use(requestId());
   app.use(secureHeaders());
   app.use(async (c, next) => {
@@ -52,6 +57,18 @@ export function createApp(services: Services) {
     return c.json({ ok: true });
   });
   app.on(["GET", "POST"], "/api/auth/*", (c) => auth.handler(c.req.raw));
+
+  let reference: { spec: string; page: string } | undefined;
+  const describe = () => {
+    if (reference) return reference;
+    const spec = describeApi(app.routes, new URL(config.APP_URL).origin);
+    reference = { spec: JSON.stringify(spec), page: String(referencePage(spec)) };
+    return reference;
+  };
+  app.get("/api/openapi.json", (c) =>
+    c.body(describe().spec, 200, { "content-type": "application/json" }),
+  );
+  app.get("/docs/api", (c) => c.html(describe().page));
 
   app.route("/s", sharePages(database.db, storage));
 
