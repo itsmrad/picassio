@@ -115,6 +115,8 @@ const toTurn = (question: Message, answer: Message): Turn => ({
   groupId: answer.groupId ?? "",
   proposal: answer.proposal as Turn["proposal"],
   costUsd: answer.costUsd,
+  // Both start with one time, and a new try gives the answer its own.
+  retried: answer.createdAt !== question.createdAt,
   startedAt: answer.createdAt,
   durationMs: answer.durationMs,
 });

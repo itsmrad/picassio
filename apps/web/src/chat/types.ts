@@ -44,6 +44,8 @@ export interface Turn {
   groupId: string;
   proposal: { status: "open" | "applied" | "dismissed"; labels: string[]; ops: Op[] } | null;
   costUsd: number | null;
+  /** Tried again: the cost and time are of the last try only. */
+  retried: boolean;
   startedAt: string;
   durationMs: number | null;
 }

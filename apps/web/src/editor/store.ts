@@ -122,7 +122,8 @@ export function createEditor(
             return await sync.undo(groupId, !groupId && skip);
           } catch (error) {
             const { code, message } = error as { code?: string; message: string };
-            if (groupId || code !== "undo_blocked") throw error;
+            if (code !== "undo_blocked") throw error;
+            if (groupId) throw new Error(`${message} Undo those first.`);
             skip = true;
             throw new Error(`${message} Undo again to skip it.`);
           }

@@ -13,8 +13,8 @@ import { countChanges, dollars, lasted, tooLong } from "./words.ts";
 export interface TurnActions {
   stop(turn: Turn): void;
   retry(turn: Turn): void;
-  /** False when it was not sent, so that the words stay where they are. */
-  resend(turn: Turn, text: string): Promise<boolean>;
+  /** False when it was not sent, so that the words stay. `onArrived`: it was sent after all. */
+  resend(turn: Turn, text: string, onArrived: () => void): Promise<boolean>;
   /** False when it could not be undone. */
   undo(turn: Turn): Promise<boolean>;
   decide(turn: Turn, accept: boolean): void;
@@ -56,7 +56,11 @@ function Prompt({ turn, edits, actions }: Props) {
     const send = async () => {
       if (!ready) return;
       setSending(true);
-      const sent = await actions.resend(turn, draft.trim());
+      const text = draft.trim();
+      const sent = await actions.resend(turn, text, () =>
+        // Words changed since then are a new message.
+        setDraft((now) => (now?.trim() === text ? null : now)),
+      );
       setSending(false);
       if (sent) setDraft(null);
     };
@@ -313,6 +317,7 @@ function Ending({ turn, edits, last, actions }: Props) {
   const unknown = turn.status === "done" ? "cost not known" : null;
   const cost = turn.costUsd === null ? unknown : dollars(turn.costUsd);
   const facts = [time !== null && lasted(time), cost].filter(Boolean).join(", ");
+  const spent = turn.retried && turn.costUsd !== null ? `This try: ${facts}` : facts;
   if (isActive(turn)) {
     return (
       <Line text={facts}>
@@ -322,7 +327,7 @@ function Ending({ turn, edits, last, actions }: Props) {
       </Line>
     );
   }
-  if (turn.status === "done") return <Line text={facts} />;
+  if (turn.status === "done") return <Line text={spent} />;
   const failed = turn.status === "failed";
   const settings = ["no_key", "bad_key", "platform_limit"].includes(turn.errorCode ?? "");
   return (
@@ -339,7 +344,7 @@ function Ending({ turn, edits, last, actions }: Props) {
             ` The changes above were kept.${last ? " Trying again undoes them first." : ""}`}
         </span>
       </p>
-      <Line text={facts}>
+      <Line text={spent}>
         {settings && (
           <Button size="sm" look="primary" onClick={actions.openSettings}>
             Open Settings
