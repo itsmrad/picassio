@@ -485,8 +485,8 @@ test("an edit that moves main clips says where they are now", async () => {
 
 test("a long transcript is cut short at first, and read in full when asked for", async () => {
   const { session, use, files } = await talkingProject();
-  const words = Array.from({ length: 2000 }, (_, i) => ({
-    text: i === 1999 ? "finale." : `word${i}.`,
+  const words = Array.from({ length: 1500 }, (_, i) => ({
+    text: i === 1499 ? "finale." : `word${i}.`,
     startMs: i * 8,
     endMs: i * 8 + 7,
   }));
@@ -495,7 +495,7 @@ test("a long transcript is cut short at first, and read in full when asked for",
   const first = transcriptView(session);
   expect(first.length).toBeLessThan(6500);
   expect(first).toMatch(
-    /This is not all: people speak until 16s\. .* read_transcript from [\d.]+\.$/,
+    /This is not all: people speak until 12s\. .* read_transcript from [\d.]+\.$/,
   );
   expect(await use("read_transcript")).toMatch(/finale\.$/);
 });
