@@ -1,7 +1,7 @@
 import { applyOps, Op, OpError, type OpInput, type ProjectDoc } from "@picassio/core";
 import { createContext, useContext } from "react";
 import { createStore, useStore } from "zustand";
-import { api, read } from "../lib/api.ts";
+import { ApiError, api, auth, read } from "../lib/api.ts";
 import { ProjectSync, type Remote, type SyncStatus } from "./sync.ts";
 
 export interface EditorState {
@@ -33,6 +33,8 @@ export interface EditorState {
   setName(name: string): void;
   /** Call when an event says the project has a newer revision. */
   catchUp(revision?: number): Promise<void>;
+  /** Saves waiting edits now, such as after signing in again. */
+  retry(): void;
   close(): void;
 }
 
@@ -120,6 +122,7 @@ export function createEditor(
       dismiss: () => set({ notice: null }),
       setName: (name) => set({ name }),
       catchUp: (revision) => sync.catchUp(revision),
+      retry: sync.retry,
       close: () => sync.close(),
     };
   });
@@ -140,8 +143,23 @@ export const useEditor = <T>(select: (state: EditorState) => T): T =>
 function serverRemote(id: string): Remote {
   const project = api.projects[":id"];
   const param = { id };
+  const owner = auth.$store.atoms.session?.get().data?.user.id;
   return {
-    commit: (json) => read(project.commits.$post({ param, json })),
+    commit: async (json) => {
+      const send = () => read(project.commits.$post({ param, json }));
+      try {
+        return await send();
+      } catch (error) {
+        if (!(error instanceof ApiError) || error.status !== 404) throw error;
+        // Another tab may have signed in as someone else, who cannot see this project.
+        const session = await auth.getSession().catch(() => ({ data: null, error: true }));
+        if (session.error) throw new ApiError(0, "offline", error.message);
+        // The owner may have come back since the refusal, so only a second one counts.
+        if (session.data?.user.id === owner) return send();
+        auth.$store.notify("$sessionSignal");
+        throw new ApiError(401, "signed_out", "Sign in again to save this.");
+      }
+    },
     undo: (json) => read(project.undo.$post({ param, json })),
     redo: (json) => read(project.redo.$post({ param, json })),
     changes: (after) => read(project.changes.$get({ param, query: { after: String(after) } })),

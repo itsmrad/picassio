@@ -322,6 +322,12 @@ test("after a click on a clip, keys still work on the whole timeline", async ({ 
 
 test("Tab goes into the tracks, and Shift+Tab out of them again", async ({ project }) => {
   const { page, open } = project;
+  // A busy computer runs timers late.
+  await page.addInitScript(() => {
+    const later = window.setTimeout;
+    const late = (run: () => void, ms = 0) => later(run, Math.max(ms, 400));
+    window.setTimeout = late as typeof setTimeout;
+  });
   await open(three(project));
   const inside = () =>
     page.evaluate(() => !!document.activeElement?.closest("[role=grid][aria-label=Tracks]"));
@@ -337,6 +343,35 @@ test("Tab goes into the tracks, and Shift+Tab out of them again", async ({ proje
   // And back in.
   for (let i = 0; i < 5 && !(await inside()); i++) await page.keyboard.press("Tab");
   await expect(project.clip("title")).toBeFocused();
+});
+
+test("focus moves on when the focused clip is deleted, here or elsewhere", async ({ project }) => {
+  const { page, open, elsewhere } = project;
+  await open(three(project));
+  await page.getByRole("slider", { name: "Playhead" }).focus();
+  // "p" leaves gaps open, so that the title over the deleted clip stays.
+  for (const key of ["p", "Tab", "ArrowDown", "Space", "Delete"]) await page.keyboard.press(key);
+  await expect(project.clip("a")).toHaveCount(0);
+  await expect(project.clip("b")).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await elsewhere([{ type: "clip.remove", clipIds: ["c"], ripple: "none" }]);
+  await expect(project.clip("c")).toHaveCount(0);
+  await expect(project.clip("b")).toBeFocused();
+  // The last clip of a track hands over to the first clip there is, and the last of all to the grid.
+  for (const key of ["ArrowUp", "Space", "Delete"]) await page.keyboard.press(key);
+  await expect(project.clip("b")).toBeFocused();
+  for (const key of ["Space", "Delete"]) await page.keyboard.press(key);
+  await expect(page.getByRole("grid", { name: "Tracks" })).toBeFocused();
+});
+
+test("a fade does not hide the name of a clip", async ({ project }) => {
+  const { page, open, assets } = project;
+  await open([...three(project), { type: "clip.update", clipId: "a", patch: { fadeInMs: 3000 } }]);
+  const name = project.clip("a").getByText(assets.counter.name, { exact: true });
+  for (const theme of ["dark", "light"]) {
+    await page.evaluate((to) => document.documentElement.setAttribute("data-theme", to), theme);
+    await expect(name).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  }
 });
 
 test("menu: to the playhead, and fades on a mixed selection", async ({ project }) => {

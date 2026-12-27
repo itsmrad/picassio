@@ -9,7 +9,7 @@ import { clipMenu } from "./clip-menu.ts";
 import { cancelDrag, rowTops, startDrag } from "./drag.ts";
 import { useDrop } from "./drop.ts";
 import { TrackHeader } from "./header.tsx";
-import { endKeyMode, gridKey, shortcuts } from "./keys.ts";
+import { endKeyMode, gridKey, keepFocus, shortcuts } from "./keys.ts";
 import { Lane } from "./lane.tsx";
 import { Markers } from "./markers.tsx";
 import { Ruler } from "./ruler.tsx";
@@ -57,6 +57,7 @@ export function Timeline() {
   const { fromMs, toMs } = useNearby();
   const scroller = useRef<HTMLDivElement>(null);
   const carrying = useView((s) => s.lifted !== null);
+  const grid = useRef<HTMLDivElement>(null);
   const [said, announce] = useState("");
   const rows = rowsOf(doc);
   const duration = projectDurationMs(doc);
@@ -80,6 +81,7 @@ export function Timeline() {
     const clip = scroller.current?.querySelector<HTMLElement>(`[data-clip="${CSS.escape(id)}"]`);
     clip?.focus();
   }, []);
+  useEffect(() => keepFocus(editor, grid.current!, focusClip), [editor, focusClip]);
 
   const onPointerDown = (e: React.PointerEvent) => {
     const target = e.target as HTMLElement;
@@ -158,6 +160,7 @@ export function Timeline() {
 
             {/* biome-ignore lint/a11y/useSemanticElements: rows of clips placed by time, not a table */}
             <div
+              ref={grid}
               role="grid"
               aria-label="Tracks"
               aria-multiselectable
@@ -240,9 +243,10 @@ function Shortcut({ combo, label, run }: { combo: string; label: string; run(): 
 /** The grid passes focus on to a clip. Going backwards from there it must not get in the way. */
 function skipOnce(grid: HTMLElement) {
   grid.tabIndex = -1;
-  setTimeout(() => {
+  const restore = () => {
     grid.tabIndex = 0;
-  });
+  };
+  grid.addEventListener("focusout", restore, { once: true });
 }
 
 const countBelow = (element: HTMLElement, doc: ProjectDoc) => {

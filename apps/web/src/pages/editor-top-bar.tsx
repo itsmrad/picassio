@@ -1,15 +1,15 @@
-import { useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, ChevronLeft, Redo2, Undo2 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { useLocation } from "wouter";
 import { useEditor } from "../editor/store.ts";
 import { ExportButton } from "../export/export-button.tsx";
 import { api, read } from "../lib/api.ts";
 import { setTheme, type Theme, useTheme } from "../lib/theme.ts";
+import { cx } from "../ui/cx.ts";
 import { IconButton } from "../ui/icon-button.tsx";
 import { Menu, type MenuEntry } from "../ui/menu.tsx";
 import { useShortcut } from "../ui/shortcuts.ts";
 import { toast } from "../ui/toast.tsx";
+import { useLeave } from "./use-leave.ts";
 
 const THEMES: { value: Theme; label: string }[] = [
   { value: "dark", label: "Dark" },
@@ -18,30 +18,16 @@ const THEMES: { value: Theme; label: string }[] = [
 ];
 
 export function TopBar({ view = [] }: { view?: MenuEntry[] }) {
-  const [, go] = useLocation();
-  const queries = useQueryClient();
+  const leave = useLeave();
   const theme = useTheme((s) => s.theme);
-  const status = useEditor((s) => s.status);
   const undo = useEditor((s) => s.undo);
   const redo = useEditor((s) => s.redo);
   useShortcut("mod+z", "Undo", () => void undo());
   useShortcut("mod+shift+z", "Redo", () => void redo());
 
-  const leave = () => {
-    void queries.invalidateQueries({ queryKey: ["projects"] });
-    go("/");
-  };
-  const back = () => {
-    if (status !== "offline") return leave();
-    toast("Your last changes are not saved yet. They will be lost if you leave.", {
-      kind: "error",
-      action: { label: "Leave", run: leave },
-    });
-  };
-
   return (
-    <header className="flex h-11 shrink-0 items-center gap-1 bg-bg-1 pr-3 pl-2">
-      <IconButton label="All projects" onClick={back}>
+    <header className="flex min-h-11 shrink-0 flex-wrap items-center gap-1 bg-bg-1 pr-3 pl-2 max-md:gap-0 max-md:px-0">
+      <IconButton label="All projects" onClick={leave}>
         <ChevronLeft />
       </IconButton>
       <ProjectName />
@@ -62,7 +48,7 @@ export function TopBar({ view = [] }: { view?: MenuEntry[] }) {
         <button
           type="button"
           aria-label="View options"
-          className="grid size-6 place-items-center rounded-control text-text-2 hover:bg-bg-3 data-[state=open]:bg-bg-3"
+          className="grid size-6 place-items-center rounded-control text-text-2 max-md:size-11 hover:bg-bg-3 data-[state=open]:bg-bg-3"
         >
           <ChevronDown aria-hidden className="size-3" />
         </button>
@@ -85,15 +71,21 @@ const STATES = {
   saved: "Saved",
   saving: "Saving",
   offline: "Not saved. No connection, keep this tab open.",
+  "signed-out": "Not saved. Sign in again, keep this tab open.",
 };
 const SaveState = () => {
   const status = useEditor((s) => s.status);
+  const stuck = status === "offline" || status === "signed-out";
   return (
     <span
       role="status"
-      className={
-        status === "offline" ? "ml-1 truncate text-sm text-warn" : "ml-1 text-sm text-text-3"
-      }
+      className={cx(
+        "ml-1 text-sm",
+        // On a phone the warning gets its own line, so that all of it can be read.
+        stuck
+          ? "text-warn max-md:order-last max-md:ml-0 max-md:w-full max-md:p-3 max-md:pt-0"
+          : "text-text-3",
+      )}
     >
       {STATES[status]}
     </span>
@@ -142,7 +134,7 @@ function ProjectName() {
           setTimeout(() => input.blur());
         }
       }}
-      className="field-sizing-content h-7 min-w-8 max-w-80 truncate rounded-control px-1.5 font-semibold hover:bg-bg-2 focus:bg-bg-2 max-md:max-w-40"
+      className="field-sizing-content h-7 min-w-8 max-w-80 truncate rounded-control px-1.5 font-semibold hover:bg-bg-2 focus:bg-bg-2 max-md:h-11 max-md:max-w-28"
     />
   );
 }
