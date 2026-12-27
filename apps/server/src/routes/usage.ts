@@ -7,14 +7,17 @@ import type { AppEnv } from "./context.ts";
 import { valid } from "./valid.ts";
 
 const Filter = z.object({
-  days: z.coerce.number().int().min(1).max(366).default(30),
+  days: z.coerce.number().int().min(1).max(366).default(30).describe("How far to look back."),
   projectId: z.string().optional(),
 });
 
-export const usageRoutes = ({ database }: Services) =>
+export const usageRoutes = ({ ai, database }: Services) =>
   new Hono<AppEnv>().get(
     "/",
     requireScope("read", { query: "projectId" }),
     valid("query", Filter),
-    async (c) => c.json(await usageReport(database, c.get("userId"), c.req.valid("query"))),
+    async (c) => {
+      const report = await usageReport(database, c.get("userId"), c.req.valid("query"));
+      return c.json({ ...report, serverKeys: await ai.serverKeys() });
+    },
   );

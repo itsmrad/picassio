@@ -1,0 +1,341 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { type ReactNode, useEffect, useState } from "react";
+import { Group, Panel, type PanelSize, Separator, usePanelRef } from "react-resizable-panels";
+import { useLocation } from "wouter";
+import { ChatPanel } from "../chat/chat-panel.tsx";
+import { Dock } from "../dock/dock.tsx";
+import { playback } from "../editor/playback.ts";
+import { createEditor, type Editor, EditorContext, useEditor } from "../editor/store.ts";
+import { ApiError, api, auth, read } from "../lib/api.ts";
+import { listen } from "../lib/events.ts";
+import { Preview } from "../preview/preview.tsx";
+import { Timeline } from "../timeline/timeline.tsx";
+import { Boundary } from "../ui/boundary.tsx";
+import { Button } from "../ui/button.tsx";
+import { cx } from "../ui/cx.ts";
+import { EmptyState } from "../ui/empty-state.tsx";
+import { useShortcut } from "../ui/shortcuts.ts";
+import { toast } from "../ui/toast.tsx";
+import { TopBar } from "./editor-top-bar.tsx";
+
+export default function EditorPage({ projectId }: { projectId: string }) {
+  const [, go] = useLocation();
+  const queries = useQueryClient();
+  const [editor, setEditor] = useState<Editor | null>(null);
+  const project = useQuery({
+    queryKey: ["project", projectId],
+    queryFn: () => read(api.projects[":id"].$get({ param: { id: projectId } })),
+    // Only the first copy is used. From then on the editor keeps itself up to date.
+    staleTime: Number.POSITIVE_INFINITY,
+    gcTime: 0,
+  });
+
+  useEffect(() => {
+    if (!project.data) return;
+    const opened = createEditor(project.data);
+    playback.getState().pause();
+    playback.getState().seek(0);
+    const { catchUp, setName } = opened.getState();
+    const stop = listen(
+      projectId,
+      {
+        "project.revision": (event) => void catchUp(event.revision as number),
+        "project.renamed": (event) => setName(event.name as string),
+      },
+      () => void catchUp(),
+    );
+    setEditor(opened);
+    return () => {
+      stop();
+      setEditor(null);
+      // The name and the picture in the list may have changed, also by an edit still on its way.
+      const refresh = () => queries.invalidateQueries({ queryKey: ["projects"] });
+      void refresh();
+      void opened.getState().close().then(refresh);
+    };
+  }, [project.data, projectId, queries]);
+
+  if (project.error) {
+    const missing = project.error instanceof ApiError && project.error.status === 404;
+    return (
+      <EmptyState
+        className="h-full bg-bg-1"
+        title={missing ? "This project does not exist" : "The project did not open"}
+        hint={missing ? "It may be in the bin." : project.error.message}
+        action={
+          <>
+            {!missing && <Button onClick={() => project.refetch()}>Try again</Button>}
+            <Button look={missing ? "secondary" : "quiet"} onClick={() => go("/")}>
+              All projects
+            </Button>
+          </>
+        }
+      />
+    );
+  }
+  if (!editor) return <Frame />;
+  return (
+    <EditorContext value={editor}>
+      <Workspace />
+    </EditorContext>
+  );
+}
+
+/** What a project looks like while it loads: the real layout, still empty. */
+const Frame = () => (
+  <div
+    role="status"
+    aria-label="Opening the project"
+    className="grid h-full grid-rows-[44px_45%_1fr] gap-px *:bg-bg-1 lg:grid-cols-[344px_1fr] lg:grid-rows-[44px_1fr]"
+  >
+    <div className="lg:col-span-2" />
+    <div className="max-lg:order-last" />
+    <div className="opacity-60" />
+  </div>
+);
+
+function Workspace() {
+  const wide = useWide();
+  useNotices();
+  useRetryAfterSignIn();
+  const name = useEditor((s) => s.name);
+  return (
+    <main className="flex h-full flex-col gap-px">
+      <h1 className="sr-only">{name}</h1>
+      {wide ? <WideLayout /> : <NarrowLayout />}
+    </main>
+  );
+}
+
+/** Panel sizes in pixels that suit the window. */
+function sizes() {
+  const width = window.innerWidth;
+  if (width >= 1920) return { chat: 400, dock: 340, timeline: 336 };
+  if (width >= 1440) return { chat: 344, dock: 300, timeline: 320 };
+  return { chat: 320, dock: 280, timeline: 300 };
+}
+type Sizes = ReturnType<typeof sizes>;
+
+/** Sizes the person chose and panels they hid, for every project in this browser. */
+const LAYOUT = "picassio.layout";
+interface Layout extends Partial<Sizes> {
+  hidden?: Partial<Record<keyof Sizes, boolean>>;
+}
+const savedLayout = (): Layout => JSON.parse(localStorage.getItem(LAYOUT) ?? "{}");
+/** The timeline keeps its toolbar when hidden. */
+const HIDDEN = { chat: 0, dock: 0, timeline: 36 };
+const remember =
+  (panel: keyof Sizes) =>
+  ({ inPixels }: PanelSize) => {
+    const layout = savedLayout();
+    const hidden = inPixels <= HIDDEN[panel];
+    localStorage.setItem(
+      LAYOUT,
+      JSON.stringify({
+        ...layout,
+        ...(!hidden && { [panel]: Math.round(inPixels) }),
+        hidden: { ...layout.hidden, [panel]: hidden },
+      }),
+    );
+  };
+
+function WideLayout() {
+  const [size] = useState(() => {
+    const { hidden, ...chosen } = savedLayout();
+    const start = { ...sizes(), ...chosen };
+    for (const panel of ["chat", "dock", "timeline"] as const) {
+      if (hidden?.[panel]) start[panel] = HIDDEN[panel];
+    }
+    return start;
+  });
+  const chat = usePanelRef();
+  const dock = usePanelRef();
+  const timeline = usePanelRef();
+
+  const panels = { chat, dock, timeline };
+  const toggle = (name: keyof Sizes) => () => {
+    const panel = panels[name].current;
+    if (panel?.isCollapsed()) panel.resize(savedLayout()[name] ?? sizes()[name]);
+    else panel?.collapse();
+  };
+  useShortcut("mod+j", "Show or hide chat", toggle("chat"), { group: "View" });
+  useShortcut("mod+i", "Show or hide the side panel", toggle("dock"), { group: "View" });
+  useShortcut("shift+t", "Show or hide the timeline", toggle("timeline"), { group: "View" });
+  useShortcut("f6", "Next panel", () => focusRegion(1), { group: "View" });
+  useShortcut("shift+f6", "Previous panel", () => focusRegion(-1), { group: "View" });
+  const reset = () => {
+    const now = sizes();
+    chat.current?.resize(now.chat);
+    timeline.current?.resize(now.timeline);
+    dock.current?.resize(now.dock);
+  };
+
+  return (
+    <>
+      <TopBar
+        view={[
+          { label: "Show or hide chat", shortcut: "mod+j", onSelect: toggle("chat") },
+          { label: "Show or hide the side panel", shortcut: "mod+i", onSelect: toggle("dock") },
+          { label: "Show or hide the timeline", shortcut: "shift+t", onSelect: toggle("timeline") },
+          { label: "Reset layout", onSelect: reset },
+        ]}
+      />
+      <Group className="min-h-0 flex-1">
+        <Panel
+          id="chat"
+          panelRef={chat}
+          onResize={remember("chat")}
+          defaultSize={size.chat}
+          minSize={288}
+          maxSize={520}
+          collapsible
+          groupResizeBehavior="preserve-pixel-size"
+        >
+          <Region name="Chat">
+            <ChatPanel />
+          </Region>
+        </Panel>
+        <Divider name="chat" onReset={() => chat.current?.resize(sizes().chat)} />
+        <Panel id="work" minSize={640}>
+          <Group orientation="vertical">
+            <Panel id="upper" minSize={240}>
+              <Group>
+                <Panel id="preview" minSize={360}>
+                  <Region name="Preview" className="h-full bg-bg-0">
+                    <Preview />
+                  </Region>
+                </Panel>
+                <Divider name="the side panel" onReset={() => dock.current?.resize(sizes().dock)} />
+                <Panel
+                  id="dock"
+                  panelRef={dock}
+                  onResize={remember("dock")}
+                  defaultSize={size.dock}
+                  minSize={264}
+                  maxSize={420}
+                  collapsible
+                  groupResizeBehavior="preserve-pixel-size"
+                >
+                  <Region name="Side panel">
+                    <Dock />
+                  </Region>
+                </Panel>
+              </Group>
+            </Panel>
+            <Divider
+              name="the timeline"
+              across
+              onReset={() => timeline.current?.resize(sizes().timeline)}
+            />
+            <Panel
+              id="timeline"
+              panelRef={timeline}
+              onResize={remember("timeline")}
+              defaultSize={size.timeline}
+              minSize={176}
+              maxSize="60%"
+              collapsible
+              collapsedSize={HIDDEN.timeline}
+              groupResizeBehavior="preserve-pixel-size"
+            >
+              <Region name="Timeline">
+                <Timeline />
+              </Region>
+            </Panel>
+          </Group>
+        </Panel>
+      </Group>
+    </>
+  );
+}
+
+/** On a phone: watch, and ask for changes in chat. */
+const NarrowLayout = () => (
+  <>
+    <TopBar />
+    <Region name="Preview" className="h-[45%] shrink-0 bg-bg-0">
+      <Preview />
+    </Region>
+    <Region name="Chat" className="flex-1 bg-bg-1">
+      <ChatPanel />
+    </Region>
+  </>
+);
+
+interface RegionProps {
+  name: string;
+  className?: string;
+  children: ReactNode;
+}
+function Region({ name, className = "h-full bg-bg-1", children }: RegionProps) {
+  return (
+    <section
+      aria-label={name}
+      data-region
+      tabIndex={-1}
+      className={cx("min-h-0 min-w-0 overflow-hidden -outline-offset-2", className)}
+    >
+      <Boundary>{children}</Boundary>
+    </section>
+  );
+}
+
+function focusRegion(step: 1 | -1) {
+  const regions = [...document.querySelectorAll<HTMLElement>("[data-region]")].filter(
+    (region) => region.offsetWidth > 0,
+  );
+  const current = regions.findIndex((region) => region.contains(document.activeElement));
+  const next = current < 0 && step < 0 ? -1 : current + step;
+  regions.at(next % regions.length)?.focus();
+}
+
+interface DividerProps {
+  /** The panel it resizes. */
+  name: string;
+  across?: boolean;
+  onReset(): void;
+}
+/** The gap between two panels. Drag it, use the arrow keys, or double-click to reset. */
+const Divider = ({ name, across, onReset }: DividerProps) => (
+  <Separator
+    aria-label={`Resize ${name}`}
+    disableDoubleClick
+    onDoubleClick={onReset}
+    className={cx(
+      "relative bg-bg-0 outline-none transition-colors duration-80 data-[separator=active]:bg-line-control data-[separator=focus]:bg-focus data-[separator=hover]:bg-line-control",
+      across ? "h-px" : "w-px",
+    )}
+  />
+);
+
+const WIDE = "(min-width: 1024px)";
+function useWide() {
+  const [wide, setWide] = useState(() => matchMedia(WIDE).matches);
+  useEffect(() => {
+    const query = matchMedia(WIDE);
+    const update = () => setWide(query.matches);
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
+  return wide;
+}
+
+function useRetryAfterSignIn() {
+  // The person, not the session: a session that is only read again is no reason to try again.
+  const user = auth.useSession().data?.user.id;
+  const retry = useEditor((s) => s.retry);
+  useEffect(() => {
+    if (user) retry();
+  }, [user, retry]);
+}
+
+/** Shows what the editor store has to say, such as why an edit was refused. */
+function useNotices() {
+  const notice = useEditor((s) => s.notice);
+  const dismiss = useEditor((s) => s.dismiss);
+  useEffect(() => {
+    if (!notice) return;
+    toast(notice.text, { kind: notice.kind });
+    dismiss();
+  }, [notice, dismiss]);
+}

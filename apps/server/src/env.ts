@@ -4,6 +4,10 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { z } from "zod";
 
+// The program that runs our models sends usage data to its maker, unless this is set before it is
+// loaded. Threads and child processes inherit it from here.
+process.env.ORT_DISABLE_TELEMETRY = "1";
+
 /** What `scripts/install-ffmpeg` installed, or else whatever this system has. */
 const installed = (program: string) => {
   const path = join(homedir(), ".cache/picassio/bin", program);
@@ -27,8 +31,6 @@ const Env = z.object({
   /** Direct connection. Neon's pooled address cannot run LISTEN. Defaults to DATABASE_URL. */
   DATABASE_URL_UNPOOLED: z.string().optional(),
   DATA_DIR: z.string().default("./data"),
-  /** Free AI models that run on this machine are kept here. Empty: in DATA_DIR. */
-  MODELS_DIR: z.string().optional(),
   /** Free English transcripts for people without a key. Needs about 1.5 GB of memory while it runs. */
   LOCAL_SPEECH: z.stringbool().default(true),
   /** Empty: files are kept in DATA_DIR. Otherwise AWS_* must point at an S3-compatible service. */
@@ -66,18 +68,23 @@ const Env = z.object({
   GOOGLE_CLIENT_SECRET: z.string().optional(),
   FFMPEG_PATH: z.string().default(installed("ffmpeg")),
   FFPROBE_PATH: z.string().default(installed("ffprobe")),
+  /** Models that run on this machine. Downloaded when first needed. */
+  MODELS_DIR: z.string().default(join(homedir(), ".cache/picassio/models")),
   WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(64).default(2),
   MAX_UPLOAD_BYTES: z.coerce
     .number()
     .int()
     .default(4 * 1024 ** 3),
+  /** Lets webhooks call addresses in your own network. Leave it off where strangers can sign up. */
+  WEBHOOK_ALLOW_PRIVATE: z.stringbool().default(false),
+  /** Media one person may keep. 0: no limit. */
+  STORAGE_LIMIT_GB: z.coerce.number().min(0).default(100),
   LOG_LEVEL: z.string().default("info"),
 });
 
 export type Config = z.infer<typeof Env> & {
   AUTH_SECRET: string;
   ENCRYPTION_KEY: string;
-  MODELS_DIR: string;
 };
 
 export function loadConfig(source: NodeJS.ProcessEnv = process.env): Config {
@@ -85,7 +92,7 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): Config {
   const set = Object.fromEntries(Object.entries(source).filter(([, v]) => v !== ""));
   const env = Env.parse(set);
   env.DATA_DIR = resolve(env.DATA_DIR);
-  env.MODELS_DIR = resolve(env.MODELS_DIR ?? `${env.DATA_DIR}/models`);
+  env.MODELS_DIR = resolve(env.MODELS_DIR);
   if (env.ROLE !== "all" && !env.DATABASE_URL) {
     throw new Error(
       "ROLE=web and ROLE=worker need DATABASE_URL: embedded Postgres is for one process.",

@@ -6,7 +6,7 @@ import { mkdir, rename, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
-import type { TranscriptWord } from "../db/schema.ts";
+import type { TranscriptWord } from "@picassio/core";
 import { saveTo } from "../download.ts";
 import { AppError } from "../errors.ts";
 import { findParts, lengthMs, readPart } from "./pcm.ts";

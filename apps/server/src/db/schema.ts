@@ -1,4 +1,4 @@
-import type { Effect, Op, ProjectDoc } from "@picassio/core";
+import type { Effect, Op, ProjectDoc, TranscriptWord } from "@picassio/core";
 import { sql } from "drizzle-orm";
 import {
   bigserial,
@@ -15,6 +15,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/pg-core";
 import type { Scope } from "../access/service.ts";
+import type { WebhookEvent } from "../webhooks/service.ts";
 
 const time = (name: string) => timestamp(name, { withTimezone: true });
 const createdAt = time("created_at").notNull().defaultNow();
@@ -184,6 +185,22 @@ export const apiKeys = pgTable(
   (t) => [index("api_keys_owner").on(t.ownerId, t.createdAt)],
 );
 
+/** A person's own server that wants to hear when slow work has finished. */
+export const webhooks = pgTable(
+  "webhooks",
+  {
+    id: text("id").primaryKey(),
+    ownerId,
+    url: text("url").notNull(),
+    events: jsonb("events").$type<WebhookEvent[]>().notNull(),
+    lastSentAt: time("last_sent_at"),
+    /** Why the last attempt failed, or null if it worked. */
+    lastError: text("last_error"),
+    createdAt,
+  },
+  (t) => [index("webhooks_owner").on(t.ownerId, t.createdAt)],
+);
+
 // Media ---------------------------------------------------------------------------------------
 
 export type AssetStatus = "uploading" | "processing" | "ready" | "failed";
@@ -198,11 +215,6 @@ export interface AssetFiles {
   strip?: string;
   /** Waveform: one byte per bucket, see `PEAKS_PER_SECOND`. */
   peaks?: string;
-}
-export interface TranscriptWord {
-  text: string;
-  startMs: number;
-  endMs: number;
 }
 
 export const assets = pgTable(
@@ -262,6 +274,93 @@ export const shares = pgTable(
   (t) => [uniqueIndex("shares_asset").on(t.assetId)],
 );
 
+// Chat ----------------------------------------------------------------------------------------
+
+export const chats = pgTable(
+  "chats",
+  {
+    id: text("id").primaryKey(),
+    ownerId,
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    title: text("title").notNull().default(""),
+    createdAt,
+    updatedAt,
+  },
+  (t) => [index("chats_project").on(t.projectId, t.updatedAt)],
+);
+
+/** What the user pointed at when they wrote a message. */
+export interface ChatContext {
+  clipIds?: string[];
+  assetIds?: string[];
+  range?: { startMs: number; endMs: number };
+  /** Where the playhead was, so that "here" means something. */
+  playheadMs?: number;
+}
+
+export type ChatPart =
+  | { type: "text"; text: string }
+  | {
+      type: "tool";
+      id: string;
+      name: string;
+      title: string;
+      status: "running" | "done" | "failed";
+      /** What it did, or why it could not, as the model reads it. */
+      summary?: string;
+      /** What it did, in one line for people. */
+      said?: string;
+    };
+
+/** Edits that wait for the user's yes. */
+export interface ChatProposal {
+  labels: string[];
+  ops: Op[];
+  baseRevision: number;
+  status: "open" | "applied" | "dismissed";
+}
+
+export type ChatStatus = "queued" | "running" | "done" | "stopped" | "failed";
+
+export const chatMessages = pgTable(
+  "chat_messages",
+  {
+    id: text("id").primaryKey(),
+    chatId: text("chat_id")
+      .notNull()
+      .references(() => chats.id, { onDelete: "cascade" }),
+    /** Orders messages, because two can be made in the same millisecond. */
+    seq: bigserial("seq", { mode: "number" }).notNull(),
+    role: text("role").$type<"user" | "assistant">().notNull(),
+    parts: jsonb("parts").$type<ChatPart[]>().notNull().default([]),
+    status: text("status").$type<ChatStatus>().notNull().default("done"),
+    error: text("error"),
+    /** Says what kind of problem it was, so that the chat can offer the fix. */
+    errorCode: text("error_code"),
+    context: jsonb("context").$type<ChatContext>(),
+    /** For questions: the id their sender gave them, so that sending twice asks once. */
+    sentId: text("sent_id"),
+    /** For answers: the model, and whether edits are made or only proposed. */
+    model: text("model"),
+    mode: text("mode").$type<"apply" | "propose">(),
+    jobId: text("job_id"),
+    /** All edits of this answer carry this group, so they can be undone together. */
+    groupId: text("group_id"),
+    proposal: jsonb("proposal").$type<ChatProposal>(),
+    costUsd: numeric("cost_usd", { precision: 14, scale: 8, mode: "number" }),
+    durationMs: integer("duration_ms"),
+    createdAt,
+  },
+  (t) => [
+    index("chat_messages_chat").on(t.chatId, t.seq),
+    uniqueIndex("chat_messages_sent").on(t.chatId, t.sentId),
+    // One answer at a time, whatever the browser does.
+    uniqueIndex("chat_messages_busy").on(t.chatId).where(sql`${t.status} in ('queued', 'running')`),
+  ],
+);
+
 // Background work -----------------------------------------------------------------------------
 
 export type JobStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled";
@@ -303,6 +402,12 @@ export const jobs = pgTable(
   ],
 );
 
+/** Processes that run jobs, so that a web server can tell whether any is alive. */
+export const workers = pgTable("workers", {
+  id: text("id").primaryKey(),
+  seenAt: time("seen_at").notNull(),
+});
+
 /** `review` waits for the person. `paused` stopped at a spending limit. Both can continue. */
 export type RunStatus = "active" | "review" | "paused" | "succeeded" | "failed" | "cancelled";
 
@@ -323,6 +428,10 @@ export const runs = pgTable(
     plan: jsonb("plan").$type<Record<string, unknown>>(),
     budgetUsd: numeric("budget_usd", { precision: 14, scale: 8, mode: "number" }).notNull(),
     maxParallel: integer("max_parallel").notNull(),
+    /** API key that started or last continued it. New steps count against that key's limit. */
+    keyId: text("key_id"),
+    /** Steps whose results the person has not read yet, while the status is `review`. */
+    reviewSteps: jsonb("review_steps").$type<string[]>().notNull().default([]),
     /** Asking twice with the same key returns the first run. */
     idempotencyKey: text("idempotency_key"),
     createdAt,

@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { requireScope } from "../access/scope.ts";
 import type { Services } from "../services.ts";
+import { shownAsset } from "../shown.ts";
 import { STOCK_SOURCES } from "../stock/sources.ts";
 import type { AppEnv } from "./context.ts";
 import { valid } from "./valid.ts";
@@ -29,5 +30,5 @@ export const stockRoutes = ({ projects, stock }: Services) =>
     .post("/", requireScope("edit", { body: "projectId" }), valid("json", Choice), async (c) => {
       const choice = c.req.valid("json");
       if (choice.projectId) await projects.get(choice.projectId, c.get("userId"));
-      return c.json(await stock.add(c.get("userId"), choice), 201);
+      return c.json(shownAsset(await stock.add(c.get("userId"), choice)), 201);
     });

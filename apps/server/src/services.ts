@@ -1,6 +1,8 @@
 import { join } from "node:path";
-import { type Logger, pino } from "pino";
+import type { Logger } from "pino";
 import { Access } from "./access/service.ts";
+import { Chats, TURN_JOB } from "./agent/chats.ts";
+import { runTurn } from "./agent/turn.ts";
 import { Ai } from "./ai/ai.ts";
 import { Spending } from "./ai/spending.ts";
 import { Assets } from "./assets/service.ts";
@@ -10,12 +12,16 @@ import type { Config } from "./env.ts";
 import { Events } from "./events.ts";
 import { Generate } from "./generate/service.ts";
 import { Jobs } from "./jobs/queue.ts";
+import { createLog } from "./log.ts";
 import { Ffmpeg } from "./media/ffmpeg.ts";
 import { Projects } from "./projects/service.ts";
+import { Models } from "./smart/models.ts";
+import { SmartThread } from "./smart/thread.ts";
 import { Speech } from "./speech/service.ts";
 import { Stock } from "./stock/service.ts";
 import { openStorage, type Storage } from "./storage.ts";
 import { Runs } from "./studio/runs.ts";
+import { Webhooks } from "./webhooks/service.ts";
 
 /** Everything the routes and job handlers share. Built once per process. */
 export interface Services {
@@ -28,13 +34,17 @@ export interface Services {
   projects: Projects;
   assets: Assets;
   ffmpeg: Ffmpeg;
+  models: Models;
+  smartThread: SmartThread;
   auth: Auth;
   access: Access;
+  webhooks: Webhooks;
   spending: Spending;
   ai: Ai;
   generate: Generate;
   speech: Speech;
   stock: Stock;
+  chats: Chats;
   runs: Runs;
 }
 
@@ -42,12 +52,7 @@ export async function createServices(
   config: Config,
   options: { database?: Database; log?: Logger } = {},
 ): Promise<Services> {
-  const log =
-    options.log ??
-    pino({
-      level: config.LOG_LEVEL,
-      redact: ["*.apiKey", "*.password", "*.token", "*.authorization", "*.cookie"],
-    });
+  const log = options.log ?? createLog(config);
   const database =
     options.database ??
     (await openDatabase({
@@ -62,10 +67,12 @@ export async function createServices(
   const projects = new Projects(database, events);
   const assets = new Assets({ database, events, jobs, storage, config });
   const ffmpeg = new Ffmpeg(config);
+  const models = new Models(config);
+  const smartThread = new SmartThread(config);
   const spending = new Spending(database, config);
   const ai = new Ai(database, config, spending);
   const access = new Access(database, events, projects);
-  const auth = createAuth(database.db, config);
+  const auth = createAuth(database.db, config, log);
   const generate = new Generate({
     ai,
     assets,
@@ -90,7 +97,8 @@ export async function createServices(
   });
   const stock = new Stock({ ai, assets, config, jobs });
   const runs = new Runs({ database, events, jobs, spending, log });
-  return {
+  const webhooks = new Webhooks(database, events, log, jobs, runs, config);
+  const parts = {
     config,
     log,
     database,
@@ -100,8 +108,11 @@ export async function createServices(
     projects,
     assets,
     ffmpeg,
+    models,
+    smartThread,
     auth,
     access,
+    webhooks,
     spending,
     ai,
     generate,
@@ -109,4 +120,7 @@ export async function createServices(
     stock,
     runs,
   };
+  const services: Services = { ...parts, chats: new Chats(parts) };
+  jobs.handle(TURN_JOB, (context) => runTurn(services, context));
+  return services;
 }

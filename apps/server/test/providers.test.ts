@@ -360,6 +360,9 @@ describe("when something goes wrong with a call", () => {
     await fallBackTo("openai/gpt-6-luna", "custom/local");
     expect((await ask(ana)).text).toBe("from my own model");
     expect(asked(MESSAGES)).toBe(1);
+    // They gave no price for it, so "$0" would be a claim nobody can make.
+    const own = (await books(ana)).find((row) => row.provider === "custom");
+    expect(own).toMatchObject({ costUsd: 0, units: { unpriced: 1 } });
   });
 
   test("a refused key of their own is told, and never replaced by ours in silence", async () => {
@@ -537,23 +540,46 @@ test("usage adds up by provider, project, and run, for its owner only", async ()
   const running = { provider: "fal", model: "m", paidBy: "user", maxUsd: 3 } as const;
   await spending.reserve({ ownerId: ana.userId, purpose: "scene" }, running);
 
+  const lost = { provider: "elevenlabs", model: "m", paidBy: "user", maxUsd: 0.04 } as const;
+  const cut = await spending.reserve({ ownerId: ana.userId, purpose: "scene" }, lost);
+  await cut.sent();
+  await cut.writeOff();
+
   const { body } = await ana("GET", "/api/usage");
-  expect(body.total.usd).toBeCloseTo(0.85);
+  expect(body.total.usd).toBeCloseTo(0.89);
   expect(body.total).toMatchObject({
-    calls: 4,
-    ownKeysUsd: 0.85,
+    calls: 5,
+    ownKeysUsd: 0.89,
+    unknownUsd: 0.04,
+    unknownCalls: 1,
     serverKeysUsd: 0,
     setAsideUsd: 3,
   });
   expect(body.byProvider).toMatchObject([
     { provider: "fal", usd: 0.75, calls: 3 },
-    { provider: "elevenlabs", usd: 0.1, calls: 1 },
+    { provider: "elevenlabs", usd: 0.14, calls: 2 },
   ]);
   expect(body.byProject[0]).toMatchObject({ projectId: project.id, name: "Trip", usd: 0.75 });
   expect(body.byRun).toMatchObject([{ runId: "run_a", purpose: "scene", usd: 0.75, calls: 2 }]);
-  expect(body.recent).toHaveLength(4);
+  expect(body.recent).toHaveLength(5);
   const { body: one } = await bob("GET", `/api/usage?projectId=${project.id}`);
   expect(one.total.calls).toBe(0);
+});
+
+test("shows how much of this server's keys is used, but not in dollars", async () => {
+  const { config, spending } = server.services;
+  const before = config.SARVAM_API_KEY;
+  config.SARVAM_API_KEY = "server-key";
+  try {
+    const call = { provider: "sarvam", model: "m", paidBy: "platform", maxUsd: 1.6 } as const;
+    await spending.reserve({ ownerId: bob.userId, purpose: "scene" }, call);
+    const { serverKeys } = (await ana("GET", "/api/usage")).body;
+    const limitUsd = config.PLATFORM_LIMIT_USD;
+    expect(serverKeys).toContainEqual({ provider: "sarvam", limitUsd, usedShare: 0.3 });
+    expect(serverKeys.some((k: { provider: string }) => k.provider === "custom")).toBe(false);
+  } finally {
+    config.SARVAM_API_KEY = before;
+  }
 });
 
 test("voices a person made themselves need their own ElevenLabs key", async () => {

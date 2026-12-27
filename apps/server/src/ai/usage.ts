@@ -1,6 +1,7 @@
 import { and, desc, eq, gte, type SQL, sql } from "drizzle-orm";
 import type { Database } from "../db/client.ts";
 import { projects, usage } from "../db/schema.ts";
+import { shownUsage } from "../shown.ts";
 
 /** What a person's AI calls cost: in total, and by provider, project, and run. */
 export async function usageReport(
@@ -19,6 +20,8 @@ export async function usageReport(
     sql<number>`coalesce(sum(${usage.costUsd}) filter (where not ${setAside}), 0)`.mapWith(Number);
   const setAsideUsd =
     sql<number>`coalesce(sum(${usage.costUsd}) filter (where ${setAside}), 0)`.mapWith(Number);
+  // Cut off, so they count as much as they could have cost.
+  const unknown = eq(usage.status, "unknown");
   const calls = sql<number>`count(*)`.mapWith(Number);
   const mine = (paidBy: string): SQL<number> =>
     sql<number>`coalesce(sum(${usage.costUsd}) filter (where ${usage.paidBy} = ${paidBy} and not ${setAside}), 0)`.mapWith(
@@ -32,6 +35,9 @@ export async function usageReport(
         calls,
         ownKeysUsd: mine("user"),
         serverKeysUsd: mine("platform"),
+        unknownUsd:
+          sql<number>`coalesce(sum(${usage.costUsd}) filter (where ${unknown}), 0)`.mapWith(Number),
+        unknownCalls: sql<number>`count(*) filter (where ${unknown})`.mapWith(Number),
       })
       .from(usage)
       .where(where),
@@ -53,7 +59,7 @@ export async function usageReport(
       .select({
         runId: usage.runId,
         purpose: sql<string>`min(${usage.purpose})`,
-        startedAt: sql<string>`min(${usage.createdAt})`,
+        startedAt: sql<Date>`min(${usage.createdAt})`.mapWith(usage.createdAt),
         usd,
         calls,
       })
@@ -69,6 +75,6 @@ export async function usageReport(
     byProvider,
     byProject,
     byRun,
-    recent: recent.map(({ ownerId: _, ...row }) => row),
+    recent: recent.map(shownUsage),
   };
 }

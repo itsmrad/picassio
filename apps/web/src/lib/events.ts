@@ -1,39 +1,80 @@
-/** Events from the server, for one open project. Reconnects by itself and then catches up. */
+/** Events from the server. Every `listen` for the same project shares one connection. */
 export type ServerEvent = { type: string; projectId: string | null } & Record<string, unknown>;
+type Handlers = Record<string, (event: ServerEvent) => void>;
 
-const RETRY_MS = 5000;
+interface Channel {
+  source: EventSource;
+  listeners: Set<{ on: Handlers; onOpen?: () => void }>;
+  /** Event types the source already forwards. */
+  types: Set<string>;
+  lastId: string;
+  retry?: ReturnType<typeof setTimeout>;
+}
+const channels = new Map<string, Channel>();
+const RETRY_MS = 3000;
 
-export function listen(
-  projectId: string | null,
-  on: Record<string, (event: ServerEvent) => void>,
-): () => void {
-  let source: EventSource;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let last = "";
-  const open = () => {
-    const query = new URLSearchParams({
-      ...(projectId && { projectId }),
-      ...(last && { after: last }),
-    });
-    source = new EventSource(`/api/events?${query}`);
-    source.addEventListener("hello", (message) => {
-      last = message.lastEventId;
-    });
-    for (const [type, handle] of Object.entries(on)) {
-      source.addEventListener(type, (message) => {
-        last = message.lastEventId;
-        handle({ type, ...JSON.parse(message.data) });
-      });
-    }
-    // The browser reconnects after a lost connection, but gives up after an error page, which is
-    // what a proxy sends while the server restarts.
-    source.addEventListener("error", () => {
-      if (source.readyState === EventSource.CLOSED) timer = setTimeout(open, RETRY_MS);
-    });
-  };
-  open();
+/**
+ * Calls a handler for each event of its type, until the returned function is called. Missed events
+ * arrive after a reconnect. `onOpen` is called whenever the connection opens, also the first time:
+ * what changed between reading something and listening sends no event, so read it again.
+ */
+export function listen(projectId: string | null, on: Handlers, onOpen?: () => void): () => void {
+  const key = projectId ?? "";
+  const channel = channels.get(key) ?? open(key);
+  const listener = { on, onOpen };
+  channel.listeners.add(listener);
+  for (const type of Object.keys(on)) forward(channel, type);
   return () => {
-    clearTimeout(timer);
-    source.close();
+    channel.listeners.delete(listener);
+    if (channel.listeners.size) return;
+    clearTimeout(channel.retry);
+    channel.source.close();
+    if (channels.get(key) === channel) channels.delete(key);
   };
+}
+
+function open(projectId: string): Channel {
+  const channel: Channel = {
+    source: connect(projectId, ""),
+    listeners: new Set(),
+    types: new Set(),
+    lastId: "",
+  };
+  channels.set(projectId, channel);
+  watch(channel, projectId);
+  return channel;
+}
+
+function connect(projectId: string, after: string) {
+  const query = new URLSearchParams({ ...(projectId && { projectId }), ...(after && { after }) });
+  return new EventSource(`/api/events?${query}`);
+}
+
+function watch(channel: Channel, projectId: string) {
+  const { source } = channel;
+  forward(channel, "hello");
+  source.addEventListener("open", () => {
+    for (const listener of [...channel.listeners]) listener.onOpen?.();
+  });
+  source.onerror = () => {
+    // The browser retries a dropped connection, but gives up when a restarting server answers 502.
+    if (source.readyState !== EventSource.CLOSED) return;
+    channel.retry = setTimeout(() => {
+      const types = [...channel.types];
+      channel.types.clear();
+      channel.source = connect(projectId, channel.lastId);
+      watch(channel, projectId);
+      for (const type of types) forward(channel, type);
+    }, RETRY_MS);
+  };
+}
+
+function forward(channel: Channel, type: string) {
+  if (channel.types.has(type)) return;
+  channel.types.add(type);
+  channel.source.addEventListener(type, (message) => {
+    if (message.lastEventId) channel.lastId = message.lastEventId;
+    const event = { type, ...JSON.parse(message.data) };
+    for (const listener of [...channel.listeners]) listener.on[type]?.(event);
+  });
 }

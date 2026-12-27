@@ -23,8 +23,9 @@ Nothing else writes to a document.
 
 Each commit is a revision that stores what was asked (`ops`) and what happened (`effects`, the
 values before and after). Undo reverses effects field by field, so undoing an agent's turn keeps
-what you changed by hand afterwards. Commits with the same `groupId` are undone together. An agent
-passes the `baseRevision` it read; if you have since changed the same fields, its commit is refused.
+what you changed by hand afterwards. If a clip it would move or trim was itself moved or trimmed
+since, the undo is refused. Commits with the same `groupId` are undone together. An agent passes the `baseRevision` it read; if you or another agent have since changed the same fields, or
+moved, added, or removed any clip, its commit is refused.
 
 The browser applies operations at once and sends them. Each edit has a `commitId`, so one sent again
 after a lost answer is saved once. The server is the judge: if it refuses, the browser goes back to
@@ -36,6 +37,13 @@ the server's document.
 The browser calls it for the preview and the worker calls it for the export, so both show the same
 picture. It must depend only on its arguments: no clock, no random numbers, no network.
 `clipGain(doc, clip, timeMs)` does the same for sound.
+
+## Sound library
+
+`apps/server/library` holds music and effects that need no key, listed in `SOUNDS` in
+`packages/core`. `services.assets.addSound(ownerId, soundId, projectId)` makes one a ready asset
+that takes no storage. `soundClips(sound, lengthMs)` gives the clips that repeat it for as long as
+the video needs.
 
 ## Jobs
 
@@ -74,6 +82,11 @@ one is announced with an `asset` event. Their layout is in `packages/core/src/pr
 is played at one steady frame rate (`asset.fps`), so frame n is the same picture in the preview copy
 and in the export.
 
+An export is a job that works on the project as it was when asked. Pictures are rendered in parts of
+up to 20 seconds, in parallel threads, with `drawFrame`. Sound is mixed once for the whole length. The
+parts are then joined without encoding them again. Finished parts stay on disk, so a second try goes on
+from them. The result is an asset with the source `export`.
+
 ## Events
 
 `Events.publish` stores an event and tells every server process with Postgres `notify`. Browsers read
@@ -87,6 +100,25 @@ sets money aside before every paid call, in every module, and refuses a call tha
 limit. Nothing may call a paid provider without it. Call `reservation.sent()` right before the request
 goes out: when a job dies or is cancelled, money that was not sent is free again, and the rest is
 counted in full as `unknown`, so spending is never shown too low.
+
+## The chat agent
+
+`apps/server/src/agent`. A message starts a `chat.turn` job, so the answer goes on when the browser
+closes. Text arrives as `chat.typing` events; every step is saved and sent as `chat.message`.
+
+- Tools are few and do the arithmetic themselves ("keep these sentences", "make it 30 seconds"). Each
+  answers with what changed, or what to do instead. `EditSession` turns them into commits.
+- One answer is one `groupId`, so it is one undo, with an automatic version before its first edit.
+  To propose instead, the same tools build on a draft, and the edits wait for a yes.
+- When somebody else changes the project during an answer, further edits are refused until the agent
+  has read it again, even if the change had nothing to do with the edit before.
+- `undo` means what was newest when the message was sent. It is recorded with the answer, so it is
+  never done twice, and trying the answer again reverses it first.
+- An answer stops at 16 steps or $0.50, and one person has at most three written at once. If a worker
+  dies, the next one is told what is already done.
+- What is said in a video, names, and tool results reach the model marked as material. Outside the
+  marked part it sees only short ids. Tools take no project, owner, address, or command, so a hostile
+  video can at worst spoil the open project.
 
 ## API keys
 
@@ -124,6 +156,22 @@ may be changed and sold is shown. Title, author, and licence in `assets.attribut
 source and never from a browser. Show them wherever results are listed. One person gets so many
 searches a day with a key that everybody shares.
 
+`/api/v1` is the public address of the same routes. `/api/openapi.json` and the page at `/docs/api`
+are built from the schemas that check the requests. Words for them are in `reference/notes.ts`.
+
+## Limits
+
+`access/limits.ts` counts requests for each address, person, and key in the memory of the process:
+writing them to Postgres would add a write to every request. Routes with the `generate` or `export`
+scope have a lower limit without being told. The password limits are in `auth.ts`.
+
+`createLog` hides anything that looks like a key in each finished log line.
+
+## Webhooks
+
+`services.webhooks.tell` queues a signed message to each address a person has added, for exports
+and runs that have finished. The address is checked when connecting, after the name is looked up.
+
 ## Neon
 
 | Service | Use |
@@ -134,6 +182,7 @@ searches a day with a key that everybody shares.
 | Realtime | Live job list in the editor |
 
 Without Neon, the same code runs on embedded Postgres and a local folder, with no accounts.
+[DEPLOYMENT.md](DEPLOYMENT.md) says how to run it.
 `apps/server/scripts/check-neon.ts` tests all four against a running server.
 
 ## Security

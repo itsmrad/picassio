@@ -141,7 +141,7 @@ test("a run that lost its lease stops, also when the same process has the job ag
       .update(rows)
       .set({ leaseUntil: new Date(0) })
       .where(and(eq(rows.id, job.id), eq(rows.attempts, 1)));
-    return (await status(job.id)).attempts === 2;
+    return (await jobs.get(job.id, ana.userId)).attempts === 2;
   });
   await until(async () => ended.length === 1);
   expect(ended).toEqual(["1 lost"]);
@@ -298,7 +298,8 @@ test.each(["claim", "announce"])(
     await until(async () => reached);
     await queue.stop();
     expect(started).not.toContain(job.id);
-    expect(await status(job.id)).toMatchObject({ status: "queued", attempts: 0 });
+    const row = await server.services.jobs.get(job.id, ana.userId);
+    expect(row).toMatchObject({ status: "queued", attempts: 0 });
   },
 );
 
@@ -311,6 +312,30 @@ test("runs a job again when its start could not be announced", async () => {
   await queue.start(1);
   await reach(job.id, "succeeded");
   await queue.stop();
+});
+
+test("thousands of jobs from one person do not slow down the next person's", async () => {
+  const queue = worker();
+  queue.handle("crowded", async () => ({}), { waits: true, perPerson: 1 });
+  const { db } = server.services.database;
+  const job = { type: "crowded", ownerId: ana.userId, payload: {}, runAt: new Date(0) };
+  const running = { status: "running" as const, leaseUntil: new Date(Date.now() + 60_000) };
+  await db.insert(rows).values({ ...job, ...running, id: "tsk_crowd" });
+  for (let part = 0; part < 6; part++) {
+    await db
+      .insert(rows)
+      .values(Array.from({ length: 1000 }, (_, i) => ({ ...job, id: `tsk_crowd_${part}_${i}` })));
+  }
+  const bob = await server.signUp("bea");
+  const other = await enqueue("crowded", { ownerId: bob.userId });
+  const claim = () =>
+    (queue as unknown as { claim(waits: boolean): Promise<Job | null> }).claim(true);
+  const started = Date.now();
+  expect((await claim())?.id).toBe(other.id);
+  expect(await claim()).toBeNull();
+  // Counting again for every waiting job took over 13 seconds.
+  expect(Date.now() - started).toBeLessThan(3000);
+  await db.delete(rows).where(eq(rows.type, "crowded"));
 });
 
 test("streams changes, only to their owner", async () => {

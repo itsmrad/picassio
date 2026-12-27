@@ -1,4 +1,4 @@
-import type { TranscriptWord } from "../db/schema.ts";
+import type { TranscriptWord } from "@picassio/core";
 
 /** Builds words from the time of each character. Leaves out directions such as [whispers]. */
 export function wordsFromCharacters(

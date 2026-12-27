@@ -33,7 +33,7 @@ import {
   wasFree,
 } from "./http.ts";
 import { type FoundKey, ProviderKeys } from "./keys.ts";
-import { PROVIDERS, type ProviderId } from "./providers.ts";
+import { PROVIDER_IDS, PROVIDERS, type ProviderId } from "./providers.ts";
 import type { Reservation, SpendContext, Spending } from "./spending.ts";
 
 type LanguageModel = ReturnType<typeof wrapLanguageModel>;
@@ -116,6 +116,16 @@ export class Ai {
 
   async hasKey(ownerId: string, provider: ProviderId): Promise<boolean> {
     return this.keys.has(ownerId, provider);
+  }
+
+  /** The keys this server shares with everybody, and how much of each one's limit is used. */
+  serverKeys() {
+    return Promise.all(
+      PROVIDER_IDS.filter((provider) => this.keys.shared(provider)).map(async (provider) => ({
+        provider,
+        ...(await this.spending.allowance(provider)),
+      })),
+    );
   }
 
   async fallbacks(ownerId: string): Promise<string[]> {
@@ -315,16 +325,22 @@ export function openrouterPrice({ overrides = [], ...usual }: OpenRouterModel["p
 const openAiLike = (settings: Parameters<typeof createOpenAICompatible>[0]) =>
   createOpenAICompatible({ includeUsage: true, supportsStructuredOutputs: true, ...settings });
 
+const customPrice = (input = 0, output = 0): TokenPrice => ({
+  input,
+  cacheRead: input,
+  cacheWrite: input,
+  output,
+});
+
 function customModels(found: FoundKey | null): LanguageModelInfo[] {
-  return (found?.models ?? []).map(
-    ({ name, contextTokens = 32_000, inputUsd = 0, outputUsd = 0 }) => ({
-      id: `custom/${name}`,
-      label: name,
-      tier: "balanced",
-      contextTokens,
-      price: { input: inputUsd, cacheRead: inputUsd, cacheWrite: inputUsd, output: outputUsd },
-    }),
-  );
+  return (found?.models ?? []).map(({ name, contextTokens = 32_000, inputUsd, outputUsd }) => ({
+    id: `custom/${name}`,
+    label: name,
+    tier: "balanced",
+    contextTokens,
+    price: customPrice(inputUsd, outputUsd),
+    priceUnknown: inputUsd === undefined || outputUsd === undefined,
+  }));
 }
 
 /** Model names can contain slashes; provider names cannot. */
@@ -425,7 +441,9 @@ function metered(
   };
   // The same here, and the caller still gets the answer that was paid for.
   const settle = (reservation: Reservation, tokens: Tokens) =>
-    reservation.settle(tokenCost(info, tokens), { ...tokens }).catch(() => {});
+    reservation
+      .settle(tokenCost(info, tokens), { ...tokens, ...(info.priceUnknown && { unpriced: 1 }) })
+      .catch(() => {});
   return {
     specificationVersion: "v4",
     transformParams: async ({ params }) => ({
@@ -442,24 +460,17 @@ function metered(
       const call = () => patiently(provider, key, params, doStream);
       const { reservation, result } = await send(params, call);
       let usage: Usage | undefined;
-      let written = 0;
-      // A stopped stream never reports its usage, but what was written so far is still charged.
-      const finish = () =>
-        settle(
-          reservation,
-          usage?.outputTokens.total !== undefined
-            ? readUsage(usage)
-            : {
-                input: estimateTokens(params),
-                cacheRead: 0,
-                cacheWrite: 0,
-                output: Math.ceil(written / 3),
-              },
-        );
+      let input: Omit<Tokens, "output"> | undefined;
+      const finish = async () => {
+        if (usage?.outputTokens.total !== undefined) return settle(reservation, readUsage(usage));
+        // Cut off or stopped. What it wrote is not known, because thinking can be hidden.
+        const output = params.maxOutputTokens ?? DEFAULT_MAX_OUTPUT;
+        await reservation.writeOff(input && tokenCost(info, { ...input, output })).catch(() => {});
+      };
       const meter: Transformer<StreamPart, StreamPart> & { cancel: () => Promise<void> } = {
         transform(part, controller) {
           if (part.type === "finish") usage = part.usage;
-          if ("delta" in part) written += Buffer.byteLength(part.delta);
+          input ??= readFirstUsage(part);
           controller.enqueue(
             part.type === "error"
               ? { ...part, error: explainPart(provider, key, part.error) }
@@ -477,6 +488,18 @@ type StreamPart =
   Awaited<ReturnType<Middleware["wrapStream"]>>["stream"] extends ReadableStream<infer T>
     ? T
     : never;
+
+/** What the prompt cost, which this provider says before it answers. */
+function readFirstUsage(part: StreamPart): Omit<Tokens, "output"> | undefined {
+  if (part.type !== "custom" || part.kind !== "anthropic.message_start") return;
+  const usage = part.providerMetadata?.anthropic?.usage as Record<string, number> | undefined;
+  if (typeof usage?.input_tokens !== "number") return;
+  return {
+    input: usage.input_tokens,
+    cacheRead: usage.cache_read_input_tokens ?? 0,
+    cacheWrite: usage.cache_creation_input_tokens ?? 0,
+  };
+}
 
 const readUsage = ({ inputTokens, outputTokens }: Usage): Tokens => ({
   input: inputTokens.noCache ?? inputTokens.total ?? 0,

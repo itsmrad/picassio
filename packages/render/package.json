@@ -9,7 +9,8 @@
   },
   "dependencies": {
     "@napi-rs/canvas": "^1.2.1",
-    "@picassio/core": "workspace:*"
+    "@picassio/core": "workspace:*",
+    "@picassio/graphics": "workspace:*"
   },
   "devDependencies": {
     "playwright": "1.66.0",

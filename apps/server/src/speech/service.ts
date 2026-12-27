@@ -1,14 +1,15 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { eq } from "drizzle-orm";
+import type { TranscriptWord } from "@picassio/core";
+import { and, eq } from "drizzle-orm";
 import type { Ai } from "../ai/ai.ts";
 import { wasFree } from "../ai/http.ts";
 import type { ProviderId } from "../ai/providers.ts";
 import type { SpendContext, Spending } from "../ai/spending.ts";
 import type { Asset, Assets } from "../assets/service.ts";
 import type { Database } from "../db/client.ts";
-import { jobs as jobTable, type TranscriptWord } from "../db/schema.ts";
+import { jobs as jobTable } from "../db/schema.ts";
 import type { Config } from "../env.ts";
 import { AppError } from "../errors.ts";
 import type { Generate } from "../generate/service.ts";
@@ -149,7 +150,7 @@ export class Speech {
     const work = job.payload as unknown as TranscribeWork;
     const { language, runId, provider } = work;
     const { ai, assets, spending } = this.deps;
-    const { ownerId } = job;
+    const { ownerId, id: jobId, workerId } = job;
     const done = async (transcript: Transcript) => {
       await assets.update(asset.id, { transcript });
       const { language, words } = transcript;
@@ -170,10 +171,13 @@ export class Speech {
     const units = { seconds };
     const costUsd = (listener.usdPerMinute * seconds) / 60;
     const reservation = await spending.reserve(
-      { ownerId, projectId: asset.projectId, runId, purpose: "transcript", jobId: job.id },
+      { ownerId, projectId: asset.projectId, runId, purpose: "transcript", jobId, workerId },
       { provider, model: listener.model, paidBy, maxUsd: costUsd },
     );
-    await this.remember(job, true);
+    if (!(await this.remember(job, true))) {
+      await reservation.release();
+      throw new PermanentError("Another worker has taken over.");
+    }
     progress(0.3, "Listening");
     let transcript: Transcript;
     try {
@@ -192,13 +196,23 @@ export class Speech {
     return done(transcript);
   }
 
-  /** Written down before the sound leaves, so that a later try knows about it. */
-  private async remember(job: Job, sent: boolean) {
-    job.payload = { ...job.payload, sent };
-    await this.deps.database.db
+  /**
+   * Written down before the sound leaves, so that a later try knows about it. Says false, and writes
+   * nothing, when this run has lost the job to a later one.
+   */
+  private async remember(job: Job, sent: boolean): Promise<boolean> {
+    const held = and(
+      eq(jobTable.id, job.id),
+      eq(jobTable.workerId, job.workerId!),
+      eq(jobTable.status, "running"),
+    );
+    const rows = await this.deps.database.db
       .update(jobTable)
-      .set({ payload: job.payload })
-      .where(eq(jobTable.id, job.id));
+      .set({ payload: { ...job.payload, sent } })
+      .where(held)
+      .returning();
+    if (rows.length) job.payload = { ...job.payload, sent };
+    return rows.length > 0;
   }
 
   /**

@@ -50,8 +50,13 @@ export class ProviderKeys {
 
   /** Whether there is a key, without opening it: a broken one is reported when it is used. */
   async has(ownerId: string, provider: ProviderId): Promise<boolean> {
+    return !!(await this.row(ownerId, provider)) || this.shared(provider);
+  }
+
+  /** This server has a key that anyone may use, up to its limit. */
+  shared(provider: ProviderId): boolean {
     const { envKey } = PROVIDERS[provider];
-    return !!(await this.row(ownerId, provider)) || !!(envKey && this.config[envKey]);
+    return !!(envKey && this.config[envKey]);
   }
 
   /** Every provider, and what this person has set up. */
@@ -61,7 +66,7 @@ export class ProviderKeys {
       .from(providerKeys)
       .where(eq(providerKeys.ownerId, ownerId));
     return PROVIDER_IDS.map((id) => {
-      const { label, makes, keyUrl, envKey } = PROVIDERS[id];
+      const { label, makes, keyUrl } = PROVIDERS[id];
       const row = rows.find((r) => r.provider === id);
       return {
         id,
@@ -69,8 +74,7 @@ export class ProviderKeys {
         makes: [...makes] as string[],
         keyUrl,
         saved: row ? view(row) : null,
-        /** This server has a key that anyone may use, up to its limit. */
-        shared: !!(envKey && this.config[envKey]),
+        shared: this.shared(id),
       };
     });
   }
