@@ -1,0 +1,44 @@
+# Captions and text
+
+The panel on the right has four tabs: **Inspect**, **Library**, **Captions**, and **Graphics**.
+
+## Titles and graphics
+
+Open **Graphics** and click a card: a title, a lower third (a name over the picture), a number, a
+list, a chart, a map, and more. It is added at the playhead. **Theme** changes its colours and fonts.
+It holds example words: change them in **Inspect**, which opens next.
+
+## Change what is selected
+
+Click a clip on the timeline and open **Inspect**. You find its text, style, position, size, crop,
+colour, sound, transition, and animation there, as far as that kind of clip has them. With nothing
+selected, **Inspect** shows the settings of the whole video, such as its format.
+
+## Captions from speech
+
+This needs a key for ElevenLabs or Sarvam on the server, and it **costs money**. See
+[keys](keys-and-limits.md#keys-for-ai-providers).
+
+1. Put a video with speech, or a voice recording, on the timeline.
+2. Open **Captions**, choose the spoken language, and press **Transcribe**.
+3. Press **Add captions**.
+
+## Subtitle files
+
+This is free. In **Captions**, choose **Import subtitles** and pick an `.srt` or `.vtt` file.
+**Download subtitles**, in the **⋯** menu, saves your captions as `captions.srt`.
+
+## Correct and cut by the words
+
+In **Captions**, under **Words**:
+
+- Double-click a word (or press Enter) to correct its spelling.
+- Select words and press **Delete**, or **Cut**, to cut them **from the video**. Undo brings them back.
+- **Split** starts a new caption at a word. **Join** joins a caption to the one before it.
+- **Cut pauses** lists long pauses, filler words such as "um", and repeats. Tick what to remove. It
+  needs words from **Transcribe**.
+
+Under **Style**, choose how all captions look: the look, how the spoken word stands out, how many
+words show at once, and how high they sit.
+
+Programmers: [titles and captions with the API](captions-api.md).
