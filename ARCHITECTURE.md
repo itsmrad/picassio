@@ -56,6 +56,10 @@ live query through Neon Realtime.
 sets money aside before every paid call, in every module, and refuses a call that could pass a
 limit. Nothing may call a paid provider without it.
 
+A person's own key (`ai/keys.ts`) comes before this server's, and a broken one never falls back to it.
+If a model cannot answer, the person's fallback models are tried, but never once it has begun to.
+Addresses that people type go through `public-fetch.ts`, which reaches only the public internet.
+
 `services.generate` makes pictures, video, voices, music, and sounds. `generate/catalog.ts` lists the
 models with their limits and prices. The asset exists at once as "processing"; `assets.generation`
 keeps the request, so it can be repeated or varied. Once a provider has taken a request, that is
