@@ -117,7 +117,11 @@ const routes = (ids: { project: string; asset: string; job: string; run: string 
     { method: string; path: string; scope: ReturnType<typeof scopeNeeded> }
   >();
   for (const { method, path, handler } of server.app.routes) {
-    if (method === "ALL" || !path.startsWith("/api/") || /^\/api\/(auth|health)/.test(path))
+    if (
+      method === "ALL" ||
+      !path.startsWith("/api/") ||
+      /^\/api\/(auth|health|openapi\.json)/.test(path)
+    )
       continue;
     const name = `${method} ${path}`;
     const id = path.startsWith("/api/assets")

@@ -1,7 +1,8 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterAll, beforeAll, expect, test } from "vitest";
+import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { parseRange } from "../src/routes/send-file.ts";
+import { S3Storage } from "../src/storage.ts";
 import { testServer } from "./helpers.ts";
 
 let server: Awaited<ReturnType<typeof testServer>>;
@@ -70,6 +71,27 @@ test("serves files whole and in ranges", async () => {
   expect((await get("bytes=50-")).status).toBe(416);
   expect((await ana("GET", `/api/assets/${id}/files/proxy`)).status).toBe(404);
   expect((await ana("GET", `/api/assets/${id}/files/constructor`)).status).toBe(404);
+});
+
+test("programs get download addresses that last 15 minutes", async () => {
+  const { assets, storage } = server.services;
+  const s3 = new S3Storage("bucket");
+  vi.stubEnv("AWS_REGION", "us-east-1");
+  vi.stubEnv("AWS_ACCESS_KEY_ID", "test");
+  vi.stubEnv("AWS_SECRET_ACCESS_KEY", "test");
+  vi.spyOn(storage, "signedUrl").mockImplementation((key, options) => s3.signedUrl(key, options));
+  const { id } = (await start()).body.asset;
+  await assets.update(id, { status: "ready", files: { original: "a/original" } });
+  const { key } = (await ana("POST", "/api/api-keys", { name: "k", scopes: ["read"] })).body;
+  const seconds = async (headers: Record<string, string>) => {
+    const answer = await server.app.request(`/api/assets/${id}/download`, { headers });
+    expect(answer.status).toBe(302);
+    return new URL(answer.headers.get("location")!).searchParams.get("X-Amz-Expires");
+  };
+  expect(await seconds({ authorization: `Bearer ${key}` })).toBe("900");
+  expect(await seconds({ cookie: ana.cookie })).toBe("21600");
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 });
 
 test("reads range headers", () => {

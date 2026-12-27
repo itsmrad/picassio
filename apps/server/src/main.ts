@@ -24,7 +24,8 @@ if (config.ROLE !== "worker") {
   const web = fileURLToPath(new URL("../../web/dist", import.meta.url));
   if (existsSync(web)) {
     app.use("/*", serveStatic({ root: web }));
-    app.get("/*", serveStatic({ root: web, path: "index.html" }));
+    const page = serveStatic({ root: web, path: "index.html" });
+    app.get("/*", (c, next) => (c.req.path.startsWith("/api/") ? next() : page(c, next)));
   }
   server = serve({ fetch: app.fetch, port: config.PORT }, (info) =>
     log.info({ port: info.port }, "listening"),
