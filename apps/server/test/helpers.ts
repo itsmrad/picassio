@@ -31,26 +31,29 @@ export async function testServer(settings: Record<string, string> = {}) {
   const services = await createServices(config, { database: await openDatabase({ url }) });
   const app = createApp(services);
 
-  const request = (cookie: string) => async (method: string, path: string, body?: unknown) => {
-    const raw = body instanceof Uint8Array;
-    const response = await app.request(path, {
-      method,
-      headers: {
-        cookie,
-        origin: ORIGIN,
-        ...(body !== undefined && !raw && { "content-type": "application/json" }),
-      },
-      ...(body !== undefined && { body: raw ? (body as BodyInit) : JSON.stringify(body) }),
-    });
-    const text = await response.text();
-    const json = response.headers.get("content-type")?.includes("json");
-    return {
-      status: response.status,
-      headers: response.headers,
-      // biome-ignore lint/suspicious/noExplicitAny: each test checks the shape it needs
-      body: (json ? JSON.parse(text) : text) as any,
+  const request =
+    (cookie: string) =>
+    async (method: string, path: string, body?: unknown, extra: Record<string, string> = {}) => {
+      const raw = body instanceof Uint8Array;
+      const response = await app.request(path, {
+        method,
+        headers: {
+          cookie,
+          origin: ORIGIN,
+          ...extra,
+          ...(body !== undefined && !raw && { "content-type": "application/json" }),
+        },
+        ...(body !== undefined && { body: raw ? (body as BodyInit) : JSON.stringify(body) }),
+      });
+      const text = await response.text();
+      const json = response.headers.get("content-type")?.includes("json");
+      return {
+        status: response.status,
+        headers: response.headers,
+        // biome-ignore lint/suspicious/noExplicitAny: each test checks the shape it needs
+        body: (json ? JSON.parse(text) : text) as any,
+      };
     };
-  };
 
   /** Creates an account and returns a function that sends requests as that person. */
   const signUp = async (name: string) => {

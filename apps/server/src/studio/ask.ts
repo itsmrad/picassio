@@ -1,6 +1,8 @@
-import { type ModelMessage, streamText } from "ai";
+import { APICallError, type ModelMessage, streamText } from "ai";
 import { z } from "zod";
 import type { Ai } from "../ai/ai.ts";
+import { providerError } from "../ai/http.ts";
+import type { ProviderId } from "../ai/providers.ts";
 import type { SpendContext } from "../ai/spending.ts";
 import { AppError } from "../errors.ts";
 import { appErrorIn } from "./runs.ts";
@@ -24,7 +26,7 @@ export interface Question<T> {
    * Problems that a schema cannot express. Each says what is wrong and what would be right. `tries` is
    * how many answers came before this one.
    */
-  check?: (value: T, tries: number) => string[];
+  check?: (value: T, tries: number) => string[] | Promise<string[]>;
   /** Asks for the part to send again. The default is all of it. */
   again?: string;
   /** Puts a part that was sent again into the last good answer. Throws a `ZodError` if it cannot. */
@@ -73,7 +75,8 @@ export async function ask<T>(question: Question<T>, repairs = 1): Promise<Answer
         abortSignal: signal,
         providerOptions: { anthropic: { effort: question.effort } },
       });
-    } catch (error) {
+    } catch (caught) {
+      const error = await explained(caught, question);
       // Whatever stops a repair, the answer that was paid for is worth keeping.
       const over = signal.aborted || appErrorIn(error)?.code === "stopped";
       if (best && !over) return { ...best, tries };
@@ -86,7 +89,7 @@ export async function ask<T>(question: Question<T>, repairs = 1): Promise<Answer
     const { value, problems } =
       answer.finishReason === "length"
         ? { value: null, problems: ["The answer was cut off. Write a shorter one."] }
-        : read(answer.text, question, best?.value, tries.length);
+        : await read(answer.text, question, best?.value, tries.length);
     tries.push(problems);
     if (value) best = { value, problems };
     if (!problems.length || tries.length > repairs)
@@ -96,6 +99,18 @@ export async function ask<T>(question: Question<T>, repairs = 1): Promise<Answer
       content: `Fix these problems. ${(best && question.again) || "Return the whole JSON again."}\n${problems.map((p) => `- ${p}`).join("\n")}`,
     });
   }
+}
+
+/** A provider's refusal in words for a person. The run pauses at an empty balance. */
+async function explained(
+  error: unknown,
+  { ai, spend, model }: Pick<Question<unknown>, "ai" | "spend" | "model">,
+) {
+  const cause = error instanceof Error && "lastError" in error ? error.lastError : error;
+  if (!APICallError.isInstance(cause) || !cause.statusCode) return error;
+  const provider = model.split("/")[0] as ProviderId;
+  const { key } = await ai.keyFor(spend.ownerId, provider);
+  return providerError(provider, cause.statusCode, cause.responseBody ?? cause.message, key);
 }
 
 /** Waits for a whole answer. Streamed, because a request that is silent for five minutes is cut off. */
@@ -142,16 +157,16 @@ function parse(text: string): unknown {
   }
 }
 
-export function read<T>(
+export async function read<T>(
   text: string,
   { schema, check, merge }: Pick<Question<T>, "schema" | "check" | "merge">,
   before?: T,
   tries = 0,
-): { value: T | null; problems: string[] } {
+): Promise<{ value: T | null; problems: string[] }> {
   try {
     const json = parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1));
     const value = schema.parse(before && merge ? merge(before, json) : json);
-    return { value, problems: (check?.(value, tries) ?? []).slice(0, MAX_PROBLEMS) };
+    return { value, problems: ((await check?.(value, tries)) ?? []).slice(0, MAX_PROBLEMS) };
   } catch (error) {
     const problems =
       error instanceof z.ZodError

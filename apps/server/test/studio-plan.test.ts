@@ -160,20 +160,20 @@ test("a repair changes, adds, and removes only the scenes it names", () => {
   expect(changeScenes(before, {})).toEqual(before);
 });
 
-test("an answer may have text around its JSON, and says what is wrong with it", () => {
+test("an answer may have text around its JSON, and says what is wrong with it", async () => {
   const schema = SceneDraft.pick({ headline: true });
-  expect(read('Here:\n```json\n{"headline": "Hi"}\n```', { schema }).value).toEqual({
+  expect((await read('Here:\n```json\n{"headline": "Hi"}\n```', { schema })).value).toEqual({
     headline: "Hi",
   });
-  expect(read("Sorry", { schema }).problems[0]).toContain("not valid JSON");
-  expect(read("{}", { schema }).problems[0]).toMatch(/^headline: /);
+  expect((await read("Sorry", { schema })).problems[0]).toContain("not valid JSON");
+  expect((await read("{}", { schema })).problems[0]).toMatch(/^headline: /);
   const list = z.object({ scenes: z.array(z.object({ id: z.string() })) });
   const both = { scenes: [{ id: "a" }, { id: "b" }] };
   for (const broken of [
     '{"scenes": [{"id": "a"}}, {"id": "b"}]}',
     '{"scenes": [{"id": "a"}, {"id": "b"]}',
   ])
-    expect(read(broken, { schema: list }).value, broken).toEqual(both);
+    expect((await read(broken, { schema: list })).value, broken).toEqual(both);
 });
 
 test("the mode follows from the length, and a person can overrule it", () => {

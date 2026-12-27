@@ -20,6 +20,7 @@ import { SmartThread } from "./smart/thread.ts";
 import { Speech } from "./speech/service.ts";
 import { openStorage, type Storage } from "./storage.ts";
 import { Runs } from "./studio/runs.ts";
+import { Studio } from "./studio/studio.ts";
 import { Styles } from "./style/service.ts";
 import { Webhooks } from "./webhooks/service.ts";
 
@@ -45,6 +46,7 @@ export interface Services {
   speech: Speech;
   chats: Chats;
   runs: Runs;
+  studio: Studio;
   styles: Styles;
 }
 
@@ -90,6 +92,7 @@ export async function createServices(
   // Styles belong to a person, not to a project, so a key for one project cannot name them.
   for (const kind of ["sty", "exm"]) access.kinds.set(kind, async () => []);
   const webhooks = new Webhooks(database, events, log, jobs, runs, config);
+  const studio = new Studio({ ai, assets, database, generate, projects, runs, speech });
   const parts = {
     config,
     log,
@@ -110,6 +113,7 @@ export async function createServices(
     generate,
     speech,
     runs,
+    studio,
     styles,
   };
   const services: Services = { ...parts, chats: new Chats(parts) };

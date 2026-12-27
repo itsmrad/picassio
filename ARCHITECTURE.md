@@ -71,6 +71,31 @@ run changes: it locks the run's row, makes the edit, starts what is ready, and p
 - A handler can run twice if its worker dies, so it must not change a project or pay twice for the
   same media without checking first.
 
+## Studio: from a brief to a video
+
+`services.studio` turns a brief into a finished, editable project. Models write the script and choose
+what each scene shows. Code sets the timing, checks everything, and puts it on the timeline.
+
+    plan -> (the person reads it) -> cast -> voice for each scene -> draw a few scenes at a time
+         -> assemble -> review -> draw what the reviewer named -> update
+
+Each step is a task of a run (`studio/runs.ts`), so its result is kept: a run can stop, continue, or do
+one scene again without paying for the rest. `mode.ts` decides between one model and a team. Both
+take the same steps, only with other models.
+
+Scripts longer than about five minutes are written in chapters, each by someone who has read the ones
+before. Everything a model answers is checked by code (`ask.ts`, `facts.ts`, `artist.ts`): the shape, the
+length, names and figures that the script does not have, text that is too small or too fast to read. The
+model gets the exact problems back. A scene that stays wrong goes to the strong model once, and then
+becomes a plain title, which the run says.
+
+A person approves a script by its version, so a change made in another tab is never approved unread.
+When a limit stops a run, `pausedBy` says whose limit it was.
+
+Only `assemble` and `update` change the project, each in one commit, so one undo takes it all back. Clip
+ids are `<run>_<scene>_picture`, `_voice`, and `_caption1`, which is how a scene is found again after a
+person has moved it. `docs/benchmarks` has the measurements behind these choices.
+
 ## Media files
 
 `services.ffmpeg` is the only code that starts FFmpeg: no shell, local files and pipes only, a time

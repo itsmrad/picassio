@@ -4,6 +4,7 @@ import type { ZodType } from "zod";
 import { assets, chatMessages, jobs, projects, revisions, runs, styles } from "../src/db/schema.ts";
 import { NOTES, Problem } from "../src/reference/notes.ts";
 import type { Operation, Spec } from "../src/reference/spec.ts";
+import { Plan } from "../src/studio/plan.ts";
 import { testServer } from "./helpers.ts";
 
 type Server = Awaited<ReturnType<typeof testServer>>;
@@ -113,6 +114,27 @@ test("real answers match what the reference says", async () => {
   const run = await server.services.runs.create({
     ...{ ownerId: ana.userId, projectId: id, input: { brief: "x" }, budgetUsd: 1, maxParallel: 1 },
     ...{ idempotencyKey: "secret", tasks: [{ key: "a", kind: "none", title: "A" }] },
+  });
+  const request = { projectId: id, brief: "Why rivers bend", voice: "none" };
+  await matches("POST /runs/estimate", "/runs/estimate", request);
+  const video = await matches("POST /runs", "/runs", request);
+  const row = { db: server.services.database.db, mine: eq(runs.id, video.id) };
+  const scene = {
+    ...{ id: "s01", chapter: 0, narration: "Rivers bend.", headline: "Bends", show: "A river" },
+    ...{ templates: ["title"], mustShow: [], picture: "graphic", continues: false },
+  };
+  const bible = {
+    ...{ message: "Banks differ", audience: "Adults", tone: ["calm"], arc: "Cause, result" },
+    ...{ theme: "newsprint", pace: "steady", music: "calm" },
+    ...{ cast: [], facts: [], avoid: [], say: [] },
+  };
+  const chapters = [{ title: "Bends", goal: "Explain" }];
+  const plan = Plan.parse({ version: 1, title: "Rivers", bible, chapters, scenes: [scene] });
+  await row.db.update(runs).set({ status: "review", plan }).where(row.mine);
+  await matches("PUT /runs/:id/plan", `/runs/${video.id}/plan`, plan);
+  await row.db.update(runs).set({ status: "succeeded" }).where(row.mine);
+  await matches("POST /runs/:id/scenes", `/runs/${video.id}/scenes`, {
+    scenes: [{ id: "s01", note: "Show the water" }],
   });
   await matches("GET /runs", `/runs?projectId=${id}`);
   await matches("GET /runs/:id", `/runs/${run.id}`);

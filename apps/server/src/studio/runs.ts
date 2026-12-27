@@ -32,6 +32,8 @@ import { type Job, type JobContext, type Jobs, PermanentError } from "../jobs/qu
 export type Run = typeof runs.$inferSelect;
 export type RunTask = typeof runTasks.$inferSelect;
 type Data = Record<string, unknown>;
+/** Whose limit refused a paid call: the codes of the errors with status 402. */
+type Limit = "run_limit" | "key_limit" | "platform_limit" | "no_credit";
 /** A task without what it was given and what it made, which can be large. */
 type TaskState = Omit<RunTask, "input" | "output">;
 
@@ -52,6 +54,8 @@ export interface TaskResult {
   plan?: Data;
   /** Stops the run here until the person continues it. The text tells them what to do. */
   review?: string;
+  /** Something the person should know when the run is done. */
+  note?: string;
 }
 
 export interface TaskContext {
@@ -169,6 +173,8 @@ export class Runs {
       .select()
       .from(runs)
       .where(and(eq(runs.ownerId, row.ownerId), eq(runs.idempotencyKey, row.idempotencyKey!)));
+    if (existing!.projectId !== row.projectId)
+      throw new AppError(409, "key_used", "This idempotency key belongs to another project's run.");
     return existing!;
   }
 
@@ -184,13 +190,14 @@ export class Runs {
   /** Everything a page needs to show a run. Results are left out: see `task`. */
   async get(runId: string, ownerId: string) {
     const run = await this.owned(runId, ownerId);
-    const [tasks, spentUsd] = await Promise.all([
+    const [tasks, spentUsd, pausedBy] = await Promise.all([
       this.db
         .select({
           key: runTasks.key,
           kind: runTasks.kind,
           title: runTasks.title,
           needs: runTasks.needs,
+          scenes: SCENES,
           status: runTasks.status,
           error: runTasks.error,
           jobId: runTasks.jobId,
@@ -205,8 +212,20 @@ export class Runs {
         .where(eq(runTasks.runId, runId))
         .orderBy(asc(runTasks.position)),
       this.deps.spending.runTotal(runId),
+      run.status === "paused" ? this.limitThatPaused(runId) : null,
     ]);
-    return { ...run, spentUsd, tasks };
+    return { ...run, spentUsd, pausedBy, tasks };
+  }
+
+  /** The step that was refused last is the one that paused the run. */
+  private async limitThatPaused(runId: string) {
+    const [refused] = await this.db
+      .select({ limit: sql<Limit | null>`${runTasks.output}->>'limit'` })
+      .from(runTasks)
+      .where(and(eq(runTasks.runId, runId), eq(runTasks.status, "refused")))
+      .orderBy(desc(runTasks.finishedAt))
+      .limit(1);
+    return refused?.limit ?? null;
   }
 
   async task(runId: string, ownerId: string, key: string): Promise<RunTask> {
@@ -270,19 +289,33 @@ export class Runs {
     return this.get(runId, ownerId);
   }
 
-  /** Continues after a review, a spending limit, a failure, or a cancellation. */
-  async resume(runId: string, ownerId: string, options: { budgetUsd?: number } = {}) {
+  /**
+   * Continues after a review, a spending limit, a failure, or a cancellation. After a review,
+   * `version` is the plan the person read, so that nobody approves one they have not seen.
+   */
+  async resume(
+    runId: string,
+    ownerId: string,
+    { version, budgetUsd }: { version?: number; budgetUsd?: number } = {},
+  ) {
     await this.owned(runId, ownerId);
     await this.change(runId, async (tx, run) => {
       if (run.status === "active") throw new AppError(409, "active", "This run is already going.");
       if (run.status === "succeeded")
         throw new AppError(409, "finished", "This run has already finished.");
-      await this.checkBudget(tx, run, options.budgetUsd);
+      const newest = run.plan?.version;
+      if (run.status === "review" && newest !== undefined && version === undefined)
+        throw new AppError(422, "version_needed", "Send the version of the script you read.");
+      if (version !== undefined && version !== newest)
+        throw new AppError(409, "changed_meanwhile", "The script changed. Load it again.");
+      await this.checkBudget(tx, run, budgetUsd);
       await tx
         .update(runTasks)
         .set({ status: "pending", jobId: null, error: null })
         .where(and(eq(runTasks.runId, runId), inArray(runTasks.status, ["failed", "refused"])));
-      return { patch: { ...REOPENED, keyId: currentKeyId() ?? null, ...options } };
+      return {
+        patch: { ...REOPENED, keyId: currentKeyId() ?? null, ...(budgetUsd && { budgetUsd }) },
+      };
     });
     return this.get(runId, ownerId);
   }
@@ -320,6 +353,42 @@ export class Runs {
           ...(budgetUsd && { budgetUsd }),
         },
       };
+    });
+    return this.get(runId, ownerId);
+  }
+
+  /** Adds tasks to a run that has stopped, such as making one scene again. */
+  async extend(
+    runId: string,
+    ownerId: string,
+    options: { tasks: NewTask[]; budgetUsd?: number; plan?: Data },
+  ) {
+    await this.owned(runId, ownerId);
+    await this.change(runId, async (tx, run, tasks) => {
+      if (run.status !== "succeeded")
+        throw new AppError(409, "not_finished", "Wait until this run has finished.");
+      const { budgetUsd, plan } = options;
+      await this.checkBudget(tx, run, budgetUsd);
+      await this.add(tx, runId, tasks, options.tasks);
+      return {
+        patch: {
+          ...REOPENED,
+          keyId: currentKeyId() ?? null,
+          ...(budgetUsd && { budgetUsd }),
+          ...(plan && { plan }),
+        },
+      };
+    });
+    return this.get(runId, ownerId);
+  }
+
+  /** Saves the person's edits to the script and scenes. `edit` gets the newest version. */
+  async savePlan(runId: string, ownerId: string, edit: (now: Data | null) => Data) {
+    await this.owned(runId, ownerId);
+    await this.change(runId, async (_tx, run) => {
+      if (run.status !== "review")
+        throw new AppError(409, "not_in_review", "The script can be changed while the run waits.");
+      return { patch: { plan: edit(run.plan) } };
     });
     return this.get(runId, ownerId);
   }
@@ -415,8 +484,7 @@ export class Runs {
       };
     }
     const done = new Set(tasks.filter((t) => t.status === "succeeded").map((t) => t.key));
-    if (done.size === tasks.length)
-      return { status: "succeeded", message: null, finishedAt: new Date() };
+    if (done.size === tasks.length) return { status: "succeeded", finishedAt: new Date() };
     const room = Math.max(0, run.maxParallel - started);
     let ready = tasks
       .filter((t) => t.status === "pending" && t.needs.every((key) => done.has(key)))
@@ -574,6 +642,7 @@ export class Runs {
       return {
         patch: {
           ...(result.plan && { plan: result.plan }),
+          ...(result.note && { message: result.note }),
           ...(result.review && {
             status: "review" as const,
             message: result.review,
@@ -594,7 +663,12 @@ export class Runs {
       if (!task) return {};
       await tx
         .update(runTasks)
-        .set({ status: "refused", jobId: null, finishedAt: NOW })
+        .set({
+          status: "refused",
+          jobId: null,
+          output: { limit: error.code },
+          finishedAt: NOW,
+        })
         .where(and(eq(runTasks.runId, runId), eq(runTasks.key, task.key)));
       // Money that others held when it was refused may be back by now.
       const others = tasks.some(
@@ -657,6 +731,11 @@ const withoutSql = (error: unknown) =>
   error instanceof DrizzleQueryError
     ? new Error("The database could not be reached.", { cause: error })
     : error;
+
+/** The scenes a task is about, so that a page can show its progress next to them. */
+const SCENES = sql<string[]>`coalesce(${runTasks.input}->'scenes',
+  case when ${runTasks.input}->'scene' is null then '[]'::jsonb
+  else jsonb_build_array(${runTasks.input}->'scene') end)`;
 
 /** Steps are compared by time, and the clocks of two servers differ. */
 const NOW = sql`clock_timestamp()`;
