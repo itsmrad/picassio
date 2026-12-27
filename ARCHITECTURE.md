@@ -37,6 +37,13 @@ The browser calls it for the preview and the worker calls it for the export, so 
 picture. It must depend only on its arguments: no clock, no random numbers, no network.
 `clipGain(doc, clip, timeMs)` does the same for sound.
 
+## Sound library
+
+`apps/server/library` holds music and effects that need no key, listed in `SOUNDS` in
+`packages/core`. `services.assets.addSound(ownerId, soundId, projectId)` makes one a ready asset
+that takes no storage. `soundClips(sound, lengthMs)` gives the clips that repeat it for as long as
+the video needs.
+
 ## Jobs
 
 Slow work is a row in `jobs`. `Jobs.handle(type, handler)` registers a handler; a worker takes a

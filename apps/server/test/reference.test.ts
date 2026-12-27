@@ -89,6 +89,7 @@ test("real answers match what the reference says", async () => {
   await matches("PATCH /assets/:id", `/assets/${asset.id}`, { tags: ["a"] });
   await matches("GET /assets/:id/upload", `/assets/${asset.id}/upload`);
   await matches("PUT /assets/:id/upload", `/assets/${asset.id}/upload?offset=0`, new Uint8Array(3));
+  await matches("GET /assets/:id/upload/hashes", `/assets/${asset.id}/upload/hashes`);
   await matches("POST /assets/:id/upload/finish", `/assets/${asset.id}/upload/finish`);
   // Only a server that can clean up after a job ends it at once when it is cancelled.
   server.services.jobs.handle("asset.ingest", async () => undefined);
@@ -117,6 +118,8 @@ test("real answers match what the reference says", async () => {
   await matches("GET /projects/removed", "/projects/removed");
   await matches("POST /projects/:id/restore", `/projects/${copy.id}/restore`);
   await matches("DELETE /assets/:id", `/assets/${asset.id}`);
+  await matches("GET /sounds", "/sounds");
+  await matches("POST /sounds/:id", "/sounds/pop", {});
   const described = operations().filter(([name]) => NOTES[name]?.answer);
   expect(described.map(([name]) => name).filter((name) => !tried.has(name))).toEqual([]);
   expect(operations().filter(([name]) => !NOTES[name]?.answer && !NOTES[name]?.answers)).toEqual(
@@ -202,6 +205,10 @@ test("long lists continue from the last one, also when many share a moment", asy
     await bea("GET", `/api/projects/${projectId}/changes?after=99999999999999`),
   ];
   expect(refused.map((r) => r.status)).toEqual(refused.map(() => 400));
+  // The last one of a page can be gone by the time the next page is asked for.
+  expect(refused[0]!.body.error.message).toBe(
+    "The item in before no longer exists. Use the id of one you got earlier, or start again without before.",
+  );
 });
 
 test("a wrong address, a wrong method, and a body that is too large say so", async () => {

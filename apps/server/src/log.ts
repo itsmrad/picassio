@@ -71,11 +71,9 @@ function withoutValues(error: unknown): unknown {
     if (typeof value === "string") {
       let text = value;
       for (const [long, short] of shorter) if (long) text = text.replaceAll(long, () => short);
+      if (!text.includes("Failed query: ")) return text;
       // An error that only quotes another one. The stack that follows the values stays.
-      return text.replace(
-        /(Failed query: [\s\S]*?)\nparams: [\s\S]*?(?=\n {4}at .*:\d+:\d+\)?(?:\n|$)|$)/g,
-        "$1",
-      );
+      return text.replace(/\nparams: [\s\S]*?(?=\n {4}at .*:\d+:\d+\)?(?:\n|$)|$)/g, "");
     }
     if (typeof value !== "object" || value === null || "toJSON" in value) return value;
     if (depth > DEPTH) return "[more]";

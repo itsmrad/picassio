@@ -1,9 +1,10 @@
-import { createWriteStream } from "node:fs";
+import { createHash } from "node:crypto";
+import { createReadStream, createWriteStream } from "node:fs";
 import { mkdir, open, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { type AssetKind, type AssetRef, newId } from "@picassio/core";
+import { type AssetKind, type AssetRef, findSound, newId, type Sound } from "@picassio/core";
 import { and, desc, eq, ilike, inArray, isNull, lt, not, sql } from "drizzle-orm";
 import { type Database, type Db, lockOwner, type Tx } from "../db/client.ts";
 import { olderThan, PAGE } from "../db/page.ts";
@@ -42,6 +43,14 @@ const TYPES: Record<string, AssetKind> = {
 export const ACCEPTED_TYPES = Object.keys(TYPES);
 export const MAX_PART_BYTES = 16 * 1024 * 1024;
 const ABANDONED_MS = 3 * 24 * 3600_000;
+
+export const SOUND_MIME = "audio/webm";
+/** Where the storage keeps a sound of the library. */
+export const soundFiles = ({ id }: Sound) => ({
+  original: `library/${id}.webm`,
+  proxy: `library/${id}.webm`,
+  peaks: `library/${id}.peaks`,
+});
 
 export class Assets {
   private readonly database: Database;
@@ -97,10 +106,14 @@ export class Assets {
   }
 
   async get(assetId: string, ownerId: string): Promise<Asset> {
-    const [asset] = await this.db
-      .select()
-      .from(assets)
-      .where(and(eq(assets.id, assetId), eq(assets.ownerId, ownerId), isNull(assets.deletedAt)));
+    const asset = await this.getKept(assetId, ownerId);
+    if (asset.deletedAt) throw notFound("Asset");
+    return asset;
+  }
+
+  /** Also finds a deleted asset: clips that were made with it still play. */
+  async getKept(assetId: string, ownerId: string): Promise<Asset> {
+    const [asset] = await this.getMany([assetId], ownerId);
     if (!asset) throw notFound("Asset");
     return asset;
   }
@@ -166,6 +179,29 @@ export class Assets {
     return asset!;
   }
 
+  /**
+   * Gives a project a sound from the library, ready to use. It takes none of the owner's storage,
+   * and asking again returns the same asset.
+   */
+  async addSound(ownerId: string, soundId: string, projectId: string | null = null) {
+    const sound = findSound(soundId);
+    if (!sound) throw notFound("Sound");
+    const { name, group, durationMs } = sound;
+    const key = createHash("sha256").update(`${ownerId}/${projectId}/${soundId}`).digest("hex");
+    const [asset] = await this.db
+      .insert(assets)
+      .values({
+        ...{ id: `ast_${key.slice(0, 24)}`, ownerId, projectId, name, durationMs },
+        ...{ kind: "audio", status: "ready", source: "stock", mime: SOUND_MIME, hasAudio: true },
+        files: soundFiles(sound),
+        tags: [group],
+      })
+      .onConflictDoUpdate({ target: assets.id, set: { deletedAt: null } })
+      .returning();
+    await this.announce(asset!);
+    return asset!;
+  }
+
   // shortcut: parts pass through this server's disk, so the API and the media worker must share it.
   // Switch to presigned multipart uploads when they run on different machines.
   /** Bytes received so far. An interrupted upload continues from here. */
@@ -174,6 +210,21 @@ export class Assets {
       (s) => s.size,
       () => 0,
     );
+  }
+
+  /** A fingerprint of each part received, to tell whether a file chosen again is the same one. */
+  async receivedHashes(asset: Asset) {
+    const have = await this.received(asset);
+    const hashes: string[] = [];
+    for (let start = 0; start < have; start += MAX_PART_BYTES) {
+      const end = Math.min(have, start + MAX_PART_BYTES) - 1;
+      const hash = createHash("sha256");
+      for await (const chunk of createReadStream(this.uploadPath(asset.id), { start, end })) {
+        hash.update(chunk);
+      }
+      hashes.push(hash.digest("hex"));
+    }
+    return { received: have, hashes };
   }
 
   /** Appends one part. `offset` must be where the last one ended, so a repeated part is harmless. */
