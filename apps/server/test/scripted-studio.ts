@@ -145,9 +145,12 @@ export function scriptedStudio(services: Services) {
   });
   app.post("/:id/scenes", async (c) => {
     const [id, owner] = [c.req.param("id"), await userId(c.req.raw.headers)];
-    const { scenes } = (await c.req.json()) as { scenes: { id: string; note?: string }[] };
+    const { scenes, budgetUsd } = (await c.req.json()) as {
+      scenes: { id: string; note?: string }[];
+      budgetUsd?: number;
+    };
     for (const s of scenes) if (s.note) notes.set(`${id}_${s.id}_picture`, s.note);
-    await runs.redo(id, owner, { tasks: scenes.map((s) => `scene:${s.id}`) });
+    await runs.redo(id, owner, { tasks: scenes.map((s) => `scene:${s.id}`), budgetUsd });
     return c.json(await show(id, owner));
   });
   return app;

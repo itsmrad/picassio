@@ -84,8 +84,8 @@ export function RunView({ run, onNew }: { run: Run; onNew(): void }) {
                 number={i + 1}
                 busy={busy}
                 onRetry={again}
-                onRedo={(note) =>
-                  act(() => redoScene(run.id, { id: scene.id, ...(note && { note }) }, budgetUsd))
+                onRedo={(note, limitUsd) =>
+                  act(() => redoScene(run.id, { id: scene.id, ...(note && { note }) }, limitUsd))
                 }
               />
             ))}
@@ -163,7 +163,7 @@ interface RowProps {
   number: number;
   busy: boolean;
   onRetry(): void;
-  onRedo(note: string): void;
+  onRedo(note: string, limitUsd: number): void;
 }
 function SceneRow({ run, scene, number, busy, onRetry, onRedo }: RowProps) {
   const doc = useEditor((s) => s.doc);
@@ -216,15 +216,19 @@ function SceneRow({ run, scene, number, busy, onRetry, onRedo }: RowProps) {
         </Button>
       )}
       {state === "done" && run.status === "succeeded" && (
-        <Redo number={number} busy={busy} onRedo={onRedo} />
+        <Redo run={run} number={number} busy={busy} onRedo={onRedo} />
       )}
     </li>
   );
 }
 
-function Redo({ number, busy, onRedo }: Pick<RowProps, "number" | "busy" | "onRedo">) {
+function Redo({ run, number, busy, onRedo }: Omit<RowProps, "scene" | "onRetry">) {
   const [open, setOpen] = useState(false);
   const [note, setNote] = useState("");
+  const [limit, setLimit] = useState<number | null>(null);
+  const { spentUsd, budgetUsd } = run;
+  // Most of it is used, so another scene would soon stop.
+  const limitUsd = limit ?? (spentUsd > budgetUsd * 0.9 ? Math.ceil(spentUsd * 1.5) : budgetUsd);
   return (
     <Popover
       label={`Make scene ${number} again`}
@@ -237,15 +241,8 @@ function Redo({ number, busy, onRedo }: Pick<RowProps, "number" | "busy" | "onRe
         </IconButton>
       }
     >
-      <form
-        className="flex w-64 flex-col gap-2"
-        onSubmit={(e) => {
-          e.preventDefault();
-          setOpen(false);
-          setNote("");
-          onRedo(note.trim());
-        }}
-      >
+      {/* Not a form: Enter in the spending limit must not start anything that costs money. */}
+      <div className="flex w-64 flex-col gap-2">
         <Textarea
           autoFocus
           aria-label="What should change?"
@@ -254,10 +251,19 @@ function Redo({ number, busy, onRedo }: Pick<RowProps, "number" | "busy" | "onRe
           value={note}
           onChange={(e) => setNote(e.target.value)}
         />
-        <Button type="submit" look="primary" size="sm">
+        <LimitField value={limitUsd} onChange={setLimit} />
+        <p className="text-sm text-text-2">This video has cost {dollars(spentUsd)} so far.</p>
+        <Button
+          look="primary"
+          onClick={() => {
+            setOpen(false);
+            setNote("");
+            onRedo(note.trim(), limitUsd);
+          }}
+        >
           Make this scene again
         </Button>
-      </form>
+      </div>
     </Popover>
   );
 }
