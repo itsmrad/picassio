@@ -47,7 +47,7 @@ test("a video is exported, survives a reload, and can be downloaded and shared",
   await expect(page.getByRole("button", { name: /^Export/ })).toHaveCount(1);
   const name = page.getByLabel("Project name");
   await name.fill("The road that carried paper west");
-  expect((await page.locator("header").boundingBox())!.height).toBe(44);
+  expect((await page.locator("header").first().boundingBox())!.height).toBe(44);
   await name.press("Escape");
   await page.setViewportSize({ width: 1280, height: 720 });
   await open();

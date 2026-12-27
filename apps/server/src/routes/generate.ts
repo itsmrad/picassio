@@ -11,7 +11,7 @@ export const generateRoutes = ({ ai, generate, speech }: Services) =>
   new Hono<AppEnv>()
     .get(
       "/models",
-      requireScope("read"),
+      requireScope("read", "filtered"),
       valid("query", z.object({ kind: MediaKind.optional() })),
       async (c) => {
         const models = generate.models(c.req.valid("query").kind);
@@ -48,19 +48,32 @@ export const generateRoutes = ({ ai, generate, speech }: Services) =>
       "/:assetId/vary",
       requireScope("generate", { param: "assetId" }),
       valid("json", GenerateRequest.omit({ kind: true }).partial()),
-      async (c) => {
-        const changes = c.req.valid("json");
-        const asset = await generate.vary(c.req.param("assetId"), c.get("userId"), changes);
-        return c.json(shownAsset(asset), 201);
-      },
+      async (c) =>
+        c.json(
+          shownAsset(
+            await generate.vary(c.req.param("assetId"), c.get("userId"), c.req.valid("json")),
+          ),
+          201,
+        ),
     )
     .post(
       "/:assetId/transcript",
       requireScope("generate", { param: "assetId" }),
-      valid("json", z.object({ language: z.string().length(2).optional() })),
-      async (c) => {
-        const options = c.req.valid("json");
-        const job = await speech.transcribe(c.req.param("assetId"), c.get("userId"), options);
-        return c.json(shownJob(job), 202);
-      },
+      valid(
+        "json",
+        z.object({
+          language: z
+            .string()
+            .length(2)
+            .optional()
+            .describe("Two letters, such as en. Without it, the language is recognised."),
+        }),
+      ),
+      async (c) =>
+        c.json(
+          shownJob(
+            await speech.transcribe(c.req.param("assetId"), c.get("userId"), c.req.valid("json")),
+          ),
+          202,
+        ),
     );
