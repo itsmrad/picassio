@@ -2,6 +2,7 @@ import type { assets, jobs, usage } from "./db/schema.ts";
 import type { GenerateRequest } from "./generate/request.ts";
 import type { CommitResult, Project } from "./projects/service.ts";
 import type { Runs, RunTask } from "./studio/runs.ts";
+import { type Example, effective, type Style } from "./style/service.ts";
 
 /**
  * What people and programs see of each row. The rest, such as file paths and storage keys, stays on
@@ -68,5 +69,20 @@ export function shownUsage(call: typeof usage.$inferSelect) {
   return {
     ...{ id, projectId, runId, purpose, provider, model, paidBy, status, costUsd, units },
     createdAt: call.createdAt,
+  };
+}
+
+export function shownStyle(style: Style) {
+  const { id, name, measured, chosen, createdAt, updatedAt } = style;
+  return { id, name, values: effective(style), measured, chosen, createdAt, updatedAt };
+}
+
+/** Without the analysis, which has pictures in it and is read one at a time. */
+export function shownExample({ analysis, ...example }: Example) {
+  const { id, styleId, name, sourceUrl, assetId, keep, status, error, jobId, createdAt } = example;
+  return {
+    ...{ id, styleId, name, sourceUrl, assetId, keep, status, error, jobId, createdAt },
+    durationMs: analysis?.durationMs ?? null,
+    notes: analysis?.notes ?? [],
   };
 }
