@@ -106,7 +106,7 @@ export const assetRoutes = ({ assets, projects, storage }: Services) =>
       const file = c.req.param("file");
       if (file !== "original" && !Object.hasOwn(DERIVED_TYPES, file)) throw notFound("File");
       const name = file as "original" | keyof typeof DERIVED_TYPES;
-      const asset = await assets.get(c.req.param("id"), c.get("userId"));
+      const asset = await assets.getKept(c.req.param("id"), c.get("userId"));
       const key = assets.fileKey(asset, name);
       const size = await storage.size(key);
       if (size === null) throw notFound("File");

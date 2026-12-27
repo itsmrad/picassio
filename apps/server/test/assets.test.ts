@@ -70,6 +70,10 @@ test("serves files whole and in ranges", async () => {
   expect((await get("bytes=50-")).status).toBe(416);
   expect((await ana("GET", `/api/assets/${id}/files/proxy`)).status).toBe(404);
   expect((await ana("GET", `/api/assets/${id}/files/constructor`)).status).toBe(404);
+
+  await ana("DELETE", `/api/assets/${id}`);
+  expect((await ana("GET", `/api/assets/${id}`)).status).toBe(404);
+  expect((await get()).status, "clips made with it still play").toBe(200);
 });
 
 test("reads range headers", () => {

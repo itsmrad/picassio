@@ -89,10 +89,14 @@ export class Assets {
   }
 
   async get(assetId: string, ownerId: string): Promise<Asset> {
-    const [asset] = await this.db
-      .select()
-      .from(assets)
-      .where(and(eq(assets.id, assetId), eq(assets.ownerId, ownerId), isNull(assets.deletedAt)));
+    const asset = await this.getKept(assetId, ownerId);
+    if (asset.deletedAt) throw notFound("Asset");
+    return asset;
+  }
+
+  /** Also finds a deleted asset: clips that were made with it still play. */
+  async getKept(assetId: string, ownerId: string): Promise<Asset> {
+    const [asset] = await this.getMany([assetId], ownerId);
     if (!asset) throw notFound("Asset");
     return asset;
   }
