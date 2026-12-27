@@ -69,7 +69,7 @@ export function AssetCard({ asset, uses }: { asset: Asset; uses: number }) {
   return <ArrivingCard asset={asset} upload={upload} />;
 }
 
-const KIND_ICON = { video: Video, image: Image, audio: AudioLines };
+export const KIND_ICON = { video: Video, image: Image, audio: AudioLines };
 
 function ReadyCard({ asset, uses }: { asset: Asset; uses: number }) {
   const add = useAddToTimeline();
@@ -199,7 +199,7 @@ const Caption = ({
 );
 
 /** The thumbnail. Moving the pointer across a video runs through it. */
-function Picture({ asset }: { asset: Asset }) {
+export function Picture({ asset }: { asset: Asset }) {
   const [at, setAt] = useState<number | null>(null);
   const { durationMs, width, height } = asset;
   const strip =
@@ -250,7 +250,7 @@ function Picture({ asset }: { asset: Asset }) {
 /** Only one sound plays at a time. */
 let playing: HTMLAudioElement | null = null;
 
-function SoundPicture({ asset }: { asset: Asset }) {
+export function SoundPicture({ asset }: { asset: Asset }) {
   const player = useRef<HTMLAudioElement>(null);
   const [on, setOn] = useState(false);
   useEffect(() => () => player.current?.pause(), []);

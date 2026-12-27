@@ -19,7 +19,7 @@ export default defineConfig({
   reporter: "list",
   use: { baseURL: url, viewport: { width: 1440, height: 900 }, trace: "retain-on-failure" },
   webServer: {
-    command: "npx tsx src/main.ts",
+    command: "npx tsx --import ../web/e2e/stand-in-provider.ts src/main.ts",
     cwd: "../server",
     url: `${url}/api/health`,
     env: {
@@ -27,6 +27,7 @@ export default defineConfig({
       APP_URL: url,
       DATA_DIR: join(process.env.E2E_DIR, "data"),
       DATABASE_URL: "",
+      FAL_KEY: "stand-in",
       LOG_LEVEL: "warn",
     },
   },
