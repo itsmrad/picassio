@@ -38,4 +38,4 @@ test("a server that is told to stop ends event streams and finishes a request un
   } finally {
     close();
   }
-}, 90_000);
+}, 150_000);

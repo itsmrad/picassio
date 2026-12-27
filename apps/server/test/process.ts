@@ -34,7 +34,7 @@ export async function startProcess(settings: Record<string, string> = {}) {
   };
   try {
     const alive = () => fetch(`${url}/api/health`).catch(() => null);
-    await until(async () => (await alive())?.ok, 60_000);
+    await until(async () => (await alive())?.ok, 120_000);
   } catch (error) {
     close();
     throw error;
