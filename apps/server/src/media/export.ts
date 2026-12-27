@@ -206,7 +206,10 @@ async function fetchFiles(
   for (const asset of await sources(services, doc, ownerId)) {
     const path = join(work, asset.id);
     await services.storage.getFile(asset.files.original!, path, signal);
-    files[asset.id] = { path, info: await services.ffmpeg.probe(path, { signal }) };
+    const info = await services.ffmpeg.probe(path, { signal });
+    // The import may have left out sound that cannot be used.
+    if (!asset.hasAudio) info.audio = null;
+    files[asset.id] = { path, info };
   }
   return files;
 }

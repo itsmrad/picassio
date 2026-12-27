@@ -151,11 +151,8 @@ export class FrameRenderer {
     const byClip = new Map(wanted.map((w, i) => [w.clip.id, pictures[i]!]));
     drawFrame(this.ctx, doc, timeMs, {
       picture: (clip) => {
-        const picture = byClip.get(clip.id);
-        if (!picture) return null;
-        const { image, size, opaque } = picture;
-        const drawn = { image, ...size, opaque };
-        return drawn;
+        const picture = byClip.get(clip.id) ?? null;
+        return picture && { image: picture.image, ...picture.size, opaque: picture.opaque };
       },
     });
     return this.canvas.data();

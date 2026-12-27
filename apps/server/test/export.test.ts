@@ -290,7 +290,7 @@ test("sound files: volume, fades, ducking, and loudness", async () => {
   const raw = await exported(id, { format: "wav", evenLoudness: false });
   expect(raw.info.durationMs).toBe(12_000);
   const { stdout } = await ffmpeg.run([
-    ...["-i", raw.path, "-af", "lowpass=f=500:p=2", "-ac", "1", "-f", "f32le", "pipe:1"],
+    ...["-i", raw.path, "-af", "lowpass=f=500:p=2,pan=mono|c0=c0", "-f", "f32le", "pipe:1"],
   ]);
   const level = (fromMs: number, toMs: number) => {
     let loudest = 0;
@@ -300,6 +300,8 @@ test("sound files: volume, fades, ducking, and loudness", async () => {
     return loudest;
   };
   const full = level(2000, 3000);
+  // The song has one channel. It is as loud on two.
+  expect(full).toBeCloseTo(0.12, 2);
   expect(level(0, 100) / full).toBeLessThan(0.2);
   expect(level(450, 500) / full).toBeCloseTo(Math.SQRT1_2, 1);
   expect(20 * Math.log10(level(5100, 5900) / full)).toBeCloseTo(-14, 0);

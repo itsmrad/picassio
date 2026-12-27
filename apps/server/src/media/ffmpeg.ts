@@ -12,7 +12,7 @@ const UPLOAD_FORMATS =
 const MAX_PIXELS = 120_000_000;
 /** Every decoding thread keeps whole frames in memory, which adds up for 8K. */
 const DECODER_THREADS = "8";
-/** Silence is made in memory: about 25 minutes of stereo. A tiny file can ask for days of it. */
+/** Silence is made in memory: about 20 minutes of stereo. A tiny file can ask for days of it. */
 const MAX_SILENCE_BYTES = 500_000_000;
 const MINUTE = 60_000;
 
@@ -188,6 +188,10 @@ export function readMeter(log: string): Loudness {
 
 /** Sound that starts late, or has holes, gets silence there, so that it stays with the picture. */
 export const FROM_ZERO = "aresample=async=1:first_pts=0";
+
+/** Goes before the filter that fills gaps, so that a gap costs the same memory in every file. */
+export const plainSound = (channels: number) =>
+  `aresample=48000:out_sample_fmt=s16${channels > 2 ? ":out_chlayout=stereo" : ""}`;
 
 /** Last filter before a JPEG, which has its own colour rules: full range, BT.601. */
 export const TO_JPEG = "scale=out_range=pc:out_color_matrix=bt601,format=yuv420p";

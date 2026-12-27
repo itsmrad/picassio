@@ -1,6 +1,6 @@
 import { clipEnd, isSourced, type ProjectDoc, type SourcedClip } from "@picassio/core";
 import { clipGain } from "@picassio/render";
-import { type Ffmpeg, type Loudness, METER, type Output, readMeter } from "./ffmpeg.ts";
+import { type Ffmpeg, type Loudness, METER, type Output, plainSound, readMeter } from "./ffmpeg.ts";
 import type { MediaInfo } from "./info.ts";
 
 export const SAMPLE_RATE = 48_000;
@@ -93,8 +93,9 @@ class Reader {
     const start = Math.round(sourceAt(this.at) - lead * speed);
     const last = Math.round(sourceAt(stretch.end) + (speed === 1 ? STEP : LEAD * speed));
     const seconds = (samples: number) => (samples / SAMPLE_RATE).toFixed(9);
+    const { index, channels } = file.info.audio!;
     const filters = [
-      `aresample=${SAMPLE_RATE}`,
+      plainSound(channels),
       `atrim=start=${seconds(start)}:end=${seconds(last)}`,
       // Sound that begins later in the file than asked for stays late.
       `aresample=async=1:first_pts=${start}`,
@@ -102,13 +103,15 @@ class Reader {
       ...(speed === 1
         ? []
         : [`rubberband=tempo=${speed}`, `atrim=start_sample=${Math.max(0, extra)}`]),
+      // FFmpeg would play a single channel more quietly on two.
+      ...(channels === 1 ? ["pan=stereo|c0=c0|c1=c0"] : []),
     ];
     // Begins a little early, because sound decoders need a moment to settle. Seeking to 0 would
     // drop the packet that is in the file for that purpose.
     const early = Math.max(0, start - SAMPLE_RATE / 2);
     this.output = ffmpeg.open(
       ["-copyts", "-start_at_zero", ...(early ? ["-ss", seconds(early)] : [])].concat(
-        ["-i", file.path, "-map", `0:${file.info.audio!.index}`, "-af", filters.join(",")],
+        ["-i", file.path, "-map", `0:${index}`, "-af", filters.join(",")],
         ["-ac", "2", "-ar", String(SAMPLE_RATE), "-f", "f32le", "pipe:1"],
       ),
       signal,
@@ -173,7 +176,7 @@ export async function mixSound(
   const begin = Math.round(options.startMs * PER_MS);
   const finish = begin + Math.round(options.durationMs * PER_MS);
   const waiting = stretches(doc)
-    .filter((s) => s.end > begin && s.start < finish)
+    .filter((s) => s.end > begin && s.start < finish && files[s.clips[0]!.assetId]!.info.audio)
     .sort((a, b) => a.start - b.start);
   const readers = new Set<Reader>();
 
