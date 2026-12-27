@@ -34,7 +34,7 @@ export function GenerateHistory({
   if (!made?.length) return null;
   return (
     <section aria-label="Made in this project" className="border-line border-t px-4 py-3">
-      <h3 className="mb-2 font-semibold text-sm">Made in this project</h3>
+      <h2 className="mb-2 font-semibold text-sm">Made in this project</h2>
       <ul className="flex flex-col gap-3">
         {made.map((asset) => (
           <Made key={asset.id} asset={asset} job={making.get(asset.id)} models={models} />

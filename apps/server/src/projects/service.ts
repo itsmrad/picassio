@@ -90,7 +90,8 @@ export class Projects {
   }
 
   async create(ownerId: string, name: string, canvas: Partial<Canvas> = {}): Promise<Project> {
-    const doc = emptyProject(canvas);
+    const chosen = canvas.width || canvas.height;
+    const doc = emptyProject(chosen ? canvas : { auto: true, ...canvas });
     Canvas.parse(doc.canvas);
     return this.insert(ownerId, name, doc);
   }
