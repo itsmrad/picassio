@@ -8,6 +8,7 @@ export interface Option {
   note: string;
   /** Shown at the right, such as a price. */
   aside?: string;
+  disabled?: boolean;
 }
 
 export const menuRow =
@@ -48,6 +49,7 @@ export function Picker({
               <DropdownMenu.RadioItem
                 key={o.value}
                 value={o.value}
+                disabled={o.disabled}
                 className={`${menuRow} grid grid-cols-[16px_1fr] gap-2`}
               >
                 <DropdownMenu.ItemIndicator className="col-start-1 row-start-1 mt-0.5">

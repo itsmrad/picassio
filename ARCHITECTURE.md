@@ -129,6 +129,25 @@ changed since, the edit is refused until the program reads again. Each edit is i
 history shows the program's name. Its `undo` takes back only edits made under that name. A key sees
 only the tools and projects that its scopes allow. One request holds one call, so that limits count.
 
+## Programs on your own computer
+
+With `LOCAL_AGENTS=true` the chat can also be answered by Claude Code or Codex, installed and signed in
+on the computer that runs the server (`agent/programs.ts`). They appear in the list of models, and use
+the person's own subscription. We never read or keep the sign-in: we only ask the program whether
+somebody is signed in.
+
+- The server refuses to start with it in production, or when `APP_URL` is not on this computer. The
+  chat refuses it to callers from other computers.
+- The program runs in an empty folder, with a short list of environment variables and none of our
+  keys. Its own tools, settings, and memory are off. If Claude Code reports another tool, or Codex
+  uses one, it is stopped. Codex keeps a patch tool that its read-only sandbox blocks: through its
+  errors it could learn whether a file has a line that it guessed.
+- `agent/tool-server.ts` gives it the chat's tools, on this computer only, with a token that ends with
+  the answer. So its edits are the same as the chat's: one undo, suggestions, and stopping all work.
+- It remembers nothing. Each message brings the conversation with it, so a chat can change models, and
+  an answer that was interrupted goes on.
+- Codex sends each paragraph when it is finished, so its text does not appear word by word.
+
 ## API keys
 
 A person can make keys (`pcs_live_...`) for their own programs. `services.access.verify` is the only

@@ -27,9 +27,11 @@ const NOTES: Record<Engine["tier"], string> = {
   strong: "For long or difficult edits.",
   balanced: "Good for most edits.",
   fast: "For quick, simple edits.",
+  own: "Runs on this computer, with your own subscription.",
 };
 
-const usualCost = (usd: number) => (usd < 0.001 ? dollars(usd) : `about ${dollars(usd)}`);
+const usualCost = (usd: number | null) =>
+  usd === null ? "your plan" : usd < 0.001 ? dollars(usd) : `about ${dollars(usd)}`;
 
 /** Where a request is written. The clips selected on the timeline go with it unless removed. */
 export function Composer(props: Props) {
@@ -129,7 +131,8 @@ export function Composer(props: Props) {
           options={engines.map((e) => ({
             value: e.id,
             label: e.label,
-            note: NOTES[e.tier],
+            note: e.unavailable ?? NOTES[e.tier],
+            disabled: e.unavailable !== null,
             aside: usualCost(e.typicalUsd),
           }))}
         />

@@ -264,7 +264,11 @@ const ChatModels = z.strictObject({
       id: z.string(),
       label: z.string(),
       tier: z.string(),
-      typicalUsd: z.number().describe("What an ordinary answer costs."),
+      typicalUsd: z.number().nullable().describe("What an ordinary answer costs."),
+      paidBy: z
+        .enum(["key", "subscription"])
+        .describe("subscription: a program on your own computer, with your own sign-in."),
+      unavailable: nullableText.describe("Why it cannot answer now."),
     }),
   ),
 });

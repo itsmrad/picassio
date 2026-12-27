@@ -57,6 +57,13 @@ const Env = z.object({
   FFPROBE_PATH: z.string().default(installed("ffprobe")),
   /** Models that run on this machine. Downloaded when first needed. */
   MODELS_DIR: z.string().default(join(homedir(), ".cache/picassio/models")),
+  /**
+   * Lets the chat answer with Claude Code or Codex on this computer, signed in with your own
+   * subscription. Only for a server on your own computer.
+   */
+  LOCAL_AGENTS: z.stringbool().default(false),
+  CLAUDE_PATH: z.string().default("claude"),
+  CODEX_PATH: z.string().default("codex"),
   WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(64).default(2),
   MAX_UPLOAD_BYTES: z.coerce
     .number()
@@ -79,6 +86,12 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): Config {
   if (env.ROLE !== "all" && !env.DATABASE_URL) {
     throw new Error(
       "ROLE=web and ROLE=worker need DATABASE_URL: embedded Postgres is for one process.",
+    );
+  }
+  const home = ["localhost", "127.0.0.1", "[::1]"].includes(new URL(env.APP_URL).hostname);
+  if (env.LOCAL_AGENTS && (env.NODE_ENV === "production" || !home)) {
+    throw new Error(
+      "LOCAL_AGENTS uses your own subscription, so it works only on your own computer: without NODE_ENV=production, and with APP_URL on localhost.",
     );
   }
   if (env.AUTH_SECRET && env.ENCRYPTION_KEY) return env as Config;

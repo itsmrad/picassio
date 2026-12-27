@@ -1,7 +1,10 @@
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
 import { z } from "zod";
+import { clientAddress, isThisComputer } from "../access/address.ts";
 import { requireScope } from "../access/scope.ts";
+import { findProgram, programs, whyUnavailable } from "../agent/programs.ts";
 import { LANGUAGE_MODELS, tokenCost } from "../ai/catalog.ts";
+import { AppError } from "../errors.ts";
 import type { Services } from "../services.ts";
 import { storable } from "../text.ts";
 import type { AppEnv } from "./context.ts";
@@ -14,7 +17,7 @@ const inChat = { param: "id" };
 const TYPICAL = { input: 0, cacheRead: 14_000, cacheWrite: 2000, output: 500 };
 const model = z.string().max(100);
 const at = z.number().int().min(0).max(86_400_000);
-const Context = z.object({
+const PointedAt = z.object({
   clipIds: z.array(z.string().max(64)).max(500).optional(),
   assetIds: z.array(z.string().max(64)).max(50).optional(),
   range: z.object({ startMs: at, endMs: at }).optional(),
@@ -22,19 +25,39 @@ const Context = z.object({
 });
 
 /** Chat about a project. Answers arrive through /api/events as chat.message and chat.typing. */
-export const chatRoutes = ({ chats }: Services) =>
-  new Hono<AppEnv>()
-    .get("/models", requireScope("read"), (c) =>
-      c.json({
-        default: DEFAULT_MODEL,
-        models: LANGUAGE_MODELS.map((m) => ({
-          id: m.id,
-          label: m.label,
-          tier: m.tier,
-          typicalUsd: tokenCost(m, TYPICAL),
+export const chatRoutes = ({ chats, config }: Services) => {
+  const addressOf = clientAddress(config.TRUSTED_PROXY);
+  /** A subscription is for one person, so nobody else on the network may use it up. */
+  const requireThisComputer = (c: Context, id: string | undefined) => {
+    if (!id || !findProgram(config, id) || isThisComputer(addressOf(c))) return;
+    throw new AppError(
+      403,
+      "other_computer",
+      "This uses a subscription on the computer that runs Picassio, so it works only there. Pick another model.",
+    );
+  };
+  return new Hono<AppEnv>()
+    .get("/models", requireScope("read"), async (c) => {
+      const local = await Promise.all(
+        programs(config).map(async (program) => ({
+          id: program.id,
+          label: program.name,
+          tier: "own" as const,
+          typicalUsd: null,
+          paidBy: "subscription",
+          unavailable: await whyUnavailable(program, config),
         })),
-      }),
-    )
+      );
+      const models = LANGUAGE_MODELS.map((m) => ({
+        id: m.id,
+        label: m.label,
+        tier: m.tier,
+        typicalUsd: tokenCost(m, TYPICAL),
+        paidBy: "key",
+        unavailable: null,
+      }));
+      return c.json({ default: DEFAULT_MODEL, models: [...models, ...local] });
+    })
     .get(
       "/",
       requireScope("read", { query: "projectId" }),
@@ -70,7 +93,7 @@ export const chatRoutes = ({ chats }: Services) =>
             model: model.default(DEFAULT_MODEL),
             /** "propose" shows the edits for review instead of making them. */
             mode: z.enum(["apply", "propose"]).default("apply"),
-            context: Context.optional(),
+            context: PointedAt.optional(),
             id: z
               .string()
               .regex(/^[A-Za-z0-9_-]{16,64}$/)
@@ -80,6 +103,7 @@ export const chatRoutes = ({ chats }: Services) =>
           .transform(storable),
       ),
       async (c) => {
+        requireThisComputer(c, c.req.valid("json").model);
         const { isNew, ...sent } = await chats.send(
           c.req.param("id"),
           c.get("userId"),
@@ -95,15 +119,17 @@ export const chatRoutes = ({ chats }: Services) =>
       "/:id/messages/:messageId/retry",
       requireScope(["edit", "generate"], inChat),
       valid("json", z.object({ model: model.optional() })),
-      async (c) =>
-        c.json(
-          await chats.retry(
-            c.req.param("id"),
-            c.req.param("messageId"),
-            c.get("userId"),
-            c.req.valid("json").model,
-          ),
-        ),
+      async (c) => {
+        const [id, messageId, userId] = [
+          c.req.param("id"),
+          c.req.param("messageId"),
+          c.get("userId"),
+        ];
+        const wanted = c.req.valid("json").model;
+        const first = wanted ?? (await chats.message(id, messageId, userId)).model ?? undefined;
+        requireThisComputer(c, first);
+        return c.json(await chats.retry(id, messageId, userId, wanted));
+      },
     )
     .post(
       "/:id/messages/:messageId/proposal",
@@ -119,3 +145,4 @@ export const chatRoutes = ({ chats }: Services) =>
           ),
         ),
     );
+};

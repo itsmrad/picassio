@@ -33,6 +33,8 @@ export function clientAddress(trustedProxy: string) {
   };
 }
 
+export const isThisComputer = (address: string) => address === "::1" || address.startsWith("127.");
+
 const familyOf = (address: string) => (isIPv6(address) ? "ipv6" : "ipv4");
 /** Node writes IPv4 callers as ::ffff:192.0.2.1 when it listens on IPv6. */
 const plain = (address: string) => address.replace(/^::ffff:(?=\d+\.)/i, "");
