@@ -94,7 +94,7 @@ export class Projects {
     return this.insert(ownerId, name, doc);
   }
 
-  private async insert(ownerId: string, name: string, doc: ProjectDoc, cover?: string | null) {
+  private async insert(ownerId: string, name: string, doc: ProjectDoc) {
     const [row] = await this.db
       .insert(projects)
       .values({
@@ -103,7 +103,7 @@ export class Projects {
         name,
         doc,
         durationMs: projectDurationMs(doc),
-        coverAssetId: cover ?? null,
+        coverAssetId: coverOf(doc),
       })
       .returning();
     return row!;
@@ -129,7 +129,7 @@ export class Projects {
 
   async duplicate(projectId: string, ownerId: string) {
     const source = await this.get(projectId, ownerId);
-    return this.insert(ownerId, `${source.name} copy`, source.doc, source.coverAssetId);
+    return this.insert(ownerId, `${source.name} copy`, source.doc);
   }
 
   /** Moves to the bin. `restore` brings it back for 7 days. */
@@ -185,7 +185,7 @@ export class Projects {
     await tx.insert(revisions).values({ ...row, projectId: project.id, revision });
     await tx
       .update(projects)
-      .set({ doc, revision, durationMs: projectDurationMs(doc) })
+      .set({ doc, revision, durationMs: projectDurationMs(doc), coverAssetId: coverOf(doc) })
       .where(eq(projects.id, project.id));
     await this.events.publish(
       {
@@ -629,6 +629,16 @@ function reverse(doc: ProjectDoc, changes: Effect[][]) {
 
 /** An API key acts for a program, not for a person at the keyboard. */
 const author = (): RevisionAuthor => (currentKeyId() ? "agent" : "user");
+
+/** The first picture or video that is seen: its thumbnail stands for the project in lists. */
+function coverOf(doc: ProjectDoc): string | null {
+  const clips = doc.tracks
+    .filter((track) => !track.hidden)
+    .flatMap((track) => track.clips)
+    .filter((clip) => clip.type === "video" || clip.type === "image");
+  const [first] = clips.sort((a, b) => a.startMs - b.startMs);
+  return first?.assetId ?? null;
+}
 
 /** After this, a time that somebody has in mind may point at another moment of the video. */
 const movesTime = ({ target, before, after }: Effect) =>
