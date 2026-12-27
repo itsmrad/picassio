@@ -127,7 +127,8 @@ function OneGraphic({ clip }: { clip: GraphicClip }) {
   return (
     <>
       <Section title="Content">
-        <div className="grid gap-3">
+        {/* Quieter than the title of the section, like every other label here. */}
+        <div className="grid gap-3 [&_:is(label,legend)]:font-normal [&_:is(label,legend)]:text-sm [&_:is(label,legend)]:text-text-2">
           <ContentFields
             shape={shapeOf(clip.graphic.template as string)}
             value={content}
