@@ -59,7 +59,7 @@ const effects = z
 const Commit = z.strictObject({
   revision: z.int(),
   effects: effects.describe(
-    "The fields this edit changed, before and after. Empty if it changed nothing or was already saved. If revision is more than one above yours, someone else edited too: read the changes after yours.",
+    "The fields this edit changed, before and after. Empty if it changed nothing or was already saved. If effects is empty and revision is above yours, or if revision is more than one above yours, read the changes after yours.",
   ),
   kept: z.int().optional().describe("Undo and redo: fields left alone because they changed later."),
 });

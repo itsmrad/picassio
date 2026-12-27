@@ -39,10 +39,12 @@ function fakeServer() {
     // The real server also answers with 500 at a time.
     changes: async (after) => {
       if (failures.length) throw failures.shift();
+      if (server.refuseChanges) throw Object.assign(new Error("Not allowed."), { status: 403 });
       return changes.filter((c) => c.revision > after).slice(0, 500);
     },
   };
-  return {
+  const server = {
+    refuseChanges: false,
     remote,
     failures,
     lostAnswers,
@@ -50,6 +52,7 @@ function fakeServer() {
     agent: (ops: OpInput[]) => save(applyOps(doc, ops as never), null).revision,
     doc: () => doc,
   };
+  return server;
 }
 const text = (id: string, startMs: number): OpInput => ({
   type: "clip.add",
@@ -81,6 +84,26 @@ test("a refused edit goes away and says why, later ones stay", async () => {
   await saved(editor);
   expect(ids(editor.getState().doc)).toEqual(["b"]);
   expect(editor.getState().notice?.text).toContain("Track is locked.");
+});
+
+test("a saved edit stays, and is not called refused, when what came before it cannot be read", async () => {
+  const server = fakeServer();
+  const editor = createEditor(server.start, server.remote);
+  server.agent([Op.parse(text("agent", 0))]);
+  server.refuseChanges = true;
+  editor.getState().commit("Add", [text("a", 2000)]);
+  await saved(editor);
+  expect(ids(server.doc())).toEqual(["agent", "a"]);
+  expect(ids(editor.getState().doc)).toEqual(["a"]);
+  expect(editor.getState().notice).toBeNull();
+  editor.getState().commit("Add", [text("b", 4000)]);
+  await saved(editor);
+  expect(ids(editor.getState().doc)).toEqual(["a", "b"]);
+
+  server.refuseChanges = false;
+  await editor.getState().catchUp();
+  expect(ids(editor.getState().doc)).toEqual(["agent", "a", "b"]);
+  expect(editor.getState().doc).toEqual(server.doc());
 });
 
 test("keeps edits while offline and saves them later", async () => {
