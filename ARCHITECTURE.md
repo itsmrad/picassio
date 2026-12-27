@@ -36,7 +36,8 @@ the server's document.
 `drawFrame(ctx, doc, timeMs, media)` in `packages/render` is the only code that draws a project.
 The browser calls it for the preview and the worker calls it for the export, so both show the same
 picture. It must depend only on its arguments: no clock, no random numbers, no network.
-`soundRuns(doc)` says what is heard and `runGain(doc, run, timeMs)` how loud, for both as well.
+For sound, both take the volume of a clip from `clipGain`. What is heard is decided twice, by the
+same rules: `soundRuns(doc)` for the preview, and `apps/server/src/media/mix.ts` for the export.
 
 `Player` in `apps/web/src/preview` draws the preview. While it plays, the clock of the sound card
 decides the time and the picture follows; while it stands still, it draws exactly the frame asked for.

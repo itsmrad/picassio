@@ -89,7 +89,9 @@ export function createEditor(
         } catch (error) {
           set((s) => ({ doc: s.settled }));
           if (!(error instanceof OpError)) throw error;
-          get().say(error.message, "error");
+          // Most likely someone else, or an agent, deleted it a moment ago.
+          const gone = error.code === "not_found";
+          get().say(gone ? "This clip or track was just deleted." : error.message, "error");
           return false;
         }
       },

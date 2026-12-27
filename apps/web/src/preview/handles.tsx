@@ -1,6 +1,7 @@
 import { type CaptionStyle, findClip, type OpInput, type ProjectDoc } from "@picassio/core";
 import { animated, type ClipBox, clipBox } from "@picassio/render";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { usePlayback } from "../editor/playback.ts";
 import { useEditor, useEditorStore } from "../editor/store.ts";
 import { lastFrameMs } from "./player.ts";
@@ -37,6 +38,10 @@ export function Handles({ scale, guides }: { scale: number; guides: boolean }) {
   const [lines, setLines] = useState<Guide[]>([]);
   const [editing, setEditing] = useState<string | null>(null);
   const area = useRef<HTMLDivElement>(null);
+  /** Gives up the drag that is going on. */
+  const cancelDrag = useRef<(() => void) | null>(null);
+  // Playing takes the handles away, and a drag cannot go on without them.
+  useEffect(() => () => cancelDrag.current?.(), [playing]);
   const ms = Math.min(timeMs, lastFrameMs(doc));
 
   if (playing) return null;
@@ -57,8 +62,18 @@ export function Handles({ scale, guides }: { scale: number; guides: boolean }) {
     });
   };
 
+  /** Lets the arrow keys move a selected clip. */
+  const focus = (id: string) =>
+    area.current
+      ?.querySelector<HTMLElement>(`[data-framed="${CSS.escape(id)}"]`)
+      ?.focus({ preventScroll: true });
+  const take = (id: string) => {
+    flushSync(() => editor.getState().select([id]));
+    focus(id);
+  };
+
   const onPointerDown = (e: React.PointerEvent) => {
-    if (e.button !== 0 || editing) return;
+    if (e.button !== 0 || editing || cancelDrag.current) return;
     const part = (e.target as HTMLElement).dataset.part as Part | undefined;
     // A selected clip stays in hand even when another one lies over it.
     const { x, y } = pointer(e);
@@ -70,14 +85,15 @@ export function Handles({ scale, guides }: { scale: number; guides: boolean }) {
     if (!target) return editor.getState().select([]);
     const { clip, track } = target;
     if (e.shiftKey && !part) return editor.getState().select([clip.id], "toggle");
-    if (!selection.includes(clip.id)) editor.getState().select([clip.id]);
+    e.preventDefault();
+    if (selection.includes(clip.id)) focus(clip.id);
+    else take(clip.id);
     if (track.locked) return;
     const start = { doc, box: clipBox(measuring, doc, clip, ms)!, ms };
     const ids = selection.includes(clip.id) ? chosen.map((c) => c.clip.id) : [clip.id];
     const drag =
       clip.type === "caption" ? captionDrag(start, track.id) : placeDrag(start, ids, part);
-    e.preventDefault();
-    follow(
+    cancelDrag.current = follow(
       e.nativeEvent,
       scale,
       drag,
@@ -86,13 +102,16 @@ export function Handles({ scale, guides }: { scale: number; guides: boolean }) {
           setLines(change?.guides ?? []);
           if (change) editor.getState().preview(change.ops);
         },
-        end(change, label) {
+        end(change) {
+          cancelDrag.current = null;
           editor.getState().preview(null);
           setLines([]);
-          if (change) return editor.getState().commit(label, change.ops);
-          // A click on something already selected goes to what lies on top.
+          if (change) editor.getState().commit(drag.label, change.ops);
+        },
+        click() {
+          // On something already selected, a click goes to what lies on top.
           const top = !part && hit(e);
-          if (top && !e.shiftKey) editor.getState().select([top.clip.id]);
+          if (top) take(top.clip.id);
         },
       },
       pointer,
@@ -100,8 +119,8 @@ export function Handles({ scale, guides }: { scale: number; guides: boolean }) {
   };
 
   const onKeyDown = (e: React.KeyboardEvent) => {
-    const clip = chosen[0]?.clip;
-    if (!clip || !isPlaced(clip) || e.target !== e.currentTarget) return;
+    const { clip, track } = chosen[0] ?? {};
+    if (!clip || !isPlaced(clip) || track!.locked || e.target !== e.currentTarget) return;
     if (e.key === "Enter" && clip.type === "text") {
       e.preventDefault();
       return setEditing(clip.id);
@@ -154,9 +173,10 @@ export function Handles({ scale, guides }: { scale: number; guides: boolean }) {
         chosen.map(({ clip, track }) => (
           <Frame
             key={clip.id}
+            id={clip.id}
             box={clipBox(measuring, doc, clip, ms)!}
             scale={scale}
-            label={`${clip.name || (clip.type === "text" ? clip.text : "Clip")} on the picture. Arrow keys move it.`}
+            label={`${clip.name || (clip.type === "text" ? clip.text : "Clip")} on the picture.${isPlaced(clip) && !track.locked ? " Arrow keys move it." : ""}`}
             handles={chosen.length === 1 && isPlaced(clip) && !track.locked}
             onKeyDown={onKeyDown}
           />
@@ -175,6 +195,7 @@ const CORNERS = [
 ];
 
 function Frame(props: {
+  id: string;
   box: ClipBox;
   scale: number;
   label: string;
@@ -190,6 +211,7 @@ function Frame(props: {
       tabIndex={0}
       aria-label={props.label}
       data-testid="stage-frame"
+      data-framed={props.id}
       onKeyDown={props.onKeyDown}
       className="absolute cursor-move border border-mark outline-none focus-visible:ring-2 focus-visible:ring-focus"
       style={{
@@ -333,14 +355,17 @@ function captionDrag({ doc, box }: Start, trackId: string): Drag {
   };
 }
 
+/** Returns what gives the drag up. */
 function follow(
   start: PointerEvent,
   scale: number,
   drag: Drag,
   on: {
     show(change: Change | null): void;
-    /** `change` is null when the pointer did not really move, or the drag was given up. */
-    end(change: Change | null, label: string): void;
+    /** `change` is null when nothing is to be kept. */
+    end(change: Change | null): void;
+    /** The pointer did not really move. */
+    click(): void;
   },
   pointer: (e: PointerEvent) => { x: number; y: number },
 ) {
@@ -369,13 +394,14 @@ function follow(
     window.removeEventListener("keydown", onKey, true);
   };
   const onUp = () => {
-    if (last) step();
     stop();
-    on.end(change, drag.label);
+    if (last) step();
+    on.end(change);
+    if (!last) on.click();
   };
   const onCancel = () => {
     stop();
-    on.end(null, drag.label);
+    on.end(null);
   };
   const onKey = (e: KeyboardEvent) => {
     if (e.key !== "Escape") return;
@@ -387,4 +413,5 @@ function follow(
   window.addEventListener("pointerup", onUp);
   window.addEventListener("pointercancel", onCancel);
   window.addEventListener("keydown", onKey, true);
+  return onCancel;
 }
