@@ -9,8 +9,8 @@ import { type Rgb, readText } from "./text.ts";
 export interface Drawing {
   /** Part of the picture that is one even colour. */
   flat: number;
-  /** Part of the picture covered by its twelve most used colours. */
-  fewColors: number;
+  /** How sure the fills look painted: high when even areas share a few colours. 0 to 1. */
+  painted: number;
   /** Part of the picture covered by thin dark lines. */
   lines: number;
   /** Fraction of the height; null when there are too few lines to measure. */
@@ -31,10 +31,20 @@ export function readDrawing(still: Still): Drawing {
   }
   const covered = letteringMask(still);
   return {
-    ...fills(rgb, grey, width, height),
+    ...fills(grey, width, height),
+    painted: painted(rgb, grey, width, height),
     ...outlines(rgb, grey, covered, width, height),
     grain: grain(grey, width, height),
   };
+}
+
+/** Fine noise in one picture, 0 to 1. */
+export function grainIn({ rgb, size: { width, height } }: Still): number {
+  const grey = new Float32Array(width * height);
+  for (let i = 0; i < grey.length; i++) {
+    grey[i] = luma(rgb[i * 3]!, rgb[i * 3 + 1]!, rgb[i * 3 + 2]!);
+  }
+  return grain(grey, width, height);
 }
 
 function letteringMask({ rgb, size }: Still): Uint8Array {
@@ -51,7 +61,7 @@ function letteringMask({ rgb, size }: Still): Uint8Array {
   return mask;
 }
 
-function fills(rgb: Buffer, grey: Float32Array, width: number, height: number) {
+function fills(grey: Float32Array, width: number, height: number) {
   const block = Math.max(4, Math.round(height / 90));
   let [flat, gentle, blocks, edgeBlocks, busy] = [0, 0, 0, 0, 0];
   for (let by = 0; by + block < height; by += block) {
@@ -75,20 +85,43 @@ function fills(rgb: Buffer, grey: Float32Array, width: number, height: number) {
       }
     }
   }
-  const bins = new Map<number, number>();
-  let n = 0;
-  for (let i = 0; i < rgb.length; i += 21) {
-    const key = ((rgb[i]! >> 4) << 8) | ((rgb[i + 1]! >> 4) << 4) | (rgb[i + 2]! >> 4);
-    bins.set(key, (bins.get(key) ?? 0) + 1);
-    n++;
-  }
-  const top = [...bins.values()].sort((a, b) => b - a).slice(0, 12);
   return {
     flat: flat / blocks,
     gradient: gentle / blocks,
     busyEdges: edgeBlocks ? busy / edgeBlocks : 0,
-    fewColors: top.reduce((a, b) => a + b, 0) / n,
   };
+}
+
+/**
+ * Snow, night, and bars are even in filmed video too, so only the tones between them count. In a
+ * picture without colour there are few colours to begin with, so few colours count for half.
+ */
+function painted(rgb: Buffer, grey: Float32Array, width: number, height: number): number {
+  const colors = new Map<number, number>();
+  let [tones, even, colored] = [0, 0, 0];
+  for (let y = 1; y < height - 1; y += 2) {
+    for (let x = 1; x < width - 1; x += 2) {
+      const i = y * width + x;
+      const v = grey[i]!;
+      if (v < 30 || v > 225) continue;
+      tones++;
+      const step = Math.max(
+        Math.abs(v - grey[i - 1]!),
+        Math.abs(v - grey[i + 1]!),
+        Math.abs(v - grey[i - width]!),
+        Math.abs(v - grey[i + width]!),
+      );
+      if (step < 1.5) even++;
+      const [r, g, b] = [rgb[i * 3]!, rgb[i * 3 + 1]!, rgb[i * 3 + 2]!];
+      if (Math.max(r, g, b) - Math.min(r, g, b) > 12) colored++;
+      const key = ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3);
+      colors.set(key, (colors.get(key) ?? 0) + 1);
+    }
+  }
+  if (tones < (width * height) / 400) return 0;
+  const most = [...colors.values()].sort((a, b) => b - a).slice(0, 8);
+  const few = most.reduce((a, b) => a + b, 0) / tones;
+  return (even / tones) * few * (colored / tones < 0.1 ? 0.5 : 1);
 }
 
 /** Measures thin dark strokes with brighter areas on both sides. */
@@ -175,12 +208,12 @@ function grain(grey: Float32Array, width: number, height: number): number {
 }
 
 export function combineDrawings(all: Drawing[]) {
-  const mid = (key: "flat" | "fewColors" | "lines" | "gradient" | "busyEdges" | "grain") =>
+  const mid = (key: "flat" | "painted" | "lines" | "gradient" | "busyEdges" | "grain") =>
     median(all.map((d) => d[key]));
   const lined = all.filter((d) => d.lineWeight !== null);
   return {
     flat: mid("flat"),
-    fewColors: mid("fewColors"),
+    painted: mid("painted"),
     lines: mid("lines"),
     gradient: mid("gradient"),
     busyEdges: mid("busyEdges"),

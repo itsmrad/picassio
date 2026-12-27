@@ -300,6 +300,8 @@ export class Projects {
       revision?: number;
       skip?: boolean;
       by?: string;
+      /** A program that does this for its user. The history names it. */
+      actor?: string;
     } = {},
   ): Promise<CommitResult> {
     return this.db.transaction(async (tx) => {
@@ -334,10 +336,11 @@ export class Projects {
           project.doc,
           group.map((r) => r.effects),
         );
+        const by = options.actor ? `${options.actor}: ` : "";
         if (reversed) {
           return this.saveReversed(tx, project, reversed, {
             kind: "undo",
-            label: `Undo: ${newest.label}`,
+            label: `${by}Undo: ${newest.label.replace(by, "")}`,
             clientId: options.clientId,
             groupId: options.by,
             targets: group.map((r) => r.revision),
@@ -355,8 +358,11 @@ export class Projects {
     });
   }
 
-  /** What undo could take back, newest first: the last revision of each change. */
-  async undoable(projectId: string, ownerId: string, limit = 20): Promise<number[]> {
+  /**
+   * What undo could take back, newest first: the last revision of each change. With `actor`, only
+   * what that program did, which is known by its name at the start of the label.
+   */
+  async undoable(projectId: string, ownerId: string, actor?: string): Promise<number[]> {
     await this.get(projectId, ownerId);
     const rows = await this.db
       .select({ revision: max(revisions.revision).mapWith(Number) })
@@ -366,11 +372,17 @@ export class Projects {
           eq(revisions.projectId, projectId),
           eq(revisions.kind, "edit"),
           eq(revisions.undone, false),
+          actor
+            ? and(
+                eq(revisions.author, "agent"),
+                sql`starts_with(${revisions.label}, ${`${actor}: `})`,
+              )
+            : undefined,
         ),
       )
       .groupBy(sql`coalesce(${revisions.groupId}, ${revisions.revision}::text)`)
       .orderBy(desc(max(revisions.revision)))
-      .limit(limit);
+      .limit(20);
     return rows.map((r) => r.revision);
   }
 
