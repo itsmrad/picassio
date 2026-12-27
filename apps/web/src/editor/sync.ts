@@ -51,6 +51,8 @@ export class ProjectSync {
   private confirmed: ProjectDoc;
   private revision: number;
   private readonly waiting: { ops: Op[]; label: string; commitId: string }[] = [];
+  /** Saved edits whose revision could not be read yet. They show until it is. */
+  private unread: { ops: Op[]; revision: number }[] = [];
   private readonly remote: Remote;
   private readonly handlers: Handlers;
   private work: Promise<unknown> = Promise.resolve();
@@ -75,12 +77,15 @@ export class ProjectSync {
     void this.inOrder(async () => {
       if (!this.waiting.includes(edit)) return;
       let refused: Error | undefined;
-      try {
-        await this.accept(
-          await this.retrying(() => this.remote.commit({ ...edit, clientId: this.clientId })),
-        );
-      } catch (error) {
-        refused = error as Error;
+      const result = await this.retrying(() =>
+        this.remote.commit({ ...edit, clientId: this.clientId }),
+      ).catch((error) => {
+        refused = error;
+      });
+      if (result) {
+        await this.accept(result).catch(() => {
+          this.unread.push({ ops, revision: result.revision });
+        });
       }
       this.waiting.shift();
       this.show();
@@ -147,7 +152,8 @@ export class ProjectSync {
 
   private show() {
     let doc = this.confirmed;
-    for (const { ops } of this.waiting) {
+    this.unread = this.unread.filter(({ revision }) => revision > this.revision);
+    for (const { ops } of [...this.unread, ...this.waiting]) {
       try {
         doc = applyOps(doc, ops);
       } catch {

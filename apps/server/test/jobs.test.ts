@@ -308,6 +308,30 @@ test("runs a job again when its start could not be announced", async () => {
   await queue.stop();
 });
 
+test("thousands of jobs from one person do not slow down the next person's", async () => {
+  const queue = worker();
+  queue.handle("crowded", async () => ({}), { waits: true, perPerson: 1 });
+  const { db } = server.services.database;
+  const job = { type: "crowded", ownerId: ana.userId, payload: {}, runAt: new Date(0) };
+  const running = { status: "running" as const, leaseUntil: new Date(Date.now() + 60_000) };
+  await db.insert(rows).values({ ...job, ...running, id: "tsk_crowd" });
+  for (let part = 0; part < 6; part++) {
+    await db
+      .insert(rows)
+      .values(Array.from({ length: 1000 }, (_, i) => ({ ...job, id: `tsk_crowd_${part}_${i}` })));
+  }
+  const bob = await server.signUp("bea");
+  const other = await enqueue("crowded", { ownerId: bob.userId });
+  const claim = () =>
+    (queue as unknown as { claim(waits: boolean): Promise<Job | null> }).claim(true);
+  const started = Date.now();
+  expect((await claim())?.id).toBe(other.id);
+  expect(await claim()).toBeNull();
+  // Counting again for every waiting job took over 13 seconds.
+  expect(Date.now() - started).toBeLessThan(3000);
+  await db.delete(rows).where(eq(rows.type, "crowded"));
+});
+
 test("streams changes, only to their owner", async () => {
   const bob = await server.signUp("bob");
   const listen = async (cookie: string) => {

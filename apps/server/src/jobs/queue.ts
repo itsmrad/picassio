@@ -22,6 +22,8 @@ export type JobHandler = (ctx: JobContext) => Promise<Record<string, unknown> | 
 export interface HandlerOptions {
   /** The handler mostly waits for an outside service, so many can run at once. */
   waits?: boolean;
+  /** How many of one person's jobs run at once, so that slow ones do not hold up other people. */
+  perPerson?: number;
   /**
    * Runs when a job fails for good or is cancelled, even if its handler never started. Others see
    * the new status only afterwards, so use the job given here, not the row in the database.
@@ -33,6 +35,8 @@ export interface EnqueueInput {
   type: string;
   ownerId: string;
   projectId?: string | null;
+  /** The API key that pays. Without it, the one behind this request or job. */
+  keyId?: string | null;
   payload: Record<string, unknown>;
   priority?: number;
   maxAttempts?: number;
@@ -117,7 +121,7 @@ export class Jobs {
     return job;
   }
 
-  list(ownerId: string, projectId: string, type?: string, before?: string) {
+  async list(ownerId: string, projectId: string, type?: string, before?: string) {
     return this.db
       .select()
       .from(jobs)
@@ -126,7 +130,7 @@ export class Jobs {
           eq(jobs.ownerId, ownerId),
           eq(jobs.projectId, projectId),
           type ? eq(jobs.type, type) : undefined,
-          olderThan(jobs, ownerId, before),
+          await olderThan(this.db, jobs, ownerId, before),
         ),
       )
       .orderBy(desc(jobs.createdAt), desc(jobs.id))
@@ -306,6 +310,14 @@ export class Jobs {
       types.map((t) => sql`${t}`),
       sql`, `,
     );
+    const busy = [...this.handlers].flatMap(([type, { perPerson }]) =>
+      perPerson && types.includes(type)
+        ? // Found once, not for each waiting job: one person can have thousands.
+          sql` and (type <> ${type} or owner_id not in (select owner_id from jobs
+                 where type = ${type} and status = 'running' and lease_until >= now()
+                 group by owner_id having count(*) >= ${perPerson}))`
+        : [],
+    );
     const [job] = await this.db
       .update(jobs)
       .set({
@@ -324,7 +336,7 @@ export class Jobs {
                           where status = 'running' and lease_until >= now() and type in (${list})
                           group by owner_id) busy on person = owner_id
                where type in (${list})
-                 and ((status = 'queued' and run_at <= now()) or (status = 'running' and lease_until < now()))
+                 and ((status = 'queued' and run_at <= now()) or (status = 'running' and lease_until < now()))${sql.join(busy)}
                order by priority desc, coalesce(at_work, 0), run_at
                limit 1 for update of jobs skip locked)`,
         ),

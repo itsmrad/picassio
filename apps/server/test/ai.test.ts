@@ -253,10 +253,10 @@ test("a call that a crash left open is closed after a day, unless its job still 
   const { spending, database, jobs } = server.services;
   const job = await jobs.enqueue({ type: "nobody", ownerId, payload: {} });
   const reserve = async (name: string, hours: number, jobId?: string) => {
-    const context = { ownerId, purpose: name, runId: "run_crashed", runLimitUsd: 99, jobId };
+    const context = { ownerId, purpose: name, runId: "run_crashed", runLimitUsd: 99 };
     const reservation = await spending.reserve(context, { ...call, paidBy: "user" });
     const createdAt = new Date(Date.now() - hours * 3600_000);
-    await database.db.update(usage).set({ createdAt }).where(eq(usage.id, reservation.id));
+    await database.db.update(usage).set({ createdAt, jobId }).where(eq(usage.id, reservation.id));
     return reservation;
   };
   await reserve("old, not sent", 25);
@@ -291,4 +291,12 @@ test.runIf(process.env.LIVE_AI)("records what a real answer cost", async () => {
   expect(row.units.output).toBeGreaterThan(0);
   expect(row.costUsd).toBeGreaterThan(0);
   expect(row.costUsd).toBeLessThan(0.001);
+});
+
+test("a letter of another script counts as a whole token", () => {
+  const tokens = (text: string) =>
+    estimateTokens({ prompt: [{ role: "system", content: text }], tools: [] });
+  const added = (letter: string) => tokens(letter.repeat(3000)) - tokens("");
+  expect(added("a")).toBe(1000);
+  expect(added("क")).toBe(3000);
 });

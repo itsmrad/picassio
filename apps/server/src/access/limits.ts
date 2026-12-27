@@ -52,9 +52,10 @@ export const limitCaller = (limits: Limits) =>
     // First, so that a busy key does not use up what the person may do on the website.
     if (grant) hold(c, limits.take(`key:${grant.keyId}`, PER_MINUTE.key));
     hold(c, limits.take(`person:${userId}`, PER_MINUTE.person));
-    const scope = await startsWork(c);
-    if (scope === "generate" || scope === "export") {
-      hold(c, limits.take(`${scope}:${userId}`, PER_MINUTE[scope]));
+    for (const scope of await startsWork(c)) {
+      if (scope === "generate" || scope === "export") {
+        hold(c, limits.take(`${scope}:${userId}`, PER_MINUTE[scope]));
+      }
     }
     await next();
   });

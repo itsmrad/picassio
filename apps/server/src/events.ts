@@ -24,7 +24,8 @@ const PAGE = 1000;
 const OVERLAP = 50;
 
 export class Events {
-  private readonly listeners = new Set<Listener>();
+  /** Each with what ends it. */
+  private readonly listeners = new Map<Listener, () => void>();
   private readonly database: Database;
   /** Newest event this process has passed on. */
   private last = 0;
@@ -67,16 +68,22 @@ export class Events {
 
   private deliver(event: AppEvent) {
     if (event.id) this.last = Math.max(this.last, event.id);
-    for (const listener of this.listeners) listener(event);
+    for (const listener of this.listeners.keys()) listener(event);
   }
 
   private async catchUp() {
     for await (const event of this.stored(this.last)) this.deliver(event);
   }
 
-  subscribe(listener: Listener): () => void {
-    this.listeners.add(listener);
+  /** `end` is called when the server stops. */
+  subscribe(listener: Listener, end = () => {}): () => void {
+    this.listeners.set(listener, end);
     return () => this.listeners.delete(listener);
+  }
+
+  /** Ends every open stream. Browsers connect again, to a server that is running. */
+  stop() {
+    for (const end of this.listeners.values()) end();
   }
 
   /**

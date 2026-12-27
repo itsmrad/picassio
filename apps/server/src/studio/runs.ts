@@ -10,8 +10,10 @@ import {
   inArray,
   isNull,
   like,
+  sql,
 } from "drizzle-orm";
 import type { Logger } from "pino";
+import { currentKeyId } from "../access/current.ts";
 import type { SpendContext, Spending } from "../ai/spending.ts";
 import type { Database, Tx } from "../db/client.ts";
 import { olderThan, PAGE } from "../db/page.ts";
@@ -153,7 +155,7 @@ export class Runs {
       if (!project) throw notFound("Project");
       const made = await tx
         .insert(runs)
-        .values({ id: newId("run"), ...row })
+        .values({ id: newId("run"), keyId: currentKeyId(), ...row })
         .onConflictDoNothing()
         .returning();
       if (made[0]) {
@@ -218,7 +220,7 @@ export class Runs {
   }
 
   /** Newest first. */
-  list(ownerId: string, projectId: string, before?: string) {
+  async list(ownerId: string, projectId: string, before?: string) {
     return this.db
       .select({
         id: runs.id,
@@ -233,7 +235,7 @@ export class Runs {
         and(
           eq(runs.ownerId, ownerId),
           eq(runs.projectId, projectId),
-          olderThan(runs, ownerId, before),
+          await olderThan(this.db, runs, ownerId, before),
         ),
       )
       .orderBy(desc(runs.createdAt), desc(runs.id))
@@ -252,7 +254,16 @@ export class Runs {
         .update(runTasks)
         .set({ status: "pending", jobId: null })
         .where(and(eq(runTasks.runId, runId), eq(runTasks.status, "started")));
-      return { patch: { status: "cancelled", message: "Stopped. Finished steps are kept." } };
+      // Here too, so that no step goes on paying if this server dies before it stops them below.
+      if (stopped.length)
+        await tx.update(jobRows).set({ cancelRequested: true }).where(inArray(jobRows.id, stopped));
+      return {
+        patch: {
+          status: "cancelled",
+          message: "Stopped. Finished steps are kept.",
+          reviewSteps: [],
+        },
+      };
     });
     // A job that ended a moment ago cannot be cancelled, and need not be.
     await Promise.allSettled(stopped.map((id) => this.deps.jobs.cancel(id, ownerId)));
@@ -271,14 +282,15 @@ export class Runs {
         .update(runTasks)
         .set({ status: "pending", jobId: null, error: null })
         .where(and(eq(runTasks.runId, runId), inArray(runTasks.status, ["failed", "refused"])));
-      return { patch: { ...REOPENED, ...options } };
+      return { patch: { ...REOPENED, keyId: currentKeyId() ?? null, ...options } };
     });
     return this.get(runId, ownerId);
   }
 
   /**
    * Does chosen tasks again, and whatever used their results. Everything else keeps its result.
-   * Tasks that a chosen task added are removed: it will add them again.
+   * Tasks that a chosen task added are removed: it will add them again. While the person is reading
+   * a result, the run keeps waiting for them unless that result is made again.
    */
   async redo(runId: string, ownerId: string, options: { tasks: string[]; budgetUsd?: number }) {
     await this.owned(runId, ownerId);
@@ -299,7 +311,15 @@ export class Runs {
         .set({ status: "pending", jobId: null, error: null, finishedAt: null })
         .where(among(reset));
       if (gone.length) await tx.delete(runTasks).where(among(gone));
-      return { patch: { ...REOPENED, ...(budgetUsd && { budgetUsd }) } };
+      // The person has still not read it, so the steps wait until they continue the run.
+      const reviewSteps = run.reviewSteps.filter((key) => ![...reset, ...gone].includes(key));
+      return {
+        patch: {
+          ...(reviewSteps.length ? { reviewSteps } : REOPENED),
+          keyId: currentKeyId() ?? null,
+          ...(budgetUsd && { budgetUsd }),
+        },
+      };
     });
     return this.get(runId, ownerId);
   }
@@ -417,6 +437,7 @@ export class Runs {
           type: this.handlers.get(task.kind)?.heavy ? HEAVY : WAITING,
           ownerId: run.ownerId,
           projectId: run.projectId,
+          keyId: run.keyId,
           payload: { runId: run.id, key: task.key, title: task.title },
           maxAttempts: MAX_ATTEMPTS,
         },
@@ -424,7 +445,7 @@ export class Runs {
       );
       await tx
         .update(runTasks)
-        .set({ status: "started", jobId: job.id, startedAt: new Date() })
+        .set({ status: "started", jobId: job.id, startedAt: NOW, finishedAt: null })
         .where(and(eq(runTasks.runId, run.id), eq(runTasks.key, task.key)));
     }
     return {};
@@ -492,6 +513,7 @@ export class Runs {
           purpose,
           runId: run!.id,
           jobId: job.id,
+          workerId: job.workerId,
         }),
         outputs: <T>(prefix: string) => this.outputs<T>(run!.id, prefix),
       });
@@ -541,18 +563,22 @@ export class Runs {
   }
 
   private complete(jobId: string, runId: string, result: TaskResult) {
-    return this.change(runId, async (tx, _run, tasks) => {
+    return this.change(runId, async (tx, run, tasks) => {
       const task = await this.current(jobId, tx);
       if (!task) return {};
       await this.add(tx, runId, tasks, result.spawn ?? [], task.key);
       await tx
         .update(runTasks)
-        .set({ status: "succeeded", output: result.output ?? {}, finishedAt: new Date() })
+        .set({ status: "succeeded", output: result.output ?? {}, finishedAt: NOW })
         .where(and(eq(runTasks.runId, runId), eq(runTasks.key, task.key)));
       return {
         patch: {
           ...(result.plan && { plan: result.plan }),
-          ...(result.review && { status: "review" as const, message: result.review }),
+          ...(result.review && {
+            status: "review" as const,
+            message: result.review,
+            reviewSteps: [...run.reviewSteps, task.key],
+          }),
         },
       };
     });
@@ -568,9 +594,14 @@ export class Runs {
       if (!task) return {};
       await tx
         .update(runTasks)
-        .set({ status: "refused", jobId: null })
+        .set({ status: "refused", jobId: null, finishedAt: NOW })
         .where(and(eq(runTasks.runId, runId), eq(runTasks.key, task.key)));
-      const others = tasks.some((t) => t.status === "started" && t.key !== task.key);
+      // Money that others held when it was refused may be back by now.
+      const others = tasks.some(
+        (t) =>
+          t.key !== task.key &&
+          (t.status === "started" || (t.finishedAt && t.finishedAt >= task.startedAt!)),
+      );
       // A run that waits for its person keeps waiting: they have not read the plan yet.
       if (others || run.status !== "active") return {};
       return { patch: { status: "paused", message: error.message } };
@@ -589,7 +620,7 @@ export class Runs {
         job.status === "cancelled" ? "It was stopped." : (job.error ?? "Unknown error.");
       await tx
         .update(runTasks)
-        .set({ status: "failed", error, finishedAt: new Date() })
+        .set({ status: "failed", error, finishedAt: NOW })
         .where(and(eq(runTasks.runId, task.runId), eq(runTasks.key, task.key)));
       return {};
     });
@@ -627,7 +658,14 @@ const withoutSql = (error: unknown) =>
     ? new Error("The database could not be reached.", { cause: error })
     : error;
 
-const REOPENED = { status: "active", message: null, finishedAt: null } as const;
+/** Steps are compared by time, and the clocks of two servers differ. */
+const NOW = sql`clock_timestamp()`;
+const REOPENED = {
+  status: "active",
+  message: null,
+  finishedAt: null,
+  reviewSteps: [] as string[],
+} satisfies Partial<Run>;
 
 /** Tasks to do again when `keys` change, and tasks to remove because their parent adds them again. */
 export function affected(
@@ -649,7 +687,7 @@ export function affected(
 }
 
 /** The AI SDK wraps errors thrown while a request is being prepared. */
-function appErrorIn(error: unknown): AppError | undefined {
+export function appErrorIn(error: unknown): AppError | undefined {
   for (let e = error, depth = 0; e instanceof Error && depth < 5; depth++) {
     if (e instanceof AppError) return e;
     e = "lastError" in e ? e.lastError : e.cause;
