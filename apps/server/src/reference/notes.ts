@@ -37,13 +37,9 @@ const ProjectSummary = z.strictObject({
   updatedAt: date,
 });
 const Project = ProjectSummary.omit({ canvas: true }).extend({
+  ownerId: z.string().describe("The account it belongs to."),
   revision: z.int(),
   doc: ProjectDoc,
-});
-const Commit = z.strictObject({
-  revision: z.int(),
-  doc: ProjectDoc,
-  kept: z.int().optional().describe("Undo and redo: fields left alone because they changed later."),
 });
 const Revision = z.strictObject({
   revision: z.int(),
@@ -54,9 +50,25 @@ const Revision = z.strictObject({
   undone: z.boolean(),
   createdAt: date,
 });
+const effects = z
+  .array(
+    z.strictObject({
+      target: z.string(),
+      before: z.record(z.string(), z.unknown()).nullable(),
+      after: z.record(z.string(), z.unknown()).nullable(),
+    }),
+  )
+  .describe("The fields that changed, before and after.");
+const Commit = z.strictObject({
+  revision: z.int(),
+  effects: effects.describe(
+    "The fields this edit changed, before and after. Empty if it changed nothing or was already saved. If effects is empty and revision is above yours, or if revision is more than one above yours, read the changes after yours.",
+  ),
+  kept: z.int().optional().describe("Undo and redo: fields left alone because they changed later."),
+});
 const Change = Revision.omit({ createdAt: true, groupId: true, undone: true }).extend({
   clientId: nullableText.describe("What the program that made the edit called itself."),
-  effects: z.array(z.unknown()),
+  effects,
 });
 const Version = z.strictObject({
   id: z.string(),
@@ -148,6 +160,12 @@ const Sound = z.strictObject({
     .describe("Playing on from endMs at startMs cannot be heard as a cut."),
 });
 const data = z.record(z.string(), z.unknown());
+const SmartEdit = z.strictObject({
+  name: z.string(),
+  title: z.string(),
+  description: z.string(),
+  input: data.describe("A JSON Schema of the options."),
+});
 const RunSummary = z.strictObject({
   id: z.string(),
   status: z
@@ -444,6 +462,16 @@ export const NOTES: Record<string, Note> = {
     title: "Read a file made from the media",
     about: "file is original, proxy, thumb, strip, or peaks.",
     answers: "file",
+  },
+  "GET /smart": {
+    title: "List the one-click edits",
+    about: "A key limited to one project has to name it as projectId.",
+    answer: z.array(SmartEdit),
+  },
+  "POST /smart/:name": {
+    title: "Run a one-click edit",
+    about: "Changes the project when the job succeeds. Undo takes it back in one step.",
+    answer: Job,
   },
   "GET /generate/models": { title: "List models", answer: z.array(Model) },
   "POST /generate/estimate": {

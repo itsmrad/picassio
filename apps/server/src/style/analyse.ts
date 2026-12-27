@@ -15,7 +15,7 @@ import { readSound, type SoundStats } from "./measure/sound.ts";
 import { contactSheet, takeStills, thumbnails } from "./measure/stills.ts";
 
 /** Raise this when a measurement changes, so that saved results are made again. */
-export const ANALYSER_VERSION = 2;
+export const ANALYSER_VERSION = 3;
 
 export interface Analysis {
   version: number;

@@ -1,6 +1,6 @@
+import { openAsBlob } from "node:fs";
 import { callProvider } from "../ai/http.ts";
-import type { Pcm } from "./pcm.ts";
-import { toWav } from "./pcm.ts";
+import { type Recording, wavHeader } from "./pcm.ts";
 import type { Listener, SpeakInput, Voicer } from "./types.ts";
 import { wordsFromCharacters } from "./words.ts";
 
@@ -50,13 +50,16 @@ export const elevenlabsVoice: Voicer = {
 export const elevenlabsListener: Listener = {
   usdPerMinute: 0.2 / 60,
   model: "scribe_v3",
-  async listen(key: string, sound: Pcm, { language }) {
+  async listen(key: string, sound: Recording, { language }) {
     const form = new FormData();
     form.set("model_id", this.model);
     form.set("timestamps_granularity", "word");
     form.set("tag_audio_events", "false");
     if (language) form.set("language_code", language);
-    form.set("file", new Blob([new Uint8Array(toWav(sound))], { type: "audio/wav" }), "sound.wav");
+    // Read from the disk while it is sent.
+    const header = new Uint8Array(wavHeader(sound.samples, sound.rate));
+    const wav = new Blob([header, await openAsBlob(sound.path)], { type: "audio/wav" });
+    form.set("file", wav, "sound.wav");
     const response = await callProvider("elevenlabs", `${BASE}/speech-to-text`, {
       method: "POST",
       headers: { "xi-api-key": key },
