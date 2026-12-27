@@ -598,6 +598,7 @@ function apply(doc: ProjectDoc, op: Op): void {
       right.startMs = op.atMs;
       shorten(clip, op.atMs - clip.startMs);
       if (isSourced(clip)) clip.fadeOutMs = 0;
+      if (clip.type === "text") clip.animateOut = "none";
       if (!isUsable(clip) || !isUsable(right)) {
         throw new OpError("invalid", "A caption can only be split between two of its words.");
       }
