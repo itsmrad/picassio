@@ -6,6 +6,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { svgPathProperties } from "svg-path-properties";
+import { simplify } from "../src/shapes.ts";
 
 const NAMES =
   `anchor apple archive award baby banknote battery bed bell bird bomb bone book book-open bot brain
@@ -66,26 +67,6 @@ function asPath(tag: string, a: Attributes): string {
     return `M${n("x") + r} ${n("y")}h${w - 2 * r}${corner(r, r)}v${h - 2 * r}${corner(-r, r)}h${2 * r - w}${corner(-r, -r)}v${2 * r - h}${corner(r, -r)}`;
   }
   throw new Error(`cannot read <${tag}>`);
-}
-
-/** Drops points that lie on the line between their neighbours. */
-function simplify(points: Point[], tolerance: number): Point[] {
-  const [a, b] = [points[0]!, points.at(-1)!];
-  let far = 0;
-  let at = 0;
-  const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
-  points.forEach(([x, y], i) => {
-    const away =
-      length < 1e-6
-        ? Math.hypot(x - a[0], y - a[1])
-        : Math.abs((b[0] - a[0]) * (a[1] - y) - (a[0] - x) * (b[1] - a[1])) / length;
-    if (away > far) [far, at] = [away, i];
-  });
-  if (far <= tolerance) return [a, b];
-  return [
-    ...simplify(points.slice(0, at + 1), tolerance).slice(0, -1),
-    ...simplify(points.slice(at), tolerance),
-  ];
 }
 
 function strokes(name: string): Point[][] {

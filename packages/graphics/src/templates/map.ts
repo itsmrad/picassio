@@ -9,11 +9,12 @@ import { layout, text } from "../text.ts";
 import {
   around,
   COUNTRY_NAMES,
+  type Country,
   corners,
-  countries,
   countryCalled,
   noSuchCountry,
   project,
+  worldAt,
 } from "../world.ts";
 
 const Place = z
@@ -154,36 +155,27 @@ function draw(s: Stage, c: Content) {
   const chosen = new Map(spots.map((spot, i) => [spot.country?.name, i]));
   chosen.delete(undefined);
   const plain = mix(colors.bg, colors.muted, 0.3);
-  const border = mix(colors.bg, plain, 0.25);
-  for (const country of countries()) {
+  const edge = mix(colors.bg, plain, 0.25);
+  // All plain land is one path, and one more has the borders: far quicker than a path per country.
+  const world = worldAt(view.scale / u);
+  ctx.beginPath();
+  for (const country of world.countries) if (!chosen.has(country.name)) outline(s, country, view);
+  ctx.fillStyle = plain;
+  ctx.fill("evenodd");
+  for (const country of world.countries) {
     const i = chosen.get(country.name);
-    const on = i === undefined ? 0 : s.grow(s.beat(i, count, FIRST), 520);
+    if (i === undefined) continue;
     ctx.beginPath();
-    let seen = false;
-    for (const shape of country.shapes) {
-      const a = put(shape.box);
-      const size = { w: shape.box.w * view.scale, h: shape.box.h * view.scale };
-      if (a.x > s.w || a.y > s.h || a.x + size.w < 0 || a.y + size.h < 0 || size.w + size.h < 2)
-        continue;
-      seen = true;
-      for (const ring of shape.rings) {
-        for (let k = 0; k < ring.length; k++) {
-          const x = s.w / 2 + (ring[k]!.x - view.x) * view.scale;
-          const y = s.h / 2 + (ring[k]!.y - view.y) * view.scale;
-          if (k) ctx.lineTo(x, y);
-          else ctx.moveTo(x, y);
-        }
-        ctx.closePath();
-      }
-    }
-    if (!seen) continue;
-    ctx.fillStyle = on ? mix(plain, colors.accent, on) : plain;
+    outline(s, country, view);
+    ctx.fillStyle = mix(plain, colors.accent, s.grow(s.beat(i, count, FIRST), 520));
     ctx.fill("evenodd");
-    ctx.strokeStyle = border;
-    ctx.lineWidth = 3 * u;
-    ctx.lineJoin = "round";
-    ctx.stroke();
   }
+  ctx.beginPath();
+  for (const border of world.borders) along(s, border, view);
+  ctx.strokeStyle = edge;
+  ctx.lineWidth = 3 * u;
+  ctx.lineJoin = "bevel";
+  ctx.stroke();
 
   if (c.route)
     for (let i = 1; i < count; i++) {
@@ -229,6 +221,30 @@ function draw(s: Stage, c: Content) {
     panel(s, { ...plate, w: plate.w * p }, colors.surface);
     text(s, c.heading, heading.room, heading.options, { at: 240, enter: "fade" });
   }
+}
+
+/** Adds the visible land of a country to the path. */
+function outline(s: Stage, country: Country, view: View) {
+  for (const { box, rings } of country.shapes) {
+    const x = s.w / 2 + (box.x - view.x) * view.scale;
+    const y = s.h / 2 + (box.y - view.y) * view.scale;
+    const w = box.w * view.scale;
+    const h = box.h * view.scale;
+    if (x > s.w || y > s.h || x + w < 0 || y + h < 0 || w + h < 6 * s.u) continue;
+    for (const ring of rings) {
+      along(s, ring, view);
+      s.ctx.closePath();
+    }
+  }
+}
+
+function along(s: Stage, points: Point[], view: View) {
+  points.forEach((p, i) => {
+    const x = s.w / 2 + (p.x - view.x) * view.scale;
+    const y = s.h / 2 + (p.y - view.y) * view.scale;
+    if (i) s.ctx.lineTo(x, y);
+    else s.ctx.moveTo(x, y);
+  });
 }
 
 /** Faint lines of longitude and latitude that slide with the map. */

@@ -1,8 +1,8 @@
-import { feature } from "topojson-client";
+import { feature, mesh } from "topojson-client";
 import type { GeometryCollection, Topology } from "topojson-specification";
 import land from "world-atlas/countries-110m.json" with { type: "json" };
 import { nearest } from "./icons.ts";
-import type { Point } from "./shapes.ts";
+import { type Point, simplify } from "./shapes.ts";
 import type { Box } from "./stage.ts";
 
 /**
@@ -118,12 +118,56 @@ const moved = <S extends { rings: Point[][]; box: Box; centre: Point }>(
   centre: { ...shape.centre, x: shape.centre.x + x },
 });
 
-let world: Country[] | undefined;
+type Atlas = Topology<{ countries: GeometryCollection<{ name: string }> }>;
 
-export function countries(): Country[] {
-  if (world) return world;
-  const topology = land as unknown as Topology<{ countries: GeometryCollection<{ name: string }> }>;
-  world = feature(topology, topology.objects.countries).features.flatMap(
+export interface World {
+  countries: Country[];
+  /** Lines between two countries, without the coasts. */
+  borders: Point[][];
+}
+
+/** Simplified outlines, from the finest to the coarsest, each with its error in degrees. */
+const LEVELS = [0, 0.1, 0.2, 0.4];
+const worlds = new Map<number, World>();
+
+/** The map in just enough detail for a scale in pixels per unit. Borders shared by two countries stay shared. */
+export function worldAt(scale: number, slack = 2.5): World {
+  const level =
+    LEVELS.findLast((degrees) => ((degrees * Math.PI) / 180) * scale <= slack) ?? LEVELS[0]!;
+  let world = worlds.get(level);
+  if (!world) {
+    const atlas = coarser(land as unknown as Atlas, level);
+    world = { countries: read(atlas), borders: bordersOf(atlas) };
+    worlds.set(level, world);
+  }
+  return world;
+}
+
+function coarser(atlas: Atlas, degrees: number): Atlas {
+  if (!degrees || !atlas.transform) return atlas;
+  const tolerance = degrees / atlas.transform.scale[0];
+  const arcs = atlas.arcs.map((arc) => {
+    let [x, y] = [0, 0];
+    const points = arc.map(([dx, dy]): [number, number] => {
+      x += dx!;
+      y += dy!;
+      return [x, y];
+    });
+    return simplify(points, tolerance).map(([px, py], i, kept) =>
+      i ? [px - kept[i - 1]![0], py - kept[i - 1]![1]] : [px, py],
+    );
+  });
+  return { ...atlas, arcs };
+}
+
+function bordersOf(atlas: Atlas): Point[][] {
+  return mesh(atlas, atlas.objects.countries, (a, b) => a !== b).coordinates.map((border) =>
+    border.map(([lon, lat]) => project(lon!, lat!)),
+  );
+}
+
+function read(topology: Atlas): Country[] {
+  return feature(topology, topology.objects.countries).features.flatMap(
     ({ geometry, properties }) => {
       const pieces =
         geometry?.type === "Polygon"
@@ -154,8 +198,9 @@ export function countries(): Country[] {
       ];
     },
   );
-  return world;
 }
+
+export const countries = (): Country[] => worldAt(Number.MAX_VALUE).countries;
 
 const names = land.objects.countries.geometries
   .map(({ properties: { name } }) => FULL[name] ?? name)
