@@ -1,6 +1,6 @@
 import { createCanvas } from "@napi-rs/canvas";
 import { applyOps, Op, type ProjectDoc, TextStyle } from "@picassio/core";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { pageAt } from "../src/captions.ts";
 import {
   breakLines,
@@ -9,6 +9,7 @@ import {
   drawFrame,
   fontsUsed,
   missingFonts,
+  type Picture,
   picturesAt,
   textOn,
 } from "../src/index.ts";
@@ -44,14 +45,14 @@ describe("picturesAt", () => {
 
   it("is exactly what drawFrame asks for", () => {
     for (const timeMs of [0, 1100, 3000]) {
-      const asked: unknown[] = [];
+      const asked = new Map<string, number>();
       drawFrame(ctx, doc, timeMs, {
         picture(clip, sourceMs) {
-          asked.push([clip.assetId, sourceMs]);
+          asked.set(clip.assetId, sourceMs);
           return null;
         },
       });
-      expect(asked).toEqual(at(timeMs));
+      expect(asked).toEqual(new Map(at(timeMs) as Array<[string, number]>));
     }
   });
 
@@ -297,6 +298,31 @@ describe("graphics", () => {
       expect(frame(cut, timeMs).equals(frame(whole, timeMs)), `${timeMs}`).toBe(true);
   });
 
+  it("fade in as one picture", () => {
+    const fading = {
+      ...clip,
+      durationMs: 4000,
+      transitionIn: { type: "crossfade", durationMs: 1000 },
+    };
+    const at = (doc: ProjectDoc, timeMs: number) => {
+      const canvas = createCanvas(480, 270);
+      drawFrame(canvas.getContext("2d") as unknown as Ctx, doc, timeMs, { picture: () => null });
+      return canvas.data();
+    };
+    const under = { ...clip, id: "u", graphic: { ...clip.graphic, theme: "signal" } };
+    const doc = project({
+      trk_main: [under],
+      trk_overlay: [{ ...fading, startMs: 3000 } as never],
+    });
+    const [before, after] = [
+      at(project({ trk_main: [under] }), 3500),
+      at(project({ trk_overlay: [{ ...clip, startMs: 3000, durationMs: 4000 }] }), 3500),
+    ];
+    const mixed = at(doc, 3500);
+    const wrong = mixed.filter((value, i) => Math.abs(value - (before[i]! + after[i]!) / 2) > 3);
+    expect(wrong.length).toBe(0);
+  });
+
   it("make room for captions, all through the clip", () => {
     const words = caption("hello there", { startMs: 5000, durationMs: 900 });
     const without = project({ trk_overlay: [clip] });
@@ -306,5 +332,69 @@ describe("graphics", () => {
     });
     expect(frame(withCaptions, 4000).equals(frame(without, 4000))).toBe(false);
     expect(frame(withCaptions, 4000).equals(frame(asked, 4000))).toBe(true);
+  });
+});
+
+it("draws signs a design lacks with another font", () => {
+  const doc = project({ trk_overlay: [text("2 × 3 ± 1 §", { style: { font: "Poppins" } })] });
+  expect(fontsUsed(doc).map((f) => f.family)).toEqual(["Poppins Bold", "Inter"]);
+});
+
+describe("a picture that fills the frame", () => {
+  /** Plain colours. The right half of "b" is see-through. */
+  const plain = (color: string, opaque: boolean): Picture => {
+    const canvas = createCanvas(64, 36);
+    const c = canvas.getContext("2d");
+    c.fillStyle = color;
+    c.fillRect(0, 0, opaque ? 64 : 32, 36);
+    return { image: canvas as unknown as CanvasImageSource, width: 64, height: 36, opaque };
+  };
+  const draw = (doc: ProjectDoc, timeMs: number, pictures: Record<string, Picture>) => {
+    const canvas = createCanvas(320, 180);
+    const target = canvas.getContext("2d");
+    const drawImage = vi.spyOn(target, "drawImage");
+    drawFrame(target as unknown as Ctx, doc, timeMs, {
+      picture: (clip) => pictures[clip.assetId]!,
+    });
+    const images = Object.values(pictures).map((p) => p.image);
+    const direct = drawImage.mock.calls.filter(([i]) => images.includes(i as never)).length;
+    return { left: pixel(canvas, 80, 90), right: pixel(canvas, 315, 5), direct };
+  };
+  const crossfade = project({
+    trk_main: [
+      video("a", { durationMs: 1000 }),
+      video("b", { startMs: 1000, transitionIn: { type: "crossfade", durationMs: 1000 } }),
+    ],
+  });
+  const near = (color: number[], wanted: number[]) =>
+    color.forEach((value, i) => {
+      expect(Math.abs(value - wanted[i]!)).toBeLessThanOrEqual(2);
+    });
+
+  it("crossfades straight onto the frame when it is solid", () => {
+    const pictures = { a: plain("#c80000", true), b: plain("#0000c8", true) };
+    const { left, direct } = draw(crossfade, 1500, pictures);
+    near(left, [100, 0, 100, 255]);
+    expect(direct).toBe(2);
+  });
+
+  it("lets the clip before fade away behind its see-through parts", () => {
+    const pictures = { a: plain("#c80000", true), b: plain("#0000c8", false) };
+    const { left, right, direct } = draw(crossfade, 1500, pictures);
+    near(left, [100, 0, 100, 255]);
+    near(right, [100, 0, 0, 255]);
+    expect(direct).toBe(0);
+  });
+
+  it("does not colour what shows through it", () => {
+    const color = { temperature: 0.8, vignette: 1, grain: 1 };
+    const doc = project({ trk_main: [video("a")], trk_overlay: [video("b", { color })] });
+    const { right } = draw(doc, 0, { a: plain("#14355a", true), b: plain("#0000c8", false) });
+    near(right, [0x14, 0x35, 0x5a, 255]);
+  });
+
+  it("is treated as see-through when nobody said", () => {
+    const { opaque, ...unknown } = plain("#0000c8", true);
+    expect(draw(crossfade, 1500, { a: plain("#c80000", true), b: unknown }).direct).toBe(0);
   });
 });

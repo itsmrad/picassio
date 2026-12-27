@@ -20,11 +20,15 @@ import type { Box, Picture, Stage } from "./stage.ts";
 export function backdrop(s: Stage, art?: Box | "plain", photo?: Picture | null) {
   const { ctx } = s;
   const free = art === "plain" ? undefined : art;
+  if (!s.overlay) {
+    // Under a photo too, which may have see-through parts.
+    ctx.fillStyle = s.colors.bg;
+    ctx.fillRect(0, 0, s.w, s.h);
+  }
   if (photo) {
     const zoom = 1.02 + (0.07 * s.realMs) / s.durationMs;
     coverImage(ctx, photo, { x: 0, y: 0, w: s.w, h: s.h }, { zoom });
   } else if (!s.overlay) {
-    fillBox(ctx, { x: 0, y: 0, w: s.w, h: s.h }, s.colors.bg);
     if (s.theme.texture === "grid") grid(s);
     if (s.theme.texture === "vignette") glow(s, free);
   }
