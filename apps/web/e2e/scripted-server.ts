@@ -1,7 +1,7 @@
 /**
  * The real app and server for browser tests, on a throwaway database. Only the language model is
  * a script: it answers in the provider's own format, so everything around it is the real thing.
- * Playwright starts it. By hand: `PORT=23456 npx tsx e2e/chat-server.ts` in apps/web, after a build.
+ * Playwright starts it. By hand: `PORT=23456 npx tsx e2e/scripted-server.ts` in apps/web, after a build.
  */
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

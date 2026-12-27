@@ -9,9 +9,10 @@ const LOOKS = {
   quiet: "text-text-2 font-medium hover:bg-bg-3 hover:text-text-1",
   danger: "bg-bg-3 text-danger font-semibold hover:brightness-115",
 };
+/** On a phone every button is as tall as a fingertip. */
 const SIZES = {
-  sm: "h-6 px-2 text-sm",
-  md: "h-7 px-3 text-md",
+  sm: "h-6 px-2 text-sm max-md:h-11",
+  md: "h-7 px-3 text-md max-md:h-11",
   /** Pages used on a phone. */
   lg: "h-9 px-4 text-md max-md:h-11",
 };
