@@ -191,7 +191,7 @@ function track(s: Stage, c: Content, count: number) {
   const y = rail!.y + rail!.h * 0.5;
   const left = rail!.x + 20 * u;
   const step = (rail!.w - 40 * u) / (count - 1);
-  const travel = EASE.inOut(s.progress(s.after(480), 760));
+  const travel = EASE.inOut(s.progress(s.after(200), 760));
   const at = lerp(Math.max(0, now - 2), now - 1, travel);
   line(
     s,
@@ -224,7 +224,8 @@ function track(s: Stage, c: Content, count: number) {
     circle(ctx, left + step * i, y, (16 + 26 * near) * u * shown);
     ctx.fill();
   }
-  const land = s.after(900);
+  // The words set off while the line is still moving: the frame is not to stand empty.
+  const land = s.after(560);
   const [label, title, note] = split(body!, "rows", [0.17, 1, c.note ? 0.4 : 0.001], 20 * u);
   text(
     s,
