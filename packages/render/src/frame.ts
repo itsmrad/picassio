@@ -324,8 +324,12 @@ function leavesAt(doc: ProjectDoc, clip: ClipOf<"graphic">): number {
   const next = clips[clips.indexOf(clip) + 1];
   if (next && "transitionIn" in next && next.transitionIn && touches(doc, clip, next))
     return Number.POSITIVE_INFINITY;
-  return Math.max(graphicLengthMs(clip), clip.offsetMs + clip.durationMs);
+  return endOf(clip);
 }
+
+/** The end of the animation, or of the clip when that was pulled past it. */
+const endOf = (clip: ClipOf<"graphic">) =>
+  Math.max(graphicLengthMs(clip), clip.offsetMs + clip.durationMs);
 
 /**
  * Whether captions show at any time during a graphic. It looks at the whole animation, so the
@@ -334,7 +338,7 @@ function leavesAt(doc: ProjectDoc, clip: ClipOf<"graphic">): number {
  */
 function hasCaptions(doc: ProjectDoc, clip: ClipOf<"graphic">): boolean {
   const from = clip.startMs - clip.offsetMs;
-  const to = from + graphicLengthMs(clip);
+  const to = from + endOf(clip);
   return doc.tracks.some(
     (track) =>
       track.role === "captions" &&
