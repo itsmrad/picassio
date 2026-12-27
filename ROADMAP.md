@@ -7,9 +7,9 @@ What works is what is on `main` with a passing test. "In review" means built, no
 | Projects, history, undo per change, live updates between tabs | Works |
 | Upload with resume, private storage, share links | Works |
 | Metered AI calls with a spending limit | Works |
-| Import: previews, waveforms, clear errors | In review |
+| Import: previews, waveforms, clear errors | Works |
 | Drawing frames, captions, sound mix, the same in browser and server | Works |
-| Runs of many AI tasks with budgets, resume, redo | In review |
+| Runs of many AI tasks with budgets, resume, redo | Works |
 | API keys with scopes and limits | Works |
 | Pictures, video, voices, music from connected providers | In review |
 | Transcription on your own computer, no key | Being built |
