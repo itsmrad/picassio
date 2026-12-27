@@ -102,11 +102,14 @@ test("in a popover, Delete is left alone and undo still works", async ({ page })
 test("fields can be seen in a popover, and a wrong field shows the focus", async ({ page }) => {
   const look = (label: string, name: "backgroundColor" | "outlineWidth" | "outlineColor") =>
     page.getByLabel(label).evaluate((e, key) => getComputedStyle(e)[key], name);
-  await page.getByRole("button", { name: "Open popover" }).click();
+  const button = page.getByRole("button", { name: "Open popover" });
+  await button.click();
   expect(await look("In popover", "backgroundColor")).not.toBe(
     await look("A popover", "backgroundColor"),
   );
   await page.keyboard.press("Escape");
+  // Closing gives the focus back, which would take it from the field below.
+  await expect(button).toBeFocused();
   const before = await look("Wrong", "outlineColor");
   await page.getByLabel("Wrong").focus();
   expect(await look("Wrong", "outlineWidth")).toBe("2px");
