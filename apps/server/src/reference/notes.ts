@@ -159,6 +159,7 @@ const Run = RunSummary.extend({
   input: data.describe("What was asked for."),
   plan: data.nullable(),
   spentUsd: z.number(),
+  reviewSteps: z.array(z.string()).describe("Keys of the steps to read before you continue."),
   updatedAt: date,
   tasks: z.array(
     Task.extend({

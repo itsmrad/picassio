@@ -18,6 +18,8 @@ export interface SpendContext {
   runLimitUsd?: number;
   /** When this job dies or is cancelled, money still set aside is given back or counted. */
   jobId?: string;
+  /** Which run of the job this is. A run that lost the job to a later one is refused. */
+  workerId?: string | null;
 }
 
 export interface Reservation {
@@ -59,6 +61,7 @@ export class Spending {
             .where(eq(runs.id, context.runId))
             .for("share")
         : [];
+      if (context.jobId) await checkJob(tx, context.jobId, context.workerId);
       // One at a time, or two calls could each see room for only one of them.
       await tx.execute(sql`select pg_advisory_xact_lock(${LOCK})`);
       if (call.paidBy === "platform") {
@@ -162,6 +165,14 @@ export class Spending {
   async runTotal(runId: string, db: Database["db"] | Tx = this.database.db) {
     return total(db, eq(usage.runId, runId));
   }
+}
+
+/** A step may miss that it was stopped, and its run may already have started another in its place. */
+async function checkJob(tx: Tx, jobId: string, workerId?: string | null) {
+  const [job] = await tx.select().from(jobs).where(eq(jobs.id, jobId)).for("share");
+  const lost = workerId && job?.workerId !== workerId;
+  if (job?.status !== "running" || job.cancelRequested || lost)
+    throw new AppError(409, "stopped", "This step was stopped.");
 }
 
 /** Checked here too, so that no route or job can spend for a key that may not. */

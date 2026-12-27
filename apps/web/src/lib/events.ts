@@ -4,7 +4,7 @@ type Handlers = Record<string, (event: ServerEvent) => void>;
 
 interface Channel {
   source: EventSource;
-  listeners: Set<{ on: Handlers; onReconnect?: () => void }>;
+  listeners: Set<{ on: Handlers; onOpen?: () => void }>;
   /** Event types the source already forwards. */
   types: Set<string>;
   lastId: string;
@@ -15,16 +15,13 @@ const RETRY_MS = 3000;
 
 /**
  * Calls a handler for each event of its type, until the returned function is called. Missed events
- * arrive after a reconnect. `onReconnect` is for state that must be read again to be sure.
+ * arrive after a reconnect. `onOpen` is called whenever the connection opens, also the first time:
+ * what changed between reading something and listening sends no event, so read it again.
  */
-export function listen(
-  projectId: string | null,
-  on: Handlers,
-  onReconnect?: () => void,
-): () => void {
+export function listen(projectId: string | null, on: Handlers, onOpen?: () => void): () => void {
   const key = projectId ?? "";
   const channel = channels.get(key) ?? open(key);
-  const listener = { on, onReconnect };
+  const listener = { on, onOpen };
   channel.listeners.add(listener);
   for (const type of Object.keys(on)) forward(channel, type);
   return () => {
@@ -55,14 +52,11 @@ function connect(projectId: string, after: string) {
 
 function watch(channel: Channel, projectId: string) {
   const { source } = channel;
-  let lost = false;
   forward(channel, "hello");
-  source.onopen = () => {
-    if (lost) for (const listener of [...channel.listeners]) listener.onReconnect?.();
-    lost = false;
-  };
+  source.addEventListener("open", () => {
+    for (const listener of [...channel.listeners]) listener.onOpen?.();
+  });
   source.onerror = () => {
-    lost = true;
     // The browser retries a dropped connection, but gives up when a restarting server answers 502.
     if (source.readyState !== EventSource.CLOSED) return;
     channel.retry = setTimeout(() => {
@@ -70,13 +64,6 @@ function watch(channel: Channel, projectId: string) {
       channel.types.clear();
       channel.source = connect(projectId, channel.lastId);
       watch(channel, projectId);
-      channel.source.addEventListener(
-        "open",
-        () => {
-          for (const listener of [...channel.listeners]) listener.onReconnect?.();
-        },
-        { once: true },
-      );
       for (const type of types) forward(channel, type);
     }, RETRY_MS);
   };
