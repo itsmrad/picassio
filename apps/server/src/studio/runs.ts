@@ -254,6 +254,9 @@ export class Runs {
         .update(runTasks)
         .set({ status: "pending", jobId: null })
         .where(and(eq(runTasks.runId, runId), eq(runTasks.status, "started")));
+      // Here too, so that no step goes on paying if this server dies before it stops them below.
+      if (stopped.length)
+        await tx.update(jobRows).set({ cancelRequested: true }).where(inArray(jobRows.id, stopped));
       return {
         patch: {
           status: "cancelled",
