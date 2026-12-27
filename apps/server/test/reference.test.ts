@@ -97,6 +97,8 @@ test("real answers match what the reference says", async () => {
   await matches("GET /jobs/:id", `/jobs/${job.id}`);
   await matches("POST /jobs/:id/cancel", `/jobs/${job.id}/cancel`);
   await matches("POST /jobs/:id/retry", `/jobs/${job.id}/retry`);
+  await matches("GET /smart", `/smart?projectId=${id}`);
+  await matches("POST /smart/:name", "/smart/reframe", { projectId: id });
   await matches("POST /projects/:id/commits", `/projects/${id}/commits`, {
     label: "Say hello",
     ops: [

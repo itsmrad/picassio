@@ -9,8 +9,9 @@ import { type Example, effective, type Style } from "./style/service.ts";
  * the server. `reference/notes.ts` describes the same fields, and a test compares the two.
  */
 export function shownProject(project: Project) {
-  const { id, name, revision, doc, durationMs, coverAssetId, createdAt, updatedAt } = project;
-  return { id, name, revision, doc, durationMs, coverAssetId, createdAt, updatedAt };
+  const { id, ownerId, name, revision, doc, durationMs, coverAssetId } = project;
+  const { createdAt, updatedAt } = project;
+  return { id, ownerId, name, revision, doc, durationMs, coverAssetId, createdAt, updatedAt };
 }
 
 /** Without the document: whoever sent the edit has it, and it can be large. */

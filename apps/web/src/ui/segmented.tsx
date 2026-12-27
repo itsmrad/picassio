@@ -6,7 +6,7 @@ import { Tooltip } from "./tooltip.tsx";
 interface Props<T extends string> {
   /** null when the chosen things differ. */
   value: T | null;
-  onChange(value: T): void;
+  onChange(value: NoInfer<T>): void;
   /** With an `icon`, the label becomes a tooltip. */
   options: readonly { value: T; label: string; icon?: ReactNode; disabled?: boolean }[];
   label: string;
