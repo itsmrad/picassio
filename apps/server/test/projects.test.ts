@@ -164,6 +164,33 @@ test("an agent cannot overwrite a newer edit by hand, but can change other thing
   await expect(agent([change("clp_b", "By agent")])).resolves.toMatchObject({ revision: 3 });
 });
 
+test("an agent's edit is refused when clips have moved, come, or gone since it looked", async () => {
+  const byHand: [string, unknown][] = [
+    [
+      "moved",
+      { type: "clip.move", moves: [{ clipId: "clp_a", trackId: "trk_overlay", startMs: 500 }] },
+    ],
+    ["shortened", { type: "clip.trim", clipId: "clp_a", edge: "end", toMs: 500 }],
+    ["added", text("clp_c", 4000)],
+    ["removed", { type: "clip.remove", clipIds: ["clp_b"] }],
+    ["cut", { type: "range.delete", startMs: 0, endMs: 500 }],
+  ];
+  for (const [what, op] of byHand) {
+    const id = await newProject();
+    await commit(id, [text("clp_a", 0), text("clp_b", 2000)]);
+    expect([what, (await commit(id, [op])).status]).toEqual([what, 200]);
+    const title = server.services.projects.commit({
+      projectId: id,
+      ownerId: ana.userId,
+      ops: [text("clp_new", 8000)] as never,
+      label: "Add a title",
+      author: "agent",
+      baseRevision: 1,
+    });
+    await expect(title, what).rejects.toMatchObject({ code: "changed_meanwhile" });
+  }
+});
+
 test("edits sent at the same time all land, each with its own revision", async () => {
   const id = await newProject();
   const results = await Promise.all(
