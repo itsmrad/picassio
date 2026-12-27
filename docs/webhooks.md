@@ -34,6 +34,7 @@ curl -s -b cookies.txt $PICASSIO/api/webhooks \
   -d '{"url":"http://localhost:9000/","events":["export.finished","run.finished"]}' > hook.json
 export WEBHOOK_SECRET=$(jq -r .secret hook.json)
 node receiver.ts &
+sleep 3 # Wait until it listens: a test is sent only once.
 curl -s -b cookies.txt -X POST $PICASSIO/api/webhooks/$(jq -r .id hook.json)/test \
   -H 'Origin: http://localhost:5173'; echo
 ```

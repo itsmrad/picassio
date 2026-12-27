@@ -30,7 +30,7 @@ To add AI, copy `.env.example` to `.env.local` and fill in what you have.
 - [API keys and spending limits](docs/keys-and-limits.md)
 - [Your own server](docs/self-hosting.md) · [Backup and restore](docs/backup-and-restore.md) ·
   [Updating](docs/updating.md) · [Troubleshooting](docs/troubleshooting.md)
-- For programmers: [first API call](docs/api.md) · [Live events](docs/events.md) ·
+- For programmers: [first API call](docs/api.md) · [with fetch](docs/api-fetch.md) · [Live events](docs/events.md) ·
   [Webhooks](docs/webhooks.md) · [Limits and errors](docs/limits-and-errors.md)
 
 ## Work on it

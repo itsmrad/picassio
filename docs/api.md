@@ -1,6 +1,6 @@
 # Your first API call
 
-This page goes from nothing to an edited video project, with `curl` and then with `fetch`. You need a
+This page goes from nothing to an edited video project, with `curl` and then [with `fetch`](api-fetch.md). You need a
 [running Picassio](getting-started.md), `curl`, [`jq`](https://jqlang.org), and a short MP4 file named
 `holiday.mp4`. The full reference is at `/docs/api` on your server.
 
@@ -90,45 +90,4 @@ curl -s -X POST $API/projects/$PROJECT/redo -H "$AUTH" -H 'Content-Type: applica
 
 Open the project in the app to see it. The app cannot export a finished video file yet.
 
-## The same with fetch
-
-Save as `edit.ts` and run with `PROJECT=$PROJECT node edit.ts` (Node 24):
-
-```ts
-const API = "http://localhost:8787/api/v1";
-
-async function call(method: string, path: string, body?: object) {
-  const response = await fetch(API + path, {
-    method,
-    headers: {
-      authorization: `Bearer ${process.env.PICASSIO_KEY}`,
-      "content-type": "application/json",
-    },
-    body: body && JSON.stringify(body),
-  });
-  if (!response.ok) throw new Error(await response.text());
-  return response.json();
-}
-
-const project = await call("GET", `/projects/${process.env.PROJECT}`);
-const { revision } = await call("POST", `/projects/${project.id}/commits`, {
-  label: "New title",
-  baseRevision: project.revision,
-  ops: [{ type: "clip.update", clipId: "clip_2", patch: { text: "Hello from fetch" } }],
-});
-console.log({ project: project.name, revision });
-```
-
-```
-{ project: 'My first video', revision: 4 }
-```
-
-For the whole job with `fetch`, upload included, run
-[quickstart.ts](../apps/server/src/reference/quickstart.ts):
-
-```
-$ node quickstart.ts holiday.mp4
-{ project: 'prj_jifw9i2mgc5h', revision: 1 }
-```
-
-Next: [live events](events.md), [webhooks](webhooks.md), [limits and errors](limits-and-errors.md).
+Next: [the same with fetch](api-fetch.md).

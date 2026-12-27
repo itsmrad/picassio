@@ -24,19 +24,17 @@ If `ffmpeg` is `true`, the file itself may be damaged. Try playing it in another
 
 ## `listen EADDRINUSE: address already in use`
 
-Another program, often an older Picassio, uses the port. Stop it, or use another port. For
-`npm run dev`, put both lines in `.env.local`:
+Another program, often an older Picassio, uses the port. Stop it, or choose another port:
 
-```
-PORT=8800
-API_URL=http://localhost:8800
+```sh
+PORT=8800 API_URL=http://localhost:8800 npm run dev
 ```
 
 With Docker Compose, set `WEB_PORT` and `APP_URL` in `.env`.
 
 ## Signing in does not work
 
-Open the page at exactly the address in `APP_URL` (default http://localhost:5173 with `npm run dev`,
+If you see **Invalid origin**, open the page at exactly the address in `APP_URL` (default http://localhost:5173 with `npm run dev`,
 http://localhost:8787 with Docker). `127.0.0.1` is not the same as `localhost`. There is no password
 reset yet.
 
