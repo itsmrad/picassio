@@ -1,0 +1,110 @@
+import { CaptionClip, CaptionStyle, type ClipOf, newId, type ProjectDoc } from "@picassio/core";
+import { z } from "zod";
+import type { SpokenWord } from "./speech.ts";
+
+/** Groups words into cues that never run over a pause, a sentence end, or a cut. */
+export function captionCues(words: SpokenWord[], wordsPerCue: number): ClipOf<"caption">[] {
+  const groups: SpokenWord[][] = [];
+  for (const word of words) {
+    const group = groups.at(-1);
+    const last = group?.at(-1);
+    const joins =
+      group &&
+      last &&
+      group.length < wordsPerCue &&
+      word.startMs - last.endMs < 400 &&
+      !/[.?!।]$/.test(last.text);
+    if (joins) group.push(word);
+    else groups.push([word]);
+  }
+  let free = 0;
+  return groups.flatMap((group, i) => {
+    const startMs = Math.max(free, group[0]!.startMs);
+    const spokenUntil = Math.max(startMs + 1, group.at(-1)!.endMs);
+    const nextStart = groups[i + 1]?.[0]?.startMs ?? Number.POSITIVE_INFINITY;
+    // Stay up a moment after the last word, so short words can be read.
+    const endMs = Math.max(spokenUntil, Math.min(nextStart, spokenUntil + 250));
+    free = endMs;
+    return CaptionClip.parse({
+      type: "caption",
+      id: newId("clip"),
+      startMs,
+      durationMs: endMs - startMs,
+      words: group.map((w) => ({
+        text: w.text.slice(0, 80),
+        startMs: Math.max(0, w.startMs - startMs),
+        endMs: Math.max(1, w.endMs - startMs),
+      })),
+    });
+  });
+}
+
+/** Caption clips back to timed words, for regrouping without losing corrected spelling. */
+export const captionWords = (doc: ProjectDoc, trackId: string): SpokenWord[] =>
+  (doc.tracks.find((t) => t.id === trackId)?.clips ?? []).flatMap((clip) =>
+    clip.type === "caption"
+      ? clip.words.map((w) => ({
+          text: w.text,
+          startMs: clip.startMs + w.startMs,
+          endMs: clip.startMs + w.endMs,
+          clipId: clip.id,
+        }))
+      : [],
+  );
+
+export const CaptionLook = z.enum(["classic", "bold", "box", "karaoke", "pop", "clean"]);
+export type CaptionLook = z.infer<typeof CaptionLook>;
+
+const LOOKS: Record<CaptionLook, z.input<typeof CaptionStyle>> = {
+  classic: {},
+  bold: {
+    text: { size: 0.055, weight: 900, uppercase: true, stroke: { color: "#000000", width: 0.12 } },
+    highlight: "color",
+    wordsPerCue: 3,
+  },
+  box: {
+    text: {
+      size: 0.042,
+      weight: 700,
+      background: { color: "#000000cc", padding: 0.35, radius: 0.25 },
+    },
+    highlight: "none",
+    wordsPerCue: 6,
+  },
+  karaoke: {
+    text: { size: 0.05, weight: 800, stroke: { color: "#000000", width: 0.08 } },
+    highlight: "karaoke",
+    wordsPerCue: 5,
+  },
+  pop: {
+    text: { size: 0.06, weight: 900, uppercase: true, stroke: { color: "#000000", width: 0.12 } },
+    highlight: "pop",
+    wordsPerCue: 2,
+  },
+  clean: { text: { size: 0.04, weight: 600, shadow: true }, highlight: "none", wordsPerCue: 6 },
+};
+
+/** A look at the size and place that suit the shape of the picture. */
+export function captionLook(doc: ProjectDoc, look: CaptionLook): CaptionStyle {
+  const style = CaptionStyle.parse(LOOKS[look]);
+  if (!isTall(doc.canvas)) return style;
+  return { ...style, ...tallCaptions(style) };
+}
+
+export const isTall = (canvas: { width: number; height: number }) =>
+  canvas.height > canvas.width * 1.3;
+
+/** On a phone, buttons and descriptions cover the bottom third and the right edge. */
+export const SAFE = { top: 0.15, bottom: 0.65, left: 0.08, right: 0.82 };
+
+export function tallCaptions(style: CaptionStyle): Partial<CaptionStyle> {
+  return {
+    y: Math.min(style.y, SAFE.bottom - 0.03),
+    wordsPerCue: Math.min(style.wordsPerCue, 4),
+    text: {
+      ...style.text,
+      size: Math.max(0.03, Math.round(style.text.size * 0.75 * 1000) / 1000),
+      maxWidth: Math.min(style.text.maxWidth, 2 * (SAFE.right - 0.5)),
+    },
+  };
+}
