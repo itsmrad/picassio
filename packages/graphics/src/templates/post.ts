@@ -6,7 +6,7 @@ import { icon } from "../icons.ts";
 import { photo } from "../photos.ts";
 import { circle, panel, roundRect } from "../shapes.ts";
 import { inset, type Stage } from "../stage.ts";
-import { photoId, readingMs, template, words } from "../template.ts";
+import { initial, photoId, readingMs, template, words } from "../template.ts";
 import { layout, text } from "../text.ts";
 
 const Content = z.strictObject({
@@ -94,7 +94,7 @@ function draw(s: Stage, c: Content) {
   const quiet = { at: 0, enter: "none" } as const;
   text(
     s,
-    [...c.name][0]!.toUpperCase(),
+    initial(c.name),
     { x, y, w: r * 2, h: r * 2 },
     {
       role: "heading",

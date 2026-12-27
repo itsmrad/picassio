@@ -73,13 +73,17 @@ function wipe(s: Stage, c: Content) {
   const zoom: [number, number] = [1.02, 1.1];
   fillBox(ctx, frame, colors.surface);
   photo(s, s.image(c.before.image), frame, { zoom, focus: c.before.focus });
-  const from = Math.min(Math.max(1000, change(s)), s.durationMs - 1400);
-  const p = EASE.inOut(clamp01((s.realMs - from) / 1500));
-  // It rests a moment short of the end, where both halves can be compared.
+  // The second photo fills the frame for at least the last second, however short the clip is.
+  const end = s.durationMs - 1000;
+  const from = Math.max(0, Math.min(Math.max(1000, change(s)), end - 1200));
+  const room = Math.max(1, end - from);
+  const first = Math.min(1500, room * 0.45);
+  const second = Math.min(900, room * 0.3);
+  const pause = Math.min(Math.max(300, (s.durationMs - from) * 0.25), room - first - second);
+  const p = EASE.inOut(clamp01((s.realMs - from) / first));
+  // It rests half way, where both can be compared.
   const rest = lerp(0, 0.5, p);
-  const finish = EASE.inOut(
-    clamp01((s.realMs - from - 1500 - Math.max(300, (s.durationMs - from) * 0.25)) / 900),
-  );
+  const finish = EASE.inOut(clamp01((s.realMs - from - first - pause) / second));
   const x = s.w * lerp(rest, 1.02, finish);
   if (x > 0) {
     ctx.save();
@@ -92,7 +96,7 @@ function wipe(s: Stage, c: Content) {
   }
   const row = { ...safe, y: safe.y + safe.h - 110 * u, h: 110 * u };
   if (finish < 0.6) tag(s, c.before.label, row, "right", s.after(250), false);
-  if (p > 0.55) tag(s, c.after.label, row, "left", from + 850, true);
+  if (p > 0.55) tag(s, c.after.label, row, "left", from + first * 0.57, true);
   if (p > 0 && x < s.w) {
     line(
       s,

@@ -23,6 +23,10 @@ const Content = z.strictObject({
     .describe("places on the photo: 0,0 is the top left, 1,1 the bottom right"),
 });
 
+const WHOLE: Crop = { zoom: 1.02 };
+/** How close the camera goes to one mark. */
+const CLOSE = 1.75;
+
 export const callouts = template({
   id: "callouts",
   title: "Callouts",
@@ -43,19 +47,26 @@ export const callouts = template({
   idealMs: (c) => Math.max(1500 + 2400 * c.marks.length, readingMs(c)),
   items: (c) => c.marks,
   draw(s, c) {
-    const { ctx, u, safe, colors } = s;
+    const { ctx, u, colors } = s;
     const count = c.marks.length;
     const frame = { x: 0, y: 0, w: s.w, h: s.h };
     const picture = s.image(c.image);
-    const tour = s.variant === "tour";
+    const stand = picture ?? { source: ctx.canvas, width: 4, height: 3 };
+    // The whole photo may not fit this frame. Then the camera goes to each mark instead.
+    const cut = (mark: Point) => {
+      const spot = spotIn(stand, frame, WHOLE, mark);
+      const edge = 30 * u;
+      return spot.x < edge || spot.y < edge || spot.x > s.w - edge || spot.y > s.h - edge;
+    };
+    const tour = s.variant === "tour" || c.marks.some(cut);
     // Every part gets the same time, the last one too.
     const start = (i: number) => s.beat(i, count + 1, 700);
-    let crop: Crop = { zoom: 1.02 };
+    let crop = WHOLE;
     if (tour)
       c.marks.forEach((mark, i) => {
         const p = EASE.inOut(clamp01((s.realMs - start(i) + 500) / 1000));
         crop = {
-          zoom: lerp(crop.zoom!, 1.75, p),
+          zoom: lerp(crop.zoom!, CLOSE, p),
           focusX: lerp(crop.focusX ?? 0.5, mark.x, p),
           focusY: lerp(crop.focusY ?? 0.5, mark.y, p),
         };
@@ -63,18 +74,17 @@ export const callouts = template({
     fillBox(ctx, frame, colors.surface);
     if (picture) coverImage(ctx, picture, frame, crop);
     else photo(s, null, frame);
-    const stand = picture ?? { source: ctx.canvas, width: 4, height: 3 };
     const now = c.marks.findLastIndex((_, i) => s.t >= start(i));
     const taken: Box[] = [];
     c.marks.forEach((mark, i) => {
       const at = start(i);
-      const spot = spotIn(stand, frame, crop, mark);
-      const here = {
-        x: Math.max(safe.x, Math.min(safe.x + safe.w, spot.x)),
-        y: Math.max(safe.y, Math.min(safe.y + safe.h, spot.y)),
-      };
-      const label = place(s, mark.text, here, taken);
-      taken.push(label.plate);
+      const here = spotIn(stand, frame, crop, mark);
+      // The label waits where it fits once the camera rests, and does not follow it.
+      const rest = tour
+        ? spotIn(stand, frame, { zoom: CLOSE, focusX: mark.x, focusY: mark.y }, mark)
+        : here;
+      const label = place(s, mark.text, rest, taken);
+      if (!tour) taken.push(label.plate);
       if (s.t < at || (tour && i !== now)) return;
       const p = s.arrive(at, 480);
       // The others step back while one is talked about, and return for a final look.

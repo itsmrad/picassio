@@ -1,10 +1,10 @@
 import { z } from "zod";
 import { backdrop } from "../art.ts";
 import { alpha, mix } from "../color.ts";
-import { clamp01, EASE } from "../ease.ts";
+import { EASE } from "../ease.ts";
 import { circle, fillBox, roundRect } from "../shapes.ts";
-import { type Box, type Stage, split } from "../stage.ts";
-import { cue, readingMs, template, words } from "../template.ts";
+import type { Box, Stage } from "../stage.ts";
+import { cue, initial, readingMs, template, words } from "../template.ts";
 import { drawLayout, layout, text } from "../text.ts";
 
 const Content = z.strictObject({
@@ -20,7 +20,7 @@ export const chat = template({
   id: "chat",
   title: "Chat",
   useFor: "A conversation in messages, for stories, jokes, and true events told in texts.",
-  variants: { phone: "on a phone", open: "large bubbles without a phone" },
+  variants: { phone: "on a phone" },
   content: Content,
   example: {
     name: "Grandma",
@@ -34,10 +34,7 @@ export const chat = template({
   minMs: 2600,
   idealMs: (c) => Math.max(4000, readingMs(c) + 500 * c.messages.length),
   items: (c) => c.messages,
-  draw(s, c) {
-    if (s.variant === "open") open(s, c);
-    else phone(s, c);
-  },
+  draw: phone,
 });
 
 function phone(s: Stage, c: Content) {
@@ -81,12 +78,12 @@ function phone(s: Stage, c: Content) {
   ctx.fillStyle = colors.accent;
   circle(ctx, glass.x + 92 * u, glass.y + bar * 0.55, 42 * u);
   ctx.fill();
-  const initial = { x: glass.x + 50 * u, y: glass.y + bar * 0.55 - 42 * u, w: 84 * u, h: 84 * u };
+  const face = { x: glass.x + 50 * u, y: glass.y + bar * 0.55 - 42 * u, w: 84 * u, h: 84 * u };
   const quiet = { at: 0, enter: "none", prop: true } as const;
   text(
     s,
-    [...c.name][0]!.toUpperCase(),
-    initial,
+    initial(c.name),
+    face,
     {
       role: "heading",
       max: 48,
@@ -109,22 +106,8 @@ function phone(s: Stage, c: Content) {
   ctx.restore();
 }
 
-function open(s: Stage, c: Content) {
-  backdrop(s, "plain");
-  const { safe, u, colors } = s;
-  const [head, body] = split(safe, "rows", [0.11, 1], 20 * u);
-  text(
-    s,
-    c.name,
-    head!,
-    { role: "heading", max: 54, maxLines: 1, valign: "middle", color: colors.muted },
-    { at: 40, enter: "fade" },
-  );
-  messages(s, c, body!, s.pick(72, 62, 56), colors.bg, true);
-}
-
 /** Bubbles rise from below as they are sent, and push the older ones up and out. */
-function messages(s: Stage, c: Content, room: Box, size: number, page: string, centred = false) {
+function messages(s: Stage, c: Content, room: Box, size: number, page: string) {
   const { u, ctx, colors, theme } = s;
   const count = c.messages.length;
   const pad = 30 * u;
@@ -149,9 +132,8 @@ function messages(s: Stage, c: Content, room: Box, size: number, page: string, c
     );
     return { mine, fill, l, w: l.box.w + pad * 2, h: l.box.h + pad * 1.3 };
   });
-  // What scrolls this far up is behind the bar of the phone. Without a phone it fades away.
+  // What scrolls this far up is behind the bar of the phone.
   const gone = room.y - 100 * u;
-  const fade = (top: number) => (centred ? clamp01(1 + (top - room.y) / (80 * u)) : 1);
   // The other person is seen typing before each answer.
   const typing = (i: number) => (c.messages[i]!.from === "them" ? Math.min(700, i ? 700 : 250) : 0);
   let filled = 0;
@@ -159,16 +141,13 @@ function messages(s: Stage, c: Content, room: Box, size: number, page: string, c
     const at = s.beat(i, count, 500);
     filled += (bubble.h + gap) * EASE.soft(s.progress(at - typing(i), 320));
   });
-  // Without a phone around them, the messages take up the middle of the frame.
-  const whole = bubbles.reduce((sum, bubble) => sum + bubble.h + gap, -gap);
-  const spare = centred ? Math.max(0, room.h - whole) / 2 : 0;
-  let y = room.y + spare + Math.min(0, room.h - spare - filled);
+  let y = room.y + Math.min(0, room.h - filled);
   bubbles.forEach(({ mine, fill, l, w, h }, i) => {
     const at = s.beat(i, count, 500);
     const from = at - typing(i);
     const here = y;
     y += (h + gap) * EASE.soft(s.progress(from, 320));
-    if (s.t < from || here + h < gone || !fade(here)) return;
+    if (s.t < from || here + h < gone) return;
     const waiting = s.t < at;
     const p = s.arrive(waiting ? from : at, 380);
     const width = waiting ? 150 * u : w;
@@ -180,7 +159,7 @@ function messages(s: Stage, c: Content, room: Box, size: number, page: string, c
     ctx.translate(cornerX, here + height);
     ctx.scale(0.6 + 0.4 * p, 0.6 + 0.4 * p);
     ctx.translate(-cornerX, -here - height);
-    ctx.globalAlpha = Math.min(1, p * 2) * fade(here);
+    ctx.globalAlpha *= Math.min(1, p * 2);
     ctx.beginPath();
     ctx.roundRect(x, here, width, height, [
       radius,
@@ -199,7 +178,8 @@ function messages(s: Stage, c: Content, room: Box, size: number, page: string, c
       }
     else {
       const visible = here > room.y - 10 * u && here + h < room.y + room.h + 10 * u;
-      const dx = x + pad;
+      // Arabic starts at the right of the room it was measured in.
+      const dx = x + pad - l.box.x;
       const dy = here + pad * 0.65;
       // Lines that are gone are not drawn, and the rest of that bubble no longer counts as text.
       const cut = Math.max(0, Math.ceil((gone - dy) / l.lineHeight));

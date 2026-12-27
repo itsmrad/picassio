@@ -12,7 +12,12 @@ export interface Move {
   /** Slides across the picture, from -1 to 1. */
   pan?: number;
   fromMs?: number;
+  /** It moves no further after this. */
+  untilMs?: number;
 }
+
+/** How long a print takes to land. */
+export const PRINT_MS = 620;
 
 /** A picture that fills a box and moves slowly for as long as it is shown. */
 export function photo(s: Stage, picture: Picture | null, box: Box, move: Move = {}) {
@@ -25,7 +30,7 @@ export function photo(s: Stage, picture: Picture | null, box: Box, move: Move = 
     return;
   }
   const start = move.fromMs ?? 0;
-  const p = clamp01((s.realMs - start) / Math.max(1, s.durationMs - start));
+  const p = clamp01((s.realMs - start) / Math.max(1, (move.untilMs ?? s.durationMs) - start));
   const [from, to] = move.zoom ?? [1.04, 1.16];
   const focus = move.focus ?? { x: 0.5, y: 0.5 };
   coverImage(ctx, picture, box, {
@@ -42,7 +47,7 @@ export function photoPrint(
   room: Box,
   { at = 0, tilt = 0, move = {} as Move, edge = 0.03 } = {},
 ) {
-  const p = s.arrive(at, 620);
+  const p = s.arrive(at, PRINT_MS);
   if (p <= 0) return;
   const { ctx, u, theme, colors } = s;
   const short = Math.min(room.w, room.h);
@@ -59,7 +64,7 @@ export function photoPrint(
   ctx.translate(room.x + room.w / 2, room.y + room.h / 2 + (1 - p) * 120 * u);
   ctx.rotate(((tilt + (1 - p) * 7) * Math.PI) / 180);
   ctx.scale(0.86 + 0.14 * p, 0.86 + 0.14 * p);
-  ctx.globalAlpha = EASE.soft(clamp01(p * 2));
+  ctx.globalAlpha *= EASE.soft(clamp01(p * 2));
   const radius = Math.min(theme.shape.radius, 22) * u;
   const drop = 14 * u;
   fillBox(ctx, { ...box, x: box.x + drop, y: box.y + drop }, alpha(colors.ink, 0.22), radius);

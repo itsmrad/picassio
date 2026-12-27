@@ -84,18 +84,18 @@ function full(s: Stage, c: Content) {
   const width = safe.w * s.pick(0.62, 1, 1) - pad * 2;
   const bottom = safe.y + safe.h;
   const note = c.note
-    ? layout(
-        s,
-        c.note,
-        { x: safe.x + pad, y: 0, w: width, h: 190 * u },
-        { role: "body", max: 46, maxLines: 3, on: colors.surface },
-      )
+    ? layout(s, c.note, s.along({ x: safe.x + pad, y: 0, w: width, h: 190 * u }), {
+        role: "body",
+        max: 46,
+        maxLines: 3,
+        on: colors.surface,
+      })
     : null;
   const title = c.title
     ? layout(
         s,
         c.title,
-        { x: safe.x + pad, y: 0, w: width, h: s.pick(300, 380, 260) * u },
+        s.along({ x: safe.x + pad, y: 0, w: width, h: s.pick(300, 380, 260) * u }),
         {
           role: "title",
           max: s.pick(104, 104, 88),
@@ -111,8 +111,9 @@ function full(s: Stage, c: Content) {
   const strip = (l: NonNullable<typeof note>, fill: string, at: number) => {
     const h = l.box.h + pad * 1.2;
     y -= h;
-    const box = { x: safe.x, y, w: l.box.w + pad * 2, h };
-    fillBox(ctx, { ...box, w: box.w * s.grow(at, 460) }, fill);
+    const box = { x: l.box.x - pad, y, w: l.box.w + pad * 2, h };
+    const w = box.w * s.grow(at, 460);
+    fillBox(ctx, { ...box, x: s.rtl ? box.x + box.w - w : box.x, w }, fill);
     const move = y + pad * 0.6 - l.box.y;
     drawLayout(
       s,

@@ -9,23 +9,38 @@ import { type Box, type Stage, split } from "../stage.ts";
 import { cue, template, words } from "../template.ts";
 import { text } from "../text.ts";
 
-const Content = z.strictObject({
-  title: words(40).optional().describe("a file name, or what it shows"),
-  lines: z.array(z.string().max(64)).min(1).max(12),
-  notes: z
-    .array(
-      z.strictObject({
-        from: z.number().int().min(1).max(12),
-        to: z.number().int().min(1).max(12).optional(),
-        text: words(60),
-        cue,
-      }),
-    )
-    .max(4)
-    .optional()
-    .describe("explains lines, counted from 1"),
-});
+const Content = z
+  .strictObject({
+    title: words(40).optional().describe("a file name, or what it shows"),
+    lines: z
+      .array(z.string().max(64))
+      .min(1)
+      .max(12)
+      .describe('on a command line, start each command with "$ ". Other lines are its output'),
+    notes: z
+      .array(
+        z.strictObject({
+          from: z.number().int().min(1).max(12),
+          to: z.number().int().min(1).max(12).optional(),
+          text: words(60),
+          cue,
+        }),
+      )
+      .max(4)
+      .optional()
+      .describe("explains lines, counted from 1"),
+  })
+  .refine(
+    (c) => (c.notes ?? []).every(({ from, to = from }) => from <= to && to <= c.lines.length),
+    {
+      path: ["notes"],
+      error:
+        "a note points at lines that are not there. Count the lines from 1, and give `from` before `to`",
+    },
+  );
 type Content = z.infer<typeof Content>;
+
+const isCommand = (line: string) => line.startsWith("$ ");
 
 export const code = template({
   id: "code",
@@ -51,11 +66,12 @@ export const code = template({
   minMs: 2600,
   idealMs: (c) => Math.max(4500, 900 + 450 * c.lines.length + 2200 * (c.notes?.length ?? 0)),
   items: (c) => c.notes ?? [],
+  suits: (c) => (c.lines.some(isCommand) ? ["terminal"] : ["editor"]),
   draw,
 });
 
 const TOKEN =
-  /(\/\/.*|#(?!\w*[;{]).*|--\s.*)|("[^"]*"?|'[^']*'?|`[^`]*`?)|\b(\d[\d._]*)\b|\b(abstract|and|as|async|await|break|case|catch|class|const|continue|def|default|do|elif|else|enum|except|export|extends|false|finally|fn|for|from|func|function|if|implements|import|in|interface|is|lambda|let|match|new|nil|None|not|null|or|package|pass|private|public|raise|return|select|self|SELECT|FROM|WHERE|static|struct|super|switch|this|throw|true|True|False|try|type|undefined|use|var|void|while|with|yield)\b/g;
+  /(\/\/.*|#(?!\w*[;{]).*|(?<=^|\s)--\s.*)|("[^"]*"?|'[^']*'?|`[^`]*`?)|\b(\d[\d._]*)\b|\b(abstract|and|as|async|await|break|case|catch|class|const|continue|def|default|do|elif|else|enum|except|export|extends|false|finally|fn|for|from|func|function|if|implements|import|in|interface|is|lambda|let|match|new|nil|None|not|null|or|package|pass|private|public|raise|return|select|self|SELECT|FROM|WHERE|static|struct|super|switch|this|throw|true|True|False|try|type|undefined|use|var|void|while|with|yield)\b/g;
 const KINDS = ["comment", "string", "number", "keyword"] as const;
 type Kind = (typeof KINDS)[number] | "plain";
 
@@ -73,10 +89,14 @@ export function tokens(line: string): { text: string; kind: Kind }[] {
 }
 
 function draw(s: Stage, c: Content) {
-  backdrop(s, "plain");
   const { u, safe, ctx } = s;
   const notes = c.notes ?? [];
   const wide = s.shape === "wide";
+  // Lines of code are wide and low, so a tall frame has room for artwork under them.
+  backdrop(
+    s,
+    s.shape === "tall" ? { x: s.w * 0.1, y: s.h * 0.72, w: s.w * 0.8, h: s.h * 0.28 } : "plain",
+  );
   const [window, side] = notes.length
     ? wide
       ? split(safe, "columns", [2.3, 1], 60 * u)
@@ -90,12 +110,18 @@ function draw(s: Stage, c: Content) {
   const pad = 44 * u;
   const lines = c.lines.map((line) => drawableText(line.replaceAll("\t", "  ")));
   const rows = lines.length;
-  const longest = Math.max(24, ...lines.map((line) => characters(line).length));
-  ctx.font = cssFont("a", s.theme.fonts.mono.family, 500, 100);
-  const advance = ctx.measureText("0").width / 100;
+  ctx.save();
+  // Measured, because an emoji or a Chinese character is wider than a letter.
+  const widest = Math.max(
+    ...["0".repeat(24), ...lines].map((line) => {
+      ctx.font = cssFont(line || "a", s.theme.fonts.mono.family, 500, 100);
+      return ctx.measureText(line).width / 100;
+    }),
+  );
+  ctx.restore();
   const size = Math.min(
     s.pick(54, 46, 44) * u,
-    (window!.w - pad * 2 - 60 * u) / (longest * advance),
+    (window!.w - pad * 2 - 60 * u) / widest,
     (window!.h - bar - pad * 1.6) / (rows * 1.55),
   );
   // Code is typed letter by letter, outside the text engine, so lint hears about small code here.
@@ -115,7 +141,9 @@ function draw(s: Stage, c: Content) {
       prop: false,
     });
   }
-  const gap = size * 1.55;
+  // Lines spread out where there is height to spare.
+  const spread = (window!.h - bar - pad * 1.6) / (rows * size);
+  const gap = size * Math.max(1.55, Math.min(s.pick(1.75, 2.3, 1.9), spread));
   const height = bar + pad * 1.6 + gap * rows;
   const box: Box = {
     ...window!,
@@ -123,7 +151,7 @@ function draw(s: Stage, c: Content) {
     h: height,
   };
   ctx.save();
-  ctx.globalAlpha = clamp01(p * 2);
+  ctx.globalAlpha *= clamp01(p * 2);
   const radius = Math.min(s.theme.shape.radius, 26) * u;
   fillBox(ctx, { ...box, x: box.x + 16 * u, y: box.y + 18 * u }, alpha(s.colors.ink, 0.2), radius);
   fillBox(ctx, box, colors.bg, radius);
@@ -166,8 +194,8 @@ function draw(s: Stage, c: Content) {
   const spotlight = note ? s.grow(noteAt, 360) : 0;
   const top = box.y + bar + pad * 0.8;
   if (note) {
-    const [from, to] = range(note, rows);
-    const previous = now > 0 ? range(notes[now - 1]!, rows) : [from, to];
+    const [from, to] = range(note);
+    const previous = now > 0 ? range(notes[now - 1]!) : [from, to];
     const slide = EASE.inOut(s.progress(noteAt - 100, 420));
     const a = lerp(previous[0]!, from, slide);
     const b = lerp(previous[1]!, to, slide);
@@ -184,7 +212,15 @@ function draw(s: Stage, c: Content) {
     keyword: on,
   };
   const terminal = s.variant === "terminal";
-  const left = box.x + pad + (terminal ? size * advance * 2 : 0);
+  const left = box.x + pad;
+  const pieces = (line: string): { text: string; kind: Kind }[] => {
+    if (!terminal) return tokens(line);
+    if (!isCommand(line)) return [{ text: line, kind: "comment" }];
+    return [
+      { text: "$ ", kind: "keyword" },
+      { text: line.slice(2), kind: "plain" },
+    ];
+  };
   lines.forEach((line, i) => {
     const at = start + i * each;
     if (s.t < at) return;
@@ -192,19 +228,15 @@ function draw(s: Stage, c: Content) {
     const length = characters(line).length;
     const shown = Math.ceil(length * typed);
     const baseline = top + i * gap + gap * 0.5 + size * 0.34;
-    const [from, to] = note ? range(note, rows) : [0, rows];
+    const [from, to] = note ? range(note) : [0, rows];
     const dim = note && (i < from || i > to) ? 1 - 0.5 * spotlight : 1;
     ctx.save();
     ctx.font = cssFont(line || "a", s.theme.fonts.mono.family, 500, size);
     ctx.textAlign = "left";
     ctx.textBaseline = "alphabetic";
-    if (terminal && line && !line.startsWith(" ")) {
-      ctx.fillStyle = alpha(on, dim);
-      ctx.fillText("$", box.x + pad, baseline);
-    }
     let x = left;
     let room = shown;
-    for (const token of terminal ? [{ text: line, kind: "plain" as Kind }] : tokens(line)) {
+    for (const token of pieces(line)) {
       if (room <= 0) break;
       const letters = characters(token.text);
       const part = letters.slice(0, room).join("");
@@ -223,10 +255,13 @@ function draw(s: Stage, c: Content) {
     text(
       s,
       note.text,
-      side,
+      // It follows the window, however few lines that has.
+      wide
+        ? side
+        : { ...side, y: box.y + box.h + 56 * u, h: side.y + side.h - box.y - box.h - 56 * u },
       {
         role: "title",
-        max: s.pick(84, 84, 64),
+        max: s.pick(84, 108, 72),
         min: 40,
         maxLines: 5,
         valign: wide ? "middle" : "top",
@@ -235,8 +270,5 @@ function draw(s: Stage, c: Content) {
     );
 }
 
-/** First and last line of a note, counted from 0 and kept inside the code. */
-function range(note: { from: number; to?: number }, rows: number): [number, number] {
-  const from = Math.min(rows, note.from) - 1;
-  return [from, Math.max(from, Math.min(rows, note.to ?? note.from) - 1)];
-}
+/** First and last line of a note, counted from 0. */
+const range = ({ from, to = from }: { from: number; to?: number }) => [from - 1, to - 1] as const;

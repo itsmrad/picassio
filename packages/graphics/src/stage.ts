@@ -221,6 +221,11 @@ export class Stage {
     return Object.assign(Object.create(this), { ground, colors: paletteFor(this.theme, ground) });
   }
 
+  /** The same frame, drawn on another canvas. */
+  onto(ctx: CanvasRenderingContext2D): Stage {
+    return Object.assign(Object.create(this), { ctx });
+  }
+
   /** The mirror image of a box, for words that are read from right to left. */
   along(box: Box): Box {
     return this.rtl ? { ...box, x: this.w - box.x - box.w } : box;

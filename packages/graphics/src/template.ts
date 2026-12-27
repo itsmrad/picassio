@@ -72,6 +72,10 @@ export const photoId = z.string().min(1).max(200).describe("photo id");
 /** A place on a photo: 0 is left or top, 1 is right or bottom. */
 export const Spot = z.strictObject({ x: z.number().min(0).max(1), y: z.number().min(0).max(1) });
 
+/** The letter that stands for someone without a picture. */
+export const initial = (name: string): string =>
+  (/[\p{L}\p{N}]\p{M}*/u.exec(name)?.[0] ?? [...name.replaceAll("*", "")][0]!).toUpperCase();
+
 /** Time to read everything in some content, at a calm pace. */
 export function readingMs(content: unknown): number {
   let count = 0;
