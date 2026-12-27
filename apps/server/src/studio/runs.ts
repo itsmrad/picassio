@@ -16,10 +16,11 @@ import type { Logger } from "pino";
 import { currentKeyId } from "../access/current.ts";
 import type { SpendContext, Spending } from "../ai/spending.ts";
 import type { Database, Tx } from "../db/client.ts";
+import { olderThan, PAGE } from "../db/page.ts";
 import { jobs as jobRows, projects, runs, runTasks } from "../db/schema.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { Events } from "../events.ts";
-import { type JobContext, type Jobs, PermanentError } from "../jobs/queue.ts";
+import { type Job, type JobContext, type Jobs, PermanentError } from "../jobs/queue.ts";
 
 /**
  * Runs a graph of tasks on the job queue. The queue retries a task, moves it when a worker dies,
@@ -77,6 +78,7 @@ const SAVE_TRIES = 6;
 const MAX_RESULT_BYTES = 1_000_000;
 
 export class Runs {
+  private readonly finishListeners: ((run: Run, tx: Tx) => Promise<void>)[] = [];
   private readonly handlers = new Map<string, { handler: TaskHandler; heavy: boolean }>();
   private readonly deps: {
     database: Database;
@@ -90,13 +92,18 @@ export class Runs {
   constructor(deps: Runs["deps"]) {
     this.deps = deps;
     const work = (ctx: JobContext) => this.work(ctx);
-    const stopped = (job: { id: string }) => this.settle(job.id);
+    const stopped = (job: Job) => this.settle(job);
     deps.jobs.handle(WAITING, work, { waits: true, stopped });
     deps.jobs.handle(HEAVY, work, { stopped });
   }
 
   private get db() {
     return this.deps.database.db;
+  }
+
+  /** Called when a run succeeds or fails, in the transaction that ends it. */
+  onFinish(listener: (run: Run, tx: Tx) => Promise<void>) {
+    this.finishListeners.push(listener);
   }
 
   handle(kind: string, handler: TaskHandler, { heavy = false } = {}) {
@@ -107,13 +114,13 @@ export class Runs {
   start() {
     const sweep = async () => {
       const lost = await this.db
-        .select({ id: jobRows.id })
+        .select({ id: jobRows.id, status: jobRows.status, error: jobRows.error })
         .from(runTasks)
         .innerJoin(jobRows, eq(jobRows.id, runTasks.jobId))
         .where(
           and(eq(runTasks.status, "started"), inArray(jobRows.status, ["failed", "cancelled"])),
         );
-      for (const { id } of lost) await this.settle(id);
+      for (const job of lost) await this.settle(job);
       await this.deps.spending.closeJobs();
     };
     void sweep().catch(this.warn);
@@ -212,7 +219,8 @@ export class Runs {
     return task;
   }
 
-  list(ownerId: string, projectId: string) {
+  /** Newest first. */
+  list(ownerId: string, projectId: string, before?: string) {
     return this.db
       .select({
         id: runs.id,
@@ -223,9 +231,15 @@ export class Runs {
         finishedAt: runs.finishedAt,
       })
       .from(runs)
-      .where(and(eq(runs.ownerId, ownerId), eq(runs.projectId, projectId)))
-      .orderBy(desc(runs.createdAt))
-      .limit(100);
+      .where(
+        and(
+          eq(runs.ownerId, ownerId),
+          eq(runs.projectId, projectId),
+          olderThan(runs, ownerId, before),
+        ),
+      )
+      .orderBy(desc(runs.createdAt), desc(runs.id))
+      .limit(PAGE.runs);
   }
 
   /** Stops the work and keeps finished results, so `resume` can continue later. */
@@ -378,6 +392,9 @@ export class Runs {
       .where(eq(runs.id, runId))
       .returning();
     await this.announce(tx, after!, before);
+    const { status } = after!;
+    if (status !== run.status && (status === "succeeded" || status === "failed"))
+      for (const listener of this.finishListeners) await listener(after!, tx);
   }
 
   /** Starts every task that is ready, up to the run's limit, or ends the run. */
@@ -493,7 +510,7 @@ export class Runs {
           purpose,
           runId: run!.id,
           jobId: job.id,
-          claim: { workerId: job.workerId, attempts: job.attempts },
+          workerId: job.workerId,
         }),
         outputs: <T>(prefix: string) => this.outputs<T>(run!.id, prefix),
       });
@@ -589,13 +606,12 @@ export class Runs {
   }
 
   /** Records that a task's job failed for good, or that someone cancelled just that job. */
-  private async settle(jobId: string) {
-    await this.deps.spending.closeJobs(jobId);
-    const lost = await this.current(jobId);
-    const [job] = await this.db.select().from(jobRows).where(eq(jobRows.id, jobId));
-    if (!lost || !job) return;
+  private async settle(job: Pick<Job, "id" | "status" | "error">) {
+    await this.deps.spending.closeJobs(job.id);
+    const lost = await this.current(job.id);
+    if (!lost) return;
     await this.change(lost.runId, async (tx) => {
-      const task = await this.current(jobId, tx);
+      const task = await this.current(job.id, tx);
       if (!task) return {};
       const error =
         job.status === "cancelled" ? "It was stopped." : (job.error ?? "Unknown error.");

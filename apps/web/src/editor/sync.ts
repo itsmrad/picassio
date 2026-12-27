@@ -20,13 +20,20 @@ export interface Change {
 
 /** What sync needs from the server. Tests replace it. */
 export interface Remote {
-  commit(input: { ops: Op[]; label: string; clientId: string }): Promise<CommitResult>;
-  undo(input: { clientId: string; groupId?: string }): Promise<CommitResult>;
+  /** `commitId` stays the same when an edit is sent again, so that it is saved once. */
+  commit(input: {
+    ops: Op[];
+    label: string;
+    clientId: string;
+    commitId: string;
+  }): Promise<CommitResult>;
+  undo(input: { clientId: string; groupId?: string; skip?: boolean }): Promise<CommitResult>;
   redo(input: { clientId: string }): Promise<CommitResult>;
   changes(after: number): Promise<Change[]>;
 }
 
-export type SyncStatus = "saved" | "saving" | "offline";
+/** "offline" and "signed-out" mean that edits wait here, and are lost if the page closes. */
+export type SyncStatus = "saved" | "saving" | "offline" | "signed-out";
 interface Handlers {
   onDoc(doc: ProjectDoc, revision: number): void;
   onStatus(status: SyncStatus): void;
@@ -42,11 +49,12 @@ export class ProjectSync {
   readonly clientId = crypto.randomUUID();
   private confirmed: ProjectDoc;
   private revision: number;
-  private readonly waiting: { ops: Op[]; label: string }[] = [];
+  private readonly waiting: { ops: Op[]; label: string; commitId: string }[] = [];
   private readonly remote: Remote;
   private readonly handlers: Handlers;
   private work: Promise<unknown> = Promise.resolve();
   private closed = false;
+  private wake = () => {};
 
   constructor(start: CommitResult, remote: Remote, handlers: Handlers) {
     this.confirmed = start.doc;
@@ -59,11 +67,12 @@ export class ProjectSync {
   commit(shown: ProjectDoc, label: string, input: readonly OpInput[]) {
     const ops = input.map((op) => Op.parse(op));
     const doc = applyOps(shown, ops);
-    const edit = { ops, label };
+    const edit = { ops, label, commitId: crypto.randomUUID() };
     this.waiting.push(edit);
     this.handlers.onDoc(doc, this.revision);
     this.handlers.onStatus("saving");
     void this.inOrder(async () => {
+      if (!this.waiting.includes(edit)) return;
       try {
         const saved = await this.retrying(() =>
           this.remote.commit({ ...edit, clientId: this.clientId }),
@@ -79,9 +88,10 @@ export class ProjectSync {
     });
   }
 
-  undo = (groupId?: string) =>
+  /** `skip` passes over edits that later ones are in the way of. */
+  undo = (groupId?: string, skip?: boolean) =>
     this.inOrder(async () => {
-      const result = await this.remote.undo({ clientId: this.clientId, groupId });
+      const result = await this.remote.undo({ clientId: this.clientId, groupId, skip });
       this.accept(result);
       return result;
     });
@@ -97,14 +107,21 @@ export class ProjectSync {
   catchUp = (revision = Number.POSITIVE_INFINITY) =>
     this.inOrder(async () => {
       if (revision <= this.revision) return;
-      const changes = await this.retrying(() => this.remote.changes(this.revision));
-      for (const change of changes) {
-        if (change.revision <= this.revision) continue;
-        this.confirmed = applyEffects(this.confirmed, change.effects);
-        this.revision = change.revision;
+      // They come in pages. An empty one is the end.
+      for (;;) {
+        const changes = await this.retrying(() => this.remote.changes(this.revision));
+        if (!changes.length) break;
+        for (const change of changes) {
+          this.confirmed = applyEffects(this.confirmed, change.effects);
+          this.revision = change.revision;
+        }
+        if (this.revision >= revision) break;
       }
       this.show();
     });
+
+  /** Tries a waiting edit again now, for when the reason it waited is gone. */
+  retry = () => this.wake();
 
   close() {
     this.closed = true;
@@ -139,7 +156,7 @@ export class ProjectSync {
     return next;
   }
 
-  /** Waits out a lost connection or a restarting server. Other errors are final. */
+  /** Waits out a lost connection, a restarting server, or an ended session. Other errors are final. */
   private async retrying<T>(request: () => Promise<T>): Promise<T> {
     for (let wait = 500; ; wait = Math.min(wait * 2, 10_000)) {
       try {
@@ -147,10 +164,19 @@ export class ProjectSync {
         return result;
       } catch (error) {
         const status = (error as { status?: number }).status;
-        const temporary = status === 0 || status === 429 || (status ?? 0) >= 500;
+        const signedOut = status === 401;
+        const temporary = signedOut || status === 0 || status === 429 || (status ?? 0) >= 500;
         if (!temporary || this.closed) throw error;
-        this.handlers.onStatus("offline");
-        await new Promise((resolve) => setTimeout(resolve, wait));
+        if (this.waiting.length) this.handlers.onStatus(signedOut ? "signed-out" : "offline");
+        await new Promise<void>((resolve) => {
+          this.wake = resolve;
+          setTimeout(resolve, wait);
+        });
+        // Someone chose to leave without these edits.
+        if (this.closed) {
+          this.waiting.length = 0;
+          throw error;
+        }
       }
     }
   }

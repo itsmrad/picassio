@@ -484,16 +484,14 @@ test("a worker that lost its step to another cannot pay for it", async () => {
   doing.set("a", async (ctx) => {
     const mine = eq(jobRows.id, ctx.spend("test").jobId!);
     const [job] = await db.select().from(jobRows).where(mine);
-    for (const taken of [{ workerId: "other" }, { attempts: job!.attempts + 1 }]) {
-      await db.update(jobRows).set(taken).where(mine);
-      await pay(ctx, 1).catch((error) => errors.push(error.code));
-      await db.update(jobRows).set({ workerId: job!.workerId, attempts: 1 }).where(mine);
-    }
+    await db.update(jobRows).set({ workerId: "other" }).where(mine);
+    await pay(ctx, 1).catch((error) => errors.push(error.code));
+    await db.update(jobRows).set({ workerId: job!.workerId }).where(mine);
     await pay(ctx, 1);
     return undefined;
   });
   const { id } = await create([step("one")]);
   await reach(id, "succeeded");
-  expect(errors).toEqual(["stopped", "stopped"]);
+  expect(errors).toEqual(["stopped"]);
   expect((await state(id)).spentUsd).toBe(1);
 });

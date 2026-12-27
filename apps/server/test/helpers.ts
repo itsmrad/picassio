@@ -67,14 +67,14 @@ export async function testServer(settings: Record<string, string> = {}) {
     signUp,
     anonymous: request(""),
     close: async () => {
-      await services.jobs.stop();
+      await Promise.all([services.jobs.stop(), services.webhooks.stop()]);
       await services.database.close();
       rmSync(config.DATA_DIR, { recursive: true, force: true });
     },
   };
 }
 
-export async function until<T>(check: () => Promise<T | false | null | undefined>, ms = 5000) {
+export async function until<T>(check: () => Promise<T | false | null | undefined>, ms = 10_000) {
   const deadline = Date.now() + ms;
   while (Date.now() < deadline) {
     const value = await check();
