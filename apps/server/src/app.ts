@@ -1,5 +1,6 @@
 import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { compress } from "hono/compress";
 import { csrf } from "hono/csrf";
 import { HTTPException } from "hono/http-exception";
 import { requestId } from "hono/request-id";
@@ -25,7 +26,9 @@ import { liveRoutes } from "./routes/live.ts";
 import { projectFileRoutes } from "./routes/project-files.ts";
 import { projectRoutes } from "./routes/projects.ts";
 import { runRoutes } from "./routes/runs.ts";
+import { setupRoutes } from "./routes/setup.ts";
 import { shareRoutes } from "./routes/shares.ts";
+import { smartRoutes } from "./routes/smart.ts";
 import { soundRoutes } from "./routes/sounds.ts";
 import { webhookRoutes } from "./routes/webhooks.ts";
 import type { Services } from "./services.ts";
@@ -55,6 +58,8 @@ export function createApp(services: Services) {
   const app = new Hono<AppEnv>({ getPath });
   app.use(requestId());
   app.use(secureHeaders());
+  // Only JSON: media is compressed already, and an event must not wait for the next one.
+  app.use(compress({ contentTypeFilter: (type) => type.startsWith("application/json") }));
   app.use(async (c, next) => {
     const started = Date.now();
     c.set("log", log.child({ req: c.get("requestId") }));
@@ -124,7 +129,7 @@ export function createApp(services: Services) {
     // From the address, because the limits ask before the route has read its parameters.
     const { type } = await jobs.get(c.req.path.split("/")[3]!, c.get("userId"));
     if (type === TURN_JOB) return ["edit", "generate"];
-    if (type.startsWith("asset.")) return ["edit"];
+    if (/^(asset|smart)\./.test(type)) return ["edit"];
     return [type.startsWith("export") ? "export" : "generate"];
   };
 
@@ -164,6 +169,7 @@ export function createApp(services: Services) {
     .route("/live", liveRoutes(services))
     .route("/runs", runRoutes(services))
     .route("/shares", shareRoutes(services))
+    .route("/smart", smartRoutes(services))
     .route("/api-keys", apiKeyRoutes(services))
     .route("/webhooks", webhookRoutes(services))
     .get("/jobs/:id", requireScope("read", { param: "id" }), async (c) =>
@@ -176,7 +182,7 @@ export function createApp(services: Services) {
       c.json(shownJob(await jobs.retry(c.req.param("id"), c.get("userId")))),
     );
 
-  return app.route("/api", api);
+  return app.route("/api/setup", setupRoutes(services)).route("/api", api);
 }
 
 /** Gives the web app a typed client: `hc<AppType>("/")`. */
