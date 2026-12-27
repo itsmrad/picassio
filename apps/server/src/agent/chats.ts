@@ -1,5 +1,5 @@
 import { newId } from "@picassio/core";
-import { and, desc, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, lt, sql } from "drizzle-orm";
 import type { Database, Tx } from "../db/client.ts";
 import { type ChatContext, type ChatProposal, chatMessages, chats, jobs } from "../db/schema.ts";
 import { AppError, notFound } from "../errors.ts";
@@ -19,6 +19,8 @@ export interface SendInput {
   model: string;
   mode: "apply" | "propose";
   context?: ChatContext;
+  /** Made by the sender, who sends it again when no reply came. */
+  id?: string;
 }
 
 /** Saved conversations about a project. The answers themselves are written by `runTurn`. */
@@ -133,14 +135,7 @@ export class Chats {
         and(
           inArray(chatMessages.chatId, this.chatsOf(ownerId)),
           inArray(chatMessages.status, [...BUSY]),
-          or(
-            inArray(chatMessages.jobId, ended),
-            // The server stopped between saving the message and starting its job.
-            and(
-              isNull(chatMessages.jobId),
-              lt(chatMessages.createdAt, new Date(Date.now() - 60_000)),
-            ),
-          ),
+          inArray(chatMessages.jobId, ended),
         ),
       );
   }
@@ -149,9 +144,13 @@ export class Chats {
     return this.db.select({ id: chats.id }).from(chats).where(eq(chats.ownerId, ownerId));
   }
 
-  /** Refuses one answer too many. Requests of one person wait for each other, so none slips by. */
+  /** Requests of one person wait for each other, so two at once cannot both be the first. */
+  private waitForOthers(tx: Tx, ownerId: string) {
+    return tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`chat:${ownerId}`}, 0))`);
+  }
+
   private async refuseIfTooMany(tx: Tx, ownerId: string) {
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`chat:${ownerId}`}, 0))`);
+    await this.waitForOthers(tx, ownerId);
     const busy = await tx.$count(
       chatMessages,
       and(
@@ -168,18 +167,42 @@ export class Chats {
     }
   }
 
+  /** The question that was sent with this id before, and its answer as it is now. */
+  private async alreadySent(tx: Tx, chatId: string, ownerId: string, { id, text }: SendInput) {
+    if (!id) return;
+    const [question] = await tx
+      .select()
+      .from(chatMessages)
+      .where(and(inArray(chatMessages.chatId, this.chatsOf(ownerId)), eq(chatMessages.sentId, id)));
+    if (!question) return;
+    const [said] = question.parts;
+    if (question.chatId !== chatId || said?.type !== "text" || said.text !== text) {
+      throw new AppError(409, "id_reused", "This id was already used for another message.");
+    }
+    const [answer] = await tx
+      .select()
+      .from(chatMessages)
+      .where(and(eq(chatMessages.chatId, chatId), gt(chatMessages.seq, question.seq)))
+      .orderBy(asc(chatMessages.seq))
+      .limit(1);
+    return { question, answer: answer!, isNew: false };
+  }
+
   async send(chatId: string, ownerId: string, input: SendInput) {
     const chat = await this.get(chatId, ownerId);
     await this.closeAbandoned(ownerId);
     this.services.ai.info(input.model);
     const undoable = await this.services.projects.undoable(chat.projectId, ownerId);
-    const [question, answer] = await this.db.transaction(async (tx) => {
+    return this.db.transaction(async (tx) => {
+      await this.waitForOthers(tx, ownerId);
+      const sent = await this.alreadySent(tx, chatId, ownerId, input);
+      if (sent) return sent;
       const [current] = await tx
         .select({ id: chatMessages.id })
         .from(chatMessages)
         .where(and(eq(chatMessages.chatId, chatId), inArray(chatMessages.status, [...BUSY])));
       if (!current) await this.refuseIfTooMany(tx, ownerId);
-      const [first] = await tx
+      const [question] = await tx
         .insert(chatMessages)
         .values({
           id: newId("msg"),
@@ -187,9 +210,10 @@ export class Chats {
           role: "user",
           parts: [{ type: "text", text: input.text }],
           context: input.context ?? null,
+          sentId: input.id ?? null,
         })
         .returning();
-      const [second] = await tx
+      const [answer] = await tx
         .insert(chatMessages)
         .values({
           id: newId("msg"),
@@ -203,17 +227,20 @@ export class Chats {
         // Another answer is still being written.
         .onConflictDoNothing()
         .returning();
-      if (!second) {
+      if (!answer) {
         throw new AppError(409, "busy", "Wait for the current answer, or stop it first.");
       }
       await tx
         .update(chats)
         .set({ updatedAt: new Date(), ...(!chat.title && { title: input.text.slice(0, 80) }) })
         .where(eq(chats.id, chatId));
-      return [first!, second];
+      await this.announce(chat, question!, tx);
+      return {
+        question: question!,
+        answer: await this.enqueue(tx, chat, answer, undoable),
+        isNew: true,
+      };
     });
-    await this.announce(chat, question);
-    return { question, answer: await this.enqueue(chat, answer, undoable) };
   }
 
   /** Starts an answer over. What the first try changed is taken back first. */
@@ -240,7 +267,7 @@ export class Chats {
     const undoable =
       (first?.payload.undoable as number[] | undefined) ??
       (await projects.undoable(chat.projectId, ownerId));
-    const fresh = await this.db.transaction(async (tx) => {
+    return this.db.transaction(async (tx) => {
       await this.refuseIfTooMany(tx, ownerId);
       const [row] = await tx
         .update(chatMessages)
@@ -263,27 +290,29 @@ export class Chats {
           ),
         )
         .returning();
-      return row;
+      if (!row) throw stillWriting();
+      return this.enqueue(tx, chat, row, undoable);
     });
-    if (!fresh) throw stillWriting();
-    return this.enqueue(chat, fresh, undoable);
   }
 
-  private async enqueue(chat: Chat, message: ChatMessage, undoable: number[]) {
-    const job = await this.services.jobs.enqueue({
-      type: TURN_JOB,
-      ownerId: chat.ownerId,
-      projectId: chat.projectId,
-      payload: { chatId: chat.id, messageId: message.id, groupId: message.groupId, undoable },
-      // Someone is waiting for it.
-      priority: 20,
-    });
-    const [saved] = await this.db
+  private async enqueue(tx: Tx, chat: Chat, message: ChatMessage, undoable: number[]) {
+    const job = await this.services.jobs.enqueue(
+      {
+        type: TURN_JOB,
+        ownerId: chat.ownerId,
+        projectId: chat.projectId,
+        payload: { chatId: chat.id, messageId: message.id, groupId: message.groupId, undoable },
+        // Someone is waiting for it.
+        priority: 20,
+      },
+      tx,
+    );
+    const [saved] = await tx
       .update(chatMessages)
       .set({ jobId: job.id })
       .where(eq(chatMessages.id, message.id))
       .returning();
-    await this.announce(chat, saved!);
+    await this.announce(chat, saved!, tx);
     return saved!;
   }
 
@@ -366,13 +395,16 @@ export class Chats {
     return message;
   }
 
-  private announce(chat: Chat, message: ChatMessage) {
-    return this.services.events.publish({
-      ownerId: chat.ownerId,
-      projectId: chat.projectId,
-      type: "chat.message",
-      data: message,
-    });
+  private announce(chat: Chat, message: ChatMessage, tx?: Tx) {
+    return this.services.events.publish(
+      {
+        ownerId: chat.ownerId,
+        projectId: chat.projectId,
+        type: "chat.message",
+        data: message,
+      },
+      tx,
+    );
   }
 
   /** Text as it is typed. `at` is how much came before, so a page that joins late can tell. */
