@@ -40,7 +40,7 @@ import { useTranscripts } from "./use-transcripts.ts";
 const names = new Intl.DisplayNames("en", { type: "language" });
 const AUTOMATIC = "auto";
 const LANGUAGES = [
-  { value: AUTOMATIC, label: "Any language" },
+  { value: AUTOMATIC, label: "Detect the language" },
   ..."ar bn de en es fr gu hi id it ja kn ko ml mr nl pa pl pt ru ta te tr uk ur vi zh"
     .split(" ")
     .map((value) => ({ value, label: names.of(value) ?? value }))
@@ -250,13 +250,13 @@ export function CaptionsPanel() {
 function ToWriteDown({ said }: { said: ReturnType<typeof useTranscripts> }) {
   const editor = useEditorStore();
   const assets = useEditor((s) => s.doc.assets);
-  const [language, setLanguage] = useState(AUTOMATIC);
+  const [language, setLanguage] = useState<string | null>(null);
   if (!said.missing.length) return null;
   const waiting = said.missing.filter((m) => !m.active);
   const start = async () => {
     try {
       for (const { assetId } of waiting)
-        await said.transcribe(assetId, language === AUTOMATIC ? undefined : language);
+        await said.transcribe(assetId, language === AUTOMATIC ? undefined : language!);
     } catch (error) {
       editor.getState().say((error as Error).message, "error");
     }
@@ -295,9 +295,10 @@ function ToWriteDown({ said }: { said: ReturnType<typeof useTranscripts> }) {
             className="min-w-0 flex-1"
             value={language}
             onChange={setLanguage}
+            placeholder="Spoken language"
             options={LANGUAGES}
           />
-          <Button size="sm" look="primary" onClick={start}>
+          <Button size="sm" look="primary" disabled={!language} onClick={start}>
             Transcribe
           </Button>
         </div>
