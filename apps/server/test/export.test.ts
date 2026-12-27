@@ -34,6 +34,7 @@ const numbered = (fps: string, seconds: number) => [
 ];
 
 beforeAll(async () => {
+  // A fast machine makes more exports in a minute here than a person may.
   PER_MINUTE.export = 1000;
   server = await testServer();
   ana = await server.signUp("ana");

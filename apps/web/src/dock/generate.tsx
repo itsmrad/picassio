@@ -9,7 +9,7 @@ import { EmptyState } from "../ui/empty-state.tsx";
 import { Segmented } from "../ui/segmented.tsx";
 import { Select } from "../ui/select.tsx";
 import { Textarea } from "../ui/textarea.tsx";
-import { type Asset, applyAsset } from "./assets.ts";
+import { type Asset, applyStarted } from "./assets.ts";
 import {
   aboutHowLong,
   change,
@@ -344,7 +344,7 @@ function Start({
       for (let version = 0; version < draft.versions; version++) {
         const asset = await read(api.generate.$post({ json: request }));
         if (draft.place && version === 0) placeWhenReady(projectId, asset.id, atMs);
-        applyAsset(queries, asset as unknown as Asset);
+        applyStarted(queries, asset as unknown as Asset);
       }
     } catch (error) {
       setProblem((error as Error).message);

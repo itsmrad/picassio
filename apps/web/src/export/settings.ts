@@ -37,6 +37,12 @@ export function describe({ format, resolution, startMs = 0, endMs }: ExportSetti
     .join(", ");
 }
 
+/** The part of a project that is still there, at least a tenth of a second. */
+export function within([startMs, endMs]: [number, number], lengthMs: number): [number, number] {
+  const end = Math.min(endMs, lengthMs);
+  return [Math.max(0, Math.min(startMs, end - 100)), end];
+}
+
 type Canvas = ProjectDoc["canvas"];
 const shortSide = ({ width, height }: Canvas) => Math.min(width, height);
 

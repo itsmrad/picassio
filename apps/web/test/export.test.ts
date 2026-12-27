@@ -8,6 +8,7 @@ import {
   pixels,
   placeOf,
   sizesFor,
+  within,
 } from "../src/export/settings.ts";
 
 const tall = { width: 1080, height: 1920, fps: 30, background: "#000000" } as const;
@@ -65,4 +66,10 @@ test("the last choice comes back, and a damaged one is left alone", () => {
   const usual = PLACES[0]!.choice;
   for (const text of [null, "{", "null", "7", '{"format":"avi"}'])
     expect(kept(text)).toEqual(usual);
+});
+
+test("a part stays inside a project that got shorter", () => {
+  expect(within([1000, 3000], 6000)).toEqual([1000, 3000]);
+  expect(within([1000, 3000], 2000)).toEqual([1000, 2000]);
+  expect(within([4000, 5000], 2000)).toEqual([1900, 2000]);
 });
