@@ -100,7 +100,7 @@ export const Op = z.discriminatedUnion("type", [
     moves: z
       .array(z.object({ clipId: id, trackId: id, startMs: at }))
       .min(1)
-      .max(1000),
+      .max(5000),
     overwrite: Overwrite,
   }),
   z.object({
@@ -782,9 +782,15 @@ function apply(doc: ProjectDoc, op: Op): void {
           );
         }
         if (op.ripple === "all" && cut > 0) {
+          // The clip still follows the same neighbour, so its opening stays.
+          const transitionIn = "transitionIn" in clip ? clip.transitionIn : null;
+          const fadeInMs = isSourced(clip) ? clip.fadeInMs : 0;
           // Elsewhere music only gets shorter, but here its beginning is what has to go.
           if (track.role === "music" && isSourced(clip)) clip.inMs += Math.round(cut * clip.speed);
           deleteRange(doc, start, op.toMs);
+          const trimmed = findClip(doc, op.clipId)?.clip;
+          if (trimmed && "transitionIn" in trimmed) trimmed.transitionIn = transitionIn;
+          if (trimmed && isSourced(trimmed)) trimmed.fadeInMs = fadeInMs;
           return;
         }
         if (op.ripple !== "none" && cut < 0) {
