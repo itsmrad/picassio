@@ -64,6 +64,13 @@
       "when": 1798410113698,
       "tag": "0008_chats",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1798410462727,
+      "tag": "0009_styles",
+      "breakpoints": true
     }
   ]
 }

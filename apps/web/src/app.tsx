@@ -6,6 +6,8 @@ import { auth } from "./lib/api.ts";
 import { createQueries } from "./lib/queries.ts";
 import { ProjectsPage } from "./pages/projects.tsx";
 import { SignInAgain, SignInPage } from "./pages/sign-in.tsx";
+import { StylePage } from "./styles-ui/style-page.tsx";
+import { StylesPage } from "./styles-ui/styles-page.tsx";
 import { Boundary } from "./ui/boundary.tsx";
 import { Button } from "./ui/button.tsx";
 import { EmptyState } from "./ui/empty-state.tsx";
@@ -72,6 +74,8 @@ function SignedIn() {
       <Switch>
         <Route path="/" component={ProjectsPage} />
         <Route path="/project/:id">{({ id }) => <EditorPage key={id} projectId={id} />}</Route>
+        <Route path="/styles" component={StylesPage} />
+        <Route path="/styles/:id">{({ id }) => <StylePage key={id} id={id} />}</Route>
         <Route>
           <Redirect to="/" replace />
         </Route>
