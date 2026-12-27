@@ -246,3 +246,136 @@ test("zooming keeps the time under the pointer", async ({ project }) => {
   expect(zoomed.width).toBeGreaterThan(c.width * 3);
   expect(Math.abs(zoomed.x - c.x)).toBeLessThan(2);
 });
+
+test("a drag goes on from what someone else changed meanwhile", async ({ project }) => {
+  const { page, open, places, drag, elsewhere } = project;
+  await open(three(project));
+  const second = await pixels(project, "a", 4000, 1000);
+  await drag(
+    "b",
+    { x: -second },
+    {
+      at: "end",
+      before: async () => {
+        await elsewhere([{ type: "clip.remove", clipIds: ["a"], ripple: "all" }]);
+        await expect(project.clip("a")).toHaveCount(0);
+      },
+    },
+  );
+  await expect.poll(() => places()).toEqual(["b 0-3000", "c 3000-7000"]);
+
+  await drag(
+    "c",
+    { x: -4 * second },
+    {
+      before: async () => {
+        await elsewhere([{ type: "clip.remove", clipIds: ["c"] }]);
+        await expect(page.getByText("so the drag stopped")).toBeVisible();
+      },
+    },
+  );
+  await page.waitForTimeout(300);
+  expect(await places()).toEqual(["b 0-3000"]);
+});
+
+test("a drag ends when the button was released unseen, and is dropped on leaving", async ({
+  project,
+}) => {
+  const { page, open, places, drag } = project;
+  await open(three(project));
+  const second = await pixels(project, "a", 4000, 1000);
+  const release = () =>
+    page.evaluate(() => {
+      window.dispatchEvent(new PointerEvent("pointermove", { pointerId: 1, buttons: 0 }));
+    });
+  await drag("a", { x: -second }, { at: "end", before: release });
+  await expect.poll(async () => (await places())[0]).toBe("a 0-3000");
+
+  await drag(
+    "b",
+    { x: -second },
+    {
+      at: "end",
+      before: async () => {
+        await page.evaluate(() => history.pushState(null, "", "/"));
+        await expect(project.clip("b")).toHaveCount(0);
+      },
+    },
+  );
+  await page.waitForTimeout(300);
+  expect(await places()).toEqual(["a 0-3000", "b 3000-7000", "c 7000-11000"]);
+});
+
+test("after a click on a clip, keys still work on the whole timeline", async ({ project }) => {
+  const { page, open } = project;
+  await open(three(project));
+  const now = async () =>
+    Number(await page.getByRole("slider", { name: "Playhead" }).getAttribute("aria-valuenow"));
+  await project.clip("b").click();
+  await expect(project.clip("b")).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("ArrowRight");
+  await expect.poll(now).toBe(33);
+  await expect(project.clip("b")).toHaveAttribute("aria-selected", "true");
+  // Space belongs to a clip that has focus, and to playing otherwise.
+  await expect(project.clip("b")).not.toBeFocused();
+});
+
+test("Tab goes into the tracks, and Shift+Tab out of them again", async ({ project }) => {
+  const { page, open } = project;
+  await open(three(project));
+  const inside = () =>
+    page.evaluate(() => !!document.activeElement?.closest("[role=grid][aria-label=Tracks]"));
+  await page.getByRole("slider", { name: "Playhead" }).focus();
+  for (let i = 0; i < 5 && !(await inside()); i++) await page.keyboard.press("Tab");
+  await expect(project.clip("title")).toBeFocused();
+  let presses = 0;
+  while ((await inside()) && presses < 30) {
+    await page.keyboard.press("Shift+Tab");
+    presses++;
+  }
+  expect(presses).toBeLessThan(30);
+  // And back in.
+  for (let i = 0; i < 5 && !(await inside()); i++) await page.keyboard.press("Tab");
+  await expect(project.clip("title")).toBeFocused();
+});
+
+test("menu: to the playhead, and fades on a mixed selection", async ({ project }) => {
+  const { page, open, places, saved } = project;
+  await open(three(project));
+  await page.keyboard.press("End");
+  await project.clip("a").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Move" }).click();
+  await page.getByRole("menuitem", { name: "To playhead", exact: true }).click();
+  await expect.poll(() => places()).toEqual(["b 0-4000", "c 4000-8000", "a 8000-12000"]);
+
+  await page.keyboard.press(`${mod}+a`);
+  await project.clip("a").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Fade in and out" }).click();
+  await expect
+    .poll(async () =>
+      (await saved()).tracks
+        .flatMap((t) => t.clips)
+        .filter((c) => c.type === "video" && c.fadeInMs === 500 && c.fadeOutMs === 500),
+    )
+    .toHaveLength(3);
+});
+
+test("a shadow shows that more tracks follow below, until the last one is in view", async ({
+  project,
+}) => {
+  const { page, open } = project;
+  await open([
+    ...three(project),
+    ...[1, 2, 3, 4, 5, 6].map(
+      (n): OpInput => ({
+        type: "track.add",
+        track: { id: `more${n}`, kind: "audio", role: "sfx", name: `Effects ${n}` },
+      }),
+    ),
+  ]);
+  await expect(page.getByTestId("more-below")).toBeVisible();
+  await page.getByText("Effects 6").scrollIntoViewIfNeeded();
+  await page.mouse.move(700, 700);
+  await page.mouse.wheel(0, 2000);
+  await expect(page.getByTestId("more-below")).toHaveCount(0);
+});

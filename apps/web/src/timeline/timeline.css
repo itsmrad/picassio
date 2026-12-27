@@ -34,9 +34,10 @@
   max-height: 60%;
   background: var(--on-mark);
 }
+/* Below the name, so that neither covers the other. */
 .fade-handle {
   position: absolute;
-  top: 2px;
+  top: 17px;
   width: 10px;
   height: 10px;
   border: 2px solid var(--on-mark);

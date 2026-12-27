@@ -16,6 +16,7 @@ import {
   placeAsset,
   removeClips,
   setSpeed,
+  setSpeeds,
   splitClips,
   trimClip,
 } from "../src/timeline/edit.ts";
@@ -93,6 +94,20 @@ test("neighbours swap when the carried edge passes their middle", () => {
     "b 0-2000",
     "a 2000-6000",
   ]);
+});
+
+test("a group moves only when its first clip passes a middle, whichever one is held", () => {
+  const doc = project();
+  const group = (ids: string[], grabbed: string, shiftMs: number) =>
+    places(
+      run(doc, moveClips(doc, { ids, grabbed, trackId: "trk_main", shiftMs, closeGaps: true })),
+      "trk_main",
+    );
+  const before = places(doc, "trk_main");
+  expect(group(["a", "b"], "b", 200)).toEqual(before);
+  expect(group(["a", "b"], "b", 1600)).toEqual(["c 0-3000", "a 3000-7000", "b 7000-9000"]);
+  expect(group(["a", "c"], "c", 200)).toEqual(before);
+  expect(group(["a", "c"], "c", 1100)).toEqual(["b 0-2000", "a 2000-6000", "c 6000-9000"]);
 });
 
 test("titles stay when a separate voice leads", () => {
@@ -199,6 +214,9 @@ test("split cuts the selected clip, or else the main one", () => {
     "over-b",
   ]);
   expect(splitClips(doc, [], 4000)).toEqual([]);
+  // One millisecond before the end nothing worth keeping would be left.
+  expect(splitClips(doc, ["b"], 5999)).toEqual([]);
+  expect(splitClips(doc, ["b"], 5967)).toHaveLength(1);
 });
 
 test("speed keeps the same part of the source and moves what follows", () => {
@@ -210,6 +228,17 @@ test("speed keeps the same part of the source and moves what follows", () => {
   expect(clip(slow, "a")).toMatchObject({ inMs: 2000, speed: 0.5 });
   const crowded = run(doc, setSpeed(doc, "b", 0.5, false));
   expect(places(crowded, "trk_main")).toEqual(["a 0-4000", "b 4000-8000", "c 8000-11000"]);
+});
+
+test("speed on several clips keeps the source of each", () => {
+  const doc = project();
+  const fast = run(doc, setSpeeds(doc, ["a", "b", "c"], 2, true));
+  expect(places(fast, "trk_main")).toEqual(["a 0-2000", "b 2000-3000", "c 3000-4500"]);
+  const slow = run(doc, setSpeeds(doc, ["c", "a", "b"], 0.5, true));
+  expect(places(slow, "trk_main")).toEqual(["a 0-8000", "b 8000-12000", "c 12000-18000"]);
+  // Shorter first, on a track where the others stay where they are.
+  const free = run(doc, setSpeeds(doc, ["a", "b"], 2, false));
+  expect(places(free, "trk_main")).toEqual(["a 0-2000", "b 4000-5000", "c 6000-9000"]);
 });
 
 test("pasting keeps distances and finds room", () => {

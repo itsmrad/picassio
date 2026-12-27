@@ -160,6 +160,22 @@ describe("trim and split", () => {
     expect(projectDurationMs(doc)).toBe(16_000);
   });
 
+  it("keeps how a clip begins when its start is trimmed", () => {
+    const transitionIn = { type: "crossfade" as const, durationMs: 500 };
+    for (const ripple of ["none", "track", "all"] as const) {
+      const doc = run(
+        base(),
+        { type: "clip.update", clipId: "b", patch: { transitionIn, fadeInMs: 400 } },
+        { type: "clip.trim", clipId: "b", edge: "start", toMs: 12_000, ripple },
+      );
+      expect(findClip(doc, "b")!.clip).toMatchObject({
+        durationMs: 8000,
+        transitionIn,
+        fadeInMs: 400,
+      });
+    }
+  });
+
   it("ripples a start trim on one track without moving the clip", () => {
     const doc = run(base(), {
       type: "clip.trim",
@@ -221,6 +237,85 @@ describe("other operations", () => {
       ["t", 2000, 3000],
       ["a_2", 3000, 10_000],
     ]);
+  });
+
+  it("cuts a long clip around several that land on it at once", () => {
+    const title = (id: string, startMs: number): OpInput => ({
+      type: "clip.add",
+      trackId: "trk_overlay",
+      clip: { type: "text", id, text: id, startMs, durationMs: 1000 },
+    });
+    const doc = run(base(), title("x", 0), title("y", 2000), {
+      type: "clip.move",
+      moves: [
+        { clipId: "y", trackId: "trk_main", startMs: 6000 },
+        { clipId: "x", trackId: "trk_main", startMs: 2000 },
+      ],
+      overwrite: true,
+    });
+    expect(spans(doc, "trk_overlay")).toEqual([]);
+    expect(spans(doc, "trk_main")).toEqual([
+      ["a", 0, 2000],
+      ["x", 2000, 3000],
+      ["a_2", 3000, 6000],
+      ["y", 6000, 7000],
+      ["a_3", 7000, 10_000],
+      ["b", 10_000, 20_000],
+    ]);
+    expect(findClip(doc, "a_3")!.clip).toMatchObject({ inMs: 7000 });
+  });
+
+  it("moves 5,000 clips in one go without holding anyone up", () => {
+    const clips = Array.from({ length: 5000 }, (_, i) => ({
+      type: "text" as const,
+      id: `t${i}`,
+      text: "x",
+      startMs: i * 100,
+      durationMs: 100,
+    }));
+    const doc = run(emptyProject(), {
+      type: "track.add",
+      track: { id: "many", kind: "visual", role: "overlay", name: "Many", clips },
+    });
+    for (const overwrite of [false, true]) {
+      for (const trackId of ["many", "trk_overlay"]) {
+        const moves = clips.map((c) => ({ clipId: c.id, trackId, startMs: c.startMs + 50 }));
+        const op = Op.parse({ type: "clip.move", moves, overwrite });
+        const from = performance.now();
+        const next = applyOps(doc, [op]);
+        const took = performance.now() - from;
+        expect(took).toBeLessThan(1000);
+        expect(track(next, trackId).clips).toHaveLength(5000);
+      }
+    }
+  });
+
+  it("cuts one clip into thousands of pieces quickly", () => {
+    const clips = Array.from({ length: 3000 }, (_, i) => ({
+      type: "text" as const,
+      id: `t${i}`,
+      text: "x",
+      startMs: i * 20,
+      durationMs: 5,
+    }));
+    const doc = run(
+      emptyProject(),
+      {
+        type: "track.add",
+        track: { id: "many", kind: "visual", role: "overlay", name: "Many", clips },
+      },
+      {
+        type: "clip.add",
+        trackId: "trk_main",
+        clip: { type: "text", id: "long", text: "x", startMs: 0, durationMs: 60_000 },
+      },
+    );
+    const moves = clips.map((c) => ({ clipId: c.id, trackId: "trk_main", startMs: c.startMs + 5 }));
+    const op = Op.parse({ type: "clip.move", moves, overwrite: true });
+    const from = performance.now();
+    const next = applyOps(doc, [op]);
+    expect(performance.now() - from).toBeLessThan(1500);
+    expect(new Set(track(next, "trk_main").clips.map((c) => c.id)).size).toBe(6001);
   });
 
   it("gives every cut piece its own id, however often a clip is cut", () => {

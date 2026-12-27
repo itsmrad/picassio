@@ -6,6 +6,8 @@ import { subscribeWithSelector } from "zustand/middleware";
 export interface ViewState {
   pxPerMs: number;
   scrollLeft: number;
+  /** Tracks continue below the visible part. */
+  moreBelow: boolean;
   /** Width of the visible part of the lanes. */
   width: number;
   snapping: boolean;
@@ -31,6 +33,7 @@ export const view = createStore<ViewState>()(
     (): ViewState => ({
       pxPerMs: 0.05,
       scrollLeft: 0,
+      moreBelow: false,
       width: 1000,
       snapping: true,
       closeGaps: true,
@@ -58,7 +61,7 @@ export const endDrag = () =>
     dragging: false,
   });
 
-export const HEADER_PX = 136;
+export const HEADER_PX = 152;
 export const RULER_PX = 22;
 export const MARKERS_PX = 20;
 export const ROW_GAP_PX = 3;

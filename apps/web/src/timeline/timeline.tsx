@@ -5,7 +5,7 @@ import { useEditor, useEditorStore } from "../editor/store.ts";
 import { ContextMenu } from "../ui/context-menu.tsx";
 import { useShortcut } from "../ui/shortcuts.ts";
 import { clipMenu } from "./clip-menu.ts";
-import { startDrag } from "./drag.ts";
+import { cancelDrag, startDrag } from "./drag.ts";
 import { useDrop } from "./drop.ts";
 import { TrackHeader } from "./header.tsx";
 import { endKeyMode, gridKey, shortcuts } from "./keys.ts";
@@ -64,9 +64,10 @@ export function Timeline() {
   const keys = useMemo(() => shortcuts(editor), [editor]);
   const { fps } = doc.canvas;
 
-  useSize(scroller);
+  useSize(scroller, rows.length);
   useZoomAndScroll(scroller);
   useFollow(scroller);
+  useEffect(() => cancelDrag, []);
 
   // The first look at a project shows all of it.
   const hasClips = duration > 0;
@@ -87,6 +88,11 @@ export function Timeline() {
     }
     startDrag(e.nativeEvent, editor, scroller.current!);
   };
+  // A press never takes focus, so keys go on working on the whole timeline and not on one clip.
+  const onMouseDown = (e: React.MouseEvent) => {
+    const onScrollbar = e.target === scroller.current;
+    if (!onScrollbar && !(e.target as HTMLElement).closest("button, input")) e.preventDefault();
+  };
   const onContextMenu = (e: React.MouseEvent) => {
     const id = (e.target as HTMLElement).closest<HTMLElement>("[data-clip]")?.dataset.clip;
     if (!id) editor.getState().select([]);
@@ -105,8 +111,12 @@ export function Timeline() {
           ref={scroller}
           className="relative min-h-0 flex-1 overflow-auto bg-bg-0 [scrollbar-color:var(--bg-3)_transparent] [scrollbar-width:thin]"
           onPointerDown={onPointerDown}
+          onMouseDown={onMouseDown}
           onContextMenu={onContextMenu}
-          onScroll={(e) => view.setState({ scrollLeft: e.currentTarget.scrollLeft })}
+          onScroll={(e) => {
+            const { scrollLeft } = e.currentTarget;
+            view.setState({ scrollLeft, moreBelow: hasMoreBelow(e.currentTarget) });
+          }}
           {...drop}
         >
           <div className="relative min-h-full" style={{ width: width + HEADER_PX }}>
@@ -157,7 +167,10 @@ export function Timeline() {
                 const first = selection[0] ?? rows.find((t) => t.clips.length)?.clips[0]?.id;
                 if (first) focusClip(first);
               }}
-              onKeyDown={(e) => gridKey(e.nativeEvent, editor, focusClip, announce)}
+              onKeyDown={(e) => {
+                gridKey(e.nativeEvent, editor, focusClip, announce);
+                if (e.key === "Tab" && e.shiftKey && !e.defaultPrevented) skipOnce(e.currentTarget);
+              }}
               onBlur={endKeyMode}
             >
               {rows.map((track) => (
@@ -209,6 +222,7 @@ export function Timeline() {
           )}
         </div>
       </ContextMenu>
+      <MoreBelow />
       <Hint />
       <p aria-live="polite" className="sr-only">
         {said}
@@ -222,16 +236,42 @@ function Shortcut({ combo, label, run }: { combo: string; label: string; run(): 
   return null;
 }
 
+/** The grid passes focus on to a clip. Going backwards from there it must not get in the way. */
+function skipOnce(grid: HTMLElement) {
+  grid.tabIndex = -1;
+  setTimeout(() => {
+    grid.tabIndex = 0;
+  });
+}
+
+const hasMoreBelow = (element: HTMLElement) =>
+  element.scrollTop + element.clientHeight < element.scrollHeight - ROW_GAP_PX;
+
+function MoreBelow() {
+  const more = useView((s) => s.moreBelow);
+  if (!more) return null;
+  return (
+    <div
+      data-testid="more-below"
+      className="pointer-events-none absolute inset-x-0 bottom-0 z-40 h-6 bg-gradient-to-t from-black/45 to-transparent"
+    />
+  );
+}
+
 /** The width of the lanes follows the panel. */
-function useSize(scroller: React.RefObject<HTMLDivElement | null>) {
+function useSize(scroller: React.RefObject<HTMLDivElement | null>, rows: number) {
   useLayoutEffect(() => {
     const element = scroller.current!;
-    const measure = () => view.setState({ width: Math.max(100, element.clientWidth - HEADER_PX) });
+    const measure = () =>
+      view.setState({
+        width: Math.max(100, element.clientWidth - HEADER_PX),
+        moreBelow: hasMoreBelow(element),
+      });
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [scroller]);
+  }, [scroller, rows]);
 }
 
 function useZoomAndScroll(scroller: React.RefObject<HTMLDivElement | null>) {

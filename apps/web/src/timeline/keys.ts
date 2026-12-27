@@ -1,8 +1,8 @@
-import { clipEnd, projectDurationMs, snapToFrame } from "@picassio/core";
+import { clipEnd, findClip, projectDurationMs, snapToFrame } from "@picassio/core";
 import { playback } from "../editor/playback.ts";
 import type { Editor } from "../editor/store.ts";
 import * as act from "./commands.ts";
-import { rowsOf, view, zoomTo, zoomToFit } from "./view.ts";
+import { rowsOf, spoken, view, zoomTo, zoomToFit } from "./view.ts";
 
 const ZOOM_STEP = 1.4;
 
@@ -111,7 +111,10 @@ export function gridKey(
     return;
   }
   if (mode) {
-    if (sideways) act.trimBy(editor, clipId, mode, frames);
+    if (!sideways) return;
+    act.trimBy(editor, clipId, mode, frames);
+    const { doc: trimmed } = editor.getState();
+    announce(spoken(findClip(trimmed, clipId)!.clip.durationMs, doc.canvas.fps));
     return;
   }
   if (sideways) {

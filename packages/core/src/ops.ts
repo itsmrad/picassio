@@ -197,10 +197,11 @@ function getTrack(doc: ProjectDoc, trackId: string): Track {
 
 function getEditable(doc: ProjectDoc, clipId: string): { clip: Clip; track: Track } {
   const found = findClip(doc, clipId);
-  if (!found) throw new OpError("not_found", `No clip "${clipId}".`);
+  if (!found) throw noClip(clipId);
   assertUnlocked(found.track);
   return found;
 }
+const noClip = (clipId: string) => new OpError("not_found", `No clip "${clipId}".`);
 
 function assertUnlocked(track: Track) {
   if (track.locked)
@@ -297,32 +298,55 @@ const isUsable = (clip: Clip) =>
 
 const copy = <T>(value: T): T => structuredClone(JSON.parse(JSON.stringify(value)));
 
-/** Next unused id for a piece cut off a clip: "x" gives "x_2", then "x_3". */
-function pieceId(doc: ProjectDoc, clipId: string): string {
-  const stem = clipId.replace(/_\d+$/, "").slice(0, 56);
-  let n = 2;
-  while (findClip(doc, `${stem}_${n}`)) n++;
-  return `${stem}_${n}`;
+/** Names pieces cut off clips with the next unused id: "x" gives "x_2", then "x_3". */
+function pieceNamer(doc: ProjectDoc) {
+  const used = new Set(doc.tracks.flatMap((track) => track.clips.map((clip) => clip.id)));
+  const last = new Map<string, number>();
+  return (clipId: string): string => {
+    const stem = clipId.replace(/_\d+$/, "").slice(0, 56);
+    let n = (last.get(stem) ?? 1) + 1;
+    while (used.has(`${stem}_${n}`)) n++;
+    last.set(stem, n);
+    return `${stem}_${n}`;
+  };
 }
 
-/** Clears a span on one track by cutting whatever is there. Nothing moves. */
-function carve(doc: ProjectDoc, track: Track, from: number, to: number, keep: Set<string>) {
-  for (const clip of [...track.clips]) {
-    const end = clipEnd(clip);
-    if (keep.has(clip.id) || end <= from || clip.startMs >= to) continue;
-    if (end > to) {
-      const right = copy(clip);
-      if (clip.startMs < from) right.id = pieceId(doc, clip.id);
-      cutFront(right, to - right.startMs);
-      right.startMs = to;
-      if (isUsable(right)) track.clips.push(right);
+/** Clears spans on one track by cutting whatever is there. Nothing moves. */
+function carve(doc: ProjectDoc, track: Track, spans: [number, number][], keep: Set<string>) {
+  const kept: Clip[] = [];
+  let pieceId: ReturnType<typeof pieceNamer> | undefined;
+  let next = 0;
+  spans.sort((a, b) => a[0] - b[0]);
+  for (const clip of track.clips) {
+    if (keep.has(clip.id)) {
+      kept.push(clip);
+      continue;
     }
-    if (clip.startMs < from) {
-      if (end > to) cutBack(clip, from - clip.startMs);
-      else shorten(clip, from - clip.startMs);
+    while (next < spans.length && spans[next]![1] <= clip.startMs) next++;
+    let rest: Clip | null = clip;
+    for (let i = next; rest && i < spans.length && spans[i]![0] < clipEnd(rest); i++) {
+      const [from, to] = spans[i]!;
+      if (to <= rest.startMs) continue;
+      const left: Clip = rest;
+      const right: Clip | null = clipEnd(left) > to ? copy(left) : null;
+      if (right) {
+        if (left.startMs < from) {
+          pieceId ??= pieceNamer(doc);
+          right.id = pieceId(clip.id);
+        }
+        cutFront(right, to - left.startMs);
+        right.startMs = to;
+      }
+      if (left.startMs < from) {
+        if (right) cutBack(left, from - left.startMs);
+        else shorten(left, from - left.startMs);
+        if (isUsable(left)) kept.push(left);
+      }
+      rest = right && isUsable(right) ? right : null;
     }
-    if (clip.startMs >= from || !isUsable(clip)) track.clips.splice(track.clips.indexOf(clip), 1);
+    if (rest) kept.push(rest);
   }
+  track.clips = kept;
 }
 
 /** `advance` for a piece that no longer follows its old neighbour. */
@@ -363,7 +387,7 @@ function deleteRange(doc: ProjectDoc, from: number, to: number) {
           if (right) cutBack(clip, from - clip.startMs);
           else shorten(clip, from - clip.startMs);
           if (isUsable(clip)) kept.push(clip);
-          if (right) right.id = pieceId(doc, clip.id);
+          if (right) right.id = pieceNamer(doc)(clip.id);
         }
         if (right) {
           cutFront(right, to - right.startMs);
@@ -486,7 +510,7 @@ function apply(doc: ProjectDoc, op: Op): void {
       if (op.ripple !== "none") {
         insertGap(doc, clip.startMs, clip.durationMs, op.ripple === "track" ? track : undefined);
       }
-      if (op.overwrite) carve(doc, track, clip.startMs, clipEnd(clip), new Set());
+      if (op.overwrite) carve(doc, track, [[clip.startMs, clipEnd(clip)]], new Set());
       track.clips.push(clip);
       assertNoOverlap(track);
       return;
@@ -506,24 +530,38 @@ function apply(doc: ProjectDoc, op: Op): void {
       return;
     }
     case "clip.move": {
+      const places = new Map<string, { clip: Clip; track: Track }>();
+      for (const track of doc.tracks)
+        for (const clip of track.clips) places.set(clip.id, { clip, track });
       const touched = new Set<Track>();
+      const changed = new Set<Track>();
       for (const move of op.moves) {
-        const { clip, track } = getEditable(doc, move.clipId);
+        const place = places.get(move.clipId);
+        if (!place) throw noClip(move.clipId);
+        assertUnlocked(place.track);
         const target = getTrack(doc, move.trackId);
         assertUnlocked(target);
-        assertFits(doc, target, clip);
-        clip.startMs = move.startMs;
-        if (target !== track) {
-          track.clips.splice(track.clips.indexOf(clip), 1);
-          target.clips.push(clip);
+        assertFits(doc, target, place.clip);
+        place.clip.startMs = move.startMs;
+        if (target !== place.track) {
+          changed.add(place.track).add(target);
+          place.track = target;
         }
         touched.add(target);
       }
+      const moved = new Map(op.moves.map((m) => [m.clipId, places.get(m.clipId)!]));
+      for (const track of changed) {
+        const stayed = track.clips.filter((c) => !moved.has(c.id));
+        const here = [...moved.values()].filter((m) => m.track === track).map((m) => m.clip);
+        track.clips = [...stayed, ...here];
+      }
       if (op.overwrite) {
-        const moved = new Set(op.moves.map((m) => m.clipId));
-        for (const clipId of moved) {
-          const { clip, track } = getEditable(doc, clipId);
-          carve(doc, track, clip.startMs, clipEnd(clip), moved);
+        const keep = new Set(moved.keys());
+        for (const track of touched) {
+          const spans = [...moved.values()]
+            .filter((m) => m.track === track)
+            .map(({ clip }): [number, number] => [clip.startMs, clipEnd(clip)]);
+          carve(doc, track, spans, keep);
         }
       }
       for (const track of touched) assertNoOverlap(track);
@@ -569,7 +607,13 @@ function apply(doc: ProjectDoc, op: Op): void {
           );
         }
         if (op.ripple === "all" && cut > 0) {
+          // The clip still follows the same neighbour, so its opening stays.
+          const transitionIn = "transitionIn" in clip ? clip.transitionIn : null;
+          const fadeInMs = isSourced(clip) ? clip.fadeInMs : 0;
           deleteRange(doc, start, op.toMs);
+          const trimmed = findClip(doc, op.clipId)?.clip;
+          if (trimmed && "transitionIn" in trimmed) trimmed.transitionIn = transitionIn;
+          if (trimmed && isSourced(trimmed)) trimmed.fadeInMs = fadeInMs;
           return;
         }
         if (op.ripple !== "none" && cut < 0) {

@@ -104,8 +104,7 @@ export function clipMenu(editor: Editor): MenuEntry[] {
       },
       {
         label: "Fade in and out",
-        onSelect: () => act.update(editor, "Add fades", { fadeInMs: 500, fadeOutMs: 500 }),
-        disabled: clip.durationMs < 1000,
+        onSelect: () => act.addFades(editor),
       },
     );
   }
