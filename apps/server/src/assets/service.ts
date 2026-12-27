@@ -6,11 +6,13 @@ import { pipeline } from "node:stream/promises";
 import { type AssetKind, type AssetRef, newId } from "@picassio/core";
 import { and, desc, eq, ilike, inArray, isNull, sql } from "drizzle-orm";
 import type { Database } from "../db/client.ts";
+import { olderThan, PAGE } from "../db/page.ts";
 import { type AssetFiles, assets } from "../db/schema.ts";
 import type { Config } from "../env.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { Events } from "../events.ts";
 import type { Jobs } from "../jobs/queue.ts";
+import { shownAsset } from "../shown.ts";
 import type { Storage } from "../storage.ts";
 
 export type Asset = typeof assets.$inferSelect;
@@ -70,7 +72,10 @@ export class Assets {
     return { id, kind, name, durationMs, width, height, hasAudio };
   }
 
-  async list(ownerId: string, filter: { projectId?: string; kind?: AssetKind; search?: string }) {
+  async list(
+    ownerId: string,
+    filter: { projectId?: string; kind?: AssetKind; search?: string; before?: string },
+  ) {
     const pattern = filter.search && `%${filter.search.replace(/[\\%_]/g, "\\$&")}%`;
     return this.db
       .select()
@@ -82,10 +87,11 @@ export class Assets {
           filter.projectId ? eq(assets.projectId, filter.projectId) : undefined,
           filter.kind ? eq(assets.kind, filter.kind) : undefined,
           pattern ? ilike(assets.name, pattern) : undefined,
+          olderThan(assets, ownerId, filter.before),
         ),
       )
-      .orderBy(desc(assets.createdAt))
-      .limit(500);
+      .orderBy(desc(assets.createdAt), desc(assets.id))
+      .limit(PAGE.assets);
   }
 
   async get(assetId: string, ownerId: string): Promise<Asset> {
@@ -227,12 +233,11 @@ export class Assets {
   }
 
   private announce(asset: Asset) {
-    const { transcript, files, ...rest } = asset;
     return this.events.publish({
       ownerId: asset.ownerId,
       projectId: asset.projectId,
       type: "asset",
-      data: { ...rest, files: Object.keys(files), hasTranscript: transcript !== null },
+      data: { ...shownAsset(asset), deletedAt: asset.deletedAt },
     });
   }
 }

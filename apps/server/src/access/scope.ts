@@ -70,17 +70,23 @@ async function jsonBody(c: Context<AppEnv>): Promise<unknown> {
   });
 }
 
-/** Looks only at the route that will answer. A broader route behind it may match as well. */
-function opensToKeys(c: Context) {
+/** The route that will answer. A broader route behind it may match as well. */
+function answering(c: Context) {
   const routes = matchedRoutes(c);
-  const answering = routes.find((r) => r.method !== "ALL" || !r.path.endsWith("*"));
-  return routes.some(
-    (r) => r.method === answering?.method && r.path === answering.path && !!scopeNeeded(r.handler),
+  const first = routes.find(
+    (r) => r.path.startsWith("/api/") && (r.method !== "ALL" || !r.path.endsWith("*")),
   );
+  if (!first) return undefined;
+  const same = routes.filter((r) => r.method === first.method && r.path === first.path);
+  return { opensToKeys: same.some((r) => !!scopeNeeded(r.handler)) };
 }
 
 /** Signs a request in by API key, or else by session cookie. */
-export const signIn = ({ access, auth }: Pick<Services, "access" | "auth">) =>
+export const signIn = (
+  { access, auth }: Pick<Services, "access" | "auth">,
+  /** What to answer when no route fits the request. */
+  noRoute: (c: Context) => AppError,
+) =>
   createMiddleware<AppEnv>(async (c, next) => {
     c.set("access", access);
     const header = c.req.header("authorization");
@@ -91,7 +97,9 @@ export const signIn = ({ access, auth }: Pick<Services, "access" | "auth">) =>
       return next();
     }
     const grant = await access.verify(header!);
-    if (!opensToKeys(c)) {
+    const route = answering(c);
+    if (!route) throw noRoute(c);
+    if (!route.opensToKeys) {
       throw new AppError(403, "not_for_keys", "API keys cannot do this. Sign in to the website.");
     }
     c.set("userId", grant.userId);

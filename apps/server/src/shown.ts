@@ -1,0 +1,33 @@
+import type { assets, jobs } from "./db/schema.ts";
+import type { Project } from "./projects/service.ts";
+
+/**
+ * What people and programs see of each row. The rest, such as file paths and storage keys, stays on
+ * the server. `reference/notes.ts` describes the same fields, and a test compares the two.
+ */
+export function shownProject(project: Project) {
+  const { id, name, revision, doc, durationMs, coverAssetId, createdAt, updatedAt } = project;
+  return { id, name, revision, doc, durationMs, coverAssetId, createdAt, updatedAt };
+}
+
+export function shownAsset(asset: typeof assets.$inferSelect) {
+  const { id, projectId, kind, name, status, error, source, mime, sizeBytes, durationMs } = asset;
+  const { width, height, fps, hasAudio, files, transcript, tags, createdAt } = asset;
+  return {
+    ...{ id, projectId, kind, name, status, error, source, mime, sizeBytes, durationMs },
+    ...{ width, height, fps, hasAudio, tags, createdAt },
+    files: Object.keys(files) as (keyof typeof files)[],
+    hasTranscript: transcript !== null,
+  };
+}
+
+export function shownJob(job: typeof jobs.$inferSelect) {
+  const { id, type, projectId, status, progress, message, result, error } = job;
+  const { assetId } = job.payload;
+  return {
+    ...{ id, type, projectId, status, progress, message, result, error },
+    assetId: typeof assetId === "string" ? assetId : null,
+    createdAt: job.createdAt,
+    finishedAt: job.finishedAt,
+  };
+}

@@ -11,9 +11,10 @@ import {
   projectDurationMs,
   revertEffects,
 } from "@picassio/core";
-import { and, asc, desc, eq, gt, inArray, isNull } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull, lt } from "drizzle-orm";
 import { currentKeyId } from "../access/current.ts";
 import type { Database, Tx } from "../db/client.ts";
+import { PAGE } from "../db/page.ts";
 import { projects, type RevisionAuthor, revisions, versions } from "../db/schema.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { Events } from "../events.ts";
@@ -362,10 +363,10 @@ export class Projects {
       .from(revisions)
       .where(and(eq(revisions.projectId, projectId), gt(revisions.revision, revision)))
       .orderBy(asc(revisions.revision))
-      .limit(500);
+      .limit(PAGE.changes);
   }
 
-  async history(projectId: string, ownerId: string, limit = 200) {
+  async history(projectId: string, ownerId: string, before?: number) {
     await this.get(projectId, ownerId);
     return this.db
       .select({
@@ -378,9 +379,14 @@ export class Projects {
         createdAt: revisions.createdAt,
       })
       .from(revisions)
-      .where(eq(revisions.projectId, projectId))
+      .where(
+        and(
+          eq(revisions.projectId, projectId),
+          before === undefined ? undefined : lt(revisions.revision, before),
+        ),
+      )
       .orderBy(desc(revisions.revision))
-      .limit(limit);
+      .limit(PAGE.history);
   }
 
   async listVersions(projectId: string, ownerId: string) {
@@ -410,7 +416,13 @@ export class Projects {
         auto,
         doc: project.doc,
       })
-      .returning({ id: versions.id, revision: versions.revision, name: versions.name });
+      .returning({
+        id: versions.id,
+        revision: versions.revision,
+        name: versions.name,
+        auto: versions.auto,
+        createdAt: versions.createdAt,
+      });
     if (auto) {
       const old = await this.db
         .select({ id: versions.id })
