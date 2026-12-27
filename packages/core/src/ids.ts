@@ -4,5 +4,17 @@ const make = customAlphabet("0123456789abcdefghijklmnopqrstuvwxyz", 12);
 
 /** Short prefixed ids: readable in agent tool calls and logs. */
 export const newId = (
-  prefix: "prj" | "trk" | "clip" | "ast" | "mrk" | "op" | "run" | "tsk" | "key" | "whk",
+  prefix:
+    | "prj"
+    | "trk"
+    | "clip"
+    | "ast"
+    | "mrk"
+    | "op"
+    | "run"
+    | "tsk"
+    | "key"
+    | "whk"
+    | "cht"
+    | "msg",
 ) => `${prefix}_${make()}`;
