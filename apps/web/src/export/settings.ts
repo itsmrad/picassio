@@ -1,5 +1,6 @@
 import type { ProjectDoc } from "@picassio/core";
 import type { InferRequestType } from "hono/client";
+import { clock } from "../dock/asset-card.tsx";
 import type { api } from "../lib/api.ts";
 
 export type ExportSettings = InferRequestType<
@@ -16,11 +17,22 @@ export const FORMATS: { value: Format; label: string; hint: string }[] = [
   { value: "wav", label: "WAV sound", hint: "Only the sound, in full quality." },
   { value: "png", label: "PNG picture", hint: "The picture at the playhead." },
 ];
-export const formatName = (format: Format) => FORMATS.find((f) => f.value === format)!.label;
 
 export const isSound = (format: Format) => format === "mp3" || format === "wav";
 export const isMoving = (format: Format) => ["mp4", "webm", "gif"].includes(format);
 export const hasQuality = (format: Format) => ["mp4", "webm", "mp3"].includes(format);
+
+/** Tells one export in the list from the next: "MP4 video, 720p, 0:02 to 0:05". */
+export function describe({ format, resolution, startMs = 0, endMs }: ExportSettings): string {
+  const part = format !== "png" && endMs !== undefined;
+  return [
+    FORMATS.find((f) => f.value === format)!.label,
+    resolution && `${resolution}p`,
+    part && `${clock(startMs)} to ${clock(endMs)}`,
+  ]
+    .filter(Boolean)
+    .join(", ");
+}
 
 type Canvas = ProjectDoc["canvas"];
 const shortSide = ({ width, height }: Canvas) => Math.min(width, height);

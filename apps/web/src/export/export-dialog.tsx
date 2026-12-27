@@ -12,6 +12,7 @@ import { Checkbox } from "../ui/checkbox.tsx";
 import { Dialog } from "../ui/dialog.tsx";
 import { Segmented } from "../ui/segmented.tsx";
 import { ExportList } from "./export-list.tsx";
+import { saveFile } from "./save-file.ts";
 import {
   type Choice,
   FORMATS,
@@ -39,6 +40,7 @@ const nothing = () => {};
 export function ExportDialog({ onClose }: { onClose: () => void }) {
   const queries = useQueryClient();
   const projectId = useEditor((s) => s.projectId);
+  const name = useEditor((s) => s.name);
   const doc = useEditor((s) => s.doc);
   const status = useEditor((s) => s.status);
   const selection = useEditor((s) => s.selection);
@@ -87,6 +89,24 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
       setProblem((error as Error).message);
     }
     setBusy(false);
+  };
+
+  const saveCaptions = async (kind: "srt" | "vtt") => {
+    try {
+      const query = part ? { startMs: String(startMs), endMs: String(endMs) } : {};
+      const param = { id: projectId, format: kind };
+      const request = api.projects[":id"].captions[":format"].$get({ param, query });
+      const file = await read(
+        request.then((answer) => ({
+          ok: answer.ok,
+          status: answer.status,
+          json: () => (answer.ok ? answer.blob() : answer.json()) as Promise<Blob>,
+        })),
+      );
+      saveFile(`${name}.${kind}`, file);
+    } catch (error) {
+      setProblem((error as Error).message);
+    }
   };
 
   const saved = status === "saved";
@@ -207,14 +227,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
           {captions && (
             <Row label="Captions file">
               {(["srt", "vtt"] as const).map((kind) => (
-                <Button
-                  key={kind}
-                  size="sm"
-                  onClick={() => {
-                    const range = part ? `?startMs=${startMs}&endMs=${endMs}` : "";
-                    window.location.assign(`/api/projects/${projectId}/captions/${kind}${range}`);
-                  }}
-                >
+                <Button key={kind} size="sm" onClick={() => saveCaptions(kind)}>
                   Download {kind.toUpperCase()}
                 </Button>
               ))}

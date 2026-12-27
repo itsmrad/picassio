@@ -6,7 +6,7 @@ import { Button } from "../ui/button.tsx";
 import { Input } from "../ui/input.tsx";
 import { Progress } from "../ui/progress.tsx";
 import { toast } from "../ui/toast.tsx";
-import { formatName, isMoving } from "./settings.ts";
+import { describe, isMoving } from "./settings.ts";
 import { download, type Export, isActive, useExports } from "./use-exports.ts";
 
 const when = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
@@ -45,7 +45,7 @@ export function ExportList({ projectId }: { projectId: string }) {
 
 function Item({ item }: { item: Export }) {
   const { id, settings, status, progress, message, error, assetId } = item;
-  const name = formatName(settings.format);
+  const name = describe(settings);
   const param = { id };
   return (
     <li className="flex flex-col gap-1.5">
@@ -63,7 +63,7 @@ function Item({ item }: { item: Export }) {
             Cancel
           </Button>
         )}
-        {status === "failed" && (
+        {(status === "failed" || status === "cancelled") && (
           <Button
             size="sm"
             onClick={() => attempt(() => read(api.jobs[":id"].retry.$post({ param })))}

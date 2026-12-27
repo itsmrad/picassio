@@ -1,0 +1,89 @@
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { FFMPEG } from "./ffmpeg.ts";
+import { expect, media, test, upload } from "./setup.ts";
+
+test("a video is exported, survives a reload, and can be downloaded and shared", async ({
+  page,
+  project,
+}) => {
+  test.setTimeout(120_000);
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  const dialog = page.getByRole("dialog", { name: "Export" });
+  const open = () => page.getByRole("button", { name: "Export", exact: true }).click();
+  const start = dialog.getByRole("button", { name: "Export", exact: true });
+
+  await open();
+  await expect(dialog).toContainText("The timeline is empty. Add something to it first.");
+  await page.keyboard.press("Escape");
+
+  await upload(page, media("pour.mp4", "testsrc2=s=640x360:r=30:d=6", "sine=440:d=6"));
+  await page.getByRole("button", { name: /^Add .*pour\.mp4 to the timeline$/ }).dblclick();
+  await expect
+    .poll(async () => (await project.doc()).tracks.flatMap((t) => t.clips).length)
+    .toBe(1);
+
+  await open();
+  await dialog.getByRole("combobox", { name: "Size" }).click();
+  await page.getByRole("option", { name: "720 x 1280" }).click();
+  await dialog.getByText("Only a part").click();
+  await dialog.getByRole("spinbutton", { name: "From" }).fill("1");
+  await dialog.getByRole("spinbutton", { name: "To" }).fill("3");
+  await page.keyboard.press("Enter");
+  await expect(dialog).toContainText("720 x 1280, 0:02, about");
+  await start.click();
+  const item = dialog.getByRole("listitem").filter({ hasText: "MP4 video, 720p, 0:01 to 0:03" });
+  await expect(item).toBeVisible();
+
+  await page.reload();
+  await open();
+  const [file] = await Promise.all([
+    page.waitForEvent("download"),
+    item.getByRole("button", { name: "Download" }).click({ timeout: 90_000 }),
+  ]);
+  expect(file.suggestedFilename()).toBe("Test.mp4");
+  const path = await file.path();
+  const said = execFileSync(FFMPEG, ["-i", path, "-f", "null", "-"], { stdio: "pipe" });
+  expect(said).toBeTruthy();
+
+  // The link works for a stranger, until the person stops sharing.
+  await item.getByRole("button", { name: "Create a public link" }).click();
+  await expect(page.getByText("Link copied. Anyone who has it can watch.")).toBeVisible();
+  const url = await page.evaluate(() => navigator.clipboard.readText());
+  await expect(item.getByLabel("Public link")).toHaveValue(url);
+  expect((await fetch(url)).status).toBe(200);
+  await item.getByRole("button", { name: "Stop sharing" }).click();
+  await expect(item.getByRole("button", { name: "Create a public link" })).toBeVisible();
+  expect((await fetch(url)).status).toBe(404);
+});
+
+test("an export can be stopped and started again, and captions come as a file", async ({
+  page,
+  project,
+}) => {
+  test.setTimeout(120_000);
+  const captions = (await project.doc()).tracks.find((t) => t.role === "captions")!;
+  await project.edit({
+    type: "captions.set",
+    trackId: captions.id,
+    clips: [{ startMs: 0, durationMs: 60_000, words: [{ text: "Hello", startMs: 0, endMs: 900 }] }],
+  } as never);
+  const dialog = page.getByRole("dialog", { name: "Export" });
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+
+  const [file] = await Promise.all([
+    page.waitForEvent("download"),
+    dialog.getByRole("button", { name: "Download SRT" }).click(),
+  ]);
+  expect(file.suggestedFilename()).toBe("Test.srt");
+  expect(readFileSync(await file.path(), "utf8")).toContain("Hello");
+
+  await dialog.getByRole("button", { name: "Export", exact: true }).click();
+  const item = dialog.getByRole("listitem");
+  await item.getByRole("button", { name: "Cancel" }).click();
+  await expect(item.getByText("Cancelled")).toBeVisible({ timeout: 20_000 });
+  await item.getByRole("button", { name: "Try again" }).click();
+  await expect(item.getByRole("progressbar")).toBeVisible();
+  await item.getByRole("button", { name: "Cancel" }).click();
+  await expect(item.getByText("Cancelled")).toBeVisible({ timeout: 20_000 });
+});
