@@ -5,9 +5,11 @@ export interface PlaybackState {
   /** Position in the project. Changes up to 60 times a second: subscribe outside React to follow it. */
   timeMs: number;
   playing: boolean;
+  /** 1 is normal, 2 twice as fast, -1 backwards. */
+  rate: number;
   /** The preview moves the time while playing. Everyone else asks for a position with `seek`. */
   seek(timeMs: number): void;
-  play(): void;
+  play(rate?: number): void;
   pause(): void;
   toggle(): void;
 }
@@ -20,10 +22,11 @@ export const playback = createStore<PlaybackState>()(
   subscribeWithSelector((set) => ({
     timeMs: 0,
     playing: false,
+    rate: 1,
     seek: (timeMs) => set({ timeMs: Math.max(0, timeMs) }),
-    play: () => set({ playing: true }),
+    play: (rate = 1) => set({ playing: true, rate }),
     pause: () => set({ playing: false }),
-    toggle: () => set((s) => ({ playing: !s.playing })),
+    toggle: () => set((s) => ({ playing: !s.playing, rate: 1 })),
   })),
 );
 export const usePlayback = <T>(select: (state: PlaybackState) => T): T =>

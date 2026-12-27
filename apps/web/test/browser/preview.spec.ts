@@ -1,0 +1,190 @@
+import type { OpInput } from "@picassio/core";
+import { FPS } from "./media.ts";
+import { expect, type TestProject, test } from "./project.ts";
+import { listenIn, readNumber, record } from "./watch.ts";
+
+/** Longer for a careful look: `WATCH_SECONDS=60 npm run test:browser -- -g together`. */
+const SECONDS = Number(process.env.WATCH_SECONDS ?? 10);
+
+interface Part {
+  startMs: number;
+  durationMs: number;
+  inMs: number;
+}
+
+/** Four-second pieces that jump about in the file, so that every cut can be seen and heard. */
+const pieces = (seconds: number): Part[] =>
+  Array.from({ length: Math.ceil(seconds / 4) }, (_, i) => ({
+    startMs: i * 4000,
+    durationMs: 4000,
+    inMs: ((i * 7) % 15) * 1000,
+  }));
+const onMain = ({ assets }: TestProject, parts: Part[]) =>
+  parts.map(
+    (part, i): OpInput => ({
+      type: "clip.add",
+      trackId: "trk_main",
+      clip: { type: "video", id: `p${i}`, assetId: assets.counter.id, ...part },
+    }),
+  );
+const sourceFrame = (parts: Part[], frame: number) => {
+  const ms = (frame * 1000) / FPS;
+  const part = parts.find((p) => ms >= p.startMs - 0.5 && ms < p.startMs + p.durationMs - 0.5)!;
+  return Math.round(((ms - part.startMs + part.inMs) * FPS) / 1000);
+};
+
+test("stepping and jumping show exactly the frame asked for", async ({ project }) => {
+  const { page, open } = project;
+  const parts = pieces(12);
+  await open(onMain(project, parts));
+  const shows = async (frame: number) => {
+    await expect.poll(async () => (await readNumber(page)).frame).toBe(frame);
+    expect((await readNumber(page)).number).toBe(sourceFrame(parts, frame));
+  };
+  await shows(0);
+  for (let frame = 1; frame <= 5; frame++) {
+    await page.keyboard.press("ArrowRight");
+    await shows(frame);
+  }
+  await page.keyboard.press("ArrowDown");
+  await shows(4 * FPS);
+  // The last frame before the cut belongs to the clip before.
+  await page.keyboard.press("ArrowLeft");
+  await shows(4 * FPS - 1);
+  await page.keyboard.press("Shift+ArrowRight");
+  await shows(4 * FPS + 9);
+  await page.keyboard.press("End");
+  await shows(12 * FPS - 1);
+});
+
+test("picture and sound stay together, across cuts", async ({ project }) => {
+  test.setTimeout((SECONDS + 30) * 1000);
+  const { page, open } = project;
+  const parts = pieces(SECONDS + 4);
+  await listenIn(page);
+  await open(onMain(project, parts));
+  await page.keyboard.press("Space");
+  await expect.poll(async () => (await readNumber(page)).frame).toBeGreaterThan(2);
+  const { seen, beeps } = await record(page, SECONDS * 1000);
+
+  const wrong = seen.filter((s) => s.number !== sourceFrame(parts, s.frame));
+  const expected = seen.at(-1)!.frame - seen[0]!.frame + 1;
+  const missed = expected - seen.length;
+  // Every second of the file beeps, and every piece starts on a whole second.
+  const gaps = beeps.flatMap((heard) => {
+    const nearest = seen
+      .filter((s) => s.frame % FPS === 0)
+      .sort((a, b) => Math.abs(a.at - heard) - Math.abs(b.at - heard))[0]!;
+    return Math.abs(nearest.at - heard) < 500 ? [heard - nearest.at] : [];
+  });
+  console.log(
+    `${expected} frames, ${missed} missed, ${wrong.length} wrong; ${gaps.length} beeps, sound after picture by ${Math.min(...gaps).toFixed(1)} to ${Math.max(...gaps).toFixed(1)} ms`,
+  );
+  expect(gaps.length).toBeGreaterThanOrEqual(SECONDS - 2);
+  for (const gap of gaps) expect(Math.abs(gap)).toBeLessThan(1000 / FPS);
+  expect(wrong.length + missed).toBeLessThanOrEqual(Math.ceil(expected * 0.01));
+});
+
+test("a sped-up clip plays every beep at the right moment", async ({ project }) => {
+  const { page, open } = project;
+  const { counter } = project.assets;
+  await listenIn(page);
+  await open([
+    {
+      type: "clip.add",
+      trackId: "trk_main",
+      clip: {
+        type: "video",
+        id: "fast",
+        assetId: counter.id,
+        startMs: 0,
+        durationMs: 8000,
+        speed: 2,
+      },
+    },
+  ]);
+  await page.keyboard.press("Space");
+  await expect.poll(async () => (await readNumber(page)).frame).toBeGreaterThan(2);
+  const { seen, beeps } = await record(page, 5000);
+  for (const { frame, number } of seen) expect(number).toBe(frame * 2);
+  const gaps = beeps.slice(1).map((at, i) => at - beeps[i]!);
+  expect(gaps.length).toBeGreaterThanOrEqual(7);
+  for (const gap of gaps) expect(Math.abs(gap - 500)).toBeLessThan(25);
+});
+
+test("a loop starts again without a hole in picture or sound", async ({ project }) => {
+  const { page, open } = project;
+  await listenIn(page);
+  await open(onMain(project, [{ startMs: 0, durationMs: 2000, inMs: 5000 }]));
+  await page.getByRole("button", { name: "Loop" }).click();
+  await page.keyboard.press("Space");
+  await expect.poll(async () => (await readNumber(page)).frame).toBeGreaterThan(2);
+  const { seen, beeps } = await record(page, 6000);
+  expect(seen.length).toBeGreaterThan(6 * FPS * 0.97);
+  for (const { frame, number } of seen) expect(number).toBe(150 + frame);
+  const gaps = beeps.slice(1).map((at, i) => at - beeps[i]!);
+  expect(gaps.length).toBeGreaterThanOrEqual(4);
+  for (const gap of gaps) expect(Math.abs(gap - 1000)).toBeLessThan(5);
+});
+
+test("a title can be dragged, resized, turned, and typed on the picture", async ({ project }) => {
+  const { page, open, saved } = project;
+  await open([
+    ...onMain(project, pieces(4)),
+    {
+      type: "clip.add",
+      trackId: "trk_overlay",
+      clip: {
+        type: "text",
+        id: "title",
+        text: "Title",
+        startMs: 0,
+        durationMs: 4000,
+        transform: { x: 0.3, y: 0.3 },
+      },
+    },
+  ]);
+  const title = async () => {
+    const clips = (await saved()).tracks.flatMap((t) => t.clips);
+    return clips.find((c) => c.id === "title") as Extract<(typeof clips)[number], { type: "text" }>;
+  };
+  const picture = (await page.getByTestId("picture").boundingBox())!;
+  const at = (x: number, y: number) =>
+    [picture.x + x * picture.width, picture.y + y * picture.height] as const;
+  const drag = async (from: readonly [number, number], to: readonly [number, number]) => {
+    await page.mouse.move(...from);
+    await page.mouse.down();
+    await page.mouse.move((from[0] + to[0]) / 2, (from[1] + to[1]) / 2, { steps: 4 });
+    await page.mouse.move(...to, { steps: 4 });
+  };
+  // Four pixels off the middle, so it is pulled there.
+  const [middleX, middleY] = at(0.5, 0.5);
+  await drag(at(0.3, 0.3), [middleX + 4, middleY - 4]);
+  await expect(page.getByTestId("stage-guide")).toHaveCount(2);
+  await page.mouse.up();
+  await expect.poll(async () => (await title()).transform).toMatchObject({ x: 0.5, y: 0.5 });
+
+  const frame = page.getByTestId("stage-frame");
+  const box = (await frame.boundingBox())!;
+  const corner = [box.x + box.width, box.y + box.height] as const;
+  await drag(corner, [corner[0] + box.width / 2, corner[1] + box.height / 2]);
+  await page.mouse.up();
+  await expect.poll(async () => (await title()).transform.scale).toBeCloseTo(2, 1);
+
+  const knob = (await frame.locator("[data-part=rotate]").boundingBox())!;
+  await page.keyboard.down("Shift");
+  await drag([knob.x + 7, knob.y + 7], [middleX - 100, middleY + 2]);
+  await page.mouse.up();
+  await page.keyboard.up("Shift");
+  await expect.poll(async () => (await title()).transform.rotation).toBe(90);
+
+  await page.mouse.dblclick(middleX, middleY);
+  await page.getByRole("textbox", { name: "Text" }).fill("Slow pour");
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await expect.poll(async () => (await title()).text).toBe("Slow pour");
+  expect((await title()).transform.opacity).toBe(1);
+
+  await frame.focus();
+  await page.keyboard.press("Shift+ArrowRight");
+  await expect.poll(async () => (await title()).transform.x).toBeCloseTo(0.5 + 10 / 1920, 4);
+});

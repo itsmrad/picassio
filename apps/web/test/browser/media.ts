@@ -21,7 +21,7 @@ async function ffmpeg(args: string[]) {
 }
 
 export const FPS = 30;
-const BITS = 12;
+export const BITS = 12;
 
 /**
  * Every frame says which one it is: as a number for people, and as a row of black and white squares
