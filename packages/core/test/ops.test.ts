@@ -518,6 +518,22 @@ describe("graphics", () => {
     expect(timing(back)).toEqual([[0, 6000, 6000]]);
   });
 
+  it("hold a cut-off end when it is pulled longer, whatever made the cut", () => {
+    const over = { type: "graphic", id: "over", startMs: 2000, durationMs: 1000, graphic: {} };
+    const pull = (d: ProjectDoc) => {
+      const last = track(d, "trk_overlay").clips.at(-1)!;
+      const toMs = clipEnd(last) + 3000;
+      return timing(run(d, { type: "clip.trim", clipId: last.id, edge: "end", toMs })).at(-1);
+    };
+    const cuts = [
+      { type: "range.delete", startMs: 2000, endMs: 3000 },
+      { type: "clip.add", trackId: "trk_overlay", overwrite: true, clip: over },
+      { type: "clip.trim", clipId: "g", edge: "start", toMs: 3000 },
+    ];
+    for (const cut of cuts)
+      expect(pull(run(doc, cut as never)), cut.type).toEqual([3000, 6000, 6000]);
+  });
+
   it("get a new length when their duration is set or they are pulled longer", () => {
     const set = run(doc, { type: "clip.update", clipId: "g", patch: { durationMs: 4000 } });
     expect(timing(set)).toEqual([[0, 4000, 4000]]);

@@ -88,6 +88,7 @@ export class Stage {
   readonly captions: boolean;
   /** 1 until the clip's last moments, then down to 0. */
   readonly staying: number;
+  private readonly leavesInMs;
   /** Drawn over other footage. */
   readonly overlay: boolean;
   private readonly beats;
@@ -115,9 +116,8 @@ export class Stage {
     const ratio = this.w / this.h;
     this.shape = ratio > 1.2 ? "wide" : ratio < 0.85 ? "tall" : "square";
     this.captions = input.captions;
-    this.staying = clamp01(
-      (input.leavesAtMs - input.localMs) / Math.min(EXIT_MS, this.durationMs / 6),
-    );
+    this.leavesInMs = input.leavesAtMs - input.localMs;
+    this.staying = clamp01(this.leavesInMs / Math.min(EXIT_MS, this.durationMs / 6));
     this.safe = this.safeBox(input.captions);
   }
 
@@ -153,6 +153,11 @@ export class Stage {
   grow(atMs: number, lengthMs = 600): number {
     const { ease } = this.theme.motion;
     return EASE[ease === "inOut" || ease === "soft" ? ease : "out"](this.progress(atMs, lengthMs));
+  }
+
+  /** Progress from 0 to 1 of an exit that starts `beforeMs` before the words leave. */
+  leaving(beforeMs: number, lengthMs: number): number {
+    return clamp01((this.after(beforeMs) - this.leavesInMs) / this.after(lengthMs));
   }
 
   after(ms: number): number {
