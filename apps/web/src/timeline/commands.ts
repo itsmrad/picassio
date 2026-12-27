@@ -60,6 +60,14 @@ const splitOps = ({ doc, selection }: EditorState) =>
 export const cannotSplit = (editor: Editor) =>
   splitOps(editor.getState()).length ? null : "Move the playhead over a clip to split it.";
 
+/** Whether a split would cut a selected clip, and not another one that is under the playhead. */
+export function canSplitChosen(editor: Editor): boolean {
+  const { selection } = editor.getState();
+  return splitOps(editor.getState()).some(
+    (op) => op.type === "clip.split" && selection.includes(op.clipId),
+  );
+}
+
 export function split(editor: Editor) {
   const { commit, say } = editor.getState();
   const why = cannotSplit(editor);

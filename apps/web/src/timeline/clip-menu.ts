@@ -3,6 +3,7 @@ import type { Editor } from "../editor/store.ts";
 import { type MenuEntry, menuItem } from "../ui/menu.tsx";
 import type { Action } from "../ui/shortcuts.ts";
 import { hasSound, TRANSITIONS, timelineActions, transitionActions } from "./actions.ts";
+import { canSplitChosen } from "./commands.ts";
 
 /** What a right-click offers for the selected clips, or for empty space when nothing is selected. */
 export function clipMenu(editor: Editor): MenuEntry[] {
@@ -17,8 +18,16 @@ export function clipMenu(editor: Editor): MenuEntry[] {
   const { clip } = found;
   const one = selection.length === 1;
   const sounds = hasSound(editor, clip);
+  const locked = can.remove.blocked?.();
+  // The keys take the clip under the playhead instead. Here it is about the clips clicked on.
+  const under = canSplitChosen(editor);
+  const atPlayhead = [can.split, can.trimStart, can.trimEnd].map((action) => ({
+    ...menuItem(action),
+    ...(!under && { disabled: true }),
+  }));
   return [
-    ...[can.split, can.trimStart, can.trimEnd].map(menuItem),
+    locked ? { heading: locked } : null,
+    ...atPlayhead,
     "separator",
     ...[can.copy, can.cut, can.paste, can.duplicate].map(menuItem),
     "separator",

@@ -1,12 +1,20 @@
 import { useEffect, useState } from "react";
 import { Dialog } from "./dialog.tsx";
-import { listActions, listenForShortcuts, showShortcut, useShortcut } from "./shortcuts.ts";
+import {
+  listActions,
+  listenForShortcuts,
+  outOfFullScreen,
+  showShortcut,
+  useShortcut,
+} from "./shortcuts.ts";
 
 /** Listens for shortcuts, and shows all of them when someone presses "?". Render it once. */
 export function Shortcuts() {
   const [open, setOpen] = useState(false);
   useEffect(listenForShortcuts, []);
-  useShortcut("?", "Show shortcuts", () => setOpen(true), { group: "General" });
+  useShortcut("?", "Show shortcuts", () => outOfFullScreen(() => setOpen(true)), {
+    group: "General",
+  });
 
   const actions = open ? listActions().filter((action) => action.keys) : [];
   const groups = Map.groupBy(actions, (action) => action.group);

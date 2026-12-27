@@ -81,7 +81,7 @@ export function Timeline() {
       })),
     doc.markers,
   );
-  useFinder(() => rows.flatMap((track) => Object.values(trackActions(editor, track))));
+  useFinder(() => rows.flatMap((track) => Object.values(trackActions(editor, track))), doc.tracks);
 
   useSize(scroller, rows.length);
   useZoomAndScroll(scroller);

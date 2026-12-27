@@ -9,6 +9,7 @@ import {
   findActions,
   listActions,
   matches,
+  outOfFullScreen,
   perform,
   showShortcut,
   useActions,
@@ -24,7 +25,7 @@ export const findAction: Action = {
   keys: [KEY],
   whileTyping: true,
   // Holding the keys that just closed it must not open it again.
-  run: (event) => event.repeat || useCommandMenu.setState({ open: true }),
+  run: (event) => event.repeat || outOfFullScreen(() => useCommandMenu.setState({ open: true })),
 };
 const ALWAYS = [findAction, ...themeActions];
 
@@ -65,6 +66,7 @@ interface Row {
   id: string;
   action: Action;
   label: string;
+  also?: string;
   why: string | false | null | undefined;
 }
 
@@ -75,7 +77,8 @@ function look() {
     const name = `${action.group}/${action.label}`;
     const count = seen.get(name) ?? 0;
     seen.set(name, count + 1);
-    return { id: `${name}/${count}`, action, label: action.label, why: action.blocked?.() };
+    const { label, also } = action;
+    return { id: `${name}/${count}`, action, label, also, why: action.blocked?.() };
   };
   const actions = listActions()
     .filter((action) => action !== findAction)

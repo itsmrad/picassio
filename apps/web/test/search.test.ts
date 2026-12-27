@@ -36,6 +36,14 @@ describe("search", () => {
     expect(find("snaping")[0]).toBe("Snapping on or off");
     expect(find("xyzzy")).toEqual([]);
   });
+  it("finds other words for a thing, and × typed as x", () => {
+    const search = createSearch([
+      { label: "Playback speed 2×" },
+      { label: "Show the area that apps leave free", also: "safe area guides" },
+    ]);
+    expect(search("2x").map((i) => i.label)).toEqual(["Playback speed 2×"]);
+    for (const typed of ["safe area", "guides"]) expect(search(typed)[0]?.also).toBeTruthy();
+  });
   it("finds Hindi names, with and without the dot, and with a wrong vowel sign", () => {
     expect(find("दिवाली")).toEqual(["दिवाली की रात.mp4"]);
     expect(find("दीवाली")[0]).toBe("दिवाली की रात.mp4");

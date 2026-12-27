@@ -132,6 +132,29 @@ test("holding the keys opens or closes it once", async ({ page, project }) => {
   await page.keyboard.up("ControlOrMeta");
 });
 
+test("leaves full screen, and gives the focus back to a popover's button", async ({
+  page,
+  project,
+}) => {
+  expect(project.id).toBeTruthy();
+  await ready(page);
+  const full = () => page.evaluate(() => !!document.fullscreenElement);
+  await page.keyboard.press("f");
+  await expect.poll(full).toBe(true);
+  await find(page, "zoom");
+  await expect.poll(full).toBe(false);
+  await expect(field(page)).toBeFocused();
+  await page.keyboard.press("Escape");
+
+  const history = page.getByRole("button", { name: "History" });
+  await history.click();
+  await page.getByRole("tab", { name: "Changes" }).focus();
+  await find(page, "");
+  await page.keyboard.press("Escape");
+  await expect(field(page)).toBeHidden();
+  await expect(history).toBeFocused();
+});
+
 test("uploads media whichever panel shows", async ({ page, project }) => {
   expect(project.id).toBeTruthy();
   await ready(page);

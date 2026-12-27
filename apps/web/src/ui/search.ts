@@ -3,7 +3,8 @@ const plain = (text: string) =>
   text
     .normalize("NFKD")
     .replace(/[\u0300-\u036f\u093c\u200b-\u200d]/g, "")
-    .toLowerCase();
+    .toLowerCase()
+    .replaceAll("×", "x");
 const wordsOf = (text: string) =>
   plain(text)
     .split(/[\s\p{P}\p{S}]+/u)
@@ -46,13 +47,15 @@ function distance(typed: string, words: string[]): number {
 }
 
 /** Finds items by name, best first. Every typed word must be in the name, in any order. */
-export function createSearch<T extends { label: string }>(items: T[]): (typed: string) => T[] {
+export function createSearch<T extends { label: string; also?: string }>(
+  items: T[],
+): (typed: string) => T[] {
   // Made at the first search, so that opening the menu does not wait for it.
   let known: { item: T; words: string[] }[] | undefined;
   return (typed) => {
     const wanted = wordsOf(typed);
     if (!wanted.length) return typed.trim() ? [] : items;
-    known ??= items.map((item) => ({ item, words: wordsOf(item.label) }));
+    known ??= items.map((item) => ({ item, words: wordsOf(`${item.label} ${item.also ?? ""}`) }));
     return known
       .map(({ item, words }) => ({
         item,

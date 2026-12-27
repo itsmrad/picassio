@@ -15,6 +15,8 @@ export interface Action {
   checked?(): boolean;
   /** Its name inside a menu that already says the rest. Ctrl+K then shows it only when searched. */
   short?: string;
+  /** Other words that Ctrl+K finds it by. */
+  also?: string;
   /** Shown at the right in Ctrl+K, such as a time. */
   detail?: string;
   /** For things that remove something. */
@@ -47,6 +49,12 @@ export function listActions(): Action[] {
 export const findActions = () => [...finders].map((find) => find.current());
 
 export const perform = (action: Action) => action.run(new KeyboardEvent("keydown"));
+
+/** Leaves full screen first: only the picture can be seen and focused there. */
+export function outOfFullScreen(open: () => void) {
+  if (!document.fullscreenElement) return open();
+  void document.exitFullscreen().then(open, open);
+}
 
 /** What an `IconButton` needs to be this action. */
 export const asButton = (action: Action) => ({

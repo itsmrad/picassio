@@ -122,7 +122,7 @@ export function timelineActions(editor: Editor) {
     }),
     duplicate: action("Duplicate", () => act.duplicate(editor), {
       keys: ["mod+d"],
-      blocked: change,
+      blocked: select,
     }),
     selectAll: action("Select all", () => act.selectAll(editor), { keys: ["mod+a"] }),
     selectNothing: action("Select nothing", () => editor.getState().select([]), {

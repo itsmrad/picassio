@@ -3,6 +3,7 @@ import { beforeEach, expect, test, vi } from "vitest";
 import { playback } from "../src/editor/playback.ts";
 import { createEditor } from "../src/editor/store.ts";
 import { timelineActions, trackActions } from "../src/timeline/actions.ts";
+import { clipMenu } from "../src/timeline/clip-menu.ts";
 
 // The side panel reads its last tab as soon as it is imported.
 vi.hoisted(() => vi.stubGlobal("localStorage", { getItem: () => null, setItem() {} }));
@@ -58,6 +59,20 @@ test("says why an action cannot run now, and stops saying it once it can", () =>
   expect(can.moves[1]!.blocked?.()).toBeFalsy();
 });
 
+test("a right-click never splits or trims another clip than the one clicked on", () => {
+  const editor = open();
+  const off = () =>
+    clipMenu(editor).flatMap((i) =>
+      i && i !== "separator" && "label" in i && i.disabled ? i.label : [],
+    );
+  const three = ["Split at playhead", "Trim start to playhead", "Trim end to playhead"];
+  editor.getState().select(["b"]);
+  playback.getState().seek(1000);
+  expect(off()).toEqual(expect.arrayContaining(three));
+  playback.getState().seek(3500);
+  for (const label of three) expect(off()).not.toContain(label);
+});
+
 test("a locked track blocks its clips and its own removal", () => {
   const editor = open();
   const track = () => editor.getState().doc.tracks.find((t) => t.id === "trk_overlay")!;
@@ -65,7 +80,9 @@ test("a locked track blocks its clips and its own removal", () => {
   trackActions(editor, track()).lock.run(press);
   editor.getState().select(["a"]);
   const reason = `${track().name} is locked. Unlock it to change its clips.`;
-  expect(timelineActions(editor).duplicate.blocked?.()).toBe(reason);
+  expect(timelineActions(editor).remove.blocked?.()).toBe(reason);
+  expect(timelineActions(editor).duplicate.blocked?.(), "the copy goes elsewhere").toBeFalsy();
+  expect(clipMenu(editor)).toContainEqual({ heading: reason });
   expect(trackActions(editor, track()).remove.blocked?.()).toMatch(/is locked/);
   expect(trackActions(editor, track()).lock.label).toBe(`Unlock ${track().name}`);
 });

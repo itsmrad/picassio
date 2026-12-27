@@ -22,11 +22,16 @@ interface Props {
   onClosed?(): void;
 }
 
-/** What to give the focus back to. An item in a menu is gone by then, but its button is not. */
-function opener() {
-  const menu = document.activeElement?.closest("[role=menu]");
-  const button = menu && document.getElementById(menu.getAttribute("aria-labelledby") ?? "");
-  return (button ?? document.activeElement) as HTMLElement | null;
+/** What to give the focus back to: the first that is still there. */
+function openers() {
+  const now = document.activeElement as HTMLElement | null;
+  // An item in a menu, or a field in a popover, is gone by then, but its button is not.
+  const menu = now?.closest("[role=menu]");
+  const popover = now?.closest("[role=dialog]");
+  return [
+    menu ? document.getElementById(menu.getAttribute("aria-labelledby") ?? "") : now,
+    popover && document.querySelector<HTMLElement>(`[aria-controls="${CSS.escape(popover.id)}"]`),
+  ];
 }
 
 export function Dialog({
@@ -41,9 +46,9 @@ export function Dialog({
   onClosed,
 }: Props) {
   const wasOpen = useRef(false);
-  const openedBy = useRef<HTMLElement | null>(null);
+  const openedBy = useRef<ReturnType<typeof openers>>([]);
   // While drawing, because by the time an effect runs `autoFocus` has moved the focus.
-  if (open && !wasOpen.current) openedBy.current = opener();
+  if (open && !wasOpen.current) openedBy.current = openers();
   wasOpen.current = open;
   return (
     <Radix.Root open={open} onOpenChange={(next) => !next && onClose?.()}>
@@ -59,7 +64,8 @@ export function Dialog({
           }}
           onCloseAutoFocus={(event) => {
             event.preventDefault();
-            if (openedBy.current?.isConnected) openedBy.current.focus();
+            const back = openedBy.current.find((element) => element?.isConnected);
+            if (back) back.focus();
             else focusHeading();
             onClosed?.();
           }}

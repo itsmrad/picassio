@@ -73,6 +73,7 @@ export function previewChoices(editor: Editor) {
     }),
     guides: {
       label: "Show the area that apps leave free",
+      also: "safe area guides",
       group,
       run: () => options.setState((s) => ({ guides: !s.guides })),
       checked: () => options.getState().guides,
