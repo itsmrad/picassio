@@ -1,0 +1,30 @@
+import type { TranscriptWord } from "../db/schema.ts";
+import type { Pcm } from "./pcm.ts";
+
+export interface Transcript {
+  /** Two-letter code. */
+  language: string;
+  words: TranscriptWord[];
+}
+
+export interface SpeakInput {
+  text: string;
+  voice: string;
+  model: string;
+  language?: string;
+  speed?: number;
+}
+export interface Spoken extends Transcript {
+  bytes: Uint8Array;
+  mime: string;
+}
+
+export interface Voicer {
+  speak(key: string, input: SpeakInput): Promise<Spoken>;
+}
+export interface Listener {
+  /** Dollars for a minute of sound. */
+  usdPerMinute: number;
+  model: string;
+  listen(key: string, sound: Pcm, options: { language?: string }): Promise<Transcript>;
+}
