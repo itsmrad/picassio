@@ -35,6 +35,8 @@ export interface EnqueueInput {
   type: string;
   ownerId: string;
   projectId?: string | null;
+  /** The API key that pays. Without it, the one behind this request or job. */
+  keyId?: string | null;
   payload: Record<string, unknown>;
   priority?: number;
   maxAttempts?: number;
