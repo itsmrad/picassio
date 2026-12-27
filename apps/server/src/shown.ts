@@ -27,11 +27,13 @@ export function shownAsset(asset: typeof assets.$inferSelect) {
     ...{ width, height, fps, hasAudio, tags, createdAt },
     files: Object.keys(files) as (keyof typeof files)[],
     hasTranscript: transcript !== null,
-    /** How it was made, so it can be made again or varied. */
-    generation: generation && {
-      request: generation.request as GenerateRequest,
-      costUsd: generation.costUsd as number,
-    },
+    /** How it was made, so it can be made again or varied. An export has no request to repeat. */
+    generation: generation?.request
+      ? {
+          request: generation.request as GenerateRequest,
+          costUsd: generation.costUsd as number,
+        }
+      : null,
   };
 }
 

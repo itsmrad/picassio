@@ -51,7 +51,7 @@ async function pan(name: string, speed: number, crop = "480:270") {
 }
 /** Joins the three scenes with one of FFmpeg's own transitions. */
 async function joined(kind: string, seconds: number) {
-  const path = join(dir, `${kind}.mp4`);
+  const path = join(dir, `${kind}-${seconds}.mp4`);
   const step = 3 - seconds;
   const fade = (n: number) => `xfade=transition=${kind}:duration=${seconds}:offset=${step * n}`;
   await ffmpeg.run([
@@ -78,8 +78,12 @@ test.each([
 
 test.each([
   ["fadewhite", 0.6, "fadeWhite"],
+  ["fadewhite", 0.4, "fadeWhite"],
   ["fadeblack", 1, "fadeBlack"],
+  ["fadeblack", 0.7, "fadeBlack"],
+  ["fadeblack", 0.4, "fadeBlack"],
   ["hblur", 0.6, "blur"],
+  ["hblur", 0.5, "blur"],
   ["slideleft", 0.5, "slideLeft"],
   ["fade", 0.6, "crossfade"],
 ])(
@@ -91,6 +95,45 @@ test.each([
   },
   60_000,
 );
+
+test("fading in at the start and out at the end is no change of shot", async () => {
+  const path = join(dir, "fades.mp4");
+  const fades = "fade=t=in:st=0:d=0.5,fade=t=out:st=2.4:d=0.6";
+  await ffmpeg.run(["-i", scenes[0]!, "-vf", fades, ...X264, path]);
+  expect((await measured(path)).opens).toEqual(["start"]);
+}, 60_000);
+
+test("a slow zoom is measured at its real speed", async () => {
+  const path = await makeReference(dir, "slow", {
+    ...{ ...plan, shots: [{ seconds: 4, scene: 76, drift: 5 }] },
+  });
+  expect((await measured(path)).value("zoom.drift")).toBeCloseTo(5, 0);
+}, 60_000);
+
+test("filmed snow without colour is not taken for a drawing", async () => {
+  const path = join(dir, "snow.mp4");
+  const snow = "hue=s=0,lutyuv=y='if(gt(val,120),235,val)'";
+  await ffmpeg.run(["-i", scenes[1]!, "-vf", snow, ...X264, path]);
+  expect((await measured(path)).value("look.kind")).toBe("filmed");
+}, 60_000);
+
+test("lettering counts when it lies over the picture, not when it is part of the scene", async () => {
+  const signs = ["OPEN TODAY", "FRESH BREAD", "MIND THE STEP", "NO BIKES", "WAY OUT"];
+  const cues = signs.map((sign, n) => ({
+    ...{ words: sign.split(" "), startMs: n * 1000 + 100, endMs: n * 1000 + 1000 },
+  }));
+  const captions = { cues, y: 0.6, size: 0.12, color: "#ffffff" };
+  const shots = [{ seconds: 5, scene: 77 }];
+  const over = await makeReference(dir, "over", { ...plan, shots, captions });
+  const inside = join(dir, "inside.mp4");
+  // A hand-held camera: the whole picture sways a little, and its lettering with it.
+  const sway = "crop=440:248:'20+9*sin(t*4)':'11+6*sin(t*5.3)'";
+  await ffmpeg.run(["-i", over, "-vf", sway, ...X264, inside]);
+  const [laidOver, filmed] = [await measured(over), await measured(inside)];
+  expect(laidOver.value("captions.on")).toBe(true);
+  expect(filmed.value("captions.on")).toBe(false);
+  expect(filmed.value("text.perMin")).toBe(0);
+}, 60_000);
 
 test("a quick zoom is measured to its end", async () => {
   const path = await makeReference(dir, "quick", {
@@ -146,12 +189,13 @@ const PATTERNS: Array<[string, number[], number[], number[]]> = [
   ["off-beat hat", every(4), [4, 12], every(4, 2)],
   ["sparse", [0, 10], [4, 12], every(2)],
   ["broken", [0, 6, 10], [4, 12], every(2)],
+  ["half-time", [0, 6], [8], every(1)],
 ];
 test.each(PATTERNS)("finds the tempo of %s drums", async (_, ...parts) => {
   for (const bpm of [80, 90, 100, 110, 120, 128, 130, 140, 150, 160, 174]) {
     const found = (await findTempo(await onsetCurve(drums(bpm, ...parts))))!;
-    // Half as fast is the same music, counted every second beat.
-    const right = bpm <= 140 ? [bpm] : [bpm, bpm / 2];
+    // Half or double is the same music, counted every second beat or twice a beat.
+    const right = [bpm, bpm / 2, bpm * 2];
     const near = right.some((b) => Math.abs(found.bpm - b) < 1.5);
     expect(near, `${bpm} read as ${found.bpm}`).toBe(true);
   }
