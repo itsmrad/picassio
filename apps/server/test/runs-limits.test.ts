@@ -1,5 +1,6 @@
 import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest";
+import { actAs } from "../src/access/current.ts";
 import { jobs as jobRows, runs as runRows, runTasks, usage } from "../src/db/schema.ts";
 import { PermanentError } from "../src/jobs/queue.ts";
 import type { NewTask, TaskHandler } from "../src/studio/runs.ts";
@@ -311,4 +312,27 @@ test("a run needs a project of its owner", async () => {
   await expect(create([step("one")], { ownerId: bob.userId })).rejects.toMatchObject({
     status: 404,
   });
+});
+
+test("every step of a run started with an API key counts against that key's limit", async () => {
+  const made = await ana("POST", "/api/api-keys", {
+    name: "robot",
+    scopes: ["generate"],
+    monthlyLimitUsd: 2.5,
+  });
+  const keyId: string = made.body.id;
+  doing.set("a", async (ctx) => {
+    await pay(ctx, 1);
+    return ctx.task.key === "one" ? { spawn: [step("three", "a", ["two"])] } : {};
+  });
+  const run = await actAs(keyId, () => create([step("one"), step("two", "a", ["one"])]));
+  const paused = await reach(run.id, "paused");
+  expect(paused.message).toContain("limit of $2.50 a month");
+  const { db } = server.services.database;
+  const paid = () => db.select().from(usage).where(eq(usage.runId, run.id));
+  expect((await paid()).map((u) => u.keyId)).toEqual([keyId, keyId]);
+  // The person continues it, so the rest is theirs.
+  await ana("POST", `/api/runs/${run.id}/resume`, {});
+  await reach(run.id, "succeeded");
+  expect((await paid()).filter((u) => u.keyId === null)).toHaveLength(1);
 });

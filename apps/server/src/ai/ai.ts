@@ -70,7 +70,7 @@ const NEVER_CONNECTED = /^(ECONNREFUSED|ENOTFOUND|EAI_AGAIN|UND_ERR_CONNECT_TIME
 /** False when the provider refused the call or never got it. */
 export function mayBeCharged(error: unknown): boolean {
   for (let e = error, depth = 0; e instanceof Error && depth < 5; e = e.cause, depth++) {
-    if (APICallError.isInstance(e) && (e.statusCode ?? 0) >= 300) return false;
+    if (APICallError.isInstance(e) && (e.statusCode ?? 0) >= 300) return e.statusCode === 504;
     if ("code" in e && NEVER_CONNECTED.test(String(e.code))) return false;
   }
   return true;

@@ -1,7 +1,9 @@
 import { newId } from "@picassio/core";
-import { and, eq, inArray, type SQL, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, type SQL, sql } from "drizzle-orm";
+import { currentKeyId } from "../access/current.ts";
+import { startOfMonth } from "../access/service.ts";
 import type { Database, Tx } from "../db/client.ts";
-import { jobs, runs, usage } from "../db/schema.ts";
+import { apiKeys, jobs, runs, usage } from "../db/schema.ts";
 import { AppError } from "../errors.ts";
 
 /** Who a call is for, and what it may cost. Passed to everything that spends money. */
@@ -47,6 +49,7 @@ export class Spending {
     const id = newId("tsk");
     const started = Date.now();
     const { db } = this.database;
+    const keyId = currentKeyId();
     await db.transaction(async (tx) => {
       // Locked, so that a budget that is being lowered cannot be missed.
       const [run] = context.runId
@@ -71,6 +74,7 @@ export class Spending {
           );
         }
       }
+      if (keyId) await checkKey(tx, keyId, call.maxUsd);
       const limit = run?.budgetUsd ?? context.runLimitUsd;
       if (context.runId && limit !== undefined) {
         const ofRun = eq(usage.runId, context.runId);
@@ -92,6 +96,7 @@ export class Spending {
         projectId: context.projectId ?? null,
         runId: context.runId,
         jobId: context.jobId,
+        keyId,
         purpose: context.purpose,
         provider: call.provider,
         model: call.model,
@@ -141,6 +146,29 @@ export class Spending {
 
   async runTotal(runId: string, db: Database["db"] | Tx = this.database.db) {
     return total(db, eq(usage.runId, runId));
+  }
+}
+
+/** Checked here too, so that no route or job can spend for a key that may not. */
+async function checkKey(tx: Tx, keyId: string, maxUsd: number) {
+  const [key] = await tx.select().from(apiKeys).where(eq(apiKeys.id, keyId));
+  if (!key || key.revokedAt) {
+    throw new AppError(403, "invalid_key", "The API key behind this work was revoked.");
+  }
+  if (key.expiresAt && key.expiresAt <= new Date()) {
+    throw new AppError(403, "expired_key", "The API key behind this work has expired.");
+  }
+  if (!key.scopes.includes("generate")) {
+    throw new AppError(403, "missing_scope", 'This API key needs the "generate" scope.');
+  }
+  if (key.monthlyLimitUsd === null) return;
+  const spent = await total(tx, and(eq(usage.keyId, keyId), gte(usage.createdAt, startOfMonth())));
+  if (spent + maxUsd > key.monthlyLimitUsd) {
+    throw new AppError(
+      402,
+      "key_limit",
+      `This API key has reached its limit of $${key.monthlyLimitUsd.toFixed(2)} a month.`,
+    );
   }
 }
 

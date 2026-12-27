@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { newId } from "@picassio/core";
 import { and, desc, eq, sql } from "drizzle-orm";
 import type { Logger } from "pino";
+import { actAs, currentKeyId } from "../access/current.ts";
 import type { Database, Db, Tx } from "../db/client.ts";
 import { jobs } from "../db/schema.ts";
 import { AppError, notFound } from "../errors.ts";
@@ -74,7 +75,7 @@ export class Jobs {
   async enqueue(input: EnqueueInput, tx: Db | Tx = this.db): Promise<Job> {
     const [created] = await tx
       .insert(jobs)
-      .values({ id: newId("tsk"), ...input })
+      .values({ id: newId("tsk"), keyId: currentKeyId(), ...input })
       .onConflictDoNothing()
       .returning();
     if (created) {
@@ -138,6 +139,7 @@ export class Jobs {
       .update(jobs)
       .set({
         status: "queued",
+        keyId: currentKeyId() ?? null,
         attempts: 0,
         error: null,
         progress: 0,
@@ -306,13 +308,15 @@ export class Jobs {
 
     const started = Date.now();
     try {
-      const result = await this.handlers.get(job.type)!.run({
-        job,
-        signal: controller.signal,
-        progress: (progress, message) => {
-          pending = { progress: Math.min(1, Math.max(0, progress)), ...(message && { message }) };
-        },
-      });
+      const result = await actAs(job.keyId, () =>
+        this.handlers.get(job.type)!.run({
+          job,
+          signal: controller.signal,
+          progress: (progress, message) => {
+            pending = { progress: Math.min(1, Math.max(0, progress)), ...(message && { message }) };
+          },
+        }),
+      );
       clearInterval(beat);
       await this.finish(job, { status: "succeeded", progress: 1, result: result ?? {} });
       log.info({ ms: Date.now() - started }, "job done");

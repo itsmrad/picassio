@@ -48,6 +48,8 @@ test("knows which failed calls may still be charged", () => {
     false,
   );
   expect(mayBeCharged(refused(200))).toBe(true);
+  // A gateway stopped waiting, but the provider may have finished the work.
+  expect(mayBeCharged(refused(504))).toBe(true);
   expect(mayBeCharged(new DOMException("stopped", "AbortError"))).toBe(true);
   expect(mayBeCharged("cancelled")).toBe(true);
 });
