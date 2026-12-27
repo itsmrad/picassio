@@ -23,8 +23,8 @@ Nothing else writes to a document.
 
 Each commit is a revision that stores what was asked (`ops`) and what happened (`effects`, the
 values before and after). Undo reverses effects field by field, so undoing an agent's turn keeps
-what you changed by hand afterwards. Commits with the same `groupId` are undone together. An agent
-passes the `baseRevision` it read; if you or another agent have since changed the same fields, or
+what you changed by hand afterwards. If a clip it would move or trim was itself moved or trimmed
+since, the undo is refused. Commits with the same `groupId` are undone together. An agent passes the `baseRevision` it read; if you or another agent have since changed the same fields, or
 moved, added, or removed any clip, its commit is refused.
 
 The browser applies operations at once and sends them. Each edit has a `commitId`, so one sent again
@@ -37,6 +37,13 @@ the server's document.
 The browser calls it for the preview and the worker calls it for the export, so both show the same
 picture. It must depend only on its arguments: no clock, no random numbers, no network.
 `clipGain(doc, clip, timeMs)` does the same for sound.
+
+## Sound library
+
+`apps/server/library` holds music and effects that need no key, listed in `SOUNDS` in
+`packages/core`. `services.assets.addSound(ownerId, soundId, projectId)` makes one a ready asset
+that takes no storage. `soundClips(sound, lengthMs)` gives the clips that repeat it for as long as
+the video needs.
 
 ## Jobs
 
@@ -98,7 +105,6 @@ closes. Text arrives as `chat.typing` events; every step is saved and sent as `c
   To propose instead, the same tools build on a draft, and the edits wait for a yes.
 - When somebody else changes the project during an answer, further edits are refused until the agent
   has read it again, even if the change had nothing to do with the edit before.
-- One call makes at most 200 cuts, the last ones first, and says how many are left.
 - `undo` means what was newest when the message was sent. It is recorded with the answer, so it is
   never done twice, and trying the answer again reverses it first.
 - An answer stops at 16 steps or $0.50, and one person has at most three written at once. If a worker

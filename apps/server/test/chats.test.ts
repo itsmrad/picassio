@@ -1,6 +1,7 @@
 import { AssetRef, Op, type OpInput, projectDurationMs } from "@picassio/core";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
+import { PER_MINUTE } from "../src/access/limits.ts";
 import { TURN_JOB } from "../src/agent/chats.ts";
 import { agentTools } from "../src/agent/tools/index.ts";
 import { runTurn } from "../src/agent/turn.ts";
@@ -20,6 +21,8 @@ beforeAll(async () => {
   server = await testServer();
   server.services.config.ANTHROPIC_API_KEY = "test";
   server.services.config.PLATFORM_LIMIT_USD = 1000;
+  // One person asks more in this file than anyone would in a minute.
+  Object.assign(PER_MINUTE, { generate: 1000 });
   claude = fakeClaude();
   ana = await server.signUp("ana");
   server.services.events.subscribe((e) => seen.push(e));
@@ -315,6 +318,63 @@ test("a question sent again with its id is asked and paid for once", async () =>
   expect((await other.ask("Trim it", { id })).status).toBe(409);
   expect((await ask("Trim it", { id: "short" })).status).toBe(400);
   expect(await count()).toBe(2);
+});
+
+test("an edit asked for together with reading again is not made on what changed meanwhile", async () => {
+  const { project, ask, answered, seconds } = await newChat();
+  const byHand = () =>
+    server.services.projects.commit({
+      projectId: project.id,
+      ownerId: ana.userId,
+      author: "user",
+      label: "Cut",
+      ops: [Op.parse({ type: "range.delete", startMs: 0, endMs: 3000 })],
+    });
+  claude.will({ blocks: [readIt, cut(0, 3)], before: byHand }, ["It is already gone."]);
+  await ask("Remove the first three seconds");
+  const { parts } = await answered();
+  expect(parts.map((p: { status?: string }) => p.status)).toEqual(["done", "failed", undefined]);
+  expect(await seconds()).toBe(7);
+});
+
+test("stopping while an edit is being saved shows the edit", async () => {
+  const { ask, answered, seconds, url } = await newChat();
+  const { projects } = server.services;
+  const commit = projects.commit.bind(projects);
+  let answerId = "";
+  const slow = vi.spyOn(projects, "commit").mockImplementationOnce(async (input) => {
+    await ana("POST", url(answerId, "stop"), {});
+    await new Promise((r) => setTimeout(r, 300));
+    return commit(input);
+  });
+  claude.will({
+    blocks: [cut(0, 3)],
+    before: () => until(async () => answerId),
+  });
+  answerId = (await ask("Trim it")).body.answer.id;
+  const answer = await answered();
+  slow.mockRestore();
+  expect(await seconds()).toBe(7);
+  expect(answer).toMatchObject({ status: "stopped", parts: [{ name: "cut", status: "done" }] });
+});
+
+test("the cost of an answer belongs to its job", async () => {
+  const { ask, answered } = await newChat();
+  claude.will(["Hello."]);
+  await ask("Hi");
+  const { groupId, jobId } = await answered();
+  const { db } = server.services.database;
+  const rows = await db.select().from(usage).where(eq(usage.runId, groupId));
+  expect(rows.map((r) => r.jobId)).toEqual([jobId]);
+});
+
+test("half an emoji in a message is no reason to fail", async () => {
+  const { ask, answered } = await newChat();
+  claude.will(["Hello \ud83d"]);
+  const sent = await ask("Hi \ud83d", { id: "sent_with_half_an_emoji" });
+  expect(sent.status).toBe(201);
+  expect(await answered()).toMatchObject({ status: "done" });
+  expect((await ask("Hi \ud83d", { id: "sent_with_half_an_emoji" })).status).toBe(200);
 });
 
 test("two people can use the same message id", async () => {

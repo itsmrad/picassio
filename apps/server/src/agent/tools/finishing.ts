@@ -321,7 +321,7 @@ export const markers = defineTool({
   name: "markers",
   title: "Setting markers",
   description:
-    "Name points on the timeline, such as chapters. This replaces all markers, so repeat the ones to keep.",
+    "Name points on the timeline, such as chapters. For a point where something is said, get the time from read_transcript with find. This replaces all markers, so repeat the ones to keep.",
   input: z.object({
     markers: z.array(z.object({ at: Time, name: z.string().min(1).max(200) })).max(200),
   }),
@@ -356,8 +356,9 @@ export const undo = defineTool({
     if (session.options.propose)
       throw new AppError(422, "not_now", "Undo cannot be proposed. Ask the user to do it.");
     const before = summary(session.doc);
-    await session.undo();
-    return { text: `Undone. The video had ${before}; now it has ${summary(session.doc)}.` };
+    const kept = await session.undo();
+    const but = kept ? " Parts that were changed later were kept as they are. Tell the user." : "";
+    return { text: `Undone. The video had ${before}; now it has ${summary(session.doc)}.${but}` };
   },
 });
 
