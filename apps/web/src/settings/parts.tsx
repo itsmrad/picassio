@@ -90,7 +90,7 @@ export function CopyText({ text, label }: { text: string; label: string }) {
     }
   };
   return (
-    <div className="flex items-start gap-2 rounded-control bg-bg-2 p-2 pl-3 focus-within:outline-2 focus-within:outline-focus">
+    <div className="relative flex items-start gap-2 rounded-control bg-bg-2 p-2 pl-3 focus-within:outline-2 focus-within:outline-focus">
       <textarea
         ref={code}
         readOnly
@@ -101,8 +101,11 @@ export function CopyText({ text, label }: { text: string; label: string }) {
         className="field-sizing-content max-h-48 min-w-0 flex-1 resize-none self-center bg-transparent font-mono text-sm outline-none wrap-anywhere"
       />
       <Button size="sm" onClick={copy} aria-label={`Copy ${label}`}>
-        <span role="status">{said || "Copy"}</span>
+        {said || "Copy"}
       </Button>
+      <span role="status" className={said ? "sr-only" : "absolute"}>
+        {said}
+      </span>
     </div>
   );
 }

@@ -1,11 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Trash2 } from "lucide-react";
+import { ChevronRight, Trash2 } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import { api, read } from "../lib/api.ts";
 import { listen } from "../lib/events.ts";
 import { ago } from "../lib/format.ts";
 import { Button } from "../ui/button.tsx";
 import { Checkbox } from "../ui/checkbox.tsx";
+import { cx } from "../ui/cx.ts";
 import { Dialog } from "../ui/dialog.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
 import { Field } from "../ui/field.tsx";
@@ -15,8 +16,8 @@ import { toast } from "../ui/toast.tsx";
 import { Confirm, CopyText, Facts, Loaded, Problem, Rows, Section, TextLink } from "./parts.tsx";
 
 const EVENTS = [
-  { value: "export.finished", label: "An export has finished" },
-  { value: "run.finished", label: "A whole video is ready" },
+  { value: "export.finished", label: "An export has finished", short: "Exports" },
+  { value: "run.finished", label: "A whole video is ready", short: "Whole videos" },
 ] as const;
 type Event = (typeof EVENTS)[number]["value"];
 
@@ -72,40 +73,78 @@ export function Webhooks() {
 }
 
 function WebhookRow({ webhook }: { webhook: Webhook }) {
-  const { id, url, events, lastSentAt, lastError } = webhook;
+  const { id, url, events, paused, lastSentAt, lastError } = webhook;
   const queries = useQueryClient();
+  const refresh = () => queries.invalidateQueries({ queryKey: ["webhooks"] });
+  const onError = (error: Error) => toast(error.message, { kind: "error" });
+  const [open, setOpen] = useState(false);
   const [asking, setAsking] = useState(false);
+  const pause = useMutation({
+    mutationFn: (json: { paused: boolean }) =>
+      read(api.webhooks[":id"].$patch({ param: { id }, json })),
+    onSuccess: refresh,
+    onError,
+  });
   const test = useMutation({
     mutationFn: () => read(api.webhooks[":id"].test.$post({ param: { id } })),
-    onError: (error) => toast(error.message, { kind: "error" }),
+    onSuccess: () => {
+      setOpen(true);
+      return refresh();
+    },
+    onError,
   });
   const remove = useMutation({
     mutationFn: () => read(api.webhooks[":id"].$delete({ param: { id } })),
-    onSuccess: () => queries.invalidateQueries({ queryKey: ["webhooks"] }),
+    onSuccess: refresh,
   });
   return (
-    <li className="flex items-center gap-2 py-3">
-      <div className="grid min-w-0 flex-1 gap-1">
-        <p className="truncate font-medium" title={url}>
-          {url}
-        </p>
-        <Facts>
-          {EVENTS.map((e) => events.includes(e.value) && <span key={e.value}>{e.label}</span>)}
-          {!lastSentAt && <span>Nothing sent yet</span>}
-          {lastSentAt && !lastError && <span className="text-ok">Received {ago(lastSentAt)}</span>}
-        </Facts>
-        {lastSentAt && lastError && (
-          <p className="text-danger text-sm">
-            {lastError} Last tried {ago(lastSentAt)}.
+    <li className="grid gap-2 py-3">
+      <div className="flex items-start gap-2 max-md:flex-col">
+        <div className="grid min-w-0 flex-1 gap-1">
+          <p className="font-medium wrap-anywhere">{url}</p>
+          <Facts>
+            {EVENTS.map((e) => events.includes(e.value) && <span key={e.value}>{e.short}</span>)}
+          </Facts>
+          <p className="text-sm">
+            {paused ? (
+              <span className="text-warn">Paused. News from now on is not sent.</span>
+            ) : !lastSentAt ? (
+              <span className="text-text-2">Nothing sent yet</span>
+            ) : lastError ? (
+              <span className="text-danger">
+                {lastError} Last tried {ago(lastSentAt)}.
+              </span>
+            ) : (
+              <span className="text-ok">Received {ago(lastSentAt)}</span>
+            )}
           </p>
-        )}
+        </div>
+        <div className="flex items-center gap-2">
+          <Button size="sm" busy={test.isPending} onClick={() => test.mutate()}>
+            Send a test
+          </Button>
+          <Button
+            size="sm"
+            busy={pause.isPending}
+            onClick={() => pause.mutate({ paused: !paused })}
+          >
+            {paused ? "Resume" : "Pause"}
+          </Button>
+          <IconButton size="sm" label={`Delete ${url}`} onClick={() => setAsking(true)}>
+            <Trash2 />
+          </IconButton>
+        </div>
       </div>
-      <Button size="sm" busy={test.isPending} onClick={() => test.mutate()}>
-        Send a test
-      </Button>
-      <IconButton label={`Delete ${url}`} onClick={() => setAsking(true)}>
-        <Trash2 />
-      </IconButton>
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+        className="flex items-center gap-1 justify-self-start rounded-clip font-medium text-sm text-text-2 hover:text-text-1 max-md:min-h-11"
+      >
+        <ChevronRight aria-hidden className={cx("size-3.5", open && "rotate-90")} />
+        Last messages
+      </button>
+      {open && <Messages webhookId={id} />}
       <Confirm
         open={asking}
         title="Delete this webhook?"
@@ -120,6 +159,69 @@ function WebhookRow({ webhook }: { webhook: Webhook }) {
         }}
       />
     </li>
+  );
+}
+
+const NAMES = {
+  test: "Test",
+  "export.finished": "Export finished",
+  "run.finished": "Whole video ready",
+};
+
+function Messages({ webhookId: id }: { webhookId: string }) {
+  const queries = useQueryClient();
+  const messages = useQuery({
+    // Under "webhooks", so that whatever reads those again reads these too.
+    queryKey: ["webhooks", id, "messages"],
+    queryFn: () => read(api.webhooks[":id"].deliveries.$get({ param: { id } })),
+  });
+  const again = useMutation({
+    mutationFn: (deliveryId: string) =>
+      read(
+        api.webhooks[":id"].deliveries[":deliveryId"].retry.$post({ param: { id, deliveryId } }),
+      ),
+    onSuccess: () => queries.invalidateQueries({ queryKey: ["webhooks"] }),
+    onError: (error) => toast(error.message, { kind: "error" }),
+  });
+  return (
+    <Loaded query={messages} what="messages">
+      {(list) =>
+        list.length ? (
+          <ul aria-label="Last messages" className="grid gap-1 pl-4.5 text-sm">
+            {list.map(({ id: messageId, event, status, error, createdAt }) => (
+              <li key={messageId} className="flex min-h-6 items-center gap-3">
+                <span className="w-32 shrink-0">{NAMES[event]}</span>
+                <span className="w-24 shrink-0 text-text-2">{ago(createdAt)}</span>
+                <span className="min-w-0 flex-1">
+                  {status === "sent" && <span className="text-ok">Received</span>}
+                  {status === "waiting" && (
+                    <span className="text-text-2">
+                      {error ? `${error} We try again soon.` : "Sending"}
+                    </span>
+                  )}
+                  {status === "failed" && (
+                    <span className="text-danger">{error ?? "Your server did not answer."}</span>
+                  )}
+                </span>
+                {status === "failed" && (
+                  <Button
+                    size="sm"
+                    busy={again.isPending && again.variables === messageId}
+                    onClick={() => again.mutate(messageId)}
+                  >
+                    Try again
+                  </Button>
+                )}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="pl-4.5 text-sm text-text-2">
+            Nothing yet. Send a test to see if your server answers.
+          </p>
+        )
+      }
+    </Loaded>
   );
 }
 

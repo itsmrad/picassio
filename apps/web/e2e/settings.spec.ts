@@ -47,7 +47,7 @@ test("an API key: make it with the keyboard, use it, see that it was used, revok
   await expect(row).toContainText("Never used");
   expect(await page.content()).not.toContain(key);
 
-  expect((await (await callWith(page, key)).json()).items[0].name).toBe("Coffee");
+  expect((await (await callWith(page, key)).json())[0].name).toBe("Coffee");
   await page.reload();
   await expect(row).toContainText("Used just now");
   await row.getByRole("button", { name: "Revoke Upload script" }).click();
@@ -56,7 +56,9 @@ test("an API key: make it with the keyboard, use it, see that it was used, revok
   expect((await callWith(page, key)).status).toBe(401);
 });
 
-test("a webhook: add it, get a signed test, see a failure, delete it", async ({ page }) => {
+test("a webhook: add it, get a signed test, repeat a failed one, pause, delete", async ({
+  page,
+}) => {
   const got: { headers: Headers; body: string }[] = [];
   let answer = 200;
   const receiver = createServer(async (request, response) => {
@@ -80,15 +82,28 @@ test("a webhook: add it, get a signed test, see a failure, delete it", async ({ 
     const secret = await shown.getByLabel("secret", { exact: true }).inputValue();
     await shown.getByRole("button", { name: "Done" }).click();
 
-    const row = page.getByRole("list", { name: "Webhooks" }).getByRole("listitem");
+    const row = page.getByRole("list", { name: "Webhooks" });
+    const messages = page.getByRole("list", { name: "Last messages" }).getByRole("listitem");
     await expect(row).toContainText("Nothing sent yet");
     await row.getByRole("button", { name: "Send a test" }).click();
+    await expect(messages).toContainText("Received");
     await expect(row).toContainText("Received just now");
     expect(isFromPicassio(secret, got[0]!.headers, got[0]!.body)).toBe(true);
 
     answer = 500;
     await row.getByRole("button", { name: "Send a test" }).click();
-    await expect(row).toContainText("Your server answered 500.");
+    await expect(messages.first()).toContainText("Your server answered 500.");
+    answer = 200;
+    await messages.first().getByRole("button", { name: "Try again" }).click();
+    await expect(messages.first()).toContainText("Received");
+    expect(got).toHaveLength(3);
+
+    await row.getByRole("button", { name: "Pause" }).click();
+    await expect(row).toContainText("Paused.");
+    await page.reload();
+    await row.getByRole("button", { name: "Resume" }).click();
+    await expect(row).toContainText("Received just now");
+
     await row.getByRole("button", { name: /^Delete/ }).click();
     await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
     await expect(page.getByText("No webhooks yet")).toBeVisible();
