@@ -1,5 +1,6 @@
 import { ChevronDown, ChevronLeft, Redo2, Undo2 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { flushSync } from "react-dom";
 import { useEditor } from "../editor/store.ts";
 import { ExportButton } from "../export/export-button.tsx";
 import { api, read } from "../lib/api.ts";
@@ -49,7 +50,7 @@ export function TopBar({ view = [] }: { view?: MenuEntry[] }) {
         </button>
       </Menu>
       <SaveState />
-      <span aria-hidden className="mx-2 h-4 w-px bg-bg-3" />
+      <span aria-hidden className="mx-2 h-4 w-px bg-bg-3 max-md:hidden" />
       <IconButton label="Undo" shortcut="mod+z" onClick={() => undo()}>
         <Undo2 />
       </IconButton>
@@ -76,10 +77,10 @@ const SaveState = () => {
       role="status"
       className={cx(
         "ml-1 text-sm",
-        // On a phone the warning gets its own line, so that all of it can be read.
+        // On a phone there is room for the warning only, on its own line, so that all of it can be read.
         stuck
           ? "text-warn max-md:order-last max-md:ml-0 max-md:w-full max-md:p-3 max-md:pt-0"
-          : "text-text-3",
+          : "text-text-3 max-md:sr-only",
       )}
     >
       {STATES[status]}
@@ -123,10 +124,9 @@ function ProjectName() {
       onKeyDown={(event) => {
         if (event.key === "Enter") event.currentTarget.blur();
         if (event.key === "Escape") {
-          setTyped(null);
-          // After React has put the old name back, so that blur does not save the new one.
-          const input = event.currentTarget;
-          setTimeout(() => input.blur());
+          // Puts the old name back first, so that blur does not save the new one.
+          flushSync(() => setTyped(null));
+          event.currentTarget.blur();
         }
       }}
       className="field-sizing-content h-7 min-w-8 max-w-80 truncate rounded-control px-1.5 font-semibold hover:bg-bg-2 focus:bg-bg-2 max-md:h-11 max-md:max-w-28"

@@ -1,43 +1,57 @@
 import { createCanvas } from "@napi-rs/canvas";
-import type { GraphicSpec, Picture } from "../src/index.ts";
+import { type GraphicSpec, type Picture, TEMPLATES } from "../src/index.ts";
 
-/** Made-up content that shows each template at work. The first entry is on the contact sheet. */
-export const SAMPLES: Record<string, (Partial<GraphicSpec> & Pick<GraphicSpec, "content">)[]> = {
-  title: [
+type Sample = Partial<GraphicSpec> & Pick<GraphicSpec, "content">;
+
+/** Content that needs more than a template's own example, such as photos. */
+const MORE: Record<string, Sample[]> = {
+  quote: [
     {
+      variant: "portrait",
       content: {
-        kicker: "The long way home",
-        title: "Why every river *bends*",
-        subtitle: "A pebble, a fallen tree, and ten thousand years of patience",
+        quote: "We did not cross the desert. We learned to *live in it*, one well at a time.",
+        who: "Salma Idrissi",
+        role: "Guide and mapmaker",
+        image: "desert",
       },
     },
   ],
-  number: [
+  post: [
     {
+      variant: "card",
       content: {
-        value: 68,
-        from: 41,
-        suffix: "%",
-        label: "of the city now lives near a park",
-        context: "Twenty years ago it was fewer than half",
-        source: "City survey, 2025",
+        name: "Tomas Vik",
+        handle: "@tomasbakes",
+        text: "Day 41 of the sourdough. It has a name now. It has *opinions*.",
+        image: "street",
+        likes: 18400,
+        comments: 962,
+        date: "3 March",
       },
     },
   ],
-  list: [
+  timeline: [
     {
+      variant: "journey",
       content: {
-        heading: "Three habits of good sleepers",
-        items: [
-          { text: "Same bedtime, even on Sunday" },
-          { text: "No bright screens after ten" },
-          { text: "A room cool enough for a blanket" },
+        heading: "One forest, three lives",
+        events: [
+          { when: "1890", text: "The first saw mill opens", image: "forest" },
+          { when: "1954", text: "The last tall tree falls", image: "desert" },
+          { when: "2021", text: "The town plants it again", image: "street" },
         ],
       },
     },
   ],
-  lowerThird: [{ content: { name: "Mira Halvorsen", role: "Bridge engineer, North Harbour" } }],
 };
+
+/** What the contact sheets and the tests draw for each template: its own example first. */
+export const SAMPLES: Record<string, Sample[]> = Object.fromEntries(
+  Object.values(TEMPLATES).map((t) => [
+    t.id,
+    [{ content: t.example as Record<string, unknown> }, ...(MORE[t.id] ?? [])],
+  ]),
+);
 
 const pictures = new Map<string, Picture>();
 
@@ -47,7 +61,7 @@ export function picture(id: string): Picture | null {
   if (known) return known;
   const canvas = createCanvas(1600, 1200);
   const ctx = canvas.getContext("2d");
-  const hues = { street: 215, forest: 130, desert: 28 }[id] ?? 260;
+  const hues = { street: 215, forest: 130, desert: 28 }[id] ?? 200;
   const sky = ctx.createLinearGradient(0, 0, 0, 1200);
   sky.addColorStop(0, `hsl(${hues} 45% 62%)`);
   sky.addColorStop(1, `hsl(${hues + 25} 40% 38%)`);

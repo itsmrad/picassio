@@ -1,6 +1,7 @@
 import { drawableText } from "@picassio/render/fonts";
 import { z } from "zod";
 import type { Stage } from "./stage.ts";
+import type { Ground } from "./theme.ts";
 
 export interface GraphicTemplate<C = unknown> {
   id: string;
@@ -10,20 +11,29 @@ export interface GraphicTemplate<C = unknown> {
   /** The first one is the default. */
   variants: Record<string, string>;
   content: z.ZodType<C>;
+  /** Finished content, for a preview and as a starting point. */
+  example: C;
   minMs: number;
   idealMs(content: C): number;
   /** The parts that appear one by one. Each takes one of the spec's `beats`. */
   items?(content: C): { cue?: string }[];
   /** Variants that suit this content, best first. All of them when missing. */
   suits?(content: C): string[];
+  /** The ground when a spec names none. `none` belongs over footage, all others fill the frame. */
+  ground?: Ground;
   /** Works well over footage, with a transparent ground. */
   overlay?: boolean;
+  /** Puts its own solid block behind its words over footage. Others get a veil over the frame. */
+  ownPlate?: boolean;
   draw(s: Stage, content: C): void;
 }
 
 export const template = <S extends z.ZodType>(
   definition: Omit<GraphicTemplate<z.output<S>>, "content"> & { content: S },
 ): GraphicTemplate => definition as unknown as GraphicTemplate;
+
+/** Part of someone's input, short enough to repeat to a paid model. */
+export const cut = (text: string) => (text.length > 40 ? `${text.slice(0, 40)}...` : text);
 
 /** Room for the stars around a few stressed words. */
 const STARS = 20;
@@ -48,14 +58,23 @@ export const words = (max: number) =>
     })
     .meta({ maxLength: max });
 
-/** A figure to show. Bigger ones read better in words. */
-export const figure = z
-  .number()
-  .min(-1e9, 'use a smaller number with a word after it, such as 2.5 and suffix " billion"')
-  .max(1e9, 'use a smaller number with a word after it, such as 2.5 and suffix " billion"');
+const HUGE = 'use a smaller number with a word after it, such as 2.5 and suffix " trillion"';
+
+/** A figure to show. */
+export const figure = z.number().min(-1e15, HUGE).max(1e15, HUGE);
 
 /** The words the narrator says when this item should appear. They are never drawn. */
 export const cue = z.string().trim().min(1).max(60).optional();
+
+/** The id of a photo or picture in the project. Always in a field called `image`. */
+export const photoId = z.string().min(1).max(200).describe("photo id");
+
+/** A place on a photo: 0 is left or top, 1 is right or bottom. */
+export const Spot = z.strictObject({ x: z.number().min(0).max(1), y: z.number().min(0).max(1) });
+
+/** The letter that stands for someone without a picture. */
+export const initial = (name: string): string =>
+  (/[\p{L}\p{N}]\p{M}*/u.exec(name)?.[0] ?? [...name.replaceAll("*", "")][0]!).toUpperCase();
 
 /** Time to read everything in some content, at a calm pace. */
 export function readingMs(content: unknown): number {

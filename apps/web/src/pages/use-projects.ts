@@ -1,4 +1,4 @@
-import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { InferResponseType } from "hono/client";
 import { useLocation } from "wouter";
 import { api, read } from "../lib/api.ts";
@@ -54,44 +54,65 @@ export function useCreateProject() {
   });
 }
 
-/** Changes to a project in the list. The list changes at once and is read again afterwards. */
+type Change = (list: ProjectItem[]) => ProjectItem[];
+
+/**
+ * Changes to a project in the list. The list changes at once and is read again afterwards. When
+ * the server did not make the change, `back` takes it out again. Each resolves to whether it worked.
+ */
 export function useProjectActions() {
   const queries = useQueryClient();
-  const refresh = () => queries.invalidateQueries({ queryKey: LIST });
-  const act = async (change: (list: ProjectItem[]) => ProjectItem[], request: Promise<unknown>) => {
+  const edit = (change: Change) =>
+    queries.setQueryData<ProjectItem[]>(LIST, (list) => list && change(list));
+  const act = async (request: () => Promise<unknown>, change?: Change, back?: Change) => {
     await queries.cancelQueries({ queryKey: LIST });
-    edit(queries, change);
+    if (change) edit(change);
+    let worked = true;
     try {
-      await request;
+      await request();
     } catch (error) {
+      worked = false;
+      if (back) edit(back);
       complain(error as Error);
     }
-    await refresh();
+    // Not waited for: without a connection it would only end when that is back.
+    const refreshed = queries.invalidateQueries({ queryKey: LIST });
+    if (worked) await refreshed;
+    return worked;
   };
+  const named =
+    (id: string, name: string): Change =>
+    (list) =>
+      list.map((p) => (p.id === id ? { ...p, name } : p));
 
   const restore = (id: string) =>
-    act((list) => list, read(api.projects[":id"].restore.$post({ param: { id } })));
+    act(() => read(api.projects[":id"].restore.$post({ param: { id } })));
   return {
     restore,
-    rename: (id: string, name: string) =>
+    rename: ({ id, name: old }: ProjectItem, name: string) =>
       act(
-        (list) => list.map((p) => (p.id === id ? { ...p, name } : p)),
-        read(api.projects[":id"].$patch({ param: { id }, json: { name } })),
+        () => read(api.projects[":id"].$patch({ param: { id }, json: { name } })),
+        named(id, name),
+        named(id, old),
       ),
     duplicate: (id: string) =>
-      act((list) => list, read(api.projects[":id"].duplicate.$post({ param: { id } }))),
-    remove: async ({ id, name }: ProjectItem) => {
-      await act(
+      act(() => read(api.projects[":id"].duplicate.$post({ param: { id } }))),
+    remove: async (project: ProjectItem) => {
+      const { id, name } = project;
+      const worked = await act(
+        () => read(api.projects[":id"].$delete({ param: { id } })),
         (list) => list.filter((p) => p.id !== id),
-        read(api.projects[":id"].$delete({ param: { id } })).then(() =>
-          toast(`"${name}" is in the bin.`, {
-            action: { label: "Undo", run: () => void restore(id) },
-          }),
-        ),
+        // Newest first, as the server sends them.
+        (list) =>
+          [...list.filter((p) => p.id !== id), project].sort((a, b) =>
+            b.updatedAt.localeCompare(a.updatedAt),
+          ),
       );
+      if (worked) {
+        toast(`"${name}" is in the bin.`, {
+          action: { label: "Undo", run: () => void restore(id) },
+        });
+      }
     },
   };
 }
-
-const edit = (queries: QueryClient, change: (list: ProjectItem[]) => ProjectItem[]) =>
-  queries.setQueryData<ProjectItem[]>(LIST, (list) => list && change(list));

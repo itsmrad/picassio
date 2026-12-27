@@ -1,0 +1,254 @@
+import { type AssetKind, clipEnd, findClip, type ProjectDoc, type Sound } from "@picassio/core";
+import { useQueryClient } from "@tanstack/react-query";
+import { Upload as UploadIcon } from "lucide-react";
+import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
+import { playback } from "../editor/playback.ts";
+import { useEditor, useEditorStore } from "../editor/store.ts";
+import { listen } from "../lib/events.ts";
+import { Button } from "../ui/button.tsx";
+import { EmptyState } from "../ui/empty-state.tsx";
+import { Input } from "../ui/input.tsx";
+import { Segmented } from "../ui/segmented.tsx";
+import { type Option, Select } from "../ui/select.tsx";
+import { AssetCard } from "./asset-card.tsx";
+import { type Asset, applyAssetEvent, refOf, useAssets } from "./assets.ts";
+import { placeAsset } from "./place.ts";
+import { Sounds } from "./sounds.tsx";
+import { ACCEPT, addFiles, resumeUploads } from "./uploads.ts";
+
+type Scope = "project" | "all";
+const SCOPES: Option<Scope>[] = [
+  { value: "project", label: "This project" },
+  { value: "all", label: "Everything" },
+];
+type Kind = AssetKind | "any";
+const KINDS: Option<Kind>[] = [
+  { value: "any", label: "All kinds" },
+  { value: "video", label: "Video" },
+  { value: "image", label: "Pictures" },
+  { value: "audio", label: "Sound" },
+];
+
+/** Uploads and live changes work for as long as the project is open, whichever tab shows. */
+export function useLibrary(projectId: string) {
+  const queries = useQueryClient();
+  const editor = useEditorStore();
+  const { data } = useAssets(projectId);
+  const resumed = useRef(false);
+
+  useEffect(
+    () =>
+      listen(
+        projectId,
+        { asset: (event) => applyAssetEvent(queries, event) },
+        () => void queries.invalidateQueries({ queryKey: ["assets"] }),
+      ),
+    [projectId, queries],
+  );
+
+  useEffect(() => {
+    if (!data || resumed.current) return;
+    resumed.current = true;
+    void resumeUploads(data.filter((a) => a.status === "uploading"));
+  }, [data]);
+
+  // Files dropped or pasted anywhere that no other panel wants.
+  useEffect(() => {
+    const upload = async (files: FileList | undefined, event: Event) => {
+      if (!files?.length || event.defaultPrevented) return;
+      event.preventDefault();
+      const problems = await addFiles([...files], projectId);
+      if (problems.length) editor.getState().say(problems.join(" "), "error");
+    };
+    const onPaste = (event: ClipboardEvent) => upload(event.clipboardData?.files, event);
+    const onDrop = (event: DragEvent) => upload(event.dataTransfer?.files, event);
+    const onDragOver = (event: DragEvent) => {
+      if (event.dataTransfer?.types.includes("Files")) event.preventDefault();
+    };
+    window.addEventListener("paste", onPaste);
+    window.addEventListener("drop", onDrop);
+    window.addEventListener("dragover", onDragOver);
+    return () => {
+      window.removeEventListener("paste", onPaste);
+      window.removeEventListener("drop", onDrop);
+      window.removeEventListener("dragover", onDragOver);
+    };
+  }, [projectId, editor]);
+}
+
+/**
+ * Puts an asset on the timeline and selects the new clip. The playhead stays, so sound added next
+ * starts where the person is. Pictures go after the selected clip, or else to the nearest cut.
+ */
+export function useAddToTimeline() {
+  const editor = useEditorStore();
+  return (asset: Asset, role?: "voice" | "music" | "sfx") => {
+    const { doc, commit, select, selection } = editor.getState();
+    const before = selection.map((id) => findClip(doc, id)).find((f) => f?.track.role === "main");
+    const { timeMs } = playback.getState();
+    const atMs = before && asset.kind !== "audio" ? clipEnd(before.clip) : timeMs;
+    const { ops, clipId } = placeAsset(doc, refOf(asset), atMs, role);
+    if (commit(`Add ${asset.name}`.slice(0, 200), ops)) select([clipId]);
+  };
+}
+
+const uses = (doc: ProjectDoc) => {
+  const count = new Map<string, number>();
+  for (const track of doc.tracks)
+    for (const clip of track.clips)
+      if ("assetId" in clip) count.set(clip.assetId, (count.get(clip.assetId) ?? 0) + 1);
+  return count;
+};
+
+const matches = (asset: Asset, search: string) =>
+  search
+    .toLowerCase()
+    .split(/\s+/)
+    .every((word) => [asset.name, ...asset.tags].some((t) => t.toLowerCase().includes(word)));
+
+type Source = "media" | Sound["kind"];
+const SOURCES: Option<Source>[] = [
+  { value: "media", label: "Your media" },
+  { value: "music", label: "Music" },
+  { value: "effect", label: "Effects" },
+];
+
+export function Library() {
+  const [source, setSource] = useState<Source>("media");
+  return (
+    <div className="flex h-full flex-col">
+      <div className="px-4 pt-1 pb-3">
+        <Segmented
+          label="Where from"
+          className="w-full"
+          value={source}
+          onChange={(next: Source) => setSource(next)}
+          options={SOURCES}
+        />
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        {source === "media" ? <YourMedia /> : <Sounds key={source} kind={source} />}
+      </div>
+    </div>
+  );
+}
+
+function YourMedia() {
+  const editor = useEditorStore();
+  const projectId = useEditor((s) => s.projectId);
+  const doc = useEditor((s) => s.doc);
+  const [scope, setScope] = useState<Scope>("project");
+  const [kind, setKind] = useState<Kind>("any");
+  const [search, setSearch] = useState("");
+  const picker = useRef<HTMLInputElement>(null);
+  const { data: assets, error, refetch } = useAssets(scope === "all" ? null : projectId);
+  const used = useMemo(() => uses(doc), [doc]);
+
+  const shown = assets?.filter(
+    (a) => (kind === "any" || a.kind === kind) && matches(a, search.trim()),
+  );
+  const filtered = kind !== "any" || search.trim() !== "";
+
+  return (
+    <div className="flex h-full flex-col">
+      <div className="flex flex-col gap-2 px-4 pb-3">
+        <div className="flex gap-2">
+          <Input
+            type="search"
+            aria-label="Search media"
+            placeholder="Search media"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+          <Button onClick={() => picker.current?.click()}>
+            <UploadIcon /> Upload
+          </Button>
+          <FilePicker
+            ref={picker}
+            onFiles={async (files) => {
+              const problems = await addFiles(files, projectId);
+              if (problems.length) editor.getState().say(problems.join(" "), "error");
+            }}
+          />
+        </div>
+        <div className="flex gap-2">
+          <Select
+            label="Show media from"
+            size="sm"
+            className="flex-1"
+            value={scope}
+            onChange={(next: Scope) => setScope(next)}
+            options={SCOPES}
+          />
+          <Select
+            label="Kind of media"
+            size="sm"
+            className="flex-1"
+            value={kind}
+            onChange={(next: Kind) => setKind(next)}
+            options={KINDS}
+          />
+        </div>
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
+        {shown?.length ? (
+          <ul className="grid grid-cols-2 gap-x-2 gap-y-3">
+            {shown.map((asset) => (
+              <AssetCard key={asset.id} asset={asset} uses={used.get(asset.id) ?? 0} />
+            ))}
+          </ul>
+        ) : error ? (
+          <EmptyState
+            title="Your media did not load."
+            hint={error.message}
+            action={<Button onClick={() => refetch()}>Try again</Button>}
+          />
+        ) : !shown ? null : filtered ? (
+          <EmptyState
+            title="No media matches."
+            action={
+              <Button
+                onClick={() => {
+                  setSearch("");
+                  setKind("any");
+                }}
+              >
+                Clear search
+              </Button>
+            }
+          />
+        ) : (
+          <EmptyState
+            title="Nothing here yet."
+            hint="Drop videos, pictures or sound here, or paste them."
+            action={<Button onClick={() => picker.current?.click()}>Upload files</Button>}
+          />
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function FilePicker({
+  ref,
+  onFiles,
+  multiple = true,
+}: {
+  ref: RefObject<HTMLInputElement | null>;
+  onFiles: (files: File[]) => void;
+  multiple?: boolean;
+}) {
+  return (
+    <input
+      ref={ref}
+      type="file"
+      hidden
+      multiple={multiple}
+      accept={ACCEPT}
+      onChange={(event) => {
+        onFiles([...(event.target.files ?? [])]);
+        event.target.value = "";
+      }}
+    />
+  );
+}

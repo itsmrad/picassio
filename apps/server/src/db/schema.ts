@@ -1,4 +1,4 @@
-import type { Effect, Op, ProjectDoc } from "@picassio/core";
+import type { Effect, Op, ProjectDoc, TranscriptWord } from "@picassio/core";
 import { sql } from "drizzle-orm";
 import {
   bigserial,
@@ -15,6 +15,8 @@ import {
   uniqueIndex,
 } from "drizzle-orm/pg-core";
 import type { Scope } from "../access/service.ts";
+import type { Analysis } from "../style/analyse.ts";
+import type { Measures, StyleValues } from "../style/fields.ts";
 import type { WebhookEvent } from "../webhooks/service.ts";
 
 const time = (name: string) => timestamp(name, { withTimezone: true });
@@ -129,6 +131,8 @@ export const revisions = pgTable(
     groupId: text("group_id"),
     /** Browser tab that made the change, so it can skip its own echo. */
     clientId: text("client_id"),
+    /** Chosen by the browser, so that an edit sent again after a lost answer is saved once. */
+    commitId: text("commit_id"),
     /** What was asked for. Kept for display; `effects` is what happened. */
     ops: jsonb("ops").$type<Op[]>().notNull(),
     effects: jsonb("effects").$type<Effect[]>().notNull(),
@@ -138,7 +142,10 @@ export const revisions = pgTable(
     targets: jsonb("targets").$type<number[]>(),
     createdAt,
   },
-  (t) => [primaryKey({ columns: [t.projectId, t.revision] })],
+  (t) => [
+    primaryKey({ columns: [t.projectId, t.revision] }),
+    uniqueIndex("revisions_commit").on(t.projectId, t.commitId),
+  ],
 );
 
 /** Full copies of a project at a point in time: named by the user, or taken before agent turns. */
@@ -200,7 +207,8 @@ export const webhooks = pgTable(
 // Media ---------------------------------------------------------------------------------------
 
 export type AssetStatus = "uploading" | "processing" | "ready" | "failed";
-export type AssetSource = "upload" | "generated" | "stock" | "export";
+/** `reference`: a video to learn a style from. It never appears in the library or in a project. */
+export type AssetSource = "upload" | "generated" | "stock" | "export" | "reference";
 /** Files derived from the original. Values are storage keys. */
 export interface AssetFiles {
   original?: string;
@@ -211,11 +219,6 @@ export interface AssetFiles {
   strip?: string;
   /** Waveform: one byte per bucket, see `PEAKS_PER_SECOND`. */
   peaks?: string;
-}
-export interface TranscriptWord {
-  text: string;
-  startMs: number;
-  endMs: number;
 }
 
 export const assets = pgTable(
@@ -258,6 +261,55 @@ export const assets = pgTable(
   ],
 );
 
+// Styles --------------------------------------------------------------------------------------
+
+export const styles = pgTable(
+  "styles",
+  {
+    id: text("id").primaryKey(),
+    ownerId,
+    name: text("name").notNull(),
+    /** Combined from the examples. Made again whenever they change. */
+    measured: jsonb("measured").$type<Measures>().notNull().default({}),
+    /** Set or locked by the user. These always win over `measured`. */
+    chosen: jsonb("chosen").$type<StyleValues>().notNull().default({}),
+    createdAt,
+    updatedAt,
+  },
+  (t) => [index("styles_owner").on(t.ownerId, t.updatedAt)],
+);
+
+export type ExampleStatus = "waiting" | "analysing" | "ready" | "failed";
+
+/** A video a style was learned from. The video itself is deleted unless the user keeps it. */
+export const styleExamples = pgTable(
+  "style_examples",
+  {
+    id: text("id").primaryKey(),
+    ownerId,
+    styleId: text("style_id")
+      .notNull()
+      .references(() => styles.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    sourceUrl: text("source_url"),
+    /** The uploaded file, until it is deleted. */
+    assetId: text("asset_id").references(() => assets.id, { onDelete: "set null" }),
+    keep: boolean("keep").notNull(),
+    status: text("status").$type<ExampleStatus>().notNull(),
+    error: text("error"),
+    jobId: text("job_id"),
+    /** SHA-256 of the file, so the same video is measured only once. */
+    fileHash: text("file_hash"),
+    analysis: jsonb("analysis").$type<Analysis>(),
+    createdAt,
+  },
+  (t) => [
+    index("style_examples_style").on(t.styleId, t.createdAt),
+    index("style_examples_file").on(t.ownerId, t.fileHash),
+    index("style_examples_asset").on(t.assetId),
+  ],
+);
+
 /** A public link to one finished video. Deleting the row ends access. */
 export const shares = pgTable(
   "shares",
@@ -272,6 +324,93 @@ export const shares = pgTable(
     createdAt,
   },
   (t) => [uniqueIndex("shares_asset").on(t.assetId)],
+);
+
+// Chat ----------------------------------------------------------------------------------------
+
+export const chats = pgTable(
+  "chats",
+  {
+    id: text("id").primaryKey(),
+    ownerId,
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    title: text("title").notNull().default(""),
+    createdAt,
+    updatedAt,
+  },
+  (t) => [index("chats_project").on(t.projectId, t.updatedAt)],
+);
+
+/** What the user pointed at when they wrote a message. */
+export interface ChatContext {
+  clipIds?: string[];
+  assetIds?: string[];
+  range?: { startMs: number; endMs: number };
+  /** Where the playhead was, so that "here" means something. */
+  playheadMs?: number;
+}
+
+export type ChatPart =
+  | { type: "text"; text: string }
+  | {
+      type: "tool";
+      id: string;
+      name: string;
+      title: string;
+      status: "running" | "done" | "failed";
+      /** What it did, or why it could not, as the model reads it. */
+      summary?: string;
+      /** What it did, in one line for people. */
+      said?: string;
+    };
+
+/** Edits that wait for the user's yes. */
+export interface ChatProposal {
+  labels: string[];
+  ops: Op[];
+  baseRevision: number;
+  status: "open" | "applied" | "dismissed";
+}
+
+export type ChatStatus = "queued" | "running" | "done" | "stopped" | "failed";
+
+export const chatMessages = pgTable(
+  "chat_messages",
+  {
+    id: text("id").primaryKey(),
+    chatId: text("chat_id")
+      .notNull()
+      .references(() => chats.id, { onDelete: "cascade" }),
+    /** Orders messages, because two can be made in the same millisecond. */
+    seq: bigserial("seq", { mode: "number" }).notNull(),
+    role: text("role").$type<"user" | "assistant">().notNull(),
+    parts: jsonb("parts").$type<ChatPart[]>().notNull().default([]),
+    status: text("status").$type<ChatStatus>().notNull().default("done"),
+    error: text("error"),
+    /** Says what kind of problem it was, so that the chat can offer the fix. */
+    errorCode: text("error_code"),
+    context: jsonb("context").$type<ChatContext>(),
+    /** For questions: the id their sender gave them, so that sending twice asks once. */
+    sentId: text("sent_id"),
+    /** For answers: the model, and whether edits are made or only proposed. */
+    model: text("model"),
+    mode: text("mode").$type<"apply" | "propose">(),
+    jobId: text("job_id"),
+    /** All edits of this answer carry this group, so they can be undone together. */
+    groupId: text("group_id"),
+    proposal: jsonb("proposal").$type<ChatProposal>(),
+    costUsd: numeric("cost_usd", { precision: 14, scale: 8, mode: "number" }),
+    durationMs: integer("duration_ms"),
+    createdAt,
+  },
+  (t) => [
+    index("chat_messages_chat").on(t.chatId, t.seq),
+    uniqueIndex("chat_messages_sent").on(t.chatId, t.sentId),
+    // One answer at a time, whatever the browser does.
+    uniqueIndex("chat_messages_busy").on(t.chatId).where(sql`${t.status} in ('queued', 'running')`),
+  ],
 );
 
 // Background work -----------------------------------------------------------------------------
@@ -341,6 +480,10 @@ export const runs = pgTable(
     plan: jsonb("plan").$type<Record<string, unknown>>(),
     budgetUsd: numeric("budget_usd", { precision: 14, scale: 8, mode: "number" }).notNull(),
     maxParallel: integer("max_parallel").notNull(),
+    /** API key that started or last continued it. New steps count against that key's limit. */
+    keyId: text("key_id"),
+    /** Steps whose results the person has not read yet, while the status is `review`. */
+    reviewSteps: jsonb("review_steps").$type<string[]>().notNull().default([]),
     /** Asking twice with the same key returns the first run. */
     idempotencyKey: text("idempotency_key"),
     createdAt,

@@ -177,10 +177,17 @@ test("a server that never answers holds up nobody else, and one test waits at a 
       .from(jobRows)
       .where(and(eq(jobRows.type, "webhook.send"), isNull(jobRows.finishedAt)));
     expect(waiting.length).toBe(6);
-    await until(async () => received.filter((r) => r.path === "/silent").length >= 4);
+    await until(async () => received.filter((r) => r.path === "/silent").length >= 2);
     const bob = await server.signUp("bob");
     const other = await jobs.enqueue({ type: "export.test", ownerId: bob.userId, payload: {} });
     await until(async () => (await jobs.get(other.id, bob.userId)).status === "succeeded", 3000);
+    // Neither do they hold up what is sent to bob's own server.
+    const prompt = await bob("POST", "/api/webhooks", {
+      ...{ url: `${address}/bob`, events: ["export.finished"] },
+    });
+    await bob("POST", `/api/webhooks/${prompt.body.id}/test`);
+    await until(async () => received.some((r) => r.path === "/bob"), 3000);
+    expect(received.filter((r) => r.path === "/silent").length).toBe(2);
 
     // Once a test has ended, there can be another.
     const [first] = hooks;

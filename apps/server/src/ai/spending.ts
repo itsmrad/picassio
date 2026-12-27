@@ -1,5 +1,5 @@
 import { newId } from "@picassio/core";
-import { and, eq, gte, inArray, type SQL, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, lt, notExists, or, type SQL, sql } from "drizzle-orm";
 import { currentKeyId } from "../access/current.ts";
 import { startOfMonth } from "../access/service.ts";
 import type { Database, Tx } from "../db/client.ts";
@@ -18,16 +18,22 @@ export interface SpendContext {
   runLimitUsd?: number;
   /** When this job dies or is cancelled, money still set aside is given back or counted. */
   jobId?: string;
+  /** Which run of the job this is. A run that lost the job to a later one is refused. */
+  workerId?: string | null;
 }
 
 export interface Reservation {
-  /** Call it right before sending the request. Throws if the money is no longer set aside. */
+  /** Keeps the reservation reachable from another process: see `Spending.resume`. */
+  id: string;
+  /** Call it right before sending the request. Only the first call succeeds, so only one is sent. */
   sent(): Promise<void>;
   settle(costUsd: number, units: Record<string, number>): Promise<void>;
   /** The provider did not charge: the call was refused or never sent. */
   release(): Promise<void>;
   /** The call was cut off after sending, so nobody knows. Counts the most it could cost. */
-  writeOff(): Promise<void>;
+  writeOff(maxUsd?: number): Promise<void>;
+  /** For whoever does not know how far the call got: free if it was never sent, else counted. */
+  close(): Promise<void>;
 }
 
 const LOCK = 727002;
@@ -47,10 +53,8 @@ export class Spending {
     call: { provider: string; model: string; paidBy: "user" | "platform"; maxUsd: number },
   ): Promise<Reservation> {
     const id = newId("tsk");
-    const started = Date.now();
-    const { db } = this.database;
     const keyId = currentKeyId();
-    await db.transaction(async (tx) => {
+    await this.database.db.transaction(async (tx) => {
       // Locked, so that a budget that is being lowered cannot be missed.
       const [run] = context.runId
         ? await tx
@@ -59,6 +63,7 @@ export class Spending {
             .where(eq(runs.id, context.runId))
             .for("share")
         : [];
+      if (context.jobId) await checkJob(tx, context.jobId, context.workerId);
       // One at a time, or two calls could each see room for only one of them.
       await tx.execute(sql`select pg_advisory_xact_lock(${LOCK})`);
       if (call.paidBy === "platform") {
@@ -105,30 +110,51 @@ export class Spending {
         costUsd: call.maxUsd,
       });
     });
+    return this.resume(id);
+  }
+
+  /** Picks up a reservation made earlier, by this process or another. */
+  resume(id: string): Reservation {
+    const { db } = this.database;
     const open = and(eq(usage.id, id), inArray(usage.status, ["reserved", "sent"]));
     return {
+      id,
       sent: async () => {
-        const rows = await db.update(usage).set({ status: "sent" }).where(open).returning();
-        if (!rows.length) throw new Error("The money for this call is no longer set aside.");
+        const rows = await db
+          .update(usage)
+          .set({ status: "sent" })
+          .where(and(eq(usage.id, id), eq(usage.status, "reserved")))
+          .returning();
+        if (!rows.length) {
+          const message = "This was stopped, so its money is no longer set aside. Try again.";
+          throw new AppError(409, "stopped", message);
+        }
       },
       settle: async (costUsd, units) => {
         await db
           .update(usage)
-          .set({ status: "spent", costUsd, units, durationMs: Date.now() - started })
+          .set({
+            status: "spent",
+            costUsd,
+            units,
+            durationMs: sql`extract(epoch from now() - ${usage.createdAt}) * 1000`,
+          })
           .where(eq(usage.id, id));
       },
       release: async () => {
         await db.delete(usage).where(open);
       },
-      writeOff: async () => {
-        await db.update(usage).set({ status: "unknown" }).where(open);
+      writeOff: async (maxUsd) => {
+        await db.update(usage).set({ status: "unknown", costUsd: maxUsd }).where(open);
       },
+      close: () => this.close(eq(usage.id, id)),
     };
   }
 
   /**
    * Clears up after a job that lost its worker: money for calls that were never sent is free again,
-   * and the rest counts as spent. Without `jobId`, it does so for every job that has ended.
+   * and the rest counts as spent. Without `jobId`, it does so for every job that has ended, and for
+   * calls older than a day that have no job.
    */
   async closeJobs(jobId?: string) {
     const { db } = this.database;
@@ -136,7 +162,13 @@ export class Spending {
       .select({ id: jobs.id })
       .from(jobs)
       .where(inArray(jobs.status, ["succeeded", "failed", "cancelled"]));
-    const mine = jobId ? eq(usage.jobId, jobId) : inArray(usage.jobId, over);
+    const itsJob = db.select().from(jobs).where(eq(jobs.id, usage.jobId));
+    const forgotten = and(lt(usage.createdAt, sql`now() - interval '1 day'`), notExists(itsJob));
+    await this.close(jobId ? eq(usage.jobId, jobId) : or(inArray(usage.jobId, over), forgotten));
+  }
+
+  private async close(mine: SQL | undefined) {
+    const { db } = this.database;
     await db.delete(usage).where(and(mine, eq(usage.status, "reserved")));
     await db
       .update(usage)
@@ -147,6 +179,14 @@ export class Spending {
   async runTotal(runId: string, db: Database["db"] | Tx = this.database.db) {
     return total(db, eq(usage.runId, runId));
   }
+}
+
+/** A step may miss that it was stopped, and its run may already have started another in its place. */
+async function checkJob(tx: Tx, jobId: string, workerId?: string | null) {
+  const [job] = await tx.select().from(jobs).where(eq(jobs.id, jobId)).for("share");
+  const lost = workerId && job?.workerId !== workerId;
+  if (job?.status !== "running" || job.cancelRequested || lost)
+    throw new AppError(409, "stopped", "This step was stopped.");
 }
 
 /** Checked here too, so that no route or job can spend for a key that may not. */
@@ -172,6 +212,7 @@ async function checkKey(tx: Tx, keyId: string, maxUsd: number) {
   }
 }
 
+/** Counts every call until it is known that it was not sent, however old it is. */
 async function total(db: Database["db"] | Tx, where: SQL | undefined): Promise<number> {
   const [row] = await db
     .select({ sum: sql<number>`coalesce(sum(${usage.costUsd}), 0)`.mapWith(Number) })

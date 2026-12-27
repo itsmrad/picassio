@@ -14,9 +14,12 @@ export const lowerThird = template({
     tab: "a tab that grows from the side of the frame",
   },
   content: z.strictObject({ name: words(34), role: words(48).optional() }),
+  example: { name: "Mira Halvorsen", role: "Bridge engineer, North Harbour" },
   minMs: 2000,
   idealMs: () => 4000,
+  ground: "none",
   overlay: true,
+  ownPlate: true,
   draw(s, c) {
     backdrop(s);
     const { u, colors, safe, ctx } = s;
@@ -89,7 +92,7 @@ export const lowerThird = template({
       return;
     }
     const width = Math.max(name.box.w, role?.box.w ?? 0) + pad * 2;
-    const height = nameHeight + roleHeight + 14 * u;
+    const height = nameHeight + roleHeight + 28 * u;
     const y = bottom - height;
     if (s.variant === "tab") {
       const box = { x: -radius, y, w: (safe.x + width + radius) * p, h: height };
@@ -98,12 +101,12 @@ export const lowerThird = template({
       ctx.fill();
       reveal(box, () => {
         fillBox(ctx, { x: 0, y, w: safe.x * 0.62, h: height }, colors.accent);
-        drawLayout(s, place(name, safe.x + pad * 0.4, y + 16 * u), {
+        drawLayout(s, place(name, safe.x + pad * 0.4, y + 30 * u), {
           at: s.after(140),
           enter: "mask",
         });
         if (role)
-          drawLayout(s, place(role, safe.x + pad * 0.4, y + nameHeight + 6 * u), {
+          drawLayout(s, place(role, safe.x + pad * 0.4, y + nameHeight + 20 * u), {
             at: s.after(260),
             enter: "fade",
           });
@@ -114,12 +117,12 @@ export const lowerThird = template({
     reveal(box, () => {
       fillBox(ctx, { ...box, y, h: height }, colors.bg);
       fillBox(ctx, { x: box.x, y, w: 14 * u, h: height * later }, colors.accent);
-      drawLayout(s, place(name, safe.x + 14 * u + pad, y + 16 * u), {
+      drawLayout(s, place(name, safe.x + 14 * u + pad, y + 30 * u), {
         at: s.after(150),
         enter: "mask",
       });
       if (role)
-        drawLayout(s, place(role, safe.x + 14 * u + pad, y + nameHeight + 6 * u), {
+        drawLayout(s, place(role, safe.x + 14 * u + pad, y + nameHeight + 20 * u), {
           at: s.after(280),
           enter: "fade",
         });

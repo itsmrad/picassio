@@ -1,5 +1,6 @@
 import { Ellipsis, Film } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { Link } from "wouter";
 import { ago, length } from "../lib/format.ts";
 import { Button } from "../ui/button.tsx";
@@ -45,7 +46,9 @@ export function ProjectsPage() {
   return (
     <Page wide>
       <div className="mb-4 flex flex-wrap items-center gap-2">
-        <h1 className="flex-1 font-semibold text-xl">Projects</h1>
+        <h1 tabIndex={-1} className="flex-1 font-semibold text-xl">
+          Projects
+        </h1>
         {all.length >= SEARCH_FROM && (
           <Input
             type="search"
@@ -121,6 +124,7 @@ function ProjectCell({ project }: { project: ProjectItem }) {
   const actions = useProjectActions();
   const [renaming, setRenaming] = useState(false);
   const [removing, setRemoving] = useState(false);
+  const options = useRef<HTMLButtonElement>(null);
   const items: MenuEntry[] = [
     { label: "Rename", movesFocus: true, onSelect: () => setRenaming(true) },
     { label: "Duplicate", onSelect: () => void actions.duplicate(project.id) },
@@ -145,9 +149,11 @@ function ProjectCell({ project }: { project: ProjectItem }) {
               {renaming ? (
                 <NameInput
                   name={project.name}
-                  onDone={(name) => {
-                    setRenaming(false);
-                    if (name) void actions.rename(project.id, name);
+                  onDone={(name, byKey) => {
+                    // The field goes first, so that losing the focus does not end it again.
+                    flushSync(() => setRenaming(false));
+                    if (byKey) options.current?.focus();
+                    if (name) void actions.rename(project, name);
                   }}
                 />
               ) : (
@@ -162,6 +168,7 @@ function ProjectCell({ project }: { project: ProjectItem }) {
             </div>
             <Menu align="end" items={items}>
               <button
+                ref={options}
                 type="button"
                 aria-label={`Options for ${project.name}`}
                 className="grid size-7 shrink-0 place-items-center rounded-control text-text-2 hover:bg-bg-3 hover:text-text-1 data-[state=open]:bg-bg-3 max-md:size-11"
@@ -176,7 +183,7 @@ function ProjectCell({ project }: { project: ProjectItem }) {
         open={removing}
         onClose={() => setRemoving(false)}
         title={`Move "${project.name}" to the bin?`}
-        description="You can bring it back from the bin."
+        description="You can bring it back from the bin for 7 days."
         footer={
           <>
             <Button onClick={() => setRemoving(false)}>Cancel</Button>
@@ -221,11 +228,16 @@ function Frame({ project: { canvas, coverAssetId } }: { project: ProjectItem }) 
   );
 }
 
-function NameInput({ name, onDone }: { name: string; onDone(name: string | null): void }) {
+interface NameInputProps {
+  name: string;
+  /** `null` keeps the old name. `byKey` when Enter or Escape ended it, not a click elsewhere. */
+  onDone(name: string | null, byKey: boolean): void;
+}
+function NameInput({ name, onDone }: NameInputProps) {
   const [typed, setTyped] = useState(name);
-  const keep = () => {
+  const keep = (byKey: boolean) => {
     const next = typed.trim();
-    onDone(next && next !== name ? next : null);
+    onDone(next && next !== name ? next : null, byKey);
   };
   return (
     <Input
@@ -236,10 +248,10 @@ function NameInput({ name, onDone }: { name: string; onDone(name: string | null)
       value={typed}
       onFocus={(event) => event.target.select()}
       onChange={(event) => setTyped(event.target.value)}
-      onBlur={keep}
+      onBlur={() => keep(false)}
       onKeyDown={(event) => {
-        if (event.key === "Enter") keep();
-        if (event.key === "Escape") onDone(null);
+        if (event.key === "Enter") keep(true);
+        if (event.key === "Escape") onDone(null, true);
       }}
       className="-ml-2"
     />

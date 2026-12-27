@@ -1,4 +1,11 @@
-import { applyOps, diffDocs, emptyProject, type OpInput, type ProjectDoc } from "@picassio/core";
+import {
+  applyOps,
+  diffDocs,
+  emptyProject,
+  Op,
+  type OpInput,
+  type ProjectDoc,
+} from "@picassio/core";
 import { expect, test, vi } from "vitest";
 import { createEditor } from "../src/editor/store.ts";
 import type { Change, Remote } from "../src/editor/sync.ts";
@@ -9,28 +16,43 @@ function fakeServer() {
   let revision = 0;
   const changes: Change[] = [];
   const save = (next: ProjectDoc, clientId: string | null) => {
-    changes.push({ revision: ++revision, clientId, effects: diffDocs(doc, next) });
+    const effects = diffDocs(doc, next);
+    changes.push({ revision: ++revision, clientId, effects });
     doc = next;
-    return { revision, doc };
+    return { revision, effects };
   };
   const failures: unknown[] = [];
+  const lostAnswers: unknown[] = [];
+  const seen = new Set<string>();
   const remote: Remote = {
-    commit: async ({ ops, clientId }) => {
+    commit: async ({ ops, clientId, commitId }) => {
       await Promise.resolve();
       if (failures.length) throw failures.shift();
-      return save(applyOps(doc, ops), clientId);
+      if (seen.has(commitId)) return { revision, effects: [] };
+      seen.add(commitId);
+      const answer = save(applyOps(doc, ops), clientId);
+      if (lostAnswers.length) throw lostAnswers.shift();
+      return answer;
     },
-    undo: async () => ({ revision, doc }),
-    redo: async () => ({ revision, doc }),
-    changes: async (after) => changes.filter((c) => c.revision > after),
+    undo: async () => ({ revision, effects: [] }),
+    redo: async () => ({ revision, effects: [] }),
+    // The real server also answers with 500 at a time.
+    changes: async (after) => {
+      if (failures.length) throw failures.shift();
+      if (server.refuseChanges) throw Object.assign(new Error("Not allowed."), { status: 403 });
+      return changes.filter((c) => c.revision > after).slice(0, 500);
+    },
   };
-  return {
+  const server = {
+    refuseChanges: false,
     remote,
     failures,
+    lostAnswers,
     start: { id: "prj", ownerId: "usr", name: "Test", doc, revision },
     agent: (ops: OpInput[]) => save(applyOps(doc, ops as never), null).revision,
     doc: () => doc,
   };
+  return server;
 }
 const text = (id: string, startMs: number): OpInput => ({
   type: "clip.add",
@@ -64,6 +86,26 @@ test("a refused edit goes away and says why, later ones stay", async () => {
   expect(editor.getState().notice?.text).toContain("Track is locked.");
 });
 
+test("a saved edit stays, and is not called refused, when what came before it cannot be read", async () => {
+  const server = fakeServer();
+  const editor = createEditor(server.start, server.remote);
+  server.agent([Op.parse(text("agent", 0))]);
+  server.refuseChanges = true;
+  editor.getState().commit("Add", [text("a", 2000)]);
+  await saved(editor);
+  expect(ids(server.doc())).toEqual(["agent", "a"]);
+  expect(ids(editor.getState().doc)).toEqual(["a"]);
+  expect(editor.getState().notice).toBeNull();
+  editor.getState().commit("Add", [text("b", 4000)]);
+  await saved(editor);
+  expect(ids(editor.getState().doc)).toEqual(["a", "b"]);
+
+  server.refuseChanges = false;
+  await editor.getState().catchUp();
+  expect(ids(editor.getState().doc)).toEqual(["agent", "a", "b"]);
+  expect(editor.getState().doc).toEqual(server.doc());
+});
+
 test("keeps edits while offline and saves them later", async () => {
   const server = fakeServer();
   const editor = createEditor(server.start, server.remote);
@@ -73,6 +115,32 @@ test("keeps edits while offline and saves them later", async () => {
   expect(ids(editor.getState().doc)).toEqual(["a"]);
   await saved(editor);
   expect(ids(server.doc())).toEqual(["a"]);
+});
+
+test("an edit whose answer got lost is not applied twice", async () => {
+  const server = fakeServer();
+  const editor = createEditor(server.start, server.remote);
+  editor.getState().commit("Add", [text("a", 0), text("b", 5000)]);
+  await saved(editor);
+  server.lostAnswers.push(Object.assign(new Error("Offline"), { status: 0 }));
+  editor.getState().commit("Cut", [{ type: "range.delete", startMs: 1000, endMs: 2000 }]);
+  await vi.waitFor(() => expect(editor.getState().status).toBe("offline"));
+  await saved(editor);
+  const clips = server.doc().tracks.flatMap((t) => t.clips.map((c) => c.startMs));
+  expect(clips).toEqual([0, 4000]);
+  expect(editor.getState().doc).toEqual(server.doc());
+});
+
+test("catches up from far behind, and is not offline afterwards", async () => {
+  const server = fakeServer();
+  const editor = createEditor(server.start, server.remote);
+  for (let i = 1; i <= 620; i++) {
+    server.agent([Op.parse({ type: "project.update", masterGainDb: -(i % 50) })]);
+  }
+  server.failures.push(Object.assign(new Error("Offline"), { status: 0 }));
+  await editor.getState().catchUp(620);
+  expect(editor.getState()).toMatchObject({ revision: 620, status: "saved" });
+  expect(editor.getState().doc).toEqual(server.doc());
 });
 
 test("keeps edits when the session ends, and saves them after signing in again", async () => {
@@ -138,6 +206,42 @@ test("an agent's edit merges with edits on their way", async () => {
   await saved(editor);
   expect(ids(editor.getState().doc).sort()).toEqual(["agent", "mine"]);
   expect(server.doc()).toEqual(editor.getState().doc);
+});
+
+test("reads the changes only when someone else saved in between", async () => {
+  const server = fakeServer();
+  const changes = vi.spyOn(server.remote, "changes");
+  const editor = createEditor(server.start, server.remote);
+  editor.getState().commit("Add", [text("a", 0)]);
+  await saved(editor);
+  expect(changes).not.toHaveBeenCalled();
+  // The news of these has not arrived yet.
+  server.agent([text("agent", 5000)]);
+  server.agent([Op.parse({ type: "project.update", masterGainDb: -3 })]);
+  editor.getState().commit("Add", [text("b", 2000)]);
+  await saved(editor);
+  expect(changes).toHaveBeenCalledTimes(1);
+  expect(editor.getState().revision).toBe(4);
+  expect(editor.getState().doc).toEqual(server.doc());
+});
+
+test("a second undo passes over an edit that cannot be undone", async () => {
+  const server = fakeServer();
+  const asked: (boolean | undefined)[] = [];
+  server.remote.undo = async ({ skip }) => {
+    asked.push(skip);
+    if (!skip) throw Object.assign(new Error("In the way."), { status: 409, code: "undo_blocked" });
+    return { revision: 0, effects: [] };
+  };
+  const editor = createEditor(server.start, server.remote);
+  await editor.getState().undo();
+  expect(editor.getState().notice?.text).toBe("In the way. Undo again to skip it.");
+  await editor.getState().undo();
+  // A new edit starts over.
+  editor.getState().commit("Add", [text("a", 0)]);
+  await saved(editor);
+  await editor.getState().undo();
+  expect(asked).toEqual([false, true, false]);
 });
 
 test("a drag shows each step from where it began, and leaves nothing behind", async () => {

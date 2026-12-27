@@ -1,1 +1,0 @@
-ALTER TABLE "webhooks" ADD COLUMN "paused" boolean DEFAULT false NOT NULL;

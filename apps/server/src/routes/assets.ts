@@ -50,6 +50,8 @@ export const assetRoutes = ({ assets, projects, storage }: Services) =>
           mime: z.string().max(100),
           sizeBytes: z.number().int().min(1),
           projectId: z.string().min(1).nullish(),
+          /** Only for learning a style. It stays out of the library and is deleted afterwards. */
+          reference: z.boolean().optional(),
         }),
       ),
       async (c) => {
@@ -66,6 +68,10 @@ export const assetRoutes = ({ assets, projects, storage }: Services) =>
     .get("/:id/upload", requireScope("read", { param: "id" }), async (c) => {
       const asset = await assets.get(c.req.param("id"), c.get("userId"));
       return c.json({ received: await assets.received(asset), partBytes: MAX_PART_BYTES });
+    })
+    .get("/:id/upload/hashes", requireScope("read", { param: "id" }), async (c) => {
+      const asset = await assets.get(c.req.param("id"), c.get("userId"));
+      return c.json({ ...(await assets.receivedHashes(asset)), partBytes: MAX_PART_BYTES });
     })
     .put(
       "/:id/upload",
@@ -92,10 +98,12 @@ export const assetRoutes = ({ assets, projects, storage }: Services) =>
       requireScope("edit", { param: "id" }),
       valid(
         "json",
-        z.object({
-          name: z.string().trim().min(1).max(300).optional(),
-          tags: z.array(z.string().trim().min(1).max(40)).max(30).optional(),
-        }),
+        z
+          .object({
+            name: z.string().trim().min(1).max(300).optional(),
+            tags: z.array(z.string().trim().min(1).max(40)).max(30).optional(),
+          })
+          .refine((change) => change.name || change.tags, "Send a name or tags."),
       ),
       async (c) => {
         await assets.get(c.req.param("id"), c.get("userId"));
@@ -119,12 +127,13 @@ export const assetRoutes = ({ assets, projects, storage }: Services) =>
       const file = c.req.param("file");
       if (file !== "original" && !Object.hasOwn(DERIVED_TYPES, file)) throw notFound("File");
       const name = file as "original" | keyof typeof DERIVED_TYPES;
-      const asset = await assets.get(c.req.param("id"), c.get("userId"));
+      const asset = await assets.getKept(c.req.param("id"), c.get("userId"));
       const key = assets.fileKey(asset, name);
       const size = await storage.size(key);
       if (size === null) throw notFound("File");
 
-      const derived = name === "original" ? asset.mime : DERIVED_TYPES[name];
+      const derived =
+        name === "original" || key === asset.files.original ? asset.mime : DERIVED_TYPES[name];
       const type = derived ?? (asset.kind === "video" ? "video/mp4" : "audio/mp4");
       const headers: Record<string, string> = {
         "content-type": type,

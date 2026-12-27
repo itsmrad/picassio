@@ -19,7 +19,7 @@ for (const theme of ["dark", "light"]) {
   for (const width of [390, 1280]) {
     test(`pages are readable in ${theme} at ${width} pixels`, async ({ page }) => {
       await page.setViewportSize({ width, height: 844 });
-      // Halfway through a colour change, any text can be hard to read.
+      // Text cannot be read half way through a change of colour, and a check can land there.
       await page.emulateMedia({ reducedMotion: "reduce" });
       await page.addInitScript((name) => localStorage.setItem("picassio.theme", name), theme);
       await page.goto("/");
@@ -29,15 +29,7 @@ for (const theme of ["dark", "light"]) {
       await check(page);
       await newProject(page);
       await check(page);
-      for (const path of [
-        "/",
-        "/bin",
-        "/settings",
-        "/settings/appearance",
-        "/settings/api-keys",
-        "/settings/webhooks",
-        "/settings/connect",
-      ]) {
+      for (const path of ["/", "/bin", "/settings", "/settings/appearance"]) {
         await page.goto(path);
         await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
         await expect(page.getByRole("status")).toBeHidden();

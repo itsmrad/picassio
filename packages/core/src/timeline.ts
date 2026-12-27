@@ -81,13 +81,17 @@ export function nextFreeStart(track: Track, fromMs: number, durationMs: number):
 }
 
 /** Merged, sorted time ranges covered by clips on audible tracks with the given role. */
-export function roleRanges(doc: ProjectDoc, role: Track["role"]): Array<[number, number]> {
-  const ranges = doc.tracks
-    .filter((t) => t.role === role && !t.muted)
-    .flatMap((t) => t.clips.map((c): [number, number] => [c.startMs, clipEnd(c)]))
-    .sort((a, b) => a[0] - b[0]);
+export const roleRanges = (doc: ProjectDoc, role: Track["role"]) =>
+  mergeRanges(
+    doc.tracks
+      .filter((t) => t.role === role && !t.muted)
+      .flatMap((t) => t.clips.map((c) => [c.startMs, clipEnd(c)] as const)),
+  );
+
+/** Sorted ranges without overlaps. Empty ones are left out. */
+export function mergeRanges(ranges: ReadonlyArray<readonly [number, number]>) {
   const merged: Array<[number, number]> = [];
-  for (const [start, end] of ranges) {
+  for (const [start, end] of ranges.filter(([a, b]) => b > a).sort((a, b) => a[0] - b[0])) {
     const last = merged.at(-1);
     if (last && start <= last[1]) last[1] = Math.max(last[1], end);
     else merged.push([start, end]);

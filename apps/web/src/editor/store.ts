@@ -9,6 +9,8 @@ export interface EditorState {
   name: string;
   /** What to draw: saved edits, edits on their way, and any drag in progress. */
   doc: ProjectDoc;
+  /** The same without the drag in progress. Changes under a drag when someone else edits. */
+  settled: ProjectDoc;
   revision: number;
   status: SyncStatus;
   /** Selected clips, in the order they were picked. */
@@ -23,8 +25,9 @@ export interface EditorState {
    * it was before the drag. `null` ends the drag; call `commit` after it to keep the result.
    */
   preview(ops: OpInput[] | null): boolean;
-  undo(groupId?: string): Promise<void>;
-  redo(): Promise<void>;
+  /** False, and says why, when it could not be undone. */
+  undo(groupId?: string): Promise<boolean>;
+  redo(): Promise<boolean>;
   select(ids: string[], mode?: "replace" | "toggle"): void;
   say(text: string, kind?: "info" | "error"): void;
   dismiss(): void;
@@ -33,7 +36,7 @@ export interface EditorState {
   catchUp(revision?: number): Promise<void>;
   /** Saves waiting edits now, such as after signing in again. */
   retry(): void;
-  close(): void;
+  close(): Promise<unknown>;
 }
 
 export function createEditor(
@@ -41,14 +44,15 @@ export function createEditor(
   remote: Remote = serverRemote(project),
 ) {
   return createStore<EditorState>()((set, get) => {
-    let settled = project.doc;
     let dragging = false;
+    /** Set when an undo was refused, so that the next one passes over that edit. */
+    let skip = false;
     const sync = new ProjectSync(project, remote, {
       onDoc(doc, revision) {
-        settled = doc;
         const clips = new Set(doc.tracks.flatMap((t) => t.clips.map((c) => c.id)));
         set((s) => ({
           revision,
+          settled: doc,
           ...(!dragging && { doc }),
           selection: s.selection.every((id) => clips.has(id))
             ? s.selection
@@ -63,8 +67,10 @@ export function createEditor(
       try {
         const { kept } = await run();
         if (kept) get().say("Undone. Parts you changed later were kept.");
+        return true;
       } catch (error) {
         get().say((error as Error).message);
+        return false;
       }
     };
 
@@ -72,32 +78,36 @@ export function createEditor(
       projectId: project.id,
       name: project.name,
       doc: project.doc,
+      settled: project.doc,
       revision: project.revision,
       status: "saved",
       selection: [],
       notice: null,
       commit(label, ops) {
         dragging = false;
+        skip = false;
         try {
-          sync.commit(settled, label, ops);
+          sync.commit(get().settled, label, ops);
           return true;
         } catch (error) {
-          set({ doc: settled });
+          set((s) => ({ doc: s.settled }));
           if (!(error instanceof OpError)) throw error;
-          get().say(error.message, "error");
+          // Most likely someone else, or an agent, deleted it a moment ago.
+          const gone = error.code === "not_found";
+          get().say(gone ? "This clip or track was just deleted." : error.message, "error");
           return false;
         }
       },
       preview(ops) {
         dragging = ops !== null;
         if (!ops) {
-          set({ doc: settled });
+          set((s) => ({ doc: s.settled }));
           return true;
         }
         try {
           set({
             doc: applyOps(
-              settled,
+              get().settled,
               ops.map((op) => Op.parse(op)),
             ),
           });
@@ -108,7 +118,18 @@ export function createEditor(
           throw error;
         }
       },
-      undo: (groupId) => step(() => sync.undo(groupId)),
+      undo: (groupId) =>
+        step(async () => {
+          try {
+            return await sync.undo(groupId, !groupId && skip);
+          } catch (error) {
+            const { code, message } = error as { code?: string; message: string };
+            if (code !== "undo_blocked") throw error;
+            if (groupId) throw new Error(`${message} Undo those first.`);
+            skip = true;
+            throw new Error(`${message} Undo again to skip it.`);
+          }
+        }),
       redo: () => step(sync.redo),
       select: (ids, mode = "replace") =>
         set((s) => {

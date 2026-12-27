@@ -1,6 +1,6 @@
 import { contrast } from "./color.ts";
 import { clamp01, EASE, hash, random } from "./ease.ts";
-import type { Enter, Ground, Palette, Theme } from "./theme.ts";
+import { type Enter, type Ground, type Palette, paletteFor, type Theme } from "./theme.ts";
 import type { Role } from "./type.ts";
 
 export interface Box {
@@ -36,6 +36,8 @@ export interface TextRecord {
   color: string;
   on: string;
   opacity: number;
+  /** A word had to be cut in two to fit. */
+  broken: boolean;
   /** Text that belongs to a picture, such as a sign or a chat mock-up. */
   prop: boolean;
 }
@@ -53,11 +55,15 @@ export interface StageInput {
   seed: number;
   variant: string;
   captions: boolean;
+  rtl: boolean;
   beats?: number[];
   speech?: Speech;
   image?: (id: string) => Picture | null;
   records?: TextRecord[];
 }
+
+/** The first item is on its way by now. */
+const OPENING_MS = 500;
 
 /** The last moments of a clip, when its words and artwork leave. */
 export const EXIT_MS = 250;
@@ -86,6 +92,8 @@ export class Stage {
   safe: Box;
   /** The captions of the video are drawn over this graphic. */
   readonly captions: boolean;
+  /** The words are read from right to left, so what runs along with them is mirrored. */
+  readonly rtl: boolean;
   /** 1 until the clip's last moments, then down to 0. */
   readonly staying: number;
   private readonly leavesInMs;
@@ -116,6 +124,7 @@ export class Stage {
     const ratio = this.w / this.h;
     this.shape = ratio > 1.2 ? "wide" : ratio < 0.85 ? "tall" : "square";
     this.captions = input.captions;
+    this.rtl = input.rtl;
     this.leavesInMs = input.leavesAtMs - input.localMs;
     this.staying = clamp01(this.leavesInMs / Math.min(EXIT_MS, this.durationMs / 6));
     this.safe = this.safeBox(input.captions);
@@ -155,6 +164,12 @@ export class Stage {
     return EASE[ease === "inOut" || ease === "soft" ? ease : "out"](this.progress(atMs, lengthMs));
   }
 
+  /** Counting towards a figure, from 0 to 1. It is done well before the clip ends. */
+  count(atMs: number, lengthMs = 900): number {
+    const length = Math.min(lengthMs, Math.max(1, (this.durationMs - atMs) / 2));
+    return EASE.out(clamp01((this.realMs - atMs) / length));
+  }
+
   /** Progress from 0 to 1 of an exit that starts `beforeMs` before the words leave. */
   leaving(beforeMs: number, lengthMs: number): number {
     return clamp01((this.after(beforeMs) - this.leavesInMs) / this.after(lengthMs));
@@ -164,8 +179,17 @@ export class Stage {
     return ms * this.theme.motion.tempo;
   }
 
-  /** When item `index` of `count` arrives: as the narrator says it, else spread over the clip. */
-  beat(index: number, count: number, firstMs = 450): number {
+  /**
+   * When item `index` of `count` arrives: as the narrator says it, else spread over the clip.
+   * The first of several never waits for its word, so no clip opens on an empty frame.
+   */
+  beat(index: number, count: number, firstMs?: number): number {
+    const said = this.moment(index, count, firstMs);
+    return index === 0 && count > 1 ? Math.min(said, OPENING_MS) : said;
+  }
+
+  /** When item `index` of `count` is talked about, however late that is. */
+  moment(index: number, count: number, firstMs = 450): number {
     const said = this.beats?.[index];
     if (said !== undefined) return Math.max(0, Math.min(said - 120, this.durationMs - 700));
     const first = Math.min(this.after(firstMs), this.durationMs * 0.2);
@@ -202,6 +226,21 @@ export class Stage {
 
   random(salt: string | number = 0): () => number {
     return random(this.seed * 7919 + hash(String(salt)));
+  }
+
+  /** The same frame in the colours of another ground, for a part that stands apart. */
+  on(ground: Ground): Stage {
+    return Object.assign(Object.create(this), { ground, colors: paletteFor(this.theme, ground) });
+  }
+
+  /** The same frame, drawn on another canvas. */
+  onto(ctx: CanvasRenderingContext2D): Stage {
+    return Object.assign(Object.create(this), { ctx });
+  }
+
+  /** The mirror image of a box, for words that are read from right to left. */
+  along(box: Box): Box {
+    return this.rtl ? { ...box, x: this.w - box.x - box.w } : box;
   }
 
   image(id: string | undefined): Picture | null {

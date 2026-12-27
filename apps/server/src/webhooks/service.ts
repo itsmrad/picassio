@@ -26,7 +26,8 @@ export const WebhookChange = z.object({ paused: z.boolean() });
 
 const MAX_WEBHOOKS = 10;
 const ANSWER_WITHIN_MS = 10_000;
-const AT_ONCE = 4;
+/** Of the 16 that are sent at once. */
+const PER_PERSON = 2;
 
 /** Tells people's own servers when slow work has finished. */
 export class Webhooks {
@@ -46,7 +47,10 @@ export class Webhooks {
     this.database = database;
     this.sending = new Jobs(database, events, log);
     this.config = config;
-    this.sending.handle("webhook.send", ({ job, signal }) => this.deliver(job, signal));
+    this.sending.handle("webhook.send", ({ job, signal }) => this.deliver(job, signal), {
+      waits: true,
+      perPerson: PER_PERSON,
+    });
     jobs.onFinish(async (job) => {
       if (!job.type.startsWith("export") || job.status === "cancelled") return;
       const { id: jobId, projectId, status, result, error } = job;
@@ -66,7 +70,7 @@ export class Webhooks {
   }
 
   /** Sends webhooks until `stop`. */
-  start = () => this.sending.start(AT_ONCE);
+  start = () => this.sending.start(1);
   stop = () => this.sending.stop();
 
   private get db() {

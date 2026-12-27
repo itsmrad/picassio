@@ -34,8 +34,7 @@ export function measuringCanvas(): CanvasRenderingContext2D {
 
 /** Finds which field of the content a drawn text came from. */
 function pathOf(content: unknown, text: string, path = "content"): string | null {
-  if (typeof content === "string")
-    return content.replaceAll("*", "").replace(/\s+/g, " ").trim() === text ? path : null;
+  if (typeof content === "string") return plain(content) === text ? path : null;
   if (content && typeof content === "object")
     for (const [key, value] of Object.entries(content)) {
       const found = pathOf(value, text, `${path}.${key}`);
@@ -48,12 +47,38 @@ const overlap = (a: Box, b: Box) =>
   Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) *
   Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
 
+/** A figure on a chart is taken in at a glance, and may be counting up. */
+const isFigure = (text: string) => /^[^\p{L}\d]{0,4}\d[\d.,]*\s?\S{0,8}$/u.test(text);
 const countWords = (text: string) => text.split(/\s+/).filter(Boolean).length;
 const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 
 export interface Sample {
   atMs: number;
   records: TextRecord[];
+}
+
+const plain = (text: string) => text.replaceAll("*", "").replace(/\s+/g, " ").trim();
+const textsOf = (value: unknown): string[] =>
+  typeof value === "string"
+    ? [plain(value)]
+    : value && typeof value === "object"
+      ? Object.values(value).flatMap(textsOf)
+      : [];
+
+/**
+ * When a clip that opens with nothing but its heading shows its first item, or null when it opens well.
+ * Without items, any text will do.
+ */
+export function emptyUntil(opening: Sample, later: Sample[], items: unknown[]): number | null {
+  const wanted = new Set(textsOf(items));
+  const shows = ({ records }: Sample) => {
+    const seen = new Set(records.filter((r) => r.opacity > 0.5).map((r) => r.text));
+    // The scales of a chart and code being typed are something to look at too.
+    if (seen.size > 3 || records.some((r) => r.role === "code")) return true;
+    return [...seen].some((text) => !wanted.size || wanted.has(text));
+  };
+  if (shows(opening)) return null;
+  return later.find((sample) => sample.atMs > opening.atMs && shows(sample))?.atMs ?? null;
 }
 
 /** Reads what each sampled frame drew and says, in plain words, what a viewer would trip over. */
@@ -67,6 +92,8 @@ export function judge(
     if (!problems.has(key)) problems.set(key, message);
   };
   const seen = new Map<string, number>();
+  // Text shows up somewhere between two samples.
+  const between = samples.length > 1 ? samples[1]!.atMs - samples[0]!.atMs : 0;
   const faint = new Map<string, number>();
 
   for (const { atMs, records } of samples) {
@@ -74,8 +101,8 @@ export function judge(
     for (const r of visible) {
       const path = pathOf(content, r.text);
       const name = path ?? `content: "${r.text}"`;
-      if (!r.prop && r.role !== "caption" && !/^\d{1,2}$/.test(r.text) && !seen.has(r.text))
-        seen.set(r.text, atMs);
+      if (!r.prop && r.role !== "caption" && !isFigure(r.text) && !seen.has(r.text))
+        seen.set(r.text, atMs - between / 2);
       if (r.size < r.minSize * 0.985 && !r.prop) {
         const fits = Math.max(1, Math.floor(r.text.length * (r.size / r.minSize) ** 1.6));
         report(
@@ -83,6 +110,8 @@ export function judge(
           `${name}: too long to read at this size. Cut it from ${r.text.length} to about ${fits} characters`,
         );
       }
+      if (r.broken && !r.prop)
+        report(`${name} broken`, `${name}: a long word is cut in two. Use a shorter word`);
       const { safe } = frame;
       const slack = Math.min(frame.width, frame.height) * 0.012;
       if (
@@ -118,7 +147,9 @@ export function judge(
           );
       }
     });
-    const words = visible.filter((r) => !r.prop).reduce((sum, r) => sum + countWords(r.text), 0);
+    const words = visible
+      .filter((r) => !r.prop && !isFigure(r.text))
+      .reduce((sum, r) => sum + countWords(r.text), 0);
     const limit = frame.width > frame.height ? 46 : 38;
     if (words > limit)
       report(
