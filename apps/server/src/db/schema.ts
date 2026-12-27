@@ -304,7 +304,8 @@ export const runs = pgTable(
   ],
 );
 
-export type RunTaskStatus = "pending" | "started" | "succeeded" | "failed";
+/** `refused`: there was no money for it while others were running, so it starts again alone. */
+export type RunTaskStatus = "pending" | "refused" | "started" | "succeeded" | "failed";
 
 /** A step of a run. While `started`, its job in `jobs` does the work, retries, and crash recovery. */
 export const runTasks = pgTable(
@@ -337,6 +338,12 @@ export const runTasks = pgTable(
 );
 
 /**
+ * `reserved`: set aside, nothing sent yet. `sent`: the provider may charge from now on.
+ * `unknown`: cut off after sending, so the most it could cost is counted.
+ */
+export type UsageStatus = "reserved" | "sent" | "spent" | "unknown";
+
+/**
  * Money spent, or set aside, on AI providers. A call is written down with the most it can cost
  * before it is made, so that parallel calls cannot pass a limit together.
  */
@@ -348,13 +355,15 @@ export const usage = pgTable(
     projectId: text("project_id").references(() => projects.id, { onDelete: "set null" }),
     /** Creative run, agent turn, or other unit with its own budget. */
     runId: text("run_id"),
+    /** The job that made the call. */
+    jobId: text("job_id"),
     provider: text("provider").notNull(),
     model: text("model").notNull(),
     /** What it was for, such as "chat" or "scene". */
     purpose: text("purpose").notNull(),
     /** Whose key paid: the user's own, or the one this server was set up with. */
     paidBy: text("paid_by").$type<"user" | "platform">().notNull(),
-    status: text("status").$type<"reserved" | "spent">().notNull(),
+    status: text("status").$type<UsageStatus>().notNull(),
     costUsd: numeric("cost_usd", { precision: 14, scale: 8, mode: "number" }).notNull(),
     /** Tokens, seconds, characters, or whatever the provider charges for. */
     units: jsonb("units").$type<Record<string, number>>().notNull().default({}),
@@ -364,6 +373,7 @@ export const usage = pgTable(
   (t) => [
     index("usage_owner").on(t.ownerId, t.createdAt),
     index("usage_run").on(t.runId),
+    index("usage_open").on(t.jobId).where(sql`${t.status} in ('reserved', 'sent')`),
     index("usage_platform").on(t.provider).where(sql`${t.paidBy} = 'platform'`),
   ],
 );

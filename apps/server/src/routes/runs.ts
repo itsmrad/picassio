@@ -24,10 +24,7 @@ export const runRoutes = ({ runs }: Services) =>
       valid(
         "json",
         z.object({
-          tasks: z
-            .array(z.object({ key: z.string().max(100) }))
-            .min(1)
-            .max(200),
+          tasks: z.array(z.string().max(100)).min(1).max(200),
           budgetUsd: budgetUsd.optional(),
         }),
       ),

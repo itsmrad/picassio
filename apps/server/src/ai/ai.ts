@@ -1,5 +1,5 @@
 import { createAnthropic } from "@ai-sdk/anthropic";
-import { type LanguageModelMiddleware, wrapLanguageModel } from "ai";
+import { APICallError, type LanguageModelMiddleware, wrapLanguageModel } from "ai";
 import type { Config } from "../env.ts";
 import { AppError } from "../errors.ts";
 import { LANGUAGE_MODELS, type LanguageModelInfo, type Tokens, tokenCost } from "./catalog.ts";
@@ -65,6 +65,20 @@ export class Ai {
   }
 }
 
+const NEVER_CONNECTED = /^(ECONNREFUSED|ENOTFOUND|EAI_AGAIN|UND_ERR_CONNECT_TIMEOUT)$/;
+
+/** False when the provider refused the call or never got it. */
+export function mayBeCharged(error: unknown): boolean {
+  for (let e = error, depth = 0; e instanceof Error && depth < 5; e = e.cause, depth++) {
+    if (APICallError.isInstance(e) && (e.statusCode ?? 0) >= 300) return false;
+    if ("code" in e && NEVER_CONNECTED.test(String(e.code))) return false;
+  }
+  return true;
+}
+
+const giveUp = (reservation: Reservation, error: unknown) =>
+  mayBeCharged(error) ? reservation.writeOff() : reservation.release();
+
 function metered(
   info: LanguageModelInfo,
   reserve: (params: CallOptions) => Promise<Reservation>,
@@ -80,11 +94,12 @@ function metered(
     wrapGenerate: async ({ doGenerate, params }) => {
       const reservation = await reserve(params);
       try {
+        await reservation.sent();
         const result = await doGenerate();
         await settle(reservation, readUsage(result.usage));
         return result;
       } catch (error) {
-        await reservation.release();
+        await giveUp(reservation, error);
         throw error;
       }
     },
@@ -92,9 +107,10 @@ function metered(
       const reservation = await reserve(params);
       let result: Awaited<ReturnType<typeof doStream>>;
       try {
+        await reservation.sent();
         result = await doStream();
       } catch (error) {
-        await reservation.release();
+        await giveUp(reservation, error);
         throw error;
       }
       let usage: Usage | undefined;

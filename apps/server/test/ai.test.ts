@@ -1,5 +1,6 @@
-import { streamText } from "ai";
+import { APICallError, streamText } from "ai";
 import { afterAll, beforeAll, expect, test } from "vitest";
+import { mayBeCharged } from "../src/ai/ai.ts";
 import { usage } from "../src/db/schema.ts";
 import { testServer } from "./helpers.ts";
 
@@ -35,6 +36,20 @@ test("this server's keys stop at their limit, but users' own keys do not", async
   await paid("platform");
   await expect(paid("platform")).rejects.toMatchObject({ code: "platform_limit" });
   await paid("user");
+});
+
+test("knows which failed calls may still be charged", () => {
+  const refused = (statusCode?: number, cause?: unknown) =>
+    new APICallError({ message: "no", url: "", requestBodyValues: {}, statusCode, cause });
+  expect(mayBeCharged(refused(429))).toBe(false);
+  expect(mayBeCharged(refused(529))).toBe(false);
+  const offline = Object.assign(new Error("offline"), { code: "ECONNREFUSED" });
+  expect(mayBeCharged(refused(undefined, new TypeError("fetch failed", { cause: offline })))).toBe(
+    false,
+  );
+  expect(mayBeCharged(refused(200))).toBe(true);
+  expect(mayBeCharged(new DOMException("stopped", "AbortError"))).toBe(true);
+  expect(mayBeCharged("cancelled")).toBe(true);
 });
 
 test("a model without a key explains what to do", async () => {

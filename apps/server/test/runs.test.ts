@@ -13,6 +13,8 @@ let projectId: string;
 const calls = new Map<string, number>();
 let now = 0;
 let peak = 0;
+/** Overrides how many parts a plan has. */
+let planSize: number | undefined;
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 beforeAll(async () => {
@@ -39,7 +41,7 @@ beforeAll(async () => {
     return { output: { value: (task.input.value as number) * times } };
   });
   runs.handle("plan", async ({ task }) => {
-    const parts = Array.from({ length: task.input.count as number }, (_, i) => ({
+    const parts = Array.from({ length: planSize ?? (task.input.count as number) }, (_, i) => ({
       key: `part:${i}`,
       kind: "part",
       title: `Part ${i}`,
@@ -114,9 +116,7 @@ test("runs a growing graph in order, in parallel up to the limit, each task once
 test("doing one part again repeats only that part and the total", async () => {
   const { id } = await planned();
   await reach(id, "succeeded");
-  expect((await ana("POST", `/api/runs/${id}/redo`, { tasks: [{ key: "part:2" }] })).status).toBe(
-    200,
-  );
+  expect((await ana("POST", `/api/runs/${id}/redo`, { tasks: ["part:2"] })).status).toBe(200);
   await reach(id, "succeeded");
   expect(await output(id, "total")).toEqual({ value: 11_211 });
   expect(calls.get(`${id}/part:1`)).toBe(1);
@@ -126,9 +126,8 @@ test("doing one part again repeats only that part and the total", async () => {
 test("doing the plan again replaces the tasks it added", async () => {
   const { id } = await planned();
   await reach(id, "succeeded");
-  await server.services.runs.redo(id, ana.userId, {
-    tasks: [{ key: "plan", input: { count: 2 } }],
-  });
+  planSize = 2;
+  await ana("POST", `/api/runs/${id}/redo`, { tasks: ["plan"] });
   const run = await reach(id, "succeeded");
   expect(run.tasks.map((t: { key: string }) => t.key)).toEqual([
     "plan",
@@ -136,6 +135,7 @@ test("doing the plan again replaces the tasks it added", async () => {
     "part:1",
     "total",
   ]);
+  planSize = undefined;
 });
 
 test("waits for the person after the plan, then continues", async () => {
@@ -217,11 +217,11 @@ test("the same request twice makes one run, and only its owner sees it", async (
     ["GET", "/tasks/plan"],
     ["POST", "/cancel"],
     ["POST", "/resume"],
-  ] as const)
-    expect(
-      (await bob(method, `/api/runs/${first.id}${path}`, method === "POST" ? {} : undefined))
-        .status,
-    ).toBe(404);
+    ["POST", "/redo"],
+  ] as const) {
+    const body = method === "POST" ? { tasks: ["plan"] } : undefined;
+    expect((await bob(method, `/api/runs/${first.id}${path}`, body)).status).toBe(404);
+  }
   expect((await bob("GET", `/api/runs?projectId=${projectId}`)).body).toEqual([]);
 });
 
