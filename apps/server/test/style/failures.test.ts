@@ -83,6 +83,23 @@ test("a storage failure does not pay again, or leave a file behind", async () =>
   putFile.mockRestore();
 }, 60_000);
 
+test("a linked video that does not fit in the storage limit is not kept", async () => {
+  const { config } = server.services;
+  const before = config.STORAGE_LIMIT_GB;
+  config.STORAGE_LIMIT_GB = 1 / 1024 ** 3;
+  try {
+    const style = await newStyle();
+    await add(style, { url: "https://youtu.be/dQw4w9WgXcQ", keep: true });
+    const { examples } = await settled(style);
+    expect(examples[0]).toMatchObject({ status: "failed", assetId: null });
+    expect(examples[0].error).toMatch(/does not fit/);
+    expect(await references()).toHaveLength(0);
+    await ann("DELETE", `/api/styles/${style}`);
+  } finally {
+    config.STORAGE_LIMIT_GB = before;
+  }
+}, 60_000);
+
 test("a failed look is tried again when the video is added again", async () => {
   vi.mocked(readLook).mockRejectedValueOnce(new Error("no answer"));
   const [first, second] = [await newStyle(), await newStyle()];

@@ -15,7 +15,7 @@ const FIELD_LIST = FIELD_KEYS.map((key) => {
   return { key, label: FIELDS[key].label, accepts };
 });
 
-const showStyle = (style: Style) => ({ ...style, values: effective(style) });
+const showStyle = ({ ownerId, ...style }: Style) => ({ ...style, values: effective(style) });
 /** The analysis has pictures in it, so it is read one at a time. */
 const showExample = ({ analysis, ownerId, fileHash, ...example }: Example) => ({
   ...example,

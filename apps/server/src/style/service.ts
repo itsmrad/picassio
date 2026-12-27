@@ -430,12 +430,16 @@ export class Styles {
     if (existing?.files.original) return existing.id;
     const asset =
       existing ??
-      (await assets.create({
-        ownerId: example.ownerId,
-        ...{ kind: "video", name: video.name, status: "processing", source: "reference" },
-        mime: "video/mp4",
-        sizeBytes: (await stat(video.path)).size,
-      }));
+      (await assets
+        .createIfItFits({
+          ownerId: example.ownerId,
+          ...{ kind: "video", name: video.name, status: "processing", source: "reference" },
+          mime: "video/mp4",
+          sizeBytes: (await stat(video.path)).size,
+        })
+        .catch((error) => {
+          throw error instanceof AppError ? new PermanentError(error.message) : error;
+        }));
     // Known before anything is stored, so that a failure cannot leave it behind.
     await this.setExample(example.id, { assetId: asset.id });
     const original = `assets/${asset.id}/original`;
