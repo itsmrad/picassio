@@ -1,5 +1,6 @@
 import {
   CaptionStyle,
+  Color,
   isSourced,
   isVisual,
   newId,
@@ -20,6 +21,7 @@ import {
 import { Draft } from "../draft.ts";
 import { plain } from "../speech.ts";
 import { sec, Time } from "../time.ts";
+import { quoted } from "../view.ts";
 import { defineTool } from "./tool.ts";
 
 export const captions = defineTool({
@@ -38,9 +40,9 @@ export const captions = defineTool({
       .max(0.3)
       .optional()
       .describe("Part of the picture's height, about 0.045"),
-    color: z.string().optional().describe("#rrggbb"),
+    color: Color.optional().describe("#rrggbb"),
     highlight: z.enum(["none", "color", "box", "pop", "karaoke"]).optional(),
-    highlight_color: z.string().optional().describe("#rrggbb"),
+    highlight_color: Color.optional().describe("#rrggbb"),
     font: z.string().max(60).optional(),
     uppercase: z.boolean().optional(),
     find: z.string().max(200).optional(),
@@ -122,6 +124,7 @@ function fixWords(draft: Draft, trackId: string, find: string, write: string) {
   const wanted = find.split(/\s+/).map(plain).filter(Boolean);
   const spelled = write.split(/\s+/).filter(Boolean);
   let count = 0;
+  const ops: OpInput[] = [];
   for (const clip of draft.doc.tracks.find((t) => t.id === trackId)!.clips) {
     if (clip.type !== "caption" || !wanted.length) continue;
     const words = [];
@@ -148,12 +151,13 @@ function fixWords(draft: Draft, trackId: string, find: string, write: string) {
       changed = true;
     }
     if (!changed) continue;
-    draft.do(
+    ops.push(
       words.length
         ? { type: "clip.update", clipId: clip.id, patch: { words } }
         : { type: "clip.remove", clipIds: [clip.id] },
     );
   }
+  draft.do(...ops);
   return count;
 }
 
@@ -188,7 +192,7 @@ export const sound = defineTool({
       const patch = { gainDb, ...(input.mute !== undefined && { muted: input.mute }) };
       ops.push({ type: "track.update", trackId: track.id, patch });
       done.push(
-        `${track.name} is ${input.mute ? "muted" : `at ${gainDb}dB`}${track.clips.length ? "" : ", but it has no clips yet"}`,
+        `${quoted(track.name)} is ${input.mute ? "muted" : `at ${gainDb}dB`}${track.clips.length ? "" : ", but it has no clips yet"}`,
       );
     }
     if ((input.lower_music_under_speech ?? input.lower_by_db) !== undefined) {
@@ -236,7 +240,7 @@ export const projectSettings = defineTool({
     fps: z
       .union([z.literal(24), z.literal(25), z.literal(30), z.literal(50), z.literal(60)])
       .optional(),
-    background: z.string().optional().describe("#rrggbb"),
+    background: Color.optional().describe("#rrggbb"),
     name: z.string().min(1).max(200).optional(),
   }),
   does: "edit",
@@ -264,7 +268,10 @@ export const projectSettings = defineTool({
         session.options.ownerId,
         input.name,
       );
-      done.push(`the project is called "${input.name}"`);
+      done.push(
+        `the project is called ${quoted(input.name)} (was ${quoted(session.name)}; undo does not change names)`,
+      );
+      session.name = input.name;
     }
     if (!done.length) throw new AppError(422, "nothing_given", "Say what to change.");
     const change = draft.ops.length
@@ -332,7 +339,7 @@ export const markers = defineTool({
     await session.edit(`Set ${list.length} marker${list.length === 1 ? "" : "s"}`, draft.ops);
     return {
       text: list.length
-        ? `Set ${list.length}: ${list.map((m) => `${sec(m.atMs)} "${m.name}"`).join(", ")}.`
+        ? `Set ${list.length}: ${list.map((m) => `${sec(m.atMs)} ${quoted(m.name)}`).join(", ")}.`
         : "Removed all markers.",
     };
   },
@@ -342,16 +349,14 @@ export const undo = defineTool({
   name: "undo",
   title: "Undoing",
   description:
-    "Take back the newest change, whoever made it. Everything done for one chat message counts as one change.",
+    "Take back the newest change from before this message, whoever made it, or what you did yourself for this message. Everything done for one chat message counts as one change. Call it once per change.",
   input: z.object({}),
   does: "edit",
   async run(session) {
-    const { projectId, ownerId, propose } = session.options;
-    if (propose)
+    if (session.options.propose)
       throw new AppError(422, "not_now", "Undo cannot be proposed. Ask the user to do it.");
     const before = summary(session.doc);
-    await session.services.projects.undo(projectId, ownerId);
-    await session.reload();
+    await session.undo();
     return { text: `Undone. The video had ${before}; now it has ${summary(session.doc)}.` };
   },
 });

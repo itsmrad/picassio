@@ -11,7 +11,7 @@ import {
   projectDurationMs,
   revertEffects,
 } from "@picassio/core";
-import { and, asc, desc, eq, gt, inArray, isNull } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull, max, ne, or, sql } from "drizzle-orm";
 import { currentKeyId } from "../access/current.ts";
 import type { Database, Tx } from "../db/client.ts";
 import { projects, type RevisionAuthor, revisions, versions } from "../db/schema.ts";
@@ -30,8 +30,8 @@ export interface CommitInput {
   groupId?: string;
   clientId?: string;
   /**
-   * Revision the author was looking at. When given, the commit is refused if a person has since
-   * changed the same fields, so that an agent never overwrites newer work by hand.
+   * Revision the author was looking at. When given, the commit is refused if anyone outside its
+   * group has since changed the same fields, so that an agent never edits what it has not seen.
    */
   baseRevision?: number;
 }
@@ -196,9 +196,14 @@ export class Projects {
       const project = await this.lock(tx, input.projectId, input.ownerId);
       const doc = explain(() => applyOps(project.doc, input.ops));
       const effects = diffDocs(project.doc, doc);
-      if (effects.length === 0) return { revision: project.revision, doc: project.doc };
-      if (input.baseRevision !== undefined && input.baseRevision < project.revision) {
-        await this.refuseClash(tx, project.id, input.baseRevision, effects);
+      const isStale = input.baseRevision !== undefined && input.baseRevision < project.revision;
+      if (effects.length === 0) {
+        // What it was about is not there any more.
+        if (isStale) throw changedMeanwhile();
+        return { revision: project.revision, doc: project.doc };
+      }
+      if (isStale) {
+        await this.refuseClash(tx, project.id, input, effects);
       }
       return this.write(tx, project, doc, {
         kind: "edit",
@@ -212,15 +217,20 @@ export class Projects {
     });
   }
 
-  private async refuseClash(tx: Tx, projectId: string, base: number, effects: Effect[]) {
+  private async refuseClash(
+    tx: Tx,
+    projectId: string,
+    { baseRevision, groupId }: CommitInput,
+    effects: Effect[],
+  ) {
     const newer = await tx
       .select({ effects: revisions.effects })
       .from(revisions)
       .where(
         and(
           eq(revisions.projectId, projectId),
-          gt(revisions.revision, base),
-          eq(revisions.author, "user"),
+          gt(revisions.revision, baseRevision!),
+          groupId ? or(isNull(revisions.groupId), ne(revisions.groupId, groupId)) : undefined,
         ),
       );
     const fields = (e: Effect) =>
@@ -228,22 +238,19 @@ export class Projects {
     const touched = new Set(newer.flatMap((r) => r.effects.flatMap(fields)));
     const clash = effects.flatMap(fields).filter((f) => touched.has(f));
     if (clash.length) {
-      throw new AppError(
-        409,
-        "changed_meanwhile",
-        `The user changed this in the meantime: ${clash.slice(0, 5).join(", ")}. Read the project again before editing it.`,
-      );
+      throw changedMeanwhile(clash);
     }
   }
 
   /**
    * Reverses the newest edit that is not undone, together with the rest of its group, or a chosen
-   * group such as one agent turn. Anything changed again since then keeps its newer value.
+   * group such as one agent turn, or the change that a revision belongs to. Anything changed again
+   * since then keeps its newer value. `by` is the group that asked for it.
    */
   async undo(
     projectId: string,
     ownerId: string,
-    options: { clientId?: string; groupId?: string } = {},
+    options: { clientId?: string; groupId?: string; revision?: number; by?: string } = {},
   ): Promise<CommitResult> {
     return this.db.transaction(async (tx) => {
       const project = await this.lock(tx, projectId, ownerId);
@@ -255,7 +262,13 @@ export class Projects {
       const [newest] = await tx
         .select()
         .from(revisions)
-        .where(and(undoable, options.groupId ? eq(revisions.groupId, options.groupId) : undefined))
+        .where(
+          and(
+            undoable,
+            options.groupId ? eq(revisions.groupId, options.groupId) : undefined,
+            options.revision ? eq(revisions.revision, options.revision) : undefined,
+          ),
+        )
         .orderBy(desc(revisions.revision))
         .limit(1);
       if (!newest) throw new AppError(409, "nothing_to_undo", "There is nothing to undo.");
@@ -270,9 +283,65 @@ export class Projects {
         kind: "undo",
         label: `Undo: ${newest.label}`,
         clientId: options.clientId,
+        groupId: options.by,
         effects: group.map((r) => r.effects),
         targets: group.map((r) => r.revision),
       });
+    });
+  }
+
+  /** What undo could take back, newest first: the last revision of each change. */
+  async undoable(projectId: string, ownerId: string, limit = 20): Promise<number[]> {
+    await this.get(projectId, ownerId);
+    const rows = await this.db
+      .select({ revision: max(revisions.revision).mapWith(Number) })
+      .from(revisions)
+      .where(
+        and(
+          eq(revisions.projectId, projectId),
+          eq(revisions.kind, "edit"),
+          eq(revisions.undone, false),
+        ),
+      )
+      .groupBy(sql`coalesce(${revisions.groupId}, ${revisions.revision}::text)`)
+      .orderBy(desc(max(revisions.revision)))
+      .limit(limit);
+    return rows.map((r) => r.revision);
+  }
+
+  /** Puts the project back to how it was before a group began, its own undos included. */
+  async takeBack(projectId: string, ownerId: string, groupId: string) {
+    const done = await this.editsInGroup(projectId, ownerId, groupId);
+    if (!done.length) return;
+    if (done.every((r) => r.kind === "edit")) {
+      await this.undo(projectId, ownerId, { groupId });
+      return;
+    }
+    await this.db.transaction(async (tx) => {
+      let project = await this.lock(tx, projectId, ownerId);
+      const inProject = eq(revisions.projectId, projectId);
+      const rows = await tx
+        .select()
+        .from(revisions)
+        .where(and(inProject, eq(revisions.groupId, groupId)))
+        .orderBy(desc(revisions.revision));
+      for (const { kind, label, effects, ...row } of rows) {
+        const wasUndo = kind === "undo";
+        const targets = wasUndo ? row.targets! : [row.revision];
+        const [target] = await tx
+          .select({ undone: revisions.undone })
+          .from(revisions)
+          .where(and(inProject, eq(revisions.revision, targets[0]!)));
+        // Somebody has already reversed this one.
+        if (target?.undone !== wasUndo) continue;
+        const { doc, revision } = await this.reverse(tx, project, {
+          kind: wasUndo ? "redo" : "undo",
+          label: wasUndo ? label.replace("Undo", "Redo") : `Undo: ${label}`,
+          effects: [effects],
+          targets,
+        });
+        project = { ...project, doc, revision };
+      }
     });
   }
 
@@ -315,6 +384,7 @@ export class Projects {
       kind: "undo" | "redo";
       label: string;
       clientId?: string;
+      groupId?: string;
       /** Newest first. */
       effects: Effect[][];
       targets: number[];
@@ -333,6 +403,7 @@ export class Projects {
       author: author(),
       label: change.label,
       clientId: change.clientId,
+      groupId: change.groupId,
       ops: [],
       effects: diffDocs(project.doc, doc),
       targets: change.targets,
@@ -365,11 +436,11 @@ export class Projects {
       .limit(500);
   }
 
-  /** What a group, such as one agent turn, has changed and not undone, oldest first. */
+  /** What a group, such as one agent turn, has done and not taken back, oldest first. */
   async editsInGroup(projectId: string, ownerId: string, groupId: string) {
     await this.get(projectId, ownerId);
     return this.db
-      .select({ revision: revisions.revision, label: revisions.label })
+      .select({ revision: revisions.revision, kind: revisions.kind, label: revisions.label })
       .from(revisions)
       .where(
         and(
@@ -466,6 +537,13 @@ export class Projects {
 
 /** An API key acts for a program, not for a person at the keyboard. */
 const author = (): RevisionAuthor => (currentKeyId() ? "agent" : "user");
+
+const changedMeanwhile = (fields: string[] = []) =>
+  new AppError(
+    409,
+    "changed_meanwhile",
+    `This was changed in the meantime${fields.length ? `: ${fields.slice(0, 5).join(", ")}` : ""}. Read the project again before editing it.`,
+  );
 
 /** Turns a refused edit into a response the editor and agents can act on. */
 /** Fields added to the project format since this one was saved get their defaults. */

@@ -14,7 +14,7 @@ export const readProject = defineTool({
   input: z.object(part),
   does: "read",
   async run(session, { from, to }) {
-    await session.reload();
+    await session.readAgain();
     return {
       text: projectView(
         session,

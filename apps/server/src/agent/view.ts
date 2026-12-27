@@ -5,6 +5,9 @@ import { sec, span } from "./time.ts";
 
 /** A project as short text. Only what differs from normal is mentioned, to keep it cheap to read. */
 
+/** Names are written by people. In quotes and on one line, they cannot pass for anything else. */
+export const quoted = (name: string) => JSON.stringify(name.replace(/[\u0085\u2028\u2029]/g, " "));
+
 const MAX_CLIPS = 60;
 const MAX_TRANSCRIPT = 6000;
 
@@ -12,7 +15,7 @@ export function projectView(session: EditSession, from = 0, to = Number.POSITIVE
   const { doc, name } = session;
   const { width, height, fps, background } = doc.canvas;
   const lines = [
-    `"${name}" ${width}x${height} ${fps}fps, ${sec(session.durationMs)}s long${background === "#000000" ? "" : `, background ${background}`}`,
+    `${quoted(name)} ${width}x${height} ${fps}fps, ${sec(session.durationMs)}s long${background === "#000000" ? "" : `, background ${background}`}`,
     "Tracks, bottom to top:",
   ];
   for (const track of doc.tracks) {
@@ -27,7 +30,7 @@ export function projectView(session: EditSession, from = 0, to = Number.POSITIVE
     }
   }
   if (doc.markers.length) {
-    lines.push(`Markers: ${doc.markers.map((m) => `${sec(m.atMs)} "${m.name}"`).join(", ")}`);
+    lines.push(`Markers: ${doc.markers.map((m) => `${sec(m.atMs)} ${quoted(m.name)}`).join(", ")}`);
   }
   const { ducking, masterGainDb } = doc.audio;
   lines.push(
@@ -41,7 +44,7 @@ export function projectView(session: EditSession, from = 0, to = Number.POSITIVE
     lines.push("Files:");
     for (const a of files) {
       lines.push(
-        `  ${session.assets.of(a.id)} ${a.kind} "${a.name}"${a.durationMs ? ` ${sec(a.durationMs)}s` : ""}${a.width ? ` ${a.width}x${a.height}` : ""}${used.has(a.id) ? "" : " (not used)"}${a.status === "ready" ? "" : ` (${a.status})`}${a.kind !== "image" && a.hasAudio && !a.transcript ? " (no transcript)" : ""}`,
+        `  ${session.assets.of(a.id)} ${a.kind} ${quoted(a.name)}${a.durationMs ? ` ${sec(a.durationMs)}s` : ""}${a.width ? ` ${a.width}x${a.height}` : ""}${used.has(a.id) ? "" : " (not used)"}${a.status === "ready" ? "" : ` (${a.status})`}${a.kind !== "image" && a.hasAudio && !a.transcript ? " (no transcript)" : ""}`,
       );
     }
   }
@@ -65,10 +68,10 @@ function trackLine(session: EditSession, track: Track, count: number) {
 
 export function clipLine(session: EditSession, clip: Clip): string {
   const parts = [`${session.clips.of(clip.id)} ${clip.type}`];
-  if (clip.type === "text") parts.push(JSON.stringify(clip.text.slice(0, 80)));
-  else if (clip.type === "graphic") parts.push(JSON.stringify(clip.name || "graphic"));
+  if (clip.type === "text") parts.push(quoted(clip.text.slice(0, 80)));
+  else if (clip.type === "graphic") parts.push(quoted(clip.name || "graphic"));
   else if ("assetId" in clip) {
-    parts.push(JSON.stringify(session.doc.assets[clip.assetId]?.name ?? clip.name));
+    parts.push(quoted(session.doc.assets[clip.assetId]?.name ?? clip.name));
   }
   parts.push(span(clip.startMs, clipEnd(clip)));
   if (isSourced(clip)) {

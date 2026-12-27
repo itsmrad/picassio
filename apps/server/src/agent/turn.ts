@@ -43,15 +43,17 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
 
   try {
     const [request, ...older] = (await chats.before(message, HISTORY)).reverse();
+    // A worker that died left this answer half done. What it did is in the project's history.
+    const done = await projects.editsInGroup(chat.projectId, job.ownerId, message.groupId!);
     const session = await EditSession.open(services, {
       ownerId: job.ownerId,
       projectId: chat.projectId,
       groupId: message.groupId!,
       versionName: `Before "${textOf(request!).slice(0, 60)}"`,
       propose: message.mode === "propose",
+      undoable: job.payload.undoable as number[],
+      hasUndone: done.some((r) => r.kind === "undo"),
     });
-    // A worker that died left this answer half done. What it changed is in the project's history.
-    const done = await projects.editsInGroup(chat.projectId, job.ownerId, message.groupId!);
     await answer.start();
     const messages = turnMessages(
       session,
@@ -119,7 +121,10 @@ async function converse(
     abortSignal: signal,
     timeout: { chunkMs: 120_000 },
     // Reads everything up to the newest message from the cache in the next step.
-    prepareStep: ({ messages: current }) => ({ messages: markLast(current) }),
+    prepareStep: ({ messages: current }) => {
+      session.nextStep();
+      return { messages: markLast(current) };
+    },
     onError: () => {},
   });
   const titles = new Map(list.map((t) => [t.name, t.title]));
@@ -161,7 +166,7 @@ async function converse(
   return finish === "tool-calls" && steps >= MAX_STEPS ? "steps" : undefined;
 }
 
-function asSdkTool({ description, input, run }: AgentTool, session: EditSession) {
+function asSdkTool({ description, input, does, run }: AgentTool, session: EditSession) {
   return tool({
     description,
     inputSchema: input,
@@ -169,6 +174,7 @@ function asSdkTool({ description, input, run }: AgentTool, session: EditSession)
       session.inTurn(async () => {
         abortSignal?.throwIfAborted();
         try {
+          if (does === "edit") session.refuseIfOutdated();
           const before = session.made.length;
           const result = await run(session, args, abortSignal);
           const made = session.made.slice(before).join("; ");
