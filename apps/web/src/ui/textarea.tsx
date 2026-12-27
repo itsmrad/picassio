@@ -7,7 +7,7 @@ export function Textarea({ className, rows = 2, ...rest }: ComponentProps<"texta
     <textarea
       rows={rows}
       className={cx(
-        "field-sizing-content w-full resize-none px-2 py-1.5 max-md:py-3",
+        "field-sizing-content w-full resize-none px-2 py-1.5 max-md:min-h-11 max-md:py-3",
         field,
         className,
       )}
