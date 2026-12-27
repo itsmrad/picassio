@@ -39,11 +39,6 @@ const Project = ProjectSummary.omit({ canvas: true }).extend({
   revision: z.int(),
   doc: ProjectDoc,
 });
-const Commit = z.strictObject({
-  revision: z.int(),
-  doc: ProjectDoc,
-  kept: z.int().optional().describe("Undo and redo: fields left alone because they changed later."),
-});
 const Revision = z.strictObject({
   revision: z.int(),
   kind: z.enum(["edit", "undo", "redo"]),
@@ -53,9 +48,25 @@ const Revision = z.strictObject({
   undone: z.boolean(),
   createdAt: date,
 });
+const effects = z
+  .array(
+    z.strictObject({
+      target: z.string(),
+      before: z.record(z.string(), z.unknown()).nullable(),
+      after: z.record(z.string(), z.unknown()).nullable(),
+    }),
+  )
+  .describe("The fields that changed, before and after.");
+const Commit = z.strictObject({
+  revision: z.int(),
+  effects: effects.describe(
+    "The fields this edit changed, before and after. Empty if it changed nothing or was already saved. If effects is empty and revision is above yours, or if revision is more than one above yours, read the changes after yours.",
+  ),
+  kept: z.int().optional().describe("Undo and redo: fields left alone because they changed later."),
+});
 const Change = Revision.omit({ createdAt: true, groupId: true, undone: true }).extend({
   clientId: nullableText.describe("What the program that made the edit called itself."),
-  effects: z.array(z.unknown()),
+  effects,
 });
 const Version = z.strictObject({
   id: z.string(),
