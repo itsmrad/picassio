@@ -63,7 +63,7 @@ const Env = z.object({
   MODELS_DIR: z.string().default(join(homedir(), ".cache/picassio/models")),
   /**
    * Lets the chat answer with Claude Code or Codex on this computer, signed in with your own
-   * subscription. Only for a server on your own computer.
+   * subscription. Only for a server on your own computer, where your provider's terms allow it.
    */
   LOCAL_AGENTS: z.stringbool().default(false),
   CLAUDE_PATH: z.string().default("claude"),

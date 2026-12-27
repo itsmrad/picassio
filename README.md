@@ -23,6 +23,9 @@ cloud account, or key is needed. Picassio is being built in the open, so check
 To add AI, copy `.env.example` to `.env.local` and fill in what you have.
 [Which keys do what](CREDENTIALS_REQUIRED.md).
 
+On your own computer, the chat can also answer with Claude Code or Codex on your own subscription.
+This is off until you set `LOCAL_AGENTS=true`. Check first that your provider's terms allow it.
+
 ## Guides
 
 - [Getting started](docs/getting-started.md) · [Timeline](docs/timeline.md) ·
