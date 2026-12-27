@@ -24,6 +24,12 @@ export function requireScope(scope: Needed, names?: Names | "filtered"): Middlew
     const grant = c.get("grant");
     if (!grant) return next();
     const { projectId, scopes } = grant;
+    const need = (needed: Scope) => {
+      if (scopes.has(needed)) return;
+      throw new AppError(403, "missing_scope", `This API key needs the "${needed}" scope.`);
+    };
+    // First, so that a key without the scope cannot make us read a large body.
+    if (typeof scope === "string") need(scope);
     if (projectId && names !== "filtered") {
       const id = names && (await named(c, names));
       if (typeof id !== "string") {
@@ -40,15 +46,16 @@ export function requireScope(scope: Needed, names?: Names | "filtered"): Middlew
       // An id elsewhere in the body, such as an asset placed by an edit, must not reach out either.
       await access.requireInProject(grant, access.idsIn(await jsonBody(c)), { alsoUsed: true });
     }
-    const needed = typeof scope === "string" ? scope : await scope(c);
-    if (!scopes.has(needed)) {
-      throw new AppError(403, "missing_scope", `This API key needs the "${needed}" scope.`);
-    }
+    if (typeof scope !== "string") need(await scope(c));
     await next();
   });
   scoped.set(check, scope);
   return check;
 }
+
+/** The one route that takes a file. Its body is streamed to disk and never read as JSON. */
+export const isUpload = (c: Context) =>
+  c.req.method === "PUT" && /^\/api\/assets\/[^/]+\/upload$/.test(c.req.path);
 
 async function named(c: Context<AppEnv>, names: Names): Promise<unknown> {
   if ("param" in names) return c.req.param(names.param);
@@ -57,10 +64,19 @@ async function named(c: Context<AppEnv>, names: Names): Promise<unknown> {
 }
 
 async function jsonBody(c: Context<AppEnv>): Promise<unknown> {
-  if (!/json/i.test(c.req.header("content-type") ?? "")) return undefined;
+  if (isUpload(c) || !/json/i.test(c.req.header("content-type") ?? "")) return undefined;
   return c.req.json().catch(() => {
     throw new AppError(400, "invalid", "The request body is not valid JSON.");
   });
+}
+
+/** Looks only at the route that will answer. A broader route behind it may match as well. */
+function opensToKeys(c: Context) {
+  const routes = matchedRoutes(c);
+  const answering = routes.find((r) => r.method !== "ALL" || !r.path.endsWith("*"));
+  return routes.some(
+    (r) => r.method === answering?.method && r.path === answering.path && !!scopeNeeded(r.handler),
+  );
 }
 
 /** Signs a request in by API key, or else by session cookie. */
@@ -75,7 +91,7 @@ export const signIn = ({ access, auth }: Pick<Services, "access" | "auth">) =>
       return next();
     }
     const grant = await access.verify(header!);
-    if (!matchedRoutes(c).some((route) => scopeNeeded(route.handler))) {
+    if (!opensToKeys(c)) {
       throw new AppError(403, "not_for_keys", "API keys cannot do this. Sign in to the website.");
     }
     c.set("userId", grant.userId);
