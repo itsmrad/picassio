@@ -3,6 +3,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import { PER_MINUTE } from "../src/access/limits.ts";
 import { assets as assetTable, usage } from "../src/db/schema.ts";
 import { ffmpeg } from "../src/ffmpeg.ts";
 import { PATIENCE } from "../src/generate/fal.ts";
@@ -63,6 +64,8 @@ afterAll(async () => {
 });
 beforeEach(() => {
   PATIENCE.firstWaitMs = 20;
+  // One person makes all the requests of this file within a minute.
+  PER_MINUTE.generate = 1000;
   PATIENCE.longestMs = 30 * 60_000;
   calls = [];
   answers = falPicture();
@@ -75,9 +78,13 @@ const settled = (id: string) =>
     return ["ready", "failed"].includes(body.status) && body;
   }, 20_000);
 /** The books for one asset: undefined when nothing was spent or set aside. */
-const booked = async (asset: { generation: { usageId: string } }) => {
+const booked = async ({ id }: { id: string }) => {
   const { db } = server.services.database;
-  const [row] = await db.select().from(usage).where(eq(usage.id, asset.generation.usageId));
+  const { generation } = await server.services.assets.get(id, ana.userId);
+  const [row] = await db
+    .select()
+    .from(usage)
+    .where(eq(usage.id, String(generation!.usageId)));
   return row;
 };
 

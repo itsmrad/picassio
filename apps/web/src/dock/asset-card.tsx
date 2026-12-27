@@ -43,8 +43,7 @@ function useAssetActions(asset: Asset) {
   return {
     change: (json: { name?: string; tags?: string[] }) =>
       attempt(async () => {
-        const saved = await read(api.assets[":id"].$patch({ param, json }));
-        applyAsset(queries, saved as unknown as Asset);
+        applyAsset(queries, await read(api.assets[":id"].$patch({ param, json })));
       }),
     remove: () =>
       attempt(async () => {

@@ -6,6 +6,7 @@ import { captionFile } from "../media/captions.ts";
 import { requestExport } from "../media/export.ts";
 import { ExportSettings } from "../media/export-settings.ts";
 import type { Services } from "../services.ts";
+import { shownJob } from "../shown.ts";
 import { contentDisposition } from "../storage.ts";
 import type { AppEnv } from "./context.ts";
 import { valid } from "./valid.ts";
@@ -25,7 +26,7 @@ export const exportRoutes = (services: Services) =>
           ownerId: c.get("userId"),
           settings: c.req.valid("json"),
         });
-        return c.json(job, 201);
+        return c.json(shownJob(job), 201);
       },
     )
     .get("/:id/exports", requireScope("read", { param: "id" }), async (c) => {

@@ -89,8 +89,8 @@ async function exported(projectId: string, settings: Record<string, unknown>) {
     return now.finishedAt && now;
   }, 60_000);
   expect(job.status, job.error).toBe("succeeded");
-  const asset = (await ana("GET", `/api/assets/${job.result.assetId}`)).body;
-  const path = join(server.services.config.DATA_DIR, "files", asset.files.original);
+  const asset = await server.services.assets.get(job.result.assetId, ana.userId);
+  const path = join(server.services.config.DATA_DIR, "files", asset.files.original!);
   return { asset, path, info: await server.services.ffmpeg.probe(path) };
 }
 
