@@ -220,7 +220,7 @@ export class Runs {
   }
 
   /** Newest first. */
-  list(ownerId: string, projectId: string, before?: string) {
+  async list(ownerId: string, projectId: string, before?: string) {
     return this.db
       .select({
         id: runs.id,
@@ -235,7 +235,7 @@ export class Runs {
         and(
           eq(runs.ownerId, ownerId),
           eq(runs.projectId, projectId),
-          olderThan(runs, ownerId, before),
+          await olderThan(this.db, runs, ownerId, before),
         ),
       )
       .orderBy(desc(runs.createdAt), desc(runs.id))

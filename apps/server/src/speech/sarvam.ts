@@ -1,5 +1,5 @@
+import type { TranscriptWord } from "@picassio/core";
 import { callProvider, ProviderError } from "../ai/http.ts";
-import type { TranscriptWord } from "../db/schema.ts";
 import { AppError } from "../errors.ts";
 import { guessLanguage, shortCode } from "./elevenlabs.ts";
 import { fromBytes, join, lengthMs, type Pcm, splitAtQuiet, toWav } from "./pcm.ts";

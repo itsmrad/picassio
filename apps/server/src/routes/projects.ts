@@ -6,7 +6,7 @@ import type { Services } from "../services.ts";
 import { shownJob, shownProject } from "../shown.ts";
 import { storable } from "../text.ts";
 import type { AppEnv } from "./context.ts";
-import { before, valid } from "./valid.ts";
+import { before, MAX_REVISION, valid } from "./valid.ts";
 
 const name = z.string().trim().min(1).max(200);
 const clientId = z.string().max(64).optional();
@@ -84,7 +84,7 @@ export const projectRoutes = ({ projects, jobs }: Services) =>
     .get(
       "/:id/changes",
       requireScope("read", { param: "id" }),
-      valid("query", z.object({ after: z.coerce.number().int().min(0) })),
+      valid("query", z.object({ after: z.coerce.number().int().min(0).max(MAX_REVISION) })),
       async (c) =>
         c.json(
           await projects.changesSince(
@@ -127,6 +127,8 @@ export const projectRoutes = ({ projects, jobs }: Services) =>
           before: z.coerce
             .number()
             .int()
+            .min(1)
+            .max(MAX_REVISION)
             .optional()
             .describe("The revision of the last entry you have. The next ones follow."),
         }),

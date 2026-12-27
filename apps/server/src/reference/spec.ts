@@ -62,7 +62,10 @@ export function describeApi(routes: Hono<AppEnv>["routes"], server: string): Spe
     const name = `${method} ${path.slice(4)}`;
     const scope = scopeNeeded(handler);
     if (scope) {
-      const fixed = typeof scope === "string" ? scope : "the scope that started the job";
+      const fixed =
+        typeof scope === "function"
+          ? "the scope that started the job"
+          : [scope].flat().join(" and ");
       found.set(name, { method, path: path.slice(4), scope: fixed });
     }
     const check = checkedBy(handler);
