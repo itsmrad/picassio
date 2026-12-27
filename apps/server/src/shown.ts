@@ -1,4 +1,4 @@
-import type { assets, jobs } from "./db/schema.ts";
+import type { assets, jobs, usage } from "./db/schema.ts";
 import type { GenerateRequest } from "./generate/request.ts";
 import type { CommitResult, Project } from "./projects/service.ts";
 import type { Runs, RunTask } from "./studio/runs.ts";
@@ -28,11 +28,13 @@ export function shownAsset(asset: typeof assets.$inferSelect) {
     ...{ width, height, fps, hasAudio, tags, createdAt },
     files: Object.keys(files) as (keyof typeof files)[],
     hasTranscript: transcript !== null,
-    /** How it was made, so it can be made again or varied. */
-    generation: generation && {
-      request: generation.request as GenerateRequest,
-      costUsd: generation.costUsd as number,
-    },
+    /** How it was made, so it can be made again or varied. An export has no request to repeat. */
+    generation: generation?.request
+      ? {
+          request: generation.request as GenerateRequest,
+          costUsd: generation.costUsd as number,
+        }
+      : null,
   };
 }
 
@@ -62,6 +64,14 @@ export function shownTask(task: RunTask) {
   return {
     ...{ key, kind, title, needs, status, input, output, error, jobId },
     ...{ startedAt, finishedAt },
+  };
+}
+
+export function shownUsage(call: typeof usage.$inferSelect) {
+  const { id, projectId, runId, purpose, provider, model, paidBy, status, costUsd, units } = call;
+  return {
+    ...{ id, projectId, runId, purpose, provider, model, paidBy, status, costUsd, units },
+    createdAt: call.createdAt,
   };
 }
 

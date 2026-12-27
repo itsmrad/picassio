@@ -52,9 +52,9 @@ export interface Services {
 
 export async function createServices(
   config: Config,
-  options: { database?: Database } = {},
+  options: { database?: Database; log?: Logger } = {},
 ): Promise<Services> {
-  const log = createLog(config);
+  const log = options.log ?? createLog(config);
   const database =
     options.database ??
     (await openDatabase({
@@ -72,7 +72,7 @@ export async function createServices(
   const models = new Models(config);
   const smartThread = new SmartThread(config);
   const spending = new Spending(database, config);
-  const ai = new Ai(config, spending);
+  const ai = new Ai(database, config, spending);
   const access = new Access(database, events, projects);
   const auth = createAuth(database.db, config, log);
   const generate = new Generate({

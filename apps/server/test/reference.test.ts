@@ -157,6 +157,12 @@ test("real answers match what the reference says", async () => {
   await matches("GET /chats/:id", `/chats/${chat.id}`);
   await matches("DELETE /chats/:id", `/chats/${chat.id}`);
   await server.services.assets.update(asset.id, { status: "ready" });
+  const title = { type: "text", id: "clip_a", startMs: 0, durationMs: 1000, text: "Hi" };
+  await ana("POST", `/api/projects/${id}/commits`, {
+    ...{ label: "Title", ops: [{ type: "clip.add", trackId: "trk_overlay", clip: title }] },
+  });
+  await matches("POST /projects/:id/exports", `/projects/${id}/exports`, { format: "mp4" });
+  await matches("GET /projects/:id/exports", `/projects/${id}/exports`);
   Object.assign(server.services.config, { FAL_KEY: "x", ELEVENLABS_API_KEY: "x" });
   const wish = { kind: "image", prompt: "A cup", projectId: id };
   await matches("GET /generate/models", "/generate/models");
@@ -175,6 +181,12 @@ test("real answers match what the reference says", async () => {
   await matches("DELETE /projects/:id", `/projects/${copy.id}`);
   await matches("GET /projects/removed", "/projects/removed");
   await matches("POST /projects/:id/restore", `/projects/${copy.id}/restore`);
+  const context = { ownerId: ana.userId, projectId: id, purpose: "chat", runId: run.id };
+  await server.services.spending.reserve(context, {
+    ...{ provider: "anthropic", model: "m", paidBy: "platform", maxUsd: 0.1 },
+  });
+  const spent = await matches("GET /usage", `/usage?projectId=${id}`);
+  expect([spent.byRun.length, spent.recent.length > 1]).toEqual([1, true]);
   await matches("DELETE /assets/:id", `/assets/${asset.id}`);
   await matches("GET /styles/fields", "/styles/fields");
   const style = await matches("POST /styles", "/styles", { name: "Calm" });
