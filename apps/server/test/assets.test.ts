@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -31,6 +32,10 @@ test("uploads in parts, and continues after an interruption", async () => {
   // The answer to a part got lost, so the browser sends it again.
   expect((await put(0, "01234")).body.received).toBe(5);
   expect((await put(8, "89")).status).toBe(409);
+  // What a browser compares before it goes on with a file that was chosen again.
+  const { body } = await ana("GET", `/api/assets/${id}/upload/hashes`);
+  expect(body.hashes).toEqual([createHash("sha256").update("01234").digest("hex")]);
+  expect(body.received).toBe(5);
   expect((await put(5, "567890")).status).toBe(413);
   expect((await ana("GET", `/api/assets/${id}/upload`)).body.received).toBeLessThanOrEqual(10);
   expect((await put(5, "56789")).body.received).toBe(10);
@@ -174,6 +179,7 @@ test("refuses other file types, oversized files, and other people's assets", asy
   for (const [method, path] of [
     ["GET", ""],
     ["PUT", "/upload?offset=0"],
+    ["GET", "/upload/hashes"],
     ["POST", "/upload/finish"],
     ["GET", "/files/original"],
     ["GET", "/download"],
@@ -202,6 +208,10 @@ test("serves files whole and in ranges", async () => {
   expect((await get("bytes=50-")).status).toBe(416);
   expect((await ana("GET", `/api/assets/${id}/files/proxy`)).status).toBe(404);
   expect((await ana("GET", `/api/assets/${id}/files/constructor`)).status).toBe(404);
+
+  await ana("DELETE", `/api/assets/${id}`);
+  expect((await ana("GET", `/api/assets/${id}`)).status).toBe(404);
+  expect((await get()).status, "clips made with it still play").toBe(200);
 });
 
 test("programs get download addresses that last 15 minutes", async () => {

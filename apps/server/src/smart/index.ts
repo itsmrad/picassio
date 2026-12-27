@@ -48,6 +48,8 @@ const reframe = edit({
     }
     const total = [...ranges.values()].flat().length;
     const looks = new Map();
+    // The first time, this includes downloading the models.
+    if (total) progress(0, "Getting ready");
     let done = 0;
     for (const asset of await services.assets.getMany([...ranges.keys()], ownerId)) {
       const seen = [];
@@ -150,11 +152,11 @@ async function runSmartEdit(
   const { title, input, plan } = find(name);
   const ownerId = job.ownerId;
   const projectId = job.projectId!;
+  // A worker that stopped right after saving leaves the job unfinished.
+  const saved = await projects.savedAs(projectId, job.id);
+  if (saved) return { summary: `${title}: done.`, changed: true, revision: saved };
   let first: { doc: ProjectDoc; ops: Op[] } | undefined;
   for (let i = 0; i < TRIES; i++) {
-    // A worker that stopped right after saving leaves the job unfinished.
-    const saved = await projects.savedBy(job.id, projectId);
-    if (saved) return { summary: `${title}: done.`, changed: true, revision: saved };
     const project = await projects.get(projectId, ownerId);
     const context = { ownerId, project, signal, progress };
     const { ops, summary } = await plan(services, context, input.parse(job.payload));
@@ -168,7 +170,7 @@ async function runSmartEdit(
     if (!ops.length) return { summary: summary + left, changed: false };
     try {
       const { revision } = await projects.commit({
-        ...{ projectId, ownerId, ops, label: title, author: "user", groupId: job.id },
+        ...{ projectId, ownerId, ops, label: title, author: "user", commitId: job.id },
         onlyAtRevision: project.revision,
       });
       return { summary: summary + left, changed: revision !== project.revision, revision };

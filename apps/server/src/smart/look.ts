@@ -91,6 +91,8 @@ export async function examine(
   durationMs: number,
   signal?: AbortSignal,
 ): Promise<Look> {
+  // Before FFmpeg starts, or a failed download would look like a problem with the video.
+  await Promise.all([models.session("faces", signal), models.session("things", signal)]);
   const { video } = await ffmpeg.probe(path, { signal });
   if (!video) throw new Error("This file has no picture to look at.");
   const size = Math.min(1, 1280 / Math.max(video.width, video.height));

@@ -4,6 +4,10 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { z } from "zod";
 
+// The program that runs our models sends usage data to its maker, unless this is set before it is
+// loaded. Threads and child processes inherit it from here.
+process.env.ORT_DISABLE_TELEMETRY = "1";
+
 /** What `scripts/install-ffmpeg` installed, or else whatever this system has. */
 const installed = (program: string) => {
   const path = join(homedir(), ".cache/picassio/bin", program);
@@ -42,6 +46,9 @@ const Env = z.object({
     .optional(),
   /** Used when a user has not saved a key of their own. */
   ANTHROPIC_API_KEY: z.string().optional(),
+  FAL_KEY: z.string().optional(),
+  ELEVENLABS_API_KEY: z.string().optional(),
+  SARVAM_API_KEY: z.string().optional(),
   /** Most this server's own keys may ever spend, per provider. Users' own keys are not limited. */
   PLATFORM_LIMIT_USD: z.coerce.number().min(0).default(5),
   GOOGLE_CLIENT_ID: z.string().optional(),

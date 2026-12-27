@@ -1,6 +1,6 @@
 # One image for the web server and for workers. ROLE says which of the two a container is.
 FROM node:24-bookworm-slim AS base
-ENV ONNXRUNTIME_NODE_INSTALL=skip
+ENV ONNXRUNTIME_NODE_INSTALL=skip ORT_DISABLE_TELEMETRY=1
 WORKDIR /app
 
 FROM base AS ffmpeg
