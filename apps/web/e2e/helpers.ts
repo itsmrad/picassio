@@ -29,11 +29,11 @@ export async function renameTo(page: Page, name: string) {
 }
 
 /**
- * Adds a title to the open project.
- * shortcut: finds the editor's store inside React, replace with clicks once a panel can edit.
+ * The open editor's state.
+ * shortcut: finds the store inside React, replace with clicks once a panel can edit.
  */
-export const addTitle = (page: Page, text: string) =>
-  page.evaluate((words) => {
+const editorState = (page: Page) =>
+  page.evaluateHandle(() => {
     // biome-ignore lint/suspicious/noExplicitAny: React's own tree has no public type.
     type Fiber = any;
     const root: Fiber = document.getElementById("root");
@@ -44,14 +44,28 @@ export const addTitle = (page: Page, text: string) =>
       if (value?.getState?.()?.commit) return value;
       return find(fiber.child) ?? find(fiber.sibling);
     };
-    const editor = find(root[key].stateNode.current);
+    return find(root[key].stateNode.current).getState();
+  });
+
+/** Adds a title to the open project. */
+export async function addTitle(page: Page, text: string) {
+  const state = await editorState(page);
+  await state.evaluate(({ commit }, words) => {
     const clip = { id: `c_${words}`, type: "text", startMs: 0, durationMs: 1000, text: words };
-    editor.getState().commit("Add title", [{ type: "clip.add", trackId: "trk_overlay", clip }]);
+    commit("Add title", [{ type: "clip.add", trackId: "trk_overlay", clip }]);
   }, text);
+}
+
+const titlesIn = (doc: { tracks: { clips: { text: string }[] }[] }) =>
+  doc.tracks.flatMap((track) => track.clips.map((clip) => clip.text));
+
+/** Titles the open page shows. */
+export const titles = async (page: Page): Promise<string[]> =>
+  titlesIn(await (await editorState(page)).evaluate(({ doc }) => doc));
 
 /** Titles the server has for the open project. */
 export const savedTitles = async (page: Page): Promise<string[]> => {
   const id = page.url().split("/").pop();
   const { doc } = await (await page.request.get(`/api/projects/${id}`)).json();
-  return doc.tracks.flatMap((t: { clips: { text: string }[] }) => t.clips.map((c) => c.text));
+  return titlesIn(doc);
 };

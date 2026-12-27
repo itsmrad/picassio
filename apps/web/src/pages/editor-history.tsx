@@ -126,7 +126,6 @@ function Versions() {
           maxLength={200}
           value={name}
           onChange={(event) => setName(event.target.value)}
-          className="bg-bg-1!"
         />
         <Button type="submit" busy={save.isPending} disabled={!name.trim() || saving}>
           Save

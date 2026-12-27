@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import { addTitle, newProject, renameTo, signUp } from "./helpers.ts";
+import { addTitle, newProject, renameTo, savedTitles, signUp, titles } from "./helpers.ts";
 
 const widthOf = (page: Page, panel: string) =>
   page.getByRole("region", { name: panel, exact: true }).evaluate((e) => e.clientWidth);
@@ -50,12 +50,7 @@ test("the sample opens, and history and versions bring earlier states back", asy
   await signUp(page);
   await page.getByRole("button", { name: "Open the sample" }).click();
   await expect(page.getByLabel("Project name")).toHaveValue("Your first video");
-  const clips = () =>
-    page.evaluate(async () => {
-      const id = location.pathname.split("/").pop();
-      const { doc } = await (await fetch(`/api/projects/${id}`)).json();
-      return doc.tracks.flatMap((t: { clips: unknown[] }) => t.clips).length;
-    });
+  const clips = async () => (await savedTitles(page)).length;
   expect(await clips()).toBe(4);
 
   await page.getByRole("button", { name: "History" }).click();
@@ -78,6 +73,38 @@ test("sharing explains what is missing", async ({ page }) => {
   await newProject(page);
   await page.getByRole("button", { name: "Share" }).click();
   await expect(page.getByText("Export the video first")).toBeVisible();
+});
+
+test("a finished video gets a link, a new title, and loses the link again", async ({ page }) => {
+  await signUp(page);
+  await newProject(page);
+  // shortcut: answers are made up, use a real export once the browser tests can make one.
+  const video = {
+    id: "ast_1",
+    name: "Cut",
+    source: "export",
+    status: "ready",
+    createdAt: new Date(),
+  };
+  let share: { id: string; assetId: string; title: string; url: string } | null = null;
+  await page.route("**/api/assets?*", (route) => route.fulfill({ json: [video] }));
+  await page.route("**/api/shares**", (route) => {
+    const request = route.request();
+    if (request.method() === "POST")
+      share = { id: "shr_1", url: "http://localhost/s/shr_1", ...request.postDataJSON() };
+    if (request.method() === "DELETE") share = null;
+    return route.fulfill({ json: request.method() === "DELETE" ? { ok: true } : share });
+  });
+  await page.getByRole("button", { name: "Share" }).click();
+  await page.getByRole("button", { name: "Create link" }).click();
+  await expect(page.getByLabel("Link", { exact: true })).toHaveValue("http://localhost/s/shr_1");
+  await page.getByLabel("Title").fill("Launch");
+  await page.getByRole("button", { name: "Save title" }).click();
+  await expect(page.getByRole("button", { name: "Save title" })).toBeHidden();
+  expect(share).toMatchObject({ assetId: "ast_1", title: "Launch" });
+  await page.getByRole("button", { name: "Stop sharing" }).click();
+  await expect(page.getByRole("button", { name: "Create link" })).toBeVisible();
+  expect(share).toBeNull();
 });
 
 test("on a phone the offline warning can be read, and buttons fit a finger", async ({ page }) => {
@@ -114,4 +141,42 @@ test("settings open from the editor and from the start page", async ({ page }) =
   await page.getByRole("button", { name: "Account" }).click();
   await page.getByRole("menuitem", { name: "Settings" }).click();
   await expect(page.getByRole("link", { name: "Account" })).toHaveAttribute("aria-current", "page");
+});
+
+test("an undo that is refused says how to skip it, and the next one does", async ({ page }) => {
+  await signUp(page);
+  await newProject(page);
+  await addTitle(page, "One");
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  // Only an agent's turn can get in the way like this, so the first answer is made up.
+  const message = 'Later edits are in the way of undoing "Add title".';
+  await page.route("**/undo", (route) =>
+    route.fulfill({ status: 409, json: { error: { code: "undo_blocked", message } } }),
+  );
+  await page.keyboard.press("Control+z");
+  await expect(page.getByText(`${message} Undo again to skip it.`).first()).toBeVisible();
+  await page.unroute("**/undo");
+  const again = page.waitForRequest("**/undo");
+  await page.keyboard.press("Control+z");
+  expect((await again).postDataJSON()).toMatchObject({ skip: true });
+  await expect.poll(() => savedTitles(page)).toEqual([]);
+});
+
+test("an edit made elsewhere shows up, also after the event stream was cut", async ({ page }) => {
+  await signUp(page);
+  await newProject(page);
+  const other = await page.context().newPage();
+  await other.goto(page.url());
+  await expect(other.getByLabel("Project name")).toBeVisible();
+  // The first stream answers like a proxy whose server is away, then the page connects again.
+  let refused = 0;
+  await page.route("**/api/events?*", (route) =>
+    refused++ ? route.continue() : route.fulfill({ status: 502 }),
+  );
+  await page.reload();
+  await expect.poll(() => refused).toBe(1);
+  await addTitle(other, "Elsewhere");
+  await expect.poll(() => titles(page), { timeout: 10_000 }).toEqual(["Elsewhere"]);
+  await other.getByRole("button", { name: "Undo" }).click();
+  await expect.poll(() => titles(page)).toEqual([]);
 });
