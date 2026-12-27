@@ -25,8 +25,9 @@ export interface EditorState {
    * it was before the drag. `null` ends the drag; call `commit` after it to keep the result.
    */
   preview(ops: OpInput[] | null): boolean;
-  undo(groupId?: string): Promise<void>;
-  redo(): Promise<void>;
+  /** False, and says why, when it could not be undone. */
+  undo(groupId?: string): Promise<boolean>;
+  redo(): Promise<boolean>;
   select(ids: string[], mode?: "replace" | "toggle"): void;
   say(text: string, kind?: "info" | "error"): void;
   dismiss(): void;
@@ -35,7 +36,7 @@ export interface EditorState {
   catchUp(revision?: number): Promise<void>;
   /** Saves waiting edits now, such as after signing in again. */
   retry(): void;
-  close(): void;
+  close(): Promise<unknown>;
 }
 
 export function createEditor(
@@ -66,8 +67,10 @@ export function createEditor(
       try {
         const { kept } = await run();
         if (kept) get().say("Undone. Parts you changed later were kept.");
+        return true;
       } catch (error) {
         get().say((error as Error).message);
+        return false;
       }
     };
 
@@ -119,7 +122,8 @@ export function createEditor(
             return await sync.undo(groupId, !groupId && skip);
           } catch (error) {
             const { code, message } = error as { code?: string; message: string };
-            if (groupId || code !== "undo_blocked") throw error;
+            if (code !== "undo_blocked") throw error;
+            if (groupId) throw new Error(`${message} Undo those first.`);
             skip = true;
             throw new Error(`${message} Undo again to skip it.`);
           }

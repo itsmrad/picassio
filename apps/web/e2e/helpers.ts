@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Page, type Request } from "@playwright/test";
 
 export const PASSWORD = "correct horse battery";
 
@@ -14,11 +14,44 @@ export async function signUp(page: Page): Promise<string> {
   return email;
 }
 
-/** Makes a project and ends in the editor. */
+/**
+ * Makes a project and ends in the editor, with everything it asked the server for. A test that
+ * signs out earlier would see the sign-in page instead of the editor.
+ */
 export async function newProject(page: Page, format = "Vertical, 9:16") {
+  const settled = waitUntilSettled(page);
   await page.getByRole("button", { name: "New project" }).click();
   await page.getByRole("menuitem", { name: format }).click();
   await expect(page.getByLabel("Project name")).toHaveValue("Untitled project");
+  await settled();
+}
+
+/** Panels ask once when they open, and again when the stream of events does. */
+function waitUntilSettled(page: Page) {
+  const asking = new Set<Request>();
+  let streaming = false;
+  let changedAt = 0;
+  const isStream = (request: Request) => request.url().includes("/api/events?projectId=");
+  const answered = (request: Request) => {
+    if (asking.delete(request)) changedAt = Date.now();
+  };
+  page.on("request", (request) => {
+    if (request.url().includes("/api/") && !isStream(request)) asking.add(request);
+  });
+  page.on("requestfinished", answered);
+  page.on("requestfailed", answered);
+  page.on("response", (response) => {
+    if (!isStream(response.request())) return;
+    streaming = true;
+    changedAt = Date.now();
+  });
+  return () =>
+    expect
+      .poll(() => streaming && !asking.size && Date.now() - changedAt > 250, {
+        message: "the editor has everything it asked for",
+        intervals: [50],
+      })
+      .toBe(true);
 }
 
 export async function renameTo(page: Page, name: string) {

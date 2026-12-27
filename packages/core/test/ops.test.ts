@@ -435,6 +435,31 @@ describe("other operations", () => {
     );
   });
 
+  it("lets new captions reuse the ids they replace, but no other id in the project", () => {
+    const set = (...ids: string[]) =>
+      run(base(), {
+        type: "captions.set",
+        trackId: "trk_captions",
+        clips: ids.map((id, i) => ({
+          type: "caption",
+          id,
+          startMs: i * 1000,
+          durationMs: 1000,
+          words: [{ text: "word", startMs: 0, endMs: 900 }],
+        })),
+      });
+    expect(spans(set("cap", "new"), "trk_captions")).toEqual([
+      ["cap", 0, 1000],
+      ["new", 1000, 2000],
+    ]);
+    expect(code(() => set("new", "a"))).toBe("duplicate_id");
+    expect(code(() => set("new", "new"))).toBe("duplicate_id");
+    const text = { type: "text" as const, id: "a", text: "Hi", startMs: 0, durationMs: 1000 };
+    const extra = { id: "extra", kind: "visual" as const, role: "overlay" as const, name: "Extra" };
+    const add: OpInput = { type: "track.add", track: { ...extra, clips: [text] } };
+    expect(code(() => run(base(), add))).toBe("duplicate_id");
+  });
+
   it("applies all operations or none", () => {
     const doc = base();
     const before = JSON.stringify(doc);
@@ -647,6 +672,21 @@ describe("invariants", () => {
       }
     }
     expect(accepted).toBeGreaterThan(500);
+    // Thousands of edits: about 2 seconds, and more on a busy machine.
+  }, 20_000);
+});
+
+it("undo is refused when it would show another part of a clip that was cut by hand since", () => {
+  const before = base();
+  const after = run(before, { type: "range.delete", startMs: 0, endMs: 1000 });
+  const effects = diffDocs(before, after);
+  const [clip] = track(after, "trk_main").clips;
+  const split = run(after, { type: "clip.split", clipId: clip!.id, atMs: 500, newClipId: "new" });
+  expect(() => revertEffects(split, effects)).toThrow("are in the way");
+  const louder = run(after, { type: "clip.update", clipId: clip!.id, patch: { gainDb: 3 } });
+  expect(track(revertEffects(louder, effects).doc, "trk_main").clips[0]).toMatchObject({
+    ...track(before, "trk_main").clips[0],
+    gainDb: 3,
   });
 });
 

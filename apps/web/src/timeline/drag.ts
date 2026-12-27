@@ -205,9 +205,8 @@ const signed = (ms: number, fps: number) => `${ms < 0 ? "-" : "+"}${timecode(ms,
 
 // The drags ---------------------------------------------------------------------------------------
 
-export function startDrag(e: PointerEvent, editor: Editor, scroller: HTMLElement) {
+export function startDrag(e: PointerEvent, target: Element, editor: Editor, scroller: HTMLElement) {
   if (e.button !== 0) return;
-  const target = e.target as HTMLElement;
   if (target.closest("[data-cut]")) return;
   const part = target.closest<HTMLElement>("[data-part], [data-clip]")?.dataset.part;
   const clipId = target.closest<HTMLElement>("[data-clip]")?.dataset.clip;
