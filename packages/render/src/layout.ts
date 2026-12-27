@@ -1,5 +1,5 @@
 import type { TextStyle } from "@picassio/core";
-import { cssFont } from "./fonts.ts";
+import { cssFont, drawableText } from "./fonts.ts";
 import type { Ctx } from "./layers.ts";
 import {
   lineWidth,
@@ -20,6 +20,8 @@ export interface PlacedWord {
   width: number;
   /** Top of the word's line. */
   top: number;
+  /** Which word of the text this is, or is a piece of. */
+  index: number;
 }
 
 export interface Layout {
@@ -68,6 +70,7 @@ export function layoutWords(
   return layouts(key, () => {
     const spaced = words.map((text, i) => ({
       text,
+      index: i,
       spaceBefore: i > 0 && !(UNSPACED.test(text) && UNSPACED.test(words[i - 1]!)),
     }));
     return place(ctx, [spaced], style, canvas, gap);
@@ -84,7 +87,10 @@ function place(
   gap = 0,
 ): Layout {
   const shown = paragraphs.map((words) =>
-    words.map((w) => (style.uppercase ? { ...w, text: w.text.toUpperCase() } : w)),
+    words.map((w) => {
+      const text = drawableText(w.text);
+      return { ...w, text: style.uppercase ? text.toUpperCase() : text };
+    }),
   );
   const all = shown.flat().map((w) => w.text);
   const joined = all.join(" ");
@@ -138,7 +144,7 @@ function place(
     visual.forEach((token, i) => {
       if (i > 0 && spaceBetween(visual[i - 1]!, token, tokens)) x += space;
       const y = top + (layout.lineHeight + capHeight) / 2;
-      placed.set(token, { text: token.text, x, y, width: token.width, top });
+      placed.set(token, { text: token.text, x, y, width: token.width, top, index: token.index });
       x += token.width;
     });
     // Reading order, which is what animations and spoken words follow.
@@ -153,14 +159,20 @@ const spaceBetween = (a: MeasuredWord, b: MeasuredWord, line: MeasuredWord[]) =>
 
 /** Order from left to right. Runs of the other direction read their own way inside the line. */
 function visualOrder(tokens: MeasuredWord[], rtl: boolean): MeasuredWord[] {
+  const own = tokens.map((t) => (FIRST_LETTER.test(t.text) ? isRtl(t.text) : null));
   const runs: Array<{ rtl: boolean; tokens: MeasuredWord[] }> = [];
-  for (const token of tokens) {
-    // Numbers and symbols follow the line.
-    const direction = FIRST_LETTER.test(token.text) ? isRtl(token.text) : rtl;
+  tokens.forEach((token, i) => {
+    let direction = own[i] ?? null;
+    if (direction === null) {
+      // A number belongs to the words before it. A symbol does too, when they go on after it.
+      const before = runs.at(-1)?.rtl ?? rtl;
+      const after = own.slice(i).find((d) => d !== null) ?? rtl;
+      direction = /\p{N}/u.test(token.text) || before === after ? before : rtl;
+    }
     const run = runs.at(-1);
     if (run?.rtl === direction) run.tokens.push(token);
     else runs.push({ rtl: direction, tokens: [token] });
-  }
+  });
   const ordered = runs.map((run) => (run.rtl ? run.tokens.reverse() : run.tokens));
   return (rtl ? ordered.reverse() : ordered).flat();
 }

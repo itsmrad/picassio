@@ -1,4 +1,7 @@
+import { type ClipOf, findClip, type ProjectDoc } from "@picassio/core";
+import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, expect, test } from "vitest";
+import { projects } from "../src/db/schema.ts";
 import { testServer } from "./helpers.ts";
 
 let server: Awaited<ReturnType<typeof testServer>>;
@@ -152,4 +155,24 @@ test("removes, restores, and duplicates projects", async () => {
   ).toContain(id);
   await ana("POST", `/api/projects/${id}/restore`);
   expect((await ana("GET", `/api/projects/${id}`)).status).toBe(200);
+});
+
+test("a project saved before a setting existed opens with its default, and can change it", async () => {
+  const id = await newProject();
+  await commit(id, [text("clp_a", 0)]);
+  const { db } = server.services;
+  const [row] = await db.select().from(projects).where(eq(projects.id, id));
+  const old = JSON.parse(JSON.stringify(row!.doc), (key, value) =>
+    key === "flipX" || key === "backdrop" ? undefined : value,
+  );
+  await db.update(projects).set({ doc: old }).where(eq(projects.id, id));
+
+  const transform = (body: { doc: ProjectDoc }) =>
+    (findClip(body.doc, "clp_a")!.clip as ClipOf<"text">).transform;
+  const opened = (await ana("GET", `/api/projects/${id}`)).body;
+  expect(transform(opened)).toMatchObject({ flipX: false, backdrop: "none" });
+  const patch = { transform: { flipX: true } };
+  const edited = await commit(id, [{ type: "clip.update", clipId: "clp_a", patch }]);
+  expect(edited.status).toBe(200);
+  expect(transform(edited.body)).toMatchObject({ flipX: true, backdrop: "none" });
 });
