@@ -34,7 +34,7 @@ With Docker Compose, set `WEB_PORT` and `APP_URL` in `.env`.
 
 ## "Add a key for ... in Settings"
 
-There is no Settings screen yet. The person who runs the server adds the
+You cannot add a key in **Settings** yet. The person who runs the server adds the
 [provider key](keys-and-limits.md#keys-for-ai-providers) and restarts.
 
 ## Signing in does not work

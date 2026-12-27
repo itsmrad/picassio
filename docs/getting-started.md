@@ -34,8 +34,13 @@ lives on your own computer. Picassio sends no email, so **there is no password r
 
 ## 4. Make a project
 
-Choose **New project**. A new project is a tall video (1080 × 1920), the shape of a phone screen.
-Click the name at the top to change it.
+Choose **New project**, then a shape: **Vertical, 9:16** (a phone screen), **Wide, 16:9**,
+**Square, 1:1**, or **Portrait, 4:5**. Click the name at the top to change it. When you have no
+projects yet, **Open the sample** makes one with something in it.
+
+In the list of projects, the menu of a project can **Rename**, **Duplicate**, or **Move to bin**.
+A project stays in the **Bin** for 7 days, and you can **Restore** it from there. To change your
+password, open **Account**, then **Settings**.
 
 ## 5. Add your media
 
@@ -52,7 +57,7 @@ Picassio saves every change by itself. The top bar says **Saved**. To go back on
 
 ## What is not in the app yet
 
-The editor cannot yet export a finished video file, and it has no chat and no settings screen for
+The editor cannot yet export a finished video file, and it has no chat. **Settings** has no place for
 keys.
 
 Next: [editing on the timeline](timeline.md). Then [captions and text](captions-and-text.md).
