@@ -34,8 +34,7 @@ export type ProjectFile = z.infer<typeof ProjectFile>;
 export async function projectPackage(
   { assets, storage }: Services,
   project: Project,
-  signal: AbortSignal,
-): Promise<Response> {
+): Promise<{ body: ReadableStream<Uint8Array<ArrayBuffer>>; size: string }> {
   const { name, doc, ownerId } = project;
   const taken = new Set<string>();
   const media: { asset: Asset; key: string; file: string; size: number }[] = [];
@@ -76,19 +75,31 @@ export async function projectPackage(
   }));
 
   let reading: Readable | undefined;
-  signal.addEventListener("abort", () => reading?.destroy());
   async function* entries() {
     yield* written;
     for (const { key, file, size } of media) {
-      signal.throwIfAborted();
       // Opened when its turn comes: a store closes a connection that waits for long.
       reading = storage.read(key);
       yield { name: file, input: reading, size };
     }
   }
-  return downloadZip(entries(), {
+  const zip = downloadZip(entries(), {
     metadata: [...written, ...media.map(({ file, size }) => ({ name: file, size }))],
   });
+  const reader = zip.body!.getReader();
+  const body = new ReadableStream({
+    async pull(controller) {
+      const { done, value } = await reader.read();
+      if (done) controller.close();
+      else controller.enqueue(value);
+    },
+    // The person left. The zip does not close the file it is reading by itself.
+    cancel() {
+      reading?.destroy();
+      reader.cancel().catch(() => {});
+    },
+  });
+  return { body, size: zip.headers.get("content-length")! };
 }
 
 const notes = (lines: string[]) =>

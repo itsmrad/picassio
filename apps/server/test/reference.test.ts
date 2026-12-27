@@ -68,6 +68,10 @@ test("real answers match what the reference says", async () => {
     baseRevision: 0,
     ops: [{ type: "project.update", masterGainDb: 3 }],
   });
+  await matches("POST /projects/import", "/projects/import", {
+    ...{ name: "Back", media: {} },
+    doc: (await ana("GET", `/api/projects/${id}`)).body.doc,
+  });
   await matches("GET /projects/:id/changes", `/projects/${id}/changes?after=0`);
   await matches("GET /projects/:id/history", `/projects/${id}/history`);
   await matches("POST /projects/:id/undo", `/projects/${id}/undo`, {});

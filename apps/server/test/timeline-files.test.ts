@@ -250,6 +250,7 @@ test("file names stay in the folder, keep a fitting ending, and never clash", ()
 test.skipIf(!process.env.OTIO_PYTHON)("the official library reads both files", () => {
   const dir = mkdtempSync(join(tmpdir(), "picassio-otio-"));
   mkdirSync(join(dir, "files"));
+  const filmed = new Map([...MEDIA].filter(([id]) => id !== "ast_photo"));
   for (const seed of SEEDS) {
     const doc = randomProject(seed, ASSETS);
     const wanted = doc.tracks
@@ -258,6 +259,14 @@ test.skipIf(!process.env.OTIO_PYTHON)("the official library reads both files", (
     const file = join(dir, "files", String(seed));
     writeFileSync(`${file}.otio`, otioFile("Trip", doc, MEDIA));
     writeFileSync(`${file}.fcpxml`, fcpxmlFile("Trip", doc, MEDIA));
+    // The reader fails on pictures that stand directly on a track, which the format allows.
+    const films = randomProject(
+      seed,
+      ASSETS.filter((a) => a.kind !== "image"),
+    );
+    writeFileSync(`${file}.films`, fcpxmlFile("Trip", films, filmed));
+    const clips = films.tracks.flatMap((track) => expected(films, track));
+    writeFileSync(`${file}.count`, String(clips.filter(({ asset }) => asset).length));
     writeFileSync(`${file}.json`, JSON.stringify(wanted));
   }
   const script = join(dir, "check.py");
@@ -269,6 +278,7 @@ test.skipIf(!process.env.OTIO_PYTHON)("the official library reads both files", (
 
 const CHECK = `
 import glob, json, sys
+from xml.etree import ElementTree
 import opentimelineio as otio
 S = otio.schema
 files = glob.glob(sys.argv[1] + "/*.otio")
@@ -289,6 +299,10 @@ for path in files:
     assert found == wanted, (path, found, wanted)
     again = otio.adapters.write_to_string(timeline, "otio_json")
     assert otio.adapters.read_from_string(again, "otio_json").is_equivalent_to(timeline)
-    otio.adapters.read_from_file(path[:-4] + "fcpxml", "fcpx_xml")
+    ElementTree.parse(path[:-4] + "fcpxml")
+    films = otio.adapters.read_from_file(path[:-4] + "films", "fcpx_xml")
+    films = films if isinstance(films, S.Timeline) else films[0]
+    count = len(list(films.find_clips()))
+    assert count == int(open(path[:-4] + "count").read()), (path, count)
 print(len(files), "read")
 `;

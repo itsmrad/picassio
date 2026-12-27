@@ -84,7 +84,8 @@ export function randomProject(seed: number, assets: AssetRef[]): ProjectDoc {
     const flags = { muted: below(5) === 0, hidden: below(5) === 0, locked: below(5) === 0 };
     const track = Track.parse({ ...empty, ...flags, gainDb: -below(9) });
     let at = maybe() ? 0 : below(2000);
-    for (let n = below(8); n > 0; n--) {
+    const silent = track.kind === "audio" && !assets.some((asset) => asset.hasAudio);
+    for (let n = silent ? 0 : below(8); n > 0; n--) {
       const added = clip(track, at);
       track.clips.push(added);
       at = clipEnd(added) + (maybe() ? 0 : below(1500));

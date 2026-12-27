@@ -193,10 +193,8 @@ test("sends a large file as it is read, and stops reading when the person leaves
   const size = vi.spyOn(storage, "size").mockResolvedValue(5000 * MB);
   const read = vi.spyOn(storage, "read").mockReturnValue(source);
   try {
-    const leave = new AbortController();
     const response = await server.app.request(`/api/projects/${projectId}/package`, {
       headers: { cookie: eve.cookie },
-      signal: leave.signal,
     });
     expect(Number(response.headers.get("content-length"))).toBeGreaterThan(5000 * MB);
     const reader = response.body!.getReader();
@@ -204,8 +202,8 @@ test("sends a large file as it is read, and stops reading when the person leaves
     while (received < 50 * MB) received += (await reader.read()).value!.length;
     await new Promise((r) => setTimeout(r, 100));
     expect(made).toBeLessThan(60);
-    leave.abort();
-    await until(async () => source.destroyed);
+    await reader.cancel();
+    expect(source.destroyed).toBe(true);
   } finally {
     size.mockRestore();
     read.mockRestore();
