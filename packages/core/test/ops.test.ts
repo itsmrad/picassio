@@ -331,6 +331,68 @@ describe("other operations", () => {
     ).toBe("locked");
   });
 
+  it("closes one gap when clips that play together are removed", () => {
+    const sound = (id: string, startMs: number, durationMs: number): OpInput => ({
+      type: "clip.add",
+      trackId: "trk_voice",
+      clip: { type: "audio", id, assetId: "ast_v", startMs, durationMs },
+    });
+    const doc = run(base(), sound("a2", 0, 10_000), sound("b2", 10_000, 10_000));
+    const pair = run(doc, { type: "clip.remove", clipIds: ["a", "a2"], ripple: "all" });
+    expect(spans(pair, "trk_main")).toEqual([["b", 0, 10_000]]);
+    expect(spans(pair, "trk_voice")).toEqual([["b2", 0, 10_000]]);
+    // The short clip must not cut the long one in two and leave its second half behind.
+    const inside = run(base(), sound("s", 2000, 1000), {
+      type: "clip.remove",
+      clipIds: ["a", "s"],
+      ripple: "all",
+    });
+    expect(spans(inside, "trk_main")).toEqual([["b", 0, 10_000]]);
+  });
+
+  it("removes only what was asked for when a clip is named twice", () => {
+    const doc = run(base(), { type: "clip.remove", clipIds: ["a", "a"] });
+    expect(spans(doc, "trk_main")).toEqual([["b", 10_000, 20_000]]);
+  });
+
+  it("cuts the beginning of music when its start is trimmed with ripple", () => {
+    const doc = run(base(), {
+      type: "clip.trim",
+      clipId: "m",
+      edge: "start",
+      toMs: 2000,
+      ripple: "all",
+    });
+    expect(findClip(doc, "m")!.clip).toMatchObject({ startMs: 0, durationMs: 18_000, inMs: 2000 });
+  });
+
+  it("does not let a patch reach the prototype of every object", () => {
+    const patch = JSON.parse('{"transform":{"keyframes":{"__proto__":{"toString":"x"}}}}');
+    const original = Object.prototype.toString;
+    const result = code(() => run(base(), { type: "clip.update", clipId: "a", patch }));
+    const now = Object.prototype.toString;
+    Object.prototype.toString = original;
+    expect(now).toBe(original);
+    expect(result).toBe("invalid");
+  });
+
+  it("refuses captions on a track of clips, and ids used twice", () => {
+    const captions: OpInput = { type: "captions.set", trackId: "trk_main", clips: [] };
+    expect(code(() => run(base(), captions))).toBe("wrong_track");
+    const marker = { id: "m", name: "Intro", atMs: 0 };
+    const markers = [marker, { ...marker, atMs: 5000 }];
+    expect(code(() => run(base(), { type: "markers.set", markers }))).toBe("duplicate_id");
+    const title = { type: "text" as const, id: "t", text: "Hi", durationMs: 1000 };
+    const clips = [
+      { ...title, startMs: 0 },
+      { ...title, startMs: 2000 },
+    ];
+    const track = { id: "new", kind: "visual" as const, role: "overlay" as const, name: "New" };
+    expect(code(() => run(base(), { type: "track.add", track: { ...track, clips } }))).toBe(
+      "duplicate_id",
+    );
+  });
+
   it("applies all operations or none", () => {
     const doc = base();
     const before = JSON.stringify(doc);
@@ -374,6 +436,85 @@ describe("undoing one change after later edits", () => {
     expect(findClip(untouched.doc, "title")).toBeNull();
     const edited = run(agent.next, { type: "clip.update", clipId: "title", patch: { text: "Hi" } });
     expect(findClip(revertEffects(edited, agent.effects).doc, "title")).not.toBeNull();
+  });
+
+  it("keeps the media and the track that kept clips need", () => {
+    const agent = change(
+      base(),
+      {
+        type: "asset.add",
+        asset: {
+          id: "ast_new",
+          kind: "image",
+          name: "logo.png",
+          durationMs: null,
+          width: 10,
+          height: 10,
+          hasAudio: false,
+        },
+      },
+      {
+        type: "track.add",
+        track: { id: "trk_new", kind: "visual", role: "overlay", name: "Logo" },
+      },
+      {
+        type: "clip.add",
+        trackId: "trk_new",
+        clip: { type: "image", id: "logo", assetId: "ast_new", startMs: 0, durationMs: 3000 },
+      },
+    );
+    const moved = run(agent.next, {
+      type: "clip.move",
+      moves: [{ clipId: "logo", trackId: "trk_new", startMs: 1000 }],
+    });
+    const { doc, kept } = revertEffects(moved, agent.effects);
+    expect(spans(doc, "trk_new")).toEqual([["logo", 1000, 4000]]);
+    expect(doc.assets.ast_new).toBeDefined();
+    expect(kept).toBeGreaterThan(0);
+  });
+
+  it("keeps a value for all of a group, once a person has set it", () => {
+    const scale = (doc: ProjectDoc, value: number) =>
+      change(doc, { type: "clip.update", clipId: "a", patch: { transform: { scale: value } } });
+    const first = scale(base(), 1.5);
+    const second = scale(first.next, 2);
+    // By hand, back to the value between the two steps of the agent.
+    let doc = scale(second.next, 1.5).next;
+    const held = new Set<string>();
+    let kept = 0;
+    for (const { effects } of [second, first]) {
+      const result = revertEffects(doc, effects, held);
+      doc = result.doc;
+      kept += result.kept;
+    }
+    expect(findClip(doc, "a")!.clip).toMatchObject({ transform: { scale: 1.5 } });
+    expect(kept).toBe(1);
+  });
+
+  it("does not put a clip on a track that is now for something else", () => {
+    const text: OpInput = {
+      type: "clip.add",
+      trackId: "trk_overlay",
+      clip: { type: "text", id: "title", text: "Hello", startMs: 0, durationMs: 3000 },
+    };
+    const removed = change(run(base(), text), { type: "clip.remove", clipIds: ["title"] });
+    const now = run(removed.next, {
+      type: "track.update",
+      trackId: "trk_overlay",
+      patch: { role: "captions" },
+    });
+    expect(() => revertEffects(now, removed.effects)).toThrow("only captions");
+  });
+
+  it("refuses when a clip would run past the end of its source", () => {
+    const doc = run(base(), { type: "clip.remove", clipIds: ["a"] }, video("c", 0, 5000, 55_000));
+    const agent = change(doc, { type: "clip.update", clipId: "c", patch: { inMs: 0 } });
+    const user = run(agent.next, {
+      type: "clip.update",
+      clipId: "c",
+      patch: { durationMs: 9000 },
+    });
+    expect(code(() => revertEffects(user, agent.effects))).toBe("out_of_source");
   });
 
   it("refuses when a later edit took the space", () => {
