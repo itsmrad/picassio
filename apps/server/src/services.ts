@@ -8,10 +8,12 @@ import { type Auth, createAuth } from "./auth.ts";
 import { type Database, openDatabase } from "./db/client.ts";
 import type { Config } from "./env.ts";
 import { Events } from "./events.ts";
+import { Generate } from "./generate/service.ts";
 import { Jobs } from "./jobs/queue.ts";
 import { createLog } from "./log.ts";
 import { Ffmpeg } from "./media/ffmpeg.ts";
 import { Projects } from "./projects/service.ts";
+import { Speech } from "./speech/service.ts";
 import { openStorage, type Storage } from "./storage.ts";
 import { Runs } from "./studio/runs.ts";
 import { Webhooks } from "./webhooks/service.ts";
@@ -32,6 +34,8 @@ export interface Services {
   webhooks: Webhooks;
   spending: Spending;
   ai: Ai;
+  generate: Generate;
+  speech: Speech;
   runs: Runs;
 }
 
@@ -58,6 +62,8 @@ export async function createServices(
   const ai = new Ai(config, spending);
   const access = new Access(database, events, projects);
   const auth = createAuth(database.db, config, log);
+  const generate = new Generate({ ai, assets, config, jobs, projects, spending, storage });
+  const speech = new Speech({ ai, assets, config, generate, jobs, spending, storage });
   const runs = new Runs({ database, events, jobs, spending, log });
   const webhooks = new Webhooks(database, events, log, jobs, runs, config);
   return {
@@ -75,6 +81,8 @@ export async function createServices(
     webhooks,
     spending,
     ai,
+    generate,
+    speech,
     runs,
   };
 }

@@ -37,11 +37,20 @@ The browser calls it for the preview and the worker calls it for the export, so 
 picture. It must depend only on its arguments: no clock, no random numbers, no network.
 `clipGain(doc, clip, timeMs)` does the same for sound.
 
+## Sound library
+
+`apps/server/library` holds music and effects that need no key, listed in `SOUNDS` in
+`packages/core`. `services.assets.addSound(ownerId, soundId, projectId)` makes one a ready asset
+that takes no storage. `soundClips(sound, lengthMs)` gives the clips that repeat it for as long as
+the video needs.
+
 ## Jobs
 
 Slow work is a row in `jobs`. `Jobs.handle(type, handler)` registers a handler; a worker takes a
 row with `for update skip locked`, holds it with a lease, and renews the lease while it runs. If the
 worker dies, another takes over when the lease ends. Handlers must therefore be safe to run twice.
+A handler registered with `waits: true` mostly waits for an outside service; those run many at a time
+and do not take a place from renders. `stopped` cleans up after a job that failed or was cancelled.
 
 A handler that mostly waits for a provider says `waits`, and up to 16 of those run at a time. The rest
 use this machine, so `WORKER_CONCURRENCY` limits them.
@@ -99,6 +108,14 @@ in it; without it, keys limited to one project are refused. A new kind of id is 
 
 The key behind the work in progress travels with it (`access/current.ts`), also into jobs, so
 `services.spending` applies the key's limit without being told.
+
+`services.generate` makes pictures, video, voices, music, and sounds. `generate/catalog.ts` lists the
+models with their limits and prices. The asset exists at once as "processing"; `assets.generation`
+keeps the request, so it can be repeated or varied. Once a provider has taken a request, that is
+written down before anything else happens, so a second worker asks for the result instead of paying
+again. Money goes back only when the provider cannot have charged.
+
+`services.speech` says a text aloud and writes down what is said, both with the time of every word.
 
 `/api/v1` is the public address of the same routes. `/api/openapi.json` and the page at `/docs/api`
 are built from the schemas that check the requests. Words for them are in `reference/notes.ts`.
