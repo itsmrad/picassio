@@ -11,7 +11,7 @@
     "apps/*"
   ],
   "scripts": {
-    "dev": "npm run dev --workspace @picassio/server",
+    "dev": "npm run dev --workspaces --if-present",
     "build": "npm run typecheck && npm run build --workspaces --if-present",
     "start": "npm run start --workspace @picassio/server",
     "check": "biome check .",

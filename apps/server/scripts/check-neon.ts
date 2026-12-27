@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createRealtimeClient } from "@neon/realtime/client";
+import { createRealtimeClient, type SealedLiveQuery } from "@neon/realtime/client";
 import { eq } from "drizzle-orm";
 import { openDatabase } from "../src/db/client.ts";
 import { assets, user } from "../src/db/schema.ts";
@@ -63,14 +63,10 @@ try {
   const live = await call("POST", "/api/live/jobs", { projectId: project.id });
   assert(live, "Realtime is not configured on the server");
   const client = createRealtimeClient({ url: live.url });
-  const subscription = client.subscribe<LiveJob>(live.query);
+  const subscription = client.subscribe(live.query as SealedLiveQuery<LiveJob>);
   let rows: readonly LiveJob[] | undefined;
   const read = () => {
-    const snapshot = subscription.getSnapshot() as unknown as {
-      data?: LiveJob[];
-      rows?: LiveJob[];
-    };
-    rows = snapshot?.data ?? snapshot?.rows ?? (snapshot as unknown as LiveJob[]);
+    rows = subscription.getSnapshot().data;
   };
   subscription.onChange(read);
   read();

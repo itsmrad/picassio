@@ -1,10 +1,10 @@
-import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 import type { AppEvent } from "../events.ts";
 import type { Services } from "../services.ts";
 import type { AppEnv } from "./context.ts";
+import { valid } from "./valid.ts";
 
 const HEARTBEAT_MS = 15_000;
 
@@ -12,7 +12,7 @@ const HEARTBEAT_MS = 15_000;
 export const eventRoutes = ({ events, projects }: Services) =>
   new Hono<AppEnv>().get(
     "/",
-    zValidator(
+    valid(
       "query",
       z.object({ projectId: z.string().optional(), after: z.coerce.number().int().optional() }),
     ),
