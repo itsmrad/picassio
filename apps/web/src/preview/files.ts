@@ -157,7 +157,7 @@ async function problemWith(assetId: string, error: unknown): Promise<string> {
     const asset = await read(api.assets[":id"].$get({ param: { id: assetId } }));
     const { name, status, error: reason, kind, files } = asset;
     if (status === "failed") return `"${name}" cannot be used. ${reason ?? "Upload it again."}`;
-    if (status !== "ready" || (kind !== "image" && !files.proxy)) {
+    if (status !== "ready" || (kind !== "image" && !files.includes("proxy"))) {
       return `"${name}" is still being prepared. It plays here as soon as it is ready.`;
     }
     if (error instanceof UnplayableError) {

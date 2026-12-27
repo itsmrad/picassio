@@ -11,9 +11,9 @@ import type { AppEnv } from "./context.ts";
 import { valid } from "./valid.ts";
 
 export const shareRoutes = ({ assets, config, database: { db } }: Services) => {
-  const link = (share: typeof shares.$inferSelect) => ({
-    ...share,
-    url: `${config.SHARE_URL ?? `${config.APP_URL}/s`}/${share.id}`,
+  const link = ({ id, assetId, title }: typeof shares.$inferSelect) => ({
+    ...{ id, assetId, title },
+    url: `${config.SHARE_URL ?? `${config.APP_URL}/s`}/${id}`,
   });
   const find = async (assetId: string, ownerId: string) => {
     const [share] = await db

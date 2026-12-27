@@ -400,7 +400,11 @@ export class Player {
     if (!this.audio) {
       this.audio = new AudioContext({ sampleRate: 48_000, latencyHint: "interactive" });
       // Headphones were unplugged, or a call came in: start again on the clock that runs now.
-      this.audio.onstatechange = () => this.round && this.follow();
+      // The event may also come late, when the round already plays on the right clock.
+      this.audio.onstatechange = () => {
+        const { round, audio } = this;
+        if (round && (round.mixer !== null) !== (audio!.state === "running")) this.follow();
+      };
     }
     if (this.audio.state !== "running") {
       await Promise.race([this.audio.resume().catch(() => {}), sleep(500)]);

@@ -122,8 +122,8 @@ export const ClipView = memo(function ClipView(props: ClipViewProps) {
             style={{ left: HEADER_PX, width: "fit-content" }}
           >
             <span
-              className={`truncate ${clip.type === "audio" ? "rounded-br-clip px-1" : ""}`}
-              style={clip.type === "audio" ? { background: `var(--clip-${kind})` } : undefined}
+              className={`truncate ${isSourced(clip) ? "rounded-br-clip px-1" : ""}`}
+              style={isSourced(clip) ? { background: `var(--clip-${kind})` } : undefined}
             >
               {name}
             </span>

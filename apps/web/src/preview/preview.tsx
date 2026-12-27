@@ -192,6 +192,7 @@ function Transport(props: { vertical: boolean; full: boolean }) {
   const { loop, guides, zoom } = useOptions((s) => s);
   const { toggle, setSpeed } = playback.getState();
   const zoomTo = (to: number | null) => options.setState({ zoom: to });
+  const size = zoom === null ? "Fit" : `${Math.round(zoom * 100)}%`;
   return (
     <div
       role="toolbar"
@@ -243,8 +244,13 @@ function Transport(props: { vertical: boolean; full: boolean }) {
               },
             ]}
           >
-            <Button look="quiet" size="sm" className="px-1.5!" aria-label="Size of the picture">
-              {zoom === null ? "Fit" : `${Math.round(zoom * 100)}%`}
+            <Button
+              look="quiet"
+              size="sm"
+              className="px-1.5!"
+              aria-label={`Size of the picture: ${size}`}
+            >
+              {size}
             </Button>
           </Menu>
         )}

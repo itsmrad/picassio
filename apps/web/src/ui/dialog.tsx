@@ -1,12 +1,13 @@
 import { X } from "lucide-react";
 import { Dialog as Radix } from "radix-ui";
-import type { ReactNode } from "react";
+import { type ReactNode, useRef } from "react";
 import { cx } from "./cx.ts";
 import { IconButton } from "./icon-button.tsx";
 
 interface Props {
   open: boolean;
-  onClose(): void;
+  /** Leave it out when the person has to answer. */
+  onClose?(): void;
   title: string;
   description?: ReactNode;
   children?: ReactNode;
@@ -14,6 +15,13 @@ interface Props {
   footer?: ReactNode;
   /** Pixels. */
   width?: number;
+}
+
+/** What to give the focus back to. An item in a menu is gone by then, but its button is not. */
+function opener() {
+  const menu = document.activeElement?.closest("[role=menu]");
+  const button = menu && document.getElementById(menu.getAttribute("aria-labelledby") ?? "");
+  return (button ?? document.activeElement) as HTMLElement | null;
 }
 
 export function Dialog({
@@ -25,8 +33,13 @@ export function Dialog({
   footer,
   width = 440,
 }: Props) {
+  const wasOpen = useRef(false);
+  const openedBy = useRef<HTMLElement | null>(null);
+  // While drawing, because by the time an effect runs `autoFocus` has moved the focus.
+  if (open && !wasOpen.current) openedBy.current = opener();
+  wasOpen.current = open;
   return (
-    <Radix.Root open={open} onOpenChange={(next) => !next && onClose()}>
+    <Radix.Root open={open} onOpenChange={(next) => !next && onClose?.()}>
       <Radix.Portal>
         <Radix.Overlay className="fixed inset-0 z-40 animate-fade bg-scrim" />
         <Radix.Content
@@ -36,6 +49,10 @@ export function Dialog({
             event.preventDefault();
             const dialog = event.currentTarget as HTMLElement;
             if (!dialog.contains(document.activeElement)) dialog.focus();
+          }}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            openedBy.current?.focus();
           }}
           {...(!description && { "aria-describedby": undefined })}
           style={{ maxWidth: width }}
@@ -51,11 +68,13 @@ export function Dialog({
                 <Radix.Description className="text-text-2">{description}</Radix.Description>
               )}
             </div>
-            <Radix.Close asChild>
-              <IconButton label="Close" shortcut="escape">
-                <X />
-              </IconButton>
-            </Radix.Close>
+            {onClose && (
+              <Radix.Close asChild>
+                <IconButton label="Close" shortcut="escape">
+                  <X />
+                </IconButton>
+              </Radix.Close>
+            )}
           </header>
           {children && <div className="min-h-0 overflow-y-auto px-4 pt-1 pb-4">{children}</div>}
           {footer && (

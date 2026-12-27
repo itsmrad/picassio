@@ -28,7 +28,7 @@ export function Popover(props: Props) {
           collisionPadding={8}
           className={cx(
             floating,
-            "max-h-(--radix-popover-content-available-height) overflow-y-auto p-3",
+            "bg-bg-1 max-h-(--radix-popover-content-available-height) overflow-y-auto p-3",
             className,
           )}
         >
