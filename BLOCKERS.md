@@ -10,3 +10,4 @@ What only the owner can clear. The app works without each of these, minus the pa
 | Some video sites refuse servers | Importing by link from those sites. Uploading the file works | Run the app from a home or office connection, or upload |
 | No sandbox account | Running code a model wrote | An account and key, after the design is approved |
 | No domain, email sender, or host chosen | A public launch | The owner picks them; nothing is deployed without approval |
+| No stock library accounts | Pexels and Pixabay search; Openverse allows 10 searches a day for the whole server without an account | Free keys from Pexels and Pixabay, and a free Openverse account |
