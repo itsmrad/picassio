@@ -2,7 +2,7 @@ import { copyFileSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import { Op } from "@picassio/core";
-import { MockLanguageModelV4 } from "ai/test";
+import { convertArrayToReadableStream, MockLanguageModelV4 } from "ai/test";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { Assets } from "../src/assets/service.ts";
@@ -382,17 +382,27 @@ it("finds clips in a long video and makes each one its own vertical project", as
     ...{ firstLine: 1, lastLine: 2, firstWords: "word10", title: "The one trick" },
     ...{ reason: "It surprises.", score: 80 },
   };
-  const model = new MockLanguageModelV4({
-    doGenerate: {
-      content: [{ type: "text", text: JSON.stringify({ clips: [clip] }) }],
-      finishReason: { unified: "stop", raw: "stop" },
-      usage: {
-        inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 },
-        outputTokens: { total: 1, text: 1, reasoning: 0 },
-      },
-      warnings: [],
-    },
+  const usage = {
+    inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 },
+    outputTokens: { total: 1, text: 1, reasoning: 0 },
+  };
+  type Stream = Awaited<ReturnType<MockLanguageModelV4["doStream"]>>;
+  const says = (answer: string, reason: "stop" | "length" = "stop"): Stream => ({
+    stream: convertArrayToReadableStream([
+      { type: "text-start", id: "1" },
+      { type: "text-delta", id: "1", delta: answer },
+      { type: "text-end", id: "1" },
+      { type: "finish", finishReason: { unified: reason, raw: reason }, usage },
+    ]),
   });
+  const answers = [
+    says("", "length"),
+    says("", "length"),
+    // A line that does not exist, so it is sent back once.
+    says(JSON.stringify({ clips: [{ ...clip, firstLine: 9 }] })),
+    says(JSON.stringify({ clips: [clip] })),
+  ];
+  const model = new MockLanguageModelV4({ doStream: async () => answers.shift()! });
   vi.spyOn(ai, "model").mockResolvedValue(model);
   expect(await finished((await find()).body.id)).toMatchObject({
     status: "failed",
@@ -409,8 +419,14 @@ it("finds clips in a long video and makes each one its own vertical project", as
     .update(assetTable)
     .set({ transcript: { language: "en", words } })
     .where(eq(assetTable.id, asset.id));
+  expect(await finished((await find()).body.id)).toMatchObject({
+    status: "failed",
+    error: "The model gave no usable answer. Try again.",
+  });
   const { result } = await finished((await find()).body.id);
-  expect(JSON.stringify(model.doGenerateCalls[0]!.prompt)).toContain("1 [0:10] word10 word11");
+  expect(answers).toHaveLength(0);
+  expect(JSON.stringify(model.doStreamCalls[0]!.prompt)).toContain("1 [0:10] word10 word11");
+  expect(JSON.stringify(model.doStreamCalls[3]!.prompt)).toContain("there are no lines 9 to 2");
   const [highlight] = result.highlights;
   expect(highlight).toMatchObject({ title: "The one trick", score: 80 });
 
