@@ -1,4 +1,11 @@
-import { applyOps, diffDocs, emptyProject, type OpInput, type ProjectDoc } from "@picassio/core";
+import {
+  applyOps,
+  diffDocs,
+  emptyProject,
+  Op,
+  type OpInput,
+  type ProjectDoc,
+} from "@picassio/core";
 import { expect, test, vi } from "vitest";
 import { createEditor } from "../src/editor/store.ts";
 import type { Change, Remote } from "../src/editor/sync.ts";
@@ -14,19 +21,30 @@ function fakeServer() {
     return { revision, doc };
   };
   const failures: unknown[] = [];
+  const lostAnswers: unknown[] = [];
+  const seen = new Set<string>();
   const remote: Remote = {
-    commit: async ({ ops, clientId }) => {
+    commit: async ({ ops, clientId, commitId }) => {
       await Promise.resolve();
       if (failures.length) throw failures.shift();
-      return save(applyOps(doc, ops), clientId);
+      if (seen.has(commitId)) return { revision, doc };
+      seen.add(commitId);
+      const answer = save(applyOps(doc, ops), clientId);
+      if (lostAnswers.length) throw lostAnswers.shift();
+      return answer;
     },
     undo: async () => ({ revision, doc }),
     redo: async () => ({ revision, doc }),
-    changes: async (after) => changes.filter((c) => c.revision > after),
+    // The real server also answers with 500 at a time.
+    changes: async (after) => {
+      if (failures.length) throw failures.shift();
+      return changes.filter((c) => c.revision > after).slice(0, 500);
+    },
   };
   return {
     remote,
     failures,
+    lostAnswers,
     start: { id: "prj", name: "Test", doc, revision },
     agent: (ops: OpInput[]) => save(applyOps(doc, ops as never), null).revision,
     doc: () => doc,
@@ -73,6 +91,32 @@ test("keeps edits while offline and saves them later", async () => {
   expect(ids(editor.getState().doc)).toEqual(["a"]);
   await saved(editor);
   expect(ids(server.doc())).toEqual(["a"]);
+});
+
+test("an edit whose answer got lost is not applied twice", async () => {
+  const server = fakeServer();
+  const editor = createEditor(server.start, server.remote);
+  editor.getState().commit("Add", [text("a", 0), text("b", 5000)]);
+  await saved(editor);
+  server.lostAnswers.push(Object.assign(new Error("Offline"), { status: 0 }));
+  editor.getState().commit("Cut", [{ type: "range.delete", startMs: 1000, endMs: 2000 }]);
+  await vi.waitFor(() => expect(editor.getState().status).toBe("offline"));
+  await saved(editor);
+  const clips = server.doc().tracks.flatMap((t) => t.clips.map((c) => c.startMs));
+  expect(clips).toEqual([0, 4000]);
+  expect(editor.getState().doc).toEqual(server.doc());
+});
+
+test("catches up from far behind, and is not offline afterwards", async () => {
+  const server = fakeServer();
+  const editor = createEditor(server.start, server.remote);
+  for (let i = 1; i <= 620; i++) {
+    server.agent([Op.parse({ type: "project.update", masterGainDb: -(i % 50) })]);
+  }
+  server.failures.push(Object.assign(new Error("Offline"), { status: 0 }));
+  await editor.getState().catchUp(620);
+  expect(editor.getState()).toMatchObject({ revision: 620, status: "saved" });
+  expect(editor.getState().doc).toEqual(server.doc());
 });
 
 test("an agent's edit merges with edits on their way", async () => {

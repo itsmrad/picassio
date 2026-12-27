@@ -48,6 +48,7 @@ export function createApp(services: Services) {
     await database.db.execute(sql`select 1`);
     return c.json({ ok: true });
   });
+  app.use("/api/auth/*", bodyLimit({ maxSize: 100 * 1024 }));
   app.on(["GET", "POST"], "/api/auth/*", (c) => auth.handler(c.req.raw));
 
   app.route("/s", sharePages(database.db, storage));
@@ -62,7 +63,9 @@ export function createApp(services: Services) {
     })
     // Uploads have their own limit; everything else is small JSON.
     .use(async (c, next) =>
-      c.req.path.endsWith("/upload") ? next() : bodyLimit({ maxSize: 10 * 1024 * 1024 })(c, next),
+      c.req.method === "PUT" && c.req.path.endsWith("/upload")
+        ? next()
+        : bodyLimit({ maxSize: 10 * 1024 * 1024 })(c, next),
     )
     .route("/projects", projectRoutes(services))
     .route("/assets", assetRoutes(services))

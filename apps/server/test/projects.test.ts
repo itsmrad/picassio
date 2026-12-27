@@ -130,6 +130,30 @@ test("edits sent at the same time all land, each with its own revision", async (
   expect(clipIds((await ana("GET", `/api/projects/${id}`)).body)).toHaveLength(12);
 });
 
+test("an edit sent again after its answer got lost is saved once", async () => {
+  const id = await newProject();
+  await commit(id, [text("clp_a", 0), text("clp_b", 5000)]);
+  const cut = () =>
+    ana("POST", `/api/projects/${id}/commits`, {
+      ops: [{ type: "range.delete", startMs: 1000, endMs: 2000 }],
+      label: "Cut",
+      commitId: "cut_1",
+    });
+  const answers = [await cut(), ...(await Promise.all([cut(), cut()]))];
+  for (const { status, body } of answers) {
+    expect([status, body.revision]).toEqual([200, 2]);
+    expect(body.doc.tracks[1].clips[1].startMs).toBe(4000);
+  }
+});
+
+test("saves text with characters that the database cannot store", async () => {
+  const id = await newProject();
+  const halfEmoji = "Hi 😀".slice(0, 4);
+  const { status, body } = await commit(id, [text("clp_a", 0, `${halfEmoji}\0 😀`)], halfEmoji);
+  expect(status).toBe(200);
+  expect(body.doc.tracks[1].clips[0].text).toBe("Hi \ufffd\ufffd 😀");
+});
+
 test("restores a saved version, and that can be undone", async () => {
   const id = await newProject();
   await commit(id, [text("clp_a", 0)]);

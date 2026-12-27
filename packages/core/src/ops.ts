@@ -13,7 +13,15 @@ import {
   Track,
   TrackRole,
 } from "./schema.ts";
-import { clipEnd, findClip, isFree, isSourced, isVisual, maxDurationMs } from "./timeline.ts";
+import {
+  clipEnd,
+  findClip,
+  isFree,
+  isSourced,
+  isVisual,
+  maxDurationMs,
+  mergeRanges,
+} from "./timeline.ts";
 
 /**
  * Every change to a project is one of these operations. They refer to things by id, so an operation
@@ -207,6 +215,14 @@ function assertUnlocked(track: Track) {
     throw new OpError("locked", `Track "${track.name}" is locked. Unlock it first.`);
 }
 
+function assertUniqueIds(items: readonly { id: string }[], what: string) {
+  const ids = new Set<string>();
+  for (const { id } of items) {
+    if (ids.has(id)) throw new OpError("duplicate_id", `${what} id "${id}" is used twice.`);
+    ids.add(id);
+  }
+}
+
 function assertNewClipId(doc: ProjectDoc, clipId: string) {
   if (findClip(doc, clipId))
     throw new OpError("duplicate_id", `Clip id "${clipId}" already exists.`);
@@ -386,11 +402,11 @@ function closeGap(track: Track, from: number, to: number) {
 function mergePatch(target: Record<string, unknown>, patch: Record<string, unknown>, path: string) {
   for (const [key, value] of Object.entries(patch)) {
     const where = path ? `${path}.${key}` : key;
-    // Keyframe maps start empty, so their keys are checked by the schema instead.
+    // Keyframe maps start empty, so their keys are checked by the schema instead. "__proto__" would
+    // reach the prototype that every object in the process shares.
     if (
-      !Object.hasOwn(target, key) &&
-      path !== "transform.keyframes" &&
-      !path.startsWith("graphic")
+      key === "__proto__" ||
+      (!Object.hasOwn(target, key) && path !== "transform.keyframes" && !path.startsWith("graphic"))
     ) {
       throw new OpError(
         "invalid",
@@ -434,6 +450,7 @@ function apply(doc: ProjectDoc, op: Op): void {
         throw new OpError("duplicate_id", `Track id "${op.track.id}" already exists.`);
       }
       const track = copy(op.track);
+      assertUniqueIds(track.clips, "Clip");
       for (const clip of track.clips) {
         assertNewClipId(doc, clip.id);
         assertFits(doc, track, clip);
@@ -558,6 +575,8 @@ function apply(doc: ProjectDoc, op: Op): void {
           );
         }
         if (op.ripple === "all" && cut > 0) {
+          // Elsewhere music only gets shorter, but here its beginning is what has to go.
+          if (track.role === "music" && isSourced(clip)) clip.inMs += Math.round(cut * clip.speed);
           deleteRange(doc, start, op.toMs);
           return;
         }
@@ -650,17 +669,23 @@ function apply(doc: ProjectDoc, op: Op): void {
       return;
     }
     case "clip.remove": {
-      const found = op.clipIds.map((clipId) => getEditable(doc, clipId));
-      // Latest first, so closing one gap does not move the next one to close.
-      found.sort((a, b) => b.clip.startMs - a.clip.startMs);
+      const found = [...new Set(op.clipIds)].map((clipId) => getEditable(doc, clipId));
+      const gone = found.map(({ clip, track }) => ({
+        track,
+        from: clip.startMs,
+        to: clipEnd(clip),
+      }));
       for (const { clip, track } of found) {
-        const [start, end] = [clip.startMs, clipEnd(clip)];
-        track.clips.splice(
-          track.clips.findIndex((c) => c.id === clip.id),
-          1,
-        );
-        if (op.ripple === "all") deleteRange(doc, start, end);
-        else if (op.ripple === "track") closeGap(track, start, end);
+        track.clips = track.clips.filter((c) => c.id !== clip.id);
+      }
+      // Latest first, so closing one gap does not move the next one to close.
+      gone.sort((a, b) => b.from - a.from);
+      if (op.ripple === "all") {
+        // Clips that play at the same time leave one gap, not two.
+        const spans = mergeRanges(gone.map(({ from, to }) => [from, to]));
+        for (const [from, to] of spans.reverse()) deleteRange(doc, from, to);
+      } else if (op.ripple === "track") {
+        for (const { track, from, to } of gone) closeGap(track, from, to);
       }
       return;
     }
@@ -672,6 +697,9 @@ function apply(doc: ProjectDoc, op: Op): void {
     case "captions.set": {
       const track = getTrack(doc, op.trackId);
       assertUnlocked(track);
+      if (track.role !== "captions") {
+        throw new OpError("wrong_track", `Track "${track.name}" is not a captions track.`);
+      }
       track.clips = [];
       for (const clip of op.clips) {
         assertNewClipId(doc, clip.id);
@@ -682,6 +710,7 @@ function apply(doc: ProjectDoc, op: Op): void {
       return;
     }
     case "markers.set": {
+      assertUniqueIds(op.markers, "Marker");
       doc.markers = [...op.markers].sort((a, b) => a.atMs - b.atMs);
       return;
     }

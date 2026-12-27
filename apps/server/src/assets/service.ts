@@ -1,10 +1,10 @@
 import { createWriteStream } from "node:fs";
-import { mkdir, rm, stat } from "node:fs/promises";
+import { mkdir, open, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { type AssetKind, type AssetRef, newId } from "@picassio/core";
-import { and, desc, eq, ilike, inArray, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, ilike, inArray, isNull, lt, sql } from "drizzle-orm";
 import type { Database } from "../db/client.ts";
 import { type AssetFiles, assets } from "../db/schema.ts";
 import type { Config } from "../env.ts";
@@ -38,6 +38,7 @@ const TYPES: Record<string, AssetKind> = {
 };
 export const ACCEPTED_TYPES = Object.keys(TYPES);
 export const MAX_PART_BYTES = 16 * 1024 * 1024;
+const ABANDONED_MS = 3 * 24 * 3600_000;
 
 export class Assets {
   private readonly database: Database;
@@ -160,6 +161,9 @@ export class Assets {
       throw new AppError(409, "not_uploading", "This upload has already finished.");
     const have = await this.received(asset);
     if (offset > have) throw new AppError(409, "gap", `Expected offset ${have}.`);
+    const path = this.uploadPath(asset.id);
+    // Never emptied, because a repeated first part may arrive while later ones are being written.
+    await (await open(path, "a")).close();
     let room = asset.sizeBytes - offset;
     await pipeline(
       body,
@@ -171,7 +175,7 @@ export class Assets {
           yield chunk;
         }
       },
-      createWriteStream(this.uploadPath(asset.id), { flags: have ? "r+" : "w", start: offset }),
+      createWriteStream(path, { flags: "r+", start: offset }),
     );
     return this.received(asset);
   }
@@ -182,7 +186,29 @@ export class Assets {
     if (have !== asset.sizeBytes) {
       throw new AppError(409, "incomplete", `Received ${have} of ${asset.sizeBytes} bytes.`);
     }
-    return this.ingest(asset, this.uploadPath(asset.id));
+    // Only one of two requests at once may start the work.
+    const [mine] = await this.db
+      .update(assets)
+      .set({ status: "processing" })
+      .where(and(eq(assets.id, asset.id), eq(assets.status, "uploading")))
+      .returning();
+    if (!mine) return this.get(asset.id, asset.ownerId);
+    return this.ingest(mine, this.uploadPath(asset.id));
+  }
+
+  /** Uploads nobody finished, and the disk space they hold. */
+  async removeAbandoned() {
+    const old = await this.db
+      .select({ id: assets.id, ownerId: assets.ownerId })
+      .from(assets)
+      .where(
+        and(
+          eq(assets.status, "uploading"),
+          isNull(assets.deletedAt),
+          lt(assets.createdAt, new Date(Date.now() - ABANDONED_MS)),
+        ),
+      );
+    for (const { id, ownerId } of old) await this.remove(id, ownerId);
   }
 
   /** Hands a local file to the media worker, which stores it and makes previews. */

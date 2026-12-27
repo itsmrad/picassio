@@ -36,14 +36,17 @@ export class PermanentError extends Error {
 const LEASE_MS = 30_000;
 const POLL_MS = 1000;
 const CHANNEL = "picassio_jobs";
+/** By the database's clock, which also decides when a lease has ended. */
+const lease = sql`now() + ${LEASE_MS} * interval '1 millisecond'`;
 
 export class Jobs {
   private readonly database: Database;
   private readonly events: Events;
   private readonly log: Logger;
   private readonly handlers = new Map<string, JobHandler>();
-  private readonly running = new Map<string, AbortController>();
-  private readonly workerId = randomUUID();
+  /** With the job each one is for. A job can be here twice, when its first run lost the lease. */
+  private readonly running = new Map<AbortController, string>();
+  private loops: Promise<void>[] = [];
   private stopped = false;
   private readonly idle = new Set<() => void>();
 
@@ -157,26 +160,29 @@ export class Jobs {
   /** Runs jobs until `stop`. Handlers must be registered first. */
   async start(concurrency: number) {
     await this.database.listen(CHANNEL, (message) => {
-      if (message.startsWith("cancel:")) this.running.get(message.slice(7))?.abort("cancelled");
-      else this.wakeAll();
+      if (!message.startsWith("cancel:")) return this.wakeAll();
+      for (const [controller, id] of this.running) {
+        if (id === message.slice(7)) controller.abort("cancelled");
+      }
     });
-    for (let i = 0; i < concurrency; i++) void this.loop();
+    this.loops = Array.from({ length: concurrency }, () => this.loop());
   }
 
   async stop() {
     this.stopped = true;
     this.wakeAll();
-    for (const controller of this.running.values()) controller.abort("shutdown");
-    const deadline = Date.now() + 10_000;
-    while (this.running.size && Date.now() < deadline) await sleep(50);
+    for (const controller of this.running.keys()) controller.abort("shutdown");
+    const deadline = new Promise((resolve) => setTimeout(resolve, 10_000).unref());
+    await Promise.race([Promise.all(this.loops), deadline]);
   }
 
   private async loop() {
     while (!this.stopped) {
       try {
         const job = await this.claim();
-        if (job) await this.run(job);
-        else await this.pause();
+        if (!job) await this.pause();
+        else if (this.stopped) await this.handBack(job);
+        else await this.run(job);
       } catch (error) {
         this.log.error({ err: error }, "job loop error");
         await sleep(POLL_MS);
@@ -213,9 +219,10 @@ export class Jobs {
       .update(jobs)
       .set({
         status: "running",
-        workerId: this.workerId,
+        // New for every run, so that a run that lost its lease cannot pass for the one after it.
+        workerId: randomUUID(),
         attempts: sql`${jobs.attempts} + 1`,
-        leaseUntil: new Date(Date.now() + LEASE_MS),
+        leaseUntil: lease,
         startedAt: sql`coalesce(${jobs.startedAt}, now())`,
       })
       .where(
@@ -242,8 +249,7 @@ export class Jobs {
       });
     }
     const controller = new AbortController();
-    this.running.set(job.id, controller);
-    await this.announce(job);
+    this.running.set(controller, job.id);
 
     let pending: { progress: number; message?: string } | null = null;
     let lastRenewal = Date.now();
@@ -256,10 +262,8 @@ export class Jobs {
       try {
         const [row] = await this.db
           .update(jobs)
-          .set({ leaseUntil: new Date(Date.now() + LEASE_MS), ...update })
-          .where(
-            and(eq(jobs.id, job.id), eq(jobs.workerId, this.workerId), eq(jobs.status, "running")),
-          )
+          .set({ leaseUntil: lease, ...update })
+          .where(this.held(job))
           .returning();
         if (!row) controller.abort("lost");
         else if (row.cancelRequested) controller.abort("cancelled");
@@ -278,6 +282,8 @@ export class Jobs {
 
     const started = Date.now();
     try {
+      await this.announce(job);
+      controller.signal.throwIfAborted();
       const result = await this.handlers.get(job.type)!({
         job,
         signal: controller.signal,
@@ -293,11 +299,7 @@ export class Jobs {
       const reason = controller.signal.reason;
       if (reason === "lost") return;
       if (reason === "cancelled") return await this.finish(job, { status: "cancelled" });
-      if (reason === "shutdown") {
-        // Not the job's fault: hand it back without using up an attempt.
-        await this.finish(job, { status: "queued", attempts: job.attempts - 1, leaseUntil: null });
-        return;
-      }
+      if (reason === "shutdown") return await this.handBack(job);
       const message = error instanceof Error ? error.message : String(error);
       const again = !(error instanceof PermanentError) && job.attempts < job.maxAttempts;
       log.warn({ err: error, again }, "job failed");
@@ -313,8 +315,18 @@ export class Jobs {
       );
     } finally {
       clearInterval(beat);
-      this.running.delete(job.id);
+      this.running.delete(controller);
     }
+  }
+
+  /** The worker is stopping. That is not the job's fault, so it does not use up an attempt. */
+  private handBack(job: Job) {
+    return this.finish(job, { status: "queued", attempts: job.attempts - 1, leaseUntil: null });
+  }
+
+  /** True in the database while this run, and no later one, has the job. */
+  private held(job: Job) {
+    return and(eq(jobs.id, job.id), eq(jobs.workerId, job.workerId!), eq(jobs.status, "running"));
   }
 
   private async finish(job: Job, change: Partial<Job>) {
@@ -322,7 +334,7 @@ export class Jobs {
     const [row] = await this.db
       .update(jobs)
       .set({ ...change, ...(final && { finishedAt: new Date(), leaseUntil: null }) })
-      .where(and(eq(jobs.id, job.id), eq(jobs.workerId, this.workerId), eq(jobs.status, "running")))
+      .where(this.held(job))
       .returning();
     if (row) await this.announce(row);
   }

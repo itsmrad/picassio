@@ -1,5 +1,5 @@
 import { createAnthropic } from "@ai-sdk/anthropic";
-import { type LanguageModelMiddleware, wrapLanguageModel } from "ai";
+import { APICallError, type LanguageModelMiddleware, wrapLanguageModel } from "ai";
 import type { Config } from "../env.ts";
 import { AppError } from "../errors.ts";
 import { LANGUAGE_MODELS, type LanguageModelInfo, type Tokens, tokenCost } from "./catalog.ts";
@@ -69,8 +69,21 @@ function metered(
   info: LanguageModelInfo,
   reserve: (params: CallOptions) => Promise<Reservation>,
 ): LanguageModelMiddleware {
+  // If this cannot be written down, the caller still gets the answer that was paid for, and the
+  // amount set aside goes on counting.
   const settle = (reservation: Reservation, tokens: Tokens) =>
-    reservation.settle(tokenCost(info, tokens), { ...tokens });
+    reservation.settle(tokenCost(info, tokens), { ...tokens }).catch(() => {});
+  /** A refused call is free. One that was cut off is not, so it counts as the most it can have cost. */
+  const fail = (reservation: Reservation, error: unknown, params: CallOptions, output: number) => {
+    const answered = APICallError.isInstance(error) && (error.statusCode ?? 500) < 400;
+    if (!answered && !params.abortSignal?.aborted) return reservation.release();
+    return settle(reservation, {
+      input: estimateTokens(params),
+      cacheRead: 0,
+      cacheWrite: 0,
+      output,
+    });
+  };
   return {
     specificationVersion: "v4",
     transformParams: async ({ params }) => ({
@@ -78,44 +91,47 @@ function metered(
       maxOutputTokens: params.maxOutputTokens ?? DEFAULT_MAX_OUTPUT,
     }),
     wrapGenerate: async ({ doGenerate, params }) => {
+      params.abortSignal?.throwIfAborted();
       const reservation = await reserve(params);
+      let result: Awaited<ReturnType<typeof doGenerate>>;
       try {
-        const result = await doGenerate();
-        await settle(reservation, readUsage(result.usage));
-        return result;
+        result = await doGenerate();
       } catch (error) {
-        await reservation.release();
+        await fail(reservation, error, params, params.maxOutputTokens ?? DEFAULT_MAX_OUTPUT);
         throw error;
       }
+      await settle(reservation, readUsage(result.usage));
+      return result;
     },
     wrapStream: async ({ doStream, params }) => {
+      params.abortSignal?.throwIfAborted();
       const reservation = await reserve(params);
       let result: Awaited<ReturnType<typeof doStream>>;
       try {
         result = await doStream();
       } catch (error) {
-        await reservation.release();
+        await fail(reservation, error, params, 0);
         throw error;
       }
       let usage: Usage | undefined;
-      let characters = 0;
+      let written = 0;
       // A stopped stream never reports its usage, but what was written so far is still charged.
       const finish = () =>
         settle(
           reservation,
-          usage
+          usage?.outputTokens.total !== undefined
             ? readUsage(usage)
             : {
                 input: estimateTokens(params),
                 cacheRead: 0,
                 cacheWrite: 0,
-                output: Math.ceil(characters / 3),
+                output: Math.ceil(written / 3),
               },
         );
       const meter: Transformer<StreamPart, StreamPart> & { cancel: () => Promise<void> } = {
         transform(part, controller) {
           if (part.type === "finish") usage = part.usage;
-          if ("delta" in part) characters += part.delta.length;
+          if ("delta" in part) written += Buffer.byteLength(part.delta);
           controller.enqueue(part);
         },
         flush: finish,
@@ -137,7 +153,10 @@ const readUsage = ({ inputTokens, outputTokens }: Usage): Tokens => ({
   output: outputTokens.total ?? 0,
 });
 
-/** Errs on the high side: about three characters to a token, and 2000 tokens to an image. */
+/**
+ * Errs on the high side: three bytes to a token, and 2000 tokens to an image. Bytes, because a
+ * character of Hindi or Japanese is three of them and often a whole token.
+ */
 export function estimateTokens({ prompt, tools }: Pick<CallOptions, "prompt" | "tools">): number {
   let files = 0;
   const text = JSON.stringify([prompt, tools], (_, value) => {
@@ -147,5 +166,5 @@ export function estimateTokens({ prompt, tools }: Pick<CallOptions, "prompt" | "
     }
     return value;
   });
-  return Math.ceil(text.length / 3) + files * 2000 + 500;
+  return Math.ceil(Buffer.byteLength(text) / 3) + files * 2000 + 500;
 }

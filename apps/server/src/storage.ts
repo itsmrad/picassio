@@ -1,7 +1,7 @@
 import { createReadStream, createWriteStream } from "node:fs";
 import { mkdir, rename, rm, stat } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
-import { Readable } from "node:stream";
+import { PassThrough, type Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import {
   DeleteObjectsCommand,
@@ -122,18 +122,20 @@ export class S3Storage implements Storage {
   }
 
   read(key: string, range?: { start: number; end: number }) {
-    const client = this.client;
     const command = new GetObjectCommand({
       Bucket: this.bucket,
       Key: key,
       ...(range && { Range: `bytes=${range.start}-${range.end}` }),
     });
-    return Readable.from(
-      (async function* () {
-        const object = await client.send(command);
-        yield* object.Body as Readable;
-      })(),
-    );
+    // A reader that leaves early must free the connection at once, even while the store is silent.
+    const stop = new AbortController();
+    const out = new PassThrough();
+    out.once("close", () => stop.abort());
+    this.client
+      .send(command, { abortSignal: stop.signal })
+      .then((object) => pipeline(object.Body as Readable, out))
+      .catch((error) => out.destroy(error));
+    return out;
   }
 
   async remove(keys: string[]) {

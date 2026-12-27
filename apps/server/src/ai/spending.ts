@@ -1,5 +1,5 @@
 import { newId } from "@picassio/core";
-import { and, eq, type SQL, sql } from "drizzle-orm";
+import { and, eq, or, type SQL, sql } from "drizzle-orm";
 import type { Database, Tx } from "../db/client.ts";
 import { usage } from "../db/schema.ts";
 import { AppError } from "../errors.ts";
@@ -22,6 +22,8 @@ export interface Reservation {
 }
 
 const LOCK = 727002;
+/** Longer than any call takes. A crash leaves money set aside that no one will settle. */
+const RESERVATION_HOURS = 2;
 
 export class Spending {
   private readonly database: Database;
@@ -97,10 +99,19 @@ export class Spending {
   }
 }
 
+/** Spent, or set aside for a call that may still be running. */
 async function total(db: Database["db"] | Tx, where: SQL | undefined): Promise<number> {
   const [row] = await db
     .select({ sum: sql<number>`coalesce(sum(${usage.costUsd}), 0)`.mapWith(Number) })
     .from(usage)
-    .where(where);
+    .where(
+      and(
+        where,
+        or(
+          eq(usage.status, "spent"),
+          sql`${usage.createdAt} > now() - ${RESERVATION_HOURS} * interval '1 hour'`,
+        ),
+      ),
+    );
   return row!.sum;
 }

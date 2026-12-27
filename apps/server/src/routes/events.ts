@@ -20,8 +20,8 @@ export const eventRoutes = ({ events, projects }: Services) =>
       const userId = c.get("userId");
       const { projectId, after } = c.req.valid("query");
       if (projectId) await projects.get(projectId, userId);
-      const header = Number(c.req.header("last-event-id"));
-      const since = header || after;
+      const header = c.req.header("last-event-id") ?? "";
+      const since = /^\d+$/.test(header) ? Number(header) : after;
       return streamSSE(c, async (stream) => {
         const queue: AppEvent[] = [];
         let wake = () => {};
@@ -44,28 +44,36 @@ export const eventRoutes = ({ events, projects }: Services) =>
             ...(event.id && { id: String(event.id) }),
           });
 
-        if (since)
-          for (const e of await events.replay(userId, projectId ?? null, since)) await send(e);
-        else
-          await stream.writeSSE({
-            event: "hello",
-            data: "{}",
-            id: String(await events.latestId(userId)),
-          });
-
-        while (open) {
-          const event = queue.shift();
-          if (event) {
-            await send(event);
-            continue;
+        try {
+          if (since === undefined) {
+            await stream.writeSSE({
+              event: "hello",
+              data: "{}",
+              id: String(await events.latestId(userId)),
+            });
+          } else {
+            for await (const e of events.replay(userId, projectId ?? null, since)) {
+              if (!open) break;
+              await send(e);
+            }
           }
-          let timer: NodeJS.Timeout | undefined;
-          await new Promise<void>((resolve) => {
-            wake = resolve;
-            timer = setTimeout(resolve, HEARTBEAT_MS);
-          });
-          clearTimeout(timer);
-          if (open && !queue.length) await stream.write(": ping\n\n");
+
+          while (open) {
+            const event = queue.shift();
+            if (event) {
+              await send(event);
+              continue;
+            }
+            let timer: NodeJS.Timeout | undefined;
+            await new Promise<void>((resolve) => {
+              wake = resolve;
+              timer = setTimeout(resolve, HEARTBEAT_MS);
+            });
+            clearTimeout(timer);
+            if (open && !queue.length) await stream.write(": ping\n\n");
+          }
+        } finally {
+          unsubscribe();
         }
       });
     },

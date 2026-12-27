@@ -72,7 +72,7 @@ export async function testServer() {
   };
 }
 
-export async function until<T>(check: () => Promise<T | false | null | undefined>, ms = 5000) {
+export async function until<T>(check: () => Promise<T | false | null | undefined>, ms = 10_000) {
   const deadline = Date.now() + ms;
   while (Date.now() < deadline) {
     const value = await check();

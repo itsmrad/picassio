@@ -1,6 +1,6 @@
 import { OpError } from "./ops.ts";
 import type { Clip, ProjectDoc, Track } from "./schema.ts";
-import { clipEnd } from "./timeline.ts";
+import { clipEnd, isSourced, maxDurationMs } from "./timeline.ts";
 
 /**
  * What a change did, as before and after values per object ("clip:x", "track:y"). Stored with every
@@ -95,7 +95,35 @@ function rebuild(doc: ProjectDoc, effects: readonly Effect[], careful: boolean) 
       state.set(target, next);
     }
   }
-  return { doc: assemble(doc, state), kept };
+  if (careful) kept += keepWhatIsUsed(doc, state);
+  const next = assemble(doc, state);
+  if (careful) assertInSource(next, new Set(effects.map((e) => e.target)));
+  return { doc: next, kept };
+}
+
+/** Puts back media and tracks that a clip somebody kept still needs. Returns how many. */
+function keepWhatIsUsed(doc: ProjectDoc, state: Map<string, Fields>): number {
+  let count = 0;
+  const all = new Map(objects(doc));
+  for (const [target, fields] of [...state]) {
+    if (!target.startsWith("clip:")) continue;
+    for (const needed of [`track:${fields.trackId}`, `asset:${fields.assetId}`]) {
+      if (state.has(needed) || !all.has(needed)) continue;
+      state.set(needed, all.get(needed)!);
+      count++;
+    }
+  }
+  return count;
+}
+
+/** A clip that took its start from before and its length from a later edit may need missing media. */
+function assertInSource(doc: ProjectDoc, targets: Set<string>) {
+  for (const clip of doc.tracks.flatMap((t) => t.clips)) {
+    if (!isSourced(clip) || !targets.has(`clip:${clip.id}`)) continue;
+    if (clip.durationMs > maxDurationMs(clip, doc.assets[clip.assetId]) + 100) {
+      throw new OpError("out_of_source", `Later edits to clip "${clip.id}" are in the way.`);
+    }
+  }
 }
 
 function assemble(doc: ProjectDoc, state: Map<string, Fields>): ProjectDoc {

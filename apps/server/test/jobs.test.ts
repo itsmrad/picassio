@@ -1,5 +1,7 @@
-import { afterAll, beforeAll, expect, test } from "vitest";
-import { type JobContext, PermanentError } from "../src/jobs/queue.ts";
+import { and, eq } from "drizzle-orm";
+import { afterAll, beforeAll, expect, test, vi } from "vitest";
+import { jobs as rows } from "../src/db/schema.ts";
+import { type JobContext, Jobs, PermanentError } from "../src/jobs/queue.ts";
 import { testServer, until } from "./helpers.ts";
 
 let server: Awaited<ReturnType<typeof testServer>>;
@@ -82,6 +84,108 @@ test("reports progress, cancels, and runs again on request", async () => {
   await reach(job.id, "running");
   await ana("POST", `/api/jobs/${job.id}/cancel`);
   await reach(job.id, "cancelled");
+});
+
+const worker = () => {
+  const { database, events, log } = server.services;
+  return new Jobs(database, events, log);
+};
+
+test("a run that lost its lease stops, also when the same process has the job again", async () => {
+  const { database, jobs } = server.services;
+  const queue = worker();
+  const ended: string[] = [];
+  let running = 0;
+  queue.handle("lease", ({ job, signal, progress }) => {
+    running++;
+    const timer = setInterval(() => progress(0.5), 50);
+    return new Promise((_, reject) => {
+      signal.addEventListener("abort", () => {
+        running--;
+        clearInterval(timer);
+        ended.push(`${job.attempts} ${signal.reason}`);
+        reject(new Error("stopped"));
+      });
+    });
+  });
+  await queue.start(2);
+  const job = await enqueue("lease");
+  await until(async () => running === 1);
+  // As after half a minute without the database. A renewal may come first, so ask until it is lost.
+  await until(async () => {
+    await database.db
+      .update(rows)
+      .set({ leaseUntil: new Date(0) })
+      .where(and(eq(rows.id, job.id), eq(rows.attempts, 1)));
+    return (await status(job.id)).attempts === 2;
+  });
+  await until(async () => ended.length === 1);
+  expect(ended).toEqual(["1 lost"]);
+  await jobs.cancel(job.id, ana.userId);
+  await until(async () => ended.length === 2);
+  expect(ended).toEqual(["1 lost", "2 cancelled"]);
+  await reach(job.id, "cancelled");
+  await queue.stop();
+});
+
+// Embedded Postgres runs on the clock of this process, so only a real one shows the difference.
+const realDatabase = process.env.TEST_DATABASE_URL;
+test.runIf(realDatabase)("a worker whose clock is slow still holds its lease", async () => {
+  const now = Date.now;
+  const queue = worker();
+  const runs: string[] = [];
+  queue.handle("clock", async ({ job }) => {
+    runs.push(job.id);
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    return {};
+  });
+  const clock = vi.spyOn(Date, "now").mockImplementation(() => now() - 60_000);
+  await queue.start(2);
+  const job = await enqueue("clock");
+  await new Promise((resolve) => setTimeout(resolve, 2500));
+  clock.mockRestore();
+  expect(runs).toEqual([job.id]);
+  await reach(job.id, "succeeded");
+  await queue.stop();
+});
+
+// Stops the worker at two moments just before the handler would start.
+test.each(["claim", "announce"])(
+  "a job goes back unused when the worker stops in %s",
+  async (at) => {
+    const queue = worker();
+    const started: string[] = [];
+    queue.handle(`late-${at}`, async ({ job }) => {
+      started.push(job.id);
+      return {};
+    });
+    const job = await enqueue(`late-${at}`);
+    const inside = queue as unknown as Record<string, (job?: unknown) => Promise<unknown>>;
+    const step = inside[at]!.bind(queue);
+    let reached = false;
+    vi.spyOn(inside, at).mockImplementationOnce(async (input) => {
+      const result = await step(input);
+      reached = true;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      return result;
+    });
+    await queue.start(1);
+    await until(async () => reached);
+    await queue.stop();
+    expect(started).not.toContain(job.id);
+    expect(await status(job.id)).toMatchObject({ status: "queued", attempts: 0 });
+  },
+);
+
+test("runs a job again when its start could not be announced", async () => {
+  const { events } = server.services;
+  const queue = worker();
+  queue.handle("quiet", async () => ({}));
+  const job = await enqueue("quiet");
+  vi.spyOn(events, "publish").mockRejectedValueOnce(new Error("The database is away."));
+  await queue.start(1);
+  await reach(job.id, "succeeded");
+  await queue.stop();
 });
 
 test("streams changes, only to their owner", async () => {

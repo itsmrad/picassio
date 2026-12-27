@@ -28,6 +28,8 @@ export interface CommitInput {
   author: RevisionAuthor;
   groupId?: string;
   clientId?: string;
+  /** The same for every attempt to save one edit. A repeated attempt changes nothing. */
+  commitId?: string;
   /**
    * Revision the author was looking at. When given, the commit is refused if a person has since
    * changed the same fields, so that an agent never overwrites newer work by hand.
@@ -193,7 +195,11 @@ export class Projects {
   async commit(input: CommitInput): Promise<CommitResult> {
     return this.db.transaction(async (tx) => {
       const project = await this.lock(tx, input.projectId, input.ownerId);
-      const doc = explain(() => applyOps(project.doc, input.ops));
+      if (input.commitId && (await this.isSaved(tx, project.id, input.commitId))) {
+        return { revision: project.revision, doc: project.doc };
+      }
+      const { ops, label } = storable({ ops: input.ops, label: input.label });
+      const doc = explain(() => applyOps(project.doc, ops));
       const effects = diffDocs(project.doc, doc);
       if (effects.length === 0) return { revision: project.revision, doc: project.doc };
       if (input.baseRevision !== undefined && input.baseRevision < project.revision) {
@@ -202,13 +208,22 @@ export class Projects {
       return this.write(tx, project, doc, {
         kind: "edit",
         author: input.author,
-        label: input.label,
+        label,
         groupId: input.groupId,
         clientId: input.clientId,
-        ops: input.ops,
+        commitId: input.commitId,
+        ops,
         effects,
       });
     });
+  }
+
+  private async isSaved(tx: Tx, projectId: string, commitId: string) {
+    const rows = await tx
+      .select({ revision: revisions.revision })
+      .from(revisions)
+      .where(and(eq(revisions.projectId, projectId), eq(revisions.commitId, commitId)));
+    return rows.length > 0;
   }
 
   private async refuseClash(tx: Tx, projectId: string, base: number, effects: Effect[]) {
@@ -445,6 +460,18 @@ export class Projects {
       clientId,
     });
   }
+}
+
+/**
+ * Replaces what Postgres cannot keep in JSON: the zero character, and half an emoji left by cutting
+ * a text. Refusing them would leave the browser sending the same edit for ever.
+ */
+function storable<T>(value: T): T {
+  const json = JSON.stringify(value);
+  if (!/\\u(0000|d[89a-f])/.test(json)) return value;
+  return JSON.parse(json, (_, v) =>
+    typeof v === "string" ? v.replace(/[\0\p{Surrogate}]/gu, "\ufffd") : v,
+  );
 }
 
 /** Turns a refused edit into a response the editor and agents can act on. */

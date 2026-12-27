@@ -8,7 +8,7 @@ import { createServices } from "./services.ts";
 
 const config = loadConfig();
 const services = await createServices(config);
-const { log, jobs, events, database } = services;
+const { log, jobs, events, assets, database } = services;
 
 if (config.ROLE !== "web") {
   await jobs.start(config.WORKER_CONCURRENCY);
@@ -26,10 +26,11 @@ if (config.ROLE !== "worker") {
   server = serve({ fetch: app.fetch, port: config.PORT }, (info) =>
     log.info({ port: info.port }, "listening"),
   );
-  setInterval(
-    () => events.prune().catch((err) => log.warn({ err }, "prune failed")),
-    3600_000,
-  ).unref();
+  setInterval(() => {
+    for (const clean of [events.prune(), assets.removeAbandoned()]) {
+      clean.catch((err) => log.warn({ err }, "cleaning up failed"));
+    }
+  }, 3600_000).unref();
 }
 
 let stopping = false;
