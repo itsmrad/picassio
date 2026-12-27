@@ -1,6 +1,6 @@
 import { chmodSync, existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { Limits, network, PER_MINUTE } from "../src/access/limits.ts";
 import { requireScope } from "../src/access/scope.ts";
@@ -354,9 +354,31 @@ test("a failed query is logged without what people wrote, also when signing up",
   const failure = await database.db
     .insert(projectTable)
     .values({ id: "prj_x", ownerId: "nobody", name: text, doc: {} as never })
-    .catch((error) => error);
+    .then(
+      () => new Error("saved"),
+      (error: Error) => error,
+    );
   log.error({ err: failure }, "unhandled error");
   log.error({ err: new Error("could not save", { cause: failure }) }, "job failed");
+  const every = new AggregateError([new Error("one"), failure], "two failed");
+  log.error({ err: every }, "job failed");
+  log.error({ err: Object.assign(new Error("later"), { first: every, all: [failure] }) }, "x");
+  log.error({ err: new Error(`could not save: ${failure.message}`) }, "job failed");
+  log.error({ err: new Error(`could not save: ${failure.message}`, { cause: failure }) }, "x");
+  log.error({ err: `${failure}` }, "job failed");
+  // People can write these words too. Searching to the end again from each of them took 4 seconds.
+  for (const start of ["", "\nparams: "]) {
+    const started = Date.now();
+    log.error({ err: start + "Failed query: ".repeat(50_000) }, "job failed");
+    expect(Date.now() - started).toBeLessThan(2000);
+  }
+  const refused = await database.db
+    .execute(sql`select ${text}::int`)
+    .catch((error: unknown) => error);
+  log.error({ err: refused }, "unhandled error");
+  const around: Record<string, unknown> = { failure, at: new Date(0) };
+  around.around = around;
+  log.error({ err: Object.assign(new Error("circle"), { around }) }, "x");
 
   const console_ = (["log", "warn", "error"] as const).map((m) => vi.spyOn(console, m));
   const auth = createAuth(database.db, config, log);
@@ -377,6 +399,8 @@ test("a failed query is logged without what people wrote, also when signing up",
   const written = lines.join("");
   expect(lines.length).toBeGreaterThan(2);
   expect(written).toContain("insert into");
+  expect(lines[4]).toContain("limits.test.ts");
+  expect(written).toContain("1970-01-01T00:00:00.000Z");
   expect(written).not.toMatch(/wedding|beach|Wilhelmina|wil@example/);
 });
 

@@ -1,6 +1,7 @@
 import { type ProjectDoc, projectDurationMs } from "@picassio/core";
 import { ChevronDown } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { playback } from "../editor/playback.ts";
 import { useEditor, useEditorStore } from "../editor/store.ts";
 import { useOptions } from "../preview/options.ts";
@@ -18,6 +19,7 @@ import "./timeline.css";
 import { Toolbar } from "./toolbar.tsx";
 import {
   contentWidth,
+  endZoom,
   HEADER_PX,
   MARKERS_PX,
   ROW_GAP_PX,
@@ -41,10 +43,12 @@ function useNearby() {
   const step = useView((s) => Math.floor(s.scrollLeft / (s.width / 2)));
   const width = useView((s) => s.width);
   const pxPerMs = useView((s) => s.pxPerMs);
+  // Each step of a zoom changes every clip there is, so then only what can be seen is kept.
+  const zooming = useView((s) => s.zooming);
   const left = (step * width) / 2;
   return {
-    fromMs: Math.max(0, left - width * SCREENS_BEFORE) / pxPerMs,
-    toMs: (left + width * (1 + SCREENS_AFTER)) / pxPerMs,
+    fromMs: Math.max(0, left - (zooming ? 0 : width * SCREENS_BEFORE)) / pxPerMs,
+    toMs: (left + width * (zooming ? 1.5 : 1 + SCREENS_AFTER)) / pxPerMs,
   };
 }
 
@@ -79,6 +83,7 @@ export function Timeline() {
   }, [editor, hasClips]);
 
   const focusClip = useCallback((id: string) => {
+    flushSync(() => view.setState({ focused: id }));
     const clip = scroller.current?.querySelector<HTMLElement>(`[data-clip="${CSS.escape(id)}"]`);
     clip?.focus();
   }, []);
@@ -90,7 +95,7 @@ export function Timeline() {
     if (document.activeElement instanceof HTMLElement && !target.closest("button, input")) {
       document.activeElement.blur();
     }
-    startDrag(e.nativeEvent, editor, scroller.current!);
+    startDrag(e.nativeEvent, pressedOn(e), editor, scroller.current!);
   };
   // A press never takes focus, so keys go on working on the whole timeline and not on one clip.
   const onMouseDown = (e: React.MouseEvent) => {
@@ -169,7 +174,8 @@ export function Timeline() {
               tabIndex={0}
               className={`focus-visible:outline-none ${carrying ? "making-room" : ""}`}
               onFocus={(e) => {
-                if (e.target !== e.currentTarget) return;
+                if (e.target !== e.currentTarget)
+                  return view.setState({ focused: clipAt(e.target) });
                 const first = selection[0] ?? rows.find((t) => t.clips.length)?.clips[0]?.id;
                 if (first) focusClip(first);
               }}
@@ -177,7 +183,10 @@ export function Timeline() {
                 gridKey(e.nativeEvent, editor, focusClip, announce);
                 if (e.key === "Tab" && e.shiftKey && !e.defaultPrevented) skipOnce(e.currentTarget);
               }}
-              onBlur={endKeyMode}
+              onBlur={(e) => {
+                view.setState({ focused: clipAt(e.relatedTarget) });
+                endKeyMode();
+              }}
             >
               {rows.map((track) => (
                 // biome-ignore lint/a11y/useSemanticElements: see the grid
@@ -235,6 +244,19 @@ export function Timeline() {
       </p>
     </div>
   );
+}
+
+const clipAt = (target: EventTarget | null) =>
+  (target instanceof HTMLElement && target.dataset.clip) || null;
+
+/** Handles are left out during a zoom, so a press then ends it and looks again at what is there. */
+function pressedOn(e: React.PointerEvent): Element {
+  const target = e.target as Element;
+  if (!view.getState().zooming) return target;
+  flushSync(endZoom);
+  const there = document.elementsFromPoint(e.clientX, e.clientY);
+  // The button on a cut missed this press, but the edges under it need not.
+  return there.find((element) => !element.closest("[data-cut]")) ?? target;
 }
 
 function Shortcut({ combo, label, run }: { combo: string; label: string; run(): void }) {

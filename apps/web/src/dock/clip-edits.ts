@@ -183,7 +183,7 @@ function stretched(clip: AnimatedClip, by: number) {
   return { offsetMs: Math.round(clip.offsetMs * by), transform: { keyframes } };
 }
 
-const MOST_WORDS = 60;
+export const MOST_WORDS = 60;
 const MOST_LETTERS = 80;
 
 /** What to say when these words do not fit in one caption. */
