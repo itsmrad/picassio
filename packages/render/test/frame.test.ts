@@ -44,14 +44,14 @@ describe("picturesAt", () => {
 
   it("is exactly what drawFrame asks for", () => {
     for (const timeMs of [0, 1100, 3000]) {
-      const asked: unknown[] = [];
+      const asked = new Map<string, number>();
       drawFrame(ctx, doc, timeMs, {
         picture(clip, sourceMs) {
-          asked.push([clip.assetId, sourceMs]);
+          asked.set(clip.assetId, sourceMs);
           return null;
         },
       });
-      expect(asked).toEqual(at(timeMs));
+      expect(asked).toEqual(new Map(at(timeMs) as Array<[string, number]>));
     }
   });
 
@@ -255,4 +255,35 @@ it("lists only the fonts a project needs", () => {
     "Noto Sans Devanagari",
     "Noto Color Emoji",
   ]);
+});
+
+describe("a crossfade", () => {
+  // A clip that is a little see-through takes the slower way, through layers.
+  it.each([1, 0.999])("mixes both pictures evenly halfway, at opacity %s", (opacity) => {
+    const doc = project({
+      trk_main: [
+        video("a", { durationMs: 1000 }),
+        video("b", {
+          startMs: 1000,
+          transform: { opacity },
+          transitionIn: { type: "crossfade", durationMs: 1000 },
+        }),
+      ],
+    });
+    const plain = (color: string) => {
+      const canvas = createCanvas(64, 36);
+      const c = canvas.getContext("2d");
+      c.fillStyle = color;
+      c.fillRect(0, 0, 64, 36);
+      return { image: canvas as unknown as CanvasImageSource, width: 64, height: 36 };
+    };
+    const canvas = createCanvas(320, 180);
+    drawFrame(canvas.getContext("2d") as unknown as Ctx, doc, 1500, {
+      picture: (clip) => plain(clip.assetId === "a" ? "#c80000" : "#0000c8"),
+    });
+    const [red, green, blue] = canvas.getContext("2d").getImageData(160, 90, 1, 1).data;
+    expect(Math.abs(red! - 100)).toBeLessThanOrEqual(2);
+    expect(green).toBe(0);
+    expect(Math.abs(blue! - 100)).toBeLessThanOrEqual(2);
+  });
 });

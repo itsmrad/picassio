@@ -307,3 +307,7 @@ export const SCENES: Array<{ name: string; doc: ProjectDoc; timeMs: number }> = 
     }),
   },
 ];
+
+/** The time of the frame that is `i` frames into the second around a scene's moment. */
+export const around = (timeMs: number, i: number) =>
+  Math.max(0, timeMs - 400) + ((i % 30) * 1000) / 30;
