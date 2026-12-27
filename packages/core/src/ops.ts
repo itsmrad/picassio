@@ -1,4 +1,4 @@
-import { enablePatches, type Patch, produceWithPatches } from "immer";
+import { applyPatches, enablePatches, type Patch, produceWithPatches } from "immer";
 import { z } from "zod";
 import {
   AssetRef,
@@ -16,6 +16,8 @@ import {
 import { clipEnd, findClip, isFree, isSourced, isVisual, maxDurationMs } from "./timeline.ts";
 
 enablePatches();
+
+export { applyPatches, type Patch };
 
 /**
  * Every change to a project is one of these operations. They refer to things by id, so an operation
