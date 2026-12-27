@@ -5,8 +5,9 @@ import { api, read } from "../lib/api.ts";
 import { Button } from "../ui/button.tsx";
 import { Menu } from "../ui/menu.tsx";
 import { Progress } from "../ui/progress.tsx";
-import { clock, KIND_ICON, Picture, SoundPicture } from "./asset-card.tsx";
+import { KIND_ICON, Picture, SoundPicture } from "./asset-card.tsx";
 import { type Asset, applyAsset, applyStarted, useAssets } from "./assets.ts";
+import { clock } from "./clock.ts";
 import {
   change,
   dollars,

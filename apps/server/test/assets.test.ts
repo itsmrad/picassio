@@ -270,9 +270,17 @@ test("a shared video is public until its owner stops sharing it", async () => {
   expect(page.body).toContain("My &lt;b&gt;trip&lt;/b&gt;");
   expect((await server.anonymous("GET", `${path}/video`)).body).toBe("0123456789");
 
+  expect(page.body).toContain("<video");
+  await assets.update(id, { mime: "image/gif" });
+  const animation = (await server.anonymous("GET", path)).body;
+  expect(animation).toMatch(new RegExp(`<img src="[^"]*${path}/video"`));
+  expect(animation).not.toContain("<video");
+
   const bob = await server.signUp("bob");
   expect((await bob("DELETE", `/api/shares/${share.id}`)).status).toBe(404);
   await ana("DELETE", `/api/shares/${share.id}`);
-  expect((await server.anonymous("GET", path)).status).toBe(404);
+  const gone = await server.anonymous("GET", path);
+  expect(gone.status).toBe(404);
+  expect(gone.body).toContain("This video is not available");
   expect((await server.anonymous("GET", `${path}/video`)).status).toBe(404);
 });

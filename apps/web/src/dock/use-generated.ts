@@ -5,8 +5,8 @@ import { useEffect } from "react";
 import { useEditorStore } from "../editor/store.ts";
 import { api, read } from "../lib/api.ts";
 import { listen } from "../lib/events.ts";
-import { clock } from "./asset-card.tsx";
 import { type Asset, refOf, useAssets } from "./assets.ts";
+import { clock } from "./clock.ts";
 import { generationOf } from "./draft.ts";
 import { placeAsset } from "./place.ts";
 
