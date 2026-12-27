@@ -13,7 +13,7 @@ import {
 } from "@picassio/core";
 import { and, asc, desc, eq, gt, inArray, isNull, lt, max, ne, or, sql } from "drizzle-orm";
 import { currentKeyId } from "../access/current.ts";
-import type { Database, Tx } from "../db/client.ts";
+import type { Database, Db, Tx } from "../db/client.ts";
 import { PAGE } from "../db/page.ts";
 import { projects, type RevisionAuthor, revisions, versions } from "../db/schema.ts";
 import { AppError, notFound } from "../errors.ts";
@@ -40,6 +40,8 @@ export interface CommitInput {
    * never edits what it has not seen.
    */
   baseRevision?: number;
+  /** Commit only while the project is still at this revision, for work planned from all of it. */
+  onlyAtRevision?: number;
 }
 
 export interface CommitResult {
@@ -216,8 +218,11 @@ export class Projects {
         clientId: input.clientId,
         commitId: input.commitId,
       });
-      if (commitId && (await this.isSaved(tx, project.id, commitId))) {
+      if (commitId && (await this.savedAs(project.id, commitId, tx))) {
         return { revision: project.revision, doc: project.doc, effects: [] };
+      }
+      if (input.onlyAtRevision !== undefined && input.onlyAtRevision !== project.revision) {
+        throw new AppError(409, "changed_meanwhile", "The project changed in the meantime.");
       }
       const doc = explain(() => applyOps(project.doc, ops));
       const effects = diffDocs(project.doc, doc);
@@ -243,12 +248,13 @@ export class Projects {
     });
   }
 
-  private async isSaved(tx: Tx, projectId: string, commitId: string) {
-    const rows = await tx
+  /** The revision that this commit made, if it was saved. */
+  async savedAs(projectId: string, commitId: string, db: Db | Tx = this.db) {
+    const [row] = await db
       .select({ revision: revisions.revision })
       .from(revisions)
       .where(and(eq(revisions.projectId, projectId), eq(revisions.commitId, commitId)));
-    return rows.length > 0;
+    return row?.revision;
   }
 
   private async refuseClash(

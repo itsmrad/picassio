@@ -27,6 +27,7 @@ import { projectRoutes } from "./routes/projects.ts";
 import { runRoutes } from "./routes/runs.ts";
 import { setupRoutes } from "./routes/setup.ts";
 import { shareRoutes } from "./routes/shares.ts";
+import { smartRoutes } from "./routes/smart.ts";
 import { soundRoutes } from "./routes/sounds.ts";
 import { webhookRoutes } from "./routes/webhooks.ts";
 import type { Services } from "./services.ts";
@@ -127,7 +128,7 @@ export function createApp(services: Services) {
     // From the address, because the limits ask before the route has read its parameters.
     const { type } = await jobs.get(c.req.path.split("/")[3]!, c.get("userId"));
     if (type === TURN_JOB) return ["edit", "generate"];
-    if (type.startsWith("asset.")) return ["edit"];
+    if (/^(asset|smart)\./.test(type)) return ["edit"];
     return [type.startsWith("export") ? "export" : "generate"];
   };
 
@@ -166,6 +167,7 @@ export function createApp(services: Services) {
     .route("/live", liveRoutes(services))
     .route("/runs", runRoutes(services))
     .route("/shares", shareRoutes(services))
+    .route("/smart", smartRoutes(services))
     .route("/api-keys", apiKeyRoutes(services))
     .route("/webhooks", webhookRoutes(services))
     .get("/jobs/:id", requireScope("read", { param: "id" }), async (c) =>
