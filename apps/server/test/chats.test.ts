@@ -446,12 +446,12 @@ test("a provider error is explained without its details", async () => {
   const logged = vi.spyOn(server.services.log, "warn");
   await ask("Greet me");
   const answer = await answered();
-  expect(answer.error).toBe("The model's provider refused the key. Check it in Settings.");
+  expect(answer.error).toBe("Anthropic did not accept the key. Check it in Settings.");
   expect(answer.errorCode).toBe("bad_key");
   expect(JSON.stringify(answer)).not.toContain("secret detail");
   // The error holds the whole request. What people say in their videos must not reach the log.
   const line = JSON.stringify(logged.mock.calls);
-  expect(line).toContain(`"status":401`);
+  expect(line).toContain(`"code":"bad_key"`);
   expect(line).not.toMatch(/welcome|Greet me|secret detail/);
 });
 
