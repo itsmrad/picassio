@@ -1,7 +1,10 @@
 import { z } from "zod";
 
-/** What a person asks for. */
-export const StudioRequest = z.strictObject({
+/** Enough for a video of this length. The person sees it before the start and can change it. */
+export const defaultBudgetUsd = (durationMs: number) =>
+  2 + 0.2 * Math.max(0, Math.ceil(durationMs / 60_000) - 10);
+
+const Asked = z.strictObject({
   projectId: z.string().max(64),
   brief: z.string().trim().min(3).max(50_000),
   durationMs: z
@@ -14,7 +17,7 @@ export const StudioRequest = z.strictObject({
   mode: z.enum(["auto", "single", "team"]).default("auto"),
   /** False stops after the script, so the person can read and change it. */
   justMakeIt: z.boolean().default(false),
-  budgetUsd: z.number().positive().max(1000).default(2),
+  budgetUsd: z.number().positive().max(1000).optional(),
   /** Two-letter code. */
   language: z.string().min(2).max(10).default("en"),
   theme: z.string().max(40).optional(),
@@ -37,6 +40,11 @@ export const StudioRequest = z.strictObject({
   /** 1 makes the scenes one after another. */
   maxParallel: z.number().int().min(1).max(16).default(8),
 });
+/** What a person asks for. */
+export const StudioRequest = Asked.transform((asked) => ({
+  ...asked,
+  budgetUsd: asked.budgetUsd ?? defaultBudgetUsd(asked.durationMs),
+}));
 export type StudioRequest = z.infer<typeof StudioRequest>;
 
 const line = (max: number) => z.string().trim().min(1).max(max);
