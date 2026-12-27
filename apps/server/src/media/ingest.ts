@@ -29,7 +29,14 @@ const UNREADABLE = "This is not a video, picture, or sound file we can read.";
  * Stores an uploaded file and makes its previews. The asset becomes `ready` as soon as the original
  * and a thumbnail are stored; `proxy`, `strip`, and `peaks` appear in `files` as they are finished.
  */
-export async function ingest(services: Services, { job, signal: jobSignal, progress }: JobContext) {
+export async function ingest(
+  services: Services,
+  {
+    job,
+    signal: jobSignal,
+    progress,
+  }: Omit<JobContext, "job"> & { job: Pick<Job, "ownerId" | "payload"> },
+) {
   const { assets, storage, ffmpeg, config } = services;
   const { assetId, path: upload } = job.payload as { assetId: string; path: string };
   const asset = await assets.get(assetId, job.ownerId).catch((error) => {

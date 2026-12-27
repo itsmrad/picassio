@@ -159,7 +159,8 @@ export const versions = pgTable(
 // Media ---------------------------------------------------------------------------------------
 
 export type AssetStatus = "uploading" | "processing" | "ready" | "failed";
-export type AssetSource = "upload" | "generated" | "stock" | "export";
+/** `edited` files are made from another asset, named in `generation.from`. */
+export type AssetSource = "upload" | "generated" | "stock" | "export" | "edited";
 /** Files derived from the original. Values are storage keys. */
 export interface AssetFiles {
   original?: string;

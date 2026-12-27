@@ -1,11 +1,13 @@
-import type { Op } from "@picassio/core";
+import type { AssetRef, Op } from "@picassio/core";
 import { z } from "zod";
+import { Assets } from "../assets/service.ts";
 import { AppError } from "../errors.ts";
-import type { Job, JobContext } from "../jobs/queue.ts";
+import { type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
 import type { Project } from "../projects/service.ts";
 import type { Services } from "../services.ts";
 import { lookAt } from "./look.ts";
 import { ASPECTS, type Aspect, clipsToReframe, reframeOps, sourceRange } from "./reframe.ts";
+import { cleanVoice, cleanVoiceOps, clipsToClean, originalVoiceOps } from "./voice.ts";
 
 /** What an edit is given to work with. */
 export interface SmartContext {
@@ -87,8 +89,61 @@ function unique<T>(items: T[], time: (item: T) => number): T[] {
     .map(([, item]) => item);
 }
 
+const cleanVoiceEdit = edit({
+  title: "Clean voice",
+  description:
+    "Removes background noise and hum from speech and evens out its loudness. Music and sound effects in the same recording are removed too. The original sound stays, muted, and can be brought back with on: false.",
+  input: z.object({
+    on: z.boolean().default(true).describe("false brings the original sound back"),
+    clipIds: z.array(z.string()).max(5000).optional().describe("Leave out for every voice"),
+  }),
+  async plan(services, { ownerId, project: { doc }, signal, progress }, { on, clipIds }) {
+    const { assets } = services;
+    if (!on) {
+      const used = await assets.getMany(Object.keys(doc.assets), ownerId);
+      const from = new Map(used.map((a) => [a.id, a.source === "edited" && a.generation?.from]));
+      const originals = new Map<string, AssetRef>();
+      const ids = [...from.values()].filter((id) => typeof id === "string");
+      for (const original of await assets.getMany(ids, ownerId)) {
+        for (const [id, origin] of from) {
+          if (origin === original.id) originals.set(id, Assets.ref(original));
+        }
+      }
+      const ops = originalVoiceOps(doc, originals, clipIds);
+      return { ops, summary: ops.length ? "Brought back the original sound." : "Nothing to undo." };
+    }
+
+    const clips = clipsToClean(doc, clipIds);
+    const sources = await assets.getMany([...new Set(clips.map((c) => c.assetId))], ownerId);
+    const todo = sources.filter((asset) => asset.source !== "edited");
+    if (!todo.length) return { ops: [], summary: "There is no voice left to clean." };
+    const cleaned = new Map<string, AssetRef>();
+    let problem: PermanentError | undefined;
+    for (const [i, asset] of todo.entries()) {
+      const report = (part: number) => progress((i + part) / todo.length, "Cleaning the voice");
+      try {
+        const clean = await cleanVoice(services, asset, { signal, progress: report });
+        cleaned.set(asset.id, Assets.ref(clean));
+      } catch (error) {
+        // A clip without a voice should not stop the others.
+        if (!(error instanceof PermanentError)) throw error;
+        problem = error;
+      }
+    }
+    if (!cleaned.size && problem) throw problem;
+    const count = clips.filter((clip) => cleaned.has(clip.assetId)).length;
+    return {
+      ops: cleanVoiceOps(doc, clips, cleaned),
+      summary: `Cleaned the voice in ${count === 1 ? "1 clip" : `${count} clips`}.`,
+    };
+  },
+});
+
 /** Every one-click edit. The inspector, the chat agent, and the creative engine all use this list. */
-export const SMART_EDITS = { reframe } satisfies Record<string, SmartEdit>;
+export const SMART_EDITS = { reframe, cleanVoice: cleanVoiceEdit } satisfies Record<
+  string,
+  SmartEdit
+>;
 export type SmartEditName = keyof typeof SMART_EDITS;
 
 const jobType = (name: string) => `smart.${name}`;

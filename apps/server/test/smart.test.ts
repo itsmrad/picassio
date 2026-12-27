@@ -91,6 +91,42 @@ it("reframes an imported video in the background, and undoes it in one step", as
   expect(undone.body.doc.canvas).toMatchObject({ width: 1920, height: 1080 });
 }, 90_000);
 
+it("cleans a voice once, plays it instead of the original, and turns it off again", async () => {
+  const asset = await imported(
+    "audio",
+    "audio/wav",
+    "memo.wav",
+    ...["-f", "lavfi", "-i", "aevalsrc='0.3*sin(2*PI*220*t)*gt(sin(2*PI*2*t),0)':s=48000:d=3"],
+  );
+  const project = (await ana("POST", "/api/projects", { name: "Memo" })).body;
+  const path = `/api/projects/${project.id}`;
+  const clip = { type: "audio", id: "v", assetId: asset.id, startMs: 0, durationMs: 3000 };
+  await ana("POST", `${path}/commits`, {
+    label: "Add memo",
+    ops: [
+      { type: "asset.add", asset: Assets.ref(asset) },
+      { type: "clip.add", trackId: "trk_voice", clip },
+    ],
+  });
+  const voice = async () => {
+    const { doc } = (await ana("GET", path)).body;
+    return doc.tracks.find((t: { id: string }) => t.id === "trk_voice").clips[0];
+  };
+  const job = await run("cleanVoice", project.id);
+  expect(job).toMatchObject({ status: "succeeded", result: { changed: true } });
+  const cleaned = await voice();
+  expect(cleaned).toMatchObject({ id: "v", durationMs: 3000 });
+  const made = await server.services.assets.get(cleaned.assetId, ana.userId);
+  expect(made).toMatchObject({ status: "ready", source: "edited", generation: { from: asset.id } });
+  expect(made.files.peaks).toBeTruthy();
+
+  expect((await run("cleanVoice", project.id)).result.changed).toBe(false);
+  await run("cleanVoice", project.id, { on: false });
+  expect((await voice()).assetId).toBe(asset.id);
+  await run("cleanVoice", project.id);
+  expect((await voice()).assetId).toBe(made.id);
+}, 90_000);
+
 it("refuses other people's projects, unknown edits, and wrong options", async () => {
   const project = (await ana("POST", "/api/projects", { name: "Mine" })).body;
   const ben = await server.signUp("ben");
