@@ -14,7 +14,7 @@ claude mcp list | sed "s/$KEY/YOUR_KEY/g"
 export PICASSIO_API_KEY=$KEY
 codex mcp add picassio --url $P/mcp --bearer-token-env-var PICASSIO_API_KEY
 codex mcp list
-cp ../web/e2e/zz-calls.ts . && npx tsx zz-calls.ts
+cp ../web/e2e/zz-calls.txt zz-calls.ts && npx tsx zz-calls.ts
 PROJECT=$(curl -s $P/api/v1/projects -H "Authorization: Bearer $KEY" | jq -r '.[0].id')
 curl -s $P/api/v1/projects/$PROJECT/versions -H "Authorization: Bearer $KEY" | jq -c '.[] | {id, name}'
 VERSION=$(curl -s $P/api/v1/projects/$PROJECT/versions -H "Authorization: Bearer $KEY" | jq -r '[.[] | select(.name // "" | startswith("Before edits by"))][0].id')
