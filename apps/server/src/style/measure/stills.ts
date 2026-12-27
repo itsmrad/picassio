@@ -1,7 +1,7 @@
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { type Ffmpeg, seconds, TO_JPEG } from "../../media/ffmpeg.ts";
-import type { Size, VideoShape } from "./scan.ts";
+import { type Size, toRgb, type VideoShape } from "./scan.ts";
 
 /** Single pictures at full detail, for texture and line measurements, evidence, and the look. */
 
@@ -31,7 +31,7 @@ export async function takeStills(
       const { stdout } = await ffmpeg.run(
         [
           ...["-ss", seconds(atMs), "-i", path, "-map", "0:V:0", "-frames:v", "1"],
-          ...["-vf", `scale=${size.width}:${size.height}:flags=area,format=rgb24`],
+          ...["-vf", toRgb(info, size)],
           ...["-f", "rawvideo", "pipe:1"],
         ],
         { signal, timeoutMs: 60_000 },

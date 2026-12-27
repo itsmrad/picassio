@@ -74,7 +74,7 @@ test("a suggestion changes nothing until it is applied", async ({ page }) => {
   await page.getByRole("button", { name: /^How to work/ }).click();
   await page.getByRole("menuitemradio", { name: /Suggest/ }).click();
   await page.getByRole("button", { name: /^Attach/ }).click();
-  await page.getByRole("button", { name: "Intro.mp4" }).click();
+  await page.getByRole("button", { name: "Intro.mp4", exact: true }).click();
   await say(page, "Remove the first two seconds");
   await expect(page.getByRole("heading", { name: "1 change suggested" })).toBeVisible();
   await expect(page.getByRole("article").getByText("Intro.mp4")).toBeVisible();
@@ -100,4 +100,137 @@ test("a refused key says so, with the way to Settings next to it", async ({ page
   await expect(failed.getByText("refused the key")).toBeVisible();
   await expect(failed.getByRole("button", { name: "Open Settings" })).toBeVisible();
   await expect(failed.getByRole("button", { name: "Try again" })).toBeVisible();
+});
+
+const SEND = "**/api/chats/*/messages";
+const refuse = {
+  status: 402,
+  json: { error: { code: "limit", message: "Your limit is used up." } },
+};
+const asked = async (page: Page) => {
+  const [chat] = await (await page.request.get(`/api/chats?projectId=${projectId}`)).json();
+  const { messages } = await (await page.request.get(`/api/chats/${chat.id}`)).json();
+  return messages
+    .filter((m: { role: string }) => m.role === "user")
+    .map((m: { parts: { text: string }[] }) => m.parts[0]!.text);
+};
+
+test("two tabs keep each other's waiting messages, and send each once", async ({
+  page,
+  context,
+}) => {
+  await say(page, "Answer briefly");
+  await expect(turn(page, "running")).toBeVisible();
+  const other = await context.newPage();
+  await other.goto(`/project/${projectId}`);
+  await expect(turn(other, "running")).toBeVisible();
+  await say(page, "This is from the first tab");
+  await say(other, "This is from the second tab");
+  for (const tab of [page, other]) await expect(turn(tab, "done")).toHaveCount(3);
+  await expect(page.getByRole("region", { name: "Next" })).toHaveCount(0);
+  expect(await asked(page)).toEqual([
+    "Answer briefly",
+    "This is from the first tab",
+    "This is from the second tab",
+  ]);
+});
+
+test("a message is sent once when the reply to it is lost", async ({ page }) => {
+  await say(page, "Answer briefly");
+  await expect(turn(page, "done")).toHaveCount(1);
+  let lost = 0;
+  await page.route(SEND, async (route) => {
+    await route.fetch();
+    lost++;
+    await route.abort();
+  });
+  await say(page, "Remove the first two seconds");
+  // The chat shows it, so it is no longer in the box.
+  await expect(turn(page, "done")).toHaveCount(2);
+  await expect(message(page)).toHaveValue("");
+  expect(lost).toBe(1);
+  await page.unroute(SEND);
+  await message(page).press("Enter");
+  expect(await asked(page)).toEqual(["Answer briefly", "Remove the first two seconds"]);
+  expect(await seconds(page)).toBe(22);
+});
+
+test("a refused first message stays in the box, also after a reload", async ({ page }) => {
+  await page.route(SEND, (route) => route.fulfill(refuse));
+  await say(page, "Please polish the opening");
+  await expect(page.getByRole("alert")).toContainText("Your limit is used up.");
+  await expect(message(page)).toHaveValue("Please polish the opening");
+  await page.reload();
+  await expect(message(page)).toHaveValue("Please polish the opening");
+});
+
+test("words written while a message is on its way are kept", async ({ page }) => {
+  await page.route(SEND, async (route) => {
+    await new Promise((done) => setTimeout(done, 700));
+    await route.continue();
+  });
+  await say(page, "Answer briefly");
+  await message(page).pressSequentially(" and louder");
+  await expect(turn(page, "done")).toHaveCount(1);
+  await expect(message(page)).toHaveValue("and louder");
+});
+
+test("sending again stops when the edits cannot be undone or the message is refused", async ({
+  page,
+}) => {
+  await say(page, "Remove the first two seconds");
+  await expect(page.getByRole("button", { name: "Undo this turn" })).toBeVisible();
+  const field = page.getByRole("textbox", { name: "Edit your message" });
+  const again = page.getByRole("button", { name: "Send again" });
+  await page.getByRole("button", { name: "Edit and send again" }).click();
+  await field.fill("Please polish the opening");
+
+  const undo = `**/api/projects/${projectId}/undo`;
+  const inTheWay = { code: "undo_blocked", message: "Later edits are in the way." };
+  await page.route(undo, (route) => route.fulfill({ status: 409, json: { error: inTheWay } }));
+  await again.click();
+  await expect(page.getByText("Later edits are in the way.", { exact: true })).toBeVisible();
+  await expect(field).toHaveValue("Please polish the opening");
+  expect(await asked(page)).toHaveLength(1);
+  await page.unroute(undo);
+
+  await page.route(SEND, (route) => route.fulfill(refuse));
+  await again.click();
+  await expect(page.getByRole("alert")).toContainText("Your limit is used up.");
+  await expect(field).toHaveValue("Please polish the opening");
+  await page.unroute(SEND);
+
+  await again.click();
+  await expect(page.getByText("The opening is tighter")).toBeVisible();
+  await expect(field).toHaveCount(0);
+  expect(await seconds(page)).toBe(23.5);
+});
+
+test("Ctrl+. stops the answer from the message box", async ({ page }) => {
+  await say(page, "Explain it slowly");
+  await expect(turn(page, "running")).toBeVisible();
+  await message(page).press("ControlOrMeta+.");
+  await expect(turn(page, "stopped")).toBeVisible();
+});
+
+test("a chat is deleted only after a question", async ({ page }) => {
+  await say(page, "Answer briefly");
+  await expect(turn(page, "done")).toHaveCount(1);
+  const remove = async () => {
+    await page.getByRole("button", { name: "Past chats" }).click();
+    await page.getByRole("menuitem", { name: "Delete this chat" }).click();
+  };
+  await remove();
+  await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+  await expect(turn(page, "done")).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Past chats" })).toBeFocused();
+  await remove();
+  await page.getByRole("button", { name: "Delete chat" }).click();
+  await expect(turn(page, "done")).toHaveCount(0);
+});
+
+test("after undo the focus is on what says the result", async ({ page }) => {
+  await say(page, "Remove the first two seconds");
+  await page.getByRole("button", { name: "Undo this turn" }).press("Enter");
+  await expect(page.getByRole("heading", { name: "1 change, undone" })).toBeFocused();
 });

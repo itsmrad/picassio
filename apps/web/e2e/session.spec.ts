@@ -29,6 +29,26 @@ test("edits made without a connection survive a return to the tab, and are saved
   expect(await savedTitles(page)).toEqual(["Kept"]);
 });
 
+test("an edit whose answer is lost on the way is sent again, and saved once", async ({ page }) => {
+  await signUp(page);
+  await newProject(page);
+  const sent: string[] = [];
+  await page.route("**/commits", async (route) => {
+    sent.push(route.request().postDataJSON().commitId);
+    if (sent.length > 1) return route.continue();
+    expect((await route.fetch()).ok()).toBe(true);
+    await route.abort();
+  });
+  await addTitle(page, "Kept");
+  await expect(page.getByText("Not saved. No connection")).toBeVisible();
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  expect(sent).toEqual([expect.stringMatching(/./), sent[0]]);
+  expect(await savedTitles(page)).toEqual(["Kept"]);
+  const id = page.url().split("/").pop();
+  const { revision } = await (await page.request.get(`/api/projects/${id}`)).json();
+  expect(revision).toBe(1);
+});
+
 test("the browser's Back button warns before it drops edits", async ({ page }) => {
   await signUp(page);
   await newProject(page);
@@ -50,11 +70,76 @@ test("a session that ends asks to sign in again, and keeps the edits", async ({ 
   await page.context().clearCookies();
   await addTitle(page, "Kept");
   const dialog = page.getByRole("dialog", { name: "Sign in again" });
+  await expect(dialog.getByLabel("Email")).not.toBeEditable();
+  // Long enough for the next try to be seconds away, which signing in must not wait for.
+  await page.waitForTimeout(3500);
   await dialog.getByLabel("Password").fill(PASSWORD);
   await dialog.getByRole("button", { name: "Sign in" }).click();
   await expect(dialog).toBeHidden();
-  await expect(page.getByText("Saved", { exact: true })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible({ timeout: 1500 });
   expect(await savedTitles(page)).toEqual(["Kept"]);
+});
+
+test("another account in another tab does not take the edits away", async ({ page }) => {
+  const email = await signUp(page);
+  await newProject(page);
+  await page.context().clearCookies();
+  const other = `e2e-${crypto.randomUUID()}@example.com`;
+  const joined = await page.request.post("/api/auth/sign-up/email", {
+    data: { email: other, password: PASSWORD, name: "Other" },
+    headers: { origin: new URL(page.url()).origin },
+  });
+  expect(joined.ok()).toBe(true);
+  let saves = 0;
+  page.on("request", (request) => {
+    if (request.url().endsWith("/commits")) saves++;
+  });
+  await addTitle(page, "Kept");
+  const dialog = page.getByRole("dialog", { name: "Sign in again" });
+  await expect(dialog.getByLabel("Email")).toHaveValue(email);
+  // Each try waits longer than the one before: after 0, 0.5, 1.5, and 3.5 seconds.
+  await page.waitForTimeout(3000);
+  expect(saves).toBeLessThanOrEqual(5);
+  await dialog.getByLabel("Password").fill(PASSWORD);
+  await dialog.getByRole("button", { name: "Sign in" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  expect(await savedTitles(page)).toEqual(["Kept"]);
+});
+
+test("an edit refused under another account is kept when its owner is back by then", async ({
+  page,
+}) => {
+  const email = await signUp(page);
+  await newProject(page);
+  const headers = { origin: new URL(page.url()).origin };
+  await page.context().clearCookies();
+  const other = { email: `e2e-${crypto.randomUUID()}@example.com`, password: PASSWORD, name: "O" };
+  await page.request.post("/api/auth/sign-up/email", { data: other, headers });
+  let refused = 0;
+  await page.route("**/commits", async (route) => {
+    const response = await route.fetch();
+    // The owner signs in after the server has refused the edit, and before the page knows.
+    if (response.status() === 404 && !refused++) {
+      const data = { email, password: PASSWORD };
+      await page.request.post("/api/auth/sign-in/email", { data, headers });
+    }
+    await route.fulfill({ response });
+  });
+  await addTitle(page, "Kept");
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  expect(refused).toBe(1);
+  expect(await savedTitles(page)).toEqual(["Kept"]);
+});
+
+test("someone else can sign in after discarding the edits", async ({ page }) => {
+  await signUp(page);
+  await newProject(page);
+  await page.context().clearCookies();
+  await addTitle(page, "Dropped");
+  await page.getByRole("button", { name: "Discard changes and use another account" }).click();
+  await expect(page.getByRole("heading", { name: "Sign in to Picassio" })).toBeVisible();
+  await expect(page.getByLabel("Email")).toBeEditable();
 });
 
 test("the next account in the same tab does not see the last one's projects", async ({ page }) => {

@@ -1,9 +1,10 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { CircleAlert, Trash2, Upload } from "lucide-react";
+import { CircleAlert, Trash2, Upload, X } from "lucide-react";
 import { type DragEvent, useRef, useState } from "react";
-import { clock } from "../chat/words.ts";
+import { clock, dollars } from "../chat/words.ts";
 import { Button } from "../ui/button.tsx";
 import { cx } from "../ui/cx.ts";
+import { Dialog } from "../ui/dialog.tsx";
 import { IconButton } from "../ui/icon-button.tsx";
 import { Input } from "../ui/input.tsx";
 import { Progress } from "../ui/progress.tsx";
@@ -15,18 +16,22 @@ import {
   addExample,
   type Example,
   removeExample,
+  retryExample,
   type Style,
   uploadReference,
   useJob,
 } from "./server.ts";
 
 const MOST = 10;
+/** The server's limit for looking at one video, `MAX_LOOK_USD`. */
+const MOST_USD = 0.1;
 
 /** The videos a style is learned from: adding them, watching the work, and what was found. */
 export function Videos({ style, analyses }: { style: Style; analyses: Map<string, Analysis> }) {
   const queries = useQueryClient();
   const refresh = () => queries.invalidateQueries({ queryKey: ["style", style.id] });
-  const [uploads, setUploads] = useState<Array<{ name: string; sent: number }>>([]);
+  const [uploads, setUploads] = useState<Array<{ name: string; sent: number; stop(): void }>>([]);
+  const [removing, setRemoving] = useState<Example | null>(null);
   const [link, setLink] = useState("");
   const [adding, setAdding] = useState(false);
   const [over, setOver] = useState(false);
@@ -50,14 +55,16 @@ export function Videos({ style, analyses }: { style: Style; analyses: Map<string
     if (videos.length > room) toast(`A style can have ${MOST} videos. The rest were left out.`);
     // One at a time: each may use the whole connection.
     for (const file of videos.slice(0, room)) {
-      const row = { name: file.name, sent: 0 };
+      const stopping = new AbortController();
+      const row = { name: file.name, sent: 0, stop: () => stopping.abort() };
       setUploads((all) => [...all, row]);
       await attempt(async () => {
-        const assetId = await uploadReference(file, (sent) => {
+        const showSent = (sent: number) => {
           row.sent = sent;
           setUploads((all) => [...all]);
-        });
-        await addExample(style.id, { assetId });
+        };
+        const assetId = await uploadReference(file, showSent, stopping.signal);
+        if (assetId) await addExample(style.id, { assetId });
       });
       setUploads((all) => all.filter((u) => u !== row));
     }
@@ -67,13 +74,6 @@ export function Videos({ style, analyses }: { style: Style; analyses: Map<string
     if (await attempt(() => addExample(style.id, { url: link }))) setLink("");
     setAdding(false);
   };
-  const again = (example: Example) =>
-    attempt(async () => {
-      const { sourceUrl, assetId } = example;
-      if (sourceUrl) await addExample(style.id, { url: sourceUrl });
-      else if (assetId) await addExample(style.id, { assetId });
-      await removeExample(style.id, example.id);
-    });
 
   return (
     <section
@@ -94,9 +94,13 @@ export function Videos({ style, analyses }: { style: Style; analyses: Map<string
       <h2 id="videos" className="font-semibold text-lg">
         Videos to learn from
       </h2>
-      <p className="mb-3 max-w-140 text-text-2">
+      <p className="mb-1 max-w-140 text-text-2">
         Add up to {MOST} videos that you made or may use. We measure how they are edited, then
         delete our copy. More videos give surer values.
+      </p>
+      <p className="mb-3 max-w-140 text-text-2">
+        To describe the look, one sheet of small pictures from each video goes to an AI model. This
+        costs up to {dollars(MOST_USD)} a video.
       </p>
       <ul className="flex flex-col">
         {style.examples.map((example) => (
@@ -104,18 +108,21 @@ export function Videos({ style, analyses }: { style: Style; analyses: Map<string
             <Video
               example={example}
               analysis={analyses.get(example.id)}
-              onRemove={() => void attempt(() => removeExample(style.id, example.id))}
-              onAgain={() => void again(example)}
+              onRemove={() => setRemoving(example)}
+              onAgain={() => attempt(() => retryExample(style.id, example.id))}
             />
           </li>
         ))}
         {uploads.map((upload) => (
           <li key={upload.name} className="flex flex-col gap-1.5 border-bg-3 border-t py-3">
             <span className="flex justify-between gap-2">
-              <span className="truncate">{upload.name}</span>
+              <span className="flex-1 truncate">{upload.name}</span>
               <span className="text-sm text-text-2">
                 Uploading {Math.round(upload.sent * 100)}%
               </span>
+              <IconButton size="sm" label={`Stop uploading ${upload.name}`} onClick={upload.stop}>
+                <X aria-hidden />
+              </IconButton>
             </span>
             <Progress value={upload.sent} label={`Uploading ${upload.name}`} />
           </li>
@@ -158,6 +165,26 @@ export function Videos({ style, analyses }: { style: Style; analyses: Map<string
           </form>
         </div>
       )}
+      <Dialog
+        open={removing !== null}
+        onClose={() => setRemoving(null)}
+        title={`Remove "${removing?.name}"?`}
+        description="The style stops following this video. Values you set yourself stay."
+        footer={
+          <>
+            <Button onClick={() => setRemoving(null)}>Keep it</Button>
+            <Button
+              look="danger"
+              onClick={() => {
+                setRemoving(null);
+                void attempt(() => removeExample(style.id, removing!.id));
+              }}
+            >
+              Remove video
+            </Button>
+          </>
+        }
+      />
     </section>
   );
 }
@@ -171,9 +198,10 @@ function Video({
   example: Example;
   analysis: Analysis | undefined;
   onRemove(): void;
-  onAgain(): void;
+  onAgain(): Promise<unknown>;
 }) {
-  const { name, status, error, notes, jobId } = example;
+  const { name, status, error, notes, jobId, costUsd } = example;
+  const [trying, setTrying] = useState(false);
   const working = status === "waiting" || status === "analysing";
   return (
     <div className="flex items-start gap-3">
@@ -182,7 +210,7 @@ function Video({
           <span className="truncate font-medium">{name}</span>
           {analysis && (
             <span className="shrink-0 text-sm text-text-2">
-              {aboutShots(analysis.durationMs, analysis.shots.length)}
+              {aboutShots(analysis.durationMs, analysis.shots.length)}, {dollars(costUsd)}
             </span>
           )}
         </div>
@@ -196,12 +224,21 @@ function Video({
         {status === "failed" && (
           <p role="status" className="flex items-center gap-2 text-sm">
             <CircleAlert aria-hidden className="size-3.5 shrink-0 text-danger" />
-            <span className="flex-1">{error}</span>
-            {(example.sourceUrl || example.assetId) && (
-              <Button size="sm" onClick={onAgain}>
-                Try again
-              </Button>
-            )}
+            <span className="flex-1">
+              {error}
+              {costUsd > 0 && ` It has cost ${dollars(costUsd)}.`}
+            </span>
+            <Button
+              size="sm"
+              busy={trying}
+              onClick={async () => {
+                setTrying(true);
+                await onAgain();
+                setTrying(false);
+              }}
+            >
+              Try again
+            </Button>
           </p>
         )}
         {notes.map((note) => (

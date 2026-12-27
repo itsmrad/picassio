@@ -13,6 +13,8 @@ export const newId = (
     | "op"
     | "run"
     | "tsk"
+    | "key"
+    | "whk"
     | "cht"
     | "msg"
     | "sty"

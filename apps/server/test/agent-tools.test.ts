@@ -306,7 +306,7 @@ test("an edit is refused when the user has just changed the same clip, and can b
     ops: [{ type: "clip.update", clipId: "clip_aaa111", patch: { gainDb: -9 } }],
   });
   const change = { clips: ["aaa"], volume_change_db: -3 };
-  await expect(use("change_clips", change)).rejects.toThrow("user changed the same part");
+  await expect(use("change_clips", change)).rejects.toThrow("changed the project just now");
   await use("change_clips", change);
   expect(track("main")[0]).toMatchObject({ gainDb: -12 });
 });
@@ -325,4 +325,108 @@ test("one group is one undo, with one automatic version before it", async () => 
 test("a wrong name says which names there are", async () => {
   const { use } = await talkingProject();
   await expect(use("arrange", { action: "delete", clips: ["zzz"] })).rejects.toThrow("aaa, bbb");
+});
+
+test("several clips move together, in the order they play", async () => {
+  const { use, track } = await talkingProject();
+  await use("arrange", { action: "split", at: [4, 12] });
+  const starts = () => track("main").map((c) => (c as { inMs: number }).inMs / 1000);
+  expect(starts()).toEqual([0, 4, 8, 12]);
+  const [, second, , fourth] = track("main").map((c) => c.id);
+  await use("arrange", { action: "move", clips: [fourth, second], to_time: 0 });
+  expect(starts()).toEqual([4, 12, 0, 8]);
+  await use("arrange", { action: "move", clips: [fourth, second], to_time: "end" });
+  expect(starts()).toEqual([0, 8, 4, 12]);
+});
+
+test("captions end with the picture they belong to", async () => {
+  const { session, use, track } = await talkingProject();
+  await use("cut", { ranges: [{ from: 15.05, to: "end" }] });
+  await use("captions", { action: "create" });
+  expect(session.durationMs).toBe(15_050);
+  await use("captions", { action: "style", words_at_once: 1 });
+  expect(session.durationMs).toBe(15_050);
+  expect(track("captions").at(-1)).toMatchObject({ durationMs: 550 });
+});
+
+test("a filler word is cut whole, however much of the pause stays", async () => {
+  const { use, spoken } = await talkingProject();
+  await use("clean_up_speech", { fillers: true, pauses_over: 0.5, leave: 1.5, apply: true });
+  expect(spoken()).not.toContain("Um");
+});
+
+test("a short sound repeats, but not thousands of times", async () => {
+  const { session, use, track } = await talkingProject();
+  const { assets } = server.services;
+  const beep = async (name: string, durationMs: number) => {
+    await assets.create({
+      ownerId,
+      projectId: session.options.projectId,
+      kind: "audio",
+      name,
+      status: "ready",
+      source: "upload",
+      mime: "audio/mpeg",
+      durationMs,
+      hasAudio: true,
+    });
+    await session.reload();
+  };
+  await use("arrange", { action: "delete", clips: ["track:music"] });
+  await beep("beep.mp3", 100);
+  await use("add_media", { file: "beep.mp3", how: "sound", loop: true });
+  expect(track("music")).toHaveLength(160);
+  await beep("click.mp3", 10);
+  await expect(use("add_media", { file: "click.mp3", how: "sound", loop: true })).rejects.toThrow(
+    "1600 times",
+  );
+});
+
+test("an impossible edit says what is wrong with it", async () => {
+  const { session, use } = await talkingProject();
+  await expect(use("text", { text: "Hi", color: "red" })).rejects.toThrow("#rrggbb");
+  const lock = { type: "track.update" as const, trackId: "trk_main", patch: { locked: true } };
+  await session.edit("Lock", [Op.parse(lock)]);
+  const refused = use("arrange", { action: "delete", clips: ["aaa"] });
+  await expect(refused).rejects.toMatchObject({ name: "AppError", code: "locked" });
+  const both = use("cut", { keep: [{ from: 0, to: 5 }], ranges: [{ from: 1, to: 2 }] });
+  await expect(both).rejects.toThrow("only one");
+});
+
+test("the answer to a change always says what changed", async () => {
+  const { use } = await talkingProject();
+  expect(await use("change_clips", { clips: ["aaa"], corner_radius: 0.1 })).toContain("corners");
+  expect(await use("project_settings", { name: "Pilaf" })).toContain('was "Rice"');
+});
+
+test("hundreds of cuts are made a part at a time, by the same call again", async () => {
+  const { session, use, spoken, files } = await talkingProject();
+  // 250 times "um rice" in 15 seconds, and one last "um" that should stay.
+  const words = Array.from({ length: 250 }, (_, i) => [
+    { text: "um", startMs: i * 60, endMs: i * 60 + 40 },
+    { text: "rice", startMs: i * 60 + 41, endMs: i * 60 + 59 },
+  ]).flat();
+  words.push({ text: "um", startMs: 15_500, endMs: 15_600 });
+  await server.services.assets.update(files.talk.id, { transcript: { language: "en", words } });
+  await session.reload();
+  const input = { fillers: true, leave: 0, to: 15.2, apply: true };
+  const first = await use("clean_up_speech", input);
+  expect(first).toContain("Cut 200 filler words");
+  const [, left, to] = first.match(/(\d+) more cuts are left.*but to ([\d.]+),/)!;
+  expect(left).toBe("50");
+  const second = await use("clean_up_speech", { ...input, to: Number(to) });
+  expect(second).toContain("Cut 50 filler words");
+  expect(second).not.toContain("are left");
+  expect(spoken()).toBe(`${"rice ".repeat(250)}um`);
+});
+
+test("every clip of a very long video is found at once", async () => {
+  const { session } = await talkingProject();
+  const [first] = session.doc.tracks[0]!.clips;
+  const clips = Array.from({ length: 5000 }, (_, i) => ({ ...first!, id: `clip_${1000 + i}` }));
+  session.doc = { ...session.doc, tracks: [{ ...session.doc.tracks[0]!, clips }] };
+  const started = performance.now();
+  expect(session.pick(["track:main"])).toHaveLength(5000);
+  expect(session.pick(clips.slice(0, 500).map((c) => c.id))).toHaveLength(500);
+  expect(performance.now() - started).toBeLessThan(1000);
 });

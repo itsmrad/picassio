@@ -1,14 +1,8 @@
-import {
-  applyOps,
-  isSourced,
-  type Op,
-  OpError,
-  type ProjectDoc,
-  projectDurationMs,
-} from "@picassio/core";
+import { applyOps, isSourced, type Op, type ProjectDoc, projectDurationMs } from "@picassio/core";
 import type { Asset } from "../assets/service.ts";
 import { AppError } from "../errors.ts";
 import type { Services } from "../services.ts";
+import { orRefuse } from "./draft.ts";
 import { clipRefs, Refs } from "./refs.ts";
 import { type SpokenWord, spokenWords, type Transcripts } from "./speech.ts";
 import { clock, sec, type Time, toMs } from "./time.ts";
@@ -24,6 +18,10 @@ export interface SessionOptions {
   versionName: string;
   /** Collect the edits for review instead of making them. */
   propose?: boolean;
+  /** What undo may take back, newest first. Without it, whatever is newest at that moment. */
+  undoable?: number[];
+  /** The undo was already done, before an interruption. */
+  hasUndone?: boolean;
 }
 
 /**
@@ -45,11 +43,15 @@ export class EditSession {
   readonly made: string[] = [];
   private transcripts: Transcripts = new Map();
   private edited = false;
+  private undoable: number[] | undefined;
+  private outdated = false;
+  private wasRead = false;
   private queue: Promise<unknown> = Promise.resolve();
 
   private constructor(services: Services, options: SessionOptions) {
     this.services = services;
     this.options = options;
+    this.undoable = options.undoable && [...options.undoable];
   }
 
   static async open(services: Services, options: SessionOptions) {
@@ -77,6 +79,28 @@ export class EditSession {
     this.transcripts = new Map(
       this.library.flatMap((a) => (a.transcript ? [[a.id, a.transcript.words]] : [])),
     );
+  }
+
+  /** Reads the newest state for the model, so that it can plan again after a clash. */
+  async readAgain() {
+    await this.reload();
+    this.wasRead = true;
+  }
+
+  /** What a model plans from now on is based on what it has read until now. */
+  nextStep() {
+    if (this.wasRead) this.outdated = false;
+    this.wasRead = false;
+  }
+
+  /** After a clash, the other edits planned on the same old project would hit the wrong place. */
+  refuseIfOutdated() {
+    if (this.outdated) throw changedMeanwhile();
+  }
+
+  /** Someone else's change came before ours, so times the model has in mind may be wrong now. */
+  private noticeOthers(base: number) {
+    if (this.revision > base + 1) this.outdated = true;
   }
 
   /** Tools may be called at the same time, but each must see what the one before it did. */
@@ -162,7 +186,7 @@ export class EditSession {
     if (!this.edited) {
       // Refuse a bad edit before saving a version for it.
       this.tryOut(ops);
-      if (!(await projects.editsInGroup(projectId, ownerId, groupId)).length) {
+      if (!(await this.ownEdits()).length) {
         await projects.saveVersion(projectId, ownerId, versionName.slice(0, 200), true);
       }
       this.edited = true;
@@ -183,25 +207,56 @@ export class EditSession {
     } catch (error) {
       if (error instanceof AppError && error.code === "changed_meanwhile") {
         await this.reload();
-        throw new AppError(
-          409,
-          "changed_meanwhile",
-          "The user changed the same part just now, so this edit was not made. Call read_project, then do it again if it still makes sense.",
-        );
+        this.outdated = true;
+        throw changedMeanwhile();
       }
       throw error;
     }
     if (this.revision === base) return "Nothing changed: it was already like that.";
-    return this.lengthChange(before, label);
+    this.noticeOthers(base);
+    const change = this.lengthChange(before, label);
+    return this.outdated ? `${change} ${OTHERS_CHANGED}` : change;
   }
 
   private tryOut(ops: Op[]) {
-    try {
-      return applyOps(this.doc, ops);
-    } catch (error) {
-      if (error instanceof OpError) throw new AppError(422, error.code, error.message);
-      throw error;
+    return orRefuse(() => applyOps(this.doc, ops));
+  }
+
+  private async ownEdits() {
+    const { projectId, ownerId, groupId } = this.options;
+    const done = await this.services.projects.editsInGroup(projectId, ownerId, groupId);
+    return done.filter((r) => r.kind === "edit");
+  }
+
+  /** Takes back what this session did itself, or else the newest change from before it. */
+  async undo() {
+    const { projects } = this.services;
+    const { projectId, ownerId, groupId, hasUndone } = this.options;
+    if (hasUndone) {
+      throw new AppError(
+        409,
+        "already_undone",
+        "You already undid it for this message, before you were interrupted. Do not undo again.",
+      );
     }
+    this.undoable ??= await projects.undoable(projectId, ownerId);
+    const revision = (await this.ownEdits()).at(-1)?.revision ?? this.undoable.shift();
+    if (!revision) throw new AppError(409, "nothing_to_undo", "There is nothing to undo.");
+    const base = this.revision;
+    try {
+      this.revision = (await projects.undo(projectId, ownerId, { revision, by: groupId })).revision;
+    } catch (error) {
+      // The next one on the list is an older change, which nobody asked to undo.
+      this.undoable = [];
+      if (!(error instanceof AppError) || error.code !== "nothing_to_undo") throw error;
+      throw new AppError(
+        409,
+        "already_undone",
+        "The user has already undone this change. Do not undo anything else. Tell them.",
+      );
+    }
+    this.noticeOthers(base);
+    await this.reload();
   }
 
   private lengthChange(before: number, label: string) {
@@ -232,6 +287,19 @@ export class EditSession {
       if (ref.startsWith("track:")) return this.track(ref.slice(6)).clips.map((c) => c.id);
       return [this.clips.find(ref)];
     });
-    return [...new Set(chosen)].map((id) => this.clip(id));
+    const all = new Map(
+      this.doc.tracks.flatMap((track) => track.clips.map((clip) => [clip.id, { clip, track }])),
+    );
+    return [...new Set(chosen)].map((id) => all.get(id)!);
   }
 }
+
+const OTHERS_CHANGED =
+  "The user or another answer also changed the project just now. Call read_project before the next edit, because times may have moved.";
+
+const changedMeanwhile = () =>
+  new AppError(
+    409,
+    "changed_meanwhile",
+    "The user or another answer changed the project just now, so this edit was not made. Call read_project, then plan the edits again with the new times.",
+  );

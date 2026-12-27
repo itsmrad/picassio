@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useLocation } from "wouter";
 import { ApiError } from "../lib/api.ts";
 import { Button } from "../ui/button.tsx";
+import { cx } from "../ui/cx.ts";
 import { Dialog } from "../ui/dialog.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
 import { IconButton } from "../ui/icon-button.tsx";
@@ -11,7 +12,7 @@ import { Input } from "../ui/input.tsx";
 import { toast } from "../ui/toast.tsx";
 import { FieldRow } from "./field-row.tsx";
 import { SECTIONS } from "./fields.ts";
-import { CaptionSample, CutStrip, styleStrip } from "./samples.tsx";
+import { CaptionSample, CutStrip, shapeOf, styleStrip } from "./samples.tsx";
 import {
   type Change,
   changeStyle,
@@ -126,6 +127,9 @@ function Measured({
 }) {
   const { data: fields = [] } = useFieldList();
   const { values } = style;
+  // Beside a wide picture there is no room for the values.
+  const [width, height] = shapeOf(values);
+  const stacked = width >= height;
   const known = fields.filter((f) => f.key in values);
   if (!known.length) return null;
   return (
@@ -142,9 +146,11 @@ function Measured({
                 <span className="text-sm text-text-2">Thirty seconds in this style</span>
               </div>
             )}
-            <div className="flex items-start gap-6 max-md:flex-col">
+            <div
+              className={cx("flex items-start gap-6 max-md:flex-col", stacked && "flex-col gap-3")}
+            >
               {title === "Captions" && <CaptionSample values={values} />}
-              <ul className="min-w-0 flex-1 divide-y divide-bg-3">
+              <ul className="w-full min-w-0 flex-1 divide-y divide-bg-3">
                 {rows.map((field) => (
                   <FieldRow
                     key={field.key}

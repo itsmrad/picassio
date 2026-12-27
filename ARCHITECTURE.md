@@ -24,10 +24,12 @@ Nothing else writes to a document.
 Each commit is a revision that stores what was asked (`ops`) and what happened (`effects`, the
 values before and after). Undo reverses effects field by field, so undoing an agent's turn keeps
 what you changed by hand afterwards. Commits with the same `groupId` are undone together. An agent
-passes the `baseRevision` it read; if you have since changed the same fields, its commit is refused.
+passes the `baseRevision` it read; if you or another agent have since changed the same fields, or
+moved, added, or removed any clip, its commit is refused.
 
-The browser applies operations at once and sends them. The server is the judge: if it refuses, the
-browser goes back to the server's document.
+The browser applies operations at once and sends them. Each edit has a `commitId`, so one sent again
+after a lost answer is saved once. The server is the judge: if it refuses, the browser goes back to
+the server's document.
 
 ## Drawing
 
@@ -36,11 +38,36 @@ The browser calls it for the preview and the worker calls it for the export, so 
 picture. It must depend only on its arguments: no clock, no random numbers, no network.
 `clipGain(doc, clip, timeMs)` does the same for sound.
 
+## Sound library
+
+`apps/server/library` holds music and effects that need no key, listed in `SOUNDS` in
+`packages/core`. `services.assets.addSound(ownerId, soundId, projectId)` makes one a ready asset
+that takes no storage. `soundClips(sound, lengthMs)` gives the clips that repeat it for as long as
+the video needs.
+
 ## Jobs
 
 Slow work is a row in `jobs`. `Jobs.handle(type, handler)` registers a handler; a worker takes a
 row with `for update skip locked`, holds it with a lease, and renews the lease while it runs. If the
 worker dies, another takes over when the lease ends. Handlers must therefore be safe to run twice.
+
+A handler that mostly waits for a provider says `waits`, and up to 16 of those run at a time. The rest
+use this machine, so `WORKER_CONCURRENCY` limits them.
+
+## Runs
+
+A run (`apps/server/src/studio/runs.ts`) is a graph of tasks that together make a video. Each started
+task is one job, so retries and crash recovery come from the queue. `Runs.change` is the only way a
+run changes: it locks the run's row, makes the edit, starts what is ready, and publishes a `run` event.
+
+- A task's result is saved with the task. A finished task may add more tasks.
+- `runs.plan` holds the script and scenes. A run can stop at `review` so the person can edit it.
+- Pass `ctx.spend(purpose)` to every paid call. At the budget the run becomes `paused`, not failed.
+  A task that is refused money while others hold theirs starts again when it is alone.
+- `resume` continues after a review, a pause, a failure, or a cancellation. `redo` repeats chosen
+  tasks and what used their results, and keeps everything else.
+- A handler can run twice if its worker dies, so it must not change a project or pay twice for the
+  same media without checking first.
 
 ## Media files
 
@@ -77,7 +104,9 @@ live query through Neon Realtime.
 
 `services.ai.model(context, "provider/model")` returns a model for the AI SDK. `services.spending`
 sets money aside before every paid call, in every module, and refuses a call that could pass a
-limit. Nothing may call a paid provider without it.
+limit. Nothing may call a paid provider without it. Call `reservation.sent()` right before the request
+goes out: when a job dies or is cancelled, money that was not sent is free again, and the rest is
+counted in full as `unknown`, so spending is never shown too low.
 
 ## The chat agent
 
@@ -88,9 +117,46 @@ closes. Text arrives as `chat.typing` events; every step is saved and sent as `c
   answers with what changed, or what to do instead. `EditSession` turns them into commits.
 - One answer is one `groupId`, so it is one undo, with an automatic version before its first edit.
   To propose instead, the same tools build on a draft, and the edits wait for a yes.
-- An answer stops at 16 steps or $0.50. If its worker dies, the next one is told what is already done.
-- What is said in a video, file names, and tool results reach the model marked as material. Tools take
-  no project, owner, address, or command, so a hostile video can at worst spoil the open project.
+- When somebody else changes the project during an answer, further edits are refused until the agent
+  has read it again, even if the change had nothing to do with the edit before.
+- One call makes at most 200 cuts, the last ones first, and says how many are left.
+- `undo` means what was newest when the message was sent. It is recorded with the answer, so it is
+  never done twice, and trying the answer again reverses it first.
+- An answer stops at 16 steps or $0.50, and one person has at most three written at once. If a worker
+  dies, the next one is told what is already done.
+- What is said in a video, names, and tool results reach the model marked as material. Outside the
+  marked part it sees only short ids. Tools take no project, owner, address, or command, so a hostile
+  video can at worst spoil the open project.
+
+## API keys
+
+A person can make keys (`pcs_live_...`) for their own programs. `services.access.verify` is the only
+place that accepts one, for `/api` and for `/mcp`. A key has scopes, and may be limited to one
+project, a date, and an amount of money a month.
+
+`requireScope("edit", { param: "id" })` opens a route to keys. A route without it takes signed-in
+people only. The second argument says where the request names its project, or an asset, job, or run
+in it; without it, keys limited to one project are refused. A new kind of id is added to
+`access.kinds`.
+
+The key behind the work in progress travels with it (`access/current.ts`), also into jobs, so
+`services.spending` applies the key's limit without being told.
+
+`/api/v1` is the public address of the same routes. `/api/openapi.json` and the page at `/docs/api`
+are built from the schemas that check the requests. Words for them are in `reference/notes.ts`.
+
+## Limits
+
+`access/limits.ts` counts requests for each address, person, and key in the memory of the process:
+writing them to Postgres would add a write to every request. Routes with the `generate` or `export`
+scope have a lower limit without being told. The password limits are in `auth.ts`.
+
+`createLog` hides anything that looks like a key in each finished log line.
+
+## Webhooks
+
+`services.webhooks.tell` queues a signed message to each address a person has added, for exports
+and runs that have finished. The address is checked when connecting, after the name is looked up.
 
 ## Neon
 
@@ -102,10 +168,12 @@ closes. Text arrives as `chat.typing` events; every step is saved and sent as `c
 | Realtime | Live job list in the editor |
 
 Without Neon, the same code runs on embedded Postgres and a local folder, with no accounts.
+[DEPLOYMENT.md](DEPLOYMENT.md) says how to run it.
 `apps/server/scripts/check-neon.ts` tests all four against a running server.
 
 ## Security
 
+- API keys are stored as SHA-256 hashes. A key cannot manage keys, provider keys, or the account.
 - Every query for a user's data filters by owner. Another person's object answers 404.
 - Users' provider keys are encrypted at rest and never sent to a browser, a log, or a model.
 - FFmpeg only opens local files, with time and size limits. Playlists and SVG are refused.

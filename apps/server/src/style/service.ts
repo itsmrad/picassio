@@ -4,18 +4,19 @@ import { mkdir, mkdtemp, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { newId } from "@picassio/core";
-import { and, asc, count, desc, eq, isNotNull, ne, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, ne, or, sql, sum } from "drizzle-orm";
 import type { Logger } from "pino";
 import type { Ai } from "../ai/ai.ts";
 import type { Assets } from "../assets/service.ts";
 import type { Database, Tx } from "../db/client.ts";
-import { assets as assetTable, styleExamples, styles } from "../db/schema.ts";
+import { assets as assetTable, styleExamples, styles, usage } from "../db/schema.ts";
 import type { Config } from "../env.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { Events } from "../events.ts";
-import { type JobContext, type Jobs, PermanentError } from "../jobs/queue.ts";
+import { type Job, type JobContext, type Jobs, PermanentError } from "../jobs/queue.ts";
 import type { Ffmpeg } from "../media/ffmpeg.ts";
 import type { Storage } from "../storage.ts";
+import { storable } from "../text.ts";
 import { ANALYSER_VERSION, type Analysis, analyse } from "./analyse.ts";
 import { combine } from "./combine.ts";
 import { FIELD_KEYS, FIELDS, type FieldKey, type Measures, type StyleValues } from "./fields.ts";
@@ -27,6 +28,9 @@ export type Style = typeof styles.$inferSelect;
 export type Example = typeof styleExamples.$inferSelect;
 
 export const MAX_EXAMPLES = 10;
+/** The most that describing one video may cost, however often it is tried. */
+const MAX_LOOK_USD = 0.1;
+const UNREADABLE = "We could not read this video. Try it again, or use another one.";
 
 interface Needs {
   config: Config;
@@ -53,6 +57,7 @@ export function effective(style: Pick<Style, "measured" | "chosen">): StyleValue
 /** Styles and the videos they were learned from. */
 export class Styles {
   private readonly needs: Needs;
+  private readonly measuring = new Map<string, Promise<Analysis>>();
 
   constructor(needs: Needs) {
     this.needs = needs;
@@ -63,7 +68,9 @@ export class Styles {
   }
 
   registerJobs() {
-    this.needs.jobs.handle("style.example", (context) => this.runExample(context));
+    this.needs.jobs.handle("style.example", (context) => this.runExample(context), {
+      stopped: (job) => this.stopExample(job),
+    });
   }
 
   list(ownerId: string) {
@@ -168,6 +175,19 @@ export class Styles {
       .orderBy(asc(styleExamples.createdAt));
   }
 
+  /** What looking at each example has cost so far. */
+  async withCosts(examples: Example[]): Promise<Array<Example & { costUsd: number }>> {
+    if (!examples.length) return [];
+    const ids = examples.map((e) => e.id);
+    const rows = await this.db
+      .select({ id: usage.runId, usd: sum(usage.costUsd).mapWith(Number) })
+      .from(usage)
+      .where(inArray(usage.runId, ids))
+      .groupBy(usage.runId);
+    const costs = new Map(rows.map(({ id, usd }) => [id, usd]));
+    return examples.map((e) => ({ ...e, costUsd: costs.get(e.id) ?? 0 }));
+  }
+
   async example(styleId: string, exampleId: string, ownerId: string): Promise<Example> {
     const [example] = await this.db
       .select()
@@ -207,7 +227,7 @@ export class Styles {
       kind: from.sourceUrl ? "link" : "upload",
       url: from.sourceUrl ?? undefined,
     });
-    const example = await this.db.transaction(async (tx) => {
+    return this.db.transaction(async (tx) => {
       await tx.select({ id: styles.id }).from(styles).where(eq(styles.id, styleId)).for("update");
       const [{ have }] = (await tx
         .select({ have: count() })
@@ -220,22 +240,45 @@ export class Styles {
           `A style can have ${MAX_EXAMPLES} videos. Remove one first.`,
         );
       }
+      // Together with its job, because an example without one would wait for ever.
+      const id = newId("exm");
+      const job = await this.needs.jobs.enqueue(
+        { type: "style.example", ownerId, payload: { exampleId: id } },
+        tx,
+      );
       const [row] = await tx
         .insert(styleExamples)
         .values({
-          ...{ id: newId("exm"), ownerId, styleId, keep: input.keep, status: "waiting" },
+          ...{ id, ownerId, styleId, jobId: job.id, keep: input.keep, status: "waiting" },
           ...from,
         })
         .returning();
       return row!;
     });
-    const job = await this.needs.jobs.enqueue({
-      type: "style.example",
-      ownerId,
-      payload: { exampleId: example.id },
-      idempotencyKey: example.id,
+  }
+
+  /** Watches a video again that could not be read. */
+  async retryExample(styleId: string, exampleId: string, ownerId: string): Promise<Example> {
+    await this.example(styleId, exampleId, ownerId);
+    return this.db.transaction(async (tx) => {
+      const failed = and(eq(styleExamples.id, exampleId), eq(styleExamples.status, "failed"));
+      const [waiting] = await tx
+        .update(styleExamples)
+        .set({ status: "waiting", error: null })
+        .where(failed)
+        .returning();
+      if (!waiting) throw new AppError(409, "not_failed", "This video did not fail.");
+      const job = await this.needs.jobs.enqueue(
+        { type: "style.example", ownerId, payload: { exampleId } },
+        tx,
+      );
+      const [row] = await tx
+        .update(styleExamples)
+        .set({ jobId: job.id })
+        .where(eq(styleExamples.id, exampleId))
+        .returning();
+      return row!;
     });
-    return (await this.setExample(example.id, { jobId: job.id })) ?? example;
   }
 
   async removeExample(styleId: string, exampleId: string, ownerId: string) {
@@ -263,7 +306,7 @@ export class Styles {
           measures: sql<Measures>`${styleExamples.analysis}->'measures'`,
         })
         .from(styleExamples)
-        .where(and(eq(styleExamples.styleId, styleId), isNotNull(styleExamples.analysis)))
+        .where(and(eq(styleExamples.styleId, styleId), eq(styleExamples.status, "ready")))
         .orderBy(asc(styleExamples.createdAt));
       return { measured: combine(ready) };
     });
@@ -295,11 +338,12 @@ export class Styles {
       progress(0.02, example.sourceUrl ? "Fetching the video" : "Watching the video");
       const video = await this.openVideo(example, work, signal);
       const fileHash = await hashFile(video.path);
-      const analysis =
-        (await this.measuredBefore(job.ownerId, fileHash)) ??
-        (await this.measure(video.path, job.ownerId, job.id, signal, (fraction) =>
+      // Saved at once, so that a failure later on does not pay for measuring again.
+      const analysis = await this.measureOnce(example, fileHash, () =>
+        this.measure(video.path, example, signal, (fraction) =>
           progress(0.1 + 0.85 * fraction, "Watching the video"),
-        ));
+        ),
+      );
       const assetId = example.keep ? await this.keepVideo(example, video) : example.assetId;
       const saved = await this.setExample(exampleId, {
         ...{ status: "ready", name: video.name, fileHash, analysis, assetId },
@@ -309,18 +353,10 @@ export class Styles {
       await this.discardUnused(assetId, job.ownerId);
       return { exampleId, styleId: example.styleId };
     } catch (error) {
-      const cancelled = signal.aborted && signal.reason === "cancelled";
-      if (signal.aborted && !cancelled) throw error;
-      if (cancelled || error instanceof PermanentError || job.attempts >= job.maxAttempts) {
+      if (!signal.aborted && (error instanceof PermanentError || job.attempts >= job.maxAttempts)) {
         log.warn({ err: error, exampleId }, "style example failed");
-        await this.setExample(exampleId, {
-          status: "failed",
-          error: cancelled
-            ? "Stopped."
-            : error instanceof PermanentError
-              ? error.message
-              : "We could not read this video. Try it again, or use another one.",
-        });
+        const message = error instanceof PermanentError ? error.message : UNREADABLE;
+        await this.setExample(exampleId, { status: "failed", error: message });
       }
       throw error;
     } finally {
@@ -328,10 +364,52 @@ export class Styles {
     }
   }
 
+  /** Runs when the job ended without finishing, also when it never started. */
+  private async stopExample({ payload, ownerId, status }: Job) {
+    const error = status === "cancelled" ? "Stopped." : UNREADABLE;
+    await this.db
+      .update(styleExamples)
+      .set({ status: "failed", error })
+      .where(
+        and(
+          eq(styleExamples.id, (payload as { exampleId: string }).exampleId),
+          eq(styleExamples.ownerId, ownerId),
+          inArray(styleExamples.status, ["waiting", "analysing"]),
+        ),
+      );
+  }
+
+  /**
+   * Looks at the same video only once, also when it was added twice at the same moment.
+   * shortcut: only within one server process, until several workers often get the same file.
+   */
+  private async measureOnce(
+    { id, ownerId }: Example,
+    fileHash: string,
+    measure: () => Promise<Analysis>,
+  ): Promise<Analysis> {
+    const key = `${ownerId} ${fileHash}`;
+    for (let same = this.measuring.get(key); same; same = this.measuring.get(key)) {
+      await same.catch(() => {});
+    }
+    const work = (async () => {
+      const analysis = (await this.measuredBefore(ownerId, fileHash)) ?? storable(await measure());
+      await this.setExample(id, { fileHash, analysis });
+      return analysis;
+    })();
+    this.measuring.set(key, work);
+    try {
+      return await work;
+    } finally {
+      this.measuring.delete(key);
+    }
+  }
+
   private async openVideo(example: Example, work: string, signal: AbortSignal) {
     const { config, assets, storage } = this.needs;
-    if (!example.assetId) {
-      if (!example.sourceUrl) throw new PermanentError("The video is gone. Add it again.");
+    const asset = example.assetId ? await assets.get(example.assetId, example.ownerId) : null;
+    // A linked video has no file of its own until it is stored, which can fail halfway.
+    if (example.sourceUrl && !asset?.files.original) {
       const { path, title } = await importLink(readLink(example.sourceUrl), {
         program: config.YTDLP_PATH,
         ffmpeg: config.FFMPEG_PATH,
@@ -341,7 +419,7 @@ export class Styles {
       });
       return { path, name: title };
     }
-    const asset = await assets.get(example.assetId, example.ownerId);
+    if (!asset) throw new PermanentError("The video is gone. Add it again.");
     const uploaded = assets.uploadPath(asset.id);
     if (await stat(uploaded).catch(() => null)) return { path: uploaded, name: asset.name };
     if (!asset.files.original) throw new PermanentError("The video is gone. Add it again.");
@@ -359,6 +437,8 @@ export class Styles {
           eq(styleExamples.ownerId, ownerId),
           eq(styleExamples.fileHash, fileHash),
           sql`(${styleExamples.analysis}->>'version')::int = ${ANALYSER_VERSION}`,
+          // Without the look, it is worth trying again.
+          sql`(${styleExamples.analysis}->>'looked')::boolean`,
         ),
       )
       .limit(1);
@@ -367,18 +447,17 @@ export class Styles {
 
   private measure(
     path: string,
-    ownerId: string,
-    runId: string,
+    { id: runId, ownerId }: Example,
     signal: AbortSignal,
     progress: (fraction: number) => void,
   ): Promise<Analysis> {
     const { ffmpeg, ai } = this.needs;
+    const context = { ownerId, purpose: "style", runId, runLimitUsd: MAX_LOOK_USD };
     return analyse(path, {
       ffmpeg,
       signal,
       progress,
-      look: (sheet, about) =>
-        readLook(ai, { ownerId, purpose: "style", runId, runLimitUsd: 0.1 }, sheet, about, signal),
+      look: (sheet, about) => readLook(ai, context, sheet, about, signal),
     });
   }
 
@@ -389,12 +468,18 @@ export class Styles {
     if (existing?.files.original) return existing.id;
     const asset =
       existing ??
-      (await assets.create({
-        ownerId: example.ownerId,
-        ...{ kind: "video", name: video.name, status: "processing", source: "reference" },
-        mime: "video/mp4",
-        sizeBytes: (await stat(video.path)).size,
-      }));
+      (await assets
+        .createIfItFits({
+          ownerId: example.ownerId,
+          ...{ kind: "video", name: video.name, status: "processing", source: "reference" },
+          mime: "video/mp4",
+          sizeBytes: (await stat(video.path)).size,
+        })
+        .catch((error) => {
+          throw error instanceof AppError ? new PermanentError(error.message) : error;
+        }));
+    // Known before anything is stored, so that a failure cannot leave it behind.
+    await this.setExample(example.id, { assetId: asset.id });
     const original = `assets/${asset.id}/original`;
     await storage.putFile(original, video.path, asset.mime);
     await assets.update(asset.id, { status: "ready", files: { original } });

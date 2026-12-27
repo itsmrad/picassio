@@ -1,13 +1,4 @@
-import {
-  APICallError,
-  InvalidToolInputError,
-  isStepCount,
-  type ModelMessage,
-  NoSuchToolError,
-  streamText,
-  type ToolSet,
-  tool,
-} from "ai";
+import { APICallError, isStepCount, type ModelMessage, streamText, type ToolSet, tool } from "ai";
 import type { ChatPart } from "../db/schema.ts";
 import { AppError } from "../errors.ts";
 import { type JobContext, PermanentError } from "../jobs/queue.ts";
@@ -43,15 +34,17 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
 
   try {
     const [request, ...older] = (await chats.before(message, HISTORY)).reverse();
+    // A worker that died left this answer half done. What it did is in the project's history.
+    const done = await projects.editsInGroup(chat.projectId, job.ownerId, message.groupId!);
     const session = await EditSession.open(services, {
       ownerId: job.ownerId,
       projectId: chat.projectId,
       groupId: message.groupId!,
       versionName: `Before "${textOf(request!).slice(0, 60)}"`,
       propose: message.mode === "propose",
+      undoable: job.payload.undoable as number[],
+      hasUndone: done.some((r) => r.kind === "undo"),
     });
-    // A worker that died left this answer half done. What it changed is in the project's history.
-    const done = await projects.editsInGroup(chat.projectId, job.ownerId, message.groupId!);
     await answer.start();
     const messages = turnMessages(
       session,
@@ -119,7 +112,10 @@ async function converse(
     abortSignal: signal,
     timeout: { chunkMs: 120_000 },
     // Reads everything up to the newest message from the cache in the next step.
-    prepareStep: ({ messages: current }) => ({ messages: markLast(current) }),
+    prepareStep: ({ messages: current }) => {
+      session.nextStep();
+      return { messages: markLast(current) };
+    },
     onError: () => {},
   });
   const titles = new Map(list.map((t) => [t.name, t.title]));
@@ -161,7 +157,7 @@ async function converse(
   return finish === "tool-calls" && steps >= MAX_STEPS ? "steps" : undefined;
 }
 
-function asSdkTool({ description, input, run }: AgentTool, session: EditSession) {
+function asSdkTool({ description, input, does, run }: AgentTool, session: EditSession) {
   return tool({
     description,
     inputSchema: input,
@@ -169,6 +165,7 @@ function asSdkTool({ description, input, run }: AgentTool, session: EditSession)
       session.inTurn(async () => {
         abortSignal?.throwIfAborted();
         try {
+          if (does === "edit") session.refuseIfOutdated();
           const before = session.made.length;
           const result = await run(session, args, abortSignal);
           const made = session.made.slice(before).join("; ");
@@ -217,8 +214,12 @@ const markLast = (messages: ModelMessage[]): ModelMessage[] =>
 /** What went wrong, in words for the person in the chat. */
 function explain(error: unknown): { code: string; message: string } {
   if (error instanceof AppError) return error;
-  if (InvalidToolInputError.isInstance(error) || NoSuchToolError.isInstance(error)) {
-    return { code: "bad_call", message: error.message.slice(0, 600) };
+  // The SDK tells the model what was wrong with a call, and gives us only that text.
+  if (typeof error === "string") {
+    return {
+      code: "bad_call",
+      message: "This step was asked for in a way that does not work, so it changed nothing.",
+    };
   }
   const cause = causeOf(error);
   if (!APICallError.isInstance(cause)) {

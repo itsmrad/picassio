@@ -1,5 +1,6 @@
 import type { TranscriptWord } from "../../db/schema.ts";
 import { type Ffmpeg, FROM_ZERO } from "../../media/ffmpeg.ts";
+import { breathe } from "./breathe.ts";
 import { clamp, mean, median, quantile } from "./numbers.ts";
 
 /** Speech rhythm, music tempo, and levels. */
@@ -29,6 +30,8 @@ export interface SoundStats {
     on: boolean;
     sure: number;
     bpm: number | null;
+    /** 0 when another tempo fits as well, 1 when none comes close. */
+    bpmSure: number;
     /** How regular the beat is, 0 to 1. */
     beat: number;
     underVoiceDb: number | null;
@@ -51,8 +54,8 @@ export async function readSound(
     ffmpeg.loudness(path, { signal }),
   ]);
   const curve = levels(samples);
-  const onsets = onsetCurve(samples);
-  const tempo = findTempo(onsets);
+  const onsets = await onsetCurve(samples);
+  const tempo = await findTempo(onsets);
   const ranges = words ? joinWords(words) : guessSpeech(samples);
   const totalMs = (samples.length / RATE) * 1000;
   const speech = describeSpeech(ranges, words, totalMs);
@@ -173,7 +176,7 @@ function describeSpeech(
 function describeMusic(
   curve: Float64Array,
   speech: Range[],
-  tempo: { bpm: number; strength: number } | null,
+  tempo: Tempo | null,
   totalMs: number,
 ): SoundStats["music"] {
   const slice = (from: number, to: number) =>
@@ -190,7 +193,7 @@ function describeMusic(
   // Something steady keeps sounding between the words.
   const sounding = bed !== null && bed > -52;
   const on = sounding && (beat > 0.12 || quantile(between, 0.2) > -50);
-  const result = { on, sure: on ? 0.5 + beat / 2 : 0.6, beat };
+  const result = { on, sure: on ? 0.5 + beat / 2 : 0.6, beat, bpmSure: tempo?.sure ?? 0 };
   if (!on) return { ...result, bpm: null, underVoiceDb: null, duckDb: null };
 
   // Short pauses end before lowered music comes back up; long ones show its full level.
@@ -210,7 +213,7 @@ function describeMusic(
 }
 
 /** How strongly new sound starts in each short window. Drums count most, voices least. */
-export function onsetCurve(samples: Float32Array): Float32Array {
+export async function onsetCurve(samples: Float32Array): Promise<Float32Array> {
   const frames = Math.max(0, Math.floor((samples.length - WINDOW) / HOP));
   const out = new Float32Array(frames);
   const bins = WINDOW / 2;
@@ -219,6 +222,7 @@ export function onsetCurve(samples: Float32Array): Float32Array {
   let now = new Float32Array(bins);
   const hz = RATE / WINDOW;
   for (let f = 0; f < frames; f++) {
+    await breathe();
     for (let i = 0; i < WINDOW; i++) {
       re[i] = samples[f * HOP + i]! * (0.5 - 0.5 * Math.cos((2 * Math.PI * i) / WINDOW));
       im[i] = 0;
@@ -275,7 +279,15 @@ function localPeaks(curve: Float32Array): number[] {
   return peaks;
 }
 
-export function findTempo(onsets: Float32Array): { bpm: number; strength: number } | null {
+export interface Tempo {
+  bpm: number;
+  /** How regular the beat is. */
+  strength: number;
+  /** 1: nothing else fits. 0: another tempo fits as well. Half and double count as the same. */
+  sure: number;
+}
+
+export async function findTempo(onsets: Float32Array): Promise<Tempo | null> {
   if (onsets.length < 400) return null;
   const perSecond = RATE / HOP;
   // Taking away the local average leaves the beats, not the loud passages.
@@ -287,28 +299,39 @@ export function findTempo(onsets: Float32Array): { bpm: number; strength: number
     total += (onsets[i + reach] ?? 0) - (onsets[i - reach - 1] ?? 0);
     flat[i] = onsets[i]! - total / (2 * reach + 1);
   }
-  const longest = Math.min(Math.round(perSecond * 7), Math.floor(flat.length / 2));
+  // Beats fall between two windows. A little blur lets them meet all the same.
+  const soft = flat.map((v, i) => v + 0.6 * ((flat[i - 1] ?? 0) + (flat[i + 1] ?? 0)));
+  const longest = Math.min(Math.round(perSecond * 7), Math.floor(soft.length / 2));
   const echo = new Float64Array(longest + 2);
   for (let lag = 0; lag < echo.length; lag++) {
-    for (let i = 0; i + lag < flat.length; i++) echo[lag]! += flat[i]! * flat[i + lag]!;
-    echo[lag]! /= flat.length - lag;
+    await breathe();
+    for (let i = 0; i + lag < soft.length; i++) echo[lag]! += soft[i]! * soft[i + lag]!;
+    echo[lag]! /= soft.length - lag;
   }
   if (echo[0]! <= 0) return null;
   const at = (lag: number) => {
     const low = Math.floor(lag);
-    return echo[low]! + (echo[low + 1]! - echo[low]!) * (lag - low);
+    return (echo[low]! + (echo[low + 1]! - echo[low]!) * (lag - low)) / echo[0]!;
   };
-  let best = { bpm: 0, score: Number.NEGATIVE_INFINITY, strength: 0 };
+  const tempos: Array<{ bpm: number; score: number; strength: number }> = [];
   for (let bpm = 60; bpm <= 190; bpm += 0.25) {
     const period = (60 / bpm) * perSecond;
     const echoes: number[] = [];
     for (let k = 1; k * period < longest && k <= 8; k++) echoes.push(at(k * period));
-    const strength = mean(echoes) / echo[0]!;
-    // Half and double tempo fit almost as well; most people tap near 105.
-    const score = strength * Math.exp(-0.5 * (Math.log2(bpm / 105) / 0.6) ** 2);
-    if (score > best.score) best = { bpm, score, strength };
+    const strength = mean(echoes);
+    // Music also moves on half beats. A tempo that only fits every third beat has nothing there.
+    const fit = Math.max(0, strength + 0.35 * at(period / 2));
+    // Half and double tempo fit almost as well; most people tap near 110.
+    const score = fit * Math.exp(-0.5 * (Math.log2(bpm / 110) / 0.6) ** 2);
+    tempos.push({ bpm, score, strength });
   }
-  return { bpm: best.bpm, strength: best.strength };
+  const best = tempos.reduce((a, b) => (b.score > a.score ? b : a));
+  const others = tempos.filter(({ bpm }) =>
+    [0.5, 1, 2].every((times) => Math.abs(bpm / best.bpm / times - 1) > 0.04),
+  );
+  const second = Math.max(0, ...others.map((t) => t.score));
+  const sure = best.score > 0 ? clamp((1 - second / best.score) * 3) : 0;
+  return { bpm: best.bpm, strength: best.strength, sure };
 }
 
 /** Finds the beat in the seconds around a moment, so a slightly wrong tempo does not add up. */

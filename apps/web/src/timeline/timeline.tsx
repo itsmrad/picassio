@@ -1,4 +1,432 @@
-/** Replaced by its own branch. */
+import { type ProjectDoc, projectDurationMs } from "@picassio/core";
+import { ChevronDown } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { playback } from "../editor/playback.ts";
+import { useEditor, useEditorStore } from "../editor/store.ts";
+import { ContextMenu } from "../ui/context-menu.tsx";
+import { useShortcut } from "../ui/shortcuts.ts";
+import { clipMenu } from "./clip-menu.ts";
+import { cancelDrag, rowTops, startDrag } from "./drag.ts";
+import { useDrop } from "./drop.ts";
+import { TrackHeader } from "./header.tsx";
+import { endKeyMode, gridKey, keepFocus, shortcuts } from "./keys.ts";
+import { Lane } from "./lane.tsx";
+import { Markers } from "./markers.tsx";
+import { Ruler } from "./ruler.tsx";
+import "./timeline.css";
+import { Toolbar } from "./toolbar.tsx";
+import {
+  contentWidth,
+  HEADER_PX,
+  MARKERS_PX,
+  ROW_GAP_PX,
+  RULER_PX,
+  rowHeight,
+  rowsOf,
+  TOP_PX,
+  timecode,
+  useView,
+  view,
+  zoomTo,
+  zoomToFit,
+} from "./view.ts";
+
+/** Clips are drawn for this many screens at a time, so most scrolling draws nothing new. */
+const SCREENS_BEFORE = 1;
+const SCREENS_AFTER = 1.5;
+
+/** Where to draw, in steps of half a screen. */
+function useNearby() {
+  const step = useView((s) => Math.floor(s.scrollLeft / (s.width / 2)));
+  const width = useView((s) => s.width);
+  const pxPerMs = useView((s) => s.pxPerMs);
+  const left = (step * width) / 2;
+  return {
+    fromMs: Math.max(0, left - width * SCREENS_BEFORE) / pxPerMs,
+    toMs: (left + width * (1 + SCREENS_AFTER)) / pxPerMs,
+  };
+}
+
 export function Timeline() {
+  const editor = useEditorStore();
+  const doc = useEditor((s) => s.doc);
+  const selection = useEditor((s) => s.selection);
+  const selected = useMemo(() => new Set(selection), [selection]);
+  const pxPerMs = useView((s) => s.pxPerMs);
+  const viewWidth = useView((s) => s.width);
+  const { fromMs, toMs } = useNearby();
+  const scroller = useRef<HTMLDivElement>(null);
+  const carrying = useView((s) => s.lifted !== null);
+  const grid = useRef<HTMLDivElement>(null);
+  const [said, announce] = useState("");
+  const rows = rowsOf(doc);
+  const duration = projectDurationMs(doc);
+  const width = contentWidth(duration, pxPerMs, viewWidth);
+  const drop = useDrop(scroller);
+  const keys = useMemo(() => shortcuts(editor), [editor]);
+  const { fps } = doc.canvas;
+
+  useSize(scroller, rows.length);
+  useZoomAndScroll(scroller);
+  useFollow(scroller);
+  useEffect(() => cancelDrag, []);
+
+  // The first look at a project shows all of it.
+  const hasClips = duration > 0;
+  useEffect(() => {
+    if (hasClips) zoomToFit(editor.getState().doc);
+  }, [editor, hasClips]);
+
+  const focusClip = useCallback((id: string) => {
+    const clip = scroller.current?.querySelector<HTMLElement>(`[data-clip="${CSS.escape(id)}"]`);
+    clip?.focus();
+  }, []);
+  useEffect(() => keepFocus(editor, grid.current!, focusClip), [editor, focusClip]);
+
+  const onPointerDown = (e: React.PointerEvent) => {
+    const target = e.target as HTMLElement;
+    // Focus stays with the timeline, not with whatever was used before, so keys keep working.
+    if (document.activeElement instanceof HTMLElement && !target.closest("button, input")) {
+      document.activeElement.blur();
+    }
+    startDrag(e.nativeEvent, editor, scroller.current!);
+  };
+  // A press never takes focus, so keys go on working on the whole timeline and not on one clip.
+  const onMouseDown = (e: React.MouseEvent) => {
+    const onScrollbar = e.target === scroller.current;
+    if (!onScrollbar && !(e.target as HTMLElement).closest("button, input")) e.preventDefault();
+  };
+  const onContextMenu = (e: React.MouseEvent) => {
+    const id = (e.target as HTMLElement).closest<HTMLElement>("[data-clip]")?.dataset.clip;
+    if (!id) editor.getState().select([]);
+    else if (!selected.has(id)) editor.getState().select([id]);
+  };
+
+  return (
+    <div className="relative flex h-full min-h-0 flex-col bg-bg-1">
+      {keys.map(([combo, label, run]) => (
+        <Shortcut key={combo} combo={combo} label={label} run={run} />
+      ))}
+      <Toolbar />
+      <ContextMenu items={() => clipMenu(editor)}>
+        {/* biome-ignore lint/a11y/noStaticElementInteractions: everything done here with a pointer also has a key or a menu entry */}
+        <div
+          ref={scroller}
+          className="relative min-h-0 flex-1 overflow-auto bg-bg-0 [scrollbar-color:var(--bg-3)_transparent] [scrollbar-width:thin]"
+          onPointerDown={onPointerDown}
+          onMouseDown={onMouseDown}
+          onContextMenu={onContextMenu}
+          onScroll={(e) => {
+            const { scrollLeft } = e.currentTarget;
+            view.setState({ scrollLeft, moreBelow: countBelow(e.currentTarget, doc) });
+          }}
+          {...drop}
+        >
+          <div className="relative min-h-full" style={{ width: width + HEADER_PX }}>
+            <div className="sticky top-0 z-30 flex bg-bg-1" style={{ height: RULER_PX }}>
+              <div className="sticky left-0 z-10 bg-bg-1" style={{ width: HEADER_PX }} />
+              <div
+                className="sticky overflow-hidden"
+                style={{ left: HEADER_PX, width: viewWidth, height: RULER_PX }}
+              >
+                <Ruler />
+              </div>
+              {/* Starts a little to the left, so the playhead is whole at the very beginning. */}
+              <div
+                className="pointer-events-none sticky z-20 overflow-hidden"
+                style={{
+                  left: HEADER_PX - HEAD_PX,
+                  width: viewWidth + HEAD_PX,
+                  marginLeft: -viewWidth - HEAD_PX,
+                }}
+              >
+                <Playhead head />
+              </div>
+            </div>
+            <div
+              className="sticky z-30 flex bg-bg-0"
+              style={{ top: RULER_PX, height: MARKERS_PX + ROW_GAP_PX }}
+            >
+              <div
+                className="sticky left-0 z-20 bg-bg-1 pl-3 text-sm text-text-2 leading-5"
+                style={{ width: HEADER_PX }}
+              >
+                Markers
+              </div>
+              <div className="relative flex-1" data-part="lane">
+                <Markers endMs={duration} />
+              </div>
+            </div>
+
+            {/* biome-ignore lint/a11y/useSemanticElements: rows of clips placed by time, not a table */}
+            <div
+              ref={grid}
+              role="grid"
+              aria-label="Tracks"
+              aria-multiselectable
+              tabIndex={0}
+              className={`focus-visible:outline-none ${carrying ? "making-room" : ""}`}
+              onFocus={(e) => {
+                if (e.target !== e.currentTarget) return;
+                const first = selection[0] ?? rows.find((t) => t.clips.length)?.clips[0]?.id;
+                if (first) focusClip(first);
+              }}
+              onKeyDown={(e) => {
+                gridKey(e.nativeEvent, editor, focusClip, announce);
+                if (e.key === "Tab" && e.shiftKey && !e.defaultPrevented) skipOnce(e.currentTarget);
+              }}
+              onBlur={endKeyMode}
+            >
+              {rows.map((track) => (
+                // biome-ignore lint/a11y/useSemanticElements: see the grid
+                <div
+                  key={track.id}
+                  role="row"
+                  tabIndex={-1}
+                  aria-label={track.name}
+                  className="flex"
+                  style={{ height: rowHeight(track), marginBottom: ROW_GAP_PX }}
+                >
+                  {/* biome-ignore lint/a11y/useSemanticElements: see the grid */}
+                  <div
+                    role="rowheader"
+                    tabIndex={-1}
+                    className="sticky left-0 z-20 shrink-0"
+                    style={{ width: HEADER_PX }}
+                  >
+                    <TrackHeader track={track} />
+                  </div>
+                  <div
+                    data-part="lane"
+                    className={`relative flex-1 bg-bg-1 ${track.hidden ? "opacity-45" : ""}`}
+                  >
+                    <Lane
+                      track={track}
+                      assets={doc.assets}
+                      height={rowHeight(track)}
+                      fps={fps}
+                      pxPerMs={pxPerMs}
+                      fromMs={fromMs}
+                      toMs={toMs}
+                      selected={selected}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+            <Overlays fps={fps} />
+          </div>
+          {!hasClips && (
+            <p
+              className="pointer-events-none sticky left-0 z-10 -mt-24 w-full text-center text-text-2"
+              style={{ width: viewWidth + HEADER_PX }}
+            >
+              Drag media here, or ask for a first cut in the chat.
+            </p>
+          )}
+        </div>
+      </ContextMenu>
+      <MoreBelow scroller={scroller} />
+      <Hint />
+      <p aria-live="polite" className="sr-only">
+        {said}
+      </p>
+    </div>
+  );
+}
+
+function Shortcut({ combo, label, run }: { combo: string; label: string; run(): void }) {
+  useShortcut(combo, label, () => view.getState().dragging || run(), { group: "Timeline" });
   return null;
+}
+
+/** The grid passes focus on to a clip. Going backwards from there it must not get in the way. */
+function skipOnce(grid: HTMLElement) {
+  grid.tabIndex = -1;
+  const restore = () => {
+    grid.tabIndex = 0;
+  };
+  grid.addEventListener("focusout", restore, { once: true });
+}
+
+const countBelow = (element: HTMLElement, doc: ProjectDoc) => {
+  const end = element.scrollTop + element.clientHeight - TOP_PX;
+  return rowTops(doc).filter((row) => (row.top + row.bottom) / 2 > end).length;
+};
+
+function MoreBelow({ scroller }: { scroller: React.RefObject<HTMLDivElement | null> }) {
+  const count = useView((s) => s.moreBelow);
+  if (!count) return null;
+  return (
+    <button
+      type="button"
+      className="-translate-x-1/2 absolute bottom-2 left-1/2 z-40 flex h-6 items-center gap-1 rounded-control bg-bg-3 px-2 text-sm text-text-1 shadow-black/40 shadow-lg"
+      onClick={() => scroller.current?.scrollTo({ top: scroller.current.scrollHeight })}
+    >
+      {count} more {count === 1 ? "track" : "tracks"}
+      <ChevronDown aria-hidden className="size-3" />
+    </button>
+  );
+}
+
+/** The width of the lanes follows the panel. */
+function useSize(scroller: React.RefObject<HTMLDivElement | null>, rows: number) {
+  const editor = useEditorStore();
+  useLayoutEffect(() => {
+    const element = scroller.current!;
+    const measure = () =>
+      view.setState({
+        width: Math.max(100, element.clientWidth - HEADER_PX),
+        moreBelow: countBelow(element, editor.getState().doc),
+      });
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [editor, scroller, rows]);
+}
+
+function useZoomAndScroll(scroller: React.RefObject<HTMLDivElement | null>) {
+  const editor = useEditorStore();
+  const pxPerMs = useView((s) => s.pxPerMs);
+  // Zooming asks for a scroll position that only exists once the content has its new width.
+  useLayoutEffect(() => {
+    scroller.current!.scrollLeft = view.getState().scrollLeft;
+  }, [scroller, pxPerMs]);
+
+  useEffect(() => {
+    const element = scroller.current!;
+    let factor = 1;
+    let frame = 0;
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) {
+        view.setState({ following: false });
+        const onlySideways = element.scrollHeight <= element.clientHeight;
+        if (onlySideways && !e.deltaX && !e.shiftKey) element.scrollLeft += e.deltaY;
+        return;
+      }
+      e.preventDefault();
+      const lines = e.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : 1;
+      factor *= Math.exp(Math.max(-100, Math.min(100, -e.deltaY * lines)) * 0.004);
+      const at = e.clientX - element.getBoundingClientRect().left - HEADER_PX;
+      frame ||= requestAnimationFrame(() => {
+        frame = 0;
+        zoomTo(editor.getState().doc, view.getState().pxPerMs * factor, Math.max(0, at));
+        factor = 1;
+      });
+    };
+    element.addEventListener("wheel", onWheel, { passive: false });
+    return () => {
+      cancelAnimationFrame(frame);
+      element.removeEventListener("wheel", onWheel);
+    };
+  }, [editor, scroller]);
+}
+
+/** Turns the page when the playhead nears the right edge, and brings it back into view after a jump. */
+function useFollow(scroller: React.RefObject<HTMLDivElement | null>) {
+  useEffect(() => {
+    const started = playback.subscribe(
+      (s) => s.playing,
+      (playing) => playing && view.setState({ following: true }),
+    );
+    const moved = playback.subscribe(
+      (s) => s.timeMs,
+      (timeMs) => {
+        const { pxPerMs, scrollLeft, width, following, dragging } = view.getState();
+        const { playing } = playback.getState();
+        if (dragging || (playing && !following)) return;
+        const x = timeMs * pxPerMs - scrollLeft;
+        if (x < 0 || x > width * (playing ? 0.9 : 1)) {
+          scroller.current!.scrollLeft = timeMs * pxPerMs - width * 0.1;
+        }
+      },
+    );
+    return () => {
+      started();
+      moved();
+    };
+  }, [scroller]);
+}
+
+/** Half the width of the playhead's handle. */
+const HEAD_PX = 6;
+
+/** Moves without React: its position changes on every frame while playing. */
+function Playhead({ head = false }: { head?: boolean }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const place = () => {
+      const { pxPerMs, scrollLeft } = view.getState();
+      const x = playback.getState().timeMs * pxPerMs - (head ? scrollLeft : 0);
+      ref.current!.style.transform = `translateX(${x}px)`;
+    };
+    place();
+    const stops = [
+      playback.subscribe((s) => s.timeMs, place),
+      view.subscribe((s) => s.pxPerMs, place),
+      ...(head ? [view.subscribe((s) => s.scrollLeft, place)] : []),
+    ];
+    return () => {
+      for (const stop of stops) stop();
+    };
+  }, [head]);
+  return head ? (
+    <div
+      ref={ref}
+      className="absolute top-1 left-0 h-[15px] w-[13px] bg-(--playhead) [clip-path:polygon(0_0,100%_0,100%_62%,50%_100%,0_62%)]"
+    />
+  ) : (
+    <div
+      ref={ref}
+      data-testid="playhead"
+      className="pointer-events-none absolute inset-y-0 left-0 z-10 w-px bg-(--playhead) shadow-[0_0_0_1px_var(--playhead-case)]"
+    />
+  );
+}
+
+/** Everything drawn over the lanes. */
+function Overlays({ fps }: { fps: number }) {
+  const pxPerMs = useView((s) => s.pxPerMs);
+  const snapMs = useView((s) => s.snapMs);
+  const marquee = useView((s) => s.marquee);
+  const newTrack = useView((s) => s.newTrack);
+  return (
+    <div
+      className="pointer-events-none absolute right-0 bottom-0"
+      style={{ left: HEADER_PX, top: TOP_PX }}
+    >
+      <Playhead />
+      {snapMs !== null && (
+        <div
+          data-testid="snap-line"
+          className="absolute inset-y-0 z-10 w-px bg-mark"
+          style={{ left: snapMs * pxPerMs }}
+        >
+          <span className="absolute top-0 left-1 rounded-clip bg-mark-fill px-1 text-on-mark text-xs">
+            {timecode(snapMs, fps)}
+          </span>
+        </div>
+      )}
+      {marquee && <div className="absolute z-10 border border-mark bg-mark/10" style={marquee} />}
+      {newTrack && (
+        <div
+          className={`absolute inset-x-0 z-10 h-0.5 bg-mark-fill ${newTrack === "above" ? "top-0" : "bottom-0"}`}
+        />
+      )}
+    </div>
+  );
+}
+
+function Hint() {
+  const hint = useView((s) => s.hint);
+  if (!hint) return null;
+  return (
+    <div
+      className={`pointer-events-none fixed z-50 whitespace-pre rounded-control px-2 py-1 text-sm shadow-black/40 shadow-lg ${hint.warn ? "bg-danger text-on-mark" : "bg-bg-3 text-text-1"}`}
+      style={{ left: hint.x + 14, top: hint.y - 34 }}
+    >
+      {hint.text}
+    </div>
+  );
 }

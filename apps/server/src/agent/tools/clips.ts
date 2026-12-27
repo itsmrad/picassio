@@ -103,6 +103,7 @@ export const changeClips = defineTool({
       input.fill !== undefined && (input.fill ? "fill frame" : "fit frame"),
       (input.x ?? input.y ?? input.scale ?? input.rotation) !== undefined && "position",
       input.opacity !== undefined && "opacity",
+      input.corner_radius !== undefined && "corners",
       input.slow_zoom !== undefined && "slow zoom",
       input.color && "colour",
     ].filter(Boolean);
@@ -350,16 +351,17 @@ export const arrange = defineTool({
         if (input.from !== undefined || input.to !== undefined) {
           const range: Range = [session.at(input.from ?? 0), session.at(input.to ?? "end")];
           if (range[1] <= range[0]) throw new AppError(422, "bad_range", "from must be before to.");
-          draft.moveSection(range, to);
+          draft.moveSections([range], to);
           return finish(`Move ${span(...range)}`, `Moved ${span(...range)} to ${sec(to)}s.`);
         }
         need(input.clips, "clips, or from and to");
         const target = input.to_track ? session.track(input.to_track) : undefined;
         const onMain = picked.every((p) => p.track.role === "main") && !target;
         if (onMain) {
-          const first = picked[0]!.clip;
-          const last = picked.at(-1)!.clip;
-          draft.moveSection([first.startMs, clipEnd(last)], to);
+          draft.moveSections(
+            picked.map(({ clip }) => [clip.startMs, clipEnd(clip)]),
+            to,
+          );
         } else {
           const origin = Math.min(...picked.map((p) => p.clip.startMs));
           draft.do({

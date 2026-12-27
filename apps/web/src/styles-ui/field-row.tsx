@@ -1,4 +1,4 @@
-import { Lock, LockOpen } from "lucide-react";
+import { Lock, LockOpen, X } from "lucide-react";
 import { clock } from "../chat/words.ts";
 import { Button } from "../ui/button.tsx";
 import { ColorField } from "../ui/color-field.tsx";
@@ -9,6 +9,7 @@ import { NumberField } from "../ui/number-field.tsx";
 import { Popover } from "../ui/popover.tsx";
 import { Select } from "../ui/select.tsx";
 import { Switch } from "../ui/switch.tsx";
+import { toast } from "../ui/toast.tsx";
 import { type FieldInfo, kindOf, nameOf, sureness, unitOf } from "./fields.ts";
 import { MixBar } from "./samples.tsx";
 import type { Analysis, Example, Style } from "./server.ts";
@@ -18,7 +19,7 @@ interface Props {
   style: Style;
   analyses: Map<string, Analysis>;
   onSet(value: unknown): void;
-  /** Follow the videos again. */
+  /** Follow the videos again, or drop a value that no video shows. */
   onRelease(): void;
 }
 
@@ -28,6 +29,12 @@ export function FieldRow({ field, style, analyses, onSet, onRelease }: Props) {
   const value = style.values[key];
   const locked = key in style.chosen;
   const measured = style.measured[key as keyof Style["measured"]];
+  const remove = () => {
+    onRelease();
+    toast(`${label} removed from this style`, {
+      action: { label: "Undo", run: () => onSet(value) },
+    });
+  };
   return (
     <li className="grid min-h-9 grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_64px_104px_24px] items-center gap-3 py-1 max-md:grid-cols-[1fr_auto]">
       <span className="text-text-2">{label}</span>
@@ -41,20 +48,24 @@ export function FieldRow({ field, style, analyses, onSet, onRelease }: Props) {
         analyses={analyses}
         label={label}
       />
-      <IconButton
-        size="sm"
-        pressed={locked}
-        label={
-          locked
-            ? measured
+      {locked && !measured ? (
+        <IconButton size="sm" label={`Remove from this style: ${label}`} onClick={remove}>
+          <X aria-hidden />
+        </IconButton>
+      ) : (
+        <IconButton
+          size="sm"
+          pressed={locked}
+          label={
+            locked
               ? `Unlock, and follow the videos again: ${label}`
-              : `Remove: ${label}`
-            : `Keep this value when videos are added: ${label}`
-        }
-        onClick={() => (locked ? onRelease() : onSet(value))}
-      >
-        {locked ? <Lock aria-hidden /> : <LockOpen aria-hidden />}
-      </IconButton>
+              : `Keep this value when videos are added: ${label}`
+          }
+          onClick={() => (locked ? onRelease() : onSet(value))}
+        >
+          {locked ? <Lock aria-hidden /> : <LockOpen aria-hidden />}
+        </IconButton>
+      )}
     </li>
   );
 }

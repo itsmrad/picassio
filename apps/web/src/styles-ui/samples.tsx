@@ -14,6 +14,14 @@ const WORDS = "This is how every word of your captions will look on the screen".
 /** Letters are measured by their capitals, which are about this part of the font size. */
 const CAPITAL = 0.7;
 
+/** Width and height of the picture, such as 9 and 16. */
+export function shapeOf(values: Values): [number, number] {
+  const [w = 16, h = 9] = String(values["format.aspect"] ?? "16:9")
+    .split(":")
+    .map(Number);
+  return w > 0 && h > 0 ? [w, h] : [1, 1];
+}
+
 /** Captions drawn as the style says: place, size, colours, words at a time, and the spoken word. */
 export function CaptionSample({ values, height = 260 }: { values: Values; height?: number }) {
   const shown = Math.round(Number(values["captions.wordsPerCue"] ?? 5));
@@ -23,9 +31,7 @@ export function CaptionSample({ values, height = 260 }: { values: Values; height
     const timer = setInterval(() => setSpoken((n) => (n + 1) % WORDS.length), 450);
     return () => clearInterval(timer);
   }, []);
-  const [w = 16, h = 9] = String(values["format.aspect"] ?? "16:9")
-    .split(":")
-    .map(Number);
+  const [w, h] = shapeOf(values);
   const first = Math.floor(spoken / shown) * shown;
   const outline = values["captions.outline"] as string | null | undefined;
   const size = (Number(values["captions.size"] ?? 0.03) / CAPITAL) * height;
@@ -36,7 +42,7 @@ export function CaptionSample({ values, height = 260 }: { values: Values; height
       role="img"
       aria-label="Captions in this style"
       className="relative shrink-0 overflow-hidden rounded-clip bg-[#4a4d50]"
-      style={{ height, width: Number.isNaN(h) ? height : (height * w) / h }}
+      style={{ height, width: (height * w) / h }}
     >
       {values["captions.on"] === false ? (
         <p className="grid h-full place-items-center p-2 text-center text-[#ededed] text-sm">

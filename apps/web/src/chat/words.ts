@@ -29,6 +29,14 @@ export function dollars(usd: number): string {
   return `$${usd.toFixed(2)}`;
 }
 
+const MOST_LETTERS = 8000;
+/** What to say about a message the server would refuse for its length, or null. */
+export function tooLong(text: string): string | null {
+  const over = text.trim().length - MOST_LETTERS;
+  if (over <= 0) return null;
+  return `This is ${over.toLocaleString("en")} letters too long. Shorten it, or send it in parts.`;
+}
+
 const KIND = {
   video: "Video",
   image: "Image",

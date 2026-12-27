@@ -86,12 +86,18 @@ export const removeStyle = (id: string) => read(one.$delete({ param: { id } }));
 
 export const addExample = (id: string, from: { assetId: string } | { url: string }) =>
   read(one.examples.$post({ param: { id }, json: from }));
+export const retryExample = (id: string, exampleId: string) =>
+  read(example.retry.$post({ param: { id, exampleId } }));
 export const removeExample = (id: string, exampleId: string) =>
   read(example.$delete({ param: { id, exampleId } }));
 
 // shortcut: a reload ends the upload. Use the library's uploader once it accepts references.
 /** Sends a video to learn from. It stays out of the library, and is deleted after it is watched. */
-export async function uploadReference(file: File, onSent: (part: number) => void) {
+export async function uploadReference(
+  file: File,
+  onSent: (part: number) => void,
+  signal: AbortSignal,
+) {
   const { asset, partBytes } = await read(
     api.assets.$post({
       json: { name: file.name, mime: file.type, sizeBytes: file.size, reference: true },
@@ -101,7 +107,12 @@ export async function uploadReference(file: File, onSent: (part: number) => void
     const response = await fetch(`/api/assets/${asset.id}/upload?offset=${sent}`, {
       method: "PUT",
       body: file.slice(sent, sent + partBytes),
+      signal,
     }).catch(() => null);
+    if (signal.aborted) {
+      await read(api.assets[":id"].$delete({ param: { id: asset.id } })).catch(() => {});
+      return null;
+    }
     if (response?.ok) {
       sent += Math.min(partBytes, file.size - sent);
       tries = 0;

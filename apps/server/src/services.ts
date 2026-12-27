@@ -1,5 +1,6 @@
 import { join } from "node:path";
-import { type Logger, pino } from "pino";
+import type { Logger } from "pino";
+import { Access } from "./access/service.ts";
 import { Chats, TURN_JOB } from "./agent/chats.ts";
 import { runTurn } from "./agent/turn.ts";
 import { Ai } from "./ai/ai.ts";
@@ -10,10 +11,13 @@ import { type Database, openDatabase } from "./db/client.ts";
 import type { Config } from "./env.ts";
 import { Events } from "./events.ts";
 import { Jobs } from "./jobs/queue.ts";
+import { createLog } from "./log.ts";
 import { Ffmpeg } from "./media/ffmpeg.ts";
 import { Projects } from "./projects/service.ts";
 import { openStorage, type Storage } from "./storage.ts";
+import { Runs } from "./studio/runs.ts";
 import { Styles } from "./style/service.ts";
+import { Webhooks } from "./webhooks/service.ts";
 
 /** Everything the routes and job handlers share. Built once per process. */
 export interface Services {
@@ -27,9 +31,12 @@ export interface Services {
   assets: Assets;
   ffmpeg: Ffmpeg;
   auth: Auth;
+  access: Access;
+  webhooks: Webhooks;
   spending: Spending;
   ai: Ai;
   chats: Chats;
+  runs: Runs;
   styles: Styles;
 }
 
@@ -37,10 +44,7 @@ export async function createServices(
   config: Config,
   options: { database?: Database } = {},
 ): Promise<Services> {
-  const log = pino({
-    level: config.LOG_LEVEL,
-    redact: ["*.apiKey", "*.password", "*.token", "*.authorization", "*.cookie"],
-  });
+  const log = createLog(config);
   const database =
     options.database ??
     (await openDatabase({
@@ -57,11 +61,32 @@ export async function createServices(
   const ffmpeg = new Ffmpeg(config);
   const spending = new Spending(database, config);
   const ai = new Ai(config, spending);
-  const auth = createAuth(database.db, config);
+  const access = new Access(database, events, projects);
+  const auth = createAuth(database.db, config, log);
+  const runs = new Runs({ database, events, jobs, spending, log });
   const styles = new Styles({ config, database, events, jobs, assets, storage, ffmpeg, ai, log });
-  const shared = { config, log, database, storage, events, jobs, projects, assets, ffmpeg, auth };
-  const chats = new Chats({ ...shared, spending, ai, styles });
-  const services: Services = { ...shared, spending, ai, chats, styles };
+  // Styles belong to a person, not to a project, so a key for one project cannot name them.
+  for (const kind of ["sty", "exm"]) access.kinds.set(kind, async () => []);
+  const webhooks = new Webhooks(database, events, log, jobs, runs, config);
+  const parts = {
+    config,
+    log,
+    database,
+    storage,
+    events,
+    jobs,
+    projects,
+    assets,
+    ffmpeg,
+    auth,
+    access,
+    webhooks,
+    spending,
+    ai,
+    runs,
+    styles,
+  };
+  const services: Services = { ...parts, chats: new Chats(parts) };
   jobs.handle(TURN_JOB, (context) => runTurn(services, context));
   return services;
 }

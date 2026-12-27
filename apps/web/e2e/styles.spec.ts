@@ -21,6 +21,8 @@ test("a style is learned from an uploaded video, then changed and locked", async
   const dir = await mkdtemp(join(tmpdir(), "picassio-e2e-video-"));
   const video = await makeReference(dir, "Fast talk", { ...FAST, shots: FAST.shots.slice(0, 5) });
   await page.getByRole("button", { name: "Copy a style" }).click();
+  // Said before anything is sent or paid.
+  await expect(page.getByText(/small pictures .* AI model.* up to \$0\.10 a video/)).toBeVisible();
   const chooser = page.waitForEvent("filechooser");
   await page.getByRole("button", { name: "Upload videos" }).click();
   await (await chooser).setFiles(video);
@@ -30,6 +32,7 @@ test("a style is learned from an uploaded video, then changed and locked", async
     timeout: 45_000,
   });
   await rm(dir, { recursive: true });
+  await expect(page.getByText(/ shots, (under )?\$0/)).toBeVisible();
   await expect(page.getByRole("img", { name: "Captions in this style" })).toBeVisible();
   const shot = page.getByRole("listitem").filter({ hasText: "Typical shot length" });
   await expect(shot.getByText("Likely")).toBeVisible();
@@ -71,4 +74,71 @@ test("a link that is not one video is refused, and says what to paste", async ({
   await expect(
     page.getByText("Paste the link of one YouTube or Instagram video.", { exact: true }),
   ).toBeVisible();
+});
+
+test("values stay readable beside a wide picture, and a removed one can come back", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.getByRole("button", { name: /Calm explainer/ }).click();
+  const rows = page.getByRole("region", { name: "Captions" }).getByRole("listitem");
+  await expect(rows.first()).toBeVisible();
+  const overlaps = await rows.evaluateAll((all) =>
+    all.flatMap((row) => {
+      const cells = [...row.children].map((c) => {
+        const range = document.createRange();
+        range.selectNodeContents(c);
+        return range.getBoundingClientRect();
+      });
+      return cells.some(
+        (cell, i) => cell.width && cells[i + 1]?.width && cell.right > cells[i + 1]!.left,
+      )
+        ? [row.textContent]
+        : [];
+    }),
+  );
+  expect(overlaps).toEqual([]);
+
+  const words = rows.filter({ hasText: "Words at a time" });
+  const before = await words.getByRole("spinbutton").inputValue();
+  await words.getByRole("button", { name: "Remove from this style: Words at a time" }).click();
+  await expect(words).toHaveCount(0);
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(words.getByRole("spinbutton")).toHaveValue(before);
+});
+
+test("a failed video is tried again in its place, also when the style is full", async ({
+  page,
+}) => {
+  await page.getByRole("button", { name: /Calm explainer/ }).click();
+  await expect(page.getByRole("textbox", { name: "Name of this style" })).toBeVisible();
+  const url = `/api/styles/${page.url().split("/").at(-1)}`;
+  const examples = Array.from({ length: 10 }, (_, i) => ({
+    ...{
+      id: `exm_${i}`,
+      styleId: "sty_1",
+      name: `Video ${i}`,
+      sourceUrl: null,
+      assetId: `ast_${i}`,
+    },
+    ...{ keep: false, status: "failed", error: "We could not read this video.", jobId: null },
+    ...{ createdAt: new Date().toISOString(), durationMs: null, costUsd: 0.02, notes: [] },
+  }));
+  await page.route(`**${url}`, async (route) => {
+    const real = await (await route.fetch()).json();
+    await route.fulfill({ json: { ...real, examples } });
+  });
+  const asked: string[] = [];
+  await page.route(`**${url}/examples/**`, (route) => {
+    asked.push(`${route.request().method()} ${new URL(route.request().url()).pathname}`);
+    return route.fulfill({ status: 202, json: examples[3] });
+  });
+  await page.reload();
+  const row = page.getByRole("listitem").filter({ hasText: "Video 3" });
+  await expect(row).toContainText("It has cost $0.020.");
+  await row.getByRole("button", { name: "Try again" }).click();
+  await expect.poll(() => asked).toEqual([`POST ${url}/examples/exm_3/retry`]);
+  await row.getByRole("button", { name: "Remove Video 3" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Keep it" }).click();
+  expect(asked).toHaveLength(1);
 });

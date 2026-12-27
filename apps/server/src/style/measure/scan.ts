@@ -1,5 +1,7 @@
 import type { Readable } from "node:stream";
 import { type Ffmpeg, seconds } from "../../media/ffmpeg.ts";
+import type { VideoInfo } from "../../media/info.ts";
+import { normalise, shrink as smaller } from "../../media/picture.ts";
 import { readText, type TextBlock } from "./text.ts";
 
 /**
@@ -19,9 +21,15 @@ export interface Size {
   width: number;
   height: number;
 }
-export interface VideoShape extends Size {
-  fps: number;
+export interface VideoShape extends VideoInfo {
   durationMs: number;
+}
+
+/** The last steps for reading pictures: this size, in the colours a person sees. */
+export function toRgb(info: VideoShape, { width, height }: Size): string {
+  // High dynamic range is brought down first, on a smaller picture, because it is slow.
+  const sdr = info.hdr ? `${normalise(info, smaller(info, { long: 1280 }))},` : "";
+  return `${sdr}scale=${width}:${height}:flags=area,format=rgb24`;
 }
 /** A stretch of the video that was read without a gap. */
 export interface Scan {
@@ -88,14 +96,14 @@ export async function scan(
   };
   const colorEvery = Math.max(1, Math.round(fps / COLOR_SAMPLES_PER_SECOND));
 
-  const read = (rate: string, { width, height }: Size, use: (rgb: Buffer, i: number) => void) =>
+  const read = (rate: string, size: Size, use: (rgb: Buffer, i: number) => void) =>
     ffmpeg.run(
       [
         ...["-ss", seconds(span.startMs), "-t", seconds(span.lengthMs), "-i", path],
-        ...["-map", "0:V:0", "-vf", `${rate},scale=${width}:${height}:flags=area,format=rgb24`],
+        ...["-map", "0:V:0", "-vf", `${rate},${toRgb(info, size)}`],
         ...["-f", "rawvideo", "pipe:1"],
       ],
-      { signal, read: (stdout) => eachPiece(stdout, width * height * 3, use) },
+      { signal, read: (stdout) => eachPiece(stdout, size.width * size.height * 3, use) },
     );
   await Promise.all([
     read(`fps=${fps}`, colorSize, (rgb, i) => {

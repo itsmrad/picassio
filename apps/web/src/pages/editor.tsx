@@ -6,7 +6,7 @@ import { ChatPanel } from "../chat/chat-panel.tsx";
 import { Dock } from "../dock/dock.tsx";
 import { playback } from "../editor/playback.ts";
 import { createEditor, type Editor, EditorContext, useEditor } from "../editor/store.ts";
-import { ApiError, api, read } from "../lib/api.ts";
+import { ApiError, api, auth, read } from "../lib/api.ts";
 import { listen } from "../lib/events.ts";
 import { Preview } from "../preview/preview.tsx";
 import { Timeline } from "../timeline/timeline.tsx";
@@ -96,8 +96,13 @@ const Frame = () => (
 function Workspace() {
   const wide = useWide();
   useNotices();
+  useRetryAfterSignIn();
+  const name = useEditor((s) => s.name);
   return (
-    <div className="flex h-full flex-col gap-px">{wide ? <WideLayout /> : <NarrowLayout />}</div>
+    <main className="flex h-full flex-col gap-px">
+      <h1 className="sr-only">{name}</h1>
+      {wide ? <WideLayout /> : <NarrowLayout />}
+    </main>
   );
 }
 
@@ -312,6 +317,15 @@ function useWide() {
     return () => query.removeEventListener("change", update);
   }, []);
   return wide;
+}
+
+function useRetryAfterSignIn() {
+  // The person, not the session: a session that is only read again is no reason to try again.
+  const user = auth.useSession().data?.user.id;
+  const retry = useEditor((s) => s.retry);
+  useEffect(() => {
+    if (user) retry();
+  }, [user, retry]);
 }
 
 /** Shows what the editor store has to say, such as why an edit was refused. */

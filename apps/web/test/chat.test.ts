@@ -1,11 +1,10 @@
 import { emptyProject } from "@picassio/core";
 import { afterEach, expect, test, vi } from "vitest";
-import { addTyping, mergeLoaded } from "../src/chat/live.ts";
+import { addTyping, mergeLoaded, putMessage } from "../src/chat/live.ts";
 import { type ChatRemote, type Message, toTurns } from "../src/chat/server.ts";
-import { createChat } from "../src/chat/store.ts";
+import { createChat, type Request } from "../src/chat/store.ts";
 import { suggestions } from "../src/chat/suggestions.ts";
-import type { NewTurn } from "../src/chat/types.ts";
-import { clock, dollars, readClock } from "../src/chat/words.ts";
+import { clock, dollars, readClock, tooLong } from "../src/chat/words.ts";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -25,11 +24,12 @@ const message = (more: Partial<Message> & Pick<Message, "id">): Message => ({
   proposal: null,
   costUsd: null,
   durationMs: null,
+  sentId: null,
   createdAt: "2026-12-27T20:00:00.000Z",
   ...more,
 });
 const text = (value: string) => ({ type: "text" as const, text: value });
-const ask = (words: string): NewTurn => ({
+const ask = (words: string): Request => ({
   text: words,
   attachments: [],
   mode: "edit",
@@ -111,14 +111,18 @@ function fakeServer() {
     remove: async () => {},
     messages: async () => [...messages],
     async send(_, input) {
+      const first = messages.findIndex((m) => m.sentId === input.id);
+      if (first >= 0) return messages.slice(first, first + 2);
       const n = messages.length;
       const question = message({
         id: `m${n}`,
+        seq: n + 1,
+        sentId: input.id,
         role: "user",
         status: "done",
         parts: [text(input.text)],
       });
-      const answer = message({ id: `m${n + 1}`, status: "queued" });
+      const answer = message({ id: `m${n + 1}`, seq: n + 2, status: "queued" });
       messages.push(question, answer);
       return [question, answer];
     },
@@ -134,27 +138,32 @@ function fakeServer() {
     remote,
     messages,
     connect: () => on.connect(),
+    say: (id: string, more: Partial<Message> = {}) => on.message(change(id, more)),
     finish: (status: Message["status"] = "done") =>
       on.message(change(messages.at(-1)!.id, { status })),
     asked: () => messages.filter((m) => m.role === "user").map((m) => toWords(m)),
   };
 }
 const toWords = (m: Message) => m.parts.map((p) => (p.type === "text" ? p.text : "")).join("");
-const settled = () => new Promise((done) => setTimeout(done, 0));
+/** Long enough for locks, which are not given at once. */
+const settled = () => new Promise((done) => setTimeout(done, 20));
+const offline = () => Object.assign(new Error("Can't reach the server."), { status: 0 });
 
 function memoryStorage() {
-  const kept = new Map<string, string>();
-  vi.stubGlobal("localStorage", {
-    getItem: (key: string) => kept.get(key) ?? null,
-    setItem: (key: string, value: string) => kept.set(key, value),
-    removeItem: (key: string) => kept.delete(key),
-  });
+  for (const name of ["localStorage", "sessionStorage"]) {
+    const kept = new Map<string, string>();
+    vi.stubGlobal(name, {
+      getItem: (key: string) => kept.get(key) ?? null,
+      setItem: (key: string, value: string) => kept.set(key, value),
+      removeItem: (key: string) => kept.delete(key),
+    });
+  }
 }
 
 test("messages written during an answer wait, and go one by one", async () => {
   memoryStorage();
   const server = fakeServer();
-  const chat = createChat(server.remote);
+  const chat = createChat(server.remote, "prj_1");
   await settled();
   for (const words of ["one", "two", "three"]) await chat.getState().send(ask(words));
   expect(server.asked()).toEqual(["one"]);
@@ -168,7 +177,7 @@ test("messages written during an answer wait, and go one by one", async () => {
 test("a waiting message is kept after a stop, and survives a reload", async () => {
   memoryStorage();
   const server = fakeServer();
-  const chat = createChat(server.remote);
+  const chat = createChat(server.remote, "prj_1");
   await settled();
   await chat.getState().send(ask("one"));
   await chat.getState().send(ask("two"));
@@ -176,7 +185,7 @@ test("a waiting message is kept after a stop, and survives a reload", async () =
   await settled();
   expect(server.asked()).toEqual(["one"]);
 
-  const reloaded = createChat(server.remote);
+  const reloaded = createChat(server.remote, "prj_1");
   await settled();
   expect(reloaded.getState().queue.map((q) => q.text)).toEqual(["two"]);
   await reloaded.getState().sendNext();
@@ -187,7 +196,7 @@ test("a waiting message is kept after a stop, and survives a reload", async () =
 test("an answer that ended while offline is shown after the reconnect", async () => {
   memoryStorage();
   const server = fakeServer();
-  const chat = createChat(server.remote);
+  const chat = createChat(server.remote, "prj_1");
   await settled();
   await chat.getState().send(ask("one"));
   Object.assign(server.messages.at(-1)!, { status: "done", parts: [text("Done.")] });
@@ -201,10 +210,162 @@ test("a refused message is not lost, and says why", async () => {
   const server = fakeServer();
   const refuse = Object.assign(new Error("Your limit is used up."), { status: 402 });
   server.remote.send = () => Promise.reject(refuse);
-  const chat = createChat(server.remote);
+  const chat = createChat(server.remote, "prj_1");
   await settled();
   expect(await chat.getState().send(ask("one"))).toBe(false);
   expect(chat.getState().error).toEqual({ text: "Your limit is used up." });
+});
+
+test("two tabs keep each other's waiting messages, and send each of them once", async () => {
+  memoryStorage();
+  const server = fakeServer();
+  const a = createChat(server.remote, "prj_1");
+  await settled();
+  await a.getState().send(ask("one"));
+  const b = createChat({ ...server.remote, listen: () => () => {} }, "prj_1");
+  await settled();
+  await a.getState().send(ask("from a"));
+  await b.getState().send(ask("from b"));
+  Object.assign(server.messages.at(-1)!, { status: "done" });
+  // Both tabs hear that the answer ended.
+  await Promise.all([a, b].map((tab) => tab.getState().open("cht_1")));
+  await settled();
+  expect(server.asked()).toEqual(["one", "from a"]);
+  Object.assign(server.messages.at(-1)!, { status: "done" });
+  await Promise.all([a, b].map((tab) => tab.getState().open("cht_1")));
+  await settled();
+  expect(server.asked()).toEqual(["one", "from a", "from b"]);
+});
+
+test("a message whose reply was lost is sent once, and then leaves the box", async () => {
+  memoryStorage();
+  const server = fakeServer();
+  const { send } = server.remote;
+  server.remote.send = async (...input) => {
+    await send(...input);
+    throw offline();
+  };
+  const chat = createChat(server.remote, "prj_1");
+  await settled();
+  chat.getState().write({ text: "one" });
+  expect(await chat.getState().sendDraft(ask("one"))).toBe(false);
+  expect(chat.getState().draft.text).toBe("one");
+  server.remote.send = send;
+  expect(await chat.getState().sendDraft(ask("one"))).toBe(true);
+  expect(server.asked()).toEqual(["one"]);
+  expect(chat.getState()).toMatchObject({ draft: { text: "" }, error: null });
+});
+
+test("a message whose reply was lost leaves the box when the chat shows it", async () => {
+  memoryStorage();
+  const server = fakeServer();
+  const { send } = server.remote;
+  server.remote.send = async (...input) => {
+    await send(...input);
+    throw offline();
+  };
+  const chat = createChat(server.remote, "prj_1");
+  await settled();
+  chat.getState().write({ text: "one" });
+  await chat.getState().sendDraft(ask("one"));
+  expect(chat.getState().error).not.toBeNull();
+  server.connect();
+  await settled();
+  expect(chat.getState()).toMatchObject({ draft: { text: "" }, error: null });
+});
+
+test("a waiting message whose reply was lost is not sent again", async () => {
+  memoryStorage();
+  const server = fakeServer();
+  const chat = createChat(server.remote, "prj_1");
+  await settled();
+  await chat.getState().send(ask("one"));
+  await chat.getState().send(ask("two"));
+  const { send } = server.remote;
+  server.remote.send = async (...input) => {
+    await send(...input);
+    throw offline();
+  };
+  server.finish();
+  await settled();
+  expect(chat.getState().queue).toHaveLength(1);
+  server.remote.send = send;
+  Object.assign(server.messages.at(-1)!, { status: "done" });
+  server.connect();
+  await settled();
+  expect(server.asked()).toEqual(["one", "two"]);
+  expect(chat.getState().queue).toEqual([]);
+});
+
+test("a refused first message stays in the box of the chat it started", async () => {
+  memoryStorage();
+  const server = fakeServer();
+  server.remote.send = () =>
+    Promise.reject(Object.assign(new Error("Your limit is used up."), { status: 402 }));
+  const chat = createChat(server.remote, "prj_1");
+  await settled();
+  chat.getState().write({ text: "one" });
+  await chat.getState().sendDraft(ask("one"));
+  expect(chat.getState()).toMatchObject({ chatId: "cht_1", draft: { text: "one" } });
+  const reloaded = createChat(server.remote, "prj_1");
+  await settled();
+  expect(reloaded.getState().draft.text).toBe("one");
+});
+
+test("words written while a message is on its way are kept", async () => {
+  memoryStorage();
+  const server = fakeServer();
+  const chat = createChat(server.remote, "prj_1");
+  await settled();
+  chat.getState().write({ text: "one" });
+  const sending = chat.getState().sendDraft(ask("one"));
+  chat.getState().write({ text: "one and louder" });
+  await sending;
+  expect(chat.getState().draft.text).toBe("and louder");
+});
+
+test("a finished answer does not go back to running when older news arrives late", async () => {
+  memoryStorage();
+  const old = message({ id: "a", status: "running" });
+  const done = message({ id: "a", status: "done", parts: [text("Done.")] });
+  expect(mergeLoaded([old], [done])).toEqual([done]);
+  expect(putMessage([done], old)).toEqual([done]);
+  const again = message({ id: "a", status: "queued", groupId: "run_2" });
+  expect(putMessage([done], again)).toEqual([again]);
+  const asked = message({ id: "b", seq: 2 });
+  expect(mergeLoaded([done], [done, asked])).toEqual([done, asked]);
+});
+
+test("a message sent before the chats are listed goes to the newest chat", async () => {
+  memoryStorage();
+  const server = fakeServer();
+  await server.remote.create();
+  const create = vi.spyOn(server.remote, "create");
+  const { chats } = server.remote;
+  server.remote.chats = async () => {
+    await settled();
+    return chats();
+  };
+  const chat = createChat(server.remote, "prj_1");
+  chat.getState().write({ text: "one" });
+  expect(await chat.getState().sendDraft(ask("one"))).toBe(true);
+  expect(create).not.toHaveBeenCalled();
+  expect(chat.getState()).toMatchObject({ chatId: "cht_1", draft: { text: "" } });
+  expect(server.asked()).toEqual(["one"]);
+});
+
+test("a turn that did not change stays the same object, so it is not drawn again", () => {
+  const messages = [
+    message({ id: "q", role: "user", parts: [text("Cut it")] }),
+    message({ id: "a", status: "done" }),
+  ];
+  const more = [...messages, message({ id: "q2", role: "user" }), message({ id: "a2" })];
+  expect(toTurns(more)[0]).toBe(toTurns(messages)[0]);
+});
+
+test("a message that is too long says by how much", () => {
+  expect(tooLong("a".repeat(8000))).toBeNull();
+  expect(tooLong("a".repeat(9200))).toContain("1,200 letters too long");
 });
 
 test("times and costs read like people write them", () => {
