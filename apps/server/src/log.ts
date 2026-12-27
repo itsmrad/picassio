@@ -40,14 +40,54 @@ export function createLog(config: Config, destination?: DestinationStream) {
   );
 }
 
-/** A failed query carries what people wrote, such as a name or a text. Only the query is logged. */
+/** How far to look into an error. Some hold a whole network request. */
+const DEPTH = 6;
+
+/**
+ * A failed query carries what people wrote, such as a name or a text, in fields, in its message,
+ * and in the errors around it. Only the query is logged.
+ */
 function withoutValues(error: unknown): unknown {
-  const { params, detail, where, ...shown } = pino.stdSerializers.err(error as Error);
-  for (let e = error; e instanceof Error; e = e.cause) {
-    if (!("query" in e && "params" in e)) continue;
-    const { message, query } = e;
-    shown.message = shown.message?.replace(message, () => `Failed query: ${query}`);
-    shown.stack = shown.stack?.replace(message, () => `Failed query: ${query}`);
-  }
-  return shown;
+  const shorter = new Map<string, string>();
+  const seen = new Set<unknown>();
+  const learn = (value: unknown, depth = 0) => {
+    if (typeof value !== "object" || value === null || seen.has(value) || depth > DEPTH) return;
+    seen.add(value);
+    if (value instanceof Error) {
+      if ("query" in value && "params" in value)
+        shorter.set(value.message, `Failed query: ${value.query}`);
+      // Class 22: Postgres could not read a value, and repeats it.
+      else if ("code" in value && /^22\w{3}$/.test(String(value.code)))
+        shorter.set(value.message, `A value was refused (${value.code})`);
+      learn(value.cause, depth + 1);
+      learn((value as AggregateError).errors, depth);
+    }
+    for (const inner of Object.values(value)) learn(inner, depth + 1);
+  };
+  learn(error);
+
+  const cleaned = new Map<unknown, unknown>();
+  const clean = (value: unknown, depth = 0): unknown => {
+    if (typeof value === "string") {
+      let text = value;
+      for (const [long, short] of shorter) if (long) text = text.replaceAll(long, () => short);
+      // An error that only quotes another one. The stack that follows the values stays.
+      return text.replace(
+        /(Failed query: [\s\S]*?)\nparams: [\s\S]*?(?=\n {4}at .*:\d+:\d+\)?(?:\n|$)|$)/g,
+        "$1",
+      );
+    }
+    if (typeof value !== "object" || value === null || "toJSON" in value) return value;
+    if (depth > DEPTH) return "[more]";
+    if (cleaned.has(value)) return cleaned.get(value);
+    const shown = value instanceof Error ? pino.stdSerializers.err(value) : value;
+    const copy: Record<string, unknown> | unknown[] = Array.isArray(value) ? [] : {};
+    cleaned.set(value, copy);
+    for (const [name, inner] of Object.entries(shown)) {
+      if (!["params", "detail", "where"].includes(name))
+        Object.assign(copy, { [name]: clean(inner, depth + 1) });
+    }
+    return copy;
+  };
+  return clean(error);
 }
