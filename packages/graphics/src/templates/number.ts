@@ -186,7 +186,8 @@ export const number = template({
 });
 
 /** When the count is done. */
-const landing = (s: Stage) => Math.min(s.durationMs * 0.6, Math.max(700, s.beat(0, 1, 1200) + 120));
+const landing = (s: Stage) =>
+  Math.min(s.durationMs * 0.6, Math.max(700, s.moment(0, 1, 1200) + 120));
 
 /** Over footage: the figure and its words on a solid block in the lower corner. */
 function onPlate(s: Stage, c: Content) {
