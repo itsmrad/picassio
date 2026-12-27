@@ -117,7 +117,11 @@ export function Timeline() {
           onMouseDown={onMouseDown}
           onContextMenu={onContextMenu}
           onScroll={(e) => {
-            const { scrollLeft } = e.currentTarget;
+            // Safari keeps whole pixels only. Over many small steps of a zoom, the loss would add up.
+            const { scrollLeft: whole } = e.currentTarget;
+            const { scrollLeft: exact } = view.getState();
+            const rounded = Number.isInteger(whole) && Math.abs(whole - exact) < 1;
+            const scrollLeft = rounded ? exact : whole;
             view.setState({ scrollLeft, moreBelow: countBelow(e.currentTarget, doc) });
           }}
           {...drop}
