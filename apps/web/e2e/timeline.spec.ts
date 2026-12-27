@@ -593,7 +593,9 @@ test("a new track, and a locked one says why nothing moves", async ({ project })
 
   await page.getByRole("button", { name: "Lock Overlay" }).click();
   await drag("title", { x: 100 });
-  await expect(page.getByText("Overlay is locked. Unlock it to change its clips.")).toBeVisible();
+  // Shown, and read out.
+  const why = page.getByText("Overlay is locked. Unlock it to change its clips.");
+  await expect(why.first()).toBeVisible();
   expect(await places("trk_overlay")).toEqual(["title 1000-3000"]);
 });
 
@@ -604,7 +606,7 @@ test("a clip too narrow for handles is moved, never trimmed", async ({ project }
     {
       type: "clip.add",
       trackId: "trk_overlay",
-      clip: { type: "text", id: "far", text: "Far", startMs: 600_000, durationMs: 1000 },
+      clip: { type: "text", id: "far", text: "Far", startMs: 200_000, durationMs: 1000 },
     },
   ]);
   const { width } = (await project.clip("title").boundingBox())!;
