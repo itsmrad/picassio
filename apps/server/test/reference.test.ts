@@ -134,6 +134,8 @@ test("real answers match what the reference says", async () => {
   const spent = await matches("GET /usage", `/usage?projectId=${id}`);
   expect([spent.byRun.length, spent.recent.length > 1]).toEqual([1, true]);
   await matches("DELETE /assets/:id", `/assets/${asset.id}`);
+  await matches("GET /sounds", "/sounds");
+  await matches("POST /sounds/:id", "/sounds/pop", {});
   const described = operations().filter(([name]) => NOTES[name]?.answer);
   expect(described.map(([name]) => name).filter((name) => !tried.has(name))).toEqual([]);
   expect(operations().filter(([name]) => !NOTES[name]?.answer && !NOTES[name]?.answers)).toEqual(

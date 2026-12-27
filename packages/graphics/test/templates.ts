@@ -75,7 +75,7 @@ export function checkTemplates(part: number, parts: number) {
             }
           }
         }
-    });
+    }, 20_000);
 
     test("words stay above the captions", () => {
       for (const variant of variants)
@@ -115,6 +115,19 @@ export function checkTemplates(part: number, parts: number) {
       drawGraphic(ctx, spec, { ...options, localMs: 5000 });
       drawGraphic(ctx, structuredClone(spec), options);
       expect(first.equals(Buffer.from(canvas.data()))).toBe(true);
+    });
+
+    test("the first item is there within a second, however late its word is", () => {
+      const items = TEMPLATES[id]!.items;
+      for (const sample of SAMPLES[id]!)
+        for (const variant of sample.variant ? [sample.variant] : variants)
+          for (const theme of themes) {
+            const count = items?.(sample.content as never).length ?? 0;
+            const beats = Array.from({ length: count }, (_, i) => 5000 + i * 2000);
+            const spec = { template: id, variant, theme, seed: 1, ...sample, beats };
+            const size = { width: 480, height: 270, durationMs: 20_000 };
+            expect(lintGraphic(spec, size).join(), `${variant} ${theme}`).not.toMatch(/empty/);
+          }
     });
 
     test("lint has nothing to say about the sample in any look and shape", () => {

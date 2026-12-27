@@ -23,6 +23,7 @@ import { projectRoutes } from "./routes/projects.ts";
 import { providerRoutes } from "./routes/providers.ts";
 import { runRoutes } from "./routes/runs.ts";
 import { shareRoutes } from "./routes/shares.ts";
+import { soundRoutes } from "./routes/sounds.ts";
 import { usageRoutes } from "./routes/usage.ts";
 import { webhookRoutes } from "./routes/webhooks.ts";
 import type { Services } from "./services.ts";
@@ -155,6 +156,7 @@ export function createApp(services: Services) {
     .route("/generate", generateRoutes(services))
     .route("/providers", providerRoutes(services))
     .route("/usage", usageRoutes(services))
+    .route("/sounds", soundRoutes(services))
     .route("/events", eventRoutes(services))
     .route("/live", liveRoutes(services))
     .route("/runs", runRoutes(services))
