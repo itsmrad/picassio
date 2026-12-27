@@ -40,6 +40,8 @@ const Env = z.object({
   GOOGLE_CLIENT_SECRET: z.string().optional(),
   FFMPEG_PATH: z.string().default(installed("ffmpeg")),
   FFPROBE_PATH: z.string().default(installed("ffprobe")),
+  /** Models that run on this machine. Downloaded when first needed. */
+  MODELS_DIR: z.string().default(join(homedir(), ".cache/picassio/models")),
   WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(64).default(2),
   MAX_UPLOAD_BYTES: z.coerce
     .number()

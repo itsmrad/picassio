@@ -10,6 +10,7 @@ import { Events } from "./events.ts";
 import { Jobs } from "./jobs/queue.ts";
 import { Ffmpeg } from "./media/ffmpeg.ts";
 import { Projects } from "./projects/service.ts";
+import { Models } from "./smart/models.ts";
 import { openStorage, type Storage } from "./storage.ts";
 
 /** Everything the routes and job handlers share. Built once per process. */
@@ -23,6 +24,7 @@ export interface Services {
   projects: Projects;
   assets: Assets;
   ffmpeg: Ffmpeg;
+  models: Models;
   auth: Auth;
   spending: Spending;
   ai: Ai;
@@ -50,6 +52,7 @@ export async function createServices(
   const projects = new Projects(database, events);
   const assets = new Assets({ database, events, jobs, storage, config });
   const ffmpeg = new Ffmpeg(config);
+  const models = new Models(config);
   const spending = new Spending(database, config);
   const ai = new Ai(config, spending);
   const auth = createAuth(database.db, config);
@@ -63,6 +66,7 @@ export async function createServices(
     projects,
     assets,
     ffmpeg,
+    models,
     auth,
     spending,
     ai,

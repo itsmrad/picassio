@@ -1,0 +1,202 @@
+import {
+  applyOps,
+  clipEnd,
+  emptyProject,
+  type Op,
+  Op as OpSchema,
+  type ProjectDoc,
+} from "@picassio/core";
+import { describe, expect, it } from "vitest";
+import type { Look, Sight } from "../src/smart/look.ts";
+import { reframeOps } from "../src/smart/reframe.ts";
+
+const EVERY = 125;
+type Person = { x: number; talk?: number; h?: number };
+
+/** A video in which `people` says who is where at each moment. */
+function lookOf(durationMs: number, people: (atMs: number) => Person[], cuts: number[] = []): Look {
+  const sights: Sight[] = [];
+  for (let atMs = 0; atMs < durationMs; atMs += EVERY) {
+    sights.push({
+      atMs,
+      faces: people(atMs).map(({ x, talk = 0, h = 0.3 }) => ({
+        x,
+        y: 0.35,
+        w: h * 0.45,
+        h,
+        score: 0.9,
+        talk,
+      })),
+      things: [],
+    });
+  }
+  return { sights, cuts };
+}
+
+function project(durationMs: number, clip: Record<string, unknown> = {}): ProjectDoc {
+  const asset = { id: "a", kind: "video", name: "a.mp4", durationMs: 600_000, hasAudio: true };
+  return applyOps(emptyProject(), [
+    { type: "asset.add", asset: { ...asset, kind: "video", width: 1920, height: 1080 } },
+    OpSchema.parse({
+      type: "clip.add",
+      trackId: "trk_main",
+      clip: { type: "video", id: "c", assetId: "a", startMs: 0, durationMs, ...clip },
+    }),
+  ]);
+}
+
+const reframe = (
+  doc: ProjectDoc,
+  look: Look,
+  options: Partial<Parameters<typeof reframeOps>[2]> = {},
+) => {
+  const ops = reframeOps(doc, new Map([["a", look]]), {
+    aspect: "9:16",
+    people: "speaker",
+    ...options,
+  });
+  return applyOps(
+    doc,
+    ops.map((op): Op => OpSchema.parse(op)),
+  );
+};
+
+/** Which part of the source the middle of the frame shows, at a time on the timeline. */
+function shownAt(doc: ProjectDoc, timeMs: number): number {
+  const clip = doc.tracks[0]!.clips.find((c) => timeMs >= c.startMs && timeMs < clipEnd(c));
+  if (clip?.type !== "video") throw new Error("no clip");
+  const at = timeMs - clip.startMs + clip.offsetMs;
+  const value = (key: "x" | "scale") => {
+    const frames = clip.transform.keyframes[key] ?? [];
+    if (!frames.length) return clip.transform[key];
+    const next = frames.findIndex((k) => k.atMs > at);
+    if (next === 0) return frames[0]!.value;
+    if (next < 0) return frames.at(-1)!.value;
+    const [from, to] = [frames[next - 1]!, frames[next]!];
+    if (to.ease === "hold") return from.value;
+    return from.value + ((to.value - from.value) * (at - from.atMs)) / (to.atMs - from.atMs);
+  };
+  const width = (1920 / 1080 / (doc.canvas.width / doc.canvas.height)) * value("scale");
+  return 0.5 - (value("x") - 0.5) / width;
+}
+
+describe("reframe", () => {
+  it("puts someone who stays put in the middle, without any movement", () => {
+    const doc = reframe(
+      project(10_000),
+      lookOf(10_000, (t) => [{ x: 0.7 + Math.sin(t / 300) * 0.01 }]),
+    );
+    expect(doc.canvas).toMatchObject({ width: 1080, height: 1920 });
+    const clip = doc.tracks[0]!.clips[0]!;
+    expect(clip.type === "video" && clip.transform.keyframes.x).toEqual([]);
+    expect(shownAt(doc, 5000)).toBeCloseTo(0.7, 1);
+  });
+
+  it("never shows past the edge of the picture", () => {
+    const doc = reframe(
+      project(4000),
+      lookOf(4000, () => [{ x: 0.98 }]),
+    );
+    expect(shownAt(doc, 1000)).toBeCloseTo(1 - 0.316 / 2, 2);
+  });
+
+  it("follows someone who walks, smoothly and with few keyframes", () => {
+    const walk = (t: number) => 0.2 + 0.6 * Math.min(1, Math.max(0, (t - 2000) / 6000));
+    const doc = reframe(
+      project(10_000),
+      lookOf(10_000, (t) => [{ x: walk(t) }]),
+    );
+    let last = shownAt(doc, 0);
+    for (let t = 0; t < 10_000; t += 100) {
+      const now = shownAt(doc, t);
+      expect(Math.abs(now - walk(t))).toBeLessThan(0.08);
+      expect(Math.abs(now - last)).toBeLessThan(0.02);
+      last = now;
+    }
+    const clip = doc.tracks[0]!.clips[0]!;
+    expect(clip.type === "video" && clip.transform.keyframes.x!.length).toBeLessThan(15);
+  });
+
+  it("jumps on a cut instead of gliding, also in a trimmed clip at double speed", () => {
+    const look = lookOf(20_000, (t) => [{ x: t < 10_040 ? 0.25 : 0.75 }], [10_040]);
+    const doc = reframe(project(6000, { inMs: 4000, speed: 2 }), look);
+    const cut = (10_040 - 4000) / 2;
+    expect(shownAt(doc, cut - 5)).toBeCloseTo(0.25, 2);
+    expect(shownAt(doc, cut)).toBeCloseTo(0.75, 2);
+  });
+
+  it("shows whoever is speaking, and ignores a short laugh", () => {
+    const speaker = (t: number) => (t >= 6000 && !(t >= 9000 && t < 9400) ? 1 : 0);
+    const look = lookOf(14_000, (t) => [
+      { x: 0.2, talk: speaker(t) ? 0.05 : 0.5 },
+      { x: 0.8, talk: speaker(t) ? 0.5 : 0.05 },
+    ]);
+    const doc = reframe(project(14_000), look);
+    expect(shownAt(doc, 3000)).toBeCloseTo(0.2, 1);
+    for (const t of [8000, 9200, 13_000]) expect(shownAt(doc, t)).toBeCloseTo(0.8, 1);
+  });
+
+  it("shows two people who fit in the frame together", () => {
+    const look = lookOf(5000, () => [
+      { x: 0.45, h: 0.2 },
+      { x: 0.58, h: 0.2 },
+    ]);
+    expect(shownAt(reframe(project(5000), look), 1000)).toBeCloseTo(0.515, 2);
+  });
+
+  it("can show two people one above the other, only while both are there", () => {
+    const look = lookOf(
+      12_000,
+      (t) => (t >= 4000 && t < 8000 ? [{ x: 0.2 }, { x: 0.8 }] : [{ x: 0.5 }]),
+      [4000, 8000],
+    );
+    const doc = reframe(project(12_000), look, { people: "split" });
+    const added = doc.tracks.find((t) => t.name === "Second person")!.clips;
+    expect(added).toHaveLength(1);
+    expect(added[0]).toMatchObject({ startMs: 4000, durationMs: 4000, inMs: 4000, muted: true });
+    expect(doc.tracks[0]!.clips.map((c) => c.startMs)).toEqual([0, 4000, 8000]);
+    const crop = (clip: unknown) =>
+      (clip as { transform: { crop: { left: number; right: number } } }).transform.crop;
+    const middle = (c: { left: number; right: number }) => (c.left + 1 - c.right) / 2;
+    expect(middle(crop(doc.tracks[0]!.clips[1]))).toBeLessThan(0.35);
+    expect(middle(crop(added[0]))).toBeGreaterThan(0.65);
+  });
+
+  it("keeps a title card whole", () => {
+    const look = lookOf(3000, () => []);
+    for (const sight of look.sights) sight.plain = true;
+    const clip = reframe(project(3000), look).tracks[0]!.clips[0]!;
+    expect(clip.type === "video" && clip.transform.scale).toBeCloseTo(0.316, 2);
+  });
+
+  it("goes back to the whole picture in the original shape", () => {
+    const tall = reframe(
+      project(5000),
+      lookOf(5000, (t) => [{ x: 0.2 + t / 10_000 }]),
+    );
+    const wide = reframe(
+      tall,
+      lookOf(5000, () => [{ x: 0.2 }]),
+      { aspect: "16:9" },
+    );
+    expect(wide.canvas).toMatchObject({ width: 1920, height: 1080 });
+    const clip = wide.tracks[0]!.clips[0]!;
+    expect(clip.type === "video" && clip.transform).toMatchObject({
+      x: 0.5,
+      y: 0.5,
+      scale: 1,
+      keyframes: { x: [], y: [], scale: [] },
+    });
+    expect(wide.tracks[2]!.captionStyle!.text.size).toBeCloseTo(0.045, 3);
+  });
+
+  it("splits a clip that would need too many keyframes", () => {
+    const cuts = Array.from({ length: 400 }, (_, i) => (i + 1) * 1000);
+    const look = lookOf(401_000, (t) => [{ x: Math.floor(t / 1000) % 2 ? 0.7 : 0.3 }], cuts);
+    const doc = reframe(project(401_000), look);
+    expect(doc.tracks[0]!.clips.length).toBe(3);
+    for (const second of [0, 1, 189, 190, 191, 379, 380, 400]) {
+      expect(shownAt(doc, second * 1000 + 500)).toBeCloseTo(second % 2 ? 0.7 : 0.3, 2);
+    }
+  });
+});

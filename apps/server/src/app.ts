@@ -12,6 +12,7 @@ import { eventRoutes } from "./routes/events.ts";
 import { liveRoutes } from "./routes/live.ts";
 import { projectRoutes } from "./routes/projects.ts";
 import { shareRoutes } from "./routes/shares.ts";
+import { smartRoutes } from "./routes/smart.ts";
 import type { Services } from "./services.ts";
 import { sharePages } from "./share/pages.ts";
 
@@ -69,6 +70,7 @@ export function createApp(services: Services) {
     .route("/events", eventRoutes(services))
     .route("/live", liveRoutes(services))
     .route("/shares", shareRoutes(services))
+    .route("/smart", smartRoutes(services))
     .get("/jobs/:id", async (c) => c.json(await jobs.get(c.req.param("id"), c.get("userId"))))
     .post("/jobs/:id/cancel", async (c) =>
       c.json(await jobs.cancel(c.req.param("id"), c.get("userId"))),

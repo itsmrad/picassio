@@ -1,0 +1,94 @@
+import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { chmod, mkdir, open, rename, rm, stat } from "node:fs/promises";
+import { join } from "node:path";
+import { InferenceSession } from "onnxruntime-node";
+
+/** Models and programs that run on this machine. All may be used commercially. */
+const FILES = {
+  /** Finds faces, eyes, and mouth corners. MIT. */
+  faces: {
+    file: "yunet.onnx",
+    url: "https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx",
+    sha256: "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4",
+  },
+  /** Finds people, animals, and everyday things. Apache-2.0. */
+  things: {
+    file: "yolox-tiny.onnx",
+    url: "https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_tiny.onnx",
+    sha256: "427cc366d34e27ff7a03e2899b5e3671425c262ea2291f88bb942bc1cc70b0f7",
+  },
+};
+export type ModelName = keyof typeof FILES;
+
+const THREADS = 4;
+
+export class Models {
+  private readonly dir: string;
+  private readonly files = new Map<ModelName, Promise<string>>();
+  private readonly sessions = new Map<ModelName, Promise<InferenceSession>>();
+
+  constructor(config: { MODELS_DIR: string }) {
+    this.dir = config.MODELS_DIR;
+  }
+
+  /** The model, ready to run. Loaded once per process. */
+  session(name: ModelName): Promise<InferenceSession> {
+    return once(this.sessions, name, async () =>
+      InferenceSession.create(await this.path(name), {
+        intraOpNumThreads: THREADS,
+        logSeverityLevel: 3,
+      }),
+    );
+  }
+
+  /** The file on this machine. Downloaded and checked the first time. */
+  path(name: ModelName): Promise<string> {
+    return once(this.files, name, () => this.fetch(name));
+  }
+
+  private async fetch(name: ModelName): Promise<string> {
+    const { file, url, sha256 } = FILES[name];
+    const path = join(this.dir, file);
+    if ((await stat(path).catch(() => null)) && (await hash(path)) === sha256) return path;
+    await mkdir(this.dir, { recursive: true });
+    const partial = `${path}.${process.pid}.partial`;
+    try {
+      const response = await fetch(url, { signal: AbortSignal.timeout(600_000) });
+      if (!response.ok || !response.body) throw new Error(`${url} answered ${response.status}`);
+      const out = await open(partial, "w");
+      try {
+        for await (const chunk of response.body) await out.write(chunk);
+      } finally {
+        await out.close();
+      }
+      if ((await hash(partial)) !== sha256) throw new Error(`${file} is not the expected file`);
+      await chmod(partial, 0o755);
+      await rename(partial, path);
+      return path;
+    } catch (cause) {
+      await rm(partial, { force: true });
+      throw new Error(
+        "A model this needs could not be downloaded. Check the connection and try again.",
+        { cause },
+      );
+    }
+  }
+}
+
+/** Runs `make` once per key, and again only if it failed. */
+function once<K, V>(cache: Map<K, Promise<V>>, key: K, make: () => Promise<V>): Promise<V> {
+  let value = cache.get(key);
+  if (!value) {
+    value = make();
+    cache.set(key, value);
+    value.catch(() => cache.delete(key));
+  }
+  return value;
+}
+
+async function hash(path: string): Promise<string> {
+  const sum = createHash("sha256");
+  for await (const chunk of createReadStream(path)) sum.update(chunk);
+  return sum.digest("hex");
+}
