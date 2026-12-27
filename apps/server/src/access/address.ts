@@ -13,7 +13,9 @@ export function clientAddress(trustedProxy: string) {
   for (const entry of trustedProxy.split(",").map((e) => e.trim())) {
     const [address = "", bits] = entry.split("/");
     if (!entry) continue;
-    if (!isIP(address)) throw new Error(`TRUSTED_PROXY has "${entry}", which is not an address.`);
+    // An empty size would count as 0, which is everyone.
+    if (!isIP(address) || (bits !== undefined && !/^\d+$/.test(bits)))
+      throw new Error(`TRUSTED_PROXY has "${entry}", which is not an address or a range.`);
     const family = familyOf(address);
     trusted.addSubnet(address, Number(bits ?? (family === "ipv6" ? 128 : 32)), family);
   }

@@ -23,7 +23,12 @@ export interface Grant {
 }
 
 export const NewKey = z.object({
-  name: z.string().trim().min(1).max(100),
+  name: z
+    .string()
+    .trim()
+    .min(1)
+    .max(100)
+    .refine((name) => !name.includes("\0"), "Use letters, numbers, and signs."),
   scopes: z.array(Scope).min(1),
   projectId: z.string().min(1).nullish(),
   expiresAt: z.iso.datetime({ offset: true }).nullish(),
@@ -187,13 +192,23 @@ export class Access {
   /** Ids of the known kinds anywhere in a request body, as values or as names of fields. */
   idsIn(body: unknown): Set<string> {
     const found = new Set<string>();
-    const rest = [body];
+    const rest: unknown[] = [];
+    // Numbers are left out here: a body can hold millions of them.
+    const add = (value: unknown) => {
+      if (typeof value === "string" || (value && typeof value === "object")) rest.push(value);
+    };
+    add(body);
     while (rest.length) {
       const value = rest.pop();
       if (typeof value === "string") {
         if (value.length <= 64 && this.kinds.has(kindOf(value.trim()))) found.add(value.trim());
-      } else if (value && typeof value === "object") {
-        for (const [name, inner] of Object.entries(value)) rest.push(name, inner);
+      } else if (Array.isArray(value)) {
+        value.forEach(add);
+      } else {
+        for (const [name, inner] of Object.entries(value as object)) {
+          add(name);
+          add(inner);
+        }
       }
       if (found.size > MAX_IDS) {
         throw new AppError(413, "too_many_ids", `Name up to ${MAX_IDS} things in one request.`);
