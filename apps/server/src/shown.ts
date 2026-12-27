@@ -7,8 +7,9 @@ import type { Runs, RunTask } from "./studio/runs.ts";
  * the server. `reference/notes.ts` describes the same fields, and a test compares the two.
  */
 export function shownProject(project: Project) {
-  const { id, name, revision, doc, durationMs, coverAssetId, createdAt, updatedAt } = project;
-  return { id, name, revision, doc, durationMs, coverAssetId, createdAt, updatedAt };
+  const { id, ownerId, name, revision, doc, durationMs, coverAssetId, createdAt, updatedAt } =
+    project;
+  return { id, ownerId, name, revision, doc, durationMs, coverAssetId, createdAt, updatedAt };
 }
 
 export function shownAsset(asset: typeof assets.$inferSelect) {
