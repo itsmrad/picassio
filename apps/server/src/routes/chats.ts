@@ -1,9 +1,9 @@
-import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 import { z } from "zod";
 import { LANGUAGE_MODELS } from "../ai/catalog.ts";
 import type { Services } from "../services.ts";
 import type { AppEnv } from "./context.ts";
+import { valid } from "./valid.ts";
 
 /** Measured in docs/benchmarks/editing-agent.md. */
 const DEFAULT_MODEL = "anthropic/claude-haiku-5-5";
@@ -24,10 +24,10 @@ export const chatRoutes = ({ chats }: Services) =>
         models: LANGUAGE_MODELS.map(({ id, label, tier }) => ({ id, label, tier })),
       }),
     )
-    .get("/", zValidator("query", z.object({ projectId: z.string() })), async (c) =>
+    .get("/", valid("query", z.object({ projectId: z.string() })), async (c) =>
       c.json(await chats.list(c.get("userId"), c.req.valid("query").projectId)),
     )
-    .post("/", zValidator("json", z.object({ projectId: z.string() })), async (c) =>
+    .post("/", valid("json", z.object({ projectId: z.string() })), async (c) =>
       c.json(await chats.create(c.get("userId"), c.req.valid("json").projectId), 201),
     )
     .get("/:id", async (c) => {
@@ -43,7 +43,7 @@ export const chatRoutes = ({ chats }: Services) =>
     })
     .post(
       "/:id/messages",
-      zValidator(
+      valid(
         "json",
         z.object({
           text: z.string().trim().min(1).max(8000),
@@ -61,7 +61,7 @@ export const chatRoutes = ({ chats }: Services) =>
     )
     .post(
       "/:id/messages/:messageId/retry",
-      zValidator("json", z.object({ model: model.optional() })),
+      valid("json", z.object({ model: model.optional() })),
       async (c) =>
         c.json(
           await chats.retry(
@@ -74,7 +74,7 @@ export const chatRoutes = ({ chats }: Services) =>
     )
     .post(
       "/:id/messages/:messageId/proposal",
-      zValidator("json", z.object({ accept: z.boolean() })),
+      valid("json", z.object({ accept: z.boolean() })),
       async (c) =>
         c.json(
           await chats.decide(
