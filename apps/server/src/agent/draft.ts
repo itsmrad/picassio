@@ -3,6 +3,7 @@ import {
   type Clip,
   clipEnd,
   isFree,
+  mergeRanges,
   newId,
   type Op,
   OpError,
@@ -10,12 +11,12 @@ import {
   Op as OpSchema,
   type ProjectDoc,
   projectDurationMs,
+  type Range,
   Track,
   type TrackRole,
 } from "@picassio/core";
 import { z } from "zod";
 import { AppError } from "../errors.ts";
-import { mergeRanges, type Range } from "./speech.ts";
 
 /** Turns an edit that cannot be made into an answer that says what to do differently. */
 export function orRefuse<T>(edit: () => T): T {

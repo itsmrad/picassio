@@ -1,13 +1,8 @@
-import {
-  CaptionClip,
-  CaptionStyle,
-  type ClipOf,
-  clipEnd,
-  newId,
-  type ProjectDoc,
-} from "@picassio/core";
 import { z } from "zod";
+import { newId } from "./ids.ts";
+import { CaptionClip, CaptionStyle, type ClipOf, type ProjectDoc } from "./schema.ts";
 import type { SpokenWord } from "./speech.ts";
+import { clipEnd } from "./timeline.ts";
 
 /** Groups words into cues that never run over a pause, a sentence end, or a cut. */
 export function captionCues(words: SpokenWord[], wordsPerCue: number): ClipOf<"caption">[] {

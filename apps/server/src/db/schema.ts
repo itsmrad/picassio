@@ -1,4 +1,4 @@
-import type { Effect, Op, ProjectDoc } from "@picassio/core";
+import type { Effect, Op, ProjectDoc, TranscriptWord } from "@picassio/core";
 import { sql } from "drizzle-orm";
 import {
   bigserial,
@@ -193,11 +193,6 @@ export interface AssetFiles {
   strip?: string;
   /** Waveform: one byte per bucket, see media/peaks. */
   peaks?: string;
-}
-export interface TranscriptWord {
-  text: string;
-  startMs: number;
-  endMs: number;
 }
 
 export const assets = pgTable(

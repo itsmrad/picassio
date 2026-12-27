@@ -1,7 +1,14 @@
-import { clipEnd, isSourced, type ProjectDoc } from "@picassio/core";
-import type { TranscriptWord } from "../db/schema.ts";
+import type { ProjectDoc } from "./schema.ts";
+import { clipEnd, isSourced } from "./timeline.ts";
 
 /** Deterministic work on what is said in a project. Models choose; this does the measuring. */
+
+/** A word of a transcript, timed in the source file. */
+export interface TranscriptWord {
+  text: string;
+  startMs: number;
+  endMs: number;
+}
 
 /** Words per asset id, timed in the source file. */
 export type Transcripts = Map<string, TranscriptWord[]>;
