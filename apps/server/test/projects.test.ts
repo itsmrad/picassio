@@ -321,7 +321,10 @@ test("the list shows the first picture of each project", async () => {
 });
 
 test("says what the server offers before signing in", async () => {
-  expect((await server.anonymous("GET", "/api/setup")).body).toEqual({ google: false });
+  expect((await server.anonymous("GET", "/api/setup")).body).toEqual({
+    google: false,
+    confirmFirst: false,
+  });
 });
 
 test("a project saved before a setting existed opens with its default, and can change it", async () => {

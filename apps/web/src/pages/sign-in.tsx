@@ -44,6 +44,7 @@ function SignInForm({ again }: { again?: string }) {
   const [email, setEmail] = useState(again ?? "");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
+  const [mustConfirm, setMustConfirm] = useState(false);
   const [error, setError] = useState<{ field: "email" | "password"; text: string } | null>(() => {
     // Signing in with Google comes back here when it was refused.
     const code = new URLSearchParams(window.location.search).get("error");
@@ -66,10 +67,11 @@ function SignInForm({ again }: { again?: string }) {
     setBusy(true);
     setError(null);
     try {
-      const { error: refused } = isNew
+      const { data, error: refused } = isNew
         ? await auth.signUp.email({ email, password, name: email.split("@")[0]! })
         : await auth.signIn.email({ email, password });
-      if (refused) setError(explain(refused));
+      if (refused) setError(explain({ ...refused, confirmFirst: setup.data?.confirmFirst }));
+      else if (!data.token) setMustConfirm(true);
     } catch {
       setError(explain({ status: 0 }));
     }
@@ -86,6 +88,30 @@ function SignInForm({ again }: { again?: string }) {
     if (again && data?.url) window.open(data.url);
   };
 
+  if (mustConfirm) {
+    return (
+      <div className="grid w-full max-w-80 gap-4">
+        <h1 className="font-semibold text-xl">Check your email</h1>
+        <p role="status" className="break-words text-text-2">
+          We sent an email to {email}. Open its link to continue, then sign in. Nothing after a few
+          minutes? Look in your spam folder, or{" "}
+          <a href="/confirm-email" className="underline underline-offset-3">
+            get a new link
+          </a>
+          .
+        </p>
+        <Button
+          size="lg"
+          onClick={() => {
+            setMustConfirm(false);
+            setNew(false);
+          }}
+        >
+          Back to sign in
+        </Button>
+      </div>
+    );
+  }
   return (
     <form onSubmit={submit} noValidate className="grid w-full max-w-80 gap-4">
       {!again && (

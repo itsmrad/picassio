@@ -1,20 +1,48 @@
 import { createHmac } from "node:crypto";
 import { expect, type Page, test } from "@playwright/test";
 import { openMailbox } from "../../server/test/mailbox.ts";
-import { PASSWORD, signUp } from "./helpers.ts";
-import { E2E_SECRET } from "./server.ts";
+import { startProcess } from "../../server/test/process.ts";
+import { PASSWORD } from "./helpers.ts";
 
+/** Lets a test sign a link that is already too old. */
+const SECRET = "only-for-browser-tests-0123456789abcdef";
 let mailbox: Awaited<ReturnType<typeof openMailbox>>;
+let server: Awaited<ReturnType<typeof startProcess>>;
+// Its own server: one that sends email lets nobody in before they open a link.
 test.beforeAll(async () => {
-  mailbox = await openMailbox(Number(process.env.E2E_MAIL_PORT));
+  test.setTimeout(130_000);
+  mailbox = await openMailbox();
+  server = await startProcess({
+    ...{ SMTP_URL: mailbox.url, MAIL_FROM: "Picassio <hello@example.com>", AUTH_SECRET: SECRET },
+  });
 });
-test.afterAll(() => mailbox.close());
+test.afterAll(async () => {
+  server.close();
+  await mailbox.close();
+});
+test.use({ baseURL: async ({ browserName: _ }, use) => use(server.url) });
 
 const NEXT = "a very different one";
 const linkFor = async (address: string, count: number) => {
   await expect.poll(() => mailbox.links(address).length).toBe(count);
   return mailbox.links(address)[count - 1]!;
 };
+/** Fills in the form for a new account. */
+const signUp = async (page: Page, email = `mail-${crypto.randomUUID()}@example.com`) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Create an account" }).click();
+  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Password").fill(PASSWORD);
+  await page.getByRole("button", { name: "Create account" }).click();
+  await expect(page.getByRole("heading", { name: "Check your email" })).toBeVisible();
+  return email;
+};
+const signIn = async (page: Page, email: string, password: string) => {
+  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Password").fill(password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+};
+const press = (page: Page) => page.getByRole("button", { name: "Confirm email address" }).click();
 const askForReset = async (page: Page, email: string) => {
   await page.goto("/");
   await page.getByRole("link", { name: "Forgot password?" }).click();
@@ -28,7 +56,12 @@ test("a forgotten password is replaced, and other devices are signed out", async
   browser,
 }) => {
   const email = await signUp(page);
-  const elsewhere = await browser.newPage();
+  await page.goto(await linkFor(email, 1));
+  await press(page);
+  await page.getByRole("link", { name: "Sign in" }).click();
+  await signIn(page, email, PASSWORD);
+  await expect(page.getByRole("heading", { name: "Projects" })).toBeVisible();
+  const elsewhere = await browser.newPage({ baseURL: server.url });
   await askForReset(elsewhere, email);
   const link = await linkFor(email, 2);
   await elsewhere.goto(link);
@@ -72,25 +105,40 @@ test("a new account confirms its address, also after the first link has expired"
   page,
 }) => {
   const email = await signUp(page);
+  // Signing in before that says what may be missing.
+  await page.getByRole("button", { name: "Back to sign in" }).click();
+  await signIn(page, email, PASSWORD);
+  await expect(page.getByText("New here? First open the link we emailed you.")).toBeVisible();
   const link = await linkFor(email, 1);
   const part = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
   const old = `${part({ alg: "HS256" })}.${part({ email, exp: 1_700_000_000 })}`;
-  const signed = createHmac("sha256", E2E_SECRET).update(old).digest("base64url");
-  const press = () => page.getByRole("button", { name: "Confirm email address" }).click();
+  const signed = createHmac("sha256", SECRET).update(old).digest("base64url");
   await page.goto(link.replace(/token=.+/, `token=${old}.${signed}`));
-  await press();
+  await press(page);
   await expect(page.getByRole("heading", { name: "This link has expired" })).toBeVisible();
-  await expect(page.getByLabel("Email")).toHaveValue(email);
+  await page.getByLabel("Email").fill(email);
   await page.getByRole("button", { name: "Send link" }).click();
+  await expect(page.getByRole("heading", { name: "Check your email" })).toBeVisible();
   // Opened without a link, the page says what to do.
   await page.goto("/confirm-email");
   await expect(page.getByText("Open the link in the email we sent you")).toBeVisible();
   await page.goto(await linkFor(email, 2));
   await expect(page.getByRole("heading", { name: "Confirm your email" })).toBeVisible();
-  await press();
+  await press(page);
   await expect(page.getByRole("heading", { name: "Your email is confirmed" })).toBeVisible();
-  await page.getByRole("link", { name: "Continue to Picassio" }).click();
+  await page.getByRole("link", { name: "Sign in" }).click();
+  await signIn(page, email, PASSWORD);
   await expect(page.getByRole("heading", { name: "Projects" })).toBeVisible();
+});
+
+test("an address that is taken looks like a new one, and its owner gets an email", async ({
+  page,
+}) => {
+  const email = await signUp(page);
+  await linkFor(email, 1);
+  await signUp(page, email);
+  await page.goto(await linkFor(email, 2));
+  await expect(page.getByRole("heading", { name: "Forgot password?" })).toBeVisible();
 });
 
 test("the pages say when the server cannot send email", async ({ page }) => {

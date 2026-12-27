@@ -50,8 +50,9 @@ Anyone who can open the page can sign up.
 ### Email
 
 To confirm addresses and reset forgotten passwords, set `SMTP_URL` and `MAIL_FROM` to those of any mail
-server. People can work without confirming their address. Without a mail server nobody can reset a
-password, and the page says so. If an email could not be sent, the log says `email was not sent`.
+server. New people confirm their address before they can sign in. Accounts made before that keep working.
+Without a mail server nobody can reset a password, and signing up tells whether an address has an
+account. If an email could not be sent, the log says `email was not sent`.
 
 ### Update
 

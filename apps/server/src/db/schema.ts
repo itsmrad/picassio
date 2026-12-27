@@ -33,6 +33,8 @@ export const user = pgTable("user", {
   name: text("name").notNull(),
   email: text("email").notNull().unique(),
   emailVerified: boolean("email_verified").notNull().default(false),
+  /** Cannot sign in before the address is confirmed. False for accounts made while no email was sent. */
+  confirmFirst: boolean("confirm_first").notNull().default(false),
   image: text("image"),
   createdAt,
   updatedAt,

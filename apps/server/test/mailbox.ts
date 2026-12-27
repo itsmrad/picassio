@@ -1,7 +1,7 @@
 import { type AddressInfo, createServer } from "node:net";
 
 /** A mail server that keeps every email it is given and passes none on. */
-export async function openMailbox(port = 0) {
+export async function openMailbox() {
   const emails: { to: string; raw: string }[] = [];
   const server = createServer((socket) => {
     let to = "";
@@ -36,7 +36,7 @@ export async function openMailbox(port = 0) {
     say("220 Test");
   });
   await new Promise<void>((resolve, reject) => {
-    server.once("error", reject).listen(port, "127.0.0.1", resolve);
+    server.once("error", reject).listen(0, "127.0.0.1", resolve);
   });
   return {
     url: `smtp://127.0.0.1:${(server.address() as AddressInfo).port}`,

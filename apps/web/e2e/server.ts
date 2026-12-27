@@ -9,9 +9,6 @@ export const freePort = () =>
     });
   });
 
-/** Lets a test sign a link that is already too old. */
-export const E2E_SECRET = "only-for-browser-tests-0123456789abcdef";
-
 /** Settings for a server on `port` with an embedded database and files in `data`. */
 export const serverEnv = (port: number | string, data: string) => ({
   PORT: String(port),

@@ -208,6 +208,9 @@ Without Neon, the same code runs on embedded Postgres and a local folder, with n
   session and API key, and pauses webhooks. Opening a confirm link changes nothing until its button is
   pressed, because programs that check email open links. Google never joins an account that has a
   password, because whoever made it may not own the address. Asking for a link gets the same answer with and without an account.
+- With a mail server, signing up answers the same for a known address, and its owner gets an email. New
+  accounts confirm their address before they can sign in. Until then the right password gets the answer of a
+  wrong one, or trying it would show who had an account. Accounts made without a mail server need not confirm.
 - Users' provider keys are encrypted at rest and never sent to a browser, a log, or a model.
 - FFmpeg only opens local files, with time and size limits. Playlists and SVG are refused.
 - The server does not run code written by a model. Anything that must goes to an outside sandbox.

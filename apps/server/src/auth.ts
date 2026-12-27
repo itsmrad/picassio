@@ -1,7 +1,7 @@
-import { betterAuth } from "better-auth";
+import { BASE_ERROR_CODES, betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
-import { createAuthEndpoint, verifyEmail } from "better-auth/api";
-import { eq } from "drizzle-orm";
+import { APIError, createAuthEndpoint, verifyEmail } from "better-auth/api";
+import { and, eq } from "drizzle-orm";
 import type { Logger } from "pino";
 import { z } from "zod";
 import { CLIENT_ADDRESS } from "./access/address.ts";
@@ -19,6 +19,8 @@ export function createAuth(
 ) {
   const { GOOGLE_CLIENT_ID: clientId, GOOGLE_CLIENT_SECRET: clientSecret } = config;
   const mail = createMail(config, log);
+  /** With a mail server, an answer never tells that an address has an account. Its owner gets an email. */
+  const confirmFirst = !!config.SMTP_URL;
   const link = (path: string) => new URL(path, config.APP_URL).href;
   return betterAuth({
     appName: "Picassio",
@@ -30,6 +32,10 @@ export function createAuth(
       enabled: true,
       minPasswordLength: 10,
       revokeSessionsOnPasswordReset: true,
+      // Without signing in, a new address and a known one get the same answer.
+      autoSignIn: !confirmFirst,
+      onExistingUserSignUp:
+        mail && (async ({ user }) => mail(user.email, "exists", link("/forgot-password"))),
       sendResetPassword:
         mail &&
         // Better Auth checks the link, then goes on to our page, with `error` when it is no longer good.
@@ -42,10 +48,47 @@ export function createAuth(
       onPasswordReset: async ({ user }) => {
         // The other links this person asked for must not work either.
         await db.delete(schema.verification).where(eq(schema.verification.value, user.id));
+        // The link came by email, so the address is theirs.
+        await db
+          .update(schema.user)
+          .set({ emailVerified: true })
+          .where(eq(schema.user.id, user.id));
         await endAccess(user.id);
       },
     },
-    // Signing in does not wait for this, so that older accounts keep working.
+    user: {
+      additionalFields: {
+        confirmFirst: {
+          type: "boolean",
+          input: false,
+          returned: false,
+          required: false,
+          defaultValue: confirmFirst,
+        },
+      },
+    },
+    databaseHooks: {
+      session: {
+        create: {
+          // The same answer as for a wrong password. Another one would tell whoever just signed up
+          // with the address that it had no account before.
+          before: async ({ userId }) => {
+            if (!confirmFirst) return;
+            const waiting = await db.$count(
+              schema.user,
+              and(
+                eq(schema.user.id, userId),
+                eq(schema.user.confirmFirst, true),
+                eq(schema.user.emailVerified, false),
+              ),
+            );
+            if (waiting) {
+              throw APIError.from("UNAUTHORIZED", BASE_ERROR_CODES.INVALID_EMAIL_OR_PASSWORD);
+            }
+          },
+        },
+      },
+    },
     emailVerification: {
       sendOnSignUp: !!mail,
       sendVerificationEmail:
@@ -66,7 +109,10 @@ export function createAuth(
       window: 60,
       max: 100,
       // As for signing in. Asking for an email is limited to 3 a minute without being told.
-      customRules: { "/reset-password": { window: 10, max: 3 } },
+      customRules: {
+        "/reset-password": { window: 10, max: 3 },
+        ...(confirmFirst && { "/sign-up/email": { window: 60, max: 3 } }),
+      },
     },
     plugins: [
       {
