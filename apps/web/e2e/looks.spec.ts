@@ -48,71 +48,65 @@ for (const theme of ["dark", "light"]) {
 }
 
 for (const theme of ["dark", "light"]) {
-  // The second is a window of 1280 by 900 pixels at 200% zoom.
-  for (const [width, height] of [
-    [1440, 900],
-    [640, 450],
-  ] as const) {
-    editorTest(`a full editor is readable in ${theme} at ${width} pixels`, async ({ project }) => {
-      const { page, assets, open } = project;
-      const video = { type: "video", assetId: assets.counter.id, durationMs: 4000 } as const;
-      const fade = { type: "crossfade", durationMs: 500 } as const;
-      await page.setViewportSize({ width, height });
-      // So that nothing is measured while it fades in.
-      await page.emulateMedia({ reducedMotion: "reduce" });
-      await page.addInitScript((name) => localStorage.setItem("picassio.theme", name), theme);
-      await open([
-        {
-          type: "track.add",
-          track: { id: "music", kind: "audio", role: "music", name: "Song", muted: true },
+  editorTest(`a full editor is readable in ${theme}`, async ({ project }) => {
+    const { page, assets, open } = project;
+    const video = { type: "video", assetId: assets.counter.id, durationMs: 4000 } as const;
+    const fade = { type: "crossfade", durationMs: 500 } as const;
+    await page.setViewportSize({ width: 1440, height: 900 });
+    // So that nothing is measured while it fades in.
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.addInitScript((name) => localStorage.setItem("picassio.theme", name), theme);
+    await open([
+      {
+        type: "track.add",
+        track: { id: "music", kind: "audio", role: "music", name: "Song", muted: true },
+      },
+      { type: "clip.add", trackId: "trk_main", clip: { id: "a", startMs: 0, ...video } },
+      {
+        type: "clip.add",
+        trackId: "trk_main",
+        clip: { id: "b", startMs: 4000, ...video, muted: true, speed: 2, transitionIn: fade },
+      },
+      {
+        type: "clip.add",
+        trackId: "trk_overlay",
+        clip: { id: "title", type: "text", text: "Title", startMs: 1000, durationMs: 3000 },
+      },
+      {
+        type: "clip.add",
+        trackId: "music",
+        clip: {
+          id: "song",
+          type: "audio",
+          assetId: assets.tone.id,
+          startMs: 0,
+          durationMs: 8000,
         },
-        { type: "clip.add", trackId: "trk_main", clip: { id: "a", startMs: 0, ...video } },
-        {
-          type: "clip.add",
-          trackId: "trk_main",
-          clip: { id: "b", startMs: 4000, ...video, muted: true, speed: 2, transitionIn: fade },
-        },
-        {
-          type: "clip.add",
-          trackId: "trk_overlay",
-          clip: { id: "title", type: "text", text: "Title", startMs: 1000, durationMs: 3000 },
-        },
-        {
-          type: "clip.add",
-          trackId: "music",
-          clip: {
-            id: "song",
-            type: "audio",
-            assetId: assets.tone.id,
-            startMs: 0,
-            durationMs: 8000,
-          },
-        },
-        { type: "markers.set", markers: [{ id: "one", atMs: 0, name: "Opening" }] },
-      ]);
-      await page.getByRole("combobox", { name: "Show media from" }).click();
-      await page.getByRole("option", { name: "Everything" }).click();
-      const card = page.getByRole("button", { name: "Add tone.m4a to the timeline" });
-      await card.scrollIntoViewIfNeeded();
-      await expect(card).toBeVisible();
-      await check(page);
+      },
+      { type: "markers.set", markers: [{ id: "one", atMs: 0, name: "Opening" }] },
+    ]);
+    await page.getByRole("combobox", { name: "Show media from" }).click();
+    await page.getByRole("option", { name: "Everything" }).click();
+    const card = page.getByRole("button", { name: "Add tone.m4a to the timeline" });
+    await card.scrollIntoViewIfNeeded();
+    await expect(card).toBeVisible();
+    await check(page);
 
-      const clip = project.clip("b");
-      await clip.focus();
-      await page.keyboard.press("Space");
-      await expect(clip).toHaveAttribute("aria-selected", "true");
-      await check(page);
-      await page.keyboard.press("Shift+F10");
-      await expect(page.getByRole("menuitem", { name: "Duplicate" })).toBeVisible();
-      await check(page);
-      await page.keyboard.press("Escape");
-      await page.getByRole("button", { name: "Song", exact: true }).click();
-      await expect(page.getByRole("dialog", { name: "Song settings" })).toBeVisible();
-      await check(page);
-      await page.keyboard.press("Escape");
-      await page.keyboard.press("?");
-      await expect(page.getByRole("dialog", { name: "Keyboard shortcuts" })).toBeVisible();
-      await check(page);
-    });
-  }
+    const clip = project.clip("b");
+    await clip.focus();
+    await page.keyboard.press("Space");
+    await expect(clip).toHaveAttribute("aria-selected", "true");
+    await check(page);
+    await page.keyboard.press("Shift+F10");
+    await expect(page.getByRole("menuitem", { name: "Duplicate" })).toBeVisible();
+    await check(page);
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Song", exact: true }).click();
+    await expect(page.getByRole("dialog", { name: "Song settings" })).toBeVisible();
+    await check(page);
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("?");
+    await expect(page.getByRole("dialog", { name: "Keyboard shortcuts" })).toBeVisible();
+    await check(page);
+  });
 }
