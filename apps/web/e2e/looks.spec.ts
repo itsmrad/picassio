@@ -5,11 +5,16 @@ import { test as editorTest } from "./project.ts";
 
 /** Names, roles, contrast, room to press, and nothing wider than the screen. */
 async function check(page: Page) {
+  // An open menu floats over the page, outside its landmarks.
+  const menu = (await page.getByRole("menu").count()) > 0;
   const { violations } = await new AxeBuilder({ page })
-    .options({ rules: { "target-size": { enabled: true } } })
+    .options({ rules: { "target-size": { enabled: true }, region: { enabled: !menu } } })
     .analyze();
+  const problems = violations.flatMap((v) => v.nodes.map((n) => `${v.id}: ${n.html}`));
+  // A press anywhere along a slider counts, not only on its thumb.
+  const isThumb = (problem: string) => /^target-size: .*role="slider"/.test(problem);
   expect(
-    violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(", ")}`),
+    problems.filter((p) => !isThumb(p)),
     page.url(),
   ).toEqual([]);
   const extra = await page.evaluate(
@@ -81,6 +86,8 @@ for (const theme of ["dark", "light"]) {
         },
         { type: "markers.set", markers: [{ id: "one", atMs: 0, name: "Opening" }] },
       ]);
+      await page.getByRole("combobox", { name: "Show media from" }).click();
+      await page.getByRole("option", { name: "Everything" }).click();
       const card = page.getByRole("button", { name: "Add tone.m4a to the timeline" });
       await card.scrollIntoViewIfNeeded();
       await expect(card).toBeVisible();

@@ -163,16 +163,18 @@ test("a video is made with the keyboard alone, from signing up to undo", async (
   const dialog = page.getByRole("dialog", { name: "Keyboard shortcuts" });
   await expect(dialog.getByText("Open the menu of the clip you are on")).toBeVisible();
   for (let i = 0; i < 3; i++) await keyboard.press("Tab");
-  expect(await dialog.evaluate((e) => e.contains(document.activeElement))).toBe(true);
-  await keyboard.press("Escape");
+  await expect(dialog.getByRole("button", { name: "Close" })).toBeFocused();
+  await keyboard.press("Enter");
   await expect(button("Delete").first()).toBeFocused();
 
   // Deleting a file takes away the button that opened the dialog.
   await tabTo(page, button("More for counter.mp4"), "Shift+Tab");
   await keyboard.press("Enter");
-  await expect(page.getByRole("menu")).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Add to timeline" })).toBeFocused();
   await keyboard.press("End");
+  await expect(page.getByRole("menuitem", { name: "Delete" })).toBeFocused();
   await keyboard.press("Enter");
+  await expect(page.getByRole("dialog", { name: "Delete counter.mp4?" })).toBeVisible();
   await tabTo(page, page.getByRole("dialog").getByRole("button", { name: "Delete" }));
   await keyboard.press("Enter");
   await expect(page.getByText("No media matches.")).toBeVisible();

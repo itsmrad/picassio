@@ -207,7 +207,7 @@ test("volume, fades, speed, detached sound, and transitions", async ({ project }
   await page.getByRole("menuitemcheckbox", { name: "2x", exact: true }).click();
   await expect.poll(async () => (await clip("c")).durationMs).toBe(2000);
 
-  await page.getByRole("button", { name: "Add transition" }).first().click({ force: true });
+  await page.locator("[data-cut]").first().click({ force: true });
   await page.getByRole("menuitemcheckbox", { name: "Crossfade" }).click();
   await expect
     .poll(async () => (await clip("b")).transitionIn)

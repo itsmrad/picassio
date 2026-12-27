@@ -319,7 +319,7 @@ const Divider = ({ name, across, onReset }: DividerProps) => (
     disableDoubleClick
     onDoubleClick={onReset}
     className={cx(
-      "relative bg-bg-0 outline-none transition-colors duration-80 data-[separator=active]:bg-line-control data-[separator=focus]:bg-focus data-[separator=hover]:bg-line-control",
+      "relative bg-bg-0 transition-colors focus-visible:z-50 duration-80 data-[separator=active]:bg-line-control data-[separator=focus]:bg-focus data-[separator=hover]:bg-line-control",
       across ? "h-px" : "w-px",
     )}
   />

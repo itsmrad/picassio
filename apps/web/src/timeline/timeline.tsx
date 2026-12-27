@@ -168,7 +168,7 @@ export function Timeline() {
               style={{ top: RULER_PX, height: MARKERS_PX + ROW_GAP_PX }}
             >
               <div
-                className="sticky left-0 z-20 bg-bg-1 pl-3 text-sm text-text-2 leading-5"
+                className="sticky left-0 z-20 bg-bg-1 pl-3 text-sm text-text-2 leading-6"
                 style={{ width: HEADER_PX }}
               >
                 Markers

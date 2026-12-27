@@ -124,7 +124,8 @@ function Cut({ clip, left }: { clip: Clip; left: number }) {
         type="button"
         data-cut
         tabIndex={-1}
-        aria-label={active ? "Change transition" : "Add transition"}
+        // For a pointer. A row may only hold clips, and the menu of the clip has the same choices.
+        aria-hidden
         title={active ? "Change transition" : "Add transition"}
         className={`-ml-2.5 absolute top-1/2 left-0 z-[5] grid size-5 place-items-center rounded-control border border-black/60 text-on-mark data-[state=open]:opacity-100 ${active ? "bg-mark-fill" : "bg-primary opacity-0 hover:opacity-100 focus-visible:opacity-100"}`}
         style={{ transform: `translate(${left}px, -50%)` }}
