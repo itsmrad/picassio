@@ -37,10 +37,10 @@ export default defineConfig({
   webServer: [
     {
       command:
-        "rm -rf node_modules/.e2e && npx vite build --logLevel warn && cd ../server && npx tsx --import ../web/e2e/stand-in-provider.ts src/main.ts",
+        "rm -rf node_modules/.e2e && npx vite build --logLevel warn && cd ../server && npx tsx --import ../web/e2e/stand-in-provider.ts --import ../web/e2e/stand-in-model.ts src/main.ts",
       url: `${env.APP_URL}/api/health`,
       timeout: 90_000,
-      env: { ...env, FAL_KEY: "stand-in" },
+      env: { ...env, FAL_KEY: "stand-in", ANTHROPIC_API_KEY: "stand-in" },
     },
     {
       command: "npx tsx e2e/scripted-server.ts",
