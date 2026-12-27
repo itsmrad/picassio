@@ -10,10 +10,6 @@ type Job = InferResponseType<(typeof api.jobs)[":id"]["$get"], 200>;
 
 const isActive = (job: Job) => job.status === "queued" || job.status === "running";
 
-/** The file a job works on. The server is moving it out of the payload. */
-export const fileOf = (job: { assetId?: unknown; payload?: { assetId?: unknown } }) =>
-  (job.assetId ?? job.payload?.assetId) as string | undefined;
-
 /** What is said in the project's files, and the work of writing it down. */
 export function useTranscripts(projectId: string, doc: ProjectDoc) {
   const queries = useQueryClient();
@@ -72,7 +68,7 @@ export function useTranscripts(projectId: string, doc: ProjectDoc) {
 
   const latest = (assetId: string) =>
     jobs
-      .filter((job) => fileOf(job) === assetId)
+      .filter((job) => job.assetId === assetId)
       .reduce<Job | null>((a, b) => (a && a.createdAt > b.createdAt ? a : b), null);
 
   return {

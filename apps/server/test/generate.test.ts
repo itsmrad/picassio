@@ -71,9 +71,13 @@ const settled = (id: string) =>
     return ["ready", "failed"].includes(body.status) && body;
   }, 20_000);
 /** The books for one asset: undefined when nothing was spent or set aside. */
-const booked = async (asset: { generation: { usageId: string } }) => {
+const booked = async ({ id }: { id: string }) => {
   const { db } = server.services.database;
-  const [row] = await db.select().from(usage).where(eq(usage.id, asset.generation.usageId));
+  const { generation } = await server.services.assets.get(id, ana.userId);
+  const [row] = await db
+    .select()
+    .from(usage)
+    .where(eq(usage.id, String(generation!.usageId)));
   return row;
 };
 

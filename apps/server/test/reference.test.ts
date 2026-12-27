@@ -1,0 +1,275 @@
+import { eq } from "drizzle-orm";
+import { afterAll, beforeAll, expect, test } from "vitest";
+import type { ZodType } from "zod";
+import { assets, jobs, projects, revisions, runs } from "../src/db/schema.ts";
+import { NOTES, Problem } from "../src/reference/notes.ts";
+import type { Operation, Spec } from "../src/reference/spec.ts";
+import { testServer } from "./helpers.ts";
+
+type Server = Awaited<ReturnType<typeof testServer>>;
+let server: Server;
+let ana: Awaited<ReturnType<Server["signUp"]>>;
+let spec: Spec;
+beforeAll(async () => {
+  server = await testServer();
+  ana = await server.signUp("ana");
+  spec = (await server.anonymous("GET", "/api/openapi.json")).body;
+});
+afterAll(() => server.close());
+
+const operations = () =>
+  Object.entries(spec.paths).flatMap(([path, methods]) =>
+    Object.entries(methods).map(
+      ([method, operation]) =>
+        [`${method.toUpperCase()} ${path.replace(/\{(\w+)\}/g, ":$1")}`, operation] as [
+          string,
+          Operation,
+        ],
+    ),
+  );
+
+test("describes every route keys can use, and nothing else", () => {
+  const names = operations().map(([name]) => name);
+  expect(names).toContain("POST /projects/:id/commits");
+  expect(names.filter((name) => name.includes("api-keys"))).toEqual([]);
+  // A note for a route that is gone, or misspelled.
+  expect(Object.keys(NOTES).filter((name) => !names.includes(name))).toEqual([]);
+  const ids = operations().map(([, o]) => o.operationId);
+  expect(new Set(ids).size).toBe(ids.length);
+});
+
+test("every reference inside the document leads somewhere", () => {
+  const text = JSON.stringify(spec);
+  const refs = [...text.matchAll(/"\$ref":"#\/components\/schemas\/(\w+)"/g)].map((m) => m[1]!);
+  expect(refs.length).toBeGreaterThan(50);
+  expect(refs.filter((id) => !spec.components.schemas[id])).toEqual([]);
+  expect(text).not.toContain('"$id"');
+  const edit = spec.paths["/projects/{id}/commits"]!.post!;
+  expect(edit["x-scope"]).toBe("edit");
+  const body = spec.components.schemas.postProjectsIdCommitsBody!;
+  expect(body.properties!.ops!.items!.$ref).toBe("#/components/schemas/Op");
+});
+
+test("real answers match what the reference says", async () => {
+  const tried = new Set<string>();
+  const matches = async (name: string, path: string, body?: unknown) => {
+    tried.add(name);
+    const answer = await ana(name.split(" ")[0]!, `/api/v1${path}`, body);
+    expect([name, answer.status < 300]).toEqual([name, true]);
+    const result = (NOTES[name]!.answer as ZodType).safeParse(answer.body);
+    expect([name, result.error?.issues]).toEqual([name, undefined]);
+    return answer.body;
+  };
+  const { id } = await matches("POST /projects", "/projects", { name: "One" });
+  await matches("GET /projects", "/projects");
+  await matches("GET /projects/:id", `/projects/${id}`);
+  await matches("POST /projects/:id/commits", `/projects/${id}/commits`, {
+    label: "Louder",
+    baseRevision: 0,
+    ops: [{ type: "project.update", masterGainDb: 3 }],
+  });
+  await matches("GET /projects/:id/changes", `/projects/${id}/changes?after=0`);
+  await matches("GET /projects/:id/history", `/projects/${id}/history`);
+  await matches("POST /projects/:id/undo", `/projects/${id}/undo`, {});
+  await matches("POST /projects/:id/redo", `/projects/${id}/redo`, {});
+  const version = await matches("POST /projects/:id/versions", `/projects/${id}/versions`, {
+    name: "Draft",
+  });
+  await matches("GET /projects/:id/versions", `/projects/${id}/versions`);
+  await matches(
+    "POST /projects/:id/versions/:versionId/restore",
+    `/projects/${id}/versions/${version.id}/restore`,
+    {},
+  );
+  const { asset } = await matches("POST /assets", "/assets", {
+    ...{ name: "a.mp4", mime: "video/mp4", sizeBytes: 3, projectId: id },
+  });
+  await matches("GET /assets", "/assets");
+  await matches("GET /assets/:id", `/assets/${asset.id}`);
+  await matches("PATCH /assets/:id", `/assets/${asset.id}`, { tags: ["a"] });
+  await matches("GET /assets/:id/upload", `/assets/${asset.id}/upload`);
+  await matches("PUT /assets/:id/upload", `/assets/${asset.id}/upload?offset=0`, new Uint8Array(3));
+  await matches("POST /assets/:id/upload/finish", `/assets/${asset.id}/upload/finish`);
+  const [job] = await matches("GET /projects/:id/jobs", `/projects/${id}/jobs`);
+  await matches("GET /jobs/:id", `/jobs/${job.id}`);
+  await matches("POST /jobs/:id/cancel", `/jobs/${job.id}/cancel`);
+  await matches("POST /jobs/:id/retry", `/jobs/${job.id}/retry`);
+  const run = await server.services.runs.create({
+    ...{ ownerId: ana.userId, projectId: id, input: { brief: "x" }, budgetUsd: 1, maxParallel: 1 },
+    ...{ idempotencyKey: "secret", tasks: [{ key: "a", kind: "none", title: "A" }] },
+  });
+  await matches("GET /runs", `/runs?projectId=${id}`);
+  await matches("GET /runs/:id", `/runs/${run.id}`);
+  await matches("GET /runs/:id/tasks/:key", `/runs/${run.id}/tasks/a`);
+  await matches("POST /runs/:id/cancel", `/runs/${run.id}/cancel`);
+  await matches("POST /runs/:id/resume", `/runs/${run.id}/resume`, { budgetUsd: 2 });
+  await ana("POST", `/api/runs/${run.id}/cancel`);
+  await matches("POST /runs/:id/redo", `/runs/${run.id}/redo`, { tasks: ["a"] });
+  await server.services.assets.update(asset.id, { status: "ready" });
+  Object.assign(server.services.config, { FAL_KEY: "x", ELEVENLABS_API_KEY: "x" });
+  const wish = { kind: "image", prompt: "A cup", projectId: id };
+  await matches("GET /generate/models", "/generate/models");
+  await matches("POST /generate/estimate", "/generate/estimate", wish);
+  const made = await matches("POST /generate", "/generate", wish);
+  await matches("POST /generate/:assetId/vary", `/generate/${made.id}/vary`, { prompt: "Two" });
+  await server.services.assets.update(made.id, { status: "failed" });
+  await matches("POST /generate/:assetId/retry", `/generate/${made.id}/retry`);
+  await server.services.assets.update(asset.id, { hasAudio: true });
+  await matches("POST /generate/:assetId/transcript", `/generate/${asset.id}/transcript`, {});
+  await matches("POST /shares", "/shares", { assetId: asset.id, title: "A" });
+  const share = await matches("GET /shares", `/shares?assetId=${asset.id}`);
+  await matches("DELETE /shares/:id", `/shares/${share.id}`);
+  await matches("PATCH /projects/:id", `/projects/${id}`, { name: "Two" });
+  const copy = await matches("POST /projects/:id/duplicate", `/projects/${id}/duplicate`);
+  await matches("DELETE /projects/:id", `/projects/${copy.id}`);
+  await matches("GET /projects/removed", "/projects/removed");
+  await matches("POST /projects/:id/restore", `/projects/${copy.id}/restore`);
+  await matches("DELETE /assets/:id", `/assets/${asset.id}`);
+  const described = operations().filter(([name]) => NOTES[name]?.answer);
+  expect(described.map(([name]) => name).filter((name) => !tried.has(name))).toEqual([]);
+  expect(operations().filter(([name]) => !NOTES[name]?.answer && !NOTES[name]?.answers)).toEqual(
+    [],
+  );
+});
+
+test("long lists continue from the last one, also when many share a moment", async () => {
+  const bea = await server.signUp("bea");
+  const ownerId = bea.userId;
+  const { db } = server.services.database;
+  const projectId = (await bea("POST", "/api/projects", { name: "Long" })).body.id;
+  const moment = new Date("2027-01-01");
+  const each = <T>(count: number, row: (i: number) => T) =>
+    Array.from({ length: count }, (_, i) => row(i));
+  const file = { kind: "video", status: "ready", source: "upload", mime: "video/mp4" } as const;
+  await db.insert(assets).values(
+    each(501, (i) => ({
+      id: `ast_long${i}`,
+      ownerId,
+      projectId,
+      name: "a",
+      createdAt: moment,
+      ...file,
+    })),
+  );
+  await db.insert(jobs).values(
+    each(101, (i) => ({
+      id: `tsk_long${i}`,
+      type: "x",
+      ownerId,
+      projectId,
+      payload: {},
+      createdAt: moment,
+    })),
+  );
+  await db.insert(runs).values(
+    each(101, (i) => ({
+      ...{ id: `run_long${i}`, ownerId, projectId, input: {}, budgetUsd: 1, maxParallel: 1 },
+      createdAt: moment,
+    })),
+  );
+  const edit = {
+    projectId,
+    kind: "edit" as const,
+    author: "user" as const,
+    label: "x",
+    ops: [],
+    effects: [],
+  };
+  await db.insert(revisions).values(each(501, (i) => ({ ...edit, revision: i + 1 })));
+  await db.update(projects).set({ revision: 501 }).where(eq(projects.id, projectId));
+  const all = async (path: string, next: (last: { id: string; revision: number }) => string) => {
+    const seen = new Set<string | number>();
+    for (let more = "", pages = 0; pages < 4; pages++) {
+      const rows = (await bea("GET", `/api${path}${path.includes("?") ? "&" : "?"}${more}`)).body;
+      if (!rows.length) return seen.size;
+      for (const row of rows) seen.add(row.id ?? row.revision);
+      more = next(rows.at(-1));
+    }
+    return seen.size;
+  };
+  expect(await all(`/assets?projectId=${projectId}`, (last) => `before=${last.id}`)).toBe(501);
+  expect(await all(`/projects/${projectId}/jobs`, (last) => `before=${last.id}`)).toBe(101);
+  expect(await all(`/runs?projectId=${projectId}`, (last) => `before=${last.id}`)).toBe(101);
+  expect(await all(`/projects/${projectId}/history`, (l) => `before=${l.revision}`)).toBe(501);
+  // `after` comes last, so it replaces the first one.
+  const first = (await bea("GET", `/api/projects/${projectId}/changes?after=0`)).body;
+  const rest = await bea(
+    "GET",
+    `/api/projects/${projectId}/changes?after=${first.at(-1).revision}`,
+  );
+  expect([first.length, rest.body.length]).toEqual([500, 1]);
+  // Someone else's id is not a place to continue from.
+  expect((await ana("GET", "/api/assets?before=ast_long1")).body).toEqual([]);
+});
+
+test("a wrong address, a wrong method, and a body that is too large say so", async () => {
+  const made = await ana("POST", "/api/api-keys", { name: "k", scopes: ["read", "edit"] });
+  const send = async (method: string, path: string, body?: string) => {
+    const answers = [];
+    for (const who of [
+      ["authorization", `Bearer ${made.body.key}`],
+      ["cookie", ana.cookie],
+    ]) {
+      const headers = {
+        [who[0]!]: who[1]!,
+        origin: "http://localhost:5173",
+        "content-type": "application/json",
+      };
+      const answer = await server.app.request(path, { method, headers, body });
+      const problem = Problem.parse(await answer.json());
+      answers.push([answer.status, problem.error.code, answer.headers.get("allow")]);
+    }
+    expect(answers[0]).toEqual(answers[1]);
+    return answers[0];
+  };
+  expect(await send("GET", "/api/v1/projcts")).toEqual([404, "not_found", null]);
+  expect(await send("PUT", "/api/v1/projects")).toEqual([405, "wrong_method", "GET, POST"]);
+  const large = JSON.stringify({ name: "x".repeat(11 * 1024 * 1024) });
+  expect(await send("POST", "/api/v1/projects", large)).toEqual([413, "too_large", null]);
+});
+
+test("a zero character is refused in ids and names, and replaced in edits", async () => {
+  const name = "a\0b";
+  const { id } = (await ana("POST", "/api/projects", { name: "p" })).body;
+  const refused = [
+    await ana("GET", "/api/projects/prj_%00"),
+    await ana("GET", "/api/assets?projectId=%00"),
+    await ana("POST", "/api/projects", { name }),
+    await ana("PATCH", `/api/projects/${id}`, { name }),
+    await ana("POST", `/api/projects/${id}/versions`, { name }),
+    await ana("POST", "/api/assets", { name, mime: "video/mp4", sizeBytes: 1 }),
+    await ana("POST", `/api/projects/${id}/undo`, { groupId: name }),
+  ];
+  expect(refused.map((r) => [r.status, r.body.error.code])).toEqual(
+    refused.map(() => [400, "invalid"]),
+  );
+  const ops = [{ type: "project.update", masterGainDb: 1 }];
+  const saved = await ana("POST", `/api/projects/${id}/commits`, { label: name, ops });
+  expect(saved.status).toBe(200);
+  expect((await ana("GET", `/api/projects/${id}/history`)).body[0].label).toBe("a\ufffdb");
+});
+
+test("a broken body gets the same kind of answer as any other mistake", async () => {
+  const answer = await server.app.request("/api/v1/projects", {
+    method: "POST",
+    headers: { cookie: ana.cookie, "content-type": "application/json" },
+    body: "{oops",
+  });
+  expect(answer.status).toBe(400);
+  expect(Problem.safeParse(await answer.json()).error).toBeUndefined();
+});
+
+test("the page loads nothing from elsewhere, and its links and examples are whole", async () => {
+  const { body, status } = await server.anonymous("GET", "/docs/api");
+  expect(status).toBe(200);
+  expect(body).not.toMatch(/<script|<link|<img|@import|url\(/);
+  for (const [, operation] of operations()) expect(body).toContain(`id="${operation.operationId}"`);
+  expect(body).toContain("&lt;&lt;&lt;&quot;$UPLOAD&quot;");
+  expect(body).not.toMatch(/<{7}|>{7}|={7}/);
+  // The examples name this server, not the one in the files.
+  expect(body).not.toContain("localhost:8787");
+  expect(body).toContain("PICASSIO_URL:-http://localhost:5173}");
+  const ids = [...body.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]);
+  const links = [...body.matchAll(/href="#([^"]+)"/g)].map((m) => m[1]);
+  expect(links.filter((link) => !ids.includes(link))).toEqual([]);
+});
