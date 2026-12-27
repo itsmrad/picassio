@@ -1,9 +1,11 @@
 import { z } from "zod";
 import { backdrop } from "../art.ts";
+import { follow } from "../camera.ts";
 import { mix } from "../color.ts";
+import { lerp } from "../ease.ts";
 import { badge, Icon } from "../icons.ts";
-import { arcPoints, circle, line, type Point, panel } from "../shapes.ts";
-import { inset, type Stage, split } from "../stage.ts";
+import { arcPoints, circle, curvePoints, line, type Point, trim } from "../shapes.ts";
+import { type Stage, split } from "../stage.ts";
 import { cue, readingMs, template, words } from "../template.ts";
 import { text } from "../text.ts";
 
@@ -21,7 +23,7 @@ export const process = template({
   title: "Process",
   useFor: "How something works or is done, step after step, joined by arrows.",
   variants: {
-    flow: "steps joined by arrows",
+    flow: "a road that winds from step to step",
     cycle: "steps around a circle, for something that repeats",
   },
   content: Content,
@@ -78,108 +80,111 @@ function mark(
   );
 }
 
+/** A road that winds from step to step. In wide frames the camera travels along it. */
 function flow(s: Stage, c: Content) {
-  backdrop(s);
+  backdrop(s, "plain");
   const { u, colors, safe } = s;
   const count = c.steps.length;
   const wide = s.shape === "wide";
-  const [head, body] = split(
-    safe,
-    "rows",
-    [c.heading ? s.pick(0.22, 0.16, 0.18) : 0.001, 1],
-    30 * u,
-  );
+  const headHeight = c.heading ? safe.h * s.pick(0.2, 0.15, 0.17) : 0;
   if (c.heading)
     text(
       s,
       c.heading,
-      head!,
-      { role: "title", max: 92, maxLines: 2, valign: "middle" },
+      { ...safe, h: headHeight },
+      { role: "title", max: s.pick(88, 88, 76), maxLines: 2, valign: s.pick("top", "middle") },
       { at: 60 },
     );
-  // Wide frames read left to right, in two rows when there are many steps.
-  const perRow = wide ? (count > 4 ? 3 : count) : 1;
-  const rows = Math.ceil(count / perRow);
-  const lanes = split(body!, "rows", Array(rows).fill(1), wide ? 40 * u : 26 * u);
-  const cells = c.steps.map((_, i) => {
-    const row = Math.floor(i / perRow);
-    return split(lanes[row]!, "columns", Array(perRow).fill(1), 100 * u)[i % perRow]!;
+  const body = { ...safe, y: safe.y + headHeight, h: safe.h - headHeight };
+  const lanes = split(body, wide ? "columns" : "rows", Array(count).fill(1), wide ? 24 * u : 0);
+  const radius = wide ? Math.min(lanes[0]!.w * 0.28, 84 * u) : Math.min(lanes[0]!.h * 0.34, 84 * u);
+  // Steps take turns above and below the road, or left and right of it.
+  const stops = lanes.map((lane, i) => {
+    const side = i % 2 ? 1 : -1;
+    const at = wide
+      ? { x: lane.x + lane.w / 2, y: body.y + body.h * (0.5 + side * 0.08) }
+      : { x: lane.x + radius * 1.4 + side * radius * 0.3, y: lane.y + lane.h / 2 };
+    return s.rtl ? { ...at, x: s.w - at.x } : at;
   });
+  const beats = c.steps.map((_, i) => s.beat(i, count, 700));
+  const zoom = 1.32;
+  // It bobs half as much as the road, so that the words above it never climb into the heading.
+  const calm = stops.map((stop) => ({ x: stop.x, y: (stop.y + body.y + body.h / 2) / 2 }));
+  const away = wide
+    ? follow(s, beats, calm, { zoom, goal: { x: s.w / 2, y: body.y + body.h / 2 } })
+    : 1;
+
+  const road = stops.slice(1).map((to, i) => {
+    const from = stops[i]!;
+    const half = { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 };
+    return wide
+      ? curvePoints(from, { x: half.x, y: from.y }, { x: half.x, y: to.y }, to)
+      : curvePoints(from, { x: from.x, y: half.y }, { x: to.x, y: half.y }, to);
+  });
+  const width = Math.min(40 * u, radius * 0.5);
+  road.forEach((points, i) => {
+    line(s, points, {
+      color: mix(colors.bg, colors.muted, 0.28),
+      width,
+      progress: s.grow(i * 120, 600),
+    });
+  });
+  road.forEach((points, i) => {
+    const progress = s.grow(beats[i + 1]! - 330, 460);
+    line(s, points, { color: colors.accent, width, progress });
+    if (progress < 1) return;
+    // Chevrons run along the road, so the direction is never in doubt.
+    for (let k = 0; k < 2; k++) {
+      const { tip, angle } = trim(points, (s.realMs / 2600 + k / 2) % 1);
+      const arm = (turn: number) => ({
+        x: tip.x + Math.cos(angle + turn) * width * 0.34,
+        y: tip.y + Math.sin(angle + turn) * width * 0.34,
+      });
+      line(s, [arm(2.3), tip, arm(-2.3)], {
+        color: colors.onAccent,
+        width: width * 0.14,
+        rough: 0,
+      });
+    }
+  });
+
   c.steps.forEach((step, i) => {
-    const at = s.beat(i, count);
-    const cell = cells[i]!;
-    const before = cells[i - 1];
-    if (before) {
-      const p = s.grow(at - s.after(260), 380);
-      const sameRow = Math.abs(before.y - cell.y) < 1;
-      const gap = 14 * u;
-      const points = !wide
-        ? [
-            { x: cell.x + 90 * u, y: before.y + before.h - 4 * u },
-            { x: cell.x + 90 * u, y: cell.y + 4 * u },
-          ]
-        : sameRow
-          ? [
-              { x: before.x + before.w + gap, y: before.y + before.h / 2 },
-              { x: cell.x - gap, y: cell.y + cell.h / 2 },
-            ]
-          : [
-              { x: before.x + before.w / 2, y: before.y + before.h },
-              { x: before.x + before.w / 2, y: before.y + before.h + 20 * u },
-              { x: cell.x + cell.w / 2, y: before.y + before.h + 20 * u },
-              { x: cell.x + cell.w / 2, y: cell.y },
-            ];
-      line(s, points, { color: colors.accent, width: 9 * u, progress: p, arrow: true });
-    }
+    const at = beats[i]!;
+    const stop = stops[i]!;
+    const lane = lanes[i]!;
     if (s.t < at) return;
-    const focus = s.attention(i, count);
-    const grown = s.arrive(at, 460);
-    const card = inset(cell, (cell.w * (1 - grown)) / 2, (cell.h * (1 - grown)) / 2);
-    panel(s, card, colors.surface, mix(colors.surface, colors.accent, focus));
-    const fill = mix(colors.muted, colors.accent, focus);
-    const color = mix(colors.muted, colors.ink, focus);
-    if (wide) {
-      const tall = cell.h > cell.w * 0.75;
-      const radius = Math.min(cell.w * 0.24, cell.h * (tall ? 0.18 : 0.24));
-      const pad = 30 * u;
-      const top = tall ? cell.h * 0.12 : pad * 0.8;
-      mark(s, c, i, { x: cell.x + cell.w / 2, y: cell.y + top + radius }, radius, at + 80, fill);
-      const from = top + radius * 2 + 18 * u;
-      text(
-        s,
-        step.text,
-        { x: cell.x + pad, y: cell.y + from, w: cell.w - pad * 2, h: cell.h - from - pad * 0.8 },
-        {
-          role: "body",
-          max: 56,
-          weight: 600,
-          align: "center",
-          valign: "middle",
-          color,
-          on: colors.surface,
-        },
-        { at: at + s.after(200) },
-      );
-    } else {
-      const radius = Math.min(cell.h * 0.34, 74 * u);
-      mark(s, c, i, { x: cell.x + 32 * u + radius, y: cell.y + cell.h / 2 }, radius, at + 80, fill);
-      const left = 32 * u + radius * 2 + 32 * u;
-      text(
-        s,
-        step.text,
-        { x: cell.x + left, y: cell.y + 10 * u, w: cell.w - left - 26 * u, h: cell.h - 20 * u },
-        {
-          role: "body",
-          max: 60,
-          weight: 600,
-          valign: "middle",
-          maxLines: 3,
-          color,
-          on: colors.surface,
-        },
-        { at: at + s.after(200) },
-      );
-    }
+    const focus = s.attention(i, count, 700);
+    const size = radius * (0.9 + 0.2 * focus);
+    mark(s, c, i, stop, size, at, mix(mix(colors.bg, colors.muted, 0.8), colors.accent, focus));
+    const near = radius * 1.1 + 22 * u;
+    const above = i % 2 === 0;
+    const beside = radius * 3.2;
+    // Low enough to stay in the frame, and off the heading, while the camera is close.
+    const high = body.h * (0.5 / zoom - 0.04) - near;
+    const room = wide
+      ? {
+          x: stop.x - lane.w / 2,
+          y: above ? stop.y - near - high : stop.y + near,
+          w: lane.w,
+          h: high,
+        }
+      : s.along({ x: lane.x + beside, y: lane.y + 8 * u, w: lane.w - beside, h: lane.h - 16 * u });
+    text(
+      s,
+      step.text,
+      room,
+      {
+        role: "heading",
+        max: wide ? 60 : s.pick(60, 66, 56),
+        min: 32,
+        maxLines: wide ? 5 : 3,
+        align: wide ? "center" : "left",
+        valign: wide ? (above ? "bottom" : "top") : "middle",
+        color: mix(colors.muted, colors.ink, focus),
+      },
+      // While the camera is close, words cut by the edge of the frame would only distract.
+      { at: at + s.after(200), opacity: lerp(focus ** 3, 1, away) },
+    );
   });
 }
 
@@ -194,11 +199,13 @@ function cycle(s: Stage, c: Content) {
   const size = Math.min(ringBox!.w, ringBox!.h);
   const cx = ringBox!.x + ringBox!.w / 2;
   const cy = ringBox!.y + ringBox!.h / 2;
-  const radius = Math.min(size * 0.15, 96 * u);
+  const turn = (Math.PI * 2) / count;
+  // Small enough to leave a third of the way between two steps for the arrow.
+  const radius = Math.min(size * 0.15, 96 * u, size * 0.42 * Math.sin(turn / 3) * 0.8);
   const ring = size / 2 - radius * 1.12;
   const angle = (i: number) => -Math.PI / 2 + (i / count) * Math.PI * 2;
   const now = Math.max(0, s.current(count));
-  const gap = (radius * 1.35) / ring;
+  const gap = Math.min((radius * 1.35) / ring, turn / 3);
   for (let i = 0; i < count; i++) {
     const next = i + 1 < count ? s.beat(i + 1, count) : s.beat(count - 1, count) + 700;
     line(s, arcPoints(cx, cy, ring, angle(i) + gap, angle(i + 1) - gap), {
