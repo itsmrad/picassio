@@ -14,6 +14,8 @@ export interface LanguageModelInfo {
   /** The most it is given at once. A longer prompt is refused. */
   contextTokens: number;
   price: TokenPrice;
+  /** A service of their own whose price they did not give, so its calls count as free. */
+  priceUnknown?: boolean;
   /** The whole call costs this once the prompt has `from` tokens. Shortest first. */
   longPrice?: { from: number; price: TokenPrice }[];
 }

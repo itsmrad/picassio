@@ -143,7 +143,18 @@ const Usage = z.strictObject({
     calls,
     ownKeysUsd: usd.describe("Paid with your own provider keys."),
     serverKeysUsd: usd.describe("Paid with the keys of this server."),
+    unknownUsd: usd.describe("For calls that were cut off: the most they could cost."),
+    unknownCalls: calls,
   }),
+  serverKeys: z
+    .array(
+      z.strictObject({
+        provider: z.string(),
+        limitUsd: usd,
+        usedShare: z.number().describe("0 to 1, in tenths, for everybody on this server."),
+      }),
+    )
+    .describe("Keys that this server lets you use."),
   byProvider: z.array(z.strictObject({ provider: z.string(), usd, calls })),
   byProject: z.array(z.strictObject({ projectId: nullableText, name: nullableText, usd, calls })),
   byRun: z.array(
@@ -163,7 +174,11 @@ const Usage = z.strictObject({
           .enum(["reserved", "sent", "spent", "unknown"])
           .describe("unknown was cut off, so it counts as much as it could have cost."),
         costUsd: usd,
-        units: z.record(z.string(), z.number()).describe("What was counted, such as tokens."),
+        units: z
+          .record(z.string(), z.number())
+          .describe(
+            "What was counted, such as tokens. unpriced: 1 means the price is not known, so the cost is 0.",
+          ),
         createdAt: date,
       }),
     )

@@ -20,6 +20,8 @@ export async function usageReport(
     sql<number>`coalesce(sum(${usage.costUsd}) filter (where not ${setAside}), 0)`.mapWith(Number);
   const setAsideUsd =
     sql<number>`coalesce(sum(${usage.costUsd}) filter (where ${setAside}), 0)`.mapWith(Number);
+  // Cut off, so they count as much as they could have cost.
+  const unknown = eq(usage.status, "unknown");
   const calls = sql<number>`count(*)`.mapWith(Number);
   const mine = (paidBy: string): SQL<number> =>
     sql<number>`coalesce(sum(${usage.costUsd}) filter (where ${usage.paidBy} = ${paidBy} and not ${setAside}), 0)`.mapWith(
@@ -33,6 +35,9 @@ export async function usageReport(
         calls,
         ownKeysUsd: mine("user"),
         serverKeysUsd: mine("platform"),
+        unknownUsd:
+          sql<number>`coalesce(sum(${usage.costUsd}) filter (where ${unknown}), 0)`.mapWith(Number),
+        unknownCalls: sql<number>`count(*) filter (where ${unknown})`.mapWith(Number),
       })
       .from(usage)
       .where(where),

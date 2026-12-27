@@ -11,10 +11,13 @@ const Filter = z.object({
   projectId: z.string().optional(),
 });
 
-export const usageRoutes = ({ database }: Services) =>
+export const usageRoutes = ({ ai, database }: Services) =>
   new Hono<AppEnv>().get(
     "/",
     requireScope("read", { query: "projectId" }),
     valid("query", Filter),
-    async (c) => c.json(await usageReport(database, c.get("userId"), c.req.valid("query"))),
+    async (c) => {
+      const report = await usageReport(database, c.get("userId"), c.req.valid("query"));
+      return c.json({ ...report, serverKeys: await ai.serverKeys() });
+    },
   );

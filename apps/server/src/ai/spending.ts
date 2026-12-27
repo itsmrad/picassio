@@ -62,10 +62,7 @@ export class Spending {
       // One at a time, or two calls could each see room for only one of them.
       await tx.execute(sql`select pg_advisory_xact_lock(${LOCK})`);
       if (call.paidBy === "platform") {
-        const spent = await total(
-          tx,
-          and(eq(usage.provider, call.provider), eq(usage.paidBy, "platform")),
-        );
+        const spent = await total(tx, onServerKey(call.provider));
         if (spent + call.maxUsd > this.platformLimit) {
           throw new AppError(
             402,
@@ -159,10 +156,21 @@ export class Spending {
       .where(and(mine, eq(usage.status, "sent")));
   }
 
+  /** In tenths, so that nobody can read what others spent. */
+  async allowance(provider: string) {
+    const spent = await total(this.database.db, onServerKey(provider));
+    const limitUsd = this.platformLimit;
+    const used = limitUsd ? Math.min(1, spent / limitUsd) : 1;
+    return { limitUsd, usedShare: Math.round(used * 10) / 10 };
+  }
+
   async runTotal(runId: string, db: Database["db"] | Tx = this.database.db) {
     return total(db, eq(usage.runId, runId));
   }
 }
+
+const onServerKey = (provider: string) =>
+  and(eq(usage.provider, provider), eq(usage.paidBy, "platform"));
 
 /** Checked here too, so that no route or job can spend for a key that may not. */
 async function checkKey(tx: Tx, keyId: string, maxUsd: number) {

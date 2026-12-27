@@ -33,7 +33,7 @@ import {
   wasFree,
 } from "./http.ts";
 import { type FoundKey, ProviderKeys } from "./keys.ts";
-import { PROVIDERS, type ProviderId } from "./providers.ts";
+import { PROVIDER_IDS, PROVIDERS, type ProviderId } from "./providers.ts";
 import type { Reservation, SpendContext, Spending } from "./spending.ts";
 
 type LanguageModel = ReturnType<typeof wrapLanguageModel>;
@@ -116,6 +116,16 @@ export class Ai {
 
   async hasKey(ownerId: string, provider: ProviderId): Promise<boolean> {
     return this.keys.has(ownerId, provider);
+  }
+
+  /** The keys this server shares with everybody, and how much of each one's limit is used. */
+  serverKeys() {
+    return Promise.all(
+      PROVIDER_IDS.filter((provider) => this.keys.shared(provider)).map(async (provider) => ({
+        provider,
+        ...(await this.spending.allowance(provider)),
+      })),
+    );
   }
 
   async fallbacks(ownerId: string): Promise<string[]> {
@@ -315,16 +325,22 @@ export function openrouterPrice({ overrides = [], ...usual }: OpenRouterModel["p
 const openAiLike = (settings: Parameters<typeof createOpenAICompatible>[0]) =>
   createOpenAICompatible({ includeUsage: true, supportsStructuredOutputs: true, ...settings });
 
+const customPrice = (input = 0, output = 0): TokenPrice => ({
+  input,
+  cacheRead: input,
+  cacheWrite: input,
+  output,
+});
+
 function customModels(found: FoundKey | null): LanguageModelInfo[] {
-  return (found?.models ?? []).map(
-    ({ name, contextTokens = 32_000, inputUsd = 0, outputUsd = 0 }) => ({
-      id: `custom/${name}`,
-      label: name,
-      tier: "balanced",
-      contextTokens,
-      price: { input: inputUsd, cacheRead: inputUsd, cacheWrite: inputUsd, output: outputUsd },
-    }),
-  );
+  return (found?.models ?? []).map(({ name, contextTokens = 32_000, inputUsd, outputUsd }) => ({
+    id: `custom/${name}`,
+    label: name,
+    tier: "balanced",
+    contextTokens,
+    price: customPrice(inputUsd, outputUsd),
+    priceUnknown: inputUsd === undefined || outputUsd === undefined,
+  }));
 }
 
 /** Model names can contain slashes; provider names cannot. */
@@ -425,7 +441,9 @@ function metered(
   };
   // The same here, and the caller still gets the answer that was paid for.
   const settle = (reservation: Reservation, tokens: Tokens) =>
-    reservation.settle(tokenCost(info, tokens), { ...tokens }).catch(() => {});
+    reservation
+      .settle(tokenCost(info, tokens), { ...tokens, ...(info.priceUnknown && { unpriced: 1 }) })
+      .catch(() => {});
   return {
     specificationVersion: "v4",
     transformParams: async ({ params }) => ({
