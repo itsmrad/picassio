@@ -16,6 +16,7 @@ import type { Events } from "../events.ts";
 import { type Job, type JobContext, type Jobs, PermanentError } from "../jobs/queue.ts";
 import type { Ffmpeg } from "../media/ffmpeg.ts";
 import type { Storage } from "../storage.ts";
+import { storable } from "../text.ts";
 import { ANALYSER_VERSION, type Analysis, analyse } from "./analyse.ts";
 import { combine } from "./combine.ts";
 import { FIELD_KEYS, FIELDS, type FieldKey, type Measures, type StyleValues } from "./fields.ts";
@@ -211,7 +212,7 @@ export class Styles {
       kind: from.sourceUrl ? "link" : "upload",
       url: from.sourceUrl ?? undefined,
     });
-    const example = await this.db.transaction(async (tx) => {
+    return this.db.transaction(async (tx) => {
       await tx.select({ id: styles.id }).from(styles).where(eq(styles.id, styleId)).for("update");
       const [{ have }] = (await tx
         .select({ have: count() })
@@ -224,22 +225,21 @@ export class Styles {
           `A style can have ${MAX_EXAMPLES} videos. Remove one first.`,
         );
       }
+      // Together with its job, because an example without one would wait for ever.
+      const id = newId("exm");
+      const job = await this.needs.jobs.enqueue(
+        { type: "style.example", ownerId, payload: { exampleId: id } },
+        tx,
+      );
       const [row] = await tx
         .insert(styleExamples)
         .values({
-          ...{ id: newId("exm"), ownerId, styleId, keep: input.keep, status: "waiting" },
+          ...{ id, ownerId, styleId, jobId: job.id, keep: input.keep, status: "waiting" },
           ...from,
         })
         .returning();
       return row!;
     });
-    const job = await this.needs.jobs.enqueue({
-      type: "style.example",
-      ownerId,
-      payload: { exampleId: example.id },
-      idempotencyKey: example.id,
-    });
-    return (await this.setExample(example.id, { jobId: job.id })) ?? example;
   }
 
   async removeExample(styleId: string, exampleId: string, ownerId: string) {
@@ -354,7 +354,7 @@ export class Styles {
       await same.catch(() => {});
     }
     const work = (async () => {
-      const analysis = (await this.measuredBefore(ownerId, fileHash)) ?? (await measure());
+      const analysis = (await this.measuredBefore(ownerId, fileHash)) ?? storable(await measure());
       await this.setExample(id, { fileHash, analysis });
       return analysis;
     })();
