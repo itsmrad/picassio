@@ -186,8 +186,8 @@ test("a new project is in the list after the browser's Back button", async ({ pa
 });
 
 test("an editor that did not load opens on the second try", async ({ page }) => {
-  await signUp(page);
   await page.route("**/assets/editor-*.js", (route) => route.abort());
+  await signUp(page);
   await page.getByRole("button", { name: "New project" }).click();
   await expect(page.getByText("This part did not load")).toBeVisible();
   await page.unroute("**/assets/editor-*.js");
