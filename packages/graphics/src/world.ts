@@ -1,4 +1,4 @@
-import { feature, mesh } from "topojson-client";
+import { feature, mesh, neighbors } from "topojson-client";
 import type { GeometryCollection, Topology } from "topojson-specification";
 import land from "world-atlas/countries-110m.json" with { type: "json" };
 import india from "./borders-india.json" with { type: "json" };
@@ -58,6 +58,8 @@ export interface Country {
   box: Box;
   /** The middle of its largest piece. */
   centre: Point;
+  /** The countries it has a border with. */
+  touches: string[];
 }
 
 /** Longitude and latitude on a flat map where shapes look natural up to the far north. */
@@ -164,34 +166,35 @@ function bordersOf(atlas: Atlas): Point[][] {
 }
 
 function read(topology: Atlas): Country[] {
-  return feature(topology, topology.objects.countries).features.flatMap(
-    ({ geometry, properties }) => {
-      const pieces =
-        geometry?.type === "Polygon"
-          ? [geometry.coordinates]
-          : geometry?.type === "MultiPolygon"
-            ? geometry.coordinates
-            : [];
-      const shapes = pieces.map((piece) => {
-        const rings = piece.map(unrolled);
-        return { rings, box: around(rings[0]!), ...measure(rings[0]!) };
-      });
-      if (!shapes.length || properties.name === "Antarctica") return [];
-      const main = shapes.reduce((a, b) => (b.size > a.size ? b : a));
-      const near = shapes.filter(
-        (shape) =>
-          shape.size > main.size * 0.2 && Math.abs(shape.centre.x - main.centre.x) < Math.PI,
-      );
-      return [
-        {
-          name: FULL[properties.name] ?? properties.name,
-          shapes,
-          box: around(near.flatMap((shape) => corners(shape.box))),
-          centre: main.centre,
-        },
-      ];
-    },
-  );
+  const { features } = feature(topology, topology.objects.countries);
+  const nameOf = (i: number) => FULL[features[i]!.properties.name] ?? features[i]!.properties.name;
+  const beside = neighbors(topology.objects.countries.geometries);
+  return features.flatMap(({ geometry, properties }, i) => {
+    const pieces =
+      geometry?.type === "Polygon"
+        ? [geometry.coordinates]
+        : geometry?.type === "MultiPolygon"
+          ? geometry.coordinates
+          : [];
+    const shapes = pieces.map((piece) => {
+      const rings = piece.map(unrolled);
+      return { rings, box: around(rings[0]!), ...measure(rings[0]!) };
+    });
+    if (!shapes.length || properties.name === "Antarctica") return [];
+    const main = shapes.reduce((a, b) => (b.size > a.size ? b : a));
+    const near = shapes.filter(
+      (shape) => shape.size > main.size * 0.2 && Math.abs(shape.centre.x - main.centre.x) < Math.PI,
+    );
+    return [
+      {
+        name: nameOf(i),
+        touches: beside[i]!.map(nameOf),
+        shapes,
+        box: around(near.flatMap((shape) => corners(shape.box))),
+        centre: main.centre,
+      },
+    ];
+  });
 }
 
 export const countries = (view?: Borders): Country[] => worldAt(Number.MAX_VALUE, view).countries;

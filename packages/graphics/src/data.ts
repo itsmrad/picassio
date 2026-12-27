@@ -9,11 +9,11 @@ export interface Unit {
   decimals?: number;
 }
 
-/** Decimals that show a value well: up to two, or more when it would round to zero. */
+/** Decimals that show a value well: up to two, or more for a value under a tenth. */
 export function decimalsIn(value: number): number {
   const size = Math.abs(value);
-  // A tiny figure keeps two digits of its own, because 0.00 would be wrong.
-  if (size > 0 && size < 0.01) {
+  // A small figure keeps two digits of its own: 0.014 is not 0.01, and never 0.00.
+  if (size > 0 && size < 0.1) {
     const places = Math.min(12, 1 - Math.floor(Math.log10(size)));
     return size.toFixed(places).replace(/0+$/, "").length - 2;
   }
