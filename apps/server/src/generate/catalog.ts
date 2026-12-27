@@ -1,4 +1,5 @@
 import type { ProviderId } from "../ai/providers.ts";
+import { USD_PER_RUPEE } from "../speech/rupees.ts";
 import { VOICES, type Voice } from "../speech/voices.ts";
 import type { FinalRequest, MediaKind } from "./request.ts";
 
@@ -37,8 +38,6 @@ interface PricedModel extends MediaModel {
 }
 
 export const PRICES_CHECKED = "2026-12-27";
-/** Fixed, and a little dear for us, because Sarvam charges in rupees. */
-const USD_PER_RUPEE = 1 / 85;
 
 const seconds = ({ durationMs }: FinalRequest) => (durationMs ?? 0) / 1000;
 const minutes = (request: FinalRequest) => seconds(request) / 60;
@@ -205,7 +204,7 @@ export const MEDIA_MODELS: PricedModel[] = [
     note: "Indian voices for ten Indian languages and English.",
     maxPrompt: 10_000,
     voices: VOICES.sarvam,
-    price: "About $0.03 for 1,000 characters",
+    price: "About $0.04 for 1,000 characters",
     seconds: 10,
     // Two rupees for the voice, and half a rupee a minute to find when each word is said.
     cost: (r) => (2 + 0.49 * 1.5) * USD_PER_RUPEE * thousandCharacters(r),

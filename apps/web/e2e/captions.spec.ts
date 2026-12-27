@@ -37,7 +37,7 @@ test("words cut the video, captions are corrected and restyled, and subtitles do
     const { clips } = tracks.find((t) => t.role === "voice")!;
     return clips.reduce((sum, c) => sum + c.durationMs, 0);
   };
-  await page.getByRole("button", { name: "Add captions" }).click();
+  await page.getByRole("button", { name: "Add captions", exact: true }).click();
   await expect.poll(text).toBe("Um today we make coffee. Water goes in slowly.");
 
   await page.getByRole("option", { name: "make" }).dblclick();
