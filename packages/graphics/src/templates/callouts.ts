@@ -22,7 +22,6 @@ const Content = z.strictObject({
     .max(5)
     .describe("places on the photo: 0,0 is the top left, 1,1 the bottom right"),
 });
-type Content = z.infer<typeof Content>;
 
 export const callouts = template({
   id: "callouts",
@@ -41,7 +40,7 @@ export const callouts = template({
     ],
   },
   minMs: 2400,
-  idealMs: (c) => Math.max(1500 + 1900 * c.marks.length, readingMs(c)),
+  idealMs: (c) => Math.max(1500 + 2400 * c.marks.length, readingMs(c)),
   items: (c) => c.marks,
   draw(s, c) {
     const { ctx, u, safe, colors } = s;
@@ -49,23 +48,26 @@ export const callouts = template({
     const frame = { x: 0, y: 0, w: s.w, h: s.h };
     const picture = s.image(c.image);
     const tour = s.variant === "tour";
+    // Every part gets the same time, the last one too.
+    const start = (i: number) => s.beat(i, count + 1, 700);
     let crop: Crop = { zoom: 1.02 };
     if (tour)
       c.marks.forEach((mark, i) => {
-        const p = EASE.inOut(clamp01((s.realMs - s.beat(i, count, 700) + 500) / 1000));
+        const p = EASE.inOut(clamp01((s.realMs - start(i) + 500) / 1000));
         crop = {
           zoom: lerp(crop.zoom!, 1.75, p),
           focusX: lerp(crop.focusX ?? 0.5, mark.x, p),
           focusY: lerp(crop.focusY ?? 0.5, mark.y, p),
         };
       });
+    fillBox(ctx, frame, colors.surface);
     if (picture) coverImage(ctx, picture, frame, crop);
     else photo(s, null, frame);
     const stand = picture ?? { source: ctx.canvas, width: 4, height: 3 };
-    const now = Math.max(0, s.current(count, 700));
+    const now = c.marks.findLastIndex((_, i) => s.t >= start(i));
     const taken: Box[] = [];
     c.marks.forEach((mark, i) => {
-      const at = s.beat(i, count, 700);
+      const at = start(i);
       const spot = spotIn(stand, frame, crop, mark);
       const here = {
         x: Math.max(safe.x, Math.min(safe.x + safe.w, spot.x)),
@@ -75,7 +77,11 @@ export const callouts = template({
       taken.push(label.plate);
       if (s.t < at || (tour && i !== now)) return;
       const p = s.arrive(at, 480);
-      const focus = tour ? 1 : s.attention(i, count, 700);
+      // The others step back while one is talked about, and return for a final look.
+      const focus =
+        i === count - 1
+          ? 1
+          : Math.max(1 - s.grow(start(i + 1), 350), s.grow(start(count - 1) + 1400, 500));
       ring(s, here, at, p);
       line(s, [here, label.anchor], {
         color: colors.accent,

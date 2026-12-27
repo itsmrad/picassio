@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { backdrop } from "../art.ts";
 import { alpha, mix } from "../color.ts";
-import { EASE } from "../ease.ts";
+import { clamp01, EASE } from "../ease.ts";
 import { circle, fillBox, roundRect } from "../shapes.ts";
 import { type Box, type Stage, split } from "../stage.ts";
 import { cue, readingMs, template, words } from "../template.ts";
@@ -55,7 +55,7 @@ function phone(s: Stage, c: Content) {
   fillBox(ctx, { ...shell, x: x + 18 * u, y: top + 22 * u }, alpha("#000000", 0.18), 90 * u);
   fillBox(ctx, shell, colors.ink, 90 * u);
   const glass = { x: x + rim, y: top + rim, w: w - rim * 2, h: h - rim * 2 };
-  const page = mix(colors.surface, "#ffffff", 0.4);
+  const page = colors.surface;
   fillBox(ctx, glass, page, 76 * u);
   const bar = 150 * u;
   ctx.save();
@@ -120,11 +120,11 @@ function open(s: Stage, c: Content) {
     { role: "heading", max: 54, maxLines: 1, valign: "middle", color: colors.muted },
     { at: 40, enter: "fade" },
   );
-  messages(s, c, body!, s.pick(58, 58, 50), colors.bg);
+  messages(s, c, body!, s.pick(72, 62, 56), colors.bg, true);
 }
 
 /** Bubbles rise from below as they are sent, and push the older ones up and out. */
-function messages(s: Stage, c: Content, room: Box, size: number, page: string) {
+function messages(s: Stage, c: Content, room: Box, size: number, page: string, centred = false) {
   const { u, ctx, colors, theme } = s;
   const count = c.messages.length;
   const pad = 30 * u;
@@ -149,6 +149,9 @@ function messages(s: Stage, c: Content, room: Box, size: number, page: string) {
     );
     return { mine, fill, l, w: l.box.w + pad * 2, h: l.box.h + pad * 1.3 };
   });
+  // What scrolls this far up is behind the bar of the phone. Without a phone it fades away.
+  const gone = room.y - 100 * u;
+  const fade = (top: number) => (centred ? clamp01(1 + (top - room.y) / (80 * u)) : 1);
   // The other person is seen typing before each answer.
   const typing = (i: number) => (c.messages[i]!.from === "them" ? Math.min(700, i ? 700 : 250) : 0);
   let filled = 0;
@@ -156,13 +159,16 @@ function messages(s: Stage, c: Content, room: Box, size: number, page: string) {
     const at = s.beat(i, count, 500);
     filled += (bubble.h + gap) * EASE.soft(s.progress(at - typing(i), 320));
   });
-  let y = room.y + Math.min(0, room.h - filled);
+  // Without a phone around them, the messages take up the middle of the frame.
+  const whole = bubbles.reduce((sum, bubble) => sum + bubble.h + gap, -gap);
+  const spare = centred ? Math.max(0, room.h - whole) / 2 : 0;
+  let y = room.y + spare + Math.min(0, room.h - spare - filled);
   bubbles.forEach(({ mine, fill, l, w, h }, i) => {
     const at = s.beat(i, count, 500);
     const from = at - typing(i);
     const here = y;
     y += (h + gap) * EASE.soft(s.progress(from, 320));
-    if (s.t < from || here + h < room.y - 160 * u) return;
+    if (s.t < from || here + h < gone || !fade(here)) return;
     const waiting = s.t < at;
     const p = s.arrive(waiting ? from : at, 380);
     const width = waiting ? 150 * u : w;
@@ -174,7 +180,7 @@ function messages(s: Stage, c: Content, room: Box, size: number, page: string) {
     ctx.translate(cornerX, here + height);
     ctx.scale(0.6 + 0.4 * p, 0.6 + 0.4 * p);
     ctx.translate(-cornerX, -here - height);
-    ctx.globalAlpha = Math.min(1, p * 2);
+    ctx.globalAlpha = Math.min(1, p * 2) * fade(here);
     ctx.beginPath();
     ctx.roundRect(x, here, width, height, [
       radius,
@@ -195,14 +201,22 @@ function messages(s: Stage, c: Content, room: Box, size: number, page: string) {
       const visible = here > room.y - 10 * u && here + h < room.y + room.h + 10 * u;
       const dx = x + pad;
       const dy = here + pad * 0.65;
-      // Text that has scrolled out of view no longer counts as text on screen.
+      // Lines that are gone are not drawn, and the rest of that bubble no longer counts as text.
+      const cut = Math.max(0, Math.ceil((gone - dy) / l.lineHeight));
       drawLayout(
         s,
         {
           ...l,
-          words: l.words.map((word) => ({ ...word, x: word.x + dx })),
-          lines: l.lines.map((row) => ({ ...row, x: row.x + dx })),
-          box: { ...l.box, x: l.box.x + dx, y: dy },
+          words: l.words
+            .filter((word) => word.line >= cut)
+            .map((word) => ({ ...word, x: word.x + dx, line: word.line - cut })),
+          lines: l.lines.slice(cut).map((row) => ({ ...row, x: row.x + dx })),
+          box: {
+            ...l.box,
+            x: l.box.x + dx,
+            y: dy + cut * l.lineHeight,
+            h: l.box.h - cut * l.lineHeight,
+          },
         },
         { prop: !visible },
       );

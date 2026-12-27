@@ -4,7 +4,7 @@ import { photo as drawPhoto, type Move, photoPrint } from "../photos.ts";
 import { fillBox } from "../shapes.ts";
 import { type Box, inset, type Stage, split } from "../stage.ts";
 import { photoId, readingMs, Spot, template, words } from "../template.ts";
-import { drawLayout, layout, text } from "../text.ts";
+import { drawLayout, layout } from "../text.ts";
 
 const Content = z.strictObject({
   image: photoId,
@@ -48,7 +48,9 @@ const moveOf = (s: Stage, c: Content): Move => ({
 
 function caption(s: Stage, c: Content, room: Box, valign: "top" | "middle") {
   const { u, colors } = s;
-  const title = layout(s, c.title ?? "", room, {
+  // The note keeps a third of the room, so a long title cannot squeeze it.
+  const above = { ...room, h: room.h * (c.note ? 0.6 : 1) };
+  const title = layout(s, c.title ?? "", above, {
     role: "title",
     max: s.pick(120, 112, 96),
     min: 48,
@@ -137,8 +139,11 @@ function panel(s: Stage, c: Content) {
   const { safe, u, ctx } = s;
   const wide = s.shape === "wide";
   const front = s.on(s.ground === "accent" ? "base" : s.ground === "none" ? "base" : "accent");
-  const size = wide ? s.w * 0.4 : s.h * s.pick(0.4, 0.42, 0.42);
+  // Captions take the foot of the panel, so it grows to keep its room for words.
+  const foot = s.h - safe.y - safe.h;
+  const size = wide ? s.w * 0.4 : Math.max(s.h * s.pick(0.4, 0.5, 0.42), foot + s.h * 0.27);
   const p = s.grow(0, 760);
+  fillBox(ctx, { x: 0, y: 0, w: s.w, h: s.h }, front.colors.bg);
   drawPhoto(
     s,
     s.image(c.image),

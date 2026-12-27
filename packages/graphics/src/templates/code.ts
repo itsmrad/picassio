@@ -1,4 +1,4 @@
-import { cssFont } from "@picassio/render/fonts";
+import { cssFont, drawableText } from "@picassio/render/fonts";
 import { characters } from "@picassio/render/lines";
 import { z } from "zod";
 import { backdrop } from "../art.ts";
@@ -79,7 +79,7 @@ function draw(s: Stage, c: Content) {
   const wide = s.shape === "wide";
   const [window, side] = notes.length
     ? wide
-      ? split(safe, "columns", [1.75, 1], 70 * u)
+      ? split(safe, "columns", [2.3, 1], 60 * u)
       : split(safe, "rows", [s.pick(1, 2.1, 1.9), 1], 44 * u)
     : [safe, null];
   // Code sits on a dark or a pale screen, whichever stands out from the ground.
@@ -88,8 +88,9 @@ function draw(s: Stage, c: Content) {
   const p = s.arrive(0, 620);
   const bar = 76 * u;
   const pad = 44 * u;
-  const rows = c.lines.length;
-  const longest = Math.max(24, ...c.lines.map((line) => characters(line).length));
+  const lines = c.lines.map((line) => drawableText(line.replaceAll("\t", "  ")));
+  const rows = lines.length;
+  const longest = Math.max(24, ...lines.map((line) => characters(line).length));
   ctx.font = cssFont("a", s.theme.fonts.mono.family, 500, 100);
   const advance = ctx.measureText("0").width / 100;
   const size = Math.min(
@@ -97,6 +98,23 @@ function draw(s: Stage, c: Content) {
     (window!.w - pad * 2 - 60 * u) / (longest * advance),
     (window!.h - bar - pad * 1.6) / (rows * 1.55),
   );
+  // Code is typed letter by letter, outside the text engine, so lint hears about small code here.
+  if (size < 24 * u) {
+    const line = lines.reduce((a, b) => (b.length > a.length ? b : a));
+    s.records?.push({
+      text: line,
+      role: "label",
+      size: size / u,
+      minSize: 24,
+      box: window!,
+      ink: window!,
+      color: colors.ink,
+      on: colors.bg,
+      opacity: s.staying,
+      broken: false,
+      prop: false,
+    });
+  }
   const gap = size * 1.55;
   const height = bar + pad * 1.6 + gap * rows;
   const box: Box = {
@@ -167,7 +185,7 @@ function draw(s: Stage, c: Content) {
   };
   const terminal = s.variant === "terminal";
   const left = box.x + pad + (terminal ? size * advance * 2 : 0);
-  c.lines.forEach((line, i) => {
+  lines.forEach((line, i) => {
     const at = start + i * each;
     if (s.t < at) return;
     const typed = clamp01((s.t - at) / (each * 0.9));

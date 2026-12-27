@@ -24,6 +24,8 @@ export function photo(s: Stage, picture: Picture | null, box: Box, move: Move = 
     icon(s, "image", at, { color: colors.muted, weight: 0.6 });
     return;
   }
+  // A picture with see-through parts must not show what is under the graphic.
+  fillBox(ctx, box, colors.surface);
   const start = move.fromMs ?? 0;
   const p = clamp01((s.realMs - start) / Math.max(1, s.durationMs - start));
   const [from, to] = move.zoom ?? [1.04, 1.16];
@@ -67,9 +69,13 @@ export function photoPrint(
   fillBox(ctx, box, paper, radius);
   const rim = short * edge;
   const inner = { x: box.x + rim, y: box.y + rim, w: box.w - rim * 2, h: box.h - rim * 2 };
+  const round = Math.max(0, radius - rim);
   ctx.save();
-  roundRect(ctx, inner, Math.max(0, radius - rim));
-  ctx.clip();
+  // Clipping a turned box is slow, and square corners do not need it.
+  if (round) {
+    roundRect(ctx, inner, round);
+    ctx.clip();
+  }
   photo(s, picture, inner, { fromMs: at, ...move });
   ctx.restore();
   if (outlined) {

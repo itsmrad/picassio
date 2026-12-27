@@ -25,13 +25,16 @@ export const beforeAfter = template({
     after: { image: "example", label: "Today" },
   },
   minMs: 2600,
-  idealMs: () => 5000,
+  idealMs: () => 5500,
   items: (c) => [c.before, c.after],
   draw(s, c) {
     if (s.variant === "pair") pair(s, c);
     else wipe(s, c);
   },
 });
+
+/** When the second photo comes: as the narrator says it, else a third of the way in, as if one more followed. */
+const change = (s: Stage) => s.beat(1, 3, 200);
 
 /** A label on a strip of colour, at the left or the right end of the room. */
 function tag(
@@ -69,8 +72,7 @@ function wipe(s: Stage, c: Content) {
   // Both photos move as one, so the change is all that is seen.
   const zoom: [number, number] = [1.02, 1.1];
   photo(s, s.image(c.before.image), frame, { zoom, focus: c.before.focus });
-  const start = s.beat(1, 2, 200);
-  const from = Math.min(Math.max(1000, start), s.durationMs - 1400);
+  const from = Math.min(Math.max(1000, change(s)), s.durationMs - 1400);
   const p = EASE.inOut(clamp01((s.realMs - from) / 1500));
   // It rests a moment short of the end, where both halves can be compared.
   const rest = lerp(0, 0.5, p);
@@ -120,7 +122,7 @@ function pair(s: Stage, c: Content) {
   const cells = split(safe, s.shape === "tall" ? "rows" : "columns", [1, 1], 60 * u);
   [c.before, c.after].forEach((side, i) => {
     const cell = cells[i]!;
-    const at = i ? Math.max(700, s.beat(1, 2, 100)) : 0;
+    const at = i ? Math.max(700, change(s)) : 0;
     const label = 110 * u;
     if (s.t < at) return;
     photoPrint(

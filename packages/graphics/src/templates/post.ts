@@ -192,7 +192,7 @@ function footer(s: Stage, c: Content, row: { x: number; y: number; w: number; h:
       s,
       label,
       { x: x + row.h + 16 * u, y: row.y, w: 190 * u, h: row.h },
-      { ...options, color },
+      { ...options, color: colors.muted },
       { at: 0, enter: "none", prop: true },
     );
     x += row.h + 200 * u;
