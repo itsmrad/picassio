@@ -112,30 +112,25 @@ test("a webhook: add it, get a signed test, repeat a failed one, pause, delete",
   }
 });
 
-// The server's part is on another branch, so this one answers for it.
 test("connecting a program puts a new key in the line to paste", async ({ page }) => {
   await signUp(page);
-  await page.route("**/api/connections", (route) =>
-    route.fulfill({
-      json: {
-        url: "http://localhost/mcp",
-        programs: [
-          {
-            id: "claude-code",
-            name: "Claude Code",
-            command: 'claude mcp add picassio --header "Authorization: Bearer YOUR_KEY"',
-            after: "Then ask it to list your projects.",
-          },
-        ],
-      },
-    }),
-  );
   await page.goto("/settings/connect");
   await page.getByRole("button", { name: "Connect Claude Code" }).click();
   const command = page.getByRole("dialog").getByLabel("command", { exact: true });
-  await expect(command).toHaveValue(/Bearer pcs_live_[\w-]+"$/);
+  await expect(command).toHaveValue(/^claude mcp add .*Bearer pcs_live_[\w-]+"$/);
   const key = /pcs_live_[\w-]+/.exec(await command.inputValue())![0];
-  expect((await callWith(page, key)).status).toBe(200);
+  const hello = await page.request.post("/mcp", {
+    headers: { authorization: `Bearer ${key}`, accept: "application/json, text/event-stream" },
+    data: {
+      ...{ jsonrpc: "2.0", id: 1, method: "initialize" },
+      params: {
+        protocolVersion: "2025-06-18",
+        capabilities: {},
+        clientInfo: { name: "test", version: "1" },
+      },
+    },
+  });
+  expect(await hello.text()).toContain("serverInfo");
   await page.getByRole("button", { name: "Done" }).click();
   await page.getByRole("link", { name: "API keys" }).click();
   await expect(page.getByRole("listitem").filter({ hasText: "Claude Code" })).toContainText(
