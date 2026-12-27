@@ -1,4 +1,11 @@
-import { type AssetKind, clipEnd, findClip, type ProjectDoc, type TrackRole } from "@picassio/core";
+import {
+  type AssetKind,
+  clipEnd,
+  findClip,
+  type ProjectDoc,
+  type Sound,
+  type TrackRole,
+} from "@picassio/core";
 import { useQueryClient } from "@tanstack/react-query";
 import { Upload as UploadIcon } from "lucide-react";
 import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
@@ -8,11 +15,13 @@ import { listen } from "../lib/events.ts";
 import { Button } from "../ui/button.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
 import { Input } from "../ui/input.tsx";
+import { Segmented } from "../ui/segmented.tsx";
 import { type Option, Select } from "../ui/select.tsx";
 import { AssetCard } from "./asset-card.tsx";
 import { type Asset, applyAssetEvent, refOf, useAssets } from "./assets.ts";
 import { fitIn, musicStart } from "./fit.ts";
 import { placeAsset, roleOf } from "./place.ts";
+import { Sounds } from "./sounds.tsx";
 import { ACCEPT, addFiles, resumeUploads } from "./uploads.ts";
 
 type Scope = "project" | "all";
@@ -113,7 +122,34 @@ const matches = (asset: Asset, search: string) =>
     .split(/\s+/)
     .every((word) => [asset.name, ...asset.tags].some((t) => t.toLowerCase().includes(word)));
 
+type Source = "media" | Sound["kind"];
+const SOURCES: Option<Source>[] = [
+  { value: "media", label: "Your media" },
+  { value: "music", label: "Music" },
+  { value: "effect", label: "Effects" },
+];
+
 export function Library() {
+  const [source, setSource] = useState<Source>("media");
+  return (
+    <div className="flex h-full flex-col">
+      <div className="px-4 pt-1 pb-3">
+        <Segmented
+          label="Where from"
+          className="w-full"
+          value={source}
+          onChange={(next: Source) => setSource(next)}
+          options={SOURCES}
+        />
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        {source === "media" ? <YourMedia /> : <Sounds key={source} kind={source} />}
+      </div>
+    </div>
+  );
+}
+
+function YourMedia() {
   const editor = useEditorStore();
   const projectId = useEditor((s) => s.projectId);
   const doc = useEditor((s) => s.doc);
@@ -131,7 +167,7 @@ export function Library() {
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex flex-col gap-2 px-4 pt-1 pb-3">
+      <div className="flex flex-col gap-2 px-4 pb-3">
         <div className="flex gap-2">
           <Input
             type="search"
