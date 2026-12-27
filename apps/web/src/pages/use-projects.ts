@@ -1,8 +1,11 @@
 import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { InferResponseType } from "hono/client";
 import { useLocation } from "wouter";
+import { withoutEnding } from "../dock/place.ts";
+import { addFiles, mediaType } from "../dock/uploads.ts";
 import { api, read } from "../lib/api.ts";
 import { toast } from "../ui/toast.tsx";
+import { closest, type Size, sizeIn } from "./from-files.tsx";
 import { sampleOps } from "./sample.ts";
 
 export type ProjectItem = InferResponseType<typeof api.projects.$get>[number];
@@ -13,7 +16,6 @@ export const FORMATS = [
   { label: "Square, 1:1", width: 1080, height: 1080 },
   { label: "Portrait, 4:5", width: 1080, height: 1350 },
 ];
-type Size = Pick<(typeof FORMATS)[number], "width" | "height">;
 
 const LIST = ["projects"];
 const BIN = ["projects", "removed"];
@@ -25,21 +27,31 @@ export const useBin = () =>
 
 const complain = (error: Error) => toast(error.message, { kind: "error" });
 
-/** Makes a project and opens it. */
+type NewProject = (Size & { sample?: boolean }) | { files: File[] };
+
+/** Makes a project and opens it. Files go into its library, and the first picture sets its shape. */
 export function useCreateProject() {
   const [, go] = useLocation();
   const queries = useQueryClient();
   return useMutation({
-    mutationFn: async ({ sample, ...size }: Size & { sample?: boolean }) => {
-      const { width, height } = size;
+    mutationFn: async (from: NewProject) => {
+      const files = "files" in from ? from.files.filter((f) => f.size && mediaType(f)) : [];
+      if ("files" in from && !files.length) {
+        throw new Error("We can't read this. Use MP4, MOV, WebM, JPG, PNG, MP3 or WAV.");
+      }
+      const sample = "sample" in from && from.sample;
+      const { width, height } =
+        "files" in from ? closest(FORMATS, (await sizeIn(files)) ?? FORMATS[0]!) : from;
+      const name = files[0] ? withoutEnding(files[0].name).slice(0, 200) : "Untitled project";
       const project = await read(
         api.projects.$post({
-          json: {
-            name: sample ? "Your first video" : "Untitled project",
-            canvas: { width, height },
-          },
+          json: { name: sample ? "Your first video" : name, canvas: { width, height } },
         }),
       );
+      if ("files" in from) {
+        const problems = await addFiles(from.files, project.id);
+        if (problems.length) toast(problems.join(" "), { kind: "error" });
+      }
       if (sample) {
         const json = { ops: sampleOps(project.doc) as never, label: "Add the sample" };
         await read(api.projects[":id"].commits.$post({ param: project, json }));
