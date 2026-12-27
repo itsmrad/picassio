@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Edits one video file. Needs curl and jq.
+# Edits one video file. Needs curl and jq. PICASSIO_URL chooses another server.
 #   PICASSIO_KEY=pcs_live_... ./quickstart.sh holiday.mp4
 set -euo pipefail
 API="${PICASSIO_URL:-http://localhost:8787}/api/v1"

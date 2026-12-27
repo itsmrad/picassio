@@ -54,7 +54,7 @@ export async function createServices(
   const spending = new Spending(database, config);
   const ai = new Ai(config, spending);
   const access = new Access(database, events, projects);
-  const webhooks = new Webhooks(database, jobs, config);
+  const webhooks = new Webhooks(database, events, log, jobs, config);
   const auth = createAuth(database.db, config);
   return {
     config,

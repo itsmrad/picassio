@@ -4,6 +4,7 @@ import { and, desc, eq, sql } from "drizzle-orm";
 import type { Logger } from "pino";
 import { actAs, currentKeyId } from "../access/current.ts";
 import type { Database } from "../db/client.ts";
+import { olderThan, PAGE } from "../db/page.ts";
 import { jobs } from "../db/schema.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { Events } from "../events.ts";
@@ -95,7 +96,7 @@ export class Jobs {
     return job;
   }
 
-  list(ownerId: string, projectId: string, type?: string) {
+  list(ownerId: string, projectId: string, type?: string, before?: string) {
     return this.db
       .select()
       .from(jobs)
@@ -104,10 +105,11 @@ export class Jobs {
           eq(jobs.ownerId, ownerId),
           eq(jobs.projectId, projectId),
           type ? eq(jobs.type, type) : undefined,
+          olderThan(jobs, ownerId, before),
         ),
       )
-      .orderBy(desc(jobs.createdAt))
-      .limit(100);
+      .orderBy(desc(jobs.createdAt), desc(jobs.id))
+      .limit(PAGE.jobs);
   }
 
   async cancel(jobId: string, ownerId: string): Promise<Job> {
