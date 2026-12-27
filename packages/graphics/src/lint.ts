@@ -73,8 +73,9 @@ export function emptyUntil(opening: Sample, later: Sample[], items: unknown[]): 
   const wanted = new Set(textsOf(items));
   const shows = ({ records }: Sample) => {
     const seen = new Set(records.filter((r) => r.opacity > 0.5).map((r) => r.text));
-    // The scales of a chart are something to look at too.
-    return seen.size > 3 || [...seen].some((text) => !wanted.size || wanted.has(text));
+    // The scales of a chart and code being typed are something to look at too.
+    if (seen.size > 3 || records.some((r) => r.role === "code")) return true;
+    return [...seen].some((text) => !wanted.size || wanted.has(text));
   };
   if (shows(opening)) return null;
   return later.find((sample) => sample.atMs > opening.atMs && shows(sample))?.atMs ?? null;

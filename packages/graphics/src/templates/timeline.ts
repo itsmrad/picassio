@@ -6,7 +6,7 @@ import { badge, Icon } from "../icons.ts";
 import { photoPrint } from "../photos.ts";
 import { circle, line } from "../shapes.ts";
 import { type Stage, split } from "../stage.ts";
-import { cue, readingMs, template, words } from "../template.ts";
+import { cue, photoId, readingMs, template, words } from "../template.ts";
 import { text } from "../text.ts";
 
 const Content = z.strictObject({
@@ -17,7 +17,7 @@ const Content = z.strictObject({
         when: words(12),
         text: words(60),
         icon: Icon.optional(),
-        image: z.string().max(200).optional().describe("photo id"),
+        image: photoId.optional(),
         cue,
       }),
     )
