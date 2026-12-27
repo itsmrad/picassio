@@ -151,6 +151,14 @@ test("the mode follows from the length, and a person can overrule it", () => {
   expect(() => choose({ media: "images", budgetUsd: 0.1 })).toThrow("at least $0.50");
 });
 
+test("the budget grows with the length, unless the person sets one", () => {
+  const budget = (request: object) => direction(request).request.budgetUsd;
+  expect(budget({ durationMs: 60_000 })).toBe(2);
+  expect(budget({ durationMs: 600_000 })).toBe(2);
+  expect(budget({ durationMs: 20 * 60_000 })).toBe(4);
+  expect(budget({ durationMs: 20 * 60_000, budgetUsd: 1 })).toBe(1);
+});
+
 test("a script with problems is repaired by sending only what changes", async () => {
   const wrong = [draft(scenes(1)[0]!.narration, { templates: ["pie"] }), ...scenes(1, 5)];
   const chapters = [{ title: "Bends", goal: "Explain", scenes: wrong }];
