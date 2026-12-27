@@ -44,7 +44,7 @@ function Changes() {
   const undo = useEditor((s) => s.undo);
   const history = useQuery({
     queryKey: ["history", id, revision],
-    queryFn: () => read(api.projects[":id"].history.$get({ param: { id } })),
+    queryFn: () => read(api.projects[":id"].history.$get({ param: { id }, query: {} })),
     placeholderData: (before) => before,
   });
   const rows = historyRows(history.data ?? []);
