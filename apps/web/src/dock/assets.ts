@@ -9,9 +9,6 @@ export type PreviewFile = Listed["files"][number];
 /** `deletedAt` comes only with events: lists leave removed files out. */
 export type Asset = Listed & { deletedAt?: string | null };
 
-/** Set on a drag from the library. The data is `{ assetId }` as JSON. */
-export const ASSET_DRAG_TYPE = "application/x-picassio-asset";
-
 const EVERYTHING = "everything";
 const keyOf = (projectId: string | null) => ["assets", projectId ?? EVERYTHING] as const;
 
