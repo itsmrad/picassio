@@ -1,7 +1,7 @@
 /**
  * Films the same footage with and without a style, and measures how close each comes to videos
  * whose style is known:
- *   node --import tsx scripts/bench-style.ts <folder> [fast] [calm]
+ *   node scripts/bench-style.ts <folder> [fast] [calm]
  */
 import { mkdirSync } from "node:fs";
 import { analyse } from "../src/style/analyse.ts";

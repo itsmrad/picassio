@@ -99,7 +99,10 @@ test("starts from a built-in style, edits a project in it, and undoes it in one 
     trackId,
     patch: { captionStyle: { ...style, text: { ...style.text, color: "#33ff66" } } },
   };
-  const edit = await ann("POST", `/api/projects/${projectId}/commits`, { ops: [op], label: "Green" });
+  const edit = await ann("POST", `/api/projects/${projectId}/commits`, {
+    ops: [op],
+    label: "Green",
+  });
   expect(edit.status).toBe(200);
   const found = await ann("GET", `${url}/corrections?projectId=${projectId}`);
   expect(found.body).toEqual({ "captions.color": "#33ff66" });
