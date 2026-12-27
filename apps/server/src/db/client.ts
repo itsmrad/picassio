@@ -54,7 +54,13 @@ async function openEmbedded(dir?: string): Promise<Database> {
 }
 
 async function openServer(url: string, directUrl: string): Promise<Database> {
-  const pool = new pg.Pool({ connectionString: url, max: 10 });
+  const pool = new pg.Pool({
+    connectionString: url,
+    max: 10,
+    connectionTimeoutMillis: 10_000,
+    // Counted here, because Neon's pooled address refuses a limit set on the server.
+    query_timeout: 60_000,
+  });
   // Without a handler, an idle connection dropped by the server would crash the process.
   pool.on("error", () => {});
   const db = drizzlePg(pool, { schema });

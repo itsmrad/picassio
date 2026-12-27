@@ -314,6 +314,12 @@ export const jobs = pgTable(
   ],
 );
 
+/** Processes that run jobs, so that a web server can tell whether any is alive. */
+export const workers = pgTable("workers", {
+  id: text("id").primaryKey(),
+  seenAt: time("seen_at").notNull(),
+});
+
 /** `review` waits for the person. `paused` stopped at a spending limit. Both can continue. */
 export type RunStatus = "active" | "review" | "paused" | "succeeded" | "failed" | "cancelled";
 

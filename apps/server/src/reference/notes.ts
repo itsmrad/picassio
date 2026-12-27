@@ -210,7 +210,7 @@ export const NOTES: Record<string, Note> = {
   "PATCH /projects/:id": { title: "Rename a project", answer: Ok },
   "DELETE /projects/:id": {
     title: "Remove a project",
-    about: "Restore brings it back.",
+    about: "Restore brings it back for 7 days.",
     answer: Ok,
   },
   "POST /projects/:id/restore": { title: "Restore a removed project", answer: Ok },

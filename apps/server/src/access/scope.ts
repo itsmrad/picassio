@@ -70,7 +70,7 @@ async function jsonBody(c: Context<AppEnv>): Promise<unknown> {
   });
 }
 
-/** The route that will answer. A broader route behind it may match as well. */
+/** The route that will answer, and its scope. A broader route behind it may match as well. */
 function answering(c: Context) {
   const routes = matchedRoutes(c);
   const first = routes.find(
@@ -78,7 +78,14 @@ function answering(c: Context) {
   );
   if (!first) return undefined;
   const same = routes.filter((r) => r.method === first.method && r.path === first.path);
-  return { opensToKeys: same.some((r) => !!scopeNeeded(r.handler)) };
+  return { scope: same.map((r) => scopeNeeded(r.handler)).find(Boolean) };
+}
+
+/** The scope that a request starts work under, or undefined when it only reads, stops, or removes. */
+export async function startsWork(c: Context<AppEnv>): Promise<Scope | undefined> {
+  if (["GET", "DELETE"].includes(c.req.method) || c.req.path.endsWith("/cancel")) return undefined;
+  const scope = answering(c)?.scope;
+  return typeof scope === "function" ? scope(c) : scope;
 }
 
 /** Signs a request in by API key, or else by session cookie. */
@@ -99,7 +106,7 @@ export const signIn = (
     const grant = await access.verify(header!);
     const route = answering(c);
     if (!route) throw noRoute(c);
-    if (!route.opensToKeys) {
+    if (!route.scope) {
       throw new AppError(403, "not_for_keys", "API keys cannot do this. Sign in to the website.");
     }
     c.set("userId", grant.userId);

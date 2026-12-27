@@ -11,13 +11,14 @@ import {
   projectDurationMs,
   revertEffects,
 } from "@picassio/core";
-import { and, asc, desc, eq, gt, inArray, isNull, lt } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull, lt, or } from "drizzle-orm";
 import { currentKeyId } from "../access/current.ts";
 import type { Database, Tx } from "../db/client.ts";
 import { PAGE } from "../db/page.ts";
 import { projects, type RevisionAuthor, revisions, versions } from "../db/schema.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { Events } from "../events.ts";
+import { keptSince } from "../keep.ts";
 
 export type Project = typeof projects.$inferSelect;
 
@@ -121,7 +122,7 @@ export class Projects {
     return this.insert(ownerId, `${source.name} copy`, source.doc, source.coverAssetId);
   }
 
-  /** Moves to the bin. `restore` brings it back. */
+  /** Moves to the bin. `restore` brings it back for 7 days. */
   async remove(projectId: string, ownerId: string) {
     await this.get(projectId, ownerId);
     await this.db.update(projects).set({ deletedAt: new Date() }).where(eq(projects.id, projectId));
@@ -131,16 +132,22 @@ export class Projects {
     const rows = await this.db
       .select({ id: projects.id, name: projects.name, deletedAt: projects.deletedAt })
       .from(projects)
-      .where(eq(projects.ownerId, ownerId))
+      .where(and(eq(projects.ownerId, ownerId), gt(projects.deletedAt, keptSince())))
       .orderBy(desc(projects.deletedAt));
-    return rows.filter((r) => r.deletedAt);
+    return rows;
   }
 
   async restore(projectId: string, ownerId: string) {
     const [row] = await this.db
       .update(projects)
       .set({ deletedAt: null })
-      .where(and(eq(projects.id, projectId), eq(projects.ownerId, ownerId)))
+      .where(
+        and(
+          eq(projects.id, projectId),
+          eq(projects.ownerId, ownerId),
+          or(isNull(projects.deletedAt), gt(projects.deletedAt, keptSince())),
+        ),
+      )
       .returning({ id: projects.id });
     if (!row) throw notFound("Project");
   }

@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { type Logger, pino } from "pino";
+import type { Logger } from "pino";
 import { Access } from "./access/service.ts";
 import { Ai } from "./ai/ai.ts";
 import { Spending } from "./ai/spending.ts";
@@ -9,6 +9,7 @@ import { type Database, openDatabase } from "./db/client.ts";
 import type { Config } from "./env.ts";
 import { Events } from "./events.ts";
 import { Jobs } from "./jobs/queue.ts";
+import { createLog } from "./log.ts";
 import { Ffmpeg } from "./media/ffmpeg.ts";
 import { Projects } from "./projects/service.ts";
 import { openStorage, type Storage } from "./storage.ts";
@@ -38,10 +39,7 @@ export async function createServices(
   config: Config,
   options: { database?: Database } = {},
 ): Promise<Services> {
-  const log = pino({
-    level: config.LOG_LEVEL,
-    redact: ["*.apiKey", "*.password", "*.token", "*.authorization", "*.cookie"],
-  });
+  const log = createLog(config);
   const database =
     options.database ??
     (await openDatabase({
@@ -59,7 +57,7 @@ export async function createServices(
   const spending = new Spending(database, config);
   const ai = new Ai(config, spending);
   const access = new Access(database, events, projects);
-  const auth = createAuth(database.db, config);
+  const auth = createAuth(database.db, config, log);
   const runs = new Runs({ database, events, jobs, spending, log });
   const webhooks = new Webhooks(database, events, log, jobs, runs, config);
   return {
