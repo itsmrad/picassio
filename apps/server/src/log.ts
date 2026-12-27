@@ -12,6 +12,8 @@ const KEYS = [
   /(?<=:\/\/[^\s:/@"]*:)[^\s@"]+(?=@)/g,
   /(?<=\b(?:key|api_key|token|access_token|refresh_token|id_token|client_secret|password|X-Amz-Signature)=)[^&;\s"]+/gi,
   /(?<=\bsession_(?:token|data)=)[^;\s"]+/g,
+  // Whoever has this link can choose a new password.
+  /(?<=\/reset-password\/)[\w-]+/g,
   // Fields with a telling name, at any depth.
   /(?<="(?:[\w-]*(?:api[-_]?key|password|token|secret)|authorization|(?:set-)?cookie)":)(?:"(?:[^"\\]|\\.)*"|\[[^\]]*\])/gi,
 ];

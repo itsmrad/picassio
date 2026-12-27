@@ -1,0 +1,212 @@
+import { type FormEvent, type ReactNode, useEffect, useState } from "react";
+import { auth } from "../lib/api.ts";
+import { Button } from "../ui/button.tsx";
+import { Field } from "../ui/field.tsx";
+import { Input } from "../ui/input.tsx";
+import { explain } from "./explain-sign-in.ts";
+
+/** Where the links in our emails lead. They open signed in or not, so they stand outside the app. */
+export function ForgotPasswordPage() {
+  return (
+    <Page title="Forgot password?">
+      <AskForLink
+        hint="We send you a link to choose a new one."
+        ask={(email) => auth.requestPasswordReset({ email })}
+      />
+      <ToApp>Back to sign in</ToApp>
+    </Page>
+  );
+}
+
+export function NewPasswordPage() {
+  const token = new URLSearchParams(window.location.search).get("token");
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [state, setState] = useState<"choose" | "expired" | "done">(token ? "choose" : "expired");
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (password.length < 10) return setError("Use at least 10 characters.");
+    if (password.length > 128) return setError("Use at most 128 characters.");
+    setBusy(true);
+    setError(null);
+    const refused = await refusal(auth.resetPassword({ newPassword: password, token: token! }));
+    setBusy(false);
+    if (!refused) setState("done");
+    else if (refused.code === "INVALID_TOKEN") setState("expired");
+    else setError(explain(refused).text);
+  };
+
+  if (state === "done") {
+    return (
+      <Page title="Password changed">
+        <p role="status" className="text-text-2">
+          You are signed out everywhere. Sign in with your new password.
+        </p>
+        <ToApp>Sign in</ToApp>
+      </Page>
+    );
+  }
+  if (state === "expired") {
+    return (
+      <Page title="This link has expired">
+        <AskForLink
+          hint="A link works once, for one hour. Get a new one."
+          ask={(email) => auth.requestPasswordReset({ email })}
+        />
+        <ToApp>Back to sign in</ToApp>
+      </Page>
+    );
+  }
+  return (
+    <Page title="Choose a new password">
+      <form onSubmit={submit} noValidate className="grid gap-4">
+        <Field label="New password" hint="At least 10 characters." error={error}>
+          <Input
+            size="lg"
+            type="password"
+            name="password"
+            autoComplete="new-password"
+            autoFocus
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+          />
+        </Field>
+        <Button type="submit" look="primary" size="lg" busy={busy}>
+          Change password
+        </Button>
+      </form>
+    </Page>
+  );
+}
+
+export function ConfirmEmailPage() {
+  const session = auth.useSession();
+  const user = session.data?.user;
+  const expired = new URLSearchParams(window.location.search).has("error");
+  if (session.isPending) return null;
+  if (!expired || user?.emailVerified) {
+    return (
+      <Page title="Your email is confirmed">
+        <ToApp>Continue to Picassio</ToApp>
+      </Page>
+    );
+  }
+  return (
+    <Page title="This link has expired">
+      <AskForLink
+        known={user?.email}
+        hint="A link works for one hour. Get a new one."
+        ask={(email) => auth.sendVerificationEmail({ email })}
+      />
+      <ToApp>Continue to Picassio</ToApp>
+    </Page>
+  );
+}
+
+interface Answer {
+  error: { code?: string; status: number } | null;
+}
+/** Why the server refused, if it did. */
+const refusal = (request: Promise<Answer>) =>
+  request.then(
+    ({ error }) => error,
+    () => ({ code: undefined, status: 0 }),
+  );
+
+interface AskProps {
+  hint: string;
+  /** The address of whoever is signed in. */
+  known?: string;
+  ask: (email: string) => Promise<Answer>;
+}
+function AskForLink({ hint, known, ask }: AskProps) {
+  const [email, setEmail] = useState(known ?? "");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [asked, setAsked] = useState(false);
+  const [links, setLinks] = useState("email");
+  useEffect(() => {
+    // No answer means nothing yet: asking for the link says what is wrong.
+    auth
+      .$fetch<{ links: string }>("/mail")
+      .then(({ data }) => setLinks(data?.links ?? "email"))
+      .catch(() => {});
+  }, []);
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!/^\S+@\S+\.\S+$/.test(email)) return setError("Enter your email address.");
+    setBusy(true);
+    setError(null);
+    const refused = await refusal(ask(email));
+    setBusy(false);
+    if (refused) setError(explain(refused).text);
+    else setAsked(true);
+  };
+
+  if (links === "nowhere") {
+    return (
+      <p role="status" className="text-text-2">
+        This server cannot send email. Ask the person who runs it for help.
+      </p>
+    );
+  }
+  if (asked && links === "log") {
+    return (
+      <p role="status" className="break-words text-text-2">
+        This server cannot send email. If {email} has an account, the link is in the server's log.
+      </p>
+    );
+  }
+  if (asked) {
+    return (
+      <div role="status" className="grid gap-1">
+        <h2 className="font-semibold">Check your email</h2>
+        <p className="break-words text-text-2">
+          If {email} has an account, a link is on its way. Nothing after a few minutes? Look in your
+          spam folder, and check the address.
+        </p>
+      </div>
+    );
+  }
+  return (
+    <form onSubmit={submit} noValidate className="grid gap-4">
+      <p className="text-text-2">
+        {links === "log" ? "This server cannot send email. The link goes to its log." : hint}
+      </p>
+      <Field label="Email" error={error}>
+        <Input
+          size="lg"
+          type="email"
+          name="email"
+          autoComplete="email"
+          autoFocus={!known}
+          readOnly={!!known}
+          value={email}
+          onChange={(event) => setEmail(event.target.value)}
+        />
+      </Field>
+      <Button type="submit" look="primary" size="lg" busy={busy}>
+        Send link
+      </Button>
+    </form>
+  );
+}
+
+const Page = ({ title, children }: { title: string; children: ReactNode }) => (
+  <main className="grid h-full place-items-center overflow-y-auto bg-bg-1 p-4">
+    <div className="grid w-full max-w-80 gap-4">
+      <h1 className="font-semibold text-xl">{title}</h1>
+      {children}
+    </div>
+  </main>
+);
+
+/** Loads the app anew, because the session may have ended. */
+const ToApp = ({ children }: { children: string }) => (
+  <a href="/" className="justify-self-start font-medium underline underline-offset-3 max-md:py-3">
+    {children}
+  </a>
+);

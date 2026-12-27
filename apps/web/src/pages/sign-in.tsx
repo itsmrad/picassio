@@ -103,6 +103,16 @@ function SignInForm({ again }: { again?: string }) {
           onChange={(event) => setPassword(event.target.value)}
         />
       </Field>
+      {!isNew && (
+        <a
+          href="/forgot-password"
+          // In a tab of its own, because leaving this page would lose the edits.
+          target={again && "_blank"}
+          className="justify-self-start text-text-2 underline underline-offset-3 max-md:py-3"
+        >
+          Forgot password?
+        </a>
+      )}
       <Button type="submit" look="primary" size="lg" busy={busy}>
         {isNew ? "Create account" : "Sign in"}
       </Button>

@@ -1,9 +1,16 @@
 import { defineConfig, devices } from "@playwright/test";
-import { freePort, serverEnv } from "./e2e/server.ts";
+import { E2E_SECRET, freePort, serverEnv } from "./e2e/server.ts";
 
 // Every test process reads this file, and all must agree on the port.
 process.env.E2E_PORT ??= String(await freePort());
-const env = serverEnv(process.env.E2E_PORT, "node_modules/.e2e");
+process.env.E2E_MAIL_PORT ??= String(await freePort());
+const env = {
+  ...serverEnv(process.env.E2E_PORT, "node_modules/.e2e"),
+  // Answers only during the tests that read email.
+  SMTP_URL: `smtp://127.0.0.1:${process.env.E2E_MAIL_PORT}`,
+  MAIL_FROM: "Picassio <hello@example.com>",
+  AUTH_SECRET: E2E_SECRET,
+};
 
 /** The built app on the real server, with an embedded database that starts empty. */
 export default defineConfig({

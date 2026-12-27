@@ -13,7 +13,7 @@ const HEARTBEAT_MS = 15_000;
 const MAX_QUEUE = 1000;
 
 /** One stream per open page. Without a project it carries only account-wide events. */
-export const eventRoutes = ({ access, events, projects }: Services) =>
+export const eventRoutes = ({ access, auth, events, projects }: Services) =>
   new Hono<AppEnv>().get(
     "/",
     requireScope("read", { query: "projectId" }),
@@ -25,6 +25,7 @@ export const eventRoutes = ({ access, events, projects }: Services) =>
       const userId = c.get("userId");
       const grant = c.get("grant");
       const bearer = c.req.header("authorization") ?? "";
+      const { headers } = c.req.raw;
       const { projectId, after } = c.req.valid("query");
       if (projectId) await projects.get(projectId, userId);
       const header = c.req.header("last-event-id") ?? "";
@@ -77,9 +78,11 @@ export const eventRoutes = ({ access, events, projects }: Services) =>
           }
 
           while (open && !(grant?.expiresAt && grant.expiresAt <= new Date())) {
-            // In case the message that a key was revoked got lost.
-            if (grant && Date.now() - checked >= HEARTBEAT_MS) {
-              await access.verify(bearer);
+            // A session can end, and the message that a key was revoked can get lost.
+            if (Date.now() - checked >= HEARTBEAT_MS) {
+              if (grant) await access.verify(bearer);
+              else if (!(await auth.api.getSession({ headers, query: { disableRefresh: true } })))
+                break;
               checked = Date.now();
             }
             const event = queue.shift();
