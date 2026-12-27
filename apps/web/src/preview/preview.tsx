@@ -171,7 +171,7 @@ function Notes() {
       )}
       <div role="status" className="pointer-events-none absolute inset-x-2 bottom-2 grid">
         {problem && (
-          <p className="max-w-96 justify-self-center rounded-control bg-bg-2 px-3 py-2 text-center text-sm text-text-1">
+          <p className="max-w-96 justify-self-center rounded-control bg-bg-2 text-balance px-3 py-2 text-center text-sm text-text-1">
             {problem}
           </p>
         )}

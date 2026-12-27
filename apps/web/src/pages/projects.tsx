@@ -37,7 +37,7 @@ export function ProjectsPage() {
         onSelect: () => create.mutate(format),
       }))}
     >
-      <Button look={all.length ? "primary" : "secondary"} busy={create.isPending}>
+      <Button look={projects.data?.length === 0 ? "secondary" : "primary"} busy={create.isPending}>
         New project
       </Button>
     </Menu>
@@ -109,13 +109,14 @@ export function ProjectsPage() {
   );
 }
 
-const GRID = "grid grid-cols-[repeat(auto-fill,minmax(160px,1fr))] gap-x-4 gap-y-6";
+const GRID =
+  "grid grid-cols-[repeat(auto-fill,minmax(160px,1fr))] gap-x-4 sm:grid-cols-[repeat(auto-fill,minmax(200px,1fr))] gap-y-6";
 
 /** Grey cells, but only when loading is slow enough to notice. */
 const Loading = () => (
   <div role="status" aria-label="Loading projects" className={`${GRID} animate-late`}>
     {["a", "b", "c", "d", "e"].map((key) => (
-      <div key={key} className="h-48 rounded-control bg-bg-2" />
+      <div key={key} className="h-48 rounded-control bg-bg-0" />
     ))}
   </div>
 );
@@ -171,7 +172,7 @@ function ProjectCell({ project }: { project: ProjectItem }) {
                 ref={options}
                 type="button"
                 aria-label={`Options for ${project.name}`}
-                className="grid size-7 shrink-0 place-items-center rounded-control text-text-2 hover:bg-bg-3 hover:text-text-1 data-[state=open]:bg-bg-3 max-md:size-11"
+                className="-mr-1.5 grid size-7 shrink-0 place-items-center rounded-control text-text-2 hover:bg-bg-3 hover:text-text-1 data-[state=open]:bg-bg-3 max-md:size-11"
               >
                 <Ellipsis aria-hidden className="size-4" />
               </button>
@@ -200,14 +201,16 @@ function ProjectCell({ project }: { project: ProjectItem }) {
 /** The first picture of the project, in the project's own shape. */
 function Frame({ project: { canvas, coverAssetId } }: { project: ProjectItem }) {
   const [broken, setBroken] = useState(false);
-  const wide = canvas.width >= canvas.height;
+  const shape = canvas.width / canvas.height;
   return (
     <div
       style={{
-        aspectRatio: `${canvas.width} / ${canvas.height}`,
+        aspectRatio: shape,
+        // The cell is 168 pixels high inside its padding.
+        width: `min(100%, ${168 * shape}px)`,
         backgroundColor: canvas.background,
       }}
-      className={`grid place-items-center overflow-hidden rounded-clip outline outline-line ${wide ? "w-full" : "h-full"}`}
+      className="grid place-items-center overflow-hidden rounded-clip outline outline-line"
     >
       {coverAssetId && !broken ? (
         <img

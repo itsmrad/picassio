@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useEffect, useState } from "react";
+import { type CSSProperties, type ReactNode, useEffect, useState } from "react";
 import { Group, Panel, type PanelSize, Separator, usePanelRef } from "react-resizable-panels";
 import { useLocation } from "wouter";
 import { ChatPanel } from "../chat/chat-panel.tsx";
@@ -15,6 +15,7 @@ import { Button } from "../ui/button.tsx";
 import { cx } from "../ui/cx.ts";
 import { EmptyState } from "../ui/empty-state.tsx";
 import { useShortcut } from "../ui/shortcuts.ts";
+import { Spinner } from "../ui/spinner.tsx";
 import { toast } from "../ui/toast.tsx";
 import { TopBar } from "./editor-top-bar.tsx";
 
@@ -68,6 +69,11 @@ export default function EditorPage({ projectId }: { projectId: string }) {
             <Button look={missing ? "secondary" : "quiet"} onClick={() => go("/")}>
               All projects
             </Button>
+            {missing && (
+              <Button look="quiet" onClick={() => go("/bin")}>
+                Open the bin
+              </Button>
+            )}
           </>
         }
       />
@@ -86,11 +92,22 @@ const Frame = () => (
   <div
     role="status"
     aria-label="Opening the project"
-    className="grid h-full grid-rows-[44px_45%_1fr] gap-px *:bg-bg-1 lg:grid-cols-[344px_1fr] lg:grid-rows-[44px_1fr]"
+    style={
+      {
+        "--chat": `${sizes().chat}px`,
+        "--dock": `${sizes().dock}px`,
+        "--timeline": `${sizes().timeline}px`,
+      } as CSSProperties
+    }
+    className="grid h-full grid-rows-[44px_45%_1fr] gap-px *:bg-bg-1 lg:grid-cols-[var(--chat)_1fr_var(--dock)] lg:grid-rows-[44px_1fr_var(--timeline)]"
   >
-    <div className="lg:col-span-2" />
-    <div className="max-lg:order-last" />
-    <div className="opacity-60" />
+    <div className="lg:col-span-3" />
+    <div className="max-lg:order-last lg:row-span-2" />
+    <div className="grid place-items-center bg-bg-0!">
+      <Spinner className="animate-spin text-text-3" />
+    </div>
+    <div className="max-lg:hidden" />
+    <div className="max-lg:hidden lg:col-span-2" />
   </div>
 );
 

@@ -21,7 +21,7 @@ export function TopBar({ view = [] }: { view?: MenuEntry[] }) {
   useShortcut("mod+shift+z", "Redo", () => void redo());
 
   return (
-    <header className="flex min-h-11 shrink-0 flex-wrap items-center gap-1 bg-bg-1 pr-3 pl-2 max-md:gap-0 max-md:px-0">
+    <header className="flex min-h-11 shrink-0 flex-wrap items-center gap-1 bg-bg-1 pr-4 pl-2 max-md:gap-0 max-md:px-0">
       <IconButton label="All projects" onClick={() => leave()}>
         <ChevronLeft />
       </IconButton>
@@ -76,7 +76,8 @@ const SaveState = () => {
     <span
       role="status"
       className={cx(
-        "ml-1 text-sm",
+        // As wide as "Saving", so that the buttons after it stay still.
+        "ml-1 min-w-9 text-sm",
         // On a phone there is room for the warning only, on its own line, so that all of it can be read.
         stuck
           ? "text-warn max-md:order-last max-md:ml-0 max-md:w-full max-md:p-3 max-md:pt-0"
