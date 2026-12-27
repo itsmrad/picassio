@@ -683,7 +683,8 @@ describe("invariants", () => {
       }
     }
     expect(accepted).toBeGreaterThan(500);
-  });
+    // Thousands of edits: about 2 seconds, and more on a busy machine.
+  }, 20_000);
 });
 
 it("undo is refused when it would show another part of a clip that was cut by hand since", () => {

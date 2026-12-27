@@ -1,6 +1,6 @@
 import { create } from "zustand";
 
-export const TABS = ["inspect", "library", "captions", "graphics"] as const;
+export const TABS = ["inspect", "library", "captions", "graphics", "generate"] as const;
 export type Tab = (typeof TABS)[number];
 const KEY = "picassio.dock";
 

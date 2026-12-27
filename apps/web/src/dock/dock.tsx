@@ -1,14 +1,18 @@
 import { useEditor } from "../editor/store.ts";
 import { Tabs } from "../ui/tabs.tsx";
 import { CaptionsPanel } from "./captions-panel.tsx";
+import { Generate } from "./generate.tsx";
 import { Graphics } from "./graphics.tsx";
 import { Inspector } from "./inspector.tsx";
 import { Library, useLibrary } from "./library.tsx";
 import { openTab, useDock } from "./open.ts";
+import { usePlacing } from "./use-generated.ts";
 
 /** The panel on the right. Selecting a clip never switches tabs, adding something to fill in does. */
 export function Dock() {
-  useLibrary(useEditor((s) => s.projectId));
+  const projectId = useEditor((s) => s.projectId);
+  useLibrary(projectId);
+  usePlacing(projectId);
   const tab = useDock((s) => s.tab);
   return (
     <Tabs
@@ -25,6 +29,7 @@ export function Dock() {
           // What was added holds example words, so its form comes next.
           content: <Graphics onAdded={() => openTab("inspect")} />,
         },
+        { value: "generate", label: "Generate", content: <Generate /> },
       ]}
     />
   );
