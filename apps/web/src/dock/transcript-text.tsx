@@ -3,7 +3,7 @@ import { Scissors } from "lucide-react";
 import { type KeyboardEvent, memo, type PointerEvent, useEffect, useRef, useState } from "react";
 import { playback } from "../editor/playback.ts";
 import { Button } from "../ui/button.tsx";
-import { clock } from "./asset-card.tsx";
+import { clock } from "./clock.ts";
 import { follow } from "./transcript.ts";
 
 interface Props {

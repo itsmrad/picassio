@@ -1,5 +1,6 @@
 import { Tabs as Radix } from "radix-ui";
 import type { ReactNode } from "react";
+import { Boundary } from "./boundary.tsx";
 import { cx } from "./cx.ts";
 
 interface Props<T extends string> {
@@ -17,7 +18,7 @@ interface Props<T extends string> {
   className?: string;
 }
 
-/** Fills its parent. Each tab's content scrolls by itself. */
+/** Fills its parent. Each tab's content scrolls by itself, and a fault in it leaves the tabs. */
 export function Tabs<T extends string>({ value, onChange, tabs, label, className }: Props<T>) {
   return (
     <Radix.Root
@@ -27,13 +28,13 @@ export function Tabs<T extends string>({ value, onChange, tabs, label, className
     >
       <Radix.List
         aria-label={label}
-        className="flex h-9 shrink-0 gap-1 overflow-x-auto px-2 max-md:h-11 max-md:gap-0"
+        className="flex h-9 shrink-0 overflow-x-auto px-2.5 max-md:h-11"
       >
         {tabs.map((tab) => (
           <Radix.Trigger
             key={tab.value}
             value={tab.value}
-            className="relative shrink-0 select-none px-2 font-medium max-md:min-w-11 text-text-2 -outline-offset-2 hover:text-text-1 data-[state=active]:text-text-1 data-[state=active]:after:absolute data-[state=active]:after:inset-x-2 data-[state=active]:after:bottom-1 data-[state=active]:after:h-0.5 data-[state=active]:after:bg-text-1"
+            className="relative shrink-0 select-none px-1.5 font-medium max-md:min-w-11 text-text-2 -outline-offset-2 hover:text-text-1 data-[state=active]:text-text-1 data-[state=active]:after:absolute data-[state=active]:after:inset-x-1.5 data-[state=active]:after:bottom-1 data-[state=active]:after:h-0.5 data-[state=active]:after:bg-text-1"
           >
             {tab.label}
           </Radix.Trigger>
@@ -46,7 +47,7 @@ export function Tabs<T extends string>({ value, onChange, tabs, label, className
           {...(tab.keep && { forceMount: true })}
           className="min-h-0 flex-1 overflow-y-auto outline-none data-[state=inactive]:hidden"
         >
-          {tab.content}
+          <Boundary>{tab.content}</Boundary>
         </Radix.Content>
       ))}
     </Radix.Root>

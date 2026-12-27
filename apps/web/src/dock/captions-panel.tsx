@@ -12,6 +12,7 @@ import { captionStyleOf } from "@picassio/render";
 import { AudioLines, Ellipsis } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import { useEditor, useEditorStore } from "../editor/store.ts";
+import { saveFile } from "../export/save-file.ts";
 import { Button } from "../ui/button.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
 import { Menu } from "../ui/menu.tsx";
@@ -117,11 +118,8 @@ export function CaptionsPanel() {
       say((error as Error).message, "error");
     }
   };
-  const download = () => {
-    const url = URL.createObjectURL(new Blob([writeSrt(cues)], { type: "application/x-subrip" }));
-    Object.assign(document.createElement("a"), { href: url, download: "captions.srt" }).click();
-    URL.revokeObjectURL(url);
-  };
+  const download = () =>
+    saveFile("captions.srt", new Blob([writeSrt(cues)], { type: "application/x-subrip" }));
   const importButton = <Button onClick={() => file.current?.click()}>Import subtitles</Button>;
 
   if (view === "clean")

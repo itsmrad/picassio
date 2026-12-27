@@ -5,7 +5,7 @@ import { playback } from "../editor/playback.ts";
 import { Button } from "../ui/button.tsx";
 import { Checkbox } from "../ui/checkbox.tsx";
 import { NumberField } from "../ui/number-field.tsx";
-import { clock } from "./asset-card.tsx";
+import { clock } from "./clock.ts";
 import { cutOps } from "./transcript.ts";
 
 const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;

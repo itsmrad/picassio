@@ -13,6 +13,7 @@ import {
 } from "@picassio/core";
 import { drawGraphic, imagesIn, isOpaque, readGraphic } from "@picassio/graphics";
 import { animated } from "./animate.ts";
+import { fitted } from "./box.ts";
 import { captionStyleOf, drawCaption } from "./captions.ts";
 import { type Ctx, drawBlurred, onLayer, type Source, stamp } from "./layers.ts";
 import { drawPicture } from "./picture.ts";
@@ -192,14 +193,7 @@ function drawClip(ctx: Ctx, clip: SeenClip, track: Track, frame: Frame) {
 /** The picture as it lies on the canvas, before it is moved. */
 function boxOf(picture: Picture, transform: Transform, canvas: { width: number; height: number }) {
   const source = cropped(picture, transform);
-  const ratio = [canvas.width / source.width, canvas.height / source.height] as const;
-  const size = transform.fit === "cover" ? Math.max(...ratio) : Math.min(...ratio);
-  return {
-    source,
-    width: source.width * size,
-    height: source.height * size,
-    radius: transform.radius,
-  };
+  return { source, ...fitted(source, transform.fit, canvas), radius: transform.radius };
 }
 
 /** True when the clip hides everything under it. */

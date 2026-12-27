@@ -2,11 +2,13 @@ import { type ReactNode, useState } from "react";
 import { useEditor } from "../editor/store.ts";
 import { Tabs } from "../ui/tabs.tsx";
 import { CaptionsPanel } from "./captions-panel.tsx";
+import { Generate } from "./generate.tsx";
 import { Graphics } from "./graphics.tsx";
 import { Inspector } from "./inspector.tsx";
 import { Library, useLibrary } from "./library.tsx";
+import { usePlacing } from "./use-generated.ts";
 
-const TABS = ["chat", "inspect", "library", "captions", "graphics"] as const;
+const TABS = ["chat", "inspect", "library", "captions", "graphics", "generate"] as const;
 type Tab = (typeof TABS)[number];
 const KEY = "picassio.dock";
 
@@ -15,7 +17,9 @@ const KEY = "picassio.dock";
  * it, so the chat is its first tab.
  */
 export function Dock({ chat }: { chat?: ReactNode }) {
-  useLibrary(useEditor((s) => s.projectId));
+  const projectId = useEditor((s) => s.projectId);
+  useLibrary(projectId);
+  usePlacing(projectId);
   const [tab, setTab] = useState<Tab>(
     () => TABS.find((t) => t === localStorage.getItem(KEY) && (chat || t !== "chat")) ?? "library",
   );
@@ -39,6 +43,7 @@ export function Dock({ chat }: { chat?: ReactNode }) {
           // What was added holds example words, so its form comes next.
           content: <Graphics onAdded={() => open("inspect")} />,
         },
+        { value: "generate", label: "Generate", content: <Generate /> },
       ]}
     />
   );

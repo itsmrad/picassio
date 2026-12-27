@@ -122,6 +122,13 @@ test("on a phone every panel is one tap away, and buttons fit a finger", async (
   await check("Inspect, a graphic");
   await open("Chat");
   await check("Chat, a graphic goes with the message");
+  await open("Generate");
+  await check("Generate");
+  await page.getByRole("button", { name: "Export" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeInViewport({ ratio: 1 });
+  expect(await tooSmall(dialog), "Export").toEqual([]);
+  await page.keyboard.press("Escape");
 
   // A wider window has the timeline too.
   await page.setViewportSize({ width: 1440, height: 900 });
