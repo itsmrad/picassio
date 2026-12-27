@@ -178,7 +178,7 @@ test("an answer may have text around its JSON, and says what is wrong with it", 
 
 test("the mode follows from the length, and a person can overrule it", () => {
   const choose = (request: object) => chooseSetup(direction(request).request, server.services.ai);
-  expect(choose({ durationMs: 30_000 }).mode).toBe("single");
+  expect(choose({ durationMs: 60_000 }).mode).toBe("single");
   const team = choose({ durationMs: 180_000 });
   expect(team).toMatchObject({ mode: "team", inOrder: false });
   expect(team.scenes).not.toBe(team.lead);
