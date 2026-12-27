@@ -18,6 +18,7 @@ import { readSubtitles, writeSrt } from "../src/dock/subtitles.ts";
 import {
   captionTrack,
   cutOps,
+  cutsIn,
   follow,
   joinOps,
   rewordOps,
@@ -91,6 +92,23 @@ test("cleaning up leaves nothing of a filler word, also right before the next wo
   expect(cut.startMs).toBeLessThanOrEqual(um.startMs);
   expect(cut.endMs).toBeGreaterThanOrEqual(um.endMs);
   expect(cut.endMs).toBeLessThanOrEqual(words[2]!.startMs);
+});
+
+test("only what lies in the chosen clips is cut", () => {
+  const [clip] = talk().tracks.flatMap((track) => track.clips);
+  const chosen = { ...clip!, startMs: 1000, durationMs: 2000 };
+  const cut = (startMs: number, endMs: number) => ({
+    reason: "pause" as const,
+    text: "",
+    startMs,
+    endMs,
+  });
+  const found = [cut(0, 900), cut(800, 1500), cut(2000, 2400), cut(2980, 3500)];
+  const parts = cutsIn([chosen], found).map((part) => [part.startMs, part.endMs]);
+  expect(parts).toEqual([
+    [1000, 1500],
+    [2000, 2400],
+  ]);
 });
 
 test("a corrected word keeps its time, and an emptied one leaves only the caption", () => {

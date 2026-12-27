@@ -1,4 +1,6 @@
 import {
+  type Clip,
+  type Cut,
   clipEnd,
   findClip,
   isSourced,
@@ -7,6 +9,7 @@ import {
   type OpInput,
   type ProjectDoc,
   type Range,
+  type SourcedClip,
   type SpokenWord,
   Track,
 } from "@picassio/core";
@@ -24,16 +27,22 @@ export function shownWords(spoken: SpokenWord[], captions: SpokenWord[]): Spoken
   return [...captions, ...uncovered].sort((a, b) => a.startMs - b.startMs);
 }
 
+export interface Found<C extends Clip = Clip> {
+  clip: C;
+  track: Track;
+}
+
+/** Whether someone may be talking in a clip. */
+export const speaks = (doc: ProjectDoc, found: Found): found is Found<SourcedClip> => {
+  const { clip, track } = found;
+  if (track.muted || track.role === "music" || track.role === "sfx") return false;
+  return isSourced(clip) && !clip.muted && doc.assets[clip.assetId]?.hasAudio !== false;
+};
+
 /** Files in the project where someone may be talking. */
 export function talkingAssets(doc: ProjectDoc): string[] {
-  const found = new Set<string>();
-  for (const track of doc.tracks) {
-    if (track.muted || track.role === "music" || track.role === "sfx") continue;
-    for (const clip of track.clips)
-      if (isSourced(clip) && !clip.muted && doc.assets[clip.assetId]?.hasAudio !== false)
-        found.add(clip.assetId);
-  }
-  return [...found];
+  const found = doc.tracks.flatMap((track) => track.clips.map((clip): Found => ({ clip, track })));
+  return [...new Set(found.flatMap((f) => (speaks(doc, f) ? [f.clip.assetId] : [])))];
 }
 
 /** Removes time from the whole video. The last part goes first, so the others stay in place. */
@@ -41,6 +50,18 @@ export const cutOps = (ranges: Range[]): OpInput[] =>
   mergeRanges(ranges)
     .reverse()
     .map(([startMs, endMs]) => ({ type: "range.delete", startMs, endMs }));
+
+/** The parts of `cuts` that lie in these clips. What is left of one may be too short to matter. */
+export const cutsIn = (clips: Clip[], cuts: Cut[]): Cut[] =>
+  cuts.flatMap((cut) =>
+    clips
+      .map((clip) => ({
+        ...cut,
+        startMs: Math.max(cut.startMs, clip.startMs),
+        endMs: Math.min(cut.endMs, clipEnd(clip)),
+      }))
+      .filter((part) => part.endMs - part.startMs >= 40),
+  );
 
 /** The captions people see. A locked track counts too, or its captions would be made twice. */
 export function captionsOf(doc: ProjectDoc): Track | undefined {

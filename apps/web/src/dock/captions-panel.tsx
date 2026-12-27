@@ -21,7 +21,7 @@ import { Segmented } from "../ui/segmented.tsx";
 import { Select } from "../ui/select.tsx";
 import { CaptionGallery } from "./caption-gallery.tsx";
 import { CaptionLook as LookFields } from "./caption-sections.tsx";
-import { CleanUp } from "./clean-up.tsx";
+import { CleanUp, cutVideo } from "./clean-up.tsx";
 import { same } from "./fields.tsx";
 import { MissingLetters } from "./missing-letters.tsx";
 import { readSubtitles, writeSrt } from "./subtitles.ts";
@@ -72,15 +72,6 @@ export function CaptionsPanel() {
     return ops && (() => commit(label, ops));
   };
 
-  /** Cuts the video. Locked captions would stay behind and no longer fit what is said. */
-  const cut = (label: string, ops: ReturnType<typeof cutOps>) => {
-    if (track?.locked && cues.length) {
-      say(`${track.name} is locked. Unlock it in the timeline, then cut.`, "error");
-      return false;
-    }
-    return commit(label, ops);
-  };
-
   const setCaptions = (label: string, clips: ClipOf<"caption">[]) => {
     const { track, ops } = captionTrack(doc);
     commit(label, [...ops, { type: "captions.set", trackId: track.id, clips }]);
@@ -123,16 +114,7 @@ export function CaptionsPanel() {
   const importButton = <Button onClick={() => file.current?.click()}>Import subtitles</Button>;
 
   if (view === "clean")
-    return (
-      <CleanUp
-        doc={doc}
-        words={spoken}
-        onBack={() => setView("words")}
-        onCut={(ops, count) => {
-          if (cut(`Cut ${count === 1 ? "1 part" : `${count} parts`}`, ops)) setView("words");
-        }}
-      />
-    );
+    return <CleanUp doc={doc} words={spoken} back="Transcript" onBack={() => setView("words")} />;
 
   return (
     <div className="flex min-h-full flex-col">
@@ -229,7 +211,7 @@ export function CaptionsPanel() {
               }}
               onCut={(range, chosen) => {
                 const text = chosen.map((w: SpokenWord) => w.text).join(" ");
-                cut(`Cut "${text.slice(0, 40)}"`, cutOps([range]));
+                cutVideo(editor, `Cut "${text.slice(0, 40)}"`, cutOps([range]));
               }}
             />
           ) : (

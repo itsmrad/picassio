@@ -1,4 +1,5 @@
 import { clipEnd, findClip, isSourced, TransitionType } from "@picassio/core";
+import { smartMenu } from "../dock/smart.ts";
 import { playback } from "../editor/playback.ts";
 import type { Editor } from "../editor/store.ts";
 import type { MenuEntry } from "../ui/menu.tsx";
@@ -120,6 +121,7 @@ export function clipMenu(editor: Editor): MenuEntry[] {
   }
   const main = track.role === "main";
   entries.push(
+    smartMenu(editor),
     "separator",
     { label: "Delete", shortcut: "delete", danger: true, onSelect: () => act.remove(editor) },
     {
