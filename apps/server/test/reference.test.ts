@@ -170,6 +170,12 @@ test("real answers match what the reference says", async () => {
   await matches("GET /chats/:id", `/chats/${chat.id}`);
   await matches("DELETE /chats/:id", `/chats/${chat.id}`);
   await server.services.assets.update(asset.id, { status: "ready" });
+  const title = { type: "text", id: "clip_a", startMs: 0, durationMs: 1000, text: "Hi" };
+  await ana("POST", `/api/projects/${id}/commits`, {
+    ...{ label: "Title", ops: [{ type: "clip.add", trackId: "trk_overlay", clip: title }] },
+  });
+  await matches("POST /projects/:id/exports", `/projects/${id}/exports`, { format: "mp4" });
+  await matches("GET /projects/:id/exports", `/projects/${id}/exports`);
   Object.assign(server.services.config, { FAL_KEY: "x", ELEVENLABS_API_KEY: "x" });
   const wish = { kind: "image", prompt: "A cup", projectId: id };
   await matches("GET /generate/models", "/generate/models");
