@@ -104,11 +104,8 @@ function TrackSettings(props: { track: Track; change(label: string, patch: Patch
             max={12}
             step={0.5}
             value={Math.max(-40, track.gainDb)}
-            onDrag={(db) => preview(volume(db))}
-            onChange={(db) => {
-              preview(null);
-              commit("Change track volume", volume(db));
-            }}
+            onDrag={(db) => preview(db === null ? null : volume(db))}
+            onChange={(db) => commit("Change track volume", volume(db))}
           />
         </div>
       )}

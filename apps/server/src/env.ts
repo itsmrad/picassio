@@ -36,7 +36,10 @@ const Env = z.object({
   SHARE_URL: z.string().optional(),
   AUTH_SECRET: z.string().min(32).optional(),
   /** 32 bytes, base64. Encrypts the API keys users save. */
-  ENCRYPTION_KEY: z.string().optional(),
+  ENCRYPTION_KEY: z
+    .string()
+    .refine((key) => Buffer.from(key, "base64").length === 32, "must be 32 bytes, base64")
+    .optional(),
   /** Used when a user has not saved a key of their own. */
   ANTHROPIC_API_KEY: z.string().optional(),
   /** Most this server's own keys may ever spend, per provider. Users' own keys are not limited. */
@@ -50,6 +53,10 @@ const Env = z.object({
     .number()
     .int()
     .default(4 * 1024 ** 3),
+  /** Lets webhooks call addresses in your own network. Leave it off where strangers can sign up. */
+  WEBHOOK_ALLOW_PRIVATE: z.stringbool().default(false),
+  /** Media one person may keep. 0: no limit. */
+  STORAGE_LIMIT_GB: z.coerce.number().min(0).default(100),
   LOG_LEVEL: z.string().default("info"),
 });
 
@@ -60,6 +67,11 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): Config {
   const set = Object.fromEntries(Object.entries(source).filter(([, v]) => v !== ""));
   const env = Env.parse(set);
   env.DATA_DIR = resolve(env.DATA_DIR);
+  if (env.ROLE !== "all" && !env.DATABASE_URL) {
+    throw new Error(
+      "ROLE=web and ROLE=worker need DATABASE_URL: embedded Postgres is for one process.",
+    );
+  }
   if (env.AUTH_SECRET && env.ENCRYPTION_KEY) return env as Config;
   if (env.NODE_ENV === "production") {
     throw new Error("AUTH_SECRET and ENCRYPTION_KEY must be set in production.");

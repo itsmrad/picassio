@@ -98,7 +98,7 @@ export function Toolbar() {
         label="Zoom"
         className="w-28!"
         value={Math.max(0, Math.min(STEPS, position))}
-        onDrag={(step) => zoom(least * (most / least) ** (step / STEPS))}
+        onDrag={(step) => step !== null && zoom(least * (most / least) ** (step / STEPS))}
         onChange={(step) => zoom(least * (most / least) ** (step / STEPS))}
       />
       <IconButton label="Zoom in" shortcut="=" onClick={() => zoom(pxPerMs * 1.4)}>

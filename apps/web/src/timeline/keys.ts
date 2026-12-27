@@ -129,6 +129,24 @@ export function gridKey(
     return focus(near.id);
   }
 }
+
+/** When the focused clip is deleted, by anyone, focus goes to the clip that follows, or to the grid. */
+export function keepFocus(editor: Editor, grid: HTMLElement, focus: (clipId: string) => void) {
+  return editor.subscribe((now, before) => {
+    const { activeElement } = document;
+    const clipId = activeElement instanceof HTMLElement && activeElement.dataset.clip;
+    if (!clipId || now.doc === before.doc || findClip(now.doc, clipId)) return;
+    const gone = findClip(before.doc, clipId);
+    if (!gone) return;
+    const left = now.doc.tracks.find((t) => t.id === gone.track.id)?.clips ?? [];
+    const near = left.find((c) => clipEnd(c) > gone.clip.startMs) ?? left.at(-1);
+    requestAnimationFrame(() => {
+      if (near) focus(near.id);
+      if (!grid.contains(document.activeElement)) grid.focus();
+    });
+  });
+}
+
 /** Leaving the clip ends moving or trimming. */
 export const endKeyMode = () => {
   mode = null;

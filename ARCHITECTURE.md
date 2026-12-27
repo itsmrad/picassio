@@ -26,8 +26,9 @@ values before and after). Undo reverses effects field by field, so undoing an ag
 what you changed by hand afterwards. Commits with the same `groupId` are undone together. An agent
 passes the `baseRevision` it read; if you have since changed the same fields, its commit is refused.
 
-The browser applies operations at once and sends them. The server is the judge: if it refuses, the
-browser goes back to the server's document.
+The browser applies operations at once and sends them. Each edit has a `commitId`, so one sent again
+after a lost answer is saved once. The server is the judge: if it refuses, the browser goes back to
+the server's document.
 
 ## Drawing
 
@@ -99,6 +100,22 @@ in it; without it, keys limited to one project are refused. A new kind of id is 
 The key behind the work in progress travels with it (`access/current.ts`), also into jobs, so
 `services.spending` applies the key's limit without being told.
 
+`/api/v1` is the public address of the same routes. `/api/openapi.json` and the page at `/docs/api`
+are built from the schemas that check the requests. Words for them are in `reference/notes.ts`.
+
+## Limits
+
+`access/limits.ts` counts requests for each address, person, and key in the memory of the process:
+writing them to Postgres would add a write to every request. Routes with the `generate` or `export`
+scope have a lower limit without being told. The password limits are in `auth.ts`.
+
+`createLog` hides anything that looks like a key in each finished log line.
+
+## Webhooks
+
+`services.webhooks.tell` queues a signed message to each address a person has added, for exports
+and runs that have finished. The address is checked when connecting, after the name is looked up.
+
 ## Neon
 
 | Service | Use |
@@ -109,6 +126,7 @@ The key behind the work in progress travels with it (`access/current.ts`), also 
 | Realtime | Live job list in the editor |
 
 Without Neon, the same code runs on embedded Postgres and a local folder, with no accounts.
+[DEPLOYMENT.md](DEPLOYMENT.md) says how to run it.
 `apps/server/scripts/check-neon.ts` tests all four against a running server.
 
 ## Security
