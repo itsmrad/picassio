@@ -75,15 +75,22 @@
     {
       "idx": 10,
       "version": "7",
-      "when": 1798413241519,
-      "tag": "0010_webhook_pause",
+      "when": 1798413513418,
+      "tag": "0010_provider_keys",
       "breakpoints": true
     },
     {
       "idx": 11,
       "version": "7",
-      "when": 1798415130761,
-      "tag": "0011_confirm_first",
+      "when": 1798415483706,
+      "tag": "0011_webhook_pause",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1798415661013,
+      "tag": "0012_confirm_first",
       "breakpoints": true
     }
   ]

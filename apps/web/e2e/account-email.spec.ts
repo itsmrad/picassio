@@ -1,26 +1,44 @@
 import { createHmac } from "node:crypto";
-import { expect, type Page, test } from "@playwright/test";
+import { test as base, expect, type Page } from "@playwright/test";
 import { openMailbox } from "../../server/test/mailbox.ts";
 import { startProcess } from "../../server/test/process.ts";
 import { PASSWORD } from "./helpers.ts";
 
 /** Lets a test sign a link that is already too old. */
 const SECRET = "only-for-browser-tests-0123456789abcdef";
+/** A server of its own, because one that sends email lets nobody in before they open a link. */
+const test = base.extend<object, { mailbox: Awaited<ReturnType<typeof openMailbox>>; url: string }>(
+  {
+    mailbox: [
+      // biome-ignore lint/correctness/noEmptyPattern: the runner reads what it needs from here
+      async ({}, use) => {
+        const mailbox = await openMailbox();
+        await use(mailbox);
+        await mailbox.close();
+      },
+      { scope: "worker" },
+    ],
+    url: [
+      async ({ mailbox }, use) => {
+        const { url, close } = await startProcess({
+          ...{
+            SMTP_URL: mailbox.url,
+            MAIL_FROM: "Picassio <hello@example.com>",
+            AUTH_SECRET: SECRET,
+          },
+        });
+        await use(url);
+        close();
+      },
+      { scope: "worker", timeout: 130_000 },
+    ],
+    baseURL: ({ url }, use) => use(url),
+  },
+);
 let mailbox: Awaited<ReturnType<typeof openMailbox>>;
-let server: Awaited<ReturnType<typeof startProcess>>;
-// Its own server: one that sends email lets nobody in before they open a link.
-test.beforeAll(async () => {
-  test.setTimeout(130_000);
-  mailbox = await openMailbox();
-  server = await startProcess({
-    ...{ SMTP_URL: mailbox.url, MAIL_FROM: "Picassio <hello@example.com>", AUTH_SECRET: SECRET },
-  });
+test.beforeEach(({ mailbox: own }) => {
+  mailbox = own;
 });
-test.afterAll(async () => {
-  server.close();
-  await mailbox.close();
-});
-test.use({ baseURL: async ({ browserName: _ }, use) => use(server.url) });
 
 const NEXT = "a very different one";
 const linkFor = async (address: string, count: number) => {
@@ -54,6 +72,7 @@ const askForReset = async (page: Page, email: string) => {
 test("a forgotten password is replaced, and other devices are signed out", async ({
   page,
   browser,
+  url,
 }) => {
   const email = await signUp(page);
   await page.goto(await linkFor(email, 1));
@@ -61,7 +80,7 @@ test("a forgotten password is replaced, and other devices are signed out", async
   await page.getByRole("link", { name: "Sign in" }).click();
   await signIn(page, email, PASSWORD);
   await expect(page.getByRole("heading", { name: "Projects" })).toBeVisible();
-  const elsewhere = await browser.newPage({ baseURL: server.url });
+  const elsewhere = await browser.newPage({ baseURL: url });
   await askForReset(elsewhere, email);
   const link = await linkFor(email, 2);
   await elsewhere.goto(link);

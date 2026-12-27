@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
-import { account, jobs, user as users, verification } from "../src/db/schema.ts";
+import { account, assets, jobs, shares, user as users, verification } from "../src/db/schema.ts";
 import { loadConfig } from "../src/env.ts";
 import { testServer, until } from "./helpers.ts";
 import { openMailbox } from "./mailbox.ts";
@@ -38,7 +38,8 @@ const join = async (name: string) => {
   const { email } = await emailOf(userId);
   await confirm(await linkFor(email, 1));
   const { headers } = await post("sign-in/email", { email, password: PASSWORD });
-  return Object.assign(server.request(headers.getSetCookie()[0]!.split(";")[0]!), { userId });
+  const cookie = headers.getSetCookie()[0]!.split(";")[0]!;
+  return Object.assign(server.request(cookie), { userId, cookie });
 };
 /** Presses the button on the page that a confirm link opens. */
 const confirm = (link: string) =>
@@ -200,6 +201,7 @@ test("a reset ends API keys and pauses webhooks, and changing the password does 
   expect(await use(first)).toBe(200);
   expect(await paused(lea)).toEqual([false]);
 
+  await server.services.webhooks.tell(lea.userId, "export.finished", "before", {});
   await ask(email);
   const link = await linkFor(email, 2);
   expect(mailbox.emails.findLast(({ to }) => to === email)!.raw.replace(/=\n/g, "")).toContain(
@@ -218,8 +220,110 @@ test("a reset ends API keys and pauses webhooks, and changing the password does 
 
   const { webhooks, database } = server.services;
   for (const { userId } of [lea, max]) await webhooks.tell(userId, "export.finished", "1", {});
-  const queued = await database.db.select().from(jobs).where(eq(jobs.type, "webhook.send"));
-  expect(queued.map(({ ownerId }) => ownerId)).toEqual([max.userId]);
+  const sent = () => database.db.select().from(jobs).where(eq(jobs.type, "webhook.send"));
+  const queued = (await sent()).filter(({ ownerId }) => [lea.userId, max.userId].includes(ownerId));
+  expect(queued.map(({ ownerId }) => ownerId)).toEqual([lea.userId, max.userId]);
+  // What was waiting does not go out either.
+  await database.db.delete(jobs).where(eq(jobs.ownerId, max.userId));
+  await webhooks.start();
+  const ended = await until(async () =>
+    (await sent()).find((job) => job.ownerId === lea.userId && job.finishedAt),
+  );
+  expect(ended.error).toBe("This webhook is paused.");
+});
+
+test("a request held open during a reset leaves nothing behind", async () => {
+  const { db } = server.services.database;
+  const kit = await join("kit");
+  const { email } = await emailOf(kit.userId);
+  await linkFor(email, 1);
+  const grant = { name: "k", scopes: ["export"] };
+  const { key } = (await kit("POST", "/api/api-keys", grant)).body;
+  const video = { kind: "video", status: "ready", source: "export", mime: "video/mp4" } as const;
+  const assetId = `ast_${kit.userId}`;
+  await db.insert(assets).values({ id: assetId, ownerId: kit.userId, name: "v", ...video });
+  await ask(email);
+  const token = await tokenIn(await linkFor(email, 2));
+
+  /** Sends five bytes, waits until the server asks for more, and gives it the rest on `finish`. */
+  const hold = async (
+    [method, path, body]: readonly [string, string, object],
+    who: Record<string, string> = { cookie: kit.cookie },
+  ) => {
+    const bytes = new TextEncoder().encode(JSON.stringify(body));
+    let finish = () => {};
+    let asked = 0;
+    const stream = new ReadableStream<Uint8Array>(
+      {
+        pull: (controller) => {
+          asked += 1;
+          if (asked === 1) return controller.enqueue(bytes.slice(0, 5));
+          return new Promise<void>((resolve) => {
+            finish = () => {
+              controller.enqueue(bytes.slice(5));
+              controller.close();
+              resolve();
+            };
+          });
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    const answer = server.app.request(path, {
+      ...{ method, body: stream, duplex: "half" },
+      headers: { "content-type": "application/json", origin: "http://localhost:5173", ...who },
+    } as RequestInit);
+    await until(async () => asked === 2);
+    return async () => {
+      finish();
+      return (await answer).status;
+    };
+  };
+  const url = "https://example.com/hook";
+  const share = ["POST", "/api/shares", { assetId, title: "v" }] as const;
+  const password = { currentPassword: PASSWORD, newPassword: "the one of a thief" };
+  const held = [
+    await hold(["POST", "/api/api-keys", { name: "k", scopes: ["read"] }]),
+    await hold(["POST", "/api/webhooks", { url, events: ["export.finished"] }]),
+    await hold(["PUT", "/api/providers/anthropic/key", { key: "k".repeat(20) }]),
+    await hold(["PUT", "/api/providers/fallbacks", { models: [] }]),
+    await hold(share),
+    await hold(share, { authorization: `Bearer ${key}` }),
+    await hold(["POST", "/api/auth/change-password", { ...password, revokeOtherSessions: true }]),
+  ];
+  expect((await post("reset-password", { token, newPassword: NEXT })).status).toBe(200);
+  // The provider says the key is good.
+  const provider = vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({}));
+  try {
+    for (const finish of held) expect(await finish()).toBe(401);
+  } finally {
+    provider.mockRestore();
+  }
+  const { access, webhooks, ai } = server.services;
+  expect(await access.list(kit.userId)).toEqual([]);
+  expect(await webhooks.list(kit.userId)).toEqual([]);
+  expect((await ai.keys.list(kit.userId)).filter(({ saved }) => saved)).toEqual([]);
+  expect(await db.select().from(shares).where(eq(shares.ownerId, kit.userId))).toEqual([]);
+  expect(await signIn(email, NEXT)).toBe(200);
+});
+
+test("keys and webhooks made at the moment of a reset do not survive it", async () => {
+  const lou = await join("lou");
+  const { email } = await emailOf(lou.userId);
+  await linkFor(email, 1);
+  await ask(email);
+  const token = await tokenIn(await linkFor(email, 2));
+  const url = "https://example.com/hook";
+  await Promise.all([
+    ...Array.from({ length: 8 }, () => [
+      lou("POST", "/api/api-keys", { name: "k", scopes: ["read"] }),
+      lou("POST", "/api/webhooks", { url, events: ["export.finished"] }),
+    ]).flat(),
+    post("reset-password", { token, newPassword: NEXT }),
+  ]);
+  expect(await server.services.access.list(lou.userId)).toEqual([]);
+  const left = await server.services.webhooks.list(lou.userId);
+  expect(left.filter(({ paused }) => !paused)).toEqual([]);
 });
 
 test("a confirm link ends after an hour, and a new one can be asked for", async () => {

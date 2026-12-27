@@ -163,6 +163,10 @@ in it; without it, keys limited to one project are refused. A new kind of id is 
 The key behind the work in progress travels with it (`access/current.ts`), also into jobs, so
 `services.spending` applies the key's limit without being told.
 
+A person's own key (`ai/keys.ts`) comes before this server's, and a broken one never falls back to it.
+If a model cannot answer, the person's fallback models are tried, but never once it has begun to.
+Addresses that people type go through `public-fetch.ts`, which reaches only the public internet.
+
 `services.generate` makes pictures, video, voices, music, and sounds. `generate/catalog.ts` lists the
 models with their limits and prices. The asset exists at once as "processing"; `assets.generation`
 keeps the request, so it can be repeated or varied. Once a provider has taken a request, that is
@@ -205,7 +209,8 @@ Without Neon, the same code runs on embedded Postgres and a local folder, with n
 - API keys are stored as SHA-256 hashes. A key cannot manage keys, provider keys, or the account.
 - Every query for a user's data filters by owner. Another person's object answers 404.
 - Links in emails last an hour. A reset link works once, and only its hash is stored. A reset ends every
-  session and API key, and pauses webhooks. Opening a confirm link changes nothing until its button is
+  session and API key, and pauses webhooks. Public links to videos stay. Whatever outlives a request, such
+  as a new key, is saved under `lockAsker`, because a request can be held open until after the reset. Opening a confirm link changes nothing until its button is
   pressed, because programs that check email open links. Google never joins an account that has a
   password, because whoever made it may not own the address. Asking for a link gets the same answer with and without an account.
 - With a mail server, signing up answers the same for a known address, and its owner gets an email. New
