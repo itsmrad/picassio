@@ -9,13 +9,15 @@ import { createServices } from "./services.ts";
 
 const config = loadConfig();
 const services = await createServices(config);
-const { log, jobs, events, database } = services;
+const { log, jobs, runs, events, assets, webhooks, database } = services;
 
 if (config.ROLE !== "web") {
   registerMediaJobs(services);
   services.styles.registerJobs();
   services.styleUse.registerJobs();
   await jobs.start(config.WORKER_CONCURRENCY);
+  runs.start();
+  await webhooks.start();
   log.info({ concurrency: config.WORKER_CONCURRENCY }, "worker started");
 }
 
@@ -25,13 +27,17 @@ if (config.ROLE !== "worker") {
   const web = fileURLToPath(new URL("../../web/dist", import.meta.url));
   if (existsSync(web)) {
     app.use("/*", serveStatic({ root: web }));
-    app.get("/*", serveStatic({ root: web, path: "index.html" }));
+    const page = serveStatic({ root: web, path: "index.html" });
+    app.get("/*", (c, next) => (c.req.path.startsWith("/api/") ? next() : page(c, next)));
   }
   server = serve({ fetch: app.fetch, port: config.PORT }, (info) =>
     log.info({ port: info.port }, "listening"),
   );
   setInterval(
-    () => events.prune().catch((err) => log.warn({ err }, "prune failed")),
+    () =>
+      Promise.all([events.prune(), assets.purge()]).catch((err) =>
+        log.warn({ err }, "cleaning up failed"),
+      ),
     3600_000,
   ).unref();
 }
@@ -42,7 +48,8 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
     if (stopping) return;
     stopping = true;
     server?.close();
-    await jobs.stop();
+    runs.stop();
+    await Promise.all([jobs.stop(), webhooks.stop()]);
     await database.close();
     process.exit(0);
   });

@@ -1,6 +1,8 @@
 import { Hono } from "hono";
 import { z } from "zod";
+import { requireScope } from "../access/scope.ts";
 import type { Services } from "../services.ts";
+import { shownJob } from "../shown.ts";
 import { PARTS } from "../style/apply.ts";
 import { FIELD_KEYS, FIELDS } from "../style/fields.ts";
 import { PRESETS } from "../style/presets.ts";
@@ -16,7 +18,7 @@ const FIELD_LIST = FIELD_KEYS.map((key) => {
   return { key, label: FIELDS[key].label, accepts };
 });
 
-const showStyle = (style: Style) => ({ ...style, values: effective(style) });
+const showStyle = ({ ownerId, ...style }: Style) => ({ ...style, values: effective(style) });
 /** The analysis has pictures in it, so it is read one at a time. */
 const showExample = ({ analysis, ownerId, fileHash, ...example }: Example) => ({
   ...example,
@@ -28,14 +30,19 @@ const PresetId = z.enum(PRESETS.map((p) => p.id));
 
 export const styleRoutes = ({ styles, styleUse }: Services) =>
   new Hono<AppEnv>()
-    .get("/", async (c) => c.json(await styles.list(c.get("userId"))))
-    .get("/fields", (c) => c.json(FIELD_LIST))
-    .get("/presets", (c) => c.json(PRESETS))
-    .post("/", valid("json", z.object({ name: Name, preset: PresetId.optional() })), async (c) => {
-      const { name, preset } = c.req.valid("json");
-      return c.json(showStyle(await styles.create(c.get("userId"), name, preset)), 201);
-    })
-    .get("/:id", async (c) => {
+    .get("/", requireScope("read"), async (c) => c.json(await styles.list(c.get("userId"))))
+    .get("/fields", requireScope("read"), (c) => c.json(FIELD_LIST))
+    .get("/presets", requireScope("read"), (c) => c.json(PRESETS))
+    .post(
+      "/",
+      requireScope("edit"),
+      valid("json", z.object({ name: Name, preset: PresetId.optional() })),
+      async (c) => {
+        const { name, preset } = c.req.valid("json");
+        return c.json(showStyle(await styles.create(c.get("userId"), name, preset)), 201);
+      },
+    )
+    .get("/:id", requireScope("read"), async (c) => {
       const [id, userId] = [c.req.param("id"), c.get("userId")];
       const style = await styles.get(id, userId);
       const examples = await styles.examples(id, userId);
@@ -43,6 +50,7 @@ export const styleRoutes = ({ styles, styleUse }: Services) =>
     })
     .patch(
       "/:id",
+      requireScope("edit"),
       valid(
         "json",
         z.object({
@@ -60,32 +68,49 @@ export const styleRoutes = ({ styles, styleUse }: Services) =>
         return c.json(showStyle(await styles.update(id, userId, change)));
       },
     )
-    .delete("/:id", async (c) => {
+    .delete("/:id", requireScope("edit"), async (c) => {
       await styles.remove(c.req.param("id"), c.get("userId"));
       return c.json({ ok: true });
     })
     /** Edits a project in this style, as one step that can be undone. */
     .post(
       "/:id/apply",
+      requireScope("edit"),
       valid(
         "json",
         z.object({ projectId: z.string(), parts: z.array(z.enum(PARTS)).min(1).optional() }),
       ),
       async (c) =>
-        c.json(await styleUse.apply(c.req.param("id"), c.get("userId"), c.req.valid("json")), 202),
+        c.json(
+          shownJob(await styleUse.apply(c.req.param("id"), c.get("userId"), c.req.valid("json"))),
+          202,
+        ),
     )
     /** What was changed by hand since. Send the ones to keep back as `chosen`. */
-    .get("/:id/corrections", valid("query", z.object({ projectId: z.string() })), async (c) => {
-      const { projectId } = c.req.valid("query");
-      return c.json(await styleUse.corrections(c.req.param("id"), c.get("userId"), projectId));
-    })
+    .get(
+      "/:id/corrections",
+      requireScope("read"),
+      valid("query", z.object({ projectId: z.string() })),
+      async (c) => {
+        const { projectId } = c.req.valid("query");
+        return c.json(await styleUse.corrections(c.req.param("id"), c.get("userId"), projectId));
+      },
+    )
     /** Measures a finished video and says how close it came. */
-    .post("/:id/compare", valid("json", z.object({ assetId: z.string() })), async (c) => {
-      const { assetId } = c.req.valid("json");
-      return c.json(await styleUse.compare(c.req.param("id"), c.get("userId"), assetId), 202);
-    })
+    .post(
+      "/:id/compare",
+      requireScope("read"),
+      valid("json", z.object({ assetId: z.string() })),
+      async (c) => {
+        const { assetId } = c.req.valid("json");
+        const job = await styleUse.compare(c.req.param("id"), c.get("userId"), assetId);
+        return c.json(shownJob(job), 202);
+      },
+    )
     .post(
       "/:id/examples",
+      // Watching a video is paid work.
+      requireScope("generate"),
       valid(
         "json",
         z.union([
@@ -99,12 +124,12 @@ export const styleRoutes = ({ styles, styleUse }: Services) =>
         return c.json(showExample(example), 202);
       },
     )
-    .get("/:id/examples/:exampleId", async (c) => {
+    .get("/:id/examples/:exampleId", requireScope("read"), async (c) => {
       const { id, exampleId } = c.req.param();
       const example = await styles.example(id, exampleId, c.get("userId"));
       return c.json({ ...showExample(example), analysis: example.analysis });
     })
-    .delete("/:id/examples/:exampleId", async (c) => {
+    .delete("/:id/examples/:exampleId", requireScope("edit"), async (c) => {
       const { id, exampleId } = c.req.param();
       await styles.removeExample(id, exampleId, c.get("userId"));
       return c.json({ ok: true });

@@ -11,11 +11,14 @@ import {
   projectDurationMs,
   revertEffects,
 } from "@picassio/core";
-import { and, asc, desc, eq, gt, inArray, isNull } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull, lt, or } from "drizzle-orm";
+import { currentKeyId } from "../access/current.ts";
 import type { Database, Tx } from "../db/client.ts";
+import { PAGE } from "../db/page.ts";
 import { projects, type RevisionAuthor, revisions, versions } from "../db/schema.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { Events } from "../events.ts";
+import { keptSince } from "../keep.ts";
 
 export type Project = typeof projects.$inferSelect;
 
@@ -119,7 +122,7 @@ export class Projects {
     return this.insert(ownerId, `${source.name} copy`, source.doc, source.coverAssetId);
   }
 
-  /** Moves to the bin. `restore` brings it back. */
+  /** Moves to the bin. `restore` brings it back for 7 days. */
   async remove(projectId: string, ownerId: string) {
     await this.get(projectId, ownerId);
     await this.db.update(projects).set({ deletedAt: new Date() }).where(eq(projects.id, projectId));
@@ -129,16 +132,22 @@ export class Projects {
     const rows = await this.db
       .select({ id: projects.id, name: projects.name, deletedAt: projects.deletedAt })
       .from(projects)
-      .where(eq(projects.ownerId, ownerId))
+      .where(and(eq(projects.ownerId, ownerId), gt(projects.deletedAt, keptSince())))
       .orderBy(desc(projects.deletedAt));
-    return rows.filter((r) => r.deletedAt);
+    return rows;
   }
 
   async restore(projectId: string, ownerId: string) {
     const [row] = await this.db
       .update(projects)
       .set({ deletedAt: null })
-      .where(and(eq(projects.id, projectId), eq(projects.ownerId, ownerId)))
+      .where(
+        and(
+          eq(projects.id, projectId),
+          eq(projects.ownerId, ownerId),
+          or(isNull(projects.deletedAt), gt(projects.deletedAt, keptSince())),
+        ),
+      )
       .returning({ id: projects.id });
     if (!row) throw notFound("Project");
   }
@@ -329,7 +338,7 @@ export class Projects {
     await this.mark(tx, project.id, change.targets, change.kind === "undo");
     const written = await this.write(tx, project, doc, {
       kind: change.kind,
-      author: "user",
+      author: author(),
       label: change.label,
       clientId: change.clientId,
       ops: [],
@@ -361,10 +370,10 @@ export class Projects {
       .from(revisions)
       .where(and(eq(revisions.projectId, projectId), gt(revisions.revision, revision)))
       .orderBy(asc(revisions.revision))
-      .limit(500);
+      .limit(PAGE.changes);
   }
 
-  async history(projectId: string, ownerId: string, limit = 200) {
+  async history(projectId: string, ownerId: string, before?: number) {
     await this.get(projectId, ownerId);
     return this.db
       .select({
@@ -377,9 +386,14 @@ export class Projects {
         createdAt: revisions.createdAt,
       })
       .from(revisions)
-      .where(eq(revisions.projectId, projectId))
+      .where(
+        and(
+          eq(revisions.projectId, projectId),
+          before === undefined ? undefined : lt(revisions.revision, before),
+        ),
+      )
       .orderBy(desc(revisions.revision))
-      .limit(limit);
+      .limit(PAGE.history);
   }
 
   async listVersions(projectId: string, ownerId: string) {
@@ -409,7 +423,13 @@ export class Projects {
         auto,
         doc: project.doc,
       })
-      .returning({ id: versions.id, revision: versions.revision, name: versions.name });
+      .returning({
+        id: versions.id,
+        revision: versions.revision,
+        name: versions.name,
+        auto: versions.auto,
+        createdAt: versions.createdAt,
+      });
     if (auto) {
       const old = await this.db
         .select({ id: versions.id })
@@ -441,16 +461,19 @@ export class Projects {
       ownerId,
       ops: [{ type: "doc.restore", doc: ProjectDoc.parse(version.doc) }],
       label: `Restore "${version.name}"`,
-      author: "user",
+      author: author(),
       clientId,
     });
   }
 }
 
-/** Turns a refused edit into a response the editor and agents can act on. */
+/** An API key acts for a program, not for a person at the keyboard. */
+const author = (): RevisionAuthor => (currentKeyId() ? "agent" : "user");
+
 /** Fields added to the project format since this one was saved get their defaults. */
 const upToDate = (row: Project): Project => ({ ...row, doc: ProjectDoc.parse(row.doc) });
 
+/** Turns a refused edit into a response the editor and agents can act on. */
 function explain<T>(edit: () => T): T {
   try {
     return edit();

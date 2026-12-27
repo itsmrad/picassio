@@ -4,12 +4,14 @@ import type { ReadableStream } from "node:stream/web";
 import { AssetKind } from "@picassio/core";
 import { Hono } from "hono";
 import { z } from "zod";
+import { requireScope } from "../access/scope.ts";
 import { MAX_PART_BYTES } from "../assets/service.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { Services } from "../services.ts";
+import { shownAsset } from "../shown.ts";
 import type { AppEnv } from "./context.ts";
 import { sendFile } from "./send-file.ts";
-import { valid } from "./valid.ts";
+import { before, valid } from "./valid.ts";
 
 const DERIVED_TYPES = {
   proxy: null,
@@ -22,29 +24,32 @@ export const assetRoutes = ({ assets, projects, storage }: Services) =>
   new Hono<AppEnv>()
     .get(
       "/",
+      requireScope("read", { query: "projectId" }),
       valid(
         "query",
         z.object({
           projectId: z.string().optional(),
           kind: AssetKind.optional(),
           search: z.string().max(200).optional(),
+          before,
         }),
       ),
       async (c) => {
         const rows = await assets.list(c.get("userId"), c.req.valid("query"));
         // Transcripts can be long; they are read one at a time.
-        return c.json(rows.map(({ transcript, ...a }) => ({ ...a, hasTranscript: !!transcript })));
+        return c.json(rows.map(shownAsset));
       },
     )
     .post(
       "/",
+      requireScope("edit", { body: "projectId" }),
       valid(
         "json",
         z.object({
           name: z.string().min(1).max(300),
           mime: z.string().max(100),
           sizeBytes: z.number().int().min(1),
-          projectId: z.string().nullish(),
+          projectId: z.string().min(1).nullish(),
           /** Only for learning a style. It stays out of the library and is deleted afterwards. */
           reference: z.boolean().optional(),
         }),
@@ -53,16 +58,20 @@ export const assetRoutes = ({ assets, projects, storage }: Services) =>
         const input = c.req.valid("json");
         if (input.projectId) await projects.get(input.projectId, c.get("userId"));
         const asset = await assets.startUpload(c.get("userId"), input);
-        return c.json({ asset, partBytes: MAX_PART_BYTES }, 201);
+        return c.json({ asset: shownAsset(asset), partBytes: MAX_PART_BYTES }, 201);
       },
     )
-    .get("/:id", async (c) => c.json(await assets.get(c.req.param("id"), c.get("userId"))))
-    .get("/:id/upload", async (c) => {
+    .get("/:id", requireScope("read", { param: "id" }), async (c) => {
+      const asset = await assets.get(c.req.param("id"), c.get("userId"));
+      return c.json({ ...shownAsset(asset), transcript: asset.transcript });
+    })
+    .get("/:id/upload", requireScope("read", { param: "id" }), async (c) => {
       const asset = await assets.get(c.req.param("id"), c.get("userId"));
       return c.json({ received: await assets.received(asset), partBytes: MAX_PART_BYTES });
     })
     .put(
       "/:id/upload",
+      requireScope("edit", { param: "id" }),
       valid("query", z.object({ offset: z.coerce.number().int().min(0) })),
       async (c) => {
         const asset = await assets.get(c.req.param("id"), c.get("userId"));
@@ -76,11 +85,13 @@ export const assetRoutes = ({ assets, projects, storage }: Services) =>
         });
       },
     )
-    .post("/:id/upload/finish", async (c) =>
-      c.json(await assets.finishUpload(await assets.get(c.req.param("id"), c.get("userId")))),
-    )
+    .post("/:id/upload/finish", requireScope("edit", { param: "id" }), async (c) => {
+      const asset = await assets.get(c.req.param("id"), c.get("userId"));
+      return c.json(shownAsset(await assets.finishUpload(asset)));
+    })
     .patch(
       "/:id",
+      requireScope("edit", { param: "id" }),
       valid(
         "json",
         z.object({
@@ -90,21 +101,23 @@ export const assetRoutes = ({ assets, projects, storage }: Services) =>
       ),
       async (c) => {
         await assets.get(c.req.param("id"), c.get("userId"));
-        return c.json(await assets.update(c.req.param("id"), c.req.valid("json")));
+        return c.json(shownAsset(await assets.update(c.req.param("id"), c.req.valid("json"))));
       },
     )
-    .delete("/:id", async (c) => {
+    .delete("/:id", requireScope("edit", { param: "id" }), async (c) => {
       await assets.remove(c.req.param("id"), c.get("userId"));
       return c.json({ ok: true });
     })
-    .get("/:id/download", async (c) => {
+    .get("/:id/download", requireScope("read", { param: "id" }), async (c) => {
       const asset = await assets.get(c.req.param("id"), c.get("userId"));
       const key = assets.fileKey(asset, "original");
-      const url = await storage.signedUrl(key, { downloadAs: asset.name });
+      // The address keeps working after a key is revoked, so programs get a short one.
+      const seconds = c.get("grant") ? 15 * 60 : undefined;
+      const url = await storage.signedUrl(key, { downloadAs: asset.name, seconds });
       return c.redirect(url ?? `/api/assets/${asset.id}/files/original?download=1`);
     })
     // Same-origin on purpose: the preview draws these on a canvas and reads their sound.
-    .get("/:id/files/:file", async (c) => {
+    .get("/:id/files/:file", requireScope("read", { param: "id" }), async (c) => {
       const file = c.req.param("file");
       if (file !== "original" && !Object.hasOwn(DERIVED_TYPES, file)) throw notFound("File");
       const name = file as "original" | keyof typeof DERIVED_TYPES;

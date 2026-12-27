@@ -10,6 +10,7 @@ export type Range = [startMs: number, endMs: number];
 /** A word at its place on the timeline. */
 export interface SpokenWord extends TranscriptWord {
   clipId: string;
+  clipEndMs: number;
 }
 
 /** What is heard, in order. Clips that are muted, and music, say nothing. */
@@ -30,6 +31,7 @@ export function spokenWords(doc: ProjectDoc, transcripts: Transcripts): SpokenWo
           startMs: Math.max(clip.startMs, startMs),
           endMs: Math.min(clipEnd(clip), endMs),
           clipId: clip.id,
+          clipEndMs: clipEnd(clip),
         });
       }
     }
@@ -168,6 +170,11 @@ export function findCleanUp(doc: ProjectDoc, words: SpokenWord[], options: Clean
       if (removed.length || isPause) {
         const keep = isPause || !removed.length ? leave : Math.min(leave, 150);
         const cut = trimmed([start, end], keep, !!previous, !!word);
+        if (removed.length) {
+          // The pause that stays must not hold a piece of a removed word.
+          cut[0] = Math.min(cut[0], removed[0]!.startMs);
+          cut[1] = Math.max(cut[1], removed.at(-1)!.endMs);
+        }
         if (cut[1] - cut[0] >= 40) {
           const [first] = removed;
           cuts.push({

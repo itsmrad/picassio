@@ -1,4 +1,4 @@
-import { chmod, mkdtemp, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,6 +10,7 @@ import {
   publicAddress,
   readLink,
 } from "../../src/style/import-link.ts";
+import { until } from "../helpers.ts";
 
 describe("reading a link", () => {
   const video = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
@@ -91,4 +92,48 @@ test("says what to do when a site refuses this server", async () => {
   const attempt = (path: string) => importLink(link, { program: path, ffmpeg: "ffmpeg", dir });
   await expect(attempt(program)).rejects.toThrow("Download it yourself and upload the file");
   await expect(attempt(join(dir, "missing"))).rejects.toThrow("cannot fetch links");
+});
+
+describe("the download program", () => {
+  const link = readLink("https://youtu.be/dQw4w9WgXcQ");
+  const pretend = async (script: string) => {
+    const dir = await mkdtemp(join(tmpdir(), "picassio-link-"));
+    const program = join(dir, "fetch");
+    await writeFile(program, `#!/bin/sh\n${script}\n`);
+    await chmod(program, 0o755);
+    return { dir, program, ffmpeg: "ffmpeg" };
+  };
+  const runs = (pid: number) => {
+    try {
+      return process.kill(pid, 0);
+    } catch {
+      return false;
+    }
+  };
+
+  test("is stopped together with the programs it started", async () => {
+    const options = await pretend("sleep 60 &\necho $! > child\nwait");
+    const stop = new AbortController();
+    const started = importLink(link, { ...options, signal: stop.signal });
+    const pid = await until(() =>
+      readFile(join(options.dir, "child"), "utf8").then(Number, () => null),
+    );
+    expect(runs(pid)).toBe(true);
+    stop.abort(new Error("cancelled"));
+    await expect(started).rejects.toThrow("cancelled");
+    await until(async () => !runs(pid));
+  });
+
+  test("is stopped when a file grows past the limit", async () => {
+    const options = await pretend("while :; do head -c 100000 /dev/zero >> video.mp4.part; done");
+    const started = importLink(link, { ...options, maxBytes: 1_000_000 });
+    await expect(started).rejects.toThrow("too long or too large");
+  }, 15_000);
+
+  test("does not start when the work was cancelled already", async () => {
+    const options = await pretend("touch started");
+    const signal = AbortSignal.abort(new Error("cancelled"));
+    await expect(importLink(link, { ...options, signal })).rejects.toThrow("cancelled");
+    await expect(readFile(join(options.dir, "started"))).rejects.toThrow("ENOENT");
+  });
 });

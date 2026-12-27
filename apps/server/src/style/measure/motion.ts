@@ -1,4 +1,5 @@
 import type { FieldValue } from "../fields.ts";
+import { breathe } from "./breathe.ts";
 import { mean, median, mostCommon } from "./numbers.ts";
 import { register } from "./register.ts";
 import type { Scan } from "./scan.ts";
@@ -16,13 +17,14 @@ export interface ShotMotion {
 }
 type Easing = FieldValue<"look.easing">;
 
-export function readMotion(scan: Scan, from: number, to: number): ShotMotion {
+export async function readMotion(scan: Scan, from: number, to: number): Promise<ShotMotion> {
   const { fps, grey, greySize } = scan;
   const step = Math.max(1, Math.round(fps / 10));
   const scales = [0];
   const moves: Array<{ dx: number; dy: number }> = [];
   let good = 0;
   for (let i = from; i + step < to; i += step) {
+    await breathe();
     const shift = register(grey[i]!, grey[i + step]!, greySize);
     const ok = shift.match > 0.7 && Math.abs(Math.log(shift.scale)) < 0.4;
     if (ok) good++;
@@ -57,9 +59,13 @@ function findPunches(scales: number[], scan: Scan, from: number, step: number) {
   const punches: ShotMotion["punches"] = [];
   const reach = Math.max(2, Math.round((0.5 * scan.fps) / step));
   let i = 0;
+  const changeFrom = (at: number) => scales[Math.min(scales.length - 1, at + reach)]! - scales[at]!;
   while (i < scales.length - 1) {
+    // Starts late enough to see the whole movement, not only how it begins.
+    while (i + 1 < scales.length && Math.abs(changeFrom(i + 1)) > Math.abs(changeFrom(i)) + 1e-4)
+      i++;
     const end = Math.min(scales.length - 1, i + reach);
-    const change = scales[end]! - scales[i]!;
+    const change = changeFrom(i);
     const slow = Math.abs(scales[Math.min(scales.length - 1, i + 2 * reach)]! - scales[end]!);
     if (Math.abs(change) > 0.05 && slow < Math.abs(change) * 0.6) {
       const window = scales.slice(i, end + 1).map((s) => (s - scales[i]!) / change);

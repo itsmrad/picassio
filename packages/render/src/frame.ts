@@ -3,13 +3,15 @@ import {
   type ClipOf,
   clipEnd,
   frameMs,
+  graphicLengthMs,
   isActiveAt,
+  overlaps,
   type ProjectDoc,
   sourceTimeMs,
   type Track,
   type Transform,
 } from "@picassio/core";
-import { drawGraphic, imagesIn, readGraphic } from "@picassio/graphics";
+import { drawGraphic, imagesIn, isOpaque, readGraphic } from "@picassio/graphics";
 import { animated } from "./animate.ts";
 import { captionStyleOf, drawCaption } from "./captions.ts";
 import { type Ctx, drawBlurred, onLayer, type Source, stamp } from "./layers.ts";
@@ -22,10 +24,15 @@ type SeenClip = Exclude<Clip, { type: "audio" }>;
 
 export interface FrameMedia {
   /** Decoded picture for a clip at this moment, or null while it is not loaded. */
-  picture(
-    clip: PictureClip,
-    sourceMs: number,
-  ): { image: CanvasImageSource; width: number; height: number } | null;
+  picture(clip: PictureClip, sourceMs: number): Picture | null;
+}
+
+export interface Picture {
+  image: CanvasImageSource;
+  width: number;
+  height: number;
+  /** True when no part is see-through. Drawing is much faster then. Leave it out when unsure. */
+  opaque?: boolean;
 }
 
 /** What one track shows at a moment. During a transition there are two clips, or a gap and a clip. */
@@ -48,14 +55,17 @@ function showingAt(doc: ProjectDoc, timeMs: number): Showing[] {
       const progress = Math.max(0, timeMs - clip.startMs) / lengthMs;
       if (progress < 1) {
         const before = track.clips[index - 1];
-        const touches = before && clip.startMs - clipEnd(before) <= frameMs(doc.canvas);
-        transition = { from: touches && before.type !== "audio" ? before : null, progress };
+        const from = before && before.type !== "audio" && touches(doc, before, clip);
+        transition = { from: from ? before : null, progress };
       }
     }
     showing.push({ track, clip, transition });
   }
   return showing;
 }
+
+const touches = (doc: ProjectDoc, before: Clip, clip: Clip) =>
+  clip.startMs - clipEnd(before) <= frameMs(doc.canvas);
 
 /**
  * Every picture `drawFrame` will ask for at a moment, so a player or an export can decode them
@@ -104,6 +114,7 @@ export function drawFrame(ctx: Ctx, doc: ProjectDoc, timeMs: number, media: Fram
       drawTransition(ctx, doc.canvas, clip.transitionIn.type, progress, {
         from: from && ((layer) => drawClip(layer, from, track, frame)),
         to: (layer) => drawClip(layer, clip, track, frame),
+        toIsSolid: isSolid(ctx, clip, frame),
       });
     } else {
       drawClip(ctx, clip, track, frame);
@@ -133,27 +144,17 @@ function drawClip(ctx: Ctx, clip: SeenClip, track: Track, frame: Frame) {
 
   const look = {
     alpha,
-    scale,
     canvasHeight: canvas.height,
     frame: Math.round(frame.timeMs / frameMs(canvas)),
   };
   if (clip.type === "video" || clip.type === "image") {
     const picture = frame.media.picture(clip, pictureTimeMs(doc, clip, frame.timeMs));
     if (!picture) return;
-    const source = cropped(picture, transform);
-    if (transform.backdrop === "blur") drawBackdrop(ctx, source, canvas, alpha);
-    const { fit } = transform;
-    const ratio = [canvas.width / source.width, canvas.height / source.height] as const;
-    const size = fit === "cover" ? Math.max(...ratio) : Math.min(...ratio);
+    const box = boxOf(picture, transform, canvas);
+    if (transform.backdrop === "blur") drawBackdrop(ctx, box.source, canvas, alpha);
     ctx.save();
     moveTo(ctx, transform, localMs, canvas);
-    const box = {
-      source,
-      width: source.width * size,
-      height: source.height * size,
-      radius: transform.radius,
-    };
-    const fillsCanvas = clip.type === "video" && transform.radius === 0 && covers(ctx, box);
+    const fillsCanvas = picture.opaque === true && covers(ctx, box);
     drawPicture(ctx, { ...box, fillsCanvas }, clip.color, look);
     ctx.restore();
     return;
@@ -167,32 +168,82 @@ function drawClip(ctx: Ctx, clip: SeenClip, track: Track, frame: Frame) {
     target.restore();
   };
   const recoloured = Object.values(clip.color).some((v) => v !== 0);
-  if (!recoloured && alpha === 1) {
+  // Less than one while a transition fades the clip in.
+  const strength = alpha * ctx.globalAlpha;
+  if (!recoloured && strength === 1) {
     paint(ctx);
     return;
   }
+  const fillsCanvas = isSolid(ctx, clip, frame);
   // Flatten first, or the outline would show through half-visible letters.
   onLayer(ctx, paint, (layer) => {
     if (!recoloured) {
-      stamp(ctx, layer, alpha);
+      stamp(ctx, layer, strength);
       return;
     }
     ctx.save();
     ctx.translate(canvas.width / 2, canvas.height / 2);
     const source = { image: layer, x: 0, y: 0, width: layer.width, height: layer.height };
-    drawPicture(ctx, { ...canvas, source, radius: 0, fillsCanvas: false }, clip.color, look);
+    drawPicture(ctx, { ...canvas, source, radius: 0, fillsCanvas }, clip.color, look);
     ctx.restore();
   });
 }
 
+/** The picture as it lies on the canvas, before it is moved. */
+function boxOf(picture: Picture, transform: Transform, canvas: { width: number; height: number }) {
+  const source = cropped(picture, transform);
+  const ratio = [canvas.width / source.width, canvas.height / source.height] as const;
+  const size = transform.fit === "cover" ? Math.max(...ratio) : Math.min(...ratio);
+  return {
+    source,
+    width: source.width * size,
+    height: source.height * size,
+    radius: transform.radius,
+  };
+}
+
+/** True when the clip hides everything under it. */
+function isSolid(ctx: Ctx, clip: SeenClip, frame: Frame): boolean {
+  if (clip.type === "caption" || clip.type === "text") return false;
+  const { doc, timeMs } = frame;
+  const localMs = Math.max(0, timeMs - clip.startMs) + clip.offsetMs;
+  if (animated(clip.transform, "opacity", localMs) < 1) return false;
+  const box = solidBox(clip, frame);
+  if (!box) return false;
+  ctx.save();
+  moveTo(ctx, clip.transform, localMs, doc.canvas);
+  const solid = covers(ctx, box);
+  ctx.restore();
+  return solid;
+}
+
+/** The clip as it lies on the canvas before it is moved, or null when parts may be see-through. */
+function solidBox(clip: PictureClip | ClipOf<"graphic">, { doc, media, timeMs }: Frame) {
+  if (clip.type === "graphic") {
+    const spec = readGraphic(clip.graphic);
+    return spec && isOpaque(spec) ? { ...doc.canvas, radius: 0 } : null;
+  }
+  if (clip.transform.backdrop !== "none") return null;
+  const picture = media.picture(clip, pictureTimeMs(doc, clip, timeMs));
+  return picture?.opaque ? boxOf(picture, clip.transform, doc.canvas) : null;
+}
+
 /** True when an upright box, centred on the origin, reaches past every edge of the canvas. */
-function covers(ctx: Ctx, box: { width: number; height: number }): boolean {
+function covers(ctx: Ctx, box: { width: number; height: number; radius: number }): boolean {
   const { a, b, c, d, e, f } = ctx.getTransform();
-  const across = (Math.abs(a) * box.width) / 2;
-  const down = (Math.abs(d) * box.height) / 2;
+  // A sum that lands a hair short of the edge still covers it.
+  const hair = 0.01;
+  const across = (Math.abs(a) * box.width) / 2 + hair;
+  const down = (Math.abs(d) * box.height) / 2 + hair;
   const { width, height } = ctx.canvas;
   return (
-    b === 0 && c === 0 && e <= across && f <= down && e + across >= width && f + down >= height
+    box.radius === 0 &&
+    b === 0 &&
+    c === 0 &&
+    e <= across &&
+    f <= down &&
+    e + across >= width &&
+    f + down >= height
   );
 }
 
@@ -210,10 +261,7 @@ function moveTo(
   ctx.scale(transform.flipX ? -size : size, transform.flipY ? -size : size);
 }
 
-function cropped(
-  picture: { image: CanvasImageSource; width: number; height: number },
-  { crop }: Transform,
-): Source {
+function cropped(picture: Picture, { crop }: Transform): Source {
   return {
     image: picture.image,
     x: picture.width * crop.left,
@@ -258,7 +306,9 @@ function drawGraphicClip(ctx: Ctx, clip: ClipOf<"graphic">, localMs: number, fra
   ctx.translate(-width / 2, -height / 2);
   drawGraphic(ctx as CanvasRenderingContext2D, spec, {
     localMs,
-    durationMs: clip.offsetMs + clip.durationMs,
+    durationMs: graphicLengthMs(clip),
+    leavesAtMs: leavesAt(frame.doc, clip),
+    captions: hasCaptions(frame.doc, clip),
     width,
     height,
     image(id) {
@@ -266,6 +316,35 @@ function drawGraphicClip(ctx: Ctx, clip: ClipOf<"graphic">, localMs: number, fra
       return picture ? { source: picture.image, ...picture } : null;
     },
   });
+}
+
+/** When the words of a graphic go. They stay for a clip that comes in over them. */
+function leavesAt(doc: ProjectDoc, clip: ClipOf<"graphic">): number {
+  const clips = doc.tracks.find((track) => track.clips.includes(clip))?.clips ?? [];
+  const next = clips[clips.indexOf(clip) + 1];
+  if (next && "transitionIn" in next && next.transitionIn && touches(doc, clip, next))
+    return Number.POSITIVE_INFINITY;
+  return endOf(clip);
+}
+
+/** The end of the animation, or of the clip when that was pulled past it. */
+const endOf = (clip: ClipOf<"graphic">) =>
+  Math.max(graphicLengthMs(clip), clip.offsetMs + clip.durationMs);
+
+/**
+ * Whether captions show at any time during a graphic. It looks at the whole animation, so the
+ * layout never jumps, not even between two halves of a split.
+ * shortcut: room is kept at the bottom only, extend it when people move captions to the top.
+ */
+function hasCaptions(doc: ProjectDoc, clip: ClipOf<"graphic">): boolean {
+  const from = clip.startMs - clip.offsetMs;
+  const to = from + endOf(clip);
+  return doc.tracks.some(
+    (track) =>
+      track.role === "captions" &&
+      !track.hidden &&
+      track.clips.some((c) => overlaps(from, to, c.startMs, clipEnd(c))),
+  );
 }
 
 /** An image inside a graphic, as the clip that media loaders know. */

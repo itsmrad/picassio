@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { backdrop } from "../art.ts";
-import { coverImage, fillBox } from "../shapes.ts";
+import { backdrop, plate } from "../art.ts";
+import { fillBox } from "../shapes.ts";
 import { type Box, inset, type Stage } from "../stage.ts";
 import { readingMs, template, words } from "../template.ts";
 import { drawLayout, landing, layout } from "../text.ts";
@@ -83,52 +83,42 @@ export const title = template({
     plate: "words on a solid block over the artwork or a photo",
   },
   content: Content,
+  example: {
+    kicker: "The long way home",
+    title: "Why every river *bends*",
+    subtitle: "A pebble, a fallen tree, and ten thousand years of patience",
+  },
   minMs: 2000,
   idealMs: (c) => Math.max(2600, readingMs(c)),
   suits: (c) =>
     c.image ? ["plate"] : c.title.length <= 34 ? ["side", "poster", "plate"] : ["side", "plate"],
   overlay: true,
+  ownPlate: true,
   draw(s, c) {
     const { safe, u } = s;
-    if (s.variant === "poster" || s.overlay) {
+    if (s.variant === "poster" && !s.overlay) {
       backdrop(s);
       const block = stack(s, c, safe, "center", s.pick(250, 230, 220));
       drawStack(s, block, safe.y + (safe.h - block.height) / 2, true);
       return;
     }
-    if (s.variant === "plate") {
-      const picture = s.image(c.image);
-      backdrop(s, { x: s.w * 0.1, y: s.h * 0.04, w: s.w * 0.8, h: s.h * s.pick(0.96, 0.62, 0.7) });
-      if (picture)
-        coverImage(
-          s.ctx,
-          picture,
-          { x: 0, y: 0, w: s.w, h: s.h },
-          {
-            zoom: 1.02 + (0.07 * s.realMs) / s.durationMs,
-          },
-        );
+    if (s.variant === "plate" || s.overlay) {
+      const art = { x: s.w * 0.1, y: s.h * 0.04, w: s.w * 0.8, h: s.h * s.pick(0.96, 0.62, 0.7) };
+      backdrop(s, art, s.image(c.image));
+      // Over its own artwork the block takes the other ground, so that its edge shows.
+      const front = s.overlay || c.image ? s : s.on(s.ground === "alt" ? "base" : "alt");
       const pad = 46 * u;
       const room = { ...safe, w: safe.w * s.pick(0.62, 1, 0.94) };
       const block = stack(
-        s,
+        front,
         c,
         inset({ ...room, h: safe.h * 0.62 }, pad),
         "left",
         s.pick(120, 118),
       );
-      const height = block.height + pad * 2;
-      const top = safe.y + safe.h - height;
-      // It reaches the bottom of the frame, except in tall video, where apps cover that part.
-      const plate = { x: room.x, y: top, w: room.w, h: s.pick(s.h - top, height, s.h - top) };
-      const p = s.grow(0, 520);
-      fillBox(s.ctx, { ...plate, x: 0, w: (plate.x + plate.w) * p }, s.colors.bg);
-      fillBox(
-        s.ctx,
-        { x: 0, y: plate.y - 12 * u, w: (plate.x + plate.w) * p, h: 12 * u },
-        s.colors.accent,
-      );
-      drawStack(s, block, plate.y + pad, false);
+      const top = safe.y + safe.h - block.height - pad * 2;
+      plate(front, room.x + room.w, top, safe.y + safe.h);
+      drawStack(front, block, top + pad, false);
       return;
     }
     const wide = s.shape === "wide";

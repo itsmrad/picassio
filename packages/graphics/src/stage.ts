@@ -1,6 +1,6 @@
 import { contrast } from "./color.ts";
 import { clamp01, EASE, hash, random } from "./ease.ts";
-import type { Enter, Ground, Palette, Theme } from "./theme.ts";
+import { type Enter, type Ground, type Palette, paletteFor, type Theme } from "./theme.ts";
 import type { Role } from "./type.ts";
 
 export interface Box {
@@ -36,6 +36,8 @@ export interface TextRecord {
   color: string;
   on: string;
   opacity: number;
+  /** A word had to be cut in two to fit. */
+  broken: boolean;
   /** Text that belongs to a picture, such as a sign or a chat mock-up. */
   prop: boolean;
 }
@@ -47,16 +49,21 @@ export interface StageInput {
   ground: Ground;
   localMs: number;
   durationMs: number;
+  leavesAtMs: number;
   width: number;
   height: number;
   seed: number;
   variant: string;
   captions: boolean;
+  rtl: boolean;
   beats?: number[];
   speech?: Speech;
   image?: (id: string) => Picture | null;
   records?: TextRecord[];
 }
+
+/** The last moments of a clip, when its words and artwork leave. */
+export const EXIT_MS = 250;
 
 /** One frame of one graphic: where things may go, what time it is, and the look to draw in. */
 export class Stage {
@@ -80,6 +87,13 @@ export class Stage {
   readonly shape: "wide" | "tall" | "square";
   /** Text stays inside this box. */
   safe: Box;
+  /** The captions of the video are drawn over this graphic. */
+  readonly captions: boolean;
+  /** The words are read from right to left, so what runs along with them is mirrored. */
+  readonly rtl: boolean;
+  /** 1 until the clip's last moments, then down to 0. */
+  readonly staying: number;
+  private readonly leavesInMs;
   /** Drawn over other footage. */
   readonly overlay: boolean;
   private readonly beats;
@@ -106,6 +120,10 @@ export class Stage {
     this.u = Math.min(this.w, this.h) / 1080;
     const ratio = this.w / this.h;
     this.shape = ratio > 1.2 ? "wide" : ratio < 0.85 ? "tall" : "square";
+    this.captions = input.captions;
+    this.rtl = input.rtl;
+    this.leavesInMs = input.leavesAtMs - input.localMs;
+    this.staying = clamp01(this.leavesInMs / Math.min(EXIT_MS, this.durationMs / 6));
     this.safe = this.safeBox(input.captions);
   }
 
@@ -143,6 +161,11 @@ export class Stage {
     return EASE[ease === "inOut" || ease === "soft" ? ease : "out"](this.progress(atMs, lengthMs));
   }
 
+  /** Progress from 0 to 1 of an exit that starts `beforeMs` before the words leave. */
+  leaving(beforeMs: number, lengthMs: number): number {
+    return clamp01((this.after(beforeMs) - this.leavesInMs) / this.after(lengthMs));
+  }
+
   after(ms: number): number {
     return ms * this.theme.motion.tempo;
   }
@@ -150,7 +173,7 @@ export class Stage {
   /** When item `index` of `count` arrives: as the narrator says it, else spread over the clip. */
   beat(index: number, count: number, firstMs = 450): number {
     const said = this.beats?.[index];
-    if (said !== undefined) return Math.max(0, Math.min(said - 120, this.durationMs - 200));
+    if (said !== undefined) return Math.max(0, Math.min(said - 120, this.durationMs - 700));
     const first = Math.min(this.after(firstMs), this.durationMs * 0.2);
     const last = Math.max(first, this.durationMs - Math.max(1300, this.durationMs * 0.28));
     return count < 2 ? first : first + ((last - first) * index) / (count - 1);
@@ -185,6 +208,16 @@ export class Stage {
 
   random(salt: string | number = 0): () => number {
     return random(this.seed * 7919 + hash(String(salt)));
+  }
+
+  /** The same frame in the colours of another ground, for a part that stands apart. */
+  on(ground: Ground): Stage {
+    return Object.assign(Object.create(this), { ground, colors: paletteFor(this.theme, ground) });
+  }
+
+  /** The mirror image of a box, for words that are read from right to left. */
+  along(box: Box): Box {
+    return this.rtl ? { ...box, x: this.w - box.x - box.w } : box;
   }
 
   image(id: string | undefined): Picture | null {

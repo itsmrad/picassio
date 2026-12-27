@@ -2,6 +2,7 @@ import type { TranscriptWord } from "../db/schema.ts";
 import { PermanentError } from "../jobs/queue.ts";
 import type { Ffmpeg } from "../media/ffmpeg.ts";
 import { FIELD_KEYS, FIELDS, type Measures, measure } from "./fields.ts";
+import { breathe, eachCalmly } from "./measure/breathe.ts";
 import { readCaptions } from "./measure/captions.ts";
 import { type ColorStats, readColor } from "./measure/color.ts";
 import { type Cut, type CutScan, findCuts } from "./measure/cuts.ts";
@@ -26,6 +27,8 @@ export interface Analysis {
   measures: Measures;
   /** Small pictures for the times that evidence points to. */
   thumbnails: Array<{ atMs: number; jpeg: string }>;
+  /** Whether the vision model described it. */
+  looked: boolean;
   /** What could not be measured, in words for the user. */
   notes: string[];
 }
@@ -72,19 +75,26 @@ export async function analyse(path: string, options: Options): Promise<Analysis>
   if (!heard) notes.push("This video has no sound, so voice and music were not measured.");
   if (spans.length > 1) notes.push("Long video: the opening and seven other parts were measured.");
 
-  const cutScans = scans.map(findCuts);
-  const shots = scans.flatMap((s, i) => listShots(s, cutScans[i]!.cuts));
+  const cutScans: CutScan[] = [];
+  const shots: Shot[] = [];
+  for (const s of scans) {
+    const found = await findCuts(s);
+    cutScans.push(found);
+    shots.push(...(await listShots(s, found.cuts)));
+  }
   const times = stillTimes(info, shots);
   const stills = await takeStills(ffmpeg, path, info, times, signal);
-  const drawings = combineDrawings(stills.map(readDrawing));
+  const drawings = combineDrawings(await eachCalmly(stills, readDrawing));
   options.progress?.(0.85);
 
   const totalMs = scans.reduce((t, s) => t + (s.frames * 1000) / s.fps, 0);
   const cuts = cutScans.flatMap((c) => c.cuts);
+  await breathe();
   const color = readColor(
     scans.flatMap((s) => s.colors),
     scans[0]!.colorSize,
   );
+  await breathe();
   const measures: Measures = {
     "format.aspect": measure(nameAspect(info), 1),
     ...pace(shots, cuts, info.durationMs),
@@ -97,6 +107,7 @@ export async function analyse(path: string, options: Options): Promise<Analysis>
   hook(measures, cuts, heard?.stats ?? null, scans[0]!);
   effects(measures);
 
+  let looked = false;
   if (options.look && stills.length) {
     try {
       const sheet = await contactSheet(ffmpeg, stills, signal);
@@ -106,6 +117,7 @@ export async function analyse(path: string, options: Options): Promise<Analysis>
         transcript: heard?.words?.map((w) => w.text).join(" ") ?? null,
       });
       addLook(measures, look, heard?.words != null);
+      looked = true;
     } catch (error) {
       if (signal?.aborted) throw error;
       notes.push("The pictures could not be described, so layout and story were left out.");
@@ -121,6 +133,7 @@ export async function analyse(path: string, options: Options): Promise<Analysis>
     shots: shots.map(({ startMs, endMs, opensWith }) => ({ startMs, endMs, opensWith })),
     measures: tidy(measures),
     thumbnails: await thumbnails(ffmpeg, stills, signal),
+    looked,
     notes,
   };
 }
@@ -147,10 +160,10 @@ interface Shot {
   motion: ShotMotion;
 }
 
-function listShots(s: Scan, cuts: Cut[]): Shot[] {
+async function listShots(s: Scan, cuts: Cut[]): Promise<Shot[]> {
   const toMs = (frame: number) => Math.round(s.startMs + (frame * 1000) / s.fps);
   const frames = [0, ...cuts.map((c) => c.frame), s.frames];
-  return frames.slice(0, -1).map((from, i) => {
+  return eachCalmly(frames.slice(0, -1), async (from, i) => {
     const to = frames[i + 1]!;
     // Movement during a transition belongs to neither shot.
     const half = (n: number) => Math.ceil((((cuts[n]?.durationMs ?? 0) / 1000) * s.fps) / 2);
@@ -159,7 +172,7 @@ function listShots(s: Scan, cuts: Cut[]): Shot[] {
       endMs: toMs(to),
       opensWith: i === 0 ? "start" : cuts[i - 1]!.kind,
       whole: (i > 0 || s.startMs === 0) && i < frames.length - 2,
-      motion: readMotion(s, from + (i ? half(i - 1) : 0), to - half(i)),
+      motion: await readMotion(s, from + (i ? half(i - 1) : 0), to - half(i)),
     };
   });
 }
@@ -337,7 +350,11 @@ function sound(heard: SoundStats | null, cuts: Cut[]): Measures {
     ...optional("voice.pauseMs", speech.pauseMs, trust * 0.9),
     ...optional("voice.longPauseMs", speech.longPauseMs, trust * 0.8),
     "music.on": measure(music.on, music.sure),
-    ...optional("music.bpm", music.bpm && clamp(music.bpm, 40, 220), 0.35 + music.beat),
+    ...optional(
+      "music.bpm",
+      music.bpm && clamp(music.bpm, 40, 220),
+      (0.35 + music.beat) * (0.4 + 0.6 * music.bpmSure),
+    ),
     ...optional("music.underVoiceDb", music.underVoiceDb, trust * 0.75),
     ...optional("music.duckDb", music.duckDb, trust * 0.6),
   };

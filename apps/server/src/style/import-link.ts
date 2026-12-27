@@ -66,18 +66,21 @@ interface Options {
   /** An empty folder that the caller removes. */
   dir: string;
   signal?: AbortSignal;
+  /** Largest file, for tests. */
+  maxBytes?: number;
 }
 
 export async function importLink(link: VideoLink, options: Options) {
+  options.signal?.throwIfAborted();
   const gate = await openGate();
   try {
-    const { code, output, errors } = await download(link, gate.port, options);
+    const { code, output, errors, tooLarge } = await download(link, gate.port, options);
+    if (tooLarge) throw new PermanentError(TOO_LONG);
     if (code !== 0) throw new PermanentError(explain(link, errors));
     const file = (await readdir(options.dir)).find((name) => name.startsWith("video."));
     // The program ends normally when the video is over a limit.
     if (!file) throw new PermanentError(TOO_LONG);
     const path = join(options.dir, file);
-    if ((await stat(path)).size > MAX_BYTES) throw new PermanentError(TOO_LONG);
     return { path, title: output.trim().split("\n")[0]?.slice(0, 200) || link.site };
   } finally {
     gate.close();
@@ -85,14 +88,14 @@ export async function importLink(link: VideoLink, options: Options) {
 }
 
 function download(link: VideoLink, gatePort: number, options: Options) {
-  const { program, ffmpeg, cookies, dir, signal } = options;
+  const { program, ffmpeg, cookies, dir, signal, maxBytes = MAX_BYTES } = options;
   const args = [
     ...["--ignore-config", "--no-playlist", "--no-cache-dir", "--no-progress", "--no-warnings"],
     ...["--use-extractors", link.site.toLowerCase(), "--proxy", `http://127.0.0.1:${gatePort}`],
     ...["--js-runtimes", `node:${process.execPath}`, "--downloader", "native"],
     ...["--socket-timeout", "20", "--retries", "2", "--extractor-retries", "1"],
     ...["--match-filters", `!is_live & duration<=?${MAX_MINUTES * 60}`],
-    ...["--max-filesize", String(MAX_BYTES), "--playlist-items", "1"],
+    ...["--max-filesize", String(maxBytes), "--playlist-items", "1"],
     ...["-f", "bv*[height<=1080]+ba/b[height<=1080]/b", "-S", "res:720,vcodec:h264"],
     ...["--merge-output-format", "mp4", "-o", "video.%(ext)s", "-P", dir],
     ...["--no-simulate", "--print", "%(title)s"],
@@ -100,16 +103,41 @@ function download(link: VideoLink, gatePort: number, options: Options) {
     ...(cookies ? ["--cookies", cookies] : []),
     ...["--", link.url],
   ];
-  return new Promise<{ code: number | null; output: string; errors: string }>((resolve, reject) => {
+  interface Ended {
+    code: number | null;
+    output: string;
+    errors: string;
+    tooLarge: boolean;
+  }
+  return new Promise<Ended>((resolve, reject) => {
     const child = spawn(program, args, {
       cwd: dir,
       env: { PATH: process.env.PATH, HOME: dir, LANG: "C.UTF-8" },
       stdio: ["ignore", "pipe", "pipe"],
-      timeout: TIMEOUT_MS,
-      killSignal: "SIGKILL",
+      // A process group of its own, so that the programs it starts can be stopped with it.
+      detached: true,
     });
-    const kill = () => child.kill("SIGKILL");
+    const kill = () => {
+      try {
+        process.kill(-child.pid!, "SIGKILL");
+      } catch {
+        // It has ended already, or never started.
+      }
+    };
     signal?.addEventListener("abort", kill);
+    const timer = setTimeout(kill, TIMEOUT_MS);
+    // A site that does not say how large its file is gets past the program's own limit.
+    let tooLarge = false;
+    const watch = setInterval(async () => {
+      if ((await largestFile(dir)) <= maxBytes) return;
+      tooLarge = true;
+      kill();
+    }, 500);
+    const stopWatching = () => {
+      clearTimeout(timer);
+      clearInterval(watch);
+      signal?.removeEventListener("abort", kill);
+    };
     let [output, errors] = ["", ""];
     child.stdout.setEncoding("utf8").on("data", (text) => {
       output = (output + text).slice(0, 10_000);
@@ -117,13 +145,23 @@ function download(link: VideoLink, gatePort: number, options: Options) {
     child.stderr.setEncoding("utf8").on("data", (text) => {
       errors = (errors + text).slice(-10_000);
     });
-    child.on("error", () => reject(new PermanentError(NOT_SET_UP)));
-    child.on("close", (code) => {
-      signal?.removeEventListener("abort", kill);
-      if (signal?.aborted) reject(signal.reason);
-      else resolve({ code, output, errors });
+    child.on("error", () => {
+      stopWatching();
+      reject(new PermanentError(NOT_SET_UP));
+    });
+    child.on("close", async (code) => {
+      stopWatching();
+      if (signal?.aborted) return reject(signal.reason);
+      tooLarge ||= (await largestFile(dir)) > maxBytes;
+      resolve({ code, output, errors, tooLarge });
     });
   });
+}
+
+async function largestFile(dir: string): Promise<number> {
+  const names = await readdir(dir).catch(() => []);
+  const sizes = names.map((name) => stat(join(dir, name)).then((s) => s.size));
+  return Math.max(0, ...(await Promise.all(sizes.map((size) => size.catch(() => 0)))));
 }
 
 const NOT_SET_UP =

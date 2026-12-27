@@ -19,7 +19,7 @@ const { values, positionals } = parseArgs({
     variant: { type: "string" },
     ground: { type: "string" },
     shape: { type: "string", default: "wide,tall,square" },
-    at: { type: "string", default: "0.06,0.3,0.6,0.97" },
+    at: { type: "string", default: "0.06,0.3,0.6,0.9" },
     film: { type: "boolean" },
     out: { type: "string", default: "/tmp/picassio-graphics" },
     scale: { type: "string", default: "0.33" },
@@ -35,16 +35,21 @@ mkdirSync(values.out, { recursive: true });
 for (const id of ids) {
   const variants = values.variant?.split(",") ?? Object.keys(TEMPLATES[id]!.variants);
   const specs = variants.flatMap((variant, v) =>
-    (SAMPLES[id] ?? []).slice(0, 1).map(
-      (sample, i): GraphicSpec => ({
-        template: id,
-        variant,
-        theme: themes[(ids.indexOf(id) + v + i) % themes.length]!,
-        ground: values.ground as GraphicSpec["ground"],
-        seed: v + i,
-        ...sample,
-      }),
-    ),
+    // A sample made for one variant is shown there, and the example everywhere else.
+    (SAMPLES[id] ?? [])
+      .filter((sample, i, all) =>
+        all.some((other) => other.variant === variant) ? sample.variant === variant : i === 0,
+      )
+      .map(
+        (sample, i): GraphicSpec => ({
+          template: id,
+          variant,
+          theme: themes[(ids.indexOf(id) + v + i) % themes.length]!,
+          ground: values.ground as GraphicSpec["ground"],
+          seed: v + i,
+          ...sample,
+        }),
+      ),
   );
   for (const spec of specs) {
     const parsed = parseGraphic(JSON.parse(JSON.stringify(spec)));

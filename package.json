@@ -11,13 +11,14 @@
     "apps/*"
   ],
   "scripts": {
-    "dev": "npm run dev --workspaces --if-present",
+    "dev": "bun run --parallel --filter './apps/*' dev",
     "build": "npm run typecheck && npm run build --workspaces --if-present",
     "start": "npm run start --workspace @picassio/server",
     "check": "biome check .",
     "fix": "biome check --write .",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "e2e": "npm run e2e --workspace @picassio/web"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.12",

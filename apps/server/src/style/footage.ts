@@ -45,7 +45,7 @@ export async function measureFootage(
   const hearing = async () => {
     if (!audio) return { levelDb: null, beats: [] };
     const samples = await decode(ffmpeg, path, signal);
-    return { levelDb: usualLevel(samples, words), beats: findBeats(samples) };
+    return { levelDb: usualLevel(samples, words), beats: await findBeats(samples) };
   };
   const [look, heard] = await Promise.all([seeing(), hearing()]);
   return { look, ...heard };

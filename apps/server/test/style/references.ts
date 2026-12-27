@@ -21,6 +21,8 @@ export interface PlannedShot {
   zoom?: number;
   /** Percent bigger each second. */
   drift?: number;
+  /** Moves closer in a moment, in the middle of the shot. */
+  quickZoom?: { scale: number; atMs: number; lengthMs: number };
   opensWith?: "crossfade" | "fadeBlack" | "slideLeft" | "wipe";
 }
 export interface PlannedCue {
@@ -211,7 +213,9 @@ function* drawFrames(plan: Plan): Generator<Buffer> {
 function view(picture: Picture, shot: PlannedShot, t: number, wobble: number): Uint8Array {
   const { width, height, data } = picture;
   const out = new Uint8Array(data.length);
-  const zoom = (shot.zoom ?? 1) * (1 + (shot.drift ?? 0) / 100) ** t;
+  const { scale, atMs, lengthMs } = shot.quickZoom ?? { scale: 1, atMs: 0, lengthMs: 1 };
+  const part = Math.min(1, Math.max(0, (t * 1000 - atMs) / lengthMs));
+  const zoom = (shot.zoom ?? 1) * (1 + (shot.drift ?? 0) / 100) ** t * scale ** part;
   for (let y = 0; y < height; y++) {
     const sy = Math.min(height - 1.001, Math.max(0, (y - height / 2) / zoom + height / 2));
     const iy = sy | 0;
