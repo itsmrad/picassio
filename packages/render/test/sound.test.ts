@@ -127,3 +127,13 @@ it("fades a repeat into itself without a dip, and silence stays silent", () => {
   expect(heard(2000)).toBe(0);
   expect(heard(2500)).toBe(0);
 });
+
+it("fades a repeat before its end when the file has nothing more", () => {
+  const doc = pieces([
+    ["a", 0, 59_000],
+    ["b", 1000, 0],
+  ]);
+  const [first] = soundRuns(doc);
+  expect(first!.endMs).toBe(1000);
+  expect(runGain(doc, first!, 997.5)).toBeCloseTo(0.5);
+});

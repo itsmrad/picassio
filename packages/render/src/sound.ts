@@ -95,7 +95,9 @@ export function soundRuns(doc: ProjectDoc): SoundRun[] {
         continue;
       }
       if (open && last?.assetId === clip.assetId && clipEnd(last) === clip.startMs) {
-        open.endMs += EDGE_MS;
+        // Only when the file has that much more sound. Otherwise it has to fade before its end.
+        const sourceEndMs = last.inMs + (last.durationMs + EDGE_MS) * last.speed;
+        if (sourceEndMs <= (doc.assets[clip.assetId]!.durationMs ?? 0)) open.endMs += EDGE_MS;
       }
       open = { clips: [clip], startMs: clip.startMs, endMs: clipEnd(clip) };
       runs.push(open);
