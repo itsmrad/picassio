@@ -1,0 +1,157 @@
+import {
+  applyEffects,
+  applyOps,
+  type Effect,
+  Op,
+  type OpInput,
+  type ProjectDoc,
+} from "@picassio/core";
+
+export interface CommitResult {
+  revision: number;
+  doc: ProjectDoc;
+  kept?: number;
+}
+export interface Change {
+  revision: number;
+  clientId: string | null;
+  effects: Effect[];
+}
+
+/** What sync needs from the server. Tests replace it. */
+export interface Remote {
+  commit(input: { ops: Op[]; label: string; clientId: string }): Promise<CommitResult>;
+  undo(input: { clientId: string; groupId?: string }): Promise<CommitResult>;
+  redo(input: { clientId: string }): Promise<CommitResult>;
+  changes(after: number): Promise<Change[]>;
+}
+
+export type SyncStatus = "saved" | "saving" | "offline";
+interface Handlers {
+  onDoc(doc: ProjectDoc, revision: number): void;
+  onStatus(status: SyncStatus): void;
+  /** An edit was refused. The document has already gone back. */
+  onRefused(message: string, label: string): void;
+}
+
+/**
+ * Applies edits at once and saves them in order. The server's document is the truth; what the
+ * screen shows is that document with the edits still on their way applied on top.
+ */
+export class ProjectSync {
+  readonly clientId = crypto.randomUUID();
+  private confirmed: ProjectDoc;
+  private revision: number;
+  private readonly waiting: { ops: Op[]; label: string }[] = [];
+  private readonly remote: Remote;
+  private readonly handlers: Handlers;
+  private work: Promise<unknown> = Promise.resolve();
+  private closed = false;
+
+  constructor(start: CommitResult, remote: Remote, handlers: Handlers) {
+    this.confirmed = start.doc;
+    this.revision = start.revision;
+    this.remote = remote;
+    this.handlers = handlers;
+  }
+
+  /** Throws OpError, and changes nothing, when the edit is not possible. */
+  commit(shown: ProjectDoc, label: string, input: readonly OpInput[]) {
+    const ops = input.map((op) => Op.parse(op));
+    const doc = applyOps(shown, ops);
+    const edit = { ops, label };
+    this.waiting.push(edit);
+    this.handlers.onDoc(doc, this.revision);
+    this.handlers.onStatus("saving");
+    void this.inOrder(async () => {
+      try {
+        const saved = await this.retrying(() =>
+          this.remote.commit({ ...edit, clientId: this.clientId }),
+        );
+        this.waiting.shift();
+        this.accept(saved);
+      } catch (error) {
+        this.waiting.shift();
+        this.show();
+        this.handlers.onRefused((error as Error).message, label);
+      }
+      if (!this.waiting.length) this.handlers.onStatus("saved");
+    });
+  }
+
+  undo = (groupId?: string) =>
+    this.inOrder(async () => {
+      const result = await this.remote.undo({ clientId: this.clientId, groupId });
+      this.accept(result);
+      return result;
+    });
+
+  redo = () =>
+    this.inOrder(async () => {
+      const result = await this.remote.redo({ clientId: this.clientId });
+      this.accept(result);
+      return result;
+    });
+
+  /** Someone else, such as an agent, saved a revision. Also call this after a reconnect. */
+  catchUp = (revision = Number.POSITIVE_INFINITY) =>
+    this.inOrder(async () => {
+      if (revision <= this.revision) return;
+      const changes = await this.retrying(() => this.remote.changes(this.revision));
+      for (const change of changes) {
+        if (change.revision <= this.revision) continue;
+        this.confirmed = applyEffects(this.confirmed, change.effects);
+        this.revision = change.revision;
+      }
+      this.show();
+    });
+
+  close() {
+    this.closed = true;
+  }
+
+  get unsaved() {
+    return this.waiting.length > 0;
+  }
+
+  private accept({ doc, revision }: CommitResult) {
+    if (revision < this.revision) return;
+    this.confirmed = doc;
+    this.revision = revision;
+    this.show();
+  }
+
+  private show() {
+    let doc = this.confirmed;
+    for (const { ops } of this.waiting) {
+      try {
+        doc = applyOps(doc, ops);
+      } catch {
+        // It no longer fits. The server will refuse it too, and that answer reaches the user.
+      }
+    }
+    this.handlers.onDoc(doc, this.revision);
+  }
+
+  private inOrder<T>(task: () => Promise<T>): Promise<T> {
+    const next = this.work.then(task);
+    this.work = next.catch(() => {});
+    return next;
+  }
+
+  /** Waits out a lost connection or a restarting server. Other errors are final. */
+  private async retrying<T>(request: () => Promise<T>): Promise<T> {
+    for (let wait = 500; ; wait = Math.min(wait * 2, 10_000)) {
+      try {
+        const result = await request();
+        return result;
+      } catch (error) {
+        const status = (error as { status?: number }).status;
+        const temporary = status === 0 || status === 429 || (status ?? 0) >= 500;
+        if (!temporary || this.closed) throw error;
+        this.handlers.onStatus("offline");
+        await new Promise((resolve) => setTimeout(resolve, wait));
+      }
+    }
+  }
+}

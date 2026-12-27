@@ -1,10 +1,10 @@
-import { zValidator } from "@hono/zod-validator";
 import { createRealtime, rawSql } from "@neon/realtime/server";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { JobStatus } from "../db/schema.ts";
 import type { Services } from "../services.ts";
 import type { AppEnv } from "./context.ts";
+import { valid } from "./valid.ts";
 
 /** A row of the live job list. Names follow the database columns, as Neon Realtime requires. */
 export interface LiveJob {
@@ -29,7 +29,7 @@ export const liveRoutes = ({ config, projects }: Services) => {
       : null;
   return new Hono<AppEnv>().post(
     "/jobs",
-    zValidator("json", z.object({ projectId: z.string() })),
+    valid("json", z.object({ projectId: z.string() })),
     async (c) => {
       const { projectId } = c.req.valid("json");
       await projects.get(projectId, c.get("userId"));

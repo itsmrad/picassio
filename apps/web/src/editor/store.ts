@@ -1,0 +1,147 @@
+import { applyOps, Op, OpError, type OpInput, type ProjectDoc } from "@picassio/core";
+import { createContext, useContext } from "react";
+import { createStore, useStore } from "zustand";
+import { api, read } from "../lib/api.ts";
+import { ProjectSync, type Remote, type SyncStatus } from "./sync.ts";
+
+export interface EditorState {
+  projectId: string;
+  name: string;
+  /** What to draw: saved edits, edits on their way, and any drag in progress. */
+  doc: ProjectDoc;
+  revision: number;
+  status: SyncStatus;
+  /** Selected clips, in the order they were picked. */
+  selection: string[];
+  /** Shown once, then cleared with `dismiss`. */
+  notice: { text: string; kind: "info" | "error" } | null;
+
+  /** Edits the project. Returns false, and says why, when the edit is not possible. */
+  commit(label: string, ops: OpInput[]): boolean;
+  /**
+   * Shows an edit without saving it, for every step of a drag. Always starts from the document as
+   * it was before the drag. `null` ends the drag; call `commit` after it to keep the result.
+   */
+  preview(ops: OpInput[] | null): boolean;
+  undo(groupId?: string): Promise<void>;
+  redo(): Promise<void>;
+  select(ids: string[], mode?: "replace" | "toggle"): void;
+  say(text: string, kind?: "info" | "error"): void;
+  dismiss(): void;
+  setName(name: string): void;
+  /** Call when an event says the project has a newer revision. */
+  catchUp(revision?: number): Promise<void>;
+  close(): void;
+}
+
+export function createEditor(
+  project: { id: string; name: string; doc: ProjectDoc; revision: number },
+  remote: Remote = serverRemote(project.id),
+) {
+  return createStore<EditorState>()((set, get) => {
+    let settled = project.doc;
+    let dragging = false;
+    const sync = new ProjectSync(project, remote, {
+      onDoc(doc, revision) {
+        settled = doc;
+        const clips = new Set(doc.tracks.flatMap((t) => t.clips.map((c) => c.id)));
+        set((s) => ({
+          revision,
+          ...(!dragging && { doc }),
+          selection: s.selection.every((id) => clips.has(id))
+            ? s.selection
+            : s.selection.filter((id) => clips.has(id)),
+        }));
+      },
+      onStatus: (status) => set({ status }),
+      onRefused: (text, label) => get().say(`"${label}" was not saved. ${text}`, "error"),
+    });
+
+    const step = async (run: () => Promise<{ kept?: number }>) => {
+      try {
+        const { kept } = await run();
+        if (kept) get().say("Undone. Parts you changed later were kept.");
+      } catch (error) {
+        get().say((error as Error).message);
+      }
+    };
+
+    return {
+      projectId: project.id,
+      name: project.name,
+      doc: project.doc,
+      revision: project.revision,
+      status: "saved",
+      selection: [],
+      notice: null,
+      commit(label, ops) {
+        dragging = false;
+        try {
+          sync.commit(settled, label, ops);
+          return true;
+        } catch (error) {
+          set({ doc: settled });
+          if (!(error instanceof OpError)) throw error;
+          get().say(error.message, "error");
+          return false;
+        }
+      },
+      preview(ops) {
+        dragging = ops !== null;
+        if (!ops) {
+          set({ doc: settled });
+          return true;
+        }
+        try {
+          set({
+            doc: applyOps(
+              settled,
+              ops.map((op) => Op.parse(op)),
+            ),
+          });
+          return true;
+        } catch (error) {
+          // Not a valid place. The last valid one stays on screen.
+          if (error instanceof OpError) return false;
+          throw error;
+        }
+      },
+      undo: (groupId) => step(() => sync.undo(groupId)),
+      redo: () => step(sync.redo),
+      select: (ids, mode = "replace") =>
+        set((s) => {
+          if (mode === "replace") return { selection: ids };
+          const kept = s.selection.filter((id) => !ids.includes(id));
+          return { selection: [...kept, ...ids.filter((id) => !s.selection.includes(id))] };
+        }),
+      say: (text, kind = "info") => set({ notice: { text, kind } }),
+      dismiss: () => set({ notice: null }),
+      setName: (name) => set({ name }),
+      catchUp: (revision) => sync.catchUp(revision),
+      close: () => sync.close(),
+    };
+  });
+}
+export type Editor = ReturnType<typeof createEditor>;
+
+export const EditorContext = createContext<Editor | null>(null);
+
+export function useEditorStore(): Editor {
+  const editor = useContext(EditorContext);
+  if (!editor) throw new Error("This component must be inside the editor.");
+  return editor;
+}
+/** `const doc = useEditor((s) => s.doc)` */
+export const useEditor = <T>(select: (state: EditorState) => T): T =>
+  useStore(useEditorStore(), select);
+
+function serverRemote(id: string): Remote {
+  const project = api.projects[":id"];
+  const param = { id };
+  return {
+    commit: (json) => read(project.commits.$post({ param, json })),
+    undo: (json) => read(project.undo.$post({ param, json })),
+    redo: (json) => read(project.redo.$post({ param, json })),
+    changes: (after) => read(project.changes.$get({ param, query: { after: String(after) } })),
+  };
+}
