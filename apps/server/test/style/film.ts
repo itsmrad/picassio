@@ -4,7 +4,11 @@ import { createCanvas, type Canvas as NodeCanvas } from "@napi-rs/canvas";
 import { clipEnd, type ProjectDoc, projectDurationMs } from "@picassio/core";
 import { type Ctx, clipGain, drawFrame, picturesAt } from "@picassio/render";
 import { registerFonts } from "@picassio/render/node";
-import { FFMPEG } from "./references.ts";
+import { Ffmpeg } from "../../src/media/ffmpeg.ts";
+import { round } from "../../src/style/measure/numbers.ts";
+import { FFMPEG, FFPROBE } from "./references.ts";
+
+const meter = new Ffmpeg({ FFMPEG_PATH: FFMPEG, FFPROBE_PATH: FFPROBE });
 
 /** Makes a small video of a project with the real renderer, so that the analyser can watch it. */
 
@@ -26,10 +30,14 @@ export async function film(
   const totalMs = projectDurationMs(doc);
   const wav = `${path}.wav`;
   await writeFile(wav, await mix(doc, files, totalMs));
+  // Exports bring the sound to this level, whatever the style.
+  const { lufs } = await meter.loudness(wav);
+  const lift = Number.isFinite(lufs) ? round(-14 - lufs) : 0;
   const { child, closed } = run([
     ...["-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", `${size.width}x${size.height}`],
     ...["-r", String(fps), "-i", "pipe:0", "-i", wav, "-c:v", "libx264", "-preset", "veryfast"],
-    ...["-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-shortest", path],
+    ...["-crf", "18", "-pix_fmt", "yuv420p", "-af", `volume=${lift}dB,alimiter=0.84:level=false`],
+    ...["-c:a", "aac", "-b:a", "160k", "-shortest", path],
   ]);
   const canvas = createCanvas(size.width, size.height);
   const ctx = canvas.getContext("2d");

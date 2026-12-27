@@ -104,7 +104,7 @@ export async function analyse(path: string, options: Options): Promise<Analysis>
     ...sound(heard?.stats ?? null, cuts),
     ...drawn(drawings, scans, cutScans, shots),
   };
-  hook(measures, cuts, heard?.stats ?? null, scans[0]!);
+  hook(measures, cuts, heard?.stats ?? null);
   effects(measures);
 
   let looked = false;
@@ -381,18 +381,12 @@ function sound(heard: SoundStats | null, cuts: Cut[]): Measures {
 
 // The opening, the whole, and what a model saw --------------------------------------------------
 
-function hook(measures: Measures, cuts: Cut[], heard: SoundStats | null, opening: Scan) {
+function hook(measures: Measures, cuts: Cut[], heard: SoundStats | null) {
   const early = cuts.filter((c) => c.atMs < 3000);
   measures["hook.cuts"] = measure(
     early.length,
     0.85,
     early.map(({ atMs }) => ({ atMs })),
-  );
-  const text = opening.text.filter((t) => t.atMs < 3000 && t.blocks.length > 0);
-  measures["hook.text"] = measure(
-    text.length >= 5,
-    0.7,
-    text.slice(0, 1).map(({ atMs }) => ({ atMs })),
   );
   if (heard?.speech.startsAtMs != null) {
     const { startsAtMs, exact } = heard.speech;
