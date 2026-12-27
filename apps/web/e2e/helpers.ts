@@ -18,9 +18,10 @@ export async function signUp(page: Page): Promise<string> {
  * Makes a project and ends in the editor, with everything it asked the server for. A test that
  * signs out earlier would see the sign-in page instead of the editor.
  */
-export async function newProject(page: Page) {
+export async function newProject(page: Page, format = "Vertical, 9:16") {
   const settled = waitUntilSettled(page);
   await page.getByRole("button", { name: "New project" }).click();
+  await page.getByRole("menuitem", { name: format }).click();
   await expect(page.getByLabel("Project name")).toHaveValue("Untitled project");
   await settled();
 }
@@ -51,6 +52,13 @@ function waitUntilSettled(page: Page) {
         intervals: [50],
       })
       .toBe(true);
+}
+
+export async function renameTo(page: Page, name: string) {
+  await page.getByLabel("Project name").fill(name);
+  const saved = page.waitForResponse((r) => r.request().method() === "PATCH" && r.ok());
+  await page.getByLabel("Project name").press("Enter");
+  await saved;
 }
 
 /**
