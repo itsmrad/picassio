@@ -17,6 +17,9 @@ export interface Effect {
 }
 type Fields = Record<string, unknown>;
 
+/** What a clip shows, and when. These only make sense together. */
+const TIMING = ["startMs", "durationMs", "inMs", "speed"];
+
 function* objects(doc: ProjectDoc): Generator<[string, Fields]> {
   yield ["canvas", doc.canvas];
   yield ["audio", doc.audio];
@@ -61,7 +64,7 @@ export const applyEffects = (doc: ProjectDoc, effects: readonly Effect[]): Proje
 
 /**
  * Reverses effects. A field somebody changed since keeps its newer value and is counted in `kept`.
- * Throws OpError when what remains would not be a valid timeline.
+ * Throws OpError when a clip was timed anew since, or what remains would not be a valid timeline.
  *
  * To reverse several changes, newest first, pass the same `held` each time. It remembers what was
  * kept, so that an older change does not take it back.
@@ -96,9 +99,15 @@ function rebuild(doc: ProjectDoc, effects: readonly Effect[], held?: Set<string>
     } else if (!current) {
       held?.add(target);
     } else {
+      const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
+      // Half of the old timing and half of the new one would show another part of the file.
+      const retimed = TIMING.some((key) => keys.has(key) && !same(current[key], before[key]));
+      if (held && target.startsWith("clip:") && retimed) {
+        throw new OpError("out_of_source", `Later edits to clip "${current.id}" are in the way.`);
+      }
       const next = { ...current };
       // Both sides, because a field that was missing on one is lost when stored as JSON.
-      for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
+      for (const key of keys) {
         const name = `${target}.${key}`;
         if (held && (held.has(name) || !same(current[key], before[key]))) held.add(name);
         else if (after[key] === undefined) delete next[key];

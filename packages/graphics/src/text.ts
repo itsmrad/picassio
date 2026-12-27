@@ -92,12 +92,15 @@ function readWords(text: string): (Word & { strong?: boolean })[] {
 const RTL = /^[^\p{L}]*[\p{Script=Arabic}\p{Script=Hebrew}]/u;
 const layouts = textCache<TextLayout>(800);
 
+/** Whether this is the canvas of lint, which draws nothing. */
+export const guessesWidths = (ctx: CanvasRenderingContext2D) => "guessesWidths" in ctx;
+
 /** Finds the largest size that fits the box, and places every word. */
 export function layout(s: Stage, value: string, room: Box, options: TextOptions): TextLayout {
   const text = drawableText(value);
   const font = fontWith(s, options);
   // Lint guesses widths, and its guesses must not reach a real canvas.
-  const guessed = "guessesWidths" in s.ctx;
+  const guessed = guessesWidths(s.ctx);
   const key = JSON.stringify([text, room, options, font, s.u, guessed]);
   return layouts(key, () => fit(s, text, room, options, font));
 }
@@ -230,6 +233,8 @@ export function drawLayout(s: Stage, l: TextLayout, motion: Motion = {}): TextLa
   ctx.textRendering = "geometricPrecision";
   ctx.textBaseline = "alphabetic";
   ctx.textAlign = "left";
+  // Without it a full stop lands on the wrong side of an Arabic word.
+  ctx.direction = RTL.test(l.source) ? "rtl" : "ltr";
   const enter = at === -Infinity ? "none" : (motion.enter ?? s.enterStyle());
   const emphasisAt = at === -Infinity ? -Infinity : at + landing(s, l, motion) + s.after(120);
   const stressed = l.words.some((w) => w.strong);
