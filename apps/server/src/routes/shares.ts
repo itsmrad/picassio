@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { zValidator } from "@hono/zod-validator";
+
 import { and, eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
@@ -7,6 +7,7 @@ import { shares } from "../db/schema.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { Services } from "../services.ts";
 import type { AppEnv } from "./context.ts";
+import { valid } from "./valid.ts";
 
 export const shareRoutes = ({ assets, config, database: { db } }: Services) => {
   const link = (share: typeof shares.$inferSelect) => ({
@@ -21,16 +22,13 @@ export const shareRoutes = ({ assets, config, database: { db } }: Services) => {
     return share;
   };
   return new Hono<AppEnv>()
-    .get("/", zValidator("query", z.object({ assetId: z.string() })), async (c) => {
+    .get("/", valid("query", z.object({ assetId: z.string() })), async (c) => {
       const share = await find(c.req.valid("query").assetId, c.get("userId"));
       return c.json(share ? link(share) : null);
     })
     .post(
       "/",
-      zValidator(
-        "json",
-        z.object({ assetId: z.string(), title: z.string().trim().min(1).max(200) }),
-      ),
+      valid("json", z.object({ assetId: z.string(), title: z.string().trim().min(1).max(200) })),
       async (c) => {
         const { assetId, title } = c.req.valid("json");
         const asset = await assets.get(assetId, c.get("userId"));

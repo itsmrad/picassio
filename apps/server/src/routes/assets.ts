@@ -1,6 +1,6 @@
 import { Readable } from "node:stream";
 import type { ReadableStream } from "node:stream/web";
-import { zValidator } from "@hono/zod-validator";
+
 import { AssetKind } from "@picassio/core";
 import { Hono } from "hono";
 import { z } from "zod";
@@ -9,6 +9,7 @@ import { AppError, notFound } from "../errors.ts";
 import type { Services } from "../services.ts";
 import type { AppEnv } from "./context.ts";
 import { sendFile } from "./send-file.ts";
+import { valid } from "./valid.ts";
 
 const DERIVED_TYPES = {
   proxy: null,
@@ -21,7 +22,7 @@ export const assetRoutes = ({ assets, projects, storage }: Services) =>
   new Hono<AppEnv>()
     .get(
       "/",
-      zValidator(
+      valid(
         "query",
         z.object({
           projectId: z.string().optional(),
@@ -37,7 +38,7 @@ export const assetRoutes = ({ assets, projects, storage }: Services) =>
     )
     .post(
       "/",
-      zValidator(
+      valid(
         "json",
         z.object({
           name: z.string().min(1).max(300),
@@ -60,7 +61,7 @@ export const assetRoutes = ({ assets, projects, storage }: Services) =>
     })
     .put(
       "/:id/upload",
-      zValidator("query", z.object({ offset: z.coerce.number().int().min(0) })),
+      valid("query", z.object({ offset: z.coerce.number().int().min(0) })),
       async (c) => {
         const asset = await assets.get(c.req.param("id"), c.get("userId"));
         if (Number(c.req.header("content-length") ?? 0) > MAX_PART_BYTES) {
@@ -78,7 +79,7 @@ export const assetRoutes = ({ assets, projects, storage }: Services) =>
     )
     .patch(
       "/:id",
-      zValidator(
+      valid(
         "json",
         z.object({
           name: z.string().trim().min(1).max(300).optional(),

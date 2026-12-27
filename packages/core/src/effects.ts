@@ -86,8 +86,10 @@ function rebuild(doc: ProjectDoc, effects: readonly Effect[], careful: boolean) 
       kept++;
     } else {
       const next = { ...current };
-      for (const key of Object.keys(after)) {
+      // Both sides, because a field that was missing on one is lost when stored as JSON.
+      for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
         if (careful && !same(current[key], before[key])) kept++;
+        else if (after[key] === undefined) delete next[key];
         else next[key] = after[key];
       }
       state.set(target, next);
