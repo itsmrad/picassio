@@ -68,6 +68,9 @@ in it; without it, keys limited to one project are refused. A new kind of id is 
 The key behind the work in progress travels with it (`access/current.ts`), also into jobs, so
 `services.spending` applies the key's limit without being told.
 
+`/api/v1` is the public address of the same routes. `/api/openapi.json` and the page at `/docs/api`
+are built from the schemas that check the requests. Words for them are in `reference/notes.ts`.
+
 ## Neon
 
 | Service | Use |
