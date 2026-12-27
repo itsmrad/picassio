@@ -35,6 +35,10 @@ describe("figures", () => {
       ["0.001", "0.004"],
     ],
     [
+      [0.014, 0.03],
+      ["0.014", "0.030"],
+    ],
+    [
       [12.341, 12.344],
       ["12.341", "12.344"],
     ],
@@ -139,6 +143,26 @@ test("the figure in a ring counts up once and never falls back", () => {
   }
 });
 
+test("a hundred dots are full only at 100%", () => {
+  const sizes = (value: number) => {
+    const { ctx } = context(480, 270);
+    const seen: number[] = [];
+    const arc = ctx.arc.bind(ctx);
+    ctx.arc = (x, y, radius, from, to) => {
+      seen.push(Math.round(radius * 100));
+      arc(x, y, radius, from, to);
+    };
+    const dots = spec("number", "dots", { value, suffix: "%", label: "done" });
+    textsIn(ctx, dots, { localMs: 4900, durationMs: 6000, width: 480, height: 270 });
+    const grid = seen.filter((size) => size === Math.max(...seen));
+    return { filled: grid.length, all: seen.length };
+  };
+  expect(sizes(100).filled).toBe(100);
+  expect(sizes(99.6).filled).toBe(99);
+  expect(sizes(0.2).filled).toBe(1);
+  expect(sizes(150).all).toBeLessThan(100);
+});
+
 describe("line chart", () => {
   const points = (...all: [string, number][]) => all.map(([x, y]) => ({ x, y }));
 
@@ -169,6 +193,20 @@ describe("line chart", () => {
     expect(parseGraphic({ template: "trend", theme: "riso", content })).toMatchObject({
       problems: [expect.stringMatching(/content.points: x must grow/)],
     });
+  });
+
+  test("a second line needs two points", () => {
+    const parse = (...y2: (number | undefined)[]) =>
+      parseGraphic({
+        template: "trend",
+        theme: "riso",
+        content: { title: "A", points: y2.map((second, i) => ({ x: `${i}`, y: i, y2: second })) },
+      });
+    expect(parse(undefined, 4, undefined)).toMatchObject({
+      problems: [expect.stringMatching(/only one point has y2/)],
+    });
+    expect(parse(3, 4, undefined).ok).toBe(true);
+    expect(parse(undefined, undefined).ok).toBe(true);
   });
 
   test("fills from zero, also when values are below it", () => {
@@ -239,6 +277,27 @@ describe("map", () => {
         );
         expect(lintGraphic(graphic, { width, height, durationMs: 8000 })).toEqual([]);
       }
+  });
+
+  test("countries that share a border get different colours", () => {
+    const shades = (...names: string[]) => {
+      const { ctx } = context(480, 270);
+      const seen: unknown[] = [];
+      const fill = ctx.fill.bind(ctx) as (rule?: CanvasFillRule) => void;
+      ctx.fill = (rule?: unknown) => {
+        if (rule === "evenodd") seen.push(ctx.fillStyle);
+        fill(rule as CanvasFillRule);
+      };
+      const places = names.map((country) => ({ label: country, country }));
+      const options = { localMs: 7000, durationMs: 8000, width: 480, height: 270 };
+      textsIn(ctx, spec("map", "region", { places }), options);
+      // The first fill is all the other land.
+      return new Set(seen.slice(1)).size;
+    };
+    expect(shades("India", "Pakistan")).toBe(2);
+    expect(shades("India", "Nepal")).toBe(2);
+    expect(shades("France", "Germany", "Belgium")).toBe(3);
+    expect(shades("India", "France")).toBe(1);
   });
 
   test("draws the borders it is asked for", () => {

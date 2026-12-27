@@ -22,6 +22,8 @@ const Content = z.strictObject({
 });
 type Content = z.infer<typeof Content>;
 
+const isPercent = (c: Content) => c.suffix?.trim() === "%" && c.value >= 0 && c.value <= 100;
+
 /** All digits, never shortened: this figure is the point of the clip. */
 function writerOf(c: Content) {
   const values = c.from === undefined ? [c.value] : [c.from, c.value];
@@ -74,7 +76,7 @@ export const number = template({
   items: (c) => [{ cue: c.cue }],
   suits: (c) => [
     ...(c.from !== undefined ? ["change"] : []),
-    ...(c.suffix?.trim() === "%" && c.value >= 0 && c.value <= 100 ? ["dots"] : []),
+    ...(isPercent(c) ? ["dots"] : []),
     "figure",
   ],
   overlay: true,
@@ -85,8 +87,10 @@ export const number = template({
       return;
     }
     const { u, colors, ctx } = s;
-    const beside = s.variant !== "dots" && s.shape === "wide";
-    const beneath = s.variant !== "dots" && s.shape === "tall";
+    // A hundred dots cannot show 150%.
+    const dots = s.variant === "dots" && isPercent(c);
+    const beside = !dots && s.shape === "wide";
+    const beneath = !dots && s.shape === "tall";
     backdrop(
       s,
       beside
@@ -104,7 +108,7 @@ export const number = template({
         ? { ...safe, h: safe.h * 0.84 }
         : safe;
     let align: "left" | "center" = s.shape === "wide" ? "left" : "center";
-    if (s.variant === "dots") {
+    if (dots) {
       const [figureSide, dotSide] =
         s.shape === "wide"
           ? split(safe, "columns", [1.15, 1], 90 * u)
@@ -119,7 +123,7 @@ export const number = template({
         `Source: ${c.source}`,
         {
           ...words,
-          y: (s.variant === "dots" ? safe.y + safe.h : words.y + words.h) + 8 * u,
+          y: (dots ? safe.y + safe.h : words.y + words.h) + 8 * u,
           h: 36 * u,
         },
         { role: "caption", align, color: colors.muted, maxLines: 1 },
@@ -217,7 +221,8 @@ function hundredDots(s: Stage, box: Box, value: number, landsAt: number) {
   const gap = size / 10;
   const x0 = box.x + (box.w - size) / 2;
   const y0 = box.y + (box.h - size) / 2;
-  const filled = Math.round(value);
+  // All or none only when it is all or none: 99.6% leaves a dot open.
+  const filled = value > 0 && value < 100 ? Math.max(1, Math.min(99, Math.round(value))) : value;
   const start = Math.max(150, landsAt - 1300);
   for (let i = 0; i < 100; i++) {
     const row = Math.floor(i / 10);

@@ -191,12 +191,27 @@ function draw(s: Stage, c: Content) {
     if (!chosen.has(country.name)) outline(s, country, view, landCopies);
   ctx.fillStyle = plain;
   ctx.fill("evenodd");
+  // Neighbours get different shades, or two countries would look like one.
+  const shades = [
+    colors.accent,
+    mix(colors.accent, colors.ink, 0.4),
+    mix(colors.accent, plain, 0.45),
+    mix(colors.accent, colors.accent2, 0.6),
+  ];
+  const shadeOf = new Map<string, number>();
+  for (const { country } of spots) {
+    if (!country || shadeOf.has(country.name)) continue;
+    const used = country.touches.map((name) => shadeOf.get(name));
+    const free = shades.findIndex((_, k) => !used.includes(k));
+    shadeOf.set(country.name, Math.max(0, free));
+  }
   for (const country of world.countries) {
     const i = chosen.get(country.name);
     if (i === undefined) continue;
+    const shade = shades[shadeOf.get(country.name)!]!;
     ctx.beginPath();
     outline(s, country, view, landCopies);
-    ctx.fillStyle = mix(plain, colors.accent, s.grow(s.beat(i, count, FIRST), 520));
+    ctx.fillStyle = mix(plain, shade, s.grow(s.beat(i, count, FIRST), 520));
     ctx.fill("evenodd");
   }
   ctx.beginPath();
@@ -237,6 +252,10 @@ function draw(s: Stage, c: Content) {
     c,
     spots.map((spot) => put(spot.point)),
     views.map((v) => spots.map((spot) => through(v, spot.point))),
+    spots.map(({ area }, i) => {
+      const { scale } = views[i] ?? views[0]!;
+      return { w: area.w * scale, h: area.h * scale };
+    }),
     room,
     views.some(
       (v) => Math.hypot(v.x - view.x, v.y - view.y) * v.scale < 1 && v.scale - view.scale < 1,
@@ -315,6 +334,8 @@ function labels(
   points: Point[],
   /** Where the places are in each view the camera rests in: one for all, or one for each place. */
   views: Point[][],
+  /** How large each country is in its own view. */
+  sizes: { w: number; h: number }[],
   room: Box,
   resting: boolean,
 ) {
@@ -341,13 +362,16 @@ function labels(
     const size = layout(s, place.label, { x: 0, y: 0, w: room.w * 0.6, h: 56 * u }, options).box;
     const w = size.w + 44 * u;
     const h = 68 * u;
-    const gap = 36 * u;
+    const land = sizes[i]!;
+    // A label may lie on a country, but not hide it.
+    const inside = !pin && land.w * land.h > w * h * 3;
+    const gap = pin || inside ? 36 * u : Math.min(land.h / 2, 60 * u) + 24 * u;
     const own = (views[i] ?? views[0]!)[i]!;
     /** Moved sideways as far as it takes to stay in the frame. */
     const held = (x: number) => Math.max(room.x - own.x, Math.min(room.x + room.w - w - own.x, x));
     // Beside, above, and below the place, then further away on a line of its own.
     const ways = [
-      ...(pin ? [] : [{ x: -w / 2, y: -h / 2 }]),
+      ...(inside ? [{ x: -w / 2, y: -h / 2 }] : []),
       { x: gap, y: -h / 2 },
       { x: -gap - w, y: -h / 2 },
       { x: held(-w / 2), y: -gap - h },
@@ -373,7 +397,7 @@ function labels(
         for (const [k, other] of placed.entries()) if (touches(here, at(view[k]!, other))) hits++;
         for (const [k, p] of view.entries())
           if (
-            (k !== i || pin) &&
+            (k !== i || !inside) &&
             touches(here, { x: p.x - gap / 2, y: p.y - gap / 2, w: gap, h: gap })
           )
             hits += 0.5;

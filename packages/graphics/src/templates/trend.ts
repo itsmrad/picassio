@@ -32,6 +32,10 @@ const Content = z
   .refine((c) => numbersIn(c.points)?.every((x, i, all) => !i || x > all[i - 1]!) ?? true, {
     path: ["points"],
     error: 'x must grow from point to point. Sort the points, or write x in words, like "Jan"',
+  })
+  .refine((c) => c.points.filter((point) => point.y2 !== undefined).length !== 1, {
+    path: ["points"],
+    error: "only one point has y2, and a line needs two. Give y2 to more points, or leave it out",
   });
 type Content = z.infer<typeof Content>;
 

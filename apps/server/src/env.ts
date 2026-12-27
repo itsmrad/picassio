@@ -1,7 +1,14 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
 import { z } from "zod";
+
+/** What `scripts/install-ffmpeg` installed, or else whatever this system has. */
+const installed = (program: string) => {
+  const path = join(homedir(), ".cache/picassio/bin", program);
+  return existsSync(path) ? path : program;
+};
 
 const Env = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
@@ -36,13 +43,17 @@ const Env = z.object({
   PLATFORM_LIMIT_USD: z.coerce.number().min(0).default(5),
   GOOGLE_CLIENT_ID: z.string().optional(),
   GOOGLE_CLIENT_SECRET: z.string().optional(),
-  FFMPEG_PATH: z.string().default("ffmpeg"),
-  FFPROBE_PATH: z.string().default("ffprobe"),
+  FFMPEG_PATH: z.string().default(installed("ffmpeg")),
+  FFPROBE_PATH: z.string().default(installed("ffprobe")),
   WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(64).default(2),
   MAX_UPLOAD_BYTES: z.coerce
     .number()
     .int()
     .default(4 * 1024 ** 3),
+  /** Lets webhooks call addresses in your own network. Leave it off where strangers can sign up. */
+  WEBHOOK_ALLOW_PRIVATE: z.stringbool().default(false),
+  /** Media one person may keep. 0: no limit. */
+  STORAGE_LIMIT_GB: z.coerce.number().min(0).default(100),
   LOG_LEVEL: z.string().default("info"),
 });
 
