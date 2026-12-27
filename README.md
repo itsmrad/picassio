@@ -31,7 +31,8 @@ To add AI, copy `.env.example` to `.env.local` and fill in what you have.
 - [Your own server](docs/self-hosting.md) · [Backup and restore](docs/backup-and-restore.md) ·
   [Updating](docs/updating.md) · [Troubleshooting](docs/troubleshooting.md)
 - For programmers: [first API call](docs/api.md) · [with fetch](docs/api-fetch.md) ·
-  [Titles and captions](docs/captions-api.md) · [AI media](docs/generate.md) · [Live events](docs/events.md) ·
+  [Titles and captions](docs/captions-api.md) · [AI media](docs/generate.md) ·
+  [Export and the agent](docs/export-and-agent.md) · [Live events](docs/events.md) ·
   [Webhooks](docs/webhooks.md) · [Limits and errors](docs/limits-and-errors.md)
 
 ## Work on it
