@@ -1,4 +1,4 @@
-import { cssFont } from "@picassio/render/fonts";
+import { cssFont, drawableText } from "@picassio/render/fonts";
 import { characters, lineWidth, splitWords, type Word, wrapWords } from "@picassio/render/lines";
 import { textCache } from "@picassio/render/text-cache";
 import { alpha, mix, textOn } from "./color.ts";
@@ -91,7 +91,8 @@ const RTL = /^[^\p{L}]*[\p{Script=Arabic}\p{Script=Hebrew}]/u;
 const layouts = textCache<TextLayout>(800);
 
 /** Finds the largest size that fits the box, and places every word. */
-export function layout(s: Stage, text: string, room: Box, options: TextOptions): TextLayout {
+export function layout(s: Stage, value: string, room: Box, options: TextOptions): TextLayout {
+  const text = drawableText(value);
   const font = fontWith(s, options);
   // Lint guesses widths, and its guesses must not reach a real canvas.
   const guessed = "guessesWidths" in s.ctx;
@@ -103,7 +104,7 @@ function fit(s: Stage, text: string, room: Box, options: TextOptions, font: Font
   const { ctx } = s;
   const role = ROLES[options.role];
   if (isJoinedScript(text)) Object.assign(font, { tracking: 0, uppercase: false });
-  const words = readWords(font.uppercase ? text.toLocaleUpperCase() : text);
+  const words = readWords(font.uppercase ? text.toUpperCase() : text);
   ctx.save();
   ctx.font = cssFont(text, font.family, font.weight, MEASURE);
   ctx.letterSpacing = `${font.tracking * MEASURE}px`;
@@ -496,7 +497,7 @@ function record(s: Stage, l: TextLayout, color: string, motion: Motion, opacity:
     ink: l.box,
     color,
     on: l.options.on ?? s.colors.bg,
-    opacity,
+    opacity: opacity * s.staying,
     prop: motion.prop ?? false,
   });
 }

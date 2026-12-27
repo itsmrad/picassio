@@ -1,16 +1,17 @@
 import { z } from "zod";
-import { backdrop } from "../art.ts";
+import { backdrop, plate } from "../art.ts";
 import { alpha, mix } from "../color.ts";
+import { decimalsIn } from "../data.ts";
 import { clamp01, EASE, lerp } from "../ease.ts";
 import { circle, fillBox, line } from "../shapes.ts";
 import { type Box, type Stage, split } from "../stage.ts";
-import { cue, readingMs, template, words } from "../template.ts";
-import { text } from "../text.ts";
+import { cue, figure, readingMs, template, words } from "../template.ts";
+import { layout, text } from "../text.ts";
 
 const Content = z.strictObject({
-  value: z.number(),
+  value: figure,
   /** The old value, when the point is a change. */
-  from: z.number().optional(),
+  from: figure.optional(),
   prefix: z.string().max(4).optional(),
   suffix: z.string().max(12).optional(),
   decimals: z.number().int().min(0).max(3).optional(),
@@ -25,14 +26,15 @@ export function formatNumber(value: number, decimals = 0): string {
   return value.toLocaleString("en-US", {
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals,
+    // No "-0" on the way up to zero.
+    signDisplay: "negative",
   });
 }
 
-const decimalsOf = (c: { value: number; decimals?: number }) =>
-  c.decimals ?? Math.min(2, (String(c.value).split(".")[1] ?? "").length);
+const decimalsOf = (c: { value: number; decimals?: number }) => c.decimals ?? decimalsIn(c.value);
 
 /** Counts up and lands on the value. The room is set by the final figure, so nothing jumps. */
-function figure(s: Stage, c: Content, room: Box, align: "left" | "center", landsAt: number): Box {
+function countUp(s: Stage, c: Content, room: Box, align: "left" | "center", landsAt: number): Box {
   const decimals = decimalsOf(c);
   const show = (value: number) =>
     `${c.prefix ?? ""}${formatNumber(value, decimals)}${c.suffix ?? ""}`;
@@ -84,7 +86,12 @@ export const number = template({
     "figure",
   ],
   overlay: true,
+  ownPlate: true,
   draw(s, c) {
+    if (s.overlay) {
+      onPlate(s, c);
+      return;
+    }
     const { u, colors, ctx } = s;
     const beside = s.variant !== "dots" && s.shape === "wide";
     const beneath = s.variant !== "dots" && s.shape === "tall";
@@ -96,17 +103,16 @@ export const number = template({
           ? { x: s.w * 0.1, y: s.h * 0.72, w: s.w * 0.8, h: s.h * 0.28 }
           : undefined,
     );
-    const landsAt = Math.min(s.durationMs * 0.6, Math.max(700, s.beat(0, 1, 1200) + 120));
-    const sourceHeight = c.source && !s.overlay ? 44 * u : 0;
+    const landsAt = landing(s);
+    const sourceHeight = c.source ? 44 * u : 0;
     const safe = { ...s.safe, h: s.safe.h - sourceHeight };
-    let words =
-      beside && !s.overlay
-        ? { ...safe, w: safe.w * 0.62 }
-        : beneath
-          ? { ...safe, h: safe.h * 0.84 }
-          : safe;
-    let align: "left" | "center" = s.shape === "wide" && !s.overlay ? "left" : "center";
-    if (s.variant === "dots" && !s.overlay) {
+    let words = beside
+      ? { ...safe, w: safe.w * 0.62 }
+      : beneath
+        ? { ...safe, h: safe.h * 0.84 }
+        : safe;
+    let align: "left" | "center" = s.shape === "wide" ? "left" : "center";
+    if (s.variant === "dots") {
       const [figureSide, dotSide] =
         s.shape === "wide"
           ? split(safe, "columns", [1.15, 1], 90 * u)
@@ -115,7 +121,7 @@ export const number = template({
       align = "left";
       hundredDots(s, dotSide!, c.value, landsAt);
     }
-    if (c.source && !s.overlay)
+    if (c.source)
       text(
         s,
         `Source: ${c.source}`,
@@ -153,19 +159,18 @@ export const number = template({
         { color: colors.accent, width: 11 * u, progress: s.grow(landsAt - 700, 300) },
       );
     }
-    const box = figure(s, c, big!, align, landsAt);
+    const box = countUp(s, c, big!, align, landsAt);
     const underline = s.grow(landsAt - 40, 520);
-    if (!s.overlay)
-      fillBox(
-        ctx,
-        {
-          x: box.x + (align === "center" ? (box.w * (1 - underline)) / 2 : 0),
-          y: label!.y - 4 * u,
-          w: box.w * underline,
-          h: 9 * u,
-        },
-        colors.ink,
-      );
+    fillBox(
+      ctx,
+      {
+        x: box.x + (align === "center" ? (box.w * (1 - underline)) / 2 : 0),
+        y: label!.y - 4 * u,
+        w: box.w * underline,
+        h: 9 * u,
+      },
+      colors.ink,
+    );
     text(
       s,
       c.label,
@@ -183,6 +188,34 @@ export const number = template({
       );
   },
 });
+
+/** When the count is done. */
+const landing = (s: Stage) => Math.min(s.durationMs * 0.6, Math.max(700, s.beat(0, 1, 1200) + 120));
+
+/** Over footage: the figure and its words on a solid block in the lower corner. */
+function onPlate(s: Stage, c: Content) {
+  backdrop(s);
+  const { u, safe, colors } = s;
+  const landsAt = landing(s);
+  const pad = 44 * u;
+  const room = { x: safe.x + pad, y: 0, w: safe.w * s.pick(0.46, 1, 0.8) - pad * 2, h: 190 * u };
+  const label = { role: "heading", maxLines: 2, max: 58 } as const;
+  const context = { role: "body", maxLines: 2, max: 42, color: colors.muted } as const;
+  const labelled = layout(s, c.label, room, label).box;
+  const explained = c.context ? layout(s, c.context, room, context).box : null;
+  const bottom = safe.y + safe.h - pad;
+  const contextTop = bottom - (explained ? explained.h : 0);
+  const labelTop = contextTop - (explained ? 14 * u : 0) - labelled.h;
+  const big = { ...room, h: 230 * u, y: labelTop - 236 * u };
+  plate(s, room.x + room.w + pad, big.y - pad * 0.5, safe.y + safe.h);
+  countUp(s, c, big, "left", landsAt);
+  text(s, c.label, { ...room, y: labelTop }, label, { at: 200, enter: "mask" });
+  if (c.context)
+    text(s, c.context, { ...room, y: contextTop }, context, {
+      at: landsAt + s.after(200),
+      enter: "fade",
+    });
+}
 
 /** Ten rows of ten. The part that counts fills in with the figure. */
 function hundredDots(s: Stage, box: Box, value: number, landsAt: number) {

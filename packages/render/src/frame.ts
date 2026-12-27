@@ -3,7 +3,9 @@ import {
   type ClipOf,
   clipEnd,
   frameMs,
+  graphicLengthMs,
   isActiveAt,
+  overlaps,
   type ProjectDoc,
   sourceTimeMs,
   type Track,
@@ -258,7 +260,8 @@ function drawGraphicClip(ctx: Ctx, clip: ClipOf<"graphic">, localMs: number, fra
   ctx.translate(-width / 2, -height / 2);
   drawGraphic(ctx as CanvasRenderingContext2D, spec, {
     localMs,
-    durationMs: clip.offsetMs + clip.durationMs,
+    durationMs: graphicLengthMs(clip),
+    captions: hasCaptions(frame.doc, clip),
     width,
     height,
     image(id) {
@@ -266,6 +269,22 @@ function drawGraphicClip(ctx: Ctx, clip: ClipOf<"graphic">, localMs: number, fra
       return picture ? { source: picture.image, ...picture } : null;
     },
   });
+}
+
+/**
+ * Whether captions show at any time during a graphic. It looks at the whole animation, so the
+ * layout never jumps, not even between two halves of a split.
+ * shortcut: room is kept at the bottom only, extend it when people move captions to the top.
+ */
+function hasCaptions(doc: ProjectDoc, clip: ClipOf<"graphic">): boolean {
+  const from = clip.startMs - clip.offsetMs;
+  const to = from + graphicLengthMs(clip);
+  return doc.tracks.some(
+    (track) =>
+      track.role === "captions" &&
+      !track.hidden &&
+      track.clips.some((c) => overlaps(from, to, c.startMs, clipEnd(c))),
+  );
 }
 
 /** An image inside a graphic, as the clip that media loaders know. */

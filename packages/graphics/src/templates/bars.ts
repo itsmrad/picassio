@@ -5,7 +5,7 @@ import { chartFrame, writer } from "../data.ts";
 import { clamp01, EASE } from "../ease.ts";
 import { fillBox } from "../shapes.ts";
 import { type Box, type Stage, split } from "../stage.ts";
-import { cue, readingMs, template, words } from "../template.ts";
+import { cue, figure, readingMs, template, words } from "../template.ts";
 import { text } from "../text.ts";
 
 const Content = z.strictObject({
@@ -14,7 +14,7 @@ const Content = z.strictObject({
     .array(
       z.strictObject({
         label: words(20),
-        value: z.number().min(0),
+        value: figure.min(0),
         highlight: z.boolean().optional(),
         cue,
       }),

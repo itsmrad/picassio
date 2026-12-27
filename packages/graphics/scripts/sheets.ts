@@ -19,7 +19,7 @@ const { values, positionals } = parseArgs({
     variant: { type: "string" },
     ground: { type: "string" },
     shape: { type: "string", default: "wide,tall,square" },
-    at: { type: "string", default: "0.06,0.3,0.6,0.97" },
+    at: { type: "string", default: "0.06,0.3,0.6,0.9" },
     film: { type: "boolean" },
     out: { type: "string", default: "/tmp/picassio-graphics" },
     scale: { type: "string", default: "0.33" },
