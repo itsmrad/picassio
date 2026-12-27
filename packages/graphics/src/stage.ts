@@ -47,6 +47,7 @@ export interface StageInput {
   ground: Ground;
   localMs: number;
   durationMs: number;
+  leavesAtMs: number;
   width: number;
   height: number;
   seed: number;
@@ -115,7 +116,7 @@ export class Stage {
     this.shape = ratio > 1.2 ? "wide" : ratio < 0.85 ? "tall" : "square";
     this.captions = input.captions;
     this.staying = clamp01(
-      (this.durationMs - this.realMs) / Math.min(EXIT_MS, this.durationMs / 6),
+      (input.leavesAtMs - input.localMs) / Math.min(EXIT_MS, this.durationMs / 6),
     );
     this.safe = this.safeBox(input.captions);
   }

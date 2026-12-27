@@ -298,6 +298,70 @@ describe("graphics", () => {
       expect(frame(cut, timeMs).equals(frame(whole, timeMs)), `${timeMs}`).toBe(true);
   });
 
+  const title = {
+    ...clip,
+    graphic: { template: "title", theme: "signal", content: { title: "One" } },
+  };
+  const sample = (doc: ProjectDoc, timeMs: number, media: Picture | null = null) => {
+    const canvas = createCanvas(480, 270);
+    drawFrame(canvas.getContext("2d") as unknown as Ctx, doc, timeMs, { picture: () => media });
+    return canvas;
+  };
+
+  it("stay in full until a clip that comes in over them is there", () => {
+    const next = (transitionIn: object | null, startMs = 6000) =>
+      project({
+        trk_main: [title, { ...title, id: "h", startMs, durationMs: 4000, transitionIn } as never],
+      });
+    const slide = { type: "slideLeft", durationMs: 1000 };
+    const words = (doc: ProjectDoc, timeMs: number) =>
+      new Set(
+        sample(doc, timeMs)
+          .data()
+          .filter((_, i) => i % 4 === 0),
+      ).size > 20;
+    expect(words(next(slide), 5990)).toBe(true);
+    expect(words(next(slide), 6020)).toBe(true);
+    expect(words(next(null), 5999)).toBe(false);
+    expect(words(next(slide, 7000), 5999)).toBe(false);
+  });
+
+  it("change colour without touching the footage beside them", () => {
+    const moved = {
+      ...title,
+      color: { vignette: 1, temperature: 0.8 },
+      transform: { x: 0.1, y: 0.1, scale: 1.3 },
+    };
+    const footage = createCanvas(16, 9);
+    const paint = footage.getContext("2d");
+    paint.fillStyle = "#3c7ab4";
+    paint.fillRect(0, 0, 16, 9);
+    const image = footage as unknown as CanvasImageSource;
+    const media = { image, width: 16, height: 9, opaque: true };
+    const canvas = sample(
+      project({ trk_main: [video("a")], trk_overlay: [moved as never] }),
+      3000,
+      media,
+    );
+    expect(pixel(canvas, 475, 265)).toEqual([0x3c, 0x7a, 0xb4, 255]);
+  });
+
+  it("keep their picture at a cut when the second half gets longer", () => {
+    const whole = project({ trk_overlay: [clip] });
+    const longer = applyOps(
+      whole,
+      [
+        { type: "clip.split", clipId: "g", atMs: 3000, newClipId: "h" },
+        { type: "clip.trim", clipId: "h", edge: "end", toMs: 9000 },
+      ].map((op) => Op.parse(op)),
+    );
+    for (const timeMs of [2966, 3000, 4500])
+      expect(frame(longer, timeMs).equals(frame(whole, timeMs)), `${timeMs}`).toBe(true);
+    // The words are there until the new end.
+    expect(frame(longer, 8000).equals(frame(longer, 5500))).toBe(false);
+    expect(frame(longer, 8000).equals(frame(longer, 8999))).toBe(false);
+  });
+
   it("fade in as one picture", () => {
     const fading = {
       ...clip,
