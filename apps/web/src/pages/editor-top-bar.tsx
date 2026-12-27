@@ -11,6 +11,7 @@ import { IconButton } from "../ui/icon-button.tsx";
 import { Menu, menuItem } from "../ui/menu.tsx";
 import { type Action, asButton, useActions } from "../ui/shortcuts.ts";
 import { toast } from "../ui/toast.tsx";
+import { History } from "./editor-history.tsx";
 import { useProjectFinder } from "./project-finder.ts";
 import { useLeave } from "./use-leave.ts";
 
@@ -61,6 +62,7 @@ export function TopBar({ view = [] }: { view?: Action[] }) {
       <IconButton {...asButton(again)}>
         <Redo2 />
       </IconButton>
+      <History />
       <span className="flex-1" />
       <ExportButton />
     </header>
