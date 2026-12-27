@@ -15,8 +15,9 @@
     "types": ["node"]
   },
   "include": [
+    "apps/*/vite.config.ts",
+    "apps/*/scripts",
     "packages/*/src",
-    "packages/*/scripts",
     "packages/*/test",
     "apps/*/src",
     "apps/*/test",

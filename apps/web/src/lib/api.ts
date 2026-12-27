@@ -1,0 +1,42 @@
+import type { AppType } from "@picassio/server/app";
+import { createAuthClient } from "better-auth/react";
+import { hc } from "hono/client";
+
+/** Typed client for the server: `await read(api.projects.$get())`. */
+export const api = hc<AppType>("/").api;
+export const auth = createAuthClient({ basePath: "/api/auth" });
+
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code: string;
+  constructor(status: number, code: string, message: string) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+interface JsonResponse<T> {
+  ok: boolean;
+  status: number;
+  json(): Promise<T>;
+}
+
+/** The answer's data, or an ApiError whose message can be shown as it is. */
+export async function read<T>(request: Promise<JsonResponse<T>>): Promise<T> {
+  let response: JsonResponse<T>;
+  try {
+    response = await request;
+  } catch {
+    throw new ApiError(0, "offline", "Can't reach the server. Check your connection.");
+  }
+  if (response.ok) return response.json();
+  const body = (await response.json().catch(() => null)) as {
+    error?: { code?: string; message?: string };
+  } | null;
+  throw new ApiError(
+    response.status,
+    body?.error?.code ?? "unknown",
+    body?.error?.message ?? "Something went wrong. Please try again.",
+  );
+}
