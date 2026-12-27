@@ -42,7 +42,10 @@ export function createApp(services: Services) {
     if (error instanceof AppError) {
       return c.json({ error: { code: error.code, message: error.message } }, error.status);
     }
-    if (error instanceof HTTPException) return error.getResponse();
+    if (error instanceof HTTPException) {
+      const message = error.message || "This request was refused.";
+      return c.json({ error: { code: "invalid", message } }, error.status);
+    }
     c.get("log").error({ err: error }, "unhandled error");
     return c.json(
       {

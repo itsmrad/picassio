@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "vitest";
 import type { ZodType } from "zod";
-import { NOTES } from "../src/reference/notes.ts";
+import { NOTES, Problem } from "../src/reference/notes.ts";
 import type { Operation, Spec } from "../src/reference/spec.ts";
 import { testServer } from "./helpers.ts";
 
@@ -90,6 +90,16 @@ test("real answers match what the reference says", async () => {
   await server.services.assets.update(asset.id, { status: "ready" });
   await matches("POST /shares", "/shares", { assetId: asset.id, title: "A" });
   await matches("GET /shares", `/shares?assetId=${asset.id}`);
+});
+
+test("a broken body gets the same kind of answer as any other mistake", async () => {
+  const answer = await server.app.request("/api/v1/projects", {
+    method: "POST",
+    headers: { cookie: ana.cookie, "content-type": "application/json" },
+    body: "{oops",
+  });
+  expect(answer.status).toBe(400);
+  expect(Problem.safeParse(await answer.json()).error).toBeUndefined();
 });
 
 test("the page loads nothing from elsewhere, and its links and examples are whole", async () => {
