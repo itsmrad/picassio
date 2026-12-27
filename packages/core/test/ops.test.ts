@@ -161,6 +161,22 @@ describe("trim and split", () => {
     expect(projectDurationMs(doc)).toBe(16_000);
   });
 
+  it("keeps how a clip begins when its start is trimmed", () => {
+    const transitionIn = { type: "crossfade" as const, durationMs: 500 };
+    for (const ripple of ["none", "track", "all"] as const) {
+      const doc = run(
+        base(),
+        { type: "clip.update", clipId: "b", patch: { transitionIn, fadeInMs: 400 } },
+        { type: "clip.trim", clipId: "b", edge: "start", toMs: 12_000, ripple },
+      );
+      expect(findClip(doc, "b")!.clip).toMatchObject({
+        durationMs: 8000,
+        transitionIn,
+        fadeInMs: 400,
+      });
+    }
+  });
+
   it("ripples a start trim on one track without moving the clip", () => {
     const doc = run(base(), {
       type: "clip.trim",
@@ -222,6 +238,32 @@ describe("other operations", () => {
       ["t", 2000, 3000],
       ["a_2", 3000, 10_000],
     ]);
+  });
+
+  it("cuts a long clip around several that land on it at once", () => {
+    const title = (id: string, startMs: number): OpInput => ({
+      type: "clip.add",
+      trackId: "trk_overlay",
+      clip: { type: "text", id, text: id, startMs, durationMs: 1000 },
+    });
+    const doc = run(base(), title("x", 0), title("y", 2000), {
+      type: "clip.move",
+      moves: [
+        { clipId: "y", trackId: "trk_main", startMs: 6000 },
+        { clipId: "x", trackId: "trk_main", startMs: 2000 },
+      ],
+      overwrite: true,
+    });
+    expect(spans(doc, "trk_overlay")).toEqual([]);
+    expect(spans(doc, "trk_main")).toEqual([
+      ["a", 0, 2000],
+      ["x", 2000, 3000],
+      ["a_3", 3000, 6000],
+      ["y", 6000, 7000],
+      ["a_2", 7000, 10_000],
+      ["b", 10_000, 20_000],
+    ]);
+    expect(findClip(doc, "a_2")!.clip).toMatchObject({ inMs: 7000 });
   });
 
   it("gives every cut piece its own id, however often a clip is cut", () => {
