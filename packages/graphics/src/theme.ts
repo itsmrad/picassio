@@ -243,7 +243,7 @@ const builtIn: z.input<typeof Theme>[] = [
     goodFor:
       "Illustrated stories, kids, folk tales, friendly explainers. Layered cut paper, soft light.",
     colors: {
-      base: palette("#fbe3b6 #fff3d9 #3b2447 #6e4f6b #d9423a #ffffff #2f8f83"),
+      base: palette("#fbe3b6 #fff3d9 #3b2447 #6e4f6b #c9372f #ffffff #2f8f83"),
       alt: palette("#27385f #35497a #fff0d2 #b9c3e0 #ffb84d #27385f #ef6f5e"),
       accent: palette("#f2784b #ff9a70 #2f1836 #55263a #2f1836 #ffe3b8 #ffd36b"),
     },

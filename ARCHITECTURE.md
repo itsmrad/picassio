@@ -125,6 +125,7 @@ and runs that have finished. The address is checked when connecting, after the n
 | Realtime | Live job list in the editor |
 
 Without Neon, the same code runs on embedded Postgres and a local folder, with no accounts.
+[DEPLOYMENT.md](DEPLOYMENT.md) says how to run it.
 `apps/server/scripts/check-neon.ts` tests all four against a running server.
 
 ## Security
