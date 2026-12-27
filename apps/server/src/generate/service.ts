@@ -4,11 +4,15 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import type { ReadableStream } from "node:stream/web";
+import { setTimeout as sleep } from "node:timers/promises";
+import { newId } from "@picassio/core";
+import { and, eq } from "drizzle-orm";
 import type { Ai } from "../ai/ai.ts";
-import { callProvider, ProviderError, wasFree } from "../ai/http.ts";
+import { countUnknown, ProviderError, wasFree } from "../ai/http.ts";
 import type { SpendContext, Spending } from "../ai/spending.ts";
 import type { Asset, Assets } from "../assets/service.ts";
+import type { Database } from "../db/client.ts";
+import { assets as assetTable } from "../db/schema.ts";
 import type { Config } from "../env.ts";
 import { AppError } from "../errors.ts";
 import { ffmpeg } from "../ffmpeg.ts";
@@ -21,7 +25,7 @@ import type { Voicer } from "../speech/types.ts";
 import type { Storage } from "../storage.ts";
 import { MEDIA_MODELS, type MediaModel } from "./catalog.ts";
 import { elevenlabsMaker } from "./elevenlabs.ts";
-import { afterSending, falMaker } from "./fal.ts";
+import { falMaker, openFalFile, PATIENCE } from "./fal.ts";
 import type { Made, Maker, Making, Reference } from "./maker.ts";
 import type { FinalRequest, GenerateRequest, MediaKind } from "./request.ts";
 
@@ -34,9 +38,14 @@ interface Generation {
   costUsd: number;
   usageId: string;
   paidBy: "user" | "platform";
-  /** Set once the provider has taken the request, so from then on it may charge. */
+  /** Set just before the request leaves, so from then on the provider may charge. */
   sent: Record<string, string> | null;
+  /** The one job, or call to `makeNow`, that may work on this now. */
+  tryId: string;
 }
+
+/** fal keeps files for a day. Leave an hour to fetch them. */
+const TICKET_LASTS_MS = 23 * 3600_000;
 
 const MAKERS: Partial<Record<string, Maker>> = { fal: falMaker, elevenlabs: elevenlabsMaker };
 const VOICERS: Partial<Record<string, Voicer>> = {
@@ -49,6 +58,7 @@ export class Generate {
     ai: Ai;
     assets: Assets;
     config: Config;
+    database: Database;
     jobs: Jobs;
     projects: Projects;
     spending: Spending;
@@ -87,7 +97,7 @@ export class Generate {
     try {
       return await this.make(asset, new AbortController().signal, () => {});
     } catch (error) {
-      await this.fail(asset.id, context.ownerId, "");
+      await this.fail(asset, generationOf(asset).tryId, "");
       await this.deps.assets.remove(asset.id, context.ownerId);
       throw error;
     }
@@ -95,14 +105,42 @@ export class Generate {
 
   /** Tries again to make an asset that failed. */
   async retry(assetId: string, ownerId: string): Promise<Asset> {
-    const asset = await this.deps.assets.get(assetId, ownerId);
-    const { request, context } = generationOf(asset);
-    if (asset.status !== "failed") {
+    const again = await this.claim(await this.deps.assets.get(assetId, ownerId), newId("tsk"));
+    if (!again) {
       throw new AppError(409, "not_failed", "Only something that failed can be tried again.");
     }
-    const again = await this.reserve({ ...context, ownerId }, request, asset);
     await this.enqueue(again);
     return again;
+  }
+
+  /** Puts a failed asset back to work for one new try. Null if someone else was first. */
+  private async claim(asset: Asset, tryId: string): Promise<Asset | null> {
+    const { ai, database, spending } = this.deps;
+    const { ownerId } = asset;
+    if (asset.status !== "failed") return null;
+    const old = generationOf(asset);
+    const { provider } = findModel(old.request.model);
+    const { paidBy } = await ai.keyFor(ownerId, provider);
+    const { sent } = old;
+    // fal may have finished it after all: look there again before paying for another.
+    const reuse =
+      !!sent?.status &&
+      paidBy === old.paidBy &&
+      Date.now() - Date.parse(sent.at!) < TICKET_LASTS_MS;
+    const generation = reuse
+      ? { ...old, tryId }
+      : await this.setAside({ ...old.context, ownerId }, old.request, tryId);
+    const [claimed] = await database.db
+      .update(assetTable)
+      .set({ status: "processing", error: null, generation: { ...generation } })
+      .where(and(eq(assetTable.id, asset.id), eq(assetTable.status, "failed")))
+      .returning();
+    if (!claimed) {
+      if (!reuse) await spending.resume(generation.usageId).release();
+      return null;
+    }
+    // Tells the browsers.
+    return this.deps.assets.update(claimed.id, { error: null });
   }
 
   /** Makes another version of an asset, with the same settings except for `changes`. */
@@ -128,9 +166,13 @@ export class Generate {
     return this.reserve({ ...context, projectId }, request);
   }
 
-  /** Sets the money aside, and creates the asset or puts a failed one back to work. */
-  private async reserve(context: SpendContext, request: FinalRequest, failed?: Asset) {
-    const { ai, assets, spending } = this.deps;
+  /** Sets the money aside for one try. */
+  private async setAside(
+    context: SpendContext,
+    request: FinalRequest,
+    tryId: string,
+  ): Promise<Generation> {
+    const { ai, spending } = this.deps;
     const { ownerId, ...rest } = context;
     const model = findModel(request.model);
     const { paidBy } = await ai.keyFor(ownerId, model.provider);
@@ -141,17 +183,20 @@ export class Generate {
       paidBy,
       maxUsd: costUsd,
     });
-    const generation = { request, context: rest, costUsd, usageId, paidBy, sent: null };
-    if (failed) return assets.update(failed.id, { status: "processing", error: null, generation });
-    return assets.create({
-      ownerId,
+    return { request, context: rest, costUsd, usageId, paidBy, sent: null, tryId };
+  }
+
+  private async reserve(context: SpendContext, request: FinalRequest): Promise<Asset> {
+    const generation = await this.setAside(context, request, newId("tsk"));
+    return this.deps.assets.create({
+      ownerId: context.ownerId,
       projectId: context.projectId,
       kind: request.kind === "image" || request.kind === "video" ? request.kind : "audio",
       name: request.name ?? shorten(request.prompt),
       status: "processing",
       source: "generated",
       mime: "application/octet-stream",
-      generation,
+      generation: { ...generation },
     });
   }
 
@@ -160,19 +205,18 @@ export class Generate {
       type: "generate",
       ownerId: asset.ownerId,
       projectId: asset.projectId,
-      payload: { assetId: asset.id },
+      payload: { assetId: asset.id, tryId: generationOf(asset).tryId },
       priority: 5,
     });
   }
 
   private async runJob({ job, signal, progress }: JobContext) {
-    const { assetId } = job.payload as { assetId: string };
-    let asset = await this.deps.assets.get(assetId, job.ownerId);
+    const { assetId, tryId } = job.payload as { assetId: string; tryId: string };
+    let asset: Asset | null = await this.deps.assets.get(assetId, job.ownerId);
     // The person pressed retry on the job itself.
-    if (asset.status === "failed") {
-      const { request, context } = generationOf(asset);
-      asset = await this.reserve({ ...context, ownerId: job.ownerId }, request, asset);
-    }
+    if (asset.status === "failed") asset = await this.claim(asset, tryId);
+    // Another try has taken over, or this one had already finished.
+    if (asset?.status !== "processing" || generationOf(asset).tryId !== tryId) return { assetId };
     try {
       await this.make(asset, signal, progress);
       return { assetId };
@@ -213,17 +257,27 @@ export class Generate {
         signal,
         progress,
       };
-      const made = await runMaker(making, model).catch(async (error) => {
-        if (wasFree(error)) await save(null);
-        throw error;
-      });
-      await spending.resume(generation.usageId).settle(costUsd, unitsOf(request));
-      if (signal.reason === "cancelled") signal.throwIfAborted();
-
-      progress(0.92, "Saving");
+      const reservation = spending.resume(generation.usageId);
       const path = assets.uploadPath(asset.id);
-      await mkdir(dirname(path), { recursive: true });
-      const mime = await this.saveFile(made.source, path, signal);
+      let made: Made;
+      let mime: string | undefined;
+      try {
+        made = await runMaker(making, model);
+        await reservation.settle(costUsd, unitsOf(request));
+        if (signal.reason === "cancelled") signal.throwIfAborted();
+        progress(0.92, "Saving");
+        await mkdir(dirname(path), { recursive: true });
+        mime = await this.saveFile(made.source, path, signal);
+      } catch (error) {
+        const useless =
+          error instanceof ProviderError &&
+          error.maybeCharged &&
+          (error.reason === "refused" || error.reason === "invalid");
+        // Paid for, but looking at the same result again would not help.
+        if (useless) await reservation.settle(costUsd, unitsOf(request));
+        if (useless || wasFree(error)) await save(null);
+        throw error;
+      }
       await assets.update(asset.id, {
         mime: mime ?? made.mime,
         sizeBytes: (await stat(path)).size,
@@ -244,15 +298,30 @@ export class Generate {
       await writeFile(path, source);
       return undefined;
     }
-    const response = await callProvider("fal", source.url, {
-      signal,
-      timeoutMs: 600_000,
-    }).catch((error) => {
-      throw afterSending(error);
-    });
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await this.download(source, path, signal);
+      } catch (error) {
+        signal.throwIfAborted();
+        const away =
+          !(error instanceof AppError) || (error as ProviderError).reason === "unavailable";
+        if (!away) throw error;
+        // It is paid for and still there, so the job comes back for it, and so does "try again".
+        if (attempt === 4) throw new Error("The finished file could not be fetched. Try again.");
+        await sleep(PATIENCE.firstWaitMs * 2 ** (attempt - 1), undefined, { signal });
+      }
+    }
+  }
+
+  private async download(
+    source: { url: string; mime?: string },
+    path: string,
+    signal: AbortSignal,
+  ): Promise<string> {
+    const { body, mime } = await openFalFile(source, signal);
     let room = this.deps.config.MAX_UPLOAD_BYTES;
     await pipeline(
-      Readable.fromWeb(response.body as ReadableStream),
+      Readable.fromWeb(body),
       new Transform({
         transform(chunk: Buffer, _, done) {
           room -= chunk.length;
@@ -261,24 +330,26 @@ export class Generate {
       }),
       createWriteStream(path),
     );
-    return source.mime;
+    return mime;
   }
 
   private async jobStopped(job: Job) {
-    const { assetId } = job.payload as { assetId: string };
-    await this.fail(assetId, job.ownerId, job.status === "cancelled" ? "Cancelled." : job.error);
+    const { assetId, tryId } = job.payload as { assetId: string; tryId: string };
+    const [asset] = await this.deps.assets.getMany([assetId], job.ownerId);
+    const error = job.status === "cancelled" ? "Cancelled." : job.error;
+    if (asset) await this.fail(asset, tryId, error);
   }
 
   /** Marks the asset as failed, and gives the money back unless the provider may have charged. */
-  private async fail(assetId: string, ownerId: string, error: string | null) {
+  private async fail({ id, ownerId }: Asset, tryId: string, error: string | null) {
     const { assets, spending } = this.deps;
-    const [asset] = await assets.getMany([assetId], ownerId);
-    if (asset?.status !== "processing") return;
+    const [asset] = await assets.getMany([id], ownerId);
+    if (asset?.status !== "processing" || generationOf(asset).tryId !== tryId) return;
     const { usageId, sent, costUsd, request } = generationOf(asset);
     const reservation = spending.resume(usageId);
-    if (sent) await reservation.settle(costUsd, unitsOf(request));
+    if (sent) await countUnknown(reservation, costUsd, unitsOf(request));
     else await reservation.release();
-    await assets.update(assetId, { status: "failed", error });
+    await assets.update(id, { status: "failed", error });
   }
 
   // Checking a request -------------------------------------------------------------------------
@@ -287,7 +358,8 @@ export class Generate {
   private async check(input: GenerateRequest, ownerId?: string) {
     const ids = input.referenceAssetIds ?? [];
     const given = ownerId ? await this.references(ids, ownerId) : [];
-    const video = given.find((asset) => asset.kind === "video");
+    const [video, secondVideo] = given.filter((asset) => asset.kind === "video");
+    if (secondVideo) refuse("Only one clip can be changed at a time.");
     const images = ids.length - (video ? 1 : 0);
     const model = input.model
       ? findModel(input.model, input.kind)
@@ -308,7 +380,8 @@ export class Generate {
     if (params.endFrameAssetId) {
       if (!model.endFrame) refuse(`${label} cannot end on a given picture.`);
       if (!images) refuse("Add a picture to start from as well as the one to end on.");
-      if (ownerId) await this.references([params.endFrameAssetId], ownerId);
+      const [end] = ownerId ? await this.references([params.endFrameAssetId], ownerId) : [];
+      if (end?.kind === "video") refuse(`"${end.name}" is a clip. End on a picture.`);
     }
     if (params.lyrics && !model.lyrics) refuse(`${label} cannot sing given words.`);
 
@@ -318,10 +391,13 @@ export class Generate {
     request.aspect = ids.length ? input.aspect && shape : shape;
     request.durationMs = length && fitLength(label, length, input, video);
     request.voice = model.voices && (input.voice ?? model.voices[0]!.id);
-    // ElevenLabs users can also use voices they made themselves.
-    const known = model.voices?.some((v) => v.id === request.voice);
-    if (model.voices && !known && model.provider !== "elevenlabs") {
-      refuse(`${label} has no voice called ${request.voice}.`);
+    if (model.voices && !model.voices.some((v) => v.id === request.voice)) {
+      // People can use voices they made themselves, but only with their own key.
+      const own =
+        model.provider === "elevenlabs" &&
+        ownerId &&
+        (await this.deps.ai.keyFor(ownerId, model.provider)).paidBy === "user";
+      if (!own) refuse(`${label} has no voice called ${request.voice}.`);
     }
     return { model, request };
   }

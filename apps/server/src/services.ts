@@ -56,8 +56,17 @@ export async function createServices(
   const spending = new Spending(database, config);
   const ai = new Ai(database, config, spending);
   const auth = createAuth(database.db, config);
-  const generate = new Generate({ ai, assets, config, jobs, projects, spending, storage });
-  const speech = new Speech({ ai, assets, config, generate, jobs, spending, storage });
+  const generate = new Generate({
+    ai,
+    assets,
+    config,
+    database,
+    jobs,
+    projects,
+    spending,
+    storage,
+  });
+  const speech = new Speech({ ai, assets, config, database, generate, jobs, spending, storage });
   return {
     config,
     log,

@@ -1,6 +1,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { AppError } from "../errors.ts";
 import { PROVIDERS, type ProviderId } from "./providers.ts";
+import type { Reservation } from "./spending.ts";
 
 type Reason =
   "bad_key" | "no_credit" | "plan" | "rate_limit" | "refused" | "invalid" | "unavailable";
@@ -55,6 +56,8 @@ export function providerError(
           `Your ${label} balance is empty. Add credit at ${label}, then try again.`,
         );
   }
+  // Some answer 403 to refused content. That is not a problem with the key.
+  if (status === 403 && REFUSED.test(body)) return refusal(label);
   if (status === 401 || status === 403 || BAD_KEY.test(body)) {
     if (PLAN.test(body)) return planError(label);
     return new ProviderError("bad_key", `${label} did not accept the key. Check it in Settings.`);
@@ -62,9 +65,7 @@ export function providerError(
   if (status === 429) {
     return new ProviderError("rate_limit", `${label} is busy. Try again in a minute.`);
   }
-  if (REFUSED.test(body)) {
-    return new ProviderError("refused", `${label} refused this content. Change the prompt.`);
-  }
+  if (REFUSED.test(body)) return refusal(label);
   if (status >= 400 && status < 500) {
     return new ProviderError("invalid", `${label} could not use this request. ${detail(body)}`);
   }
@@ -73,6 +74,22 @@ export function providerError(
   return new ProviderError("unavailable", message, status === 504);
 }
 
+/** True when a failed call cannot have been charged. An unknown error may have been. */
+export const wasFree = (error: unknown) =>
+  error instanceof AppError && !(error instanceof ProviderError && error.maybeCharged);
+
+/**
+ * Books a call whose answer never came at its full price, so that no limit is passed unseen.
+ * shortcut: marked in the units, until `Reservation` can say "unknown" itself (runs change).
+ */
+export const countUnknown = (
+  reservation: Reservation,
+  costUsd: number,
+  units: Record<string, number>,
+) => reservation.settle(costUsd, { ...units, unknown: 1 });
+
+const refusal = (label: string) =>
+  new ProviderError("refused", `${label} refused this content. Change the prompt.`);
 const planError = (label: string) =>
   new ProviderError("plan", `Your ${label} plan or key does not include this.`);
 
@@ -104,16 +121,18 @@ export function noAnswer(provider: ProviderId, cause: unknown): ProviderError {
   return new ProviderError("unavailable", message, !NEVER_SENT.test(code));
 }
 
-/** True when a failed call cannot have been charged. An unknown error may have been. */
-export const wasFree = (error: unknown) =>
-  error instanceof AppError && !(error instanceof ProviderError && error.maybeCharged);
-
 /**
- * How long to wait before asking again, or null to give up. A provider that says it is busy did
- * not take the request, so asking again cannot be paid for twice.
+ * How long to wait before asking again, or null to give up. Only 429 and 529 say for certain that
+ * a request was not taken, so asking again cannot be paid for twice. Asking for news is always safe.
  */
-export function waitBeforeRetry(status: number, headers: Headers, attempt: number): number | null {
-  if (![429, 503, 529].includes(status) || attempt >= MOST_TRIES) return null;
+export function waitBeforeRetry(
+  status: number,
+  headers: Headers,
+  attempt: number,
+  onlyAsks = false,
+): number | null {
+  const busy = status === 429 || status === 529 || (onlyAsks && status === 503);
+  if (!busy || attempt >= MOST_TRIES) return null;
   const wait = retryAfter(headers) ?? 1000 * 2 ** attempt;
   return wait <= LONGEST_WAIT_MS ? wait : null;
 }
@@ -131,6 +150,8 @@ export async function callProvider(
     try {
       response = await send(url, {
         ...rest,
+        // The key must not travel to wherever a redirect points.
+        redirect: "error",
         signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       });
     } catch (error) {
@@ -148,7 +169,12 @@ export async function callProvider(
     const wait =
       error.reason === "no_credit"
         ? null
-        : waitBeforeRetry(response.status, response.headers, attempt);
+        : waitBeforeRetry(
+            response.status,
+            response.headers,
+            attempt,
+            (rest.method ?? "GET") === "GET",
+          );
     if (wait === null) throw error;
     // Stopped while waiting: this error says that nothing was taken, and so nothing charged.
     await sleep(wait, undefined, { signal: signal ?? undefined }).catch(() => {

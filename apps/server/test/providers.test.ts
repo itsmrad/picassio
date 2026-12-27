@@ -349,3 +349,16 @@ test("usage adds up by provider, project, and run, for its owner only", async ()
   const { body: one } = await bob("GET", `/api/usage?projectId=${project.id}`);
   expect(one.total.calls).toBe(0);
 });
+
+test("voices a person made themselves need their own ElevenLabs key", async () => {
+  const { config, generate } = server.services;
+  config.ELEVENLABS_API_KEY = "server-key";
+  const request = { kind: "voice", prompt: "Hi", voice: "myOwnVoice" } as const;
+  const refused = { message: expect.stringContaining("no voice called myOwnVoice") };
+  await expect(generate.estimate(request, ana.userId)).rejects.toMatchObject(refused);
+  answers["https://api.elevenlabs.io/v1/user/subscription"] = () =>
+    json({ tier: "creator", character_count: 0, character_limit: 100 });
+  expect((await save(ana, { key: "eleven-0123456789-ANA1" }, "elevenlabs")).status).toBe(200);
+  expect((await generate.estimate(request, ana.userId)).usd).toBeGreaterThan(0);
+  await expect(generate.estimate(request, bob.userId)).rejects.toMatchObject(refused);
+});
