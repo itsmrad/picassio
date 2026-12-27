@@ -1,6 +1,11 @@
 import { create } from "zustand";
 
 export type Theme = "system" | "light" | "dark";
+export const THEMES: { value: Theme; label: string }[] = [
+  { value: "dark", label: "Dark" },
+  { value: "light", label: "Light" },
+  { value: "system", label: "Same as my computer" },
+];
 const KEY = "picassio.theme";
 const prefersLight = matchMedia("(prefers-color-scheme: light)");
 
@@ -14,6 +19,14 @@ export function setTheme(theme: Theme) {
   localStorage.setItem(KEY, theme);
   useTheme.setState({ theme });
 }
+
+export const themeActions = THEMES.map(({ value, label }) => ({
+  label: `Theme: ${label}`,
+  short: label,
+  group: "Theme",
+  run: () => setTheme(value),
+  checked: () => useTheme.getState().theme === value,
+}));
 
 function apply() {
   const { theme } = useTheme.getState();

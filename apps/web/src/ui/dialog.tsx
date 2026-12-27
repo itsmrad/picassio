@@ -15,6 +15,10 @@ interface Props {
   footer?: ReactNode;
   /** Pixels. */
   width?: number;
+  /** Only the content, near the top of the window. The title is read by screen readers. */
+  bare?: boolean;
+  /** Runs once the dialog is gone and the focus is back. */
+  onClosed?(): void;
 }
 
 /** What to give the focus back to. An item in a menu is gone by then, but its button is not. */
@@ -32,6 +36,8 @@ export function Dialog({
   children,
   footer,
   width = 440,
+  bare,
+  onClosed,
 }: Props) {
   const wasOpen = useRef(false);
   const openedBy = useRef<HTMLElement | null>(null);
@@ -53,22 +59,24 @@ export function Dialog({
           onCloseAutoFocus={(event) => {
             event.preventDefault();
             openedBy.current?.focus();
+            onClosed?.();
           }}
           {...(!description && { "aria-describedby": undefined })}
           style={{ maxWidth: width }}
           className={cx(
-            "fixed top-1/2 left-1/2 z-40 flex max-h-[calc(100dvh-32px)] w-[calc(100vw-32px)] -translate-1/2 animate-fade flex-col",
+            "fixed left-1/2 z-40 flex max-h-[calc(100dvh-32px)] w-[calc(100vw-32px)] -translate-x-1/2 animate-fade flex-col",
+            bare ? "top-4 sm:top-[12dvh]" : "top-1/2 -translate-y-1/2",
             "rounded-dialog bg-bg-1 shadow-float outline outline-line focus-visible:outline-1 focus-visible:outline-line",
           )}
         >
-          <header className="flex shrink-0 items-start gap-2 px-4 pt-4 pb-3">
+          <header className={bare ? "sr-only" : "flex shrink-0 items-start gap-2 px-4 pt-4 pb-3"}>
             <div className="grid flex-1 gap-1">
               <Radix.Title className="font-semibold text-lg">{title}</Radix.Title>
               {description && (
                 <Radix.Description className="text-text-2">{description}</Radix.Description>
               )}
             </div>
-            {onClose && (
+            {onClose && !bare && (
               <Radix.Close asChild>
                 <IconButton label="Close" shortcut="escape">
                   <X />
@@ -76,7 +84,9 @@ export function Dialog({
               </Radix.Close>
             )}
           </header>
-          {children && <div className="min-h-0 overflow-y-auto px-4 pt-1 pb-4">{children}</div>}
+          {bare
+            ? children
+            : children && <div className="min-h-0 overflow-y-auto px-4 pt-1 pb-4">{children}</div>}
           {footer && (
             <footer className="flex shrink-0 justify-end gap-2 px-4 pb-4">{footer}</footer>
           )}

@@ -3,7 +3,9 @@ import { Link, useLocation } from "wouter";
 import { api, read } from "../lib/api.ts";
 import { Button } from "../ui/button.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
+import { useActions } from "../ui/shortcuts.ts";
 import { toast } from "../ui/toast.tsx";
+import { useProjectFinder } from "./project-finder.ts";
 
 export function ProjectsPage() {
   const [, go] = useLocation();
@@ -22,6 +24,8 @@ export function ProjectsPage() {
     },
     onError: (error) => toast(error.message, { kind: "error" }),
   });
+  useActions([{ label: "New project", group: "Projects", run: () => create.mutate() }]);
+  useProjectFinder(go);
   return (
     <main className="mx-auto max-w-160 p-6">
       <header className="mb-4 flex items-center justify-between">

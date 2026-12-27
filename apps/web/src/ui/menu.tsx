@@ -2,7 +2,7 @@ import { DropdownMenu as Radix } from "radix-ui";
 import type { ReactNode } from "react";
 import { type MenuEntry, MenuItems, menuSurface } from "./menu-items.tsx";
 
-export type { MenuEntry } from "./menu-items.tsx";
+export { type MenuEntry, menuItem } from "./menu-items.tsx";
 
 interface Props {
   /** The button that opens it: a `Button` or a plain `button`, not an `IconButton`'s parent. */

@@ -10,8 +10,9 @@ import {
   type Transition,
 } from "@picassio/core";
 import { playback } from "../editor/playback.ts";
-import type { Editor } from "../editor/store.ts";
+import type { Editor, EditorState } from "../editor/store.ts";
 import {
+  accepts,
   type Copied,
   copyClips,
   detachAudio,
@@ -35,11 +36,25 @@ const plural = (n: number, one: string) => (n === 1 ? one : `${n} clips`);
 export const playheadFrame = (doc: ProjectDoc) =>
   snapToFrame(playback.getState().timeMs, doc.canvas);
 
+/** The selected clips, in the order of the timeline. */
+export function chosen(editor: Editor) {
+  const { doc, selection } = editor.getState();
+  const ids = new Set(selection);
+  return doc.tracks.flatMap((track) =>
+    track.clips.filter((c) => ids.has(c.id)).map((clip) => ({ clip, track })),
+  );
+}
+
+const splitOps = ({ doc, selection }: EditorState) =>
+  splitClips(doc, selection, playheadFrame(doc));
+export const cannotSplit = (editor: Editor) =>
+  splitOps(editor.getState()).length ? null : "Move the playhead over a clip to split it.";
+
 export function split(editor: Editor) {
-  const { doc, selection, commit, say } = editor.getState();
-  const ops = splitClips(doc, selection, playheadFrame(doc));
-  if (!ops.length) return say("Move the playhead over a clip to split it.");
-  commit("Split", ops);
+  const { commit, say } = editor.getState();
+  const why = cannotSplit(editor);
+  if (why) return say(why);
+  commit("Split", splitOps(editor.getState()));
 }
 
 /** `flip` does the opposite of the "close gaps" setting, once. */
@@ -87,18 +102,24 @@ export function selectAll(editor: Editor) {
   select(doc.tracks.filter((t) => !t.locked).flatMap((t) => t.clips.map((c) => c.id)));
 }
 
-/** Trims the selected clips, or the main one under the playhead, to the playhead. */
-export function trimToPlayhead(editor: Editor, edge: "start" | "end") {
-  const { doc, selection, commit, say } = editor.getState();
+/** The selected clip under the playhead, or else the main one. */
+function trimTarget({ doc, selection }: EditorState) {
   const toMs = playheadFrame(doc);
   const under = doc.tracks.flatMap((track) =>
     track.clips
       .filter((c) => c.startMs < toMs && clipEnd(c) > toMs)
       .map((clip) => ({ id: clip.id, main: track.role === "main" })),
   );
-  const chosen = under.filter((c) => selection.includes(c.id));
-  const [target] = chosen.length ? chosen : under.filter((c) => c.main);
-  if (!target) return say("Move the playhead over a clip to trim it.");
+  return under.find((c) => selection.includes(c.id)) ?? under.find((c) => c.main);
+}
+export const cannotTrim = (editor: Editor) =>
+  trimTarget(editor.getState()) ? null : "Move the playhead over a clip to trim it.";
+
+export function trimToPlayhead(editor: Editor, edge: "start" | "end") {
+  const { doc, commit, say } = editor.getState();
+  const toMs = playheadFrame(doc);
+  const target = trimTarget(editor.getState());
+  if (!target) return say(cannotTrim(editor)!);
   const trim = trimClip(doc, { clipId: target.id, edge, toMs, closeGaps: closeGaps() });
   if (!trim?.ops.length) return explainLocked(editor);
   const start = findClip(doc, target.id)!.clip.startMs;
@@ -128,18 +149,22 @@ function firstSelected(editor: Editor) {
 
 /** Moves the selection by a time, or one place along the main track. */
 export function nudge(editor: Editor, shiftMs: number) {
+  const by = nudgeBy(editor, shiftMs);
+  if (by) moveBy(editor, firstSelected(editor)!, by);
+}
+
+/** How far a nudge goes. 0 when there is nowhere to go. */
+export function nudgeBy(editor: Editor, shiftMs: number): number {
   const found = firstSelected(editor);
-  if (!found) return;
+  if (!found) return 0;
   const { clip, track } = found;
-  let by = Math.round(shiftMs);
   if (track.role === "main" && closeGaps()) {
     const { selection } = editor.getState();
     const others = track.clips.filter((c) => !selection.includes(c.id) || c === clip);
     const next = others[others.indexOf(clip) + Math.sign(shiftMs)];
-    if (!next) return;
-    by = Math.sign(shiftMs) * next.durationMs;
+    return next ? Math.sign(shiftMs) * next.durationMs : 0;
   }
-  moveBy(editor, found, by);
+  return Math.max(Math.round(shiftMs), -clip.startMs);
 }
 
 function moveBy(editor: Editor, { clip, track }: { clip: Clip; track: Track }, shiftMs: number) {
@@ -159,19 +184,26 @@ export function moveToPlayhead(editor: Editor) {
   if (found) moveBy(editor, found, playheadFrame(editor.getState().doc) - found.clip.startMs);
 }
 
-/** Moves the selection to the next track up or down that can hold it. */
-export function changeTrack(editor: Editor, direction: 1 | -1) {
-  const { doc, selection, commit } = editor.getState();
+/** The track above or below the clip that was picked first, if it can hold the clip. */
+export function trackBeside(editor: Editor, direction: 1 | -1): Track | null {
+  const { doc, selection } = editor.getState();
   const found = selection[0] ? findClip(doc, selection[0]) : null;
-  if (!found) return;
+  if (!found) return null;
   const from = doc.tracks.indexOf(found.track);
   // Later visual tracks are drawn higher up; later sound tracks lower down.
   const step = found.track.kind === "visual" ? -direction : direction;
   const target = doc.tracks[from + step];
+  return target && accepts(target, found.clip.type) ? target : null;
+}
+
+/** Moves the selection to the next track up or down. */
+export function changeTrack(editor: Editor, direction: 1 | -1) {
+  const { doc, selection, commit } = editor.getState();
+  const target = trackBeside(editor, direction);
   if (!target) return;
   const ops = moveClips(doc, {
     ids: selection,
-    grabbed: found.clip.id,
+    grabbed: selection[0]!,
     trackId: target.id,
     shiftMs: 0,
     closeGaps: closeGaps(),
@@ -212,16 +244,23 @@ export function detach(editor: Editor, clipId: string) {
   commit("Detach audio", detachAudio(doc, clipId));
 }
 
+export function cannotMark(editor: Editor) {
+  const { doc } = editor.getState();
+  const atMs = playheadFrame(doc);
+  return doc.markers.some((m) => m.atMs === atMs) ? "There is already a marker here." : null;
+}
+
 export function addMarker(editor: Editor) {
   const { doc, commit, say } = editor.getState();
+  const why = cannotMark(editor);
+  if (why) return say(why);
   const atMs = playheadFrame(doc);
-  if (doc.markers.some((m) => m.atMs === atMs)) return say("There is already a marker here.");
   const marker = { id: newId("mrk"), atMs, name: `Marker ${doc.markers.length + 1}` };
   commit("Add marker", [{ type: "markers.set", markers: [...doc.markers, marker] }]);
 }
 
-/** Jumps to the nearest edge of a main clip or a marker. */
-export function jumpToCut(editor: Editor, direction: 1 | -1) {
+/** The nearest edge of a main clip, or marker, before or after the playhead. */
+export function nextCut(editor: Editor, direction: 1 | -1): number | null {
   const { doc } = editor.getState();
   const now = playback.getState().timeMs;
   const tracks = doc.tracks.filter((t) => t.role === "main" && t.clips.length);
@@ -229,14 +268,21 @@ export function jumpToCut(editor: Editor, direction: 1 | -1) {
     .flatMap((t) => t.clips.flatMap((c) => [c.startMs, clipEnd(c)]))
     .concat(0, ...doc.markers.map((m) => m.atMs));
   const ahead = cuts.filter((c) => (direction > 0 ? c > now + 1 : c < now - 1));
-  if (ahead.length)
-    playback.getState().seek(direction > 0 ? Math.min(...ahead) : Math.max(...ahead));
+  if (!ahead.length) return null;
+  return direction > 0 ? Math.min(...ahead) : Math.max(...ahead);
 }
 
+export function jumpToCut(editor: Editor, direction: 1 | -1) {
+  const cut = nextCut(editor, direction);
+  if (cut !== null) playback.getState().seek(cut);
+}
+
+export const whyLocked = (track: Track) =>
+  `${track.name} is locked. Unlock it to change its clips.`;
+
 function explainLocked(editor: Editor) {
-  const { doc, selection, say } = editor.getState();
-  const locked = selection.map((id) => findClip(doc, id)?.track).find((t) => t?.locked);
-  if (locked) say(`${locked.name} is locked. Unlock it to change its clips.`);
+  const locked = chosen(editor).find((c) => c.track.locked);
+  if (locked) editor.getState().say(whyLocked(locked.track));
 }
 
 export const closesGaps = closeGaps;

@@ -1,17 +1,89 @@
 import { useEffect, useRef } from "react";
+import { create } from "zustand";
 
-export interface Shortcut {
-  combo: string;
+/** Something a person can do. Its key, menu entry, tooltip, and place in Ctrl+K all come from here. */
+export interface Action {
   label: string;
+  /** Its heading in the lists. */
   group: string;
+  /** Such as "mod+z". The first one is shown in menus and tooltips. */
+  keys?: string[];
   run(event: KeyboardEvent): void;
+  /** Why it cannot run now, in words that say what to do. */
+  blocked?(): string | false | null;
+  /** For things that are on or off, or one of several. */
+  checked?(): boolean;
+  /** Its name inside a menu that already says the rest. */
+  short?: string;
+  /** Shown at the right in Ctrl+K, such as a time. */
+  detail?: string;
+  /** For things that remove something. */
+  danger?: boolean;
+  /** Its keys also work in a text field. */
+  whileTyping?: boolean;
 }
 
-const active = new Set<Shortcut>();
-export const listShortcuts = () => [...active];
+type Ref<T> = { readonly current: T };
+const active = new Set<Ref<Action[]>>();
+const finders = new Set<Ref<() => Action[]>>();
+/** `version` changes when a finder has something new. */
+export const useCommandMenu = create(() => ({ open: false, version: 0 }));
+
+/** The newest component comes first. An action registered once for each key is listed once. */
+export function listActions(): Action[] {
+  const all = new Map<string, Action>();
+  for (const action of [...active].reverse().flatMap((list) => list.current)) {
+    const id = `${action.group}/${action.label}`;
+    const same = all.get(id);
+    if (!same) all.set(id, action);
+    else if (action.keys) {
+      const keys = [...new Set([...(same.keys ?? []), ...action.keys])];
+      all.set(id, { ...same, label: same.label, keys });
+    }
+  }
+  return [...all.values()];
+}
+export const findActions = () => [...finders].map((find) => find.current());
+
+export const perform = (action: Action) => action.run(new KeyboardEvent("keydown"));
+
+/** What an `IconButton` needs to be this action. */
+export const asButton = (action: Action) => ({
+  label: action.label,
+  shortcut: action.keys?.[0],
+  onClick: () => perform(action),
+});
 
 /**
- * Registers a key while the component is on screen: `useShortcut("mod+z", "Undo", undo)`.
+ * Adds actions to Ctrl+K and the shortcut sheet, and turns on their keys, while the component is on
+ * screen: `useActions([{ label: "Upload media", group: "Library", run: choose }])`.
+ */
+export function useActions(actions: Action[], enabled = true) {
+  const latest = useRef(actions);
+  latest.current = actions;
+  useEffect(() => {
+    if (!enabled) return;
+    active.add(latest);
+    return () => void active.delete(latest);
+  }, [enabled]);
+}
+
+/**
+ * Things to find in Ctrl+K by name, such as media. Built when the menu opens, and again when one of
+ * `changes` is another value than before.
+ */
+export function useFinder(find: () => Action[], ...changes: unknown[]) {
+  const latest = useRef(find);
+  latest.current = find;
+  useEffect(() => {
+    finders.add(latest);
+    return () => void finders.delete(latest);
+  }, []);
+  useEffect(() => useCommandMenu.setState((s) => ({ version: s.version + 1 })), changes);
+}
+
+/**
+ * One action with a key: `useShortcut("mod+z", "Undo", undo)`.
  * `mod` is Command on a Mac and Ctrl elsewhere. Other names: shift, alt, space, enter, escape,
  * delete, backspace, tab, home, end, left, right, up, down, f1 to f12, or the character itself.
  *
@@ -25,14 +97,7 @@ export function useShortcut(
   run: (event: KeyboardEvent) => void,
   { group = "Editor", enabled = true }: { group?: string; enabled?: boolean } = {},
 ) {
-  const latest = useRef(run);
-  latest.current = run;
-  useEffect(() => {
-    if (!enabled) return;
-    const shortcut = { combo, label, group, run: (e: KeyboardEvent) => latest.current(e) };
-    active.add(shortcut);
-    return () => void active.delete(shortcut);
-  }, [combo, label, group, enabled]);
+  useActions([{ label, group, keys: [combo], run }], enabled);
 }
 
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
@@ -76,15 +141,19 @@ export function listenForShortcuts(): () => void {
     if (event.key === "Tab") usingKeyboard = true;
     if (event.defaultPrevented || event.isComposing) return;
     const target = event.target instanceof Element ? event.target : null;
-    if (target?.closest(`${TYPING}, [role=menu], [role=listbox], [role=separator]`)) return;
+    if (target?.closest("[role=menu], [role=listbox], [role=separator]")) return;
+    const typing = target?.closest(TYPING);
     if (document.querySelector("[data-modal]")) return;
     if (target?.closest("[role=dialog]") && !event.ctrlKey && !event.metaKey) return;
     const presses = event.key === " " || event.key === "Enter";
     if (presses && usingKeyboard && target?.closest("button, a, summary, [role=button]")) return;
-    const shortcut = [...active].reverse().find((s) => matches(s.combo, event));
-    if (!shortcut) return;
+    const action = [...active]
+      .reverse()
+      .flatMap((list) => list.current)
+      .find((a) => (a.whileTyping || !typing) && a.keys?.some((key) => matches(key, event)));
+    if (!action) return;
     event.preventDefault();
-    shortcut.run(event);
+    action.run(event);
   };
   window.addEventListener("pointerdown", onPointer, true);
   window.addEventListener("keydown", onKey);

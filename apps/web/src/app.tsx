@@ -8,6 +8,7 @@ import { ProjectsPage } from "./pages/projects.tsx";
 import { SignInAgain, SignInPage } from "./pages/sign-in.tsx";
 import { Boundary } from "./ui/boundary.tsx";
 import { Button } from "./ui/button.tsx";
+import { CommandMenu } from "./ui/command-menu.tsx";
 import { EmptyState } from "./ui/empty-state.tsx";
 import { Shortcuts } from "./ui/shortcut-list.tsx";
 import { Toasts } from "./ui/toast.tsx";
@@ -23,6 +24,7 @@ export function App() {
           <Pages />
         </Suspense>
       </Boundary>
+      <CommandMenu />
       <Shortcuts />
       <Toasts />
     </TooltipProvider>

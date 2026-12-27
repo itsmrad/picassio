@@ -1,48 +1,45 @@
 import { ChevronDown, ChevronLeft, Redo2, Undo2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useEditor } from "../editor/store.ts";
 import { ExportButton } from "../export/export-button.tsx";
 import { api, read } from "../lib/api.ts";
-import { setTheme, type Theme, useTheme } from "../lib/theme.ts";
+import { themeActions, useTheme } from "../lib/theme.ts";
+import { findAction } from "../ui/command-menu.tsx";
 import { cx } from "../ui/cx.ts";
 import { IconButton } from "../ui/icon-button.tsx";
-import { Menu, type MenuEntry } from "../ui/menu.tsx";
-import { useShortcut } from "../ui/shortcuts.ts";
+import { Menu, menuItem } from "../ui/menu.tsx";
+import { type Action, asButton, useActions } from "../ui/shortcuts.ts";
 import { toast } from "../ui/toast.tsx";
+import { useProjectFinder } from "./project-finder.ts";
 import { useLeave } from "./use-leave.ts";
 
-const THEMES: { value: Theme; label: string }[] = [
-  { value: "dark", label: "Dark" },
-  { value: "light", label: "Light" },
-  { value: "system", label: "Same as my computer" },
-];
-
-export function TopBar({ view = [] }: { view?: MenuEntry[] }) {
+export function TopBar({ view = [] }: { view?: Action[] }) {
   const leave = useLeave();
-  const theme = useTheme((s) => s.theme);
   const undo = useEditor((s) => s.undo);
   const redo = useEditor((s) => s.redo);
-  useShortcut("mod+z", "Undo", () => void undo());
-  useShortcut("mod+shift+z", "Redo", () => void redo());
+  // The menu shows which theme is on.
+  useTheme((s) => s.theme);
+  const projects = { label: "All projects", group: "Editor", run: () => leave() };
+  const back = { label: "Undo", group: "Editor", keys: ["mod+z"], run: () => void undo() };
+  const again = { label: "Redo", group: "Editor", keys: ["mod+shift+z"], run: () => void redo() };
+  useActions([back, again, projects]);
+  useProjectFinder(
+    leave,
+    useEditor((s) => s.projectId),
+  );
 
   return (
     <header className="flex min-h-11 shrink-0 flex-wrap items-center gap-1 bg-bg-1 pr-3 pl-2 max-md:gap-0 max-md:px-0">
-      <IconButton label="All projects" onClick={leave}>
+      <IconButton {...asButton(projects)}>
         <ChevronLeft />
       </IconButton>
       <ProjectName />
       <Menu
         items={[
-          ...view,
-          view.length > 0 && "separator",
-          {
-            label: "Theme",
-            items: THEMES.map(({ value, label }) => ({
-              label,
-              checked: theme === value,
-              onSelect: () => setTheme(value),
-            })),
-          },
+          menuItem(findAction),
+          ...view.map(menuItem),
+          "separator",
+          { label: "Theme", items: themeActions.map(menuItem) },
         ]}
       >
         <button
@@ -55,10 +52,10 @@ export function TopBar({ view = [] }: { view?: MenuEntry[] }) {
       </Menu>
       <SaveState />
       <span aria-hidden className="mx-2 h-4 w-px bg-bg-3" />
-      <IconButton label="Undo" shortcut="mod+z" onClick={() => undo()}>
+      <IconButton {...asButton(back)}>
         <Undo2 />
       </IconButton>
-      <IconButton label="Redo" shortcut="mod+shift+z" onClick={() => redo()}>
+      <IconButton {...asButton(again)}>
         <Redo2 />
       </IconButton>
       <span className="flex-1" />
@@ -98,6 +95,8 @@ function ProjectName() {
   const name = useEditor((s) => s.name);
   const setName = useEditor((s) => s.setName);
   const [typed, setTyped] = useState<string | null>(null);
+  const field = useRef<HTMLInputElement>(null);
+  useActions([{ label: "Rename the project", group: "Editor", run: () => field.current?.focus() }]);
   useEffect(() => {
     document.title = `${name} - Picassio`;
     return () => {
@@ -119,6 +118,7 @@ function ProjectName() {
   };
   return (
     <input
+      ref={field}
       aria-label="Project name"
       maxLength={200}
       value={typed ?? name}

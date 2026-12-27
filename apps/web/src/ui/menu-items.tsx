@@ -2,13 +2,13 @@ import { Check, ChevronRight } from "lucide-react";
 import type { ContextMenu, DropdownMenu } from "radix-ui";
 import type { ReactNode } from "react";
 import { cx, floating } from "./cx.ts";
-import { showShortcut } from "./shortcuts.ts";
+import { type Action, perform, showShortcut } from "./shortcuts.ts";
 
 export type MenuItem =
   | {
       label: string;
       icon?: ReactNode;
-      /** Shown at the right. Register it with `useShortcut`. */
+      /** Shown at the right. For something that is also an `Action`, use `menuItem`. */
       shortcut?: string;
       onSelect?(): void;
       disabled?: boolean;
@@ -21,6 +21,15 @@ export type MenuItem =
     }
   | { heading: string };
 export type MenuEntry = MenuItem | "separator" | false | null | undefined;
+
+export const menuItem = (action: Action): MenuItem => ({
+  label: action.short ?? action.label,
+  shortcut: action.keys?.[0],
+  onSelect: () => perform(action),
+  disabled: !!action.blocked?.(),
+  danger: action.danger,
+  ...(action.checked && { checked: action.checked() }),
+});
 
 /** Both kinds of menu have the same parts. */
 type Parts = typeof DropdownMenu | typeof ContextMenu;

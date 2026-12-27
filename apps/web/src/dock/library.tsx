@@ -9,6 +9,7 @@ import { Button } from "../ui/button.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
 import { Input } from "../ui/input.tsx";
 import { type Option, Select } from "../ui/select.tsx";
+import { useActions, useFinder } from "../ui/shortcuts.ts";
 import { AssetCard } from "./asset-card.tsx";
 import { type Asset, applyAssetEvent, refOf, useAssets } from "./assets.ts";
 import { placeAsset } from "./place.ts";
@@ -33,6 +34,20 @@ export function useLibrary(projectId: string) {
   const editor = useEditorStore();
   const { data } = useAssets(projectId);
   const resumed = useRef(false);
+  const add = useAddToTimeline();
+  useFinder(
+    () =>
+      (data ?? []).map((asset) => ({
+        label: asset.name,
+        group: "Add to the timeline",
+        run: () => add(asset),
+        blocked: () =>
+          asset.status === "failed"
+            ? "This file could not be used. Upload it again."
+            : asset.status !== "ready" && "Wait until it is uploaded and prepared.",
+      })),
+    data,
+  );
 
   useEffect(
     () =>
@@ -118,6 +133,7 @@ export function Library() {
   const shown = assets?.filter(
     (a) => (kind === "any" || a.kind === kind) && matches(a, search.trim()),
   );
+  useActions([{ label: "Upload media", group: "Library", run: () => picker.current?.click() }]);
   const filtered = kind !== "any" || search.trim() !== "";
 
   return (

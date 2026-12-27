@@ -7,30 +7,26 @@ import {
   Trash2,
   UnfoldHorizontal,
 } from "lucide-react";
-import type { ReactNode } from "react";
+import { type ReactNode, useMemo } from "react";
 import { playback } from "../editor/playback.ts";
 import { useEditor, useEditorStore } from "../editor/store.ts";
 import { Button } from "../ui/button.tsx";
 import { IconButton } from "../ui/icon-button.tsx";
+import { type Action, asButton, perform } from "../ui/shortcuts.ts";
 import { Slider } from "../ui/slider.tsx";
 import { Tooltip } from "../ui/tooltip.tsx";
-import * as act from "./commands.ts";
-import { useView, view, zoomRange, zoomTo, zoomToFit } from "./view.ts";
+import { timelineActions } from "./actions.ts";
+import { useView, zoomRange, zoomTo } from "./view.ts";
 
-function Toggle(props: {
-  on: boolean;
-  hint: string;
-  shortcut: string;
-  onClick(): void;
-  children: ReactNode;
-}) {
+function Toggle(props: { on: boolean; hint: string; action: Action; children: ReactNode }) {
+  const { shortcut, onClick } = asButton(props.action);
   return (
-    <Tooltip label={props.hint} shortcut={props.shortcut}>
+    <Tooltip label={props.hint} shortcut={shortcut}>
       <Button
         look="quiet"
         size="md"
         aria-pressed={props.on}
-        onClick={props.onClick}
+        onClick={onClick}
         className="px-2! text-sm! aria-pressed:bg-bg-3 aria-pressed:text-text-1 [&_svg]:size-3.5!"
       >
         {props.children}
@@ -43,6 +39,7 @@ const STEPS = 100;
 
 export function Toolbar() {
   const editor = useEditorStore();
+  const actions = useMemo(() => timelineActions(editor), [editor]);
   const doc = useEditor((s) => s.doc);
   const some = useEditor((s) => s.selection.length > 0);
   const snapping = useView((s) => s.snapping);
@@ -59,39 +56,32 @@ export function Toolbar() {
       aria-label="Timeline"
       className="flex h-9 shrink-0 items-center gap-0.5 bg-bg-1 px-2"
     >
-      <IconButton label="Split at playhead" shortcut="s" onClick={() => act.split(editor)}>
+      <IconButton {...asButton(actions.split)}>
         <SquareSplitHorizontal />
       </IconButton>
-      <IconButton
-        label="Delete"
-        shortcut="delete"
-        disabled={!some}
-        onClick={() => act.remove(editor)}
-      >
+      <IconButton {...asButton(actions.remove)} disabled={!some}>
         <Trash2 />
       </IconButton>
-      <IconButton label="Add marker" shortcut="m" onClick={() => act.addMarker(editor)}>
+      <IconButton {...asButton(actions.marker)}>
         <BookmarkPlus />
       </IconButton>
       <span className="mx-1 h-4 w-px bg-line" />
       <Toggle
         on={snapping}
         hint="Edges stick to the playhead, clips, and markers. Hold Alt while dragging to turn off."
-        shortcut="n"
-        onClick={() => view.setState({ snapping: !snapping })}
+        action={actions.snapping}
       >
         <Magnet aria-hidden /> Snap
       </Toggle>
       <Toggle
         on={closeGaps}
         hint="Main clips stay together: deleting or trimming moves what follows."
-        shortcut="p"
-        onClick={() => view.setState({ closeGaps: !closeGaps })}
+        action={actions.closeGaps}
       >
         <UnfoldHorizontal aria-hidden /> Close gaps
       </Toggle>
       <span className="flex-1" />
-      <IconButton label="Zoom out" shortcut="-" onClick={() => zoom(pxPerMs / 1.4)}>
+      <IconButton {...asButton(actions.zoomOut)}>
         <Minus />
       </IconButton>
       <Slider
@@ -101,11 +91,11 @@ export function Toolbar() {
         onDrag={(step) => step !== null && zoom(least * (most / least) ** (step / STEPS))}
         onChange={(step) => zoom(least * (most / least) ** (step / STEPS))}
       />
-      <IconButton label="Zoom in" shortcut="=" onClick={() => zoom(pxPerMs * 1.4)}>
+      <IconButton {...asButton(actions.zoomIn)}>
         <Plus />
       </IconButton>
-      <Tooltip label="Show the whole video" shortcut="shift+z">
-        <Button look="quiet" onClick={() => zoomToFit(doc)}>
+      <Tooltip label={actions.fit.label} shortcut={actions.fit.keys?.[0]}>
+        <Button look="quiet" onClick={() => perform(actions.fit)}>
           Fit
         </Button>
       </Tooltip>
