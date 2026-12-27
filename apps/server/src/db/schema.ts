@@ -573,6 +573,42 @@ export const usage = pgTable(
   ],
 );
 
+/** Keys people saved for AI providers. Only `lastFour` is ever shown. */
+export const providerKeys = pgTable(
+  "provider_keys",
+  {
+    ownerId,
+    provider: text("provider").notNull(),
+    /** Encrypted, and only readable for this owner and provider. See ai/seal.ts. */
+    sealedKey: text("sealed_key").notNull(),
+    lastFour: text("last_four").notNull(),
+    /** For a service of the user's own choice: where it is and what it offers. */
+    baseUrl: text("base_url"),
+    models: jsonb("models").$type<CustomModel[]>(),
+    /** When the provider last accepted the key. */
+    checkedAt: time("checked_at"),
+    createdAt,
+    updatedAt,
+  },
+  (t) => [primaryKey({ columns: [t.ownerId, t.provider] })],
+);
+export interface CustomModel {
+  name: string;
+  contextTokens?: number;
+  /** Dollars per million tokens. Missing: counted as free. */
+  inputUsd?: number;
+  outputUsd?: number;
+}
+
+export const aiSettings = pgTable("ai_settings", {
+  // Its own column: `primaryKey()` on the shared one would change every table that uses it.
+  ownerId: text("owner_id")
+    .primaryKey()
+    .references(() => user.id, { onDelete: "cascade" }),
+  /** Language models to try, in this order, when the chosen one cannot answer. */
+  fallbacks: jsonb("fallbacks").$type<string[]>().notNull().default([]),
+});
+
 /** What browsers are told. Kept for a day so a reconnecting browser can catch up. */
 export const events = pgTable(
   "events",
