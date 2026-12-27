@@ -125,7 +125,7 @@ export function pictureEncoder(
   // A GIF is made from this in a second step, so it keeps full colour until then.
   const [pixels, crf] =
     settings.format === "gif" ? ["yuv444p", "8"] : ["yuv420p", CRF.h264[settings.quality]];
-  // At 8K this saves 1.4 GB for each thread, and a third of the time, for a file of the same size.
+  // At 8K this saves a third of the memory and time of the encoder, for a file of the same size.
   const lean = isHuge(size) ? ["-bf", "0", "-refs", "1"] : [];
   return ["-vf", `${colours},format=${pixels}`, "-c:v", "libx264", ...common, ...lean].concat(
     ["-preset", settings.quality === "high" ? "medium" : "veryfast", "-crf", crf],

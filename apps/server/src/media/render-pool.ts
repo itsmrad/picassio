@@ -9,9 +9,9 @@ import type { FromWorker, Part, RenderWork } from "./render-worker.ts";
 /** Each thread also keeps a decoder and an encoder busy, so there are fewer threads than cores. */
 export const mostThreads = () => Math.min(6, Math.max(1, Math.floor(availableParallelism() / 3)));
 
-/** Measured, with its decoder and encoder: 0.7 GB for a thread at 1080p, 2.3 GB at 4K, 4.3 GB at 8K. */
+/** Measured, with its decoder and encoder: 0.7 GB for a thread at 1080p, 2.3 GB at 4K, 5.1 GB at 8K. */
 const THREAD_BYTES = 200_000_000;
-const pixelBytes = (size: Size) => (isHuge(size) ? 125 : 250);
+const pixelBytes = (size: Size) => (isHuge(size) ? 150 : 250);
 
 export class NoMemory extends Error {
   override message =
