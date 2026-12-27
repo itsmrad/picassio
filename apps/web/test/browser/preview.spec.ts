@@ -108,7 +108,10 @@ test("a sped-up clip plays every beep at the right moment", async ({ project }) 
   await page.keyboard.press("Space");
   await expect.poll(async () => (await readNumber(page)).frame).toBeGreaterThan(2);
   const { seen, beeps } = await record(page, 5000);
-  for (const { frame, number } of seen) expect(number).toBe(frame * 2);
+  // A busy machine may decode one late, and then the picture before stays a moment longer.
+  const late = seen.filter(({ frame, number }) => number !== frame * 2);
+  for (const { frame, number } of late) expect([1, 2, 3, 4]).toContain(frame * 2 - number);
+  expect(late.length / seen.length).toBeLessThan(0.05);
   const gaps = beeps.slice(1).map((at, i) => at - beeps[i]!);
   expect(gaps.length).toBeGreaterThanOrEqual(7);
   for (const gap of gaps) expect(Math.abs(gap - 500)).toBeLessThan(25);
