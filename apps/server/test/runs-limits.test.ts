@@ -227,7 +227,7 @@ test("steps cannot add steps for ever", async () => {
 
 test("money that a dead worker held is freed, or counted when the call was sent", async () => {
   const { database, spending } = server.services;
-  const { opened } = gate();
+  const { opened, open } = gate();
   doing.set("a", async (ctx) => {
     if (times("one") > 1) return undefined;
     const call = { provider: "test", model: "m", paidBy: "user" } as const;
@@ -247,6 +247,27 @@ test("money that a dead worker held is freed, or counted when the call was sent"
     .where(eq(jobRows.id, (await state(id)).tasks[0].jobId));
   expect((await reach(id, "succeeded")).spentUsd).toBe(2);
   expect((await usageOf(id)).map((u) => [u.purpose, u.status])).toEqual([["sent", "unknown"]]);
+  open();
+});
+
+test("a step of a stopped run cannot pay, even when the server dies before it is told", async () => {
+  const { jobs } = server.services;
+  const { opened, open } = gate();
+  const errors: string[] = [];
+  doing.set("a", async (ctx) => {
+    calls.push("ready");
+    await opened;
+    await pay(ctx, 1).catch((error) => errors.push(error.code));
+    return undefined;
+  });
+  const { id } = await create([step("one")]);
+  await until(async () => times("ready") === 1);
+  const cancel = vi.spyOn(jobs, "cancel").mockRejectedValue(new Error("The server died."));
+  await ana("POST", `/api/runs/${id}/cancel`);
+  cancel.mockRestore();
+  open();
+  await until(async () => errors.length === 1);
+  expect(errors).toEqual(["stopped"]);
 });
 
 test("cancelling frees or counts the money too, and says so when it is missed", async () => {
