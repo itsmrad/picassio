@@ -292,3 +292,11 @@ test.runIf(process.env.LIVE_AI)("records what a real answer cost", async () => {
   expect(row.costUsd).toBeGreaterThan(0);
   expect(row.costUsd).toBeLessThan(0.001);
 });
+
+test("a letter of another script counts as a whole token", () => {
+  const tokens = (text: string) =>
+    estimateTokens({ prompt: [{ role: "system", content: text }], tools: [] });
+  const added = (letter: string) => tokens(letter.repeat(3000)) - tokens("");
+  expect(added("a")).toBe(1000);
+  expect(added("क")).toBe(3000);
+});
