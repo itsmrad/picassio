@@ -1,0 +1,199 @@
+import type { AddressInfo } from "node:net";
+import { serve } from "@hono/node-server";
+import { eq } from "drizzle-orm";
+import { afterAll, beforeAll, expect, test, vi } from "vitest";
+import { clientAddress } from "../src/access/address.ts";
+import { actAs } from "../src/access/current.ts";
+import { requireScope } from "../src/access/scope.ts";
+import { apiKeys } from "../src/db/schema.ts";
+import { testServer, until } from "./helpers.ts";
+
+type Server = Awaited<ReturnType<typeof testServer>>;
+let server: Server;
+let ana: Awaited<ReturnType<Server["signUp"]>>;
+beforeAll(async () => {
+  server = await testServer();
+  ana = await server.signUp("ana");
+}, 60_000);
+afterAll(() => server.close());
+
+const makeKey = async (input: Record<string, unknown>) =>
+  (await ana("POST", "/api/api-keys", { name: "test", ...input })).body as {
+    id: string;
+    key: string;
+  };
+const send = (key: string, method: string, path: string, body: string, type = "application/json") =>
+  server.app.request(path, {
+    method,
+    headers: { authorization: `Bearer ${key}`, "content-type": type },
+    body,
+  });
+const makeProject = async () => (await ana("POST", "/api/projects", { name: "p" })).body.id;
+
+test("work queued before a key expired cannot spend after it", async () => {
+  const { id } = await makeKey({ scopes: ["generate"] });
+  const { database, spending } = server.services;
+  const past = new Date(Date.now() - 1000);
+  await database.db.update(apiKeys).set({ expiresAt: past }).where(eq(apiKeys.id, id));
+  const call = { provider: "test", model: "m", paidBy: "user", maxUsd: 1 } as const;
+  await expect(
+    actAs(id, () => spending.reserve({ ownerId: ana.userId, purpose: "test" }, call)),
+  ).rejects.toMatchObject({ code: "expired_key" });
+});
+
+test("the scope is checked before the body is read, and bodies cannot name endless things", async () => {
+  const projectId = await makeProject();
+  const reader = await makeKey({ scopes: ["read"], projectId });
+  const path = `/api/projects/${projectId}/commits`;
+  const unread = await send(reader.key, "POST", path, "{not json");
+  expect([unread.status, (await unread.json()).error.code]).toEqual([403, "missing_scope"]);
+
+  const editor = await makeKey({ scopes: ["edit"], projectId });
+  const ids = Array.from({ length: 5001 }, (_, i) => `ast_${i}`);
+  const many = await send(editor.key, "POST", path, JSON.stringify({ ids }));
+  expect([many.status, (await many.json()).error.code]).toEqual([413, "too_many_ids"]);
+  const deep = await send(editor.key, "POST", path, "[".repeat(200_000) + "]".repeat(200_000));
+  expect(deep.status).toBe(400);
+});
+
+test("a body of millions of numbers is searched for ids quickly", () => {
+  const { access } = server.services;
+  const ones = Array(4_800_000).fill(1);
+  const before = process.cpuUsage();
+  expect([...access.idsIn({ x: ones, y: [[{ ast_1: ["prj_2", 3, null] }]] })].sort()).toEqual([
+    "ast_1",
+    "prj_2",
+  ]);
+  const { user, system } = process.cpuUsage(before);
+  expect((user + system) / 1e6).toBeLessThan(1);
+});
+
+test("an upload part may say it is JSON, and only uploads skip the size limit", async () => {
+  const projectId = await makeProject();
+  const { key } = await makeKey({ scopes: ["edit"], projectId });
+  const file = { name: "a.mp4", mime: "video/mp4", sizeBytes: 4, projectId };
+  const { id } = (await ana("POST", "/api/assets", file)).body.asset;
+  const part = await send(key, "PUT", `/api/assets/${id}/upload?offset=0`, "1234");
+  expect([part.status, await part.json()]).toEqual([200, { received: 4 }]);
+  const big = JSON.stringify({ name: "x".repeat(11 * 1024 * 1024) });
+  expect((await send(key, "PATCH", "/api/assets/upload", big)).status).toBe(413);
+});
+
+test("a scope on a broader route does not open the route that answers", async () => {
+  const other = await testServer();
+  other.app
+    .get("/api/things/secret", (c) => c.text("secret"))
+    .get("/api/things/:id", requireScope("read"), (c) => c.text("thing"));
+  const eve = await other.signUp("eve");
+  const { key } = (await eve("POST", "/api/api-keys", { name: "k", scopes: ["read"] })).body;
+  const get = async (path: string) =>
+    (await other.app.request(path, { headers: { authorization: `Bearer ${key}` } })).status;
+  expect([await get("/api/things/1"), await get("/api/things/secret")]).toEqual([200, 403]);
+  await other.close();
+});
+
+test("an event stream ends without the revoke message, and stops listening", async () => {
+  const { events, database } = server.services;
+  const listeners = (events as unknown as { listeners: Set<unknown> }).listeners;
+  const before = listeners.size;
+  const { id, key } = await makeKey({ scopes: ["read"] });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  try {
+    const stream = await server.app.request("/api/events", {
+      headers: { authorization: `Bearer ${key}` },
+    });
+    const text = stream.text();
+    await vi.waitUntil(() => listeners.size > before);
+    await database.db.update(apiKeys).set({ revokedAt: new Date() }).where(eq(apiKeys.id, id));
+    await vi.advanceTimersByTimeAsync(16_000);
+    await text;
+    await vi.waitUntil(() => listeners.size === before);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a busy event stream ends when its key expires", async () => {
+  const { events } = server.services;
+  const { key } = await makeKey({
+    scopes: ["read"],
+    expiresAt: new Date(Date.now() + 5000).toISOString(),
+  });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  try {
+    const stream = await server.app.request("/api/events", {
+      headers: { authorization: `Bearer ${key}` },
+    });
+    const reader = stream.body!.pipeThrough(new TextDecoderStream()).getReader();
+    await reader.read();
+    vi.setSystemTime(Date.now() + 6000);
+    await events.publish({ ownerId: ana.userId, projectId: null, type: "late", data: {} });
+    expect((await reader.read()).done).toBe(true);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("undo, redo, and restore by a key are written down as an agent's", async () => {
+  const id = await makeProject();
+  const { key } = await makeKey({ scopes: ["edit"] });
+  const louder = { label: "Louder", ops: [{ type: "project.update", masterGainDb: 3 }] };
+  const version = (await ana("POST", `/api/projects/${id}/versions`, { name: "v" })).body;
+  await ana("POST", `/api/projects/${id}/commits`, louder);
+  for (const action of ["undo", "redo", `versions/${version.id}/restore`]) {
+    expect((await send(key, "POST", `/api/projects/${id}/${action}`, "{}")).status).toBe(200);
+  }
+  const history = (await ana("GET", `/api/projects/${id}/history`)).body;
+  const authors = history.map((r: { author: string }) => r.author);
+  expect(authors).toEqual(["agent", "agent", "agent", "user"]);
+});
+
+test("a proxy range without its size is refused, not read as everyone", () => {
+  for (const wrong of ["10.0.0.0/", "10.0.0.0/x", "proxy"]) {
+    expect(() => clientAddress(wrong), wrong).toThrow("TRUSTED_PROXY");
+  }
+  clientAddress("10.0.0.0/8, 127.0.0.1,::1/128");
+});
+
+test("empty ids and parts of a cent are refused, not failed on or rounded", async () => {
+  const scopes = ["read"];
+  const make = async (extra: object) =>
+    (await ana("POST", "/api/api-keys", { name: "k", scopes, ...extra })).status;
+  expect(await make({ projectId: "" })).toBe(400);
+  expect(await make({ name: "a\0b" })).toBe(400);
+  expect(await make({ monthlyLimitUsd: 0.005 })).toBe(400);
+  expect(await make({ monthlyLimitUsd: 0.29 })).toBe(201);
+  const file = { name: "a.mp4", mime: "video/mp4", sizeBytes: 4, projectId: "" };
+  expect((await ana("POST", "/api/assets", file)).status).toBe(400);
+});
+
+test("a made-up forwarded address does not dodge the sign-in limit", async () => {
+  const tries = async (options: Record<string, string>) => {
+    const guarded = await testServer({
+      ...{ NODE_ENV: "production", AUTH_SECRET: "x".repeat(32), ENCRYPTION_KEY: "y".repeat(44) },
+      ...options,
+    });
+    const http = serve({ fetch: guarded.app.fetch, port: 0, hostname: "127.0.0.1" });
+    await until(async () => http.listening);
+    const url = `http://127.0.0.1:${(http.address() as AddressInfo).port}/api/auth/sign-in/email`;
+    const statuses: number[] = [];
+    for (let i = 0; i < 8; i++) {
+      const answer = await fetch(url, {
+        method: "POST",
+        headers: {
+          ...{ "content-type": "application/json", origin: "http://localhost:5173" },
+          "x-forwarded-for": `198.51.100.${i}`,
+          "x-client-address": `198.51.100.${i}`,
+        },
+        body: JSON.stringify({ email: "nobody@example.com", password: "wrong password" }),
+      });
+      statuses.push(answer.status);
+    }
+    http.close();
+    await guarded.close();
+    return statuses.filter((status) => status === 429).length;
+  };
+  expect(await tries({})).toBeGreaterThan(0);
+  // Behind a proxy we were told about, those are eight different people.
+  expect(await tries({ TRUSTED_PROXY: "127.0.0.0/8" })).toBe(0);
+}, 60_000);
