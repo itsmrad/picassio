@@ -13,7 +13,7 @@ const EVERYTHING = "everything";
 const keyOf = (projectId: string | null) => ["assets", projectId ?? EVERYTHING] as const;
 
 // shortcut: the server lists the newest 500 files. Add paging when someone has more.
-/** Media added in one project, or with `null` everything the person has. */
+/** Media added or used in one project, or with `null` everything the person has. */
 export const useAssets = (projectId: string | null) =>
   useQuery({
     queryKey: keyOf(projectId),

@@ -35,6 +35,16 @@ export function useLibrary(projectId: string) {
   const editor = useEditorStore();
   const { data } = useAssets(projectId);
   const resumed = useRef(false);
+  const used = useEditor((s) => Object.keys(s.doc.assets).join());
+  const saved = useEditor((s) => s.status === "saved");
+  const listed = useRef(used);
+
+  // A file from another project belongs to this one's list from the moment that is saved.
+  useEffect(() => {
+    if (!saved || listed.current === used) return;
+    listed.current = used;
+    void queries.invalidateQueries({ queryKey: ["assets", projectId] });
+  }, [saved, used, queries, projectId]);
 
   useEffect(
     () =>
