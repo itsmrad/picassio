@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./icons.json": "./src/icons.json",
     "./*": "./src/*.ts"
   },
   "scripts": {
