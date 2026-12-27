@@ -27,7 +27,7 @@ function fakeServer() {
   return {
     remote,
     failures,
-    start: { id: "prj", name: "Test", doc, revision },
+    start: { id: "prj", ownerId: "usr", name: "Test", doc, revision },
     agent: (ops: OpInput[]) => save(applyOps(doc, ops as never), null).revision,
     doc: () => doc,
   };
