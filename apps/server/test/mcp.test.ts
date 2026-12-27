@@ -161,6 +161,70 @@ test("a key for programs has the same limits as everywhere else", async () => {
   expect((await server.app.request("/mcp", { ...large, body })).status).toBe(413);
 });
 
+test("undo from a program takes back its own edits, and never the user's", async () => {
+  const project = await talk(ana, "pie");
+  const { use } = await connect((await newKey(ana, ["read", "edit"])).key);
+  const at = { project: project.id };
+  await use("cut", { ...at, ...threeSeconds });
+  await server.services.projects.commit({
+    projectId: project.id,
+    ownerId: ana.userId,
+    author: "user",
+    label: "Marker by hand",
+    ops: [Op.parse({ type: "markers.set", markers: [{ id: "mrk_1", atMs: 1000, name: "Hers" }] })],
+  });
+  const undone = await use("undo", { ...at, revision: 3 });
+  expect(undone).toMatchObject({ failed: false });
+  expect(await project.seconds()).toBe(10);
+  const again = await use("undo", { ...at, revision: 4 });
+  expect(again.failed).toBe(true);
+  expect(again.text).toContain("You have no edit left to undo here");
+  const { doc } = await server.services.projects.get(project.id, ana.userId);
+  expect(doc.markers).toMatchObject([{ name: "Hers" }]);
+  const [newest] = await server.services.projects.history(project.id, ana.userId);
+  expect(newest!.label).toBe("Claude Code: Undo: Cut 0:00 to 0:03");
+});
+
+test("a program sends one call at a time, and gets no open streams", async () => {
+  const { key } = await newKey(ana, ["read"]);
+  const send = async (body: unknown) => {
+    const response = await server.app.request("/mcp", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+        authorization: `Bearer ${key}`,
+      },
+      body: JSON.stringify(body),
+    });
+    return { status: response.status, text: await response.text() };
+  };
+  const call = { jsonrpc: "2.0", id: 1, method: "tools/list" };
+  const many = await send([call, call]);
+  expect(many.status).toBe(400);
+  expect(many.text).toContain("one call in each request");
+  const listen = await send({ ...call, method: "subscriptions/listen", params: {} });
+  expect(listen.status).toBe(404);
+  expect(listen.text).toContain("sends no notifications");
+  expect((await send(call)).status).toBe(200);
+});
+
+test("what a program reads and writes is plain about its limits", async () => {
+  const { client, use } = await connect((await newKey(eve, ["read", "edit"])).key);
+  const zero = await use("create_project", { name: "a\0b" });
+  expect(zero).toEqual({
+    failed: true,
+    text: "Text cannot hold the zero character. Leave it out.",
+  });
+  const names = Array.from({ length: 105 }, (_, i) => `Video ${i}`);
+  await Promise.all(names.map((n) => server.services.projects.create(eve.userId, n)));
+  expect((await use("list_projects")).text).toContain("\n... 5 more, changed longer ago.");
+  // These programs have no messages of ours, so nothing may speak of them.
+  for (const { description } of (await client.listTools()).tools) {
+    expect(description).not.toMatch(/\bmessage\b/);
+  }
+});
+
 test("a key that may only read cannot edit", async () => {
   const project = await talk(ana, "tea");
   const { names, use } = await connect((await newKey(ana, ["read"])).key);
@@ -188,6 +252,8 @@ test("a key for one project cannot reach another, whatever it sends", async () =
   const tries: [string, object][] = [
     ["cut", { ...threeSeconds, project: other.id }],
     ["read_project", { project: other.id }],
+    // Not an id at all. Its own project must not be cut instead.
+    ["cut", { ...threeSeconds, project: other.id.replace("prj_", ""), revision: 2 }],
     ["add_media", { file: other.asset.id, how: "end", revision: 2 }],
     ["list_projects", {}],
     ["create_project", { name: "x" }],

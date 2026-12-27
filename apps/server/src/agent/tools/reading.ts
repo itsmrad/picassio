@@ -1,7 +1,7 @@
 import { findWords, phrases } from "@picassio/core";
 import { z } from "zod";
 import { span, Time } from "../time.ts";
-import { projectView, transcriptView } from "../view.ts";
+import { projectView, quoted, transcriptView } from "../view.ts";
 import { defineTool } from "./tool.ts";
 
 /** An hour of quick speech takes two calls. */
@@ -13,6 +13,8 @@ export const readProject = defineTool({
   title: "Looking at the timeline",
   description:
     "The project as it is now: tracks, clips with their short names and times, sound, markers, and files that can be added. You get this at the start of each message, so call it only after edits or to see one time range.",
+  outside:
+    "The project as it is now: tracks, clips with their short names and times, sound, markers, and files that can be added. Call it before the first edit, and again when an edit is refused because the project has changed.",
   input: z.object(part),
   does: "read",
   async run(session, { from, to }) {
@@ -53,7 +55,7 @@ export const readTranscript = defineTool({
         .map((m) => {
           const [first, last] = [m[0]!, m.at(-1)!];
           const line = lines.find((l) => l.words.includes(first));
-          return `[${span(first.startMs, last.endMs)}] in: ${line?.text ?? ""}`;
+          return `[${span(first.startMs, last.endMs)}] in: ${quoted(line?.text ?? "")}`;
         })
         .join("\n"),
     };

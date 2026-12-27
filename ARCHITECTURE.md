@@ -126,7 +126,8 @@ closes. Text arrives as `chat.typing` events; every step is saved and sent as `c
 as Claude Code or Codex. `GET /api/connections` has the setup commands. Every request stands alone, so
 an edit must name the `revision` that the last `read_project` or edit answered with. If the project has
 changed since, the edit is refused until the program reads again. Each edit is its own undo, and the
-history shows the program's name. A key sees only the tools and projects that its scopes allow.
+history shows the program's name. Its `undo` takes back only edits made under that name. A key sees
+only the tools and projects that its scopes allow. One request holds one call, so that limits count.
 
 ## API keys
 

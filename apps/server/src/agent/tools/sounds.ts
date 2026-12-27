@@ -1,4 +1,4 @@
-import { AssetRef, clipEnd, findSound, newId, SOUNDS, soundClips } from "@picassio/core";
+import { AssetRef, clipEnd, findSound, isVisual, newId, SOUNDS, soundClips } from "@picassio/core";
 import { z } from "zod";
 import { Assets } from "../../assets/service.ts";
 import { AppError } from "../../errors.ts";
@@ -6,6 +6,9 @@ import { Draft } from "../draft.ts";
 import { sec, span, Time } from "../time.ts";
 import { quoted } from "../view.ts";
 import { defineTool } from "./tool.ts";
+
+/** The shortest that `seconds` can ask for. */
+const SHORTEST_MS = 50;
 
 const list = (kind: "music" | "effect") =>
   SOUNDS.filter((s) => s.kind === kind)
@@ -30,10 +33,21 @@ export const librarySound = defineTool({
     const isMusic = sound.kind === "music";
     const role = isMusic ? "music" : "sfx";
     const at = input.at === undefined ? 0 : session.at(input.at);
-    const left = session.durationMs - at;
-    const longest = sound.loop && left > 0 ? left : sound.durationMs;
+    // Sound stops with the picture, if there is one yet.
+    const pictureEnd = Math.max(
+      0,
+      ...session.doc.tracks.flatMap((t) => t.clips.filter(isVisual).map(clipEnd)),
+    );
+    const left = pictureEnd ? pictureEnd - at : Number.POSITIVE_INFINITY;
+    if (left < SHORTEST_MS) {
+      throw new AppError(
+        422,
+        "past_end",
+        `The picture ends at ${sec(pictureEnd)}s, so nothing would be heard over it. Start the sound earlier.`,
+      );
+    }
+    const longest = sound.loop && pictureEnd ? left : Math.min(left, sound.durationMs);
     const wanted = input.seconds === undefined ? longest : Math.round(input.seconds * 1000);
-    // Music stops with the picture.
     const lengthMs = Math.min(longest, wanted);
     const pieces = soundClips(sound, lengthMs);
     const last = pieces.at(-1)!;

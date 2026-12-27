@@ -140,5 +140,6 @@ export function transcriptView(
   return lines.join("\n");
 }
 
-const phraseLine = ({ startMs, endMs, text }: Phrase) => `[${span(startMs, endMs)}] ${text}`;
+const phraseLine = ({ startMs, endMs, text }: Phrase) =>
+  `[${span(startMs, endMs)}] ${quoted(text)}`;
 export const signed = (n: number) => (n > 0 ? `+${n}` : String(n));

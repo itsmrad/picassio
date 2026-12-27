@@ -16,6 +16,8 @@ export interface AgentTool<Input extends z.ZodObject = z.ZodObject> {
   /** Shown to the person while it runs. */
   title: string;
   description: string;
+  /** Said instead to programs connected from outside, which have no chat messages. */
+  outside?: string;
   input: Input;
   does: "read" | "edit";
   run(session: EditSession, input: z.output<Input>, signal?: AbortSignal): Promise<ToolResult>;

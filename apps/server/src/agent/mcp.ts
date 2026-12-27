@@ -1,13 +1,14 @@
 import { type CallToolResult, createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { newId } from "@picassio/core";
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
 import { z } from "zod";
 import { actAs } from "../access/current.ts";
 import { type Limits, limitCaller } from "../access/limits.ts";
 import type { Grant, Scope } from "../access/service.ts";
-import { AppError } from "../errors.ts";
+import { AppError, notFound } from "../errors.ts";
 import type { AppEnv } from "../routes/context.ts";
 import type { Services } from "../services.ts";
+import { holdsZero } from "../text.ts";
 import { forLog } from "./errors.ts";
 import { HOW_TO_EDIT } from "./prompt.ts";
 import { EditSession } from "./session.ts";
@@ -16,6 +17,8 @@ import { quoted } from "./view.ts";
 
 /** Edits by one program this close together share one automatic version. */
 const VERSION_EVERY_MS = 10 * 60_000;
+
+const MAX_PROJECTS = 100;
 
 const INSTRUCTIONS = `Edit videos in Picassio, a video editor. The user sees every change at once in their browser and can undo each one. They may edit at the same time. So make one edit at a time, and give each the revision that the last read_project or edit answered with.
 
@@ -45,7 +48,19 @@ export function mcpRoutes(services: Services, limits: Limits) {
       await next();
     })
     .use(limitCaller(limits))
-    .all("/", (c) => {
+    .all("/", async (c) => {
+      const body: unknown = await c.req.raw
+        .clone()
+        .json()
+        .catch(() => undefined);
+      // The limits above count requests, so a list of calls would slip through as one.
+      if (Array.isArray(body))
+        return refuse(c, 400, -32600, "Send one call in each request, not a list.");
+      // An open stream would keep the server from restarting, and there is nothing to announce.
+      if ((body as { method?: unknown } | null)?.method === "subscriptions/listen") {
+        const text = "This server sends no notifications. Call read_project to see what changed.";
+        return refuse(c, 404, -32601, text, (body as { id?: string | number }).id);
+      }
       const grant = c.get("grant")!;
       const authInfo = {
         // The key itself is not passed on.
@@ -57,6 +72,14 @@ export function mcpRoutes(services: Services, limits: Limits) {
       return actAs(grant.keyId, () => handler.fetch(c.req.raw, { authInfo }));
     });
 }
+
+const refuse = (
+  c: Context,
+  status: 400 | 404,
+  code: number,
+  message: string,
+  id?: string | number,
+) => c.json({ jsonrpc: "2.0", id: id ?? null, error: { code, message } }, status);
 
 /** Shown in the project's history, so a person knows who changed what. */
 function programName(request?: Request) {
@@ -72,6 +95,7 @@ function serverFor(services: Services, grant: Grant, actor: string) {
   const server = new McpServer(
     { name: "picassio", version: "1.0.0" },
     {
+      capabilities: { tools: { listChanged: false } },
       instructions: grant.projectId
         ? INSTRUCTIONS
         : `${INSTRUCTIONS}\n\nStart with list_projects or create_project. Every other tool takes the project's id.`,
@@ -99,6 +123,13 @@ function serverFor(services: Services, grant: Grant, actor: string) {
       },
       async (input, { mcpReq }): Promise<CallToolResult> => {
         try {
+          if (holdsZero(input)) {
+            throw new AppError(
+              422,
+              "zero_character",
+              "Text cannot hold the zero character. Leave it out.",
+            );
+          }
           // An id can hide anywhere in the input, and none may lead out of the key's project.
           await access.requireInProject(grant, access.idsIn(input), { alsoUsed: true });
           return toContent(await run(input as z.output<Input>, mcpReq.signal));
@@ -125,7 +156,12 @@ function serverFor(services: Services, grant: Grant, actor: string) {
       },
       async () => {
         const all = await projects.list(ownerId);
-        const lines = all.slice(0, 100).map((p) => `${p.id} ${quoted(p.name)}`);
+        const lines = all.slice(0, MAX_PROJECTS).map((p) => `${p.id} ${quoted(p.name)}`);
+        const more = all.length - lines.length;
+        if (more)
+          lines.push(
+            `... ${more} more, changed longer ago. For one of those, ask the user for its id, which is in the address of its page.`,
+          );
         return { text: lines.join("\n") || "There are no projects yet. Use create_project." };
       },
     );
@@ -157,8 +193,17 @@ function serverFor(services: Services, grant: Grant, actor: string) {
   for (const tool of agentTools(services)) {
     const more = tool.does === "edit" ? { project, revision } : { project };
     add(
-      { ...tool, input: tool.input.extend(more) as z.ZodObject, needs: tool.does },
+      {
+        ...tool,
+        description: tool.outside ?? tool.description,
+        input: tool.input.extend(more) as z.ZodObject,
+        needs: tool.does,
+      },
       async ({ project, revision, ...rest }, signal) => {
+        // Anything else it names would be ignored, and the edit would land in the key's own project.
+        if (grant.projectId && project !== undefined && project !== grant.projectId) {
+          throw notFound("This project");
+        }
         const projectId = grant.projectId ?? (project as string);
         const on = { ownerId, projectId, actor, revision: revision as number | undefined };
         return runTool(services, on, tool, rest, signal);

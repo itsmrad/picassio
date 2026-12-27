@@ -353,6 +353,8 @@ export const undo = defineTool({
   title: "Undoing",
   description:
     "Take back the newest change from before this message, whoever made it, or what you did yourself for this message. Everything done for one chat message counts as one change. Call it once per change.",
+  outside:
+    "Take back the newest edit you made that is not undone yet. Call it once per edit. The user's own changes stay: they can undo those in the editor.",
   input: z.object({}),
   does: "edit",
   async run(session) {

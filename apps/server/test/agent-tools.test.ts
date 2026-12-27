@@ -317,6 +317,50 @@ test("a fade out darkens the picture and its sound, and only at the very end", a
   expect(track("main")[1]).toMatchObject({ fadeOutMs: 2000 });
 });
 
+test("changing one fade keeps the other, and never leaves a clip black", async () => {
+  const { use, track } = await talkingProject();
+  const fades = async (change: object) => {
+    await use("change_clips", { clips: ["bbb"], ...change });
+    const [, clip] = track("main");
+    const frames = (
+      clip as { transform: { keyframes: { opacity?: { atMs: number; value: number }[] } } }
+    ).transform.keyframes.opacity;
+    return (frames ?? []).map((k) => [k.atMs, k.value]);
+  };
+  // As short as the two fades together, so that they meet in the middle.
+  await fades({ duration: 2 });
+  expect((await fades({ fade_in: 1, fade_out: 1 })).at(-1)).toEqual([2000, 0]);
+  expect(await fades({ fade_in: 0 })).toEqual([
+    [1000, 1],
+    [2000, 0],
+  ]);
+  await fades({ fade_in: 1, fade_out: 1 });
+  expect(await fades({ fade_out: 0 })).toEqual([
+    [0, 0],
+    [1000, 1],
+  ]);
+  expect(await fades({ fade_in: 0, fade_out: 0 })).toEqual([]);
+
+  // Trimmed after its fade, so that the fade now reaches past the middle.
+  await fades({ duration: 2, fade_in: 1 });
+  await fades({ duration: 1.5 });
+  expect(await fades({ fade_out: 0 })).toEqual([
+    [0, 0],
+    [1000, 1],
+  ]);
+  expect(await fades({ fade_out: 0.75 })).toEqual([
+    [0, 0],
+    [750, 1],
+    [1500, 0],
+  ]);
+  await fades({ fade_in: 0, fade_out: 0.75 });
+  await fades({ trim_start: 0.9 });
+  expect(await fades({ fade_in: 0 })).toEqual([
+    [750, 1],
+    [1500, 0],
+  ]);
+});
+
 test("text in a corner is in the corner, and still inside after the picture gets narrow", async () => {
   const { session, use } = await talkingProject();
   const label = () =>
@@ -461,6 +505,17 @@ test("music from the library plays until the video ends, and an effect once", as
   await expect(use("library_sound", { sound: "jazz" })).rejects.toThrow("Use one from the list");
 });
 
+test("a library sound never makes the video longer than its picture", async () => {
+  const { session, use, track } = await talkingProject();
+  for (const sound of ["easy-stroll", "pop"]) {
+    await expect(use("library_sound", { sound, at: "end" })).rejects.toThrow("picture ends at 16s");
+  }
+  await use("library_sound", { sound: "pop", at: 15.9 });
+  expect(track("sfx")).toMatchObject([{ startMs: 15_900, durationMs: 100 }]);
+  await use("library_sound", { sound: "easy-stroll", at: 14 });
+  expect(session.durationMs).toBe(16_000);
+});
+
 test("library music repeats under a long video, and fades out at its end", async () => {
   const { session, use } = await talkingProject();
   await use("change_clips", { clips: ["aaa", "bbb"], speed: 0.1 });
@@ -497,7 +552,7 @@ test("a long transcript is cut short at first, and read in full when asked for",
   expect(first).toMatch(
     /This is not all: people speak until 12s\. .* read_transcript from [\d.]+\.$/,
   );
-  expect(await use("read_transcript")).toMatch(/finale\.$/);
+  expect(await use("read_transcript")).toMatch(/finale\."$/);
 });
 
 test("undo says when something changed later was kept", async () => {
