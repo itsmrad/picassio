@@ -26,7 +26,7 @@ const known = new Map<string, ProjectDoc>();
 const open = async (id: string) => (await ana("GET", `/api/projects/${id}`)).body;
 /** The project after an edit. Use it for every edit in a test. What the answer says has changed must lead to the same document. */
 const after = async (id: string, answer: ReturnType<typeof ana>) => {
-  const before = known.get(id) ?? emptyProject();
+  const before = known.get(id) ?? emptyProject({ auto: true });
   const { status, body } = await answer;
   expect(status).toBe(200);
   expect(Object.keys(body)).not.toContain("doc");
