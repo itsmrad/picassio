@@ -1,0 +1,322 @@
+import {
+  applyOps,
+  type ClipInput,
+  emptyProject,
+  Op,
+  type OpInput,
+  type ProjectDoc,
+} from "@picassio/core";
+import type { FrameMedia } from "../src/index.ts";
+
+/** Pictures made with canvas calls, so Node and the browser start from the same pixels. */
+export function testMedia(
+  newCanvas: (width: number, height: number) => OffscreenCanvas,
+): FrameMedia {
+  const made = new Map<string, OffscreenCanvas>();
+  return {
+    picture(clip) {
+      let canvas = made.get(clip.assetId);
+      if (!canvas) {
+        const [width, height] = clip.assetId === "tall" ? [720, 1280] : [1280, 720];
+        canvas = newCanvas(width, height);
+        paint(canvas, clip.assetId);
+        made.set(clip.assetId, canvas);
+      }
+      return { image: canvas, width: canvas.width, height: canvas.height };
+    },
+  };
+}
+
+function paint(canvas: OffscreenCanvas, name: string) {
+  const ctx = canvas.getContext("2d")!;
+  const { width: w, height: h } = canvas;
+  if (name === "logo") {
+    ctx.fillStyle = "#ff5a36";
+    ctx.beginPath();
+    ctx.arc(w / 2, h / 2, h * 0.45, 0, 7);
+    ctx.fill();
+    return;
+  }
+  const sky = ctx.createLinearGradient(0, 0, w, h);
+  const colors = name === "b" ? ["#4b1d6b", "#e0564f"] : ["#12324f", "#5fa7a0"];
+  sky.addColorStop(0, colors[0]!);
+  sky.addColorStop(1, colors[1]!);
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, w, h);
+  ctx.fillStyle = "#f2c17d";
+  ctx.beginPath();
+  ctx.arc(w * 0.32, h * 0.42, h * 0.2, 0, 7);
+  ctx.fill();
+  ctx.fillStyle = "#1c2230";
+  ctx.fillRect(w * 0.6, h * 0.35, w * 0.12, h * 0.65);
+  ctx.fillRect(w * 0.75, h * 0.5, w * 0.15, h * 0.5);
+}
+
+const asset = (id: string, kind: "video" | "image") =>
+  ({
+    type: "asset.add",
+    asset: {
+      id,
+      kind,
+      name: id,
+      durationMs: kind === "video" ? 60_000 : null,
+      width: id === "tall" ? 720 : 1280,
+      height: id === "tall" ? 1280 : 720,
+      hasAudio: false,
+    },
+  }) satisfies OpInput;
+
+export type Clips = Partial<Record<"trk_main" | "trk_overlay" | "trk_captions", ClipInput[]>>;
+
+export function project(
+  clips: Clips,
+  canvas: Partial<ProjectDoc["canvas"]> = {},
+  extra: OpInput[] = [],
+): ProjectDoc {
+  const ops: OpInput[] = [
+    asset("a", "video"),
+    asset("b", "video"),
+    asset("tall", "video"),
+    asset("logo", "image"),
+  ];
+  for (const [trackId, list] of Object.entries(clips)) {
+    for (const clip of list) ops.push({ type: "clip.add", trackId, clip });
+  }
+  return applyOps(
+    emptyProject(canvas),
+    [...ops, ...extra].map((op) => Op.parse(op)),
+  );
+}
+
+type Extra<T extends ClipInput["type"]> = Partial<Omit<Extract<ClipInput, { type: T }>, "type">>;
+
+export const video = (assetId: string, extra: Extra<"video"> = {}): ClipInput => ({
+  type: "video",
+  id: `v_${assetId}_${extra.startMs ?? 0}`,
+  assetId,
+  startMs: 0,
+  durationMs: 5000,
+  ...extra,
+});
+
+export const text = (content: string, extra: Extra<"text"> = {}): ClipInput => ({
+  type: "text",
+  id: `t_${extra.startMs ?? 0}`,
+  startMs: 0,
+  durationMs: 5000,
+  text: content,
+  ...extra,
+});
+
+/** Each word lasts 400 ms, with 100 ms between words. */
+export const caption = (content: string, extra: Extra<"caption"> = {}): ClipInput => ({
+  type: "caption",
+  id: "cap",
+  startMs: 0,
+  durationMs: 5000,
+  words: content.split(" ").map((word, i) => ({
+    text: word,
+    startMs: i * 500,
+    endMs: i * 500 + 400,
+  })),
+  ...extra,
+});
+
+export const captionStyle = (style: Record<string, unknown>): OpInput => ({
+  type: "track.update",
+  trackId: "trk_captions",
+  patch: { captionStyle: style as never },
+});
+
+const VERTICAL = { width: 1080, height: 1920 };
+const at = 700;
+
+const transitions = [
+  "crossfade",
+  "fadeBlack",
+  "fadeWhite",
+  "slideLeft",
+  "slideRight",
+  "slideUp",
+  "slideDown",
+  "wipe",
+  "zoom",
+  "blur",
+] as const;
+
+/** Named frames that must look the same in Node and in a browser. */
+export const SCENES: Array<{ name: string; doc: ProjectDoc; timeMs: number }> = [
+  ...(["none", "color", "box", "pop", "karaoke", "reveal"] as const).map((highlight) => ({
+    name: `caption-${highlight}`,
+    timeMs: at,
+    doc: project(
+      {
+        trk_main: [video("a", { transform: { fit: "cover" } })],
+        trk_captions: [caption("This changes everything about editing")],
+      },
+      VERTICAL,
+      [
+        captionStyle({
+          highlight,
+          text: {
+            font: "Montserrat",
+            weight: 800,
+            size: 0.04,
+            stroke: { color: "#000000", width: 0.08 },
+            shadow: true,
+          },
+        }),
+      ],
+    ),
+  })),
+  ...(
+    [
+      ["hindi", "क्या आप हिन्दी में वीडियो बनाते हैं", "Poppins"],
+      ["tamil", "தமிழ் நிகழ்ச்சி எப்படி இருக்கிறது நண்பர்களே", "Inter"],
+      ["arabic", "مرحبا بكم في Studio 2026 الجديد", "Anton"],
+      ["emoji", "Ship it 🚀 today 👩‍💻 😀🔥", "Bebas Neue"],
+    ] as const
+  ).map(([name, words, font]) => ({
+    name,
+    timeMs: 1200,
+    doc: project({ trk_captions: [caption(words)] }, { background: "#334466" }, [
+      captionStyle({ highlight: "box", wordsPerCue: 8, text: { font, size: 0.1, weight: 800 } }),
+    ]),
+  })),
+  ...transitions.map((type) => ({
+    name: `transition-${type}`,
+    timeMs: 1400,
+    doc: project({
+      trk_main: [
+        video("a", { durationMs: 1000 }),
+        video("b", { startMs: 1000, transitionIn: { type, durationMs: 1000 } }),
+      ],
+    }),
+  })),
+  ...(["title", "number", "list", "lowerThird"] as const).map((template, i) => ({
+    name: `graphic-${template}`,
+    timeMs: 3000,
+    doc: project({
+      trk_main: [video("a")],
+      trk_overlay: [
+        {
+          type: "graphic",
+          id: "graphic",
+          startMs: 0,
+          durationMs: 6000,
+          graphic: {
+            template,
+            theme: ["storybook", "bench", "herbarium", "riso"][i],
+            content: {
+              title: { title: "Why every river *bends*", image: "logo" },
+              number: { value: 68.5, suffix: "%", label: "of the city lives near a park" },
+              list: {
+                heading: "नींद की आदतें",
+                items: [{ text: "Same bedtime" }, { text: "शांत कमरा" }],
+              },
+              lowerThird: { name: "Asha Menon", role: "Founder" },
+            }[template],
+          },
+        },
+      ],
+    }),
+  })),
+  {
+    name: "everyday",
+    timeMs: 1200,
+    doc: project(
+      {
+        trk_main: [video("a")],
+        trk_overlay: [
+          text("How we grew to 10,000 readers", {
+            style: { font: "Montserrat", size: 0.07, shadow: true },
+            transform: { y: 0.15 },
+            animateIn: "rise",
+          }),
+        ],
+        trk_captions: [caption("Here is the first thing we changed about our letter")],
+      },
+      {},
+      [captionStyle({ highlight: "pop" })],
+    ),
+  },
+  {
+    name: "title",
+    timeMs: 2000,
+    doc: project({
+      trk_main: [video("a", { color: { brightness: -0.3, vignette: 0.6, grain: 0.3 } })],
+      trk_overlay: [
+        text("Make videos people\nactually finish", {
+          style: { font: "Fraunces", size: 0.11, weight: 700, shadow: true, italic: true },
+          transform: { y: 0.45 },
+        }),
+      ],
+    }),
+  },
+  {
+    name: "lower-third",
+    timeMs: 200,
+    doc: project({
+      trk_main: [video("b", { color: { temperature: 0.7, contrast: 0.3, saturation: 0.4 } })],
+      trk_overlay: [
+        text("Asha Menon, founder", {
+          style: {
+            size: 0.05,
+            weight: 600,
+            color: "#111111",
+            background: { color: "#ffd84d", padding: 0.5, radius: 0.3 },
+          },
+          transform: { x: 0.25, y: 0.85 },
+          animateIn: "slide",
+        }),
+      ],
+    }),
+  },
+  {
+    name: "reframed",
+    timeMs: at,
+    doc: project(
+      {
+        trk_main: [video("a", { transform: { backdrop: "blur" } })],
+        trk_overlay: [
+          {
+            type: "image",
+            id: "logo",
+            assetId: "logo",
+            startMs: 0,
+            durationMs: 5000,
+            color: { temperature: -0.8, blur: 8 },
+            transform: {
+              x: 0.75,
+              y: 0.12,
+              scale: 0.4,
+              crop: { left: 0.2, right: 0.2 },
+              keyframes: {
+                rotation: [
+                  { atMs: 0, value: 0 },
+                  { atMs: 1400, value: 90 },
+                ],
+              },
+              opacity: 0.8,
+            },
+          },
+        ],
+      },
+      VERTICAL,
+    ),
+  },
+  {
+    name: "picture-in-picture",
+    timeMs: at,
+    doc: project({
+      trk_main: [video("b", { color: { blur: 20 } })],
+      trk_overlay: [
+        {
+          ...video("tall"),
+          id: "pip",
+          transform: { x: 0.8, y: 0.6, scale: 0.6, radius: 0.1, flipX: true, crop: { top: 0.2 } },
+        } as ClipInput,
+      ],
+    }),
+  },
+];
