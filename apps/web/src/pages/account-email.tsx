@@ -43,7 +43,7 @@ export function NewPasswordPage() {
       <Page title="Password changed">
         <p role="status" className="text-text-2">
           You are signed out everywhere. Your API keys stopped working too. Make new ones in
-          Settings.
+          Settings. Your webhooks are paused.
         </p>
         <p className="text-text-2">
           Links you shared still work. To end one, open its project, choose Export, then Stop

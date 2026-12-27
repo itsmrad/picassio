@@ -7,7 +7,7 @@ const TEXTS = {
     subject: "Choose a new password",
     before: "Someone asked for a new password for your Picassio account. Choose one here:",
     after:
-      "The link works once, for one hour. Your API keys will stop working too. Make new ones in Settings. If this was not you, ignore this email. Your password stays the same.",
+      "The link works once, for one hour. Your API keys will stop working too. Make new ones in Settings. Your webhooks will be paused. If this was not you, ignore this email. Your password stays the same.",
   },
   exists: {
     subject: "You already have an account",

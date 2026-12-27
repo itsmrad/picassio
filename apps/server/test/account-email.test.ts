@@ -205,7 +205,7 @@ test("a reset ends API keys and pauses webhooks, and changing the password does 
   await ask(email);
   const link = await linkFor(email, 2);
   expect(mailbox.emails.findLast(({ to }) => to === email)!.raw.replace(/=\n/g, "")).toContain(
-    "Your API keys will stop working too. Make new ones in Settings.",
+    "Your API keys will stop working too. Make new ones in Settings. Your webhooks will be paused.",
   );
   const heard = await server.app.request("/api/events", {
     headers: { authorization: `Bearer ${first}` },
