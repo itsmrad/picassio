@@ -448,18 +448,23 @@ test("previews that take too long are not tried again, and the file still works"
   expect(job!.error).toMatch(/took too long/);
 }, 60_000);
 
-test("sound with a hole of hours is refused", async () => {
+test("sound with a hole of hours is left out of a video, and refused by itself", async () => {
   // Sound that stops for five hours, and sound that begins after five hours.
-  const pause = "sine=d=2:r=48000,asetpts='PTS+gte(T,1)*18000/TB'";
-  const holes = [
-    await make("pause.mkv", "V", "-f", "lavfi", "-i", pause),
+  const pause = ["-f", "lavfi", "-i", "sine=d=2:r=48000,asetpts='PTS+gte(T,1)*18000/TB'"];
+  const videos = [
+    await make("pause.mkv", "V", ...pause),
     await make("begin.mkv", "V", "-itsoffset", "18000", "A"),
   ];
-  for (const path of holes) {
+  for (const path of videos) {
     const asset = await ingest(path, "video/x-matroska");
-    expect(asset).toMatchObject({ status: "failed" });
-    expect(asset.error).toMatch(/stops for a very long time/);
+    expect(asset).toMatchObject({ status: "ready", hasAudio: false });
+    expect(asset.error).toMatch(/sound was left out/);
+    expect(asset.files.strip).toBeDefined();
+    near(asset.durationMs, 3000, 70);
   }
+  const alone = await ingest(await make("pause.mka", ...pause), "audio/x-matroska", "audio");
+  expect(alone.status).toBe("failed");
+  expect(alone.error).toMatch(/stops for more than 20 minutes/);
 }, 60_000);
 
 test("a full disk does not blame the file", async () => {
