@@ -55,6 +55,8 @@ export interface Chat {
 }
 
 export interface NewTurn {
+  /** Made here, so that a message sent twice after a lost reply is still one message. */
+  id: string;
   text: string;
   attachments: Attachment[];
   mode: Mode;

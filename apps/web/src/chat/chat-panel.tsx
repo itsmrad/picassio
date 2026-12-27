@@ -3,8 +3,10 @@ import { DropdownMenu } from "radix-ui";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "wouter";
 import { useStore } from "zustand";
+import { useShallow } from "zustand/react/shallow";
 import { useEditor, useEditorStore } from "../editor/store.ts";
 import { Button } from "../ui/button.tsx";
+import { Dialog } from "../ui/dialog.tsx";
 import { IconButton } from "../ui/icon-button.tsx";
 import { menuSurface } from "../ui/menu-items.tsx";
 import { useShortcut } from "../ui/shortcuts.ts";
@@ -15,14 +17,16 @@ import { serverChat, toTurns, useEngines } from "./server.ts";
 import { type ChatStore, createChat } from "./store.ts";
 import { suggestions } from "./suggestions.ts";
 import { type TurnActions, TurnView } from "./turn.tsx";
-import { isActive, type Mode, type Turn } from "./types.ts";
+import { type Chat, type Edit, isActive, type Mode, type Turn } from "./types.ts";
+
+const NO_EDITS: Edit[] = [];
 
 /** The conversation about the open project. */
 export function ChatPanel() {
   const projectId = useEditor((s) => s.projectId);
   const [chat, setChat] = useState<ChatStore | null>(null);
   useEffect(() => {
-    const store = createChat(serverChat(projectId));
+    const store = createChat(serverChat(projectId), projectId);
     setChat(store);
     return () => store.getState().close();
   }, [projectId]);
@@ -34,42 +38,54 @@ export function ChatPanel() {
 }
 
 function Conversation({ chat }: { chat: ChatStore }) {
-  const state = useStore(chat);
-  const { messages, loading, error, chatId, open, send } = state;
+  // Not the draft: a key press would draw the whole conversation again.
+  const { messages, older, loading, error, chatId } = useStore(
+    chat,
+    useShallow(({ messages, older, loading, error, chatId }) => ({
+      messages,
+      older,
+      loading,
+      error,
+      chatId,
+    })),
+  );
+  const { open, write, stop } = chat.getState();
   const turns = useMemo(() => toTurns(messages), [messages]);
   const edits = useEdits();
   const editor = useEditorStore();
   const [, navigate] = useLocation();
   const engines = useEngines();
-  const [text, setText] = useDraft(chatId);
   const [chosen, setModel] = useKept("picassio.chat.model", "");
   const [mode, setMode] = useKept<Mode>("picassio.chat.mode", "edit");
   const field = useRef<HTMLTextAreaElement>(null);
   const model = engines.models.some((e) => e.id === chosen) ? chosen : engines.default;
   const busy = turns.some(isActive);
 
-  const undo = (turn: Turn) => editor.getState().undo(turn.groupId);
-  const actions: TurnActions = {
-    stop: state.stop,
-    retry: (turn) => state.retry(turn, model),
-    decide: state.decide,
-    undo,
-    async resend(turn, prompt) {
-      if (edits.get(turn.groupId)?.some((e) => !e.undone)) await undo(turn);
-      await send({ text: prompt, attachments: turn.attachments, mode: turn.mode, model });
-    },
-    openSettings: () => navigate("/settings"),
+  const latest = useRef({ edits, model });
+  latest.current = { edits, model };
+  const actions = useMemo<TurnActions>(() => {
+    const undo = (turn: Turn) => editor.getState().undo(turn.groupId);
+    const { stop, retry, decide, send } = chat.getState();
+    return {
+      stop,
+      retry: (turn) => retry(turn, latest.current.model),
+      decide,
+      undo,
+      async resend(turn, text) {
+        const { edits, model } = latest.current;
+        const standing = edits.get(turn.groupId)?.some((e) => !e.undone);
+        if (standing && !(await undo(turn))) return false;
+        return send({ text, attachments: turn.attachments, mode: turn.mode, model });
+      },
+      openSettings: () => navigate("/settings"),
+    };
+  }, [chat, editor, navigate]);
+  const stopAnswer = () => {
+    const turn = turns.find(isActive);
+    if (turn) void stop(turn);
   };
   useShortcut("/", "Write in the chat", () => field.current?.focus(), { group: "Chat" });
-  useShortcut(
-    "mod+.",
-    "Stop the answer",
-    () => {
-      const turn = turns.find(isActive);
-      if (turn) void state.stop(turn);
-    },
-    { group: "Chat", enabled: busy },
-  );
+  useShortcut("mod+.", "Stop the answer", stopAnswer, { group: "Chat", enabled: busy });
 
   return (
     <>
@@ -88,11 +104,14 @@ function Conversation({ chat }: { chat: ChatStore }) {
         </IconButton>
       </header>
       <Log key={chatId ?? "new"} count={turns.length}>
+        {older && (
+          <p className="text-sm text-text-2">Only the newest messages of this chat are shown.</p>
+        )}
         {turns.map((turn, i) => (
           <TurnView
             key={turn.id}
             turn={turn}
-            edits={edits.get(turn.groupId) ?? []}
+            edits={edits.get(turn.groupId) ?? NO_EDITS}
             last={i === turns.length - 1}
             actions={actions}
           />
@@ -100,12 +119,13 @@ function Conversation({ chat }: { chat: ChatStore }) {
         {!turns.length && !loading && !error && (
           <Suggestions
             onPick={(idea) => {
-              setText(idea);
+              write({ text: idea });
               field.current?.focus();
             }}
           />
         )}
       </Log>
+      <Finished turn={turns.at(-1)} />
       <Waiting chat={chat} busy={busy} />
       {error && (
         <div role="alert" className="mx-4 flex items-center gap-2 py-2 text-sm">
@@ -119,24 +139,35 @@ function Conversation({ chat }: { chat: ChatStore }) {
         </div>
       )}
       <Composer
+        chat={chat}
         field={field}
-        text={text}
-        onText={setText}
         busy={busy}
+        onStop={stopAnswer}
         engines={engines.models}
         model={model}
         onModel={setModel}
         mode={mode}
         onMode={setMode}
-        onSend={send}
       />
     </>
   );
 }
 
+/** Tells people who cannot see it that the answer they waited for is complete. */
+function Finished({ turn }: { turn: Turn | undefined }) {
+  const [watched, setWatched] = useState("");
+  if (turn && isActive(turn) && watched !== turn.id) setWatched(turn.id);
+  return (
+    <p role="status" className="sr-only">
+      {turn?.status === "done" && turn.id === watched && "The answer is finished."}
+    </p>
+  );
+}
+
 /** Messages written while an answer was in progress. */
 function Waiting({ chat, busy }: { chat: ChatStore; busy: boolean }) {
-  const { queue, unqueue, sendNext } = useStore(chat);
+  const queue = useStore(chat, (s) => s.queue);
+  const { unqueue, sendNext } = chat.getState();
   if (!queue.length) return null;
   return (
     <section
@@ -152,10 +183,10 @@ function Waiting({ chat, busy }: { chat: ChatStore; busy: boolean }) {
         )}
       </h3>
       <ul className="max-h-24 overflow-y-auto">
-        {queue.map(({ text }, i) => (
-          <li key={i} className="flex items-center gap-2">
+        {queue.map(({ id, text }) => (
+          <li key={id} className="flex items-center gap-2">
             <span className="flex-1 truncate">{text}</span>
-            <IconButton size="sm" label="Remove this message" onClick={() => unqueue(i)}>
+            <IconButton size="sm" label="Remove this message" onClick={() => void unqueue(id)}>
               <X aria-hidden />
             </IconButton>
           </li>
@@ -248,8 +279,12 @@ function Suggestions({ onPick }: { onPick(idea: string): void }) {
 }
 
 function PastChats({ chat }: { chat: ChatStore }) {
-  const { chats, chatId, open, remove } = useStore(chat);
+  const chats = useStore(chat, (s) => s.chats);
+  const chatId = useStore(chat, (s) => s.chatId);
+  const { open, remove } = chat.getState();
+  const [removing, setRemoving] = useState<Chat | null>(null);
   return (
+    <>
     <DropdownMenu.Root>
       <DropdownMenu.Trigger asChild>
         <IconButton label="Past chats" disabled={!chats.length}>
@@ -278,7 +313,7 @@ function PastChats({ chat }: { chat: ChatStore }) {
               <DropdownMenu.Separator className="my-1 h-px bg-line" />
               <DropdownMenu.Item
                 className={`${menuRow} flex items-center gap-2`}
-                onSelect={() => void remove(chatId)}
+                onSelect={() => setRemoving(chats.find((c) => c.id === chatId) ?? null)}
               >
                 <Trash2 size={14} aria-hidden /> Delete this chat
               </DropdownMenu.Item>
@@ -287,6 +322,27 @@ function PastChats({ chat }: { chat: ChatStore }) {
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
     </DropdownMenu.Root>
+      <Dialog
+        open={removing !== null}
+        onClose={() => setRemoving(null)}
+        title={`Delete "${removing?.title || "New chat"}"?`}
+        description="You can't get the conversation back. The edits it made stay in the project."
+        footer={
+          <>
+            <Button onClick={() => setRemoving(null)}>Cancel</Button>
+            <Button
+              look="danger"
+              onClick={() => {
+                setRemoving(null);
+                void remove(removing!.id);
+              }}
+            >
+              Delete chat
+            </Button>
+          </>
+        }
+      />
+    </>
   );
 }
 
@@ -308,26 +364,4 @@ function useKept<T extends string>(key: string, first: T): [T, (value: T) => voi
       } catch {}
     },
   ];
-}
-
-/** Each conversation keeps the message being written, also after a reload. */
-function useDraft(chatId: string | null) {
-  const projectId = useEditor((s) => s.projectId);
-  const key = `picassio.chat.draft.${chatId ?? projectId}`;
-  const stored = () => {
-    try {
-      return sessionStorage.getItem(key) ?? "";
-    } catch {
-      return "";
-    }
-  };
-  const [draft, setDraft] = useState({ key, text: stored() });
-  if (draft.key !== key) setDraft({ key, text: stored() });
-  const setText = (text: string) => {
-    setDraft({ key, text });
-    try {
-      sessionStorage.setItem(key, text);
-    } catch {}
-  };
-  return [draft.key === key ? draft.text : "", setText] as const;
 }

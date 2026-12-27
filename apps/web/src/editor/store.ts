@@ -23,8 +23,9 @@ export interface EditorState {
    * it was before the drag. `null` ends the drag; call `commit` after it to keep the result.
    */
   preview(ops: OpInput[] | null): boolean;
-  undo(groupId?: string): Promise<void>;
-  redo(): Promise<void>;
+  /** False, and says why, when it could not be undone. */
+  undo(groupId?: string): Promise<boolean>;
+  redo(): Promise<boolean>;
   select(ids: string[], mode?: "replace" | "toggle"): void;
   say(text: string, kind?: "info" | "error"): void;
   dismiss(): void;
@@ -63,8 +64,10 @@ export function createEditor(
       try {
         const { kept } = await run();
         if (kept) get().say("Undone. Parts you changed later were kept.");
+        return true;
       } catch (error) {
         get().say((error as Error).message);
+        return false;
       }
     };
 
