@@ -160,7 +160,7 @@ test("removes, restores, and duplicates projects", async () => {
 test("a project saved before a setting existed opens with its default, and can change it", async () => {
   const id = await newProject();
   await commit(id, [text("clp_a", 0)]);
-  const { db } = server.services;
+  const { db } = server.services.database;
   const [row] = await db.select().from(projects).where(eq(projects.id, id));
   const old = JSON.parse(JSON.stringify(row!.doc), (key, value) =>
     key === "flipX" || key === "backdrop" ? undefined : value,
