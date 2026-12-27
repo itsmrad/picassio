@@ -557,6 +557,20 @@ test("the person's own words in an error are not taken for the reason", async ()
   }
 });
 
+test("with another key, retry asks for a new one: only the old key can see the old request", async () => {
+  const { config } = server.services;
+  PATIENCE.longestMs = 0;
+  answers[`GET ${ticket.status_url}`] = () => json({ status: "IN_PROGRESS" });
+  const late = await settled((await generate({ kind: "image", prompt: "x" })).body.id);
+  expect(JSON.stringify(late)).not.toContain("fal-secret");
+  answers = falPicture();
+  config.FAL_KEY = "fal-another";
+  await ana("POST", `/api/generate/${late.id}/retry`);
+  expect((await settled(late.id)).status).toBe("ready");
+  config.FAL_KEY = "fal-secret";
+  expect(posts()).toHaveLength(2);
+});
+
 test("only 429 makes us send a request again", async () => {
   answers[`POST ${FAL}/fal-ai/flux/schnell`] = () => json({ detail: "busy" }, 503);
   const asset = await settled((await generate({ kind: "image", prompt: "x" })).body.id);
@@ -791,6 +805,20 @@ test.skipIf(!hasFfmpeg)(
       }, 20_000);
     const books = () => db.select().from(usage);
 
+    // Asked for on a person's own key, which is gone by the time it starts.
+    calls = [];
+    const work = { assetId: id, provider: "elevenlabs", paidBy: "user" };
+    const { id: moved } = await jobs.enqueue({
+      type: "asset.transcribe",
+      ownerId: ana.userId,
+      payload: work,
+    });
+    expect(await end(moved)).toMatchObject({
+      status: "failed",
+      error: "The key for transcripts changed. Start it again.",
+    });
+    expect(calls).toHaveLength(0);
+
     // Cut off before, or in the middle of, the answer.
     for (const cut of [cutOff, () => new Response('{"words": [')]) {
       answers[url] = cut;
@@ -810,7 +838,7 @@ test.skipIf(!hasFfmpeg)(
     const { id: usageId } = await spending.reserve(context, call);
     calls = [];
     const sent = { usageId, costUsd: 0.01, units: { seconds: 2 } };
-    const payload = { assetId: id, sent };
+    const payload = { assetId: id, provider: "elevenlabs", paidBy: "platform", sent };
     const job = await jobs.enqueue({ type: "asset.transcribe", ownerId: ana.userId, payload });
     expect((await end(job.id)).error).toContain("server stopped");
     expect(calls).toHaveLength(0);

@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { createWriteStream } from "node:fs";
 import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -38,6 +39,8 @@ interface Generation {
   costUsd: number;
   usageId: string;
   paidBy: "user" | "platform";
+  /** Tells which key sent it, and nothing about the key. Only that key can ask for the result. */
+  sentWith?: string;
   /** Set just before the request leaves, so from then on the provider may charge. */
   sent: Record<string, string> | null;
   /** The price is known and booked, whatever happens to the file after that. */
@@ -122,12 +125,12 @@ export class Generate {
     if (asset.status !== "failed") return null;
     const old = generationOf(asset);
     const { provider } = findModel(old.request.model);
-    const { paidBy } = await ai.keyFor(ownerId, provider);
+    const { key } = await ai.keyFor(ownerId, provider);
     const { sent } = old;
     // fal may have finished it after all: look there again before paying for another.
     const reuse =
       !!sent?.status &&
-      paidBy === old.paidBy &&
+      this.markOf(key) === old.sentWith &&
       Date.now() - Date.parse(sent.at!) < TICKET_LASTS_MS;
     // Checked again, because a voice or a picture may not be theirs to use any more.
     const generation = reuse
@@ -207,6 +210,11 @@ export class Generate {
     });
   }
 
+  private markOf(key: string): string {
+    const { ENCRYPTION_KEY } = this.deps.config;
+    return createHmac("sha256", ENCRYPTION_KEY).update(key).digest("hex").slice(0, 16);
+  }
+
   private enqueue(asset: Asset) {
     return this.deps.jobs.enqueue({
       type: "generate",
@@ -251,6 +259,7 @@ export class Generate {
     if (paidBy !== generation.paidBy) {
       throw new AppError(409, "key_changed", "The key for this model changed. Try again.");
     }
+    if (!generation.sent) generation.sentWith = this.markOf(key);
     const save = async (sent: Generation["sent"]) => {
       generation.sent = sent;
       await assets.update(asset.id, { generation: { ...generation } });
