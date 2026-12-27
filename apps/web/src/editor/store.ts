@@ -35,7 +35,7 @@ export interface EditorState {
   catchUp(revision?: number): Promise<void>;
   /** Saves waiting edits now, such as after signing in again. */
   retry(): void;
-  close(): void;
+  close(): Promise<unknown>;
 }
 
 export function createEditor(

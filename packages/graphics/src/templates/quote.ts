@@ -3,14 +3,14 @@ import { backdrop } from "../art.ts";
 import { photoPrint } from "../photos.ts";
 import { fillBox, line } from "../shapes.ts";
 import { type Box, type Stage, split } from "../stage.ts";
-import { readingMs, template, words } from "../template.ts";
+import { photoId, readingMs, template, words } from "../template.ts";
 import { drawLayout, layout, text } from "../text.ts";
 
 const Content = z.strictObject({
   quote: words(170),
   who: words(40),
   role: words(50).optional(),
-  image: z.string().max(200).optional().describe("id of a photo of them"),
+  image: photoId.optional(),
 });
 type Content = z.infer<typeof Content>;
 

@@ -1,5 +1,6 @@
 import type { assets, jobs } from "./db/schema.ts";
-import type { Project } from "./projects/service.ts";
+import type { GenerateRequest } from "./generate/request.ts";
+import type { CommitResult, Project } from "./projects/service.ts";
 import type { Runs, RunTask } from "./studio/runs.ts";
 
 /**
@@ -12,14 +13,24 @@ export function shownProject(project: Project) {
   return { id, ownerId, name, revision, doc, durationMs, coverAssetId, createdAt, updatedAt };
 }
 
+/** Without the document: whoever sent the edit has it, and it can be large. */
+export function shownCommit({ revision, effects, kept }: CommitResult) {
+  return { revision, effects, kept };
+}
+
 export function shownAsset(asset: typeof assets.$inferSelect) {
   const { id, projectId, kind, name, status, error, source, mime, sizeBytes, durationMs } = asset;
-  const { width, height, fps, hasAudio, files, transcript, tags, createdAt } = asset;
+  const { width, height, fps, hasAudio, files, transcript, tags, createdAt, generation } = asset;
   return {
     ...{ id, projectId, kind, name, status, error, source, mime, sizeBytes, durationMs },
     ...{ width, height, fps, hasAudio, tags, createdAt },
     files: Object.keys(files) as (keyof typeof files)[],
     hasTranscript: transcript !== null,
+    /** How it was made, so it can be made again or varied. */
+    generation: generation && {
+      request: generation.request as GenerateRequest,
+      costUsd: generation.costUsd as number,
+    },
   };
 }
 
@@ -36,10 +47,10 @@ export function shownJob(job: typeof jobs.$inferSelect) {
 
 export function shownRun(run: Awaited<ReturnType<Runs["get"]>>) {
   const { id, projectId, status, message, input, plan, budgetUsd, spentUsd, tasks } = run;
-  const { createdAt, updatedAt, finishedAt } = run;
+  const { reviewSteps, createdAt, updatedAt, finishedAt } = run;
   return {
     ...{ id, projectId, status, message, input, plan, budgetUsd, spentUsd, tasks },
-    ...{ createdAt, updatedAt, finishedAt },
+    ...{ reviewSteps, createdAt, updatedAt, finishedAt },
   };
 }
 

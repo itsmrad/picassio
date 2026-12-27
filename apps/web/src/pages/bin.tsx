@@ -2,6 +2,7 @@ import { Link } from "wouter";
 import { ago } from "../lib/format.ts";
 import { Button } from "../ui/button.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
+import { focusHeading } from "../ui/focus-heading.ts";
 import { Page } from "./page.tsx";
 import { useBin, useProjectActions } from "./use-projects.ts";
 
@@ -11,7 +12,9 @@ export function BinPage() {
   return (
     <Page>
       <div className="mb-4 flex items-center gap-2">
-        <h1 className="flex-1 font-semibold text-xl">Bin</h1>
+        <h1 tabIndex={-1} className="flex-1 font-semibold text-xl">
+          Bin
+        </h1>
         <Link
           href="/"
           className="inline-flex h-7 items-center rounded-control px-3 font-medium text-text-2 hover:bg-bg-3 hover:text-text-1"
@@ -44,7 +47,13 @@ export function BinPage() {
               <p className="truncate font-medium">{project.name}</p>
               <p className="text-sm text-text-2">Deleted {ago(project.deletedAt!)}</p>
             </div>
-            <Button onClick={() => void restore(project.id)} aria-label={`Restore ${project.name}`}>
+            <Button
+              onClick={async () => {
+                // Its row, and with it this button, is about to go.
+                if (await restore(project.id)) focusHeading();
+              }}
+              aria-label={`Restore ${project.name}`}
+            >
               Restore
             </Button>
           </li>
