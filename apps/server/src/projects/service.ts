@@ -467,6 +467,9 @@ export class Projects {
   }
 }
 
+/** An API key acts for a program, not for a person at the keyboard. */
+const author = (): RevisionAuthor => (currentKeyId() ? "agent" : "user");
+
 /** The first picture or video that is seen: its thumbnail stands for the project in lists. */
 function coverOf(doc: ProjectDoc): string | null {
   const clips = doc.tracks
@@ -476,9 +479,6 @@ function coverOf(doc: ProjectDoc): string | null {
   const [first] = clips.sort((a, b) => a.startMs - b.startMs);
   return first?.assetId ?? null;
 }
-
-/** An API key acts for a program, not for a person at the keyboard. */
-const author = (): RevisionAuthor => (currentKeyId() ? "agent" : "user");
 
 /** Fields added to the project format since this one was saved get their defaults. */
 const upToDate = (row: Project): Project => ({ ...row, doc: ProjectDoc.parse(row.doc) });
