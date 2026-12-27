@@ -44,12 +44,14 @@ export async function lookAt(
   const { storage, config } = services;
   const first = Math.floor(range.startMs / PART_MS);
   const last = Math.max(first, Math.ceil(range.endMs / PART_MS) - 1);
+  // A copy with a cleaned voice has the same picture.
+  const picture = asset.source === "edited" ? (asset.generation?.from ?? asset.id) : asset.id;
   const parts: Look[] = [];
   let work: string | undefined;
   let video: string | undefined;
   try {
     for (let n = first; n <= last; n++) {
-      const key = `assets/${asset.id}/look${VERSION}-${n}`;
+      const key = `assets/${picture}/look${VERSION}-${n}`;
       const stored = await storage.size(key);
       if (!work) {
         await mkdir(join(config.DATA_DIR, "work"), { recursive: true });

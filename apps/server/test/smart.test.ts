@@ -91,40 +91,66 @@ it("reframes an imported video in the background, and undoes it in one step", as
   expect(undone.body.doc.canvas).toMatchObject({ width: 1920, height: 1080 });
 }, 90_000);
 
-it("cleans a voice once, plays it instead of the original, and turns it off again", async () => {
+it("cleans a voice once for every clip that plays it, and turns it off again", async () => {
   const asset = await imported(
-    "audio",
-    "audio/wav",
-    "memo.wav",
-    ...["-f", "lavfi", "-i", "aevalsrc='0.3*sin(2*PI*220*t)*gt(sin(2*PI*2*t),0)':s=48000:d=3"],
+    "video",
+    "video/mp4",
+    "memo.mp4",
+    ...["-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=4"],
+    ...["-f", "lavfi", "-i", "aevalsrc='0.3*sin(2*PI*220*t)*gt(sin(2*PI*2*t),0)':s=48000:d=4"],
   );
+  const { assets } = server.services;
+  const transcript = { language: "en", words: [{ text: "Hm", startMs: 0, endMs: 200 }] };
+  const attribution = { author: "Ana", license: "CC BY 4.0", sourceUrl: "https://example.com" };
+  await assets.update(asset.id, { transcript, attribution });
   const project = (await ana("POST", "/api/projects", { name: "Memo" })).body;
   const path = `/api/projects/${project.id}`;
-  const clip = { type: "audio", id: "v", assetId: asset.id, startMs: 0, durationMs: 3000 };
+  const clip = { type: "video", assetId: asset.id, durationMs: 2000 };
   await ana("POST", `${path}/commits`, {
     label: "Add memo",
     ops: [
       { type: "asset.add", asset: Assets.ref(asset) },
-      { type: "clip.add", trackId: "trk_voice", clip },
+      { type: "clip.add", trackId: "trk_main", clip: { ...clip, id: "a", startMs: 0, inMs: 500 } },
+      // Ends exactly where the file does.
+      {
+        type: "clip.add",
+        trackId: "trk_main",
+        clip: { ...clip, id: "b", startMs: 2000, inMs: asset.durationMs! - 2000 },
+      },
     ],
   });
-  const voice = async () => {
-    const { doc } = (await ana("GET", path)).body;
-    return doc.tracks.find((t: { id: string }) => t.id === "trk_voice").clips[0];
-  };
+  const clips = async () => (await ana("GET", path)).body.doc.tracks[0].clips;
+  const before = await clips();
   const job = await run("cleanVoice", project.id);
   expect(job).toMatchObject({ status: "succeeded", result: { changed: true } });
-  const cleaned = await voice();
-  expect(cleaned).toMatchObject({ id: "v", durationMs: 3000 });
-  const made = await server.services.assets.get(cleaned.assetId, ana.userId);
-  expect(made).toMatchObject({ status: "ready", source: "edited", generation: { from: asset.id } });
-  expect(made.files.peaks).toBeTruthy();
+  const [first, second] = await clips();
+  expect(first).toEqual({ ...before[0], assetId: first.assetId });
+  expect(second).toEqual({ ...before[1], assetId: first.assetId });
+  const made = await assets.get(first.assetId, ana.userId);
+  expect(made).toMatchObject({
+    ...{ kind: "video", status: "ready", source: "edited", generation: { from: asset.id } },
+    ...{ durationMs: asset.durationMs, width: 320, height: 180, fps: asset.fps },
+    ...{ transcript, attribution },
+  });
+  expect(Object.keys(made.files).sort()).toEqual(["original", "peaks", "proxy", "strip", "thumb"]);
 
   expect((await run("cleanVoice", project.id)).result.changed).toBe(false);
   await run("cleanVoice", project.id, { on: false });
-  expect((await voice()).assetId).toBe(asset.id);
+  expect(await clips()).toEqual(before);
   await run("cleanVoice", project.id);
-  expect((await voice()).assetId).toBe(made.id);
+  expect((await clips())[0].assetId).toBe(made.id);
+
+  // The copy does not need the original, but there is nothing to go back to without it.
+  await assets.remove(asset.id, ana.userId);
+  expect((await ana("GET", `/api/assets/${made.id}/files/original`)).status).toBe(200);
+  expect(await run("cleanVoice", project.id, { on: false })).toMatchObject({
+    status: "failed",
+    error: "The original file was deleted, so its sound cannot come back.",
+  });
+  expect((await clips())[0].assetId).toBe(made.id);
+
+  const { body: edits } = await ana("GET", "/api/smart");
+  expect(edits).toContainEqual(expect.objectContaining({ note: "Removes music too." }));
 }, 90_000);
 
 it("refuses other people's projects, unknown edits, and wrong options", async () => {

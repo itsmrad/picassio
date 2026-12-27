@@ -9,10 +9,11 @@ export const smartRoutes = (services: Services) =>
   new Hono<AppEnv>()
     .get("/", (c) =>
       c.json(
-        Object.entries(SMART_EDITS).map(([name, { title, description, input }]) => ({
+        Object.entries(SMART_EDITS).map(([name, { title, description, note, input }]) => ({
           name,
           title,
           description,
+          note,
           input: z.toJSONSchema(input, { io: "input" }),
         })),
       ),

@@ -2,18 +2,7 @@ import { spawn } from "node:child_process";
 import { mkdir, mkdtemp, rm, stat } from "node:fs/promises";
 import { setPriority } from "node:os";
 import { basename, dirname, join } from "node:path";
-import {
-  type AssetRef,
-  applyOps,
-  type Clip,
-  clipEnd,
-  isFree,
-  newId,
-  type Op,
-  type ProjectDoc,
-  type SourcedClip,
-  type Track,
-} from "@picassio/core";
+import type { AssetRef, Clip, Op, ProjectDoc, SourcedClip, Track } from "@picassio/core";
 import { and, eq, isNull, sql } from "drizzle-orm";
 import type { Asset } from "../assets/service.ts";
 import { assets as assetTable } from "../db/schema.ts";
@@ -23,7 +12,7 @@ import { ingest } from "../media/ingest.ts";
 import type { Services } from "../services.ts";
 
 /** Raise this when the sound of a cleaned voice changes, so that stored ones are made again. */
-const VERSION = 1;
+const VERSION = 2;
 const LOUDNESS_LUFS = -16;
 const PART_MS = 120_000;
 /** Heard before and after each part, so that the denoiser has settled where parts meet. */
@@ -46,59 +35,114 @@ interface Options {
 
 /**
  * The same recording with noise and hum removed and speech at an even loudness, as a new asset of
- * the same length. Made once per recording.
+ * the same length. A video keeps its picture exactly as it was. Made once per recording.
  */
 export async function cleanVoice(
   services: Services,
   asset: Asset,
   options: Options,
 ): Promise<Asset> {
-  const { assets, database, storage, config } = services;
+  const { assets } = services;
   const generation = { from: asset.id, how: `clean-voice-${VERSION}` };
+  const clean =
+    (await findMade(services, asset.ownerId, generation)) ??
+    (await makeCleanCopy(services, asset, generation, options));
+  // The words are the same, so nobody has to pay for them twice.
+  if (!asset.transcript || clean.transcript) return clean;
+  return assets.update(clean.id, { transcript: asset.transcript });
+}
+
+type Generation = { from: string; how: string };
+
+async function findMade({ database }: Services, ownerId: string, generation: Generation) {
   const [made] = await database.db
     .select()
     .from(assetTable)
     .where(
       and(
-        eq(assetTable.ownerId, asset.ownerId),
+        eq(assetTable.ownerId, ownerId),
         eq(assetTable.status, "ready"),
         isNull(assetTable.deletedAt),
         sql`${assetTable.generation} @> ${JSON.stringify(generation)}::jsonb`,
       ),
     )
     .limit(1);
-  if (made) return made;
+  return made;
+}
 
+async function makeCleanCopy(
+  services: Services,
+  asset: Asset,
+  generation: Generation,
+  { signal, progress }: Options,
+): Promise<Asset> {
+  const { assets, storage, ffmpeg, config } = services;
   await mkdir(join(config.DATA_DIR, "work"), { recursive: true });
   const work = await mkdtemp(join(config.DATA_DIR, "work", "voice-"));
   try {
     const source = join(work, "source");
-    await storage.getFile(assets.fileKey(asset, "original"), source, options.signal);
-    const file = join(work, "clean.flac");
-    await cleanFile(services, source, asset.durationMs ?? 0, file, options);
+    await storage.getFile(assets.fileKey(asset, "original"), source, signal);
+    const sound = join(work, "clean.flac");
+    await cleanFile(services, source, asset.durationMs ?? 0, sound, {
+      signal,
+      progress: (part) => progress?.(part * CLEANING),
+    });
+    const { path, mime } =
+      asset.kind === "video"
+        ? await withSound(ffmpeg, source, sound, join(work, "copy"), signal)
+        : { path: sound, mime: "audio/flac" };
+    const { ownerId, projectId, kind, durationMs, attribution } = asset;
     const clean = await assets.create({
-      ownerId: asset.ownerId,
-      projectId: asset.projectId,
-      kind: "audio",
+      ...{ ownerId, projectId, kind, mime, generation, attribution },
       name: `${asset.name} (clean voice)`.slice(-300),
       status: "processing",
       source: "edited",
-      mime: "audio/flac",
-      sizeBytes: (await stat(file)).size,
-      generation,
+      sizeBytes: (await stat(path)).size,
     });
     // Not queued: this job already holds a worker, and waiting for another could take forever.
-    const job = { ownerId: asset.ownerId, payload: { assetId: clean.id, path: file } };
+    const job = { ownerId, payload: { assetId: clean.id, path } };
     try {
-      await ingest(services, { job, signal: options.signal, progress: () => {} });
+      await ingest(services, {
+        job,
+        signal,
+        progress: (part) => progress?.(CLEANING + part * (1 - CLEANING)),
+      });
     } catch (error) {
-      await assets.remove(clean.id, asset.ownerId);
+      await assets.remove(clean.id, ownerId);
       throw error;
     }
-    return assets.get(clean.id, asset.ownerId);
+    // Files round their length differently. A clip that ends with the original must fit the copy.
+    return assets.update(clean.id, { durationMs });
   } finally {
     await rm(work, { recursive: true, force: true });
   }
+}
+
+/** Part of the work that is cleaning. The rest is making previews of the copy. */
+const CLEANING = 0.6;
+
+/** Every kind of video we accept, with a sound format that each of them can hold. */
+const COPY_AS: Record<string, [format: string, ...sound: string[]]> = {
+  "video/mp4": ["mp4", "aac", "-b:a", "256k"],
+  "video/quicktime": ["mov", "aac", "-b:a", "256k"],
+  "video/webm": ["webm", "libopus", "-b:a", "160k"],
+  "video/x-matroska": ["matroska", "libopus", "-b:a", "160k"],
+};
+
+/** Copies a video without touching its picture, with `sound` in place of its own. */
+export async function withSound(
+  ffmpeg: Ffmpeg,
+  video: string,
+  sound: string,
+  to: string,
+  signal?: AbortSignal,
+) {
+  const info = await ffmpeg.probe(video, { signal });
+  const mime = info.mimes[0]!;
+  const [format, ...codec] = COPY_AS[mime]!;
+  const maps = ["-map", `0:${info.video!.index}`, "-map", "1:a", "-c:v", "copy", "-c:a", ...codec];
+  await ffmpeg.run(["-i", video, "-i", sound, ...maps, "-f", format, to], { signal });
+  return { path: to, mime };
 }
 
 /** Writes a cleaned copy of the sound in `source` to `to`, exactly `durationMs` long. */
@@ -237,80 +281,27 @@ export function clipsToClean(doc: ProjectDoc, clipIds?: string[]): SourcedClip[]
   );
 }
 
-/** Plays the cleaned sound instead of the original. A video keeps its own sound, muted. */
-export function cleanVoiceOps(
+/**
+ * Points clips at another copy of the same recording: the cleaned one, or the original again.
+ * Cuts, moves, and speed stay as they are. `copies` holds what to use instead of each asset.
+ */
+export function useCopies(
   doc: ProjectDoc,
   clips: SourcedClip[],
-  cleaned: Map<string, AssetRef>,
+  copies: Map<string, AssetRef>,
 ): Op[] {
-  const ops: Op[] = [];
-  let now = doc;
-  const add = (...more: Op[]) => {
-    ops.push(...more);
-    now = applyOps(now, more);
-  };
-  for (const clip of clips) {
-    const clean = cleaned.get(clip.assetId);
-    if (!clean) continue;
-    if (!now.assets[clean.id]) add({ type: "asset.add", asset: clean });
-    let id = clip.id;
-    if (clip.type === "video") {
-      id = newId("clip");
-      let track = now.tracks.find(
-        (t) =>
-          t.role === "voice" && !t.muted && !t.locked && isFree(t, clip.startMs, clip.durationMs),
-      );
-      if (!track) {
-        track = {
-          ...{ id: newId("trk"), kind: "audio", role: "voice", name: "Clean voice" },
-          ...{ muted: false, hidden: false, locked: false, gainDb: 0 },
-          ...{ captionStyle: null, clips: [] },
-        } satisfies Track;
-        add({ type: "track.add", track });
-      }
-      add({ type: "clip.detachAudio", clipId: clip.id, newClipId: id, trackId: track.id });
-    }
-    add({ type: "clip.update", clipId: id, patch: { assetId: clean.id } });
-  }
-  return ops;
-}
-
-/** Goes back to the sound as it was recorded. `originals` holds the original of each cleaned asset. */
-export function originalVoiceOps(
-  doc: ProjectDoc,
-  originals: Map<string, AssetRef>,
-  clipIds?: string[],
-): Op[] {
-  const ops: Op[] = [];
-  const videos = doc.tracks
-    .filter((t) => !t.locked)
-    .flatMap((t) => t.clips.filter((c) => c.type === "video"));
-  for (const track of doc.tracks.filter((t) => !t.locked)) {
-    for (const clip of track.clips) {
-      const original = clip.type === "audio" && originals.get(clip.assetId);
-      if (!original) continue;
-      const video = videos.find(
-        (v) =>
-          v.muted &&
-          v.assetId === original.id &&
-          v.startMs < clipEnd(clip) &&
-          clipEnd(v) > clip.startMs,
-      );
-      if (clipIds?.length && !clipIds.includes(clip.id) && !clipIds.includes(video?.id ?? "")) {
-        continue;
-      }
-      if (video) {
-        ops.push(
-          { type: "clip.remove", clipIds: [clip.id], ripple: "none" },
-          { type: "clip.update", clipId: video.id, patch: { muted: false } },
-        );
-      } else {
-        ops.push(
-          { type: "asset.add", asset: original },
-          { type: "clip.update", clipId: clip.id, patch: { assetId: original.id } },
-        );
-      }
-    }
-  }
-  return ops;
+  const using = clips.filter((clip) => copies.has(clip.assetId));
+  const added = new Set(using.map((clip) => copies.get(clip.assetId)!));
+  return [
+    ...[...added]
+      .filter((asset) => !doc.assets[asset.id])
+      .map((asset): Op => ({ type: "asset.add", asset })),
+    ...using.map(
+      (clip): Op => ({
+        type: "clip.update",
+        clipId: clip.id,
+        patch: { assetId: copies.get(clip.assetId)!.id },
+      }),
+    ),
+  ];
 }

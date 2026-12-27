@@ -1,4 +1,4 @@
-import type { AssetRef, Op } from "@picassio/core";
+import { type AssetRef, isSourced, type Op } from "@picassio/core";
 import { z } from "zod";
 import { Assets } from "../assets/service.ts";
 import { AppError } from "../errors.ts";
@@ -7,7 +7,7 @@ import type { Project } from "../projects/service.ts";
 import type { Services } from "../services.ts";
 import { lookAt } from "./look.ts";
 import { ASPECTS, type Aspect, clipsToReframe, reframeOps, sourceRange } from "./reframe.ts";
-import { cleanVoice, cleanVoiceOps, clipsToClean, originalVoiceOps } from "./voice.ts";
+import { cleanVoice, clipsToClean, useCopies } from "./voice.ts";
 
 /** What an edit is given to work with. */
 export interface SmartContext {
@@ -26,6 +26,8 @@ export interface SmartEdit<Input extends z.ZodType = z.ZodType> {
   title: string;
   /** For the chat agent, which picks an edit by what it does. */
   description: string;
+  /** Something a person has to know first. Shown next to the button. */
+  note?: string;
   input: Input;
   plan: (services: Services, context: SmartContext, input: z.output<Input>) => Promise<SmartResult>;
 }
@@ -92,7 +94,8 @@ function unique<T>(items: T[], time: (item: T) => number): T[] {
 const cleanVoiceEdit = edit({
   title: "Clean voice",
   description:
-    "Removes background noise and hum from speech and evens out its loudness. Music and sound effects in the same recording are removed too. The original sound stays, muted, and can be brought back with on: false.",
+    "Removes background noise and hum from speech and evens out its loudness. Music and sound effects in the same recording are removed too. Each clip plays a cleaned copy of its file. on: false goes back to the original.",
+  note: "Removes music too.",
   input: z.object({
     on: z.boolean().default(true).describe("false brings the original sound back"),
     clipIds: z.array(z.string()).max(5000).optional().describe("Leave out for every voice"),
@@ -101,15 +104,23 @@ const cleanVoiceEdit = edit({
     const { assets } = services;
     if (!on) {
       const used = await assets.getMany(Object.keys(doc.assets), ownerId);
-      const from = new Map(used.map((a) => [a.id, a.source === "edited" && a.generation?.from]));
-      const originals = new Map<string, AssetRef>();
-      const ids = [...from.values()].filter((id) => typeof id === "string");
-      for (const original of await assets.getMany(ids, ownerId)) {
-        for (const [id, origin] of from) {
-          if (origin === original.id) originals.set(id, Assets.ref(original));
-        }
+      const cleaned = used.filter((asset) => asset.source === "edited" && asset.generation?.from);
+      const from = cleaned.map((asset) => asset.generation!.from as string);
+      const originals = new Map((await assets.getMany(from, ownerId)).map((a) => [a.id, a]));
+      const copies = new Map<string, AssetRef>();
+      for (const asset of cleaned) {
+        const original = originals.get(asset.generation!.from as string);
+        if (original && !original.deletedAt) copies.set(asset.id, Assets.ref(original));
       }
-      const ops = originalVoiceOps(doc, originals, clipIds);
+      const clips = doc.tracks
+        .filter((track) => !track.locked)
+        .flatMap((track) => track.clips.filter(isSourced))
+        .filter((clip) => cleaned.some((asset) => asset.id === clip.assetId))
+        .filter((clip) => !clipIds?.length || clipIds.includes(clip.id));
+      const ops = useCopies(doc, clips, copies);
+      if (clips.length && !ops.length) {
+        throw new PermanentError("The original file was deleted, so its sound cannot come back.");
+      }
       return { ops, summary: ops.length ? "Brought back the original sound." : "Nothing to undo." };
     }
 
@@ -133,7 +144,7 @@ const cleanVoiceEdit = edit({
     if (!cleaned.size && problem) throw problem;
     const count = clips.filter((clip) => cleaned.has(clip.assetId)).length;
     return {
-      ops: cleanVoiceOps(doc, clips, cleaned),
+      ops: useCopies(doc, clips, cleaned),
       summary: `Cleaned the voice in ${count === 1 ? "1 clip" : `${count} clips`}.`,
     };
   },
