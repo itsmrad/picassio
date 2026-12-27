@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Builds the image, starts everything in docker-compose.yml, and edits a video through the API.
+# Builds the image, starts everything in docker-compose.yml, and edits and exports a video
+# through the API with both examples of the API page.
 # Removes what it started. Needs Docker, curl, and jq.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -36,6 +37,21 @@ post() { # post PATH JSON
 }
 post /api/auth/sign-up/email \
   '{"name":"Test","email":"test@example.com","password":"a long test password"}' >/dev/null
-PICASSIO_KEY=$(post /api/api-keys '{"name":"Test","scopes":["read","edit"]}' | jq -r .key)
+PICASSIO_KEY=$(post /api/api-keys '{"name":"Test","scopes":["read","edit","export"]}' | jq -r .key)
 export PICASSIO_KEY
-PICASSIO_URL=$APP_URL timeout 120 apps/server/src/reference/quickstart.sh "$work/test.mp4"
+
+check='
+  read -r width height seconds <<<"$(ffprobe -v error -select_streams v \
+    -show_entries stream=width,height,duration -of csv=p=0:s=" " "$1")"
+  sound=$(ffprobe -v error -select_streams a -show_entries stream=codec_name -of csv=p=0 "$1")
+  echo "$1: ${width}x$height, $seconds s, sound: $sound"
+  [ "${seconds%.*}" = 5 ] && [ "$sound" = aac ]'
+
+quickstart=$PWD/apps/server/src/reference/quickstart.sh
+(cd "$work" && PICASSIO_URL=$APP_URL timeout 120 "$quickstart" test.mp4)
+compose exec -T worker sh -c 'cat >/tmp/test.mp4' <"$work/test.mp4"
+compose exec -T worker sh -c 'cat >/tmp/curl.mp4' <"$work/my-first-video.mp4"
+compose exec -T worker bash -c "$check" check /tmp/curl.mp4
+compose exec -T --env PICASSIO_KEY --env PICASSIO_URL=http://web:8787 --workdir /tmp worker \
+  timeout 120 node /app/apps/server/src/reference/quickstart.ts test.mp4
+compose exec -T worker bash -c "$check" check /tmp/my-first-video.mp4
