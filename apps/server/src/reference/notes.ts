@@ -18,14 +18,14 @@ import { z } from "zod";
 const date = z.iso.datetime();
 const nullableText = z.string().nullable();
 
-export const Problem = z.object({
+export const Problem = z.strictObject({
   error: z.object({
     code: z.string().describe("For programs. Does not change."),
     message: z.string().describe("For people. May change."),
   }),
 });
-const Ok = z.object({ ok: z.literal(true) });
-const ProjectSummary = z.object({
+const Ok = z.strictObject({ ok: z.literal(true) });
+const ProjectSummary = z.strictObject({
   id: z.string(),
   name: z.string(),
   durationMs: z.int(),
@@ -38,27 +38,39 @@ const Project = ProjectSummary.omit({ canvas: true }).extend({
   revision: z.int(),
   doc: ProjectDoc,
 });
-const Commit = z.object({
+const Commit = z.strictObject({
   revision: z.int(),
   doc: ProjectDoc,
   kept: z.int().optional().describe("Undo and redo: fields left alone because they changed later."),
 });
-const Revision = z.object({
+const Revision = z.strictObject({
   revision: z.int(),
   kind: z.enum(["edit", "undo", "redo"]),
   author: z.enum(["user", "agent", "system"]),
   label: z.string(),
+  groupId: nullableText.describe("Edits with the same one are undone together."),
+  undone: z.boolean(),
   createdAt: date,
 });
-const Change = Revision.omit({ createdAt: true }).extend({ effects: z.array(z.unknown()) });
-const Version = z.object({ id: z.string(), revision: z.int(), name: z.string() });
-const Asset = z.object({
+const Change = Revision.omit({ createdAt: true, groupId: true, undone: true }).extend({
+  clientId: nullableText.describe("What the program that made the edit called itself."),
+  effects: z.array(z.unknown()),
+});
+const Version = z.strictObject({
+  id: z.string(),
+  revision: z.int(),
+  name: z.string(),
+  auto: z.boolean().describe("Saved by Picassio. The newest 50 of these are kept."),
+  createdAt: date,
+});
+const Asset = z.strictObject({
   id: z.string(),
   projectId: nullableText,
   kind: z.enum(["video", "image", "audio"]),
   name: z.string(),
   status: z.enum(["uploading", "processing", "ready", "failed"]),
   error: nullableText,
+  source: z.enum(["upload", "generated", "stock", "export"]),
   mime: z.string(),
   sizeBytes: z.number(),
   durationMs: z.int().nullable(),
@@ -67,14 +79,28 @@ const Asset = z.object({
   fps: z.number().nullable(),
   hasAudio: z.boolean(),
   tags: z.array(z.string()),
+  files: z
+    .array(z.enum(["original", "proxy", "thumb", "strip", "peaks"]))
+    .describe("What can be read now, with Read a file made from the media."),
+  hasTranscript: z.boolean(),
   createdAt: date,
 });
-const Upload = z.object({ asset: Asset, partBytes: z.int() });
-const Received = z.object({ received: z.int().describe("Bytes received so far.") });
-const Job = z.object({
+const AssetDetails = Asset.extend({
+  transcript: z
+    .strictObject({
+      language: z.string(),
+      words: z.array(z.strictObject({ text: z.string(), startMs: z.int(), endMs: z.int() })),
+    })
+    .nullable(),
+});
+const Upload = z.strictObject({ asset: Asset, partBytes: z.int() });
+const Received = z.strictObject({ received: z.int().describe("Bytes received so far.") });
+const UploadState = Received.extend({ partBytes: z.int().describe("The largest part to send.") });
+const Job = z.strictObject({
   id: z.string(),
   type: z.string(),
   projectId: nullableText,
+  assetId: nullableText.describe("The media it works on."),
   status: z.enum(["queued", "running", "succeeded", "failed", "cancelled"]),
   progress: z.number().describe("0 to 1."),
   message: nullableText,
@@ -83,7 +109,12 @@ const Job = z.object({
   createdAt: date,
   finishedAt: date.nullable(),
 });
-const Share = z.object({ id: z.string(), assetId: z.string(), title: z.string(), url: z.url() });
+const Share = z.strictObject({
+  id: z.string(),
+  assetId: z.string(),
+  title: z.string(),
+  url: z.url(),
+});
 
 /** Schemas with a name of their own in the reference. Answers contain these parts too. */
 export const PARTS = {
@@ -124,7 +155,10 @@ export interface Note {
 /** Words for each route open to API keys. A route without an entry is still listed. */
 export const NOTES: Record<string, Note> = {
   "GET /projects": { title: "List projects", answer: z.array(ProjectSummary) },
-  "GET /projects/removed": { title: "List removed projects" },
+  "GET /projects/removed": {
+    title: "List removed projects",
+    answer: z.array(z.strictObject({ id: z.string(), name: z.string(), deletedAt: date })),
+  },
   "POST /projects": {
     title: "Create a project",
     about:
@@ -135,7 +169,7 @@ export const NOTES: Record<string, Note> = {
   "PATCH /projects/:id": { title: "Rename a project", answer: Ok },
   "DELETE /projects/:id": {
     title: "Remove a project",
-    about: "Restore brings it back.",
+    about: "Restore brings it back for 7 days.",
     answer: Ok,
   },
   "POST /projects/:id/restore": { title: "Restore a removed project", answer: Ok },
@@ -174,12 +208,12 @@ export const NOTES: Record<string, Note> = {
   "GET /assets/:id": {
     title: "Read media details",
     about: "After an upload, wait until status is ready.",
-    answer: Asset,
+    answer: AssetDetails,
   },
   "GET /assets/:id/upload": {
     title: "See how much has arrived",
     about: "Continue an interrupted upload from here.",
-    answer: Received,
+    answer: UploadState,
   },
   "PUT /assets/:id/upload": {
     title: "Send a part",

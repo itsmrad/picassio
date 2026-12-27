@@ -1,10 +1,15 @@
-import { existsSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { Limits, network, PER_MINUTE } from "../src/access/limits.ts";
 import { requireScope } from "../src/access/scope.ts";
-import { assets as assetTable } from "../src/db/schema.ts";
+import { createAuth } from "../src/auth.ts";
+import {
+  assets as assetTable,
+  jobs as jobTable,
+  projects as projectTable,
+} from "../src/db/schema.ts";
 import { loadConfig } from "../src/env.ts";
 import { createLog } from "../src/log.ts";
 import { testServer } from "./helpers.ts";
@@ -18,6 +23,7 @@ beforeAll(async () => {
 });
 afterAll(() => server.close());
 
+const DAY = 24 * 3600_000;
 const upload = (sizeBytes: number, extra = {}) =>
   ana("POST", "/api/assets", { name: "a.mp4", mime: "video/mp4", sizeBytes, ...extra });
 
@@ -57,6 +63,46 @@ test("a route that generates stops sooner than the others, and says when to come
   await other.close();
 });
 
+test("a busy key does not lock its owner out", async () => {
+  const usual = { ...PER_MINUTE };
+  Object.assign(PER_MINUTE, { person: 20, key: 5 });
+  try {
+    const eve = await server.signUp("eve");
+    const { key } = (await eve("POST", "/api/api-keys", { name: "k", scopes: ["read"] })).body;
+    const statuses = [];
+    for (let i = 0; i < 40; i++) {
+      const headers = { authorization: `Bearer ${key}` };
+      statuses.push((await server.app.request("/api/projects", { headers })).status);
+    }
+    expect(statuses.filter((status) => status === 200).length).toBe(5);
+    expect((await eve("GET", "/api/projects")).status).toBe(200);
+  } finally {
+    Object.assign(PER_MINUTE, usual);
+  }
+});
+
+test("running an export again counts as an export; stopping and removing do not", async () => {
+  const eve = await server.signUp("eve");
+  const { jobs, database } = server.services;
+  const job = await jobs.enqueue({ type: "export.video", ownerId: eve.userId, payload: {} });
+  const usual = PER_MINUTE.export;
+  PER_MINUTE.export = 2;
+  try {
+    for (let i = 0; i < 5; i++) {
+      expect((await eve("DELETE", "/api/shares/none")).status).toBe(404);
+      expect((await eve("POST", `/api/jobs/${job.id}/cancel`)).status).not.toBe(429);
+    }
+    const statuses = [];
+    for (let i = 0; i < 3; i++) {
+      await database.db.update(jobTable).set({ status: "failed" }).where(eq(jobTable.id, job.id));
+      statuses.push((await eve("POST", `/api/jobs/${job.id}/retry`)).status);
+    }
+    expect(statuses).toEqual([200, 200, 429]);
+  } finally {
+    PER_MINUTE.export = usual;
+  }
+});
+
 test("bodies that are too large are refused with and without a stated length", async () => {
   const send = (body: BodyInit, headers = {}) =>
     server.app.request(
@@ -76,6 +122,42 @@ test("bodies that are too large are refused with and without a stated length", a
   expect((await send("{}", { "content-length": "99999999" })).status).toBe(413);
   const endless = await send(stream());
   expect([endless.status, (await endless.json()).error.code]).toEqual([413, "too_large"]);
+
+  // Nobody signed out can make the server read a body into memory.
+  let pulled = 0;
+  const counted = () =>
+    new ReadableStream({
+      pull(controller) {
+        pulled++;
+        controller.enqueue(new Uint8Array(16 * 1024).fill(32));
+      },
+    });
+  const signedOut = async (method: string, path: string) => {
+    pulled = 0;
+    const request = new Request(`http://localhost${path}`, {
+      ...{ method, body: counted(), headers: { origin: "http://localhost:5173" } },
+      ...({ duplex: "half" } as object),
+    });
+    return (await server.app.request(request)).status;
+  };
+  expect(await signedOut("PUT", "/api/assets/ast_1/upload?offset=0")).toBe(401);
+  expect(pulled).toBeLessThan(3);
+  expect(await signedOut("POST", "/api/auth/sign-in/email")).toBe(413);
+  expect(pulled).toBeLessThan(8);
+});
+
+test("many uploads at once cannot pass the storage limit together", async () => {
+  const eve = await server.signUp("eve");
+  const file = { name: "a.mp4", mime: "video/mp4", sizeBytes: 0.9 * 1024 ** 3 };
+  const size = Math.floor(file.sizeBytes);
+  const starts = await Promise.all(
+    Array.from({ length: 50 }, () => eve("POST", "/api/assets", { ...file, sizeBytes: size })),
+  );
+  const started = starts.filter((start) => start.status === 201);
+  expect(started.length).toBe(1);
+  // One that never finished gives its room back at once.
+  await eve("DELETE", `/api/assets/${started[0]!.body.asset.id}`);
+  expect((await eve("POST", "/api/assets", { ...file, sizeBytes: size })).status).toBe(201);
 });
 
 test("each person has room for so much media, and removing it frees room later", async () => {
@@ -118,9 +200,73 @@ test("each person has room for so much media, and removing it frees room later",
   expect((await upload(half)).status).toBe(201);
 });
 
+test("media stays as long as a project that people can open or restore uses it", async () => {
+  const { assets, storage, config, database } = server.services;
+  const { db } = database;
+  const eve = await server.signUp("eve");
+  const file = join(config.DATA_DIR, "sample");
+  writeFileSync(file, "x");
+  const stored = (id: string) => existsSync(join(config.DATA_DIR, "files", id, "original"));
+  const makeProject = async (used: string[]) => {
+    const { id } = (await eve("POST", "/api/projects", { name: "p" })).body;
+    const about = { kind: "video", name: "a", durationMs: 1, width: 1, height: 1, hasAudio: false };
+    const ops = used.map((asset) => ({ type: "asset.add", asset: { id: asset, ...about } }));
+    const saved = await eve("POST", `/api/projects/${id}/commits`, { label: "x", ops });
+    expect(saved.status).toBe(200);
+    return id as string;
+  };
+  const removeProject = (id: string, days: number) =>
+    db
+      .update(projectTable)
+      .set({ deletedAt: new Date(Date.now() - days * DAY) })
+      .where(eq(projectTable.id, id));
+  const media: Record<string, string> = {};
+  for (const name of ["recent", "restored", "shared", "gone", "stuck"]) {
+    const start = { name: "a.mp4", mime: "video/mp4", sizeBytes: 1 };
+    const { id } = (await eve("POST", "/api/assets", start)).body.asset;
+    await storage.putFile(`${id}/original`, file, "video/mp4");
+    await assets.update(id, {
+      status: "ready",
+      files: { original: `${id}/original` },
+      deletedAt: new Date(Date.now() - 30 * DAY),
+    });
+    media[name] = id;
+  }
+  await removeProject(await makeProject([media.recent!]), 6);
+  const back = await makeProject([media.restored!]);
+  await removeProject(back, 6.9);
+  expect((await eve("POST", `/api/projects/${back}/restore`)).status).toBe(200);
+  await makeProject([media.shared!]);
+  const old = await makeProject([media.shared!, media.gone!, media.stuck!]);
+  await removeProject(old, 7.1);
+
+  // Restoring ends when the files may go.
+  expect((await eve("POST", `/api/projects/${old}/restore`)).status).toBe(404);
+  const listed = (await eve("GET", "/api/projects/removed")).body;
+  expect(listed.map((p: { id: string }) => p.id)).not.toContain(old);
+
+  // Storage that fails keeps the row, so that the file still counts and is tried again.
+  const remove = storage.remove.bind(storage);
+  const failing = vi.spyOn(storage, "remove").mockImplementation(async (keys) => {
+    if (keys[0]?.startsWith(media.stuck!)) throw new Error("storage is away");
+    await remove(keys);
+  });
+  await expect(assets.purge()).rejects.toThrow("could not go");
+  expect(Object.values(media).map(stored)).toEqual([true, true, true, false, true]);
+  const left = await db.select().from(assetTable).where(eq(assetTable.ownerId, eve.userId));
+  expect(left.map((a) => a.id).sort()).toEqual(
+    [media.recent, media.restored, media.shared, media.stuck].sort(),
+  );
+  failing.mockRestore();
+  expect(await assets.purge()).toBe(1);
+  expect(Object.values(media).map(stored)).toEqual([true, true, true, false, false]);
+});
+
 test("ready says what is missing, and health answers regardless", async () => {
   const { jobs, config, storage } = server.services;
+  vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
   const ready = async () => {
+    vi.setSystemTime(Date.now() + 5000); // An answer is used for 5 seconds.
     const { status, body } = await server.anonymous("GET", "/api/ready");
     return { status, ...body };
   };
@@ -139,10 +285,18 @@ test("ready says what is missing, and health answers regardless", async () => {
   expect(await ready()).toMatchObject({ status: 503, ffmpeg: false });
   config.ROLE = "web";
   expect(await ready()).toMatchObject({ status: 200 });
+  const uploads = join(config.DATA_DIR, "uploads");
+  chmodSync(uploads, 0o555);
+  expect(await ready()).toMatchObject({ status: 503, storage: false });
+  chmodSync(uploads, 0o755);
+  expect(await ready()).toMatchObject({ status: 200, storage: true });
   const broken = vi.spyOn(storage, "check").mockRejectedValue(new Error("no bucket"));
   expect(await ready()).toMatchObject({ status: 503, storage: false });
+  await Promise.all(Array.from({ length: 20 }, () => server.anonymous("GET", "/api/ready")));
+  expect(broken).toHaveBeenCalledTimes(1);
   expect((await server.anonymous("GET", "/api/health")).status).toBe(200);
   broken.mockRestore();
+  vi.useRealTimers();
 });
 
 test("no secret reaches the log, wherever it hides", () => {
@@ -157,6 +311,10 @@ test("no secret reaches the log, wherever it hides", () => {
     session: "opaque-session-value.signature",
     database: "db-pass-word",
     query: "plainlookingvalue",
+    cookie: "Zx81.signed-cookie",
+    refresh: "ya29.refreshed",
+    deep: "five-levels-down",
+    list: "sid=in-a-list",
   };
   const config = loadConfig({
     ...{ NODE_ENV: "test", LOG_LEVEL: "info", DATA_DIR: server.services.config.DATA_DIR },
@@ -173,10 +331,62 @@ test("no secret reaches the log, wherever it hides", () => {
   log.info(`Authorization: Bearer ${secrets.session}`);
   log.error(`connect postgres://picassio:${secrets.database}@db.example.com/main`);
   log.info(`GET https://files.example.com/a?part=1&key=${secrets.query}`);
+  log.info(`cookie better-auth.session_token=${secrets.cookie}; theme=dark`);
+  log.info(`answer access_token=${secrets.refresh}&scope=openid`);
+  log.info({ a: { b: { c: { d: { accessToken: secrets.deep } } } }, "set-cookie": [secrets.list] });
   const written = lines.join("");
   for (const [name, secret] of Object.entries(secrets)) {
     expect([name, written.includes(secret)]).toEqual([name, false]);
   }
-  expect(lines.map((line) => JSON.parse(line).level)).toHaveLength(7);
+  expect(lines.map((line) => JSON.parse(line).level)).toHaveLength(10);
   expect(written).toContain("db.example.com");
+  expect(written).toContain("theme=dark");
+});
+
+test("a failed query is logged without what people wrote, also when signing up", async () => {
+  const lines: string[] = [];
+  const { config, database } = server.services;
+  const log = createLog(
+    { ...config, LOG_LEVEL: "info" },
+    { write: (line) => void lines.push(line) },
+  );
+  const text = 'My "secret" wedding\n    at the beach';
+  const failure = await database.db
+    .insert(projectTable)
+    .values({ id: "prj_x", ownerId: "nobody", name: text, doc: {} as never })
+    .catch((error) => error);
+  log.error({ err: failure }, "unhandled error");
+  log.error({ err: new Error("could not save", { cause: failure }) }, "job failed");
+
+  const console_ = (["log", "warn", "error"] as const).map((m) => vi.spyOn(console, m));
+  const auth = createAuth(database.db, config, log);
+  const answer = await auth.handler(
+    new Request("http://localhost:5173/api/auth/sign-up/email", {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: "http://localhost:5173" },
+      body: JSON.stringify({
+        ...{ name: "Wilhelmina\0", email: "wil@example.com", password: "correct horse battery" },
+      }),
+    }),
+  );
+  expect(answer.status).toBeGreaterThanOrEqual(400);
+  for (const spy of console_) {
+    expect(spy).not.toHaveBeenCalled();
+    spy.mockRestore();
+  }
+  const written = lines.join("");
+  expect(lines.length).toBeGreaterThan(2);
+  expect(written).toContain("insert into");
+  expect(written).not.toMatch(/wedding|beach|Wilhelmina|wil@example/);
+});
+
+test("the log does not say which public link was opened", async () => {
+  const info = vi.fn();
+  const child = vi.spyOn(server.services.log, "child").mockReturnValue({ info } as never);
+  await server.anonymous("GET", "/s/LINKID123");
+  await ana("DELETE", "/api/shares/LINKID123");
+  child.mockRestore();
+  expect(info).toHaveBeenCalledTimes(2);
+  expect(JSON.stringify(info.mock.calls)).not.toContain("LINKID123");
+  expect(JSON.stringify(info.mock.calls)).toContain("/s/[link]");
 });

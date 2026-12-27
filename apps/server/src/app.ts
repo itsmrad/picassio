@@ -9,7 +9,7 @@ import { Limits, limitAddress, limitCaller } from "./access/limits.ts";
 import { isUpload, requireScope, signIn, usesKey } from "./access/scope.ts";
 import type { Scope } from "./access/service.ts";
 import { MAX_PART_BYTES } from "./assets/service.ts";
-import { AppError } from "./errors.ts";
+import { AppError, notFound } from "./errors.ts";
 import { createHealth } from "./health.ts";
 import { referencePage } from "./reference/page.ts";
 import { describeApi } from "./reference/spec.ts";
@@ -23,9 +23,21 @@ import { shareRoutes } from "./routes/shares.ts";
 import { webhookRoutes } from "./routes/webhooks.ts";
 import type { Services } from "./services.ts";
 import { sharePages } from "./share/pages.ts";
+import { shownJob } from "./shown.ts";
 
+const bodyUpTo = (maxSize: number) =>
+  bodyLimit({
+    maxSize,
+    onError: () => {
+      const size = maxSize < 1024 ** 2 ? `${maxSize / 1024} KB` : `${maxSize / 1024 ** 2} MB`;
+      throw new AppError(413, "too_large", `Send up to ${size} in one request.`);
+    },
+  });
+const partBody = bodyUpTo(MAX_PART_BYTES);
 /** Everything but uploads is JSON. A project of two hours is about 2 MB. */
-const MAX_BODY_BYTES = 10 * 1024 ** 2;
+const jsonBody = bodyUpTo(10 * 1024 ** 2);
+/** Whoever has the id of a public link can watch, so logs do not hold it. */
+const loggedPath = (path: string) => path.replace(/^(\/s|\/api\/shares)\/[^/]+/, "$1/[link]");
 
 export function createApp(services: Services) {
   const { config, log, auth, jobs, database, storage } = services;
@@ -41,7 +53,12 @@ export function createApp(services: Services) {
     c.set("log", log.child({ req: c.get("requestId") }));
     await next();
     c.get("log").info(
-      { method: c.req.method, path: c.req.path, status: c.res.status, ms: Date.now() - started },
+      {
+        method: c.req.method,
+        path: loggedPath(c.req.path),
+        status: c.res.status,
+        ms: Date.now() - started,
+      },
       "request",
     );
   });
@@ -64,16 +81,6 @@ export function createApp(services: Services) {
 
   const limits = new Limits();
   const addressOf = clientAddress(config.TRUSTED_PROXY);
-  app.use(limitAddress(limits, addressOf));
-  app.use((c, next) => {
-    const maxSize = isUpload(c) ? MAX_PART_BYTES : MAX_BODY_BYTES;
-    const onError = () => {
-      const megabytes = maxSize / 1024 ** 2;
-      throw new AppError(413, "too_large", `Send up to ${megabytes} MB in one request.`);
-    };
-    return bodyLimit({ maxSize, onError })(c, next);
-  });
-
   /** The process answers. For restarts. */
   app.get("/api/health", (c) => c.json({ ok: true }));
   /** Everything it needs answers too. For sending it visitors. */
@@ -82,7 +89,8 @@ export function createApp(services: Services) {
     const state = await health();
     return c.json(state, state.ok ? 200 : 503);
   });
-  app.on(["GET", "POST"], "/api/auth/*", async (c) => {
+  app.use(limitAddress(limits, addressOf));
+  app.on(["GET", "POST"], "/api/auth/*", bodyUpTo(64 * 1024), async (c) => {
     c.req.raw.headers.set(CLIENT_ADDRESS, addressOf(c));
     const response = await auth.handler(c.req.raw);
     const wait = response.headers.get("x-retry-after");
@@ -106,16 +114,37 @@ export function createApp(services: Services) {
 
   /** Cancelling or repeating a job takes the scope that starting it took. */
   const jobScope = async (c: Context<AppEnv>): Promise<Scope> => {
-    const { type } = await jobs.get(c.req.param("id")!, c.get("userId"));
+    // From the address, because the limits ask before the route has read its parameters.
+    const { type } = await jobs.get(c.req.path.split("/")[3]!, c.get("userId"));
     if (type.startsWith("asset.")) return "edit";
     return type.startsWith("export") ? "export" : "generate";
   };
 
   const fromOurPages = csrf({ origin: new URL(config.APP_URL).origin });
+  const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"];
+  const noRoute = (c: Context) => {
+    const allowed = METHODS.filter((method) =>
+      app.router.match(method, c.req.path)[0].some(([[, route]]) => route.method === method),
+    );
+    if (!allowed.length || allowed.includes(c.req.method)) return notFound("This address");
+    c.header("allow", allowed.join(", "));
+    return new AppError(405, "wrong_method", `Use ${allowed.join(" or ")} for this address.`);
+  };
+  app.notFound((c) => {
+    if (c.req.path.startsWith("/api/")) throw noRoute(c);
+    return c.text("This page was not found.", 404);
+  });
+
   const api = new Hono<AppEnv>()
+    .use((c, next) => {
+      if (!c.req.url.includes("%00")) return next();
+      throw new AppError(400, "invalid", "The address has a character that is not allowed.");
+    })
     .use((c, next) => (usesKey(c) ? next() : fromOurPages(c, next)))
-    .use(signIn(services))
+    .use(signIn(services, noRoute))
     .use(limitCaller(limits))
+    // After sign-in, because a body without a stated length is read into memory to measure it.
+    .use((c, next) => (isUpload(c) ? partBody : jsonBody)(c, next))
     .route("/projects", projectRoutes(services))
     .route("/assets", assetRoutes(services))
     .route("/events", eventRoutes(services))
@@ -124,13 +153,13 @@ export function createApp(services: Services) {
     .route("/api-keys", apiKeyRoutes(services))
     .route("/webhooks", webhookRoutes(services))
     .get("/jobs/:id", requireScope("read", { param: "id" }), async (c) =>
-      c.json(await jobs.get(c.req.param("id"), c.get("userId"))),
+      c.json(shownJob(await jobs.get(c.req.param("id"), c.get("userId")))),
     )
     .post("/jobs/:id/cancel", requireScope(jobScope, { param: "id" }), async (c) =>
-      c.json(await jobs.cancel(c.req.param("id"), c.get("userId"))),
+      c.json(shownJob(await jobs.cancel(c.req.param("id"), c.get("userId")))),
     )
     .post("/jobs/:id/retry", requireScope(jobScope, { param: "id" }), async (c) =>
-      c.json(await jobs.retry(c.req.param("id"), c.get("userId"))),
+      c.json(shownJob(await jobs.retry(c.req.param("id"), c.get("userId")))),
     );
 
   return app.route("/api", api);

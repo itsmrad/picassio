@@ -4,13 +4,16 @@ import { join } from "node:path";
 import type { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { type AssetKind, type AssetRef, newId } from "@picassio/core";
-import { and, desc, eq, ilike, inArray, isNull, lt, not, or, sql } from "drizzle-orm";
-import type { Database } from "../db/client.ts";
+import { and, desc, eq, ilike, inArray, isNull, lt, not, sql } from "drizzle-orm";
+import { type Database, type Db, lockOwner, type Tx } from "../db/client.ts";
+import { olderThan, PAGE } from "../db/page.ts";
 import { type AssetFiles, assets } from "../db/schema.ts";
 import type { Config } from "../env.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { Events } from "../events.ts";
 import type { Jobs } from "../jobs/queue.ts";
+import { KEEP_REMOVED_DAYS, keptSince } from "../keep.ts";
+import { shownAsset } from "../shown.ts";
 import type { Storage } from "../storage.ts";
 
 export type Asset = typeof assets.$inferSelect;
@@ -37,8 +40,6 @@ const TYPES: Record<string, AssetKind> = {
   "audio/webm": "audio",
 };
 export const ACCEPTED_TYPES = Object.keys(TYPES);
-/** Undo can bring removed media back into a project for this long. */
-const KEEP_REMOVED_DAYS = 7;
 export const MAX_PART_BYTES = 16 * 1024 * 1024;
 
 export class Assets {
@@ -72,7 +73,10 @@ export class Assets {
     return { id, kind, name, durationMs, width, height, hasAudio };
   }
 
-  async list(ownerId: string, filter: { projectId?: string; kind?: AssetKind; search?: string }) {
+  async list(
+    ownerId: string,
+    filter: { projectId?: string; kind?: AssetKind; search?: string; before?: string },
+  ) {
     const pattern = filter.search && `%${filter.search.replace(/[\\%_]/g, "\\$&")}%`;
     return this.db
       .select()
@@ -84,10 +88,11 @@ export class Assets {
           filter.projectId ? eq(assets.projectId, filter.projectId) : undefined,
           filter.kind ? eq(assets.kind, filter.kind) : undefined,
           pattern ? ilike(assets.name, pattern) : undefined,
+          olderThan(assets, ownerId, filter.before),
         ),
       )
-      .orderBy(desc(assets.createdAt))
-      .limit(500);
+      .orderBy(desc(assets.createdAt), desc(assets.id))
+      .limit(PAGE.assets);
   }
 
   async get(assetId: string, ownerId: string): Promise<Asset> {
@@ -107,8 +112,8 @@ export class Assets {
       .where(and(inArray(assets.id, assetIds), eq(assets.ownerId, ownerId)));
   }
 
-  async usedBytes(ownerId: string): Promise<number> {
-    const [row] = await this.db
+  async usedBytes(ownerId: string, tx: Db | Tx = this.db): Promise<number> {
+    const [row] = await tx
       .select({ total: sql<number>`coalesce(sum(${assets.sizeBytes}), 0)`.mapWith(Number) })
       .from(assets)
       .where(eq(assets.ownerId, ownerId));
@@ -133,24 +138,30 @@ export class Assets {
       const limit = Math.floor(this.config.MAX_UPLOAD_BYTES / 1024 ** 3);
       throw new AppError(413, "too_large", `Files can be up to ${limit} GB.`);
     }
-    const allowed = this.config.STORAGE_LIMIT_GB * 1024 ** 3;
-    if (allowed && (await this.usedBytes(ownerId)) + input.sizeBytes > allowed) {
-      throw new AppError(
-        413,
-        "storage_full",
-        `This file does not fit in your ${this.config.STORAGE_LIMIT_GB} GB. Remove media you do not need. Its space is free again after ${KEEP_REMOVED_DAYS} days.`,
-      );
-    }
     await mkdir(join(this.config.DATA_DIR, "uploads"), { recursive: true });
-    return this.create({ ...input, ownerId, kind, status: "uploading", source: "upload" });
+    const allowed = this.config.STORAGE_LIMIT_GB * 1024 ** 3;
+    return this.db.transaction(async (tx) => {
+      await lockOwner(tx, ownerId);
+      if (allowed && (await this.usedBytes(ownerId, tx)) + input.sizeBytes > allowed) {
+        throw new AppError(
+          413,
+          "storage_full",
+          `This file does not fit in your ${this.config.STORAGE_LIMIT_GB} GB. Remove media you do not need. Its space is free again after ${KEEP_REMOVED_DAYS} days.`,
+        );
+      }
+      return this.create({ ...input, ownerId, kind, status: "uploading", source: "upload" }, tx);
+    });
   }
 
-  async create(values: Omit<typeof assets.$inferInsert, "id">): Promise<Asset> {
-    const [asset] = await this.db
+  async create(
+    values: Omit<typeof assets.$inferInsert, "id">,
+    tx: Db | Tx = this.db,
+  ): Promise<Asset> {
+    const [asset] = await tx
       .insert(assets)
       .values({ id: newId("ast"), ...values })
       .returning();
-    await this.announce(asset!);
+    await this.announce(asset!, tx);
     return asset!;
   }
 
@@ -219,30 +230,52 @@ export class Assets {
     return asset;
   }
 
-  /** Hides the asset. Files stay, because projects and older versions may still use them. */
+  /**
+   * Hides the asset. Files stay, because projects and older versions may still use them. An upload
+   * that never finished is in no project, so it goes at once.
+   */
   async remove(assetId: string, ownerId: string) {
     const asset = await this.get(assetId, ownerId);
-    if (asset.status === "uploading") await rm(this.uploadPath(asset.id), { force: true });
-    await this.update(assetId, { deletedAt: new Date() });
+    const [unfinished] = await this.db
+      .delete(assets)
+      .where(and(eq(assets.id, assetId), eq(assets.status, "uploading")))
+      .returning();
+    if (!unfinished) {
+      await this.update(assetId, { deletedAt: new Date() });
+      return;
+    }
+    await rm(this.uploadPath(assetId), { force: true });
+    await this.announce({ ...asset, deletedAt: new Date() });
   }
 
-  /** Deletes the files of media removed a while ago that no project or saved version uses. */
+  /** Deletes media removed a while ago that no project or saved version uses. */
   async purge() {
-    const before = new Date(Date.now() - KEEP_REMOVED_DAYS * 24 * 3600_000);
-    const used = sql`exists (select 1 from projects p where p.owner_id = ${assets.ownerId} and (
-      jsonb_exists(p.doc->'assets', ${assets.id}) or exists (
-        select 1 from versions v
-        where v.project_id = p.id and jsonb_exists(v.doc->'assets', ${assets.id}))))`;
-    const abandoned = and(eq(assets.status, "uploading"), lt(assets.createdAt, before));
-    const gone = await this.db
-      .delete(assets)
-      .where(or(abandoned, and(lt(assets.deletedAt, before), not(used))))
-      .returning();
-    for (const { id, files } of gone) {
-      await rm(this.uploadPath(id), { force: true });
-      await this.storage.remove(Object.values(files));
+    const now = Date.now();
+    // An hour longer than people can restore a project, so that the two never meet.
+    const projectsSince = new Date(keptSince(now).getTime() - 3600_000);
+    const used = sql`exists (select 1 from projects p
+      where p.owner_id = ${assets.ownerId}
+        and (p.deleted_at is null or p.deleted_at > ${projectsSince.toISOString()})
+        and (jsonb_exists(p.doc->'assets', ${assets.id}) or exists (
+          select 1 from versions v
+          where v.project_id = p.id and jsonb_exists(v.doc->'assets', ${assets.id}))))`;
+    const old = await this.db
+      .select()
+      .from(assets)
+      .where(and(lt(assets.deletedAt, keptSince(now)), not(used)));
+    const problems: unknown[] = [];
+    for (const { id, files } of old) {
+      try {
+        // Files first: while the row is there, they still count and the next round tries again.
+        await rm(this.uploadPath(id), { force: true });
+        await this.storage.remove(Object.values(files));
+        await this.db.delete(assets).where(eq(assets.id, id));
+      } catch (error) {
+        problems.push(error);
+      }
     }
-    return gone.length;
+    if (problems.length) throw new AggregateError(problems, "Some removed media could not go yet.");
+    return old.length;
   }
 
   fileKey(asset: Asset, file: keyof AssetFiles): string {
@@ -255,13 +288,15 @@ export class Assets {
     return this.storage.read(key, range);
   }
 
-  private announce(asset: Asset) {
-    const { transcript, files, ...rest } = asset;
-    return this.events.publish({
-      ownerId: asset.ownerId,
-      projectId: asset.projectId,
-      type: "asset",
-      data: { ...rest, files: Object.keys(files), hasTranscript: transcript !== null },
-    });
+  private announce(asset: Asset, tx?: Db | Tx) {
+    return this.events.publish(
+      {
+        ownerId: asset.ownerId,
+        projectId: asset.projectId,
+        type: "asset",
+        data: { ...shownAsset(asset), deletedAt: asset.deletedAt },
+      },
+      tx,
+    );
   }
 }

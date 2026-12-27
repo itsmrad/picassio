@@ -1,4 +1,4 @@
-// Edits one video file. Needs Node 24 and nothing else.
+// Edits one video file. Needs only Node 24. PICASSIO_URL chooses another server.
 //   PICASSIO_KEY=pcs_live_... node quickstart.ts holiday.mp4
 import { readFile } from "node:fs/promises";
 import { basename } from "node:path";
