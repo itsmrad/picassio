@@ -1,6 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { TranscriptWord } from "@picassio/core";
 import { eq } from "drizzle-orm";
 import type { Ai } from "../ai/ai.ts";
 import { countUnknown, wasFree } from "../ai/http.ts";
@@ -8,7 +9,7 @@ import type { ProviderId } from "../ai/providers.ts";
 import type { SpendContext, Spending } from "../ai/spending.ts";
 import type { Asset, Assets } from "../assets/service.ts";
 import type { Database } from "../db/client.ts";
-import { jobs as jobTable, type TranscriptWord } from "../db/schema.ts";
+import { jobs as jobTable } from "../db/schema.ts";
 import type { Config } from "../env.ts";
 import { AppError } from "../errors.ts";
 import { ffmpeg } from "../ffmpeg.ts";
