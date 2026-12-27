@@ -12,7 +12,7 @@ export function Input({ size = "md", className, ...rest }: Props) {
         "w-full min-w-0",
         field,
         size === "sm" && "h-6 px-2 text-sm",
-        size === "md" && "h-7 px-2",
+        size === "md" && "h-7 px-2 max-md:h-11",
         size === "lg" && "h-9 px-3 max-md:h-11 max-md:text-lg",
         className,
       )}

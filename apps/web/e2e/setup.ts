@@ -1,17 +1,19 @@
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { OpInput, ProjectDoc } from "@picassio/core";
 import { test as base, type Page } from "@playwright/test";
 import type { EditorState } from "../src/editor/store.ts";
 import { FFMPEG } from "./ffmpeg.ts";
 
-const DIR = process.env.E2E_DIR!;
+/** Emptied before every run, with the server's own files. */
+const DIR = "node_modules/.e2e/made";
 
 /** Makes a small media file with FFmpeg. `source` is its input, such as "sine=440:d=2". */
 export function media(name: string, ...source: string[]): string {
   const path = join(DIR, `${process.pid}-${name}`);
   if (!existsSync(path)) {
+    mkdirSync(DIR, { recursive: true });
     const input = source.flatMap((s) => ["-f", "lavfi", "-i", s]);
     const video = name.endsWith(".mp4") ? ["-pix_fmt", "yuv420p", "-shortest"] : [];
     execFileSync(FFMPEG, ["-loglevel", "error", ...input, ...video, path]);
