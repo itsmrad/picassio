@@ -154,6 +154,16 @@ describe("reframe", () => {
     expect(shownAt(doc, 6000)).toBeCloseTo(0.7, 1);
   });
 
+  it("finds the same person in a mirrored clip", () => {
+    const look = lookOf(3000, () => [{ x: 0.3 }]);
+    const x = (transform: object) => {
+      const clip = reframe(project(3000, { transform }), look).tracks[0]!.clips[0]!;
+      return clip.type === "video" ? clip.transform.x : Number.NaN;
+    };
+    expect(x({})).toBeGreaterThan(1);
+    expect(x({ flipX: true })).toBeCloseTo(1 - x({}), 3);
+  });
+
   it("jumps on a cut instead of gliding, also in a trimmed clip at double speed", () => {
     const look = lookOf(20_000, (t) => [{ x: t < 10_040 ? 0.25 : 0.75 }], [10_040]);
     const doc = reframe(project(6000, { inMs: 4000, speed: 2 }), look);
@@ -224,6 +234,22 @@ describe("reframe", () => {
     // Half as wide, so it fits at twice the size.
     const crop = { left: 0.25, right: 0.25, top: 0, bottom: 0 };
     expect(scale(project(3000, { transform: { crop } }))).toBeCloseTo(0.633, 2);
+  });
+
+  it("blurs what is behind a picture that does not fill the frame, and only then", () => {
+    const look = lookOf(3000, () => [{ x: 0.5 }]);
+    const card = lookOf(3000, () => []);
+    for (const sight of card.sights) sight.plain = true;
+    const backdrop = (doc: ProjectDoc) => {
+      const clip = doc.tracks[0]!.clips[0]!;
+      return clip.type === "video" && clip.transform.backdrop;
+    };
+    const whole = reframe(project(3000), card);
+    expect(backdrop(whole)).toBe("blur");
+    expect(backdrop(reframe(whole, card, { aspect: "16:9" }))).toBe("none");
+    expect(backdrop(reframe(project(3000), look))).toBe("none");
+    const slice = { transform: { crop: { left: 0.4, right: 0.4, top: 0, bottom: 0 } } };
+    expect(backdrop(reframe(project(3000, slice), look, { aspect: "16:9" }))).toBe("blur");
   });
 
   it("goes back to the whole picture in the original shape", () => {

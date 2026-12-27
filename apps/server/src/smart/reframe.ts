@@ -81,7 +81,8 @@ export function reframeOps(
     const look = inside(looks.get(clip.assetId) ?? { sights: [], cuts: [] }, crop);
     // Filling a wide frame with a tall picture would leave only a slice of it.
     if (windowSize(source, frame).h < 0.5) {
-      ops.push(update(clip.id, { ...still({ x: 0.5, y: 0.5, zoom: 1 }), fit: "contain" }));
+      const middle = still({ x: 0.5, y: 0.5, zoom: 1 });
+      ops.push(update(clip.id, { ...middle, fit: "contain", backdrop: "blur" }));
       continue;
     }
     const range = sourceRange(clip);
@@ -234,6 +235,7 @@ function still(at: { x: number; y: number; zoom: number }) {
 /** Where the clip has to sit so that each view is what the frame shows. */
 function place(clip: PictureClip, moves: Move[], source: Size, frame: Size) {
   const window = windowSize(source, frame);
+  const [across, down] = [clip.transform.flipX ? -1 : 1, clip.transform.flipY ? -1 : 1];
   const spots = moves.map((move) => ({
     atMs: Math.max(
       0,
@@ -241,12 +243,13 @@ function place(clip: PictureClip, moves: Move[], source: Size, frame: Size) {
       Math.round(clip.offsetMs + toTimeline(clip, move.atMs) - clip.startMs - (move.jump ? 1 : 0)),
     ),
     ease: move.jump ? ("hold" as const) : ("linear" as const),
-    x: 0.5 + ((0.5 - move.x) * move.zoom) / window.w,
-    y: 0.5 + ((0.5 - move.y) * move.zoom) / window.h,
+    x: 0.5 + (across * (0.5 - move.x) * move.zoom) / window.w,
+    y: 0.5 + (down * (0.5 - move.y) * move.zoom) / window.h,
     zoom: move.zoom,
   }));
   const first = spots[0] ?? { x: 0.5, y: 0.5, zoom: 1 };
-  const placed = { ...still(first), fit: "cover" };
+  const whole = spots.some((spot) => spot.zoom < 0.99);
+  const placed = { ...still(first), fit: "cover", backdrop: whole ? "blur" : "none" };
   if (spots.length < 2) return placed;
   const keyframes = (key: "x" | "y" | "zoom") =>
     spots.every((s) => Math.abs(s[key] - first[key]) < 1e-3)
@@ -278,6 +281,7 @@ function half(
   return {
     ...still({ x: 0.5, y: side === "top" ? 0.25 : 0.75, zoom: 1 }),
     fit: "contain",
+    backdrop: "none",
     crop: {
       left: round(crop.left + left * across),
       right: round(crop.right + (1 - left - w) * across),
