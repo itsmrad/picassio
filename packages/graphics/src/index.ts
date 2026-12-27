@@ -15,6 +15,7 @@ import { chapter } from "./templates/chapter.ts";
 import { chat } from "./templates/chat.ts";
 import { code } from "./templates/code.ts";
 import { compare } from "./templates/compare.ts";
+import { dialogue } from "./templates/dialogue.ts";
 import { end } from "./templates/end.ts";
 import { hook } from "./templates/hook.ts";
 import { list } from "./templates/list.ts";
@@ -48,6 +49,7 @@ export const TEMPLATES: Record<string, GraphicTemplate> = Object.fromEntries(
     bars,
     trend,
     travel,
+    dialogue,
     share,
     rank,
     map,

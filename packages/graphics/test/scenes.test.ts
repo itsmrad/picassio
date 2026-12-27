@@ -1,5 +1,7 @@
 import { expect, test } from "vitest";
 import { TEMPLATES, textsIn } from "../src/index.ts";
+import { talking } from "../src/people.ts";
+import type { Speech, Stage } from "../src/stage.ts";
 import { context } from "./templates.ts";
 
 test("a figure on its way between two stops has no name beside it", () => {
@@ -26,4 +28,17 @@ test("a figure on its way between two stops has no name beside it", () => {
       expect([...rests.keys()]).toEqual(stops.map((stop) => stop.label));
       expect(Math.min(...rests.values())).toBeGreaterThanOrEqual(100);
     }
+});
+
+test("a mouth follows the sound, and only while its line is said", () => {
+  const at = (realMs: number, speech?: Speech) => talking({ realMs, speech } as Stage, 1000, 3000);
+  const speech = { loudness: [0, 0.1, 0.6, 0], stepMs: 500 };
+  expect(at(900, speech)).toBeUndefined();
+  expect(at(1200, speech)).toBeGreaterThan(at(1700, speech)!);
+  expect(at(3100, speech)).toBeUndefined();
+  // Without the loudness it rests between words, and without any sound it murmurs.
+  const words = { words: [{ startMs: 1000, endMs: 1300 }] };
+  expect(at(1100, words)).toBeGreaterThan(0);
+  expect(at(1500, words)).toBe(0);
+  expect(new Set([1100, 1300, 1500, 1700].map((ms) => at(ms))).size).toBeGreaterThan(2);
 });
