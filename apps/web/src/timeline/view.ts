@@ -7,6 +7,8 @@ export interface ViewState {
   pxPerMs: number;
   /** Pictures are stretched while this lasts, and drawn again when it ends. */
   zooming: boolean;
+  /** The clip with keyboard focus. It is always drawn, because focus is lost with what it is on. */
+  focused: string | null;
   scrollLeft: number;
   /** How many tracks are out of sight below. */
   moreBelow: number;
@@ -35,6 +37,7 @@ export const view = createStore<ViewState>()(
     (): ViewState => ({
       pxPerMs: 0.05,
       zooming: false,
+      focused: null,
       scrollLeft: 0,
       moreBelow: 0,
       width: 1000,
@@ -117,8 +120,10 @@ export function zoomTo(doc: ProjectDoc, pxPerMs: number, anchorPx?: number, play
   const time = (now.scrollLeft + at) / now.pxPerMs;
   view.setState({ pxPerMs: next, scrollLeft: Math.max(0, time * next - at), zooming: true });
   clearTimeout(still);
-  still = setTimeout(() => view.setState({ zooming: false }), STILL_MS);
+  still = setTimeout(endZoom, STILL_MS);
 }
+
+export const endZoom = () => view.setState({ zooming: false });
 
 export function zoomToFit(doc: ProjectDoc) {
   view.setState({ pxPerMs: zoomRange(doc, view.getState().width).fit, scrollLeft: 0 });

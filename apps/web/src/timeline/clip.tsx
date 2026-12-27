@@ -51,7 +51,7 @@ export interface ClipViewProps {
 export const ClipView = memo(function ClipView(props: ClipViewProps) {
   const { clip, track, asset, name, fps, pxPerMs, selected, from, to } = props;
   const lifted = useView((s) => (s.lifted?.id === clip.id ? s.lifted.startMs : null));
-  // Nobody grabs a handle during a zoom, and leaving them out makes it much smoother.
+  // Leaving the handles out makes a zoom much smoother. A press ends the zoom, so it finds them.
   const grabbable = useView((s) => !s.zooming) && !track.locked;
   const left = (lifted ?? clip.startMs) * pxPerMs;
   const width = Math.max(2, clip.durationMs * pxPerMs - 1);
