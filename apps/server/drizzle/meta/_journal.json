@@ -38,16 +38,9 @@
       "breakpoints": true
     },
     {
-      "idx": 4,
-      "version": "7",
-      "when": 1798403586506,
-      "tag": "0004_workers",
-      "breakpoints": true
-    },
-    {
       "idx": 5,
       "version": "7",
-      "when": 1798406694973,
+      "when": 1798406816379,
       "tag": "0005_workers",
       "breakpoints": true
     }
