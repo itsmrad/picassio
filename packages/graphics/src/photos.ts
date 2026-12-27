@@ -24,8 +24,6 @@ export function photo(s: Stage, picture: Picture | null, box: Box, move: Move = 
     icon(s, "image", at, { color: colors.muted, weight: 0.6 });
     return;
   }
-  // A picture with see-through parts must not show what is under the graphic.
-  fillBox(ctx, box, colors.surface);
   const start = move.fromMs ?? 0;
   const p = clamp01((s.realMs - start) / Math.max(1, s.durationMs - start));
   const [from, to] = move.zoom ?? [1.04, 1.16];

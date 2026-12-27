@@ -75,7 +75,10 @@ function caption(s: Stage, c: Content, room: Box, valign: "top" | "middle") {
 
 function full(s: Stage, c: Content) {
   const { u, colors, safe, ctx } = s;
-  drawPhoto(s, s.image(c.image), { x: 0, y: 0, w: s.w, h: s.h }, moveOf(s, c));
+  const frame = { x: 0, y: 0, w: s.w, h: s.h };
+  // A picture with see-through parts must not show what is under the graphic.
+  fillBox(ctx, frame, colors.surface);
+  drawPhoto(s, s.image(c.image), frame, moveOf(s, c));
   if (!c.title && !c.note) return;
   const pad = 26 * u;
   const width = safe.w * s.pick(0.62, 1, 1) - pad * 2;

@@ -71,6 +71,7 @@ function wipe(s: Stage, c: Content) {
   const frame = { x: 0, y: 0, w: s.w, h: s.h };
   // Both photos move as one, so the change is all that is seen.
   const zoom: [number, number] = [1.02, 1.1];
+  fillBox(ctx, frame, colors.surface);
   photo(s, s.image(c.before.image), frame, { zoom, focus: c.before.focus });
   const from = Math.min(Math.max(1000, change(s)), s.durationMs - 1400);
   const p = EASE.inOut(clamp01((s.realMs - from) / 1500));
@@ -85,6 +86,7 @@ function wipe(s: Stage, c: Content) {
     ctx.beginPath();
     ctx.rect(0, 0, x, s.h);
     ctx.clip();
+    fillBox(ctx, frame, colors.surface);
     photo(s, s.image(c.after.image), frame, { zoom, focus: c.after.focus });
     ctx.restore();
   }
