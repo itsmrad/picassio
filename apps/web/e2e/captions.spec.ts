@@ -86,6 +86,19 @@ test("words cut the video, captions are corrected and restyled, and subtitles do
   await page.keyboard.press("ArrowLeft");
   await expect(page.getByRole("option", { selected: true })).toHaveText("coffee. ");
 
+  // Locked captions would stay behind, so nothing is cut.
+  const { id: trackId } = (await project.doc()).tracks.find((t) => t.role === "captions")!;
+  const lock = (locked: boolean) =>
+    project.edit({ type: "track.update", trackId, patch: { locked } });
+  await lock(true);
+  await expect(page.getByText(/is locked\. Unlock it in the timeline to change/)).toBeVisible();
+  const uncut = await voiceMs();
+  await page.keyboard.press("Delete");
+  await expect(page.getByText(/Unlock it in the timeline, then cut\.$/).first()).toBeVisible();
+  expect(await voiceMs()).toBe(uncut);
+  await lock(false);
+  await expect(page.getByText(/Unlock it in the timeline to change/)).toBeHidden();
+
   await page.getByText("Style", { exact: true }).click();
   await page.getByRole("button", { name: "Pop" }).click();
   await expect.poll(async () => (await cues()).style.highlight).toBe("pop");
