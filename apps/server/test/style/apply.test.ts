@@ -1,0 +1,300 @@
+import {
+  applyOps,
+  type Clip,
+  clipEnd,
+  emptyProject,
+  Op,
+  type ProjectDoc,
+  projectDurationMs,
+  Track,
+} from "@picassio/core";
+import { parseGraphic } from "@picassio/graphics";
+import { FONT_NAMES } from "@picassio/render";
+import { describe, expect, test } from "vitest";
+import { applyStyle, planStyle, type StyleContext } from "../../src/style/apply.ts";
+import { readCorrections } from "../../src/style/corrections.ts";
+import { distance } from "../../src/style/distance.ts";
+import type { StyleValues } from "../../src/style/fields.ts";
+import { styleForRun } from "../../src/style/for-run.ts";
+import { graded, gradeFor } from "../../src/style/grade.ts";
+import { captionStyleFor, themeFor } from "../../src/style/make.ts";
+import { PRESETS, presetProblems, presetValues } from "../../src/style/presets.ts";
+
+const TALK = 40_000;
+const asset = (id: string, kind: "video" | "audio" | "image", durationMs: number | null) => ({
+  ...{ id, kind, name: id, durationMs, hasAudio: kind !== "image" },
+  ...{ width: kind === "audio" ? null : 1920, height: kind === "audio" ? null : 1080 },
+});
+
+/** One long take of talking, three silent shots after it, a title, a graphic, and music. */
+function project(canvas: Partial<ProjectDoc["canvas"]> = {}): ProjectDoc {
+  const doc = emptyProject(canvas);
+  doc.assets = Object.fromEntries(
+    [
+      asset("talk", "video", TALK),
+      asset("broll", "video", 30_000),
+      asset("song", "audio", 90_000),
+    ].map((a) => [a.id, a]),
+  );
+  const put = (id: string, clips: unknown[]) => {
+    const i = doc.tracks.findIndex((t) => t.id === id);
+    doc.tracks[i] = Track.parse({ ...doc.tracks[i], clips });
+  };
+  put("trk_main", [
+    { type: "video", id: "a", assetId: "talk", startMs: 0, durationMs: TALK },
+    ...[0, 1, 2, 3].map((n) => ({
+      ...{ type: "video", id: `b${n}`, assetId: "broll", startMs: TALK + n * 4000 },
+      ...{ durationMs: 4000, inMs: [20_000, 3000, 12_000, 0][n] },
+    })),
+  ]);
+  put("trk_overlay", [
+    { type: "text", id: "t", startMs: 1000, durationMs: 2000, text: "Hello" },
+    {
+      ...{ type: "graphic", id: "g", startMs: 5000, durationMs: 4000 },
+      graphic: { template: "title", theme: "signal", content: { title: "One idea" } },
+    },
+  ]);
+  put("trk_music", [
+    { type: "audio", id: "m", assetId: "song", startMs: 0, durationMs: TALK + 16_000 },
+  ]);
+  return doc;
+}
+
+/** Five words, then a pause that is short, or long after every third group. */
+const spoken = (() => {
+  const words = [];
+  let at = 200;
+  for (let n = 0; at < TALK - 3000; n++) {
+    for (const text of ["this", "is", "how", "it", "works."]) {
+      words.push({ text, startMs: at, endMs: at + 280 });
+      at += 300;
+    }
+    at += n % 3 === 2 ? 2000 : 250;
+  }
+  return words;
+})();
+const look = {
+  brightness: 0.45,
+  contrast: 0.7,
+  saturation: 0.2,
+  warmth: 0.02,
+  vignette: 0,
+  grain: 0.05,
+};
+const context: StyleContext = {
+  transcripts: new Map([["talk", spoken]]),
+  looks: new Map([
+    ["talk", look],
+    ["broll", look],
+  ]),
+  levels: new Map([
+    ["talk", -20],
+    ["song", -14],
+  ]),
+};
+const fast = presetValues("fast-talking-head");
+const calm = presetValues("quiet-documentary");
+const loud = presetValues("loud-challenge");
+
+const track = (doc: ProjectDoc, id: string) => doc.tracks.find((t) => t.id === id)!;
+const main = (doc: ProjectDoc) => track(doc, "trk_main").clips;
+const scaleOf = (clip: Clip) => ("transform" in clip ? clip.transform.scale : 0);
+
+describe("applying a style", () => {
+  test("every preset gives operations that a project accepts", () => {
+    expect(presetProblems()).toEqual([]);
+    for (const { id, values } of PRESETS) {
+      for (const canvas of [{}, { width: 1080, height: 1920 }]) {
+        const doc = project(canvas);
+        const ops = applyStyle(doc, values, context);
+        expect(ops.length, id).toBeGreaterThan(5);
+        const after = applyOps(
+          doc,
+          ops.map((op) => Op.parse(op)),
+        );
+        expect(projectDurationMs(after), id).toBeGreaterThan(20_000);
+      }
+    }
+  });
+
+  test("long pauses get as short as the style's, and the words stay", () => {
+    const { doc } = planStyle(project(), fast, { ...context, parts: ["pauses", "captions"] });
+    expect(projectDurationMs(doc)).toBeLessThan(projectDurationMs(project()) - 5000);
+    const said = track(doc, "trk_captions").clips.flatMap((c) =>
+      c.type === "caption" ? c.words : [],
+    );
+    expect(said).toHaveLength(spoken.length);
+  });
+
+  test("one take gets the style's rhythm, by framing, between words", () => {
+    const parts = ["shots"] as const;
+    const { doc } = planStyle(project(), fast, { ...context, parts });
+    const pieces = main(doc).filter((c) => c.type === "video" && c.assetId === "talk");
+    const usual = fast["pace.shotMs"]!;
+    expect(pieces.length).toBeGreaterThan((TALK / usual) * 0.7);
+    expect(pieces.length).toBeLessThan((TALK / usual) * 1.4);
+    pieces.slice(1).forEach((clip, i) => {
+      expect(clip.startMs).toBe(clipEnd(pieces[i]!));
+      expect(scaleOf(clip)).not.toBe(scaleOf(pieces[i]!));
+    });
+    const midWord = pieces
+      .slice(1)
+      .filter((c) => spoken.some((w) => c.startMs > w.startMs + 40 && c.startMs < w.endMs - 40));
+    expect(midWord).toHaveLength(0);
+  });
+
+  test("another style starts from the whole takes again", () => {
+    const once = planStyle(project(), fast, { ...context, parts: ["shots"] }).doc;
+    const twice = planStyle(once, calm, { ...context, parts: ["shots"] }).doc;
+    expect(main(twice).map((c) => [c.id, c.startMs, c.durationMs])).toEqual(
+      main(project()).map((c) => [c.id, c.startMs, c.durationMs]),
+    );
+    expect(
+      main(twice).filter((c) => "transform" in c && c.transform.keyframes.scale?.length),
+    ).toHaveLength(3);
+    const same = planStyle(once, fast, { ...context, parts: ["shots"] }).doc;
+    expect(main(same).length).toBe(main(once).length);
+  });
+
+  test("transitions follow the style's mix, and a jump in one take stays a cut", () => {
+    const values: StyleValues = {
+      "cuts.mix": { cut: 0.5, crossfade: 0.5 },
+      "cuts.transitionMs": 900,
+    };
+    const { doc } = planStyle(project(), values, { parts: ["transitions"] });
+    const used = main(doc).map((c) => ("transitionIn" in c ? c.transitionIn : null));
+    expect(used.filter(Boolean)).toHaveLength(2);
+    expect(used.find(Boolean)).toEqual({ type: "crossfade", durationMs: 900 });
+  });
+
+  test("captions, titles, and graphics take the look", () => {
+    const { doc } = planStyle(project(), loud, context);
+    const captions = track(doc, "trk_captions");
+    expect(captions.captionStyle).toMatchObject({ highlight: "pop", wordsPerCue: 2, y: 0.74 });
+    expect(captions.captionStyle!.text).toMatchObject({ font: "Anton", uppercase: true });
+    expect(captions.clips.length).toBeGreaterThan(20);
+    const [title, graphic] = track(doc, "trk_overlay").clips;
+    expect(title).toMatchObject({ style: { font: "Anton" } });
+    expect(parseGraphic((graphic as { graphic: unknown }).graphic).ok).toBe(true);
+  });
+
+  test("captions someone corrected keep their words", () => {
+    const doc = planStyle(project(), fast, { ...context, parts: ["captions"] }).doc;
+    const [cue] = track(doc, "trk_captions").clips;
+    if (cue?.type !== "caption") throw new Error("no caption");
+    const words = cue.words.map((w, i) => (i ? w : { ...w, text: "THAT" }));
+    const edited = applyOps(doc, [{ type: "clip.update", clipId: cue.id, patch: { words } }]);
+    const again = planStyle(edited, loud, context).doc;
+    expect(JSON.stringify(track(again, "trk_captions").clips)).toContain("THAT");
+  });
+
+  test("music ends up below the voice by what the style says", () => {
+    const { doc } = planStyle(project(), fast, context);
+    const { gainDb } = track(doc, "trk_music");
+    const underSpeech = -14 + gainDb + doc.audio.ducking.amountDb;
+    expect(-20 - underSpeech).toBeCloseTo(fast["music.underVoiceDb"]!, 0);
+  });
+
+  test("locked tracks stay as they are, and notes say what is missing", () => {
+    const doc = project();
+    track(doc, "trk_main").locked = true;
+    const { doc: after, notes } = planStyle(doc, fast, { transcripts: context.transcripts });
+    expect(main(after)).toEqual(main(doc));
+    expect(notes.join(" ")).toContain("locked track");
+    expect(planStyle(project(), fast, {}).notes.join(" ")).toContain("not written down");
+  });
+});
+
+describe("what a style is made into", () => {
+  test("letters come out at the height that was measured", () => {
+    const style = captionStyleFor(
+      { "captions.size": 0.036, "text.face": "condensed" },
+      project().canvas,
+    );
+    expect(style.text.size * 0.86).toBeCloseTo(0.036, 3);
+    const tall = captionStyleFor(
+      { ...fast, "format.aspect": "16:9" },
+      { width: 1080, height: 1920 },
+    );
+    expect(tall.y).toBeLessThan(0.65);
+    expect(tall.text.size).toBeLessThan(captionStyleFor(fast, project().canvas).text.size);
+  });
+
+  test("themes are valid, readable, and use bundled fonts", () => {
+    for (const { values } of PRESETS) {
+      const { fonts } = themeFor(values);
+      expect(FONT_NAMES).toContain(fonts.display.family);
+      expect(FONT_NAMES).toContain(fonts.text.family);
+      expect(FONT_NAMES).toContain(captionStyleFor(values, project().canvas).text.font);
+    }
+    const ink = themeFor(presetValues("ink-cartoon-story"));
+    expect(ink.colors.base.bg).toBe("#f5ecd9");
+    expect(ink.cartoon).toEqual({ outline: expect.closeTo(9.7, 0), shading: "none" });
+    expect(ink.motion.stepFps).toBe(12);
+  });
+
+  test("a new video gets numbers, and a description in words", () => {
+    const run = styleForRun(presetValues("ink-cartoon-story"));
+    expect(run).toMatchObject({
+      madeWith: "animated",
+      captions: null,
+      voice: { wordsPerMin: 165 },
+    });
+    expect(run.pictures).toContain("Thick outlines in #1b1a1d");
+    expect(run.script).toContain("Opens with the start of a story");
+    expect(styleForRun({}).shots.usualMs).toBeGreaterThan(1000);
+  });
+
+  test("a grade moves footage towards the style", () => {
+    const after = graded(look, gradeFor(look, calm));
+    const off = (a: typeof look) =>
+      Math.abs(a.brightness - calm["color.brightness"]!) +
+      Math.abs(a.saturation - calm["color.saturation"]!);
+    expect(off(after)).toBeLessThan(off(look) * 0.4);
+  });
+});
+
+describe("learning from corrections", () => {
+  const styled = planStyle(project(), loud, context).doc;
+  test("nothing is learned when nothing changed", () => {
+    expect(readCorrections(styled, loud, context.looks)).toEqual({});
+  });
+  test("reads back the changes that matter, and only those", () => {
+    const captions = track(styled, "trk_captions");
+    const text = { ...captions.captionStyle!.text, color: "#00ff88", size: 0.1 };
+    const edited = applyOps(styled, [
+      {
+        type: "track.update",
+        trackId: captions.id,
+        patch: { captionStyle: { ...captions.captionStyle!, y: 0.5, text } },
+      },
+      { type: "project.update", ducking: { amountDb: -15 } },
+      ...main(styled).map((c) => ({
+        ...{ type: "clip.update" as const, clipId: c.id },
+        patch: { color: { saturation: -0.8 } },
+      })),
+    ]);
+    const learned = readCorrections(edited, loud, context.looks);
+    expect(learned).toMatchObject({
+      "captions.y": 0.5,
+      "captions.color": "#00ff88",
+      "captions.size": 0.086,
+      "music.duckDb": 15,
+    });
+    expect(learned["color.saturation"]).toBeLessThan(loud["color.saturation"]!);
+    expect(Object.keys(learned).filter((k) => k.startsWith("captions."))).toHaveLength(3);
+  });
+});
+
+describe("distance", () => {
+  test("is 0 to itself, large between opposites, and says why", () => {
+    expect(distance(loud, loud).total).toBe(0);
+    const apart = distance(loud, calm);
+    expect(apart.total).toBeGreaterThan(0.6);
+    expect(distance(loud, fast).total).toBeLessThan(apart.total);
+    expect(apart.fields.slice(0, 6).map((f) => f.key)).toContain("captions.on");
+  });
+  test("counts half and double tempo as the same", () => {
+    expect(distance({ "music.bpm": 140 }, { "music.bpm": 70 }).total).toBe(0);
+  });
+});
