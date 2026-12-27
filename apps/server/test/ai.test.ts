@@ -229,7 +229,7 @@ test("a stream without a final count is charged for its prompt and the longest a
   const stop = new AbortController();
   const known = [
     await cut("run_cut", parts, (stream) => stream.close()),
-    await cut("run_reset", parts, (stream) => stream.error(new Error("reset"))),
+    await cut("run_dropped", parts, (stream) => stream.error(new Error("reset"))),
     await cut("run_halted", parts, () => stop.abort(), stop.signal),
   ];
   for (const { status, costUsd } of known) {
