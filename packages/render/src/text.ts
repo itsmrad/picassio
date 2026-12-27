@@ -1,7 +1,8 @@
 import type { ClipOf, TextAnimation, TextStyle } from "@picassio/core";
 import { clamp01, ease } from "./animate.ts";
 import { type Ctx, newCanvas } from "./layers.ts";
-import { characters, type Layout, layoutText, type PlacedWord } from "./layout.ts";
+import { type Layout, layoutText, type PlacedWord } from "./layout.ts";
+import { characters } from "./lines.ts";
 import { textCache } from "./text-cache.ts";
 
 type CanvasSize = { width: number; height: number };
@@ -79,10 +80,11 @@ export function drawBlock(
     if (!look.box) return;
     ctx.fillStyle = look.box;
     ctx.beginPath();
-    const height = Math.min(layout.lineHeight, size * 1.25);
+    const height = Math.min(layout.lineHeight, size * (layout.tall ? 1.5 : 1.25));
     ctx.roundRect(
       word.x - size * 0.16,
-      word.top + (layout.lineHeight - height) / 2,
+      // Tall scripts hang lower than they rise.
+      word.top + (layout.lineHeight - height) / 2 + (layout.tall ? size * 0.08 : 0),
       word.width + size * 0.32,
       height,
       size * 0.18,
