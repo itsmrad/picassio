@@ -2,6 +2,7 @@ import type { AddressInfo } from "node:net";
 import { serve } from "@hono/node-server";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
+import { clientAddress } from "../src/access/address.ts";
 import { actAs } from "../src/access/current.ts";
 import { requireScope } from "../src/access/scope.ts";
 import { apiKeys } from "../src/db/schema.ts";
@@ -55,6 +56,18 @@ test("the scope is checked before the body is read, and bodies cannot name endle
   expect(deep.status).toBe(400);
 });
 
+test("a body of millions of numbers is searched for ids quickly", () => {
+  const { access } = server.services;
+  const ones = Array(4_800_000).fill(1);
+  const before = process.cpuUsage();
+  expect([...access.idsIn({ x: ones, y: [[{ ast_1: ["prj_2", 3, null] }]] })].sort()).toEqual([
+    "ast_1",
+    "prj_2",
+  ]);
+  const { user, system } = process.cpuUsage(before);
+  expect((user + system) / 1e6).toBeLessThan(1);
+});
+
 test("an upload part may say it is JSON, and only uploads skip the size limit", async () => {
   const projectId = await makeProject();
   const { key } = await makeKey({ scopes: ["edit"], projectId });
@@ -100,6 +113,27 @@ test("an event stream ends without the revoke message, and stops listening", asy
   }
 });
 
+test("a busy event stream ends when its key expires", async () => {
+  const { events } = server.services;
+  const { key } = await makeKey({
+    scopes: ["read"],
+    expiresAt: new Date(Date.now() + 5000).toISOString(),
+  });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  try {
+    const stream = await server.app.request("/api/events", {
+      headers: { authorization: `Bearer ${key}` },
+    });
+    const reader = stream.body!.pipeThrough(new TextDecoderStream()).getReader();
+    await reader.read();
+    vi.setSystemTime(Date.now() + 6000);
+    await events.publish({ ownerId: ana.userId, projectId: null, type: "late", data: {} });
+    expect((await reader.read()).done).toBe(true);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("undo, redo, and restore by a key are written down as an agent's", async () => {
   const id = await makeProject();
   const { key } = await makeKey({ scopes: ["edit"] });
@@ -114,11 +148,19 @@ test("undo, redo, and restore by a key are written down as an agent's", async ()
   expect(authors).toEqual(["agent", "agent", "agent", "user"]);
 });
 
+test("a proxy range without its size is refused, not read as everyone", () => {
+  for (const wrong of ["10.0.0.0/", "10.0.0.0/x", "proxy"]) {
+    expect(() => clientAddress(wrong), wrong).toThrow("TRUSTED_PROXY");
+  }
+  clientAddress("10.0.0.0/8, 127.0.0.1,::1/128");
+});
+
 test("empty ids and parts of a cent are refused, not failed on or rounded", async () => {
   const scopes = ["read"];
   const make = async (extra: object) =>
     (await ana("POST", "/api/api-keys", { name: "k", scopes, ...extra })).status;
   expect(await make({ projectId: "" })).toBe(400);
+  expect(await make({ name: "a\0b" })).toBe(400);
   expect(await make({ monthlyLimitUsd: 0.005 })).toBe(400);
   expect(await make({ monthlyLimitUsd: 0.29 })).toBe(201);
   const file = { name: "a.mp4", mime: "video/mp4", sizeBytes: 4, projectId: "" };
