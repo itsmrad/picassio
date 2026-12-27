@@ -116,22 +116,29 @@ const scenes = {
     const people = await Promise.all(Array.from({ length: 5 }, (_, i) => signUp(i)));
     const answers: string[] = [];
     const waits: number[] = [];
-    let news = 0;
+    /** The same one may come twice. */
+    const news = new Set<string>();
     let over = false;
     let made = 0;
     let away = 0;
     let back = 0;
     let firstSaved = 0;
     const projects = await Promise.all(people.map((person) => makeProject(person)));
+    let dropped = 0;
     const streams = await Promise.all(
       people.map((person, i) =>
-        listen(person, projects[i]!, (type) => {
-          if (type === "project.revision") news++;
-        }),
+        listen(
+          person,
+          projects[i]!,
+          (type, data) => {
+            if (type !== "project.revision") return;
+            const { label, revision } = JSON.parse(data);
+            if (label === "Move clip") news.add(`${i} ${revision}`);
+          },
+          () => dropped++,
+        ),
       ),
     );
-    let dropped = 0;
-    for (const { closed } of streams) void closed.then(() => dropped++);
     const work = people.map(async (person, i) => {
       while (!over) {
         const edit = randomEdit();
@@ -163,16 +170,20 @@ const scenes = {
     console.log(`A picture sent during the outage was ready ${seconds(back)} s after it.`);
     over = true;
     await Promise.all(work);
-    await sleep(2000);
+    // Someone whose stream ended waits 3 seconds before connecting again.
+    await sleep(5000);
     const { rows } = await lab.sql.query(
       "select count(*)::int n, count(distinct commit_id)::int once from revisions where label = 'Move clip'",
     );
     console.log(
-      `Edits made ${made}, saved ${rows[0].n}, saved once ${rows[0].once}, told ${news}.`,
+      `Edits made ${made}, saved ${rows[0].n}, saved once ${rows[0].once}, told ${news.size}.`,
     );
     console.log(`Refused attempts: ${count(answers)}. Slowest answer ${percentile(waits, 1)} ms.`);
     console.log(`First edit saved ${((firstSaved - back) / 1000).toFixed(1)} s after the return.`);
-    console.log(`/api/ready answered ${readyDuring} during it. Event streams dropped: ${dropped}.`);
+    console.log(
+      `/api/ready answered ${readyDuring} during it. Times an event stream had to connect again: ${dropped}.`,
+    );
+    for (const stop of streams) stop();
     console.log(`Still running: web ${web.exitCode === null}, worker ${worker.exitCode === null}.`);
   },
 

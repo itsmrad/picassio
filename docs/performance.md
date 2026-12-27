@@ -1,12 +1,15 @@
 # How many people can one server serve?
 
-One web process keeps up with **about 50 people who all edit at the same moment**, twice a second
-each, in projects of 300 clips. Before the fixes below it was about 25. People who watch, read, or
-think cost almost nothing: an open event stream is only memory. With 100 people editing at once,
-one process is not enough. Start more web processes on the same database; they already share events
-and jobs.
+On the busy machine we measured, one web process answers 95 of 100 requests **within about 200 ms for
+up to 20 people who all edit at the same moment**, twice a second each, in projects of 300 clips. At
+40 it takes 0.6 seconds, at 50 several seconds. Before the fixes below, 20 people already waited 0.9
+seconds and 40 waited 11. Nothing failed at any step: people wait, and every edit is saved.
 
-What it runs out of first is the processor time of the web process, which uses one core.
+Nobody edits twice a second all day, so far more people than that can have the editor open. For more
+at once, start more web processes on the same database: they already share events and jobs. We have
+not measured that yet.
+
+What runs out first is the web process, which uses one core. Every edit writes the whole project back.
 
 ## How it was measured
 
@@ -22,7 +25,51 @@ average during that step: over 16, everything waits for a core. So the times bel
 a server of its own, and they vary from run to run. Processor time for each request hardly does.
 Postgres 17 ran in a container with 4 cores and 2 GB.
 
-<!-- table -->
+## Before and after
+
+Times are in milliseconds, 95th percentile. **News** is how long until another open page hears of an
+edit. Memory is of the web process.
+
+| People | | Requests/s | p50 | p95 | p99 | Edit | Open | Media list | Start page | Upload | News | Web CPU | Worker CPU | Database CPU | Memory | Connections | Machine load |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 10 | before | 23 | 54 | 129 | 169 | 132 | 131 | 92 | 91 | 369 | 130 | 40% | 3% | 38% | 387 MB | 14 | 44 |
+| 10 | after | 23 | 49 | 98 | 132 | 98 | 97 | 47 | 79 | 227 | 88 | 28% | 3% | 34% | 362 MB | 9 | 61 |
+| 20 | before | 46 | 582 | 905 | 1008 | 912 | 434 | 511 | 437 | 1770 | 13011 | 75% | 4% | 76% | 461 MB | 16 | 47 |
+| 20 | after | 46 | 74 | 239 | 354 | 244 | 157 | 190 | 117 | 842 | 230 | 41% | 2% | 66% | 422 MB | 15 | 73 |
+| 30 | before | 55 | 3346 | 5633 | 5859 | 5688 | 680 | 675 | 712 | 2419 | 18704 | 82% | 5% | 88% | 478 MB | 16 | 46 |
+| 30 | after | 71 | 847 | 1477 | 1596 | 1483 | 615 | 585 | 625 | 2175 | 1466 | 58% | 4% | 99% | 431 MB | 15 | 77 |
+| 40 | before | 49 | 4097 | 10863 | 11574 | 11093 | 1215 | 1645 | 1636 | 4677 | none came | 73% | 5% | 73% | 488 MB | 16 | 49 |
+| 40 | after | 88 | 291 | 634 | 1085 | 618 | 683 | 538 | 515 | 1667 | 604 | 67% | 4% | 119% | 421 MB | 16 | 70 |
+| 50 | before | 41 | 4160 | 14892 | 16086 | 15456 | 2178 | 2144 | 2140 | 7331 | none came | 65% | 7% | 60% | 474 MB | 17 | 61 |
+| 50 | after | 87 | 2653 | 6238 | 6599 | 6364 | 846 | 849 | 995 | 3166 | 6333 | 65% | 5% | 114% | 453 MB | 16 | 72 |
+
+An earlier pair of runs went on to 100 and 200 people. Both versions are far past their limit there:
+edits take 14 to 18 seconds. Requests a second went from 55 to 98 with 100 people, and from 67 to 95
+with 200. No request failed.
+
+## What was fixed
+
+- **Every edit read and checked the whole project first.** The server now remembers the projects it used
+  last, and the database only says whether they are still the same. That query went from 4.35 to 0.10 ms.
+- **Every process read every event again, one at a time**, waiting in line with everything else. The
+  message now holds the event. With 20 people, news of an edit went from 13 seconds to 0.2.
+- **An edit was compared with every clip.** Clips it did not touch are now skipped: 0.72 to 0.13 ms.
+- **One person's 500 files held up everyone.** Whoever has the fewest jobs running now goes first.
+
+## Slowest queries with 50 people, after
+
+| Query | Calls | Mean ms | Max ms | Total ms |
+|---|---|---|---|---|
+| Write the project | 1597 | 2.94 | 19 | 4691 |
+| Store and send an event | 1757 | 0.22 | 5 | 389 |
+| List a person's projects | 109 | 3.18 | 9 | 347 |
+| Write the revision | 1597 | 0.16 | 2 | 253 |
+| Lock the project for an edit | 1597 | 0.10 | 5 | 154 |
+
+Next in line is writing the project: storing only what changed, and the whole project now and then,
+would help the web process and the database most. Allowing 20 database connections in place of 10 made
+no steady difference.
+
 
 ## When something breaks
 

@@ -194,27 +194,46 @@ export async function upload(person: Person, file: Uint8Array, name: string, mim
   return asset.id as string;
 }
 
-/** Keeps the event stream open, as the editor does, and tells of each event's type and data. */
+/**
+ * Keeps the event stream open, as the editor does, and tells of each event's type and data. When it
+ * ends, it connects again and asks for what came after the last event it saw.
+ */
 export async function listen(
   person: Person,
   projectId: string,
   onEvent: (type: string, data: string) => void,
+  onDrop = () => {},
 ) {
   const stop = new AbortController();
-  const path = `/api/events?projectId=${projectId}`;
-  const { body } = await person.call("GET", path, undefined, stop.signal);
-  const closed = (async () => {
+  let last = "";
+  const open = async () => {
+    const path = `/api/events?projectId=${projectId}${last && `&after=${last}`}`;
+    return (await person.call("GET", path, undefined, stop.signal)).body!;
+  };
+  const read = async (body: Awaited<ReturnType<typeof open>>) => {
     let text = "";
-    for await (const chunk of body!.pipeThrough(new TextDecoderStream())) {
+    for await (const chunk of body.pipeThrough(new TextDecoderStream())) {
       const parts = (text + chunk).split("\n\n");
       text = parts.pop()!;
       for (const part of parts) {
+        last = /^id: (.*)$/m.exec(part)?.[1] ?? last;
         const type = /^event: (.*)$/m.exec(part)?.[1];
         if (type) onEvent(type, /^data: (.*)$/m.exec(part)?.[1] ?? "");
       }
     }
-  })().catch(() => {});
-  return { stop: () => stop.abort(), closed };
+  };
+  const first = await open();
+  void (async () => {
+    await read(first).catch(() => {});
+    while (!stop.signal.aborted) {
+      onDrop();
+      await sleep(3000);
+      await open()
+        .then(read)
+        .catch(() => {});
+    }
+  })();
+  return () => stop.abort();
 }
 
 export async function makeProject(person: Person, clips = CLIPS) {

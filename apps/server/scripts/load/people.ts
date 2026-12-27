@@ -123,7 +123,7 @@ try {
       }
     };
 
-    const streams: { stop(): void; closed: Promise<void> }[] = [];
+    const streams: (() => void)[] = [];
     const work = crowd.map(async ({ person, projectId }) => {
       await sleep(Math.random() * 1500);
       const stream = await listen(person, projectId, (type, data) => {
@@ -177,7 +177,7 @@ try {
     const lateMs = Math.round(delay.percentile(99) / 1e6);
     over.abort();
     await Promise.all(work);
-    for (const stream of streams) stream.stop();
+    for (const stop of streams) stop();
     return { took, news, errors, seconds, cpu, connections: rows[0].n, lateMs };
   }
 } finally {
