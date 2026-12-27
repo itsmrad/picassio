@@ -11,7 +11,7 @@ import {
 import { type Ctx, drawFrame, picturesAt } from "@picassio/render";
 import { type Ffmpeg, FfmpegError, type Output } from "./ffmpeg.ts";
 import type { SourceFile } from "./mix.ts";
-import { drawable, type Size } from "./picture.ts";
+import { drawable, type Size, steady } from "./picture.ts";
 
 type PictureClip = ClipOf<"video"> | ClipOf<"image">;
 
@@ -66,7 +66,6 @@ class FrameReader {
     this.isKept = (n) =>
       step <= 1 || offset + step * Math.ceil((n - first - offset) / step) < n - first + 1;
     const skip = step > 1 ? `select='lt(${offset}+${step}*ceil((n-${offset})/${step}),n+1)',` : "";
-    const [steady, ...rest] = drawable(video, size, first).split(",");
     this.output = ffmpeg.open(
       // Starts at the keyframe before; the first filter then drops what comes too early.
       [
@@ -76,7 +75,14 @@ class FrameReader {
         "-ss",
         (first / video.fps).toFixed(6),
       ].concat(
-        ["-i", path, "-map", `0:${video.index}`, "-vf", `${steady},${skip}${rest.join(",")}`],
+        [
+          "-i",
+          path,
+          "-map",
+          `0:${video.index}`,
+          "-vf",
+          `${steady(video, first)},${skip}${drawable(video, size)}`,
+        ],
         ["-fps_mode", "passthrough", "-f", "rawvideo", "pipe:1"],
       ),
       signal,
@@ -233,7 +239,10 @@ export class FrameRenderer {
     return picture;
   }
 
-  /** No larger than it is drawn, because moving pixels is most of the work. */
+  /**
+   * The size it is drawn at, because resizing on the canvas is slow. A picture that is zoomed in
+   * past the frame is not made larger than its file.
+   */
   private decodeSize({ assetId, transform }: PictureClip): Size {
     const { doc, size, files } = this.project;
     const { width, height } = files[assetId]!.info.video!;
@@ -242,7 +251,8 @@ export class FrameRenderer {
     const down = (doc.canvas.height / height) * (1 / Math.max(0.05, 1 - crop.top - crop.bottom));
     const fitted = fit === "cover" ? Math.max(across, down) : Math.min(across, down);
     const largest = Math.max(transform.scale, ...(keyframes.scale ?? []).map((k) => k.value));
-    const scale = Math.min(1, fitted * largest * (size.width / doc.canvas.width));
+    const output = size.width / doc.canvas.width;
+    const scale = Math.min(Math.max(1, fitted * output), fitted * largest * output);
     return {
       width: Math.max(1, Math.round(width * scale)),
       height: Math.max(1, Math.round(height * scale)),

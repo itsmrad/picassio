@@ -221,6 +221,10 @@ test("odd but valid files", async () => {
   expect(recorded).toMatchObject({ status: "ready", mime: "video/webm" });
   near(recorded.durationMs, 3000, 60);
 
+  // One picture an hour would become millions of frames.
+  const sparse = await make("sparse.mkv", "V", "-vf", "setpts=N*3600/TB", "-frames:v", "20");
+  expect((await ingest(sparse, "video/x-matroska")).error).toMatch(/longer than 6 hours/);
+
   // Sound that starts late stays late.
   const late = await make("late.mp4", "V", "-itsoffset", "1", "A", "-pix_fmt", "yuv420p");
   const shifted = await ingest(late, "video/mp4");

@@ -31,25 +31,29 @@ const TO_SDR = [
   "format=yuv420p",
 ];
 
-/**
- * Filters that turn any video into upright pictures at its steady rate, beginning with frame
- * `first`. The preview copy and the export both use this, so frame n is the same picture in both.
- */
-function steadyPictures(video: VideoInfo, { width, height }: Size, first: number, output: string) {
-  // Transparency is dropped here, in both places alike.
-  const steady = `fps=${video.rate}:start_time=${first / video.fps}`;
+const VIDEO_COLOURS = "out_color_matrix=bt709:out_range=tv";
+
+/** Filters that turn a decoded frame into an upright one of this size. */
+function upright(video: VideoInfo, { width, height }: Size, output: string) {
+  // Transparency is dropped here, for the preview copy and the export alike.
   if (video.hdr) {
-    const size = `scale=${width}:${height}`;
-    return [steady, size, ...TO_SDR, `scale=${output}`, "setsar=1"].join(",");
+    return [`scale=${width}:${height}`, ...TO_SDR, `scale=${output}`, "setsar=1"].join(",");
   }
   const from = video.assumeMatrix ? `:in_color_matrix=${video.assumeMatrix}` : "";
-  return `${steady},scale=${width}:${height}${from}:${output},setsar=1`;
+  return `scale=${width}:${height}${from}:${output},setsar=1`;
 }
 
-/** For players: ordinary HD video colours, from time 0. */
+/**
+ * Turns uneven frames into a steady rate, beginning with frame `first`. The preview copy and the
+ * export both use this, so frame n is the same picture in both.
+ */
+export const steady = (video: VideoInfo, first = 0) =>
+  `fps=${video.rate}:start_time=${first / video.fps}`;
+
+/** For players and thumbnails: ordinary HD video colours. */
 export const normalise = (video: VideoInfo, size: Size) =>
-  `${steadyPictures(video, size, 0, "out_color_matrix=bt709:out_range=tv")},format=yuv420p`;
+  `${upright(video, size, VIDEO_COLOURS)},format=yuv420p`;
 
 /** For drawing: RGBA pixels. */
-export const drawable = (video: VideoInfo, size: Size, first: number) =>
-  `${steadyPictures(video, size, first, "flags=bicubic+accurate_rnd+full_chroma_int")},format=rgba`;
+export const drawable = (video: VideoInfo, size: Size) =>
+  `${upright(video, size, "flags=bicubic+accurate_rnd+full_chroma_int")},format=rgba`;

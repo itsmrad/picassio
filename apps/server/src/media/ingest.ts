@@ -10,10 +10,10 @@ import { type JobContext, PermanentError } from "../jobs/queue.ts";
 import type { Services } from "../services.ts";
 import { type Ffmpeg, FfmpegError, FROM_ZERO, seconds, TO_JPEG } from "./ffmpeg.ts";
 import type { MediaInfo, VideoInfo } from "./info.ts";
-import { BT709, normalise, shrink } from "./picture.ts";
+import { BT709, normalise, shrink, steady } from "./picture.ts";
 
 const MINUTE = 60_000;
-const MAX_DURATION_MS = 24 * 60 * MINUTE;
+const MAX_HOURS = { video: 6, audio: 24 };
 const MAX_VIDEO_PIXELS = 8192 * 4352;
 const THUMB_SIZE = 480;
 const PROXY_SIZE = 720;
@@ -146,8 +146,9 @@ async function inspect(ffmpeg: Ffmpeg, path: string, signal: AbortSignal): Promi
   if (info.kind === "video" && pixels > MAX_VIDEO_PIXELS) {
     throw new PermanentError("This video is larger than 8K. Make it smaller, then upload it.");
   }
-  if (info.durationMs > MAX_DURATION_MS) {
-    throw new PermanentError("Files can be up to 24 hours long. Cut it into parts first.");
+  const hours = info.kind === "video" ? MAX_HOURS.video : MAX_HOURS.audio;
+  if (info.durationMs > hours * 60 * MINUTE) {
+    throw new PermanentError(`This is longer than ${hours} hours. Cut it into parts first.`);
   }
   if (info.kind !== "image" && info.durationMs < 1) throw new PermanentError(DAMAGED);
   return info as Accepted;
@@ -233,7 +234,7 @@ async function makeProxy(
       "+faststart",
       to,
     ]),
-    { ...options, timeoutMs: 30 * MINUTE + 4 * info.durationMs },
+    { ...options, timeoutMs: 30 * MINUTE + info.durationMs },
   );
   return to;
 }
@@ -241,7 +242,7 @@ async function makeProxy(
 function pictureOutput(video: VideoInfo) {
   const size = shrink(video, PROXY_SIZE);
   const interval = String(Math.max(1, Math.round(video.fps / 2)));
-  return ["-map", `0:${video.index}`, "-vf", normalise(video, size)].concat(
+  return ["-map", `0:${video.index}`, "-vf", `${steady(video)},${normalise(video, size)}`].concat(
     ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-g", interval],
     // Without B-frames a browser can show any frame after decoding fewer others.
     ["-bf", "0", ...BT709],

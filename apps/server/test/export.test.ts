@@ -1,0 +1,303 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { Clip, type ClipInput, newId, type Op, type ProjectDoc, Track } from "@picassio/core";
+import { afterAll, beforeAll, expect, test } from "vitest";
+import { registerMediaJobs } from "../src/media/index.ts";
+import { testServer, until } from "./helpers.ts";
+
+let server: Awaited<ReturnType<typeof testServer>>;
+let ana: Awaited<ReturnType<typeof server.signUp>>;
+let dir: string;
+/** 40 s at 30 fps. Every frame carries its number as black and white bars; a beep marks each second. */
+let film: string;
+let song: string;
+
+const BITS = 12;
+const BARS = [
+  "geq=lum='if(mod(floor(N/pow(2,X)),2),235,16)':cb=128:cr=128",
+  "scale=480:270:flags=neighbor",
+].join(",");
+const numbered = (fps: string, seconds: number) => [
+  ...["-f", "lavfi", "-i", `nullsrc=s=${BITS}x2:r=${fps}:d=${seconds},format=yuv420p,${BARS}`],
+  ...[
+    "-f",
+    "lavfi",
+    "-i",
+    `aevalsrc='0.5*sin(2*PI*1000*t)*lt(mod(t,1),0.02)':s=48000:d=${seconds}`,
+  ],
+  ...["-c:v", "libx264", "-preset", "ultrafast", "-crf", "18", "-c:a", "aac"],
+];
+
+beforeAll(async () => {
+  server = await testServer();
+  ana = await server.signUp("ana");
+  dir = mkdtempSync(join(server.services.config.DATA_DIR, "made-"));
+  registerMediaJobs(server.services);
+  await server.services.jobs.start(3);
+  [film, song] = await Promise.all([
+    importFile("film.mp4", "video/mp4", numbered("30", 40)),
+    importFile("song.wav", "audio/wav", ["-f", "lavfi", "-i", "sine=300:d=40:r=48000"]),
+  ]);
+}, 60_000);
+afterAll(() => server.close());
+
+async function importFile(name: string, mime: string, args: string[]): Promise<string> {
+  const { assets, ffmpeg } = server.services;
+  const path = join(dir, name);
+  await ffmpeg.run([...args, path]);
+  const kind = mime.split("/")[0] as "video" | "audio" | "image";
+  const shared = { ownerId: ana.userId, status: "uploading", source: "upload" } as const;
+  const { id } = await assets.create({ ...shared, kind, name, mime });
+  await assets.ingest(await assets.get(id, ana.userId), path);
+  await until(async () => (await assets.get(id, ana.userId)).status === "ready", 30_000);
+  return id;
+}
+
+type WithoutId<T> = T extends unknown ? Omit<T, "id"> : never;
+type NewTrack = { role: string; kind?: string; muted?: boolean; clips: WithoutId<ClipInput>[] };
+
+async function project(tracks: NewTrack[], canvas = {}) {
+  const { id } = (await ana("POST", "/api/projects", { name: "Trip", canvas })).body;
+  const { assets, projects } = server.services;
+  const doc: ProjectDoc = structuredClone((await projects.get(id, ana.userId)).doc);
+  for (const asset of await assets.list(ana.userId, {})) {
+    const { width, height, kind, name, durationMs, hasAudio } = asset;
+    doc.assets[asset.id] = { id: asset.id, width, height, kind, name, durationMs, hasAudio };
+  }
+  doc.tracks = tracks.map(({ clips, ...track }) =>
+    Track.parse({
+      ...{ id: newId("trk"), name: track.role, kind: "visual", ...track },
+      clips: clips.map((c) => Clip.parse({ id: newId("clip"), ...c })),
+    }),
+  );
+  await commit(id, [{ type: "doc.restore", doc }]);
+  return id as string;
+}
+
+const commit = async (id: string, ops: Op[]) =>
+  expect((await ana("POST", `/api/projects/${id}/commits`, { ops, label: "Edit" })).status).toBe(
+    200,
+  );
+
+async function exported(projectId: string, settings: Record<string, unknown>) {
+  const asked = await ana("POST", `/api/projects/${projectId}/exports`, settings);
+  expect(asked.status, JSON.stringify(asked.body)).toBe(201);
+  const job = await until(async () => {
+    const now = (await ana("GET", `/api/jobs/${asked.body.id}`)).body;
+    return now.finishedAt && now;
+  }, 60_000);
+  expect(job.error).toBeNull();
+  const asset = (await ana("GET", `/api/assets/${job.result.assetId}`)).body;
+  const path = join(server.services.config.DATA_DIR, "files", asset.files.original);
+  return { asset, path, info: await server.services.ffmpeg.probe(path) };
+}
+
+/** Reads the number on every frame. */
+async function frameNumbers(path: string): Promise<number[]> {
+  const { stdout } = await server.services.ffmpeg.run([
+    ...["-i", path, "-vf", `scale=${BITS}:1:flags=area,format=gray`, "-fps_mode", "passthrough"],
+    ...["-f", "rawvideo", "pipe:1"],
+  ]);
+  return Array.from({ length: stdout.length / BITS }, (_, frame) => {
+    const bars = stdout.subarray(frame * BITS, (frame + 1) * BITS);
+    return bars.reduce((sum, value, bit) => sum + (value > 128 ? 2 ** bit : 0), 0);
+  });
+}
+
+/** Milliseconds at which beeps start. */
+async function beeps(path: string): Promise<number[]> {
+  const { stdout } = await server.services.ffmpeg.run([
+    ...["-i", path, "-map", "0:a", "-af", "aresample=async=1:first_pts=0,highpass=f=700:p=2"],
+    ...["-ac", "1", "-ar", "48000", "-f", "f32le", "pipe:1"],
+  ]);
+  const found: number[] = [];
+  let last = Number.NEGATIVE_INFINITY;
+  for (let i = 0; i < stdout.length / 4; i++) {
+    if (Math.abs(stdout.readFloatLE(i * 4)) < 0.12) continue;
+    if (i - last > 4800) found.push(i / 48);
+    last = i;
+  }
+  return found;
+}
+
+const count = (from: number, length: number, step = 1) =>
+  Array.from({ length }, (_, i) => from + Math.floor(i * step));
+
+function expectNear(found: number[], wanted: number[], slack: number) {
+  expect(found).toHaveLength(wanted.length);
+  found.forEach((value, i) => {
+    expect(Math.abs(value - wanted[i]!), `${value} vs ${wanted[i]}`).toBeLessThan(slack);
+  });
+}
+
+const cuts = (asset: string): NewTrack => ({
+  role: "main",
+  clips: [
+    { type: "video", assetId: asset, startMs: 0, durationMs: 1967, inMs: 0 },
+    // Starts between two whole milliseconds, 59 frames in, at source frame 310.
+    { type: "video", assetId: asset, startMs: 1967, durationMs: 3033, inMs: 10_333 },
+    { type: "video", assetId: asset, startMs: 5000, durationMs: 2000, inMs: 20_000, speed: 2 },
+    { type: "video", assetId: asset, startMs: 7000, durationMs: 2000, inMs: 5000, speed: 0.5 },
+    // Runs in smaller steps than the parts an export is rendered in.
+    { type: "video", assetId: asset, startMs: 9000, durationMs: 3000, inMs: 30_000 },
+  ],
+});
+const cutFrames = [
+  ...count(0, 59),
+  ...count(310, 91),
+  ...count(600, 60, 2),
+  ...count(150, 60, 0.5),
+  ...count(900, 90),
+];
+const cutBeeps = [
+  ...[0, 1000],
+  ...[1967 + 667, 1967 + 1667, 1967 + 2667],
+  ...[5000, 5500, 6000, 6500],
+  7000,
+  ...[9000, 10_000, 11_000],
+];
+
+test("every cut lands on its frame, and sound stays with the picture", async () => {
+  const id = await project([cuts(film)], { width: 480, height: 270 });
+  const { info, asset, path } = await exported(id, { format: "mp4" });
+  expect(info.video).toMatchObject({ codec: "h264", width: 480, height: 270, rate: "30/1" });
+  expect(info.audio).toMatchObject({ codec: "aac", channels: 2, sampleRate: 48_000 });
+  expect(Math.abs(info.durationMs - 12_000)).toBeLessThan(25);
+  expect(asset).toMatchObject({ name: "Trip.mp4", source: "export", status: "ready" });
+  expect(await frameNumbers(path)).toEqual(cutFrames);
+  expectNear(await beeps(path), cutBeeps, 10);
+}, 60_000);
+
+test("drawn frames are the same frames, at another size, rate, and format", async () => {
+  // A text on top means that nothing can be copied as it is.
+  const overlay: NewTrack = {
+    role: "overlay",
+    clips: [{ type: "text", text: ".", startMs: 0, durationMs: 12_000, style: { size: 0.01 } }],
+  };
+  const id = await project([cuts(film), overlay], { width: 480, height: 270 });
+  const [webm, gif, part] = await Promise.all([
+    exported(id, { format: "webm", resolution: 360, quality: "small" }),
+    exported(id, { format: "gif", startMs: 1000, endMs: 3000 }),
+    exported(id, { format: "mp4", startMs: 6000, endMs: 8000, fps: 60 }),
+  ]);
+  expect(webm.info.video).toMatchObject({ codec: "vp9", width: 640, height: 360 });
+  expect(webm.info.audio?.codec).toBe("opus");
+  expect(await frameNumbers(webm.path)).toEqual(cutFrames);
+  expectNear(await beeps(webm.path), cutBeeps, 10);
+  expect(gif.info).toMatchObject({ kind: "video", format: "gif", audio: null });
+  expect(await frameNumbers(gif.path)).toEqual(
+    Array.from({ length: 30 }, (_, i) => cutFrames[30 + 2 * i]),
+  );
+  // Twice the frame rate: a fast clip shows every frame, a slow one shows each four times.
+  expect(part.info.video?.fps).toBe(60);
+  expect(await frameNumbers(part.path)).toEqual([...count(660, 60), ...count(150, 60, 0.25)]);
+}, 60_000);
+
+test("sound files: volume, fades, ducking, and loudness", async () => {
+  const id = await project([
+    {
+      role: "voice",
+      kind: "audio",
+      clips: [{ type: "audio", assetId: film, startMs: 4000, durationMs: 4000, inMs: 0 }],
+    },
+    {
+      role: "music",
+      kind: "audio",
+      clips: [
+        { type: "audio", assetId: song, startMs: 0, durationMs: 6000, inMs: 0, fadeInMs: 1000 },
+        // The same song played on after a split, then a jump in it.
+        { type: "audio", assetId: song, startMs: 6000, durationMs: 4000, inMs: 6000 },
+        { type: "audio", assetId: song, startMs: 10_000, durationMs: 2000, inMs: 20_001 },
+      ],
+    },
+  ]);
+  const { ffmpeg } = server.services;
+  const raw = await exported(id, { format: "wav", evenLoudness: false });
+  expect(raw.info.durationMs).toBe(12_000);
+  const { stdout } = await ffmpeg.run([
+    ...["-i", raw.path, "-af", "lowpass=f=500:p=2", "-ac", "1", "-f", "f32le", "pipe:1"],
+  ]);
+  const level = (fromMs: number, toMs: number) => {
+    let loudest = 0;
+    for (let i = fromMs * 48; i < toMs * 48; i++) {
+      loudest = Math.max(loudest, Math.abs(stdout.readFloatLE(i * 4)));
+    }
+    return loudest;
+  };
+  const full = level(2000, 3000);
+  expect(level(0, 100) / full).toBeLessThan(0.2);
+  expect(level(450, 500) / full).toBeCloseTo(Math.SQRT1_2, 1);
+  expect(20 * Math.log10(level(5000, 5900) / full)).toBeCloseTo(-14, 0);
+  expect(level(9000, 9900) / full).toBeCloseTo(1, 1);
+  // No click or hole where the song was split.
+  expect(level(5990, 6010)).toBeCloseTo(level(5900, 5950), 2);
+
+  const loud = await exported(id, { format: "mp3" });
+  expect(loud.info.audio?.codec).toBe("mp3");
+  const { lufs, truePeakDb } = await ffmpeg.loudness(loud.path);
+  expect(Math.abs(lufs + 14)).toBeLessThan(1);
+  expect(truePeakDb).toBeLessThanOrEqual(-0.9);
+}, 60_000);
+
+test("a still picture, and captions as files", async () => {
+  const words = [
+    { text: "Hello", startMs: 0, endMs: 400 },
+    { text: "<you>", startMs: 500, endMs: 900 },
+  ];
+  const id = await project(
+    [
+      cuts(film),
+      { role: "captions", clips: [{ type: "caption", startMs: 1500, durationMs: 1000, words }] },
+    ],
+    { width: 480, height: 270 },
+  );
+  const still = await exported(id, { format: "png", startMs: 1000 });
+  expect(still.asset).toMatchObject({ kind: "image", mime: "image/png", width: 480, height: 270 });
+  expect(await frameNumbers(still.path)).toEqual([30]);
+  const srt = await ana("GET", `/api/projects/${id}/captions/srt`);
+  expect(srt.body).toBe("1\n00:00:01,500 --> 00:00:02,500\nHello <you>\n");
+  const vtt = await ana("GET", `/api/projects/${id}/captions/vtt?startMs=1000&endMs=2000`);
+  expect(vtt.body).toBe("WEBVTT\n\n00:00:00.500 --> 00:00:01.000\nHello &lt;you&gt;\n");
+}, 60_000);
+
+test("keeps to the project as it was, and refuses what cannot work", async () => {
+  const id = await project([cuts(film)], { width: 480, height: 270 });
+  const asked = await ana("POST", `/api/projects/${id}/exports`, { format: "mp4", endMs: 1000 });
+  await commit(id, [{ type: "project.update", canvas: { width: 270, height: 480 } }]);
+  await until(async () => (await ana("GET", `/api/jobs/${asked.body.id}`)).body.finishedAt, 30_000);
+  const [entry] = (await ana("GET", `/api/projects/${id}/exports`)).body;
+  expect(entry).toMatchObject({ status: "succeeded", settings: { format: "mp4", endMs: 1000 } });
+  expect((await ana("GET", `/api/assets/${entry.assetId}`)).body.width).toBe(480);
+
+  const bob = await server.signUp("bob");
+  expect((await bob("GET", `/api/projects/${id}/exports`)).status).toBe(404);
+  expect((await bob("GET", `/api/projects/${id}/captions/srt`)).status).toBe(404);
+  expect((await bob("POST", `/api/projects/${id}/exports`, { format: "mp4" })).status).toBe(404);
+  const empty = await project([]);
+  expect((await ana("POST", `/api/projects/${empty}/exports`, { format: "mp4" })).status).toBe(422);
+  expect((await ana("GET", `/api/projects/${id}/captions/srt`)).status).toBe(422);
+}, 60_000);
+
+const ffmpegProcesses = () =>
+  execFileSync("ps", ["-eo", "args"], { encoding: "utf8" })
+    .split("\n")
+    .filter((line) => line.includes("ffmpeg") && line.includes(server.services.config.DATA_DIR));
+
+test("cancel stops everything within a second and leaves nothing behind", async () => {
+  const id = await project(
+    [{ role: "main", clips: [{ type: "video", assetId: film, startMs: 0, durationMs: 40_000 }] }],
+    { width: 3840, height: 2160 },
+  );
+  const { body: job } = await ana("POST", `/api/projects/${id}/exports`, { format: "mp4" });
+  await until(async () => (await ana("GET", `/api/jobs/${job.id}`)).body.progress > 0.01, 30_000);
+  expect(ffmpegProcesses().length).toBeGreaterThan(0);
+  const asked = Date.now();
+  await ana("POST", `/api/jobs/${job.id}/cancel`);
+  await until(async () => (await ana("GET", `/api/jobs/${job.id}`)).body.status === "cancelled");
+  expect(Date.now() - asked).toBeLessThan(1000);
+  expect(ffmpegProcesses()).toEqual([]);
+  expect(readdirSync(join(server.services.config.DATA_DIR, "work"))).not.toContain(
+    `export-${job.id}`,
+  );
+}, 60_000);
