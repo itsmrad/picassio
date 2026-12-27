@@ -62,7 +62,8 @@ function Appearance() {
         value={theme}
         onChange={setTheme}
         options={THEMES}
-        className="max-w-90"
+        // Wider for longer words, so each has the same room around it.
+        className="max-w-90 *:flex-auto"
       />
     </section>
   );
