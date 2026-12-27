@@ -16,6 +16,8 @@ export interface SpendContext {
 }
 
 export interface Reservation {
+  /** Keeps the reservation reachable from another process: see `Spending.resume`. */
+  id: string;
   settle(costUsd: number, units: Record<string, number>): Promise<void>;
   /** The provider did not charge: the call was refused or never sent. */
   release(): Promise<void>;
@@ -38,7 +40,6 @@ export class Spending {
     call: { provider: string; model: string; paidBy: "user" | "platform"; maxUsd: number },
   ): Promise<Reservation> {
     const id = newId("tsk");
-    const started = Date.now();
     const { db } = this.database;
     await db.transaction(async (tx) => {
       // One at a time, or two calls could each see room for only one of them.
@@ -79,15 +80,27 @@ export class Spending {
         costUsd: call.maxUsd,
       });
     });
+    return this.resume(id);
+  }
+
+  /** Picks up a reservation made earlier, by this process or another. */
+  resume(id: string): Reservation {
+    const { db } = this.database;
     return {
+      id,
       settle: async (costUsd, units) => {
         await db
           .update(usage)
-          .set({ status: "spent", costUsd, units, durationMs: Date.now() - started })
+          .set({
+            status: "spent",
+            costUsd,
+            units,
+            durationMs: sql`extract(epoch from now() - ${usage.createdAt}) * 1000`,
+          })
           .where(eq(usage.id, id));
       },
       release: async () => {
-        await db.delete(usage).where(eq(usage.id, id));
+        await db.delete(usage).where(and(eq(usage.id, id), eq(usage.status, "reserved")));
       },
     };
   }

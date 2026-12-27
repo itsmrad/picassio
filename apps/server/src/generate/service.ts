@@ -1,0 +1,472 @@
+import { createWriteStream } from "node:fs";
+import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { Readable, Transform } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import type { ReadableStream } from "node:stream/web";
+import type { Ai } from "../ai/ai.ts";
+import { callProvider, ProviderError } from "../ai/http.ts";
+import type { SpendContext, Spending } from "../ai/spending.ts";
+import type { Asset, Assets } from "../assets/service.ts";
+import type { Config } from "../env.ts";
+import { AppError } from "../errors.ts";
+import { ffmpeg } from "../ffmpeg.ts";
+import type { Job, JobContext, Jobs } from "../jobs/queue.ts";
+import { PermanentError } from "../jobs/queue.ts";
+import type { Projects } from "../projects/service.ts";
+import { elevenlabsVoice } from "../speech/elevenlabs.ts";
+import { sarvamVoice } from "../speech/sarvam.ts";
+import type { Voicer } from "../speech/types.ts";
+import type { Storage } from "../storage.ts";
+import { MEDIA_MODELS, type MediaModel } from "./catalog.ts";
+import { elevenlabsMaker } from "./elevenlabs.ts";
+import { falMaker } from "./fal.ts";
+import type { Made, Maker, Making, Reference } from "./maker.ts";
+import type { FinalRequest, GenerateRequest, MediaKind } from "./request.ts";
+
+type PricedModel = (typeof MEDIA_MODELS)[number];
+
+/** Stored on the asset: what was asked for, and where the work stands. */
+interface Generation {
+  request: FinalRequest;
+  context: Omit<SpendContext, "ownerId">;
+  costUsd: number;
+  usageId: string;
+  paidBy: "user" | "platform";
+  /** Set once the provider has taken the request, so from then on it may charge. */
+  sent: Record<string, string> | null;
+}
+
+const MAKERS: Partial<Record<string, Maker>> = { fal: falMaker, elevenlabs: elevenlabsMaker };
+const VOICERS: Partial<Record<string, Voicer>> = {
+  elevenlabs: elevenlabsVoice,
+  sarvam: sarvamVoice,
+};
+
+export class Generate {
+  private readonly deps: {
+    ai: Ai;
+    assets: Assets;
+    config: Config;
+    jobs: Jobs;
+    projects: Projects;
+    spending: Spending;
+    storage: Storage;
+  };
+
+  constructor(deps: Generate["deps"]) {
+    this.deps = deps;
+    deps.jobs.handle("generate", (job) => this.runJob(job), {
+      waits: true,
+      stopped: (job) => this.jobStopped(job),
+    });
+  }
+
+  /** Everything that can be made, with its limits and price. */
+  models(kind?: MediaKind): MediaModel[] {
+    return MEDIA_MODELS.filter((m) => !kind || m.kind === kind).map(({ cost, ...model }) => model);
+  }
+
+  /** What a request would cost, and how long it usually takes. */
+  async estimate(input: GenerateRequest, ownerId?: string) {
+    const { model, request } = await this.check(input, ownerId);
+    return { model: model.id, usd: model.cost(request), seconds: model.seconds };
+  }
+
+  /** Starts making something. The asset is "processing" until its file has arrived. */
+  async start(context: SpendContext, input: GenerateRequest): Promise<Asset> {
+    const asset = await this.prepare(context, input);
+    await this.enqueue(asset);
+    return asset;
+  }
+
+  /** Like `start`, but waits for the provider. For quick things that the caller needs at once. */
+  async makeNow(context: SpendContext, input: GenerateRequest): Promise<Asset> {
+    const asset = await this.prepare(context, input);
+    try {
+      return await this.make(asset, new AbortController().signal, () => {});
+    } catch (error) {
+      await this.fail(asset.id, context.ownerId, "");
+      await this.deps.assets.remove(asset.id, context.ownerId);
+      throw error;
+    }
+  }
+
+  /** Tries again to make an asset that failed. */
+  async retry(assetId: string, ownerId: string): Promise<Asset> {
+    const asset = await this.deps.assets.get(assetId, ownerId);
+    const { request, context } = generationOf(asset);
+    if (asset.status !== "failed") {
+      throw new AppError(409, "not_failed", "Only something that failed can be tried again.");
+    }
+    const again = await this.reserve({ ...context, ownerId }, request, asset);
+    await this.enqueue(again);
+    return again;
+  }
+
+  /** Makes another version of an asset, with the same settings except for `changes`. */
+  async vary(assetId: string, ownerId: string, changes: Partial<GenerateRequest>): Promise<Asset> {
+    const { request, context } = generationOf(await this.deps.assets.get(assetId, ownerId));
+    const { seed, ...params } = request.params;
+    return this.start(
+      // A new wish of the person, so it is not held to the budget of the run that came first.
+      { ownerId, projectId: context.projectId, purpose: request.kind },
+      { ...request, ...changes, params: { ...params, ...changes.params } },
+    );
+  }
+
+  private async prepare(context: SpendContext, input: GenerateRequest): Promise<Asset> {
+    const { ownerId } = context;
+    const projectId = input.projectId ?? context.projectId ?? undefined;
+    const canvas = projectId && (await this.deps.projects.get(projectId, ownerId)).doc.canvas;
+    const { request, model } = await this.check({ ...input, projectId }, ownerId);
+    const fromScratch = !request.referenceAssetIds.length;
+    if (canvas && model.aspects && !input.aspect && fromScratch) {
+      request.aspect = nearestAspect(model.aspects, canvas.width / canvas.height);
+    }
+    return this.reserve({ ...context, projectId }, request);
+  }
+
+  /** Sets the money aside, and creates the asset or puts a failed one back to work. */
+  private async reserve(context: SpendContext, request: FinalRequest, failed?: Asset) {
+    const { ai, assets, spending } = this.deps;
+    const { ownerId, ...rest } = context;
+    const model = findModel(request.model);
+    const { paidBy } = await ai.keyFor(ownerId, model.provider);
+    const costUsd = model.cost(request);
+    const { id: usageId } = await spending.reserve(context, {
+      provider: model.provider,
+      model: nameOf(model),
+      paidBy,
+      maxUsd: costUsd,
+    });
+    const generation = { request, context: rest, costUsd, usageId, paidBy, sent: null };
+    if (failed) return assets.update(failed.id, { status: "processing", error: null, generation });
+    return assets.create({
+      ownerId,
+      projectId: context.projectId,
+      kind: request.kind === "image" || request.kind === "video" ? request.kind : "audio",
+      name: request.name ?? shorten(request.prompt),
+      status: "processing",
+      source: "generated",
+      mime: "application/octet-stream",
+      generation,
+    });
+  }
+
+  private enqueue(asset: Asset) {
+    return this.deps.jobs.enqueue({
+      type: "generate",
+      ownerId: asset.ownerId,
+      projectId: asset.projectId,
+      payload: { assetId: asset.id },
+      priority: 5,
+    });
+  }
+
+  private async runJob({ job, signal, progress }: JobContext) {
+    const { assetId } = job.payload as { assetId: string };
+    let asset = await this.deps.assets.get(assetId, job.ownerId);
+    // The person pressed retry on the job itself.
+    if (asset.status === "failed") {
+      const { request, context } = generationOf(asset);
+      asset = await this.reserve({ ...context, ownerId: job.ownerId }, request, asset);
+    }
+    try {
+      await this.make(asset, signal, progress);
+      return { assetId };
+    } catch (error) {
+      // Waiting and repeating has already been done where it is safe.
+      if (error instanceof AppError) throw new PermanentError(error.message, { cause: error });
+      throw error;
+    }
+  }
+
+  private async make(
+    asset: Asset,
+    signal: AbortSignal,
+    progress: JobContext["progress"],
+  ): Promise<Asset> {
+    const { ai, assets, spending } = this.deps;
+    const generation = generationOf(asset);
+    const { request, costUsd } = generation;
+    const model = findModel(request.model);
+    const { key, paidBy } = await ai.keyFor(asset.ownerId, model.provider);
+    if (paidBy !== generation.paidBy) {
+      throw new AppError(409, "key_changed", "The key for this model changed. Try again.");
+    }
+    const save = async (sent: Generation["sent"]) => {
+      generation.sent = sent;
+      await assets.update(asset.id, { generation: { ...generation } });
+    };
+
+    const folder = await mkdtemp(join(tmpdir(), "picassio-make-"));
+    try {
+      const making = {
+        key,
+        request,
+        seconds: model.seconds,
+        references: () => this.localReferences(request, asset.ownerId, folder, signal),
+        sent: generation.sent,
+        save,
+        signal,
+        progress,
+      };
+      const made = await runMaker(making, model).catch(async (error) => {
+        const free = error instanceof AppError && !(error as Partial<ProviderError>).maybeCharged;
+        if (free) await save(null);
+        throw error;
+      });
+      await spending.resume(generation.usageId).settle(costUsd, unitsOf(request));
+      if (signal.reason === "cancelled") signal.throwIfAborted();
+
+      progress(0.92, "Saving");
+      const path = assets.uploadPath(asset.id);
+      await mkdir(dirname(path), { recursive: true });
+      const mime = await this.saveFile(made.source, path, signal);
+      await assets.update(asset.id, {
+        mime: mime ?? made.mime,
+        sizeBytes: (await stat(path)).size,
+        ...(made.transcript && { transcript: made.transcript }),
+      });
+      return await assets.ingest(asset, path);
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
+  }
+
+  private async saveFile(
+    source: Uint8Array | { url: string; mime?: string },
+    path: string,
+    signal: AbortSignal,
+  ) {
+    if (source instanceof Uint8Array) {
+      await writeFile(path, source);
+      return undefined;
+    }
+    const response = await callProvider("fal", source.url, { signal, timeoutMs: 600_000 });
+    let room = this.deps.config.MAX_UPLOAD_BYTES;
+    await pipeline(
+      Readable.fromWeb(response.body as ReadableStream),
+      new Transform({
+        transform(chunk: Buffer, _, done) {
+          room -= chunk.length;
+          done(room < 0 ? new AppError(413, "too_large", "The file is too large.") : null, chunk);
+        },
+      }),
+      createWriteStream(path),
+    );
+    return source.mime;
+  }
+
+  private async jobStopped(job: Job) {
+    const { assetId } = job.payload as { assetId: string };
+    await this.fail(assetId, job.ownerId, job.status === "cancelled" ? "Cancelled." : job.error);
+  }
+
+  /** Marks the asset as failed, and gives the money back unless the provider may have charged. */
+  private async fail(assetId: string, ownerId: string, error: string | null) {
+    const { assets, spending } = this.deps;
+    const [asset] = await assets.getMany([assetId], ownerId);
+    if (asset?.status !== "processing") return;
+    const { usageId, sent, costUsd, request } = generationOf(asset);
+    const reservation = spending.resume(usageId);
+    if (sent) await reservation.settle(costUsd, unitsOf(request));
+    else await reservation.release();
+    await assets.update(assetId, { status: "failed", error });
+  }
+
+  // Checking a request -------------------------------------------------------------------------
+
+  /** Chooses the model, fills in what was left out, and refuses what the model cannot do. */
+  private async check(input: GenerateRequest, ownerId?: string) {
+    const ids = input.referenceAssetIds ?? [];
+    const given = ownerId ? await this.references(ids, ownerId) : [];
+    const video = given.find((asset) => asset.kind === "video");
+    const images = ids.length - (video ? 1 : 0);
+    const model = input.model
+      ? findModel(input.model, input.kind)
+      : await this.chooseModel(input.kind, images, !!video, ownerId);
+    const { label, references = {}, durationMs: length } = model;
+    const params = { ...input.params };
+    const request: FinalRequest = { ...input, model: model.id, referenceAssetIds: ids, params };
+
+    if (input.prompt.length > model.maxPrompt) {
+      refuse(`${label} takes up to ${model.maxPrompt.toLocaleString("en")} characters.`);
+    }
+    if (references.video && !video && ownerId) refuse(`${label} needs a video to change.`);
+    if (video && !references.video) refuse(`${label} cannot start from a video.`);
+    const { min, max } = references.image ?? { min: 0, max: 0 };
+    if (images < min || images > max) {
+      refuse(max ? `${label} takes up to ${max} pictures.` : `${label} does not take pictures.`);
+    }
+    if (params.endFrameAssetId) {
+      if (!model.endFrame) refuse(`${label} cannot end on a given picture.`);
+      if (!images) refuse("Add a picture to start from as well as the one to end on.");
+      if (ownerId) await this.references([params.endFrameAssetId], ownerId);
+    }
+    if (params.lyrics && !model.lyrics) refuse(`${label} cannot sing given words.`);
+
+    request.resolution = choose(label, "size", input.resolution, model.resolutions);
+    // A picture to start from already has a shape, so only a wish for another one counts.
+    const shape = choose(label, "shape", input.aspect, model.aspects);
+    request.aspect = ids.length ? input.aspect && shape : shape;
+    request.durationMs = length && fitLength(label, length, input, video);
+    request.voice = model.voices && (input.voice ?? model.voices[0]!.id);
+    // ElevenLabs users can also use voices they made themselves.
+    const known = model.voices?.some((v) => v.id === request.voice);
+    if (model.voices && !known && model.provider !== "elevenlabs") {
+      refuse(`${label} has no voice called ${request.voice}.`);
+    }
+    return { model, request };
+  }
+
+  private async references(ids: string[], ownerId: string): Promise<Asset[]> {
+    const found = await this.deps.assets.getMany(ids, ownerId);
+    return ids.map((id) => {
+      const asset = found.find((a) => a.id === id);
+      if (!asset) throw new AppError(404, "not_found", `There is no asset ${id}.`);
+      if (asset.status !== "ready") refuse(`"${asset.name}" is not ready yet.`);
+      if (asset.kind === "audio") refuse(`"${asset.name}" is not a picture or a video.`);
+      return asset;
+    });
+  }
+
+  private async chooseModel(kind: MediaKind, images: number, video: boolean, ownerId?: string) {
+    const fitting = MEDIA_MODELS.filter((m) => {
+      const { min, max } = m.references?.image ?? { min: 0, max: 0 };
+      return m.kind === kind && !!m.references?.video === video && images >= min && images <= max;
+    });
+    if (!fitting.length) refuse("No model can start from these files together.");
+    if (!ownerId) return fitting[0]!;
+    for (const model of fitting) {
+      if (await this.deps.ai.hasKey(ownerId, model.provider)) return model;
+    }
+    return fitting[0]!;
+  }
+
+  /** Copies of the references in a format and size that every model accepts. */
+  private async localReferences(
+    request: FinalRequest,
+    ownerId: string,
+    folder: string,
+    signal: AbortSignal,
+  ): Promise<Reference[]> {
+    const { endFrameAssetId, startMs = 0 } = request.params;
+    const ids = [...request.referenceAssetIds, ...(endFrameAssetId ? [endFrameAssetId] : [])];
+    const given = await this.references(ids, ownerId);
+    const made: Reference[] = [];
+    for (const [index, asset] of given.entries()) {
+      const original = join(folder, `${index}-original`);
+      const { storage, assets, config } = this.deps;
+      await storage.getFile(assets.fileKey(asset, "original"), original, signal);
+      if (asset.kind === "video") {
+        const path = join(folder, `${index}.mp4`);
+        const at = ["-ss", String(startMs / 1000), "-t", String(request.durationMs! / 1000)];
+        const size =
+          "scale=w='if(lt(iw,ih),clip(iw,720,1080),-2)':h='if(lt(iw,ih),-2,clip(ih,720,1080))'";
+        const format = ["-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "aac"];
+        await ffmpeg(config.FFMPEG_PATH, [...at, "-i", original, "-vf", size, ...format, path], {
+          signal,
+        });
+        made.push({ role: "video", path, mime: "video/mp4" });
+      } else {
+        const seeThrough = asset.mime === "image/png" || asset.mime === "image/webp";
+        const path = join(folder, `${index}.${seeThrough ? "png" : "jpg"}`);
+        const share = "min(1,sqrt(2097152/(iw*ih)))";
+        const size = `scale=w='trunc(iw*${share})':h='trunc(ih*${share})'`;
+        await ffmpeg(
+          config.FFMPEG_PATH,
+          ["-i", original, "-vf", size, "-frames:v", "1", "-q:v", "2", "-update", "1", path],
+          { signal },
+        );
+        const role = index < request.referenceAssetIds.length ? "image" : "endFrame";
+        made.push({ role, path, mime: seeThrough ? "image/png" : "image/jpeg" });
+      }
+    }
+    return made;
+  }
+}
+
+async function runMaker(making: Making, model: MediaModel): Promise<Made> {
+  // Services without a queue cannot be asked about earlier work, so a second try could pay twice.
+  if (model.provider !== "fal") {
+    if (making.sent) {
+      const message = "The server stopped while making this. Try again.";
+      throw new ProviderError("unavailable", message, true);
+    }
+    await making.save({ at: new Date().toISOString() });
+  }
+  if (model.kind !== "voice") return MAKERS[model.provider]!.make(making);
+
+  const { key, request } = making;
+  const { bytes, mime, ...transcript } = await VOICERS[model.provider]!.speak(key, {
+    text: request.prompt,
+    voice: request.voice!,
+    model: nameOf(model),
+    language: request.params.language,
+    speed: request.params.speed,
+  });
+  return { mime, source: bytes, transcript };
+}
+
+function refuse(message: string): never {
+  throw new AppError(422, "not_possible", message);
+}
+
+function findModel(id: string, kind?: MediaKind): PricedModel {
+  const model = MEDIA_MODELS.find((m) => m.id === id);
+  if (!model) throw new AppError(422, "unknown_model", `There is no model called ${id}.`);
+  if (kind && model.kind !== kind) refuse(`${model.label} does not make this kind of thing.`);
+  return model;
+}
+
+function generationOf(asset: Asset): Generation {
+  if (!asset.generation) {
+    throw new AppError(409, "not_generated", "This was not made here, so it cannot be repeated.");
+  }
+  return asset.generation as unknown as Generation;
+}
+
+function choose(label: string, what: string, wanted?: string, allowed?: string[]) {
+  if (!allowed) return undefined;
+  if (!wanted) return allowed[0];
+  if (allowed.includes(wanted)) return wanted;
+  return refuse(`${label} has no ${what} ${wanted}. Choose one of: ${allowed.join(", ")}.`);
+}
+
+function fitLength(
+  label: string,
+  { min, max, default: usual, whole }: NonNullable<MediaModel["durationMs"]>,
+  { durationMs, params }: GenerateRequest,
+  video?: Asset,
+): number {
+  const left = video ? (video.durationMs ?? 0) - (params?.startMs ?? 0) : undefined;
+  const wanted = durationMs ?? (left === undefined ? usual : Math.min(left, max));
+  if (left !== undefined && wanted > left) refuse(`Only ${left / 1000} s of video is left there.`);
+  const length = whole ? Math[video ? "floor" : "ceil"](wanted / 1000) * 1000 : wanted;
+  if (length < min || length > max) {
+    refuse(`${label} makes ${min / 1000} to ${max / 1000} seconds at a time.`);
+  }
+  return length;
+}
+
+const nameOf = (model: MediaModel) => model.id.slice(model.provider.length + 1);
+
+const nearestAspect = (aspects: string[], wanted: number) => {
+  const distance = (aspect: string) => {
+    const [w, h] = aspect.split(":").map(Number) as [number, number];
+    return Math.abs(Math.log(w / h / wanted));
+  };
+  return aspects.toSorted((a, b) => distance(a) - distance(b))[0]!;
+};
+
+const shorten = (text: string) => (text.length > 60 ? `${text.slice(0, 59).trimEnd()}…` : text);
+
+const unitsOf = ({ kind, prompt, durationMs }: FinalRequest): Record<string, number> =>
+  kind === "voice"
+    ? { characters: prompt.length }
+    : durationMs
+      ? { seconds: durationMs / 1000 }
+      : { count: 1 };

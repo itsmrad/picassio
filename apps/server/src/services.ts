@@ -7,8 +7,10 @@ import { type Auth, createAuth } from "./auth.ts";
 import { type Database, openDatabase } from "./db/client.ts";
 import type { Config } from "./env.ts";
 import { Events } from "./events.ts";
+import { Generate } from "./generate/service.ts";
 import { Jobs } from "./jobs/queue.ts";
 import { Projects } from "./projects/service.ts";
+import { Speech } from "./speech/service.ts";
 import { openStorage, type Storage } from "./storage.ts";
 
 /** Everything the routes and job handlers share. Built once per process. */
@@ -24,6 +26,8 @@ export interface Services {
   auth: Auth;
   spending: Spending;
   ai: Ai;
+  generate: Generate;
+  speech: Speech;
 }
 
 export async function createServices(
@@ -50,5 +54,21 @@ export async function createServices(
   const spending = new Spending(database, config);
   const ai = new Ai(config, spending);
   const auth = createAuth(database.db, config);
-  return { config, log, database, storage, events, jobs, projects, assets, auth, spending, ai };
+  const generate = new Generate({ ai, assets, config, jobs, projects, spending, storage });
+  const speech = new Speech({ ai, assets, config, generate, jobs, spending, storage });
+  return {
+    config,
+    log,
+    database,
+    storage,
+    events,
+    jobs,
+    projects,
+    assets,
+    auth,
+    spending,
+    ai,
+    generate,
+    speech,
+  };
 }
