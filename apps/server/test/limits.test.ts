@@ -12,6 +12,7 @@ import {
 } from "../src/db/schema.ts";
 import { loadConfig } from "../src/env.ts";
 import { createLog } from "../src/log.ts";
+import { lookKeys } from "../src/smart/stored.ts";
 import { testServer } from "./helpers.ts";
 
 type Server = Awaited<ReturnType<typeof testServer>>;
@@ -170,7 +171,11 @@ test("each person has room for so much media, and removing it frees room later",
   const file = join(config.DATA_DIR, "sample");
   writeFileSync(file, "x");
   await storage.putFile(`${id}/original`, file, "video/mp4");
-  await assets.update(id, { status: "ready", files: { original: `${id}/original` } });
+  // Two minutes, so what was seen in it is stored in two parts.
+  const [, seen] = lookKeys({ id, durationMs: 70_000 });
+  await storage.putFile(seen!, file, "application/json");
+  const files = { original: `${id}/original` };
+  await assets.update(id, { status: "ready", durationMs: 70_000, files });
   const project = (await ana("POST", "/api/projects", { name: "p" })).body.id;
   const asset = {
     ...{ id, kind: "video", name: "a", durationMs: 1000, width: 10, height: 10, hasAudio: false },
@@ -197,6 +202,7 @@ test("each person has room for so much media, and removing it frees room later",
   await age(8);
   expect(await assets.purge()).toBe(1);
   expect(existsSync(join(config.DATA_DIR, "files", id, "original"))).toBe(false);
+  expect(await storage.size(seen!)).toBe(null);
   expect((await upload(half)).status).toBe(201);
 });
 

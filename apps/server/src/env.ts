@@ -4,8 +4,12 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { z } from "zod";
 
+// The program that runs our models sends usage data to its maker, unless this is set before it is
+// loaded. Threads and child processes inherit it from here.
+process.env.ORT_DISABLE_TELEMETRY = "1";
+
 /** What `scripts/install-ffmpeg` installed, or else whatever this system has. */
-const installed = (program: string) => {
+export const installed = (program: string) => {
   const path = join(homedir(), ".cache/picassio/bin", program);
   return existsSync(path) ? path : program;
 };
@@ -51,6 +55,12 @@ const Env = z.object({
   GOOGLE_CLIENT_SECRET: z.string().optional(),
   FFMPEG_PATH: z.string().default(installed("ffmpeg")),
   FFPROBE_PATH: z.string().default(installed("ffprobe")),
+  /** Fetches videos from pasted links. Use its Python build, not the larger ready-made programs. */
+  YTDLP_PATH: z.string().default("yt-dlp"),
+  /** Cookies of a signed-in account, for when YouTube or Instagram refuse this server. */
+  IMPORT_COOKIES_FILE: z.string().optional(),
+  /** Models that run on this machine. Downloaded when first needed. */
+  MODELS_DIR: z.string().default(join(homedir(), ".cache/picassio/models")),
   WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(64).default(2),
   MAX_UPLOAD_BYTES: z.coerce
     .number()
