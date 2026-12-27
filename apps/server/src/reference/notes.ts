@@ -190,6 +190,66 @@ const Share = z.strictObject({
   title: z.string(),
   url: z.url(),
 });
+const Chat = z.strictObject({
+  id: z.string(),
+  ownerId: z.string(),
+  projectId: z.string(),
+  title: z.string().describe("The first question, shortened."),
+  createdAt: date,
+  updatedAt: date,
+});
+const ChatMessage = z.strictObject({
+  id: z.string(),
+  chatId: z.string(),
+  seq: z.int(),
+  role: z.enum(["user", "assistant"]),
+  parts: z.array(
+    z.discriminatedUnion("type", [
+      z.strictObject({ type: z.literal("text"), text: z.string() }),
+      z.strictObject({
+        type: z.literal("tool"),
+        id: z.string(),
+        name: z.string(),
+        title: z.string(),
+        status: z.enum(["running", "done", "failed"]),
+        summary: z.string().optional(),
+        said: z.string().optional().describe("What it did, in one line."),
+      }),
+    ]),
+  ),
+  status: z.enum(["queued", "running", "done", "stopped", "failed"]),
+  error: nullableText,
+  errorCode: nullableText,
+  context: data.nullable().describe("What was selected when the question was asked."),
+  sentId: nullableText.describe("The id you sent the question with."),
+  model: nullableText,
+  mode: z.enum(["apply", "propose"]).nullable(),
+  jobId: nullableText,
+  groupId: nullableText.describe("All edits of this answer. Name it to undo them together."),
+  proposal: z
+    .strictObject({
+      labels: z.array(z.string()),
+      ops: z.array(data).describe("Operations, as in Edit a project."),
+      baseRevision: z.int(),
+      status: z.enum(["open", "applied", "dismissed"]),
+    })
+    .nullable()
+    .describe("Edits that wait for a yes."),
+  costUsd: z.number().nullable(),
+  durationMs: z.int().nullable(),
+  createdAt: date,
+});
+const ChatModels = z.strictObject({
+  default: z.string(),
+  models: z.array(
+    z.strictObject({
+      id: z.string(),
+      label: z.string(),
+      tier: z.string(),
+      typicalUsd: z.number().describe("What an ordinary answer costs."),
+    }),
+  ),
+});
 
 /** Schemas with a name of their own in the reference. Answers contain these parts too. */
 export const PARTS = {
@@ -218,6 +278,8 @@ export const ANSWERS = {
   RunSummary,
   Run,
   Share,
+  Chat,
+  ChatMessage,
 };
 export const REQUESTS = { Op };
 
@@ -255,7 +317,7 @@ export const NOTES: Record<string, Note> = {
   "POST /projects/:id/commits": {
     title: "Edit a project",
     about:
-      "Applies all operations, or none. Send the revision you read as baseRevision to be refused with 409 when a person has changed the same thing since. Send a commitId of your own, and the same one again if no answer came: the edit is then saved once.",
+      "Applies all operations, or none. Send the revision you read as baseRevision to be refused with 409 when someone has changed the same thing, or moved, added, or removed a clip, since. Send a commitId of your own, and the same one again if no answer came: the edit is then saved once.",
     answer: Commit,
   },
   "GET /projects/:id/changes": {
@@ -410,6 +472,35 @@ export const NOTES: Record<string, Note> = {
     title: "Do steps again",
     about: "Name them by key. Steps that build on them are done again too. This can cost money.",
     answer: Run,
+  },
+  "GET /chats/models": { title: "List models for chats", answer: ChatModels },
+  "GET /chats": { title: "List a project's chats", answer: z.array(Chat) },
+  "POST /chats": { title: "Start a chat", answer: Chat },
+  "GET /chats/:id": {
+    title: "Read a chat",
+    answer: Chat.extend({ messages: z.array(ChatMessage) }),
+  },
+  "DELETE /chats/:id": { title: "Remove a chat", answer: Ok },
+  "POST /chats/:id/messages": {
+    title: "Ask for an edit",
+    about:
+      "The answer is written in the background and costs money. Read the chat until its status is done, or listen to events. With mode propose the edits wait for a yes. Send an id of your own, and the same one again if no answer came: the question is then asked once.",
+    answer: z.strictObject({ question: ChatMessage, answer: ChatMessage }),
+  },
+  "POST /chats/:id/messages/:messageId/stop": {
+    title: "Stop an answer",
+    about: "Edits it has already made stay.",
+    answer: ChatMessage,
+  },
+  "POST /chats/:id/messages/:messageId/retry": {
+    title: "Answer again",
+    about: "Only the last answer. What it changed is taken back first.",
+    answer: ChatMessage,
+  },
+  "POST /chats/:id/messages/:messageId/proposal": {
+    title: "Accept or drop proposed edits",
+    about: "Refused with 409 when the project has changed since.",
+    answer: ChatMessage,
   },
   "GET /events": {
     title: "Listen for changes",
