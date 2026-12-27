@@ -58,7 +58,7 @@ test("an upload goes on only with the same file, not one of the same size", asyn
   project,
 }) => {
   const path = media("lost.wav", "sine=440:r=48000:d=420");
-  const other = media("other.wav", "sine=880:r=48000:d=420");
+  const other = media("same-size.wav", "sine=880:r=48000:d=420");
   expect(readFileSync(other).length).toBe(readFileSync(path).length);
   await loseUpload(page, path);
   await expect(page.getByText(/^Stopped at \d\d%/)).toBeVisible();

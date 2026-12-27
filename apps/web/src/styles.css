@@ -137,6 +137,8 @@
   --radius-dialog: 8px;
   --ease-out: cubic-bezier(0.2, 0, 0, 1);
   --animate-appear: appear 140ms cubic-bezier(0.2, 0, 0, 1);
+  /* Placeholders: nothing for the first 300 ms, so that a quick load does not flicker. */
+  --animate-late: fade 140ms 300ms both;
   --animate-fade: fade 140ms cubic-bezier(0.2, 0, 0, 1);
   @keyframes appear {
     from {
