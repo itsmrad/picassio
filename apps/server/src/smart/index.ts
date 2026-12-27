@@ -1,11 +1,18 @@
 import { type AssetRef, findClip, isSourced, type Op, type ProjectDoc } from "@picassio/core";
 import { z } from "zod";
-import { type Asset, Assets } from "../assets/service.ts";
+import { Assets } from "../assets/service.ts";
 import { AppError } from "../errors.ts";
 import { type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
 import type { Project } from "../projects/service.ts";
 import type { Services } from "../services.ts";
-import { Cut, findHighlights, makeHighlightProject } from "./highlights.ts";
+import {
+  Cut,
+  checkTalk,
+  findHighlights,
+  highlightsEstimate,
+  makeHighlightProject,
+  mustBeVideo,
+} from "./highlights.ts";
 import { lookAt } from "./look.ts";
 import { ASPECTS, type Aspect, clipsToReframe, sourceRange } from "./reframe.ts";
 import {
@@ -220,11 +227,11 @@ export const HighlightProjects = z.object({
   clips: z.array(Cut).min(1).max(20),
 });
 
-function mustBeVideo({ kind, status }: Asset) {
-  if (kind !== "video") throw new AppError(400, "invalid", "Clips can only be made from a video.");
-  if (status !== "ready") {
-    throw new AppError(409, "not_ready", "This video is still being prepared. Try again shortly.");
-  }
+/** What finding highlights would cost. Nothing is started. */
+export async function estimateHighlights(services: Services, ownerId: string, assetId: string) {
+  const asset = await services.assets.get(assetId, ownerId);
+  checkTalk(asset);
+  return highlightsEstimate(services, asset);
 }
 
 /** Finds the best short clips in a long video. The job's result is `{ highlights }`. */
@@ -233,7 +240,7 @@ export async function startHighlights(
   { ownerId, assetId }: { ownerId: string; assetId: string },
 ): Promise<Job> {
   const asset = await assets.get(assetId, ownerId);
-  mustBeVideo(asset);
+  checkTalk(asset);
   // Says at once that a key is missing, instead of in a failed job.
   await ai.keyFor(ownerId, "anthropic");
   return jobs.enqueue({

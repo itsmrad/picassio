@@ -471,6 +471,11 @@ export const NOTES: Record<string, Note> = {
       "The video needs a transcript. This can cost money. When the job is done, its result has highlights: startMs, endMs, title, opening, reason, and score, best first.",
     answer: Job,
   },
+  "POST /smart/highlights/estimate": {
+    title: "Ask what finding clips would cost",
+    about: "About what it costs in dollars, and how many seconds it takes. Nothing is charged.",
+    answer: Estimate,
+  },
   "POST /smart/highlights/projects": {
     title: "Make projects from short clips",
     about:

@@ -16,7 +16,7 @@ export interface Sight {
   faces: (Box & { talk: number })[];
   /** People and other things. Only looked for while there is no face. */
   things: Thing[];
-  /** One background colour with something on it, such as a title card or a drawing. */
+  /** A drawing, title card, slide, or screen: mostly one colour, or nothing in it moves. */
   plain?: boolean;
 }
 export interface Look {
@@ -100,6 +100,7 @@ export async function examine(
   const height = 2 * Math.round((video.height * size) / 2);
   const sights: Sight[] = [];
   let last: Seen[] = [];
+  let lastShades: Uint8Array | undefined;
   const before = Math.min(AROUND_MS, startMs);
   const length = before + durationMs + AROUND_MS;
   const { log } = await ffmpeg.run(
@@ -121,6 +122,9 @@ export async function examine(
           const faces = await findFaces(models, picture);
           const now = faces.map((face) => ({ face, ...patches(picture, face) }));
           const n = sights.length;
+          const shades = shadesOf(picture);
+          const plain = isPlain(shades) || (!!lastShades && isStill(shades, lastShades));
+          lastShades = shades;
           sights.push({
             atMs: Math.round(startMs + n * EVERY_MS),
             faces: now.map((seen) => ({ ...tidy(seen.face), talk: talking(seen, last) })),
@@ -132,7 +136,7 @@ export async function examine(
                     person: t.person,
                     animal: t.animal,
                   })),
-            ...(!faces.length && isPlain(picture) && { plain: true }),
+            ...(!faces.length && plain && { plain: true }),
           });
           last = now;
         }
@@ -145,18 +149,31 @@ export async function examine(
   return { sights, cuts };
 }
 
+/** The brightness of a few thousand places in the picture. */
+function shadesOf({ data }: Picture): Uint8Array {
+  const step = 3 * 37;
+  return Uint8Array.from(
+    { length: Math.ceil(data.length / step) },
+    (_, i) => (data[i * step]! + data[i * step + 1]! * 2 + data[i * step + 2]!) >> 2,
+  );
+}
+
 /** True when nearly the whole picture has about the same brightness. */
-function isPlain({ data }: Picture): boolean {
-  const shades = new Array<number>(18).fill(0);
-  let count = 0;
-  for (let i = 0; i < data.length; i += 3 * 37, count++) {
-    shades[1 + ((data[i]! + data[i + 1]! * 2 + data[i + 2]!) >> 6)]!++;
-  }
+function isPlain(shades: Uint8Array): boolean {
+  const counts = new Array<number>(18).fill(0);
+  for (const shade of shades) counts[1 + (shade >> 4)]!++;
   // Neighbours count too, because a colour can lie on the edge between two shades.
   const most = Math.max(
-    ...shades.slice(1, 17).map((n, i) => n + Math.max(shades[i]!, shades[i + 2]!)),
+    ...counts.slice(1, 17).map((n, i) => n + Math.max(counts[i]!, counts[i + 2]!)),
   );
-  return most / count > 0.85;
+  return most / shades.length > 0.85;
+}
+
+/** True for a slide or a screen. Filmed things change by at least a few times as much. */
+function isStill(shades: Uint8Array, before: Uint8Array): boolean {
+  let changed = 0;
+  for (const [i, shade] of shades.entries()) if (Math.abs(shade - before[i]!) > 16) changed++;
+  return changed / shades.length < 0.005;
 }
 
 const round = (value: number) => Math.round(value * 1e4) / 1e4;

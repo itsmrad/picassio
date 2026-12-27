@@ -4,6 +4,7 @@ import { requireScope } from "../access/scope.ts";
 import type { Services } from "../services.ts";
 import { shownJob } from "../shown.ts";
 import {
+  estimateHighlights,
   HighlightProjects,
   SMART_EDITS,
   startHighlightProjects,
@@ -29,6 +30,13 @@ export const smartRoutes = (services: Services) =>
             input: z.toJSONSchema(input, { io: "input" }),
           })),
         ),
+    )
+    .post(
+      "/highlights/estimate",
+      requireScope("read", { body: "assetId" }),
+      valid("json", z.object({ assetId: z.string().max(64) })),
+      async (c) =>
+        c.json(await estimateHighlights(services, c.get("userId"), c.req.valid("json").assetId)),
     )
     .post(
       "/highlights",

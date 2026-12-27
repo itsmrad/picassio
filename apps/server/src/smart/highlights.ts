@@ -15,6 +15,7 @@ import {
   type TranscriptWord,
 } from "@picassio/core";
 import { z } from "zod";
+import { tokenCost } from "../ai/catalog.ts";
 import { type Asset, Assets } from "../assets/service.ts";
 import { AppError } from "../errors.ts";
 import { type Job, PermanentError } from "../jobs/queue.ts";
@@ -77,20 +78,48 @@ Answer with JSON only:
 - reason: one short sentence on why someone would stop and watch.
 - score: 0 to 100, how well it would do alone, compared with the others.`;
 
+export function mustBeVideo({ kind, status }: Asset): void {
+  if (kind !== "video") throw new AppError(400, "invalid", "Clips can only be made from a video.");
+  if (status !== "ready") {
+    throw new AppError(409, "not_ready", "This video is still being prepared. Try again shortly.");
+  }
+}
+
+/** Says what is missing before anything is started or paid for. */
+export function checkTalk(asset: Asset): void {
+  mustBeVideo(asset);
+  const { durationMs, transcript } = asset;
+  if ((durationMs ?? 0) < LONG_ENOUGH_MS) {
+    throw new AppError(422, "too_short", "This video is already short. Pick one over a minute.");
+  }
+  if (!transcript?.words.length) {
+    throw new AppError(
+      409,
+      "no_transcript",
+      "Transcribe this video first. Clips are picked by what is said.",
+    );
+  }
+}
+
+/** About what `findHighlights` costs and how long it takes, from the length of the transcript. */
+export function highlightsEstimate({ ai }: Services, asset: Asset) {
+  const all = parts(sentences(asset.transcript!.words));
+  // Measured on a lecture: 2.6 bytes to a token, and up to 6000 tokens of thinking and answer.
+  const usd = all.reduce((sum, part) => {
+    const cacheWrite = Buffer.byteLength(RULES + part) / 2.5;
+    return sum + tokenCost(ai.info(MODEL), { input: 0, cacheRead: 0, cacheWrite, output: 6000 });
+  }, 0);
+  return { model: MODEL, usd, seconds: 30 * all.length };
+}
+
 /** The best short clips in a long recording, best first. */
 export async function findHighlights(
   services: Services,
   asset: Asset,
   { ownerId, signal }: { ownerId: string; signal: AbortSignal },
 ): Promise<Highlight[]> {
-  if (!asset.transcript?.words.length) {
-    throw new PermanentError("Transcribe this video first. Clips are picked by what is said.");
-  }
-  const durationMs = asset.durationMs ?? 0;
-  if (durationMs < LONG_ENOUGH_MS) {
-    throw new PermanentError("This video is already short. Pick one longer than a minute.");
-  }
-  const lines = sentences(asset.transcript.words);
+  const durationMs = asset.durationMs!;
+  const lines = sentences(asset.transcript!.words);
   const spend = { ownerId, purpose: "highlights", runId: newId("tsk") };
   const picks: Pick[] = [];
   for (const part of parts(lines)) {

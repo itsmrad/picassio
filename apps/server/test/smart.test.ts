@@ -60,14 +60,15 @@ const finished = (jobId: string) =>
   }, 50_000);
 
 it("reframes an imported video in the background, and undoes it in one step", async () => {
-  // A black card, then a busy picture: one cut at exactly one second.
+  // A black card, a busy picture, and a slide on which nothing moves, for a second each.
   const asset = await imported(
     "video",
     "video/mp4",
     "two-shots.mp4",
     ...["-f", "lavfi", "-i", "color=black:s=640x360:r=30:d=1"],
     ...["-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=1"],
-    ...["-filter_complex", "[0:v][1:v]concat=n=2:v=1[out]", "-map", "[out]"],
+    ...["-f", "lavfi", "-i", "smptebars=s=640x360:r=30:d=1"],
+    ...["-filter_complex", "[0:v][1:v][2:v]concat=n=3:v=1[out]", "-map", "[out]"],
   );
   const project = (await ana("POST", "/api/projects", { name: "Wide" })).body;
   await ana("POST", `/api/projects/${project.id}/commits`, {
@@ -77,7 +78,7 @@ it("reframes an imported video in the background, and undoes it in one step", as
       {
         type: "clip.add",
         trackId: "trk_main",
-        clip: { type: "video", id: "c", assetId: asset.id, startMs: 0, durationMs: 2000 },
+        clip: { type: "video", id: "c", assetId: asset.id, startMs: 0, durationMs: 3000 },
       },
     ],
   });
@@ -86,9 +87,9 @@ it("reframes an imported video in the background, and undoes it in one step", as
 
   const { doc } = (await ana("GET", `/api/projects/${project.id}`)).body;
   expect(doc.canvas).toMatchObject({ width: 1080, height: 1920 });
-  // The card is shown whole and the picture fills the frame, from the frame where it begins.
+  // The card and the slide are shown whole. The picture fills the frame, from where it begins.
   const { scale } = doc.tracks[0].clips[0].transform.keyframes;
-  expect(scale.map((k: { value: number }) => k.value)).toEqual([0.3164, 1]);
+  expect(scale.map((k: { value: number }) => k.value)).toEqual([0.3164, 1, 0.3164]);
   expect(scale[1]).toMatchObject({ atMs: 999, ease: "hold" });
 
   const again = await run("reframe", project.id, { aspect: "9:16" });
@@ -374,10 +375,9 @@ it("finds clips in a long video and makes each one its own vertical project", as
     ...["-f", "lavfi", "-i", "sine=d=65", "-shortest"],
   );
   const find = () => ana("POST", "/api/smart/highlights", { assetId: asset.id });
-  expect((await find()).body.error).toMatchObject({ code: "no_key" });
+  expect((await find()).body.error).toMatchObject({ code: "no_transcript" });
 
   const { ai, database } = server.services;
-  vi.spyOn(ai, "keyFor").mockResolvedValue({ key: "test", paidBy: "platform" });
   const clip = {
     ...{ firstLine: 1, lastLine: 2, firstWords: "word10", title: "The one trick" },
     ...{ reason: "It surprises.", score: 80 },
@@ -404,10 +404,6 @@ it("finds clips in a long video and makes each one its own vertical project", as
   ];
   const model = new MockLanguageModelV4({ doStream: async () => answers.shift()! });
   vi.spyOn(ai, "model").mockResolvedValue(model);
-  expect(await finished((await find()).body.id)).toMatchObject({
-    status: "failed",
-    error: expect.stringContaining("Transcribe this video first"),
-  });
 
   // Ten words to a sentence, one word a second.
   const words = Array.from({ length: 60 }, (_, i) => ({
@@ -419,6 +415,11 @@ it("finds clips in a long video and makes each one its own vertical project", as
     .update(assetTable)
     .set({ transcript: { language: "en", words } })
     .where(eq(assetTable.id, asset.id));
+  const price = await ana("POST", "/api/smart/highlights/estimate", { assetId: asset.id });
+  expect(price.body.usd).toBeGreaterThan(0.002);
+  expect(price.body.usd).toBeLessThan(0.01);
+  expect((await find()).body.error).toMatchObject({ code: "no_key" });
+  vi.spyOn(ai, "keyFor").mockResolvedValue({ key: "test", paidBy: "platform" });
   expect(await finished((await find()).body.id)).toMatchObject({
     status: "failed",
     error: "The model gave no usable answer. Try again.",

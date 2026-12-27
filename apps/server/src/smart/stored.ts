@@ -1,7 +1,7 @@
 import type { Asset } from "../assets/service.ts";
 
 /** Raise this when the results of `lookAt` change, so that stored ones are made again. */
-const VERSION = 3;
+const VERSION = 4;
 /** What was seen in a video is stored in parts of this length. */
 export const PART_MS = 60_000;
 
