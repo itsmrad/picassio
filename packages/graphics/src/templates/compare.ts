@@ -126,13 +126,20 @@ const nameSize = (s: Stage, c: Content, rooms: Box[], max: number) =>
     { ...NAME, max },
   );
 
-const VALUE: TextOptions = {
-  role: "heading",
-  min: 34,
-  align: "center",
-  valign: "middle",
-  maxLines: 2,
-};
+const VALUE: TextOptions = { role: "heading", min: 34, align: "center", valign: "middle" };
+
+/** One look for all answers: on one line where that stays large, so that "11 hours" is not torn apart. */
+function answerLook(s: Stage, c: Content, max: number, boxOf: (k: number, i: number) => Box) {
+  const answers = c.rows.flatMap(({ left, right }, i): [string, Box][] =>
+    [left, right].map((value, k) => [value, boxOf(k, i)]),
+  );
+  const look = (maxLines: number) => {
+    const options = { ...VALUE, max, maxLines };
+    return { ...options, max: sameSize(s, answers, options) };
+  };
+  const single = look(1);
+  return single.max >= 60 ? single : look(2);
+}
 
 function clash(s: Stage, c: Content) {
   const { u, ctx, safe } = s;
@@ -199,13 +206,7 @@ function clash(s: Stage, c: Content) {
       : { x, y: y + 14 * u + chipHeight, w, h: h - chipHeight - 18 * u };
   };
   const nameMax = nameSize(s, c, halves, s.pick(96, 76, 72));
-  const valueMax = sameSize(
-    s,
-    c.rows.flatMap(({ left, right }, i): [string, Box][] =>
-      [left, right].map((value, k) => [value, inset(cell(k, i), 0, 10 * u)]),
-    ),
-    { ...VALUE, max: s.pick(170, 130, 120) },
-  );
+  const answer = answerLook(s, c, s.pick(170, 130, 120), (k, i) => inset(cell(k, i), 0, 10 * u));
   sidesOf(c).forEach((side, k) => {
     const stage = sides[k]!;
     const { colors } = stage;
@@ -229,8 +230,7 @@ function clash(s: Stage, c: Content) {
         k === 0 ? row.left : row.right,
         cell(k, i),
         {
-          ...VALUE,
-          max: valueMax,
+          ...answer,
           color: mix(mix(colors.muted, colors.ink, focus), colors.muted, lost),
         },
         { at: at + s.after(100 + k * 140), enter: k ? "slide" : "mask" },
@@ -299,12 +299,8 @@ function table(s: Stage, c: Content) {
   };
   const heads = columns(head!);
   const nameMax = nameSize(s, c, heads, s.pick(96, 76, 72));
-  const valueMax = sameSize(
-    s,
-    c.rows.flatMap(({ left, right }, i): [string, Box][] =>
-      [left, right].map((value, k) => [value, inset(tile(rows[i]!, k), 26 * u, 14 * u)]),
-    ),
-    { ...VALUE, max: s.pick(150, 116, 104) },
+  const answer = answerLook(s, c, s.pick(150, 116, 104), (k, i) =>
+    inset(tile(rows[i]!, k), 26 * u, 14 * u),
   );
   sidesOf(c).forEach((side, k) => {
     heading(s, side, heads[k]!, nameMax, s.after(120 + k * 140));
@@ -332,8 +328,7 @@ function table(s: Stage, c: Content) {
         value,
         inset(box, 26 * u, 14 * u),
         {
-          ...VALUE,
-          max: valueMax,
+          ...answer,
           on: fill,
           color: mix(mix(colors.muted, colors.ink, focus), colors.onAccent, won),
         },
