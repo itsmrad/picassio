@@ -12,11 +12,12 @@ import type { Ffmpeg } from "../media/ffmpeg.ts";
 import type { Projects } from "../projects/service.ts";
 import type { Storage } from "../storage.ts";
 import { analyse } from "./analyse.ts";
-import { type Part, planStyle } from "./apply.ts";
+import { planStyle } from "./apply.ts";
 import { readCorrections } from "./corrections.ts";
 import { distance } from "./distance.ts";
 import type { StyleValues } from "./fields.ts";
 import { type Footage, measureFootage } from "./footage.ts";
+import type { Part } from "./parts.ts";
 import { effective, type Styles, usable } from "./service.ts";
 
 interface Needs {
@@ -58,10 +59,10 @@ export class StyleUse {
   private async runApply({ job, signal, progress }: JobContext) {
     const { styles, projects, database } = this.needs;
     const { ownerId } = job;
-    const { styleId, parts } = job.payload as { styleId: string; parts?: Part[] };
+    const { styleId, parts: only } = job.payload as { styleId: string; parts?: Part[] };
     const projectId = job.projectId!;
     const style = await styles.get(styleId, ownerId);
-    const { values, unsure } = usable(style);
+    const { values, guesses } = usable(style);
     const known = new Map<string, Footage>();
     const transcripts: Transcripts = new Map();
 
@@ -78,8 +79,8 @@ export class StyleUse {
         progress((0.9 * known.size) / assets.length, "Watching your footage");
       });
       const looks = new Map([...known].flatMap(([id, f]) => (f.look ? [[id, f.look]] : [])));
-      const { ops, notes } = planStyle(project.doc, values, {
-        ...{ transcripts, looks, parts, unsure },
+      const { ops, notes, parts } = planStyle(project.doc, values, {
+        ...{ transcripts, looks, parts: only, guesses },
         levels: new Map(
           [...known].flatMap(([id, f]) => (f.levelDb === null ? [] : [[id, f.levelDb]])),
         ),
@@ -95,7 +96,7 @@ export class StyleUse {
           .insert(styleUses)
           .values({ projectId, styleId, ownerId, ...use })
           .onConflictDoUpdate({ target: [styleUses.projectId, styleUses.styleId], set: use });
-        return { styleId, revision, changes: ops.length, notes };
+        return { styleId, revision, changes: ops.length, parts, notes };
       } catch (error) {
         // Refused, because the project is no longer the one that was planned for.
         if (!(error instanceof AppError && [409, 422].includes(error.status))) throw error;

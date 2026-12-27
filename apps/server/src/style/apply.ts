@@ -19,24 +19,24 @@ import {
   type Transcripts,
   TransitionType,
 } from "@picassio/core";
-import type { CutKind, FieldKey, StyleValues } from "./fields.ts";
+import type { CutKind, StyleValues } from "./fields.ts";
 import { gradeFor, type PictureLook } from "./grade.ts";
 import { captionStyleFor, lettering, themeFor } from "./make.ts";
 import { FASTEST_ZOOM } from "./measure/motion.ts";
-import { clamp, median, round } from "./measure/numbers.ts";
+import { clamp, round } from "./measure/numbers.ts";
+import {
+  ABOUT,
+  PARTS,
+  type Part,
+  type PartReport,
+  partDistance,
+  partsOf,
+  readProject,
+  sameTake,
+  usualLevel,
+} from "./parts.ts";
 
 /** Edits a project so that it looks, moves, and sounds like a style. */
-
-export const PARTS = [
-  "pauses",
-  "shots",
-  "transitions",
-  "color",
-  "captions",
-  "titles",
-  "music",
-] as const;
-export type Part = (typeof PARTS)[number];
 
 export interface StyleContext {
   /** Words per asset. Without them, pauses and new captions are left out. */
@@ -47,25 +47,16 @@ export interface StyleContext {
   levels?: Map<string, number>;
   /** Beats in each piece of music, timed in its file, for styles that cut on them. */
   beats?: Map<string, number[]>;
+  /** Only these. A part that is asked for by name is also changed when the style is unsure of it. */
   parts?: readonly Part[];
   /** What was measured, but not clearly enough to be in the style. */
-  unsure?: readonly FieldKey[];
+  guesses?: StyleValues;
 }
-
-/** What each part cannot do without. */
-const NEEDS: Record<Part, { name: string; keys: FieldKey[] }> = {
-  pauses: { name: "pauses", keys: ["voice.pauseMs"] },
-  shots: { name: "shot lengths", keys: ["pace.shotMs"] },
-  transitions: { name: "transitions", keys: ["cuts.mix"] },
-  color: { name: "colours", keys: ["look.kind", "color.brightness", "color.saturation"] },
-  captions: { name: "captions", keys: ["captions.on"] },
-  titles: { name: "titles", keys: ["color.palette"] },
-  music: { name: "music level", keys: ["music.on", "music.underVoiceDb"] },
-};
 
 export interface StyleEdit {
   ops: Op[];
   doc: ProjectDoc;
+  parts: PartReport[];
   /** What could not be done, and what would make it possible. For the person. */
   notes: string[];
 }
@@ -75,9 +66,16 @@ export const applyStyle = (doc: ProjectDoc, style: StyleValues, context: StyleCo
 
 export function planStyle(
   doc: ProjectDoc,
-  style: StyleValues,
+  known: StyleValues,
   context: StyleContext = {},
 ): StyleEdit {
+  const guesses = context.guesses ?? {};
+  const style = { ...known };
+  for (const part of context.parts ?? []) {
+    for (const key of ABOUT[part].needs) {
+      if (style[key] === undefined) Object.assign(style, { [key]: guesses[key] });
+    }
+  }
   const edit = new Edit(doc, style, context);
   const steps: Record<Part, () => void> = {
     pauses: () => cutPauses(edit),
@@ -92,19 +90,42 @@ export function planStyle(
     music: () => setMusic(edit),
   };
   const chosen = context.parts ?? PARTS;
-  const unclear = (part: Part) => NEEDS[part].keys.some((key) => context.unsure?.includes(key));
-  const left = PARTS.filter((part) => chosen.includes(part) && unclear(part));
-  const clear = PARTS.filter((part) => chosen.includes(part) && !unclear(part));
-  if (clear.includes("shots")) rejoin(edit);
-  for (const part of clear) steps[part]();
-  if (left.length) {
-    const names = left.map((part) => NEEDS[part].name).join(", ");
-    edit.notes.push(
-      `Left as it was, because the videos do not show it clearly: ${names}. To change it, set it in the style yourself.`,
-    );
+  const states = partsOf(style, guesses).filter(({ part }) => chosen.includes(part));
+  if (states.some(({ part, ready }) => part === "shots" && ready)) rejoin(edit);
+  const parts = states.map(({ part, name, ready, why }): PartReport => {
+    const about = { part, name, before: null, after: null };
+    return ready
+      ? { ...about, ...attempt(edit, part, steps[part]) }
+      : { ...about, result: "left", why };
+  });
+  const unclear = parts.filter((p) => p.result === "left" && p.after === null);
+  if (unclear.length) {
+    const names = unclear.map((p) => p.name.toLowerCase()).join(", ");
+    edit.notes.push(`Not changed, because the style does not say it clearly: ${names}.`);
   }
-  return { ops: edit.ops, doc: edit.doc, notes: edit.notes };
+  return { ops: edit.ops, doc: edit.doc, notes: edit.notes, parts };
 }
+
+/** Changes one part, and takes it back when that did not bring the project closer to the style. */
+function attempt(edit: Edit, part: Part, step: () => void) {
+  const far = () => {
+    const { words, context, style } = edit;
+    return partDistance(part, style, readProject(edit.doc, style, { ...context, words }));
+  };
+  const [doc, done, before] = [edit.doc, edit.ops.length, far()];
+  step();
+  const after = far();
+  if (before !== null && after !== null && after > before + 0.01) {
+    edit.doc = doc;
+    edit.ops.length = done;
+    const why = "Changing it would have moved your video further from the style.";
+    return { result: "left" as const, why, before: upTo1(before), after: upTo1(after) };
+  }
+  const closer = before === null || after === null || after < before - 0.005;
+  const result = closer && edit.ops.length > done ? ("closer" as const) : ("same" as const);
+  return { result, why: null, before: upTo1(before), after: upTo1(after) };
+}
+const upTo1 = (far: number | null) => far && Math.min(1, far);
 
 /** Collects operations. Each step sees the project as the steps before it left it. */
 class Edit {
@@ -355,14 +376,6 @@ function setTransitions(edit: Edit) {
   }
 }
 
-/** One take with a piece taken out: a transition there would look like a mistake. */
-const sameTake = (before: Clip, after: Clip) =>
-  before.type === "video" &&
-  after.type === "video" &&
-  before.assetId === after.assetId &&
-  after.inMs >= before.inMs &&
-  after.inMs - (before.inMs + before.durationMs * before.speed) < 5000;
-
 // Look ----------------------------------------------------------------------------------------
 
 function setColors(edit: Edit) {
@@ -474,9 +487,9 @@ function setMusic(edit: Edit) {
   }
   const below = style["music.underVoiceDb"];
   if (below === undefined) return;
-  const voice = usualLevel(edit, ["voice", "main"], context.levels);
+  const voice = usualLevel(edit.doc, edit.words, ["voice", "main"], context.levels);
   for (const track of tracks) {
-    const music = usualLevel(edit, ["music"], context.levels, track);
+    const music = usualLevel(edit.doc, edit.words, ["music"], context.levels, track);
     if (voice === null || music === null) {
       edit.notes.push("The music's level was not changed, because the sound was not measured.");
       return;
@@ -490,29 +503,3 @@ function setMusic(edit: Edit) {
 
 const tempo = (style: StyleValues) =>
   style["music.bpm"] ? ` at about ${Math.round(style["music.bpm"])} beats a minute` : "";
-
-/** Level in dB of the clips on these tracks. Clips in which somebody speaks count first. */
-function usualLevel(
-  edit: Edit,
-  roles: Track["role"][],
-  levels = new Map<string, number>(),
-  only?: Track,
-): number | null {
-  const said = new Set(edit.words.map((w) => w.clipId));
-  for (const role of roles) {
-    const speaks = role !== "music" && said.size > 0;
-    const found = edit.doc.tracks
-      .filter((t) => t.role === role && !t.muted && (!only || t.id === only.id))
-      .flatMap((t) =>
-        t.clips.flatMap((clip) => {
-          if ((clip.type !== "audio" && clip.type !== "video") || clip.muted) return [];
-          if (speaks && !said.has(clip.id)) return [];
-          const level = levels.get(clip.assetId);
-          // The music track's own gain is what gets set, so it does not count.
-          return level === undefined ? [] : [level + clip.gainDb + (only ? 0 : t.gainDb)];
-        }),
-      );
-    if (found.length) return median(found);
-  }
-  return null;
-}

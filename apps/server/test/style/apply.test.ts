@@ -145,7 +145,7 @@ describe("applying a style", () => {
   });
 
   test("a take is not split more often than the style itself jumps", () => {
-    const values: StyleValues = { "pace.shotMs": 2000, "zoom.punchesPerMin": 2, "cuts.jump": 0 };
+    const values: StyleValues = { "pace.shotMs": 2000, "zoom.punchesPerMin": 2, "cuts.jump": 0.1 };
     const { doc, notes } = planStyle(project(), values, { ...context, parts: ["shots"] });
     const pieces = main(doc).filter((c) => c.type === "video" && c.assetId === "talk");
     expect([2, 3]).toContain(pieces.length);
@@ -212,20 +212,43 @@ describe("applying a style", () => {
       "look.kind": measure<"filmed">("filmed", 0.42),
       "color.brightness": measure(0.9, 0.9),
     } as const;
-    const { values, unsure } = usable({ preset: null, chosen: {}, measured });
-    expect(unsure).toEqual(["pace.shotMs", "look.kind"]);
-    const { doc, notes } = planStyle(project(), values, { ...context, unsure });
+    const { values, guesses } = usable({ preset: null, chosen: {}, measured });
+    expect(guesses).toEqual({ "pace.shotMs": 900, "look.kind": "filmed" });
+    const { doc, notes, parts } = planStyle(project(), values, { ...context, guesses });
     expect(main(doc)).toEqual(main(project()));
     expect(track(doc, "trk_captions").hidden).toBe(true);
-    expect(notes.join(" ")).toContain("not show it clearly: shot lengths, colours.");
+    expect(notes.join(" ")).toContain("not say it clearly:");
+    expect(parts.find((p) => p.part === "color")).toMatchObject({
+      ...{ result: "left", why: "The videos do not show this clearly.", after: null },
+    });
+    // Asked for by name, the guess is used.
+    const asked = planStyle(project(), values, { ...context, guesses, parts: ["color"] });
+    expect(asked.parts).toMatchObject([{ part: "color", result: "closer" }]);
     // Nothing the style did, so nothing to learn from.
     expect(readCorrections(project(), {}, context.looks)).toEqual({});
 
     const chosen = { "pace.shotMs": 900 };
-    expect(usable({ preset: null, chosen, measured }).unsure).toEqual(["look.kind"]);
+    expect(usable({ preset: null, chosen, measured }).guesses).toEqual({ "look.kind": "filmed" });
     const preset = usable({ preset: "loud-challenge", chosen: {}, measured });
-    expect(preset.unsure).toEqual([]);
+    expect(preset.guesses).toEqual({});
     expect(preset.values["pace.shotMs"]).toBe(loud["pace.shotMs"]);
+  });
+
+  test("says for each part whether it came closer, and takes back what did not", () => {
+    const { parts } = planStyle(project(), fast, context);
+    const result = Object.fromEntries(parts.map((p) => [p.part, p.result]));
+    expect(result).toMatchObject({ pauses: "closer", shots: "closer", captions: "closer" });
+    for (const p of parts)
+      if (p.result === "closer" && p.before) expect(p.after).toBeLessThan(p.before);
+
+    // Two of three changes of scene are cuts already, so one more crossfade is one too many.
+    const doc = project();
+    const near = { "cuts.mix": { cut: 0.8, crossfade: 0.2 }, "cuts.transitionMs": 900 };
+    const first = planStyle(doc, near, { parts: ["transitions"] });
+    const again = planStyle(first.doc, near, { parts: ["transitions"] });
+    for (const { result, before, after } of [...first.parts, ...again.parts]) {
+      if (result !== "left") expect(after!).toBeLessThanOrEqual(before! + 0.01);
+    }
   });
 
   test("locked tracks stay as they are, and notes say what is missing", () => {

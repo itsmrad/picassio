@@ -13,6 +13,7 @@ import { planStyle, type StyleContext } from "../../src/style/apply.ts";
 import { type Distance, distance } from "../../src/style/distance.ts";
 import type { Measures, StyleValues } from "../../src/style/fields.ts";
 import { measureFootage } from "../../src/style/footage.ts";
+import type { PartReport } from "../../src/style/parts.ts";
 import { effective, usable } from "../../src/style/service.ts";
 import { film } from "./film.ts";
 import { CALM, FFMPEG, FFPROBE, makeReference, type Plan } from "./references.ts";
@@ -42,6 +43,7 @@ export interface Proof {
   beforePath: string;
   afterPath: string;
   notes: string[];
+  parts: PartReport[];
 }
 
 export async function prove(
@@ -69,9 +71,9 @@ export async function prove(
       if (levelDb !== null) context.levels.set(id, levelDb);
     }),
   );
-  const { values: sure, unsure } = usable({ preset: null, chosen: {}, measured: measures });
+  const { values: sure, guesses } = usable({ preset: null, chosen: {}, measured: measures });
   const style = effective({ preset: null, chosen: {}, measured: measures });
-  const styled = planStyle(doc, sure, { ...context, unsure });
+  const styled = planStyle(doc, sure, { ...context, guesses });
   const watch = async (which: ProjectDoc, label: string) => {
     const path = await film(which, files, join(dir, `${name}-${label}.mp4`));
     const words = spokenWords(which, transcripts);
@@ -87,7 +89,7 @@ export async function prove(
     afterValues: after.values,
     beforePath: before.path,
     afterPath: after.path,
-    notes: styled.notes,
+    ...{ notes: styled.notes, parts: styled.parts },
   };
 }
 

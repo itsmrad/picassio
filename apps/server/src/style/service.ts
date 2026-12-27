@@ -59,14 +59,18 @@ const SURE_ENOUGH = 0.45;
 /** The values to act on, and those too uncertain for it. What a person chose is never uncertain. */
 export function usable(style: Pick<Style, "preset" | "measured" | "chosen">) {
   const preset = presetValues(style.preset);
-  const guesses = FIELD_KEYS.filter(
+  const unsure = FIELD_KEYS.filter(
     (key) => !(key in style.chosen) && (style.measured[key]?.confidence ?? 1) < SURE_ENOUGH,
   );
   const measured = { ...style.measured };
-  for (const key of guesses) delete measured[key];
+  for (const key of unsure) delete measured[key];
   return {
     values: effective({ ...style, measured }),
-    unsure: guesses.filter((key) => preset[key] === undefined),
+    guesses: Object.fromEntries(
+      unsure
+        .filter((key) => preset[key] === undefined)
+        .map((key) => [key, style.measured[key]!.value]),
+    ) as StyleValues,
   };
 }
 

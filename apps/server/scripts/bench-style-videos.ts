@@ -13,6 +13,7 @@ import { analyse } from "../src/style/analyse.ts";
 import { distance } from "../src/style/distance.ts";
 import type { StyleValues } from "../src/style/fields.ts";
 import { type Look, readLook } from "../src/style/measure/look.ts";
+import { ABOUT, PARTS, type PartReport, partDistance } from "../src/style/parts.ts";
 import { testServer } from "../test/helpers.ts";
 import { type Footage, ffmpeg, prove, put, valuesOf } from "../test/style/proof.ts";
 
@@ -29,6 +30,7 @@ interface Result {
   before: StyleValues;
   after: StyleValues;
   notes: string[];
+  parts: PartReport[];
 }
 
 const server = process.env.LIVE_AI === "1" ? await testServer() : null;
@@ -58,14 +60,18 @@ async function bench(name: string) {
   const tall = analysis.height > analysis.width;
   const canvas = { ...(tall ? { width: 1080, height: 1920 } : { width: 1920, height: 1080 }) };
   const proof = await prove(out, name, analysis.measures, await realFootage(canvas));
-  const { notes, beforeValues: before, afterValues: after } = proof;
-  const result: Result = { name, style, before, after, notes };
+  const { notes, parts, beforeValues: before, afterValues: after } = proof;
+  const result: Result = { name, style, before, after, notes, parts };
   writeFileSync(join(out, `${name}.json`), JSON.stringify(result, null, 1));
   console.log(`${name}: ${proof.before.total} -> ${proof.after.total}`);
   const was = new Map(proof.before.fields.map((f) => [f.key, f.distance]));
   for (const { key, distance } of proof.after.fields) {
     const values = `${JSON.stringify(style[key])} / ${JSON.stringify(after[key])}`;
     console.log(`  ${key.padEnd(24)} ${was.get(key) ?? "-"} -> ${distance}   ${values}`);
+  }
+  for (const { part, result, why } of parts) {
+    const seen = [before, after].map((v) => partDistance(part, style, v)?.toFixed(2) ?? "-");
+    console.log(`  part ${part.padEnd(12)} ${result.padEnd(7)} ${seen.join(" -> ")}  ${why ?? ""}`);
   }
   for (const note of notes) console.log(`  note: ${note}`);
 }
@@ -82,6 +88,20 @@ function table() {
     const closest = each.reduce((a, b) => (b.far < a.far ? b : a)).to;
     const none = distance(style, before).total;
     row([name, ...[none, ...each.map((e) => e.far)].map((n) => n.toFixed(2)), closest]);
+  }
+  console.log("");
+  row(["Edited like", ...PARTS.map((part) => ABOUT[part].name)]);
+  row(Array(PARTS.length + 1).fill("---"));
+  for (const { name, style, before, after, parts } of results) {
+    const cells = parts.map(({ part, result }) => {
+      const [was, is] = [before, after].map((v) => partDistance(part, style, v)?.toFixed(2) ?? "-");
+      return result === "closer"
+        ? `${was} to ${is}`
+        : result === "left"
+          ? "left alone"
+          : "no change";
+    });
+    row([name, ...cells]);
   }
 }
 

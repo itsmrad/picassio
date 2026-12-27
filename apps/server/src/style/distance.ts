@@ -14,7 +14,8 @@ export interface Distance {
 /** Two colours this far apart in red, green, and blue look unrelated. */
 const COLOR_FAR = 160;
 
-export function distance(a: StyleValues, b: StyleValues, keys = FIELD_KEYS): Distance {
+/** `most` above 1 also tells values apart that are both as different as it gets. */
+export function distance(a: StyleValues, b: StyleValues, keys = FIELD_KEYS, most = 1): Distance {
   const bothCaptioned = a["captions.on"] !== false && b["captions.on"] !== false;
   const bothMusic = a["music.on"] !== false && b["music.on"] !== false;
   const fields = keys.flatMap((key) => {
@@ -23,7 +24,7 @@ export function distance(a: StyleValues, b: StyleValues, keys = FIELD_KEYS): Dis
       (key.startsWith("captions.") && key !== "captions.on" && !bothCaptioned) ||
       (key.startsWith("music.") && key !== "music.on" && !bothMusic);
     if (!weight || skip || a[key] === undefined || b[key] === undefined) return [];
-    return [{ key, label, weight, distance: round(between(key, a[key], b[key])) }];
+    return [{ key, label, weight, distance: round(between(key, a[key], b[key], most)) }];
   });
   const weights = fields.reduce((t, f) => t + f.weight, 0);
   const total = fields.reduce((t, f) => t + f.weight * f.distance, 0) / (weights || 1);
@@ -33,7 +34,7 @@ export function distance(a: StyleValues, b: StyleValues, keys = FIELD_KEYS): Dis
   };
 }
 
-function between(key: FieldKey, a: unknown, b: unknown): number {
+function between(key: FieldKey, a: unknown, b: unknown, most: number): number {
   const { combine, far = 1 } = describe(key);
   if (combine === "mix") {
     const [x, y] = [a, b] as Array<Record<string, number>>;
@@ -53,7 +54,7 @@ function between(key: FieldKey, a: unknown, b: unknown): number {
   if (typeof a === "number" && typeof b === "number") {
     // The same music can be counted at half or double speed.
     const options = key === "music.bpm" ? [b, b * 2, b / 2] : [b];
-    return clamp(Math.min(...options.map((v) => Math.abs(a - v))) / far);
+    return clamp(Math.min(...options.map((v) => Math.abs(a - v))) / far, 0, most);
   }
   return a === b ? 0 : 1;
 }

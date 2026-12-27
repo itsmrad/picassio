@@ -15,6 +15,7 @@ import {
 import { z } from "zod";
 import { ExportSettings } from "../media/export-settings.ts";
 import { FIELD_KEYS, FIELDS } from "../style/fields.ts";
+import { PARTS as STYLE_PARTS } from "../style/parts.ts";
 
 /** What the API answers. Tests hold real answers against these. */
 const date = z.iso.datetime();
@@ -239,6 +240,16 @@ const Style = z.strictObject({
   ),
   measured: Measures.describe("What the videos show, and where."),
   chosen: StyleValues.describe("Values you set. New videos do not change them."),
+  parts: z
+    .array(
+      z.strictObject({
+        part: z.enum(STYLE_PARTS),
+        name: z.string(),
+        ready: z.boolean().describe("Whether the style says clearly enough what to do."),
+        why: nullableText.describe("Why it is not ready."),
+      }),
+    )
+    .describe("What this style can change in a project."),
   createdAt: date,
   updatedAt: date,
 });
@@ -618,7 +629,7 @@ export const NOTES: Record<string, Note> = {
   "POST /styles/:id/apply": {
     title: "Edit a project in a style",
     about:
-      "One edit that can be undone. The job's result has the new revision, and notes about what could not be done. parts limits what is changed.",
+      "One edit that can be undone. The job's result has the new revision, and for each part whether the project came closer to the style, or why the part was left alone. Without parts, all parts that are ready are changed. A part you name is changed even when the style is unsure of it.",
     answer: Job,
   },
   "GET /styles/:id/corrections": {
