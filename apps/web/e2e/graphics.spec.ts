@@ -29,6 +29,8 @@ test("a graphic is added from the gallery and gets its own words", async ({ page
 
   await expect(page.getByText(/can't be shown yet/)).toBeHidden();
   await heading.fill("ひらがな");
+  await expect(page.getByRole("alert")).toContainText("letter or number that our fonts can draw");
+  await heading.fill("Tea ひらがな");
   await expect(page.getByText("Some Japanese text can't be shown yet")).toBeVisible();
 });
 

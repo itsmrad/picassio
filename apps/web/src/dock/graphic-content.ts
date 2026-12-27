@@ -65,11 +65,7 @@ export function fillIn(shape: Shape, name = "text"): unknown {
 export const startingContent = (template: string) => TEMPLATES[template]!.example as Content;
 
 /** Belongs over other pictures, instead of filling the frame by itself. */
-export function goesOver(template: string): boolean {
-  const { ground } = (TEMPLATES[template] ?? {}) as { ground?: string };
-  // shortcut: named here until templates carry their own ground, which feat/graphics is adding.
-  return (ground ?? (template === "lowerThird" ? "none" : "base")) === "none";
-}
+export const goesOver = (template: string): boolean => TEMPLATES[template]?.ground === "none";
 
 /** The look of the graphics already in the project, so that new ones match. */
 export function themeOf(doc: ProjectDoc): GraphicSpec["theme"] {
