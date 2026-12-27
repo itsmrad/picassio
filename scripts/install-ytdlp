@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Installs yt-dlp, which fetches a video from a link: scripts/install-ytdlp [folder]
+#
+# Release 2026.12.12 from https://github.com/yt-dlp/yt-dlp, with its own Python. This is the build that
+# comes unpacked: the single file unpacks itself into /tmp at every start, which fails where programs
+# may not run from /tmp, as in docker-compose.yml. The build holds GPL-3.0 parts. Their licences are in
+# _internal/THIRD_PARTY_LICENSES.txt: keep it with the program. Picassio only runs it as a separate
+# program. If you give it to other people, you must also offer them its source.
+set -euo pipefail
+
+folder="${1:-$HOME/.cache/picassio/yt-dlp}"
+case "$(uname -s)-$(uname -m)" in
+  Linux-x86_64)
+    name=yt-dlp_linux
+    sha256=37490532c844b62736f0625b355ef7af7f9006ffc7a7fcb51a4a0edd07294367 ;;
+  Linux-aarch64)
+    name=yt-dlp_linux_aarch64
+    sha256=e8d0d7891d24b558aa8d99bcd159b0bc9673c07c85c3fb3ba492df8ebae08d16 ;;
+  *)
+    echo "No pinned build for this system. Install yt-dlp yourself and set YTDLP_PATH." >&2
+    exit 1 ;;
+esac
+
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+curl --fail --location --silent --show-error -o "$work/yt-dlp.zip" \
+  "https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/$name.zip"
+echo "$sha256  $work/yt-dlp.zip" | sha256sum --check --quiet
+mkdir -p "$folder"
+unzip -q -o "$work/yt-dlp.zip" -d "$folder"
+ln -sf "$name" "$folder/yt-dlp"
+"$folder/yt-dlp" --version
+echo "Set YTDLP_PATH=$folder/yt-dlp"
