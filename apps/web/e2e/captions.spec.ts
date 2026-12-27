@@ -102,3 +102,31 @@ test("words cut the video, captions are corrected and restyled, and subtitles do
   await page.getByLabel("Subtitle file").setInputFiles(file);
   await expect.poll(text).toBe("Hello there");
 });
+
+test("the language is chosen before anything is transcribed", async ({ page, project }) => {
+  // Listening costs money, so the server's answer is made up here.
+  const asked: unknown[] = [];
+  const message = "Free transcripts are only for English. If this is English, choose it.";
+  await page.route("**/api/generate/*/transcript", (route) => {
+    asked.push(route.request().postDataJSON());
+    return route.fulfill({ status: 422, json: { error: { code: "choose_language", message } } });
+  });
+  const talk = media("talk.wav", "sine=220:d=7");
+  await upload(page, talk);
+  await page.getByRole("button", { name: `More for ${basename(talk)}` }).click();
+  await page.getByRole("menuitem", { name: "Add as voice" }).click();
+  await expect.poll(async () => Object.keys((await project.doc()).assets).length).toBe(1);
+  await page.getByRole("tab", { name: "Captions" }).click();
+
+  const transcribe = page.getByRole("button", { name: "Transcribe" });
+  await expect(transcribe).toBeDisabled();
+  const choose = async (language: string) => {
+    await page.getByRole("combobox", { name: "Spoken language" }).click();
+    await page.getByRole("option", { name: language }).click();
+    await transcribe.click();
+  };
+  await choose("Detect the language");
+  await expect(page.getByText(message, { exact: true })).toBeVisible();
+  await choose("English");
+  await expect.poll(() => asked).toEqual([{}, { language: "en" }]);
+});
