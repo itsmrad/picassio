@@ -286,3 +286,10 @@ test("snapping catches at 8 pixels, lets go at 12, and prefers clips to seconds"
   expect(snap([4050], at, true).lineMs).toBe(4000);
   expect(snap([4050], at, false)).toEqual({ shiftMs: 0, lineMs: null });
 });
+
+test("a song dropped on a row for pictures goes to the music track", () => {
+  const doc = emptyProject();
+  const song = asset("song", "audio", 60_000);
+  const { ops } = placeAsset(doc, song, { trackId: "trk_main", ms: 0, closeGaps: true });
+  expect(ops.find((op) => op.type === "clip.add")).toMatchObject({ trackId: "trk_music" });
+});

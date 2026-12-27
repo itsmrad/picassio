@@ -83,7 +83,11 @@ export function Dialog({
             </div>
             {onClose && (
               <Radix.Close asChild>
-                <IconButton label="Close" shortcut="escape">
+                <IconButton
+                  label="Close"
+                  shortcut="escape"
+                  className="-mt-0.5 -mr-1.5 max-md:-mt-2.5 max-md:-mr-3"
+                >
                   <X />
                 </IconButton>
               </Radix.Close>

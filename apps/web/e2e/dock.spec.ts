@@ -112,7 +112,7 @@ test("files that cannot be used say why, and can be removed", async ({ page, pro
     timeout: 20_000,
   });
   await page.getByRole("button", { name: "Remove" }).click();
-  await expect(page.getByText("Nothing here yet.")).toBeVisible();
+  await expect(page.getByText("Nothing here yet")).toBeVisible();
   expect(Object.keys((await project.doc()).assets)).toEqual([]);
 });
 
