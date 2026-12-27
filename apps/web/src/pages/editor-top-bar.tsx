@@ -21,7 +21,7 @@ export function TopBar({ view = [] }: { view?: MenuEntry[] }) {
 
   return (
     <header className="flex min-h-11 shrink-0 flex-wrap items-center gap-1 bg-bg-1 pr-3 pl-2 max-md:gap-0 max-md:px-0">
-      <IconButton label="All projects" onClick={leave}>
+      <IconButton label="All projects" onClick={() => leave()}>
         <ChevronLeft />
       </IconButton>
       <ProjectName />
@@ -37,6 +37,7 @@ export function TopBar({ view = [] }: { view?: MenuEntry[] }) {
               onSelect: () => setTheme(value),
             })),
           },
+          { label: "Settings", onSelect: () => leave("/settings") },
         ]}
       >
         <button

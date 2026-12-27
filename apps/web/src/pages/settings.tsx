@@ -10,13 +10,14 @@ import { Segmented } from "../ui/segmented.tsx";
 import { toast } from "../ui/toast.tsx";
 import { Page } from "./page.tsx";
 
-const SECTIONS: { path: string; label: string; Content: ComponentType }[] = [
-  { path: "account", label: "Account", Content: Account },
-  { path: "appearance", label: "Appearance", Content: Appearance },
+/** `id` is the last part of the address, such as /settings/account. */
+const SECTIONS: { id: string; label: string; Section: ComponentType }[] = [
+  { id: "account", label: "Account", Section: Account },
+  { id: "appearance", label: "Appearance", Section: Appearance },
 ];
 
 export function SettingsPage({ section }: { section?: string }) {
-  const chosen = SECTIONS.find(({ path }) => path === (section ?? SECTIONS[0]!.path));
+  const chosen = SECTIONS.find(({ id }) => id === (section ?? SECTIONS[0]!.id));
   if (!chosen) return <Redirect to="/settings" replace />;
   return (
     <Page>
@@ -26,11 +27,11 @@ export function SettingsPage({ section }: { section?: string }) {
           aria-label="Settings"
           className="flex shrink-0 gap-0.5 overflow-x-auto md:w-44 md:flex-col"
         >
-          {SECTIONS.map(({ path, label }) => (
+          {SECTIONS.map(({ id, label }) => (
             <Link
-              key={path}
-              href={`/settings/${path}`}
-              aria-current={path === chosen.path ? "page" : undefined}
+              key={id}
+              href={`/settings/${id}`}
+              aria-current={id === chosen.id ? "page" : undefined}
               className={cx(
                 "whitespace-nowrap rounded-control px-3 py-1.5 font-medium text-text-2 hover:text-text-1",
                 "aria-[current=page]:bg-bg-3 aria-[current=page]:text-text-1",
@@ -41,7 +42,7 @@ export function SettingsPage({ section }: { section?: string }) {
           ))}
         </nav>
         <div className="grid min-w-0 flex-1 content-start gap-8">
-          <chosen.Content />
+          <chosen.Section />
         </div>
       </div>
     </Page>
