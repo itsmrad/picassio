@@ -15,7 +15,11 @@ export PICASSIO_API_KEY=$KEY
 codex mcp add picassio --url $P/mcp --bearer-token-env-var PICASSIO_API_KEY
 codex mcp list
 cp ../web/e2e/zz-calls.ts . && npx tsx zz-calls.ts
-echo '--- take the key back'
+PROJECT=$(curl -s $P/api/v1/projects -H "Authorization: Bearer $KEY" | jq -r '.[0].id')
+curl -s $P/api/v1/projects/$PROJECT/versions -H "Authorization: Bearer $KEY" | jq -c '.[] | {id, name}'
+VERSION=$(curl -s $P/api/v1/projects/$PROJECT/versions -H "Authorization: Bearer $KEY" | jq -r '[.[] | select(.name // "" | startswith("Before edits by"))][0].id')
+curl -s -X POST $P/api/v1/projects/$PROJECT/versions/$VERSION/restore -H "Authorization: Bearer $KEY" -H "$J" -d '{}' | jq -c '{revision}'
+echo '--- take the key back' 
 curl -s -b /tmp/c -X DELETE $P/api/api-keys/$ID -H "$O"; echo
 claude mcp list | sed "s/$KEY/YOUR_KEY/g"
 curl -s $P/mcp -H "Authorization: Bearer $KEY" -H "$J" -H 'Accept: application/json, text/event-stream' -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'; echo
