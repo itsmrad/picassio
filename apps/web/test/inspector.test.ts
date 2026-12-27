@@ -15,9 +15,12 @@ import { expect, test } from "vitest";
 import {
   type AnimatedClip,
   clearKeyframes,
+  cueProblem,
+  lengthOps,
   rewordCue,
   setValues,
   speedOps,
+  timingLimits,
   toggleKeyframe,
 } from "../src/dock/clip-edits.ts";
 import { placeAsset } from "../src/dock/place.ts";
@@ -109,4 +112,62 @@ test("corrected captions keep the times of words that did not change", () => {
   ]);
   expect(times("goes first").map(([text]) => text)).toEqual(["goes", "first"]);
   expect(times("so Watr goes first")[0]).toEqual(["so", 0, 167]);
+});
+
+const caption = (id: string, startMs: number) =>
+  CaptionClip.parse({
+    type: "caption",
+    id,
+    startMs,
+    durationMs: 1000,
+    words: [{ text: id, startMs: 0, endMs: 1000 }],
+  });
+/** Two videos of ten seconds with a caption over each. */
+function captioned() {
+  const first = add(emptyProject(), talk, 0);
+  const second = add(first.doc, talk, 10_000);
+  const track = second.doc.tracks.find((t) => t.role === "captions")!;
+  const clips = [caption("one", 1000), caption("two", 12_000)];
+  const doc = run(second.doc, [{ type: "captions.set", trackId: track.id, clips }]);
+  return { doc, first: first.clipId };
+}
+
+test("captions follow the main track when a clip before them gets longer or shorter", () => {
+  const { doc, first } = captioned();
+  const clip = clipOf(doc, first) as SourcedClip;
+  const slow = run(doc, speedOps(doc, [clip], 0.5));
+  expect([spans(slow, "main")[1]![0], spans(slow, "captions")[1]![0]]).toEqual([20_000, 22_000]);
+  const short = run(doc, lengthOps(doc, first, 4000));
+  expect([spans(short, "main")[1]![0], spans(short, "captions")[1]![0]]).toEqual([4000, 6000]);
+});
+
+test("a separate voice is never cut or moved by a new length", () => {
+  const { doc: before, first } = captioned();
+  const voice = { ...talk, id: "ast_voice", kind: "audio" as const, durationMs: 20_000 };
+  const doc = run(before, placeAsset(before, voice, 0, "voice").ops);
+  expect(spans(run(doc, lengthOps(doc, first, 4000)), "voice")).toEqual([[0, 20_000]]);
+});
+
+test("a new speed keeps keyframes on the same pictures", () => {
+  let { doc, clipId } = add(emptyProject(), talk, 0);
+  const clip = () => clipOf(doc, clipId) as AnimatedClip & SourcedClip;
+  doc = patch(doc, clip(), toggleKeyframe(clip(), ["scale"], { scale: 2 }, 6000));
+  doc = run(doc, speedOps(doc, [clip()], 2));
+  expect(clip().transform.keyframes.scale!.map((k) => k.atMs)).toEqual([3000]);
+});
+
+test("start and length stop at the file and at the neighbours", () => {
+  const { doc, first } = captioned();
+  expect(timingLimits(doc, first)).toMatchObject({ longestMs: 10_000, lastStartMs: 0 });
+  expect(timingLimits(doc, "one")).toEqual({
+    firstStartMs: 0,
+    lastStartMs: 11_000,
+    longestMs: 11_000,
+  });
+});
+
+test("captions with too many words or letters are refused in plain words", () => {
+  expect(cueProblem("just enough")).toBeNull();
+  expect(cueProblem("word ".repeat(61))).toContain("60 words");
+  expect(cueProblem(`a ${"x".repeat(81)}`)).toContain("too long");
 });

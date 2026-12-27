@@ -1,6 +1,6 @@
 import { basename } from "node:path";
-import type { ClipOf } from "@picassio/core";
-import { expect, media, test, upload } from "./setup.ts";
+import type { ClipOf, OpInput } from "@picassio/core";
+import { choose, expect, media, test, upload } from "./setup.ts";
 
 test("controls change the selected clip, and one drag is one saved edit", async ({
   page,
@@ -58,4 +58,60 @@ test("project settings are saved", async ({ page, project }) => {
       return [canvas.width, canvas.height, audio.ducking.enabled];
     })
     .toEqual([1080, 1920, false]);
+});
+
+const TITLES = "titles";
+const title = (id: string, startMs: number, more = {}): OpInput => ({
+  type: "clip.add",
+  trackId: TITLES,
+  clip: { type: "text", id, startMs, durationMs: 2000, text: id, ...more },
+});
+const titles: OpInput = {
+  type: "track.add",
+  track: { id: TITLES, kind: "visual", role: "overlay", name: "Titles" },
+};
+
+test("a clip deleted by someone else while its text is typed leaves the panel up to date", async ({
+  page,
+  project,
+}) => {
+  await project.edit(titles, title("Hello", 0));
+  await page.getByRole("tab", { name: "Inspect" }).click();
+  await choose(page, "Hello");
+  await page.getByRole("textbox", { name: "Text", exact: true }).fill("Hello there");
+  await project.edit({ type: "clip.remove", clipIds: ["Hello"] });
+  await expect(page.getByText("0:00 long")).toBeVisible();
+  await project.edit(title("Later", 3000));
+  await expect(page.getByText("0:05 long")).toBeVisible();
+});
+
+test("one press sets mixed clips the same, and key presses make one edit", async ({
+  page,
+  project,
+}) => {
+  await project.edit(titles, title("One", 0, { style: { italic: true } }), title("Two", 2000));
+  await page.getByRole("tab", { name: "Inspect" }).click();
+  await choose(page, "One", "Two");
+  await page.getByRole("button", { name: "Italic" }).click();
+  const clips = async () => (await project.doc()).tracks.at(-1)!.clips as ClipOf<"text">[];
+  await expect.poll(async () => (await clips()).map((c) => c.style.italic)).toEqual([true, true]);
+
+  await choose(page, "One");
+  const commits: string[] = [];
+  page.on("request", (r) => {
+    if (r.url().endsWith("/commits")) commits.push(r.postDataJSON().label);
+  });
+  const x = page.getByRole("spinbutton", { name: "Horizontal position" });
+  await x.focus();
+  for (let i = 0; i < 10; i++) await x.press("ArrowUp");
+  await expect(x).toHaveValue("10");
+  // Far outside the canvas: it stops at the farthest place instead of being refused.
+  const y = page.getByRole("spinbutton", { name: "Vertical position" });
+  await y.fill("99999");
+  await y.press("Enter");
+  await expect.poll(async () => (await clips())[0]!.transform.y).toBe(3);
+  // The next clip is in the way.
+  const start = page.getByRole("spinbutton", { name: "Start" });
+  await expect(start).toBeDisabled();
+  expect(commits).toEqual(["Move", "Move"]);
 });

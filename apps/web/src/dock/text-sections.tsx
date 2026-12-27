@@ -1,8 +1,6 @@
 import type { ClipOf, TextAnimation } from "@picassio/core";
-import { useState } from "react";
-import { useEditorStore } from "../editor/store.ts";
 import { Textarea } from "../ui/textarea.tsx";
-import { ChoiceRow, Section, shared, useClipEdit } from "./fields.tsx";
+import { ChoiceRow, Section, shared, useClipEdit, useTyping } from "./fields.tsx";
 import { StyleFields } from "./style-fields.tsx";
 
 type TextClip = ClipOf<"text">;
@@ -50,8 +48,9 @@ export function TextSections({ clips }: { clips: TextClip[] }) {
 /** Shows every letter as it is typed and saves once, on leaving the field. */
 function Words({ clip }: { clip: TextClip }) {
   const { show, save } = useClipEdit([clip]);
-  const editor = useEditorStore();
-  const [typed, setTyped] = useState<string | null>(null);
+  const { typed, setTyped, end } = useTyping((text) =>
+    text.trim() ? save("Change text", () => ({ text })) : show(null),
+  );
   return (
     <Textarea
       aria-label="Text"
@@ -64,16 +63,11 @@ function Words({ clip }: { clip: TextClip }) {
         // An empty clip is not allowed, so the last letter stays on screen until more is typed.
         if (text.trim()) show(() => ({ text }));
       }}
-      onBlur={() => {
-        if (typed === null) return;
-        setTyped(null);
-        if (typed.trim()) save("Change text", () => ({ text: typed }));
-        else editor.getState().preview(null);
-      }}
+      onBlur={end}
       onKeyDown={(event) => {
         if (event.key !== "Escape") return;
         setTyped(null);
-        editor.getState().preview(null);
+        show(null);
       }}
     />
   );

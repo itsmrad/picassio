@@ -32,9 +32,14 @@ import {
 } from "./fields.tsx";
 
 const PROPS: AnimatableProp[] = ["x", "y", "scale", "rotation", "opacity"];
+/** How many canvases away from the middle a clip can be. */
+const FARTHEST = 2.5;
 const PLAIN = Transform.parse({});
 const NO_KEYFRAMES = Object.fromEntries(PROPS.map((p) => [p, []]));
 const hasKeyframes = (clip: AnimatedClip) => PROPS.some((p) => clip.transform.keyframes[p]?.length);
+
+const isUnder = (clip: AnimatedClip, timeMs: number) =>
+  timeMs >= clip.startMs && timeMs <= clipEnd(clip);
 
 /** The playhead, for values that move. It stands still during playback, and when nothing moves. */
 function useMovingTime(moves: boolean) {
@@ -61,7 +66,9 @@ export function FrameSections({ clips }: { clips: AnimatedClip[] }) {
 function PlaceSection({ clips, pictures }: { clips: AnimatedClip[]; pictures: boolean }) {
   const { show, save } = useClipEdit(clips);
   const canvas = useEditor((s) => s.doc.canvas);
-  const timeMs = useMovingTime(clips.some(hasKeyframes));
+  const moving = clips.filter(hasKeyframes);
+  const timeMs = useMovingTime(moving.length > 0);
+  const away = usePlayback((s) => moving.some((c) => !isUnder(c, s.timeMs)));
   const [only] = clips;
 
   const valueNow = (clip: AnimatedClip, prop: AnimatableProp) =>
@@ -77,13 +84,23 @@ function PlaceSection({ clips, pictures }: { clips: AnimatedClip[]; pictures: bo
     toValue: (v: number) => number,
   ) => {
     const value = shared(clips, (c) => Number(toShown(valueNow(c, prop)).toFixed(1)));
-    const patch = (shown: number) => (clip: AnimatedClip) =>
-      setValues(clip, { [prop]: toValue(shown) }, playback.getState().timeMs);
+    const moves = clips.some((c) => c.transform.keyframes[prop]?.length);
+    const patch = (shown: number) => {
+      // The keyframe belongs at the time the person sees.
+      if (moves) playback.getState().pause();
+      return (clip: AnimatedClip) =>
+        setValues(clip, { [prop]: toValue(shown) }, playback.getState().timeMs);
+    };
     return {
       value,
+      disabled: moves && away,
       onShow: (shown: number | null) => show(shown === null ? null : patch(shown)),
       onSave: (shown: number) => save(label, patch(shown)),
     };
+  };
+  const flip = (side: "flipX" | "flipY") => {
+    const on = !clips.every((c) => c.transform[side]);
+    save("Flip", () => ({ transform: { [side]: on } }));
   };
   const percent = [(v: number) => v * 100, (v: number) => v / 100] as const;
   const from = (size: number) =>
@@ -134,16 +151,16 @@ function PlaceSection({ clips, pictures }: { clips: AnimatedClip[]; pictures: bo
         <NumberCell
           label="Horizontal position"
           prefix="X"
-          min={-20_000}
-          max={20_000}
+          min={-FARTHEST * canvas.width}
+          max={FARTHEST * canvas.width}
           reset={0}
           {...number("x", "Move", ...from(canvas.width))}
         />
         <NumberCell
           label="Vertical position"
           prefix="Y"
-          min={-20_000}
-          max={20_000}
+          min={-FARTHEST * canvas.height}
+          max={FARTHEST * canvas.height}
           reset={0}
           {...number("y", "Move", ...from(canvas.height))}
         />
@@ -203,7 +220,7 @@ function PlaceSection({ clips, pictures }: { clips: AnimatedClip[]; pictures: bo
               size="sm"
               label="Flip left to right"
               pressed={clips.every((c) => c.transform.flipX)}
-              onClick={() => save("Flip", (c) => ({ transform: { flipX: !c.transform.flipX } }))}
+              onClick={() => flip("flipX")}
             >
               <FlipVertical2 />
             </IconButton>
@@ -211,12 +228,18 @@ function PlaceSection({ clips, pictures }: { clips: AnimatedClip[]; pictures: bo
               size="sm"
               label="Flip top to bottom"
               pressed={clips.every((c) => c.transform.flipY)}
-              onClick={() => save("Flip", (c) => ({ transform: { flipY: !c.transform.flipY } }))}
+              onClick={() => flip("flipY")}
             >
               <FlipHorizontal2 />
             </IconButton>
           </Row>
         </>
+      )}
+      {away && (
+        <p className="text-sm text-text-3">
+          Move the playhead over {clips.length > 1 ? "these clips" : "this clip"} to change what
+          moves.
+        </p>
       )}
       {clips.length === 1 && only && hasKeyframes(only) && (
         <KeyframeSteps
@@ -243,6 +266,7 @@ function KeyframeButton({
   now: Record<AnimatableProp, number>;
 }) {
   const { save } = useClipEdit([clip]);
+  const away = usePlayback((s) => !isUnder(clip, s.timeMs));
   const keys = props.flatMap((p) => clip.transform.keyframes[p] ?? []);
   const here = keys.length > 0 && !!keyframeAt(keys, animationTime(clip, timeMs));
   return (
@@ -250,12 +274,14 @@ function KeyframeButton({
       size="sm"
       label={here ? `Remove ${label} keyframe` : `Add ${label} keyframe at the playhead`}
       pressed={here}
+      disabled={away}
       className={`-mr-1 ${keys.length ? "text-text-1" : ""}`}
-      onClick={() =>
+      onClick={() => {
+        playback.getState().pause();
         save(here ? "Remove keyframe" : "Add keyframe", (c) =>
           toggleKeyframe(c, props, now, playback.getState().timeMs),
-        )
-      }
+        );
+      }}
     >
       <Diamond className={here ? "fill-current" : ""} />
     </IconButton>
