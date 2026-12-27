@@ -1,0 +1,119 @@
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { InferResponseType } from "hono/client";
+import { useEffect } from "react";
+import { ApiError, api, read } from "../lib/api.ts";
+import { listen } from "../lib/events.ts";
+import type { FieldInfo, Values } from "./fields.ts";
+
+const one = api.styles[":id"];
+const example = one.examples[":exampleId"];
+export type Style = Omit<InferResponseType<typeof one.$get, 200>, "values"> & { values: Values };
+export type Example = Style["examples"][number];
+export type Analysis = NonNullable<InferResponseType<typeof example.$get, 200>["analysis"]>;
+/** A style's change: values the person sets, and fields that should follow the videos again. */
+export type Change = { name?: string; chosen?: Values; release?: string[] };
+
+export const useStyles = () =>
+  useQuery({ queryKey: ["styles"], queryFn: () => read(api.styles.$get()) });
+
+export const useFieldList = () =>
+  useQuery({
+    queryKey: ["style-fields"],
+    queryFn: async () => (await read(api.styles.fields.$get())) as unknown as FieldInfo[],
+    staleTime: Number.POSITIVE_INFINITY,
+  });
+
+/** One style, kept up to date while its videos are watched. */
+export function useStyle(id: string) {
+  const queries = useQueryClient();
+  useEffect(() => {
+    const refresh = () => void queries.invalidateQueries({ queryKey: ["style", id] });
+    return listen(
+      null,
+      {
+        style: (event) => event.id === id && refresh(),
+        job(event) {
+          if (event.type === "style.example" || queries.getQueryData(["job", event.id])) {
+            queries.setQueryData(["job", event.id], event);
+          }
+          if (["running", "succeeded", "failed", "cancelled"].includes(event.status as string)) {
+            const known = queries.getQueryData<Style>(["style", id]);
+            const waits = known?.examples.find((e) => e.jobId === event.id);
+            if (waits && (event.status !== "running" || waits.status === "waiting")) refresh();
+          }
+        },
+      },
+      refresh,
+    );
+  }, [queries, id]);
+  return useQuery({
+    queryKey: ["style", id],
+    queryFn: async () => (await read(one.$get({ param: { id } }))) as Style,
+  });
+}
+
+export const useJob = (id: string) =>
+  useQuery({
+    queryKey: ["job", id],
+    queryFn: async () => {
+      const { progress, message } = await read(api.jobs[":id"].$get({ param: { id } }));
+      return { progress, message };
+    },
+  });
+
+/** The shots and small pictures of each video that has been watched. */
+export function useAnalyses(style: Style): Map<string, Analysis> {
+  return useQueries({
+    queries: style.examples
+      .filter((e) => e.status === "ready")
+      .map((e) => ({
+        queryKey: ["style-example", e.id],
+        queryFn: () => read(example.$get({ param: { id: style.id, exampleId: e.id } })),
+        staleTime: Number.POSITIVE_INFINITY,
+      })),
+    combine: (results) =>
+      new Map(results.flatMap(({ data }) => (data?.analysis ? [[data.id, data.analysis]] : []))),
+  });
+}
+
+export async function createStyle(name: string, chosen?: Values): Promise<string> {
+  const { id } = await read(api.styles.$post({ json: { name } }));
+  if (chosen) await changeStyle(id, { chosen });
+  return id;
+}
+export const changeStyle = (id: string, json: Change) => read(one.$patch({ param: { id }, json }));
+export const removeStyle = (id: string) => read(one.$delete({ param: { id } }));
+
+export const addExample = (id: string, from: { assetId: string } | { url: string }) =>
+  read(one.examples.$post({ param: { id }, json: from }));
+export const removeExample = (id: string, exampleId: string) =>
+  read(example.$delete({ param: { id, exampleId } }));
+
+// shortcut: a reload ends the upload. Use the library's uploader once it accepts references.
+/** Sends a video to learn from. It stays out of the library, and is deleted after it is watched. */
+export async function uploadReference(file: File, onSent: (part: number) => void) {
+  const { asset, partBytes } = await read(
+    api.assets.$post({
+      json: { name: file.name, mime: file.type, sizeBytes: file.size, reference: true },
+    }),
+  );
+  for (let sent = 0, tries = 0; sent < file.size; ) {
+    const response = await fetch(`/api/assets/${asset.id}/upload?offset=${sent}`, {
+      method: "PUT",
+      body: file.slice(sent, sent + partBytes),
+    }).catch(() => null);
+    if (response?.ok) {
+      sent += Math.min(partBytes, file.size - sent);
+      tries = 0;
+      onSent(sent / file.size);
+      continue;
+    }
+    if ((response && response.status < 500) || ++tries > 5) {
+      throw new ApiError(response?.status ?? 0, "upload", "The upload stopped. Add it again.");
+    }
+    await new Promise((done) => setTimeout(done, 1000 * tries));
+    sent = (await read(api.assets[":id"].upload.$get({ param: { id: asset.id } }))).received;
+  }
+  await read(api.assets[":id"].upload.finish.$post({ param: { id: asset.id } }));
+  return asset.id;
+}

@@ -1,7 +1,7 @@
 /**
  * The real app and server for browser tests, on a throwaway database. Only the language model is
  * a script: it answers in the provider's own format, so everything around it is the real thing.
- * Playwright starts it. By hand: `PORT=23456 npx tsx e2e/chat-server.ts` in apps/web, after a build.
+ * Playwright starts it. By hand: `PORT=23456 npx tsx e2e/server.ts` in apps/web, after a build.
  */
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -29,9 +29,12 @@ const services = await createServices(
     APP_URL: `http://localhost:${port}`,
     ANTHROPIC_API_KEY: liveKey ?? "scripted",
     PLATFORM_LIMIT_USD: "0.25",
+    ...(process.env.FFMPEG_PATH && { FFMPEG_PATH: process.env.FFMPEG_PATH }),
+    ...(process.env.FFPROBE_PATH && { FFPROBE_PATH: process.env.FFPROBE_PATH }),
   }),
 );
 if (!liveKey) scriptModel();
+services.styles.registerJobs();
 await services.jobs.start(2);
 
 const app = createApp(services);

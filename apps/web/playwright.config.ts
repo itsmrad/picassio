@@ -15,7 +15,7 @@ export default defineConfig({
     trace: "retain-on-failure",
   },
   webServer: {
-    command: "tsx e2e/chat-server.ts",
+    command: "tsx e2e/server.ts",
     env: { PORT: String(port) },
     url: `http://localhost:${port}/api/health`,
     gracefulShutdown: { signal: "SIGTERM", timeout: 5000 },

@@ -22,6 +22,9 @@ export function ProjectsPage() {
     <main className="mx-auto max-w-160 p-6">
       <header className="mb-4 flex items-center justify-between">
         <h1 className="font-semibold text-xl">Projects</h1>
+        <Link href="/styles" className="mr-2 ml-auto rounded-control px-3 py-1 hover:bg-bg-3">
+          Styles
+        </Link>
         <Button look="primary" busy={create.isPending} onClick={() => create.mutate()}>
           New project
         </Button>
