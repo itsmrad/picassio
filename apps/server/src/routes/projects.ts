@@ -3,7 +3,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { requireScope } from "../access/scope.ts";
 import type { Services } from "../services.ts";
-import { shownJob, shownProject } from "../shown.ts";
+import { shownCommit, shownJob, shownProject } from "../shown.ts";
 import { storable } from "../text.ts";
 import type { AppEnv } from "./context.ts";
 import { before, valid } from "./valid.ts";
@@ -78,7 +78,7 @@ export const projectRoutes = ({ projects, jobs }: Services) =>
           author: c.get("grant") ? "agent" : "user",
           ...c.req.valid("json"),
         });
-        return c.json(result);
+        return c.json(shownCommit(result));
       },
     )
     .get(
@@ -107,7 +107,9 @@ export const projectRoutes = ({ projects, jobs }: Services) =>
         }),
       ),
       async (c) =>
-        c.json(await projects.undo(c.req.param("id"), c.get("userId"), c.req.valid("json"))),
+        c.json(
+          shownCommit(await projects.undo(c.req.param("id"), c.get("userId"), c.req.valid("json"))),
+        ),
     )
     .post(
       "/:id/redo",
@@ -115,7 +117,9 @@ export const projectRoutes = ({ projects, jobs }: Services) =>
       valid("json", z.object({ clientId })),
       async (c) =>
         c.json(
-          await projects.redo(c.req.param("id"), c.get("userId"), c.req.valid("json").clientId),
+          shownCommit(
+            await projects.redo(c.req.param("id"), c.get("userId"), c.req.valid("json").clientId),
+          ),
         ),
     )
     .get(
@@ -155,11 +159,13 @@ export const projectRoutes = ({ projects, jobs }: Services) =>
       valid("json", z.object({ clientId })),
       async (c) =>
         c.json(
-          await projects.restoreVersion(
-            c.req.param("id"),
-            c.get("userId"),
-            c.req.param("versionId"),
-            c.req.valid("json").clientId,
+          shownCommit(
+            await projects.restoreVersion(
+              c.req.param("id"),
+              c.get("userId"),
+              c.req.param("versionId"),
+              c.req.valid("json").clientId,
+            ),
           ),
         ),
     )

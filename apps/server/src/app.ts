@@ -1,5 +1,6 @@
 import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { compress } from "hono/compress";
 import { csrf } from "hono/csrf";
 import { HTTPException } from "hono/http-exception";
 import { requestId } from "hono/request-id";
@@ -50,6 +51,8 @@ export function createApp(services: Services) {
   const app = new Hono<AppEnv>({ getPath });
   app.use(requestId());
   app.use(secureHeaders());
+  // Only JSON: media is compressed already, and an event must not wait for the next one.
+  app.use(compress({ contentTypeFilter: (type) => type.startsWith("application/json") }));
   app.use(async (c, next) => {
     const started = Date.now();
     c.set("log", log.child({ req: c.get("requestId") }));

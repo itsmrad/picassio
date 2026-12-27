@@ -16,9 +16,10 @@ function fakeServer() {
   let revision = 0;
   const changes: Change[] = [];
   const save = (next: ProjectDoc, clientId: string | null) => {
-    changes.push({ revision: ++revision, clientId, effects: diffDocs(doc, next) });
+    const effects = diffDocs(doc, next);
+    changes.push({ revision: ++revision, clientId, effects });
     doc = next;
-    return { revision, doc };
+    return { revision, effects };
   };
   const failures: unknown[] = [];
   const lostAnswers: unknown[] = [];
@@ -27,14 +28,14 @@ function fakeServer() {
     commit: async ({ ops, clientId, commitId }) => {
       await Promise.resolve();
       if (failures.length) throw failures.shift();
-      if (seen.has(commitId)) return { revision, doc };
+      if (seen.has(commitId)) return { revision, effects: [] };
       seen.add(commitId);
       const answer = save(applyOps(doc, ops), clientId);
       if (lostAnswers.length) throw lostAnswers.shift();
       return answer;
     },
-    undo: async () => ({ revision, doc }),
-    redo: async () => ({ revision, doc }),
+    undo: async () => ({ revision, effects: [] }),
+    redo: async () => ({ revision, effects: [] }),
     // The real server also answers with 500 at a time.
     changes: async (after) => {
       if (failures.length) throw failures.shift();
@@ -184,13 +185,30 @@ test("an agent's edit merges with edits on their way", async () => {
   expect(server.doc()).toEqual(editor.getState().doc);
 });
 
+test("reads the changes only when someone else saved in between", async () => {
+  const server = fakeServer();
+  const changes = vi.spyOn(server.remote, "changes");
+  const editor = createEditor(server.start, server.remote);
+  editor.getState().commit("Add", [text("a", 0)]);
+  await saved(editor);
+  expect(changes).not.toHaveBeenCalled();
+  // The news of these has not arrived yet.
+  server.agent([text("agent", 5000)]);
+  server.agent([Op.parse({ type: "project.update", masterGainDb: -3 })]);
+  editor.getState().commit("Add", [text("b", 2000)]);
+  await saved(editor);
+  expect(changes).toHaveBeenCalledTimes(1);
+  expect(editor.getState().revision).toBe(4);
+  expect(editor.getState().doc).toEqual(server.doc());
+});
+
 test("a second undo passes over an edit that cannot be undone", async () => {
   const server = fakeServer();
   const asked: (boolean | undefined)[] = [];
   server.remote.undo = async ({ skip }) => {
     asked.push(skip);
     if (!skip) throw Object.assign(new Error("In the way."), { status: 409, code: "undo_blocked" });
-    return { revision: 0, doc: server.doc() };
+    return { revision: 0, effects: [] };
   };
   const editor = createEditor(server.start, server.remote);
   await editor.getState().undo();
