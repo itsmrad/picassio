@@ -36,7 +36,7 @@ export function Select<T extends string>(props: Props<T>) {
           field,
           "data-placeholder:text-text-3",
           size === "sm" && "h-6 px-2 text-sm",
-          size === "md" && "h-7 px-2",
+          size === "md" && "h-7 px-2 max-md:h-11",
           size === "lg" && "h-9 px-3 max-md:h-11",
           props.className,
         )}
@@ -51,7 +51,7 @@ export function Select<T extends string>(props: Props<T>) {
           collisionPadding={8}
           className={cx(
             floating,
-            "max-h-(--radix-select-content-available-height) min-w-(--radix-select-trigger-width) max-w-80 overflow-hidden",
+            "bg-bg-2 max-h-(--radix-select-content-available-height) min-w-(--radix-select-trigger-width) max-w-80 overflow-hidden",
           )}
         >
           <Radix.Viewport className="p-1">
@@ -60,7 +60,7 @@ export function Select<T extends string>(props: Props<T>) {
                 key={option.value}
                 value={option.value}
                 disabled={option.disabled}
-                className="flex select-none items-center gap-2 rounded-clip py-1 pr-2 pl-1.5 outline-none data-highlighted:bg-bg-3 data-disabled:opacity-45"
+                className="flex select-none items-center gap-2 rounded-clip py-1 pr-2 pl-1.5 max-md:min-h-11 outline-none data-highlighted:bg-bg-3 data-disabled:opacity-45"
               >
                 <span className="size-3.5">
                   <Radix.ItemIndicator>

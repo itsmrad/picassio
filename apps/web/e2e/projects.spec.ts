@@ -46,6 +46,8 @@ test("a project: delete, undo, delete again, restore from the bin", async ({ pag
   const remove = async () => {
     await page.getByRole("button", { name: "Options for Coffee" }).click();
     await page.getByRole("menuitem", { name: "Move to bin" }).click();
+    const dialog = page.getByRole("dialog", { name: 'Move "Coffee" to the bin?' });
+    await dialog.getByRole("button", { name: "Move to bin" }).click();
     await expect(link).toBeHidden();
   };
   await remove();

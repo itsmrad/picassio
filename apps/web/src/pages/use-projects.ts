@@ -28,6 +28,7 @@ const complain = (error: Error) => toast(error.message, { kind: "error" });
 /** Makes a project and opens it. */
 export function useCreateProject() {
   const [, go] = useLocation();
+  const queries = useQueryClient();
   return useMutation({
     mutationFn: async ({ sample, ...size }: Size & { sample?: boolean }) => {
       const { width, height } = size;
@@ -45,7 +46,10 @@ export function useCreateProject() {
       }
       return project;
     },
-    onSuccess: (project) => go(`/project/${project.id}`),
+    onSuccess: (project) => {
+      void queries.invalidateQueries({ queryKey: LIST });
+      go(`/project/${project.id}`);
+    },
     onError: complain,
   });
 }

@@ -4,6 +4,7 @@ import { Link } from "wouter";
 import { ago, length } from "../lib/format.ts";
 import { Button } from "../ui/button.tsx";
 import { ContextMenu } from "../ui/context-menu.tsx";
+import { Dialog } from "../ui/dialog.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
 import { Input } from "../ui/input.tsx";
 import { Menu, type MenuEntry } from "../ui/menu.tsx";
@@ -119,56 +120,73 @@ const Loading = () => (
 function ProjectCell({ project }: { project: ProjectItem }) {
   const actions = useProjectActions();
   const [renaming, setRenaming] = useState(false);
+  const [removing, setRemoving] = useState(false);
   const items: MenuEntry[] = [
     { label: "Rename", movesFocus: true, onSelect: () => setRenaming(true) },
     { label: "Duplicate", onSelect: () => void actions.duplicate(project.id) },
     "separator",
-    { label: "Move to bin", danger: true, onSelect: () => void actions.remove(project) },
+    { label: "Move to bin", danger: true, onSelect: () => setRemoving(true) },
   ];
   const href = `/project/${project.id}`;
   return (
-    <ContextMenu items={() => items}>
-      <li className="group relative min-w-0">
-        <Link
-          href={href}
-          tabIndex={-1}
-          aria-hidden
-          className="mb-2 grid h-48 place-items-center overflow-hidden rounded-control bg-bg-0 p-3 transition-colors duration-80 group-hover:bg-bg-3"
-        >
-          <Frame project={project} />
-        </Link>
-        <div className="flex items-start gap-1">
-          <div className="min-w-0 flex-1">
-            {renaming ? (
-              <NameInput
-                name={project.name}
-                onDone={(name) => {
-                  setRenaming(false);
-                  if (name) void actions.rename(project.id, name);
-                }}
-              />
-            ) : (
-              <Link href={href} title={project.name} className="block truncate font-medium">
-                {project.name}
-              </Link>
-            )}
-            <p className="truncate text-sm text-text-2">
-              {project.durationMs > 0 && `${length(project.durationMs)}, `}
-              {ago(project.updatedAt)}
-            </p>
+    <>
+      <ContextMenu items={() => items}>
+        <li className="group relative min-w-0">
+          <Link
+            href={href}
+            tabIndex={-1}
+            aria-hidden
+            className="mb-2 grid h-48 place-items-center overflow-hidden rounded-control bg-bg-0 p-3 transition-colors duration-80 group-hover:bg-bg-3"
+          >
+            <Frame project={project} />
+          </Link>
+          <div className="flex items-start gap-1">
+            <div className="min-w-0 flex-1">
+              {renaming ? (
+                <NameInput
+                  name={project.name}
+                  onDone={(name) => {
+                    setRenaming(false);
+                    if (name) void actions.rename(project.id, name);
+                  }}
+                />
+              ) : (
+                <Link href={href} title={project.name} className="block truncate font-medium">
+                  {project.name}
+                </Link>
+              )}
+              <p className="truncate text-sm text-text-2">
+                {project.durationMs > 0 && `${length(project.durationMs)}, `}
+                {ago(project.updatedAt)}
+              </p>
+            </div>
+            <Menu align="end" items={items}>
+              <button
+                type="button"
+                aria-label={`Options for ${project.name}`}
+                className="grid size-7 shrink-0 place-items-center rounded-control text-text-2 hover:bg-bg-3 hover:text-text-1 data-[state=open]:bg-bg-3 max-md:size-11"
+              >
+                <Ellipsis aria-hidden className="size-4" />
+              </button>
+            </Menu>
           </div>
-          <Menu align="end" items={items}>
-            <button
-              type="button"
-              aria-label={`Options for ${project.name}`}
-              className="grid size-7 shrink-0 place-items-center rounded-control text-text-2 hover:bg-bg-3 hover:text-text-1 data-[state=open]:bg-bg-3 max-md:size-11"
-            >
-              <Ellipsis aria-hidden className="size-4" />
-            </button>
-          </Menu>
-        </div>
-      </li>
-    </ContextMenu>
+        </li>
+      </ContextMenu>
+      <Dialog
+        open={removing}
+        onClose={() => setRemoving(false)}
+        title={`Move "${project.name}" to the bin?`}
+        description="You can bring it back from the bin."
+        footer={
+          <>
+            <Button onClick={() => setRemoving(false)}>Cancel</Button>
+            <Button look="danger" onClick={() => void actions.remove(project)}>
+              Move to bin
+            </Button>
+          </>
+        }
+      />
+    </>
   );
 }
 
