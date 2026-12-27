@@ -4,6 +4,7 @@ import { Group, Panel, type PanelSize, Separator, usePanelRef } from "react-resi
 import { useLocation } from "wouter";
 import { ChatPanel } from "../chat/chat-panel.tsx";
 import { Dock } from "../dock/dock.tsx";
+import { useDock } from "../dock/open.ts";
 import { playback } from "../editor/playback.ts";
 import { createEditor, type Editor, EditorContext, useEditor } from "../editor/store.ts";
 import { ApiError, api, auth, read } from "../lib/api.ts";
@@ -159,6 +160,11 @@ function WideLayout() {
   useShortcut("shift+t", "Show or hide the timeline", toggle("timeline"), { group: "View" });
   useShortcut("f6", "Next panel", () => focusRegion(1), { group: "View" });
   useShortcut("shift+f6", "Previous panel", () => focusRegion(-1), { group: "View" });
+  const typing = useDock((s) => s.typing);
+  useEffect(() => {
+    const panel = dock.current;
+    if (typing && panel?.isCollapsed()) panel.resize(savedLayout().dock ?? sizes().dock);
+  }, [typing, dock]);
   const reset = () => {
     const now = sizes();
     chat.current?.resize(now.chat);

@@ -1,4 +1,11 @@
-import { type AssetKind, clipEnd, findClip, type ProjectDoc, type Sound } from "@picassio/core";
+import {
+  type AssetKind,
+  clipEnd,
+  findClip,
+  type ProjectDoc,
+  type Sound,
+  type TrackRole,
+} from "@picassio/core";
 import { useQueryClient } from "@tanstack/react-query";
 import { Upload as UploadIcon } from "lucide-react";
 import { type RefObject, useEffect, useMemo, useRef } from "react";
@@ -13,7 +20,8 @@ import { Segmented } from "../ui/segmented.tsx";
 import { type Option, Select } from "../ui/select.tsx";
 import { AssetCard } from "./asset-card.tsx";
 import { type Asset, applyAssetEvent, refOf, useAssets } from "./assets.ts";
-import { placeAsset } from "./place.ts";
+import { fitIn, musicStart } from "./fit.ts";
+import { placeAsset, roleOf } from "./place.ts";
 import { Sounds } from "./sounds.tsx";
 import { ACCEPT, addFiles, resumeUploads } from "./uploads.ts";
 
@@ -104,13 +112,21 @@ export function useLibrary(projectId: string) {
  */
 export function useAddToTimeline() {
   const editor = useEditorStore();
-  return (asset: Asset, role?: "voice" | "music" | "sfx") => {
-    const { doc, commit, select, selection } = editor.getState();
+  return (asset: Asset, role: TrackRole = roleOf(asset)) => {
+    const { doc, commit, select, selection, say } = editor.getState();
     const before = selection.map((id) => findClip(doc, id)).find((f) => f?.track.role === "main");
     const { timeMs } = playback.getState();
-    const atMs = before && asset.kind !== "audio" ? clipEnd(before.clip) : timeMs;
-    const { ops, clipId } = placeAsset(doc, refOf(asset), atMs, role);
-    if (commit(`Add ${asset.name}`.slice(0, 200), ops)) select([clipId]);
+    const atMs =
+      role === "music"
+        ? musicStart(doc, timeMs)
+        : before && asset.kind !== "audio"
+          ? clipEnd(before.clip)
+          : timeMs;
+    const placed = placeAsset(doc, refOf(asset), atMs, role);
+    const { ops, notice } = fitIn(doc, refOf(asset), placed.ops, timeMs);
+    if (!commit(`Add ${asset.name}`.slice(0, 200), ops)) return;
+    select([placed.clipId]);
+    if (notice) say(notice);
   };
 }
 
