@@ -29,7 +29,15 @@ for (const theme of ["dark", "light"]) {
       await check(page);
       await newProject(page);
       await check(page);
-      for (const path of ["/", "/bin", "/settings", "/settings/appearance"]) {
+      for (const path of [
+        "/",
+        "/bin",
+        "/settings",
+        "/settings/appearance",
+        "/settings/api-keys",
+        "/settings/webhooks",
+        "/settings/connect",
+      ]) {
         await page.goto(path);
         await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
         await expect(page.getByRole("status")).toBeHidden();
