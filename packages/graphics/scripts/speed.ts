@@ -1,4 +1,4 @@
-/** Processor milliseconds to draw one 1080p frame, for every template and theme. */
+/** Processor milliseconds to draw one 1080p frame, for every template and theme, or for those named. */
 import { createCanvas } from "@napi-rs/canvas";
 import { registerFonts } from "@picassio/render/node";
 import { drawGraphic, TEMPLATES, THEMES } from "../src/index.ts";
@@ -8,7 +8,8 @@ registerFonts();
 const canvas = createCanvas(1920, 1080);
 const ctx = canvas.getContext("2d") as unknown as CanvasRenderingContext2D;
 const results: { name: string; ms: number }[] = [];
-for (const id of Object.keys(TEMPLATES))
+const ids = process.argv.slice(2);
+for (const id of ids.length ? ids : Object.keys(TEMPLATES))
   for (const theme of Object.keys(THEMES))
     for (const variant of Object.keys(TEMPLATES[id]!.variants)) {
       const spec = { template: id, variant, theme, seed: 1, ...SAMPLES[id]![0]! };
