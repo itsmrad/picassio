@@ -1,7 +1,7 @@
 import { lookup } from "node:dns";
 import type { LookupFunction } from "node:net";
 import ipaddr from "ipaddr.js";
-import { Agent, fetch as undiciFetch } from "undici";
+import { Agent, type Dispatcher, fetch as undiciFetch } from "undici";
 import { AppError } from "./errors.ts";
 
 const refused = () =>
@@ -39,14 +39,18 @@ export function checkPublicUrl(address: string): URL {
   return url;
 }
 
+export const publicFetchVia =
+  (dispatcher: Dispatcher): typeof fetch =>
+  async (input, init) => {
+    const url = checkPublicUrl(input instanceof Request ? input.url : String(input));
+    try {
+      const options = { ...init, redirect: "error", dispatcher } as never;
+      return (await undiciFetch(url, options)) as unknown as Response;
+    } catch (error) {
+      const { cause } = error as { cause?: unknown };
+      throw cause instanceof AppError ? cause : error;
+    }
+  };
+
 /** `fetch` for addresses that users typed. Reaches only the public internet, without redirects. */
-export const publicFetch: typeof fetch = async (input, init) => {
-  const url = checkPublicUrl(input instanceof Request ? input.url : String(input));
-  try {
-    const options = { ...init, redirect: "error", dispatcher: agent } as never;
-    return (await undiciFetch(url, options)) as unknown as Response;
-  } catch (error) {
-    const { cause } = error as { cause?: unknown };
-    throw cause instanceof AppError ? cause : error;
-  }
-};
+export const publicFetch = publicFetchVia(agent);

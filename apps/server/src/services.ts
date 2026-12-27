@@ -32,12 +32,14 @@ export interface Services {
 
 export async function createServices(
   config: Config,
-  options: { database?: Database } = {},
+  options: { database?: Database; log?: Logger } = {},
 ): Promise<Services> {
-  const log = pino({
-    level: config.LOG_LEVEL,
-    redact: ["*.apiKey", "*.password", "*.token", "*.authorization", "*.cookie"],
-  });
+  const log =
+    options.log ??
+    pino({
+      level: config.LOG_LEVEL,
+      redact: ["*.apiKey", "*.password", "*.token", "*.authorization", "*.cookie"],
+    });
   const database =
     options.database ??
     (await openDatabase({

@@ -10,7 +10,7 @@ import { aiSettings } from "../db/schema.ts";
 import type { Config } from "../env.ts";
 import { AppError } from "../errors.ts";
 import { LANGUAGE_MODELS, type LanguageModelInfo, type Tokens, tokenCost } from "./catalog.ts";
-import { callProvider, providerError, waitBeforeRetry } from "./http.ts";
+import { callProvider, noAnswer, providerError, waitBeforeRetry, wasFree } from "./http.ts";
 import { type FoundKey, ProviderKeys } from "./keys.ts";
 import { PROVIDERS, type ProviderId } from "./providers.ts";
 import type { Reservation, SpendContext, Spending } from "./spending.ts";
@@ -168,7 +168,7 @@ export class Ai {
       });
     return wrapLanguageModel({
       model: this.connect(provider, name, found),
-      middleware: metered(info, provider, reserve),
+      middleware: metered(info, provider, found.key, reserve),
     });
   }
 
@@ -271,15 +271,17 @@ const canFallBack = (error: unknown) =>
   error instanceof AppError && WORTH_ANOTHER_MODEL.includes(error.code);
 
 /** Turns the AI SDK's error into one a person can act on. Leaves a stopped call alone. */
-function explain(provider: ProviderId, error: unknown): unknown {
+function explain(provider: ProviderId, key: string, error: unknown): unknown {
   if (!APICallError.isInstance(error)) return error;
   if (error.cause instanceof AppError) return error.cause;
-  return providerError(provider, error.statusCode ?? 502, error.responseBody ?? "");
+  if (!error.statusCode) return noAnswer(provider, error.cause);
+  return providerError(provider, error.statusCode, error.responseBody ?? "", key);
 }
 
 /** Repeats a call while the provider says it is busy. */
 async function patiently<T>(
   provider: ProviderId,
+  key: string,
   { abortSignal }: CallOptions,
   call: () => PromiseLike<T>,
 ): Promise<T> {
@@ -287,13 +289,15 @@ async function patiently<T>(
     try {
       return await call();
     } catch (error) {
-      const problem = explain(provider, error);
+      const problem = explain(provider, key, error);
       const busy = APICallError.isInstance(error) && (problem as AppError).code !== "no_credit";
       const wait = busy
         ? waitBeforeRetry(error.statusCode ?? 0, new Headers(error.responseHeaders), attempt)
         : null;
       if (wait === null) throw problem;
-      await sleep(wait, undefined, { signal: abortSignal });
+      await sleep(wait, undefined, { signal: abortSignal }).catch(() => {
+        throw problem;
+      });
     }
   }
 }
@@ -301,6 +305,7 @@ async function patiently<T>(
 function metered(
   info: LanguageModelInfo,
   provider: ProviderId,
+  key: string,
   reserve: (params: CallOptions) => Promise<Reservation>,
 ): LanguageModelMiddleware {
   const settle = (reservation: Reservation, tokens: Tokens) =>
@@ -314,11 +319,13 @@ function metered(
     wrapGenerate: async ({ doGenerate, params }) => {
       const reservation = await reserve(params);
       try {
-        const result = await patiently(provider, params, doGenerate);
+        const result = await patiently(provider, key, params, doGenerate);
         await settle(reservation, readUsage(result.usage));
         return result;
       } catch (error) {
-        await reservation.release();
+        // It may have written a whole answer that never arrived.
+        if (wasFree(error)) await reservation.release();
+        else await settle(reservation, unseen(params, params.maxOutputTokens));
         throw error;
       }
     },
@@ -326,32 +333,23 @@ function metered(
       const reservation = await reserve(params);
       let result: Awaited<ReturnType<typeof doStream>>;
       try {
-        result = await patiently(provider, params, doStream);
+        result = await patiently(provider, key, params, doStream);
       } catch (error) {
-        await reservation.release();
+        if (wasFree(error)) await reservation.release();
+        else await settle(reservation, unseen(params));
         throw error;
       }
       let usage: Usage | undefined;
       let characters = 0;
       // A stopped stream never reports its usage, but what was written so far is still charged.
       const finish = () =>
-        settle(
-          reservation,
-          usage
-            ? readUsage(usage)
-            : {
-                input: estimateTokens(params),
-                cacheRead: 0,
-                cacheWrite: 0,
-                output: Math.ceil(characters / 3),
-              },
-        );
+        settle(reservation, usage ? readUsage(usage) : unseen(params, Math.ceil(characters / 3)));
       const meter: Transformer<StreamPart, StreamPart> & { cancel: () => Promise<void> } = {
         transform(part, controller) {
           if (part.type === "finish") usage = part.usage;
           if ("delta" in part) characters += part.delta.length;
           controller.enqueue(
-            part.type === "error" ? { ...part, error: explain(provider, part.error) } : part,
+            part.type === "error" ? { ...part, error: explain(provider, key, part.error) } : part,
           );
         },
         flush: finish,
@@ -365,6 +363,14 @@ type StreamPart =
   Awaited<ReturnType<Middleware["wrapStream"]>>["stream"] extends ReadableStream<infer T>
     ? T
     : never;
+
+/** Tokens of a call whose real numbers never arrived. */
+const unseen = (params: CallOptions, output = 0): Tokens => ({
+  input: estimateTokens(params),
+  cacheRead: 0,
+  cacheWrite: 0,
+  output,
+});
 
 const readUsage = ({ inputTokens, outputTokens }: Usage): Tokens => ({
   input: inputTokens.noCache ?? inputTokens.total ?? 0,

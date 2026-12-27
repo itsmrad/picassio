@@ -2,7 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Ai } from "../ai/ai.ts";
-import type { ProviderError } from "../ai/http.ts";
+import { wasFree } from "../ai/http.ts";
 import type { ProviderId } from "../ai/providers.ts";
 import type { SpendContext, Spending } from "../ai/spending.ts";
 import type { Asset, Assets } from "../assets/service.ts";
@@ -120,8 +120,7 @@ export class Speech {
         await assets.update(asset.id, { transcript });
         return { assetId: asset.id, language: transcript.language, words: transcript.words.length };
       } catch (error) {
-        const free = error instanceof AppError && !(error as Partial<ProviderError>).maybeCharged;
-        if (free) await reservation.release();
+        if (wasFree(error)) await reservation.release();
         else await reservation.settle(costUsd, { seconds: minutes * 60 });
         throw error;
       }

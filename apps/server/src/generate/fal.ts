@@ -164,7 +164,7 @@ export const falMaker: Maker = {
           error_type?: string;
         }>(ticket.status);
         if (state.status === "COMPLETED") {
-          if (state.error) throw providerError("fal", 422, JSON.stringify(state));
+          if (state.error) throw providerError("fal", 422, JSON.stringify(state), key);
           break;
         }
         working = state.status === "IN_PROGRESS";
@@ -237,7 +237,7 @@ async function upload(key: string, references: Reference[]): Promise<Links> {
     }
   } catch (error) {
     const { status = 502, body } = error as { status?: number; body?: unknown };
-    throw providerError("fal", status, JSON.stringify(body ?? ""));
+    throw providerError("fal", status, JSON.stringify(body ?? ""), key);
   }
   return links;
 }

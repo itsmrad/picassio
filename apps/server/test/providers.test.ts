@@ -1,0 +1,351 @@
+import { generateText, streamText } from "ai";
+import { eq } from "drizzle-orm";
+import { pino } from "pino";
+import { MockAgent } from "undici";
+import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import { open, seal } from "../src/ai/seal.ts";
+import { providerKeys, usage } from "../src/db/schema.ts";
+import { isPublicAddress, publicFetch, publicFetchVia } from "../src/public-fetch.ts";
+import { testServer } from "./helpers.ts";
+
+const KEY = "sk-ant-test-0123456789-WXYZ";
+const CLAUDE = "anthropic/claude-haiku-5-5";
+const MESSAGES = "https://api.anthropic.com/v1/messages";
+const CHECK = "https://api.anthropic.com/v1/models";
+const OWN = "http://localhost:9/v1";
+
+let server: Awaited<ReturnType<typeof testServer>>;
+type Person = Awaited<ReturnType<typeof server.signUp>>;
+let ana: Person;
+let bob: Person;
+let logged = "";
+let calls: { url: string; headers: Headers }[] = [];
+let answers: Record<string, () => Response> = {};
+const json = (body: unknown, status = 200, headers = {}) =>
+  Response.json(body, { status, headers });
+
+const claudeSays = (text: string) => () =>
+  json({
+    type: "message",
+    id: "m",
+    model: "claude-haiku-5-5",
+    role: "assistant",
+    content: [{ type: "text", text }],
+    stop_reason: "end_turn",
+    usage: { input_tokens: 1000, output_tokens: 100 },
+  });
+const ownSays = (text: string) => () =>
+  json({
+    id: "c",
+    model: "local",
+    choices: [{ index: 0, message: { role: "assistant", content: text }, finish_reason: "stop" }],
+    usage: { prompt_tokens: 10, completion_tokens: 5 },
+  });
+const cutOff = () => {
+  throw Object.assign(new TypeError("fetch failed"), { cause: { code: "UND_ERR_SOCKET" } });
+};
+
+beforeAll(async () => {
+  const write = (line: string) => {
+    logged += line;
+  };
+  const log = pino({ level: "trace" }, { write });
+  server = await testServer({ log });
+  ana = await server.signUp("ana");
+  bob = await server.signUp("bob");
+  vi.stubGlobal("fetch", async (input: string | URL | Request, init: RequestInit = {}) => {
+    const url = String(input instanceof Request ? input.url : input).split("?")[0]!;
+    calls.push({ url, headers: new Headers(init.headers) });
+    const answer = answers[url];
+    if (!answer) throw new Error(`Unexpected call: ${url}`);
+    return answer();
+  });
+});
+afterAll(async () => {
+  vi.unstubAllGlobals();
+  await server.close();
+});
+beforeEach(async () => {
+  calls = [];
+  answers = { [CHECK]: () => json({ data: [] }), [MESSAGES]: claudeSays("ready") };
+  const { config, database } = server.services;
+  config.ANTHROPIC_API_KEY = undefined;
+  config.ALLOW_LOCAL_MODELS = false;
+  await database.db.delete(providerKeys);
+  await database.db.delete(usage);
+});
+
+const save = (who: Person, body: object = { key: KEY }, id = "anthropic") =>
+  who("PUT", `/api/providers/${id}/key`, body);
+const ask = async (who: Person, modelId = CLAUDE) => {
+  const { ai } = server.services;
+  const model = await ai.model({ ownerId: who.userId, purpose: "test", runId: "run_1" }, modelId);
+  return generateText({ model, prompt: "Say ready.", maxOutputTokens: 100, maxRetries: 0 });
+};
+const books = (who: Person) =>
+  server.services.database.db.select().from(usage).where(eq(usage.ownerId, who.userId));
+
+describe("sealed keys", () => {
+  const encryptionKey = Buffer.alloc(32, 1).toString("base64");
+  const sealed = seal(KEY, encryptionKey, ["ana", "fal"]);
+
+  test("open only for the same owner, provider, and server", () => {
+    expect(sealed).not.toContain(KEY);
+    expect(open(sealed, encryptionKey, ["ana", "fal"])).toBe(KEY);
+    expect(() => open(sealed, encryptionKey, ["bob", "fal"])).toThrow();
+    expect(() => open(sealed, encryptionKey, ["ana", "openai"])).toThrow();
+    expect(() => open(sealed, encryptionKey, ["anafal", ""])).toThrow();
+    const other = Buffer.alloc(32, 2).toString("base64");
+    expect(() => open(sealed, other, ["ana", "fal"])).toThrow();
+  });
+  test("do not open once changed, and never look the same twice", () => {
+    const bytes = Buffer.from(sealed.slice(3), "base64");
+    bytes[bytes.length - 1]! ^= 1;
+    expect(() => open(`v1.${bytes.toString("base64")}`, encryptionKey, ["ana", "fal"])).toThrow();
+    expect(seal(KEY, encryptionKey, ["ana", "fal"])).not.toBe(sealed);
+  });
+});
+
+test("a key is saved, tested, used, and removed, and never comes back out", async () => {
+  const seen: unknown[] = [];
+  const note = <T extends { status: number }>(answer: T) => {
+    seen.push(answer);
+    return answer;
+  };
+  const saved = note(await save(ana));
+  expect(saved.status).toBe(200);
+  expect(saved.body.lastFour).toBe("WXYZ");
+  expect(note(await ana("POST", "/api/providers/anthropic/test")).status).toBe(200);
+  const { body: list } = note(await ana("GET", "/api/providers"));
+  expect(list.find((p: { id: string }) => p.id === "anthropic").saved.lastFour).toBe("WXYZ");
+  expect((await ask(ana)).text).toBe("ready");
+  expect(calls.at(-1)!.headers.get("x-api-key")).toBe(KEY);
+
+  // The provider repeats the key in its error.
+  answers[CHECK] = answers[MESSAGES] = () =>
+    json({ error: { type: "authentication_error", message: `invalid x-api-key ${KEY}` } }, 401);
+  expect(note(await ana("POST", "/api/providers/anthropic/test")).body.error.code).toBe("bad_key");
+  const failure = await ask(ana).catch((error) => error);
+  expect(failure).toMatchObject({ code: "bad_key" });
+  answers[CHECK] = () => json({ error: { message: `cannot parse ${KEY}` } }, 400);
+  const odd = note(await ana("POST", "/api/providers/anthropic/test"));
+  expect(odd.body.error.message).toContain("cannot parse [key]");
+  answers[MESSAGES] = answers[CHECK]!;
+  const oddCall = await ask(ana).catch((error) => error);
+  expect(oddCall.message).toContain("cannot parse [key]");
+  note(await ana("GET", "/api/usage"));
+
+  const rows = await server.services.database.db.select().from(providerKeys);
+  expect(logged).toContain("/api/providers/anthropic/key");
+  for (const place of [JSON.stringify(seen), logged, JSON.stringify(rows), String(failure)]) {
+    expect(place).not.toContain(KEY);
+    expect(place).not.toContain(KEY.slice(0, 20));
+  }
+
+  expect((await ana("DELETE", "/api/providers/anthropic/key")).status).toBe(200);
+  await expect(ask(ana)).rejects.toMatchObject({ code: "no_key" });
+});
+
+test("a key the provider refuses is not saved, and does not replace a good one", async () => {
+  await save(ana);
+  answers[CHECK] = () => json({ error: { type: "authentication_error" } }, 401);
+  const { status, body } = await save(ana, { key: "sk-ant-wrong-0123456789-NOPE" });
+  expect(status).toBe(422);
+  expect(body.error.message).toBe("Anthropic did not accept the key. Check it in Settings.");
+  const { key } = await server.services.ai.keyFor(ana.userId, "anthropic");
+  expect(key).toBe(KEY);
+});
+
+test("the user's key comes first, and a broken one never falls back to the server's", async () => {
+  server.services.config.ANTHROPIC_API_KEY = "server-key";
+  await ask(ana);
+  expect(calls.at(-1)!.headers.get("x-api-key")).toBe("server-key");
+  await save(ana);
+  await ask(ana);
+  expect(calls.at(-1)!.headers.get("x-api-key")).toBe(KEY);
+  expect((await books(ana)).map((r) => r.paidBy).sort()).toEqual(["platform", "user"]);
+
+  calls = [];
+  answers[MESSAGES] = () => json({ error: { type: "authentication_error" } }, 401);
+  await expect(ask(ana)).rejects.toMatchObject({ code: "bad_key" });
+  expect(calls).toHaveLength(1);
+});
+
+test("nobody can see, test, use, or remove another person's key", async () => {
+  await save(ana);
+  expect((await bob("POST", "/api/providers/anthropic/test")).status).toBe(404);
+  const { body } = await bob("GET", "/api/providers");
+  expect(body.every((p: { saved: unknown }) => p.saved === null)).toBe(true);
+  await bob("DELETE", "/api/providers/anthropic/key");
+  await expect(ask(bob)).rejects.toMatchObject({ code: "no_key" });
+  expect((await ask(ana)).text).toBe("ready");
+  for (const path of ["", "/models", "/fallbacks"]) {
+    expect((await server.anonymous("GET", `/api/providers${path}`)).status).toBe(401);
+  }
+});
+
+describe("addresses that users type", () => {
+  test("private, loopback, and metadata addresses are refused", async () => {
+    for (const address of [
+      "127.0.0.1",
+      "10.0.0.5",
+      "172.16.0.1",
+      "192.168.1.1",
+      "169.254.169.254",
+      "100.64.0.1",
+      "0.0.0.0",
+      "::1",
+      "fd00:ec2::254",
+      "fe80::1",
+      "::ffff:10.0.0.5",
+      "64:ff9b::a00:5",
+    ]) {
+      expect(isPublicAddress(address), address).toBe(false);
+    }
+    expect(isPublicAddress("1.1.1.1")).toBe(true);
+    expect(isPublicAddress("2606:4700:4700::1111")).toBe(true);
+
+    for (const baseUrl of [
+      "http://example.com/v1",
+      "https://127.0.0.1/v1",
+      "https://2130706433/v1",
+      "https://[::1]/v1",
+      "https://169.254.169.254/latest",
+      "https://user:pass@example.com/v1",
+    ]) {
+      const { status, body } = await save(
+        ana,
+        { key: "k", baseUrl, models: [{ name: "m" }] },
+        "custom",
+      );
+      expect(status, baseUrl).toBe(422);
+      expect(body.error.code).toBe("private_address");
+    }
+    expect(calls).toHaveLength(0);
+  });
+  test("a name that leads to this machine is refused after it is looked up", async () => {
+    await expect(publicFetch("https://localhost/v1")).rejects.toMatchObject({
+      code: "private_address",
+    });
+  });
+  test("a redirect is not followed", async () => {
+    const agent = new MockAgent();
+    agent.disableNetConnect();
+    const pool = agent.get("https://models.example.com");
+    const headers = { location: "https://169.254.169.254/latest/meta-data" };
+    pool.intercept({ path: "/v1/models" }).reply(302, "", { headers });
+    pool.intercept({ path: "/v1/ok" }).reply(200, "fine");
+    const get = publicFetchVia(agent);
+    await expect(get("https://models.example.com/v1/models")).rejects.toThrow("fetch failed");
+    expect(await (await get("https://models.example.com/v1/ok")).text()).toBe("fine");
+  });
+});
+
+describe("when a model cannot answer", () => {
+  const own = {
+    key: "local",
+    baseUrl: OWN,
+    models: [{ name: "org/local", inputUsd: 1, outputUsd: 2 }],
+  };
+  beforeEach(async () => {
+    server.services.config.ALLOW_LOCAL_MODELS = true;
+    answers[`${OWN}/models`] = () => json({ data: [{ id: "org/local" }] });
+    answers[`${OWN}/chat/completions`] = ownSays("from my own model");
+    await save(ana);
+    expect((await save(ana, own, "custom")).body.models).toEqual(["org/local"]);
+    const models = ["custom/org/local"];
+    expect((await ana("PUT", "/api/providers/fallbacks", { models })).status).toBe(200);
+    calls = [];
+  });
+  afterAll(() => ana("PUT", "/api/providers/fallbacks", { models: [] }));
+
+  test("the next one in the user's list does, and only it is booked", async () => {
+    answers[MESSAGES] = () =>
+      json({ error: { type: "billing_error", message: "Your credit balance is too low" } }, 400);
+    expect((await ask(ana)).text).toBe("from my own model");
+    const rows = await books(ana);
+    expect(rows).toMatchObject([{ provider: "custom", model: "org/local", status: "spent" }]);
+    expect(rows[0]!.costUsd).toBeCloseTo((10 * 1 + 5 * 2) / 1e6, 8);
+  });
+  test("refused content is not tried elsewhere", async () => {
+    answers[MESSAGES] = () => json({ error: { message: "blocked by content filter" } }, 400);
+    await expect(ask(ana)).rejects.toMatchObject({ code: "refused" });
+    expect(calls).toHaveLength(1);
+    expect(await books(ana)).toEqual([]);
+  });
+  test("a busy provider is waited for before another is tried", async () => {
+    let busy = true;
+    answers[MESSAGES] = () => {
+      if (!busy) return claudeSays("ready")();
+      busy = false;
+      return json({ error: { type: "rate_limit_error" } }, 429, { "retry-after": "0.1" });
+    };
+    expect((await ask(ana)).text).toBe("ready");
+    expect(calls).toHaveLength(2);
+  });
+  test("a call that was cut off is counted, and the next model still answers", async () => {
+    answers[MESSAGES] = cutOff;
+    expect((await ask(ana)).text).toBe("from my own model");
+    const rows = await books(ana);
+    expect(rows.map((r) => [r.provider, r.status]).sort()).toEqual([
+      ["anthropic", "spent"],
+      ["custom", "spent"],
+    ]);
+  });
+  test("a list with an unknown model is not saved", async () => {
+    const { status } = await ana("PUT", "/api/providers/fallbacks", { models: ["openai/none"] });
+    expect(status).toBe(422);
+    const { body } = await ana("GET", "/api/providers/fallbacks");
+    expect(body.models).toEqual(["custom/org/local"]);
+  });
+  test("streams fall back too", async () => {
+    answers[MESSAGES] = () => json({ error: { type: "authentication_error" } }, 401);
+    const chunk = (delta: object, more = {}) =>
+      `data: ${JSON.stringify({ id: "c", choices: [{ index: 0, delta, ...more }] })}\n\n`;
+    answers[`${OWN}/chat/completions`] = () =>
+      new Response(
+        `${chunk({ role: "assistant", content: "hello" })}${chunk({}, { finish_reason: "stop" })}data: [DONE]\n\n`,
+        { headers: { "content-type": "text/event-stream" } },
+      );
+    const { ai } = server.services;
+    const model = await ai.model({ ownerId: ana.userId, purpose: "test" }, CLAUDE);
+    expect(await streamText({ model, prompt: "hi", maxRetries: 0 }).text).toBe("hello");
+  });
+});
+
+test("models say whether this person can use them", async () => {
+  const usable = async (who: Person) =>
+    (await who("GET", "/api/providers/models")).body.find((m: { id: string }) => m.id === CLAUDE)
+      .available;
+  await save(ana);
+  expect(await usable(ana)).toBe(true);
+  expect(await usable(bob)).toBe(false);
+});
+
+test("usage adds up by provider, project, and run, for its owner only", async () => {
+  await save(ana);
+  const { body: project } = await ana("POST", "/api/projects", { name: "Trip" });
+  const { spending } = server.services;
+  const spend = async (who: Person, provider: string, usd: number, more = {}) => {
+    const context = { ownerId: who.userId, purpose: "scene", ...more };
+    const call = { provider, model: "m", paidBy: "user", maxUsd: usd } as const;
+    await (await spending.reserve(context, call)).settle(usd, {});
+  };
+  await spend(ana, "fal", 0.5, { projectId: project.id, runId: "run_a" });
+  await spend(ana, "fal", 0.25, { projectId: project.id, runId: "run_a" });
+  await spend(ana, "elevenlabs", 0.1);
+  await spend(bob, "fal", 9);
+
+  const { body } = await ana("GET", "/api/usage");
+  expect(body.total.usd).toBeCloseTo(0.85);
+  expect(body.total).toMatchObject({ calls: 3, ownKeysUsd: 0.85, serverKeysUsd: 0 });
+  expect(body.byProvider).toMatchObject([
+    { provider: "fal", usd: 0.75, calls: 2 },
+    { provider: "elevenlabs", usd: 0.1, calls: 1 },
+  ]);
+  expect(body.byProject[0]).toMatchObject({ projectId: project.id, name: "Trip", usd: 0.75 });
+  expect(body.byRun).toMatchObject([{ runId: "run_a", purpose: "scene", usd: 0.75, calls: 2 }]);
+  expect(body.recent).toHaveLength(3);
+  const { body: one } = await bob("GET", `/api/usage?projectId=${project.id}`);
+  expect(one.total.calls).toBe(0);
+});

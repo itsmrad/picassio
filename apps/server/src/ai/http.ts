@@ -35,8 +35,17 @@ const REFUSED =
   /content_policy|content.filter|moderation|safety|nsfw|prohibited|terms.of.(use|service)/i;
 const BAD_KEY = /invalid_api_key|API_KEY_INVALID|authentication|authorization_error/i;
 
-/** Turns a provider's own error into one a person can act on. */
-export function providerError(provider: ProviderId, status: number, body: string): ProviderError {
+/**
+ * Turns a provider's own error into one a person can act on. Some providers repeat the key in
+ * their error, so it is taken out first.
+ */
+export function providerError(
+  provider: ProviderId,
+  status: number,
+  answer: string,
+  key: string,
+): ProviderError {
+  const body = key.length < 8 ? answer : answer.replaceAll(key, "[key]");
   const { label } = PROVIDERS[provider];
   if (status === 402 || NO_CREDIT.test(body)) {
     return PLAN.test(body)
@@ -88,6 +97,17 @@ const NEVER_SENT = /ECONNREFUSED|ENOTFOUND|EAI_AGAIN|UND_ERR_CONNECT_TIMEOUT/;
 const LONGEST_WAIT_MS = 30_000;
 const MOST_TRIES = 4;
 
+/** The connection failed. Unless it was never made, the provider may have the request. */
+export function noAnswer(provider: ProviderId, cause: unknown): ProviderError {
+  const code = (cause as { code?: string } | undefined)?.code ?? "";
+  const message = `${PROVIDERS[provider].label} did not answer. Try again.`;
+  return new ProviderError("unavailable", message, !NEVER_SENT.test(code));
+}
+
+/** True when a failed call cannot have been charged. An unknown error may have been. */
+export const wasFree = (error: unknown) =>
+  error instanceof AppError && !(error instanceof ProviderError && error.maybeCharged);
+
 /**
  * How long to wait before asking again, or null to give up. A provider that says it is busy did
  * not take the request, so asking again cannot be paid for twice.
@@ -116,16 +136,15 @@ export async function callProvider(
     } catch (error) {
       signal?.throwIfAborted();
       if (error instanceof AppError) throw error;
-      const cause = (error as { cause?: { code?: string } }).cause?.code ?? "";
-      const { label } = PROVIDERS[provider];
-      throw new ProviderError(
-        "unavailable",
-        `${label} did not answer. Try again.`,
-        !NEVER_SENT.test(cause),
-      );
+      throw noAnswer(provider, (error as { cause?: unknown }).cause);
     }
     if (response.ok) return response;
-    const error = providerError(provider, response.status, await response.text());
+    const error = providerError(
+      provider,
+      response.status,
+      await response.text(),
+      keyIn(new Headers(rest.headers)),
+    );
     const wait =
       error.reason === "no_credit"
         ? null
@@ -137,6 +156,13 @@ export async function callProvider(
     });
   }
 }
+
+/** Every provider takes its key in a header with one of these names. */
+const keyIn = (headers: Headers) =>
+  [...headers]
+    .find(([name]) => /key|authorization/.test(name))?.[1]
+    .split(" ")
+    .at(-1) ?? "";
 
 function retryAfter(headers: Headers): number | undefined {
   const ms = Number(headers.get("retry-after-ms"));

@@ -1,6 +1,7 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { Logger } from "pino";
 import { createApp } from "../src/app.ts";
 import { openDatabase } from "../src/db/client.ts";
 import { loadConfig } from "../src/env.ts";
@@ -9,7 +10,7 @@ import { createServices } from "../src/services.ts";
 const ORIGIN = "http://localhost:5173";
 
 /** A complete server on an in-memory database. Set TEST_DATABASE_URL to use a real, empty one. */
-export async function testServer() {
+export async function testServer(options: { log?: Logger } = {}) {
   const url = process.env.TEST_DATABASE_URL;
   const config = loadConfig({
     NODE_ENV: "test",
@@ -18,7 +19,10 @@ export async function testServer() {
     FFMPEG_PATH: process.env.FFMPEG_PATH,
     FFPROBE_PATH: process.env.FFPROBE_PATH,
   });
-  const services = await createServices(config, { database: await openDatabase({ url }) });
+  const services = await createServices(config, {
+    database: await openDatabase({ url }),
+    ...options,
+  });
   const app = createApp(services);
 
   const request = (cookie: string) => async (method: string, path: string, body?: unknown) => {

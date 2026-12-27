@@ -6,7 +6,7 @@ import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { ReadableStream } from "node:stream/web";
 import type { Ai } from "../ai/ai.ts";
-import { callProvider, ProviderError } from "../ai/http.ts";
+import { callProvider, ProviderError, wasFree } from "../ai/http.ts";
 import type { SpendContext, Spending } from "../ai/spending.ts";
 import type { Asset, Assets } from "../assets/service.ts";
 import type { Config } from "../env.ts";
@@ -214,8 +214,7 @@ export class Generate {
         progress,
       };
       const made = await runMaker(making, model).catch(async (error) => {
-        const free = error instanceof AppError && !(error as Partial<ProviderError>).maybeCharged;
-        if (free) await save(null);
+        if (wasFree(error)) await save(null);
         throw error;
       });
       await spending.resume(generation.usageId).settle(costUsd, unitsOf(request));
