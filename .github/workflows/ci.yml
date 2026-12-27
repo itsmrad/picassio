@@ -42,6 +42,9 @@ jobs:
       - uses: actions/checkout@v5
       - run: scripts/test-image
   browser:
+    strategy:
+      fail-fast: false
+      matrix: { browser: [chromium, webkit, firefox] }
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -55,5 +58,6 @@ jobs:
           path: ~/.cache/picassio/bin
           key: ffmpeg-${{ hashFiles('scripts/install-ffmpeg') }}
       - run: test -x ~/.cache/picassio/bin/ffmpeg || scripts/install-ffmpeg
-      - run: cd apps/web && npx playwright install --with-deps chromium-headless-shell
+      - run: cd apps/web && npx playwright install --with-deps --only-shell ${{ matrix.browser }}
       - run: npm run e2e
+        env: { E2E_BROWSER: "${{ matrix.browser }}" }
