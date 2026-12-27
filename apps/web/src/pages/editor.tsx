@@ -14,8 +14,8 @@ import { Boundary } from "../ui/boundary.tsx";
 import { Button } from "../ui/button.tsx";
 import { cx } from "../ui/cx.ts";
 import { EmptyState } from "../ui/empty-state.tsx";
+import { focusHeading } from "../ui/focus-heading.ts";
 import { useShortcut } from "../ui/shortcuts.ts";
-import { startHere } from "../ui/start-here.ts";
 import { toast } from "../ui/toast.tsx";
 import { TopBar } from "./editor-top-bar.tsx";
 
@@ -48,10 +48,11 @@ export default function EditorPage({ projectId }: { projectId: string }) {
     setEditor(opened);
     return () => {
       stop();
-      opened.getState().close();
       setEditor(null);
-      // The name and the picture in the list may have changed.
-      void queries.invalidateQueries({ queryKey: ["projects"] });
+      // The name and the picture in the list may have changed, also by an edit still on its way.
+      const refresh = () => queries.invalidateQueries({ queryKey: ["projects"] });
+      void refresh();
+      void opened.getState().close().then(refresh);
     };
   }, [project.data, projectId, queries]);
 
@@ -96,6 +97,7 @@ const Frame = () => (
 
 function Workspace() {
   const wide = useWide();
+  useEffect(focusHeading, []);
   useNotices();
   useRetryAfterSignIn();
   useShortcut("f6", "Next panel", () => focusRegion(1), { group: "View" });
@@ -104,7 +106,7 @@ function Workspace() {
   const told = useEditor((s) => s.told);
   return (
     <main className="flex h-full flex-col gap-px">
-      <h1 {...startHere} className="sr-only">
+      <h1 tabIndex={-1} className="sr-only">
         {name}
       </h1>
       <p aria-live="polite" data-told className="sr-only">

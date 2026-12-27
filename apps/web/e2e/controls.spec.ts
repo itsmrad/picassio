@@ -61,6 +61,21 @@ test("a number field: Escape cancels, and a limit is not a change", async ({ pag
   await expect(calls(page)).toHaveText("size 60");
 });
 
+test("a mixed number field changes only when someone types a number", async ({ page }) => {
+  const scale = page.getByRole("spinbutton", { name: "Scale" });
+  const box = (await scale.boundingBox())!;
+  await page.mouse.move(box.x + 20, box.y + 5);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 60, box.y + 5, { steps: 4 });
+  await page.mouse.up();
+  await expect(scale).toBeFocused();
+  await scale.press("ArrowUp");
+  await expect(calls(page)).toHaveText("");
+  await scale.fill("80");
+  await scale.press("Enter");
+  await expect(calls(page)).toHaveText("scale 80");
+});
+
 test("a color field stops choosing when the color is back where it began", async ({ page }) => {
   const choose = (color: string) =>
     page.getByLabel("Color, choose").evaluate((input: HTMLInputElement, value) => {

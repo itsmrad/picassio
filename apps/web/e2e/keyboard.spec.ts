@@ -62,6 +62,8 @@ test("a video is made with the keyboard alone, from signing up to undo", async (
   await expect(page.getByRole("heading", { name: "Projects" })).toBeFocused();
   await tabTo(page, button("New project"));
   await keyboard.press("Enter");
+  await expect(page.getByRole("menuitem", { name: "Vertical, 9:16" })).toBeFocused();
+  await keyboard.press("Enter");
   await expect(page.getByRole("heading", { name: "Untitled project" })).toBeFocused();
   const url = `/api/projects/${page.url().split("/").pop()}`;
   const clips = async () => {

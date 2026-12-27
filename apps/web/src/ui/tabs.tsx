@@ -4,8 +4,8 @@ import { cx } from "./cx.ts";
 
 interface Props<T extends string> {
   value: T;
-  onChange(value: T): void;
-  tabs: readonly { value: T; label: string; content: ReactNode }[];
+  onChange(value: NoInfer<T>): void;
+  tabs: readonly { value: NoInfer<T>; label: string; content: ReactNode }[];
   /** Names the group for screen readers. */
   label: string;
   className?: string;

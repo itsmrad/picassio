@@ -1,63 +1,259 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useLocation } from "wouter";
-import { api, read } from "../lib/api.ts";
+import { Ellipsis, Film } from "lucide-react";
+import { useRef, useState } from "react";
+import { flushSync } from "react-dom";
+import { Link } from "wouter";
+import { ago, length } from "../lib/format.ts";
 import { Button } from "../ui/button.tsx";
+import { ContextMenu } from "../ui/context-menu.tsx";
+import { Dialog } from "../ui/dialog.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
-import { startHere } from "../ui/start-here.ts";
-import { toast } from "../ui/toast.tsx";
+import { Input } from "../ui/input.tsx";
+import { Menu, type MenuEntry } from "../ui/menu.tsx";
+import { Page } from "./page.tsx";
+import {
+  FORMATS,
+  type ProjectItem,
+  useCreateProject,
+  useProjectActions,
+  useProjects,
+} from "./use-projects.ts";
+
+/** With fewer projects than this, looking is quicker than searching. */
+const SEARCH_FROM = 8;
 
 export function ProjectsPage() {
-  const [, go] = useLocation();
-  const queries = useQueryClient();
-  const projects = useQuery({ queryKey: ["projects"], queryFn: () => read(api.projects.$get()) });
-  const create = useMutation({
-    mutationFn: () =>
-      read(
-        api.projects.$post({
-          json: { name: "Untitled project", canvas: { width: 1080, height: 1920 } },
-        }),
-      ),
-    onSuccess: (project) => {
-      void queries.invalidateQueries({ queryKey: ["projects"] });
-      go(`/project/${project.id}`);
-    },
-    onError: (error) => toast(error.message, { kind: "error" }),
-  });
+  const projects = useProjects();
+  const create = useCreateProject();
+  const [search, setSearch] = useState("");
+  const all = projects.data ?? [];
+  const words = search.trim().toLowerCase();
+  const found = all.filter((project) => project.name.toLowerCase().includes(words));
+
+  const newProject = (
+    <Menu
+      align="end"
+      items={FORMATS.map((format) => ({
+        label: format.label,
+        onSelect: () => create.mutate(format),
+      }))}
+    >
+      <Button look={all.length ? "primary" : "secondary"} busy={create.isPending}>
+        New project
+      </Button>
+    </Menu>
+  );
+
   return (
-    <main className="mx-auto max-w-160 p-6">
-      <header className="mb-4 flex items-center justify-between">
-        <h1 {...startHere} className="font-semibold text-xl outline-none">
+    <Page wide>
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <h1 tabIndex={-1} className="flex-1 font-semibold text-xl">
           Projects
         </h1>
-        <Button look="primary" busy={create.isPending} onClick={() => create.mutate()}>
-          New project
-        </Button>
-      </header>
-      {projects.isPending && (
-        <p role="status" className="px-2 text-text-2">
-          Loading your projects
-        </p>
-      )}
+        {all.length >= SEARCH_FROM && (
+          <Input
+            type="search"
+            aria-label="Search projects"
+            placeholder="Search"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            className="max-w-50 max-sm:order-last max-sm:max-w-none"
+          />
+        )}
+        <Link
+          href="/bin"
+          className="inline-flex h-7 items-center rounded-control px-3 font-medium text-text-2 hover:bg-bg-3 hover:text-text-1"
+        >
+          Bin
+        </Link>
+        {newProject}
+      </div>
+
       {projects.error && !projects.data && (
         <EmptyState
+          className="py-24"
           title="Your projects did not load"
           hint={projects.error.message}
           action={<Button onClick={() => projects.refetch()}>Try again</Button>}
         />
       )}
-      {projects.data?.length === 0 && <EmptyState title="No projects yet" />}
-      <ul>
-        {projects.data?.map((project) => (
-          <li key={project.id}>
-            <Link
-              href={`/project/${project.id}`}
-              className="block rounded-control px-2 py-1.5 hover:bg-bg-3 max-md:py-3"
+      {projects.isPending && <Loading />}
+      {projects.data?.length === 0 && (
+        <EmptyState
+          className="py-24"
+          title="Make your first video"
+          hint="Open the sample to see how the editor works. It takes a minute, and you can change anything in it."
+          action={
+            <Button
+              look="primary"
+              busy={create.isPending}
+              onClick={() => create.mutate({ ...FORMATS[0]!, sample: true })}
             >
-              {project.name}
-            </Link>
-          </li>
+              Open the sample
+            </Button>
+          }
+        />
+      )}
+      {all.length > 0 && found.length === 0 && (
+        <EmptyState
+          className="py-24"
+          title={`No project is called "${search.trim()}"`}
+          action={<Button onClick={() => setSearch("")}>Show all projects</Button>}
+        />
+      )}
+      <ul className={GRID}>
+        {found.map((project) => (
+          <ProjectCell key={project.id} project={project} />
         ))}
       </ul>
-    </main>
+    </Page>
+  );
+}
+
+const GRID = "grid grid-cols-[repeat(auto-fill,minmax(160px,1fr))] gap-x-4 gap-y-6";
+
+/** Grey cells, but only when loading is slow enough to notice. */
+const Loading = () => (
+  <div role="status" aria-label="Loading projects" className={`${GRID} animate-late`}>
+    {["a", "b", "c", "d", "e"].map((key) => (
+      <div key={key} className="h-48 rounded-control bg-bg-2" />
+    ))}
+  </div>
+);
+
+function ProjectCell({ project }: { project: ProjectItem }) {
+  const actions = useProjectActions();
+  const [renaming, setRenaming] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  const options = useRef<HTMLButtonElement>(null);
+  const items: MenuEntry[] = [
+    { label: "Rename", movesFocus: true, onSelect: () => setRenaming(true) },
+    { label: "Duplicate", onSelect: () => void actions.duplicate(project.id) },
+    "separator",
+    { label: "Move to bin", danger: true, onSelect: () => setRemoving(true) },
+  ];
+  const href = `/project/${project.id}`;
+  return (
+    <>
+      <ContextMenu items={() => items}>
+        <li className="group relative min-w-0">
+          <Link
+            href={href}
+            tabIndex={-1}
+            aria-hidden
+            className="mb-2 grid h-48 place-items-center overflow-hidden rounded-control bg-bg-0 p-3 transition-colors duration-80 group-hover:bg-bg-3"
+          >
+            <Frame project={project} />
+          </Link>
+          <div className="flex items-start gap-1">
+            <div className="min-w-0 flex-1">
+              {renaming ? (
+                <NameInput
+                  name={project.name}
+                  onDone={(name, byKey) => {
+                    // The field goes first, so that losing the focus does not end it again.
+                    flushSync(() => setRenaming(false));
+                    if (byKey) options.current?.focus();
+                    if (name) void actions.rename(project, name);
+                  }}
+                />
+              ) : (
+                <Link href={href} title={project.name} className="block truncate font-medium">
+                  {project.name}
+                </Link>
+              )}
+              <p className="truncate text-sm text-text-2">
+                {project.durationMs > 0 && `${length(project.durationMs)}, `}
+                {ago(project.updatedAt)}
+              </p>
+            </div>
+            <Menu align="end" items={items}>
+              <button
+                ref={options}
+                type="button"
+                aria-label={`Options for ${project.name}`}
+                className="grid size-7 shrink-0 place-items-center rounded-control text-text-2 hover:bg-bg-3 hover:text-text-1 data-[state=open]:bg-bg-3 max-md:size-11"
+              >
+                <Ellipsis aria-hidden className="size-4" />
+              </button>
+            </Menu>
+          </div>
+        </li>
+      </ContextMenu>
+      <Dialog
+        open={removing}
+        onClose={() => setRemoving(false)}
+        title={`Move "${project.name}" to the bin?`}
+        description="You can bring it back from the bin for 7 days."
+        footer={
+          <>
+            <Button onClick={() => setRemoving(false)}>Cancel</Button>
+            <Button look="danger" onClick={() => void actions.remove(project)}>
+              Move to bin
+            </Button>
+          </>
+        }
+      />
+    </>
+  );
+}
+
+/** The first picture of the project, in the project's own shape. */
+function Frame({ project: { canvas, coverAssetId } }: { project: ProjectItem }) {
+  const [broken, setBroken] = useState(false);
+  const wide = canvas.width >= canvas.height;
+  return (
+    <div
+      style={{
+        aspectRatio: `${canvas.width} / ${canvas.height}`,
+        backgroundColor: canvas.background,
+      }}
+      className={`grid place-items-center overflow-hidden rounded-clip outline outline-line ${wide ? "w-full" : "h-full"}`}
+    >
+      {coverAssetId && !broken ? (
+        <img
+          alt=""
+          loading="lazy"
+          src={`/api/assets/${coverAssetId}/files/thumb`}
+          onError={() => setBroken(true)}
+          className="size-full object-cover"
+        />
+      ) : (
+        <Film
+          aria-hidden
+          className="size-5 text-[#fff]/40 mix-blend-difference"
+          strokeWidth={1.5}
+        />
+      )}
+    </div>
+  );
+}
+
+interface NameInputProps {
+  name: string;
+  /** `null` keeps the old name. `byKey` when Enter or Escape ended it, not a click elsewhere. */
+  onDone(name: string | null, byKey: boolean): void;
+}
+function NameInput({ name, onDone }: NameInputProps) {
+  const [typed, setTyped] = useState(name);
+  const keep = (byKey: boolean) => {
+    const next = typed.trim();
+    onDone(next && next !== name ? next : null, byKey);
+  };
+  return (
+    <Input
+      size="sm"
+      aria-label="Project name"
+      maxLength={200}
+      autoFocus
+      value={typed}
+      onFocus={(event) => event.target.select()}
+      onChange={(event) => setTyped(event.target.value)}
+      onBlur={() => keep(false)}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") keep(true);
+        if (event.key === "Escape") onDone(null, true);
+      }}
+      className="-ml-2"
+    />
   );
 }
