@@ -4,9 +4,13 @@ import { z } from "zod";
 import { AppError } from "../errors.ts";
 import { holdsZero } from "../text.ts";
 
+/** The largest number a revision can be in the database. */
+export const MAX_REVISION = 2_147_483_647;
+
 /** Continues a list. Every list that is cut off takes it. */
 export const before = z
   .string()
+  .min(1)
   .max(64)
   .optional()
   .describe("The id of the last one you have. The next ones follow.");

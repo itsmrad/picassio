@@ -71,12 +71,15 @@ export async function ask<T>(question: Question<T>, repairs = 1): Promise<Answer
         providerOptions: { anthropic: { effort: question.effort } },
       });
     } catch (error) {
-      // Without money for a repair, the answer that was paid for is still worth keeping.
-      if (best && appErrorIn(error)?.status === 402) return { ...best, tries };
+      // Whatever stops a repair, the answer that was paid for is worth keeping.
+      const over = signal.aborted || appErrorIn(error)?.code === "stopped";
+      if (best && !over) return { ...best, tries };
       throw error;
     }
-    if (answer.finishReason === "content-filter")
+    if (answer.finishReason === "content-filter") {
+      if (best) return { ...best, tries };
       throw new AppError(422, "declined", "The model declined this request. Change the brief.");
+    }
     const { value, problems } =
       answer.finishReason === "length"
         ? { value: null, problems: ["The answer was cut off. Write a shorter one."] }

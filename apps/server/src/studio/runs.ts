@@ -220,7 +220,7 @@ export class Runs {
   }
 
   /** Newest first. */
-  list(ownerId: string, projectId: string, before?: string) {
+  async list(ownerId: string, projectId: string, before?: string) {
     return this.db
       .select({
         id: runs.id,
@@ -235,7 +235,7 @@ export class Runs {
         and(
           eq(runs.ownerId, ownerId),
           eq(runs.projectId, projectId),
-          olderThan(runs, ownerId, before),
+          await olderThan(this.db, runs, ownerId, before),
         ),
       )
       .orderBy(desc(runs.createdAt), desc(runs.id))
@@ -254,6 +254,9 @@ export class Runs {
         .update(runTasks)
         .set({ status: "pending", jobId: null })
         .where(and(eq(runTasks.runId, runId), eq(runTasks.status, "started")));
+      // Here too, so that no step goes on paying if this server dies before it stops them below.
+      if (stopped.length)
+        await tx.update(jobRows).set({ cancelRequested: true }).where(inArray(jobRows.id, stopped));
       return {
         patch: {
           status: "cancelled",
