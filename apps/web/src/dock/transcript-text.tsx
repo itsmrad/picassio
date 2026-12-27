@@ -118,8 +118,8 @@ export function TranscriptText(props: Props) {
         className="flex-1 cursor-text select-none px-4 py-2 leading-relaxed -outline-offset-2"
         onKeyDown={onKeyDown}
         onMouseDown={(event) => {
-          if (!event.shiftKey) return;
-          // The browser would select the text of the page up to here.
+          if (event.target instanceof HTMLInputElement) return;
+          // The browser would focus the word, and select the text of the page with Shift.
           event.preventDefault();
           list.current?.focus();
         }}
