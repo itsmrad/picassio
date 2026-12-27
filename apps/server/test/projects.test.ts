@@ -288,6 +288,42 @@ test("removes, restores, and duplicates projects", async () => {
   expect((await ana("GET", `/api/projects/${id}`)).status).toBe(200);
 });
 
+test("the list shows the first picture of each project", async () => {
+  const id = await newProject();
+  const cover = async () =>
+    (await ana("GET", "/api/projects")).body.find((p: { id: string }) => p.id === id).coverAssetId;
+  const picture = (name: string, startMs: number) => [
+    {
+      type: "asset.add",
+      asset: {
+        id: name,
+        kind: "image",
+        name,
+        durationMs: null,
+        width: 10,
+        height: 10,
+        hasAudio: false,
+      },
+    },
+    {
+      type: "clip.add",
+      trackId: "trk_overlay",
+      clip: { id: `clp_${name}`, type: "image", assetId: name, startMs, durationMs: 1000 },
+    },
+  ];
+  await commit(id, [text("clp_title", 0)]);
+  expect(await cover()).toBeNull();
+  await commit(id, picture("ast_late", 5000));
+  await commit(id, picture("ast_early", 2000));
+  expect(await cover()).toBe("ast_early");
+  await commit(id, [{ type: "clip.remove", clipIds: ["clp_ast_early"] }]);
+  expect(await cover()).toBe("ast_late");
+});
+
+test("says what the server offers before signing in", async () => {
+  expect((await server.anonymous("GET", "/api/setup")).body).toEqual({ google: false });
+});
+
 test("a project saved before a setting existed opens with its default, and can change it", async () => {
   const id = await newProject();
   await commit(id, [text("clp_a", 0)]);
@@ -337,4 +373,17 @@ test("answers are compressed for whoever asks, except events and media", async (
   await assets.update(asset.id, { status: "ready", files: { original: "a.mp4" } });
   const file = await get(`/api/assets/${asset.id}/files/original`);
   expect([file.status, file.headers.get("content-encoding")]).toEqual([200, null]);
+});
+
+test("a page that saw no event yet still gets the first one after a reconnect", async () => {
+  const eva = await server.signUp("eva");
+  const { id } = (await eva("POST", "/api/projects", { name: "Lost" })).body;
+  await eva("PATCH", `/api/projects/${id}`, { name: "Found" });
+  const stream = await server.app.request(`/api/events?projectId=${id}`, {
+    headers: { cookie: eva.cookie, "last-event-id": "0" },
+  });
+  const reader = stream.body!.getReader();
+  const { value } = await reader.read();
+  await reader.cancel();
+  expect(new TextDecoder().decode(value)).toContain("event: project.renamed");
 });

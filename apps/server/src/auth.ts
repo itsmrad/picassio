@@ -59,7 +59,7 @@ export function createAuth(
     account: { accountLinking: { disableImplicitLinking: true } },
     verification: { storeIdentifier: "hashed" },
     socialProviders: clientId && clientSecret ? { google: { clientId, clientSecret } } : {},
-    // Without a copy in the cookie, which would keep working after a session has ended.
+    // No cookie cache: it would keep a session that was signed out working for minutes.
     session: { expiresIn: 30 * 24 * 3600 },
     rateLimit: {
       enabled: config.NODE_ENV === "production",

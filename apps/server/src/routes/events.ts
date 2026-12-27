@@ -25,7 +25,6 @@ export const eventRoutes = ({ access, auth, events, projects }: Services) =>
       const userId = c.get("userId");
       const grant = c.get("grant");
       const bearer = c.req.header("authorization") ?? "";
-      const { headers } = c.req.raw;
       const { projectId, after } = c.req.valid("query");
       if (projectId) await projects.get(projectId, userId);
       const header = c.req.header("last-event-id") ?? "";
@@ -76,11 +75,10 @@ export const eventRoutes = ({ access, auth, events, projects }: Services) =>
           }
 
           while (open && !(grant?.expiresAt && grant.expiresAt <= new Date())) {
-            // A session can end, and the message that a key was revoked can get lost.
+            // Sessions end without a message, and the one that a key was revoked may get lost.
             if (Date.now() - checked >= HEARTBEAT_MS) {
               if (grant) await access.verify(bearer);
-              else if (!(await auth.api.getSession({ headers, query: { disableRefresh: true } })))
-                break;
+              else if (!(await auth.api.getSession({ headers: c.req.raw.headers }))) break;
               checked = Date.now();
             }
             const event = queue.shift();

@@ -1,6 +1,7 @@
+import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { useUnsaved } from "../editor/unsaved.ts";
-import { auth } from "../lib/api.ts";
+import { api, auth, read } from "../lib/api.ts";
 import { Button } from "../ui/button.tsx";
 import { Dialog } from "../ui/dialog.tsx";
 import { Field } from "../ui/field.tsx";
@@ -49,6 +50,8 @@ function SignInForm({ again }: { again?: string }) {
     return code === "account_not_linked" ? explain({ code, status: 401 }) : null;
   });
 
+  const setup = useQuery({ queryKey: ["setup"], queryFn: () => read(api.setup.$get()) });
+
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (!/^\S+@\S+\.\S+$/.test(email)) {
@@ -71,6 +74,16 @@ function SignInForm({ again }: { again?: string }) {
       setError(explain({ status: 0 }));
     }
     setBusy(false);
+  };
+
+  const withGoogle = async () => {
+    const { data } = await auth.signIn.social({
+      provider: "google",
+      callbackURL: window.location.href,
+      disableRedirect: !!again,
+    });
+    // In a tab of its own, because leaving this page would lose the edits.
+    if (again && data?.url) window.open(data.url);
   };
 
   return (
@@ -120,6 +133,11 @@ function SignInForm({ again }: { again?: string }) {
       <Button type="submit" look="primary" size="lg" busy={busy}>
         {isNew ? "Create account" : "Sign in"}
       </Button>
+      {setup.data?.google && (
+        <Button size="lg" onClick={withGoogle}>
+          Continue with Google
+        </Button>
+      )}
       {!again && (
         <p className="text-text-2">
           {isNew ? "Already have an account?" : "New here?"}{" "}
