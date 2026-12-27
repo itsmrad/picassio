@@ -70,9 +70,16 @@ test("another account in another tab does not take the edits away", async ({ pag
     headers: { origin: new URL(page.url()).origin },
   });
   expect(joined.ok()).toBe(true);
+  let saves = 0;
+  page.on("request", (request) => {
+    if (request.url().endsWith("/commits")) saves++;
+  });
   await addTitle(page, "Kept");
   const dialog = page.getByRole("dialog", { name: "Sign in again" });
   await expect(dialog.getByLabel("Email")).toHaveValue(email);
+  // Each try waits longer than the one before: after 0, 0.5, 1.5, and 3.5 seconds.
+  await page.waitForTimeout(3000);
+  expect(saves).toBeLessThanOrEqual(5);
   await dialog.getByLabel("Password").fill(PASSWORD);
   await dialog.getByRole("button", { name: "Sign in" }).click();
   await expect(dialog).toBeHidden();
