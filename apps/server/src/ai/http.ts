@@ -35,8 +35,17 @@ const REFUSED =
   /content_policy|content.filter|moderation|safety|nsfw|prohibited|terms.of.(use|service)/i;
 const BAD_KEY = /invalid_api_key|API_KEY_INVALID|authentication|authorization_error/i;
 
-/** Turns a provider's own error into one a person can act on. */
-export function providerError(provider: ProviderId, status: number, body: string): ProviderError {
+/**
+ * Turns a provider's own error into one a person can act on. Some providers repeat the key in
+ * their error, so it is taken out first.
+ */
+export function providerError(
+  provider: ProviderId,
+  status: number,
+  answer: string,
+  key: string,
+): ProviderError {
+  const body = key.length < 8 ? answer : answer.replaceAll(key, "[key]");
   const { label } = PROVIDERS[provider];
   if (status === 402 || NO_CREDIT.test(body)) {
     return PLAN.test(body)
@@ -46,6 +55,8 @@ export function providerError(provider: ProviderId, status: number, body: string
           `Your ${label} balance is empty. Add credit at ${label}, then try again.`,
         );
   }
+  // Some answer 403 to refused content. That is not a problem with the key.
+  if (status === 403 && REFUSED.test(body)) return refusal(label);
   if (status === 401 || status === 403 || BAD_KEY.test(body)) {
     if (PLAN.test(body)) return planError(label);
     return new ProviderError("bad_key", `${label} did not accept the key. Check it in Settings.`);
@@ -53,9 +64,7 @@ export function providerError(provider: ProviderId, status: number, body: string
   if (status === 429) {
     return new ProviderError("rate_limit", `${label} is busy. Try again in a minute.`);
   }
-  if (REFUSED.test(body)) {
-    return new ProviderError("refused", `${label} refused this content. Change the prompt.`);
-  }
+  if (REFUSED.test(body)) return refusal(label);
   if (status >= 400 && status < 500) {
     return new ProviderError("invalid", `${label} could not use this request. ${detail(body)}`);
   }
@@ -64,6 +73,12 @@ export function providerError(provider: ProviderId, status: number, body: string
   return new ProviderError("unavailable", message, status === 504);
 }
 
+/** True when a failed call cannot have been charged. An unknown error may have been. */
+export const wasFree = (error: unknown) =>
+  error instanceof AppError && !(error instanceof ProviderError && error.maybeCharged);
+
+const refusal = (label: string) =>
+  new ProviderError("refused", `${label} refused this content. Change the prompt.`);
 const planError = (label: string) =>
   new ProviderError("plan", `Your ${label} plan or key does not include this.`);
 
@@ -103,6 +118,8 @@ export async function callProvider(
     try {
       response = await fetch(url, {
         ...rest,
+        // The key must not travel to wherever a redirect points.
+        redirect: "error",
         signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       });
     } catch (error) {
@@ -116,8 +133,16 @@ export async function callProvider(
       );
     }
     if (response.ok) return response;
-    const error = providerError(provider, response.status, await response.text());
-    const busy = error.reason === "rate_limit" || response.status === 503;
+    const error = providerError(
+      provider,
+      response.status,
+      await response.text(),
+      keyIn(new Headers(rest.headers)),
+    );
+    // Only 429 says for certain that a request was not taken. Asking for news is always safe.
+    const busy =
+      error.reason === "rate_limit" ||
+      (response.status === 503 && (rest.method ?? "GET") === "GET");
     const wait = retryAfter(response) ?? 1000 * 2 ** attempt;
     if (!busy || attempt >= 4 || wait > LONGEST_WAIT_MS) throw error;
     // Stopped while waiting: this error says that nothing was taken, and so nothing charged.
@@ -126,6 +151,13 @@ export async function callProvider(
     });
   }
 }
+
+/** Every provider takes its key in a header with one of these names. */
+const keyIn = (headers: Headers) =>
+  [...headers]
+    .find(([name]) => /key|authorization/.test(name))?.[1]
+    .split(" ")
+    .at(-1) ?? "";
 
 function retryAfter({ headers }: Response): number | undefined {
   const ms = Number(headers.get("retry-after-ms"));

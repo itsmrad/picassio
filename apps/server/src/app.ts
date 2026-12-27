@@ -128,6 +128,7 @@ export function createApp(services: Services) {
     // From the address, because the limits ask before the route has read its parameters.
     const { type } = await jobs.get(c.req.path.split("/")[3]!, c.get("userId"));
     if (type === TURN_JOB) return ["edit", "generate"];
+    if (type.startsWith("asset.transcribe")) return ["generate"];
     if (/^(asset|smart)\./.test(type)) return ["edit"];
     return [type.startsWith("export") ? "export" : "generate"];
   };
