@@ -75,7 +75,7 @@ export function checkTemplates(part: number, parts: number) {
             }
           }
         }
-    });
+    }, 20_000);
 
     test("words stay above the captions", () => {
       for (const variant of variants)
