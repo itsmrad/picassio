@@ -7,6 +7,8 @@ import { type MediaInfo, readProbe } from "./info.ts";
 /** What a person may upload. Playlists, which could name other files, are not here. */
 const UPLOAD_FORMATS =
   "mov,mp4,m4a,matroska,webm,mp3,aac,wav,ogg,flac,gif,image2,jpeg_pipe,jpeg_mpf,png_pipe,webp_pipe,webp_anim";
+/** A tiny file can claim a huge picture. Decoders refuse anything larger than this. */
+const MAX_PIXELS = 120_000_000;
 const MINUTE = 60_000;
 
 export class FfmpegError extends Error {
@@ -53,11 +55,13 @@ export class Ffmpeg {
 
   async probe(path: string, options: { signal?: AbortSignal } = {}): Promise<MediaInfo> {
     const read = async (...entries: string[]) => {
-      const { stdout } = await start(
+      const { stdout, log } = await start(
         this.ffprobe,
         ["-v", "level+error", ...guardInputs(["-of", "json", ...entries, "-i", path])],
         { ...options, timeoutMs: MINUTE },
       );
+      // Not an error to ffprobe, which then reports a picture without a size.
+      if (log.includes("Invalid image size")) throw new FfmpegError("Invalid image size");
       return JSON.parse(stdout.toString());
     };
     const file = await read("-show_format", "-show_streams");
@@ -209,7 +213,14 @@ export function guardInputs(args: string[]): string[] {
     if (arg !== "-i") return [arg];
     const formats = ours ? [] : ["-format_whitelist", UPLOAD_FORMATS];
     ours = false;
-    return ["-protocol_whitelist", "file,pipe", ...formats, "-i"];
+    return [
+      "-protocol_whitelist",
+      "file,pipe",
+      "-max_pixels",
+      String(MAX_PIXELS),
+      ...formats,
+      "-i",
+    ];
   });
 }
 

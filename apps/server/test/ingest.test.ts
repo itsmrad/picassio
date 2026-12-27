@@ -1,6 +1,14 @@
-import { copyFileSync, existsSync, readdirSync, truncateSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  readdirSync,
+  readFileSync,
+  truncateSync,
+  writeFileSync,
+} from "node:fs";
 import { mkdtemp, stat } from "node:fs/promises";
 import { join } from "node:path";
+import { crc32 } from "node:zlib";
 import { PEAKS_PER_SECOND, stripLayout } from "@picassio/core";
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, expect, test } from "vitest";
@@ -235,8 +243,19 @@ test("files that cannot work say so", async () => {
   const empty = join(dir, "blank.png");
   writeFileSync(empty, Buffer.alloc(3000));
 
+  const svg = join(dir, "drawing.png");
+  writeFileSync(svg, '<svg xmlns="http://www.w3.org/2000/svg"><image href="/etc/passwd"/></svg>');
+  // A few bytes that claim 900 megapixels.
+  const bomb = join(dir, "bomb.png");
+  const still = readFileSync(await make("small.png", "V", "-frames:v", "1"));
+  still.writeUInt32BE(30_000, 16);
+  still.writeUInt32BE(30_000, 20);
+  still.writeUInt32BE(crc32(still.subarray(12, 29)), 29);
+  writeFileSync(bomb, still);
+
   expect((await ingest(cut, "video/mp4")).error).toMatch(/damaged or incomplete/);
-  for (const path of [text, playlist, hls, empty]) {
+  expect((await ingest(bomb, "image/png", "image")).error).toMatch(/over 120 megapixels/);
+  for (const path of [text, playlist, hls, svg, empty]) {
     const asset = await ingest(path, "video/mp4");
     expect([asset.status, asset.files]).toEqual(["failed", {}]);
     expect(asset.error).toMatch(/not a video, picture, or sound file/);
