@@ -104,6 +104,7 @@ export class ProjectSync {
         this.revision = change.revision;
       }
       this.show();
+      if (!this.waiting.length) this.handlers.onStatus("saved");
     });
 
   close() {

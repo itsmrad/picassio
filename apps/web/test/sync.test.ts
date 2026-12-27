@@ -75,6 +75,24 @@ test("keeps edits while offline and saves them later", async () => {
   expect(ids(server.doc())).toEqual(["a"]);
 });
 
+test("says saved again once it has caught up after a lost connection", async () => {
+  const server = fakeServer();
+  const { changes } = server.remote;
+  let lost = true;
+  server.remote.changes = async (after) => {
+    if (lost) throw Object.assign(new Error("Offline"), { status: 0 });
+    return changes(after);
+  };
+  const editor = createEditor(server.start, server.remote);
+  const revision = server.agent([text("agent", 0)]);
+  const caughtUp = editor.getState().catchUp(revision);
+  await vi.waitFor(() => expect(editor.getState().status).toBe("offline"));
+  lost = false;
+  await caughtUp;
+  expect(editor.getState().status).toBe("saved");
+  expect(ids(editor.getState().doc)).toEqual(["agent"]);
+});
+
 test("an agent's edit merges with edits on their way", async () => {
   const server = fakeServer();
   const editor = createEditor(server.start, server.remote);
