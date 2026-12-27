@@ -69,11 +69,18 @@ const playsOn = (a: SourcedClip, b: SourcedClip) =>
 export const hasSound = (doc: ProjectDoc) => stretches(doc).length > 0;
 
 /**
- * How late the pitch-keeping filter plays things, in milliseconds of output. Measured with tone
- * bursts at speeds from 0.25 to 8; what remains is under 5 ms.
+ * Changes the speed and keeps the pitch. `rubberband` makes held notes waver by up to 5 dB. One step can at most double or halve the speed without losing sound.
  */
-const stretchDelayMs = (speed: number) =>
-  speed > 1 ? 22 * (1 - 1 / speed) : -17 * Math.sqrt(1 / speed - 1);
+function changeSpeed(speed: number): string[] {
+  const steps = Math.ceil(Math.abs(Math.log2(speed)));
+  return Array(steps).fill(`atempo=${speed ** (1 / steps)}`);
+}
+
+/**
+ * How early `changeSpeed` plays things, in milliseconds of output. Measured with tones and noise at
+ * speeds from 0.25 to 8. What remains is about 10 ms, and up to 15 ms at a quarter of the speed.
+ */
+const earlyMs = (speed: number) => (speed > 1 ? 8 : 16 / speed - 8);
 
 /** One stretch being read. Always gives the number of samples asked for. */
 class Reader {
@@ -96,7 +103,7 @@ class Reader {
     // The pitch-keeping filter needs a moment to settle too, so it starts early. What it makes of
     // that time is dropped, together with its delay.
     const lead = speed === 1 ? 0 : Math.min(LEAD, sourceAt(this.at) / speed);
-    const extra = speed === 1 ? 0 : Math.round(lead + stretchDelayMs(speed) * PER_MS);
+    const extra = speed === 1 ? 0 : Math.round(lead - earlyMs(speed) * PER_MS);
     this.silence = Math.max(0, -extra);
     const start = Math.round(sourceAt(this.at) - lead * speed);
     const last = Math.round(sourceAt(stretch.end) + (speed === 1 ? STEP : LEAD * speed));
@@ -108,9 +115,7 @@ class Reader {
       // Sound that begins later in the file than asked for stays late.
       `aresample=async=1:first_pts=${start}`,
       "asetpts=PTS-STARTPTS",
-      ...(speed === 1
-        ? []
-        : [`rubberband=tempo=${speed}`, `atrim=start_sample=${Math.max(0, extra)}`]),
+      ...(speed === 1 ? [] : [...changeSpeed(speed), `atrim=start_sample=${Math.max(0, extra)}`]),
       // FFmpeg would play a single channel more quietly on two.
       ...(channels === 1 ? ["pan=stereo|c0=c0|c1=c0"] : []),
     ];

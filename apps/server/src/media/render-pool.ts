@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { availableParallelism, freemem } from "node:os";
 import { Worker } from "node:worker_threads";
+import { isHuge } from "./export-settings.ts";
 import { FfmpegError } from "./ffmpeg.ts";
 import type { Size } from "./picture.ts";
 import type { FromWorker, Part, RenderWork } from "./render-worker.ts";
@@ -8,13 +9,19 @@ import type { FromWorker, Part, RenderWork } from "./render-worker.ts";
 /** Each thread also keeps a decoder and an encoder busy, so there are fewer threads than cores. */
 export const mostThreads = () => Math.min(6, Math.max(1, Math.floor(availableParallelism() / 3)));
 
-/** Measured, with its decoder and encoder: 0.7 GB for a thread at 1080p, and 2.3 GB at 4K. */
+/** Measured, with its decoder and encoder: 0.7 GB for a thread at 1080p, 2.3 GB at 4K, 4.3 GB at 8K. */
 const THREAD_BYTES = 200_000_000;
-const PIXEL_BYTES = 250;
+const pixelBytes = (size: Size) => (isHuge(size) ? 125 : 250);
+
+export class NoMemory extends Error {
+  override message =
+    "The server has too little free memory for a video this large. Try again later, or choose a smaller size.";
+}
 
 /** Large frames get fewer threads, so that an export takes at most half of the free memory. */
-export function renderThreads({ width, height }: Size, free = freeMemory()): number {
-  const each = THREAD_BYTES + PIXEL_BYTES * width * height;
+export function renderThreads(size: Size, free = freeMemory()): number {
+  const each = THREAD_BYTES + pixelBytes(size) * size.width * size.height;
+  if (free < each) throw new NoMemory();
   return Math.max(1, Math.min(mostThreads(), Math.floor(free / 2 / each)));
 }
 

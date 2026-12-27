@@ -236,6 +236,30 @@ test("a see-through background shows the same in every frame", async () => {
   expect(await corner({ format: "png", startMs: 1500 })).toEqual([255, 0, 0, 128]);
 }, 60_000);
 
+test("a held note stays even when it is played faster or slower", async () => {
+  const note = ["-f", "lavfi", "-i", "sine=f=110:r=48000:d=12"];
+  const assetId = await importFile("note.wav", "audio/wav", note);
+  const clips = [0.5, 1.5, 3].map((speed, i) => ({
+    ...{ type: "audio" as const, assetId, startMs: i * 2000, durationMs: 2000, inMs: 1000, speed },
+  }));
+  const id = await project([{ role: "music", kind: "audio", clips }]);
+  const { path } = await exported(id, { format: "wav" });
+  const { stdout } = await server.services.ffmpeg.run([
+    ...["-i", path, "-ac", "1", "-ar", "48000", "-f", "f32le", "pipe:1"],
+  ]);
+  // Four waves at a time, away from the cuts.
+  const size = Math.round((4 * 48_000) / 110);
+  const levels: number[] = [];
+  for (let at = 0; at + size <= stdout.length / 4; at += size) {
+    const ms = (at / 48) % 2000;
+    if (ms < 50 || ms > 1900) continue;
+    let power = 0;
+    for (let i = at; i < at + size; i++) power += stdout.readFloatLE(i * 4) ** 2;
+    levels.push(10 * Math.log10(power / size));
+  }
+  expect(Math.max(...levels) - Math.min(...levels)).toBeLessThan(1);
+}, 60_000);
+
 test("knows about how much room an export takes", async () => {
   const id = await project([cuts(film)], { width: 480, height: 270 });
   const { doc } = await server.services.projects.get(id, ana.userId);
@@ -251,7 +275,8 @@ test("large frames get fewer threads when memory is short", () => {
   ];
   expect(renderThreads(hd, 64e9)).toBe(mostThreads());
   expect(renderThreads(large, 8e9)).toBe(1);
-  expect(renderThreads(hd, 1e6)).toBe(1);
+  expect(renderThreads(hd, 1e9)).toBe(1);
+  expect(() => renderThreads(large, 4e9)).toThrow("too little free memory");
 });
 
 test("see-through videos stay see-through, from import to export", async () => {

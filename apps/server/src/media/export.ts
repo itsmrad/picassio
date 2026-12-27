@@ -21,7 +21,7 @@ import {
 import { FfmpegError, type Loudness, TO_JPEG } from "./ffmpeg.ts";
 import { finishSound, hasSound, mixSound, type SourceFile } from "./mix.ts";
 import { normalise, shrink } from "./picture.ts";
-import { mostThreads, renderParts, renderThreads } from "./render-pool.ts";
+import { mostThreads, NoMemory, renderParts, renderThreads } from "./render-pool.ts";
 import type { Part } from "./render-worker.ts";
 
 const HOUR = 3600_000;
@@ -172,7 +172,7 @@ export async function runExport(services: Services, context: JobContext) {
     await rm(work, { recursive: true, force: true });
     return { assetId: asset.id, revision };
   } catch (error) {
-    if (signal.aborted || error instanceof PermanentError) throw error;
+    if (signal.aborted || error instanceof PermanentError || error instanceof NoMemory) throw error;
     // The project changed state, not the machine: trying again cannot help.
     if (error instanceof AppError) throw new PermanentError(error.message);
     if (/No space left/i.test(String(error))) {
@@ -310,7 +310,7 @@ async function renderFile({ signal: jobSignal, progress }: JobContext, input: Re
     report();
     const threads = renderThreads(size);
     const perThread = Math.ceil(availableParallelism() / mostThreads());
-    const encoder = pictureEncoder(settings, fps, perThread);
+    const encoder = pictureEncoder(settings, plan, perThread);
     await renderParts({ ...renderWork, encoder }, missing, {
       ...{ signal, threads },
       onFrames: (count) => {
