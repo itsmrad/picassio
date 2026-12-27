@@ -24,6 +24,7 @@ async function start() {
   await expect.poll(up, { timeout: 20_000 }).toBe(true);
 }
 async function stop() {
+  if (server.exitCode !== null || server.signalCode) return;
   const gone = once(server, "exit");
   server.kill();
   await gone;
@@ -43,7 +44,7 @@ test("an open project catches up after the server restarts", async ({ browser })
 
     await name.fill("Lost");
     await name.press("Enter");
-    await expect(page.getByText("Can't reach the server")).toBeVisible();
+    await expect(page.getByText("Can't reach the server").first()).toBeVisible();
     await expect(name).toHaveValue("Untitled project");
 
     await start();

@@ -73,7 +73,7 @@ test("the next account in the same tab does not see the last one's projects", as
   await expect(page.getByText("Untitled project")).toBeHidden();
   await page.unroute("**/api/projects");
   await page.getByRole("button", { name: "Try again" }).click();
-  await expect(page.getByText("No projects yet")).toBeVisible();
+  await expect(page.getByText("Make your first video")).toBeVisible();
 });
 
 test("signing in says what went wrong, and keeps what was typed", async ({ page }) => {
@@ -94,7 +94,7 @@ test("signing in says what went wrong, and keeps what was typed", async ({ page 
 
 test("a new project is in the list after the browser's Back button", async ({ page }) => {
   await signUp(page);
-  await expect(page.getByText("No projects yet")).toBeVisible();
+  await expect(page.getByText("Make your first video")).toBeVisible();
   await newProject(page);
   await page.goBack();
   await expect(page.getByRole("link", { name: "Untitled project" })).toBeVisible();
@@ -104,6 +104,7 @@ test("an editor that did not load opens on the second try", async ({ page }) => 
   await signUp(page);
   await page.route("**/assets/editor-*.js", (route) => route.abort());
   await page.getByRole("button", { name: "New project" }).click();
+  await page.getByRole("menuitem", { name: "Vertical, 9:16" }).click();
   await expect(page.getByText("This part did not load")).toBeVisible();
   await page.unroute("**/assets/editor-*.js");
   await page.getByRole("button", { name: "Try again" }).click();
