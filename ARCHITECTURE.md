@@ -42,6 +42,23 @@ Slow work is a row in `jobs`. `Jobs.handle(type, handler)` registers a handler; 
 row with `for update skip locked`, holds it with a lease, and renews the lease while it runs. If the
 worker dies, another takes over when the lease ends. Handlers must therefore be safe to run twice.
 
+Jobs are `heavy` (they use this machine, `WORKER_CONCURRENCY` at a time) or `light` (they mostly wait
+for a provider, 16 at a time).
+
+## Runs
+
+A run (`apps/server/src/studio/runs.ts`) is a graph of tasks that together make a video. Each started
+task is one job, so retries and crash recovery come from the queue. `Runs.change` is the only way a
+run changes: it locks the run's row, makes the edit, starts what is ready, and publishes a `run` event.
+
+- A task's result is saved with the task. A finished task may add more tasks.
+- `runs.plan` holds the script and scenes. A run can stop at `review` so the person can edit it.
+- Pass `ctx.spend(purpose)` to every paid call. At the budget the run becomes `paused`, not failed.
+- `resume` continues after a review, a pause, a failure, or a cancellation. `redo` repeats chosen
+  tasks and what used their results, and keeps everything else.
+- A handler can run twice if its worker dies, so it must not change a project or pay twice for the
+  same media without checking first.
+
 ## Events
 
 `Events.publish` stores an event and tells every server process with Postgres `notify`. Browsers read

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { newId } from "@picassio/core";
 import { and, desc, eq, sql } from "drizzle-orm";
 import type { Logger } from "pino";
-import type { Database } from "../db/client.ts";
+import type { Database, Db, Tx } from "../db/client.ts";
 import { jobs } from "../db/schema.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { Events } from "../events.ts";
@@ -17,6 +17,9 @@ export interface JobContext {
   progress(fraction: number, message?: string): void;
 }
 export type JobHandler = (ctx: JobContext) => Promise<Record<string, unknown> | undefined>;
+
+/** `heavy` work uses this machine: video, local speech. `light` work mostly waits for a provider. */
+export type Load = "heavy" | "light";
 
 export interface EnqueueInput {
   type: string;
@@ -41,11 +44,13 @@ export class Jobs {
   private readonly database: Database;
   private readonly events: Events;
   private readonly log: Logger;
-  private readonly handlers = new Map<string, JobHandler>();
+  private readonly handlers = new Map<string, { handler: JobHandler; load: Load }>();
   private readonly running = new Map<string, AbortController>();
   private readonly workerId = randomUUID();
   private stopped = false;
   private readonly idle = new Set<() => void>();
+  /** Counts wake-ups, so that one arriving while a loop looks for work is not lost. */
+  private wakes = 0;
 
   constructor(database: Database, events: Events, log: Logger) {
     this.database = database;
@@ -57,22 +62,23 @@ export class Jobs {
     return this.database.db;
   }
 
-  handle(type: string, handler: JobHandler) {
-    this.handlers.set(type, handler);
+  handle(type: string, handler: JobHandler, load: Load = "heavy") {
+    this.handlers.set(type, { handler, load });
   }
 
-  async enqueue(input: EnqueueInput): Promise<Job> {
-    const [created] = await this.db
+  /** Inside a transaction, the job exists only if the transaction commits. */
+  async enqueue(input: EnqueueInput, tx: Db | Tx = this.db): Promise<Job> {
+    const [created] = await tx
       .insert(jobs)
       .values({ id: newId("tsk"), ...input })
       .onConflictDoNothing()
       .returning();
     if (created) {
-      await this.announce(created);
-      await this.database.notify(CHANNEL, "new");
+      await this.announce(created, tx);
+      await tx.execute(sql`select pg_notify(${CHANNEL}, 'new')`);
       return created;
     }
-    const [existing] = await this.db
+    const [existing] = await tx
       .select()
       .from(jobs)
       .where(and(eq(jobs.ownerId, input.ownerId), eq(jobs.idempotencyKey, input.idempotencyKey!)));
@@ -144,23 +150,27 @@ export class Jobs {
     return job;
   }
 
-  private announce(job: Job) {
+  private announce(job: Job, tx?: Db | Tx) {
     const { id, type, status, progress, message, error, result } = job;
-    return this.events.publish({
-      ownerId: job.ownerId,
-      projectId: job.projectId,
-      type: "job",
-      data: { id, type, status, progress, message, error, result },
-    });
+    return this.events.publish(
+      {
+        ownerId: job.ownerId,
+        projectId: job.projectId,
+        type: "job",
+        data: { id, type, status, progress, message, error, result },
+      },
+      tx,
+    );
   }
 
-  /** Runs jobs until `stop`. Handlers must be registered first. */
-  async start(concurrency: number) {
+  /** Runs jobs until `stop`: at most `heavy` that use this machine, and `light` that wait. */
+  async start(heavy: number, light = 16) {
     await this.database.listen(CHANNEL, (message) => {
       if (message.startsWith("cancel:")) this.running.get(message.slice(7))?.abort("cancelled");
       else this.wakeAll();
     });
-    for (let i = 0; i < concurrency; i++) void this.loop();
+    void this.loop("heavy", heavy);
+    void this.loop("light", light);
   }
 
   async stop() {
@@ -171,12 +181,23 @@ export class Jobs {
     while (this.running.size && Date.now() < deadline) await sleep(50);
   }
 
-  private async loop() {
+  private async loop(load: Load, limit: number) {
+    let busy = 0;
     while (!this.stopped) {
+      const seen = this.wakes;
       try {
-        const job = await this.claim();
-        if (job) await this.run(job);
-        else await this.pause();
+        const job = busy < limit ? await this.claim(load) : null;
+        if (!job) {
+          if (seen === this.wakes) await this.pause();
+          continue;
+        }
+        busy++;
+        void this.run(job)
+          .catch((error) => this.log.error({ err: error, job: job.id }, "could not save job"))
+          .finally(() => {
+            busy--;
+            this.wakeAll();
+          });
       } catch (error) {
         this.log.error({ err: error }, "job loop error");
         await sleep(POLL_MS);
@@ -185,6 +206,7 @@ export class Jobs {
   }
 
   private wakeAll() {
+    this.wakes++;
     for (const wake of this.idle) wake();
   }
 
@@ -202,8 +224,8 @@ export class Jobs {
   }
 
   /** Takes the next job that is due, or one whose worker stopped renewing its lease. */
-  private async claim(): Promise<Job | null> {
-    const types = [...this.handlers.keys()];
+  private async claim(load: Load): Promise<Job | null> {
+    const types = [...this.handlers].filter(([, h]) => h.load === load).map(([type]) => type);
     if (!types.length) return null;
     const list = sql.join(
       types.map((t) => sql`${t}`),
@@ -278,7 +300,7 @@ export class Jobs {
 
     const started = Date.now();
     try {
-      const result = await this.handlers.get(job.type)!({
+      const result = await this.handlers.get(job.type)!.handler({
         job,
         signal: controller.signal,
         progress: (progress, message) => {

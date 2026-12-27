@@ -92,8 +92,8 @@ export class Spending {
     };
   }
 
-  async runTotal(runId: string) {
-    return total(this.database.db, eq(usage.runId, runId));
+  async runTotal(runId: string, db: Database["db"] | Tx = this.database.db) {
+    return total(db, eq(usage.runId, runId));
   }
 }
 

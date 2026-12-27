@@ -272,6 +272,70 @@ export const jobs = pgTable(
   ],
 );
 
+/** `review` waits for the person. `paused` stopped at a spending limit. Both can continue. */
+export type RunStatus = "active" | "review" | "paused" | "succeeded" | "failed" | "cancelled";
+
+/** One request to make a video. Its work is split into `runTasks`. */
+export const runs = pgTable(
+  "runs",
+  {
+    id: text("id").primaryKey(),
+    ownerId,
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    status: text("status").$type<RunStatus>().notNull().default("active"),
+    /** Why it stopped, or what the person should do next. */
+    message: text("message"),
+    input: jsonb("input").$type<Record<string, unknown>>().notNull(),
+    /** Script and scenes. The person can edit it between tasks, so it is not a task's output. */
+    plan: jsonb("plan").$type<Record<string, unknown>>(),
+    budgetUsd: numeric("budget_usd", { precision: 14, scale: 8, mode: "number" }).notNull(),
+    maxParallel: integer("max_parallel").notNull(),
+    /** Asking twice with the same key returns the first run. */
+    idempotencyKey: text("idempotency_key"),
+    createdAt,
+    updatedAt,
+    finishedAt: time("finished_at"),
+  },
+  (t) => [
+    index("runs_project").on(t.projectId, t.createdAt),
+    uniqueIndex("runs_idempotency").on(t.ownerId, t.idempotencyKey),
+  ],
+);
+
+export type RunTaskStatus = "pending" | "started" | "succeeded" | "failed";
+
+/** A step of a run. While `started`, its job in `jobs` does the work, retries, and crash recovery. */
+export const runTasks = pgTable(
+  "run_tasks",
+  {
+    runId: text("run_id")
+      .notNull()
+      .references(() => runs.id, { onDelete: "cascade" }),
+    /** Names the step within its run, such as `scene:s07`. */
+    key: text("key").notNull(),
+    kind: text("kind").notNull(),
+    title: text("title").notNull(),
+    position: integer("position").notNull(),
+    /** Keys of the tasks that must succeed first. */
+    needs: jsonb("needs").$type<string[]>().notNull(),
+    /** The task that added this one. Doing that one again removes this one. */
+    spawnedBy: text("spawned_by"),
+    input: jsonb("input").$type<Record<string, unknown>>().notNull(),
+    status: text("status").$type<RunTaskStatus>().notNull().default("pending"),
+    output: jsonb("output").$type<Record<string, unknown>>(),
+    error: text("error"),
+    jobId: text("job_id"),
+    startedAt: time("started_at"),
+    finishedAt: time("finished_at"),
+  },
+  (t) => [
+    primaryKey({ columns: [t.runId, t.key] }),
+    index("run_tasks_job").on(t.jobId).where(sql`${t.status} = 'started'`),
+  ],
+);
+
 /**
  * Money spent, or set aside, on AI providers. A call is written down with the most it can cost
  * before it is made, so that parallel calls cannot pass a limit together.
