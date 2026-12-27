@@ -4,7 +4,7 @@
  *   LIMIT_USD=1 ANTHROPIC_API_KEY=... node --import tsx scripts/bench-agent.ts claude-haiku-5-5
  * Prints one line per request, and writes every answer to the file named by OUT.
  */
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AssetRef, Op, type OpInput, type ProjectDoc, projectDurationMs } from "@picassio/core";
@@ -354,4 +354,5 @@ console.log(`${model}: ${rows.filter((r) => r.ok).length}/${rows.length}, $${sum
 if (process.env.OUT) writeFileSync(process.env.OUT, JSON.stringify(rows, null, 1));
 await services.jobs.stop();
 await database.close();
+rmSync(config.DATA_DIR, { recursive: true });
 process.exit(0);
