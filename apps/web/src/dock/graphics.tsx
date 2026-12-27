@@ -1,0 +1,104 @@
+import { snapToFrame } from "@picassio/core";
+import { type GraphicSpec, type GraphicTemplate, TEMPLATES, THEMES } from "@picassio/graphics";
+import { useMemo, useState } from "react";
+import { playback } from "../editor/playback.ts";
+import { useEditor, useEditorStore } from "../editor/store.ts";
+import { Select } from "../ui/select.tsx";
+import { goesOver, labelOf, startingContent, themeOf } from "./graphic-content.ts";
+import { GraphicPreview, settledMs } from "./graphic-preview.tsx";
+import { placeClip } from "./place.ts";
+
+export const THEME_OPTIONS = Object.values(THEMES).map((theme) => ({
+  value: theme.name,
+  label: labelOf(theme.name),
+  hint: theme.goodFor,
+}));
+
+/** Templates for titles, numbers, lists, and more, in the project's shape and theme. */
+export function Graphics({ onAdded }: { onAdded(): void }) {
+  const editor = useEditorStore();
+  const canvas = useEditor((s) => s.doc.canvas);
+  const [theme, setTheme] = useState(() => themeOf(editor.getState().doc));
+
+  const add = (template: GraphicTemplate, spec: GraphicSpec) => {
+    const { doc, commit, select } = editor.getState();
+    const captions = doc.tracks.some((t) => t.role === "captions" && t.clips.length > 0);
+    const durationMs = snapToFrame(template.idealMs(spec.content), doc.canvas);
+    const { ops, clipId } = placeClip(
+      doc,
+      { type: "graphic", name: template.title, durationMs, graphic: { ...spec, captions } },
+      goesOver(template.id) ? "overlay" : "main",
+      playback.getState().timeMs,
+    );
+    if (!commit(`Add ${template.title}`, ops)) return;
+    select([clipId]);
+    const added = ops.find((op) => op.type === "clip.add")!;
+    playback.getState().seek(snapToFrame(added.clip.startMs + settledMs(durationMs), doc.canvas));
+    onAdded();
+  };
+
+  return (
+    <div className="px-3 pt-1.5 pb-4">
+      <Select
+        label="Theme"
+        className="w-full"
+        value={typeof theme === "string" ? theme : null}
+        placeholder={typeof theme === "string" ? undefined : theme.name}
+        onChange={setTheme}
+        options={THEME_OPTIONS}
+      />
+      <ul
+        className={`mt-3 grid gap-x-2 gap-y-3 ${canvas.width < canvas.height ? "grid-cols-3" : "grid-cols-2"}`}
+      >
+        {Object.values(TEMPLATES).map((template) => (
+          <Card key={template.id} template={template} theme={theme} onAdd={add} />
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function Card({
+  template,
+  theme,
+  onAdd,
+}: {
+  template: GraphicTemplate;
+  theme: GraphicSpec["theme"];
+  onAdd(template: GraphicTemplate, spec: GraphicSpec): void;
+}) {
+  const canvas = useEditor((s) => s.doc.canvas);
+  const [playing, setPlaying] = useState(false);
+  const spec = useMemo<GraphicSpec>(
+    () => ({
+      template: template.id,
+      theme,
+      content: startingContent(template.id),
+    }),
+    [template, theme],
+  );
+  const play = { onStart: () => setPlaying(true), onStop: () => setPlaying(false) };
+  return (
+    <li className="min-w-0">
+      <button
+        type="button"
+        aria-label={`Add ${template.title}`}
+        title={template.useFor}
+        className="block w-full rounded-clip text-left hover:outline hover:outline-line-control"
+        onClick={() => onAdd(template, spec)}
+        onPointerEnter={play.onStart}
+        onPointerLeave={play.onStop}
+        onFocus={play.onStart}
+        onBlur={play.onStop}
+      >
+        <GraphicPreview
+          spec={spec}
+          durationMs={template.idealMs(spec.content)}
+          canvas={canvas}
+          playing={playing}
+        />
+      </button>
+      <p className="mt-1 truncate text-sm">{template.title}</p>
+    </li>
+  );
+}

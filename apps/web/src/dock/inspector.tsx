@@ -6,6 +6,8 @@ import { CaptionSections } from "./caption-sections.tsx";
 import { isAnimated } from "./clip-edits.ts";
 import { shared, useClipEdit } from "./fields.tsx";
 import { FrameSections } from "./frame-sections.tsx";
+import { GraphicSections } from "./graphic-sections.tsx";
+import { MissingLetters } from "./missing-letters.tsx";
 import { ProjectSettings } from "./project-settings.tsx";
 import { SoundSection } from "./sound-section.tsx";
 import { TextSections } from "./text-sections.tsx";
@@ -36,6 +38,7 @@ export function Inspector() {
   const framed = all(clips, isAnimated);
   const texts = all(clips, (c) => c.type === "text");
   const captions = all(clips, (c) => c.type === "caption");
+  const graphics = all(clips, (c) => c.type === "graphic");
   const sounding = all(clips, (c) => c.type === "video" || c.type === "audio")?.filter(
     (c) => doc.assets[c.assetId]?.hasAudio ?? true,
   );
@@ -49,12 +52,14 @@ export function Inspector() {
           {locked.name} is locked. Unlock it in the timeline to make changes.
         </p>
       )}
+      <MissingLetters doc={doc} clipIds={selection} className="px-4 pb-3" />
       <fieldset
         disabled={!!locked}
         className="min-w-0 disabled:pointer-events-none disabled:opacity-45"
       >
         {texts && <TextSections clips={texts} />}
         {captions && <CaptionSections clips={captions} track={found[0]!.track} />}
+        {graphics && <GraphicSections clips={graphics} />}
         <TimingSection clips={clips} />
         {framed && <FrameSections clips={framed} />}
         {sounding?.length === clips.length && <SoundSection clips={sounding} />}

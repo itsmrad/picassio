@@ -48,6 +48,7 @@
       "dependencies": {
         "@fontsource-variable/hanken-grotesk": "^6.0.1",
         "@picassio/core": "workspace:*",
+        "@picassio/graphics": "workspace:*",
         "@picassio/render": "workspace:*",
         "@tanstack/react-query": "^5.108.11",
         "better-auth": "^1.7.32",
@@ -59,6 +60,7 @@
         "react-dom": "^19.3.1",
         "react-resizable-panels": "^4.28.1",
         "wouter": "^3.13.0",
+        "zod": "^4.6.0",
         "zustand": "^5.1.1",
       },
       "devDependencies": {
