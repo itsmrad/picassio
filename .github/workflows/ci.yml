@@ -57,3 +57,31 @@ jobs:
       - run: test -x ~/.cache/picassio/bin/ffmpeg || scripts/install-ffmpeg
       - run: cd apps/web && npx playwright install --with-deps chromium-headless-shell
       - run: npm run e2e
+  guides: # Temporary: runs the Docker commands from the guides to capture real output.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          cat > run.py <<'PY'
+          import re, subprocess
+          blocks = lambda f: re.findall(r'```sh\n(.*?)```', open('docs/' + f).read(), re.S)
+          def run(title, script):
+              print('=====', title, flush=True)
+              subprocess.run(['bash', '-euxo', 'pipefail', '-c', script], check=True)
+          host, backup, update = blocks('self-hosting.md'), blocks('backup-and-restore.md'), blocks('updating.md')
+          api = 'curl -s -c jar http://localhost:8787/api/auth/sign-up/email -H "Origin: http://localhost:8787" -H "Content-Type: application/json" -d \'{"name":"Ana","email":"ana@example.com","password":"a long test password"}\' >/dev/null\n' \
+              'curl -s -b jar http://localhost:8787/api/projects -H "Origin: http://localhost:8787" -H "Content-Type: application/json" -d \'{"name":"Keep me"}\' >/dev/null\n' \
+              'docker compose exec -T worker sh -c "mkdir -p /data/files && echo hello > /data/files/marker"'
+          run('start', host[0])
+          run('check', host[1].replace(' --follow', ' --tail 3'))
+          run('workers', host[2])
+          run('data', api)
+          run('backup', backup[0] + 'ls -l picassio.dump picassio-media.tar picassio-settings.env')
+          run('remove', 'docker compose down --volumes')
+          run('restore', backup[1])
+          run('restored', 'sleep 5; curl -s -c jar http://localhost:8787/api/auth/sign-in/email -H "Origin: http://localhost:8787" -H "Content-Type: application/json" -d \'{"email":"ana@example.com","password":"a long test password"}\' >/dev/null\ncurl -s -b jar http://localhost:8787/api/projects; echo\ndocker compose exec -T worker cat /data/files/marker')
+          run('update', update[0].replace('git pull\n', ''))
+          PY
+          python3 run.py
+          docker compose ps
