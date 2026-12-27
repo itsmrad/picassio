@@ -186,6 +186,13 @@ function chooseVariant(template: GraphicTemplate, spec: GraphicSpec): string {
   return suitable[(spec.seed ?? 0) % suitable.length] ?? Object.keys(template.variants)[0]!;
 }
 
+/** Whether most letters are Arabic or Hebrew. */
+function readsRightToLeft(content: unknown): boolean {
+  const values = JSON.stringify(content).replace(/"\w+":/g, "");
+  const count = (letters: RegExp) => values.match(letters)?.length ?? 0;
+  return count(/[\p{Script=Arabic}\p{Script=Hebrew}]/gu) > count(/\p{L}/gu) / 2;
+}
+
 /** Holds stay alive: the camera moves in a little over the whole clip. */
 function push(s: Stage) {
   const zoom = 1 + (0.025 * s.realMs) / s.durationMs;
@@ -203,7 +210,7 @@ function drawInto(
   const template = TEMPLATES[spec.template];
   if (!template) return;
   const theme = resolveTheme(spec.theme);
-  const ground = spec.ground ?? (template.id === "lowerThird" ? "none" : "base");
+  const ground = spec.ground ?? template.ground ?? "base";
   const stage = new Stage({
     ctx,
     theme,
@@ -216,6 +223,7 @@ function drawInto(
     seed: spec.seed ?? hash(JSON.stringify(spec.content)) % 1000,
     variant: chooseVariant(template, spec),
     captions: spec.captions ?? options.captions ?? false,
+    rtl: readsRightToLeft(spec.content),
     beats: spec.beats,
     speech: spec.speech,
     image: options.image,
@@ -360,8 +368,10 @@ function shorthand(schema: JsonSchema): string {
   if (schema.type === "string")
     return `text${schema.maxLength ? ` max ${schema.maxLength}` : ""}${note}`;
   if (schema.type === "number" || schema.type === "integer") {
-    const limited = schema.minimum !== undefined && Math.abs(schema.minimum) < 1e9;
-    return `number${limited ? ` ${schema.minimum} to ${schema.maximum}` : ""}${note}`;
+    const { minimum = -1e15, maximum = 1e15 } = schema;
+    const from = minimum > -1e15 ? ` from ${minimum}` : "";
+    const to = maximum < 1e15 ? ` to ${maximum}` : "";
+    return `number${from}${to}${note}`;
   }
   return (schema.type ?? "any") + note;
 }

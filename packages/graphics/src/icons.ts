@@ -24,7 +24,7 @@ function distance(a: string, b: string): number {
 
 /** The names most like a wrong one, for a message that can be acted on. */
 export function nearest(wrong: string, names: readonly string[], count = 5): string[] {
-  const asked = wrong.toLowerCase();
+  const asked = cut(wrong).toLowerCase();
   const score = (name: string) => {
     const known = name.toLowerCase();
     const inside = known.includes(asked) || asked.includes(known);
@@ -35,7 +35,7 @@ export function nearest(wrong: string, names: readonly string[], count = 5): str
 
 export const Icon = z.enum(ICON_NAMES, {
   error: (issue) =>
-    `there is no icon called "${cut(String(issue.input))}". Close to it: ${nearest(cut(String(issue.input)), ICON_NAMES).join(", ")}`,
+    `there is no icon called "${cut(String(issue.input))}". Close to it: ${nearest(String(issue.input), ICON_NAMES).join(", ")}`,
 });
 
 const points = new Map<IconName, Point[][]>();

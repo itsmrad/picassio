@@ -71,10 +71,12 @@ test("problems stay short however long the input is", () => {
     { template: "title", theme: "riso", content: { title: "Hi" }, ...extra },
     { template: "end", theme: "riso", content: { title: "Bye", icon: long } },
   ];
+  const started = performance.now();
   for (const value of wrong) {
     const parsed = parseGraphic(value);
     expect(parsed.ok ? "" : parsed.problems.join("\n")).toMatch(/^.{20,900}$/s);
   }
+  expect(performance.now() - started).toBeLessThan(2000);
 });
 
 describe("lintGraphic", () => {
@@ -168,6 +170,105 @@ test("a clip keeps moving while it holds, and its words leave at the end", () =>
   expect(at(3000).equals(at(5000))).toBe(false);
   const shown = (localMs: number) => textsIn(ctx, spec, { ...options, localMs })[0]!.opacity;
   expect([shown(5700), shown(6000)]).toEqual([1, 0]);
+});
+
+const textsOf = (spec: GraphicSpec, localMs: number, [width, height]: readonly [number, number]) =>
+  textsIn(context(width, height).ctx, spec, { localMs, durationMs: 6000, width, height });
+
+test.each([2, 3, 4, 5, 6])("the arrows of a circle of %i steps point to the next step", (count) => {
+  const steps = Array.from({ length: count }, (_, i) => ({ text: `Step ${i}` }));
+  const spec: GraphicSpec = {
+    template: "process",
+    variant: "cycle",
+    theme: "signal",
+    content: { steps },
+  };
+  for (const [width, height] of SHAPES) {
+    const { ctx } = context(width, height);
+    const paths: [number, number][][] = [];
+    const watched = new Proxy(ctx, {
+      get(target, key) {
+        const value = Reflect.get(target, key);
+        if (typeof value !== "function") return value;
+        return (...args: number[]) => {
+          if (key === "beginPath") paths.push([]);
+          if (key === "moveTo" || key === "lineTo") paths.at(-1)?.push([args[0]!, args[1]!]);
+          return value.apply(target, args);
+        };
+      },
+      set: (target, key, value) => Reflect.set(target, key, value),
+    });
+    drawGraphic(watched, spec, { localMs: 5000, durationMs: 6000, width, height });
+    // An arc has at least 7 points and nothing else here does. On a circle drawn clockwise, the turn from start to end is positive.
+    const arcs = paths.filter((path) => path.length >= 7);
+    expect(arcs.length).toBeGreaterThanOrEqual(count);
+    for (const arc of arcs) {
+      const [a, b, c] = [arc[0]!, arc[Math.floor(arc.length / 2)]!, arc.at(-1)!];
+      const turn = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]);
+      expect(turn, `${width}x${height}`).toBeGreaterThan(0);
+    }
+  }
+});
+
+test("both sides of a comparison keep their words on their own side", () => {
+  const { content } = SAMPLES.compare![0]!;
+  const { left, right, rows } = content as {
+    left: { name: string };
+    right: { name: string };
+    rows: { left: string; right: string }[];
+  };
+  for (const winner of ["left", "right"]) {
+    const spec: GraphicSpec = {
+      template: "compare",
+      variant: "clash",
+      theme: "signal",
+      content: { ...content, winner },
+    };
+    const seam = 480 * (winner === "left" ? 0.56 : 0.44);
+    const drawn = textsOf(spec, 5700, SHAPES[0]);
+    const find = (text: string) => drawn.find((r) => r.text === text)!.ink;
+    for (const text of [left.name, ...rows.map((row) => row.left)])
+      expect(find(text).x + find(text).w, text).toBeLessThan(seam);
+    for (const text of [right.name, ...rows.map((row) => row.right)])
+      expect(find(text).x, text).toBeGreaterThan(seam);
+  }
+});
+
+test("a long word gets smaller before it is cut, and lint tells when it is cut", () => {
+  const item = (text: string): GraphicSpec => ({
+    template: "process",
+    theme: "signal",
+    content: {
+      steps: [{ text }, { text: "Two" }, { text: "Three" }, { text: "Four" }, { text: "Five" }],
+    },
+  });
+  for (const shape of SHAPES)
+    for (const { text, broken } of textsOf(item("Telecommunication"), 5000, shape))
+      expect(broken, text).toBeFalsy();
+  const size = { width: 1920, height: 1080 };
+  expect(lintGraphic(item("Donaudampfschifffahrtsgesellschaftskapitan"), size).join()).toMatch(
+    /content.steps.0.text: a long word is cut in two/,
+  );
+});
+
+test("Arabic runs from right to left", () => {
+  const events = ["1200", "1500", "1900"].map((when) => ({ when, text: "وصول القطار" }));
+  for (const variant of ["journey", "whole"]) {
+    const spec: GraphicSpec = {
+      template: "timeline",
+      variant,
+      theme: "signal",
+      content: { events },
+    };
+    const drawn = textsOf(spec, variant === "whole" ? 5000 : 900, SHAPES[0]);
+    const x = (when: string) => drawn.find((r) => r.text === when)!.ink.x;
+    expect(x("1200"), variant).toBeGreaterThan(x("1500"));
+  }
+});
+
+test("a chapter outside the count is refused", () => {
+  const content = { number: 0, of: 3, title: "Before the start" };
+  expect(parseGraphic({ template: "chapter", theme: "riso", content }).ok).toBe(false);
 });
 
 test("a tiny figure is not shown as zero", () => {

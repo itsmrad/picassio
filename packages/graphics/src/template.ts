@@ -1,6 +1,7 @@
 import { drawableText } from "@picassio/render/fonts";
 import { z } from "zod";
 import type { Stage } from "./stage.ts";
+import type { Ground } from "./theme.ts";
 
 export interface GraphicTemplate<C = unknown> {
   id: string;
@@ -18,6 +19,8 @@ export interface GraphicTemplate<C = unknown> {
   items?(content: C): { cue?: string }[];
   /** Variants that suit this content, best first. All of them when missing. */
   suits?(content: C): string[];
+  /** The ground when a spec names none. `none` belongs over footage, all others fill the frame. */
+  ground?: Ground;
   /** Works well over footage, with a transparent ground. */
   overlay?: boolean;
   /** Puts its own solid block behind its words over footage. Others get a veil over the frame. */
@@ -55,11 +58,10 @@ export const words = (max: number) =>
     })
     .meta({ maxLength: max });
 
-/** A figure to show. Bigger ones read better in words. */
-export const figure = z
-  .number()
-  .min(-1e9, 'use a smaller number with a word after it, such as 2.5 and suffix " billion"')
-  .max(1e9, 'use a smaller number with a word after it, such as 2.5 and suffix " billion"');
+const HUGE = 'use a smaller number with a word after it, such as 2.5 and suffix " trillion"';
+
+/** A figure to show. */
+export const figure = z.number().min(-1e15, HUGE).max(1e15, HUGE);
 
 /** The words the narrator says when this item should appear. They are never drawn. */
 export const cue = z.string().trim().min(1).max(60).optional();
