@@ -19,9 +19,24 @@ import { defineTool } from "./tool.ts";
 
 const TimeRange = z.object({ from: Time, to: Time });
 
+/**
+ * How many cuts one call makes. The server does nothing else meanwhile.
+ * shortcut: a thousand cuts take five calls, until many cuts at once are fast in core.
+ */
+const MAX_CUTS = 200;
+
+/** The last cuts go first, so that the same call again finds the others where they were. */
+const cutsForNow = <T>(cuts: T[]) => cuts.slice(-MAX_CUTS);
+
+const goOn = (left: number, change = "") =>
+  left > 0
+    ? ` ${left} more cuts are left, all earlier in the video. Call this again with the same input${change} to make them.`
+    : "";
+
 /** Removes the ranges in one edit and says so. */
 async function removeRanges(session: EditSession, ranges: Range[], label: string) {
-  const merged = mergeRanges(ranges);
+  const all = mergeRanges(ranges);
+  const merged = cutsForNow(all);
   if (!merged.length) return "Nothing to cut.";
   if (totalMs(merged) >= session.durationMs) {
     throw new AppError(422, "empties_video", "That would remove the whole video.");
@@ -29,7 +44,7 @@ async function removeRanges(session: EditSession, ranges: Range[], label: string
   const draft = new Draft(session.doc);
   draft.removeTime(merged);
   const change = await session.edit(label, draft.ops);
-  return `Removed ${sec(totalMs(merged))}s. ${change}`;
+  return `Removed ${sec(totalMs(merged))}s. ${change}${goOn(all.length - merged.length)}`;
 }
 
 const readRange = (session: EditSession, { from, to }: z.output<typeof TimeRange>): Range => {
@@ -50,14 +65,18 @@ export const cut = defineTool({
   description:
     'Remove time from the whole video and close the gap. Everything after moves earlier and stays in step. Give one of: ranges to remove, words to remove (exact words as spoken), or keep (the only parts that stay). All times are as the timeline is now, before this cut. First three seconds: ranges [{from: 0, to: 3}]. Last five: [{from: "end-5", to: "end"}]. To remove only one clip or overlay use arrange.',
   input: z.object({
-    ranges: z.array(TimeRange).max(200).optional(),
+    ranges: z.array(TimeRange).max(MAX_CUTS).optional(),
     words: z.array(z.string().min(1).max(1000)).max(50).optional(),
     every_match: z
       .boolean()
       .default(false)
       .describe("With words: remove every place where they are said"),
     near: Time.optional().describe("With words said more than once: about when"),
-    keep: z.array(TimeRange).max(200).optional(),
+    // One less than the cuts around them.
+    keep: z
+      .array(TimeRange)
+      .max(MAX_CUTS - 1)
+      .optional(),
   }),
   does: "edit",
   async run(session, { ranges = [], words = [], every_match, near, keep }) {
@@ -179,14 +198,17 @@ export const cleanUpSpeech = defineTool({
       };
     }
     const skip = new Set(input.except);
-    const chosen = cuts.filter((_, i) => !skip.has(i + 1));
+    const wanted = cuts.filter((_, i) => !skip.has(i + 1));
+    const chosen = cutsForNow(wanted);
     const what = describeCuts(chosen);
     const text = await removeRanges(
       session,
       chosen.map((c): Range => [c.startMs, c.endMs]),
       `Cut ${what}`,
     );
-    return { text: `Cut ${what}. ${text}` };
+    const removed = totalMs(chosen.map((c) => [c.startMs, c.endMs]));
+    const sameEnd = input.to === undefined ? "" : `, but to ${sec(to - removed)},`;
+    return { text: `Cut ${what}. ${text}${goOn(wanted.length - chosen.length, sameEnd)}` };
   },
 });
 
@@ -227,7 +249,7 @@ export const setLength = defineTool({
     }
     const chosen = shortenPauses(session, now - wanted);
     const text = await removeRanges(session, chosen, `Tighten pauses to ${sec(wanted)}s`);
-    const short = now - wanted - totalMs(chosen);
+    const short = chosen.length > MAX_CUTS ? 0 : now - wanted - totalMs(chosen);
     return {
       text: `${text}${short > 20 ? ` Still ${sec(short)}s too long: the pauses are as short as they can be. Cut some content, or use speed.` : ""}`,
     };

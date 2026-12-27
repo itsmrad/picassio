@@ -16,12 +16,17 @@ export class Refs {
     this.what = what;
     this.names = new Map(names);
     this.ids = ids;
-    const stems = new Set(ids.map((id) => split(id).stem));
+    // In order, the stems that start most alike are next to each other.
+    const stems = [...new Set(ids.map((id) => split(id).stem))].sort();
+    const lengths = new Map(
+      stems.map((stem, i) => [
+        stem,
+        Math.max(3, 1 + sameStart(stem, stems[i - 1]), 1 + sameStart(stem, stems[i + 1])),
+      ]),
+    );
     for (const id of ids) {
       const { stem, piece } = split(id);
-      let length = Math.min(3, stem.length);
-      while (length < stem.length && isShared(stem, length, stems)) length++;
-      this.byId.set(id, stem.slice(0, length) + piece);
+      this.byId.set(id, stem.slice(0, lengths.get(stem)) + piece);
     }
   }
 
@@ -59,14 +64,21 @@ function split(id: string) {
   return { stem: stem!, piece };
 }
 
-function isShared(stem: string, length: number, stems: Set<string>) {
-  const start = stem.slice(0, length);
-  for (const other of stems) if (other !== stem && other.startsWith(start)) return true;
-  return false;
+function sameStart(a: string, b = "") {
+  let length = 0;
+  while (length < a.length && a[length] === b[length]) length++;
+  return length;
 }
 
-export const clipRefs = (doc: ProjectDoc) =>
-  new Refs(
-    "clip",
-    doc.tracks.flatMap((t) => t.clips.map((c) => c.id)),
-  );
+/** Documents never change in place, so the names of one are worked out once. */
+const known = new WeakMap<ProjectDoc, Refs>();
+
+export function clipRefs(doc: ProjectDoc): Refs {
+  let refs = known.get(doc);
+  if (!refs) {
+    const ids = doc.tracks.flatMap((t) => t.clips.map((c) => c.id));
+    refs = new Refs("clip", ids);
+    known.set(doc, refs);
+  }
+  return refs;
+}

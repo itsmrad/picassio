@@ -153,7 +153,10 @@ const readUsage = ({ inputTokens, outputTokens }: Usage): Tokens => ({
   output: outputTokens.total ?? 0,
 });
 
-/** Errs on the high side: about three characters to a token, and 2000 tokens to an image. */
+/**
+ * Errs on the high side: three bytes to a token, and 2000 tokens to an image. Bytes, because a
+ * character of Hindi or Japanese is three of them and often a whole token.
+ */
 export function estimateTokens({ prompt, tools }: Pick<CallOptions, "prompt" | "tools">): number {
   let files = 0;
   const text = JSON.stringify([prompt, tools], (_, value) => {
@@ -163,5 +166,5 @@ export function estimateTokens({ prompt, tools }: Pick<CallOptions, "prompt" | "
     }
     return value;
   });
-  return Math.ceil(text.length / 3) + files * 2000 + 500;
+  return Math.ceil(Buffer.byteLength(text) / 3) + files * 2000 + 500;
 }
