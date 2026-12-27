@@ -41,7 +41,10 @@ export function providerError(provider: ProviderId, status: number, body: string
   if (status === 402 || NO_CREDIT.test(body)) {
     return PLAN.test(body)
       ? planError(label)
-      : new ProviderError("no_credit", `Your ${label} account is out of credit. Add some there.`);
+      : new ProviderError(
+          "no_credit",
+          `Your ${label} balance is empty. Add credit at ${label}, then try again.`,
+        );
   }
   if (status === 401 || status === 403 || BAD_KEY.test(body)) {
     if (PLAN.test(body)) return planError(label);
@@ -56,7 +59,9 @@ export function providerError(provider: ProviderId, status: number, body: string
   if (status >= 400 && status < 500) {
     return new ProviderError("invalid", `${label} could not use this request. ${detail(body)}`);
   }
-  return new ProviderError("unavailable", `${label} has a problem right now. Try again later.`);
+  const message = `${label} has a problem right now. Try again later.`;
+  // 504: something in between stopped waiting, but the provider may go on with the work.
+  return new ProviderError("unavailable", message, status === 504);
 }
 
 const planError = (label: string) =>
@@ -126,7 +131,10 @@ export async function callProvider(
         ? null
         : waitBeforeRetry(response.status, response.headers, attempt);
     if (wait === null) throw error;
-    await sleep(wait, undefined, { signal: signal ?? undefined });
+    // Stopped while waiting: this error says that nothing was taken, and so nothing charged.
+    await sleep(wait, undefined, { signal: signal ?? undefined }).catch(() => {
+      throw error;
+    });
   }
 }
 

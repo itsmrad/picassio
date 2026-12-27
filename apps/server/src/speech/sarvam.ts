@@ -24,7 +24,7 @@ export const sarvamVoice: Voicer = {
     if (!SARVAM_LANGUAGES.includes(spoken)) {
       throw new AppError(422, "language", "Sarvam does not speak this language.");
     }
-    const parts = await inOrder(splitText(text, LONGEST_TEXT), async (part) => {
+    const parts = await inOrder(splitText(text, LONGEST_TEXT), async (part, charged) => {
       const response = await callProvider("sarvam", `${BASE}/text-to-speech`, {
         method: "POST",
         headers: { "api-subscription-key": key, "content-type": "application/json" },
@@ -38,6 +38,7 @@ export const sarvamVoice: Voicer = {
           output_audio_codec: "linear16",
         }),
       });
+      charged();
       const { audios } = (await response.json()) as { audios: string[] };
       const sound = fromBytes(Buffer.concat(audios.map((a) => Buffer.from(a, "base64"))), RATE);
       // It does not say when each word is spoken, so listen to the result.
@@ -104,26 +105,40 @@ function shiftWords(parts: { sound: Pcm; words: TranscriptWord[] }[]): Transcrip
   });
 }
 
-/** Works on up to four items at a time and keeps their order. */
-async function inOrder<T, R>(items: T[], work: (item: T) => Promise<R>): Promise<R[]> {
+/**
+ * Works on up to four items at a time and keeps their order. `work` calls `charged` once part of
+ * an item is paid for, so that a failure after that is not booked as free.
+ */
+async function inOrder<T, R>(
+  items: T[],
+  work: (item: T, charged: () => void) => Promise<R>,
+): Promise<R[]> {
   const results: R[] = [];
   let next = 0;
   let paid = false;
+  const charged = () => {
+    paid = true;
+  };
   const worker = async () => {
-    while (next < items.length) {
-      const index = next++;
-      results[index] = await work(items[index]!);
-      paid = true;
+    try {
+      while (next < items.length) {
+        const index = next++;
+        results[index] = await work(items[index]!, charged);
+        charged();
+      }
+    } catch (error) {
+      next = items.length;
+      throw error;
     }
   };
-  try {
-    await Promise.all(Array.from({ length: Math.min(4, items.length) }, worker));
-  } catch (error) {
-    next = items.length;
-    if (error instanceof ProviderError && paid) {
-      throw new ProviderError(error.reason, error.message, true);
-    }
-    throw error;
+  // Wait for all of them: one that is still busy when another fails may be paid for too.
+  const ends = await Promise.allSettled(Array.from({ length: Math.min(4, items.length) }, worker));
+  const errors = ends.flatMap((end) => (end.status === "rejected" ? [end.reason] : []));
+  if (!errors.length) return results;
+  const [error] = errors;
+  const maybeCharged = paid || errors.some((e) => !(e instanceof ProviderError) || e.maybeCharged);
+  if (error instanceof ProviderError && maybeCharged) {
+    throw new ProviderError(error.reason, error.message, true);
   }
-  return results;
+  throw error;
 }

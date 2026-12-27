@@ -108,29 +108,41 @@ const ENDPOINTS: Record<string, (r: FinalRequest, links: Links) => [endpoint: st
   "fal/cassette-sfx": (r) => ["cassetteai/sound-effects-generator", { duration: wholeSeconds(r) }],
 };
 
+const SEEDLESS = /kling|seedance|music|sfx/;
+
+/** What fal is asked for: which of its models, and with what. */
+export function falRequest(request: FinalRequest, links: Links): [endpoint: string, Input] {
+  const [endpoint, input] = ENDPOINTS[request.model]!(request, links);
+  const seed = SEEDLESS.test(request.model) ? undefined : request.params.seed;
+  return [endpoint, { prompt: request.prompt, ...(seed !== undefined && { seed }), ...input }];
+}
+
 export const falMaker: Maker = {
   async make({ key, request, seconds, references, sent, save, signal, progress }) {
     const headers = { authorization: `Key ${key}`, "content-type": "application/json" };
-    const get = async <T>(url: string) =>
-      (await callProvider("fal", url, { headers, signal })).json() as Promise<T>;
+    const get = async <T>(url: string): Promise<T> => {
+      try {
+        return (await (await callProvider("fal", url, { headers, signal })).json()) as T;
+      } catch (error) {
+        throw afterSending(error);
+      }
+    };
 
     let ticket = sent as Ticket | null;
     if (!ticket) {
       progress(0.02, "Sending");
       const links = await upload(key, await references());
-      const [endpoint, input] = ENDPOINTS[request.model]!(request, links);
+      const [endpoint, input] = falRequest(request, links);
       signal.throwIfAborted();
+      // If the server stops before the answer is saved, fal may still have the request.
+      await save({ at: new Date().toISOString() });
       const response = await callProvider("fal", `https://queue.fal.run/${endpoint}`, {
         method: "POST",
         headers: {
           ...headers,
           "x-fal-object-lifecycle-preference": '{"expiration_duration_seconds":86400}',
         },
-        body: JSON.stringify({
-          prompt: request.prompt,
-          ...(request.params.seed !== undefined && { seed: request.params.seed }),
-          ...input,
-        }),
+        body: JSON.stringify(input),
       });
       const made = (await response.json()) as Record<string, string>;
       ticket = {
@@ -176,6 +188,19 @@ export const falMaker: Maker = {
   },
 };
 
+/**
+ * fal has the request, and charges for it unless fal itself turned it down. When fal cannot be
+ * reached, a plain error makes the queue come back later for the same request.
+ */
+export function afterSending(error: unknown): unknown {
+  if (!(error instanceof ProviderError)) return error;
+  const { reason, message } = error;
+  if (reason === "invalid" || reason === "refused") return error;
+  if (reason === "unavailable" || reason === "rate_limit")
+    return new Error(message, { cause: error });
+  return new ProviderError(reason, message, true);
+}
+
 const waitingIn = (ahead?: number) => (ahead ? `Waiting, ${ahead} ahead` : "Waiting to start");
 
 /** Only a first guess: the media worker looks at the file itself. */
@@ -187,7 +212,7 @@ const MIMES: Partial<Record<FinalRequest["kind"], string>> = {
 };
 
 type File = { url: string; content_type?: string };
-function findFile(result: Input): { url: string; mime?: string } {
+export function findFile(result: Input): { url: string; mime?: string } {
   const file = (result.video ??
     result.audio ??
     result.audio_file ??

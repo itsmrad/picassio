@@ -21,7 +21,7 @@ import type { Voicer } from "../speech/types.ts";
 import type { Storage } from "../storage.ts";
 import { MEDIA_MODELS, type MediaModel } from "./catalog.ts";
 import { elevenlabsMaker } from "./elevenlabs.ts";
-import { falMaker } from "./fal.ts";
+import { afterSending, falMaker } from "./fal.ts";
 import type { Made, Maker, Making, Reference } from "./maker.ts";
 import type { FinalRequest, GenerateRequest, MediaKind } from "./request.ts";
 
@@ -245,7 +245,12 @@ export class Generate {
       await writeFile(path, source);
       return undefined;
     }
-    const response = await callProvider("fal", source.url, { signal, timeoutMs: 600_000 });
+    const response = await callProvider("fal", source.url, {
+      signal,
+      timeoutMs: 600_000,
+    }).catch((error) => {
+      throw afterSending(error);
+    });
     let room = this.deps.config.MAX_UPLOAD_BYTES;
     await pipeline(
       Readable.fromWeb(response.body as ReadableStream),
@@ -390,14 +395,12 @@ export class Generate {
 }
 
 async function runMaker(making: Making, model: MediaModel): Promise<Made> {
-  // Services without a queue cannot be asked about earlier work, so a second try could pay twice.
-  if (model.provider !== "fal") {
-    if (making.sent) {
-      const message = "The server stopped while making this. Try again.";
-      throw new ProviderError("unavailable", message, true);
-    }
-    await making.save({ at: new Date().toISOString() });
+  // Sent, but with no address to ask about it, so a second try could pay twice.
+  if (making.sent && !making.sent.status) {
+    const message = "The server stopped while making this. Try again.";
+    throw new ProviderError("unavailable", message, true);
   }
+  if (model.provider !== "fal") await making.save({ at: new Date().toISOString() });
   if (model.kind !== "voice") return MAKERS[model.provider]!.make(making);
 
   const { key, request } = making;

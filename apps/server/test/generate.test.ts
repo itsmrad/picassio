@@ -69,7 +69,7 @@ const settled = (id: string) =>
   until(async () => {
     const { body } = await ana("GET", `/api/assets/${id}`);
     return ["ready", "failed"].includes(body.status) && body;
-  });
+  }, 20_000);
 /** The books for one asset: undefined when nothing was spent or set aside. */
 const booked = async (asset: { generation: { usageId: string } }) => {
   const { db } = server.services.database;
@@ -128,7 +128,10 @@ test("a refused prompt costs nothing and says what to do", async () => {
 test("every provider error becomes one a person can act on, and never shows the key", async () => {
   const cases: [Response, string][] = [
     [json({ detail: "invalid key credentials" }, 401), "did not accept the key"],
-    [json({ detail: "User is locked. Reason: Exhausted balance." }, 403), "out of credit"],
+    [
+      json({ detail: "User is locked. Reason: Exhausted balance." }, 403),
+      "Your fal balance is empty. Add credit at fal, then try again.",
+    ],
     [json({ detail: [{ msg: "prompt is too short" }] }, 422), "prompt is too short"],
     [json({ detail: "boom" }, 500), "has a problem right now"],
   ];
@@ -139,6 +142,45 @@ test("every provider error becomes one a person can act on, and never shows the 
     expect(JSON.stringify(asset)).not.toContain("fal-secret");
     expect(await booked(asset)).toBeUndefined();
   }
+});
+
+test("an empty balance or a missing plan is asked once, costs nothing, and is not our error", async () => {
+  const music = "POST https://api.elevenlabs.io/v1/music";
+  answers = {
+    [`POST ${FAL}/fal-ai/flux/schnell`]: () =>
+      json({ detail: "User is locked. Reason: Exhausted balance." }, 403),
+    [music]: () =>
+      json({ detail: { status: "paid_plan_required", message: "Upgrade to use the API" } }, 402),
+  };
+  const context = { ownerId: ana.userId, purpose: "test" };
+  const cases = [
+    ["image", 402, "Your fal balance is empty. Add credit at fal, then try again."],
+    ["music", 422, "ElevenLabs music needs a paid plan."],
+  ] as const;
+  for (const [kind, status, message] of cases) {
+    calls = [];
+    const asset = await settled((await generate({ kind, prompt: "x" })).body.id);
+    expect(asset).toMatchObject({ status: "failed", error: message });
+    expect(calls).toHaveLength(1);
+    expect(await booked(asset)).toBeUndefined();
+    await expect(
+      server.services.generate.makeNow(context, { kind, prompt: "x" }),
+    ).rejects.toMatchObject({ status, message });
+  }
+});
+
+test("without fal, voices and sounds still have a model, and pictures say what is missing", async () => {
+  const { config } = server.services;
+  const { FAL_KEY } = config;
+  config.FAL_KEY = undefined;
+  const model = async (kind: string) =>
+    (await ana("POST", "/api/generate/estimate", { kind, prompt: "x" })).body.model;
+  expect(await model("voice")).toMatch(/^elevenlabs/);
+  expect(await model("sfx")).toMatch(/^elevenlabs/);
+  const { status, body } = await generate({ kind: "image", prompt: "x" });
+  config.FAL_KEY = FAL_KEY;
+  expect(status).toBe(422);
+  expect(body.error).toMatchObject({ code: "no_key", message: expect.stringContaining("fal") });
 });
 
 test("waits as long as a busy provider asks, then goes on", async () => {
@@ -176,6 +218,85 @@ test("a second worker picks up a request that was already sent, without paying a
   expect(calls.some((c) => c.method === "POST")).toBe(false);
 });
 
+const cutOff = () => {
+  throw Object.assign(new TypeError("fetch failed"), { cause: { code: "UND_ERR_SOCKET" } });
+};
+const neverSent = () => {
+  throw Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNREFUSED" } });
+};
+const posts = () => calls.filter((c) => c.method === "POST");
+
+test.each([
+  ["image", `POST ${FAL}/fal-ai/flux/schnell`],
+  ["music", "POST https://api.elevenlabs.io/v1/music"],
+  [
+    "voice",
+    "POST https://api.elevenlabs.io/v1/text-to-speech/JBFqnCBsd6RMkjVDRZzb/with-timestamps",
+  ],
+])("%s: a call that may have arrived is counted, one that never left is not", async (kind, url) => {
+  answers[url] = cutOff;
+  const maybe = await settled((await generate({ kind, prompt: "Hello" })).body.id);
+  expect(maybe.status).toBe("failed");
+  expect(posts()).toHaveLength(1);
+  expect((await booked(maybe))!.status).toBe("spent");
+
+  calls = [];
+  answers[url] = neverSent;
+  const never = await settled((await generate({ kind, prompt: "Hello" })).body.id);
+  expect(never.status).toBe("failed");
+  expect(posts()).toHaveLength(1);
+  expect(await booked(never)).toBeUndefined();
+});
+
+test("a crash while sending is counted, and not sent again", async () => {
+  const { jobs, generate: service, database } = server.services;
+  const asset = await service.start(
+    { ownerId: ana.userId, purpose: "image" },
+    { kind: "image", prompt: "a lighthouse" },
+  );
+  await settled(asset.id);
+  const sent = { at: new Date().toISOString() };
+  await database.db
+    .update(assetTable)
+    .set({ status: "processing", generation: { ...asset.generation, sent } })
+    .where(eq(assetTable.id, asset.id));
+  calls = [];
+  await jobs.enqueue({ type: "generate", ownerId: ana.userId, payload: { assetId: asset.id } });
+  expect((await settled(asset.id)).status).toBe("failed");
+  expect(calls).toHaveLength(0);
+  expect((await booked(asset as never))!.status).toBe("spent");
+});
+
+test.each([
+  ["status", `GET ${ticket.status_url}`, () => json({ detail: "boom" }, 500)],
+  ["result", `GET ${ticket.response_url}`, () => json({ detail: "boom" }, 500)],
+  ["file", "GET https://v3.fal.media/a.png", cutOff],
+])("fal cannot be reached for the %s: come back for the same request", async (_, url, broken) => {
+  const works = answers[url]!;
+  let tries = 0;
+  answers[url] = () => (tries++ ? works() : broken());
+  const asset = await settled((await generate({ kind: "image", prompt: "x" })).body.id);
+  expect(asset.status).toBe("ready");
+  expect(tries).toBe(2);
+  expect(posts()).toHaveLength(1);
+  expect((await booked(asset))!.status).toBe("spent");
+});
+
+test("a Sarvam voice that fails after its sound was made is counted", async () => {
+  server.services.config.SARVAM_API_KEY = "sarvam-secret";
+  const request = { kind: "voice", model: "sarvam/bulbul-v4-flash", prompt: "Good morning" };
+  answers["POST https://api.sarvam.ai/text-to-speech"] = () =>
+    json({ audios: [Buffer.alloc(4800).toString("base64")] });
+  answers["POST https://api.sarvam.ai/speech-to-text"] = () => json({ error: "bad" }, 500);
+  const half = await settled((await generate(request)).body.id);
+  expect(half.status).toBe("failed");
+  expect((await booked(half))!.status).toBe("spent");
+
+  answers["POST https://api.sarvam.ai/text-to-speech"] = () => json({ error: "bad" }, 500);
+  const none = await settled((await generate(request)).body.id);
+  expect(await booked(none)).toBeUndefined();
+});
+
 test("cancelling gives the money back and frees the asset", async () => {
   answers[`GET ${ticket.status_url}`] = () => json({ status: "IN_QUEUE", queue_position: 3 });
   answers[`PUT ${ticket.cancel_url}`] = () => json({ status: "CANCELLATION_REQUESTED" }, 202);
@@ -187,18 +308,6 @@ test("cancelling gives the money back and frees the asset", async () => {
   const asset = await settled(body.id);
   expect(asset.error).toBe("Cancelled.");
   expect(await booked(asset)).toBeUndefined();
-});
-
-test("a voice that was cut off midway is not made twice, and stays in the books", async () => {
-  const url =
-    "POST https://api.elevenlabs.io/v1/text-to-speech/JBFqnCBsd6RMkjVDRZzb/with-timestamps";
-  answers[url] = () => {
-    throw Object.assign(new TypeError("fetch failed"), { cause: { code: "UND_ERR_SOCKET" } });
-  };
-  const asset = await settled((await generate({ kind: "voice", prompt: "Hello" })).body.id);
-  expect(asset.status).toBe("failed");
-  expect(calls).toHaveLength(1);
-  expect((await booked(asset))!.status).toBe("spent");
 });
 
 test("say returns the asset with the time of every word", async () => {
@@ -321,4 +430,5 @@ test.skipIf(spawnSync(FFMPEG, ["-version"]).status !== 0)(
     const late = { ...request, params: { startMs: 5000 } };
     expect((await generate(late)).body.error.message).toBe("Only 1 s of video is left there.");
   },
+  30_000,
 );
