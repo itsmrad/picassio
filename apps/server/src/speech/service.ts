@@ -2,19 +2,19 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TranscriptWord } from "@picassio/core";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import type { Ai } from "../ai/ai.ts";
-import { countUnknown, wasFree } from "../ai/http.ts";
+import { wasFree } from "../ai/http.ts";
 import type { ProviderId } from "../ai/providers.ts";
 import type { SpendContext, Spending } from "../ai/spending.ts";
 import type { Asset, Assets } from "../assets/service.ts";
 import type { Database } from "../db/client.ts";
 import { jobs as jobTable } from "../db/schema.ts";
-import type { Config } from "../env.ts";
 import { AppError } from "../errors.ts";
-import { ffmpeg } from "../ffmpeg.ts";
 import type { Generate } from "../generate/service.ts";
 import { type Job, type JobContext, type Jobs, PermanentError } from "../jobs/queue.ts";
+import { convert } from "../media/convert.ts";
+import type { Ffmpeg } from "../media/ffmpeg.ts";
 import type { Storage } from "../storage.ts";
 import { elevenlabsListener } from "./elevenlabs.ts";
 import { openRecording, type Recording } from "./pcm.ts";
@@ -30,7 +30,8 @@ interface TranscribeWork {
   assetId: string;
   language?: string;
   runId?: string;
-  sent?: { usageId: string; costUsd: number; units: Record<string, number> } | null;
+  /** Set just before the sound leaves, so from then on it may have to be paid for. */
+  sent?: boolean;
 }
 const RATE = 16_000;
 const LONGEST_MS = 3 * 3600_000;
@@ -39,8 +40,8 @@ export class Speech {
   private readonly deps: {
     ai: Ai;
     assets: Assets;
-    config: Config;
     database: Database;
+    ffmpeg: Ffmpeg;
     generate: Generate;
     jobs: Jobs;
     spending: Spending;
@@ -97,7 +98,7 @@ export class Speech {
 
   private async runJob({ job, signal, progress }: JobContext) {
     const payload = job.payload as unknown as TranscribeWork;
-    const { assets, config, storage } = this.deps;
+    const { assets, ffmpeg, storage } = this.deps;
     // An earlier try stopped while listening. Its answer is lost, but may have to be paid for.
     if (payload.sent) throw new PermanentError("The server stopped while listening. Try again.");
     const asset = await assets.get(payload.assetId, job.ownerId);
@@ -109,7 +110,7 @@ export class Speech {
       await storage.getFile(key, file, signal);
       const plain = join(folder, "sound");
       const format = ["-vn", "-ac", "1", "-ar", String(RATE), "-f", "s16le", plain];
-      await ffmpeg(config.FFMPEG_PATH, ["-i", file, ...format], { signal });
+      await convert(ffmpeg, ["-i", file, ...format], signal);
       const sound = await openRecording(plain, RATE);
       return await this.listen(job, asset, sound, progress);
     } catch (error) {
@@ -121,35 +122,37 @@ export class Speech {
   }
 
   private async jobStopped(job: Job) {
-    const { sent } = job.payload as unknown as TranscribeWork;
-    if (!sent) return;
-    await countUnknown(this.deps.spending.resume(sent.usageId), sent.costUsd, sent.units);
+    await this.deps.spending.closeJobs(job.id);
     // So that "try again" starts afresh.
-    await this.remember(job, null);
+    if ((job.payload as unknown as TranscribeWork).sent) await this.remember(job, false);
   }
 
   private async listen(job: Job, asset: Asset, sound: Recording, progress: JobContext["progress"]) {
     const { language, runId } = job.payload as unknown as TranscribeWork;
     const { ai, assets, spending } = this.deps;
-    const { ownerId } = job;
+    const { ownerId, id: jobId, workerId } = job;
     const { provider, listener } = await this.chooseListener(ownerId, language);
     const { key, paidBy } = await ai.keyFor(ownerId, provider);
     const seconds = sound.samples / sound.rate;
     const units = { seconds };
     const costUsd = (listener.usdPerMinute * seconds) / 60;
     const reservation = await spending.reserve(
-      { ownerId, projectId: asset.projectId, runId, purpose: "transcript" },
+      { ownerId, projectId: asset.projectId, runId, purpose: "transcript", jobId, workerId },
       { provider, model: listener.model, paidBy, maxUsd: costUsd },
     );
-    await this.remember(job, { usageId: reservation.id, costUsd, units });
+    if (!(await this.remember(job, true))) {
+      await reservation.release();
+      throw new PermanentError("Another worker has taken over.");
+    }
     progress(0.3, "Listening");
     let transcript: Transcript;
     try {
+      await reservation.sent();
       transcript = await listener.listen(key, sound, { language });
     } catch (error) {
       if (wasFree(error)) {
         await reservation.release();
-        await this.remember(job, null);
+        await this.remember(job, false);
       }
       // Asking again could be paid for twice, so that is for the person to decide.
       if (error instanceof AppError) throw error;
@@ -160,13 +163,23 @@ export class Speech {
     return { assetId: asset.id, language: transcript.language, words: transcript.words.length };
   }
 
-  /** Written down before the sound leaves, so that a later try knows about it. */
-  private async remember(job: Job, sent: TranscribeWork["sent"]) {
-    job.payload = { ...job.payload, sent };
-    await this.deps.database.db
+  /**
+   * Written down before the sound leaves, so that a later try knows about it. Says false, and writes
+   * nothing, when this run has lost the job to a later one.
+   */
+  private async remember(job: Job, sent: boolean): Promise<boolean> {
+    const held = and(
+      eq(jobTable.id, job.id),
+      eq(jobTable.workerId, job.workerId!),
+      eq(jobTable.status, "running"),
+    );
+    const rows = await this.deps.database.db
       .update(jobTable)
-      .set({ payload: job.payload })
-      .where(eq(jobTable.id, job.id));
+      .set({ payload: { ...job.payload, sent } })
+      .where(held)
+      .returning();
+    if (rows.length) job.payload = { ...job.payload, sent };
+    return rows.length > 0;
   }
 
   /** ElevenLabs, except for Indian languages, which Sarvam knows better. */
