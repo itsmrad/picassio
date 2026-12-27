@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useState } from "react";
 import { useEditor } from "../editor/store.ts";
 import { Boundary } from "../ui/boundary.tsx";
 import { Button } from "../ui/button.tsx";
+import { cx } from "../ui/cx.ts";
 import { Progress } from "../ui/progress.tsx";
 import { isActive, useExportNews, useExports } from "./use-exports.ts";
 
@@ -27,8 +28,12 @@ export function ExportButton() {
       )}
       <Button
         look="primary"
-        // On a phone there is room for one. Both open the same dialog.
-        className={running.length > 0 ? "max-md:hidden" : undefined}
+        // On a phone it looks smaller than the bar but fills it for the finger. There is room for
+        // one of the two buttons, and both open the same dialog.
+        className={cx(
+          "max-md:mr-2 max-md:rounded-[6px/10px] max-md:border-transparent max-md:border-y-4 max-md:bg-clip-padding",
+          running.length > 0 && "max-md:hidden",
+        )}
         onClick={() => setOpen(true)}
       >
         Export
