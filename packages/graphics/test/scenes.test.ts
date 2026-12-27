@@ -1,8 +1,9 @@
 import { expect, test } from "vitest";
-import { TEMPLATES, textsIn } from "../src/index.ts";
+import { drawGraphic, lintGraphic, TEMPLATES, textsIn } from "../src/index.ts";
 import { talking } from "../src/people.ts";
 import type { Speech, Stage } from "../src/stage.ts";
-import { context } from "./templates.ts";
+import { THING_NAMES } from "../src/things.ts";
+import { context, SHAPES } from "./templates.ts";
 
 test("a figure on its way between two stops has no name beside it", () => {
   const cases = [["travel", "down", "stops"]] as const;
@@ -41,4 +42,118 @@ test("a mouth follows the sound, and only while its line is said", () => {
   expect(at(1100, words)).toBeGreaterThan(0);
   expect(at(1500, words)).toBe(0);
   expect(new Set([1100, 1300, 1500, 1700].map((ms) => at(ms))).size).toBeGreaterThan(2);
+});
+
+const journey = (content: object, look: object = {}) => ({
+  template: "travel",
+  variant: "down",
+  theme: "signal",
+  seed: 1,
+  content: { title: "A long way", thing: "ball", ...content },
+  ...look,
+});
+const names = [
+  "Wolverhampton West",
+  "Llanfairpwllgwyn",
+  "Newcastle on Tyne",
+  "Kuala Lumpur East",
+  "Bandar Sri Begawan",
+];
+const savings = {
+  prefix: "$",
+  stops: [100, 1006, 4690, 17300, 47200].map((value, i) => ({ label: `${i * 20} years`, value })),
+};
+const billions = (stop: { label: string; value: number }) => ({ ...stop, value: stop.value * 1e9 });
+
+test("water is level, whatever moves over it", () => {
+  const { canvas, ctx } = context(480, 270);
+  const frames = ["up", "along"].map((variant) => {
+    const content = { place: "sea", stops: names.map((label) => ({ label })) };
+    const frame = { localMs: 4000, durationMs: 7000, width: 480, height: 270 };
+    drawGraphic(ctx, journey(content, { variant }), frame);
+    return Buffer.from(canvas.data());
+  });
+  expect(frames[0]!.equals(frames[1]!)).toBe(true);
+});
+
+test("the signs of a journey never cover each other, and the latest one shows", () => {
+  const bad: string[] = [];
+  for (const thing of THING_NAMES)
+    for (const variant of ["down", "up", "along"])
+      for (const content of [
+        savings,
+        { ...savings, stops: savings.stops.slice(1) },
+        { stops: names.map((label) => ({ label })) },
+        { stops: names.slice(2).map((label) => ({ label })) },
+      ])
+        for (const [i, [width, height]] of [...SHAPES, ...SHAPES].entries()) {
+          const captions = i >= SHAPES.length;
+          const spec = journey({ thing, ...content }, { variant });
+          const where = `${thing} ${variant} ${width}x${height}${captions ? " with captions" : ""}`;
+          const said = lintGraphic(spec, { width, height, captions });
+          if (said.length) bad.push(`${where} ${said}`);
+          const frame = { localMs: 6400, durationMs: 7000, width, height, captions };
+          const signs = textsIn(context(width, height).ctx, spec, frame).filter(
+            (r) => r.role === "label" && !r.prop,
+          );
+          const shown = signs.map((r) => r.text);
+          if (!shown.includes(content.stops.at(-2)!.label))
+            bad.push(`${where} hides the latest of ${content.stops.length}`);
+        }
+  expect(bad).toEqual([]);
+}, 60_000);
+
+test("a sign stays at its place while the camera moves", () => {
+  for (const [width, height] of SHAPES) {
+    const { ctx } = context(width, height);
+    const before = new Map<string, { x: number; y: number }>();
+    for (let localMs = 0; localMs < 6400; localMs += 33) {
+      const frame = { localMs, durationMs: 7000, width, height };
+      const spec = journey({ stops: names.map((label) => ({ label })) });
+      for (const { role, text, prop, ink } of textsIn(ctx, spec, frame)) {
+        if (role !== "label" || prop) continue;
+        const old = before.get(text);
+        if (old) {
+          const far = Math.hypot(ink.x - old.x, ink.y - old.y);
+          expect(far, `${text} ${width}x${height} at ${localMs}`).toBeLessThan(width * 0.025);
+        }
+        before.set(text, ink);
+      }
+    }
+    expect(before.size).toBeGreaterThan(2);
+  }
+});
+
+test("a figure keeps its size while it counts, and has no stray digits", () => {
+  const growth = [0, 0.02, 1, 40].map((value, i) => ({ label: `Year ${i}`, value }));
+  for (const content of [savings, { stops: growth }, { stops: growth.map(billions) }])
+    for (const [width, height] of SHAPES) {
+      const { ctx } = context(width, height);
+      const sizes = new Set<number>();
+      for (let localMs = 300; localMs < 6400; localMs += 33) {
+        const frame = { localMs, durationMs: 7000, width, height };
+        for (const { role, text, size } of textsIn(ctx, journey(content), frame)) {
+          if (role !== "hero") continue;
+          sizes.add(size);
+          expect(text.length, text).toBeLessThan(9);
+        }
+      }
+      expect(sizes.size).toBe(1);
+    }
+});
+
+test("figures with tails do not touch the name under them", () => {
+  const { canvas, ctx } = context(1920, 1080);
+  const stops = [
+    { label: "Now", value: 1 },
+    { label: "Later", value: 79543 },
+  ];
+  const spec = journey({ stops }, { theme: "herbarium" });
+  const frame = { localMs: 6000, durationMs: 7000, width: 1920, height: 1080 };
+  const name = textsIn(ctx, spec, frame).find((r) => r.text === "Later")!;
+  drawGraphic(ctx, spec, frame);
+  const { x, y, w, h } = name.ink;
+  const { data } = canvas.getContext("2d").getImageData(x, y, w, h);
+  const red = data.filter((value, i) => i % 4 === 0 && value - data[i + 1]! > 90).length;
+  expect(red).toBe(0);
 });
