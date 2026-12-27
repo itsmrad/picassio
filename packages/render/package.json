@@ -1,0 +1,14 @@
+{
+  "name": "@picassio/render",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./*": "./src/*.ts"
+  },
+  "dependencies": {
+    "@napi-rs/canvas": "^1.2.1",
+    "@picassio/core": "workspace:*"
+  }
+}
