@@ -463,20 +463,24 @@ test("a run that waits for nothing in particular starts the step to do again", a
   await until(async () => times("plan") === 2);
 });
 
-test("steps are timed by the database, because the clocks of servers differ", async () => {
-  const { db } = server.services.database;
-  const before = Date.now();
-  vi.useFakeTimers({ toFake: ["Date"], now: before + 3_600_000 });
-  try {
-    const { id } = await create([step("one")]);
-    await reach(id, "succeeded");
-    const [task] = await db.select().from(runTasks).where(eq(runTasks.runId, id));
-    for (const time of [task!.startedAt!, task!.finishedAt!])
-      expect(Math.abs(time.getTime() - before)).toBeLessThan(60_000);
-  } finally {
-    vi.useRealTimers();
-  }
-});
+// The embedded database runs in this process, so it has the same clock.
+test.runIf(process.env.TEST_DATABASE_URL)(
+  "steps are timed by the database, because the clocks of servers differ",
+  async () => {
+    const { db } = server.services.database;
+    const before = Date.now();
+    vi.useFakeTimers({ toFake: ["Date"], now: before + 3_600_000 });
+    try {
+      const { id } = await create([step("one")]);
+      await reach(id, "succeeded");
+      const [task] = await db.select().from(runTasks).where(eq(runTasks.runId, id));
+      for (const time of [task!.startedAt!, task!.finishedAt!])
+        expect(Math.abs(time.getTime() - before)).toBeLessThan(60_000);
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
 
 test("a worker that lost its step to another cannot pay for it", async () => {
   const { db } = server.services.database;
