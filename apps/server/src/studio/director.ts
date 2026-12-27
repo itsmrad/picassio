@@ -45,9 +45,10 @@ const RULES = `You are the lead of a small video studio. You turn a brief into a
 
 # The scenes
 - A scene is 5 to 12 seconds, about 12 to 30 words. Vary the length: a short line lands harder after a long one.
-- "show" says what the picture does while the words are spoken: what appears, what it is compared with, what changes. Pictures carry what words cannot: size, order, cause, place. They never repeat the sentence as text.
+- "show" says what the picture does while the words are spoken: what appears, what it is compared with, what changes. Pictures carry what words cannot: size, order, cause, place. They never repeat the sentence as text. The moment that everything turns on gets the strongest picture, and never a row of small icons.
 - "templates" are the ones that could draw it, best first. Choose by what the scene has to explain. Name two or three that are really different. The same one is never first twice in a row, and first in at most one scene in five.
 - A chart needs figures that the narration says aloud. Never plan one with figures that nobody gave.
+- A comparison needs at least two questions with different answers. "Small ball: small" says nothing. If there is only one difference, show the thing itself or one figure.
 - "headline" is the point of the scene in at most 8 words, good enough to stand on screen alone.
 - "mustShow" has the names, numbers, and labels that must be readable on screen, spelled as in the narration.
 - "continues" is true only when this picture is the last one with something added.
@@ -142,14 +143,39 @@ interface Direction extends Pick<Question<unknown>, "ai" | "spend" | "model" | "
 export const needsOutline = (request: StudioRequest) =>
   wordsFor(request.durationMs) > CHAPTER_WORDS;
 
-/** Call it before a run starts, so that nobody waits for an error. */
-export function checkTheme({ theme }: Pick<StudioRequest, "theme">, { themeNames }: Menu) {
+/**
+ * Writing that the fonts can draw.
+ * shortcut: kept by hand, add to it when `@picassio/render` gets a font for another script.
+ */
+const SCRIPTS = "Latn Cyrl Grek Deva Taml Telu Knda Mlym Beng Gujr Guru Orya Arab Hebr Thai".split(
+  " ",
+);
+
+function scriptOf(language: string) {
+  try {
+    return new Intl.Locale(language).maximize().script ?? "";
+  } catch {
+    return "";
+  }
+}
+
+/** Call it before a run starts, so that nobody waits for an error or pays for one. */
+export function checkRequest(
+  { theme, language }: Pick<StudioRequest, "theme" | "language">,
+  { themeNames }: Menu,
+) {
+  if (!SCRIPTS.includes(scriptOf(language)))
+    throw new AppError(
+      422,
+      "unknown_language",
+      `Videos cannot be written in "${language}" yet. Choose another language.`,
+    );
   if (theme && !themeNames.has(theme))
     throw new AppError(422, "unknown_theme", `There is no theme called ${theme}.`);
 }
 
 function common({ ai, spend, model, signal, menu, request, canvas }: Direction) {
-  checkTheme(request, menu);
+  checkRequest(request, menu);
   return {
     ai,
     spend,
