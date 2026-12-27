@@ -41,11 +41,19 @@ test("things are made for a price shown before, survive a reload, and go on the 
   await made("A slow turn").getByRole("button", { name: "Cancel" }).click();
   await expect(made("A slow turn").getByText("Cancelled.")).toBeVisible();
 
-  // A refusal says why, and the settings come back for another try.
+  // A refusal says why, also when it comes before the answer to the button.
+  await page.route("**/api/generate", async (route) => {
+    const response = await route.fetch();
+    await new Promise((later) => setTimeout(later, 1500));
+    await route.fulfill({ response });
+  });
   await prompt.fill("Something forbidden");
   await generate.click();
   const refused = made("Something forbidden");
   await expect(refused.getByText("fal refused this content. Change the prompt.")).toBeVisible();
+  await expect(generate).toBeEnabled();
+  await expect(refused.getByRole("button", { name: "Try again" })).toBeVisible();
+  // The settings come back for another try.
   await refused.getByRole("button", { name: "Try again" }).click();
   await expect(refused.getByText("Add to timeline")).toBeVisible({ timeout: 20_000 });
   await page.getByRole("button", { name: "More for The cup turns" }).click();
