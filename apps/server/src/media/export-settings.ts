@@ -5,17 +5,23 @@ import { BT709, type Size } from "./picture.ts";
 
 export const ExportSettings = z.object({
   format: z.enum(["mp4", "webm", "gif", "mp3", "wav", "png"]),
-  /** Shorter side in pixels: 720, 1080, 1440, 2160 for 4K, or any other. Default: the project's. */
-  resolution: z.number().int().min(100).max(4320).optional(),
+  resolution: z
+    .number()
+    .int()
+    .min(100)
+    .max(4320)
+    .optional()
+    .describe("The shorter side in pixels, such as 1080, or 2160 for 4K. Else the project's."),
   fps: z
     .union([z.literal(24), z.literal(25), z.literal(30), z.literal(50), z.literal(60)])
     .optional(),
   quality: z.enum(["small", "standard", "high"]).default("standard"),
-  /** Part of the timeline to export. A still picture is taken at `startMs`. */
-  startMs: z.number().int().min(0).default(0),
+  startMs: z.number().int().min(0).default(0).describe("A png is the picture at this moment."),
   endMs: z.number().int().min(1).optional(),
-  /** Brings the sound to -14 LUFS, the level social platforms play at. */
-  evenLoudness: z.boolean().default(true),
+  evenLoudness: z
+    .boolean()
+    .default(true)
+    .describe("Brings the sound to -14 LUFS, the level social platforms play at."),
 });
 export type ExportSettings = z.infer<typeof ExportSettings>;
 export type ExportFormat = ExportSettings["format"];

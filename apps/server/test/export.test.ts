@@ -89,8 +89,8 @@ async function exported(projectId: string, settings: Record<string, unknown>) {
     return now.finishedAt && now;
   }, 60_000);
   expect(job.status, job.error).toBe("succeeded");
-  const asset = (await ana("GET", `/api/assets/${job.result.assetId}`)).body;
-  const path = join(server.services.config.DATA_DIR, "files", asset.files.original);
+  const asset = await server.services.assets.get(job.result.assetId, ana.userId);
+  const path = join(server.services.config.DATA_DIR, "files", asset.files.original!);
   return { asset, path, info: await server.services.ffmpeg.probe(path) };
 }
 
@@ -351,6 +351,22 @@ test("a still picture, and captions as files", async () => {
   expect(vtt.body).toBe("WEBVTT\n\n00:00:00.500 --> 00:00:01.000\nHello &lt;you&gt;\n");
 }, 60_000);
 
+test("an image inside a graphic is in the export", async () => {
+  const green = ["-f", "lavfi", "-i", "color=lime:s=90x300", "-frames:v", "1"];
+  const image = await importFile("tall.png", "image/png", green);
+  const graphic = { template: "title", theme: "signal", content: { title: "Hi", image } };
+  const id = await project(
+    [{ role: "overlay", clips: [{ type: "graphic", startMs: 0, durationMs: 3000, graphic }] }],
+    { width: 480, height: 270 },
+  );
+  const { path } = await exported(id, { format: "png", startMs: 1500 });
+  const { stdout } = await server.services.ffmpeg.run([
+    ...["-i", path, "-vf", "scale=1:1:flags=area", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"],
+  ]);
+  const [red, lime] = stdout;
+  expect(lime! - red!).toBeGreaterThan(40);
+}, 60_000);
+
 test("keeps to the project as it was, and refuses what cannot work", async () => {
   const id = await project([cuts(film)], { width: 480, height: 270 });
   const asked = await ana("POST", `/api/projects/${id}/exports`, { format: "mp4", endMs: 1000 });
@@ -367,6 +383,13 @@ test("keeps to the project as it was, and refuses what cannot work", async () =>
   const empty = await project([]);
   expect((await ana("POST", `/api/projects/${empty}/exports`, { format: "mp4" })).status).toBe(422);
   expect((await ana("GET", `/api/projects/${id}/captions/srt`)).status).toBe(422);
+
+  const { config } = server.services;
+  const usual = config.STORAGE_LIMIT_GB;
+  config.STORAGE_LIMIT_GB = 1e-6;
+  const full = await ana("POST", `/api/projects/${id}/exports`, { format: "mp4" });
+  config.STORAGE_LIMIT_GB = usual;
+  expect([full.status, full.body.error.code]).toEqual([413, "storage_full"]);
 }, 60_000);
 
 test("a second try goes on from the finished parts", async () => {

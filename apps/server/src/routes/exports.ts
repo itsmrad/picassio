@@ -6,9 +6,10 @@ import { captionFile } from "../media/captions.ts";
 import { requestExport } from "../media/export.ts";
 import { ExportSettings } from "../media/export-settings.ts";
 import type { Services } from "../services.ts";
+import { shownJob } from "../shown.ts";
 import { contentDisposition } from "../storage.ts";
 import type { AppEnv } from "./context.ts";
-import { valid } from "./valid.ts";
+import { before, valid } from "./valid.ts";
 
 const optionalMs = z.coerce.number().int().min(0).optional();
 
@@ -25,23 +26,29 @@ export const exportRoutes = (services: Services) =>
           ownerId: c.get("userId"),
           settings: c.req.valid("json"),
         });
-        return c.json(job, 201);
+        return c.json(shownJob(job), 201);
       },
     )
-    .get("/:id/exports", requireScope("read", { param: "id" }), async (c) => {
-      const { projects, jobs } = services;
-      await projects.get(c.req.param("id"), c.get("userId"));
-      const rows = await jobs.list(c.get("userId"), c.req.param("id"), "export");
-      return c.json(
-        rows.map(({ id, status, progress, message, error, result, payload, ...times }) => ({
-          ...{ id, status, progress, message, error },
-          settings: payload.settings as ExportSettings,
-          assetId: (result?.assetId as string | undefined) ?? null,
-          createdAt: times.createdAt,
-          finishedAt: times.finishedAt,
-        })),
-      );
-    })
+    .get(
+      "/:id/exports",
+      requireScope("read", { param: "id" }),
+      valid("query", z.object({ before })),
+      async (c) => {
+        const { projects, jobs } = services;
+        const [projectId, userId] = [c.req.param("id"), c.get("userId")];
+        await projects.get(projectId, userId);
+        const rows = await jobs.list(userId, projectId, "export", c.req.valid("query").before);
+        return c.json(
+          rows.map(({ id, status, progress, message, error, result, payload, ...times }) => ({
+            ...{ id, status, progress, message, error },
+            settings: payload.settings as ExportSettings,
+            assetId: (result?.assetId as string | undefined) ?? null,
+            createdAt: times.createdAt,
+            finishedAt: times.finishedAt,
+          })),
+        );
+      },
+    )
     .get(
       "/:id/captions/:format",
       requireScope("export", { param: "id" }),

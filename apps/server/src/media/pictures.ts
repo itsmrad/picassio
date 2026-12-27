@@ -250,13 +250,15 @@ export class FrameRenderer {
    * The size it is drawn at, because resizing on the canvas is slow. A picture that is zoomed in
    * past the frame is not made larger than its file.
    */
-  private decodeSize({ assetId, transform }: PictureClip): Size {
+  private decodeSize({ id, assetId, transform }: PictureClip): Size {
     const { doc, size, files } = this.project;
     const { width, height } = files[assetId]!.info.video!;
     const { crop, fit, keyframes } = transform;
     const across = (doc.canvas.width / width) * (1 / Math.max(0.05, 1 - crop.left - crop.right));
     const down = (doc.canvas.height / height) * (1 / Math.max(0.05, 1 - crop.top - crop.bottom));
-    const fitted = fit === "cover" ? Math.max(across, down) : Math.min(across, down);
+    // Its graphic decides how an image inside it fits, and may fill the frame with it.
+    const inGraphic = id.endsWith(`/${assetId}`);
+    const fitted = fit === "cover" || inGraphic ? Math.max(across, down) : Math.min(across, down);
     const largest = Math.max(transform.scale, ...(keyframes.scale ?? []).map((k) => k.value));
     const output = size.width / doc.canvas.width;
     const scale = Math.min(Math.max(1, fitted * output), fitted * largest * output);

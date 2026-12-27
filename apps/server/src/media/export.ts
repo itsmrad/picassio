@@ -2,6 +2,7 @@ import { mkdir, rm, stat, writeFile } from "node:fs/promises";
 import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import { isSourced, newId, type ProjectDoc } from "@picassio/core";
+import { imagesIn, readGraphic } from "@picassio/graphics";
 import { eq, sql } from "drizzle-orm";
 import type { Asset } from "../assets/service.ts";
 import { assets as assetTable } from "../db/schema.ts";
@@ -47,6 +48,7 @@ export async function requestExport(
     throw new AppError(422, "no_sound", "This project has no sound. Export it as a video instead.");
   }
   await sources(services, project.doc, ownerId);
+  await services.assets.checkRoom(ownerId, 0);
 
   const snapshot = `exports/${newId("tsk")}.json`;
   const folder = join(config.DATA_DIR, "work");
@@ -67,8 +69,12 @@ async function sources({ assets }: Services, doc: ProjectDoc, ownerId: string): 
   const used = new Set<string>();
   for (const track of doc.tracks) {
     if (track.hidden && track.muted) continue;
-    for (const clip of track.clips)
+    for (const clip of track.clips) {
       if (isSourced(clip) || clip.type === "image") used.add(clip.assetId);
+      const graphic = clip.type === "graphic" && readGraphic(clip.graphic);
+      // The renderer draws a graphic without an image that is gone.
+      if (graphic) for (const id of imagesIn(graphic)) if (doc.assets[id]) used.add(id);
+    }
   }
   const found = await assets.getMany([...used], ownerId);
   for (const id of used) {
