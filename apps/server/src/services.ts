@@ -73,8 +73,18 @@ export async function createServices(
   const ai = new Ai(config, spending);
   const access = new Access(database, events, projects);
   const auth = createAuth(database.db, config, log);
-  const generate = new Generate({ ai, assets, config, jobs, projects, spending, storage });
-  const speech = new Speech({ ai, assets, config, generate, jobs, spending, storage });
+  const generate = new Generate({
+    ai,
+    assets,
+    config,
+    database,
+    ffmpeg,
+    jobs,
+    projects,
+    spending,
+    storage,
+  });
+  const speech = new Speech({ ai, assets, database, ffmpeg, generate, jobs, spending, storage });
   const runs = new Runs({ database, events, jobs, spending, log });
   const styles = new Styles({ config, database, events, jobs, assets, storage, ffmpeg, ai, log });
   // Styles belong to a person, not to a project, so a key for one project cannot name them.
