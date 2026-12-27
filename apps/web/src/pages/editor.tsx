@@ -47,10 +47,11 @@ export default function EditorPage({ projectId }: { projectId: string }) {
     setEditor(opened);
     return () => {
       stop();
-      opened.getState().close();
       setEditor(null);
-      // The name and the picture in the list may have changed.
-      void queries.invalidateQueries({ queryKey: ["projects"] });
+      // The name and the picture in the list may have changed, also by an edit still on its way.
+      const refresh = () => queries.invalidateQueries({ queryKey: ["projects"] });
+      void refresh();
+      void opened.getState().close().then(refresh);
     };
   }, [project.data, projectId, queries]);
 
@@ -110,8 +111,8 @@ function Workspace() {
 function sizes() {
   const width = window.innerWidth;
   if (width >= 1920) return { chat: 400, dock: 340, timeline: 336 };
-  if (width >= 1440) return { chat: 344, dock: 300, timeline: 320 };
-  return { chat: 320, dock: 280, timeline: 300 };
+  if (width >= 1440) return { chat: 344, dock: 340, timeline: 320 };
+  return { chat: 320, dock: 336, timeline: 300 };
 }
 type Sizes = ReturnType<typeof sizes>;
 
@@ -210,7 +211,7 @@ function WideLayout() {
                   panelRef={dock}
                   onResize={remember("dock")}
                   defaultSize={size.dock}
-                  minSize={264}
+                  minSize={336}
                   maxSize={420}
                   collapsible
                   groupResizeBehavior="preserve-pixel-size"

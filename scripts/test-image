@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Builds the image, starts everything in docker-compose.yml, and edits a video through the API.
+# Builds the image, starts everything in docker-compose.yml, and edits and exports a video
+# through the API with both examples of the API page.
 # Removes what it started. Needs Docker, curl, and jq.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -23,6 +24,10 @@ compose up --detach --no-build --wait
 curl --fail-with-body --silent --show-error "$APP_URL/api/ready"
 curl --fail --silent --show-error "$APP_URL/" | grep --quiet '<div id="root"'
 
+# Runs under the same limits as the worker, such as a /tmp that programs cannot run from.
+compose exec -T worker yt-dlp --version
+compose exec -T worker test -s /opt/yt-dlp/_internal/THIRD_PARTY_LICENSES.txt
+
 compose exec -T worker ffmpeg -v error -f lavfi -i testsrc2=duration=5:size=640x360 \
   -f lavfi -i sine=duration=5 -shortest -movflags frag_keyframe+empty_moov -f mp4 - >"$work/test.mp4"
 
@@ -32,6 +37,21 @@ post() { # post PATH JSON
 }
 post /api/auth/sign-up/email \
   '{"name":"Test","email":"test@example.com","password":"a long test password"}' >/dev/null
-PICASSIO_KEY=$(post /api/api-keys '{"name":"Test","scopes":["read","edit"]}' | jq -r .key)
+PICASSIO_KEY=$(post /api/api-keys '{"name":"Test","scopes":["read","edit","export"]}' | jq -r .key)
 export PICASSIO_KEY
-PICASSIO_URL=$APP_URL timeout 120 apps/server/src/reference/quickstart.sh "$work/test.mp4"
+
+# The test video lasts 5.08 seconds, which is 153 frames in a project with 30 a second.
+check='
+  ask() { ffprobe -v error -select_streams "$1" -show_entries "stream=$2" -of csv=p=0 "$3"; }
+  picture=$(ask v width,height,nb_frames "$1") sound=$(ask a codec_name "$1")
+  echo "$1: picture $picture, sound $sound"
+  [ "$picture" = "$2" ] && [ "$sound" = aac ]'
+
+quickstart=$PWD/apps/server/src/reference/quickstart.sh
+(cd "$work" && PICASSIO_URL=$APP_URL timeout 120 "$quickstart" test.mp4)
+compose exec -T worker sh -c 'cat >/tmp/test.mp4' <"$work/test.mp4"
+compose exec -T worker sh -c 'cat >/tmp/curl.mp4' <"$work/my-first-video.mp4"
+compose exec -T worker bash -c "$check" check /tmp/curl.mp4 1920,1080,153
+compose exec -T --env PICASSIO_KEY --env PICASSIO_URL=http://web:8787 --workdir /tmp worker \
+  timeout 120 node /app/apps/server/src/reference/quickstart.ts test.mp4
+compose exec -T worker bash -c "$check" check /tmp/my-first-video.mp4 1920,1080,153

@@ -1,14 +1,12 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
-import type { ProjectDoc } from "@picassio/core";
+import type { OpInput, ProjectDoc } from "@picassio/core";
 import { test as base, type Page } from "@playwright/test";
+import { FFMPEG } from "./ffmpeg.ts";
 
 /** Emptied before every run, with the server's own files. */
 const DIR = "node_modules/.e2e/made";
-const INSTALLED = join(homedir(), ".cache/picassio/bin/ffmpeg");
-const FFMPEG = process.env.FFMPEG_PATH ?? (existsSync(INSTALLED) ? INSTALLED : "ffmpeg");
 
 /** Makes a small media file with FFmpeg. `source` is its input, such as "sine=440:d=2". */
 export function media(name: string, ...source: string[]): string {
@@ -26,6 +24,8 @@ interface Project {
   id: string;
   /** The project as the server has it. */
   doc(): Promise<ProjectDoc>;
+  /** An edit from another window. */
+  edit(...ops: OpInput[]): Promise<void>;
 }
 
 /** Gives each test a new person with one empty project, open in the editor. */
@@ -48,6 +48,9 @@ export const test = base.extend<{ project: Project }>({
     await use({
       id,
       doc: async () => (await (await request.get(`/api/projects/${id}`)).json()).doc,
+      edit: async (...ops) => {
+        await post(`/api/projects/${id}/commits`, { ops, label: "Edit", clientId: "other-window" });
+      },
     });
   },
 });
@@ -57,4 +60,12 @@ export { expect } from "@playwright/test";
 export async function upload(page: Page, ...paths: string[]) {
   await page.getByRole("tab", { name: "Library" }).click();
   await page.locator("input[type=file]").first().setInputFiles(paths);
+}
+
+/** Selects clips on the timeline by id. */
+export async function choose(page: Page, ...ids: string[]) {
+  for (const [i, id] of ids.entries()) {
+    const modifiers = i ? (["ControlOrMeta"] as const) : [];
+    await page.locator(`[data-clip="${id}"]`).click({ modifiers: [...modifiers] });
+  }
 }

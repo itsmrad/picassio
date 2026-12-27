@@ -10,13 +10,13 @@ import type { Scope } from "./service.ts";
 /** Where a request names the project it is about, or an asset, job, or run inside it. */
 export type Names = { param: string } | { query: string } | { body: string };
 
-type Needed = Scope | ((c: Context<AppEnv>) => Promise<Scope>);
+type Needed = Scope | Scope[] | ((c: Context<AppEnv>) => Promise<Scope[]>);
 const scoped = new WeakMap<object, Needed>();
 /** The scope a route's handler was given, for the check below, the API reference, and tests. */
 export const scopeNeeded = (handler: object) => scoped.get(handler);
 
 /**
- * Opens a route to API keys that have this scope. A route without it takes signed-in people only.
+ * Opens a route to API keys that have this scope, or all of these. A route without it takes signed-in people only.
  * Keys limited to one project are refused unless `names` says where the request names it.
  */
 export function requireScope(scope: Needed, names?: Names | "filtered"): MiddlewareHandler<AppEnv> {
@@ -29,7 +29,7 @@ export function requireScope(scope: Needed, names?: Names | "filtered"): Middlew
       throw new AppError(403, "missing_scope", `This API key needs the "${needed}" scope.`);
     };
     // First, so that a key without the scope cannot make us read a large body.
-    if (typeof scope === "string") need(scope);
+    if (typeof scope !== "function") [scope].flat().forEach(need);
     if (projectId && names !== "filtered") {
       const id = names && (await named(c, names));
       if (typeof id !== "string") {
@@ -46,7 +46,7 @@ export function requireScope(scope: Needed, names?: Names | "filtered"): Middlew
       // An id elsewhere in the body, such as an asset placed by an edit, must not reach out either.
       await access.requireInProject(grant, access.idsIn(await jsonBody(c)), { alsoUsed: true });
     }
-    if (typeof scope !== "string") need(await scope(c));
+    if (typeof scope === "function") (await scope(c)).forEach(need);
     await next();
   });
   scoped.set(check, scope);
@@ -81,11 +81,11 @@ function answering(c: Context) {
   return { scope: same.map((r) => scopeNeeded(r.handler)).find(Boolean) };
 }
 
-/** The scope that a request starts work under, or undefined when it only reads, stops, or removes. */
-export async function startsWork(c: Context<AppEnv>): Promise<Scope | undefined> {
-  if (["GET", "DELETE"].includes(c.req.method) || c.req.path.endsWith("/cancel")) return undefined;
+/** The scopes that a request starts work under. None when it only reads, stops, or removes. */
+export async function startsWork(c: Context<AppEnv>): Promise<Scope[]> {
+  if (["GET", "DELETE"].includes(c.req.method) || c.req.path.endsWith("/cancel")) return [];
   const scope = answering(c)?.scope;
-  return typeof scope === "function" ? scope(c) : scope;
+  return typeof scope === "function" ? scope(c) : [scope ?? []].flat();
 }
 
 /** Signs a request in by API key, or else by session cookie. */
