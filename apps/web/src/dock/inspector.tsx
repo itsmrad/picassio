@@ -67,6 +67,10 @@ export function Inspector() {
     (c) => doc.assets[c.assetId]?.hasAudio ?? true,
   );
   const locked = found.find((f) => f.track.locked)?.track;
+  const settings = {
+    disabled: !!locked,
+    className: "min-w-0 disabled:pointer-events-none disabled:opacity-45",
+  };
 
   return (
     <div key={key} ref={toTop} className="pb-4">
@@ -81,16 +85,15 @@ export function Inspector() {
         </p>
       )}
       <MissingLetters doc={doc} clipIds={selection} className="px-4 pb-3" />
-      <SmartEdits found={found} locked={!!locked} />
-      <fieldset
-        disabled={!!locked}
-        className="min-w-0 disabled:pointer-events-none disabled:opacity-45"
-      >
+      <fieldset {...settings}>
         {texts && <TextSections clips={texts} />}
         {captions && <CaptionSections clips={captions} track={found[0]!.track} />}
         {graphics && <GraphicSections clips={graphics} />}
         <TimingSection clips={clips} />
         {framed && <FrameSections clips={framed} />}
+      </fieldset>
+      <SmartEdits found={found} locked={!!locked} />
+      <fieldset {...settings}>
         {sounding?.length === clips.length && <SoundSection clips={sounding} />}
       </fieldset>
     </div>
