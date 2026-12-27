@@ -5,7 +5,10 @@ import type { Speech, Stage } from "../src/stage.ts";
 import { context } from "./templates.ts";
 
 test("a figure on its way between two stops has no name beside it", () => {
-  const cases = [["travel", "down", "stops"]] as const;
+  const cases = [
+    ["travel", "down", "stops"],
+    ["fill", "jar", "levels"],
+  ] as const;
   for (const [template, variant, list] of cases)
     for (const beats of [undefined, [900, 1500, 5000]]) {
       const content = TEMPLATES[template]!.example as Record<string, unknown>;
@@ -41,4 +44,24 @@ test("a mouth follows the sound, and only while its line is said", () => {
   expect(at(1100, words)).toBeGreaterThan(0);
   expect(at(1500, words)).toBe(0);
   expect(new Set([1100, 1300, 1500, 1700].map((ms) => at(ms))).size).toBeGreaterThan(2);
+});
+
+test("a crowd shows as many people as it says, and those who leave are gone", () => {
+  const content = { headline: "2 in 6 left", count: 2, of: 6 };
+  const people = (variant: string, localMs: number) => {
+    const { ctx } = context(1920, 1080);
+    let shadows = 0;
+    const ellipse = ctx.ellipse.bind(ctx);
+    ctx.ellipse = (...args) => {
+      shadows++;
+      ellipse(...args);
+    };
+    const spec = { template: "crowd", variant, theme: "riso", seed: 1, content };
+    textsIn(ctx, spec, { localMs, durationMs: 8000, width: 1920, height: 1080 });
+    return shadows;
+  };
+  expect(people("step", 700)).toBe(6);
+  expect(people("step", 7000)).toBe(6);
+  expect(people("leave", 700)).toBe(6);
+  expect(people("leave", 7000)).toBe(4);
 });
