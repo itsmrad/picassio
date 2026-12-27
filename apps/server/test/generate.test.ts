@@ -2,9 +2,10 @@ import { spawnSync } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
-import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { assets as assetTable, usage } from "../src/db/schema.ts";
 import { ffmpeg } from "../src/ffmpeg.ts";
+import { PATIENCE } from "../src/generate/fal.ts";
 import { testServer, until } from "./helpers.ts";
 
 let server: Awaited<ReturnType<typeof testServer>>;
@@ -23,6 +24,7 @@ const ticket = {
   cancel_url: `${FAL}/r/1/cancel`,
 };
 const PNG = Buffer.from("89504e470d0a1a0a", "hex");
+const FILE = "https://v3.fal.media/a.png";
 const falPicture = () => ({
   [`POST ${FAL}/fal-ai/flux/schnell`]: () => json(ticket),
   [`GET ${ticket.status_url}`]: () => json({ status: "COMPLETED" }),
@@ -60,6 +62,8 @@ afterAll(async () => {
   await server.close();
 });
 beforeEach(() => {
+  PATIENCE.firstWaitMs = 20;
+  PATIENCE.longestMs = 30 * 60_000;
   calls = [];
   answers = falPicture();
 });
@@ -133,6 +137,8 @@ test("every provider error becomes one a person can act on, and never shows the 
       "Your fal balance is empty. Add credit at fal, then try again.",
     ],
     [json({ detail: [{ msg: "prompt is too short" }] }, 422), "prompt is too short"],
+    [json({ detail: "cannot parse fal-secret" }, 422), "cannot parse [key]"],
+    [json({ detail: "Blocked by content_policy" }, 403), "refused this content"],
     [json({ detail: "boom" }, 500), "has a problem right now"],
   ];
   for (const [response, message] of cases) {
@@ -204,6 +210,7 @@ test("a second worker picks up a request that was already sent, without paying a
   await settled(asset.id);
   // As if the first worker had died after sending the request.
   const sent = {
+    at: new Date().toISOString(),
     status: ticket.status_url,
     response: ticket.response_url,
     cancel: ticket.cancel_url,
@@ -213,7 +220,11 @@ test("a second worker picks up a request that was already sent, without paying a
     .set({ status: "processing", generation: { ...asset.generation, sent } })
     .where(eq(assetTable.id, asset.id));
   calls = [];
-  await jobs.enqueue({ type: "generate", ownerId: ana.userId, payload: { assetId: asset.id } });
+  await jobs.enqueue({
+    type: "generate",
+    ownerId: ana.userId,
+    payload: { assetId: asset.id, tryId: (asset.generation as { tryId: string }).tryId },
+  });
   expect((await settled(asset.id)).status).toBe("ready");
   expect(calls.some((c) => c.method === "POST")).toBe(false);
 });
@@ -261,25 +272,167 @@ test("a crash while sending is counted, and not sent again", async () => {
     .set({ status: "processing", generation: { ...asset.generation, sent } })
     .where(eq(assetTable.id, asset.id));
   calls = [];
-  await jobs.enqueue({ type: "generate", ownerId: ana.userId, payload: { assetId: asset.id } });
+  await jobs.enqueue({
+    type: "generate",
+    ownerId: ana.userId,
+    payload: { assetId: asset.id, tryId: (asset.generation as { tryId: string }).tryId },
+  });
   expect((await settled(asset.id)).status).toBe("failed");
   expect(calls).toHaveLength(0);
   expect((await booked(asset as never))!.status).toBe("spent");
 });
 
 test.each([
-  ["status", `GET ${ticket.status_url}`, () => json({ detail: "boom" }, 500)],
-  ["result", `GET ${ticket.response_url}`, () => json({ detail: "boom" }, 500)],
-  ["file", "GET https://v3.fal.media/a.png", cutOff],
-])("fal cannot be reached for the %s: come back for the same request", async (_, url, broken) => {
-  const works = answers[url]!;
-  let tries = 0;
-  answers[url] = () => (tries++ ? works() : broken());
-  const asset = await settled((await generate({ kind: "image", prompt: "x" })).body.id);
-  expect(asset.status).toBe("ready");
-  expect(tries).toBe(2);
+  ["status", `GET ${ticket.status_url}`, () => json({ detail: "boom" }, 500), 6],
+  ["result", `GET ${ticket.response_url}`, () => json({ detail: "boom" }, 500), 6],
+  ["file", `GET ${FILE}`, cutOff, 3],
+] as const)(
+  "fal cannot be reached for the %s: keep asking about the same request",
+  async (_, url, broken, times) => {
+    const works = answers[url]!;
+    let tries = 0;
+    answers[url] = () => (tries++ < times ? broken() : works());
+    const asset = await settled((await generate({ kind: "image", prompt: "x" })).body.id);
+    expect(asset.status).toBe("ready");
+    expect(tries).toBe(times + 1);
+    expect(posts()).toHaveLength(1);
+    expect((await booked(asset))!.status).toBe("spent");
+  },
+);
+
+test("when looking for a result has to stop, it is counted, and retry finds it without paying again", async () => {
+  PATIENCE.longestMs = 0;
+  answers[`GET ${ticket.status_url}`] = () => json({ status: "IN_PROGRESS" });
+  const late = await settled((await generate({ kind: "image", prompt: "x" })).body.id);
+  expect(late.error).toContain("taking very long");
+  expect(await booked(late)).toMatchObject({ status: "spent", units: { unknown: 1 } });
+
+  // A key that stopped working says nothing about the request either.
+  answers[`GET ${ticket.status_url}`] = () => json({ detail: "bad key" }, 401);
+  await ana("POST", `/api/generate/${late.id}/retry`);
+  expect((await settled(late.id)).error).toContain("did not accept the key");
+
+  answers = falPicture();
+  await ana("POST", `/api/generate/${late.id}/retry`);
+  const found = await settled(late.id);
+  expect(found.status).toBe("ready");
   expect(posts()).toHaveLength(1);
-  expect((await booked(asset))!.status).toBe("spent");
+  expect(found.generation.usageId).toBe(late.generation.usageId);
+  expect((await booked(found))!.units).toEqual({ count: 1 });
+});
+
+test("two retries at once start one try and set money aside once", async () => {
+  const refused = () => json({ detail: "no" }, 422);
+  answers[`POST ${FAL}/fal-ai/flux/schnell`] = refused;
+  const { id } = await settled((await generate({ kind: "image", prompt: "x" })).body.id);
+  const { db } = server.services.database;
+  const before = (await db.select().from(usage)).length;
+  answers = falPicture();
+  calls = [];
+  const tries = await Promise.all(
+    Array.from({ length: 5 }, () => ana("POST", `/api/generate/${id}/retry`)),
+  );
+  expect(tries.map((t) => t.status).sort()).toEqual([200, 409, 409, 409, 409]);
+  expect((await settled(id)).status).toBe("ready");
+  expect(posts()).toHaveLength(1);
+  const rows = await db.select().from(usage);
+  expect(rows).toHaveLength(before + 1);
+  expect(rows.some((r) => r.status === "reserved")).toBe(false);
+});
+
+test("a job left over from an earlier try does nothing", async () => {
+  const { jobs } = server.services;
+  const asset = await settled((await generate({ kind: "image", prompt: "x" })).body.id);
+  await server.services.database.db
+    .update(assetTable)
+    .set({ status: "processing" })
+    .where(eq(assetTable.id, asset.id));
+  calls = [];
+  const payload = { assetId: asset.id, tryId: "tsk_old" };
+  const old = await jobs.enqueue({ type: "generate", ownerId: ana.userId, payload });
+  await until(async () => (await jobs.get(old.id, ana.userId)).status === "succeeded");
+  expect(calls).toHaveLength(0);
+  expect((await ana("GET", `/api/assets/${asset.id}`)).body.status).toBe("processing");
+});
+
+describe("addresses in fal's answers", () => {
+  const LOCAL = "http://127.0.0.1:9999/x";
+  const localCalls = () => calls.filter((c) => c.url.includes("127.0.0.1"));
+
+  test.each(["status_url", "response_url", "cancel_url"])(
+    "%s must be fal's own, or the key would go elsewhere",
+    async (name) => {
+      for (const bad of [
+        LOCAL,
+        "https://queue.fal.run.example.com/x",
+        "https://a@queue.fal.run/",
+      ]) {
+        calls = [];
+        answers[`POST ${FAL}/fal-ai/flux/schnell`] = () => json({ ...ticket, [name]: bad });
+        const asset = await settled((await generate({ kind: "image", prompt: "x" })).body.id);
+        expect(asset.error).toContain("not its own");
+        expect(calls).toHaveLength(1);
+        expect((await booked(asset))!.status).toBe("spent");
+      }
+    },
+  );
+  test("a file is not fetched from elsewhere, not even after a redirect", async () => {
+    const to = (location: string) => () =>
+      new Response(null, { status: 302, headers: { location } });
+    answers[`GET ${ticket.response_url}`] = () => json({ images: [{ url: LOCAL }] });
+    let asset = await settled((await generate({ kind: "image", prompt: "x" })).body.id);
+    expect(asset.status).toBe("failed");
+    answers = { ...falPicture(), [`GET ${FILE}`]: to(LOCAL) };
+    asset = await settled((await generate({ kind: "image", prompt: "x" })).body.id);
+    expect(asset.status).toBe("failed");
+    expect(localCalls()).toHaveLength(0);
+
+    answers = { ...falPicture(), [`GET ${FILE}`]: to("https://v3b.fal.media/b.png") };
+    answers["GET https://v3b.fal.media/b.png"] = () => new Response(PNG);
+    asset = await settled((await generate({ kind: "image", prompt: "x" })).body.id);
+    expect(asset.status).toBe("ready");
+  });
+  test("only media is kept", async () => {
+    for (const type of ["text/html", "image/svg+xml", "application/json"]) {
+      answers[`GET ${FILE}`] = () => new Response("<x>", { headers: { "content-type": type } });
+      const asset = await settled((await generate({ kind: "image", prompt: "x" })).body.id);
+      expect(asset.error, type).toContain("not media");
+      expect((await booked(asset))!.status).toBe("spent");
+    }
+  });
+});
+
+test("only 429 makes us send a request again", async () => {
+  answers[`POST ${FAL}/fal-ai/flux/schnell`] = () => json({ detail: "busy" }, 503);
+  const asset = await settled((await generate({ kind: "image", prompt: "x" })).body.id);
+  expect(asset.status).toBe("failed");
+  expect(posts()).toHaveLength(1);
+});
+
+test("this server's ElevenLabs key speaks only with the voices we list", async () => {
+  const { status, body } = await generate({ kind: "voice", prompt: "Hi", voice: "someoneElse" });
+  expect(status).toBe(422);
+  expect(body.error.message).toContain("no voice called someoneElse");
+  expect(calls).toHaveLength(0);
+});
+
+test("a video cannot be the end picture, and only one clip can be changed", async () => {
+  const add = async (kind: "video" | "image") => {
+    const mime = `${kind}/x`;
+    const row = { ownerId: ana.userId, kind, name: kind, mime, durationMs: 5000 };
+    const asset = await server.services.assets.create({
+      ...row,
+      status: "ready",
+      source: "upload",
+    });
+    return asset.id;
+  };
+  const [clip, other, picture] = [await add("video"), await add("video"), await add("image")];
+  const two = await generate({ kind: "video", prompt: "x", referenceAssetIds: [clip, other] });
+  expect(two.body.error.message).toBe("Only one clip can be changed at a time.");
+  const end = { referenceAssetIds: [picture], params: { endFrameAssetId: clip } };
+  const { body } = await generate({ kind: "video", prompt: "x", ...end });
+  expect(body.error.message).toContain("End on a picture");
 });
 
 test("a Sarvam voice that fails after its sound was made is counted", async () => {
@@ -308,6 +461,22 @@ test("cancelling gives the money back and frees the asset", async () => {
   const asset = await settled(body.id);
   expect(asset.error).toBe("Cancelled.");
   expect(await booked(asset)).toBeUndefined();
+});
+
+test("cancelling something that has just started is counted", async () => {
+  let cancelled = false;
+  answers[`GET ${ticket.status_url}`] = () =>
+    json({ status: cancelled ? "IN_PROGRESS" : "IN_QUEUE" });
+  answers[`PUT ${ticket.cancel_url}`] = () => {
+    cancelled = true;
+    return json({ status: "CANCELLATION_REQUESTED" }, 202);
+  };
+  const project = await ana("POST", "/api/projects", { name: "P" });
+  const { body } = await generate({ kind: "image", prompt: "x", projectId: project.body.id });
+  const [job] = (await ana("GET", `/api/projects/${project.body.id}/jobs`)).body;
+  await until(async () => calls.some((c) => c.url === ticket.status_url));
+  await ana("POST", `/api/jobs/${job.id}/cancel`);
+  expect((await booked(await settled(body.id)))!.status).toBe("spent");
 });
 
 test("say returns the asset with the time of every word", async () => {
@@ -373,7 +542,8 @@ test("the price is known before anything is made, and matches the list", async (
 });
 
 const FFMPEG = process.env.FFMPEG_PATH ?? "ffmpeg";
-test.skipIf(spawnSync(FFMPEG, ["-version"]).status !== 0)(
+const hasFfmpeg = spawnSync(FFMPEG, ["-version"]).status === 0;
+test.skipIf(!hasFfmpeg)(
   "sends the chosen part of a clip, in a size and format the model takes",
   async () => {
     const { assets, config, storage } = server.services;
@@ -398,7 +568,8 @@ test.skipIf(spawnSync(FFMPEG, ["-version"]).status !== 0)(
       [`POST ${FAL}/fal-ai/wan/v2.7/edit-video`]: () => json(ticket),
       [`GET ${ticket.status_url}`]: () => json({ status: "COMPLETED" }),
       [`GET ${ticket.response_url}`]: () => json({ video: { url: "https://v3.fal.media/o.mp4" } }),
-      "GET https://v3.fal.media/o.mp4": () => new Response("video"),
+      "GET https://v3.fal.media/o.mp4": () =>
+        new Response("video", { headers: { "content-type": "video/mp4" } }),
     };
     const request = {
       kind: "video",
@@ -429,6 +600,75 @@ test.skipIf(spawnSync(FFMPEG, ["-version"]).status !== 0)(
 
     const late = { ...request, params: { startMs: 5000 } };
     expect((await generate(late)).body.error.message).toBe("Only 1 s of video is left there.");
+  },
+  30_000,
+);
+
+test.skipIf(!hasFfmpeg)(
+  "a transcript that may have been made is counted, and never made twice",
+  async () => {
+    const { assets, config, database, jobs, storage } = server.services;
+    const { db } = database;
+    const sound = join(config.DATA_DIR, "tone.wav");
+    await ffmpeg(FFMPEG, ["-f", "lavfi", "-i", "sine=duration=2", sound]);
+    await storage.putFile("test/tone", sound, "audio/wav");
+    const { id } = await assets.create({
+      ownerId: ana.userId,
+      kind: "audio",
+      name: "Tone",
+      status: "ready",
+      source: "upload",
+      mime: "audio/wav",
+      durationMs: 2000,
+      files: { original: "test/tone" },
+    });
+    const url = "POST https://api.elevenlabs.io/v1/speech-to-text";
+    const transcript = async () => {
+      calls = [];
+      await db.delete(usage);
+      const { body } = await ana("POST", `/api/generate/${id}/transcript`, {});
+      return body.id as string;
+    };
+    const end = (jobId: string) =>
+      until(async () => {
+        const job = await jobs.get(jobId, ana.userId);
+        return ["succeeded", "failed"].includes(job.status) && job;
+      }, 20_000);
+    const books = () => db.select().from(usage);
+
+    // Cut off before, or in the middle of, the answer.
+    for (const cut of [cutOff, () => new Response('{"words": [')]) {
+      answers[url] = cut;
+      expect((await end(await transcript())).status).toBe("failed");
+      expect(calls).toHaveLength(1);
+      expect(await books()).toMatchObject([{ status: "spent", units: { unknown: 1 } }]);
+    }
+    // Turned down: free.
+    answers[url] = () => json({ detail: "bad file" }, 422);
+    const failed = await end(await transcript());
+    expect(await books()).toEqual([]);
+
+    // As if the worker had died while listening.
+    const { spending } = server.services;
+    const context = { ownerId: ana.userId, purpose: "transcript" };
+    const call = { provider: "elevenlabs", model: "m", paidBy: "platform", maxUsd: 0.01 } as const;
+    const { id: usageId } = await spending.reserve(context, call);
+    calls = [];
+    const sent = { usageId, costUsd: 0.01, units: { seconds: 2 } };
+    const payload = { assetId: id, sent };
+    const job = await jobs.enqueue({ type: "asset.transcribe", ownerId: ana.userId, payload });
+    expect((await end(job.id)).error).toContain("server stopped");
+    expect(calls).toHaveLength(0);
+    expect(await books()).toMatchObject([{ status: "spent", units: { unknown: 1 } }]);
+
+    // Trying again starts afresh.
+    answers[url] = () =>
+      json({ language_code: "eng", words: [{ text: "Hi", start: 0, end: 0.5, type: "word" }] });
+    for (const again of [job.id, failed.id]) {
+      await jobs.retry(again, ana.userId);
+      expect((await end(again)).status).toBe("succeeded");
+    }
+    expect((await assets.get(id, ana.userId)).transcript!.words).toHaveLength(1);
   },
   30_000,
 );

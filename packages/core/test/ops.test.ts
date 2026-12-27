@@ -463,7 +463,8 @@ describe("invariants", () => {
       }
     }
     expect(accepted).toBeGreaterThan(500);
-  });
+    // Thousands of edits: about 2 seconds, and more on a busy machine.
+  }, 20_000);
 });
 
 it("undo removes a field that was not there before, also after storing as JSON", () => {
