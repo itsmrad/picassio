@@ -1,6 +1,7 @@
 import { ChevronDown, ChevronLeft, Redo2, Undo2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { flushSync } from "react-dom";
+import { usePossibleSteps } from "../editor/history.ts";
 import { useEditor } from "../editor/store.ts";
 import { ExportButton } from "../export/export-button.tsx";
 import { api, read } from "../lib/api.ts";
@@ -17,6 +18,7 @@ export function TopBar({ view = [] }: { view?: MenuEntry[] }) {
   const theme = useTheme((s) => s.theme);
   const undo = useEditor((s) => s.undo);
   const redo = useEditor((s) => s.redo);
+  const possible = usePossibleSteps();
   useShortcut("mod+z", "Undo", () => void undo());
   useShortcut("mod+shift+z", "Redo", () => void redo());
 
@@ -51,10 +53,20 @@ export function TopBar({ view = [] }: { view?: MenuEntry[] }) {
       </Menu>
       <SaveState />
       <span aria-hidden className="mx-2 h-4 w-px bg-bg-3 max-md:hidden" />
-      <IconButton label="Undo" shortcut="mod+z" onClick={() => undo()}>
+      <IconButton
+        label="Undo"
+        shortcut="mod+z"
+        off={possible.undo ? undefined : "Nothing to undo"}
+        onClick={() => undo()}
+      >
         <Undo2 />
       </IconButton>
-      <IconButton label="Redo" shortcut="mod+shift+z" onClick={() => redo()}>
+      <IconButton
+        label="Redo"
+        shortcut="mod+shift+z"
+        off={possible.redo ? undefined : "Nothing to redo"}
+        onClick={() => redo()}
+      >
         <Redo2 />
       </IconButton>
       <span className="flex-1" />
