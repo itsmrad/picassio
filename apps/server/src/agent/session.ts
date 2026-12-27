@@ -22,6 +22,8 @@ export interface SessionOptions {
   groupId: string;
   /** Put before each entry in the history, for programs that connect from outside. */
   actor?: string;
+  /** Used by a program, whose tools have to answer within a minute. */
+  isProgram?: boolean;
   /** Name of the automatic version saved before the first edit. Without it, none is saved. */
   versionName?: string;
   /** Collect the edits for review instead of making them. */
@@ -31,6 +33,9 @@ export interface SessionOptions {
   /** The undo was already done, before an interruption. */
   hasUndone?: boolean;
 }
+
+/** What is made for an answer is counted apart from the answer, which has a limit of its own. */
+export const mediaRun = (groupId: string) => `${groupId}-media`;
 
 /**
  * One helper's hold on a project: what it last saw, and the edits it makes. It builds edits from
@@ -70,7 +75,7 @@ export class EditSession {
 
   /** Reads the newest state. A proposal in progress keeps building on its own draft. */
   async reload() {
-    const { projects, assets } = this.services;
+    const { projects } = this.services;
     const { projectId, ownerId, propose } = this.options;
     const project = await projects.get(projectId, ownerId);
     if (!propose || !this.proposed.length) {
@@ -78,6 +83,13 @@ export class EditSession {
       this.revision = project.revision;
     }
     this.name = project.name;
+    await this.reloadFiles();
+  }
+
+  /** Files that were made or prepared meanwhile. The project stays as it was read. */
+  async reloadFiles() {
+    const { assets } = this.services;
+    const { projectId, ownerId } = this.options;
     const [added, used] = await Promise.all([
       assets.list(ownerId, { projectId }),
       assets.getMany(Object.keys(this.doc.assets), ownerId),
@@ -133,6 +145,14 @@ export class EditSession {
   /** Waits for a tool that is still at work, because an edit being saved cannot be called back. */
   async settled() {
     await this.queue;
+  }
+
+  /** What was started for this message, also before an interruption. */
+  get startedMedia() {
+    const run = mediaRun(this.options.groupId);
+    return this.library.filter(
+      (a) => (a.generation?.context as { runId?: string } | undefined)?.runId === run,
+    );
   }
 
   get durationMs() {

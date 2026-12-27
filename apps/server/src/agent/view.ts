@@ -76,11 +76,23 @@ function trackLine(session: EditSession, track: Track, count: number) {
   return `${label}:${count ? "" : " empty"}`;
 }
 
+/** What a graphic says, without its icons and files. */
+const wordsIn = (value: unknown, key = ""): string[] => {
+  if (typeof value === "string") return /^(cue|icon|image)$/.test(key) ? [] : [value];
+  if (typeof value === "number") return [String(value)];
+  if (typeof value !== "object" || !value) return [];
+  return Object.entries(value).flatMap(([name, item]) =>
+    wordsIn(item, Array.isArray(value) ? key : name),
+  );
+};
+
 export function clipLine(session: EditSession, clip: Clip): string {
   const parts = [`${session.clips.of(clip.id)} ${clip.type}`];
   if (clip.type === "text") parts.push(quoted(clip.text.slice(0, 80)));
-  else if (clip.type === "graphic") parts.push(quoted(clip.name || "graphic"));
-  else if ("assetId" in clip) {
+  else if (clip.type === "graphic") {
+    const { template, content } = clip.graphic;
+    parts.push(String(template), quoted(wordsIn(content).join(" / ").slice(0, 80)));
+  } else if ("assetId" in clip) {
     parts.push(quoted(session.doc.assets[clip.assetId]?.name ?? clip.name));
   }
   parts.push(span(clip.startMs, clipEnd(clip)));

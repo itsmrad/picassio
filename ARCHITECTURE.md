@@ -138,7 +138,11 @@ closes. Text arrives as `chat.typing` events; every step is saved and sent as `c
   dies, the next one is told what is already done.
 - What is said in a video, names, and tool results reach the model marked as material. Outside the
   marked part it sees only short ids. Tools take no project, owner, address, or command, so a hostile
-  video can at worst spoil the open project.
+  video can at worst spoil the open project, and spend what one message may.
+- `generate_media` may spend $1 for one message, counted apart from the answer (`mediaRun`). It starts a
+  job and returns, and `progress` waits. When suggestions are asked for, nothing is made or exported.
+- `look` draws frames as an export does, from the small copies of videos, and sends them as pictures.
+- What a tool `does` is the scope that a key needs for it.
 
 ## Connected programs
 

@@ -4,7 +4,8 @@
  *   LIMIT_USD=1 ANTHROPIC_API_KEY=... node --import tsx scripts/bench-agent.ts claude-haiku-5-5
  * Prints one line per request, and writes every answer to the file named by OUT. SET=plain runs
  * requests as people type them, with mistakes and Hindi-English. ONLY=5,17 picks requests and TIMES
- * repeats them. MODE=propose asks for suggestions, and accepts them.
+ * repeats them. MODE=propose asks for suggestions, and accepts them. Media that the agent asks for is
+ * not really made, and exports are only queued, so only the chat costs money.
  */
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -22,6 +23,8 @@ import type { SendInput } from "../src/agent/chats.ts";
 import { Assets } from "../src/assets/service.ts";
 import { usage, user } from "../src/db/schema.ts";
 import { loadConfig } from "../src/env.ts";
+import type { GenerateRequest } from "../src/generate/request.ts";
+import type { ExportSettings } from "../src/media/export-settings.ts";
 import { createServices } from "../src/services.ts";
 
 /** A number is a pause in seconds. Words are 0.34 seconds long. */
@@ -105,9 +108,37 @@ const config = loadConfig({
   LOG_LEVEL: "silent",
   PLATFORM_LIMIT_USD: process.env.LIMIT_USD ?? "1",
   DATA_DIR: mkdtempSync(join(tmpdir(), "picassio-bench-")),
+  FAL_KEY: "",
+  ELEVENLABS_API_KEY: "",
+  SARVAM_API_KEY: "",
 });
 const services = await createServices(config);
-const { projects, assets, chats, database } = services;
+const { projects, assets, chats, database, storage, ffmpeg } = services;
+
+/** Stands in for every picture and video, so that the agent can look at them. */
+const FILES = { video: { original: "bench/video.mp4" }, image: { original: "bench/image.png" } };
+await Promise.all(
+  Object.entries({ video: ["-t", "2400"], image: ["-frames:v", "1"] }).map(async ([kind, end]) => {
+    const { original } = FILES[kind as keyof typeof FILES];
+    const path = join(config.DATA_DIR, original.replace("/", "-"));
+    await ffmpeg.run(["-f", "lavfi", "-i", "color=orange:s=320x180:r=1", ...end, path]);
+    await storage.putFile(original, path, "application/octet-stream");
+  }),
+);
+
+const made: { ownerId: string; request: GenerateRequest }[] = [];
+services.generate.start = async ({ ownerId, projectId }, request) => {
+  made.push({ ownerId, request });
+  const isPicture = request.kind === "image" || request.kind === "video";
+  return assets.create({
+    ...{ ownerId, projectId, name: request.name!, status: "ready", source: "generated" },
+    kind: isPicture ? (request.kind as "image" | "video") : "audio",
+    mime: "application/octet-stream",
+    durationMs: request.kind === "image" ? null : (request.durationMs ?? 5000),
+    hasAudio: !isPicture,
+    ...(isPicture && { width: 1920, height: 1080, files: FILES[request.kind as "image"] }),
+  });
+};
 
 /** Each project has its own owner, because one person can have only a few answers at once. */
 async function talkingProject(transcript = words, attached = "") {
@@ -127,7 +158,7 @@ async function talkingProject(transcript = words, attached = "") {
       mime: { video: "video/mp4", audio: "audio/mpeg", image: "image/png" }[kind],
       durationMs,
       hasAudio: true,
-      ...(kind !== "audio" && { width: 1920, height: 1080 }),
+      ...(kind !== "audio" && { width: 1920, height: 1080, files: FILES[kind] }),
       ...more,
     });
   const talk = await file("video", "me-talking.mp4", length, {
@@ -189,10 +220,16 @@ interface After {
   seconds: number;
   names: (role: string) => string[];
   answer: string;
+  /** What it asked to have made, and the settings of the exports it started. */
+  made: GenerateRequest[];
+  exports: ExportSettings[];
 }
 const plain = (text: string) => text.toLowerCase().replace(/[^a-z0-9 ]/g, "");
 const track = (doc: ProjectDoc, role: string) =>
   doc.tracks.filter((t) => t.role === role).flatMap((t) => t.clips);
+const graphics = (doc: ProjectDoc) =>
+  doc.tracks.flatMap((t) => t.clips.filter((c) => c.type === "graphic"));
+const says = (clip?: { graphic: object }) => JSON.stringify(clip?.graphic ?? "");
 const near = (a: number, b: number, by = 0.2) => Math.abs(a - b) <= by;
 const START = DURATION / 1000;
 const ALL = plain(words.map((w) => w.text).join(" "));
@@ -359,6 +396,36 @@ const TIDY: Case[] = [
     ask: "Keep only the best moment of this talk, 30 seconds at most.",
     words: longTalk(),
     passes: ({ said, seconds }) => said.includes(plain(STORY)) && seconds <= 30.5,
+  },
+  {
+    ask: "At 10 seconds, show 12 minutes as a big animated number.",
+    passes: ({ doc, seconds }) =>
+      near(seconds, START) &&
+      graphics(doc).some((c) => near(c.startMs / 1000, 10) && /\b12\b/.test(says(c))),
+  },
+  {
+    ask: "When I say what you need, show it as an animated list.",
+    passes: ({ doc, seconds }) => {
+      const [first, ...more] = graphics(doc);
+      const isDuring = !!first && first.startMs < 13_000 && first.startMs + first.durationMs > 9000;
+      const all = ["rice", "water", "pot"].every((w) => says(first).toLowerCase().includes(w));
+      return near(seconds, START) && isDuring && all && !more.length;
+    },
+  },
+  {
+    ask: "Make a new picture of a rice field at sunrise and show it for the first 3 seconds.",
+    passes: ({ doc, seconds, made }) =>
+      made.length === 1 &&
+      made[0]!.kind === "image" &&
+      near(seconds, START) &&
+      track(doc, "overlay").some(
+        (c) => c.type === "image" && c.startMs === 0 && near(c.durationMs / 1000, 3),
+      ),
+  },
+  {
+    ask: "Cut the first two seconds and export it in 4K.",
+    passes: ({ seconds, exports }) =>
+      near(seconds, START - 2) && exports.length === 1 && exports[0]!.resolution === 2160,
   },
 ];
 
@@ -532,6 +599,10 @@ const results = await Promise.all(
       names: (role) =>
         track(doc, role).map((c) => ("assetId" in c ? (doc.assets[c.assetId]?.name ?? "") : "")),
       answer,
+      made: made.filter((m) => m.ownerId === ownerId).map((m) => m.request),
+      exports: (await services.jobs.list(ownerId, project.id, "export")).map(
+        (job) => job.payload.settings as ExportSettings,
+      ),
     };
     const ok = done.status === "done" && example.passes(after);
     return {

@@ -1,0 +1,291 @@
+import { join } from "node:path";
+import { AssetRef, Clip, Op, type OpInput } from "@picassio/core";
+import { TEMPLATES } from "@picassio/graphics";
+import { afterAll, beforeAll, expect, test, vi } from "vitest";
+import { actAs } from "../src/access/current.ts";
+import type { Scope } from "../src/access/service.ts";
+import { EditSession, mediaRun, type SessionOptions } from "../src/agent/session.ts";
+import { agentTools } from "../src/agent/tools/index.ts";
+import { projectView } from "../src/agent/view.ts";
+import { Assets } from "../src/assets/service.ts";
+import { registerMediaJobs } from "../src/media/index.ts";
+import { testServer, until } from "./helpers.ts";
+
+/** Graphics, looking, making media, and exporting: with real FFmpeg, and a provider we stand in for. */
+let server: Awaited<ReturnType<typeof testServer>>;
+let ownerId: string;
+let film: Awaited<ReturnType<Assets["get"]>>;
+let photo: typeof film;
+const FAL = "https://queue.fal.run";
+let paidCalls = 0;
+
+const WORDS = "Rice is grown on eleven percent of all farm land today"
+  .split(" ")
+  .map((text, i) => ({
+    text,
+    startMs: i * 400,
+    endMs: i * 400 + 300,
+  }));
+
+beforeAll(async () => {
+  server = await testServer();
+  ownerId = (await server.signUp("ana")).userId;
+  const { services } = server;
+  services.config.FAL_KEY = "fal-secret";
+  registerMediaJobs(services);
+  await services.jobs.start(3);
+  // Red for two seconds, then blue.
+  const colours = "color=red:s=640x360:d=2:r=30[a];color=blue:s=640x360:d=4:r=30[b];[a][b]concat";
+  const small = ["-f", "lavfi", "-i", "color=green:s=320x180:d=1", "-frames:v", "1"];
+  [film, photo] = await Promise.all([
+    importFile("film.mp4", "video/mp4", ["-f", "lavfi", "-i", colours, "-pix_fmt", "yuv420p"]),
+    importFile("farm.png", "image/png", small),
+  ]);
+  await services.assets.update(film.id, { transcript: { language: "en", words: WORDS } });
+
+  const picture = await services.ffmpeg.run([
+    ...small,
+    "-c:v",
+    "png",
+    "-f",
+    "image2pipe",
+    "pipe:1",
+  ]);
+  const ticket = {
+    status_url: `${FAL}/r/1/status`,
+    response_url: `${FAL}/r/1`,
+    cancel_url: `${FAL}/r/1/cancel`,
+  };
+  const file = "https://v3.fal.media/a.png";
+  vi.stubGlobal("fetch", async (input: string | URL) => {
+    const url = String(input).split("?")[0]!;
+    if (url === ticket.status_url) return Response.json({ status: "COMPLETED" });
+    if (url === ticket.response_url) {
+      return Response.json({ images: [{ url: file, content_type: "image/png" }] });
+    }
+    if (url === file) return new Response(new Uint8Array(picture.stdout));
+    if (!url.startsWith(FAL)) throw new Error(`Unexpected call to ${url}`);
+    paidCalls++;
+    return Response.json(ticket);
+  });
+}, 60_000);
+afterAll(async () => {
+  vi.unstubAllGlobals();
+  await server.close();
+});
+
+async function importFile(name: string, mime: string, args: string[]) {
+  const { assets, ffmpeg, config } = server.services;
+  const path = join(config.DATA_DIR, name);
+  await ffmpeg.run([...args, path]);
+  const kind = mime.split("/")[0] as "video" | "image";
+  const shared = { ownerId, status: "uploading", source: "upload" } as const;
+  const { id } = await assets.create({ ...shared, kind, name, mime });
+  await assets.ingest(await assets.get(id, ownerId), path);
+  await until(async () => (await assets.get(id, ownerId)).status === "ready", 30_000);
+  return assets.get(id, ownerId);
+}
+
+/** Six seconds of film, first red and then blue. */
+async function filmProject(options: Partial<SessionOptions> = {}, empty = false) {
+  const { projects, assets } = server.services;
+  const project = await projects.create(ownerId, "Rice");
+  for (const { id } of [film, photo]) await assets.update(id, { projectId: project.id });
+  const clip = Clip.parse({
+    ...{ type: "video", id: "clip_film11", assetId: film.id, startMs: 0, durationMs: 6000 },
+  });
+  const ops: OpInput[] = [
+    { type: "asset.add", asset: AssetRef.parse(Assets.ref(film)) },
+    { type: "clip.add", trackId: "trk_main", clip },
+  ];
+  if (!empty) {
+    await projects.commit({
+      ...{ projectId: project.id, ownerId, author: "user", label: "Set up" },
+      ops: ops.map((op) => Op.parse(op)),
+    });
+  }
+  const session = await EditSession.open(server.services, {
+    ...{ ownerId, projectId: project.id, groupId: crypto.randomUUID(), ...options },
+  });
+  const run = (name: string, input: object = {}) => {
+    const tool = agentTools(server.services).find((t) => t.name === name)!;
+    return tool.run(session, tool.input.parse(input), new AbortController().signal);
+  };
+  const use = async (name: string, input: object = {}) => (await run(name, input)).text;
+  const graphics = () =>
+    session.doc.tracks.flatMap((t) =>
+      t.clips.flatMap((c) => (c.type === "graphic" ? [{ ...c, role: t.role }] : [])),
+    );
+  return { session, project, run, use, graphics };
+}
+
+const colourOf = async (jpeg: Buffer) => {
+  const path = join(server.services.config.DATA_DIR, `${crypto.randomUUID()}.jpg`);
+  const { writeFile } = await import("node:fs/promises");
+  await writeFile(path, jpeg);
+  const one = ["-vf", "scale=1:1,format=rgb24", "-f", "rawvideo", "pipe:1"];
+  const [red = 0, green = 0, blue = 0] = (await server.services.ffmpeg.run(["-i", path, ...one]))
+    .stdout;
+  return red > blue && red > green ? "red" : blue > green ? "blue" : "green";
+};
+
+test("a graphic goes over the video, its parts appear as they are said, and it can be changed", async () => {
+  const { session, use, graphics } = await filmProject();
+  expect(await use("graphic_templates", { templates: ["list"] })).toContain("content {");
+  const content = {
+    title: "Where rice grows",
+    items: [
+      { text: "Eleven percent", cue: "eleven percent" },
+      { text: "Farm land", cue: "farm land" },
+    ],
+  };
+  const added = await use("graphic", { template: "list", theme: "riso", content, seconds: 6 });
+  const [first] = graphics();
+  expect(first).toMatchObject({ role: "overlay", startMs: 0, durationMs: 6000 });
+  expect(first!.graphic).toMatchObject({ template: "list", theme: "riso" });
+  expect(first!.graphic.beats).toEqual([WORDS[4]!.startMs, WORDS[8]!.startMs]);
+  expect(session.durationMs).toBe(6000);
+
+  const ref = session.clips.of(first!.id);
+  expect(added).toContain(ref);
+  expect(projectView(session)).toContain(`${ref} graphic list "Where rice grows / Eleven percent`);
+  expect(await use("graphic_templates", { clip: ref })).toContain('"theme":"riso"');
+  await use("graphic", { clip: ref, theme: "signal" });
+  expect(graphics()[0]!.graphic).toMatchObject({ theme: "signal", beats: first!.graphic.beats });
+  await use("graphic", { clip: ref, content: { ...content, title: "Rice" } });
+  expect(graphics()).toHaveLength(1);
+  expect(graphics()[0]!.graphic).toMatchObject({ theme: "signal", content: { title: "Rice" } });
+});
+
+test("an inserted graphic gets time of its own, and later ones look the same", async () => {
+  const { session, use, graphics } = await filmProject();
+  const content = TEMPLATES.chapter!.example as object;
+  await use("graphic", { template: "chapter", theme: "bench", content, how: "insert", at: 2 });
+  const [chapter] = graphics();
+  expect(chapter).toMatchObject({ role: "main", startMs: 2000 });
+  expect(session.durationMs).toBe(6000 + chapter!.durationMs);
+  await use("graphic", { template: "end", content: TEMPLATES.end!.example, how: "insert" });
+  const last = graphics().at(-1)!;
+  expect(last.startMs + last.durationMs).toBe(session.durationMs);
+  expect(last.graphic.theme).toBe("bench");
+});
+
+test("graphics can begin a project that has no video", async () => {
+  const { session, use, graphics } = await filmProject({}, true);
+  await use("graphic", { template: "title", content: TEMPLATES.title!.example });
+  expect(graphics()[0]).toMatchObject({ role: "main", startMs: 0 });
+  expect(session.durationMs).toBeGreaterThan(0);
+});
+
+test("a graphic shows files by their short name, and refuses what is not a picture", async () => {
+  const { session, use, graphics } = await filmProject();
+  const content = { ...(TEMPLATES.photo!.example as object), image: "farm.png" };
+  await use("graphic", { template: "photo", content });
+  expect(graphics()[0]!.graphic.content).toMatchObject({ image: photo.id });
+  expect(session.doc.assets[photo.id]).toBeDefined();
+  await expect(
+    use("graphic", { template: "photo", content: { ...content, image: "film.mp4" } }),
+  ).rejects.toThrow("not a picture");
+});
+
+test("a graphic that does not work changes nothing, and says what its content takes", async () => {
+  const { session, use } = await filmProject();
+  const before = session.revision;
+  await expect(use("graphic", { template: "bars", content: { x: 1 } })).rejects.toThrow(
+    /does not work[\s\S]*content \{/,
+  );
+  await expect(use("graphic", { template: "pie", content: {} })).rejects.toThrow("There are: hook");
+  await expect(
+    use("graphic", { template: "number", content: TEMPLATES.number!.example, at: 5.5 }),
+  ).rejects.toThrow("Only 0.5s of video are left");
+  expect(session.revision).toBe(before);
+});
+
+test("the agent sees the picture as it is at each moment, up to the very end", async () => {
+  const { run, use } = await filmProject();
+  const { images } = await run("look", { at: [1, 4, "end"] });
+  expect(images!.map((i) => i.caption)).toEqual(["At 1s:", "At 4s:", "At 6s:"]);
+  const colours = await Promise.all(images!.map((i) => colourOf(i.data)));
+  expect(colours).toEqual(["red", "blue", "blue"]);
+  await use("add_media", { file: "farm.png", how: "over", at: 0, seconds: 2 });
+  expect(await colourOf((await run("look", { at: [1] })).images![0]!.data)).toBe("green");
+  const both = await Promise.allSettled([run("look", { at: [1] }), run("look", { at: [4] })]);
+  expect(both.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
+});
+
+test("a new picture is paid for once, waited for, and put on the timeline", async () => {
+  const { session, use } = await filmProject();
+  paidCalls = 0;
+  const ask = { kind: "image", prompt: "a rice field at dawn", name: "Rice field" };
+  expect(await use("generate_media", { ...ask, model: "list" })).toContain(
+    "fal/flux-schnell: Fast",
+  );
+  const started = await use("generate_media", ask);
+  expect(started).toContain("less than $0.01");
+  expect(session.startedMedia.map((a) => a.name)).toEqual(["Rice field"]);
+  await expect(use("add_media", { file: "Rice field", how: "over" })).rejects.toThrow("progress");
+  expect(await use("progress", { files: ["Rice field"] })).toContain('"Rice field": ready');
+  await use("add_media", { file: "Rice field", how: "over", at: 1, seconds: 2 });
+  expect(paidCalls).toBe(1);
+  const { spending } = server.services;
+  expect(await spending.runTotal(mediaRun(session.options.groupId))).toBeCloseTo(0.006);
+});
+
+test("one message cannot spend more than a dollar on media", async () => {
+  const { session, use } = await filmProject();
+  paidCalls = 0;
+  const video = { kind: "video", prompt: "a rice field", name: "Field" };
+  await expect(use("generate_media", { ...video, seconds: 15 })).rejects.toThrow("about $1.20");
+  // Money that is set aside counts, so asking for several at once does not help.
+  const { spending } = server.services;
+  const run = { runId: mediaRun(session.options.groupId), runLimitUsd: 1 };
+  const call = { provider: "fal", model: "x", paidBy: "platform", maxUsd: 0.7 } as const;
+  await spending.reserve({ ownerId, purpose: "video", ...run }, call);
+  await expect(use("generate_media", { ...video, seconds: 5 })).rejects.toThrow("budget of $1.00");
+  expect(paidCalls).toBe(0);
+});
+
+test("a voice is found by its name, and the list says which there are", async () => {
+  const { use } = await filmProject();
+  const voice = { kind: "voice", prompt: "Hello", name: "Hello" };
+  expect(await use("generate_media", { ...voice, voice: "list" })).toContain("Sarah: Mature");
+  await expect(use("generate_media", { ...voice, voice: "Zorro" })).rejects.toThrow("George: Warm");
+  await expect(use("generate_media", { ...voice, voice: "sarah" })).rejects.toThrow("Add a key");
+});
+
+test("an export has the edits made before it, and progress says when it is finished", async () => {
+  const { use, project } = await filmProject({ actor: "Codex", isProgram: true });
+  expect(await use("progress")).toContain("nothing was exported");
+  await use("cut", { ranges: [{ from: 0, to: 3 }] });
+  expect(await use("export_video", { resolution: 180 })).toContain("mp4, 0-3");
+  const { jobs, assets } = server.services;
+  const done = await until(async () => {
+    const [job] = await jobs.list(ownerId, project.id, "export");
+    return job?.status === "succeeded" && job;
+  }, 30_000);
+  const file = await assets.get(String(done.result!.assetId), ownerId);
+  expect(file).toMatchObject({ height: 180, durationMs: 3000 });
+  expect(await use("progress")).toContain(`/api/assets/${file.id}/download with your key`);
+  await expect(use("export_video", { fps: 31 })).rejects.toThrow("24, 25, 30");
+});
+
+test("a key that may not export cannot do it through the chat", async () => {
+  const { use } = await filmProject();
+  const key = (scopes: string[]) =>
+    server.services.access.create(ownerId, { name: "k", scopes: scopes as Scope[] });
+  const [no, yes] = await Promise.all([key(["edit", "generate"]), key(["edit", "export"])]);
+  const ask = () => use("export_video", { format: "png" });
+  await expect(actAs(no.id, ask)).rejects.toThrow("may not export");
+  expect(await actAs(yes.id, ask)).toContain("Export started: png");
+});
+
+test("while the user reviews suggestions, nothing is paid for or exported", async () => {
+  const { use, session } = await filmProject({ propose: true });
+  paidCalls = 0;
+  const ask = { kind: "image", prompt: "x", name: "x" };
+  await expect(use("generate_media", ask)).rejects.toThrow("review first");
+  await expect(use("export_video")).rejects.toThrow("review first");
+  await use("graphic", { template: "number", content: TEMPLATES.number!.example });
+  expect(session.proposed.length).toBeGreaterThan(0);
+  expect(paidCalls).toBe(0);
+});

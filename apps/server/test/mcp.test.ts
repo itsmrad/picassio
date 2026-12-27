@@ -228,7 +228,10 @@ test("what a program reads and writes is plain about its limits", async () => {
 test("a key that may only read cannot edit", async () => {
   const project = await talk(ana, "tea");
   const { names, use } = await connect((await newKey(ana, ["read"])).key);
-  expect(await names()).toEqual(["list_projects", "read_project", "read_transcript"]);
+  expect(await names()).toEqual([
+    "list_projects",
+    ...agentTools(server.services).flatMap((t) => (t.does === "read" ? [t.name] : [])),
+  ]);
   for (const tool of agentTools(server.services).filter((t) => t.does !== "read")) {
     const result = await use(tool.name, { project: project.id, ...threeSeconds }).catch(
       (error) => ({ failed: true, text: String(error) }),
@@ -244,7 +247,8 @@ test("a key for one project cannot reach another, whatever it sends", async () =
   const mine = await talk(ana, "bread");
   const other = await talk(ana, "cake");
   const { names, use } = await connect((await newKey(ana, ["read", "edit"], mine.id)).key);
-  expect(await names()).toEqual(agentTools(server.services).map((t) => t.name));
+  const allowed = agentTools(server.services).filter((t) => ["read", "edit"].includes(t.does));
+  expect(await names()).toEqual(allowed.map((t) => t.name));
   // Its own project needs no name.
   expect((await use("cut", threeSeconds)).failed).toBe(false);
   expect(await mine.seconds()).toBe(7);

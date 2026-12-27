@@ -1,4 +1,5 @@
 import type { z } from "zod";
+import { AppError } from "../../errors.ts";
 import type { EditSession } from "../session.ts";
 import { mainClips } from "../view.ts";
 
@@ -19,7 +20,8 @@ export interface AgentTool<Input extends z.ZodObject = z.ZodObject> {
   /** Said instead to programs connected from outside, which have no chat messages. */
   outside?: string;
   input: Input;
-  does: "read" | "edit";
+  /** What a key for a program must be allowed to do. "generate" costs the user money. */
+  does: "read" | "edit" | "generate" | "export";
   run(session: EditSession, input: z.output<Input>, signal?: AbortSignal): Promise<ToolResult>;
 }
 
@@ -43,9 +45,14 @@ const mainTimes = ({ doc }: EditSession) =>
  */
 export function defineTool<Input extends z.ZodObject>(tool: AgentTool<Input>): AgentTool {
   const run: typeof tool.run = async (session, input, signal) => {
+    if (session.options.propose && (tool.does === "generate" || tool.does === "export")) {
+      const text =
+        "The user wants to review first, so nothing is made or exported now. Say what you suggest.";
+      throw new AppError(409, "review_first", text);
+    }
     const before = mainTimes(session);
     const result = await tool.run(session, input, signal);
-    if (tool.does === "read" || mainTimes(session) === before) return result;
+    if (tool.does !== "edit" || mainTimes(session) === before) return result;
     return { ...result, text: result.text + mainClips(session) };
   };
   return { ...tool, run } as unknown as AgentTool;

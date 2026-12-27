@@ -8,6 +8,7 @@ import {
   type ToolSet,
   tool,
 } from "ai";
+import { actAs, currentKeyId } from "../access/current.ts";
 import type { ChatPart } from "../db/schema.ts";
 import { AppError } from "../errors.ts";
 import { type JobContext, PermanentError } from "../jobs/queue.ts";
@@ -16,7 +17,7 @@ import type { Chat, ChatMessage } from "./chats.ts";
 import { causeOf, forLog } from "./errors.ts";
 import { findProgram, type Program, runProgram } from "./programs.ts";
 import { asOneText, INSTRUCTIONS, PROGRAM_INSTRUCTIONS, turnMessages } from "./prompt.ts";
-import { EditSession } from "./session.ts";
+import { EditSession, mediaRun } from "./session.ts";
 import { serveTools } from "./tool-server.ts";
 import { type AgentTool, agentTools, type ToolResult, withRevision } from "./tools/index.ts";
 
@@ -42,11 +43,14 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
   const answer = new Answer(services, chat, message);
   const started = Date.now();
   const program = findProgram(services.config, message.model!);
-  const cost = async () => ({
+  const cost = async () => {
+    const [words, media] = await Promise.all(
+      [groupId!, mediaRun(groupId!)].map((run) => services.spending.runTotal(run)),
+    );
     // A subscription is not paid by the answer, and we do not guess what it was worth.
-    costUsd: program ? null : await services.spending.runTotal(message.groupId!),
-    durationMs: Date.now() - started,
-  });
+    const costUsd = program ? media || null : words! + media!;
+    return { costUsd, durationMs: Date.now() - started };
+  };
 
   let session: EditSession | undefined;
   const results: Results = new Map();
@@ -60,16 +64,15 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
       groupId: message.groupId!,
       versionName: `Before "${textOf(request!).slice(0, 60)}"`,
       propose: message.mode === "propose",
+      isProgram: !!program,
       undoable: job.payload.undoable as number[],
       hasUndone: done.some((r) => r.kind === "undo"),
     });
     await answer.start();
-    const messages = turnMessages(
-      session,
-      older.reverse(),
-      request!,
-      done.map((r) => r.label),
-    );
+    const messages = turnMessages(session, older.reverse(), request!, [
+      ...done.map((r) => r.label),
+      ...session.startedMedia.map((a) => `Started making ${a.name}`),
+    ]);
     if (program) {
       await converseWithProgram(program, session, answer, messages, results, signal);
     } else {
@@ -201,6 +204,7 @@ async function converseWithProgram(
   signal: AbortSignal,
 ) {
   const { services } = session;
+  const keyId = currentKeyId();
   let calls = 0;
   const tools = await serveTools(services, async (tool, { revision, ...input }, callSignal) => {
     signal.throwIfAborted();
@@ -218,7 +222,9 @@ async function converseWithProgram(
         session.nextStep();
         session.refuseIfNot(revision as number);
       };
-      const result = await act(session, tool, tool.input.parse(input), results, id, both, planned);
+      const result = await actAs(keyId, () =>
+        act(session, tool, tool.input.parse(input), results, id, both, planned),
+      );
       await answer.toolEnded(id, "done", result);
       return withRevision(session, tool, result);
     } catch (error) {

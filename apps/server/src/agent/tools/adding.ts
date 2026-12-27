@@ -47,7 +47,9 @@ export const addMedia = defineTool({
       throw new AppError(
         422,
         "not_ready",
-        `${quoted(asset.name)} is still being prepared. Try later.`,
+        asset.status === "failed"
+          ? `${quoted(asset.name)} could not be made or read, so it cannot be used.`
+          : `${quoted(asset.name)} is not ready yet. Call progress with it to wait.`,
       );
     }
     const name = quoted(asset.name);
