@@ -1,5 +1,5 @@
 import type { ProjectDoc } from "@picassio/core";
-import { runGain, type SoundRun, soundRuns } from "@picassio/render";
+import { EDGE_MS, runGain, type SoundRun, soundRuns } from "@picassio/render";
 import { type SourceFile, signal } from "./media.ts";
 import { Joined, RATE, type Samples, Stretched } from "./samples.ts";
 
@@ -213,17 +213,23 @@ class Voice {
     }
     let { value } = this.planned!;
     let steady = true;
-    for (let ms = from + step; ms <= until; ms += step) {
+    // Exactly on the corners of the short fades, or two that cross would not add up.
+    const corners = [run.startMs + EDGE_MS, this.endMs - EDGE_MS, this.endMs];
+    for (let before = from; ; ) {
+      const corner = corners.find((c) => c > before && c < before + step);
+      const ms = corner ?? before + step;
+      if (ms > until) break;
       const next = runGain(doc, run, ms, this.endMs);
       if (next === value) {
         steady = true;
       } else {
-        if (steady) gain.setValueAtTime(value, heardAt(timing, ms - step));
+        if (steady) gain.setValueAtTime(value, heardAt(timing, before));
         gain.linearRampToValueAtTime(next, heardAt(timing, ms));
         steady = false;
       }
       value = next;
       this.planned = { ms, value };
+      before = ms;
     }
   }
 

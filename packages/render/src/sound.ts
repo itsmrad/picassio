@@ -63,7 +63,7 @@ function speech(doc: ProjectDoc): Array<[number, number]> {
 }
 
 /** Where sound starts or stops it is faded this long, so that it does not click. */
-const EDGE_MS = 5;
+export const EDGE_MS = 5;
 
 /** Clips that play on in the same file without a jump. They are read, and heard, as one. */
 export interface SoundRun {

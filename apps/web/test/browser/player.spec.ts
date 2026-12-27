@@ -98,7 +98,7 @@ test("the frame at the playhead is the one the export draws", async ({ project }
   expect(off / a!.length).toBeLessThan(0.01);
 });
 
-test("music that repeats goes on without a dip", async ({ project }) => {
+test("music that repeats goes on without a dip", { tag: "@realtime" }, async ({ project }) => {
   const { page, assets, open } = project;
   await listenIn(page);
   // Its loudness swells every three seconds, so three seconds later it sounds the same.
@@ -118,7 +118,7 @@ test("music that repeats goes on without a dip", async ({ project }) => {
   for (const { peak } of around) expect(peak).toBeGreaterThan(0.28);
 });
 
-test("one track can be heard alone", async ({ project }) => {
+test("one track can be heard alone", { tag: "@realtime" }, async ({ project }) => {
   const { page, open } = project;
   await listenIn(page);
   await open([video(project)]);
@@ -182,7 +182,9 @@ test("the picture zooms to the pointer, and fits again", async ({ project }) => 
   expect((y - large.y) / large.height).toBeCloseTo(0.25, 1);
 });
 
-test("a project with many files keeps only a few open", async ({ project }) => {
+test("a project with many files keeps only a few open", { tag: "@realtime" }, async ({
+  project,
+}) => {
   const { page, assets, open } = project;
   await page.addInitScript(() => {
     const counts = { open: 0, most: 0 };

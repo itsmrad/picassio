@@ -57,7 +57,7 @@ test("stepping and jumping show exactly the frame asked for", async ({ project }
   await shows(12 * FPS - 1);
 });
 
-test("picture and sound stay together, across cuts", async ({ project }) => {
+test("picture and sound stay together, across cuts", { tag: "@realtime" }, async ({ project }) => {
   test.setTimeout((SECONDS + 30) * 1000);
   const { page, open } = project;
   const parts = pieces(SECONDS + 4);
@@ -87,7 +87,9 @@ test("picture and sound stay together, across cuts", async ({ project }) => {
   expect(missed / expected).toBeLessThan(process.env.WATCH_SECONDS ? 0.01 : 0.05);
 });
 
-test("a sped-up clip plays every beep at the right moment", async ({ project }) => {
+test("a sped-up clip plays every beep at the right moment", { tag: "@realtime" }, async ({
+  project,
+}) => {
   const { page, open } = project;
   const { counter } = project.assets;
   await listenIn(page);
@@ -117,7 +119,9 @@ test("a sped-up clip plays every beep at the right moment", async ({ project }) 
   for (const gap of gaps) expect(Math.abs(gap - 500)).toBeLessThan(25);
 });
 
-test("a loop starts again without a hole in picture or sound", async ({ project }) => {
+test("a loop starts again without a hole in picture or sound", { tag: "@realtime" }, async ({
+  project,
+}) => {
   const { page, open } = project;
   await listenIn(page);
   await open(onMain(project, [{ startMs: 0, durationMs: 2000, inMs: 5000 }]));
@@ -194,7 +198,9 @@ test("a title can be dragged, resized, turned, and typed on the picture", async 
   await expect.poll(async () => (await title()).transform.x).toBeCloseTo(0.5 + 10 / 1920, 4);
 });
 
-test("an edit while playing is seen and heard at once", async ({ project }) => {
+test("an edit while playing is seen and heard at once", { tag: "@realtime" }, async ({
+  project,
+}) => {
   const { page, open } = project;
   await listenIn(page);
   await open(onMain(project, pieces(16)));
@@ -211,7 +217,9 @@ test("an edit while playing is seen and heard at once", async ({ project }) => {
   expect(seen.at(-1)!.frame - seen[0]!.frame + 1 - seen.length).toBeLessThan(4);
 });
 
-test("a browser without frame decoding still shows and plays the project", async ({ project }) => {
+test("a browser without frame decoding still shows and plays the project", {
+  tag: "@realtime",
+}, async ({ project }) => {
   const { page, open } = project;
   await page.addInitScript(() => {
     delete (window as { VideoDecoder?: unknown }).VideoDecoder;
@@ -229,7 +237,9 @@ test("a browser without frame decoding still shows and plays the project", async
   expect(beeps.length).toBeGreaterThanOrEqual(4);
 });
 
-test("I and O loop a range, and J K L play both ways", async ({ project }) => {
+test("I and O loop a range, and J K L play both ways", { tag: "@realtime" }, async ({
+  project,
+}) => {
   const { page, open } = project;
   await open(onMain(project, pieces(12)));
   await page.keyboard.press("ArrowDown");

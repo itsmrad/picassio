@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test:browser": "playwright test",
+    "test:browser": "playwright test --grep-invert @realtime && playwright test --grep @realtime --workers=1",
     "dev": "vite",
     "build": "vite build"
   },
