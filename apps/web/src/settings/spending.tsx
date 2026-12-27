@@ -27,7 +27,8 @@ export function Spending() {
   const [days, setDays] = useState<Span>("30");
   const { data, error, refetch } = useUsage(days);
   return (
-    <section className="grid gap-4">
+    // `relative` keeps what only screen readers see inside the part of the page that scrolls.
+    <section className="relative grid gap-4">
       <div className="flex items-start gap-x-4 gap-y-3 max-md:flex-col">
         <div className="grid flex-1 gap-1">
           <h2 className="font-semibold">Spending</h2>

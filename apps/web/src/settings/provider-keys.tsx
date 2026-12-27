@@ -3,6 +3,7 @@ import { type FormEvent, useEffect, useRef, useState } from "react";
 import { type ApiError, api, read } from "../lib/api.ts";
 import { ago } from "../lib/format.ts";
 import { Button } from "../ui/button.tsx";
+import { cx } from "../ui/cx.ts";
 import { Dialog } from "../ui/dialog.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
 import { Field } from "../ui/field.tsx";
@@ -30,7 +31,8 @@ export function ProviderKeys() {
   });
   const [open, setOpen] = useState<string | null>(() => location.hash.slice(1));
   return (
-    <section className="grid gap-4">
+    // `relative` keeps what only screen readers see inside the part of the page that scrolls.
+    <section className="relative grid gap-4">
       <div className="grid gap-1 text-pretty">
         <h2 className="font-semibold">Your keys</h2>
         <p className="text-text-2">
@@ -113,7 +115,7 @@ function Row({ provider, open, onOpen }: RowProps) {
 
   return (
     <li className="grid gap-3 py-4">
-      <div className="flex items-start gap-x-4 gap-y-3 max-md:flex-col">
+      <div className={cx("flex items-start gap-x-4 gap-y-3", saved && "max-md:flex-col")}>
         <div className="grid flex-1 gap-0.5">
           <h3 className="font-medium">{label}</h3>
           <p className="text-text-2">{GOOD_FOR[id]}</p>
@@ -141,7 +143,7 @@ function Row({ provider, open, onOpen }: RowProps) {
           <Button
             ref={edit}
             aria-expanded={open}
-            aria-label={saved ? `Replace the key for ${label}` : `Add a key for ${label}`}
+            aria-label={saved ? `Replace the key for ${label}` : `Add key for ${label}`}
             onClick={() => onOpen(!open)}
           >
             {saved ? "Replace" : "Add key"}
@@ -317,7 +319,7 @@ function KeyForm({ provider, onSaved, onClose }: FormProps) {
         >
           <Textarea
             name="models"
-            className="max-h-40"
+            className="max-h-40 min-h-16"
             defaultValue={saved?.models?.map((m) => m.name).join("\n")}
           />
         </Field>

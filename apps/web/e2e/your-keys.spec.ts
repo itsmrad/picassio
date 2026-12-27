@@ -1,4 +1,5 @@
-import { expect, test } from "./setup.ts";
+import { basename } from "node:path";
+import { expect, media, test, upload } from "./setup.ts";
 
 const GOOD = "sk_made_up_for_this_test_9f3c";
 
@@ -48,7 +49,9 @@ test("a missing key leads to its place, is checked, works, and is never shown ag
 
   // The panel sees it without a reload.
   await page.bringToFront();
-  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await page.evaluate(() =>
+    document.dispatchEvent(new Event("visibilitychange", { bubbles: true })),
+  );
   await expect(panel.getByRole("button", { name: /^Generate/ })).toBeEnabled();
 
   await settings.bringToFront();
@@ -57,7 +60,7 @@ test("a missing key leads to its place, is checked, works, and is never shown ag
   await settings.getByRole("button", { name: "Remove the key for ElevenLabs" }).press("Enter");
   await settings.getByRole("dialog").getByRole("button", { name: "Remove key" }).press("Enter");
   await expect(row.getByRole("status")).toHaveText("Key removed.");
-  await expect(settings.getByRole("button", { name: "Add a key for ElevenLabs" })).toBeFocused();
+  await expect(settings.getByRole("button", { name: "Add key for ElevenLabs" })).toBeFocused();
 });
 
 test("spending shows what was made, by company and project", async ({ page, project }) => {
@@ -76,4 +79,27 @@ test("spending shows what was made, by company and project", async ({ page, proj
   }).toPass();
   const projects = page.getByRole("table", { name: "By project" });
   await expect(projects.getByRole("row", { name: /Test 1 call under \$0\.01/ })).toBeVisible();
+});
+
+test("captions and the chat lead to the missing key too", async ({ page, project: _, context }) => {
+  const opened = async (press: Promise<unknown>) => {
+    const [settings] = await Promise.all([context.waitForEvent("page"), press]);
+    const address = new URL(settings.url());
+    await settings.close();
+    return address.pathname + address.hash;
+  };
+  const talk = media("said.wav", "sine=220:d=2");
+  await upload(page, talk);
+  await page.getByRole("button", { name: `More for ${basename(talk)}` }).click();
+  await page.getByRole("menuitem", { name: "Add as voice" }).click();
+  await page.getByRole("tab", { name: "Captions" }).click();
+  await page.getByRole("combobox", { name: "Spoken language" }).click();
+  await page.getByRole("option", { name: "English" }).first().click();
+  await page.getByRole("button", { name: "Transcribe" }).click();
+  const open = page.getByRole("button", { name: "Open Settings" });
+  expect(await opened(open.click())).toBe("/settings/your-keys#elevenlabs");
+
+  await page.getByRole("textbox", { name: "Message" }).fill("Cut the pauses");
+  await page.keyboard.press("Enter");
+  expect(await opened(open.click())).toBe("/settings/your-keys#anthropic");
 });
