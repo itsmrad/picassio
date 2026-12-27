@@ -1,11 +1,11 @@
 import { createWriteStream } from "node:fs";
-import { mkdir, rm, stat } from "node:fs/promises";
+import { mkdir, open, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { type AssetKind, type AssetRef, newId } from "@picassio/core";
-import { and, desc, eq, ilike, inArray, isNull, sql } from "drizzle-orm";
-import type { Database } from "../db/client.ts";
+import { and, desc, eq, ilike, inArray, isNull, lt, sql } from "drizzle-orm";
+import type { Database, Db, Tx } from "../db/client.ts";
 import { type AssetFiles, assets } from "../db/schema.ts";
 import type { Config } from "../env.ts";
 import { AppError, notFound } from "../errors.ts";
@@ -38,6 +38,7 @@ const TYPES: Record<string, AssetKind> = {
 };
 export const ACCEPTED_TYPES = Object.keys(TYPES);
 export const MAX_PART_BYTES = 16 * 1024 * 1024;
+const ABANDONED_MS = 3 * 24 * 3600_000;
 
 export class Assets {
   private readonly database: Database;
@@ -135,12 +136,15 @@ export class Assets {
     return this.create({ ...input, ownerId, kind, status: "uploading", source: "upload" });
   }
 
-  async create(values: Omit<typeof assets.$inferInsert, "id">): Promise<Asset> {
-    const [asset] = await this.db
+  async create(
+    values: Omit<typeof assets.$inferInsert, "id">,
+    db: Db | Tx = this.db,
+  ): Promise<Asset> {
+    const [asset] = await db
       .insert(assets)
       .values({ id: newId("ast"), ...values })
       .returning();
-    await this.announce(asset!);
+    await this.announce(asset!, db);
     return asset!;
   }
 
@@ -160,6 +164,9 @@ export class Assets {
       throw new AppError(409, "not_uploading", "This upload has already finished.");
     const have = await this.received(asset);
     if (offset > have) throw new AppError(409, "gap", `Expected offset ${have}.`);
+    const path = this.uploadPath(asset.id);
+    // Never emptied, because a repeated first part may arrive while later ones are being written.
+    await (await open(path, "a")).close();
     let room = asset.sizeBytes - offset;
     await pipeline(
       body,
@@ -171,7 +178,7 @@ export class Assets {
           yield chunk;
         }
       },
-      createWriteStream(this.uploadPath(asset.id), { flags: have ? "r+" : "w", start: offset }),
+      createWriteStream(path, { flags: "r+", start: offset }),
     );
     return this.received(asset);
   }
@@ -182,30 +189,64 @@ export class Assets {
     if (have !== asset.sizeBytes) {
       throw new AppError(409, "incomplete", `Received ${have} of ${asset.sizeBytes} bytes.`);
     }
-    return this.ingest(asset, this.uploadPath(asset.id));
+    // Only one of two requests at once may start the work.
+    const started = await this.db.transaction(async (tx) => {
+      const [mine] = await tx
+        .update(assets)
+        .set({ status: "processing" })
+        .where(
+          and(eq(assets.id, asset.id), eq(assets.status, "uploading"), isNull(assets.deletedAt)),
+        )
+        .returning();
+      return mine && this.ingest(mine, this.uploadPath(asset.id), tx);
+    });
+    return started ?? this.get(asset.id, asset.ownerId);
   }
 
-  /** Hands a local file to the media worker, which stores it and makes previews. */
-  async ingest(asset: Asset, path: string): Promise<Asset> {
-    const processing = await this.update(asset.id, { status: "processing", error: null });
-    await this.jobs.enqueue({
-      type: "asset.ingest",
-      ownerId: asset.ownerId,
-      projectId: asset.projectId,
-      payload: { assetId: asset.id, path },
-      priority: 10,
-    });
+  /** Uploads nobody finished, and the disk space they hold. */
+  async removeAbandoned() {
+    // In one step, because an upload can be finished at this very moment.
+    const old = await this.db
+      .update(assets)
+      .set({ deletedAt: new Date() })
+      .where(
+        and(
+          eq(assets.status, "uploading"),
+          isNull(assets.deletedAt),
+          lt(assets.createdAt, new Date(Date.now() - ABANDONED_MS)),
+        ),
+      )
+      .returning();
+    for (const asset of old) {
+      await rm(this.uploadPath(asset.id), { force: true });
+      await this.announce(asset);
+    }
+  }
+
+  /**
+   * Hands a local file to the media worker, which stores it and makes previews. In one transaction,
+   * because an asset that is "processing" without a job would stay so for ever.
+   */
+  async ingest(asset: Asset, path: string, tx?: Tx): Promise<Asset> {
+    if (!tx) return this.db.transaction((tx) => this.ingest(asset, path, tx));
+    const processing = await this.update(asset.id, { status: "processing", error: null }, tx);
+    await this.jobs.enqueue(
+      {
+        type: "asset.ingest",
+        ownerId: asset.ownerId,
+        projectId: asset.projectId,
+        payload: { assetId: asset.id, path },
+        priority: 10,
+      },
+      tx,
+    );
     return processing;
   }
 
-  async update(assetId: string, change: Partial<Asset>): Promise<Asset> {
-    const [asset] = await this.db
-      .update(assets)
-      .set(change)
-      .where(eq(assets.id, assetId))
-      .returning();
+  async update(assetId: string, change: Partial<Asset>, db: Db | Tx = this.db): Promise<Asset> {
+    const [asset] = await db.update(assets).set(change).where(eq(assets.id, assetId)).returning();
     if (!asset) throw notFound("Asset");
-    await this.announce(asset);
+    await this.announce(asset, db);
     return asset;
   }
 
@@ -226,13 +267,16 @@ export class Assets {
     return this.storage.read(key, range);
   }
 
-  private announce(asset: Asset) {
+  private announce(asset: Asset, db?: Db | Tx) {
     const { transcript, files, ...rest } = asset;
-    return this.events.publish({
-      ownerId: asset.ownerId,
-      projectId: asset.projectId,
-      type: "asset",
-      data: { ...rest, files: Object.keys(files), hasTranscript: transcript !== null },
-    });
+    return this.events.publish(
+      {
+        ownerId: asset.ownerId,
+        projectId: asset.projectId,
+        type: "asset",
+        data: { ...rest, files: Object.keys(files), hasTranscript: transcript !== null },
+      },
+      db,
+    );
   }
 }

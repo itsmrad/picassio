@@ -9,16 +9,17 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { newId } from "@picassio/core";
 import { and, eq } from "drizzle-orm";
 import type { Ai } from "../ai/ai.ts";
-import { countUnknown, ProviderError, wasFree } from "../ai/http.ts";
+import { ProviderError, wasFree } from "../ai/http.ts";
 import type { SpendContext, Spending } from "../ai/spending.ts";
 import type { Asset, Assets } from "../assets/service.ts";
-import type { Database } from "../db/client.ts";
+import type { Database, Tx } from "../db/client.ts";
 import { assets as assetTable } from "../db/schema.ts";
 import type { Config } from "../env.ts";
 import { AppError } from "../errors.ts";
-import { ffmpeg } from "../ffmpeg.ts";
 import type { Job, JobContext, Jobs } from "../jobs/queue.ts";
 import { PermanentError } from "../jobs/queue.ts";
+import { convert } from "../media/convert.ts";
+import type { Ffmpeg } from "../media/ffmpeg.ts";
 import type { Projects } from "../projects/service.ts";
 import { elevenlabsVoice } from "../speech/elevenlabs.ts";
 import { sarvamVoice } from "../speech/sarvam.ts";
@@ -35,7 +36,7 @@ type PricedModel = (typeof MEDIA_MODELS)[number];
 /** Stored on the asset: what was asked for, and where the work stands. */
 interface Generation {
   request: FinalRequest;
-  context: Omit<SpendContext, "ownerId">;
+  context: Omit<SpendContext, "ownerId" | "jobId">;
   costUsd: number;
   usageId: string;
   paidBy: "user" | "platform";
@@ -43,8 +44,6 @@ interface Generation {
   sentWith?: string;
   /** Set just before the request leaves, so from then on the provider may charge. */
   sent: Record<string, string> | null;
-  /** The price is known and booked, whatever happens to the file after that. */
-  settled?: boolean;
   /** The one job, or call to `makeNow`, that may work on this now. */
   tryId: string;
 }
@@ -64,6 +63,7 @@ export class Generate {
     assets: Assets;
     config: Config;
     database: Database;
+    ffmpeg: Ffmpeg;
     jobs: Jobs;
     projects: Projects;
     spending: Spending;
@@ -91,14 +91,13 @@ export class Generate {
 
   /** Starts making something. The asset is "processing" until its file has arrived. */
   async start(context: SpendContext, input: GenerateRequest): Promise<Asset> {
-    const asset = await this.prepare(context, input);
-    await this.enqueue(asset);
-    return asset;
+    // It has a job of its own, and goes on when the one that asked for it has ended.
+    return this.prepare({ ...context, jobId: undefined }, input, true);
   }
 
   /** Like `start`, but waits for the provider. For quick things that the caller needs at once. */
   async makeNow(context: SpendContext, input: GenerateRequest): Promise<Asset> {
-    const asset = await this.prepare(context, input);
+    const asset = await this.prepare(context, input, false);
     try {
       return await this.make(asset, new AbortController().signal, () => {});
     } catch (error) {
@@ -110,16 +109,16 @@ export class Generate {
 
   /** Tries again to make an asset that failed. */
   async retry(assetId: string, ownerId: string): Promise<Asset> {
-    const again = await this.claim(await this.deps.assets.get(assetId, ownerId), newId("tsk"));
+    const asset = await this.deps.assets.get(assetId, ownerId);
+    const again = await this.claim(asset, newId("tsk"), true);
     if (!again) {
       throw new AppError(409, "not_failed", "Only something that failed can be tried again.");
     }
-    await this.enqueue(again);
     return again;
   }
 
   /** Puts a failed asset back to work for one new try. Null if someone else was first. */
-  private async claim(asset: Asset, tryId: string): Promise<Asset | null> {
+  private async claim(asset: Asset, tryId: string, enqueue: boolean): Promise<Asset | null> {
     const { ai, database, spending } = this.deps;
     const { ownerId } = asset;
     if (asset.status !== "failed") return null;
@@ -140,17 +139,23 @@ export class Generate {
           (await this.check(old.request, ownerId)).request,
           tryId,
         );
-    const [claimed] = await database.db
-      .update(assetTable)
-      .set({ status: "processing", error: null, generation: { ...generation } })
-      .where(and(eq(assetTable.id, asset.id), eq(assetTable.status, "failed")))
-      .returning();
-    if (!claimed) {
-      if (!reuse) await spending.resume(generation.usageId).release();
-      return null;
+    let claimed: Asset | null = null;
+    try {
+      claimed = await database.db.transaction(async (tx) => {
+        const [mine] = await tx
+          .update(assetTable)
+          .set({ status: "processing", generation: { ...generation } })
+          .where(and(eq(assetTable.id, asset.id), eq(assetTable.status, "failed")))
+          .returning();
+        if (!mine) return null;
+        if (enqueue) await this.enqueue(mine, tx);
+        // Tells the browsers.
+        return this.deps.assets.update(mine.id, { error: null }, tx);
+      });
+      return claimed;
+    } finally {
+      if (!claimed && !reuse) await spending.resume(generation.usageId).release();
     }
-    // Tells the browsers.
-    return this.deps.assets.update(claimed.id, { error: null });
   }
 
   /** Makes another version of an asset, with the same settings except for `changes`. */
@@ -164,7 +169,11 @@ export class Generate {
     );
   }
 
-  private async prepare(context: SpendContext, input: GenerateRequest): Promise<Asset> {
+  private async prepare(
+    context: SpendContext,
+    input: GenerateRequest,
+    enqueue: boolean,
+  ): Promise<Asset> {
     const { ownerId } = context;
     const projectId = input.projectId ?? context.projectId ?? undefined;
     const canvas = projectId && (await this.deps.projects.get(projectId, ownerId)).doc.canvas;
@@ -173,7 +182,7 @@ export class Generate {
     if (canvas && model.aspects && !input.aspect && fromScratch) {
       request.aspect = nearestAspect(model.aspects, canvas.width / canvas.height);
     }
-    return this.reserve({ ...context, projectId }, request);
+    return this.reserve({ ...context, projectId }, request, enqueue);
   }
 
   /** Sets the money aside for one try. */
@@ -183,7 +192,7 @@ export class Generate {
     tryId: string,
   ): Promise<Generation> {
     const { ai, spending } = this.deps;
-    const { ownerId, ...rest } = context;
+    const { ownerId, jobId, ...rest } = context;
     const model = findModel(request.model);
     const { paidBy } = await ai.keyFor(ownerId, model.provider);
     const costUsd = model.cost(request);
@@ -196,18 +205,32 @@ export class Generate {
     return { request, context: rest, costUsd, usageId, paidBy, sent: null, tryId };
   }
 
-  private async reserve(context: SpendContext, request: FinalRequest): Promise<Asset> {
+  /** The money, the asset, and its job: all of them, or none. */
+  private async reserve(context: SpendContext, request: FinalRequest, enqueue: boolean) {
+    const { assets, database, spending } = this.deps;
     const generation = await this.setAside(context, request, newId("tsk"));
-    return this.deps.assets.create({
-      ownerId: context.ownerId,
-      projectId: context.projectId,
-      kind: request.kind === "image" || request.kind === "video" ? request.kind : "audio",
-      name: request.name ?? shorten(request.prompt),
-      status: "processing",
-      source: "generated",
-      mime: "application/octet-stream",
-      generation: { ...generation },
-    });
+    try {
+      return await database.db.transaction(async (tx) => {
+        const asset = await assets.create(
+          {
+            ownerId: context.ownerId,
+            projectId: context.projectId,
+            kind: request.kind === "image" || request.kind === "video" ? request.kind : "audio",
+            name: request.name ?? shorten(request.prompt),
+            status: "processing",
+            source: "generated",
+            mime: "application/octet-stream",
+            generation: { ...generation },
+          },
+          tx,
+        );
+        if (enqueue) await this.enqueue(asset, tx);
+        return asset;
+      });
+    } catch (error) {
+      await spending.resume(generation.usageId).release();
+      throw error;
+    }
   }
 
   private markOf(key: string): string {
@@ -215,14 +238,17 @@ export class Generate {
     return createHmac("sha256", ENCRYPTION_KEY).update(key).digest("hex").slice(0, 16);
   }
 
-  private enqueue(asset: Asset) {
-    return this.deps.jobs.enqueue({
-      type: "generate",
-      ownerId: asset.ownerId,
-      projectId: asset.projectId,
-      payload: { assetId: asset.id, tryId: generationOf(asset).tryId },
-      priority: 5,
-    });
+  private enqueue(asset: Asset, tx: Tx) {
+    return this.deps.jobs.enqueue(
+      {
+        type: "generate",
+        ownerId: asset.ownerId,
+        projectId: asset.projectId,
+        payload: { assetId: asset.id, tryId: generationOf(asset).tryId },
+        priority: 5,
+      },
+      tx,
+    );
   }
 
   private async runJob({ job, signal, progress }: JobContext) {
@@ -233,7 +259,7 @@ export class Generate {
       throw new PermanentError(asset.error ?? "This failed. Try again.");
     }
     // The person pressed retry on the job itself.
-    if (asset.status === "failed") asset = await this.claim(asset, tryId);
+    if (asset.status === "failed") asset = await this.claim(asset, tryId, false);
     // Another try has taken over, or this one had already finished.
     if (asset?.status !== "processing" || generationOf(asset).tryId !== tryId) return { assetId };
     try {
@@ -260,7 +286,9 @@ export class Generate {
       throw new AppError(409, "key_changed", "The key for this model changed. Try again.");
     }
     if (!generation.sent) generation.sentWith = this.markOf(key);
+    const reservation = spending.resume(generation.usageId);
     const save = async (sent: Generation["sent"]) => {
+      if (sent && !generation.sent) await reservation.sent();
       generation.sent = sent;
       await assets.update(asset.id, { generation: { ...generation } });
     };
@@ -277,20 +305,18 @@ export class Generate {
         signal,
         progress,
       };
-      const reservation = spending.resume(generation.usageId);
       const path = assets.uploadPath(asset.id);
-      const settle = async (sent: Generation["sent"]) => {
-        await reservation.settle(costUsd, unitsOf(request));
-        generation.settled = true;
-        await save(sent);
-      };
+      const settle = () => reservation.settle(costUsd, unitsOf(request));
       const made = await runMaker(making, model).catch(async (error) => {
         if (wasFree(error)) await save(null);
         // Paid for, but looking at the same refused result again would not help.
-        else if ((error as ProviderError).reason === "refused") await settle({});
+        else if ((error as ProviderError).reason === "refused") {
+          await settle();
+          await save({});
+        }
         throw error;
       });
-      await settle(generation.sent);
+      await settle();
       if (signal.reason === "cancelled") signal.throwIfAborted();
       // From here on it is paid for, so no error may lose the request that leads to the file.
       progress(0.92, "Saving");
@@ -360,13 +386,14 @@ export class Generate {
     const { assets, spending } = this.deps;
     const [asset] = await assets.getMany([id], ownerId);
     if (asset?.status !== "processing" || generationOf(asset).tryId !== tryId) return;
-    const { usageId, sent, settled, costUsd, request } = generationOf(asset);
+    const { usageId, sent, request } = generationOf(asset);
     const reservation = spending.resume(usageId);
-    if (!sent) {
+    if (sent) await reservation.writeOff();
+    else {
       await reservation.release();
       // Counted after an earlier try, when nobody knew. Now it is known to be free.
       await reservation.settle(0, unitsOf(request));
-    } else if (!settled) await countUnknown(reservation, costUsd, unitsOf(request));
+    }
     await assets.update(id, { status: "failed", error });
   }
 
@@ -457,7 +484,7 @@ export class Generate {
     const made: Reference[] = [];
     for (const [index, asset] of given.entries()) {
       const original = join(folder, `${index}-original`);
-      const { storage, assets, config } = this.deps;
+      const { storage, assets, ffmpeg } = this.deps;
       await storage.getFile(assets.fileKey(asset, "original"), original, signal);
       if (asset.kind === "video") {
         const path = join(folder, `${index}.mp4`);
@@ -465,20 +492,15 @@ export class Generate {
         const size =
           "scale=w='if(lt(iw,ih),clip(iw,720,1080),-2)':h='if(lt(iw,ih),-2,clip(ih,720,1080))'";
         const format = ["-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "aac"];
-        await ffmpeg(config.FFMPEG_PATH, [...at, "-i", original, "-vf", size, ...format, path], {
-          signal,
-        });
+        await convert(ffmpeg, [...at, "-i", original, "-vf", size, ...format, path], signal);
         made.push({ role: "video", path, mime: "video/mp4" });
       } else {
         const seeThrough = asset.mime === "image/png" || asset.mime === "image/webp";
         const path = join(folder, `${index}.${seeThrough ? "png" : "jpg"}`);
         const share = "min(1,sqrt(2097152/(iw*ih)))";
         const size = `scale=w='trunc(iw*${share})':h='trunc(ih*${share})'`;
-        await ffmpeg(
-          config.FFMPEG_PATH,
-          ["-i", original, "-vf", size, "-frames:v", "1", "-q:v", "2", "-update", "1", path],
-          { signal },
-        );
+        const still = ["-frames:v", "1", "-q:v", "2", "-update", "1", path];
+        await convert(ffmpeg, ["-i", original, "-vf", size, ...still], signal);
         const role = index < request.referenceAssetIds.length ? "image" : "endFrame";
         made.push({ role, path, mime: seeThrough ? "image/png" : "image/jpeg" });
       }

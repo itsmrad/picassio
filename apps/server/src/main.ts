@@ -4,14 +4,17 @@ import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { createApp } from "./app.ts";
 import { loadConfig } from "./env.ts";
+import { registerMediaJobs } from "./media/index.ts";
 import { createServices } from "./services.ts";
 
 const config = loadConfig();
 const services = await createServices(config);
-const { log, jobs, events, database } = services;
+const { log, jobs, runs, events, assets, database } = services;
 
 if (config.ROLE !== "web") {
+  registerMediaJobs(services);
   await jobs.start(config.WORKER_CONCURRENCY);
+  runs.start();
   log.info({ concurrency: config.WORKER_CONCURRENCY }, "worker started");
 }
 
@@ -26,10 +29,11 @@ if (config.ROLE !== "worker") {
   server = serve({ fetch: app.fetch, port: config.PORT }, (info) =>
     log.info({ port: info.port }, "listening"),
   );
-  setInterval(
-    () => events.prune().catch((err) => log.warn({ err }, "prune failed")),
-    3600_000,
-  ).unref();
+  setInterval(() => {
+    for (const clean of [events.prune(), assets.removeAbandoned()]) {
+      clean.catch((err) => log.warn({ err }, "cleaning up failed"));
+    }
+  }, 3600_000).unref();
 }
 
 let stopping = false;
@@ -38,6 +42,7 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
     if (stopping) return;
     stopping = true;
     server?.close();
+    runs.stop();
     await jobs.stop();
     await database.close();
     process.exit(0);

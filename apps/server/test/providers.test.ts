@@ -53,7 +53,7 @@ beforeAll(async () => {
     logged += line;
   };
   const log = pino({ level: "trace" }, { write });
-  server = await testServer({ log });
+  server = await testServer({}, { log });
   ana = await server.signUp("ana");
   bob = await server.signUp("bob");
   vi.stubGlobal("fetch", async (input: string | URL | Request, init: RequestInit = {}) => {
@@ -291,7 +291,7 @@ describe("when a model cannot answer", () => {
     expect((await ask(ana)).text).toBe("from my own model");
     const rows = await books(ana);
     expect(rows.map((r) => [r.provider, r.status]).sort()).toEqual([
-      ["anthropic", "spent"],
+      ["anthropic", "unknown"],
       ["custom", "spent"],
     ]);
   });
@@ -343,7 +343,7 @@ describe("when something goes wrong with a call", () => {
     answers[MESSAGES] = partial;
     await expect(ask(ana)).rejects.toMatchObject({ code: "unavailable", maybeCharged: true });
     const [row] = await books(ana);
-    expect(row).toMatchObject({ status: "spent" });
+    expect(row).toMatchObject({ status: "unknown" });
     expect(row!.costUsd).toBeGreaterThan(0);
   });
 
