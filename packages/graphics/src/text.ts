@@ -1,0 +1,506 @@
+import { alpha, mix } from "./color.ts";
+import { clamp01, EASE } from "./ease.ts";
+import { line, roundRect } from "./shapes.ts";
+import type { Box, Stage } from "./stage.ts";
+import type { Enter } from "./theme.ts";
+import { cssFont, type FontStyle, fontFor, isJoinedScript, ROLES, type Role } from "./type.ts";
+
+interface Word {
+  text: string;
+  /** Widths and offsets are in ems until `place` turns them into pixels. */
+  width: number;
+  strong: boolean;
+}
+
+interface PlacedWord extends Word {
+  x: number;
+  line: number;
+  index: number;
+}
+
+export interface TextOptions {
+  role: Role;
+  color?: string;
+  /** The colour behind the text, when it is not the ground. */
+  on?: string;
+  align?: "left" | "center" | "right";
+  valign?: "top" | "middle" | "bottom";
+  maxLines?: number;
+  /** Overrides the role's largest size, in pixels on a 1080 px short side. */
+  max?: number;
+  min?: number;
+  weight?: number;
+  uppercase?: boolean;
+  tracking?: number;
+  font?: "display" | "text" | "mono";
+}
+
+export interface Motion {
+  /** Milliseconds. Leave out for text that is there from the start. */
+  at?: number;
+  enter?: Enter | "none";
+  /** What arrives together. */
+  by?: "line" | "word" | "block";
+  stagger?: number;
+  length?: number;
+  opacity?: number;
+  /** When each word is spoken. Unspoken words wait in the muted colour. */
+  wordTimes?: number[];
+  prop?: boolean;
+}
+
+export interface TextLayout {
+  words: PlacedWord[];
+  lines: { x: number; width: number }[];
+  size: number;
+  lineHeight: number;
+  /** Exactly around the text. */
+  box: Box;
+  /** The space it was given. */
+  room: Box;
+  font: FontStyle;
+  options: TextOptions;
+  source: string;
+}
+
+const MEASURE = 100;
+
+function fontWith(s: Stage, options: TextOptions): FontStyle {
+  const byFont = { display: "title", text: "body", mono: "code" } as const;
+  const base = fontFor(s.theme, options.font ? byFont[options.font] : options.role);
+  return {
+    family: base.family,
+    weight: options.weight ?? base.weight,
+    uppercase: options.uppercase ?? base.uppercase,
+    tracking: options.tracking ?? base.tracking,
+  };
+}
+
+/** Splits text into words. `*starred*` words are the ones to stress. */
+function readWords(s: Stage, text: string, font: FontStyle): { words: Word[]; space: number } {
+  const { ctx } = s;
+  ctx.font = cssFont(font, MEASURE);
+  ctx.letterSpacing = `${font.tracking * MEASURE}px`;
+  ctx.textRendering = "geometricPrecision";
+  const width = (value: string) => ctx.measureText(value).width / MEASURE;
+  let strong = false;
+  const words: Word[] = [];
+  for (const raw of text.split(/\s+/).filter(Boolean)) {
+    if (raw.startsWith("*")) strong = true;
+    const plain = raw.replaceAll("*", "");
+    const shown = font.uppercase ? plain.toLocaleUpperCase() : plain;
+    if (shown) words.push({ text: shown, width: width(shown), strong });
+    if (/\*[^\p{L}\p{N}]*$/u.test(raw)) strong = false;
+  }
+  return { words, space: width("a b") - width("ab") };
+}
+
+/** Line breaks at a width in ems. Returns the index of the first word on each line. */
+function breakLines(words: Word[], space: number, width: number): number[] {
+  const starts = [0];
+  let used = 0;
+  words.forEach((word, i) => {
+    const needed = used ? used + space + word.width : word.width;
+    if (used && needed > width) {
+      starts.push(i);
+      used = word.width;
+    } else used = needed;
+  });
+  return starts;
+}
+
+/** Finds the largest size that fits the box, then evens out the lines. */
+export function layout(s: Stage, text: string, room: Box, options: TextOptions): TextLayout {
+  const role = ROLES[options.role];
+  const joined = isJoinedScript(text);
+  const font = fontWith(s, options);
+  if (joined) Object.assign(font, { tracking: 0, uppercase: false });
+  const { words, space } = readWords(s, text, font);
+  const lineScale = joined ? Math.max(1.3, role.line) : role.line;
+  const maxLines = options.maxLines ?? 99;
+  const widest = Math.max(0.01, ...words.map((w) => w.width));
+  const width = room.w * 0.985;
+
+  let size = Math.min((options.max ?? role.max) * s.u, width / widest, room.h / lineScale);
+  let starts = breakLines(words, space, width / size);
+  while (
+    size > 1 &&
+    (starts.length > maxLines || starts.length * lineScale * size > room.h + size * 0.05)
+  ) {
+    size *= 0.965;
+    starts = breakLines(words, space, width / size);
+  }
+
+  // Narrow the measure while the number of lines stays the same: no lonely last word.
+  if (starts.length > 1 && options.role !== "code") {
+    let low = widest;
+    let high = width / size;
+    for (let i = 0; i < 8; i++) {
+      const middle = (low + high) / 2;
+      if (breakLines(words, space, middle).length > starts.length) low = middle;
+      else high = middle;
+    }
+    starts = breakLines(words, space, high);
+  }
+
+  const lineHeight = size * lineScale;
+  const align = options.align ?? "left";
+  const placed: PlacedWord[] = [];
+  const lines = starts.map((start, line) => {
+    const group = words.slice(start, starts[line + 1]);
+    const total = group.reduce((sum, w) => sum + w.width, space * (group.length - 1)) * size;
+    let x =
+      align === "left"
+        ? room.x
+        : align === "right"
+          ? room.x + room.w - total
+          : room.x + (room.w - total) / 2;
+    const lineX = x;
+    group.forEach((word, i) => {
+      placed.push({ ...word, width: word.width * size, x, line, index: start + i });
+      x += (word.width + space) * size;
+    });
+    return { x: lineX, width: total };
+  });
+  const height = lines.length * lineHeight;
+  const valign = options.valign ?? "top";
+  const y =
+    valign === "top"
+      ? room.y
+      : valign === "bottom"
+        ? room.y + room.h - height
+        : room.y + (room.h - height) / 2;
+  const left = Math.min(...lines.map((l) => l.x), room.x + room.w);
+  const right = Math.max(...lines.map((l) => l.x + l.width), left);
+  return {
+    words: placed,
+    lines,
+    size,
+    lineHeight,
+    box: { x: left, y, w: right - left, h: height },
+    room,
+    font,
+    options,
+    source: text,
+  };
+}
+
+/** Where line `index` sits. Capitals are centred in the line box. */
+const baseline = (l: TextLayout, index: number) =>
+  l.box.y + l.lineHeight * index + l.lineHeight / 2 + l.size * 0.35;
+
+const STAGGER = { line: 110, word: 60, block: 0 };
+const LENGTH: Record<Enter, number> = {
+  mask: 620,
+  wipe: 480,
+  slide: 520,
+  stamp: 170,
+  type: 0,
+  fade: 520,
+  pop: 460,
+};
+
+/** Milliseconds from `at` until the whole text has landed. */
+export function landing(s: Stage, l: TextLayout, motion: Motion): number {
+  const enter = motion.enter ?? s.enterStyle();
+  if (enter === "none") return 0;
+  if (enter === "type") return typingMs(l);
+  const by = motion.by ?? "line";
+  const units = by === "line" ? l.lines.length : by === "word" ? l.words.length : 1;
+  const stagger = motion.stagger ?? STAGGER[by];
+  return s.after((units - 1) * stagger + (motion.length ?? LENGTH[enter]) * 0.7);
+}
+
+const typingMs = (l: TextLayout) =>
+  Math.min(1500, l.words.reduce((sum, w) => sum + w.text.length + 1, 0) * 34);
+
+export function drawLayout(s: Stage, l: TextLayout, motion: Motion = {}): TextLayout {
+  const { ctx } = s;
+  const at = motion.at ?? -Infinity;
+  if (s.t < at || !l.words.length) return l;
+  const color = l.options.color ?? s.colors.ink;
+  const opacity = motion.opacity ?? 1;
+  record(s, l, color, motion, opacity);
+  if (opacity <= 0.01) return l;
+
+  ctx.save();
+  ctx.font = cssFont(l.font, l.size);
+  ctx.letterSpacing = `${l.font.tracking * l.size}px`;
+  ctx.textRendering = "geometricPrecision";
+  ctx.textBaseline = "alphabetic";
+  ctx.textAlign = "left";
+  const enter = at === -Infinity ? "none" : (motion.enter ?? s.enterStyle());
+  const emphasisAt = at === -Infinity ? -Infinity : at + landing(s, l, motion) + s.after(120);
+  const stressed = l.words.some((w) => w.strong);
+  if (stressed) drawEmphasis(s, l, emphasisAt, opacity, "under");
+  if (enter === "type") typeWords(s, l, at, color, opacity, emphasisAt);
+  else
+    for (const word of l.words) drawWord(s, l, word, enter, at, motion, color, opacity, emphasisAt);
+  if (stressed) drawEmphasis(s, l, emphasisAt, opacity, "over");
+  ctx.restore();
+  return l;
+}
+
+/** Lays out and draws in one go. */
+export function text(
+  s: Stage,
+  value: string | undefined,
+  room: Box,
+  options: TextOptions,
+  motion?: Motion,
+): TextLayout {
+  return drawLayout(s, layout(s, value ?? "", room, options), motion);
+}
+
+function wordColor(s: Stage, word: Word, base: string, emphasisAt: number): string {
+  if (!word.strong) return base;
+  const p = s.grow(emphasisAt, 300);
+  const { colors } = s;
+  switch (s.theme.emphasis) {
+    case "plate":
+      return p > 0.45 ? colors.onAccent : base;
+    case "marker":
+      return p > 0.45 ? markerInk(s) : base;
+    case "color":
+    case "bracket":
+    case "underline":
+      return p <= 0 ? base : mix(base, colors.accentText, p);
+    default:
+      return base;
+  }
+}
+
+/** The marker is the brighter of the two accents, with dark text on it. */
+const markerColor = (s: Stage) => (s.ground === "accent" ? s.colors.surface : MARKER(s));
+const MARKER = (s: Stage) => {
+  const { accent, accent2 } = s.colors;
+  const sum = (hex: string) =>
+    Number.parseInt(hex.slice(1, 3), 16) + Number.parseInt(hex.slice(3, 5), 16);
+  return sum(accent) > sum(accent2) ? accent : accent2;
+};
+const markerInk = (s: Stage) =>
+  Number.parseInt(markerColor(s).slice(3, 5), 16) > 110 ? "#15181a" : "#ffffff";
+
+function drawWord(
+  s: Stage,
+  l: TextLayout,
+  word: PlacedWord,
+  enter: Enter | "none",
+  at: number,
+  motion: Motion,
+  base: string,
+  opacity: number,
+  emphasisAt: number,
+) {
+  const { ctx } = s;
+  const y = baseline(l, word.line);
+  const by = motion.by ?? "line";
+  const unit = by === "line" ? word.line : by === "word" ? word.index : 0;
+  const start = at + s.after(unit * (motion.stagger ?? STAGGER[by]));
+  let color = wordColor(s, word, base, emphasisAt);
+  let shown = opacity;
+  if (motion.wordTimes) {
+    const spoken = s.progress((motion.wordTimes[word.index] ?? 0) - 60, 160);
+    color = mix(mix(s.colors.bg, s.colors.muted, 0.55), color, spoken);
+  }
+  let x = word.x;
+  let dy = 0;
+  let scale = 1;
+  let clipTo: Box | null = null;
+  if (enter !== "none") {
+    const length = motion.length ?? LENGTH[enter as Enter];
+    const p = s.progress(start, length);
+    if (p <= 0) return;
+    if (p < 1) {
+      const settle = 1 - s.arrive(start, length);
+      const quick = clamp01(p * 2.5);
+      if (enter === "mask") {
+        dy = l.lineHeight * 1.05 * (1 - EASE.out(p));
+        clipTo = {
+          x: word.x - l.size,
+          y: y - l.size,
+          w: word.width + l.size * 2,
+          h: l.size * 1.34,
+        };
+      } else if (enter === "slide") {
+        x -= 90 * s.u * settle;
+        shown *= quick;
+      } else if (enter === "pop") {
+        scale = 1 - 0.35 * settle;
+        dy = l.size * 0.22 * settle;
+        shown *= quick;
+      } else if (enter === "stamp") scale = 1 + 0.22 * (1 - EASE.out(p));
+      else if (enter === "fade") {
+        shown *= EASE.soft(p);
+        dy = 10 * s.u * (1 - EASE.soft(p));
+      } else if (enter === "wipe") {
+        const line = l.lines[word.line]!;
+        const edge = line.width * 1.04 * EASE.inOut(p);
+        clipTo = {
+          x: line.x - l.size * 0.1,
+          y: y - l.size * 1.1,
+          w: edge + l.size * 0.1,
+          h: l.size * 1.6,
+        };
+      }
+    }
+  }
+  ctx.save();
+  if (clipTo) {
+    ctx.beginPath();
+    ctx.rect(clipTo.x, clipTo.y, clipTo.w, clipTo.h);
+    ctx.clip();
+  }
+  if (scale !== 1) {
+    // The whole line grows from its own middle, so words keep their spacing.
+    const line = l.lines[word.line]!;
+    const cx = by === "word" ? word.x + word.width / 2 : line.x + line.width / 2;
+    const cy = y - l.size * 0.35;
+    ctx.translate(cx, cy);
+    ctx.scale(scale, scale);
+    ctx.translate(-cx, -cy);
+  }
+  if (word.strong && s.theme.emphasis === "offset") {
+    const p = s.grow(emphasisAt, 260);
+    if (p > 0) {
+      ctx.fillStyle = alpha(s.ground === "accent" ? s.colors.surface : s.colors.accent2, shown);
+      const shift = l.size * 0.055 * p;
+      ctx.fillText(word.text, x + shift, y + dy + shift);
+      color = mix(base, s.colors.accentText, p);
+    }
+  }
+  ctx.fillStyle = shown >= 1 ? color : alpha(color, shown);
+  ctx.fillText(word.text, x, y + dy);
+  ctx.restore();
+}
+
+/** Letters appear one by one behind a block cursor. */
+function typeWords(
+  s: Stage,
+  l: TextLayout,
+  at: number,
+  base: string,
+  opacity: number,
+  emphasisAt: number,
+) {
+  const { ctx } = s;
+  const total = l.words.reduce((sum, w) => sum + [...w.text].length + 1, 0);
+  let left = Math.floor((total * (s.t - at)) / Math.max(1, typingMs(l)));
+  let cursor: { x: number; line: number } | null = null;
+  for (const word of l.words) {
+    if (left <= 0) break;
+    const letters = [...word.text];
+    const part = left >= letters.length ? word.text : letters.slice(0, left).join("");
+    const color = wordColor(s, word, base, emphasisAt);
+    ctx.fillStyle = opacity >= 1 ? color : alpha(color, opacity);
+    ctx.fillText(part, word.x, baseline(l, word.line));
+    const width = part === word.text ? word.width : ctx.measureText(part).width;
+    cursor = { x: word.x + width, line: word.line };
+    left -= letters.length + 1;
+  }
+  const done = s.t - at - typingMs(l);
+  if (cursor && done < 900 && (done < 0 || Math.floor(done / 300) % 2 === 1)) {
+    ctx.fillStyle = alpha(s.colors.accent, opacity);
+    ctx.fillRect(
+      cursor.x + l.size * 0.12,
+      baseline(l, cursor.line) - l.size * 0.78,
+      l.size * 0.5,
+      l.size * 0.9,
+    );
+  }
+}
+
+/** Marks behind or around stressed words, one per run of words on a line. */
+function drawEmphasis(
+  s: Stage,
+  l: TextLayout,
+  at: number,
+  opacity: number,
+  layer: "under" | "over",
+) {
+  const style = s.theme.emphasis;
+  const isUnder = style === "marker" || style === "plate";
+  if ((layer === "under") !== isUnder) return;
+  const p = s.grow(at, 420);
+  if (p <= 0 || style === "color" || style === "offset") return;
+  const { ctx, colors } = s;
+  const runs: { x: number; right: number; line: number }[] = [];
+  let previous = -2;
+  for (const word of l.words) {
+    if (!word.strong) continue;
+    const run = runs.at(-1);
+    if (run && run.line === word.line && previous === word.index - 1)
+      run.right = word.x + word.width;
+    else runs.push({ x: word.x, right: word.x + word.width, line: word.line });
+    previous = word.index;
+  }
+  for (const run of runs) {
+    const y = baseline(l, run.line);
+    const width = run.right - run.x;
+    if (style === "underline") {
+      line(
+        s,
+        [
+          { x: run.x, y: y + l.size * 0.17 },
+          { x: run.x + width * 0.5, y: y + l.size * 0.13 },
+          { x: run.right, y: y + l.size * 0.16 },
+        ],
+        {
+          color: alpha(colors.accent, opacity),
+          width: Math.max(3 * s.u, l.size * 0.06),
+          progress: p,
+        },
+      );
+    } else if (style === "bracket") {
+      ctx.fillStyle = alpha(colors.accent, opacity * p);
+      const gap = l.size * (0.1 + 0.2 * (1 - p));
+      const thick = Math.max(2 * s.u, l.size * 0.055);
+      const top = y - l.size * 0.84;
+      const tall = l.size * 1.06;
+      for (const [x, way] of [
+        [run.x - gap, 1],
+        [run.right + gap, -1],
+      ] as const) {
+        ctx.fillRect(x - thick / 2, top, thick, tall);
+        ctx.fillRect(way > 0 ? x : x - l.size * 0.14, top, l.size * 0.14, thick);
+        ctx.fillRect(way > 0 ? x : x - l.size * 0.14, top + tall - thick, l.size * 0.14, thick);
+      }
+    } else {
+      const pad = l.size * (style === "plate" ? 0.13 : 0.08);
+      const box = {
+        x: run.x - pad,
+        y: y - l.size * (style === "plate" ? 0.84 : 0.7),
+        w: (width + pad * 2) * p,
+        h: l.size * (style === "plate" ? 1.1 : 0.84),
+      };
+      ctx.fillStyle = alpha(style === "plate" ? colors.accent : markerColor(s), opacity);
+      if (style === "plate")
+        roundRect(ctx, box, Math.min(s.theme.shape.radius * s.u, l.size * 0.16));
+      else {
+        // A marker stroke is never quite level.
+        ctx.beginPath();
+        ctx.moveTo(box.x, box.y + l.size * 0.05);
+        ctx.lineTo(box.x + box.w, box.y);
+        ctx.lineTo(box.x + box.w + l.size * 0.05, box.y + box.h - l.size * 0.04);
+        ctx.lineTo(box.x - l.size * 0.03, box.y + box.h);
+        ctx.closePath();
+      }
+      ctx.fill();
+    }
+  }
+}
+
+function record(s: Stage, l: TextLayout, color: string, motion: Motion, opacity: number) {
+  s.records?.push({
+    text: l.source.replaceAll("*", ""),
+    role: l.options.role,
+    size: l.size / s.u,
+    minSize: l.options.min ?? ROLES[l.options.role].min,
+    box: l.room,
+    ink: l.box,
+    color,
+    on: l.options.on ?? s.colors.bg,
+    opacity,
+    prop: motion.prop ?? false,
+  });
+}

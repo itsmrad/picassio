@@ -1,0 +1,302 @@
+import { z } from "zod";
+import { texture } from "./art.ts";
+import { beatsFromCues, type SpokenWord } from "./cues.ts";
+import { hash } from "./ease.ts";
+import { judge, measuringCanvas, type Sample } from "./lint.ts";
+import { type Picture, type Speech, Stage, type TextRecord } from "./stage.ts";
+import type { GraphicTemplate } from "./template.ts";
+import { list } from "./templates/list.ts";
+import { lowerThird } from "./templates/lower-third.ts";
+import { number } from "./templates/number.ts";
+import { title } from "./templates/title.ts";
+import { type Ground, paletteFor, resolveTheme, THEMES, Theme, type ThemeRef } from "./theme.ts";
+
+export { beatsFromCues, type SpokenWord } from "./cues.ts";
+export type { Picture, Speech, TextRecord } from "./stage.ts";
+export type { GraphicTemplate } from "./template.ts";
+export { type Ground, resolveTheme, THEMES, Theme, type ThemeRef } from "./theme.ts";
+
+export const TEMPLATES: Record<string, GraphicTemplate> = Object.fromEntries(
+  [title, number, list, lowerThird].map((t) => [t.id, t]),
+);
+
+export interface GraphicSpec {
+  template: string;
+  variant?: string;
+  /** A built-in theme name, or a whole theme. */
+  theme: ThemeRef;
+  content: Record<string, unknown>;
+  /** When the narrator reaches each item, in milliseconds from the start of the clip. */
+  beats?: number[];
+  /** Gives clips variety: variant, entrance, and artwork follow from it. */
+  seed?: number;
+  /** `none` is transparent, for graphics over footage. */
+  ground?: Ground;
+  /** Keeps the caption area free. */
+  captions?: boolean;
+  /** Moves the mouths of talking characters. */
+  speech?: Speech;
+}
+
+const Spec = z.strictObject({
+  template: z.string(),
+  variant: z.string().optional(),
+  theme: z.union([z.string(), z.record(z.string(), z.unknown())]),
+  content: z.record(z.string(), z.unknown()),
+  beats: z.array(z.number().min(0)).max(60).optional(),
+  seed: z.number().int().min(0).optional(),
+  ground: z.enum(["base", "alt", "accent", "none"]).optional(),
+  captions: z.boolean().optional(),
+  speech: z
+    .strictObject({
+      words: z
+        .array(z.object({ startMs: z.number(), endMs: z.number(), text: z.string().optional() }))
+        .max(5000)
+        .optional(),
+      loudness: z.array(z.number()).max(20_000).optional(),
+      stepMs: z.number().positive().optional(),
+    })
+    .optional(),
+});
+
+const oneOf = (names: string[]) => names.join(", ");
+
+function explain(error: z.ZodError, prefix: string): string[] {
+  return error.issues.slice(0, 8).map((issue) => {
+    const path = [prefix, ...issue.path].filter((part) => part !== "").join(".");
+    if (issue.code === "unrecognized_keys")
+      return `${path || "graphic"}: remove ${issue.keys.map((key) => `"${key}"`).join(", ")}, it is not a field here`;
+    return `${path || "graphic"}: ${issue.message}`;
+  });
+}
+
+/** Checks a graphic from a model or a saved project. Problems say what to change. */
+export function parseGraphic(
+  value: unknown,
+): { ok: true; spec: GraphicSpec } | { ok: false; problems: string[] } {
+  const outer = Spec.safeParse(value);
+  if (!outer.success) return { ok: false, problems: explain(outer.error, "") };
+  const spec = outer.data;
+  const problems: string[] = [];
+  const known = Object.hasOwn(TEMPLATES, spec.template) ? TEMPLATES[spec.template] : undefined;
+  if (!known)
+    problems.push(
+      `template: "${spec.template}" does not exist. Use one of: ${oneOf(Object.keys(TEMPLATES))}`,
+    );
+  if (typeof spec.theme === "string") {
+    if (!Object.hasOwn(THEMES, spec.theme))
+      problems.push(
+        `theme: "${spec.theme}" does not exist. Use one of: ${oneOf(Object.keys(THEMES))}`,
+      );
+  } else {
+    const theme = Theme.safeParse(spec.theme);
+    if (!theme.success) problems.push(...explain(theme.error, "theme"));
+  }
+  if (known) {
+    if (spec.variant !== undefined && !Object.hasOwn(known.variants, spec.variant))
+      problems.push(
+        `variant: "${spec.variant}" does not exist. Use one of: ${oneOf(Object.keys(known.variants))}, or leave it out`,
+      );
+    const content = known.content.safeParse(spec.content);
+    if (!content.success) problems.push(...explain(content.error, "content"));
+    else spec.content = content.data as Record<string, unknown>;
+  }
+  return problems.length ? { ok: false, problems } : { ok: true, spec: spec as GraphicSpec };
+}
+
+export interface DrawOptions {
+  localMs: number;
+  durationMs: number;
+  width: number;
+  height: number;
+  image?: (id: string) => Picture | null;
+}
+
+function chooseVariant(template: GraphicTemplate, spec: GraphicSpec): string {
+  if (spec.variant && Object.hasOwn(template.variants, spec.variant)) return spec.variant;
+  const suitable = template.suits?.(spec.content) ?? Object.keys(template.variants);
+  return suitable[(spec.seed ?? 0) % suitable.length] ?? Object.keys(template.variants)[0]!;
+}
+
+function drawInto(
+  ctx: CanvasRenderingContext2D,
+  spec: GraphicSpec,
+  options: DrawOptions,
+  records?: TextRecord[],
+): Stage | undefined {
+  const template = TEMPLATES[spec.template];
+  if (!template) return;
+  const theme = resolveTheme(spec.theme);
+  const ground = spec.ground ?? (template.id === "lowerThird" ? "none" : "base");
+  const stage = new Stage({
+    ctx,
+    theme,
+    ground,
+    colors: paletteFor(theme, ground),
+    localMs: options.localMs,
+    durationMs: options.durationMs,
+    width: options.width,
+    height: options.height,
+    seed: spec.seed ?? hash(JSON.stringify(spec.content)) % 1000,
+    variant: chooseVariant(template, spec),
+    captions: spec.captions ?? false,
+    beats: spec.beats,
+    speech: spec.speech,
+    image: options.image,
+    records,
+  });
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, 0, options.width, options.height);
+  ctx.clip();
+  template.draw(stage, spec.content);
+  texture(stage);
+  ctx.restore();
+  return stage;
+}
+
+/**
+ * Draws one frame. It depends only on its arguments, so preview and export match.
+ * Works with a browser canvas and with @napi-rs/canvas.
+ */
+export function drawGraphic(
+  ctx: CanvasRenderingContext2D,
+  spec: GraphicSpec,
+  options: DrawOptions,
+): void {
+  drawInto(ctx, spec, options);
+}
+
+/** The texts one frame shows, and exactly where. For checks and for click targets. */
+export function textsIn(
+  ctx: CanvasRenderingContext2D,
+  spec: GraphicSpec,
+  options: DrawOptions,
+): TextRecord[] {
+  const records: TextRecord[] = [];
+  drawInto(ctx, spec, options, records);
+  return records;
+}
+
+/**
+ * Finds what a viewer would trip over: text that is too long, too small, too fast, or unreadable.
+ * Call it on a parsed graphic. An empty list means nothing was found.
+ */
+export function lintGraphic(
+  spec: GraphicSpec,
+  size: { width: number; height: number; durationMs?: number },
+): string[] {
+  const template = TEMPLATES[spec.template];
+  if (!template) return [`template: "${spec.template}" does not exist`];
+  const durationMs = size.durationMs ?? template.idealMs(spec.content);
+  const problems: string[] = [];
+  if (durationMs < template.minMs)
+    problems.push(
+      `durationMs: ${template.id} needs at least ${template.minMs} ms, this has ${durationMs}`,
+    );
+  const items = template.items?.(spec.content).length ?? 0;
+  const { beats } = spec;
+  if (beats?.length && items && beats.length !== items)
+    problems.push(
+      `beats: ${template.id} has ${items} items here, but beats has ${beats.length} times`,
+    );
+  if (beats?.some((time, i) => i > 0 && time < beats[i - 1]!))
+    problems.push("beats: times must go up");
+  if (beats?.length && beats.at(-1)! > durationMs - 700)
+    problems.push(
+      "beats: the last item arrives less than 0.7 s before the clip ends. Make the clip longer",
+    );
+
+  const ctx = measuringCanvas();
+  const samples: Sample[] = [];
+  let safe = { x: 0, y: 0, w: size.width, h: size.height };
+  const count = 14;
+  for (let i = 1; i <= count; i++) {
+    const records: TextRecord[] = [];
+    const atMs = (durationMs * i) / count - 1;
+    const stage = drawInto(ctx, spec, { ...size, localMs: atMs, durationMs }, records);
+    if (stage) safe = stage.safe;
+    samples.push({ atMs, records });
+  }
+  return [...problems, ...judge(samples, spec.content, { ...size, durationMs, safe })];
+}
+
+/** The words that should trigger each item, for finding them in the narration. */
+export function cuesOf(spec: GraphicSpec): (string | undefined)[] {
+  return (TEMPLATES[spec.template]?.items?.(spec.content) ?? []).map((item) => item.cue);
+}
+
+/** Sets `beats` so that each item appears as the narrator says its cue. */
+export function timeToNarration(
+  spec: GraphicSpec,
+  spoken: SpokenWord[],
+  durationMs: number,
+): { spec: GraphicSpec; missedCues: string[] } {
+  const cues = cuesOf(spec);
+  if (!cues.length) return { spec, missedCues: [] };
+  const { beats, missed } = beatsFromCues(cues, spoken, durationMs);
+  return { spec: { ...spec, beats }, missedCues: missed.map((i) => cues[i]!) };
+}
+
+interface JsonSchema {
+  type?: string;
+  enum?: unknown[];
+  const?: unknown;
+  properties?: Record<string, JsonSchema>;
+  required?: string[];
+  items?: JsonSchema;
+  minItems?: number;
+  maxItems?: number;
+  minimum?: number;
+  maximum?: number;
+  maxLength?: number;
+  description?: string;
+  anyOf?: JsonSchema[];
+}
+
+/** One schema on one line, much shorter than JSON Schema. */
+function shorthand(schema: JsonSchema): string {
+  const note = schema.description ? ` (${schema.description})` : "";
+  if (schema.enum) return schema.enum.join("|") + note;
+  if (schema.const !== undefined) return String(schema.const) + note;
+  if (schema.anyOf) return schema.anyOf.map(shorthand).join(" or ") + note;
+  if (schema.type === "object") {
+    const fields = Object.entries(schema.properties ?? {}).map(([name, field]) =>
+      name === "cue"
+        ? "cue?"
+        : `${name}${schema.required?.includes(name) ? "" : "?"}: ${shorthand(field)}`,
+    );
+    return `{${fields.join(", ")}}${note}`;
+  }
+  if (schema.type === "array")
+    return `${schema.minItems ?? 0}-${schema.maxItems ?? "any"} of ${shorthand(schema.items ?? {})}${note}`;
+  if (schema.type === "string")
+    return `text${schema.maxLength ? ` max ${schema.maxLength}` : ""}${note}`;
+  if (schema.type === "number" || schema.type === "integer") {
+    const limited = schema.minimum !== undefined && Math.abs(schema.minimum) < 1e9;
+    return `number${limited ? ` ${schema.minimum} to ${schema.maximum}` : ""}${note}`;
+  }
+  return (schema.type ?? "any") + note;
+}
+
+/** The catalogue for a model's prompt: what each template is for, and what to fill in. */
+export function describeTemplates(): string {
+  const templates = Object.values(TEMPLATES).map((t) => {
+    const content = shorthand(z.toJSONSchema(t.content, { io: "input" }) as JsonSchema);
+    const variants = Object.entries(t.variants).map(([name, what]) => `${name} = ${what}`);
+    return `${t.id}: ${t.useFor}\n  content ${content}\n  variants ${variants.join("; ")}`;
+  });
+  const themes = Object.values(THEMES).map((t) => `${t.name}: ${t.goodFor}`);
+  return [
+    "Send {template, theme, content}. Leave out variant unless you need a certain one.",
+    "Lengths are in characters. In titles and quotes, put *stars* around the one phrase to stress.",
+    "cue is 1 to 6 words copied from the narration: the item appears as they are said.",
+    'ground: "none" is transparent, for use over footage.',
+    "",
+    "TEMPLATES",
+    ...templates,
+    "",
+    "THEMES",
+    ...themes,
+  ].join("\n");
+}

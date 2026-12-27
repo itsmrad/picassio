@@ -1,0 +1,39 @@
+{
+  "name": "@picassio/graphics",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./fonts": "./src/fonts.ts",
+    "./fonts.node": "./src/fonts.node.ts"
+  },
+  "scripts": {
+    "sheets": "tsx scripts/sheets.ts",
+    "speed": "tsx scripts/speed.ts"
+  },
+  "dependencies": {
+    "@fontsource-variable/albert-sans": "^6.0.0",
+    "@fontsource-variable/baloo-2": "^6.0.1",
+    "@fontsource-variable/besley": "^6.0.0",
+    "@fontsource-variable/bricolage-grotesque": "^6.0.1",
+    "@fontsource-variable/figtree": "^6.0.0",
+    "@fontsource-variable/grandstander": "^6.0.1",
+    "@fontsource-variable/karla": "^6.0.0",
+    "@fontsource-variable/libre-franklin": "^6.0.1",
+    "@fontsource-variable/martian-mono": "^6.0.1",
+    "@fontsource-variable/noto-sans-devanagari": "^6.0.0",
+    "@fontsource-variable/overpass": "^6.0.1",
+    "@fontsource-variable/overpass-mono": "^6.0.1",
+    "@fontsource-variable/rethink-sans": "^6.0.0",
+    "@fontsource/caveat-brush": "^6.0.0",
+    "@fontsource/gloock": "^6.0.0",
+    "@fontsource/patrick-hand": "^6.0.1",
+    "@fontsource/young-serif": "^6.0.1",
+    "zod": "^4.6.0"
+  },
+  "devDependencies": {
+    "@napi-rs/canvas": "^1.2.1",
+    "tsx": "^4.23.0"
+  }
+}
