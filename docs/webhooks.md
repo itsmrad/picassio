@@ -1,0 +1,65 @@
+# Webhooks
+
+A webhook is a message Picassio sends to your server. The events are `export.finished` and
+`run.finished`. **The app and API cannot start exports or runs yet**, so today only the test message
+is sent. You can build and check your receiver now.
+
+## 1. Receive and check
+
+Copy [verify-webhook.ts](../apps/server/src/reference/verify-webhook.ts) beside this `receiver.ts`:
+
+```ts
+import { createServer } from "node:http";
+import { isFromPicassio } from "./verify-webhook.ts";
+
+createServer(async (request, response) => {
+  let body = "";
+  for await (const piece of request.setEncoding("utf8")) body += piece;
+  const headers = new Headers(request.headers as Record<string, string>);
+  const real = isFromPicassio(process.env.WEBHOOK_SECRET!, headers, body);
+  console.log(real ? "real" : "NOT real", headers.get("webhook-id"), body);
+  response.writeHead(real ? 204 : 401).end();
+}).listen(9000);
+```
+
+## 2. Add the webhook
+
+Webhooks are made while signed in (see [`cookies.txt`](api.md#1-make-a-key)), not with a key. The
+address must start with `https://`. To try on your own computer, put `WEBHOOK_ALLOW_PRIVATE=true` in
+`.env.local` and start Picassio again.
+
+```sh
+curl -s -b cookies.txt $PICASSIO/api/webhooks \
+  -H 'Origin: http://localhost:5173' -H 'Content-Type: application/json' \
+  -d '{"url":"http://localhost:9000/","events":["export.finished","run.finished"]}' > hook.json
+export WEBHOOK_SECRET=$(jq -r .secret hook.json)
+node receiver.ts &
+curl -s -b cookies.txt -X POST $PICASSIO/api/webhooks/$(jq -r .id hook.json)/test \
+  -H 'Origin: http://localhost:5173'; echo
+```
+
+The receiver prints:
+
+```
+real tsk_ivcxeu9o23on {"type":"test","createdAt":"2026-12-27T22:20:33.093Z","data":{"message":"It works."}}
+```
+
+A message without a good signature gets `401`:
+
+```sh
+curl -s -w '%{http_code}\n' -X POST http://localhost:9000/ -d '{}'
+```
+
+## The signature
+
+Three headers come with each message: `webhook-id`, `webhook-timestamp` (seconds), and
+`webhook-signature`, which is `v1,` and the base64 HMAC-SHA256 of `id.timestamp.body`. The key is the
+part of the secret after `whsec_`, decoded from base64. Use the body exactly as it arrived.
+
+## Rules
+
+- Answer with a 2xx status within 10 seconds. Otherwise Picassio tries 6 times in all, waiting longer
+  each time. A test is tried once.
+- The same message can arrive twice. Remember each `webhook-id`.
+- Redirects are not followed. You can have 10 webhooks.
+- `GET /api/webhooks` shows `lastSentAt` and `lastError`; `DELETE /api/webhooks/:id` removes one.

@@ -1,0 +1,69 @@
+# Running your own server
+
+One machine with Docker and Compose is enough. All settings and larger setups are in
+[DEPLOYMENT.md](../DEPLOYMENT.md).
+
+## Start
+
+Get the code, then in its folder:
+
+```sh
+cat > .env <<END
+APP_URL=http://localhost:8787
+POSTGRES_PASSWORD=$(openssl rand -hex 24)
+AUTH_SECRET=$(openssl rand -base64 32)
+ENCRYPTION_KEY=$(openssl rand -base64 32)
+END
+chmod 600 .env
+docker compose up --build --detach --wait
+```
+
+This starts the web server, one worker, and Postgres. Open http://localhost:8787.
+
+**Keep a copy of `.env` somewhere safe.** Without `ENCRYPTION_KEY`, saved provider keys cannot be
+read again. `POSTGRES_PASSWORD` counts only the first time the database starts.
+
+## Check it
+
+```sh
+curl http://localhost:8787/api/ready
+docker compose logs --follow
+```
+
+`ok` is `true` when the database, the storage, a worker, and FFmpeg all work.
+
+## Let other people in
+
+The server only listens on the machine itself. Put a proxy with HTTPS in front of it, and set in
+`.env`:
+
+```
+APP_URL=https://video.example.com
+TRUSTED_PROXY=172.16.0.0/12,192.168.0.0/16
+```
+
+Then run `docker compose up --detach --wait` again. The proxy must add the caller's address to
+`X-Forwarded-For`, let requests of 16 MB through, and not hold back answers from `/api/events`.
+
+**Anyone who can open the page can sign up**, and email addresses are not checked.
+
+## Useful settings
+
+| Setting | Meaning |
+|---|---|
+| `STORAGE_LIMIT_GB` | Media one person may keep. Default 100, `0` for no limit |
+| `WORKER_CONCURRENCY` | Jobs a worker does at a time. Default 2 |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Adds "Continue with Google" |
+| `WEBHOOK_ALLOW_PRIVATE` | `true` lets [webhooks](webhooks.md) call your own network. Keep it off if strangers can sign up |
+
+## More workers
+
+When the machine has free processor cores:
+
+```sh
+docker compose up --detach --wait --scale worker=3
+```
+
+## Next
+
+Set up [backups](backup-and-restore.md) before people use it. See also [updating](updating.md).
