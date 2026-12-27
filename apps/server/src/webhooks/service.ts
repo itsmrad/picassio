@@ -2,7 +2,7 @@ import { createHmac } from "node:crypto";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { newId } from "@picassio/core";
-import { and, desc, eq, isNotNull, like } from "drizzle-orm";
+import { and, desc, eq, isNotNull, like, lt } from "drizzle-orm";
 import type { Logger } from "pino";
 import { useAgent } from "request-filtering-agent";
 import { z } from "zod";
@@ -26,6 +26,7 @@ export const WebhookChange = z.object({ paused: z.boolean() });
 
 const MAX_WEBHOOKS = 10;
 const ANSWER_WITHIN_MS = 10_000;
+export const KEEP_MESSAGES_DAYS = 30;
 /** Of the 16 that are sent at once. */
 const PER_PERSON = 2;
 
@@ -113,7 +114,10 @@ export class Webhooks {
       .orderBy(desc(webhooks.createdAt));
   }
 
-  /** While paused, nothing new is queued. A test, or a message sent again by hand, still goes. */
+  /**
+   * While paused, nothing new is queued. A message that was already waiting or being tried again
+   * still goes, and so does a test, or one sent again by hand.
+   */
   async update(webhookId: string, ownerId: string, change: z.infer<typeof WebhookChange>) {
     const [row] = await this.db
       .update(webhooks)
@@ -147,6 +151,14 @@ export class Webhooks {
       createdAt,
       finishedAt,
     }));
+  }
+
+  /** Messages that ended a while ago, sent or not. */
+  async removeOld() {
+    const since = new Date(Date.now() - KEEP_MESSAGES_DAYS * 24 * 3600_000);
+    await this.db
+      .delete(jobs)
+      .where(and(eq(jobs.type, "webhook.send"), lt(jobs.finishedAt, since)));
   }
 
   async retry(webhookId: string, deliveryId: string, ownerId: string) {
