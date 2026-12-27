@@ -45,6 +45,8 @@ export const assetRoutes = ({ assets, projects, storage }: Services) =>
           mime: z.string().max(100),
           sizeBytes: z.number().int().min(1),
           projectId: z.string().nullish(),
+          /** Only for learning a style. It stays out of the library and is deleted afterwards. */
+          reference: z.boolean().optional(),
         }),
       ),
       async (c) => {

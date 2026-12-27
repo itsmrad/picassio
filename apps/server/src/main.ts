@@ -13,6 +13,7 @@ const { log, jobs, events, database } = services;
 
 if (config.ROLE !== "web") {
   registerMediaJobs(services);
+  services.styles.registerJobs();
   await jobs.start(config.WORKER_CONCURRENCY);
   log.info({ concurrency: config.WORKER_CONCURRENCY }, "worker started");
 }

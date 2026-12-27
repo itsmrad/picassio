@@ -40,6 +40,10 @@ const Env = z.object({
   GOOGLE_CLIENT_SECRET: z.string().optional(),
   FFMPEG_PATH: z.string().default(installed("ffmpeg")),
   FFPROBE_PATH: z.string().default(installed("ffprobe")),
+  /** Fetches videos from pasted links. Use its Python build, not the larger ready-made programs. */
+  YTDLP_PATH: z.string().default("yt-dlp"),
+  /** Cookies of a signed-in account, for when YouTube or Instagram refuse this server. */
+  IMPORT_COOKIES_FILE: z.string().optional(),
   WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(64).default(2),
   MAX_UPLOAD_BYTES: z.coerce
     .number()

@@ -1,14 +1,15 @@
 import type { TranscriptWord } from "../db/schema.ts";
+import { PermanentError } from "../jobs/queue.ts";
+import type { Ffmpeg } from "../media/ffmpeg.ts";
 import { FIELD_KEYS, FIELDS, type Measures, measure } from "./fields.ts";
 import { readCaptions } from "./measure/captions.ts";
 import { type ColorStats, readColor } from "./measure/color.ts";
 import { type Cut, type CutScan, findCuts } from "./measure/cuts.ts";
 import { combineDrawings, readDrawing } from "./measure/drawing.ts";
-import { type MediaInfo, probe, type Tools } from "./measure/ffmpeg.ts";
 import type { Look } from "./measure/look.ts";
 import { drawingsPerSecond, readMotion, type ShotMotion } from "./measure/motion.ts";
 import { clamp, mean, median, mostCommon, quantile, round } from "./measure/numbers.ts";
-import { planSpans, type Scan, scan } from "./measure/scan.ts";
+import { planSpans, type Scan, scan, type VideoShape } from "./measure/scan.ts";
 import { readSound, type SoundStats } from "./measure/sound.ts";
 import { contactSheet, takeStills, thumbnails } from "./measure/stills.ts";
 
@@ -30,7 +31,7 @@ export interface Analysis {
 }
 
 interface Options {
-  tools: Tools;
+  ffmpeg: Ffmpeg;
   signal?: AbortSignal;
   progress?: (fraction: number) => void;
   /** Speech with times. Without it, speech is guessed from loudness. */
@@ -46,22 +47,27 @@ const LONGEST_MS = 60 * 60_000;
 const STILLS = 16;
 
 export async function analyse(path: string, options: Options): Promise<Analysis> {
-  const { tools, signal } = options;
+  const { ffmpeg, signal } = options;
   const notes: string[] = [];
-  const info = await probe(tools, path, signal);
-  if (info.durationMs < 1000) throw new Error("This video is too short. Use at least one second.");
-  if (info.durationMs > LONGEST_MS) throw new Error("This video is too long. Use up to one hour.");
+  const file = await ffmpeg.probe(path, { signal });
+  if (file.kind !== "video" || !file.video)
+    throw new PermanentError("This file has no video in it.");
+  const info: VideoShape = { ...file.video, durationMs: file.durationMs };
+  if (info.durationMs < 1000)
+    throw new PermanentError("This video is too short. Use at least one second.");
+  if (info.durationMs > LONGEST_MS)
+    throw new PermanentError("This video is too long. Use up to one hour.");
 
   const spans = planSpans(info.durationMs);
   let done = 0;
   const seeing = Promise.all(
     spans.map(async (span) => {
-      const result = await scan(tools, path, info, span, signal);
+      const result = await scan(ffmpeg, path, info, span, signal);
       options.progress?.((++done / spans.length) * 0.7);
       return result;
     }),
   );
-  const hearing = info.hasAudio ? hear(path, options, notes) : Promise.resolve(null);
+  const hearing = file.audio ? hear(path, options, notes) : Promise.resolve(null);
   const [scans, heard] = await Promise.all([seeing, hearing]);
   if (!heard) notes.push("This video has no sound, so voice and music were not measured.");
   if (spans.length > 1) notes.push("Long video: the opening and seven other parts were measured.");
@@ -69,7 +75,7 @@ export async function analyse(path: string, options: Options): Promise<Analysis>
   const cutScans = scans.map(findCuts);
   const shots = scans.flatMap((s, i) => listShots(s, cutScans[i]!.cuts));
   const times = stillTimes(info, shots);
-  const stills = await takeStills(tools, path, info, times, signal);
+  const stills = await takeStills(ffmpeg, path, info, times, signal);
   const drawings = combineDrawings(stills.map(readDrawing));
   options.progress?.(0.85);
 
@@ -93,7 +99,7 @@ export async function analyse(path: string, options: Options): Promise<Analysis>
 
   if (options.look && stills.length) {
     try {
-      const sheet = await contactSheet(tools, stills, signal);
+      const sheet = await contactSheet(ffmpeg, stills, signal);
       const look = await options.look(sheet, {
         times: stills.map((s) => s.atMs),
         durationMs: info.durationMs,
@@ -114,12 +120,12 @@ export async function analyse(path: string, options: Options): Promise<Analysis>
     fps: round(info.fps, 2),
     shots: shots.map(({ startMs, endMs, opensWith }) => ({ startMs, endMs, opensWith })),
     measures: tidy(measures),
-    thumbnails: await thumbnails(tools, stills, signal),
+    thumbnails: await thumbnails(ffmpeg, stills, signal),
     notes,
   };
 }
 
-async function hear(path: string, { tools, transcribe, signal }: Options, notes: string[]) {
+async function hear(path: string, { ffmpeg, transcribe, signal }: Options, notes: string[]) {
   let words: TranscriptWord[] | null = null;
   try {
     words = (await transcribe?.(path)) ?? null;
@@ -127,7 +133,7 @@ async function hear(path: string, { tools, transcribe, signal }: Options, notes:
     if (signal?.aborted) throw error;
     notes.push("The speech could not be written down, so its rhythm was guessed from the sound.");
   }
-  return { words, stats: await readSound(tools, path, words, signal) };
+  return { words, stats: await readSound(ffmpeg, path, words, signal) };
 }
 
 // Shots ---------------------------------------------------------------------------------------
@@ -237,7 +243,7 @@ function camera(shots: Shot[], cuts: Cut[], totalMs: number): Measures {
 
 // Pictures ------------------------------------------------------------------------------------
 
-function stillTimes(info: MediaInfo, shots: Shot[]): number[] {
+function stillTimes(info: VideoShape, shots: Shot[]): number[] {
   const last = info.durationMs - 120;
   const opening = [100, 1000, 2000, 3000];
   const middles = shots.map((s) => Math.round((s.startMs + s.endMs) / 2));
@@ -438,7 +444,7 @@ function addLook(measures: Measures, look: Look, transcribed: boolean) {
   }
 }
 
-function nameAspect({ width, height }: MediaInfo) {
+function nameAspect({ width, height }: VideoShape) {
   const ratio = width / height;
   const known = { "16:9": 16 / 9, "9:16": 9 / 16, "1:1": 1, "4:5": 4 / 5 } as const;
   for (const [name, value] of Object.entries(known)) {

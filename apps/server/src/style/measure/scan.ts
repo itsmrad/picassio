@@ -1,4 +1,5 @@
-import { eachPiece, localInput, type MediaInfo, run, type Tools } from "./ffmpeg.ts";
+import type { Readable } from "node:stream";
+import { type Ffmpeg, seconds } from "../../media/ffmpeg.ts";
 import { readText, type TextBlock } from "./text.ts";
 
 /**
@@ -17,6 +18,10 @@ const COLOR_SAMPLES_PER_SECOND = 2;
 export interface Size {
   width: number;
   height: number;
+}
+export interface VideoShape extends Size {
+  fps: number;
+  durationMs: number;
 }
 /** A stretch of the video that was read without a gap. */
 export interface Scan {
@@ -58,9 +63,9 @@ const fit = (info: Size, longSide: number, multiple: number): Size => {
 };
 
 export async function scan(
-  tools: Tools,
+  ffmpeg: Ffmpeg,
   path: string,
-  info: MediaInfo,
+  info: VideoShape,
   span: Span,
   signal?: AbortSignal,
 ): Promise<Scan> {
@@ -81,51 +86,31 @@ export async function scan(
     colors: [],
     text: [],
   };
-  const scaled = ({ width, height }: Size) => `scale=${width}:${height}:flags=area,format=rgb24`;
   const colorEvery = Math.max(1, Math.round(fps / COLOR_SAMPLES_PER_SECOND));
 
-  await run(
-    tools.ffmpeg,
-    [
-      ...["-v", "error", "-ss", String(span.startMs / 1000), "-t", String(span.lengthMs / 1000)],
-      ...localInput(path),
-      "-filter_complex",
-      `[0:v:0]fps=${fps.toFixed(4)},split[a][b];[a]${scaled(colorSize)}[small];` +
-        `[b]fps=${TEXT_FPS}:round=down,${scaled(textSize)}[text]`,
-      ...[
-        "-map",
-        "[small]",
-        "-f",
-        "rawvideo",
-        "pipe:1",
-        "-map",
-        "[text]",
-        "-f",
-        "rawvideo",
-        "pipe:3",
+  const read = (rate: string, { width, height }: Size, use: (rgb: Buffer, i: number) => void) =>
+    ffmpeg.run(
+      [
+        ...["-ss", seconds(span.startMs), "-t", seconds(span.lengthMs), "-i", path],
+        ...["-map", "0:V:0", "-vf", `${rate},scale=${width}:${height}:flags=area,format=rgb24`],
+        ...["-f", "rawvideo", "pipe:1"],
       ],
-    ],
-    {
-      signal,
-      extraPipe: true,
-      read: async (small, text) => {
-        await Promise.all([
-          eachPiece(small, colorSize.width * colorSize.height * 3, (rgb, i) => {
-            result.thumbs.push(shrink(rgb, colorSize, THUMB_DIVIDER));
-            result.grey.push(toGrey(shrink(rgb, colorSize, GREY_DIVIDER)));
-            if (i % colorEvery === 0) {
-              const atMs = span.startMs + Math.round((i * 1000) / fps);
-              result.colors.push({ atMs, rgb: Uint8Array.from(rgb) });
-            }
-          }),
-          eachPiece(text!, textSize.width * textSize.height * 3, (rgb, i) => {
-            const atMs = span.startMs + Math.round((i * 1000) / TEXT_FPS);
-            result.text.push({ atMs, blocks: readText(rgb, textSize) });
-          }),
-        ]);
-      },
-    },
-  );
+      { signal, read: (stdout) => eachPiece(stdout, width * height * 3, use) },
+    );
+  await Promise.all([
+    read(`fps=${fps}`, colorSize, (rgb, i) => {
+      result.thumbs.push(shrink(rgb, colorSize, THUMB_DIVIDER));
+      result.grey.push(toGrey(shrink(rgb, colorSize, GREY_DIVIDER)));
+      if (i % colorEvery === 0) {
+        const atMs = span.startMs + Math.round((i * 1000) / fps);
+        result.colors.push({ atMs, rgb: Uint8Array.from(rgb) });
+      }
+    }),
+    read(`fps=${TEXT_FPS}:round=down`, textSize, (rgb, i) => {
+      const atMs = span.startMs + Math.round((i * 1000) / TEXT_FPS);
+      result.text.push({ atMs, blocks: readText(rgb, textSize) });
+    }),
+  ]);
   result.frames = result.thumbs.length;
   if (!result.frames) throw new Error("No pictures could be read from this video.");
   return result;
@@ -169,4 +154,27 @@ function toGrey(rgb: Uint8Array): Uint8Array {
     out[i] = luma(rgb[i * 3]!, rgb[i * 3 + 1]!, rgb[i * 3 + 2]!);
   }
   return out;
+}
+
+/** Cuts a byte stream into pieces of exactly `size` bytes. The piece is reused between calls. */
+async function eachPiece(
+  stream: Readable,
+  size: number,
+  use: (piece: Buffer, index: number) => void,
+) {
+  const piece = Buffer.allocUnsafe(size);
+  let filled = 0;
+  let index = 0;
+  for await (const chunk of stream as AsyncIterable<Buffer>) {
+    for (let from = 0; from < chunk.length; ) {
+      const n = Math.min(size - filled, chunk.length - from);
+      chunk.copy(piece, filled, from, from + n);
+      filled += n;
+      from += n;
+      if (filled === size) {
+        use(piece, index++);
+        filled = 0;
+      }
+    }
+  }
 }

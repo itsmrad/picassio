@@ -155,6 +155,7 @@ export const FIELDS = {
 export type FieldKey = keyof typeof FIELDS;
 export const FIELD_KEYS = Object.keys(FIELDS) as FieldKey[];
 export type FieldValue<K extends FieldKey> = z.infer<(typeof FIELDS)[K]["schema"]>;
+export type StyleValues = { [K in FieldKey]?: FieldValue<K> };
 export const describe = (key: FieldKey): Field => FIELDS[key];
 
 /** A moment in an example that shows why a value was chosen. */

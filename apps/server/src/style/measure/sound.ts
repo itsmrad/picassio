@@ -1,5 +1,5 @@
 import type { TranscriptWord } from "../../db/schema.ts";
-import { localInput, run, type Tools } from "./ffmpeg.ts";
+import { type Ffmpeg, FROM_ZERO } from "../../media/ffmpeg.ts";
 import { clamp, mean, median, quantile } from "./numbers.ts";
 
 /** Speech rhythm, music tempo, and levels. */
@@ -41,14 +41,14 @@ export interface SoundStats {
 }
 
 export async function readSound(
-  tools: Tools,
+  ffmpeg: Ffmpeg,
   path: string,
   words: TranscriptWord[] | null,
   signal?: AbortSignal,
 ): Promise<SoundStats> {
   const [samples, level] = await Promise.all([
-    decode(tools, path, signal),
-    loudness(tools, path, signal),
+    decode(ffmpeg, path, signal),
+    ffmpeg.loudness(path, { signal }),
   ]);
   const curve = levels(samples);
   const onsets = onsetCurve(samples);
@@ -60,7 +60,8 @@ export async function readSound(
   const loudHit = quantile(localPeaks(onsets), 0.95) * 1.6;
   const at = (ms: number) => Math.round((ms / 1000) * (RATE / HOP));
   return {
-    ...level,
+    loudness: Math.max(-70, level.lufs),
+    range: Math.max(0, level.rangeLu),
     speech,
     music,
     offBeatMs: (ms) => (music.bpm ? offBeat(onsets, at(ms), music.bpm) : null),
@@ -71,36 +72,21 @@ export async function readSound(
   };
 }
 
-async function decode(tools: Tools, path: string, signal?: AbortSignal): Promise<Float32Array> {
-  const { stdout } = await run(
-    tools.ffmpeg,
+/** Mono samples at `RATE`. */
+export async function decode(
+  ffmpeg: Ffmpeg,
+  path: string,
+  signal?: AbortSignal,
+): Promise<Float32Array> {
+  const { stdout } = await ffmpeg.run(
     [
-      ...["-v", "error", "-t", String(LONGEST_SECONDS), ...localInput(path), "-map", "0:a:0"],
+      ...["-t", String(LONGEST_SECONDS), "-i", path, "-map", "0:a:0", "-af", FROM_ZERO],
       ...["-ac", "1", "-ar", String(RATE), "-f", "f32le", "pipe:1"],
     ],
     { signal },
   );
-  return new Float32Array(
-    stdout.buffer.slice(stdout.byteOffset, stdout.byteOffset + (stdout.length & ~3)),
-  );
-}
-
-async function loudness(tools: Tools, path: string, signal?: AbortSignal) {
-  const { stderr } = await run(
-    tools.ffmpeg,
-    [
-      ...["-hide_banner", "-nostats", "-t", String(LONGEST_SECONDS), ...localInput(path)],
-      ...["-map", "0:a:0", "-af", "ebur128=framelog=quiet", "-f", "null", "-"],
-    ],
-    { signal },
-  );
-  const last = (name: string) =>
-    Number([...stderr.matchAll(new RegExp(`${name}:\\s+(-?[\\d.]+|-inf|nan)`, "g"))].at(-1)?.[1]);
-  const [loud, range] = [last("I"), last("LRA")];
-  return {
-    loudness: Number.isFinite(loud) ? clamp(loud, -70, 0) : -70,
-    range: Number.isFinite(range) ? range : 0,
-  };
+  const { buffer, byteOffset, length } = stdout;
+  return new Float32Array(buffer.slice(byteOffset, byteOffset + (length & ~3)));
 }
 
 /** Level in dB, every 20 ms. */
@@ -224,7 +210,7 @@ function describeMusic(
 }
 
 /** How strongly new sound starts in each short window. Drums count most, voices least. */
-function onsetCurve(samples: Float32Array): Float32Array {
+export function onsetCurve(samples: Float32Array): Float32Array {
   const frames = Math.max(0, Math.floor((samples.length - WINDOW) / HOP));
   const out = new Float32Array(frames);
   const bins = WINDOW / 2;
@@ -289,7 +275,7 @@ function localPeaks(curve: Float32Array): number[] {
   return peaks;
 }
 
-function findTempo(onsets: Float32Array): { bpm: number; strength: number } | null {
+export function findTempo(onsets: Float32Array): { bpm: number; strength: number } | null {
   if (onsets.length < 400) return null;
   const perSecond = RATE / HOP;
   // Taking away the local average leaves the beats, not the loud passages.

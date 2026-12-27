@@ -359,17 +359,16 @@ const cues = (words: string, perCue: number, startMs: number, wordMs: number, ga
 };
 const SCRIPT =
   "THIS IS THE FASTEST WAY TO BUILD A TINY HOUSE WITH ONLY THREE TOOLS AND NO PLAN AT ALL BUT " +
-  "FIRST WE NEED TO FIND WOOD THAT COSTS LESS THAN LUNCH SO WATCH WHAT HAPPENS NEXT BECAUSE NOBODY " +
-  "EXPECTED THIS PART TO WORK";
+  "FIRST WE NEED TO FIND WOOD";
 
 /** One quick shot per two beats, closer on every second one, loud captions, warm strong colours. */
 export const FAST: Plan = {
-  width: 360,
-  height: 640,
+  width: 270,
+  height: 480,
   fps: 30,
   look: "photo",
   tint: { warmth: 0.45, saturation: 1 },
-  shots: Array.from({ length: 20 }, (_, i) => ({
+  shots: Array.from({ length: 12 }, (_, i) => ({
     seconds: 1,
     scene: Math.floor(i / 4),
     zoom: i % 2 ? 1.3 : 1,
@@ -382,44 +381,43 @@ export const FAST: Plan = {
     highlight: "#ffd84d",
   },
   music: { bpm: 120, db: -22 },
-  speech: Array.from({ length: 13 }, (_, i): [number, number] => [200 + i * 1500, 1550 + i * 1500]),
+  speech: Array.from({ length: 8 }, (_, i): [number, number] => [200 + i * 1500, 1550 + i * 1500]),
 };
 
 /** Long fading shots that creep closer, cool pale colours, grain, slow music, wide pauses. */
 export const CALM: Plan = {
-  width: 640,
-  height: 360,
+  width: 480,
+  height: 270,
   fps: 24,
   look: "photo",
   tint: { warmth: -0.3, saturation: 0.25 },
   grain: 14,
-  transitionMs: 1000,
-  shots: Array.from({ length: 6 }, (_, i) => ({
-    seconds: 5,
+  transitionMs: 800,
+  shots: Array.from({ length: 4 }, (_, i) => ({
+    seconds: 4,
     scene: 40 + i,
     drift: 2,
     ...(i > 0 && { opensWith: "crossfade" as const }),
   })),
   music: { bpm: 76, db: -20, duckDb: 10 },
   speech: [
-    [2500, 5500],
-    [6400, 9400],
-    [12_500, 15_500],
-    [16_400, 19_400],
-    [22_500, 25_500],
+    [2000, 4000],
+    [4900, 6900],
+    [10_000, 12_000],
+    [12_900, 14_000],
   ],
 };
 
 /** Outlined flat drawings held for two frames each, on plain paper, with hard cuts. */
 export const INK: Plan = {
-  width: 640,
-  height: 360,
+  width: 480,
+  height: 270,
   fps: 24,
   look: "ink",
   tint: { warmth: 0, saturation: 1 },
   hold: 2,
   lineWeight: 0.014,
-  shots: Array.from({ length: 8 }, (_, i) => ({ seconds: 2.5, scene: i })),
+  shots: Array.from({ length: 5 }, (_, i) => ({ seconds: 2.5, scene: i })),
   music: { bpm: 96, db: -18 },
 };
 

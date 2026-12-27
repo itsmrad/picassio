@@ -1,5 +1,7 @@
-import { localInput, type MediaInfo, run, type Tools } from "./ffmpeg.ts";
-import type { Size } from "./scan.ts";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import { type Ffmpeg, seconds, TO_JPEG } from "../../media/ffmpeg.ts";
+import type { Size, VideoShape } from "./scan.ts";
 
 /** Single pictures at full detail, for texture and line measurements, evidence, and the look. */
 
@@ -13,9 +15,9 @@ const LONGEST = 1280;
 const AT_ONCE = 6;
 
 export async function takeStills(
-  tools: Tools,
+  ffmpeg: Ffmpeg,
   path: string,
-  info: MediaInfo,
+  info: VideoShape,
   times: number[],
   signal?: AbortSignal,
 ): Promise<Still[]> {
@@ -26,10 +28,9 @@ export async function takeStills(
   const stills: Still[] = [];
   const worker = async () => {
     for (let atMs = wanted.shift(); atMs !== undefined; atMs = wanted.shift()) {
-      const { stdout } = await run(
-        tools.ffmpeg,
+      const { stdout } = await ffmpeg.run(
         [
-          ...["-v", "error", "-ss", String(atMs / 1000), ...localInput(path), "-frames:v", "1"],
+          ...["-ss", seconds(atMs), "-i", path, "-map", "0:V:0", "-frames:v", "1"],
           ...["-vf", `scale=${size.width}:${size.height}:flags=area,format=rgb24`],
           ...["-f", "rawvideo", "pipe:1"],
         ],
@@ -43,13 +44,13 @@ export async function takeStills(
 }
 
 /** One JPEG with the pictures side by side, left to right, then down. */
-export async function contactSheet(tools: Tools, stills: Still[], signal?: AbortSignal) {
+export async function contactSheet(ffmpeg: Ffmpeg, stills: Still[], signal?: AbortSignal) {
   const { width, height } = stills[0]!.size;
   const wide = width >= height;
   const columns = Math.min(stills.length, wide ? 4 : 6);
   const cell = wide ? 384 : 216;
   return jpegs(
-    tools,
+    ffmpeg,
     stills,
     `scale=${cell}:-2,tile=${columns}x${Math.ceil(stills.length / columns)}:padding=6`,
     signal,
@@ -57,26 +58,29 @@ export async function contactSheet(tools: Tools, stills: Still[], signal?: Abort
 }
 
 /** A small JPEG of each picture. */
-export async function thumbnails(tools: Tools, stills: Still[], signal?: AbortSignal) {
+export async function thumbnails(ffmpeg: Ffmpeg, stills: Still[], signal?: AbortSignal) {
   return Promise.all(
     stills.map(async (still) => ({
       atMs: still.atMs,
       jpeg: (
-        await jpegs(tools, [still], "scale=200:200:force_original_aspect_ratio=decrease", signal)
+        await jpegs(ffmpeg, [still], "scale=200:200:force_original_aspect_ratio=decrease", signal)
       ).toString("base64"),
     })),
   );
 }
 
-async function jpegs(tools: Tools, stills: Still[], filter: string, signal?: AbortSignal) {
+async function jpegs(ffmpeg: Ffmpeg, stills: Still[], filter: string, signal?: AbortSignal) {
   const { width, height } = stills[0]!.size;
-  const { stdout } = await run(
-    tools.ffmpeg,
+  const { stdout } = await ffmpeg.run(
     [
-      ...["-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", `${width}x${height}`],
-      ...["-i", "pipe:0", "-vf", filter, "-frames:v", "1", "-q:v", "4", "-f", "mjpeg", "pipe:1"],
+      ...["-f", "rawvideo", "-pix_fmt", "rgb24", "-s", `${width}x${height}`, "-i", "pipe:0"],
+      ...["-vf", `${filter},${TO_JPEG}`, "-frames:v", "1", "-c:v", "mjpeg", "-q:v", "4"],
+      ...["-f", "image2pipe", "pipe:1"],
     ],
-    { signal, input: Buffer.concat(stills.map((s) => s.rgb)) },
+    {
+      signal,
+      write: (stdin) => pipeline(Readable.from(stills.map((s) => s.rgb)), stdin),
+    },
   );
   return stdout;
 }

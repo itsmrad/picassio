@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { type AssetKind, type AssetRef, newId } from "@picassio/core";
-import { and, desc, eq, ilike, inArray, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, ilike, inArray, isNull, ne, sql } from "drizzle-orm";
 import type { Database } from "../db/client.ts";
 import { type AssetFiles, assets } from "../db/schema.ts";
 import type { Config } from "../env.ts";
@@ -79,6 +79,7 @@ export class Assets {
         and(
           eq(assets.ownerId, ownerId),
           isNull(assets.deletedAt),
+          ne(assets.source, "reference"),
           filter.projectId ? eq(assets.projectId, filter.projectId) : undefined,
           filter.kind ? eq(assets.kind, filter.kind) : undefined,
           pattern ? ilike(assets.name, pattern) : undefined,
@@ -117,8 +118,15 @@ export class Assets {
 
   async startUpload(
     ownerId: string,
-    input: { name: string; mime: string; sizeBytes: number; projectId?: string | null },
+    input: {
+      name: string;
+      mime: string;
+      sizeBytes: number;
+      projectId?: string | null;
+      reference?: boolean;
+    },
   ): Promise<Asset> {
+    const { reference, ...file } = input;
     const kind = TYPES[input.mime];
     if (!kind) {
       throw new AppError(
@@ -132,7 +140,8 @@ export class Assets {
       throw new AppError(413, "too_large", `Files can be up to ${limit} GB.`);
     }
     await mkdir(join(this.config.DATA_DIR, "uploads"), { recursive: true });
-    return this.create({ ...input, ownerId, kind, status: "uploading", source: "upload" });
+    const source = reference ? "reference" : "upload";
+    return this.create({ ...file, ownerId, kind, status: "uploading", source });
   }
 
   async create(values: Omit<typeof assets.$inferInsert, "id">): Promise<Asset> {
@@ -182,6 +191,8 @@ export class Assets {
     if (have !== asset.sizeBytes) {
       throw new AppError(409, "incomplete", `Received ${have} of ${asset.sizeBytes} bytes.`);
     }
+    // The style job reads references straight from the upload; they need no previews.
+    if (asset.source === "reference") return this.update(asset.id, { status: "ready" });
     return this.ingest(asset, this.uploadPath(asset.id));
   }
 
@@ -214,6 +225,14 @@ export class Assets {
     const asset = await this.get(assetId, ownerId);
     if (asset.status === "uploading") await rm(this.uploadPath(asset.id), { force: true });
     await this.update(assetId, { deletedAt: new Date() });
+  }
+
+  /** Deletes a reference and its files for good. */
+  async discardReference(asset: Asset) {
+    if (asset.source !== "reference") throw new Error("Only references can be discarded.");
+    await rm(this.uploadPath(asset.id), { force: true });
+    await this.storage.remove(Object.values(asset.files));
+    await this.db.delete(assets).where(eq(assets.id, asset.id));
   }
 
   fileKey(asset: Asset, file: keyof AssetFiles): string {
