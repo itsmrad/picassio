@@ -9,6 +9,8 @@ export interface EditorState {
   name: string;
   /** What to draw: saved edits, edits on their way, and any drag in progress. */
   doc: ProjectDoc;
+  /** The same without the drag in progress. Changes under a drag when someone else edits. */
+  settled: ProjectDoc;
   revision: number;
   status: SyncStatus;
   /** Selected clips, in the order they were picked. */
@@ -42,16 +44,15 @@ export function createEditor(
   remote: Remote = serverRemote(project.id),
 ) {
   return createStore<EditorState>()((set, get) => {
-    let settled = project.doc;
     let dragging = false;
     /** Set when an undo was refused, so that the next one passes over that edit. */
     let skip = false;
     const sync = new ProjectSync(project, remote, {
       onDoc(doc, revision) {
-        settled = doc;
         const clips = new Set(doc.tracks.flatMap((t) => t.clips.map((c) => c.id)));
         set((s) => ({
           revision,
+          settled: doc,
           ...(!dragging && { doc }),
           selection: s.selection.every((id) => clips.has(id))
             ? s.selection
@@ -77,6 +78,7 @@ export function createEditor(
       projectId: project.id,
       name: project.name,
       doc: project.doc,
+      settled: project.doc,
       revision: project.revision,
       status: "saved",
       selection: [],
@@ -85,10 +87,10 @@ export function createEditor(
         dragging = false;
         skip = false;
         try {
-          sync.commit(settled, label, ops);
+          sync.commit(get().settled, label, ops);
           return true;
         } catch (error) {
-          set({ doc: settled });
+          set((s) => ({ doc: s.settled }));
           if (!(error instanceof OpError)) throw error;
           get().say(error.message, "error");
           return false;
@@ -97,13 +99,13 @@ export function createEditor(
       preview(ops) {
         dragging = ops !== null;
         if (!ops) {
-          set({ doc: settled });
+          set((s) => ({ doc: s.settled }));
           return true;
         }
         try {
           set({
             doc: applyOps(
-              settled,
+              get().settled,
               ops.map((op) => Op.parse(op)),
             ),
           });

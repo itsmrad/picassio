@@ -74,7 +74,7 @@ test("a suggestion changes nothing until it is applied", async ({ page }) => {
   await page.getByRole("button", { name: /^How to work/ }).click();
   await page.getByRole("menuitemradio", { name: /Suggest/ }).click();
   await page.getByRole("button", { name: /^Attach/ }).click();
-  await page.getByRole("button", { name: "Intro.mp4" }).click();
+  await page.getByRole("button", { name: "Intro.mp4", exact: true }).click();
   await say(page, "Remove the first two seconds");
   await expect(page.getByRole("heading", { name: "1 change suggested" })).toBeVisible();
   await expect(page.getByRole("article").getByText("Intro.mp4")).toBeVisible();

@@ -94,7 +94,7 @@ function pen(s: Stage, c: Content, places: number[]): number {
   const end = c.points.length - 1;
   const stops = [
     { at: Math.min(s.after(400), s.durationMs * 0.1), i: 0 },
-    ...notes.map((note, k) => ({ at: s.beat(k, notes.length, 1500), i: places[note.i]! })),
+    ...notes.map((note, k) => ({ at: s.moment(k, notes.length, 1500), i: places[note.i]! })),
   ];
   const last = stops.at(-1)!;
   if (last.i < end)
@@ -382,7 +382,7 @@ function notes(
     taken.push({ x: home.x + way.x, y: home.y + way.y, w, h });
 
     if (!chart.reached[note.i]) return;
-    const start = s.beat(k, all.length, 1500);
+    const start = s.moment(k, all.length, 1500);
     const p = s.arrive(start, 420);
     const here = { x: now[note.i]!, y: home.y };
     if (p <= 0 || here.x < plot.x - 10 * u) return;

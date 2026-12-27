@@ -62,6 +62,9 @@ export interface StageInput {
   records?: TextRecord[];
 }
 
+/** The first item is on its way by now. */
+const OPENING_MS = 500;
+
 /** The last moments of a clip, when its words and artwork leave. */
 export const EXIT_MS = 250;
 
@@ -176,8 +179,17 @@ export class Stage {
     return ms * this.theme.motion.tempo;
   }
 
-  /** When item `index` of `count` arrives: as the narrator says it, else spread over the clip. */
-  beat(index: number, count: number, firstMs = 450): number {
+  /**
+   * When item `index` of `count` arrives: as the narrator says it, else spread over the clip.
+   * The first of several never waits for its word, so no clip opens on an empty frame.
+   */
+  beat(index: number, count: number, firstMs?: number): number {
+    const said = this.moment(index, count, firstMs);
+    return index === 0 && count > 1 ? Math.min(said, OPENING_MS) : said;
+  }
+
+  /** When item `index` of `count` is talked about, however late that is. */
+  moment(index: number, count: number, firstMs = 450): number {
     const said = this.beats?.[index];
     if (said !== undefined) return Math.max(0, Math.min(said - 120, this.durationMs - 700));
     const first = Math.min(this.after(firstMs), this.durationMs * 0.2);
