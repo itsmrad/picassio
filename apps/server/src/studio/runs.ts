@@ -12,6 +12,7 @@ import {
   like,
 } from "drizzle-orm";
 import type { Logger } from "pino";
+import { currentKeyId } from "../access/current.ts";
 import type { SpendContext, Spending } from "../ai/spending.ts";
 import type { Database, Tx } from "../db/client.ts";
 import { jobs as jobRows, projects, runs, runTasks } from "../db/schema.ts";
@@ -146,7 +147,7 @@ export class Runs {
       if (!project) throw notFound("Project");
       const made = await tx
         .insert(runs)
-        .values({ id: newId("run"), ...row })
+        .values({ id: newId("run"), keyId: currentKeyId(), ...row })
         .onConflictDoNothing()
         .returning();
       if (made[0]) {
@@ -257,14 +258,15 @@ export class Runs {
         .update(runTasks)
         .set({ status: "pending", jobId: null, error: null })
         .where(and(eq(runTasks.runId, runId), inArray(runTasks.status, ["failed", "refused"])));
-      return { patch: { ...REOPENED, ...options } };
+      return { patch: { ...REOPENED, keyId: currentKeyId() ?? null, ...options } };
     });
     return this.get(runId, ownerId);
   }
 
   /**
    * Does chosen tasks again, and whatever used their results. Everything else keeps its result.
-   * Tasks that a chosen task added are removed: it will add them again.
+   * Tasks that a chosen task added are removed: it will add them again. While the person is reading
+   * a result, the run keeps waiting for them unless that result is made again.
    */
   async redo(runId: string, ownerId: string, options: { tasks: string[]; budgetUsd?: number }) {
     await this.owned(runId, ownerId);
@@ -285,7 +287,15 @@ export class Runs {
         .set({ status: "pending", jobId: null, error: null, finishedAt: null })
         .where(among(reset));
       if (gone.length) await tx.delete(runTasks).where(among(gone));
-      return { patch: { ...REOPENED, ...(budgetUsd && { budgetUsd }) } };
+      // The person has still not read it, so the steps wait until they continue the run.
+      const unread = run.status === "review" && ![...reset, ...gone].includes(run.reviewStep ?? "");
+      return {
+        patch: {
+          ...(!unread && REOPENED),
+          keyId: currentKeyId() ?? null,
+          ...(budgetUsd && { budgetUsd }),
+        },
+      };
     });
     return this.get(runId, ownerId);
   }
@@ -400,6 +410,7 @@ export class Runs {
           type: this.handlers.get(task.kind)?.heavy ? HEAVY : WAITING,
           ownerId: run.ownerId,
           projectId: run.projectId,
+          keyId: run.keyId,
           payload: { runId: run.id, key: task.key, title: task.title },
           maxAttempts: MAX_ATTEMPTS,
         },
@@ -407,7 +418,7 @@ export class Runs {
       );
       await tx
         .update(runTasks)
-        .set({ status: "started", jobId: job.id, startedAt: new Date() })
+        .set({ status: "started", jobId: job.id, startedAt: new Date(), finishedAt: null })
         .where(and(eq(runTasks.runId, run.id), eq(runTasks.key, task.key)));
     }
     return {};
@@ -535,7 +546,11 @@ export class Runs {
       return {
         patch: {
           ...(result.plan && { plan: result.plan }),
-          ...(result.review && { status: "review" as const, message: result.review }),
+          ...(result.review && {
+            status: "review" as const,
+            message: result.review,
+            reviewStep: task.key,
+          }),
         },
       };
     });
@@ -551,9 +566,14 @@ export class Runs {
       if (!task) return {};
       await tx
         .update(runTasks)
-        .set({ status: "refused", jobId: null })
+        .set({ status: "refused", jobId: null, finishedAt: new Date() })
         .where(and(eq(runTasks.runId, runId), eq(runTasks.key, task.key)));
-      const others = tasks.some((t) => t.status === "started" && t.key !== task.key);
+      // Money that others held when it was refused may be back by now.
+      const others = tasks.some(
+        (t) =>
+          t.key !== task.key &&
+          (t.status === "started" || (t.finishedAt && t.finishedAt >= task.startedAt!)),
+      );
       // A run that waits for its person keeps waiting: they have not read the plan yet.
       if (others || run.status !== "active") return {};
       return { patch: { status: "paused", message: error.message } };
@@ -611,7 +631,7 @@ const withoutSql = (error: unknown) =>
     ? new Error("The database could not be reached.", { cause: error })
     : error;
 
-const REOPENED = { status: "active", message: null, finishedAt: null } as const;
+const REOPENED = { status: "active", message: null, finishedAt: null, reviewStep: null } as const;
 
 /** Tasks to do again when `keys` change, and tasks to remove because their parent adds them again. */
 export function affected(

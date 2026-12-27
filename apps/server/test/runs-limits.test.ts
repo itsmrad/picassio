@@ -275,11 +275,14 @@ test("cancelling frees or counts the money too, and says so when it is missed", 
 
 test("a call whose money was taken back is not sent", async () => {
   const { spending } = server.services;
-  const context = { ownerId: ana.userId, purpose: "test", jobId: "job_gone" };
   const call = { provider: "test", model: "m", paidBy: "user", maxUsd: 1 } as const;
-  const reservation = await spending.reserve(context, call);
-  await spending.closeJobs("job_gone");
-  await expect(reservation.sent()).rejects.toThrow("no longer set aside");
+  doing.set("a", async (ctx) => {
+    const reservation = await spending.reserve(ctx.spend("test"), call);
+    await spending.closeJobs(ctx.spend("test").jobId);
+    await expect(reservation.sent()).rejects.toThrow("no longer set aside");
+    return undefined;
+  });
+  await reach((await create([step("one")])).id, "succeeded");
 });
 
 test("running out of money does not skip reading the plan", async () => {
@@ -335,4 +338,98 @@ test("every step of a run started with an API key counts against that key's limi
   await ana("POST", `/api/runs/${run.id}/resume`, {});
   await reach(run.id, "succeeded");
   expect((await paid()).filter((u) => u.keyId === null)).toHaveLength(1);
+});
+
+test("whoever continues a run pays for the steps that start after that", async () => {
+  const made = await ana("POST", "/api/api-keys", {
+    name: "small",
+    scopes: ["generate"],
+    monthlyLimitUsd: 1,
+  });
+  const keyId: string = made.body.id;
+  const { open, opened } = gate();
+  doing.set("a", async () => ({ review: "Read the plan." }));
+  doing.set("b", async () => {
+    await opened;
+    return undefined;
+  });
+  doing.set("c", (ctx) => pay(ctx, 1).then(() => undefined));
+  const later = [1, 2, 3].map((n) => step(`later${n}`, "c", ["busy"]));
+  const { id } = await create([step("plan"), step("busy", "b"), ...later]);
+  await reach(id, "review");
+  // The person's step is still going, and ends after the key has taken over.
+  await actAs(keyId, () => server.services.runs.resume(id, ana.userId));
+  open();
+  expect((await reach(id, "paused")).message).toContain("limit of $1.00 a month");
+  expect((await usageOf(id)).map((u) => u.keyId)).toEqual([keyId]);
+  await ana("POST", `/api/runs/${id}/resume`, {});
+  await reach(id, "succeeded");
+  expect((await usageOf(id)).filter((u) => u.keyId === keyId)).toHaveLength(1);
+});
+
+test("a stopped step that does not notice cannot pay any more", async () => {
+  const { open, opened } = gate();
+  const refused: string[] = [];
+  doing.set("a", async (ctx) => {
+    if (times("one") > 1) return pay(ctx, 1).then(() => undefined);
+    await opened;
+    await pay(ctx, 1).catch((error) => refused.push(error.code));
+    return undefined;
+  });
+  const { id } = await create([step("one")]);
+  await until(async () => times("one") === 1);
+  await ana("POST", `/api/runs/${id}/cancel`);
+  await ana("POST", `/api/runs/${id}/resume`, {});
+  await reach(id, "succeeded");
+  open();
+  await until(async () => refused.length);
+  expect(refused).toEqual(["stopped"]);
+  expect((await state(id)).spentUsd).toBe(1);
+});
+
+test("doing another step again does not skip reading the plan", async () => {
+  doing.set("a", async () => ({ review: "Read the plan." }));
+  const { id } = await create([step("other", "b"), step("plan"), step("next", "c", ["plan"])]);
+  await reach(id, "review");
+  await until(async () => (await state(id)).tasks[0].status === "succeeded");
+  const redo = (key: string) => ana("POST", `/api/runs/${id}/redo`, { tasks: [key] });
+  expect((await redo("other")).body).toMatchObject({ status: "review", message: "Read the plan." });
+  expect(times("next")).toBe(0);
+  // Reading a new plan is another matter.
+  await redo("plan");
+  await until(async () => times("plan") === 2);
+  await reach(id, "review");
+  await until(async () => (await state(id)).tasks[0].status === "succeeded");
+  await ana("POST", `/api/runs/${id}/resume`, {});
+  await reach(id, "succeeded");
+  expect([times("other"), times("next")]).toEqual([2, 1]);
+});
+
+test("a step that hears late that there was no money does not pause the run", async () => {
+  const { open, opened } = gate();
+  const { spending } = server.services;
+  doing.set("a", async (ctx) => {
+    const call = { provider: "test", model: "m", paidBy: "user", maxUsd: 3 } as const;
+    const reservation = await spending.reserve(ctx.spend("test"), call);
+    calls.push("held");
+    await until(async () => times("refused") === 1);
+    await reservation.settle(0.1, {});
+    return undefined;
+  });
+  doing.set("b", async (ctx) => {
+    await until(async () => times("held") === 1);
+    try {
+      await pay(ctx, 3, 0.1);
+    } catch (error) {
+      calls.push("refused");
+      await opened;
+      throw error;
+    }
+    return undefined;
+  });
+  const { id } = await create([step("holds"), step("late", "b")]);
+  await until(async () => (await state(id)).tasks[0].status === "succeeded");
+  open();
+  await reach(id, "succeeded");
+  expect(times("late")).toBe(2);
 });

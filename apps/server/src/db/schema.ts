@@ -317,6 +317,10 @@ export const runs = pgTable(
     plan: jsonb("plan").$type<Record<string, unknown>>(),
     budgetUsd: numeric("budget_usd", { precision: 14, scale: 8, mode: "number" }).notNull(),
     maxParallel: integer("max_parallel").notNull(),
+    /** API key that started or last continued it. New steps count against that key's limit. */
+    keyId: text("key_id"),
+    /** The step whose result the person is reading while the status is `review`. */
+    reviewStep: text("review_step"),
     /** Asking twice with the same key returns the first run. */
     idempotencyKey: text("idempotency_key"),
     createdAt,
