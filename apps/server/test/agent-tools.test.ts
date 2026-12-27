@@ -226,7 +226,7 @@ test("clips can be put in a new order, deleted, and split", async () => {
 test("the song is swapped and keeps its place and level", async () => {
   const { use, track, files } = await talkingProject();
   await use("sound", { track: "music", volume_change_db: -4 });
-  await use("add_media", { file: files.other.id, how: "replace", replace: "sss" });
+  await use("add_media", { file: "calm.mp3", how: "replace", replace: "sss" });
   expect(track("music")).toHaveLength(1);
   expect(track("music")[0]).toMatchObject({ assetId: files.other.id, durationMs: 5000 });
   await use("arrange", { action: "delete", clips: ["track:music"] });

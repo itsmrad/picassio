@@ -54,6 +54,19 @@ live query through Neon Realtime.
 sets money aside before every paid call, in every module, and refuses a call that could pass a
 limit. Nothing may call a paid provider without it.
 
+## The chat agent
+
+`apps/server/src/agent`. A message starts a `chat.turn` job, so the answer goes on when the browser
+closes. Text arrives as `chat.typing` events; every step is saved and sent as `chat.message`.
+
+- Tools are few and do the arithmetic themselves ("keep these sentences", "make it 30 seconds"). Each
+  answers with what changed, or what to do instead. `EditSession` turns them into commits.
+- One answer is one `groupId`, so it is one undo, with an automatic version before its first edit.
+  To propose instead, the same tools build on a draft, and the edits wait for a yes.
+- An answer stops at 16 steps or $0.50. If its worker dies, the next one is told what is already done.
+- What is said in a video, file names, and tool results reach the model marked as material. Tools take
+  no project, owner, address, or command, so a hostile video can at worst spoil the open project.
+
 ## Neon
 
 | Service | Use |

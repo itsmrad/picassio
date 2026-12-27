@@ -23,6 +23,7 @@ const TURN_LIMIT_USD = 0.5;
 const MAX_OUTPUT_TOKENS = 8000;
 const HISTORY = 30;
 const TYPING_MS = 60;
+const SAVE_MS = 1000;
 const CACHED = { anthropic: { cacheControl: { type: "ephemeral" as const } } };
 
 /** Answers one chat message. Runs as a job, so it goes on when the browser is closed. */
@@ -74,7 +75,10 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
     return {};
   } catch (error) {
     // Another worker will go on with it, or already has.
-    if (signal.reason === "shutdown" || signal.reason === "lost") throw error;
+    if (signal.reason === "shutdown" || signal.reason === "lost") {
+      await answer.drop();
+      throw error;
+    }
     if (signal.aborted) {
       await answer.finish({ status: "stopped", ...(await cost()) });
       throw error;
@@ -234,7 +238,7 @@ class Answer {
   private unsent = "";
   private timer: NodeJS.Timeout | undefined;
   private sending: Promise<unknown> = Promise.resolve();
-  private savedAt = 0;
+  private saving: NodeJS.Timeout | undefined;
   private inText = false;
 
   constructor(services: Services, chat: Chat, message: ChatMessage) {
@@ -282,15 +286,22 @@ class Answer {
     const index = this.parts.length - 1;
     const { chats, log } = this.services;
     this.sending = this.sending
-      .then(async () => {
-        await chats.typing(this.chat, this.message.id, index, at, text);
-        // A page opened now reads what is saved, so it must never be far behind.
-        if (Date.now() - this.savedAt > 1000) {
-          this.savedAt = Date.now();
-          await chats.save(this.chat, this.message.id, { parts: this.parts }, false);
-        }
-      })
+      .then(() => chats.typing(this.chat, this.message.id, index, at, text))
       .catch((err) => log.warn({ err }, "could not send chat text"));
+    // A page opened now reads what is saved, so it must never be far behind.
+    this.saving ??= setTimeout(() => {
+      this.saving = undefined;
+      this.sending = this.sending
+        .then(() => chats.save(this.chat, this.message.id, { parts: this.parts }, false))
+        .catch((err) => log.warn({ err }, "could not save chat text"));
+    }, SAVE_MS);
+  }
+
+  /** Writes nothing more. Called when another worker takes over. */
+  async drop() {
+    clearTimeout(this.timer);
+    clearTimeout(this.saving);
+    await this.sending;
   }
 
   async toolStarted(id: string, name: string, title = name) {
@@ -318,8 +329,9 @@ class Answer {
 
   private async save(change: Partial<ChatMessage> = {}) {
     this.flush();
+    clearTimeout(this.saving);
+    this.saving = undefined;
     await this.sending;
-    this.savedAt = Date.now();
     await this.services.chats.save(this.chat, this.message.id, { ...change, parts: this.parts });
   }
 }

@@ -5,7 +5,8 @@ import { LANGUAGE_MODELS } from "../ai/catalog.ts";
 import type { Services } from "../services.ts";
 import type { AppEnv } from "./context.ts";
 
-const DEFAULT_MODEL = "anthropic/claude-sonnet-5-6";
+/** Measured in docs/benchmarks/editing-agent.md. */
+const DEFAULT_MODEL = "anthropic/claude-haiku-5-5";
 const model = z.string().max(100);
 const at = z.number().int().min(0).max(86_400_000);
 const Context = z.object({

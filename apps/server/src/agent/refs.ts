@@ -9,9 +9,12 @@ export class Refs {
   private readonly byId = new Map<string, string>();
   private readonly ids: string[];
   private readonly what: string;
+  private readonly names: Map<string, string>;
 
-  constructor(what: string, ids: string[]) {
+  /** `names` holds id and name of things that people also call by their name, such as files. */
+  constructor(what: string, ids: string[], names: [string, string][] = []) {
     this.what = what;
+    this.names = new Map(names);
     this.ids = ids;
     const stems = new Set(ids.map((id) => split(id).stem));
     for (const id of ids) {
@@ -30,6 +33,8 @@ export class Refs {
     if (this.byId.has(wanted)) return wanted;
     const exact = this.ids.filter((id) => this.byId.get(id) === wanted);
     if (exact.length === 1) return exact[0]!;
+    const named = this.ids.filter((id) => this.names.get(id) === wanted);
+    if (named.length === 1) return named[0]!;
     const { stem, piece } = split(wanted);
     const starts = this.ids.filter((id) => {
       const own = split(id);

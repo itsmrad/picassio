@@ -100,6 +100,7 @@ export class EditSession {
     return new Refs(
       "file",
       this.library.map((a) => a.id),
+      this.library.map((a) => [a.id, a.name]),
     );
   }
 

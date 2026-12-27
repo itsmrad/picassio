@@ -205,7 +205,9 @@ export const setLength = defineTool({
       const ops = retime(session.doc, [[0, now]], factor, isSourced);
       const change = await session.edit(`Fit to ${sec(wanted)}s by speed`, ops);
       const warning = factor > 1.35 ? " That is fast for speech, so tell the user." : "";
-      return { text: `Everything plays at ${factor.toFixed(2)}x. ${change}${warning}` };
+      return {
+        text: `Everything except the music plays at ${factor.toFixed(2)}x. ${change}${warning}`,
+      };
     }
     if (wanted > now) {
       throw new AppError(
