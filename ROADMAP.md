@@ -10,7 +10,7 @@ What works is what is on `main` with a passing test. "In review" means built, no
 | Import: previews, waveforms, clear errors | In review |
 | Drawing frames, captions, sound mix, the same in browser and server | Works |
 | Runs of many AI tasks with budgets, resume, redo | In review |
-| API keys with scopes and limits | In review |
+| API keys with scopes and limits | Works |
 | Pictures, video, voices, music from connected providers | In review |
 | Transcription on your own computer, no key | Being built |
 | Editing agent | In review |
