@@ -1,6 +1,6 @@
 import { newId } from "@picassio/core";
 import { and, desc, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
-import type { Database } from "../db/client.ts";
+import type { Database, Tx } from "../db/client.ts";
 import { type ChatContext, type ChatProposal, chatMessages, chats, jobs } from "../db/schema.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { Services } from "../services.ts";
@@ -10,6 +10,8 @@ export type ChatMessage = typeof chatMessages.$inferSelect;
 
 export const TURN_JOB = "chat.turn";
 const BUSY = ["queued", "running"] as const;
+/** Answers written for one person at once, over all their chats. */
+const MAX_AT_ONCE = 3;
 const stillWriting = () => new AppError(409, "busy", "This answer is still being written.");
 
 export interface SendInput {
@@ -27,6 +29,13 @@ export class Chats {
   constructor(services: Omit<Services, "chats">) {
     this.services = services;
     this.database = services.database;
+    services.access.kinds.set("cht", async (ids, projectId) => {
+      const rows = await this.db
+        .select({ id: chats.id })
+        .from(chats)
+        .where(and(inArray(chats.id, ids), eq(chats.projectId, projectId)));
+      return rows.map((row) => row.id);
+    });
   }
 
   private get db() {
@@ -76,7 +85,7 @@ export class Chats {
   /** The last messages, oldest first. */
   async messages(chatId: string, ownerId: string, limit = 200): Promise<ChatMessage[]> {
     await this.get(chatId, ownerId);
-    await this.closeAbandoned(chatId);
+    await this.closeAbandoned(ownerId);
     const rows = await this.db
       .select()
       .from(chatMessages)
@@ -108,7 +117,7 @@ export class Chats {
   }
 
   /** An answer whose job ended without it, because its worker died too often, is not running. */
-  private async closeAbandoned(chatId: string) {
+  private async closeAbandoned(ownerId: string) {
     const ended = this.db
       .select({ id: jobs.id })
       .from(jobs)
@@ -122,7 +131,7 @@ export class Chats {
       })
       .where(
         and(
-          eq(chatMessages.chatId, chatId),
+          inArray(chatMessages.chatId, this.chatsOf(ownerId)),
           inArray(chatMessages.status, [...BUSY]),
           or(
             inArray(chatMessages.jobId, ended),
@@ -136,11 +145,40 @@ export class Chats {
       );
   }
 
+  private chatsOf(ownerId: string) {
+    return this.db.select({ id: chats.id }).from(chats).where(eq(chats.ownerId, ownerId));
+  }
+
+  /** Refuses one answer too many. Requests of one person wait for each other, so none slips by. */
+  private async refuseIfTooMany(tx: Tx, ownerId: string) {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`chat:${ownerId}`}, 0))`);
+    const busy = await tx.$count(
+      chatMessages,
+      and(
+        inArray(chatMessages.chatId, this.chatsOf(ownerId)),
+        inArray(chatMessages.status, [...BUSY]),
+      ),
+    );
+    if (busy >= MAX_AT_ONCE) {
+      throw new AppError(
+        429,
+        "too_many_answers",
+        `${MAX_AT_ONCE} answers are already being written in your chats. Wait for one, or stop it.`,
+      );
+    }
+  }
+
   async send(chatId: string, ownerId: string, input: SendInput) {
     const chat = await this.get(chatId, ownerId);
-    await this.closeAbandoned(chatId);
+    await this.closeAbandoned(ownerId);
     this.services.ai.info(input.model);
+    const undoable = await this.services.projects.undoable(chat.projectId, ownerId);
     const [question, answer] = await this.db.transaction(async (tx) => {
+      const [current] = await tx
+        .select({ id: chatMessages.id })
+        .from(chatMessages)
+        .where(and(eq(chatMessages.chatId, chatId), inArray(chatMessages.status, [...BUSY])));
+      if (!current) await this.refuseIfTooMany(tx, ownerId);
       const [first] = await tx
         .insert(chatMessages)
         .values({
@@ -175,7 +213,7 @@ export class Chats {
       return [first!, second];
     });
     await this.announce(chat, question);
-    return { question, answer: await this.enqueue(chat, answer) };
+    return { question, answer: await this.enqueue(chat, answer, undoable) };
   }
 
   /** Starts an answer over. What the first try changed is taken back first. */
@@ -192,40 +230,51 @@ export class Chats {
     }
     if (BUSY.some((s) => s === message.status)) throw stillWriting();
     if (model) this.services.ai.info(model);
-    const { projects } = this.services;
-    if ((await projects.editsInGroup(chat.projectId, ownerId, message.groupId!)).length) {
-      await projects.undo(chat.projectId, ownerId, { groupId: message.groupId! });
-    }
-    const [fresh] = await this.db
-      .update(chatMessages)
-      .set({
-        status: "queued",
-        parts: [],
-        jobId: null,
-        error: null,
-        errorCode: null,
-        proposal: null,
-        costUsd: null,
-        groupId: newId("run"),
-        ...(model && { model }),
-      })
-      .where(
-        and(
-          eq(chatMessages.id, messageId),
-          sql`${chatMessages.status} not in ('queued', 'running')`,
-        ),
-      )
-      .returning();
+    const { projects, jobs: queue } = this.services;
+    await this.closeAbandoned(ownerId);
+    // Asked first, so that a refusal leaves the project alone.
+    await this.db.transaction((tx) => this.refuseIfTooMany(tx, ownerId));
+    await projects.takeBack(chat.projectId, ownerId, message.groupId!);
+    // "Undo that" still means what it meant the first time.
+    const first = message.jobId ? await queue.get(message.jobId, ownerId).catch(() => null) : null;
+    const undoable =
+      (first?.payload.undoable as number[] | undefined) ??
+      (await projects.undoable(chat.projectId, ownerId));
+    const fresh = await this.db.transaction(async (tx) => {
+      await this.refuseIfTooMany(tx, ownerId);
+      const [row] = await tx
+        .update(chatMessages)
+        .set({
+          status: "queued",
+          parts: [],
+          jobId: null,
+          createdAt: new Date(),
+          error: null,
+          errorCode: null,
+          proposal: null,
+          costUsd: null,
+          groupId: newId("run"),
+          ...(model && { model }),
+        })
+        .where(
+          and(
+            eq(chatMessages.id, messageId),
+            sql`${chatMessages.status} not in ('queued', 'running')`,
+          ),
+        )
+        .returning();
+      return row;
+    });
     if (!fresh) throw stillWriting();
-    return this.enqueue(chat, fresh);
+    return this.enqueue(chat, fresh, undoable);
   }
 
-  private async enqueue(chat: Chat, message: ChatMessage) {
+  private async enqueue(chat: Chat, message: ChatMessage, undoable: number[]) {
     const job = await this.services.jobs.enqueue({
       type: TURN_JOB,
       ownerId: chat.ownerId,
       projectId: chat.projectId,
-      payload: { chatId: chat.id, messageId: message.id, groupId: message.groupId },
+      payload: { chatId: chat.id, messageId: message.id, groupId: message.groupId, undoable },
       // Someone is waiting for it.
       priority: 20,
     });
@@ -249,8 +298,15 @@ export class Chats {
       // A running job closes the message itself, with what it wrote so far.
       if (job?.status === "running") return message;
     }
-    if (!BUSY.some((s) => s === message.status)) return message;
-    return this.save(chat, message.id, { status: "stopped" });
+    const [stopped] = await this.db
+      .update(chatMessages)
+      .set({ status: "stopped" })
+      // It may have finished since it was read.
+      .where(and(eq(chatMessages.id, messageId), inArray(chatMessages.status, [...BUSY])))
+      .returning();
+    if (!stopped) return this.message(chatId, messageId, ownerId);
+    await this.announce(chat, stopped);
+    return stopped;
   }
 
   /** Makes, or drops, the edits that an answer proposed. */

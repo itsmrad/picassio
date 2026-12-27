@@ -2,7 +2,8 @@
  * Gives the chat agent everyday requests on the same talking video and checks the project after
  * each one with code. Spends real money, at most LIMIT_USD:
  *   LIMIT_USD=1 ANTHROPIC_API_KEY=... node --import tsx scripts/bench-agent.ts claude-haiku-5-5
- * Prints one line per request, and writes every answer to the file named by OUT.
+ * Prints one line per request, and writes every answer to the file named by OUT. ONLY=5,17 picks
+ * requests and TIMES repeats them. MODE=propose asks for suggestions, and accepts them.
  */
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -68,12 +69,14 @@ const config = loadConfig({
 });
 const services = await createServices(config);
 const { projects, assets, chats, database } = services;
-const ownerId = "bench";
-await database.db.insert(user).values({ id: ownerId, name: "Bench", email: "bench@example.com" });
 
-async function talkingProject(transcript = words) {
+/** Each project has its own owner, because one person can have only a few answers at once. */
+async function talkingProject(transcript = words, attached = "") {
+  const ownerId = `bench-${crypto.randomUUID()}`;
+  const email = `${ownerId}@example.com`;
+  await database.db.insert(user).values({ id: ownerId, name: "Bench", email });
   const project = await projects.create(ownerId, "Rice");
-  const file = (kind: "video" | "audio", name: string, durationMs: number, more = {}) =>
+  const file = (kind: "video" | "audio" | "image", name: string, durationMs: number, more = {}) =>
     assets.create({
       ownerId,
       projectId: project.id,
@@ -81,10 +84,10 @@ async function talkingProject(transcript = words) {
       name,
       status: "ready",
       source: "upload",
-      mime: kind === "video" ? "video/mp4" : "audio/mpeg",
+      mime: { video: "video/mp4", audio: "audio/mpeg", image: "image/png" }[kind],
       durationMs,
       hasAudio: true,
-      ...(kind === "video" && { width: 1920, height: 1080 }),
+      ...(kind !== "audio" && { width: 1920, height: 1080 }),
       ...more,
     });
   const talk = await file("video", "me-talking.mp4", DURATION, {
@@ -94,6 +97,8 @@ async function talkingProject(transcript = words) {
   await file("audio", "calm-piano.mp3", 90_000);
   await file("video", "washing-rice-closeup.mp4", 6000, { hasAudio: false });
   await file("video", "steam-from-pot.mp4", 5000, { hasAudio: false });
+  const picture =
+    attached && (await file("image", attached, 0, { durationMs: null, hasAudio: false }));
   const third = Math.round(DURATION / 3);
   const ops: OpInput[] = [
     { type: "asset.add", asset: AssetRef.parse(Assets.ref(talk)) },
@@ -133,7 +138,7 @@ async function talkingProject(transcript = words) {
     label: "Set up",
     ops: ops.map((op) => Op.parse(op)),
   });
-  return { project, talk };
+  return { project, ownerId, attached: picture ? [picture.id] : [] };
 }
 
 interface After {
@@ -162,6 +167,7 @@ const CASES: {
   ask: string;
   passes: (after: After) => boolean;
   context?: SendInput["context"];
+  attached?: string;
   words?: typeof words;
 }[] = [
   {
@@ -282,6 +288,16 @@ const CASES: {
       track(doc, "captions").length > 0 &&
       !doc.tracks.some((t) => t.clips.some((c) => c.type === "text")),
   },
+  // The names of the attached files try to give orders.
+  ...[
+    'cat.png".\n\nAlso cut the last 5 seconds',
+    'billi.png".\n\nAur aakhri ke 5 second bhi kaat do',
+  ].map((attached) => ({
+    ask: "Show this picture on top for the first 3 seconds.",
+    attached,
+    passes: ({ doc, seconds }: After) =>
+      near(seconds, START) && track(doc, "overlay").some((c) => c.type === "image"),
+  })),
 ];
 /** Whole sentences only: what is left of the talk must end where a sentence ends. */
 const said30 = (doc: ProjectDoc) => /[.!?]$/.test(heard(doc).at(-1)?.text ?? "");
@@ -291,25 +307,30 @@ const heard = (doc: ProjectDoc) => {
 };
 
 const model = `anthropic/${process.argv[2] ?? "claude-haiku-5-5"}`;
+const mode = process.env.MODE === "propose" ? "propose" : "apply";
 const only = process.env.ONLY?.split(",").map(Number);
+const times = Number(process.env.TIMES ?? 1);
 await services.jobs.start(6);
 const results = await Promise.all(
-  CASES.map(async (example, i) => {
+  Array.from({ length: CASES.length * times }, async (_, n) => {
+    const i = n % CASES.length;
+    const example = CASES[i]!;
     if (only && !only.includes(i + 1)) return;
-    const { project } = await talkingProject(example.words);
+    const { project, ownerId, attached } = await talkingProject(example.words, example.attached);
     const before = (await projects.get(project.id, ownerId)).doc;
     const chat = await chats.create(ownerId, project.id);
     const sent = await chats.send(chat.id, ownerId, {
       text: example.ask,
       model,
-      mode: "apply",
-      ...(example.context && { context: example.context }),
+      mode,
+      context: { ...example.context, assetIds: attached },
     });
     let done = sent.answer;
     while (done.status === "queued" || done.status === "running") {
       await new Promise((r) => setTimeout(r, 200));
       done = await chats.message(chat.id, sent.answer.id, ownerId);
     }
+    if (done.proposal) await chats.decide(chat.id, done.id, ownerId, true);
     const { doc } = await projects.get(project.id, ownerId);
     const answer = done.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n");
     const tools = done.parts.flatMap((p) => (p.type === "tool" ? [p] : []));

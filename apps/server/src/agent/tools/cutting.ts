@@ -61,6 +61,9 @@ export const cut = defineTool({
   does: "edit",
   async run(session, { ranges = [], words = [], every_match, near, keep }) {
     if (keep?.length) {
+      if (ranges.length || words.length) {
+        throw new AppError(422, "unclear", "Give only one of ranges, words, or keep.");
+      }
       const kept = mergeRanges(keep.map((r) => readRange(session, r)));
       let cursor = 0;
       const gaps: Range[] = [];

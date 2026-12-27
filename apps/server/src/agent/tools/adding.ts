@@ -1,6 +1,7 @@
 import {
   AssetRef,
   type ClipInput,
+  Color,
   clipEnd,
   isSourced,
   isVisual,
@@ -13,9 +14,11 @@ import { AppError } from "../../errors.ts";
 import { captionWords, isTall, SAFE } from "../captions.ts";
 import { Draft } from "../draft.ts";
 import { sec, span, Time } from "../time.ts";
+import { quoted } from "../view.ts";
 import { defineTool } from "./tool.ts";
 
 const STILL_MS = 4000;
+const MAX_REPEATS = 200;
 
 export const addMedia = defineTool({
   name: "add_media",
@@ -37,8 +40,13 @@ export const addMedia = defineTool({
   async run(session, input) {
     const asset = session.library.find((a) => a.id === session.assets.find(input.file))!;
     if (asset.status !== "ready") {
-      throw new AppError(422, "not_ready", `"${asset.name}" is still being prepared. Try later.`);
+      throw new AppError(
+        422,
+        "not_ready",
+        `${quoted(asset.name)} is still being prepared. Try later.`,
+      );
     }
+    const name = quoted(asset.name);
     const draft = new Draft(session.doc);
     if (!draft.doc.assets[asset.id]) {
       draft.do({ type: "asset.add", asset: AssetRef.parse(Assets.ref(asset)) });
@@ -46,11 +54,7 @@ export const addMedia = defineTool({
     const inMs = Math.round(input.file_from * 1000);
     const longest = asset.durationMs === null ? null : asset.durationMs - inMs;
     if (longest !== null && longest < 1) {
-      throw new AppError(
-        422,
-        "past_end",
-        `"${asset.name}" is only ${sec(asset.durationMs!)}s long.`,
-      );
+      throw new AppError(422, "past_end", `${name} is only ${sec(asset.durationMs!)}s long.`);
     }
     const wanted = input.seconds === undefined ? undefined : Math.round(input.seconds * 1000);
     const length = Math.min(longest ?? Number.POSITIVE_INFINITY, wanted ?? longest ?? STILL_MS);
@@ -68,7 +72,7 @@ export const addMedia = defineTool({
     });
     const picture = () => {
       if (asset.kind === "audio") {
-        throw new AppError(422, "no_picture", `"${asset.name}" is sound. Use how "sound".`);
+        throw new AppError(422, "no_picture", `${name} is sound. Use how "sound".`);
       }
     };
     const main = session.doc.tracks.find((t) => t.role === "main")!;
@@ -79,20 +83,14 @@ export const addMedia = defineTool({
         const last = main.clips.at(-1);
         const startMs = last ? clipEnd(last) : 0;
         draft.do({ type: "clip.add", trackId: main.id, clip: make(startMs, length) });
-        return done(
-          `Add ${asset.name}`,
-          `Added "${asset.name}" at ${span(startMs, startMs + length)}.`,
-        );
+        return done(`Add ${asset.name}`, `Added ${name} at ${span(startMs, startMs + length)}.`);
       }
       case "insert": {
         picture();
         draft.splitAt(at);
         const clip = make(at, length);
         draft.do({ type: "clip.add", trackId: main.id, clip, ripple: "all" });
-        return done(
-          `Insert ${asset.name}`,
-          `Inserted "${asset.name}" at ${span(at, at + length)}.`,
-        );
+        return done(`Insert ${asset.name}`, `Inserted ${name} at ${span(at, at + length)}.`);
       }
       case "over": {
         picture();
@@ -103,40 +101,48 @@ export const addMedia = defineTool({
         draft.do({ type: "clip.add", trackId: track.id, clip });
         return done(
           `Show ${asset.name}`,
-          `"${asset.name}" now shows on top at ${span(at, at + durationMs)}.`,
+          `${name} now shows on top at ${span(at, at + durationMs)}.`,
         );
       }
       case "sound": {
         if (asset.kind === "image" || !asset.hasAudio) {
-          throw new AppError(422, "no_sound", `"${asset.name}" has no sound.`);
+          throw new AppError(422, "no_sound", `${name} has no sound.`);
         }
         const isMusic = input.sound === "music";
         // Music stops with the picture. A voice may run past it, so nothing is lost.
         const until = isMusic && videoEnd > at ? videoEnd : Number.POSITIVE_INFINITY;
         const stop = wanted === undefined ? until : Math.min(until, at + wanted);
         const each = longest ?? length;
+        const forever = stop === Number.POSITIVE_INFINITY;
+        const times = input.loop && !forever ? Math.max(1, Math.ceil((stop - at) / each)) : 1;
+        if (times > MAX_REPEATS) {
+          throw new AppError(
+            422,
+            "too_many",
+            `${name} is so short that it would play ${times} times. ${MAX_REPEATS} is the most. Choose a longer file.`,
+          );
+        }
         const track = draft.trackFor(
           input.sound,
           at,
           Math.min(stop - at, input.loop ? Number.POSITIVE_INFINITY : each),
         );
-        let start = at;
-        do {
+        const clips = Array.from({ length: times }, (_, i) => {
+          const start = at + i * each;
           const durationMs = Math.min(each, stop - start);
           const clip = make(start, durationMs, "audio");
-          const isLast = !input.loop || start + durationMs >= stop;
           if (isMusic && clip.type === "audio") {
             clip.gainDb = -6;
-            if (isLast) clip.fadeOutMs = Math.min(2000, Math.floor(durationMs / 2));
+            if (i === times - 1) clip.fadeOutMs = Math.min(2000, Math.floor(durationMs / 2));
           }
-          draft.do({ type: "clip.add", trackId: track.id, clip });
-          start += durationMs;
-          if (isLast) break;
-        } while (stop !== Number.POSITIVE_INFINITY && start < stop);
-        const short = isMusic && start < videoEnd - 500;
+          return clip;
+        });
+        draft.do(...clips.map((clip) => ({ type: "clip.add" as const, trackId: track.id, clip })));
+        const end = Math.min(stop, at + times * each);
+        const short = isMusic && end < videoEnd - 500;
         return done(
           `Add ${asset.name}`,
-          `Added "${asset.name}" as ${input.sound} at ${span(at, start)}.${short ? ` It ends before the video does (${sec(videoEnd)}s); loop repeats it.` : ""}`,
+          `Added ${name} as ${input.sound} at ${span(at, end)}.${short ? ` It ends before the video does (${sec(videoEnd)}s); loop repeats it.` : ""}`,
         );
       }
       case "replace": {
@@ -165,7 +171,7 @@ export const addMedia = defineTool({
         const gap = old.durationMs - clip.durationMs;
         return done(
           `Replace with ${asset.name}`,
-          `Replaced ${session.clips.of(old.id)} with "${asset.name}".${gap > 0 ? ` The new file is ${sec(gap)}s shorter.` : ""}`,
+          `Replaced ${session.clips.of(old.id)} with ${name}.${gap > 0 ? ` The new file is ${sec(gap)}s shorter.` : ""}`,
         );
       }
     }
@@ -191,8 +197,8 @@ export const text = defineTool({
       .max(0.5)
       .optional()
       .describe("Part of the picture's height. A title is 0.09, small text 0.04"),
-    color: z.string().optional().describe("#rrggbb"),
-    background: z.string().nullable().optional().describe("#rrggbb box behind the text, or null"),
+    color: Color.optional().describe("#rrggbb"),
+    background: Color.nullable().optional().describe("#rrggbb box behind the text, or null"),
     font: z.string().max(60).optional(),
     weight: z.number().int().min(100).max(900).optional(),
     uppercase: z.boolean().optional(),
