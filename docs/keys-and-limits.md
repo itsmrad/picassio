@@ -20,7 +20,7 @@ be shown again.
 
 | Field | Meaning |
 |---|---|
-| `scopes` | `read` look, `edit` change projects and upload, `generate` may spend money, `export` share videos |
+| `scopes` | `read` look, `edit` change projects and upload, `generate` may spend money, `export` export and share videos |
 | `projectId` | Optional. The key works in this project only |
 | `expiresAt` | Optional. Such as `2027-06-01T00:00:00Z` |
 | `monthlyLimitUsd` | Optional. The most the key may spend in a calendar month (UTC) |

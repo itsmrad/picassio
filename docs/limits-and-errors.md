@@ -33,7 +33,7 @@ Real answers, with the status after each:
 
 ## Do not overwrite a person's work
 
-Send `baseRevision`, the revision you read. If a person has changed the same thing since, you get:
+Send `baseRevision`, the revision you read. If someone has changed the same thing, or moved, added, or removed a clip since, you get:
 
 ```
 {"error":{"code":"changed_meanwhile","message":"The user changed this in the meantime: clip:clip_2.text. Read the project again before editing it."}} 409

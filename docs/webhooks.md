@@ -1,8 +1,8 @@
 # Webhooks
 
 A webhook is a message Picassio sends to your server. The events are `export.finished` and
-`run.finished`. **The app and API cannot start exports or runs yet**, so today only the test message
-is sent. You can build and check your receiver now.
+`run.finished`. An [export](export-and-agent.md) sends `export.finished`. Nothing in the app or the API
+starts a run yet.
 
 ## 1. Receive and check
 
@@ -39,10 +39,11 @@ curl -s -b cookies.txt -X POST $PICASSIO/api/webhooks/$(jq -r .id hook.json)/tes
   -H 'Origin: http://localhost:5173'; echo
 ```
 
-The receiver prints:
+The receiver prints the test, and later one line for each export:
 
 ```
-real tsk_ivcxeu9o23on {"type":"test","createdAt":"2026-12-27T22:20:33.093Z","data":{"message":"It works."}}
+real tsk_24r4r7spapna {"type":"test","createdAt":"2026-12-27T22:41:28.025Z","data":{"message":"It works."}}
+real tsk_vtshrpub2jl0 {"type":"export.finished","createdAt":"2026-12-27T22:41:37.835Z","data":{"jobId":"tsk_2333eva86ssf","projectId":"prj_z7porue91t4f","status":"succeeded","result":{"assetId":"ast_p5qb1oe48ocs","revision":3},"error":null}}
 ```
 
 A message without a good signature gets `401`:

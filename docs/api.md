@@ -88,6 +88,6 @@ curl -s -X POST $API/projects/$PROJECT/redo -H "$AUTH" -H 'Content-Type: applica
 {"revision":3}
 ```
 
-Open the project in the app to see it. The app cannot export a finished video file yet.
+Open the project in the app to see it.
 
-Next: [the same with fetch](api-fetch.md).
+Next: [export it as a video file](export-and-agent.md), or do the [same with fetch](api-fetch.md).
