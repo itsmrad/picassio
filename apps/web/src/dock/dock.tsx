@@ -1,11 +1,12 @@
 import { useState } from "react";
 import { useEditor } from "../editor/store.ts";
 import { Tabs } from "../ui/tabs.tsx";
+import { CaptionsPanel } from "./captions-panel.tsx";
 import { Graphics } from "./graphics.tsx";
 import { Inspector } from "./inspector.tsx";
 import { Library, useLibrary } from "./library.tsx";
 
-const TABS = ["inspect", "library", "graphics"] as const;
+const TABS = ["inspect", "library", "captions", "graphics"] as const;
 type Tab = (typeof TABS)[number];
 const KEY = "picassio.dock";
 
@@ -27,6 +28,7 @@ export function Dock() {
       tabs={[
         { value: "inspect", label: "Inspect", content: <Inspector /> },
         { value: "library", label: "Library", content: <Library /> },
+        { value: "captions", label: "Captions", content: <CaptionsPanel /> },
         {
           value: "graphics",
           label: "Graphics",
