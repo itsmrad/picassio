@@ -545,10 +545,10 @@ const changedMeanwhile = (fields: string[] = []) =>
     `This was changed in the meantime${fields.length ? `: ${fields.slice(0, 5).join(", ")}` : ""}. Read the project again before editing it.`,
   );
 
-/** Turns a refused edit into a response the editor and agents can act on. */
 /** Fields added to the project format since this one was saved get their defaults. */
 const upToDate = (row: Project): Project => ({ ...row, doc: ProjectDoc.parse(row.doc) });
 
+/** Turns a refused edit into a response the editor and agents can act on. */
 function explain<T>(edit: () => T): T {
   try {
     return edit();
