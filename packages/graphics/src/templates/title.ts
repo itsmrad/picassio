@@ -83,6 +83,11 @@ export const title = template({
     plate: "words on a solid block over the artwork or a photo",
   },
   content: Content,
+  example: {
+    kicker: "The long way home",
+    title: "Why every river *bends*",
+    subtitle: "A pebble, a fallen tree, and ten thousand years of patience",
+  },
   minMs: 2000,
   idealMs: (c) => Math.max(2600, readingMs(c)),
   suits: (c) =>

@@ -9,6 +9,8 @@ export interface GraphicTemplate<C = unknown> {
   /** The first one is the default. */
   variants: Record<string, string>;
   content: z.ZodType<C>;
+  /** Finished content, for a preview and as a starting point. */
+  example: C;
   minMs: number;
   idealMs(content: C): number;
   /** The parts that appear one by one. Each takes one of the spec's `beats`. */

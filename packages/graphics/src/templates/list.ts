@@ -25,6 +25,14 @@ export const list = template({
     steps: "blocks that climb like a staircase",
   },
   content: Content,
+  example: {
+    heading: "Three habits of good sleepers",
+    items: [
+      { text: "Same bedtime, even on Sunday" },
+      { text: "No bright screens after ten" },
+      { text: "A room cool enough for a blanket" },
+    ],
+  },
   minMs: 2400,
   idealMs: (c) => Math.max(3000, readingMs(c)),
   items: (c) => c.items,

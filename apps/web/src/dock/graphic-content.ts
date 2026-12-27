@@ -62,10 +62,7 @@ export function fillIn(shape: Shape, name = "text"): unknown {
 }
 
 /** What a new graphic says until its words are changed. */
-export function startingContent(template: string): Content {
-  const { example } = TEMPLATES[template] as { example?: Content };
-  return example ?? (fillIn(shapeOf(template)) as Content);
-}
+export const startingContent = (template: string) => TEMPLATES[template]!.example as Content;
 
 /** Belongs over other pictures, instead of filling the frame by itself. */
 export function goesOver(template: string): boolean {

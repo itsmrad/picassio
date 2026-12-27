@@ -11,6 +11,7 @@ import { Select } from "../ui/select.tsx";
 import { Textarea } from "../ui/textarea.tsx";
 import { refOf, useAssets } from "./assets.ts";
 import { fillIn, labelOf, type Shape } from "./graphic-content.ts";
+import { IconField } from "./icon-field.tsx";
 
 interface Props {
   shape: Shape;
@@ -78,6 +79,15 @@ function ContentField(props: Props & { name: string; optional: boolean }) {
     );
 
   if (name === "image") return <PictureField {...props} label={label} />;
+  if (name === "icon" && shape.enum)
+    return (
+      <IconField
+        label={props.spokenLabel ?? label}
+        names={shape.enum}
+        value={value as string | undefined}
+        onChange={(icon) => onChange(icon, true)}
+      />
+    );
   if (shape.anyOf) {
     const type = Array.isArray(value) ? "array" : typeof value;
     const fits = shape.anyOf.find((s) => s.type === type) ?? shape.anyOf[0]!;

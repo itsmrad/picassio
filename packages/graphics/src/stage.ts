@@ -1,6 +1,6 @@
 import { contrast } from "./color.ts";
 import { clamp01, EASE, hash, random } from "./ease.ts";
-import type { Enter, Ground, Palette, Theme } from "./theme.ts";
+import { type Enter, type Ground, type Palette, paletteFor, type Theme } from "./theme.ts";
 import type { Role } from "./type.ts";
 
 export interface Box {
@@ -185,6 +185,11 @@ export class Stage {
 
   random(salt: string | number = 0): () => number {
     return random(this.seed * 7919 + hash(String(salt)));
+  }
+
+  /** The same frame in the colours of another ground, for a part that stands apart. */
+  on(ground: Ground): Stage {
+    return Object.assign(Object.create(this), { ground, colors: paletteFor(this.theme, ground) });
   }
 
   image(id: string | undefined): Picture | null {
