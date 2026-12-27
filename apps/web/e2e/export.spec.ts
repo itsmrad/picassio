@@ -7,9 +7,12 @@ import { expect, media, test, upload } from "./setup.ts";
 test("a video is exported, survives a reload, and can be downloaded and shared", async ({
   page,
   project,
+  browserName,
 }) => {
   test.setTimeout(120_000);
-  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  // The others have no such permission, and ask the person at every read.
+  const canReadClipboard = browserName === "chromium";
+  if (canReadClipboard) await page.context().grantPermissions(["clipboard-read"]);
   const dialog = page.getByRole("dialog", { name: "Export" });
   const open = () => page.getByRole("button", { name: "Export", exact: true }).click();
   const start = dialog.getByRole("button", { name: "Export", exact: true });
@@ -66,8 +69,8 @@ test("a video is exported, survives a reload, and can be downloaded and shared",
   await expect(
     page.getByText("Link copied. Anyone who has it can watch.", { exact: true }),
   ).toBeVisible();
-  const url = await page.evaluate(() => navigator.clipboard.readText());
-  await expect(item.getByLabel("Public link")).toHaveValue(url);
+  const url = await item.getByLabel("Public link").inputValue();
+  if (canReadClipboard) expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(url);
   expect((await fetch(url)).status).toBe(200);
   await item.getByRole("button", { name: "Stop sharing" }).click();
   await expect(item.getByRole("button", { name: "Create a public link" })).toBeVisible();
