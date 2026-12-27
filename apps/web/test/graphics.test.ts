@@ -4,8 +4,9 @@ import { expect, test } from "vitest";
 import {
   arrange,
   type Content,
-  fillIn,
+  choiceLabel,
   followRows,
+  newRow,
   readable,
   sayProblem,
   setAt,
@@ -13,6 +14,7 @@ import {
   startingContent,
   themeOf,
   withContent,
+  withOrder,
 } from "../src/dock/graphic-content.ts";
 import { placeClip } from "../src/dock/place.ts";
 
@@ -31,9 +33,31 @@ const graphic = (template: string, more: Content = {}): Content => ({
 test("every template can be added and filled in without knowing it", () => {
   for (const id of Object.keys(TEMPLATES)) {
     expect(parseGraphic(graphic(id)), id).toMatchObject({ ok: true });
-    const least = { ...graphic(id), content: fillIn(shapeOf(id)) };
-    expect(parseGraphic(least), id).toMatchObject({ ok: true });
   }
+});
+
+test("a row can be added to any list of any template", () => {
+  for (const id of Object.keys(TEMPLATES)) {
+    const start = graphic(id);
+    for (const [name, field] of Object.entries(shapeOf(id).properties ?? {})) {
+      const list = (start.content as Content)[name];
+      if (!Array.isArray(list) || list.length >= (field.maxItems ?? 60)) continue;
+      const add = newRow(field.items!, name, list.length + 1);
+      const content = withOrder(start, `content.${name}`, [...list.keys(), { add }]);
+      expect(content[name], `${id}.${name}`).toHaveLength(list.length + 1);
+      expect(parseGraphic({ ...start, content }), `${id}.${name}`).toMatchObject({ ok: true });
+    }
+  }
+});
+
+test("a new place on the map starts where the last one is", () => {
+  const start = graphic("map");
+  const { places } = start.content as { places: unknown[] };
+  const add = newRow(shapeOf("map").properties!.places!.items!, "places", 5);
+  const content = withOrder(start, "content.places", [...places.keys(), { add }]);
+  expect((content.places as unknown[]).at(-1)).toEqual(places.at(-1));
+  expect(choiceLabel("United States")).toBe("United States");
+  expect(choiceLabel("international")).toBe("International");
 });
 
 test("a full graphic joins the main track, one for footage starts at the playhead above it", () => {

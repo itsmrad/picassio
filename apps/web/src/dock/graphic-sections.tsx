@@ -12,7 +12,6 @@ import { Select } from "../ui/select.tsx";
 import { ContentFields } from "./content-fields.tsx";
 import { ChoiceRow, Row, Section, same, shared, Toggle, useClipEdit, useEdits } from "./fields.tsx";
 import {
-  arrange,
   type Content,
   followRows,
   goesOver,
@@ -20,8 +19,8 @@ import {
   setAt,
   shapeOf,
   type Typed,
-  valueAt,
   withContent,
+  withOrder,
 } from "./graphic-content.ts";
 import { GraphicPreview } from "./graphic-preview.tsx";
 import { THEME_OPTIONS } from "./graphics.tsx";
@@ -90,10 +89,14 @@ function OneGraphic({ clip }: { clip: GraphicClip }) {
   const checked = parseGraphic({ ...clip.graphic, content });
 
   /** Starts from what is saved now, which someone else may have changed. */
-  const apply = (edit: (content: Content) => Content, done: boolean, first: OpInput[] = []) => {
+  const apply = (
+    edit: (content: Content, graphic: Content) => Content,
+    done: boolean,
+    first: OpInput[] = [],
+  ) => {
     const now = findClip(saved(), clip.id)?.clip;
     if (now?.type !== "graphic") return true;
-    const graphic = withContent(now.graphic, edit(now.graphic.content as Content));
+    const graphic = withContent(now.graphic, edit(now.graphic.content as Content, now.graphic));
     if (!parseGraphic(graphic).ok) return false;
     if (same(graphic, now.graphic)) return true;
     const ops = [...first, { type: "clip.update" as const, clipId: clip.id, patch: { graphic } }];
@@ -133,10 +136,7 @@ function OneGraphic({ clip }: { clip: GraphicClip }) {
             onChange={change}
             onLeave={leave}
             onArrange={(path, order) => {
-              const moved = apply((content) => {
-                const list = (valueAt(content, path) as unknown[] | undefined) ?? [];
-                return setAt(content, path, arrange(list, order));
-              }, true);
+              const moved = apply((_, graphic) => withOrder(graphic, path, order), true);
               if (moved) setTyped((typed) => followRows(typed, path, order));
             }}
           />

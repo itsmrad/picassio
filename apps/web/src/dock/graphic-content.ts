@@ -1,5 +1,5 @@
 import type { ProjectDoc } from "@picassio/core";
-import { type GraphicSpec, TEMPLATES, THEMES } from "@picassio/graphics";
+import { type GraphicSpec, parseGraphic, TEMPLATES, THEMES } from "@picassio/graphics";
 import { z } from "zod";
 
 export type Content = Record<string, unknown>;
@@ -34,13 +34,19 @@ export function shapeOf(template: string): Shape {
   return shape;
 }
 
+const IN_FULL: Record<string, string> = { lat: "Latitude", lon: "Longitude" };
+
 /** "endFrame" becomes "End frame". */
 export const labelOf = (name: string) => {
+  if (Object.hasOwn(IN_FULL, name)) return IN_FULL[name]!;
   const spaced = name.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase();
   return spaced.charAt(0).toUpperCase() + spaced.slice(1);
 };
 
-/** The least a template accepts, named after its fields. */
+/** A choice as people read it. One that is a name already, such as a country, stays as it is. */
+export const choiceLabel = (value: string) => (/^[A-Z]/.test(value) ? value : labelOf(value));
+
+/** The least a shape asks for, named after its fields. */
 export function fillIn(shape: Shape, name = "text"): unknown {
   if (shape.const !== undefined) return shape.const;
   if (shape.enum) return shape.enum[0];
@@ -109,6 +115,34 @@ export type Order = (number | { add: unknown })[];
 
 export const arrange = (list: unknown[], order: Order) =>
   order.flatMap((row) => (typeof row !== "number" ? [row.add] : row in list ? [list[row]] : []));
+
+/** A row that says only what it must. A lone field is numbered: "Text 3". */
+export function newRow(item: Shape, name: string, number: number): unknown {
+  const row = fillIn(item, name);
+  const only = onlyField(item);
+  return only ? { ...(row as object), [only]: `${labelOf(only)} ${number}` } : row;
+}
+
+/** The field of a row that has just one to fill in. */
+export function onlyField(item: Shape): string | null {
+  const fields = Object.keys(item.properties ?? {}).filter((field) => field !== "cue");
+  return fields.length === 1 ? fields[0]! : null;
+}
+
+/**
+ * The content with a list in a new order. Some rows need more than the form can know, as a place
+ * on a map needs a pin or a country. When a new one is refused, it becomes a copy of the last row.
+ */
+export function withOrder(graphic: Content, path: string, order: Order): Content {
+  const content = graphic.content as Content;
+  const list = (valueAt(content, path) as unknown[] | undefined) ?? [];
+  const next = setAt(content, path, arrange(list, order));
+  const last = list.at(-1);
+  if (typeof last !== "object" || parseGraphic(withContent(graphic, next)).ok) return next;
+  const { cue: _, ...copy } = last as Content;
+  const copied = order.map((row) => (typeof row === "number" ? row : { add: copy }));
+  return setAt(content, path, arrange(list, copied));
+}
 
 /** What was typed goes along when its row moves, and away when its row does. */
 export function followRows(typed: Typed, path: string, order: Order): Typed {
