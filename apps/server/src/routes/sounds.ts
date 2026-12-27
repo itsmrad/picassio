@@ -5,6 +5,7 @@ import { requireScope } from "../access/scope.ts";
 import { SOUND_MIME, soundFiles } from "../assets/service.ts";
 import { notFound } from "../errors.ts";
 import type { Services } from "../services.ts";
+import { shownAsset } from "../shown.ts";
 import type { AppEnv } from "./context.ts";
 import { sendFile } from "./send-file.ts";
 import { valid } from "./valid.ts";
@@ -31,6 +32,7 @@ export const soundRoutes = ({ assets, projects, storage }: Services) =>
       async (c) => {
         const { projectId } = c.req.valid("json");
         if (projectId) await projects.get(projectId, c.get("userId"));
-        return c.json(await assets.addSound(c.get("userId"), c.req.param("id"), projectId));
+        const sound = await assets.addSound(c.get("userId"), c.req.param("id"), projectId);
+        return c.json(shownAsset(sound));
       },
     );
