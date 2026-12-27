@@ -10,10 +10,11 @@ import { Dialog } from "../ui/dialog.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
 import { Input } from "../ui/input.tsx";
 import { Menu, type MenuEntry } from "../ui/menu.tsx";
-import { DropToStart } from "./from-files.tsx";
+import { DropToStart } from "./drop-to-start.tsx";
 import { Page } from "./page.tsx";
 import {
   FORMATS,
+  MATCH_FIRST,
   type ProjectItem,
   useCreateProject,
   useProjectActions,
@@ -33,13 +34,13 @@ export function ProjectsPage() {
   const found = all.filter((project) => project.name.toLowerCase().includes(words));
 
   const startFrom = (files: File[]) => {
-    if (files.length && !create.isPending) create.mutate({ files });
+    if (files.length && !create.isPending) create.mutate({ ...MATCH_FIRST, files });
   };
   const newProject = (
     <Menu
       align="end"
       items={[
-        ...FORMATS.map((format) => ({
+        ...[MATCH_FIRST, ...FORMATS].map((format) => ({
           label: format.label,
           onSelect: () => create.mutate(format),
         })),

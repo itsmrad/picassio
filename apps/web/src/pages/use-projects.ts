@@ -5,7 +5,6 @@ import { withoutEnding } from "../dock/place.ts";
 import { addFiles, mediaType } from "../dock/uploads.ts";
 import { api, read } from "../lib/api.ts";
 import { toast } from "../ui/toast.tsx";
-import { closest, type Size, sizeIn } from "./from-files.tsx";
 import { sampleOps } from "./sample.ts";
 
 export type ProjectItem = InferResponseType<typeof api.projects.$get>[number];
@@ -16,6 +15,8 @@ export const FORMATS = [
   { label: "Square, 1:1", width: 1080, height: 1080 },
   { label: "Portrait, 4:5", width: 1080, height: 1350 },
 ];
+/** Vertical until the first video or picture is added, which then sets the shape. */
+export const MATCH_FIRST = { label: "Match my first video", width: 1080, height: 1920, auto: true };
 
 const LIST = ["projects"];
 const BIN = ["projects", "removed"];
@@ -27,29 +28,34 @@ export const useBin = () =>
 
 const complain = (error: Error) => toast(error.message, { kind: "error" });
 
-type NewProject = (Size & { sample?: boolean }) | { files: File[] };
+interface NewProject {
+  width: number;
+  height: number;
+  auto?: boolean;
+  sample?: boolean;
+  files?: File[];
+}
 
-/** Makes a project and opens it. Files go into its library, and the first picture sets its shape. */
+/** Makes a project and opens it. Files go into its library. */
 export function useCreateProject() {
   const [, go] = useLocation();
   const queries = useQueryClient();
   return useMutation({
-    mutationFn: async (from: NewProject) => {
-      const files = "files" in from ? from.files.filter((f) => f.size && mediaType(f)) : [];
-      if ("files" in from && !files.length) {
+    mutationFn: async ({ width, height, auto, sample, files }: NewProject) => {
+      const usable = files?.filter((f) => f.size && mediaType(f)) ?? [];
+      if (files && !usable.length) {
         throw new Error("We can't read this. Use MP4, MOV, WebM, JPG, PNG, MP3 or WAV.");
       }
-      const sample = "sample" in from && from.sample;
-      const { width, height } =
-        "files" in from ? closest(FORMATS, (await sizeIn(files)) ?? FORMATS[0]!) : from;
-      const name = files[0] ? withoutEnding(files[0].name).slice(0, 200) : "Untitled project";
+      // A video says more about the project than the song dropped with it.
+      const first = usable.find((f) => !mediaType(f)!.startsWith("audio")) ?? usable[0];
+      const name = first ? withoutEnding(first.name).slice(0, 200) : "Untitled project";
       const project = await read(
         api.projects.$post({
-          json: { name: sample ? "Your first video" : name, canvas: { width, height } },
+          json: { name: sample ? "Your first video" : name, canvas: { width, height, auto } },
         }),
       );
-      if ("files" in from) {
-        const problems = await addFiles(from.files, project.id);
+      if (files) {
+        const problems = await addFiles(files, project.id);
         if (problems.length) toast(problems.join(" "), { kind: "error" });
       }
       if (sample) {
@@ -60,7 +66,8 @@ export function useCreateProject() {
     },
     onSuccess: (project) => {
       void queries.invalidateQueries({ queryKey: LIST });
-      go(`/project/${project.id}`);
+      // Someone who went elsewhere meanwhile finds it in the list.
+      if (location.pathname === "/") go(`/project/${project.id}`);
     },
     onError: complain,
   });

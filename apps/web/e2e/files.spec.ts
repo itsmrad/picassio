@@ -23,17 +23,18 @@ test("files become a project in the shape of the first picture", async ({ page }
   const wide = media("beach.mp4", "testsrc2=s=1280x720:d=1");
   await (await chooser).setFiles([tone, wide]);
 
-  await expect(page.getByLabel("Project name")).toHaveValue(/tone$/);
+  await expect(page.getByLabel("Project name")).toHaveValue(/beach$/);
   await expect(page.getByRole("button", { name: /^Add .*beach.mp4 to the timeline/ })).toBeVisible({
     timeout: 20_000,
   });
   await expect(page.getByRole("button", { name: /^Add .*tone.wav to the timeline/ })).toBeVisible();
-  const id = page.url().split("/").pop();
-  const { doc } = await (await page.request.get(`/api/projects/${id}`)).json();
-  expect(doc.canvas).toMatchObject({ width: 1920, height: 1080 });
 
-  // On the timeline, it becomes the project's picture in the list.
+  // On the timeline, it gives the project its shape and its picture in the list.
   await page.getByRole("button", { name: /^Add .*beach.mp4 to the timeline/ }).dblclick();
+  const project = `/api/projects/${page.url().split("/").pop()}`;
+  await expect
+    .poll(async () => (await (await page.request.get(project)).json()).doc.canvas)
+    .toMatchObject({ width: 1920, height: 1080 });
   await expect(page.getByText("Saved", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "All projects" }).click();
   const picture = page.locator("li img");
@@ -58,4 +59,29 @@ test("dropping files starts a project, unless none of them can be used", async (
   ]);
   await expect(page.getByLabel("Project name")).toHaveValue("Holiday");
   await expect(page.getByText("We can't read a.txt.").first()).toBeVisible();
+});
+
+test("files that are still on their way do not take someone back from another page", async ({
+  page,
+}) => {
+  await signUp(page);
+  let go = () => {};
+  const held = new Promise<void>((resolve) => {
+    go = resolve;
+  });
+  await page.route("**/api/assets", async (route) => {
+    await held;
+    await route.continue();
+  });
+  const asked = page.waitForRequest("**/api/assets");
+  await drag(page, "drop", [["Holiday.mp3", "not really music"]]);
+  await asked;
+  await page.getByRole("link", { name: "Bin" }).click();
+  await expect(page.getByRole("heading", { name: "Bin", level: 1 })).toBeVisible();
+  const answered = page.waitForResponse("**/api/assets");
+  go();
+  await answered;
+  await page.getByRole("link", { name: "Picassio" }).click();
+  await expect(page.getByRole("link", { name: "Holiday" })).toBeVisible();
+  await expect(page).toHaveURL(/\/$/);
 });
