@@ -24,6 +24,12 @@ middle model that reviews. Is that better than one strong model that does everyt
 - **Time: the team is about 30% quicker from 3 minutes on.** Up to a minute there is little to gain, and
   at 30 seconds the team was slower.
 
+The 60 second video of round 2, first by one strong model and then by the team:
+
+![Eight scenes by one strong model: clear steps and two tables](images/60s-one-strong.jpg)
+
+![Eight scenes by the team: similar pictures, with "Not your router" under "Restart helps"](images/60s-strong-lead.jpg)
+
 ## Where the team is worse
 
 - **Up to a minute.** At 60 seconds the judge took the single model all four times, for a tidier order and
