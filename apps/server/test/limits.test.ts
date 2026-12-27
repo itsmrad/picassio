@@ -366,6 +366,12 @@ test("a failed query is logged without what people wrote, also when signing up",
   log.error({ err: new Error(`could not save: ${failure.message}`) }, "job failed");
   log.error({ err: new Error(`could not save: ${failure.message}`, { cause: failure }) }, "x");
   log.error({ err: `${failure}` }, "job failed");
+  // People can write these words too. Searching to the end again from each of them took 4 seconds.
+  for (const start of ["", "\nparams: "]) {
+    const started = Date.now();
+    log.error({ err: start + "Failed query: ".repeat(50_000) }, "job failed");
+    expect(Date.now() - started).toBeLessThan(2000);
+  }
   const refused = await database.db
     .execute(sql`select ${text}::int`)
     .catch((error: unknown) => error);

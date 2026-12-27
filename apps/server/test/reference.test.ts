@@ -205,6 +205,10 @@ test("long lists continue from the last one, also when many share a moment", asy
     await bea("GET", `/api/projects/${projectId}/changes?after=99999999999999`),
   ];
   expect(refused.map((r) => r.status)).toEqual(refused.map(() => 400));
+  // The last one of a page can be gone by the time the next page is asked for.
+  expect(refused[0]!.body.error.message).toBe(
+    "The item in before no longer exists. Use the id of one you got earlier, or start again without before.",
+  );
 });
 
 test("a wrong address, a wrong method, and a body that is too large say so", async () => {

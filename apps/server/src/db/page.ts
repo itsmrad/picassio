@@ -16,6 +16,10 @@ export async function olderThan(
   if (!before) return undefined;
   const last = and(eq(table.id, before), eq(table.ownerId, ownerId));
   if (!(await db.$count(table, last)))
-    throw new AppError(400, "invalid", "before must be the id of the last one you have.");
+    throw new AppError(
+      400,
+      "invalid",
+      "The item in before no longer exists. Use the id of one you got earlier, or start again without before.",
+    );
   return sql`(${table.createdAt}, ${table.id}) < (select ${table.createdAt}, ${table.id} from ${table} where ${last})`;
 }

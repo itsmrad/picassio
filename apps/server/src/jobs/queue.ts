@@ -306,9 +306,10 @@ export class Jobs {
     );
     const busy = [...this.handlers].flatMap(([type, { perPerson }]) =>
       perPerson && types.includes(type)
-        ? sql` and (type <> ${type} or (select count(*) from jobs other
-                 where other.type = ${type} and other.owner_id = jobs.owner_id
-                   and other.status = 'running' and other.lease_until >= now()) < ${perPerson})`
+        ? // Found once, not for each waiting job: one person can have thousands.
+          sql` and (type <> ${type} or owner_id not in (select owner_id from jobs
+                 where type = ${type} and status = 'running' and lease_until >= now()
+                 group by owner_id having count(*) >= ${perPerson}))`
         : [],
     );
     const [job] = await this.db
