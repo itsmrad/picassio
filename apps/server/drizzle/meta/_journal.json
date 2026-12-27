@@ -15,6 +15,20 @@
       "when": 1798401644627,
       "tag": "0001_usage",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798402292840,
+      "tag": "0002_api_keys",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1798405033184,
+      "tag": "0003_runs",
+      "breakpoints": true
     }
   ]
 }

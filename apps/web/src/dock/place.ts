@@ -10,6 +10,7 @@ import {
   Track,
   type TrackRole,
 } from "@picassio/core";
+import { reach } from "./clip-edits.ts";
 
 const PICTURE_MS = 4000;
 /** Sounds up to this long are usually effects; longer ones are music. */
@@ -44,10 +45,11 @@ export function placeClip(
   const from = snapToFrame(atMs, doc.canvas);
   const visual = role === "main" || role === "overlay";
 
+  // A locked main track is refused with a message. There is never a second one.
   let track = doc.tracks.find(
     (t) =>
       t.role === role &&
-      !t.locked &&
+      (role === "main" || !t.locked) &&
       (role !== "overlay" || nextFreeStart(t, from, durationMs) === from),
   );
   if (!track) {
@@ -63,7 +65,7 @@ export function placeClip(
   }
 
   const clipId = newId("clip");
-  const add = (startMs: number, ripple: "none" | "all") => {
+  const add = (startMs: number, ripple: "none" | "track" | "all") => {
     const clip = { ...unplaced, id: clipId, startMs } as ClipInput;
     ops.push({ type: "clip.add", trackId: track.id, clip, ripple });
   };
@@ -71,7 +73,7 @@ export function placeClip(
     const end = track.clips.length ? clipEnd(track.clips.at(-1)!) : 0;
     const cuts = [...track.clips.map((c) => c.startMs), end];
     const cut = cuts.reduce((a, b) => (Math.abs(b - atMs) < Math.abs(a - atMs) ? b : a));
-    add(cut, cut === end ? "none" : "all");
+    add(cut, cut === end ? "none" : reach(doc, track));
   } else {
     add(nextFreeStart(track, from, durationMs), "none");
   }

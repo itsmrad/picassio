@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { basename } from "node:path";
+import type { Page } from "@playwright/test";
 import { expect, media, test, upload } from "./setup.ts";
 
 const hash = (data: Buffer) => createHash("sha256").update(data).digest("hex");
@@ -14,7 +15,7 @@ test("an upload survives a lost connection and a reload", async ({ page, project
     ++parts > 2 ? route.abort() : route.continue(),
   );
   await upload(page, path);
-  await expect(page.getByText(/^Paused at \d\d%/)).toBeVisible();
+  await expect(page.getByText(/^Offline, at \d\d%/)).toBeVisible();
 
   page.on("dialog", (dialog) => dialog.accept());
   await page.reload();
@@ -35,6 +36,62 @@ test("an upload survives a lost connection and a reload", async ({ page, project
   const saved = await download;
   expect(saved.suggestedFilename()).toBe(name);
   expect(hash(readFileSync(await saved.path()))).toBe(hash(readFileSync(path)));
+  expect(project.id).toBeTruthy();
+});
+
+/** The upload stops after two parts, and this browser no longer has the file. */
+async function loseUpload(page: Page, path: string) {
+  let parts = 0;
+  await page.route("**/upload?offset=*", (route) =>
+    ++parts > 2 ? route.abort() : route.continue(),
+  );
+  await upload(page, path);
+  await expect(page.getByText(/^Offline, at/)).toBeVisible();
+  await page.evaluate(() => indexedDB.deleteDatabase("picassio-uploads"));
+  page.on("dialog", (dialog) => dialog.accept());
+  await page.reload();
+  await page.unroute("**/upload?offset=*");
+}
+
+test("an upload goes on only with the same file, not one of the same size", async ({
+  page,
+  project,
+}) => {
+  const path = media("lost.wav", "sine=440:r=48000:d=420");
+  const other = media("other.wav", "sine=880:r=48000:d=420");
+  expect(readFileSync(other).length).toBe(readFileSync(path).length);
+  await loseUpload(page, path);
+  await expect(page.getByText(/^Stopped at \d\d%/)).toBeVisible();
+  const chooser = page.getByRole("listitem").locator("input[type=file]");
+  await chooser.setInputFiles(other);
+  await expect(page.getByText(/That is not the same file as/).first()).toBeVisible();
+  await expect(page.getByText(/^Stopped at \d\d%/)).toBeVisible();
+  await chooser.setInputFiles(path);
+  const card = page.getByRole("button", { name: `Add ${basename(path)} to the timeline` });
+  await expect(card).toBeVisible({ timeout: 20_000 });
+  const [asset] = await (await page.request.get(`/api/assets?projectId=${project.id}`)).json();
+  const file = await page.request.get(`/api/assets/${asset.id}/files/original`);
+  expect(hash(await file.body())).toBe(hash(readFileSync(path)));
+});
+
+test("cancelling without a connection keeps the upload, so it can go on", async ({
+  page,
+  project,
+}) => {
+  const path = media("cancel.wav", "sine=440:r=48000:d=420");
+  await page.route("**/upload?offset=*", (route) => route.abort());
+  await page.route("**/api/assets/ast_*", (route) =>
+    route.request().method() === "DELETE" ? route.abort() : route.continue(),
+  );
+  await upload(page, path);
+  await expect(page.getByText(/^Offline, at/)).toBeVisible();
+  await page.getByRole("button", { name: /^Cancel upload/ }).click();
+  await expect(page.getByText(/Can't reach the server/).first()).toBeVisible();
+  await expect(page.getByText(/^Offline, at/)).toBeVisible();
+  await page.unrouteAll();
+  await expect(
+    page.getByRole("button", { name: `Add ${basename(path)} to the timeline` }),
+  ).toBeVisible({ timeout: 25_000 });
   expect(project.id).toBeTruthy();
 });
 
@@ -67,4 +124,12 @@ test("clips added one after another play one after another", async ({ page, proj
       [true, 0],
       [false, 4000],
     ]);
+
+  // The playhead has not moved, so sound starts where the person is.
+  const sound = media("under.wav", "sine=220:d=3");
+  await upload(page, sound);
+  await page.getByRole("button", { name: `Add ${basename(sound)} to the timeline` }).dblclick();
+  const sounds = async () =>
+    (await project.doc()).tracks.find((t) => t.role === "sfx")?.clips.map((c) => c.startMs);
+  await expect.poll(sounds).toEqual([0]);
 });

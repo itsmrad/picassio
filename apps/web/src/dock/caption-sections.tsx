@@ -1,10 +1,17 @@
 import type { CaptionStyle, ClipOf, Track } from "@picassio/core";
 import { captionStyleOf } from "@picassio/render";
-import { useState } from "react";
 import { useEditorStore } from "../editor/store.ts";
 import { Textarea } from "../ui/textarea.tsx";
-import { rewordCue } from "./clip-edits.ts";
-import { ChoiceRow, ColorRow, Section, SliderRow, useClipEdit } from "./fields.tsx";
+import { cueProblem, rewordCue } from "./clip-edits.ts";
+import {
+  ChoiceRow,
+  ColorRow,
+  Section,
+  SliderRow,
+  useClipEdit,
+  useEdits,
+  useTyping,
+} from "./fields.tsx";
 import { StyleFields } from "./style-fields.tsx";
 
 type CaptionClip = ClipOf<"caption">;
@@ -33,7 +40,7 @@ export function CaptionSections({ clips, track }: { clips: CaptionClip[]; track:
 }
 
 export function CaptionLook({ track }: { track: Track }) {
-  const { preview, commit } = useEditorStore().getState();
+  const { preview, commit } = useEdits();
   const style = captionStyleOf(track);
   const ops = (patch: Partial<CaptionStyle>) => [
     {
@@ -61,7 +68,7 @@ export function CaptionLook({ track }: { track: Track }) {
         />
       )}
       <SliderRow
-        label="Height"
+        label="Distance from bottom"
         value={Math.round((1 - style.y) * 100)}
         min={0}
         max={100}
@@ -81,19 +88,21 @@ export function CaptionLook({ track }: { track: Track }) {
 
 function CueText({ clip }: { clip: CaptionClip }) {
   const { save } = useClipEdit([clip]);
+  const { say } = useEditorStore().getState();
   const text = clip.words.map((w) => w.text).join(" ");
-  const [typed, setTyped] = useState<string | null>(null);
-  const finish = () => {
-    setTyped(null);
-    if (typed?.trim() && typed !== text)
-      save("Correct caption", () => ({ words: rewordCue(clip, typed) }));
-  };
+  const { typed, setTyped, end } = useTyping((next) => {
+    if (!next.trim() || next === text) return true;
+    const problem = cueProblem(next);
+    if (problem) say(problem, "error");
+    else save("Correct caption", () => ({ words: rewordCue(clip, next) }));
+    return !problem;
+  });
   return (
     <Textarea
       aria-label="Caption words"
       value={typed ?? text}
       onChange={(event) => setTyped(event.target.value)}
-      onBlur={finish}
+      onBlur={end}
       onKeyDown={(event) => {
         if (event.key === "Escape") setTyped(null);
         if (event.key === "Enter") {

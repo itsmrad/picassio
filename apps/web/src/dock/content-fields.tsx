@@ -1,6 +1,7 @@
+import type { OpInput } from "@picassio/core";
 import { ArrowUp, Plus, X } from "lucide-react";
 import { cloneElement, type ReactElement } from "react";
-import { useEditor, useEditorStore } from "../editor/store.ts";
+import { useEditor } from "../editor/store.ts";
 import { Button } from "../ui/button.tsx";
 import { Checkbox } from "../ui/checkbox.tsx";
 import { ColorField } from "../ui/color-field.tsx";
@@ -10,7 +11,7 @@ import { Input } from "../ui/input.tsx";
 import { Select } from "../ui/select.tsx";
 import { Textarea } from "../ui/textarea.tsx";
 import { refOf, useAssets } from "./assets.ts";
-import { fillIn, labelOf, type Shape } from "./graphic-content.ts";
+import { fillIn, labelOf, type Order, type Shape, sayProblem } from "./graphic-content.ts";
 import { IconField } from "./icon-field.tsx";
 
 interface Props {
@@ -19,10 +20,12 @@ interface Props {
   /** Where the value sits, as in the problems: "content.items.0.text". */
   path: string;
   problems: string[];
-  /** `done` is false while someone is still typing. */
-  onChange(value: unknown, done: boolean): void;
+  /** `done` is false while someone is still typing. `first` is what the value needs in the project. */
+  onChange(path: string, value: unknown, done: boolean, first?: OpInput[]): void;
   /** Focus left a text field. */
-  onLeave(): void;
+  onLeave(path: string): void;
+  /** Rows of a list were added, moved, or removed. */
+  onArrange(path: string, order: Order): void;
   /** Read by screen readers instead of a visible label, for the only field of a list item. */
   spokenLabel?: string;
 }
@@ -42,23 +45,21 @@ export function ContentFields({ shape, value, ...rest }: Props) {
         optional={!shape.required?.includes(name)}
         value={content[name]}
         path={`${rest.path}.${name}`}
-        onChange={(next, done) => {
-          const { [name]: _, ...others } = content;
-          rest.onChange(next === undefined ? others : { ...content, [name]: next }, done);
-        }}
       />
     );
   });
 }
 
 function ContentField(props: Props & { name: string; optional: boolean }) {
-  const { name, shape, optional, value, path, problems, onChange, onLeave } = props;
+  const { name, shape, optional, value, path, problems } = props;
+  const onChange = (next: unknown, done: boolean) => props.onChange(path, next, done);
+  const onLeave = () => props.onLeave(path);
   const label = labelOf(name);
   const problem = problems.find((p) => p.startsWith(`${path}: `))?.slice(path.length + 2);
   const missing = value === undefined || value === "";
   const field = {
     label,
-    error: problem && (missing ? "Write something here." : `${labelOf(problem)}.`),
+    error: problem && sayProblem(shape, value, problem),
     hint: shape.description && labelOf(shape.description),
   };
 
@@ -164,18 +165,14 @@ function ContentField(props: Props & { name: string; optional: boolean }) {
 }
 
 function ListField(props: Props & { name: string; label: string }) {
-  const { label, shape, path, onChange } = props;
+  const { label, shape, path, onArrange } = props;
   const list = (props.value as unknown[]) ?? [];
   const item = shape.items!;
   const { cue: _, ...fields } = item.properties ?? {};
   const only = Object.keys(fields).length === 1 ? Object.keys(fields)[0]! : null;
   const least = shape.minItems ?? 0;
   const most = shape.maxItems ?? 60;
-  const replace = (i: number, ...next: unknown[]) => [
-    ...list.slice(0, i),
-    ...next,
-    ...list.slice(i + 1),
-  ];
+  const rows = list.map((_, i) => i);
   const added = () =>
     only
       ? { ...(fillIn(item) as object), [only]: `${labelOf(only)} ${list.length + 1}` }
@@ -189,12 +186,17 @@ function ListField(props: Props & { name: string; label: string }) {
           shape: item,
           value,
           path: `${path}.${i}`,
-          onChange: (next: unknown, done: boolean) => onChange(replace(i, next), done),
           spokenLabel: only ? `${labelOf(only)} ${i + 1}` : undefined,
         };
         return (
-          <div key={i} className="flex items-start gap-1">
-            <span className="w-4 pt-1.5 text-sm text-text-3 tabular-nums">{i + 1}</span>
+          <fieldset
+            key={i}
+            aria-label={`${labelOf(props.name)} ${i + 1}`}
+            className="flex min-w-0 items-start gap-1"
+          >
+            <span aria-hidden className="w-4 pt-1.5 text-sm text-text-3 tabular-nums">
+              {i + 1}
+            </span>
             <div className="grid min-w-0 flex-1 gap-2">
               {item.type === "object" ? (
                 <ContentFields {...at} />
@@ -206,27 +208,27 @@ function ListField(props: Props & { name: string; label: string }) {
               <IconButton
                 label={`Move ${i + 1} up`}
                 disabled={i === 0}
-                onClick={() => {
-                  const next = [...list];
-                  next.splice(i - 1, 2, value, list[i - 1]);
-                  onChange(next, true);
-                }}
+                onClick={() => onArrange(path, rows.with(i - 1, i).with(i, i - 1))}
               >
                 <ArrowUp />
               </IconButton>
               <IconButton
                 label={`Remove ${i + 1}`}
                 disabled={list.length <= least}
-                onClick={() => onChange(replace(i), true)}
+                onClick={() => onArrange(path, rows.toSpliced(i, 1))}
               >
                 <X />
               </IconButton>
             </div>
-          </div>
+          </fieldset>
         );
       })}
       {list.length < most && (
-        <Button size="sm" className="ml-5" onClick={() => onChange([...list, added()], true)}>
+        <Button
+          size="sm"
+          className="ml-5"
+          onClick={() => onArrange(path, [...rows, { add: added() }])}
+        >
           <Plus /> Add
         </Button>
       )}
@@ -237,8 +239,8 @@ function ListField(props: Props & { name: string; label: string }) {
 const NONE = "none";
 
 /** A picture from this project. */
-function PictureField({ label, value, onChange }: Props & { label: string }) {
-  const editor = useEditorStore();
+function PictureField({ label, value, path, onChange }: Props & { label: string }) {
+  const known = useEditor((s) => s.doc.assets);
   const projectId = useEditor((s) => s.projectId);
   const { data = [] } = useAssets(projectId);
   const pictures = data.filter((a) => a.kind === "image" && a.status === "ready");
@@ -250,11 +252,10 @@ function PictureField({ label, value, onChange }: Props & { label: string }) {
         value={(value as string) ?? NONE}
         onChange={(id) => {
           const asset = pictures.find((a) => a.id === id);
-          const { doc, commit } = editor.getState();
           // A graphic can only draw pictures the project knows.
-          if (asset && !doc.assets[id])
-            commit(`Add ${asset.name}`, [{ type: "asset.add", asset: refOf(asset) }]);
-          onChange(asset?.id, true);
+          const first: OpInput[] =
+            asset && !known[id] ? [{ type: "asset.add", asset: refOf(asset) }] : [];
+          onChange(path, asset?.id, true, first);
         }}
         options={[
           { value: NONE, label: "None" },
