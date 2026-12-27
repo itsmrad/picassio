@@ -15,9 +15,6 @@ export const BT709 = ["-colorspace", "bt709", "-color_primaries", "bt709"].conca
 
 const even = (value: number) => Math.max(2, 2 * Math.round(value / 2));
 
-/** FFmpeg lines up 8 frames before each step, and one frame can be 140 MB. */
-export const SHORT_QUEUE = ["-thread_queue_size", process.env.X_Q || "1"];
-
 /** Largest even size with the same shape within these limits. Never less than 2 pixels. */
 export function shrink({ width, height }: Size, limit: { short?: number; long?: number }): Size {
   const { short = Number.POSITIVE_INFINITY, long = Number.POSITIVE_INFINITY } = limit;

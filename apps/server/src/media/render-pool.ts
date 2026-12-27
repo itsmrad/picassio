@@ -8,9 +8,9 @@ import type { FromWorker, Part, RenderWork } from "./render-worker.ts";
 /** Each thread also keeps a decoder and an encoder busy, so there are fewer threads than cores. */
 export const mostThreads = () => Math.min(6, Math.max(1, Math.floor(availableParallelism() / 3)));
 
-/** Measured: what a thread needs with its decoder and encoder, at least and for each pixel. */
+/** Measured, with its decoder and encoder: 0.7 GB for a thread at 1080p, and 2.3 GB at 4K. */
 const THREAD_BYTES = 200_000_000;
-const PIXEL_BYTES = 200;
+const PIXEL_BYTES = 250;
 
 /** Large frames get fewer threads, so that an export takes at most half of the free memory. */
 export function renderThreads({ width, height }: Size, free = freeMemory()): number {
@@ -48,7 +48,7 @@ export async function renderParts(
     () =>
       new Worker(new URL("./render-worker.ts", import.meta.url), {
         workerData: work,
-        env: { PATH: process.env.PATH, X_Q: process.env.X_Q ?? "" },
+        env: { PATH: process.env.PATH },
       }),
   );
   const running = workers.map(

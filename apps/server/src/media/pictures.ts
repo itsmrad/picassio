@@ -11,7 +11,7 @@ import {
 import { type Ctx, drawFrame, picturesAt } from "@picassio/render";
 import { type Ffmpeg, FfmpegError, type Output } from "./ffmpeg.ts";
 import type { SourceFile } from "./mix.ts";
-import { decoder, drawable, SHORT_QUEUE, type Size, steady } from "./picture.ts";
+import { decoder, drawable, type Size, steady } from "./picture.ts";
 
 type PictureClip = ClipOf<"video"> | ClipOf<"image">;
 
@@ -89,7 +89,7 @@ class FrameReader {
           "-vf",
           `${drawable(video, size)},${steady(video, first)}${skip}`,
         ],
-        ["-fps_mode", "passthrough", ...SHORT_QUEUE, "-f", "rawvideo", "pipe:1"],
+        ["-fps_mode", "passthrough", "-f", "rawvideo", "pipe:1"],
       ),
       signal,
     );
