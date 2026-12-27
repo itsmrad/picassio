@@ -30,7 +30,12 @@ test("shortcuts are listed, and stay quiet while typing", async ({ page }) => {
   await page.getByLabel("Project name").fill("What");
   await page.getByLabel("Project name").press("?");
   await expect(page.getByRole("dialog")).toBeHidden();
-  await page.getByLabel("Project name").press("Escape");
+  // The next key must not land in the name, however soon it comes.
+  const left = await page.getByLabel("Project name").evaluate((input) => {
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    return document.activeElement !== input;
+  });
+  expect(left).toBe(true);
   await expect(page.getByLabel("Project name")).toHaveValue("Untitled project");
   await page.keyboard.press("?");
   await expect(page.getByRole("dialog", { name: "Keyboard shortcuts" })).toContainText("Undo");

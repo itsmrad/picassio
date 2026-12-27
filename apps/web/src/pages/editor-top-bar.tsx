@@ -1,5 +1,6 @@
 import { ChevronDown, ChevronLeft, Redo2, Undo2 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { flushSync } from "react-dom";
 import { useEditor } from "../editor/store.ts";
 import { ExportButton } from "../export/export-button.tsx";
 import { api, read } from "../lib/api.ts";
@@ -127,10 +128,9 @@ function ProjectName() {
       onKeyDown={(event) => {
         if (event.key === "Enter") event.currentTarget.blur();
         if (event.key === "Escape") {
-          setTyped(null);
-          // After React has put the old name back, so that blur does not save the new one.
-          const input = event.currentTarget;
-          setTimeout(() => input.blur());
+          // Puts the old name back first, so that blur does not save the new one.
+          flushSync(() => setTyped(null));
+          event.currentTarget.blur();
         }
       }}
       className="field-sizing-content h-7 min-w-8 max-w-80 truncate rounded-control px-1.5 font-semibold hover:bg-bg-2 focus:bg-bg-2 max-md:h-11 max-md:max-w-28"
