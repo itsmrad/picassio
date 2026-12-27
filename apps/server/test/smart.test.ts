@@ -7,7 +7,7 @@ import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { Assets } from "../src/assets/service.ts";
 import { jobs } from "../src/db/schema.ts";
 import { registerMediaJobs } from "../src/media/index.ts";
-import { registerSmartJobs } from "../src/smart/index.ts";
+import { planSmartEdit, registerSmartJobs } from "../src/smart/index.ts";
 import { testServer, until } from "./helpers.ts";
 
 let server: Awaited<ReturnType<typeof testServer>>;
@@ -127,7 +127,7 @@ async function moving() {
         ...input,
         ops,
         author: "user",
-        groupId: undefined,
+        commitId: undefined,
         onlyAtRevision: undefined,
       });
       expect(doc.tracks[0]!.clips).toHaveLength(1);
@@ -136,6 +136,15 @@ async function moving() {
   };
   return { path, id: path.split("/").at(-1)!, meanwhile };
 }
+
+it("shows from the start that it is working", async () => {
+  const { id: projectId } = await moving();
+  const progress = vi.fn();
+  const { signal } = new AbortController();
+  const request = { ownerId: ana.userId, projectId, signal, progress, input: {} };
+  await planSmartEdit(server.services, "reframe", request);
+  expect(progress.mock.calls[0]).toEqual([0, "Getting ready"]);
+}, 90_000);
 
 it("plans again when a clip is sped up while the edit is being worked out", async () => {
   const { path, id, meanwhile } = await moving();
