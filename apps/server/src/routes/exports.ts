@@ -1,4 +1,3 @@
-import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 import { z } from "zod";
 import { requireScope } from "../access/scope.ts";
@@ -9,6 +8,7 @@ import { ExportSettings } from "../media/export-settings.ts";
 import type { Services } from "../services.ts";
 import { contentDisposition } from "../storage.ts";
 import type { AppEnv } from "./context.ts";
+import { valid } from "./valid.ts";
 
 const optionalMs = z.coerce.number().int().min(0).optional();
 
@@ -18,7 +18,7 @@ export const exportRoutes = (services: Services) =>
     .post(
       "/:id/exports",
       requireScope("export", { param: "id" }),
-      zValidator("json", ExportSettings),
+      valid("json", ExportSettings),
       async (c) => {
         const job = await requestExport(services, {
           projectId: c.req.param("id"),
@@ -45,8 +45,8 @@ export const exportRoutes = (services: Services) =>
     .get(
       "/:id/captions/:format",
       requireScope("export", { param: "id" }),
-      zValidator("param", z.object({ id: z.string(), format: z.enum(["srt", "vtt"]) })),
-      zValidator("query", z.object({ startMs: optionalMs, endMs: optionalMs })),
+      valid("param", z.object({ id: z.string(), format: z.enum(["srt", "vtt"]) })),
+      valid("query", z.object({ startMs: optionalMs, endMs: optionalMs })),
       async (c) => {
         const { id, format } = c.req.valid("param");
         const project = await services.projects.get(id, c.get("userId"));
