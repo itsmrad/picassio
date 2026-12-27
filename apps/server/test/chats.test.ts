@@ -254,7 +254,7 @@ test("a change by the user in the middle of an answer is not overwritten", async
   await ask("Make it louder");
   const answer = await answered();
   expect(answer.parts[0]).toMatchObject({ status: "failed" });
-  expect(answer.parts[0].summary).toContain("changed the same part just now");
+  expect(answer.parts[0].summary).toContain("changed the project just now");
   const clip = (await doc()).tracks.find((t) => t.role === "main")!.clips[0]!;
   expect(clip).toMatchObject({ gainDb: -6 });
 });
