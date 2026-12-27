@@ -4,7 +4,8 @@ on:
   pull_request:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # On main the running one finishes, and of those that wait only the newest runs.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   check:
     runs-on: ubuntu-24.04
@@ -50,5 +51,10 @@ jobs:
         with: { node-version: 24 }
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/picassio/bin
+          key: ffmpeg-${{ hashFiles('scripts/install-ffmpeg') }}
+      - run: test -x ~/.cache/picassio/bin/ffmpeg || scripts/install-ffmpeg
       - run: cd apps/web && npx playwright install --with-deps chromium-headless-shell
       - run: npm run e2e

@@ -189,17 +189,58 @@ export function roundedPoints(box: Box, radius: number): Point[] {
   return [...points, points[0]!];
 }
 
-/** Fills the box with the picture, cropped, keeping `focus` in view. `zoom` 1 is no enlargement. */
-export function coverImage(
-  ctx: Ctx,
-  picture: Picture,
-  box: Box,
-  { zoom = 1, focusX = 0.5, focusY = 0.5 } = {},
-) {
+export interface Crop {
+  /** 1 is no enlargement. */
+  zoom?: number;
+  /** The part to keep in view, from 0 to 1. */
+  focusX?: number;
+  focusY?: number;
+}
+
+/** The part of a picture that fills a box, in the picture's own pixels. */
+function cropOf(picture: Picture, box: Box, { zoom = 1, focusX = 0.5, focusY = 0.5 }: Crop) {
   const scale = Math.max(box.w / picture.width, box.h / picture.height) * Math.max(1, zoom);
   const w = box.w / scale;
   const h = box.h / scale;
-  const x = (picture.width - w) * clamp01(focusX);
-  const y = (picture.height - h) * clamp01(focusY);
+  // The focus sits in the middle of the box, unless the picture ends first.
+  const x = Math.max(0, Math.min(picture.width - w, picture.width * focusX - w / 2));
+  const y = Math.max(0, Math.min(picture.height - h, picture.height * focusY - h / 2));
+  return { x, y, w, h, scale };
+}
+
+/** Fills the box with the picture, cropped, keeping the focus in view. */
+export function coverImage(ctx: Ctx, picture: Picture, box: Box, crop: Crop = {}) {
+  const { x, y, w, h } = cropOf(picture, box, crop);
   ctx.drawImage(picture.source, x, y, w, h, box.x, box.y, box.w, box.h);
+}
+
+/** Where a spot of the picture, from 0 to 1, lands on screen. */
+export function spotIn(picture: Picture, box: Box, crop: Crop, spot: Point): Point {
+  const { x, y, scale } = cropOf(picture, box, crop);
+  return {
+    x: box.x + (spot.x * picture.width - x) * scale,
+    y: box.y + (spot.y * picture.height - y) * scale,
+  };
+}
+
+type Pair = [number, number];
+
+/** Drops points that lie on the line between their neighbours. */
+export function simplify(points: Pair[], tolerance: number): Pair[] {
+  const [a, b] = [points[0]!, points.at(-1)!];
+  let far = 0;
+  let at = 0;
+  const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  points.forEach(([x, y], i) => {
+    const away =
+      length < 1e-6
+        ? Math.hypot(x - a[0], y - a[1])
+        : Math.abs((b[0] - a[0]) * (a[1] - y) - (a[0] - x) * (b[1] - a[1])) / length;
+    if (away > far) [far, at] = [away, i];
+  });
+  if (far <= tolerance) return [a, b];
+  return [
+    ...simplify(points.slice(0, at + 1), tolerance).slice(0, -1),
+    ...simplify(points.slice(at), tolerance),
+  ];
 }

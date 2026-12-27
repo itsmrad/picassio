@@ -8,9 +8,9 @@ import type { AssetFiles } from "../db/schema.ts";
 import { AppError } from "../errors.ts";
 import { type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
 import type { Services } from "../services.ts";
-import { type Ffmpeg, FfmpegError, FROM_ZERO, seconds, TO_JPEG } from "./ffmpeg.ts";
+import { type Ffmpeg, FfmpegError, FROM_ZERO, plainSound, seconds, TO_JPEG } from "./ffmpeg.ts";
 import type { MediaInfo, VideoInfo } from "./info.ts";
-import { BT709, normalise, shrink, steady } from "./picture.ts";
+import { BT709, decoder, normalise, ON_WHITE, shrink, steady } from "./picture.ts";
 
 const MINUTE = 60_000;
 const MAX_HOURS = { video: 6, audio: 24 };
@@ -24,7 +24,8 @@ const DAMAGED = "This file is damaged or incomplete. Save or export it again, th
 const TOO_LARGE = "This picture is over 120 megapixels. Make it smaller, then upload it.";
 const TOO_SLOW = "The previews took too long to make. You can still use the file.";
 const GAP =
-  "The sound in this file stops for a very long time. Cut the file there, then upload the parts.";
+  "The sound in this file stops for more than 20 minutes. Cut the file there, then upload the parts.";
+const NO_SOUND = "The sound was left out, because it stops for more than 20 minutes.";
 const DISK_FULL = "The server has run out of disk space. Please try again later.";
 const UNREADABLE = "This is not a video, picture, or sound file we can read.";
 
@@ -84,39 +85,54 @@ export async function ingest(
       ready = true;
       await assets.update(assetId, { files, status: "ready" });
     });
+    // A video with a very long gap in its sound is still good to look at.
+    let leftOut = false;
+    const leaveOutSound = async (error: unknown) => {
+      if (!(error instanceof FfmpegError) || error.reason !== "gap" || info.kind !== "video") {
+        throw error;
+      }
+      info.audio = null;
+      leftOut = true;
+      await assets.update(assetId, { hasAudio: false, error: NO_SOUND });
+    };
     const peaks = info.audio
-      ? makePeaks(ffmpeg, path, info, join(work, "peaks"), signal).then((file) =>
-          add("peaks", file, "application/octet-stream"),
+      ? makePeaks(ffmpeg, path, info, join(work, "peaks"), signal).then(
+          (file) => add("peaks", file, "application/octet-stream"),
+          leaveOutSound,
         )
       : null;
-    const proxy = makeProxy(ffmpeg, path, info, join(work, "proxy.mp4"), {
-      signal,
-      onProgress: (ms) => progress(ms / info.durationMs, "Making a smooth preview"),
-    }).then(async (file) => {
-      if (!file) return;
-      const { durationMs } = await ffmpeg.probe(file, { signal });
-      if (durationMs < info.durationMs * 0.9) {
-        info.durationMs = durationMs;
-        const error = `This file ends early. Only the first ${clock(durationMs)} could be read.`;
-        await assets.update(assetId, { durationMs, error });
-      } else if (durationMs > info.durationMs * 1.1) {
-        info.durationMs = durationMs;
-        await assets.update(assetId, { durationMs });
-      }
-      await add("proxy", file, info.kind === "video" ? "video/mp4" : "audio/mp4");
-      if (info.kind !== "video") return;
-      await add(
-        "strip",
-        await makeStrip(ffmpeg, file, info, join(work, "strip.jpg"), signal),
-        "image/jpeg",
-      );
-    });
+    const tryProxy = () =>
+      makeProxy(ffmpeg, path, info, join(work, "proxy.mp4"), {
+        signal,
+        onProgress: (ms) => progress(ms / info.durationMs, "Making a smooth preview"),
+      });
+    const proxy = tryProxy()
+      .catch(async (error) => {
+        await leaveOutSound(error);
+        return tryProxy();
+      })
+      .then(async (file) => {
+        if (!file) return;
+        const small = await ffmpeg.probe(file, { signal });
+        const { durationMs } = small;
+        if (durationMs < info.durationMs * 0.9) {
+          info.durationMs = durationMs;
+          const early = `This file ends early. Only the first ${clock(durationMs)} could be read.`;
+          await assets.update(assetId, { durationMs, error: leftOut ? NO_SOUND : early });
+        } else if (durationMs > info.durationMs * 1.1) {
+          info.durationMs = durationMs;
+          await assets.update(assetId, { durationMs });
+        }
+        const container = small.video?.transparent ? "webm" : "mp4";
+        await add("proxy", file, `${info.kind}/${container}`);
+        if (info.kind !== "video") return;
+        await add(
+          "strip",
+          await makeStrip(ffmpeg, file, info, small.video!, join(work, "strip.jpg"), signal),
+          "image/jpeg",
+        );
+      });
     usable.catch((error) => failure.abort(error));
-    const stopAtGap = (error: unknown) => {
-      if (error instanceof FfmpegError && error.reason === "gap") failure.abort(error);
-    };
-    peaks?.catch(stopAtGap);
-    proxy.catch(stopAtGap);
     // Everything has to stop before the work folder is removed.
     const results = await Promise.allSettled([usable, peaks, proxy]);
     failure.signal.throwIfAborted();
@@ -214,15 +230,15 @@ async function makeThumb(
   const picture = info.kind === "audio" ? info.cover : info.video!;
   if (!picture) return null;
   const { width, height } = shrink(picture, { long: THUMB_SIZE });
-  // Transparent pictures are shown on white.
-  const filter =
-    info.kind === "video"
-      ? normalise(info.video!, { width, height })
-      : `scale=${width}:${height},format=rgba,split[a][b];[a]drawbox=color=white:t=fill:replace=1[white];[white][b]overlay=format=auto`;
+  const video = info.kind === "video" ? info.video : null;
+  const filter = video
+    ? `${normalise(video, { width, height })}${video.transparent ? `,${ON_WHITE}` : ""}`
+    : `scale=${width}:${height},${ON_WHITE}`;
   const make = (atMs: number) =>
     ffmpeg.run(
       [
         ...(atMs ? ["-ss", seconds(atMs)] : []),
+        ...(video ? decoder(video) : []),
         "-i",
         path,
         "-filter_complex",
@@ -259,7 +275,12 @@ async function makeThumb(
   throw new PermanentError(DAMAGED);
 }
 
-/** A small copy with a keyframe every half second, so that scrubbing is smooth. */
+const soundFilters = ({ audio }: Accepted) => `${plainSound(audio!.channels)},${FROM_ZERO}`;
+
+/**
+ * A small copy with a keyframe every half second, so that scrubbing is smooth. See-through videos
+ * become WebM, because MP4 cannot hold transparency.
+ */
 async function makeProxy(
   ffmpeg: Ffmpeg,
   path: string,
@@ -268,21 +289,18 @@ async function makeProxy(
   options: { signal: AbortSignal; onProgress: (ms: number) => void },
 ): Promise<string | null> {
   if (info.kind === "image") return null;
-  const video = info.kind === "video" ? pictureOutput(info.video!) : [];
+  const video = info.kind === "video" ? info.video : null;
+  const picture = video ? pictureOutput(video) : [];
+  const codec = video?.transparent ? "libopus" : "aac";
   const audio = info.audio
-    ? ["-map", `0:${info.audio.index}`, "-af", FROM_ZERO, "-c:a", "aac", "-b:a", "160k"].concat([
-        "-ac",
-        "2",
-        "-ar",
-        "48000",
-      ])
+    ? ["-map", `0:${info.audio.index}`, "-af", soundFilters(info), "-c:a", codec, "-b:a", "160k"]
     : [];
   await ffmpeg.run(
-    ["-i", path, ...video, ...audio, "-sn", "-dn", "-map_metadata", "-1"].concat([
-      "-movflags",
-      "+faststart",
+    [...(video ? decoder(video) : []), "-i", path, ...picture, ...audio].concat(
+      ["-sn", "-dn", "-map_metadata", "-1"],
+      video?.transparent ? ["-f", "webm"] : ["-movflags", "+faststart"],
       to,
-    ]),
+    ),
     { ...options, timeoutMs: PREVIEW_LIMIT_MS },
   );
   return to;
@@ -291,10 +309,18 @@ async function makeProxy(
 function pictureOutput(video: VideoInfo) {
   const size = shrink(video, { short: PROXY_SIZE });
   const interval = String(Math.max(1, Math.round(video.fps / 2)));
-  return ["-map", `0:${video.index}`, "-vf", `${normalise(video, size)},${steady(video)}`].concat(
-    ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-g", interval],
+  const filters = `${normalise(video, size)},${steady(video)}`;
+  const picture = ["-map", `0:${video.index}`, "-vf", filters, "-g", interval, ...BT709];
+  if (video.transparent) {
+    return picture.concat(
+      ["-c:v", "libvpx-vp9", "-crf", "30", "-b:v", "0", "-auto-alt-ref", "0"],
+      ["-deadline", "realtime", "-cpu-used", "6", "-row-mt", "1"],
+    );
+  }
+  return picture.concat(
+    ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23"],
     // Without B-frames a browser can show any frame after decoding fewer others.
-    ["-bf", "0", ...BT709],
+    ["-bf", "0"],
   );
 }
 
@@ -302,6 +328,7 @@ async function makeStrip(
   ffmpeg: Ffmpeg,
   proxy: string,
   info: Accepted,
+  video: VideoInfo,
   to: string,
   signal: AbortSignal,
 ) {
@@ -321,20 +348,21 @@ async function makeStrip(
     `fps=${1000 / tileMs}`,
     `scale=${tileWidth}:${tileHeight},setsar=1`,
     `tile=${tiles}x1`,
+    ...(video.transparent ? [ON_WHITE] : []),
     TO_JPEG,
   ];
   await ffmpeg.run(
-    ["-i", proxy, "-map", "0:v:0", "-vf", pick.join(","), "-frames:v", "1"].concat([
-      "-c:v",
-      "mjpeg",
-      "-q:v",
-      "5",
-      "-f",
-      "image2",
-      "-update",
+    [
+      ...decoder(video),
+      "-i",
+      proxy,
+      "-map",
+      "0:v:0",
+      "-vf",
+      pick.join(","),
+      "-frames:v",
       "1",
-      to,
-    ]),
+    ].concat(["-c:v", "mjpeg", "-q:v", "5", "-f", "image2", "-update", "1", to]),
     { signal, timeoutMs: PREVIEW_LIMIT_MS },
   );
   return to;
@@ -353,11 +381,14 @@ async function makePeaks(
   // Both channels count, so sound on one side, or with opposite sides, is not lost.
   const channels = Math.min(2, info.audio!.channels);
   const samples = ["-ac", String(channels), "-ar", String(PEAK_RATE), "-f", "s16le", "pipe:1"];
-  await ffmpeg.run(["-i", path, "-map", `0:${info.audio!.index}`, "-af", FROM_ZERO, ...samples], {
-    signal,
-    timeoutMs: PREVIEW_LIMIT_MS,
-    read: (stdout) => pipeline(stdout, (pcm) => toPeaks(pcm, channels), createWriteStream(to)),
-  });
+  await ffmpeg.run(
+    ["-i", path, "-map", `0:${info.audio!.index}`, "-af", soundFilters(info), ...samples],
+    {
+      signal,
+      timeoutMs: PREVIEW_LIMIT_MS,
+      read: (stdout) => pipeline(stdout, (pcm) => toPeaks(pcm, channels), createWriteStream(to)),
+    },
+  );
   return to;
 }
 

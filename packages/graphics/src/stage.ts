@@ -62,6 +62,9 @@ export interface StageInput {
   records?: TextRecord[];
 }
 
+/** The first item is on its way by now. */
+const OPENING_MS = 500;
+
 /** The last moments of a clip, when its words and artwork leave. */
 export const EXIT_MS = 250;
 
@@ -161,6 +164,12 @@ export class Stage {
     return EASE[ease === "inOut" || ease === "soft" ? ease : "out"](this.progress(atMs, lengthMs));
   }
 
+  /** Counting towards a figure, from 0 to 1. It is done well before the clip ends. */
+  count(atMs: number, lengthMs = 900): number {
+    const length = Math.min(lengthMs, Math.max(1, (this.durationMs - atMs) / 2));
+    return EASE.out(clamp01((this.realMs - atMs) / length));
+  }
+
   /** Progress from 0 to 1 of an exit that starts `beforeMs` before the words leave. */
   leaving(beforeMs: number, lengthMs: number): number {
     return clamp01((this.after(beforeMs) - this.leavesInMs) / this.after(lengthMs));
@@ -170,8 +179,17 @@ export class Stage {
     return ms * this.theme.motion.tempo;
   }
 
-  /** When item `index` of `count` arrives: as the narrator says it, else spread over the clip. */
-  beat(index: number, count: number, firstMs = 450): number {
+  /**
+   * When item `index` of `count` arrives: as the narrator says it, else spread over the clip.
+   * The first of several never waits for its word, so no clip opens on an empty frame.
+   */
+  beat(index: number, count: number, firstMs?: number): number {
+    const said = this.moment(index, count, firstMs);
+    return index === 0 && count > 1 ? Math.min(said, OPENING_MS) : said;
+  }
+
+  /** When item `index` of `count` is talked about, however late that is. */
+  moment(index: number, count: number, firstMs = 450): number {
     const said = this.beats?.[index];
     if (said !== undefined) return Math.max(0, Math.min(said - 120, this.durationMs - 700));
     const first = Math.min(this.after(firstMs), this.durationMs * 0.2);
@@ -213,6 +231,11 @@ export class Stage {
   /** The same frame in the colours of another ground, for a part that stands apart. */
   on(ground: Ground): Stage {
     return Object.assign(Object.create(this), { ground, colors: paletteFor(this.theme, ground) });
+  }
+
+  /** The same frame, drawn on another canvas. */
+  onto(ctx: CanvasRenderingContext2D): Stage {
+    return Object.assign(Object.create(this), { ctx });
   }
 
   /** The mirror image of a box, for words that are read from right to left. */

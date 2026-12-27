@@ -247,7 +247,7 @@ export async function removeNoise(
 ) {
   const { audio } = await ffmpeg.probe(source, { signal });
   if (!audio) throw new PermanentError("This file has no sound to clean.");
-  const denoiser = await models.path("denoiser");
+  const denoiser = await models.path("denoiser", signal);
   const timeoutMs = limitFor(durationMs);
   const { filter, level } = await oneVoice(ffmpeg, source, audio.index, { signal, timeoutMs });
   const folder = dirname(to);
