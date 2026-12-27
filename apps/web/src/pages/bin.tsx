@@ -31,8 +31,11 @@ export function BinPage() {
         <EmptyState
           className="py-24"
           title="The bin is empty"
-          hint="Projects you delete wait here until you bring them back."
+          hint="Projects you delete wait here for 7 days."
         />
+      )}
+      {!!bin.data?.length && (
+        <p className="mb-2 text-text-2">Projects wait here for 7 days, then they are gone.</p>
       )}
       <ul className="divide-y divide-line">
         {bin.data?.map((project) => (

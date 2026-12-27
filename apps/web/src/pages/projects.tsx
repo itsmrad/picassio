@@ -176,7 +176,7 @@ function ProjectCell({ project }: { project: ProjectItem }) {
         open={removing}
         onClose={() => setRemoving(false)}
         title={`Move "${project.name}" to the bin?`}
-        description="You can bring it back from the bin."
+        description="You can bring it back from the bin for 7 days."
         footer={
           <>
             <Button onClick={() => setRemoving(false)}>Cancel</Button>

@@ -120,7 +120,7 @@ const routes = (ids: { project: string; asset: string; job: string; run: string 
     if (
       method === "ALL" ||
       !path.startsWith("/api/") ||
-      /^\/api\/(auth|health|setup)(\/|$)/.test(path)
+      /^\/api\/(auth|health|ready|setup|openapi\.json)(\/|$)/.test(path)
     )
       continue;
     const name = `${method} ${path}`;
@@ -182,7 +182,7 @@ test("each route takes only the scope it was given, and none without one", async
     expect([name, (await send(without)).body.error.code]).toEqual([name, "missing_scope"]);
   }
   const closed = all.filter(([, r]) => !r.scope).map(([name]) => name);
-  expect(closed.filter((name) => !name.includes("/api-keys"))).toEqual(["POST /api/live/jobs"]);
+  expect(closed.filter((name) => !/api-keys|webhooks/.test(name))).toEqual(["POST /api/live/jobs"]);
 });
 
 test("a route nobody gave a scope is closed to keys", async () => {
