@@ -40,6 +40,8 @@ export interface Proof {
   /** What was measured in each result. */
   beforeValues: StyleValues;
   afterValues: StyleValues;
+  beforeShots: Analysis["shots"];
+  afterShots: Analysis["shots"];
   beforePath: string;
   afterPath: string;
   notes: string[];
@@ -78,8 +80,9 @@ export async function prove(
     const path = await film(which, files, join(dir, `${name}-${label}.mp4`));
     const words = spokenWords(which, transcripts);
     const transcribe = words.length ? async () => words : undefined;
-    const values = valuesOf(await analyse(path, { ffmpeg, transcribe }));
-    return { path, values, result: distance(style, values) };
+    const analysis = await analyse(path, { ffmpeg, transcribe });
+    const values = valuesOf(analysis);
+    return { path, values, shots: analysis.shots, result: distance(style, values) };
   };
   const [before, after] = await Promise.all([watch(doc, "before"), watch(styled.doc, "after")]);
   return {
@@ -87,6 +90,8 @@ export async function prove(
     after: after.result,
     beforeValues: before.values,
     afterValues: after.values,
+    beforeShots: before.shots,
+    afterShots: after.shots,
     beforePath: before.path,
     afterPath: after.path,
     ...{ notes: styled.notes, parts: styled.parts },

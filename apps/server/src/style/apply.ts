@@ -230,7 +230,7 @@ function setShots(edit: Edit) {
   const reframes = splitsPerMin >= 2;
   const allowed = 60_000 / splitsPerMin;
   const apart = allowed < usual * 1.5 ? usual : allowed;
-  const closer = clamp(style["zoom.punchScale"] ?? 1.18, 1.08, 1.5);
+  const closer = clamp(style["zoom.punchScale"] ?? 1.18, 1.1, 1.5);
   const totalMs = projectDurationMs(edit.doc);
   const { words } = edit;
   const beats = (style["pace.onBeat"] ?? 0) > 0.4 ? beatsOf(edit) : [];

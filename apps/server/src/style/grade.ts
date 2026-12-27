@@ -15,33 +15,39 @@ export interface PictureLook {
 }
 type Grade = Omit<ColorAdjust, "blur">;
 
-/** Part of the way to the style. All the way would also copy what the reference happens to show. */
-const STRENGTH = 0.8;
+/**
+ * Part of the way to the style, and never far: snow is bright and a wall is orange because of what
+ * they are, not because of the edit.
+ */
+const STRENGTH = 0.7;
+const FURTHEST = { brightness: 0.12, contrast: 0.15, saturation: 0.15, warmth: 0.06 };
+/** Less colour than this is a choice: black and white. */
+const COLORLESS = 0.03;
 /** Measured change for a full step of the renderer's own effect. */
 const TINT = 0.4;
 /** More than this turns skin and white walls green or orange. */
-const MOST_TINT = 0.35;
+const MOST_TINT = 0.25;
 const VIGNETTE = 0.68;
 const GRAIN = 0.9;
 
 export function gradeFor(look: PictureLook, style: StyleValues): Grade {
-  const toward = (have: number, want: number | undefined) =>
-    want === undefined ? have : have + (want - have) * STRENGTH;
-  const brightness = toward(look.brightness, style["color.brightness"]);
-  const contrast = toward(look.contrast, style["color.contrast"]);
-  const saturation = toward(look.saturation, style["color.saturation"]);
-  const warmth = toward(look.warmth, style["color.warmth"]);
-
-  // The renderer multiplies by 1 + brightness, then stretches around the middle by 1 + contrast.
-  const range = clamp(contrast / Math.max(0.05, look.contrast), 0.5, 2);
-  const stretch = clamp(2 * (look.brightness * range + 0.5 - brightness), 0.7, 1.5);
-  const gain = clamp(range / stretch, 0.65, 1.5);
-  const strength = clamp(
-    saturation / Math.max(0.02, look.saturation * gain * stretch),
-    look.saturation < 0.03 ? 1 : 0.15,
-    1.8,
-  );
-  const tint = (warmth - look.warmth * gain * stretch * strength) / (TINT * brightness || 1);
+  const toward = (key: keyof typeof FURTHEST) => {
+    const [have, want] = [look[key], style[`color.${key}`]];
+    const most = FURTHEST[key];
+    return want === undefined ? have : have + clamp((want - have) * STRENGTH, -most, most);
+  };
+  const brightness = toward("brightness");
+  const { gain, stretch } = tones(look, brightness, toward("contrast"));
+  const colorless = (style["color.saturation"] ?? 1) < COLORLESS;
+  const strength = colorless
+    ? 0
+    : clamp(
+        toward("saturation") / Math.max(0.02, look.saturation * gain * stretch),
+        look.saturation < COLORLESS ? 1 : 0.4,
+        1.6,
+      );
+  const kept = look.warmth * gain * stretch * strength;
+  const tint = colorless ? 0 : (toward("warmth") - kept) / (TINT * brightness || 1);
   const missing = (key: "vignette" | "grain") =>
     Math.max(0, (style[`color.${key}`] ?? 0) - look[key]);
   return {
@@ -53,6 +59,24 @@ export function gradeFor(look: PictureLook, style: StyleValues): Grade {
     vignette: missing("vignette") > 0.15 ? round(clamp(missing("vignette") / VIGNETTE, 0, 0.7)) : 0,
     grain: missing("grain") > 0.1 ? round(clamp(missing("grain") / GRAIN, 0, 0.6)) : 0,
   };
+}
+
+/**
+ * The renderer multiplies by 1 + brightness, then stretches around the middle by 1 + contrast. The
+ * two cannot always be met, and a wrong brightness is seen first.
+ */
+function tones(look: PictureLook, brightness: number, contrast: number) {
+  let best = { gain: 1, stretch: 1, miss: Number.POSITIVE_INFINITY };
+  for (let gain = 0.7; gain <= 1.4; gain += 0.02) {
+    for (let stretch = 0.8; stretch <= 1.4; stretch += 0.02) {
+      const light = (look.brightness * gain - 0.5) * stretch + 0.5;
+      const range = look.contrast * gain * stretch;
+      const changed = Math.abs(gain - 1) + Math.abs(stretch - 1);
+      const miss = 2 * Math.abs(light - brightness) + Math.abs(range - contrast) + 0.02 * changed;
+      if (miss < best.miss) best = { gain, stretch, miss };
+    }
+  }
+  return best;
 }
 
 /** What footage with this look measures as after a grade. */

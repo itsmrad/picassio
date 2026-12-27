@@ -6,7 +6,7 @@
 import { mkdirSync } from "node:fs";
 import { analyse } from "../src/style/analyse.ts";
 import { ffmpeg, plainFootage, prove } from "../test/style/proof.ts";
-import { CALM, FAST, makeReference, words } from "../test/style/references.ts";
+import { CALM, FAST, makeReference, spoken } from "../test/style/references.ts";
 
 const [dir = "bench-style", ...only] = process.argv.slice(2);
 const REFERENCES = {
@@ -19,10 +19,10 @@ for (const [name, { plan, canvas }] of Object.entries(REFERENCES)) {
   const folder = `${dir}/${name}`;
   mkdirSync(folder, { recursive: true });
   const reference = await makeReference(folder, "reference", plan);
-  const said = words(plan);
+  const said = spoken(plan);
   const transcribe = said.length ? async () => said : undefined;
   const { measures } = await analyse(reference, { ffmpeg, transcribe });
-  const { before, after, notes } = await prove(
+  const { before, after, notes, parts } = await prove(
     folder,
     name,
     measures,
@@ -33,5 +33,6 @@ for (const [name, { plan, canvas }] of Object.entries(REFERENCES)) {
   for (const { key, distance } of after.fields) {
     console.log(`  ${key.padEnd(26)} ${was.get(key) ?? "-"} -> ${distance}`);
   }
+  for (const p of parts) console.log(`  ${p.name}: ${p.result}. ${p.why ?? ""}`);
   for (const note of notes) console.log(`  note: ${note}`);
 }

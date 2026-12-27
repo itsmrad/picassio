@@ -6,7 +6,7 @@ import { analyse } from "../../src/style/analyse.ts";
 import { distance } from "../../src/style/distance.ts";
 import { effective } from "../../src/style/service.ts";
 import { ffmpeg, plainFootage, prove } from "./proof.ts";
-import { CALM, FAST, makeReference, words } from "./references.ts";
+import { CALM, FAST, makeReference, spoken } from "./references.ts";
 
 /** The whole way: learn from a video, edit other footage like it, film that, and measure again. */
 
@@ -18,7 +18,7 @@ test("the same footage comes close to the video it was edited like, and not to a
     const footage = await plainFootage(dir, canvas);
     const edited = [];
     for (const [name, plan] of Object.entries({ fast: FAST, calm: CALM })) {
-      const said = words(plan);
+      const said = spoken(plan);
       const reference = await makeReference(dir, name, plan);
       const transcribe = said.length ? async () => said : undefined;
       const { measures } = await analyse(reference, { ffmpeg, transcribe });

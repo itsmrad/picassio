@@ -3,13 +3,14 @@
  * every reference. A result should be closest to its own reference.
  *   node scripts/bench-style-videos.ts <folder> [reference ...]   edits and measures
  *   node scripts/bench-style-videos.ts <folder> table             prints all results
+ *   node scripts/bench-style-videos.ts <folder> draw <to>         draws each result, without pictures
  * With LIVE_AI=1 a model also looks at each reference, as in the app, for about a cent each.
  * The folder holds `references/*.mp4`, and `footage/` with talk.mp4, talk.srt, other.mp4, song.mp4.
  */
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { emptyProject, type TranscriptWord } from "@picassio/core";
-import { analyse } from "../src/style/analyse.ts";
+import { type Analysis, analyse } from "../src/style/analyse.ts";
 import { distance } from "../src/style/distance.ts";
 import type { StyleValues } from "../src/style/fields.ts";
 import { type Look, readLook } from "../src/style/measure/look.ts";
@@ -31,12 +32,14 @@ interface Result {
   after: StyleValues;
   notes: string[];
   parts: PartReport[];
+  shots: Record<"style" | "before" | "after", Analysis["shots"]>;
 }
 
 const server = process.env.LIVE_AI === "1" ? await testServer() : null;
 if (server) server.services.config.ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY;
 
 if (asked[0] === "table") table();
+else if (asked[0] === "draw") draw(asked[1]!);
 else for (const name of asked.length ? asked : names) await bench(name);
 await server?.close();
 
@@ -61,7 +64,8 @@ async function bench(name: string) {
   const canvas = { ...(tall ? { width: 1080, height: 1920 } : { width: 1920, height: 1080 }) };
   const proof = await prove(out, name, analysis.measures, await realFootage(canvas));
   const { notes, parts, beforeValues: before, afterValues: after } = proof;
-  const result: Result = { name, style, before, after, notes, parts };
+  const shots = { style: analysis.shots, before: proof.beforeShots, after: proof.afterShots };
+  const result: Result = { name, style, before, after, notes, parts, shots };
   writeFileSync(join(out, `${name}.json`), JSON.stringify(result, null, 1));
   console.log(`${name}: ${proof.before.total} -> ${proof.after.total}`);
   const was = new Map(proof.before.fields.map((f) => [f.key, f.distance]));
@@ -77,9 +81,7 @@ async function bench(name: string) {
 }
 
 function table() {
-  const results = names.map(
-    (name): Result => JSON.parse(readFileSync(join(out, `${name}.json`), "utf8")),
-  );
+  const results = saved();
   const row = (cells: Array<string | number>) => console.log(`| ${cells.join(" | ")} |`);
   row(["Edited like", "No style", ...names, "Closest to"]);
   row(Array(names.length + 3).fill("---"));
@@ -102,6 +104,53 @@ function table() {
           : "no change";
     });
     row([name, ...cells]);
+  }
+}
+
+const saved = () =>
+  names.map((name): Result => JSON.parse(readFileSync(join(out, `${name}.json`), "utf8")));
+
+/** Up to a minute of the reference, and of the footage before and after, as bars of shots. */
+function draw(to: string) {
+  const [left, wide, minute] = [120, 760, 60_000];
+  mkdirSync(to, { recursive: true });
+  for (const { name, style, before, after, shots } of saved()) {
+    const rows = [
+      ["The style", style, shots.style],
+      ["Before", before, shots.before],
+      ["After", after, shots.after],
+    ] as const;
+    const body = rows.flatMap(([label, values, list], row) => {
+      const y = 14 + row * 58;
+      const palette = values["color.palette"] ?? ["#888888"];
+      const at = (ms: number) => left + (Math.min(ms, minute) / minute) * wide;
+      const bars = list.flatMap(({ startMs, endMs, opensWith }) => {
+        if (startMs >= minute) return [];
+        const [x, width] = [at(startMs), Math.max(1, at(endMs) - at(startMs) - 2)];
+        const soft = !["start", "cut"].includes(opensWith);
+        const shape = `x="${x.toFixed(1)}" y="${y}" width="${width.toFixed(1)}" height="30"`;
+        return [
+          `<rect ${shape} rx="${soft ? 9 : 2}" fill="${palette[0]}" stroke="#888" stroke-width="0.5"/>`,
+        ];
+      });
+      const swatches = palette.map(
+        (color, i) =>
+          `<rect x="${left + i * 26}" y="${y + 34}" width="24" height="8" fill="${color}" stroke="#888" stroke-width="0.5"/>`,
+      );
+      const facts = [
+        `${((values["pace.shotMs"] ?? 0) / 1000).toFixed(1)} s a shot`,
+        `${(values["zoom.punchesPerMin"] ?? 0).toFixed(0)} punch-ins a minute`,
+        values["captions.on"] ? "captions" : "no captions",
+      ].join(", ");
+      return [
+        `<text x="0" y="${y + 20}" font-size="14">${label}</text>`,
+        ...[...bars, ...swatches],
+        `<text x="${left + 140}" y="${y + 43}" font-size="11">${facts}</text>`,
+      ];
+    });
+    const size = `viewBox="0 0 ${left + wide} 186" width="${left + wide}" height="186"`;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" ${size} font-family="sans-serif" fill="#777">\n${body.join("\n")}\n</svg>\n`;
+    writeFileSync(join(to, `style-${name}.svg`), svg);
   }
 }
 
