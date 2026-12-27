@@ -1,5 +1,5 @@
 import type { ProjectDoc } from "./schema.ts";
-import { clipEnd, isSourced } from "./timeline.ts";
+import { clipEnd, isSourced, mergeRanges } from "./timeline.ts";
 
 /** Deterministic work on what is said in a project. Models choose; this does the measuring. */
 
@@ -54,16 +54,6 @@ export function speechRanges(doc: ProjectDoc, words: SpokenWord[]): Range[] {
       t.clips.filter((c) => talking.has(c.id)).map((c): Range => [c.startMs, clipEnd(c)]),
     ),
   );
-}
-
-export function mergeRanges(ranges: Range[]): Range[] {
-  const merged: Range[] = [];
-  for (const [start, end] of ranges.filter(([a, b]) => b > a).sort((a, b) => a[0] - b[0])) {
-    const last = merged.at(-1);
-    if (last && start <= last[1]) last[1] = Math.max(last[1], end);
-    else merged.push([start, end]);
-  }
-  return merged;
 }
 
 export const totalMs = (ranges: Range[]) => ranges.reduce((sum, [a, b]) => sum + b - a, 0);
