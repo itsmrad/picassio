@@ -176,9 +176,9 @@ async function readStill(assetId: string) {
 /** Why making the preview has ended without one. `null` while it may still come. */
 async function whyNoPreview(projectId: string, assetId: string): Promise<string | null> {
   const query = { type: "asset.ingest" };
-  const jobs = await read(
-    api.projects[":id"].jobs.$get({ param: { id: projectId }, query }),
-  ).catch(() => []);
+  const jobs = await read(api.projects[":id"].jobs.$get({ param: { id: projectId }, query })).catch(
+    () => [],
+  );
   const job = jobs.find((j) => j.assetId === assetId);
   if (job?.status === "cancelled") return "Making it was cancelled.";
   return job?.status === "failed" ? (job.error ?? "Upload it again.") : null;
