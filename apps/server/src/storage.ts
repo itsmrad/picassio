@@ -1,0 +1,159 @@
+import { createReadStream, createWriteStream } from "node:fs";
+import { mkdir, rename, rm, stat } from "node:fs/promises";
+import { dirname, join, resolve, sep } from "node:path";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import {
+  DeleteObjectsCommand,
+  GetObjectCommand,
+  HeadObjectCommand,
+  S3Client,
+} from "@aws-sdk/client-s3";
+import { Upload } from "@aws-sdk/lib-storage";
+import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+
+/** Where media files live. Keys are opaque and never built from anything a user typed. */
+export interface Storage {
+  putFile(key: string, path: string, mime: string): Promise<void>;
+  /** Copies an object to a local file, for FFmpeg. */
+  getFile(key: string, path: string, signal?: AbortSignal): Promise<void>;
+  /** Address a browser can read directly, or null when the API has to serve the file itself. */
+  signedUrl(key: string, options?: { downloadAs?: string }): Promise<string | null>;
+  size(key: string): Promise<number | null>;
+  read(key: string, range?: { start: number; end: number }): Readable;
+  remove(keys: string[]): Promise<void>;
+}
+
+/** Long enough to watch a film. Links are handed out per request to the owner only. */
+const SIGNED_URL_SECONDS = 6 * 3600;
+
+export class DiskStorage implements Storage {
+  private readonly root: string;
+  constructor(root: string) {
+    this.root = resolve(root);
+  }
+
+  private path(key: string) {
+    const path = resolve(this.root, key);
+    if (!path.startsWith(this.root + sep))
+      throw new Error("Storage key leaves the storage folder.");
+    return path;
+  }
+
+  async putFile(key: string, path: string) {
+    const target = this.path(key);
+    await mkdir(dirname(target), { recursive: true });
+    // Written beside the target first, so a reader never sees half a file.
+    const partial = `${target}.partial`;
+    await pipeline(createReadStream(path), createWriteStream(partial));
+    await rename(partial, target);
+  }
+
+  async getFile(key: string, path: string, signal?: AbortSignal) {
+    await mkdir(dirname(path), { recursive: true });
+    await pipeline(createReadStream(this.path(key)), createWriteStream(path), { signal });
+  }
+
+  async signedUrl() {
+    return null;
+  }
+
+  async size(key: string) {
+    return stat(this.path(key)).then(
+      (s) => s.size,
+      () => null,
+    );
+  }
+
+  read(key: string, range?: { start: number; end: number }) {
+    return createReadStream(this.path(key), range);
+  }
+
+  async remove(keys: string[]) {
+    await Promise.all(keys.map((key) => rm(this.path(key), { force: true })));
+  }
+}
+
+/** Neon Object Storage, R2, S3, or anything else that speaks S3. Credentials come from AWS_*. */
+export class S3Storage implements Storage {
+  private readonly bucket: string;
+  private readonly client: S3Client;
+  constructor(bucket: string) {
+    this.bucket = bucket;
+    this.client = new S3Client({ forcePathStyle: true });
+  }
+
+  async putFile(key: string, path: string, mime: string) {
+    await new Upload({
+      client: this.client,
+      params: { Bucket: this.bucket, Key: key, Body: createReadStream(path), ContentType: mime },
+    }).done();
+  }
+
+  async getFile(key: string, path: string, signal?: AbortSignal) {
+    await mkdir(dirname(path), { recursive: true });
+    const object = await this.client.send(new GetObjectCommand({ Bucket: this.bucket, Key: key }), {
+      abortSignal: signal,
+    });
+    await pipeline(object.Body as Readable, createWriteStream(path), { signal });
+  }
+
+  signedUrl(key: string, options: { downloadAs?: string } = {}): Promise<string> {
+    const name = options.downloadAs;
+    return getSignedUrl(
+      this.client,
+      new GetObjectCommand({
+        Bucket: this.bucket,
+        Key: key,
+        ...(name && { ResponseContentDisposition: contentDisposition(name) }),
+      }),
+      { expiresIn: SIGNED_URL_SECONDS },
+    );
+  }
+
+  async size(key: string) {
+    try {
+      const head = await this.client.send(new HeadObjectCommand({ Bucket: this.bucket, Key: key }));
+      return head.ContentLength ?? null;
+    } catch (error) {
+      if ((error as { name?: string }).name === "NotFound") return null;
+      throw error;
+    }
+  }
+
+  read(key: string, range?: { start: number; end: number }) {
+    const client = this.client;
+    const command = new GetObjectCommand({
+      Bucket: this.bucket,
+      Key: key,
+      ...(range && { Range: `bytes=${range.start}-${range.end}` }),
+    });
+    return Readable.from(
+      (async function* () {
+        const object = await client.send(command);
+        yield* object.Body as Readable;
+      })(),
+    );
+  }
+
+  async remove(keys: string[]) {
+    for (let i = 0; i < keys.length; i += 1000) {
+      await this.client.send(
+        new DeleteObjectsCommand({
+          Bucket: this.bucket,
+          Delete: { Objects: keys.slice(i, i + 1000).map((Key) => ({ Key })) },
+        }),
+      );
+    }
+  }
+}
+
+export function openStorage(config: { S3_BUCKET?: string; DATA_DIR: string }): Storage {
+  return config.S3_BUCKET
+    ? new S3Storage(config.S3_BUCKET)
+    : new DiskStorage(join(config.DATA_DIR, "files"));
+}
+
+/** A download header that survives any file name. */
+export const contentDisposition = (name: string) =>
+  `attachment; filename="${name.replace(/[^\w.() -]/g, "_")}"; filename*=UTF-8''${encodeURIComponent(name)}`;

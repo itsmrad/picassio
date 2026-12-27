@@ -1,0 +1,74 @@
+import { randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { z } from "zod";
+
+const Env = z.object({
+  NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+  PORT: z.coerce.number().int().default(8787),
+  /** Public address of the app. Used for auth callbacks and links. */
+  APP_URL: z.url().default("http://localhost:5173"),
+  /** Which parts this process runs. Split them when renders should not share a machine with the API. */
+  ROLE: z.enum(["all", "web", "worker"]).default("all"),
+  /** Empty: an embedded Postgres in DATA_DIR, for one process only. */
+  DATABASE_URL: z.string().optional(),
+  /** Direct connection. Neon's pooled address cannot run LISTEN. Defaults to DATABASE_URL. */
+  DATABASE_URL_UNPOOLED: z.string().optional(),
+  DATA_DIR: z.string().default("./data"),
+  /** Empty: files are kept in DATA_DIR. Otherwise AWS_* must point at an S3-compatible service. */
+  S3_BUCKET: z.string().optional(),
+  /** Neon Realtime. Without it, the editor hears about jobs only through /api/events. */
+  NEON_REALTIME_URL: z.string().optional(),
+  NEON_REALTIME_SECRET: z.string().optional(),
+  /** Address of the public video page. Empty: this server shows it under /s. */
+  SHARE_URL: z.string().optional(),
+  AUTH_SECRET: z.string().min(32).optional(),
+  /** 32 bytes, base64. Encrypts the API keys users save. */
+  ENCRYPTION_KEY: z.string().optional(),
+  /** Used when a user has not saved a key of their own. */
+  ANTHROPIC_API_KEY: z.string().optional(),
+  /** Most this server's own keys may ever spend, per provider. Users' own keys are not limited. */
+  PLATFORM_LIMIT_USD: z.coerce.number().min(0).default(5),
+  GOOGLE_CLIENT_ID: z.string().optional(),
+  GOOGLE_CLIENT_SECRET: z.string().optional(),
+  FFMPEG_PATH: z.string().default("ffmpeg"),
+  FFPROBE_PATH: z.string().default("ffprobe"),
+  WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(64).default(2),
+  MAX_UPLOAD_BYTES: z.coerce
+    .number()
+    .int()
+    .default(4 * 1024 ** 3),
+  LOG_LEVEL: z.string().default("info"),
+});
+
+export type Config = z.infer<typeof Env> & { AUTH_SECRET: string; ENCRYPTION_KEY: string };
+
+export function loadConfig(source: NodeJS.ProcessEnv = process.env): Config {
+  // An empty value in .env means "not set".
+  const set = Object.fromEntries(Object.entries(source).filter(([, v]) => v !== ""));
+  const env = Env.parse(set);
+  env.DATA_DIR = resolve(env.DATA_DIR);
+  if (env.AUTH_SECRET && env.ENCRYPTION_KEY) return env as Config;
+  if (env.NODE_ENV === "production") {
+    throw new Error("AUTH_SECRET and ENCRYPTION_KEY must be set in production.");
+  }
+  return { ...env, ...devSecrets(env.DATA_DIR), ...pick(env) };
+}
+
+const pick = (env: z.infer<typeof Env>) => ({
+  ...(env.AUTH_SECRET && { AUTH_SECRET: env.AUTH_SECRET }),
+  ...(env.ENCRYPTION_KEY && { ENCRYPTION_KEY: env.ENCRYPTION_KEY }),
+});
+
+/** Kept on disk so that sessions and saved keys survive a restart during development. */
+function devSecrets(dataDir: string): { AUTH_SECRET: string; ENCRYPTION_KEY: string } {
+  const file = resolve(dataDir, "dev-secrets.json");
+  if (existsSync(file)) return JSON.parse(readFileSync(file, "utf8"));
+  const secrets = {
+    AUTH_SECRET: randomBytes(32).toString("base64"),
+    ENCRYPTION_KEY: randomBytes(32).toString("base64"),
+  };
+  mkdirSync(dataDir, { recursive: true });
+  writeFileSync(file, JSON.stringify(secrets), { mode: 0o600 });
+  return secrets;
+}

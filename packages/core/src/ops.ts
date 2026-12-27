@@ -1,0 +1,693 @@
+import { produce } from "immer";
+import { z } from "zod";
+import {
+  AssetRef,
+  Canvas,
+  CaptionClip,
+  CaptionStyle,
+  type CaptionWord,
+  Clip,
+  Ducking,
+  Marker,
+  ProjectDoc,
+  Track,
+  TrackRole,
+} from "./schema.ts";
+import { clipEnd, findClip, isFree, isSourced, isVisual, maxDurationMs } from "./timeline.ts";
+
+/**
+ * Every change to a project is one of these operations. They refer to things by id, so an operation
+ * made against a slightly older revision usually still means the same thing on a newer one.
+ * Applying one is deterministic: random ids come with the operation, and ids for pieces created by
+ * cutting are derived from the document, so client and server get the same result.
+ */
+
+const id = z.string().min(1).max(64);
+const at = z.number().int().min(0).max(86_400_000);
+const Ripple = z
+  .enum(["none", "track", "all"])
+  .default("none")
+  .describe("Close or open the gap: on no track, on this track, or on every unlocked track");
+
+const Overwrite = z
+  .boolean()
+  .default(false)
+  .describe("Cut away whatever is in the way. Otherwise a collision is an error");
+
+export const Op = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("project.update"),
+    canvas: Canvas.partial().optional(),
+    masterGainDb: z.number().min(-60).max(24).optional(),
+    ducking: z
+      .object({
+        enabled: z.boolean(),
+        amountDb: Ducking.shape.amountDb.unwrap(),
+        attackMs: Ducking.shape.attackMs.unwrap(),
+        releaseMs: Ducking.shape.releaseMs.unwrap(),
+      })
+      .partial()
+      .optional(),
+  }),
+  z.object({ type: z.literal("asset.add"), asset: AssetRef }),
+  z.object({ type: z.literal("asset.remove"), assetId: id }),
+  z.object({
+    type: z.literal("track.add"),
+    track: Track,
+    index: z.number().int().min(0).optional(),
+  }),
+  z.object({
+    type: z.literal("track.update"),
+    trackId: id,
+    patch: z
+      .object({
+        name: z.string().max(100),
+        role: TrackRole,
+        muted: z.boolean(),
+        hidden: z.boolean(),
+        locked: z.boolean(),
+        gainDb: z.number().min(-60).max(24),
+        captionStyle: CaptionStyle.nullable(),
+      })
+      .partial(),
+  }),
+  z.object({ type: z.literal("track.move"), trackId: id, index: z.number().int().min(0) }),
+  z.object({ type: z.literal("track.remove"), trackId: id }),
+  z.object({
+    type: z.literal("clip.add"),
+    trackId: id,
+    clip: Clip,
+    ripple: Ripple,
+    overwrite: Overwrite,
+  }),
+  z.object({
+    type: z.literal("clip.update"),
+    clipId: id,
+    /** Fields of the clip to change. Nested objects are merged, arrays are replaced. */
+    patch: z.record(z.string(), z.unknown()),
+  }),
+  z.object({
+    type: z.literal("clip.move"),
+    moves: z
+      .array(z.object({ clipId: id, trackId: id, startMs: at }))
+      .min(1)
+      .max(1000),
+    overwrite: Overwrite,
+  }),
+  z.object({
+    type: z.literal("clip.reorder"),
+    clipId: id,
+    index: z.number().int().min(0),
+  }),
+  z.object({
+    type: z.literal("clip.trim"),
+    clipId: id,
+    edge: z.enum(["start", "end"]),
+    toMs: at,
+    ripple: Ripple,
+  }),
+  z.object({ type: z.literal("clip.split"), clipId: id, atMs: at, newClipId: id }),
+  z.object({
+    type: z.literal("clip.duplicate"),
+    clipId: id,
+    newClipId: id,
+    trackId: id.optional(),
+    startMs: at.optional(),
+  }),
+  z.object({
+    type: z.literal("clip.detachAudio"),
+    clipId: id,
+    newClipId: id,
+    trackId: id,
+  }),
+  z.object({
+    type: z.literal("clip.remove"),
+    clipIds: z.array(id).min(1).max(5000),
+    ripple: Ripple,
+  }),
+  z.object({ type: z.literal("range.delete"), startMs: at, endMs: at }),
+  z.object({ type: z.literal("captions.set"), trackId: id, clips: z.array(CaptionClip).max(5000) }),
+  z.object({ type: z.literal("markers.set"), markers: z.array(Marker).max(1000) }),
+  z.object({ type: z.literal("doc.restore"), doc: ProjectDoc }),
+]);
+export type Op = z.infer<typeof Op>;
+export type OpInput = z.input<typeof Op>;
+export type OpType = Op["type"];
+
+export type OpErrorCode =
+  | "not_found"
+  | "overlap"
+  | "locked"
+  | "wrong_track"
+  | "out_of_source"
+  | "in_use"
+  | "duplicate_id"
+  | "invalid";
+
+/** The message is written for people and for agents: it says what is wrong and what would work. */
+export class OpError extends Error {
+  readonly code: OpErrorCode;
+  constructor(code: OpErrorCode, message: string) {
+    super(message);
+    this.name = "OpError";
+    this.code = code;
+  }
+}
+
+/** Applies all operations or none. Throws OpError. */
+export function applyOps(doc: ProjectDoc, ops: readonly Op[]): ProjectDoc {
+  return produce(doc, (draft: ProjectDoc) => {
+    for (const op of ops) apply(draft, op);
+  });
+}
+
+export function emptyProject(canvas: Partial<Canvas> = {}): ProjectDoc {
+  return {
+    schema: 1,
+    canvas: { width: 1920, height: 1080, fps: 30, background: "#000000", ...canvas },
+    tracks: [
+      Track.parse({ id: "trk_main", kind: "visual", role: "main", name: "Main" }),
+      Track.parse({ id: "trk_overlay", kind: "visual", role: "overlay", name: "Overlay" }),
+      Track.parse({
+        id: "trk_captions",
+        kind: "visual",
+        role: "captions",
+        name: "Captions",
+        captionStyle: {},
+      }),
+      Track.parse({ id: "trk_voice", kind: "audio", role: "voice", name: "Voice" }),
+      Track.parse({ id: "trk_music", kind: "audio", role: "music", name: "Music" }),
+    ],
+    assets: {},
+    markers: [],
+    audio: { masterGainDb: 0, ducking: Ducking.parse({}) },
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+
+function getTrack(doc: ProjectDoc, trackId: string): Track {
+  const track = doc.tracks.find((t) => t.id === trackId);
+  if (!track) {
+    const known = doc.tracks.map((t) => `${t.id} (${t.name})`).join(", ");
+    throw new OpError("not_found", `No track "${trackId}". Tracks: ${known || "none"}.`);
+  }
+  return track;
+}
+
+function getEditable(doc: ProjectDoc, clipId: string): { clip: Clip; track: Track } {
+  const found = findClip(doc, clipId);
+  if (!found) throw new OpError("not_found", `No clip "${clipId}".`);
+  assertUnlocked(found.track);
+  return found;
+}
+
+function assertUnlocked(track: Track) {
+  if (track.locked)
+    throw new OpError("locked", `Track "${track.name}" is locked. Unlock it first.`);
+}
+
+function assertNewClipId(doc: ProjectDoc, clipId: string) {
+  if (findClip(doc, clipId))
+    throw new OpError("duplicate_id", `Clip id "${clipId}" already exists.`);
+}
+
+function assertFits(doc: ProjectDoc, track: Track, clip: Clip) {
+  if ((clip.type === "audio") !== (track.kind === "audio")) {
+    const need = clip.type === "audio" ? "an audio" : "a visual";
+    throw new OpError(
+      "wrong_track",
+      `A ${clip.type} clip needs ${need} track; "${track.name}" is ${track.kind}.`,
+    );
+  }
+  if ((clip.type === "caption") !== (track.role === "captions")) {
+    throw new OpError(
+      "wrong_track",
+      `Captions, and only captions, go on a captions track; "${track.name}" is for ${track.role}.`,
+    );
+  }
+  if ("assetId" in clip) {
+    const asset = doc.assets[clip.assetId];
+    if (!asset) throw new OpError("not_found", `No asset "${clip.assetId}" in this project.`);
+    if (asset.kind !== clip.type && !(clip.type === "audio" && asset.hasAudio)) {
+      throw new OpError(
+        "invalid",
+        `Asset "${asset.name}" is ${asset.kind}; it cannot be used as ${clip.type}.`,
+      );
+    }
+    const max = maxDurationMs(clip, asset);
+    // Containers round their durations, so forgive a few frames and shorten the clip instead.
+    if (clip.durationMs > max + 100 || max < 1) {
+      throw new OpError(
+        "out_of_source",
+        `"${asset.name}" lasts ${asset.durationMs} ms. From ${isSourced(clip) ? clip.inMs : 0} ms it can fill at most ${Math.max(0, max)} ms, not ${clip.durationMs} ms.`,
+      );
+    }
+    if (clip.durationMs > max) clip.durationMs = max;
+  }
+}
+
+function assertNoOverlap(track: Track) {
+  track.clips.sort((a, b) => a.startMs - b.startMs);
+  for (let i = 1; i < track.clips.length; i++) {
+    const before = track.clips[i - 1]!;
+    const after = track.clips[i]!;
+    if (clipEnd(before) > after.startMs) {
+      throw new OpError(
+        "overlap",
+        `Clips "${before.id}" (${before.startMs}-${clipEnd(before)} ms) and "${after.id}" (${after.startMs}-${clipEnd(after)} ms) would overlap on track "${track.name}". Use a free time or another track.`,
+      );
+    }
+  }
+}
+
+/** Drops `cutMs` off the front of a clip without moving it; the caller sets its new start. */
+function advance(clip: Clip, cutMs: number) {
+  clip.durationMs -= cutMs;
+  if (isSourced(clip)) clip.inMs = Math.max(0, Math.round(clip.inMs + cutMs * clip.speed));
+  if (clip.type === "caption") {
+    clip.words = cutWords(clip.words, cutMs, cutMs + clip.durationMs);
+  } else if (isVisual(clip)) {
+    clip.offsetMs = Math.max(0, clip.offsetMs + cutMs);
+  }
+}
+
+function shorten(clip: Clip, durationMs: number) {
+  clip.durationMs = durationMs;
+  if (clip.type === "caption") clip.words = cutWords(clip.words, 0, durationMs);
+}
+
+/** Words whose middle falls inside the kept part, re-timed to its start. */
+function cutWords(words: CaptionWord[], fromMs: number, toMs: number) {
+  return words
+    .filter((w) => {
+      const middle = (w.startMs + w.endMs) / 2;
+      return middle >= fromMs && middle < toMs;
+    })
+    .map((w) => ({
+      ...w,
+      startMs: Math.max(0, w.startMs - fromMs),
+      endMs: Math.min(toMs, w.endMs) - fromMs,
+    }));
+}
+
+/** False for a caption that lost all its words, which should then be removed. */
+const isUsable = (clip: Clip) =>
+  clip.durationMs >= 1 && (clip.type !== "caption" || clip.words.length > 0);
+
+const copy = <T>(value: T): T => structuredClone(JSON.parse(JSON.stringify(value)));
+
+/** Next unused id for a piece cut off a clip: "x" gives "x_2", then "x_3". */
+function pieceId(doc: ProjectDoc, clipId: string): string {
+  const stem = clipId.replace(/_\d+$/, "").slice(0, 56);
+  let n = 2;
+  while (findClip(doc, `${stem}_${n}`)) n++;
+  return `${stem}_${n}`;
+}
+
+/** Clears a span on one track by cutting whatever is there. Nothing moves. */
+function carve(doc: ProjectDoc, track: Track, from: number, to: number, keep: Set<string>) {
+  for (const clip of [...track.clips]) {
+    const end = clipEnd(clip);
+    if (keep.has(clip.id) || end <= from || clip.startMs >= to) continue;
+    if (end > to) {
+      const right = copy(clip);
+      if (clip.startMs < from) right.id = pieceId(doc, clip.id);
+      cutFront(right, to - right.startMs);
+      right.startMs = to;
+      if (isUsable(right)) track.clips.push(right);
+    }
+    if (clip.startMs < from) shorten(clip, from - clip.startMs);
+    if (clip.startMs >= from || !isUsable(clip)) track.clips.splice(track.clips.indexOf(clip), 1);
+  }
+}
+
+/** `advance` for a piece that no longer follows its old neighbour. */
+function cutFront(clip: Clip, cutMs: number) {
+  advance(clip, cutMs);
+  if (clip.type !== "caption" && isVisual(clip)) clip.transitionIn = null;
+  if (isSourced(clip)) clip.fadeInMs = 0;
+}
+
+/** Removes a span of time from every unlocked track and closes the gap. */
+function deleteRange(doc: ProjectDoc, from: number, to: number) {
+  const length = to - from;
+  for (const track of doc.tracks) {
+    if (track.locked) continue;
+    const kept: Clip[] = [];
+    for (const clip of track.clips) {
+      const end = clipEnd(clip);
+      if (end <= from) {
+        kept.push(clip);
+      } else if (clip.startMs >= to) {
+        clip.startMs -= length;
+        kept.push(clip);
+      } else if (track.role === "music") {
+        // Music plays on through a cut; it only gets shorter.
+        clip.durationMs -= Math.min(end, to) - Math.max(clip.startMs, from);
+        clip.startMs = Math.min(clip.startMs, from);
+        if (isUsable(clip)) kept.push(clip);
+      } else {
+        const right = end > to ? copy(clip) : null;
+        if (clip.startMs < from) {
+          shorten(clip, from - clip.startMs);
+          if (isUsable(clip)) kept.push(clip);
+          if (right) right.id = pieceId(doc, clip.id);
+        }
+        if (right) {
+          cutFront(right, to - right.startMs);
+          right.startMs = from;
+          if (isUsable(right)) kept.push(right);
+        }
+      }
+    }
+    track.clips = kept;
+    assertNoOverlap(track);
+  }
+  for (const marker of doc.markers) {
+    if (marker.atMs >= to) marker.atMs -= length;
+    else if (marker.atMs > from) marker.atMs = from;
+  }
+}
+
+/** Moves everything that starts at or after `atMs` later. */
+function insertGap(doc: ProjectDoc, atMs: number, lengthMs: number, only?: Track) {
+  for (const track of only ? [only] : doc.tracks) {
+    if (track.locked) continue;
+    for (const clip of track.clips) if (clip.startMs >= atMs) clip.startMs += lengthMs;
+  }
+  if (!only) for (const m of doc.markers) if (m.atMs >= atMs && atMs > 0) m.atMs += lengthMs;
+}
+
+function closeGap(track: Track, from: number, to: number) {
+  for (const clip of track.clips) if (clip.startMs >= to) clip.startMs -= to - from;
+}
+
+function mergePatch(target: Record<string, unknown>, patch: Record<string, unknown>, path: string) {
+  for (const [key, value] of Object.entries(patch)) {
+    const where = path ? `${path}.${key}` : key;
+    // Keyframe maps start empty, so their keys are checked by the schema instead.
+    if (
+      !Object.hasOwn(target, key) &&
+      path !== "transform.keyframes" &&
+      !path.startsWith("graphic")
+    ) {
+      throw new OpError(
+        "invalid",
+        `Unknown field "${where}". Known fields: ${Object.keys(target).join(", ")}.`,
+      );
+    }
+    const current = target[key];
+    if (isPlain(value) && isPlain(current) && key !== "graphic") mergePatch(current, value, where);
+    else target[key] = value;
+  }
+}
+const isPlain = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
+function apply(doc: ProjectDoc, op: Op): void {
+  switch (op.type) {
+    case "project.update": {
+      if (op.canvas) Object.assign(doc.canvas, op.canvas);
+      if (op.masterGainDb !== undefined) doc.audio.masterGainDb = op.masterGainDb;
+      if (op.ducking) Object.assign(doc.audio.ducking, op.ducking);
+      return;
+    }
+    case "asset.add": {
+      doc.assets[op.asset.id] = op.asset;
+      return;
+    }
+    case "asset.remove": {
+      const user = doc.tracks.find((t) =>
+        t.clips.some((c) => "assetId" in c && c.assetId === op.assetId),
+      );
+      if (user)
+        throw new OpError(
+          "in_use",
+          `Asset "${op.assetId}" is used on track "${user.name}". Remove those clips first.`,
+        );
+      delete doc.assets[op.assetId];
+      return;
+    }
+    case "track.add": {
+      if (doc.tracks.some((t) => t.id === op.track.id)) {
+        throw new OpError("duplicate_id", `Track id "${op.track.id}" already exists.`);
+      }
+      const track = copy(op.track);
+      for (const clip of track.clips) {
+        assertNewClipId(doc, clip.id);
+        assertFits(doc, track, clip);
+      }
+      assertNoOverlap(track);
+      doc.tracks.splice(op.index ?? doc.tracks.length, 0, track);
+      return;
+    }
+    case "track.update": {
+      const track = getTrack(doc, op.trackId);
+      const { role } = op.patch;
+      if (role && (role === "captions") !== (track.role === "captions") && track.clips.length) {
+        throw new OpError(
+          "invalid",
+          `Track "${track.name}" has clips, so it cannot switch to or from captions.`,
+        );
+      }
+      Object.assign(track, op.patch);
+      return;
+    }
+    case "track.move": {
+      const from = doc.tracks.indexOf(getTrack(doc, op.trackId));
+      const [track] = doc.tracks.splice(from, 1);
+      doc.tracks.splice(op.index, 0, track!);
+      return;
+    }
+    case "track.remove": {
+      const track = getTrack(doc, op.trackId);
+      assertUnlocked(track);
+      doc.tracks.splice(doc.tracks.indexOf(track), 1);
+      return;
+    }
+    case "clip.add": {
+      const track = getTrack(doc, op.trackId);
+      assertUnlocked(track);
+      assertNewClipId(doc, op.clip.id);
+      const clip = copy(op.clip);
+      assertFits(doc, track, clip);
+      if (op.ripple !== "none") {
+        insertGap(doc, clip.startMs, clip.durationMs, op.ripple === "track" ? track : undefined);
+      }
+      if (op.overwrite) carve(doc, track, clip.startMs, clipEnd(clip), new Set());
+      track.clips.push(clip);
+      assertNoOverlap(track);
+      return;
+    }
+    case "clip.update": {
+      const { clip, track } = getEditable(doc, op.clipId);
+      for (const key of ["id", "type"]) {
+        if (key in op.patch) throw new OpError("invalid", `A clip's ${key} cannot be changed.`);
+      }
+      const merged = copy(clip) as unknown as Record<string, unknown>;
+      mergePatch(merged, op.patch, "");
+      const parsed = Clip.safeParse(merged);
+      if (!parsed.success) throw new OpError("invalid", z.prettifyError(parsed.error));
+      assertFits(doc, track, parsed.data);
+      track.clips[track.clips.indexOf(clip)] = parsed.data;
+      assertNoOverlap(track);
+      return;
+    }
+    case "clip.move": {
+      const touched = new Set<Track>();
+      for (const move of op.moves) {
+        const { clip, track } = getEditable(doc, move.clipId);
+        const target = getTrack(doc, move.trackId);
+        assertUnlocked(target);
+        assertFits(doc, target, clip);
+        clip.startMs = move.startMs;
+        if (target !== track) {
+          track.clips.splice(track.clips.indexOf(clip), 1);
+          target.clips.push(clip);
+        }
+        touched.add(target);
+      }
+      if (op.overwrite) {
+        const moved = new Set(op.moves.map((m) => m.clipId));
+        for (const clipId of moved) {
+          const { clip, track } = getEditable(doc, clipId);
+          carve(doc, track, clip.startMs, clipEnd(clip), moved);
+        }
+      }
+      for (const track of touched) assertNoOverlap(track);
+      return;
+    }
+    case "clip.reorder": {
+      const { clip, track } = getEditable(doc, op.clipId);
+      let cursor = track.clips[0]!.startMs;
+      track.clips.splice(track.clips.indexOf(clip), 1);
+      track.clips.splice(op.index, 0, clip);
+      for (const c of track.clips) {
+        c.startMs = cursor;
+        cursor = clipEnd(c);
+      }
+      return;
+    }
+    case "clip.trim": {
+      const { clip, track } = getEditable(doc, op.clipId);
+      const end = clipEnd(clip);
+      const start = clip.startMs;
+      if (op.edge === "end" ? op.toMs <= start : op.toMs >= end) {
+        throw new OpError(
+          "invalid",
+          `Trimming the ${op.edge} of "${clip.id}" to ${op.toMs} ms leaves nothing; it runs ${start}-${end} ms.`,
+        );
+      }
+      const only = op.ripple === "track" ? track : undefined;
+      if (op.edge === "end") {
+        const change = op.toMs - end;
+        if (op.ripple === "all" && change < 0) {
+          deleteRange(doc, op.toMs, end);
+          return;
+        }
+        if (op.ripple !== "none" && change > 0) insertGap(doc, end, change, only);
+        shorten(clip, op.toMs - start);
+        if (op.ripple === "track" && change < 0) closeGap(track, op.toMs, end);
+      } else {
+        const cut = op.toMs - start;
+        if (isSourced(clip) && clip.inMs + cut * clip.speed < 0) {
+          throw new OpError(
+            "out_of_source",
+            `Clip "${clip.id}" can start at most ${Math.floor(clip.inMs / clip.speed)} ms earlier.`,
+          );
+        }
+        if (op.ripple === "all" && cut > 0) {
+          deleteRange(doc, start, op.toMs);
+          return;
+        }
+        if (op.ripple !== "none" && cut < 0) {
+          // Growing leftwards with ripple keeps the start and pushes everything after it.
+          insertGap(doc, end, -cut, only);
+          advance(clip, cut);
+        } else {
+          advance(clip, cut);
+          clip.startMs = op.toMs;
+          if (op.ripple === "track") {
+            clip.startMs = start;
+            closeGap(track, start + clip.durationMs, end);
+          }
+        }
+      }
+      if (!isUsable(clip))
+        throw new OpError(
+          "invalid",
+          `That trim removes every word of caption "${clip.id}". Remove the clip instead.`,
+        );
+      assertFits(doc, track, clip);
+      assertNoOverlap(track);
+      return;
+    }
+    case "clip.split": {
+      const { clip, track } = getEditable(doc, op.clipId);
+      assertNewClipId(doc, op.newClipId);
+      if (op.atMs <= clip.startMs || op.atMs >= clipEnd(clip)) {
+        throw new OpError(
+          "invalid",
+          `Split point ${op.atMs} ms is outside clip "${clip.id}" (${clip.startMs}-${clipEnd(clip)} ms).`,
+        );
+      }
+      const right = copy(clip);
+      right.id = op.newClipId;
+      cutFront(right, op.atMs - clip.startMs);
+      right.startMs = op.atMs;
+      shorten(clip, op.atMs - clip.startMs);
+      if (isSourced(clip)) clip.fadeOutMs = 0;
+      if (!isUsable(clip) || !isUsable(right)) {
+        throw new OpError("invalid", "A caption can only be split between two of its words.");
+      }
+      track.clips.splice(track.clips.indexOf(clip) + 1, 0, right);
+      return;
+    }
+    case "clip.duplicate": {
+      const { clip, track } = getEditable(doc, op.clipId);
+      assertNewClipId(doc, op.newClipId);
+      const target = op.trackId ? getTrack(doc, op.trackId) : track;
+      assertUnlocked(target);
+      const twin = copy(clip);
+      twin.id = op.newClipId;
+      twin.startMs = op.startMs ?? clipEnd(clip);
+      assertFits(doc, target, twin);
+      // With no explicit time, make room right after the original.
+      if (op.startMs === undefined && !isFree(target, twin.startMs, twin.durationMs)) {
+        insertGap(doc, twin.startMs, twin.durationMs, target);
+      }
+      target.clips.push(twin);
+      assertNoOverlap(target);
+      return;
+    }
+    case "clip.detachAudio": {
+      const { clip } = getEditable(doc, op.clipId);
+      assertNewClipId(doc, op.newClipId);
+      if (clip.type !== "video" || !doc.assets[clip.assetId]?.hasAudio) {
+        throw new OpError("invalid", `Clip "${clip.id}" has no sound to detach.`);
+      }
+      const target = getTrack(doc, op.trackId);
+      assertUnlocked(target);
+      const { name, startMs, durationMs, assetId, inMs, speed, gainDb, fadeInMs, fadeOutMs } = clip;
+      const audio = Clip.parse({
+        type: "audio",
+        id: op.newClipId,
+        name,
+        startMs,
+        durationMs,
+        assetId,
+        inMs,
+        speed,
+        gainDb,
+        fadeInMs,
+        fadeOutMs,
+      });
+      assertFits(doc, target, audio);
+      clip.muted = true;
+      target.clips.push(audio);
+      assertNoOverlap(target);
+      return;
+    }
+    case "clip.remove": {
+      const found = op.clipIds.map((clipId) => getEditable(doc, clipId));
+      // Latest first, so closing one gap does not move the next one to close.
+      found.sort((a, b) => b.clip.startMs - a.clip.startMs);
+      for (const { clip, track } of found) {
+        const [start, end] = [clip.startMs, clipEnd(clip)];
+        track.clips.splice(
+          track.clips.findIndex((c) => c.id === clip.id),
+          1,
+        );
+        if (op.ripple === "all") deleteRange(doc, start, end);
+        else if (op.ripple === "track") closeGap(track, start, end);
+      }
+      return;
+    }
+    case "range.delete": {
+      if (op.endMs <= op.startMs) throw new OpError("invalid", "endMs must be after startMs.");
+      deleteRange(doc, op.startMs, op.endMs);
+      return;
+    }
+    case "captions.set": {
+      const track = getTrack(doc, op.trackId);
+      assertUnlocked(track);
+      track.clips = [];
+      for (const clip of op.clips) {
+        assertNewClipId(doc, clip.id);
+        assertFits(doc, track, clip);
+        track.clips.push(copy(clip));
+      }
+      assertNoOverlap(track);
+      return;
+    }
+    case "markers.set": {
+      doc.markers = [...op.markers].sort((a, b) => a.atMs - b.atMs);
+      return;
+    }
+    case "doc.restore": {
+      Object.assign(doc, copy(op.doc));
+      return;
+    }
+  }
+}

@@ -1,0 +1,238 @@
+import { createWriteStream } from "node:fs";
+import { mkdir, rm, stat } from "node:fs/promises";
+import { join } from "node:path";
+import type { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import { type AssetKind, type AssetRef, newId } from "@picassio/core";
+import { and, desc, eq, ilike, inArray, isNull, sql } from "drizzle-orm";
+import type { Database } from "../db/client.ts";
+import { type AssetFiles, assets } from "../db/schema.ts";
+import type { Config } from "../env.ts";
+import { AppError, notFound } from "../errors.ts";
+import type { Events } from "../events.ts";
+import type { Jobs } from "../jobs/queue.ts";
+import type { Storage } from "../storage.ts";
+
+export type Asset = typeof assets.$inferSelect;
+
+/** Formats we accept. FFmpeg would open far more, including playlists that point elsewhere. */
+const TYPES: Record<string, AssetKind> = {
+  "video/mp4": "video",
+  "video/quicktime": "video",
+  "video/webm": "video",
+  "video/x-matroska": "video",
+  "image/jpeg": "image",
+  "image/png": "image",
+  "image/webp": "image",
+  "image/gif": "image",
+  "image/avif": "image",
+  "audio/mpeg": "audio",
+  "audio/mp4": "audio",
+  "audio/x-m4a": "audio",
+  "audio/aac": "audio",
+  "audio/wav": "audio",
+  "audio/x-wav": "audio",
+  "audio/ogg": "audio",
+  "audio/flac": "audio",
+  "audio/webm": "audio",
+};
+export const ACCEPTED_TYPES = Object.keys(TYPES);
+export const MAX_PART_BYTES = 16 * 1024 * 1024;
+
+export class Assets {
+  private readonly database: Database;
+  private readonly events: Events;
+  private readonly jobs: Jobs;
+  private readonly storage: Storage;
+  private readonly config: Config;
+
+  constructor(deps: {
+    database: Database;
+    events: Events;
+    jobs: Jobs;
+    storage: Storage;
+    config: Config;
+  }) {
+    this.database = deps.database;
+    this.events = deps.events;
+    this.jobs = deps.jobs;
+    this.storage = deps.storage;
+    this.config = deps.config;
+  }
+
+  private get db() {
+    return this.database.db;
+  }
+
+  /** What the editor and the project document need to know about an asset. */
+  static ref(asset: Asset): AssetRef {
+    const { id, kind, name, durationMs, width, height, hasAudio } = asset;
+    return { id, kind, name, durationMs, width, height, hasAudio };
+  }
+
+  async list(ownerId: string, filter: { projectId?: string; kind?: AssetKind; search?: string }) {
+    const pattern = filter.search && `%${filter.search.replace(/[\\%_]/g, "\\$&")}%`;
+    return this.db
+      .select()
+      .from(assets)
+      .where(
+        and(
+          eq(assets.ownerId, ownerId),
+          isNull(assets.deletedAt),
+          filter.projectId ? eq(assets.projectId, filter.projectId) : undefined,
+          filter.kind ? eq(assets.kind, filter.kind) : undefined,
+          pattern ? ilike(assets.name, pattern) : undefined,
+        ),
+      )
+      .orderBy(desc(assets.createdAt))
+      .limit(500);
+  }
+
+  async get(assetId: string, ownerId: string): Promise<Asset> {
+    const [asset] = await this.db
+      .select()
+      .from(assets)
+      .where(and(eq(assets.id, assetId), eq(assets.ownerId, ownerId), isNull(assets.deletedAt)));
+    if (!asset) throw notFound("Asset");
+    return asset;
+  }
+
+  async getMany(assetIds: string[], ownerId: string): Promise<Asset[]> {
+    if (!assetIds.length) return [];
+    return this.db
+      .select()
+      .from(assets)
+      .where(and(inArray(assets.id, assetIds), eq(assets.ownerId, ownerId)));
+  }
+
+  async usedBytes(ownerId: string): Promise<number> {
+    const [row] = await this.db
+      .select({ total: sql<number>`coalesce(sum(${assets.sizeBytes}), 0)`.mapWith(Number) })
+      .from(assets)
+      .where(eq(assets.ownerId, ownerId));
+    return row!.total;
+  }
+
+  uploadPath = (assetId: string) => join(this.config.DATA_DIR, "uploads", assetId);
+
+  async startUpload(
+    ownerId: string,
+    input: { name: string; mime: string; sizeBytes: number; projectId?: string | null },
+  ): Promise<Asset> {
+    const kind = TYPES[input.mime];
+    if (!kind) {
+      throw new AppError(
+        422,
+        "unsupported_type",
+        `Files of type ${input.mime || "unknown"} are not supported.`,
+      );
+    }
+    if (input.sizeBytes > this.config.MAX_UPLOAD_BYTES) {
+      const limit = Math.floor(this.config.MAX_UPLOAD_BYTES / 1024 ** 3);
+      throw new AppError(413, "too_large", `Files can be up to ${limit} GB.`);
+    }
+    await mkdir(join(this.config.DATA_DIR, "uploads"), { recursive: true });
+    return this.create({ ...input, ownerId, kind, status: "uploading", source: "upload" });
+  }
+
+  async create(values: Omit<typeof assets.$inferInsert, "id">): Promise<Asset> {
+    const [asset] = await this.db
+      .insert(assets)
+      .values({ id: newId("ast"), ...values })
+      .returning();
+    await this.announce(asset!);
+    return asset!;
+  }
+
+  // shortcut: parts pass through this server's disk, so the API and the media worker must share it.
+  // Switch to presigned multipart uploads when they run on different machines.
+  /** Bytes received so far. An interrupted upload continues from here. */
+  async received(asset: Asset): Promise<number> {
+    return stat(this.uploadPath(asset.id)).then(
+      (s) => s.size,
+      () => 0,
+    );
+  }
+
+  /** Appends one part. `offset` must be where the last one ended, so a repeated part is harmless. */
+  async appendPart(asset: Asset, offset: number, body: Readable): Promise<number> {
+    if (asset.status !== "uploading")
+      throw new AppError(409, "not_uploading", "This upload has already finished.");
+    const have = await this.received(asset);
+    if (offset > have) throw new AppError(409, "gap", `Expected offset ${have}.`);
+    let room = asset.sizeBytes - offset;
+    await pipeline(
+      body,
+      async function* (source: AsyncIterable<Buffer>) {
+        for await (const chunk of source) {
+          room -= chunk.length;
+          if (room < 0)
+            throw new AppError(413, "too_large", "More data arrived than the file's stated size.");
+          yield chunk;
+        }
+      },
+      createWriteStream(this.uploadPath(asset.id), { flags: have ? "r+" : "w", start: offset }),
+    );
+    return this.received(asset);
+  }
+
+  async finishUpload(asset: Asset): Promise<Asset> {
+    if (asset.status !== "uploading") return asset;
+    const have = await this.received(asset);
+    if (have !== asset.sizeBytes) {
+      throw new AppError(409, "incomplete", `Received ${have} of ${asset.sizeBytes} bytes.`);
+    }
+    return this.ingest(asset, this.uploadPath(asset.id));
+  }
+
+  /** Hands a local file to the media worker, which stores it and makes previews. */
+  async ingest(asset: Asset, path: string): Promise<Asset> {
+    const processing = await this.update(asset.id, { status: "processing", error: null });
+    await this.jobs.enqueue({
+      type: "asset.ingest",
+      ownerId: asset.ownerId,
+      projectId: asset.projectId,
+      payload: { assetId: asset.id, path },
+      priority: 10,
+    });
+    return processing;
+  }
+
+  async update(assetId: string, change: Partial<Asset>): Promise<Asset> {
+    const [asset] = await this.db
+      .update(assets)
+      .set(change)
+      .where(eq(assets.id, assetId))
+      .returning();
+    if (!asset) throw notFound("Asset");
+    await this.announce(asset);
+    return asset;
+  }
+
+  /** Hides the asset. Files stay, because projects and older versions may still use them. */
+  async remove(assetId: string, ownerId: string) {
+    const asset = await this.get(assetId, ownerId);
+    if (asset.status === "uploading") await rm(this.uploadPath(asset.id), { force: true });
+    await this.update(assetId, { deletedAt: new Date() });
+  }
+
+  fileKey(asset: Asset, file: keyof AssetFiles): string {
+    const key = asset.files[file];
+    if (!key) throw notFound("File");
+    return key;
+  }
+
+  open(key: string, range?: { start: number; end: number }) {
+    return this.storage.read(key, range);
+  }
+
+  private announce(asset: Asset) {
+    const { transcript, files, ...rest } = asset;
+    return this.events.publish({
+      ownerId: asset.ownerId,
+      projectId: asset.projectId,
+      type: "asset",
+      data: { ...rest, files: Object.keys(files), hasTranscript: transcript !== null },
+    });
+  }
+}

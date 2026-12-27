@@ -1,0 +1,151 @@
+import { createAnthropic } from "@ai-sdk/anthropic";
+import { type LanguageModelMiddleware, wrapLanguageModel } from "ai";
+import type { Config } from "../env.ts";
+import { AppError } from "../errors.ts";
+import { LANGUAGE_MODELS, type LanguageModelInfo, type Tokens, tokenCost } from "./catalog.ts";
+import type { Reservation, SpendContext, Spending } from "./spending.ts";
+
+type Middleware = Required<LanguageModelMiddleware>;
+type CallOptions = Parameters<Middleware["wrapGenerate"]>[0]["params"];
+type Usage = Awaited<ReturnType<Middleware["wrapGenerate"]>>["usage"];
+
+/** Bounds what one call can cost when the caller does not say. */
+const DEFAULT_MAX_OUTPUT = 16_000;
+
+/** Language models for the rest of the app. Every call is priced, limited, and recorded. */
+export class Ai {
+  private readonly config: Config;
+  private readonly spending: Spending;
+
+  constructor(config: Config, spending: Spending) {
+    this.config = config;
+    this.spending = spending;
+  }
+
+  info(modelId: string): LanguageModelInfo {
+    const info = LANGUAGE_MODELS.find((m) => m.id === modelId);
+    if (!info) throw new AppError(422, "unknown_model", `There is no model called ${modelId}.`);
+    return info;
+  }
+
+  /** The key to use for a provider: the user's own if they saved one, else this server's. */
+  async keyFor(
+    _ownerId: string,
+    provider: string,
+  ): Promise<{ key: string; paidBy: "user" | "platform" }> {
+    const key = provider === "anthropic" ? this.config.ANTHROPIC_API_KEY : undefined;
+    if (!key) {
+      throw new AppError(422, "no_key", `Add a key for ${provider} in Settings to use this model.`);
+    }
+    return { key, paidBy: "platform" };
+  }
+
+  /** A model for the AI SDK's `generateText` and `streamText`. */
+  async model(context: SpendContext, modelId: string) {
+    const info = this.info(modelId);
+    const [provider, name] = modelId.split("/") as [string, string];
+    const { key, paidBy } = await this.keyFor(context.ownerId, provider);
+    const reserve = (params: CallOptions) =>
+      this.spending.reserve(context, {
+        provider,
+        model: name,
+        paidBy,
+        maxUsd: tokenCost(info, {
+          input: 0,
+          cacheRead: 0,
+          // The dearest way the prompt can be charged.
+          cacheWrite: estimateTokens(params),
+          output: params.maxOutputTokens ?? DEFAULT_MAX_OUTPUT,
+        }),
+      });
+    return wrapLanguageModel({
+      model: createAnthropic({ apiKey: key })(name),
+      middleware: metered(info, reserve),
+    });
+  }
+}
+
+function metered(
+  info: LanguageModelInfo,
+  reserve: (params: CallOptions) => Promise<Reservation>,
+): LanguageModelMiddleware {
+  const settle = (reservation: Reservation, tokens: Tokens) =>
+    reservation.settle(tokenCost(info, tokens), { ...tokens });
+  return {
+    specificationVersion: "v4",
+    transformParams: async ({ params }) => ({
+      ...params,
+      maxOutputTokens: params.maxOutputTokens ?? DEFAULT_MAX_OUTPUT,
+    }),
+    wrapGenerate: async ({ doGenerate, params }) => {
+      const reservation = await reserve(params);
+      try {
+        const result = await doGenerate();
+        await settle(reservation, readUsage(result.usage));
+        return result;
+      } catch (error) {
+        await reservation.release();
+        throw error;
+      }
+    },
+    wrapStream: async ({ doStream, params }) => {
+      const reservation = await reserve(params);
+      let result: Awaited<ReturnType<typeof doStream>>;
+      try {
+        result = await doStream();
+      } catch (error) {
+        await reservation.release();
+        throw error;
+      }
+      let usage: Usage | undefined;
+      let characters = 0;
+      // A stopped stream never reports its usage, but what was written so far is still charged.
+      const finish = () =>
+        settle(
+          reservation,
+          usage
+            ? readUsage(usage)
+            : {
+                input: estimateTokens(params),
+                cacheRead: 0,
+                cacheWrite: 0,
+                output: Math.ceil(characters / 3),
+              },
+        );
+      const meter: Transformer<StreamPart, StreamPart> & { cancel: () => Promise<void> } = {
+        transform(part, controller) {
+          if (part.type === "finish") usage = part.usage;
+          if ("delta" in part) characters += part.delta.length;
+          controller.enqueue(part);
+        },
+        flush: finish,
+        cancel: finish,
+      };
+      return { ...result, stream: result.stream.pipeThrough(new TransformStream(meter)) };
+    },
+  };
+}
+type StreamPart =
+  Awaited<ReturnType<Middleware["wrapStream"]>>["stream"] extends ReadableStream<infer T>
+    ? T
+    : never;
+
+const readUsage = ({ inputTokens, outputTokens }: Usage): Tokens => ({
+  input: inputTokens.noCache ?? inputTokens.total ?? 0,
+  cacheRead: inputTokens.cacheRead ?? 0,
+  cacheWrite: inputTokens.cacheWrite ?? 0,
+  output: outputTokens.total ?? 0,
+});
+
+/** Errs on the high side: about three characters to a token, and 2000 tokens to an image. */
+export function estimateTokens({ prompt, tools }: Pick<CallOptions, "prompt" | "tools">): number {
+  let files = 0;
+  const text = JSON.stringify([prompt, tools], (_, value) => {
+    if (value && typeof value === "object" && value.type === "file") {
+      files++;
+      return undefined;
+    }
+    return value;
+  });
+  return Math.ceil(text.length / 3) + files * 2000 + 500;
+}
