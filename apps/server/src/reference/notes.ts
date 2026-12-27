@@ -96,6 +96,7 @@ const AssetDetails = Asset.extend({
 const Upload = z.strictObject({ asset: Asset, partBytes: z.int() });
 const Received = z.strictObject({ received: z.int().describe("Bytes received so far.") });
 const UploadState = Received.extend({ partBytes: z.int().describe("The largest part to send.") });
+const PartHashes = UploadState.extend({ hashes: z.array(z.string()) });
 const Job = z.strictObject({
   id: z.string(),
   type: z.string(),
@@ -255,6 +256,12 @@ export const NOTES: Record<string, Note> = {
     title: "See how much has arrived",
     about: "Continue an interrupted upload from here.",
     answer: UploadState,
+  },
+  "GET /assets/:id/upload/hashes": {
+    title: "Check the parts that arrived",
+    about:
+      "A SHA-256 for each part of partBytes received so far, to see that you continue with the same file.",
+    answer: PartHashes,
   },
   "PUT /assets/:id/upload": {
     title: "Send a part",
