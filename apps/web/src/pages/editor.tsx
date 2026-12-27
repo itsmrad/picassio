@@ -98,12 +98,8 @@ function Workspace() {
   const wide = useWide();
   useNotices();
   useRetryAfterSignIn();
-  const name = useEditor((s) => s.name);
   return (
-    <main className="flex h-full flex-col gap-px">
-      <h1 className="sr-only">{name}</h1>
-      {wide ? <WideLayout /> : <NarrowLayout />}
-    </main>
+    <div className="flex h-full flex-col gap-px">{wide ? <WideLayout /> : <NarrowLayout />}</div>
   );
 }
 
@@ -180,7 +176,7 @@ function WideLayout() {
           { label: "Reset layout", onSelect: reset },
         ]}
       />
-      <Group className="min-h-0 flex-1">
+      <Group role="main" className="min-h-0 flex-1">
         <Panel
           id="chat"
           panelRef={chat}
@@ -249,16 +245,24 @@ function WideLayout() {
   );
 }
 
-/** On a phone: watch, and ask for changes in chat. */
+/**
+ * On a phone the preview stays, and every other panel is a tab below it. A wider window is most
+ * often a computer zoomed in to 200%, so it scrolls and has the timeline as well.
+ */
 const NarrowLayout = () => (
   <>
     <TopBar />
-    <Region name="Preview" className="h-[45%] shrink-0 bg-bg-0">
-      <Preview />
-    </Region>
-    <Region name="Chat" className="flex-1 bg-bg-1">
-      <ChatPanel />
-    </Region>
+    <main className="flex min-h-0 flex-1 flex-col gap-px sm:overflow-y-auto">
+      <Region name="Preview" className="h-[40%] shrink-0 bg-bg-0 sm:h-60">
+        <Preview />
+      </Region>
+      <Region name="Timeline" className="h-72 shrink-0 bg-bg-1 max-sm:hidden">
+        <Timeline />
+      </Region>
+      <Region name="Side panel" className="flex-1 bg-bg-1 sm:h-96 sm:flex-none sm:shrink-0">
+        <Dock chat={<ChatPanel />} />
+      </Region>
+    </main>
   </>
 );
 

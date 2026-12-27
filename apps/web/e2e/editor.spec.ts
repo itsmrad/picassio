@@ -1,4 +1,4 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import { addTitle, newProject, renameTo, savedTitles, signUp, titles } from "./helpers.ts";
 
 const widthOf = (page: Page, panel: string) =>
@@ -58,6 +58,62 @@ test("the sample opens with something to play", async ({ page }) => {
   expect(await savedTitles(page)).toHaveLength(4);
 });
 
+/** Names and sizes of the visible controls that a finger would miss. Fails when it finds no control. */
+async function tooSmall(area: Locator) {
+  const controls = area
+    .locator("button, input:not([type=file]), textarea")
+    .filter({ visible: true });
+  await expect(controls.first()).toBeVisible();
+  return controls.evaluateAll((all) =>
+    all.flatMap((control) => {
+      // A small mark can have a larger, invisible part around it that takes the press.
+      const around = getComputedStyle(control, "::after");
+      // A number is chosen by a press anywhere on its field, also on its unit.
+      const isNumber = control.getAttribute("role") === "spinbutton";
+      const box = (isNumber ? control.parentElement! : control).getBoundingClientRect();
+      const width = Math.max(box.width, Number.parseFloat(around.width) || 0);
+      const height = Math.max(box.height, Number.parseFloat(around.height) || 0);
+      // Less than a pixel can be lost to rounding.
+      if (Math.min(width, height) > 43) return [];
+      const name = control.getAttribute("aria-label") ?? control.textContent;
+      return [`${name}: ${Math.round(width)} by ${Math.round(height)}`];
+    }),
+  );
+}
+
+test("on a phone every panel is one tap away, and buttons fit a finger", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signUp(page);
+  await newProject(page);
+  const open = (name: string) => page.getByRole("tab", { name, exact: true }).click();
+  const check = async (name: string) => {
+    expect(await tooSmall(page.getByRole("main")), name).toEqual([]);
+    await expect(page.getByRole("region", { name: "Preview" })).toBeInViewport({ ratio: 1 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  };
+
+  await open("Library");
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Upload", exact: true }).click();
+  await chooser;
+  await check("Library");
+  await open("Chat");
+  await check("Chat");
+  await open("Captions");
+  await check("Captions");
+  await open("Inspect");
+  await check("Inspect, nothing selected");
+  await open("Graphics");
+  await check("Graphics");
+  await page.getByRole("button", { name: "Add Title" }).click();
+  await expect(page.getByRole("tab", { name: "Inspect" })).toHaveAttribute("aria-selected", "true");
+  await check("Inspect, a graphic");
+
+  // A wider window has the timeline too.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(page.getByRole("grid", { name: "Tracks" })).toBeVisible();
+});
+
 test("on a phone the offline warning can be read, and buttons fit a finger", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await signUp(page);
@@ -67,10 +123,7 @@ test("on a phone the offline warning can be read, and buttons fit a finger", asy
   const text = page.getByText("Not saved. No connection, keep this tab open.");
   await expect(text).toBeVisible();
   expect(await text.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
-  for (const button of await page.getByRole("banner").getByRole("button").all()) {
-    const box = (await button.boundingBox())!;
-    expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
-  }
+  expect(await tooSmall(page.getByRole("banner"))).toEqual([]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
 });
 

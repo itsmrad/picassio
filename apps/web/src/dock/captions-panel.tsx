@@ -182,7 +182,7 @@ export function CaptionsPanel() {
           <button
             type="button"
             aria-label="More for captions"
-            className="grid size-6 place-items-center rounded-control text-text-2 hover:bg-bg-3 hover:text-text-1"
+            className="grid size-6 max-md:size-11 place-items-center rounded-control text-text-2 hover:bg-bg-3 hover:text-text-1"
           >
             <Ellipsis className="size-4" />
           </button>

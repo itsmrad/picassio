@@ -49,7 +49,7 @@ export function Slider(props: Props) {
       onPointerCancel={endDrag}
       onValueCommit={([next]) => onChange(next!)}
       className={cx(
-        "relative flex h-6 w-full touch-none select-none items-center data-disabled:opacity-45",
+        "relative flex h-6 max-md:h-11 w-full touch-none select-none items-center data-disabled:opacity-45",
         props.className,
       )}
     >

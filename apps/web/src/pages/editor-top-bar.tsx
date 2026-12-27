@@ -15,6 +15,7 @@ import { useLeave } from "./use-leave.ts";
 export function TopBar({ view = [] }: { view?: MenuEntry[] }) {
   const leave = useLeave();
   const theme = useTheme((s) => s.theme);
+  const name = useEditor((s) => s.name);
   const undo = useEditor((s) => s.undo);
   const redo = useEditor((s) => s.redo);
   useShortcut("mod+z", "Undo", () => void undo());
@@ -22,6 +23,7 @@ export function TopBar({ view = [] }: { view?: MenuEntry[] }) {
 
   return (
     <header className="flex min-h-11 shrink-0 flex-wrap items-center gap-1 bg-bg-1 pr-3 pl-2 max-md:gap-0 max-md:px-0">
+      <h1 className="sr-only">{name}</h1>
       <IconButton label="All projects" onClick={() => leave()}>
         <ChevronLeft />
       </IconButton>

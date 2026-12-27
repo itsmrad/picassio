@@ -146,7 +146,7 @@ function ReadyCard({ asset, uses }: { asset: Asset; uses: number }) {
           <button
             type="button"
             aria-label={`More for ${asset.name}`}
-            className="grid size-6 shrink-0 place-items-center rounded-control text-text-2 hover:bg-bg-3 hover:text-text-1"
+            className="grid size-6 max-md:size-11 shrink-0 place-items-center rounded-control text-text-2 hover:bg-bg-3 hover:text-text-1"
           >
             <Ellipsis className="size-3.5" />
           </button>

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { useEditor } from "../editor/store.ts";
 import { Tabs } from "../ui/tabs.tsx";
 import { CaptionsPanel } from "./captions-panel.tsx";
@@ -6,15 +6,18 @@ import { Graphics } from "./graphics.tsx";
 import { Inspector } from "./inspector.tsx";
 import { Library, useLibrary } from "./library.tsx";
 
-const TABS = ["inspect", "library", "captions", "graphics"] as const;
+const TABS = ["chat", "inspect", "library", "captions", "graphics"] as const;
 type Tab = (typeof TABS)[number];
 const KEY = "picassio.dock";
 
-/** The panel on the right. Selecting a clip never switches tabs. */
-export function Dock() {
+/**
+ * The panel on the right. Selecting a clip never switches tabs. On a phone there is no room beside
+ * it, so the chat is its first tab.
+ */
+export function Dock({ chat }: { chat?: ReactNode }) {
   useLibrary(useEditor((s) => s.projectId));
   const [tab, setTab] = useState<Tab>(
-    () => TABS.find((t) => t === localStorage.getItem(KEY)) ?? "library",
+    () => TABS.find((t) => t === localStorage.getItem(KEY) && (chat || t !== "chat")) ?? "library",
   );
   const open = (next: Tab) => {
     localStorage.setItem(KEY, next);
@@ -26,6 +29,7 @@ export function Dock() {
       value={tab}
       onChange={open}
       tabs={[
+        ...(chat ? [{ value: "chat" as const, label: "Chat", content: chat }] : []),
         { value: "inspect", label: "Inspect", content: <Inspector /> },
         { value: "library", label: "Library", content: <Library /> },
         { value: "captions", label: "Captions", content: <CaptionsPanel /> },

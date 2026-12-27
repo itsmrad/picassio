@@ -19,12 +19,15 @@ export function Tabs<T extends string>({ value, onChange, tabs, label, className
       onValueChange={(v) => onChange(v as T)}
       className={cx("flex h-full min-h-0 flex-col", className)}
     >
-      <Radix.List aria-label={label} className="flex h-9 shrink-0 gap-1 px-2">
+      <Radix.List
+        aria-label={label}
+        className="flex h-9 shrink-0 gap-1 overflow-x-auto px-2 max-md:h-11 max-md:gap-0"
+      >
         {tabs.map((tab) => (
           <Radix.Trigger
             key={tab.value}
             value={tab.value}
-            className="relative select-none px-2 font-medium text-text-2 -outline-offset-2 hover:text-text-1 data-[state=active]:text-text-1 data-[state=active]:after:absolute data-[state=active]:after:inset-x-2 data-[state=active]:after:bottom-1 data-[state=active]:after:h-0.5 data-[state=active]:after:bg-text-1"
+            className="relative shrink-0 select-none px-2 font-medium max-md:min-w-11 text-text-2 -outline-offset-2 hover:text-text-1 data-[state=active]:text-text-1 data-[state=active]:after:absolute data-[state=active]:after:inset-x-2 data-[state=active]:after:bottom-1 data-[state=active]:after:h-0.5 data-[state=active]:after:bg-text-1"
           >
             {tab.label}
           </Radix.Trigger>

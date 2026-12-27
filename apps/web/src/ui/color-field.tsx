@@ -47,7 +47,7 @@ export function ColorField({ value, onChange, onDrag, label, disabled, id, class
   return (
     <div
       className={cx(
-        "flex h-6 min-w-0 items-center gap-1.5 pr-1.75 pl-1 text-sm focus-within:outline-2 focus-within:outline-focus",
+        "flex h-6 max-md:h-11 min-w-0 items-center gap-1.5 pr-1.75 pl-1 text-sm focus-within:outline-2 focus-within:outline-focus",
         field,
         disabled && "opacity-45",
         className,
@@ -66,7 +66,7 @@ export function ColorField({ value, onChange, onDrag, label, disabled, id, class
           setPicked(next);
           onDrag?.(next);
         }}
-        className="size-4 shrink-0 appearance-none overflow-hidden rounded-clip border border-line-control bg-transparent p-0 [&::-moz-color-swatch]:border-0 [&::-webkit-color-swatch-wrapper]:p-0 [&::-webkit-color-swatch]:border-0"
+        className="size-4 max-md:-ml-1 max-md:size-11 shrink-0 appearance-none overflow-hidden rounded-clip border border-line-control bg-transparent p-0 [&::-moz-color-swatch]:border-0 [&::-webkit-color-swatch-wrapper]:p-0 [&::-webkit-color-swatch]:border-0"
       />
       <input
         id={id}
@@ -82,7 +82,7 @@ export function ColorField({ value, onChange, onDrag, label, disabled, id, class
           if (event.key === "Enter") finish();
           if (event.key === "Escape") setTyped(null);
         }}
-        className="w-full min-w-0 bg-transparent outline-none placeholder:text-text-3"
+        className="h-full w-full min-w-0 bg-transparent outline-none placeholder:text-text-3"
       />
     </div>
   );
