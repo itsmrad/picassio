@@ -1,7 +1,7 @@
 import { mix } from "./color.ts";
 import { EASE, lerp } from "./ease.ts";
 import type { Box, Stage } from "./stage.ts";
-import { text } from "./text.ts";
+import { layout, type TextOptions, text } from "./text.ts";
 
 /** How a value is written. */
 export interface Unit {
@@ -47,9 +47,9 @@ function format(value: number, digits: number, short = false, padded = !short): 
 
 /**
  * One way of writing for all the values that are seen together, so they line up and never flicker.
- * Values that differ never read the same.
+ * Values that differ never read the same. A `steady` one keeps the zeros it counted with, as in $10.0B.
  */
-export function writer(unit: Unit, values: number[]): (value: number) => string {
+export function writer(unit: Unit, values: number[], steady = false): (value: number) => string {
   const short = unit.decimals === undefined && Math.max(...values.map(Math.abs)) >= 1e7;
   const exact = new Set(values);
   let digits = short ? 3 : (unit.decimals ?? Math.max(0, ...values.map(decimalsIn)));
@@ -57,7 +57,7 @@ export function writer(unit: Unit, values: number[]): (value: number) => string 
     digits++;
   return (value) => {
     // While a short figure counts, its zeros stay, or it would jump from side to side.
-    const written = format(value, digits, short, !short || !exact.has(value));
+    const written = format(value, digits, short, steady || !short || !exact.has(value));
     const minus = written.startsWith("-") ? "-" : "";
     return `${minus}${unit.prefix ?? ""}${written.slice(minus.length)}${unit.suffix ?? ""}`;
   };
@@ -75,6 +75,10 @@ export function ticks(low: number, high: number, count = 3): number[] {
     Number(((first + i) * step).toPrecision(12)),
   );
 }
+
+/** The largest size at which every text fits its own box, so that texts of one kind look alike. */
+export const sameSize = (s: Stage, texts: [string, Box][], options: TextOptions): number =>
+  Math.min(...texts.map(([value, box]) => layout(s, value, box, options).size)) / s.u;
 
 /** Colours for the parts of a whole: the accent leads and the rest step back. */
 export function partColors(s: Stage, count: number): string[] {
@@ -126,5 +130,8 @@ export function figureAt(ms: number, stops: Stop[]): { value: number; stop?: num
   const { value, fromMs, untilMs } = stops[i]!;
   if (ms >= untilMs) return { value, stop: i };
   const from = stops[i - 1]?.value ?? 0;
-  return { value: lerp(from, value, EASE.inOut((ms - fromMs) / (untilMs - fromMs))) };
+  const between = lerp(from, value, EASE.inOut((ms - fromMs) / (untilMs - fromMs)));
+  // On the way from nothing the first steps are too small to write.
+  const least = Math.max(Math.abs(from), Math.abs(value)) / 1000;
+  return { value: Math.abs(between) < least ? 0 : between };
 }

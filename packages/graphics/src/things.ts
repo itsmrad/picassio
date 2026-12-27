@@ -1,4 +1,4 @@
-import { isDark, mix } from "./color.ts";
+import { contrast, isDark, mix } from "./color.ts";
 import { goldOf, type Land, ring, shadow, solid } from "./scenery.ts";
 import { circle, curvePoints, type Point, trace } from "./shapes.ts";
 import type { Stage } from "./stage.ts";
@@ -9,7 +9,9 @@ interface Thing {
   rolls?: boolean;
   /** Goes through the air, this many of its sizes above the ground. */
   flies?: number;
-  /** How far it reaches back, when that is more than 2. */
+  /** Free air between it and the ground, in the same measure. */
+  clear?: number;
+  /** How far it reaches back. 1.1 for what rolls and 2 for the others, unless given. */
   tail?: number;
   /** Smaller than the others, when it is long. */
   size?: number;
@@ -112,8 +114,10 @@ const things = {
     rolls: true,
     draw(s, land, r, turn) {
       const { ctx, colors } = s;
+      // On pale paper a pale part would look like a hole.
+      const pale = contrast(land.light, land.sky) < 1.3 ? colors.accent2 : land.light;
       turned(s, turn, () => {
-        solid(s, ring(0, 0, r, r, 40), land.light, land);
+        solid(s, ring(0, 0, r, r, 40), pale, land);
         ctx.fillStyle = colors.accent;
         for (let i = 0; i < 3; i++) {
           const a = (i / 3) * Math.PI * 2;
@@ -122,7 +126,7 @@ const things = {
           ctx.arc(0, 0, r * 0.97, a, a + Math.PI / 3);
           ctx.fill();
         }
-        ctx.fillStyle = land.light;
+        ctx.fillStyle = pale;
         circle(ctx, 0, 0, r * 0.16);
         ctx.fill();
       });
@@ -286,7 +290,10 @@ const things = {
     },
   },
   plane: {
-    flies: 2.1,
+    flies: 2.55,
+    size: 0.9,
+    clear: 1.15,
+    tail: 1.95,
     draw(s, land, r) {
       const { colors, ctx } = s;
       const far: [number, number][] = [
@@ -334,6 +341,7 @@ const things = {
   },
   balloon: {
     flies: 2.2,
+    tail: 1.15,
     draw(s, land, r) {
       const { colors, ctx } = s;
       const skin = [
