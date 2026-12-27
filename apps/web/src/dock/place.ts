@@ -10,6 +10,7 @@ import {
   Track,
   type TrackRole,
 } from "@picassio/core";
+import { reach } from "./clip-edits.ts";
 
 const PICTURE_MS = 4000;
 /** Sounds up to this long are usually effects; longer ones are music. */
@@ -17,10 +18,69 @@ const EFFECT_MS = 10_000;
 
 export const withoutEnding = (name: string) => name.replace(/\.[a-z0-9]{2,4}$/i, "") || name;
 
+const TRACK_NAMES: Record<TrackRole, string> = {
+  main: "Main",
+  overlay: "Overlay",
+  captions: "Captions",
+  voice: "Voice",
+  music: "Music",
+  sfx: "Effects",
+};
+
+type Unplaced<C> = C extends unknown ? Omit<C, "id" | "startMs"> : never;
+
 /**
- * Edits that put an asset on the timeline. Video and pictures go into the main track at the cut
- * nearest to `atMs`, and what follows makes room. Sound goes to the first free place from `atMs`.
+ * Edits that put a clip on the timeline. In the main track it goes to the cut nearest to `atMs`, and
+ * what follows makes room. An overlay starts exactly at `atMs`, on a new track if others are taken.
+ * Sound goes to the first free place from `atMs`.
  */
+export function placeClip(
+  doc: ProjectDoc,
+  unplaced: Unplaced<ClipInput>,
+  role: TrackRole,
+  atMs: number,
+): { ops: OpInput[]; clipId: string } {
+  const ops: OpInput[] = [];
+  const { durationMs } = unplaced;
+  const from = snapToFrame(atMs, doc.canvas);
+  const visual = role === "main" || role === "overlay";
+
+  // A locked main track is refused with a message. There is never a second one.
+  let track = doc.tracks.find(
+    (t) =>
+      t.role === role &&
+      (role === "main" || !t.locked) &&
+      (role !== "overlay" || nextFreeStart(t, from, durationMs) === from),
+  );
+  if (!track) {
+    track = Track.parse({
+      id: newId("trk"),
+      kind: visual ? "visual" : "audio",
+      role,
+      name: TRACK_NAMES[role],
+    });
+    // Over other pictures, under captions.
+    const top = doc.tracks.findLastIndex((t) => t.kind === "visual" && t.role !== "captions");
+    ops.push({ type: "track.add", track, ...(role === "overlay" && { index: top + 1 }) });
+  }
+
+  const clipId = newId("clip");
+  const add = (startMs: number, ripple: "none" | "track" | "all") => {
+    const clip = { ...unplaced, id: clipId, startMs } as ClipInput;
+    ops.push({ type: "clip.add", trackId: track.id, clip, ripple });
+  };
+  if (role === "main") {
+    const end = track.clips.length ? clipEnd(track.clips.at(-1)!) : 0;
+    const cuts = [...track.clips.map((c) => c.startMs), end];
+    const cut = cuts.reduce((a, b) => (Math.abs(b - atMs) < Math.abs(a - atMs) ? b : a));
+    add(cut, cut === end ? "none" : reach(doc, track));
+  } else {
+    add(nextFreeStart(track, from, durationMs), "none");
+  }
+  return { ops, clipId };
+}
+
+/** Edits that put an asset on the timeline. */
 export function placeAsset(
   doc: ProjectDoc,
   asset: AssetRef,
@@ -31,37 +91,10 @@ export function placeAsset(
       ? "sfx"
       : "music",
 ): { ops: OpInput[]; clipId: string } {
-  const ops: OpInput[] = [];
-  if (!doc.assets[asset.id]) ops.push({ type: "asset.add", asset });
-
-  // A locked main track is refused with a message. There is never a second one.
-  let track = doc.tracks.find((t) => t.role === role && (role === "main" || !t.locked));
-  if (!track) {
-    const names = { main: "Main", voice: "Voice", music: "Music", sfx: "Effects" };
-    track = Track.parse({
-      id: newId("trk"),
-      kind: asset.kind === "audio" ? "audio" : "visual",
-      role,
-      name: names[role as keyof typeof names] ?? "Overlay",
-    });
-    ops.push({ type: "track.add", track });
-  }
-
-  const clipId = newId("clip");
   const durationMs = Math.max(1, asset.durationMs ?? PICTURE_MS);
-  const base = { id: clipId, name: withoutEnding(asset.name), assetId: asset.id, durationMs };
-  const add = (startMs: number, ripple: "none" | "all") => {
-    const clip = { ...base, type: asset.kind, startMs } as ClipInput;
-    ops.push({ type: "clip.add", trackId: track.id, clip, ripple });
-  };
-
-  if (asset.kind === "audio") {
-    add(nextFreeStart(track, snapToFrame(atMs, doc.canvas), durationMs), "none");
-  } else {
-    const end = track.clips.length ? clipEnd(track.clips.at(-1)!) : 0;
-    const cuts = [...track.clips.map((c) => c.startMs), end];
-    const cut = cuts.reduce((a, b) => (Math.abs(b - atMs) < Math.abs(a - atMs) ? b : a));
-    add(cut, cut === end ? "none" : "all");
-  }
+  const name = withoutEnding(asset.name);
+  const clip = { type: asset.kind, name, assetId: asset.id, durationMs };
+  const { ops, clipId } = placeClip(doc, clip, role, atMs);
+  if (!doc.assets[asset.id]) ops.unshift({ type: "asset.add", asset });
   return { ops, clipId };
 }
