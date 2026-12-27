@@ -25,12 +25,13 @@ export interface Grant {
 export const NewKey = z.object({
   name: z.string().trim().min(1).max(100),
   scopes: z.array(Scope).min(1),
-  projectId: z.string().nullish(),
+  projectId: z.string().min(1).nullish(),
   expiresAt: z.iso.datetime({ offset: true }).nullish(),
   /** Most the key may spend in a calendar month (UTC). Without it, only the account's limits apply. */
-  monthlyLimitUsd: z.number().min(0).max(100_000).nullish(),
+  monthlyLimitUsd: z.number().min(0).max(100_000).multipleOf(0.01).nullish(),
 });
 
+const MAX_IDS = 5000;
 const PREFIX = "pcs_live_";
 const hash = (key: string) => createHash("sha256").update(key).digest("hex");
 
@@ -184,14 +185,18 @@ export class Access {
   }
 
   /** Ids of the known kinds anywhere in a request body, as values or as names of fields. */
-  idsIn(value: unknown, found = new Set<string>()): Set<string> {
-    if (typeof value === "string") {
-      const id = value.trim();
-      if (id.length < 65 && this.kinds.has(kindOf(id))) found.add(id);
-    } else if (value && typeof value === "object") {
-      for (const [name, inner] of Object.entries(value)) {
-        this.idsIn(name, found);
-        this.idsIn(inner, found);
+  idsIn(body: unknown): Set<string> {
+    const found = new Set<string>();
+    const rest = [body];
+    while (rest.length) {
+      const value = rest.pop();
+      if (typeof value === "string") {
+        if (value.length <= 64 && this.kinds.has(kindOf(value.trim()))) found.add(value.trim());
+      } else if (value && typeof value === "object") {
+        for (const [name, inner] of Object.entries(value)) rest.push(name, inner);
+      }
+      if (found.size > MAX_IDS) {
+        throw new AppError(413, "too_many_ids", `Name up to ${MAX_IDS} things in one request.`);
       }
     }
     return found;

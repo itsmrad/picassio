@@ -108,6 +108,9 @@ async function checkKey(tx: Tx, keyId: string, maxUsd: number) {
   if (!key || key.revokedAt) {
     throw new AppError(403, "invalid_key", "The API key behind this work was revoked.");
   }
+  if (key.expiresAt && key.expiresAt <= new Date()) {
+    throw new AppError(403, "expired_key", "The API key behind this work has expired.");
+  }
   if (!key.scopes.includes("generate")) {
     throw new AppError(403, "missing_scope", 'This API key needs the "generate" scope.');
   }

@@ -5,7 +5,8 @@ import { csrf } from "hono/csrf";
 import { HTTPException } from "hono/http-exception";
 import { requestId } from "hono/request-id";
 import { secureHeaders } from "hono/secure-headers";
-import { requireScope, signIn, usesKey } from "./access/scope.ts";
+import { CLIENT_ADDRESS, clientAddress } from "./access/address.ts";
+import { isUpload, requireScope, signIn, usesKey } from "./access/scope.ts";
 import type { Scope } from "./access/service.ts";
 import { AppError } from "./errors.ts";
 import { referencePage } from "./reference/page.ts";
@@ -59,7 +60,11 @@ export function createApp(services: Services) {
     await database.db.execute(sql`select 1`);
     return c.json({ ok: true });
   });
-  app.on(["GET", "POST"], "/api/auth/*", (c) => auth.handler(c.req.raw));
+  const addressOf = clientAddress(config.TRUSTED_PROXY);
+  app.on(["GET", "POST"], "/api/auth/*", (c) => {
+    c.req.raw.headers.set(CLIENT_ADDRESS, addressOf(c));
+    return auth.handler(c.req.raw);
+  });
 
   let reference: { spec: string; page: string } | undefined;
   const describe = () => {
@@ -88,7 +93,7 @@ export function createApp(services: Services) {
     .use(signIn(services))
     // Uploads have their own limit; everything else is small JSON.
     .use(async (c, next) =>
-      c.req.path.endsWith("/upload") ? next() : bodyLimit({ maxSize: 10 * 1024 * 1024 })(c, next),
+      isUpload(c) ? next() : bodyLimit({ maxSize: 10 * 1024 * 1024 })(c, next),
     )
     .route("/projects", projectRoutes(services))
     .route("/assets", assetRoutes(services))
