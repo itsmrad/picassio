@@ -8,7 +8,7 @@ import { newProject, signUp } from "./helpers.ts";
 import { media, upload } from "./setup.ts";
 
 /** Steps whose part of the app is on main. Turn each on when its pull request is merged. */
-const HAS = { preview: false, chat: false, export: false };
+const HAS = { preview: false, chat: true, export: false };
 
 const FFPROBE = process.env.FFPROBE_PATH ?? join(homedir(), ".cache/picassio/bin/ffprobe");
 const SUBTITLES = "1\n00:00:00,500 --> 00:00:03,000\nHello from the beach\n";
