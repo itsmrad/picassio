@@ -29,12 +29,16 @@ function openEditorEarly(): Plugin {
         const chunks = Object.values(bundle).filter((file) => file.type === "chunk");
         const editor = chunks.find((chunk) => chunk.facadeModuleId?.endsWith("/pages/editor.tsx"));
         if (!editor) throw new Error("The build has no file of its own for the editor.");
-        const files = [editor.fileName, ...editor.imports].filter(
-          (name) => !chunks.some((chunk) => chunk.isEntry && chunk.fileName === name),
-        );
+        const files = [
+          editor.fileName,
+          ...editor.imports.filter((name) => !chunks.some((c) => c.isEntry && c.fileName === name)),
+          ...(editor.viteMetadata?.importedCss ?? []),
+        ].map((name) => `/${name}`);
         const script = `if (location.pathname.startsWith("/project/"))
-  for (const href of ${JSON.stringify(files.map((name) => `/${name}`))})
-    document.head.append(Object.assign(document.createElement("link"), { rel: "modulepreload", href }));`;
+  for (const href of ${JSON.stringify(files)}) {
+    const kind = href.endsWith(".css") ? { rel: "preload", as: "style" } : { rel: "modulepreload" };
+    document.head.append(Object.assign(document.createElement("link"), { ...kind, crossOrigin: "", href }));
+  }`;
         return [{ tag: "script", children: script, injectTo: "head" }];
       },
     },

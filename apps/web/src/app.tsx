@@ -1,5 +1,5 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { lazy, Suspense, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Redirect, Route, Switch } from "wouter";
 import { useUnsaved } from "./editor/unsaved.ts";
 import { auth } from "./lib/api.ts";
@@ -13,7 +13,8 @@ import { Shortcuts } from "./ui/shortcut-list.tsx";
 import { Toasts } from "./ui/toast.tsx";
 import { TooltipProvider } from "./ui/tooltip.tsx";
 
-const EditorPage = lazy(() => import("./pages/editor.tsx"));
+const loadEditor = () => import("./pages/editor.tsx");
+const EditorPage = lazy(loadEditor);
 
 export function App() {
   return (
@@ -67,6 +68,8 @@ function useSession() {
 
 function SignedIn() {
   const [queries] = useState(createQueries);
+  // From the start page, so that a project opens at once.
+  useEffect(() => void loadEditor().catch(() => {}), []);
   return (
     <QueryClientProvider client={queries}>
       <Switch>
