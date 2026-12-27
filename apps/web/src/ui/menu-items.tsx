@@ -1,6 +1,6 @@
 import { Check, ChevronRight } from "lucide-react";
 import type { ContextMenu, DropdownMenu } from "radix-ui";
-import type { ReactNode } from "react";
+import { type ReactNode, useRef } from "react";
 import { cx, floating } from "./cx.ts";
 import { showShortcut } from "./shortcuts.ts";
 
@@ -11,6 +11,8 @@ export type MenuItem =
       /** Shown at the right. Register it with `useShortcut`. */
       shortcut?: string;
       onSelect?(): void;
+      /** For actions that move the focus, such as Rename: runs once the menu is gone. */
+      movesFocus?: boolean;
       disabled?: boolean;
       /** For things that remove something. */
       danger?: boolean;
@@ -32,7 +34,28 @@ export const menuSurface = cx(
 const row =
   "flex h-7 w-full select-none items-center gap-2 rounded-clip px-2 outline-none data-highlighted:bg-bg-3 data-disabled:opacity-45 [&_svg]:size-3.5 [&_svg]:shrink-0";
 
-export function MenuItems({ parts, items }: { parts: Parts; items: MenuEntry[] }) {
+/** Runs `movesFocus` items when the menu has closed, instead of giving the focus back. */
+export function useAfterClose() {
+  const waiting = useRef<(() => void) | undefined>(undefined);
+  return {
+    later: (run?: () => void) => {
+      waiting.current = run;
+    },
+    onCloseAutoFocus: (event: Event) => {
+      if (!waiting.current) return;
+      event.preventDefault();
+      waiting.current();
+      waiting.current = undefined;
+    },
+  };
+}
+
+interface Props {
+  parts: Parts;
+  items: MenuEntry[];
+  later(run?: () => void): void;
+}
+export function MenuItems({ parts, items, later }: Props) {
   const P = parts as typeof DropdownMenu;
   const list = items.filter((item) => !!item);
   const aligned = list.some((item) => item !== "separator" && "checked" in item);
@@ -68,7 +91,7 @@ export function MenuItems({ parts, items }: { parts: Parts; items: MenuEntry[] }
           </P.SubTrigger>
           <P.Portal>
             <P.SubContent className={menuSurface} sideOffset={4} collisionPadding={8}>
-              <MenuItems parts={parts} items={item.items} />
+              <MenuItems parts={parts} items={item.items} later={later} />
             </P.SubContent>
           </P.Portal>
         </P.Sub>
@@ -76,7 +99,7 @@ export function MenuItems({ parts, items }: { parts: Parts; items: MenuEntry[] }
     }
     const common = {
       disabled: item.disabled,
-      onSelect: item.onSelect,
+      onSelect: item.movesFocus ? () => later(item.onSelect) : item.onSelect,
       className: cx(row, item.danger && "text-danger"),
     };
     return "checked" in item ? (

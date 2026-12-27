@@ -120,8 +120,7 @@ function ProjectCell({ project }: { project: ProjectItem }) {
   const actions = useProjectActions();
   const [renaming, setRenaming] = useState(false);
   const items: MenuEntry[] = [
-    // After the menu has closed, because closing it moves the focus.
-    { label: "Rename", onSelect: () => setTimeout(() => setRenaming(true), 0) },
+    { label: "Rename", movesFocus: true, onSelect: () => setRenaming(true) },
     { label: "Duplicate", onSelect: () => void actions.duplicate(project.id) },
     "separator",
     { label: "Move to bin", danger: true, onSelect: () => void actions.remove(project) },
