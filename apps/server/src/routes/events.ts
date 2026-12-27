@@ -35,12 +35,13 @@ export const eventRoutes = ({ access, auth, events, projects }: Services) =>
         let open = true;
         // A key limited to one project does not hear about the rest of the account.
         const hidden = (event: AppEvent) => !!grant?.projectId && event.projectId !== projectId;
+        const end = () => {
+          open = false;
+          wake();
+        };
         const unsubscribe = events.subscribe((event) => {
           if (event.ownerId !== userId) return;
-          if (grant && event.type === "key.revoked" && event.data.id === grant.keyId) {
-            open = false;
-            return wake();
-          }
+          if (grant && event.type === "key.revoked" && event.data.id === grant.keyId) return end();
           if (hidden(event)) return;
           if (event.projectId && event.projectId !== projectId) return;
           if (queue.length >= MAX_QUEUE) {
@@ -49,11 +50,8 @@ export const eventRoutes = ({ access, auth, events, projects }: Services) =>
             unsubscribe();
           } else queue.push(event);
           wake();
-        });
-        stream.onAbort(() => {
-          open = false;
-          wake();
-        });
+        }, end);
+        stream.onAbort(end);
         const send = (event: AppEvent) =>
           stream.writeSSE({
             event: event.type,
