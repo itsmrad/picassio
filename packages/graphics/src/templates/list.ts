@@ -262,7 +262,8 @@ function staircase(s: Stage, c: Content) {
     const from = starts[i]!;
     if (s.t < from) return;
     const top = tread(i);
-    const p = s.arrive(from, 620);
+    // A stair that overshoots would cover its own words.
+    const p = Math.min(1, s.arrive(from, 620));
     const fill = mix(colors.bg, colors.accent, 0.3 + (0.7 * (i + 1)) / count);
     const y = s.h - (s.h - top) * p;
     fillBox(ctx, { x: wide * i, y, w: wide + 1, h: s.h * 1.2 - y }, fill);
