@@ -180,12 +180,11 @@ export function moveClips(doc: ProjectDoc, input: MoveInput): OpInput[] {
     const ids = new Set(group.map((g) => g.clip.id));
     const rest = target.clips.filter((c) => !ids.has(c.id));
     const moving = group.map((g) => g.clip).sort((a, b) => a.startMs - b.startMs);
-    const order = rest.toSpliced(
-      slot(rest, target.clips[0]?.startMs ?? 0, lead.clip.startMs + input.shiftMs),
-      0,
-      ...moving,
-    );
-    const moves = pack(doc, target, order);
+    const first = moving[0]!;
+    const index = slot(rest, target.clips[0]?.startMs ?? 0, first.startMs + input.shiftMs);
+    // Clips picked here and there only come together once they really go somewhere.
+    const stays = target.clips.indexOf(first) === index;
+    const moves = pack(doc, target, stays ? target.clips : rest.toSpliced(index, 0, ...moving));
     return moves.length ? [{ type: "clip.move", moves }] : [];
   }
 
@@ -290,10 +289,12 @@ export function removeClips(
 }
 
 export function splitClips(doc: ProjectDoc, ids: readonly string[], atMs: number): OpInput[] {
+  // Both parts last a frame at least. Nobody could see or grab a shorter one.
+  const least = Math.floor(frameMs(doc.canvas));
   const under = doc.tracks
     .filter((t) => !t.locked)
     .flatMap((track) => track.clips.map((clip) => ({ clip, track })))
-    .filter(({ clip }) => atMs > clip.startMs && atMs < clipEnd(clip));
+    .filter(({ clip }) => atMs - clip.startMs >= least && clipEnd(clip) - atMs >= least);
   const chosen = under.filter(({ clip }) => ids.includes(clip.id));
   const main = under.filter(({ track }) => track.role === "main");
   const others = under.filter(({ track }) => track.role !== "music" && track.role !== "captions");
@@ -326,6 +327,26 @@ export function setSpeed(
   // Slower first shows less of the source, faster first needs less time: either way it always fits.
   if (durationMs === clip.durationMs) return [change];
   return durationMs > clip.durationMs ? [change, resize] : [resize, change];
+}
+
+/** Changes the speed of several clips. Each one starts from where the ones before it left things. */
+export function setSpeeds(
+  doc: ProjectDoc,
+  ids: readonly string[],
+  speed: number,
+  closeGaps: boolean,
+): OpInput[] {
+  const all: OpInput[] = [];
+  let now = doc;
+  for (const id of ids) {
+    const ops = setSpeed(now, id, speed, closeGaps);
+    all.push(...ops);
+    const next = tryOps(now, ops);
+    // Saving them will say why it is not possible.
+    if (!next) break;
+    now = next;
+  }
+  return all;
 }
 
 export interface Copied {

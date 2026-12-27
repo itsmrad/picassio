@@ -118,7 +118,7 @@ export const ClipView = memo(function ClipView(props: ClipViewProps) {
           )}
           {isSourced(clip) && sounds && <Fades clip={clip} width={width} pxPerMs={pxPerMs} />}
           <div
-            className={`pointer-events-none sticky flex max-w-full items-center gap-1.5 px-1.5 font-medium ${pictured || clip.type === "audio" ? "h-4" : "h-full"} ${selected ? (sounds ? "pl-7" : "pl-3") : ""}`}
+            className={`pointer-events-none sticky flex max-w-full items-center gap-1.5 px-1.5 font-medium ${pictured || clip.type === "audio" ? "h-4" : "h-full"} ${selected ? "pl-3" : ""}`}
             style={{ left: HEADER_PX, width: "fit-content" }}
           >
             <span

@@ -8,6 +8,8 @@ export interface TestProject {
   assets: Record<"counter" | "tall" | "tone" | "still", AssetRef>;
   /** Saves operations as if they had been made earlier, then opens the editor. */
   open(ops: OpInput[]): Promise<void>;
+  /** Saves an edit from somewhere else, such as an agent, while the editor is open. */
+  elsewhere(ops: OpInput[]): Promise<void>;
   /** The document as the server has it. */
   saved(): Promise<ProjectDoc>;
   /** "id start-end" for every clip on a track, as saved. */
@@ -29,12 +31,17 @@ export const test = base.extend<{ project: TestProject }>({
     const { projectId, assets } = await setup.json();
     const url = `/api/projects/${projectId}`;
     const saved = async () => (await (await page.request.get(url)).json()).doc as ProjectDoc;
+    const commit = async (ops: OpInput[], label: string) => {
+      const response = await page.request.post(`${url}/commits`, { headers, data: { ops, label } });
+      expect(response.ok(), await response.text()).toBe(true);
+    };
     const clip = (id: string) => page.locator(`[data-clip="${id}"]`);
     await use({
       page,
       assets,
       saved,
       clip,
+      elsewhere: (ops) => commit(ops, "Elsewhere"),
       async open(ops) {
         const all: OpInput[] = [
           ...Object.values(assets as TestProject["assets"]).map(
@@ -42,11 +49,7 @@ export const test = base.extend<{ project: TestProject }>({
           ),
           ...ops,
         ];
-        const response = await page.request.post(`${url}/commits`, {
-          headers,
-          data: { ops: all, label: "Prepare" },
-        });
-        expect(response.ok(), await response.text()).toBe(true);
+        await commit(all, "Prepare");
         await page.goto(`/project/${projectId}`);
         await page.getByRole("grid", { name: "Tracks" }).waitFor();
         // The timeline zooms to fit once it knows its size.

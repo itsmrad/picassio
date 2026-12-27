@@ -2,9 +2,12 @@ import { projectDurationMs } from "@picassio/core";
 import { useEffect, useRef } from "react";
 import { playback } from "../editor/playback.ts";
 import { useEditor } from "../editor/store.ts";
+import { useTheme } from "../lib/theme.ts";
 import { RULER_PX, spoken, timecode, useView, view } from "./view.ts";
 
 const LABEL_GAP_PX = 80;
+/** Clear of the playhead's handle when it stands on the same tick. */
+const LABEL_LEFT_PX = 9;
 const FRAME_TICK_PX = 8;
 const SECONDS = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800, 3600];
 
@@ -38,7 +41,7 @@ function draw(canvas: HTMLCanvasElement, fps: number) {
     if (!labelled) continue;
     const text = timecode((frame * 1000) / fps, fps);
     ctx.fillStyle = style.getPropertyValue("--text-3");
-    ctx.fillText(label >= fps ? text.slice(0, -3) : text, x + 5, 11);
+    ctx.fillText(label >= fps ? text.slice(0, -3) : text, x + LABEL_LEFT_PX, 11);
   }
 }
 
@@ -47,12 +50,13 @@ export function Ruler() {
   const fps = useEditor((s) => s.doc.canvas.fps);
   const duration = useEditor((s) => projectDurationMs(s.doc));
   const width = useView((s) => s.width);
+  const theme = useTheme((s) => s.shown);
   useEffect(() => {
     const redraw = () => draw(ref.current!, fps);
     redraw();
     void document.fonts.ready.then(() => ref.current && redraw());
     return view.subscribe((s) => `${s.pxPerMs} ${s.scrollLeft} ${s.width}`, redraw);
-  }, [fps]);
+  }, [fps, theme]);
 
   const slider = useRef<HTMLDivElement>(null);
   useEffect(() => {

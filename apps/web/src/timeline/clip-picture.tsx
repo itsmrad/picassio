@@ -1,5 +1,6 @@
 import type { ClipOf } from "@picassio/core";
 import { useLayoutEffect, useRef } from "react";
+import { useTheme } from "../lib/theme.ts";
 import { usePeaks, useStill, useStrip } from "./media.ts";
 import { drawWaveform } from "./waveform.ts";
 
@@ -101,6 +102,7 @@ export function Waveform(props: {
 }) {
   const { clip, sourceMs, span, height, pxPerMs, color } = props;
   const peaks = usePeaks(clip.assetId);
+  const theme = useTheme((s) => s.shown);
   if (!peaks) return null;
   const perMs = peaks.length / sourceMs;
   const draw: Draw = (ctx, width) => {
@@ -114,6 +116,6 @@ export function Waveform(props: {
       bucketAt: (px) => (clip.inMs + ((span.left + px) / pxPerMs) * clip.speed) * perMs,
     });
   };
-  const of = [peaks, clip.inMs, clip.speed, clip.gainDb, pxPerMs, color];
+  const of = [peaks, clip.inMs, clip.speed, clip.gainDb, pxPerMs, color, theme];
   return <Picture span={span} height={height} of={of} draw={draw} />;
 }

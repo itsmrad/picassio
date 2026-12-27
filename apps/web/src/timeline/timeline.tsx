@@ -1,4 +1,5 @@
-import { projectDurationMs } from "@picassio/core";
+import { type ProjectDoc, projectDurationMs } from "@picassio/core";
+import { ChevronDown } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { playback } from "../editor/playback.ts";
 import { useEditor, useEditorStore } from "../editor/store.ts";
@@ -6,7 +7,7 @@ import { useOptions } from "../preview/options.ts";
 import { ContextMenu } from "../ui/context-menu.tsx";
 import { useShortcut } from "../ui/shortcuts.ts";
 import { clipMenu } from "./clip-menu.ts";
-import { startDrag } from "./drag.ts";
+import { cancelDrag, rowTops, startDrag } from "./drag.ts";
 import { useDrop } from "./drop.ts";
 import { TrackHeader } from "./header.tsx";
 import { endKeyMode, gridKey, shortcuts } from "./keys.ts";
@@ -65,9 +66,10 @@ export function Timeline() {
   const keys = useMemo(() => shortcuts(editor), [editor]);
   const { fps } = doc.canvas;
 
-  useSize(scroller);
+  useSize(scroller, rows.length);
   useZoomAndScroll(scroller);
   useFollow(scroller);
+  useEffect(() => cancelDrag, []);
 
   // The first look at a project shows all of it.
   const hasClips = duration > 0;
@@ -88,6 +90,11 @@ export function Timeline() {
     }
     startDrag(e.nativeEvent, editor, scroller.current!);
   };
+  // A press never takes focus, so keys go on working on the whole timeline and not on one clip.
+  const onMouseDown = (e: React.MouseEvent) => {
+    const onScrollbar = e.target === scroller.current;
+    if (!onScrollbar && !(e.target as HTMLElement).closest("button, input")) e.preventDefault();
+  };
   const onContextMenu = (e: React.MouseEvent) => {
     const id = (e.target as HTMLElement).closest<HTMLElement>("[data-clip]")?.dataset.clip;
     if (!id) editor.getState().select([]);
@@ -106,8 +113,12 @@ export function Timeline() {
           ref={scroller}
           className="relative min-h-0 flex-1 overflow-auto bg-bg-0 [scrollbar-color:var(--bg-3)_transparent] [scrollbar-width:thin]"
           onPointerDown={onPointerDown}
+          onMouseDown={onMouseDown}
           onContextMenu={onContextMenu}
-          onScroll={(e) => view.setState({ scrollLeft: e.currentTarget.scrollLeft })}
+          onScroll={(e) => {
+            const { scrollLeft } = e.currentTarget;
+            view.setState({ scrollLeft, moreBelow: countBelow(e.currentTarget, doc) });
+          }}
           {...drop}
         >
           <div className="relative min-h-full" style={{ width: width + HEADER_PX }}>
@@ -159,7 +170,10 @@ export function Timeline() {
                 const first = selection[0] ?? rows.find((t) => t.clips.length)?.clips[0]?.id;
                 if (first) focusClip(first);
               }}
-              onKeyDown={(e) => gridKey(e.nativeEvent, editor, focusClip, announce)}
+              onKeyDown={(e) => {
+                gridKey(e.nativeEvent, editor, focusClip, announce);
+                if (e.key === "Tab" && e.shiftKey && !e.defaultPrevented) skipOnce(e.currentTarget);
+              }}
               onBlur={endKeyMode}
             >
               {rows.map((track) => (
@@ -211,6 +225,7 @@ export function Timeline() {
           )}
         </div>
       </ContextMenu>
+      <MoreBelow scroller={scroller} />
       <Hint />
       <p aria-live="polite" className="sr-only">
         {said}
@@ -224,16 +239,49 @@ function Shortcut({ combo, label, run }: { combo: string; label: string; run(): 
   return null;
 }
 
+/** The grid passes focus on to a clip. Going backwards from there it must not get in the way. */
+function skipOnce(grid: HTMLElement) {
+  grid.tabIndex = -1;
+  setTimeout(() => {
+    grid.tabIndex = 0;
+  });
+}
+
+const countBelow = (element: HTMLElement, doc: ProjectDoc) => {
+  const end = element.scrollTop + element.clientHeight - TOP_PX;
+  return rowTops(doc).filter((row) => (row.top + row.bottom) / 2 > end).length;
+};
+
+function MoreBelow({ scroller }: { scroller: React.RefObject<HTMLDivElement | null> }) {
+  const count = useView((s) => s.moreBelow);
+  if (!count) return null;
+  return (
+    <button
+      type="button"
+      className="-translate-x-1/2 absolute bottom-2 left-1/2 z-40 flex h-6 items-center gap-1 rounded-control bg-bg-3 px-2 text-sm text-text-1 shadow-black/40 shadow-lg"
+      onClick={() => scroller.current?.scrollTo({ top: scroller.current.scrollHeight })}
+    >
+      {count} more {count === 1 ? "track" : "tracks"}
+      <ChevronDown aria-hidden className="size-3" />
+    </button>
+  );
+}
+
 /** The width of the lanes follows the panel. */
-function useSize(scroller: React.RefObject<HTMLDivElement | null>) {
+function useSize(scroller: React.RefObject<HTMLDivElement | null>, rows: number) {
+  const editor = useEditorStore();
   useLayoutEffect(() => {
     const element = scroller.current!;
-    const measure = () => view.setState({ width: Math.max(100, element.clientWidth - HEADER_PX) });
+    const measure = () =>
+      view.setState({
+        width: Math.max(100, element.clientWidth - HEADER_PX),
+        moreBelow: countBelow(element, editor.getState().doc),
+      });
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [scroller]);
+  }, [editor, scroller, rows]);
 }
 
 function useZoomAndScroll(scroller: React.RefObject<HTMLDivElement | null>) {

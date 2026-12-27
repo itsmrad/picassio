@@ -1,10 +1,12 @@
 import {
+  type Clip,
   clipEnd,
   findClip,
   isSourced,
   newId,
   type ProjectDoc,
   snapToFrame,
+  type Track,
   type Transition,
 } from "@picassio/core";
 import { playback } from "../editor/playback.ts";
@@ -16,7 +18,7 @@ import {
   insertClips,
   moveClips,
   removeClips,
-  setSpeed,
+  setSpeeds,
   splitClips,
   trimClip,
 } from "./edit.ts";
@@ -115,33 +117,46 @@ export function trimBy(editor: Editor, clipId: string, edge: "start" | "end", fr
   if (trim?.ops.length) commit("Trim", trim.ops);
 }
 
+/** The earliest selected clip on the track of the clip that was picked first. */
+function firstSelected(editor: Editor) {
+  const { doc, selection } = editor.getState();
+  const found = selection[0] ? findClip(doc, selection[0]) : null;
+  if (!found) return null;
+  const clip = found.track.clips.find((c) => selection.includes(c.id))!;
+  return { clip, track: found.track };
+}
+
 /** Moves the selection by a time, or one place along the main track. */
 export function nudge(editor: Editor, shiftMs: number) {
-  const { doc, selection, commit } = editor.getState();
-  const found = selection[0] ? findClip(doc, selection[0]) : null;
+  const found = firstSelected(editor);
   if (!found) return;
   const { clip, track } = found;
   let by = Math.round(shiftMs);
   if (track.role === "main" && closeGaps()) {
+    const { selection } = editor.getState();
     const others = track.clips.filter((c) => !selection.includes(c.id) || c === clip);
     const next = others[others.indexOf(clip) + Math.sign(shiftMs)];
     if (!next) return;
     by = Math.sign(shiftMs) * next.durationMs;
   }
+  moveBy(editor, found, by);
+}
+
+function moveBy(editor: Editor, { clip, track }: { clip: Clip; track: Track }, shiftMs: number) {
+  const { doc, selection, commit } = editor.getState();
   const ops = moveClips(doc, {
     ids: selection,
     grabbed: clip.id,
     trackId: track.id,
-    shiftMs: by,
+    shiftMs,
     closeGaps: closeGaps(),
   });
   if (ops.length) commit("Move", ops);
 }
 
 export function moveToPlayhead(editor: Editor) {
-  const { doc, selection } = editor.getState();
-  const found = selection[0] ? findClip(doc, selection[0]) : null;
-  if (found) nudge(editor, playheadFrame(doc) - found.clip.startMs);
+  const found = firstSelected(editor);
+  if (found) moveBy(editor, found, playheadFrame(editor.getState().doc) - found.clip.startMs);
 }
 
 /** Moves the selection to the next track up or down that can hold it. */
@@ -166,19 +181,22 @@ export function changeTrack(editor: Editor, direction: 1 | -1) {
 
 export function changeSpeed(editor: Editor, speed: number) {
   const { selection, doc, commit } = editor.getState();
-  let ops: ReturnType<typeof setSpeed> = [];
-  for (const id of selection) ops = ops.concat(setSpeed(doc, id, speed, closeGaps()));
+  const ops = setSpeeds(doc, selection, speed, closeGaps());
   if (ops.length) commit("Change speed", ops);
 }
 
-export function update(editor: Editor, label: string, patch: Record<string, unknown>) {
-  const { selection, commit } = editor.getState();
-  if (selection.length) {
-    commit(
-      label,
-      selection.map((clipId) => ({ type: "clip.update", clipId, patch })),
-    );
-  }
+const FADE_MS = 500;
+/** Titles and pictures in the selection have no sound to fade. */
+export function addFades(editor: Editor) {
+  const { doc, selection, commit } = editor.getState();
+  const clips = selection.map((id) => findClip(doc, id)?.clip).filter((c) => c && isSourced(c));
+  commit(
+    "Add fades",
+    clips.map((c) => {
+      const ms = Math.min(FADE_MS, Math.floor(c!.durationMs / 2));
+      return { type: "clip.update", clipId: c!.id, patch: { fadeInMs: ms, fadeOutMs: ms } };
+    }),
+  );
 }
 
 export function setTransition(editor: Editor, clipId: string, transitionIn: Transition | null) {
