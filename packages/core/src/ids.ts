@@ -16,5 +16,7 @@ export const newId = (
     | "key"
     | "whk"
     | "sty"
-    | "exm",
+    | "exm"
+    | "cht"
+    | "msg",
 ) => `${prefix}_${make()}`;

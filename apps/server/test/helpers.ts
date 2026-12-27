@@ -15,6 +15,8 @@ export async function testServer(settings: Record<string, string> = {}) {
     NODE_ENV: "test",
     LOG_LEVEL: "silent",
     DATA_DIR: mkdtempSync(join(tmpdir(), "picassio-test-")),
+    FFMPEG_PATH: process.env.FFMPEG_PATH,
+    FFPROBE_PATH: process.env.FFPROBE_PATH,
     ...settings,
   });
   const services = await createServices(config, { database: await openDatabase({ url }) });

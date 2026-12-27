@@ -1,6 +1,8 @@
 import { join } from "node:path";
 import type { Logger } from "pino";
 import { Access } from "./access/service.ts";
+import { Chats, TURN_JOB } from "./agent/chats.ts";
+import { runTurn } from "./agent/turn.ts";
 import { Ai } from "./ai/ai.ts";
 import { Spending } from "./ai/spending.ts";
 import { Assets } from "./assets/service.ts";
@@ -8,10 +10,12 @@ import { type Auth, createAuth } from "./auth.ts";
 import { type Database, openDatabase } from "./db/client.ts";
 import type { Config } from "./env.ts";
 import { Events } from "./events.ts";
+import { Generate } from "./generate/service.ts";
 import { Jobs } from "./jobs/queue.ts";
 import { createLog } from "./log.ts";
 import { Ffmpeg } from "./media/ffmpeg.ts";
 import { Projects } from "./projects/service.ts";
+import { Speech } from "./speech/service.ts";
 import { openStorage, type Storage } from "./storage.ts";
 import { Runs } from "./studio/runs.ts";
 import { Styles } from "./style/service.ts";
@@ -33,6 +37,9 @@ export interface Services {
   webhooks: Webhooks;
   spending: Spending;
   ai: Ai;
+  generate: Generate;
+  speech: Speech;
+  chats: Chats;
   runs: Runs;
   styles: Styles;
 }
@@ -60,12 +67,14 @@ export async function createServices(
   const ai = new Ai(config, spending);
   const access = new Access(database, events, projects);
   const auth = createAuth(database.db, config, log);
+  const generate = new Generate({ ai, assets, config, jobs, projects, spending, storage });
+  const speech = new Speech({ ai, assets, config, generate, jobs, spending, storage });
   const runs = new Runs({ database, events, jobs, spending, log });
   const styles = new Styles({ config, database, events, jobs, assets, storage, ffmpeg, ai, log });
   // Styles belong to a person, not to a project, so a key for one project cannot name them.
   for (const kind of ["sty", "exm"]) access.kinds.set(kind, async () => []);
   const webhooks = new Webhooks(database, events, log, jobs, runs, config);
-  return {
+  const parts = {
     config,
     log,
     database,
@@ -80,7 +89,12 @@ export async function createServices(
     webhooks,
     spending,
     ai,
+    generate,
+    speech,
     runs,
     styles,
   };
+  const services: Services = { ...parts, chats: new Chats(parts) };
+  jobs.handle(TURN_JOB, (context) => runTurn(services, context));
+  return services;
 }
