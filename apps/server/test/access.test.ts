@@ -44,6 +44,12 @@ const makeAsset = async (projectId: string | null) =>
     .body.asset.id as string;
 const makeJob = async (projectId: string, type = "chat") =>
   (await server.services.jobs.enqueue({ type, ownerId: ana.userId, projectId, payload: {} })).id;
+const makeRun = async (projectId: string) => {
+  const tasks = [{ key: "a", kind: "a", title: "A step" }];
+  const limits = { budgetUsd: 1, maxParallel: 1 };
+  const run = { ownerId: ana.userId, projectId, input: {}, tasks, ...limits };
+  return (await server.services.runs.create(run)).id;
+};
 
 test("shows a key once and stores only its hash", async () => {
   const { key, id } = await makeKey({ scopes: ["read"] });
@@ -105,7 +111,7 @@ test("the forgery check still applies to cookies", async () => {
 });
 
 /** Every route behind sign-in, with ids filled in. */
-const routes = (ids: { project: string; asset: string; job: string }) => {
+const routes = (ids: { project: string; asset: string; job: string; run: string }) => {
   const seen = new Map<
     string,
     { method: string; path: string; scope: ReturnType<typeof scopeNeeded> }
@@ -118,7 +124,9 @@ const routes = (ids: { project: string; asset: string; job: string }) => {
       ? ids.asset
       : path.startsWith("/api/jobs")
         ? ids.job
-        : ids.project;
+        : path.startsWith("/api/runs")
+          ? ids.run
+          : ids.project;
     const query = new URLSearchParams({
       projectId: ids.project,
       assetId: ids.asset,
@@ -150,7 +158,12 @@ const bodyFor = (method: string, ids: { project: string; asset: string }) =>
 
 test("each route takes only the scope it was given, and none without one", async () => {
   const project = await makeProject("scopes");
-  const ids = { project, asset: await makeAsset(project), job: await makeJob(project) };
+  const ids = {
+    project,
+    asset: await makeAsset(project),
+    job: await makeJob(project),
+    run: await makeRun(project),
+  };
   const all = routes(ids);
   expect(all.length).toBeGreaterThan(35);
   const full = await makeKey({ scopes: everything });
@@ -184,7 +197,12 @@ test("a route nobody gave a scope is closed to keys", async () => {
 test("a key for one project cannot reach another through any route", async () => {
   const mine = await makeProject("mine");
   const project = await makeProject("other");
-  const ids = { project, asset: await makeAsset(project), job: await makeJob(project) };
+  const ids = {
+    project,
+    asset: await makeAsset(project),
+    job: await makeJob(project),
+    run: await makeRun(project),
+  };
   const key = await makeKey({ scopes: everything, projectId: mine });
   for (const [name, { method, path }] of routes(ids)) {
     const answer = await key(method, path, bodyFor(method, ids));
@@ -193,6 +211,21 @@ test("a key for one project cannot reach another through any route", async () =>
     } else expect([name, [403, 404].includes(answer.status)]).toEqual([name, true]);
   }
   expect((await ana("GET", `/api/projects/${project}`)).body.revision).toBe(0);
+});
+
+test("a key for one project follows and stops the runs of that project", async () => {
+  const mine = await makeProject("mine");
+  const [inside, outside] = [await makeRun(mine), await makeRun(await makeProject("other"))];
+  const key = await makeKey({ scopes: ["read", "generate"], projectId: mine });
+  expect((await key("GET", `/api/runs?projectId=${mine}`)).body).toHaveLength(1);
+  expect((await key("GET", `/api/runs/${inside}`)).body.id).toBe(inside);
+  expect((await key("GET", `/api/runs/${inside}/tasks/a`)).status).toBe(200);
+  expect((await key("POST", `/api/runs/${inside}/cancel`)).body.status).toBe("cancelled");
+  expect((await key("POST", `/api/runs/${inside}/resume`, {})).body.status).toBe("active");
+  for (const path of [`/${outside}`, `/${outside}/tasks/a`])
+    expect((await key("GET", `/api/runs${path}`)).status).toBe(404);
+  expect((await key("POST", `/api/runs/${outside}/cancel`)).status).toBe(404);
+  expect((await ana("GET", `/api/runs/${outside}`)).body.status).toBe("active");
 });
 
 test("a key for one project works in that project, and cannot pull in outside media", async () => {

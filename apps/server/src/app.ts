@@ -15,6 +15,7 @@ import type { AppEnv } from "./routes/context.ts";
 import { eventRoutes } from "./routes/events.ts";
 import { liveRoutes } from "./routes/live.ts";
 import { projectRoutes } from "./routes/projects.ts";
+import { runRoutes } from "./routes/runs.ts";
 import { shareRoutes } from "./routes/shares.ts";
 import type { Services } from "./services.ts";
 import { sharePages } from "./share/pages.ts";
@@ -79,6 +80,7 @@ export function createApp(services: Services) {
     .route("/assets", assetRoutes(services))
     .route("/events", eventRoutes(services))
     .route("/live", liveRoutes(services))
+    .route("/runs", runRoutes(services))
     .route("/shares", shareRoutes(services))
     .route("/api-keys", apiKeyRoutes(services))
     .get("/jobs/:id", requireScope("read", { param: "id" }), async (c) =>
