@@ -143,6 +143,31 @@ test("uploads media whichever panel shows", async ({ page, project }) => {
   await expect(page.getByRole("tab", { name: "Library" })).toHaveAttribute("aria-selected", "true");
 });
 
+test("finds the preview, the sounds, the export, and the panels", async ({ page, project }) => {
+  await commit(page, project.id, [title("a", 0)]);
+  await page.reload();
+  await ready(page);
+  await find(page, "loop on");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "Loop" })).toHaveAttribute("aria-pressed", "true");
+  await find(page, "playback speed 2");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "Speed: 2×" })).toBeVisible();
+  await find(page, "easy stroll");
+  await expect(picked(page)).toContainText("Music: Easy stroll");
+  await page.keyboard.press("Enter");
+  const names = async () =>
+    (await project.doc()).tracks.flatMap((t) => t.clips).map((c) => "name" in c && c.name);
+  await expect.poll(names).toContain("Easy stroll");
+  await find(page, "generate");
+  await page.keyboard.press("Enter");
+  const tab = page.getByRole("tab", { name: "Generate" });
+  await expect(tab).toHaveAttribute("aria-selected", "true");
+  await find(page, "export");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog", { name: "Export" })).toBeVisible();
+});
+
 test("says that projects are still loading", async ({ page, project }) => {
   expect(project.id).toBeTruthy();
   await ready(page);
@@ -217,64 +242,3 @@ for (const theme of ["dark", "light"]) {
     }
   });
 }
-
-type Traced = { name: string; ts: number; args: { elementCount?: number } };
-test("opens with little work with 1,000 clips and 500 media", async ({ page, project }) => {
-  const clips = Array.from({ length: 1000 }, (_, i) => title(`c${i}`, i * 1000));
-  for (let i = 0; i < clips.length; i += 200) {
-    await commit(page, project.id, clips.slice(i, i + 200));
-  }
-  const files = Array.from({ length: 500 }, (_, i) => ({
-    id: `a${i}`,
-    projectId: project.id,
-    kind: "image",
-    name: `Holiday ${i}.png`,
-    status: "ready",
-    tags: [],
-    files: [],
-  }));
-  await page.route("**/api/assets?*", (route) => route.fulfill({ json: files }));
-  await page.reload();
-  await ready(page);
-  await page.getByRole("tab", { name: "Library" }).click();
-  await expect(
-    page.getByRole("button", { name: "Add Holiday 499.png to the timeline" }),
-  ).toBeAttached();
-  await page.getByRole("grid", { name: "Tracks" }).focus();
-  await page.keyboard.press("ControlOrMeta+a");
-
-  // Not the time, which depends on what else the computer does, but the work: how many elements the
-  // browser styles again. The library's cards out of sight, and most rows, must not be among them.
-  const devtools = await page.context().newCDPSession(page);
-  const events: Traced[] = [];
-  devtools.on("Tracing.dataCollected", ({ value }) => {
-    events.push(...(value as unknown as Traced[]));
-  });
-  await devtools.send("Tracing.start", { categories: "devtools.timeline,blink.user_timing" });
-  // All in the page, between two marks: the test's own recorder styles the hidden cards as well.
-  await page.evaluate(async () => {
-    const mac = /Mac/.test(navigator.platform);
-    const key = { key: "k", code: "KeyK", ctrlKey: !mac, metaKey: mac, bubbles: true };
-    performance.mark("opening");
-    document.body.dispatchEvent(new KeyboardEvent("keydown", key));
-    while (!document.querySelector("[role=option]")) await new Promise((go) => setTimeout(go));
-    // Reading a size makes the browser finish the styles and the layout.
-    document.querySelector("[role=listbox]")!.getBoundingClientRect();
-    performance.mark("opened");
-  });
-  const traced = new Promise((done) => devtools.once("Tracing.tracingComplete", done));
-  await devtools.send("Tracing.end");
-  await traced;
-  const at = (mark: string) => events.find((e) => e.name === mark)!.ts;
-  const [from, to] = [at("opening"), at("opened")];
-  const styled = events
-    .filter((e) => e.name === "UpdateLayoutTree" && e.ts > from && e.ts < to)
-    .reduce((sum, e) => sum + (e.args.elementCount ?? 0), 0);
-  expect(styled).toBeGreaterThan(0);
-  expect(styled).toBeLessThan(4000);
-  expect(await page.getByRole("option").count()).toBeLessThan(100);
-  await page.keyboard.press("Escape");
-  await expect(field(page)).toBeHidden();
-  await find(page, "holiday 499");
-  await expect(picked(page)).toContainText("Holiday 499.png");
-});

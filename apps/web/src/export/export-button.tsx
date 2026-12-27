@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useEditor } from "../editor/store.ts";
 import { Button } from "../ui/button.tsx";
 import { Progress } from "../ui/progress.tsx";
+import { useActions } from "../ui/shortcuts.ts";
 import { ExportDialog } from "./export-dialog.tsx";
 import { isActive, useExportNews, useExports } from "./use-exports.ts";
 
@@ -11,6 +12,7 @@ export function ExportButton() {
   const [open, setOpen] = useState(false);
   const { data: exports = [] } = useExports(projectId);
   useExportNews(projectId);
+  useActions([{ label: "Export the video", group: "Editor", run: () => setOpen(true) }]);
   const running = exports.filter(isActive);
   const share = running.reduce((sum, e) => sum + e.progress, 0) / running.length;
   return (

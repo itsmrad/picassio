@@ -1,4 +1,11 @@
-import { type AssetKind, clipEnd, findClip, type ProjectDoc, type Sound } from "@picassio/core";
+import {
+  type AssetKind,
+  clipEnd,
+  findClip,
+  type ProjectDoc,
+  SOUNDS,
+  type Sound,
+} from "@picassio/core";
 import { useQueryClient } from "@tanstack/react-query";
 import { Upload as UploadIcon } from "lucide-react";
 import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
@@ -14,7 +21,7 @@ import { useFinder } from "../ui/shortcuts.ts";
 import { AssetCard } from "./asset-card.tsx";
 import { type Asset, applyAssetEvent, refOf, useAssets } from "./assets.ts";
 import { placeAsset } from "./place.ts";
-import { Sounds } from "./sounds.tsx";
+import { Sounds, useAddSound } from "./sounds.tsx";
 import { ACCEPT, addFiles, resumeUploads } from "./uploads.ts";
 
 type Scope = "project" | "all";
@@ -44,6 +51,14 @@ export function useLibrary(projectId: string) {
   const { data, error } = useAssets(projectId);
   const resumed = useRef(false);
   const add = useAddToTimeline();
+  const addSound = useAddSound();
+  useFinder(() =>
+    SOUNDS.map((sound) => ({
+      label: `${sound.kind === "music" ? "Music" : "Effect"}: ${sound.name}`,
+      group: "Add a sound",
+      run: () => void addSound(sound),
+    })),
+  );
   useFinder(
     () =>
       (data ?? (error ? [] : undefined))?.map((asset) => ({

@@ -2,7 +2,7 @@ import { SOUNDS, type Sound } from "@picassio/core";
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { playback } from "../editor/playback.ts";
-import { useEditor, useEditorStore } from "../editor/store.ts";
+import { useEditorStore } from "../editor/store.ts";
 import { api, read } from "../lib/api.ts";
 import { Button } from "../ui/button.tsx";
 import { applyAsset, refOf } from "./assets.ts";
@@ -38,14 +38,13 @@ export function Sounds({ kind }: { kind: Sound["kind"] }) {
   );
 }
 
-function Row({ sound }: { sound: Sound }) {
+/** Puts a sound on the timeline at the playhead and selects it. */
+export function useAddSound() {
   const queries = useQueryClient();
   const editor = useEditorStore();
-  const projectId = useEditor((s) => s.projectId);
-  const [busy, setBusy] = useState(false);
-  const add = async () => {
-    setBusy(true);
+  return async (sound: Sound) => {
     const { timeMs } = playback.getState();
+    const { projectId } = editor.getState();
     try {
       const param = { id: sound.id };
       const asset = await read(api.sounds[":id"].$post({ param, json: { projectId } }));
@@ -56,6 +55,15 @@ function Row({ sound }: { sound: Sound }) {
     } catch (error) {
       editor.getState().say((error as Error).message, "error");
     }
+  };
+}
+
+function Row({ sound }: { sound: Sound }) {
+  const addSound = useAddSound();
+  const [busy, setBusy] = useState(false);
+  const add = async () => {
+    setBusy(true);
+    await addSound(sound);
     setBusy(false);
   };
   return (
