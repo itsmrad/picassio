@@ -42,7 +42,7 @@ test("files that cannot be used say why, and can be removed", async ({ page, pro
   const broken = media("broken.mp4", "color=s=64x64:d=1");
   writeFileSync(broken, "not a video");
   await upload(page, broken, "package.json");
-  await expect(page.getByText(/We can't read package.json/)).toBeVisible();
+  await expect(page.getByText(/We can't read package.json/).first()).toBeVisible();
   await expect(page.getByText(/not a video, picture, or sound file/)).toBeVisible({
     timeout: 20_000,
   });
