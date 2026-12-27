@@ -4,7 +4,6 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { OpInput, ProjectDoc } from "@picassio/core";
 import { test as base, type Page } from "@playwright/test";
-import type { EditorState } from "../src/editor/store.ts";
 
 /** Emptied before every run, with the server's own files. */
 const DIR = "node_modules/.e2e/made";
@@ -65,32 +64,10 @@ export async function upload(page: Page, ...paths: string[]) {
   await page.locator("input[type=file]").first().setInputFiles(paths);
 }
 
-/**
- * Selects clips by id.
- * shortcut: reaches into the page because nothing here shows clips yet; click them once the timeline is in.
- */
+/** Selects clips on the timeline by id. */
 export async function choose(page: Page, ...ids: string[]) {
-  const found = await page.waitForFunction((ids) => {
-    interface Node {
-      memoizedProps?: { value?: { getState?(): Partial<EditorState> } };
-      child?: Node;
-      sibling?: Node;
-    }
-    const root = document.getElementById("root") as unknown as Record<string, Node>;
-    const queue = [root[Object.keys(root).find((k) => k.startsWith("__reactContainer")) ?? ""]];
-    while (queue.length) {
-      const node = queue.pop();
-      if (!node) continue;
-      const editor = node.memoizedProps?.value?.getState?.();
-      if (editor?.select && editor.doc) {
-        const clips = editor.doc.tracks.flatMap((t) => t.clips);
-        if (!ids.every((id) => clips.some((c) => c.id === id))) return false;
-        editor.select(ids);
-        return true;
-      }
-      queue.push(node.sibling, node.child);
-    }
-    return false;
-  }, ids);
-  await found.dispose();
+  for (const [i, id] of ids.entries()) {
+    const modifiers = i ? (["ControlOrMeta"] as const) : [];
+    await page.locator(`[data-clip="${id}"]`).click({ modifiers: [...modifiers] });
+  }
 }
