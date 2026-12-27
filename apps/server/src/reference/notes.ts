@@ -192,7 +192,8 @@ export const NOTES: Record<string, Note> = {
   "DELETE /assets/:id": { title: "Remove media", answer: Ok },
   "GET /assets/:id/download": {
     title: "Download the original file",
-    about: "Answers with a redirect. Follow it.",
+    about:
+      "Answers with a redirect to an address that works for up to 15 minutes, even if the key is revoked meanwhile. Follow it at once.",
     answers: "file",
   },
   "GET /assets/:id/files/:file": {

@@ -105,7 +105,9 @@ export const assetRoutes = ({ assets, projects, storage }: Services) =>
     .get("/:id/download", requireScope("read", { param: "id" }), async (c) => {
       const asset = await assets.get(c.req.param("id"), c.get("userId"));
       const key = assets.fileKey(asset, "original");
-      const url = await storage.signedUrl(key, { downloadAs: asset.name });
+      // The address keeps working after a key is revoked, so programs get a short one.
+      const seconds = c.get("grant") ? 15 * 60 : undefined;
+      const url = await storage.signedUrl(key, { downloadAs: asset.name, seconds });
       return c.redirect(url ?? `/api/assets/${asset.id}/files/original?download=1`);
     })
     // Same-origin on purpose: the preview draws these on a canvas and reads their sound.

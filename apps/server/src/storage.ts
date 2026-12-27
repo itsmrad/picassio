@@ -18,7 +18,10 @@ export interface Storage {
   /** Copies an object to a local file, for FFmpeg. */
   getFile(key: string, path: string, signal?: AbortSignal): Promise<void>;
   /** Address a browser can read directly, or null when the API has to serve the file itself. */
-  signedUrl(key: string, options?: { downloadAs?: string }): Promise<string | null>;
+  signedUrl(
+    key: string,
+    options?: { downloadAs?: string; seconds?: number },
+  ): Promise<string | null>;
   size(key: string): Promise<number | null>;
   read(key: string, range?: { start: number; end: number }): Readable;
   remove(keys: string[]): Promise<void>;
@@ -98,7 +101,7 @@ export class S3Storage implements Storage {
     await pipeline(object.Body as Readable, createWriteStream(path), { signal });
   }
 
-  signedUrl(key: string, options: { downloadAs?: string } = {}): Promise<string> {
+  signedUrl(key: string, options: { downloadAs?: string; seconds?: number } = {}): Promise<string> {
     const name = options.downloadAs;
     return getSignedUrl(
       this.client,
@@ -107,7 +110,7 @@ export class S3Storage implements Storage {
         Key: key,
         ...(name && { ResponseContentDisposition: contentDisposition(name) }),
       }),
-      { expiresIn: SIGNED_URL_SECONDS },
+      { expiresIn: options.seconds ?? SIGNED_URL_SECONDS },
     );
   }
 
