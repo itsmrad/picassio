@@ -13,7 +13,9 @@ export const FORMATS = [
   { label: "Square, 1:1", width: 1080, height: 1080 },
   { label: "Portrait, 4:5", width: 1080, height: 1350 },
 ];
-type Size = Pick<(typeof FORMATS)[number], "width" | "height">;
+/** Vertical until the first video or picture is added, which then sets the shape. */
+export const MATCH_FIRST = { label: "Match my first video", width: 1080, height: 1920, auto: true };
+type Size = { width: number; height: number; auto?: boolean };
 
 const LIST = ["projects"];
 const BIN = ["projects", "removed"];
@@ -31,12 +33,12 @@ export function useCreateProject() {
   const queries = useQueryClient();
   return useMutation({
     mutationFn: async ({ sample, ...size }: Size & { sample?: boolean }) => {
-      const { width, height } = size;
+      const { width, height, auto } = size;
       const project = await read(
         api.projects.$post({
           json: {
             name: sample ? "Your first video" : "Untitled project",
-            canvas: { width, height },
+            canvas: { width, height, auto },
           },
         }),
       );
