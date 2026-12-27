@@ -1,6 +1,12 @@
-import { type Clip, clipEnd, isSourced, type Op, type ProjectDoc } from "@picassio/core";
+import {
+  type Clip,
+  clipEnd,
+  isSourced,
+  type Op,
+  type ProjectDoc,
+  type Range,
+} from "@picassio/core";
 import { AppError } from "../errors.ts";
-import type { Range } from "./speech.ts";
 
 /**
  * Plays some clips faster or slower and moves everything else to match, so captions, text, and
