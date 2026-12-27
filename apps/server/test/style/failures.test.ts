@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
-import { assets } from "../../src/db/schema.ts";
+import { assets, jobs, usage } from "../../src/db/schema.ts";
 import { type Look, readLook } from "../../src/style/measure/look.ts";
 import { testServer, until } from "../helpers.ts";
 import { INK, makeReference } from "./references.ts";
@@ -117,6 +117,31 @@ test("a failed look is tried again when the video is added again", async () => {
   const withLook = await settled(second);
   expect(without.values["frame.layout"]).toBeUndefined();
   expect(withLook.values["frame.layout"]).toBe("drawings");
+}, 60_000);
+
+test("money for the look belongs to its job: a stopped one gets none, a crashed one frees it", async () => {
+  const { database, spending } = server.services;
+  const call = { provider: "anthropic", model: "m", paidBy: "platform", maxUsd: 0.01 } as const;
+  const heard: unknown[] = [];
+  vi.mocked(readLook).mockImplementationOnce(async (_, context) => {
+    await spending.reserve(context, call);
+    const ofJob = eq(usage.jobId, context.jobId!);
+    heard.push((await database.db.select().from(usage).where(ofJob)).length);
+    // What the queue does when the process behind a job dies.
+    await spending.closeJobs(context.jobId);
+    heard.push((await database.db.select().from(usage).where(ofJob)).length);
+    const run = eq(jobs.id, context.jobId!);
+    await database.db.update(jobs).set({ cancelRequested: true }).where(run);
+    heard.push(await spending.reserve(context, call).catch((error) => error.code));
+    await database.db.update(jobs).set({ cancelRequested: false }).where(run);
+    const late = { ...context, workerId: "an earlier run" };
+    heard.push(await spending.reserve(late, call).catch((error) => error.code));
+    return LOOK;
+  });
+  const style = await newStyle();
+  await add(style, { assetId: await upload() });
+  await settled(style);
+  expect(heard).toEqual([1, 0, "stopped", "stopped"]);
 }, 60_000);
 
 test("the same file added twice at once is looked at once", async () => {

@@ -459,7 +459,7 @@ describe("addresses in fal's answers", () => {
         const asset = await settled((await generate({ kind: "image", prompt: "x" })).body.id);
         expect(asset.error).toContain("not its own");
         expect(calls).toHaveLength(1);
-        expect((await booked(asset))!.status).toBe("spent");
+        expect((await booked(asset))!.status).toBe("unknown");
       }
     },
   );
@@ -487,6 +487,175 @@ describe("addresses in fal's answers", () => {
       expect((await booked(asset))!.status).toBe("spent");
     }
   });
+});
+
+test.each([403, 404, 408, 410, 429])(
+  "the file host answers %i: the paid request is kept, and retry does not pay again",
+  async (status) => {
+    answers[`GET ${FILE}`] = () => json({ detail: "no" }, status);
+    const { body } = await generate({ kind: "image", prompt: "x" });
+    const lost = await settled(body.id);
+    expect(lost.error).toContain(`did not arrive (${status})`);
+    expect(await booked(lost)).toMatchObject({ status: "spent", units: { count: 1 } });
+    answers = falPicture();
+    expect((await ana("POST", `/api/generate/${lost.id}/retry`)).status).toBe(200);
+    expect((await settled(lost.id)).status).toBe("ready");
+    expect(posts()).toHaveLength(1);
+  },
+  30_000,
+);
+
+test("a 404 for the status may be a hiccup, and never leads to a second payment", async () => {
+  let tries = 0;
+  answers[`GET ${ticket.status_url}`] = () =>
+    tries++ ? json({ status: "COMPLETED" }) : json({ detail: "not found" }, 404);
+  expect((await settled((await generate({ kind: "image", prompt: "x" })).body.id)).status).toBe(
+    "ready",
+  );
+  calls = [];
+  answers[`GET ${ticket.status_url}`] = () => json({ detail: "not found" }, 404);
+  const gone = await settled((await generate({ kind: "image", prompt: "x" })).body.id);
+  expect(gone.status).toBe("failed");
+  expect((await booked(gone))!.status).toBe("unknown");
+  await ana("POST", `/api/generate/${gone.id}/retry`);
+  await settled(gone.id);
+  expect(posts()).toHaveLength(1);
+});
+
+test("a refused address keeps the paid request and names the place", async () => {
+  answers[`GET ${ticket.response_url}`] = () =>
+    json({ images: [{ url: "https://storage.googleapis.com/someone-else/a.png" }] });
+  const lost = await settled((await generate({ kind: "image", prompt: "x" })).body.id);
+  expect(lost.error).toContain("(storage.googleapis.com)");
+  // fal's own bucket is fine.
+  const url = "https://storage.googleapis.com/falserverless/a.png";
+  answers[`GET ${ticket.response_url}`] = () =>
+    json({ images: [{ url, content_type: "image/png" }] });
+  answers[`GET ${url}`] = () => new Response(PNG);
+  await ana("POST", `/api/generate/${lost.id}/retry`);
+  expect((await settled(lost.id)).status).toBe("ready");
+  expect(posts()).toHaveLength(1);
+});
+
+test("a job is not over until its clean-up is, so a quick retry is booked too", async () => {
+  const { assets, jobs } = server.services;
+  const { db } = server.services.database;
+  const project = await ana("POST", "/api/projects", { name: "Quick" });
+  const getMany = assets.getMany.bind(assets);
+  // The clean-up reads twice. It stops for a moment between the second read and what it does next.
+  let reads = 0;
+  const slow = vi.spyOn(assets, "getMany").mockImplementation(async (ids, ownerId) => {
+    const found = await getMany(ids, ownerId);
+    if (ids.length && ++reads % 2 === 0) await new Promise((resolve) => setTimeout(resolve, 300));
+    return found;
+  });
+  for (let i = 0; i < 3; i++) {
+    answers[`POST ${FAL}/fal-ai/flux/schnell`] = () => json({ detail: "no" }, 422);
+    const body = { kind: "image", prompt: "x", projectId: project.body.id };
+    const { id } = (await generate(body)).body;
+    const [job] = await jobs.list(ana.userId, project.body.id, "generate");
+    await until(async () => (await jobs.get(job!.id, ana.userId)).status === "failed");
+    const done = Date.now() + 600;
+    answers = falPicture();
+    answers[`GET ${ticket.status_url}`] = () =>
+      json({ status: Date.now() < done ? "IN_PROGRESS" : "COMPLETED" });
+    await jobs.retry(job!.id, ana.userId);
+    const asset = await until(async () => {
+      const now = await assets.get(id, ana.userId);
+      return now.status === "ready" && now;
+    }, 20_000);
+    const [row] = await db
+      .select()
+      .from(usage)
+      .where(eq(usage.id, (asset.generation as { usageId: string }).usageId));
+    expect(row).toMatchObject({ status: "spent", costUsd: 0.006 });
+  }
+  slow.mockRestore();
+}, 60_000);
+
+test("a worker that dies right after a failure does not send again by itself", async () => {
+  const { jobs } = server.services;
+  answers[`POST ${FAL}/fal-ai/flux/schnell`] = () => json({ detail: "no" }, 422);
+  const asset = await settled((await generate({ kind: "image", prompt: "x" })).body.id);
+  calls = [];
+  answers = falPicture();
+  const payload = { assetId: asset.id, tryId: asset.generation.tryId };
+  // Its second attempt: the first cleaned up, but never said that it ended.
+  const { id } = await jobs.enqueue({
+    type: "generate",
+    ownerId: ana.userId,
+    payload,
+    attempts: 1,
+  } as never);
+  await until(async () => (await jobs.get(id, ana.userId)).status === "failed");
+  expect(calls).toHaveLength(0);
+});
+
+test.each([502, 503, 504])("%i for a submit: fal may have it, so it is counted", async (status) => {
+  answers[`POST ${FAL}/fal-ai/flux/schnell`] = () => json({ detail: "busy" }, status);
+  const asset = await settled((await generate({ kind: "image", prompt: "x" })).body.id);
+  expect(posts()).toHaveLength(1);
+  expect(await booked(asset)).toMatchObject({ status: "unknown" });
+});
+
+test("only 422 for a result makes it free", async () => {
+  answers[`GET ${ticket.response_url}`] = () => json({ detail: "cannot do this" }, 422);
+  const free = await settled((await generate({ kind: "image", prompt: "x" })).body.id);
+  expect(await booked(free)).toBeUndefined();
+  for (const status of [400, 402, 403, 404]) {
+    answers[`GET ${ticket.response_url}`] = () => json({ detail: "cannot do this" }, status);
+    const kept = await settled((await generate({ kind: "image", prompt: "x" })).body.id);
+    expect((await booked(kept))!.status, String(status)).toBe("unknown");
+  }
+});
+
+test("counted while nobody knew, then free once fal says it failed", async () => {
+  PATIENCE.longestMs = 0;
+  answers[`GET ${ticket.status_url}`] = () => json({ status: "IN_PROGRESS" });
+  const late = await settled((await generate({ kind: "image", prompt: "x" })).body.id);
+  expect((await booked(late))!.costUsd).toBe(0.006);
+  answers[`GET ${ticket.status_url}`] = () =>
+    json({ status: "COMPLETED", error: "Runner crashed", error_type: "runner_error" });
+  await ana("POST", `/api/generate/${late.id}/retry`);
+  await settled(late.id);
+  expect((await booked(late))!.costUsd).toBe(0);
+});
+
+test("the person's own words in an error are not taken for the reason", async () => {
+  const prompt = "a safety helmet, no subscription, moderation meeting";
+  const cases: [object, number, string][] = [
+    [
+      { detail: [{ type: "value_error", msg: "The size is wrong", input: { prompt } }] },
+      422,
+      "The size is wrong",
+    ],
+    [{ detail: `Could not read the words: ${prompt}` }, 422, "Could not read the words"],
+    [
+      { detail: [{ type: "content_policy_violation", msg: "Blocked", input: prompt }] },
+      422,
+      "refused this content",
+    ],
+    [{ detail: "Flagged by our safety system." }, 403, "refused this content"],
+  ];
+  for (const [body, status, message] of cases) {
+    answers[`POST ${FAL}/fal-ai/flux/schnell`] = () => json(body, status);
+    const asset = await settled((await generate({ kind: "image", prompt })).body.id);
+    expect(asset.error).toContain(message);
+  }
+});
+
+test("with another key, retry asks for a new one: only the old key can see the old request", async () => {
+  const { config } = server.services;
+  PATIENCE.longestMs = 0;
+  answers[`GET ${ticket.status_url}`] = () => json({ status: "IN_PROGRESS" });
+  const late = await settled((await generate({ kind: "image", prompt: "x" })).body.id);
+  expect(JSON.stringify(late)).not.toContain("fal-secret");
+  answers = falPicture();
+  config.FAL_KEY = "fal-another";
+  await ana("POST", `/api/generate/${late.id}/retry`);
+  expect((await settled(late.id)).status).toBe("ready");
+  config.FAL_KEY = "fal-secret";
+  expect(posts()).toHaveLength(2);
 });
 
 test("only 429 makes us send a request again", async () => {
@@ -733,6 +902,21 @@ test("a transcript that may have been made is counted, and never made twice", as
     }, 20_000);
   const books = () => db.select().from(usage);
 
+  // Asked for on a person's own key, which is gone by the time it starts, or by an older version.
+  calls = [];
+  for (const chosen of [{ provider: "elevenlabs", paidBy: "user" }, {}]) {
+    const { id: moved } = await jobs.enqueue({
+      type: "asset.transcribe",
+      ownerId: ana.userId,
+      payload: { assetId: id, ...chosen },
+    });
+    expect(await end(moved)).toMatchObject({
+      status: "failed",
+      error: "The key for transcripts changed. Start it again.",
+    });
+  }
+  expect(calls).toHaveLength(0);
+
   // Cut off before, or in the middle of, the answer.
   for (const cut of [cutOff, () => new Response('{"words": [')]) {
     answers[url] = cut;
@@ -748,7 +932,7 @@ test("a transcript that may have been made is counted, and never made twice", as
   // As if the worker had died while listening.
   calls = [];
   const job = await db.transaction(async (tx) => {
-    const payload = { assetId: id, sent: true };
+    const payload = { assetId: id, provider: "elevenlabs", paidBy: "platform", sent: true };
     const made = await jobs.enqueue({ type: "asset.transcribe", ownerId: ana.userId, payload }, tx);
     await tx.insert(usage).values({
       id: "tsk_cut",
