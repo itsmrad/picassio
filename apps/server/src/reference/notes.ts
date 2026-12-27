@@ -13,6 +13,7 @@ import {
   Transition,
 } from "@picassio/core";
 import { z } from "zod";
+import { ExportSettings } from "../media/export-settings.ts";
 
 /** What the API answers. Tests hold real answers against these. */
 const date = z.iso.datetime();
@@ -124,6 +125,13 @@ const Job = z.strictObject({
   createdAt: date,
   finishedAt: date.nullable(),
 });
+const Export = Job.pick({
+  ...{ id: true, status: true, progress: true, message: true, error: true },
+  ...{ createdAt: true, finishedAt: true },
+}).extend({
+  settings: ExportSettings,
+  assetId: nullableText.describe("The finished file, as media."),
+});
 const Sound = z.strictObject({
   id: z.string(),
   kind: z.enum(["music", "effect"]),
@@ -176,13 +184,6 @@ const Run = RunSummary.extend({
   ),
 });
 const TaskDetails = Task.extend({ input: data, output: data.nullable() });
-const Export = z.strictObject({
-  ...Job.pick({ id: true, status: true, progress: true, message: true, error: true }).shape,
-  settings: data.describe("What was asked for."),
-  assetId: nullableText.describe("The finished file, to download or share."),
-  createdAt: date,
-  finishedAt: date.nullable(),
-});
 const Share = z.strictObject({
   id: z.string(),
   assetId: z.string(),
@@ -213,6 +214,7 @@ export const ANSWERS = {
   Version,
   Asset,
   Job,
+  Export,
   RunSummary,
   Run,
   Share,
@@ -277,17 +279,14 @@ export const NOTES: Record<string, Note> = {
   },
   "GET /projects/:id/jobs": { title: "List a project's jobs", answer: z.array(Job) },
   "POST /projects/:id/exports": {
-    title: "Export a video",
-    about: "Uses the project as it is now. The job's result has the assetId of the file.",
+    title: "Export a project",
+    about:
+      "Makes a file from the project as it is now. When the job has succeeded, result.assetId is the finished file.",
     answer: Job,
   },
-  "GET /projects/:id/exports": {
-    title: "List a project's exports",
-    about: "Newest first. Cancel one, or try again, as a job.",
-    answer: z.array(Export),
-  },
+  "GET /projects/:id/exports": { title: "List a project's exports", answer: z.array(Export) },
   "GET /projects/:id/captions/:format": {
-    title: "Download the captions",
+    title: "Download captions",
     about: "format is srt or vtt.",
     answers: "file",
   },

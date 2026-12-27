@@ -26,17 +26,22 @@ import {
   pixels,
   placeOf,
   type Quality,
+  RATES,
   rememberChoice,
   sizesFor,
   usualSize,
 } from "./settings.ts";
 
-const RATES = [24, 25, 30, 50, 60] as const;
 const QUALITIES: { value: Quality; label: string }[] = [
   { value: "small", label: "Small file" },
   { value: "standard", label: "Standard" },
   { value: "high", label: "High" },
 ];
+const WAITS = {
+  saving: "Saving your changes",
+  offline: "No connection",
+  "signed-out": "Sign in to export",
+};
 const OWN = "own";
 const nothing = () => {};
 const Hint = ({ children }: { children: string }) => (
@@ -116,7 +121,6 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
     }
   };
 
-  const saved = status === "saved";
   const about = [
     !isSound(format) && `${size.width} x ${size.height}`,
     format !== "png" && clock(endMs - startMs),
@@ -254,8 +258,8 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
           {!isSound(format) && <MissingLetters doc={doc} />}
           <div className="mt-2 flex items-center gap-3">
             <p className="min-w-0 flex-1 text-sm text-text-2">{about.join(", ")}</p>
-            <Button look="primary" busy={busy} disabled={!saved} onClick={start}>
-              {saved || busy ? "Export" : "Saving your changes"}
+            <Button look="primary" busy={busy} disabled={status !== "saved"} onClick={start}>
+              {status === "saved" || busy ? "Export" : WAITS[status]}
             </Button>
           </div>
           {problem && (

@@ -7,7 +7,7 @@ import { Input } from "../ui/input.tsx";
 import { Progress } from "../ui/progress.tsx";
 import { toast } from "../ui/toast.tsx";
 import { describe, isMoving } from "./settings.ts";
-import { download, type Export, isActive, useExports } from "./use-exports.ts";
+import { download, type Export, isActive, useExports, useIsDeleted } from "./use-exports.ts";
 
 const when = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 
@@ -47,6 +47,9 @@ function Item({ item }: { item: Export }) {
   const { id, settings, status, progress, message, error, assetId } = item;
   const name = describe(settings);
   const param = { id };
+  const projectId = useEditor((s) => s.projectId);
+  const deleted = useIsDeleted(projectId, assetId);
+  const file = status === "succeeded" && !deleted ? assetId : null;
   return (
     <li className="flex flex-col gap-1.5">
       <div className="flex min-h-6 items-center gap-2">
@@ -71,8 +74,8 @@ function Item({ item }: { item: Export }) {
             Try again
           </Button>
         )}
-        {status === "succeeded" && assetId && (
-          <Button size="sm" onClick={() => download(assetId)}>
+        {file && (
+          <Button size="sm" onClick={() => download(file)}>
             <Download /> Download
           </Button>
         )}
@@ -87,9 +90,8 @@ function Item({ item }: { item: Export }) {
       )}
       {status === "failed" && <p className="text-danger text-sm">{error}</p>}
       {status === "cancelled" && <p className="text-sm text-text-3">Cancelled</p>}
-      {status === "succeeded" && assetId && isMoving(settings.format) && (
-        <Share assetId={assetId} />
-      )}
+      {deleted && <p className="text-sm text-text-3">Deleted</p>}
+      {file && isMoving(settings.format) && <Share assetId={file} />}
     </li>
   );
 }

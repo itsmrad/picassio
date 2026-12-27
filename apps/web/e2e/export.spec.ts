@@ -44,7 +44,7 @@ test("a video is exported, survives a reload, and can be downloaded and shared",
   await page.reload();
   await open();
   const [file] = await Promise.all([
-    page.waitForEvent("download"),
+    page.waitForEvent("download", { timeout: 90_000 }),
     item.getByRole("button", { name: "Download" }).click({ timeout: 90_000 }),
   ]);
   expect(file.suggestedFilename()).toBe("Test.mp4");
@@ -64,6 +64,21 @@ test("a video is exported, survives a reload, and can be downloaded and shared",
   await item.getByRole("button", { name: "Stop sharing" }).click();
   await expect(item.getByRole("button", { name: "Create a public link" })).toBeVisible();
   expect((await fetch(url)).status).toBe(404);
+
+  // Deleted in the library, also while the list is open.
+  const { request } = page.context();
+  const [made] = await (await request.get(`/api/projects/${project.id}/exports`)).json();
+  const headers = { origin: new URL(page.url()).origin };
+  expect((await request.delete(`/api/assets/${made.assetId}`, { headers })).ok()).toBe(true);
+  await expect(item.getByText("Deleted", { exact: true })).toBeVisible();
+  await expect(item.getByRole("button")).toHaveCount(0);
+
+  // Nothing to export that is not saved yet.
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await page.context().setOffline(true);
+  await page.getByRole("button", { name: "Lock Main" }).click();
+  await open();
+  await expect(dialog.getByRole("button", { name: "No connection" })).toBeDisabled();
 });
 
 test("an export can be stopped and started again, and captions come as a file", async ({
@@ -80,7 +95,7 @@ test("an export can be stopped and started again, and captions come as a file", 
         type: "caption",
         id: newId("clip"),
         startMs: 0,
-        durationMs: 60_000,
+        durationMs: 61_000,
         words: [{ text: "Hello", startMs: 0, endMs: 900 }],
       },
     ],
@@ -95,12 +110,23 @@ test("an export can be stopped and started again, and captions come as a file", 
   expect(file.suggestedFilename()).toBe("Test.srt");
   expect(readFileSync(await file.path(), "utf8")).toContain("Hello");
 
-  await dialog.getByRole("button", { name: "Export", exact: true }).click();
+  const start = dialog.getByRole("button", { name: "Export", exact: true });
+  await dialog.getByRole("combobox", { name: "Format" }).click();
+  await page.getByRole("option", { name: "GIF" }).click();
+  await start.click();
+  await expect(dialog.getByRole("alert")).toContainText("A GIF can be up to 60 seconds long.");
+
+  await dialog.getByRole("combobox", { name: "For", exact: true }).click();
+  await page.getByRole("option", { name: "Email or chat" }).click();
+  await start.click();
   const item = dialog.getByRole("listitem");
   await item.getByRole("button", { name: "Cancel" }).click();
   await expect(item.getByText("Cancelled")).toBeVisible({ timeout: 20_000 });
   await item.getByRole("button", { name: "Try again" }).click();
-  await expect(item.getByRole("progressbar")).toBeVisible();
-  await item.getByRole("button", { name: "Cancel" }).click();
-  await expect(item.getByText("Cancelled")).toBeVisible({ timeout: 20_000 });
+  const [video] = await Promise.all([
+    page.waitForEvent("download", { timeout: 90_000 }),
+    item.getByRole("button", { name: "Download" }).click({ timeout: 90_000 }),
+  ]);
+  // It plays to the end.
+  execFileSync(FFMPEG, ["-v", "error", "-xerror", "-i", await video.path(), "-f", "null", "-"]);
 });

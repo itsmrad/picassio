@@ -1,7 +1,8 @@
-import { expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import {
   describe,
   fileSize,
+  lastChoice,
   likelyBytes,
   PLACES,
   pixels,
@@ -50,4 +51,18 @@ test("a place is recognised until one of its settings is changed", () => {
   const { choice } = PLACES[0]!;
   expect(placeOf({ ...choice, fps: 60 })).toBeUndefined();
   expect(placeOf({ ...choice, quality: "high" })).toBeUndefined();
+});
+
+afterEach(() => vi.unstubAllGlobals());
+
+test("the last choice comes back, and a damaged one is left alone", () => {
+  const kept = (text: string | null) => {
+    vi.stubGlobal("localStorage", { getItem: () => text });
+    return lastChoice();
+  };
+  const own = { format: "webm", resolution: 720, fps: 60, quality: "high", evenLoudness: false };
+  expect(kept(JSON.stringify(own))).toEqual(own);
+  const usual = PLACES[0]!.choice;
+  for (const text of [null, "{", "null", "7", '{"format":"avi"}'])
+    expect(kept(text)).toEqual(usual);
 });

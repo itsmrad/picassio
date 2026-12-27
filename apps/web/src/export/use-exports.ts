@@ -1,7 +1,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { InferResponseType } from "hono/client";
 import { useEffect } from "react";
-import { api, read } from "../lib/api.ts";
+import { useAssets } from "../dock/assets.ts";
+import { ApiError, api, read } from "../lib/api.ts";
 import { listen } from "../lib/events.ts";
 import { toast } from "../ui/toast.tsx";
 
@@ -11,15 +12,33 @@ export type Export = InferResponseType<
 >[number];
 
 export const isActive = ({ status }: Export) => status === "queued" || status === "running";
+
+/** A link with `download` never leaves the editor, not even when the file is gone. */
 export const download = (assetId: string) =>
-  window.location.assign(`/api/assets/${assetId}/download`);
+  Object.assign(document.createElement("a"), {
+    href: `/api/assets/${assetId}/download`,
+    download: "",
+  }).click();
+
+/** Whether the finished file was deleted since. */
+export function useIsDeleted(projectId: string, assetId: string | null): boolean {
+  const { data: assets } = useAssets(projectId);
+  // The library lists the newest files only, so ask before saying that one is gone.
+  const { error } = useQuery({
+    queryKey: ["asset", assetId],
+    queryFn: () => read(api.assets[":id"].$get({ param: { id: assetId! } })),
+    enabled: assetId !== null && assets !== undefined && !assets.some((a) => a.id === assetId),
+    retry: false,
+  });
+  return error instanceof ApiError && error.status === 404;
+}
 const keyOf = (projectId: string) => ["exports", projectId];
 
 /** This project's exports, newest first, kept up to date by events. */
 export const useExports = (projectId: string) =>
   useQuery({
     queryKey: keyOf(projectId),
-    queryFn: () => read(api.projects[":id"].exports.$get({ param: { id: projectId } })),
+    queryFn: () => read(api.projects[":id"].exports.$get({ param: { id: projectId }, query: {} })),
   });
 
 /** Follows the exports for as long as the project is open, and says when one is ready. */

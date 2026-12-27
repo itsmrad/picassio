@@ -1,7 +1,7 @@
 import { readdir, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { Services } from "../services.ts";
-import { exportStopped, runExport } from "./export.ts";
+import { exportStopped, forgetSnapshots, runExport } from "./export.ts";
 import { ingest, ingestStopped } from "./ingest.ts";
 
 /** Registers the jobs that work on media files. */
@@ -13,8 +13,13 @@ export function registerMediaJobs(services: Services) {
   jobs.handle("export", (context) => runExport(services, context), {
     stopped: (job) => exportStopped(services, job),
   });
-  const tidy = () => sweep(config.DATA_DIR).catch((err) => log.warn({ err }, "sweep failed"));
-  void tidy();
+  const tidy = () => {
+    const old = new Date(Date.now() - KEEP_MS);
+    for (const clean of [sweep(config.DATA_DIR), forgetSnapshots(services, old)]) {
+      clean.catch((err) => log.warn({ err }, "sweep failed"));
+    }
+  };
+  tidy();
   setInterval(tidy, 3600_000).unref();
 }
 

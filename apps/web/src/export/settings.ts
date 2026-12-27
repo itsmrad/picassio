@@ -1,5 +1,6 @@
 import type { ProjectDoc } from "@picassio/core";
 import type { InferRequestType } from "hono/client";
+import { z } from "zod";
 import { clock } from "../dock/clock.ts";
 import type { api } from "../lib/api.ts";
 
@@ -17,6 +18,8 @@ export const FORMATS: { value: Format; label: string; hint: string }[] = [
   { value: "wav", label: "WAV sound", hint: "Only the sound, in full quality." },
   { value: "png", label: "PNG picture", hint: "The picture at the playhead." },
 ];
+
+export const RATES = [24, 25, 30, 50, 60] as const;
 
 export const isSound = (format: Format) => format === "mp3" || format === "wav";
 export const isMoving = (format: Format) => ["mp4", "webm", "gif"].includes(format);
@@ -127,6 +130,20 @@ export const placeOf = (choice: Choice) =>
   );
 
 const KEY = "picassio.export";
-export const lastChoice = (): Choice =>
-  JSON.parse(localStorage.getItem(KEY) ?? "null") ?? PLACES[0]!.choice;
+const Saved = z.object({
+  format: z.enum(["mp4", "webm", "gif", "mp3", "wav", "png"]),
+  resolution: z.number().optional(),
+  fps: z.literal(RATES).optional(),
+  quality: z.enum(["small", "standard", "high"]).optional(),
+  evenLoudness: z.boolean(),
+}) satisfies z.ZodType<Choice>;
+
+/** The first place, when nothing was saved or the browser gives back something else. */
+export function lastChoice(): Choice {
+  try {
+    return Saved.parse(JSON.parse(localStorage.getItem(KEY)!));
+  } catch {
+    return PLACES[0]!.choice;
+  }
+}
 export const rememberChoice = (choice: Choice) => localStorage.setItem(KEY, JSON.stringify(choice));

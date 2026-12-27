@@ -138,17 +138,22 @@ export class FrameRenderer {
     this.ctx = this.canvas.getContext("2d") as unknown as Ctx;
   }
 
-  /** The finished frame as RGBA pixels. */
-  async render(timeMs: number): Promise<Buffer> {
+  /**
+   * The finished frame as RGBA pixels, on black where it is see-through. A frame that is only a
+   * copy of a picture is not drawn, unless `always`.
+   */
+  async render(timeMs: number, always = false): Promise<Buffer> {
     const { doc } = this.project;
     const wanted = picturesAt(doc, timeMs);
     const pictures = await Promise.all(wanted.map((w) => this.load(w.clip, w.sourceMs)));
     await this.lookAhead(timeMs, new Set(wanted.map((w) => w.clip.id)));
 
-    if (wanted.length === 1 && this.isUntouched(wanted[0]!.clip, pictures[0]!, timeMs)) {
+    if (!always && wanted.length === 1 && this.isUntouched(wanted[0]!.clip, pictures[0]!, timeMs)) {
       return pictures[0]!.pixels;
     }
     const byClip = new Map(wanted.map((w, i) => [w.clip.id, pictures[i]!]));
+    // A see-through background would let the frame before shine through.
+    this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
     drawFrame(this.ctx, doc, timeMs, {
       picture: (clip) => {
         const picture = byClip.get(clip.id) ?? null;
@@ -159,16 +164,8 @@ export class FrameRenderer {
   }
 
   async png(timeMs: number): Promise<Buffer> {
-    const pixels = await this.render(timeMs);
-    const { width, height } = this.project.size;
-    const canvas = createCanvas(width, height);
-    const bytes = new Uint8ClampedArray(
-      pixels.buffer as ArrayBuffer,
-      pixels.byteOffset,
-      pixels.length,
-    );
-    canvas.getContext("2d").putImageData(new ImageData(bytes, width, height), 0, 0);
-    return canvas.encode("png");
+    await this.render(timeMs, true);
+    return this.canvas.encode("png");
   }
 
   async close() {
@@ -250,13 +247,15 @@ export class FrameRenderer {
    * The size it is drawn at, because resizing on the canvas is slow. A picture that is zoomed in
    * past the frame is not made larger than its file.
    */
-  private decodeSize({ assetId, transform }: PictureClip): Size {
+  private decodeSize({ id, assetId, transform }: PictureClip): Size {
     const { doc, size, files } = this.project;
     const { width, height } = files[assetId]!.info.video!;
     const { crop, fit, keyframes } = transform;
     const across = (doc.canvas.width / width) * (1 / Math.max(0.05, 1 - crop.left - crop.right));
     const down = (doc.canvas.height / height) * (1 / Math.max(0.05, 1 - crop.top - crop.bottom));
-    const fitted = fit === "cover" ? Math.max(across, down) : Math.min(across, down);
+    // Its graphic decides how an image inside it fits, and may fill the frame with it.
+    const inGraphic = id.endsWith(`/${assetId}`);
+    const fitted = fit === "cover" || inGraphic ? Math.max(across, down) : Math.min(across, down);
     const largest = Math.max(transform.scale, ...(keyframes.scale ?? []).map((k) => k.value));
     const output = size.width / doc.canvas.width;
     const scale = Math.min(Math.max(1, fitted * output), fitted * largest * output);

@@ -23,6 +23,7 @@
     "@neon/realtime": "0.3.1",
     "@napi-rs/canvas": "^1.2.1",
     "@picassio/core": "workspace:*",
+    "@picassio/graphics": "workspace:*",
     "@picassio/render": "workspace:*",
     "ai": "^7.1.21",
     "better-auth": "^1.7.32",
