@@ -22,6 +22,8 @@ export type JobHandler = (ctx: JobContext) => Promise<Record<string, unknown> | 
 export interface HandlerOptions {
   /** The handler mostly waits for an outside service, so many can run at once. */
   waits?: boolean;
+  /** How many of one person's jobs run at once, so that slow ones do not hold up other people. */
+  perPerson?: number;
   /**
    * Runs when a job fails for good or is cancelled, even if its handler never started. Others see
    * the new status only afterwards, so use the job given here, not the row in the database.
@@ -117,7 +119,7 @@ export class Jobs {
     return job;
   }
 
-  list(ownerId: string, projectId: string, type?: string, before?: string) {
+  async list(ownerId: string, projectId: string, type?: string, before?: string) {
     return this.db
       .select()
       .from(jobs)
@@ -126,7 +128,7 @@ export class Jobs {
           eq(jobs.ownerId, ownerId),
           eq(jobs.projectId, projectId),
           type ? eq(jobs.type, type) : undefined,
-          olderThan(jobs, ownerId, before),
+          await olderThan(this.db, jobs, ownerId, before),
         ),
       )
       .orderBy(desc(jobs.createdAt), desc(jobs.id))
@@ -302,6 +304,13 @@ export class Jobs {
       types.map((t) => sql`${t}`),
       sql`, `,
     );
+    const busy = [...this.handlers].flatMap(([type, { perPerson }]) =>
+      perPerson && types.includes(type)
+        ? sql` and (type <> ${type} or (select count(*) from jobs other
+                 where other.type = ${type} and other.owner_id = jobs.owner_id
+                   and other.status = 'running' and other.lease_until >= now()) < ${perPerson})`
+        : [],
+    );
     const [job] = await this.db
       .update(jobs)
       .set({
@@ -317,7 +326,7 @@ export class Jobs {
           jobs.id,
           sql`(select id from jobs
                where type in (${list})
-                 and ((status = 'queued' and run_at <= now()) or (status = 'running' and lease_until < now()))
+                 and ((status = 'queued' and run_at <= now()) or (status = 'running' and lease_until < now()))${sql.join(busy)}
                order by priority desc, run_at
                limit 1 for update skip locked)`,
         ),

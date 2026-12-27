@@ -89,7 +89,7 @@ export class Assets {
           filter.projectId ? eq(assets.projectId, filter.projectId) : undefined,
           filter.kind ? eq(assets.kind, filter.kind) : undefined,
           pattern ? ilike(assets.name, pattern) : undefined,
-          olderThan(assets, ownerId, filter.before),
+          await olderThan(this.db, assets, ownerId, filter.before),
         ),
       )
       .orderBy(desc(assets.createdAt), desc(assets.id))
