@@ -33,15 +33,19 @@ export async function testServer(settings: Record<string, string> = {}) {
 
   const request = (cookie: string) => async (method: string, path: string, body?: unknown) => {
     const raw = body instanceof Uint8Array;
-    const response = await app.request(path, {
-      method,
-      headers: {
-        cookie,
-        origin: ORIGIN,
-        ...(body !== undefined && !raw && { "content-type": "application/json" }),
+    const response = await app.request(
+      path,
+      {
+        method,
+        headers: {
+          cookie,
+          origin: ORIGIN,
+          ...(body !== undefined && !raw && { "content-type": "application/json" }),
+        },
+        ...(body !== undefined && { body: raw ? (body as BodyInit) : JSON.stringify(body) }),
       },
-      ...(body !== undefined && { body: raw ? (body as BodyInit) : JSON.stringify(body) }),
-    });
+      { incoming: { socket: { remoteAddress: "127.0.0.1" } } },
+    );
     const text = await response.text();
     const json = response.headers.get("content-type")?.includes("json");
     return {

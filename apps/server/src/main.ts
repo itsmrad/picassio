@@ -32,7 +32,9 @@ if (config.ROLE !== "worker") {
     const page = serveStatic({ root: web, path: "index.html" });
     app.get("/*", (c, next) => (c.req.path.startsWith("/api/") ? next() : page(c, next)));
   }
-  server = serve({ fetch: app.fetch, port: config.PORT }, (info) =>
+  // With somebody's own subscription at hand, nobody else on the network gets to the door.
+  const hostname = config.LOCAL_AGENTS ? "127.0.0.1" : undefined;
+  server = serve({ fetch: app.fetch, port: config.PORT, hostname }, (info) =>
     log.info({ port: info.port }, "listening"),
   );
   setInterval(() => {

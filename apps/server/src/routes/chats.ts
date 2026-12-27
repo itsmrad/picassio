@@ -1,6 +1,6 @@
 import { type Context, Hono } from "hono";
 import { z } from "zod";
-import { clientAddress, isThisComputer } from "../access/address.ts";
+import { madeHere } from "../access/address.ts";
 import { requireScope } from "../access/scope.ts";
 import { findProgram, programs, whyUnavailable } from "../agent/programs.ts";
 import { LANGUAGE_MODELS, tokenCost } from "../ai/catalog.ts";
@@ -26,10 +26,9 @@ const PointedAt = z.object({
 
 /** Chat about a project. Answers arrive through /api/events as chat.message and chat.typing. */
 export const chatRoutes = ({ chats, config }: Services) => {
-  const addressOf = clientAddress(config.TRUSTED_PROXY);
   /** A subscription is for one person, so nobody else on the network may use it up. */
   const requireThisComputer = (c: Context, id: string | undefined) => {
-    if (!id || !findProgram(config, id) || isThisComputer(addressOf(c))) return;
+    if (!id || !findProgram(config, id) || madeHere(c)) return;
     throw new AppError(
       403,
       "other_computer",

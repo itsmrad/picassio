@@ -9,6 +9,8 @@ import { AppError } from "../errors.ts";
 /** Longest silence before we give up. Codex says nothing while it thinks. */
 const SILENCE_MS = 5 * 60_000;
 const STOP_WITHIN_MS = 3000;
+/** For what still holds the output of a program that has ended. */
+const CLOSE_WITHIN_MS = 1000;
 const CHECK_EVERY_MS = 30_000;
 /** Holds the token for the tool server, because other people on this computer can read arguments. */
 const TOKEN = "PICASSIO_TOOLS_TOKEN";
@@ -18,7 +20,7 @@ type Heard =
   /** `starts` begins a new paragraph of the answer. */
   | { text: string; starts?: boolean }
   | { ended: true }
-  | { problem: "signed_out" | "limit" | "failed" | "other_tools" };
+  | { problem: "signed_out" | "limit" | "no_plan" | "failed" | "other_tools" };
 
 /** The parts we read from what the programs print. Everything may be missing. */
 interface Printed {
@@ -44,6 +46,8 @@ export interface Program {
   path: "CLAUDE_PATH" | "CODEX_PATH";
   /** Succeeds when someone is signed in. We never look at who, or at the sign-in itself. */
   signedIn: string[];
+  /** More to turn off, for what has no argument. */
+  env?: NodeJS.ProcessEnv;
   /** Turns off its own tools, its settings, and its memory, so that it has only ours. */
   args(toolsUrl: string, instructions: string): string[];
   hear(printed: Printed): Heard | undefined;
@@ -55,6 +59,8 @@ const PROGRAMS: Program[] = [
     name: "Claude Code",
     path: "CLAUDE_PATH",
     signedIn: ["auth", "status"],
+    // It reads files named "@/like/this" in a request, even without any tools.
+    env: { CLAUDE_CODE_DISABLE_ATTACHMENTS: "1" },
     args: (url, instructions) => [
       "-p",
       ...["--output-format", "stream-json", "--verbose", "--include-partial-messages"],
@@ -100,6 +106,8 @@ const PROGRAMS: Program[] = [
         "mcp_servers.picassio.bearer_token_env_var": TOKEN,
         "mcp_servers.picassio.default_tools_approval_mode": "approve",
         "mcp_servers.picassio.required": true,
+        "skills.include_instructions": false,
+        "skills.bundled.enabled": false,
       }).flatMap(([key, value]) => ["-c", `${key}=${JSON.stringify(value)}`]),
       "-",
     ],
@@ -123,6 +131,14 @@ const CODEX_OFF = [
 const CODEX_OWN_TOOLS = ["command_execution", "file_change", "web_search"];
 
 function problemIn(text = "", status?: number | null) {
+  if (
+    /\b(plan|subscription|membership)\b.*\b(ended|expired|inactive|cancell?ed|lapsed|upgrade)\b/i.test(
+      text,
+    ) ||
+    /\b(upgrade|usage.not.included|no active subscription|credit balance)\b/i.test(text)
+  ) {
+    return "no_plan";
+  }
   if (status === 429 || /\b(usage|rate|session|weekly) limit/i.test(text)) return "limit";
   if (status === 401 || status === 403 || /log(ged)? ?in|sign(ed)? ?in|unauthor/i.test(text)) {
     return "signed_out";
@@ -136,18 +152,31 @@ export const programs = ({ LOCAL_AGENTS }: Config) => (LOCAL_AGENTS ? PROGRAMS :
 export const findProgram = (config: Config, id: string) =>
   programs(config).find((program) => program.id === id);
 
+/**
+ * Text from people and videos that a program cannot take for a command of its own: "@/some/file"
+ * would read that file, and "$name" would load a skill.
+ */
+export const harmless = (text: string) =>
+  text.replace(/@(?=["'~]|\S*[/\\~])/g, "@ ").replace(/\$(?=[a-z_])/gi, "$ ");
+
 /** Our own keys and secrets stay out, also so that the program uses its own sign-in. */
 function environment(extra: NodeJS.ProcessEnv = {}) {
+  // Our tools are on this computer, and the token for them is for nobody in between.
+  const direct = [process.env.NO_PROXY ?? process.env.no_proxy, "127.0.0.1"]
+    .filter(Boolean)
+    .join(",");
   const names = [
     ...["PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "TMPDIR"],
     ...["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR"],
     ...["CLAUDE_CONFIG_DIR", "CODEX_HOME"],
-    ...["HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE"],
+    ...["HTTPS_PROXY", "HTTP_PROXY", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE"],
   ];
   return {
     ...Object.fromEntries(
       names.flatMap((n) => (process.env[n] === undefined ? [] : [[n, process.env[n]]])),
     ),
+    NO_PROXY: direct,
+    no_proxy: direct,
     ...extra,
   };
 }
@@ -193,7 +222,7 @@ export async function runProgram(program: Program, config: Config, task: Task) {
   try {
     const child = spawn(config[program.path], program.args(tools.url, instructions), {
       cwd,
-      env: environment({ [TOKEN]: tools.token }),
+      env: environment({ ...program.env, [TOKEN]: tools.token }),
       stdio: ["pipe", "pipe", "ignore"],
       // A group of its own, so that what it started stops with it.
       detached: true,
@@ -201,6 +230,7 @@ export async function runProgram(program: Program, config: Config, task: Task) {
     let problem: Exclude<Heard, { text: string } | { ended: true }>["problem"] | "slow" | undefined;
     let ended = false;
     let force: NodeJS.Timeout | undefined;
+    let leave: NodeJS.Timeout | undefined;
     const kill = (how: NodeJS.Signals) => {
       try {
         if (child.pid) process.kill(-child.pid, how);
@@ -217,19 +247,30 @@ export async function runProgram(program: Program, config: Config, task: Task) {
       stop();
     }, SILENCE_MS);
     signal.addEventListener("abort", stop, { once: true });
+    // It may have been stopped while the folder was made.
+    if (signal.aborted) stop();
 
     const closed = new Promise<NodeJS.ErrnoException | undefined>((resolve) => {
       child.once("error", resolve);
       child.once("close", () => resolve(undefined));
+      child.once("exit", () => {
+        // Anything it started and left behind. What got away may still hold the output.
+        kill("SIGKILL");
+        setTimeout(() => child.stdout.destroy(), CLOSE_WITHIN_MS).unref();
+      });
     });
-    child.stdin.on("error", () => {}).end(prompt);
+    child.stdin.on("error", () => {}).end(harmless(prompt));
     createInterface({ input: child.stdout }).on("line", (line) => {
-      silence.refresh();
+      if (!ended) silence.refresh();
       const heard = read(program, line);
-      if (!heard || problem || signal.aborted) return;
+      if (!heard || problem || ended || signal.aborted) return;
       if ("text" in heard) say(heard.text, heard.starts ?? false);
-      else if ("ended" in heard) ended = true;
-      else {
+      else if ("ended" in heard) {
+        ended = true;
+        // The answer is complete, whether or not the program can bring itself to leave.
+        clearTimeout(silence);
+        leave = setTimeout(stop, STOP_WITHIN_MS);
+      } else {
         problem = heard.problem;
         stop();
       }
@@ -237,9 +278,8 @@ export async function runProgram(program: Program, config: Config, task: Task) {
     const error = await closed;
     clearTimeout(silence);
     clearTimeout(force);
+    clearTimeout(leave);
     signal.removeEventListener("abort", stop);
-    // Anything it started and left behind.
-    kill("SIGKILL");
     signal.throwIfAborted();
     if (error?.code === "ENOENT") throw new AppError(422, "no_program", missing(program));
     if (error || problem || !ended) throw refusal(program, problem ?? "failed");
@@ -267,6 +307,12 @@ function refusal(program: Program, problem: string) {
         429,
         "subscription_limit",
         `Your ${name} subscription allows no more for now. Try again later, or pick another model.`,
+      );
+    case "no_plan":
+      return new AppError(
+        402,
+        "no_subscription",
+        `Your ${name} plan has ended, or does not include this. Check it with the provider, or pick another model.`,
       );
     case "slow":
       return new AppError(503, "too_slow", `${name} took too long to answer. Try again.`);

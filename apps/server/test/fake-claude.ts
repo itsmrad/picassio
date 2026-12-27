@@ -47,7 +47,7 @@ export function fakeClaude() {
   };
 }
 
-function stream({ blocks, hang, outputTokens = 50 }: Reply, signal?: AbortSignal) {
+export function stream({ blocks, hang, outputTokens = 50 }: Reply, signal?: AbortSignal) {
   const encoder = new TextEncoder();
   return new ReadableStream({
     async start(controller) {

@@ -17,7 +17,7 @@ import { causeOf, forLog } from "./errors.ts";
 import { findProgram, type Program, runProgram } from "./programs.ts";
 import { asOneText, INSTRUCTIONS, PROGRAM_INSTRUCTIONS, turnMessages } from "./prompt.ts";
 import { EditSession } from "./session.ts";
-import { serveTools } from "./tool-server.ts";
+import { type Call, serveTools } from "./tool-server.ts";
 import { type AgentTool, agentTools, type ToolResult, withRevision } from "./tools/index.ts";
 
 const MAX_STEPS = 16;
@@ -202,8 +202,11 @@ async function converseWithProgram(
 ) {
   const { services } = session;
   let calls = 0;
-  const tools = await serveTools(services, async (tool, { revision, ...input }, callSignal) => {
+  const over = new AbortController();
+  const open = new Set<Promise<unknown>>();
+  const use: Call = async (tool, { revision, ...input }, callSignal) => {
     signal.throwIfAborted();
+    over.signal.throwIfAborted();
     if (++calls > MAX_CALLS) {
       const text =
         "This message may take no more steps. Tell the user what is done and what is left.";
@@ -212,7 +215,7 @@ async function converseWithProgram(
     const id = randomUUID();
     await answer.toolStarted(id, tool.name, tool.title);
     try {
-      const both = AbortSignal.any([signal, callSignal]);
+      const both = AbortSignal.any([signal, callSignal, over.signal]);
       const planned = () => {
         // It saw what it read last, or else it could not know the revision.
         session.nextStep();
@@ -225,6 +228,11 @@ async function converseWithProgram(
       await answer.toolEnded(id, "failed", { text: explain(error).message });
       throw error;
     }
+  };
+  const tools = await serveTools(services, (...call) => {
+    const result = use(...call);
+    open.add(result);
+    return result.finally(() => open.delete(result));
   });
   try {
     await runProgram(program, services.config, {
@@ -238,6 +246,9 @@ async function converseWithProgram(
       },
     });
   } finally {
+    // A program that left in the middle of an edit does not call it back, so the answer waits.
+    over.abort();
+    await Promise.allSettled(open);
     tools.close();
   }
 }
