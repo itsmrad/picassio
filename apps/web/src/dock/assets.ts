@@ -21,6 +21,37 @@ export const useAssets = (projectId: string | null) =>
       read(api.assets.$get({ query: projectId ? { projectId } : {} })),
   });
 
+/**
+ * Waits until an asset can be used. null when it was removed or cannot be used, or when `signal`
+ * says that nobody waits any more.
+ */
+export function whenReady(
+  queries: QueryClient,
+  projectId: string,
+  assetId: string,
+  signal: AbortSignal,
+): Promise<Asset | null> {
+  const cache = queries.getQueryCache();
+  let listed = false;
+  return new Promise((resolve) => {
+    const done = (asset: Asset | null) => {
+      stop();
+      signal.removeEventListener("abort", check);
+      resolve(asset);
+    };
+    const check = () => {
+      if (signal.aborted) return done(null);
+      const asset = queries.getQueryData<Asset[]>(keyOf(projectId))?.find((a) => a.id === assetId);
+      if (asset?.status === "ready") return done(asset);
+      if (asset?.status === "failed" || (listed && !asset)) return done(null);
+      listed ||= !!asset;
+    };
+    const stop = cache.subscribe(check);
+    signal.addEventListener("abort", check);
+    check();
+  });
+}
+
 /** Puts a new or changed asset into every list it belongs to. */
 export function applyAsset(queries: QueryClient, asset: Asset) {
   for (const [key, list] of queries.getQueriesData<Asset[]>({ queryKey: ["assets"] })) {

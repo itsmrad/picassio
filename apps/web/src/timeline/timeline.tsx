@@ -2,6 +2,7 @@ import { type ProjectDoc, projectDurationMs } from "@picassio/core";
 import { ChevronDown } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
+import { useUploads } from "../dock/uploads.ts";
 import { playback } from "../editor/playback.ts";
 import { useEditor, useEditorStore } from "../editor/store.ts";
 import { useOptions } from "../preview/options.ts";
@@ -226,6 +227,7 @@ export function Timeline() {
               ))}
             </div>
             <Overlays fps={fps} />
+            <ArrivingFiles doc={doc} />
           </div>
           {!hasClips && (
             <p
@@ -459,6 +461,47 @@ function Overlays({ fps }: { fps: number }) {
     </div>
   );
 }
+
+/** Files on their way, where they were dropped. */
+function ArrivingFiles({ doc }: { doc: ProjectDoc }) {
+  const arriving = useView((s) => s.arriving);
+  const pxPerMs = useView((s) => s.pxPerMs);
+  const uploads = useUploads((s) => s.uploads);
+  if (!arriving.length) return null;
+  const rows = rowTops(doc);
+  return arriving.map(({ assetId, name, trackId, ms }, i) => {
+    const row = rows.find((r) => r.track.id === trackId) ?? rows.at(-1);
+    if (!row) return null;
+    const before = arriving.slice(0, i).filter((a) => a.trackId === trackId && a.ms === ms).length;
+    const upload = uploads[assetId];
+    const share = upload ? Math.floor((100 * upload.sentBytes) / upload.totalBytes) : 100;
+    const status = !upload
+      ? "Preparing"
+      : upload.state === "failed"
+        ? "Stopped. See the library."
+        : upload.state === "offline"
+          ? `Offline, at ${share}%`
+          : `Uploading, ${share}%`;
+    return (
+      <div
+        key={assetId}
+        data-testid="arriving"
+        title={name}
+        className="pointer-events-none absolute z-10 flex flex-col justify-center overflow-hidden rounded-clip border border-mark border-dashed bg-bg-2/90 px-2 text-xs leading-tight"
+        style={{
+          left: HEADER_PX + ms * pxPerMs + before * (ARRIVING_PX + 2),
+          top: TOP_PX + row.top,
+          width: ARRIVING_PX,
+          height: row.bottom - row.top,
+        }}
+      >
+        <span className="truncate">{name}</span>
+        <span className="truncate text-text-2">{status}</span>
+      </div>
+    );
+  });
+}
+const ARRIVING_PX = 150;
 
 function Hint() {
   const hint = useView((s) => s.hint);
