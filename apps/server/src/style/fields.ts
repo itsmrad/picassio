@@ -1,4 +1,4 @@
-import { Color, TextAnimation, TransitionType } from "@picassio/core";
+import { CaptionStyle, Color, TextAnimation, TransitionType } from "@picassio/core";
 import { z } from "zod";
 
 /**
@@ -70,7 +70,7 @@ export const FIELDS = {
   "captions.wordsPerCue": field("Words at a time", z.number().min(1).max(20), "median", 1, 4),
   "captions.highlight": field(
     "Spoken word stands out by",
-    z.enum(["none", "color", "box", "pop", "karaoke"]),
+    CaptionStyle.shape.highlight.unwrap(),
     "vote",
     0.6,
   ),
