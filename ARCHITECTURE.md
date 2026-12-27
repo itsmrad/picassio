@@ -41,6 +41,8 @@ picture. It must depend only on its arguments: no clock, no random numbers, no n
 Slow work is a row in `jobs`. `Jobs.handle(type, handler)` registers a handler; a worker takes a
 row with `for update skip locked`, holds it with a lease, and renews the lease while it runs. If the
 worker dies, another takes over when the lease ends. Handlers must therefore be safe to run twice.
+A handler registered with `waits: true` mostly waits for an outside service; those run many at a time
+and do not take a place from renders. `stopped` cleans up after a job that failed or was cancelled.
 
 ## Media files
 
@@ -64,6 +66,14 @@ live query through Neon Realtime.
 `services.ai.model(context, "provider/model")` returns a model for the AI SDK. `services.spending`
 sets money aside before every paid call, in every module, and refuses a call that could pass a
 limit. Nothing may call a paid provider without it.
+
+`services.generate` makes pictures, video, voices, music, and sounds. `generate/catalog.ts` lists the
+models with their limits and prices. The asset exists at once as "processing"; `assets.generation`
+keeps the request, so it can be repeated or varied. Once a provider has taken a request, that is
+written down before anything else happens, so a second worker asks for the result instead of paying
+again. Money goes back only when the provider cannot have charged.
+
+`services.speech` says a text aloud and writes down what is said, both with the time of every word.
 
 ## Neon
 
