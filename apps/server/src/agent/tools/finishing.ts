@@ -336,12 +336,14 @@ export const markers = defineTool({
       name: m.name,
     }));
     draft.do({ type: "markers.set", markers: list });
-    await session.edit(`Set ${list.length} marker${list.length === 1 ? "" : "s"}`, draft.ops);
-    return {
-      text: list.length
-        ? `Set ${list.length}: ${list.map((m) => `${sec(m.atMs)} ${quoted(m.name)}`).join(", ")}.`
-        : "Removed all markers.",
-    };
+    const change = await session.edit(
+      `Set ${list.length} marker${list.length === 1 ? "" : "s"}`,
+      draft.ops,
+    );
+    const now = list.length
+      ? `Set ${list.length}: ${list.map((m) => `${sec(m.atMs)} ${quoted(m.name)}`).join(", ")}.`
+      : "Removed all markers.";
+    return { text: `${now} ${change}` };
   },
 });
 

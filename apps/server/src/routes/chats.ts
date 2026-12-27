@@ -60,8 +60,7 @@ export const chatRoutes = ({ chats }: Services) =>
     .post(
       "/:id/messages",
       // An answer edits the project and costs money, so a key needs both.
-      requireScope("edit", inChat),
-      requireScope("generate", inChat),
+      requireScope(["edit", "generate"], inChat),
       valid(
         "json",
         z.object({
@@ -80,8 +79,7 @@ export const chatRoutes = ({ chats }: Services) =>
     )
     .post(
       "/:id/messages/:messageId/retry",
-      requireScope("edit", inChat),
-      requireScope("generate", inChat),
+      requireScope(["edit", "generate"], inChat),
       valid("json", z.object({ model: model.optional() })),
       async (c) =>
         c.json(

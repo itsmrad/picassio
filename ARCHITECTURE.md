@@ -24,8 +24,8 @@ Nothing else writes to a document.
 Each commit is a revision that stores what was asked (`ops`) and what happened (`effects`, the
 values before and after). Undo reverses effects field by field, so undoing an agent's turn keeps
 what you changed by hand afterwards. Commits with the same `groupId` are undone together. An agent
-passes the `baseRevision` it read; if you or another agent have since changed the same fields, its
-commit is refused.
+passes the `baseRevision` it read; if you or another agent have since changed the same fields, or
+moved, added, or removed any clip, its commit is refused.
 
 The browser applies operations at once and sends them. The server is the judge: if it refuses, the
 browser goes back to the server's document.
@@ -95,7 +95,9 @@ closes. Text arrives as `chat.typing` events; every step is saved and sent as `c
   answers with what changed, or what to do instead. `EditSession` turns them into commits.
 - One answer is one `groupId`, so it is one undo, with an automatic version before its first edit.
   To propose instead, the same tools build on a draft, and the edits wait for a yes.
-- After a clash, the other edits of that step are refused until the agent has read the project again.
+- When somebody else changes the project during an answer, further edits are refused until the agent
+  has read it again, even if the change had nothing to do with the edit before.
+- One call makes at most 200 cuts, the last ones first, and says how many are left.
 - `undo` means what was newest when the message was sent. It is recorded with the answer, so it is
   never done twice, and trying the answer again reverses it first.
 - An answer stops at 16 steps or $0.50, and one person has at most three written at once. If a worker
@@ -117,6 +119,22 @@ in it; without it, keys limited to one project are refused. A new kind of id is 
 
 The key behind the work in progress travels with it (`access/current.ts`), also into jobs, so
 `services.spending` applies the key's limit without being told.
+
+`/api/v1` is the public address of the same routes. `/api/openapi.json` and the page at `/docs/api`
+are built from the schemas that check the requests. Words for them are in `reference/notes.ts`.
+
+## Limits
+
+`access/limits.ts` counts requests for each address, person, and key in the memory of the process:
+writing them to Postgres would add a write to every request. Routes with the `generate` or `export`
+scope have a lower limit without being told. The password limits are in `auth.ts`.
+
+`createLog` hides anything that looks like a key in each finished log line.
+
+## Webhooks
+
+`services.webhooks.tell` queues a signed message to each address a person has added, for exports
+and runs that have finished. The address is checked when connecting, after the name is looked up.
 
 ## Neon
 
