@@ -4,6 +4,7 @@ import { useEditorStore } from "../editor/store.ts";
 import { Menu } from "../ui/menu.tsx";
 import { ClipView, clipName } from "./clip.tsx";
 import { transitionMenu } from "./clip-menu.ts";
+import { useView } from "./view.ts";
 
 const TINY_PX = 3;
 const RUN_PX = 6;
@@ -68,6 +69,7 @@ export const Lane = memo(function Lane(props: {
   selected: Set<string>;
 }) {
   const { track, assets, height, fps, pxPerMs, fromMs, toMs, selected } = props;
+  const zooming = useView((s) => s.zooming);
   const { shown, runs } = sortOut(track.clips, fromMs, toMs, pxPerMs, selected);
   return (
     <>
@@ -102,6 +104,7 @@ export const Lane = memo(function Lane(props: {
       {track.kind === "visual" &&
         track.role !== "captions" &&
         !track.locked &&
+        !zooming &&
         shown.map((clip, i) => {
           const before = shown[i - 1];
           const cut = before && clipEnd(before) === clip.startMs;

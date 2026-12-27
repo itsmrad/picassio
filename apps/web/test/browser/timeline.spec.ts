@@ -393,3 +393,44 @@ test("the ruler and the waveforms follow the theme", async ({ project }) => {
   await page.getByRole("menuitemcheckbox", { name: "Light" }).click();
   await expect.poll(drawn).not.toBe(dark);
 });
+
+test("pictures stretch during a zoom and are drawn again when it stops", async ({ project }) => {
+  const { page, open } = project;
+  await open(three(project));
+  const canvas = project.clip("b").locator("canvas").first();
+  await canvas.waitFor();
+  const sizes = () =>
+    canvas.evaluate((c: HTMLCanvasElement) => ({
+      drawn: c.width / Math.min(devicePixelRatio, 2),
+      shown: c.getBoundingClientRect().width,
+    }));
+  const before = await sizes();
+  expect(Math.abs(before.drawn - before.shown)).toBeLessThan(2);
+
+  const b = (await project.clip("b").boundingBox())!;
+  await page.mouse.move(b.x + b.width / 2, b.y + 20);
+  // Every step looks at the picture two frames later, well before the zoom counts as over.
+  await page.evaluate(() => {
+    const seen: number[] = [];
+    Object.assign(window, { seen });
+    const clip = document.querySelector('[data-clip="b"] canvas') as HTMLCanvasElement;
+    addEventListener("wheel", () =>
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => seen.push(clip.getBoundingClientRect().width / clip.width)),
+      ),
+    );
+  });
+  await page.keyboard.down("Control");
+  for (let i = 0; i < 4; i++) await page.mouse.wheel(0, -60);
+  await page.keyboard.up("Control");
+  await expect
+    .poll(() => page.evaluate(() => Math.max(...(window as never as { seen: number[] }).seen)))
+    .toBeGreaterThan((before.shown / before.drawn) * 1.1);
+  await expect
+    .poll(async () => {
+      const { drawn, shown } = await sizes();
+      return Math.abs(drawn - shown);
+    })
+    .toBeLessThan(2);
+  expect((await sizes()).shown).toBeGreaterThan(before.shown * 1.1);
+});

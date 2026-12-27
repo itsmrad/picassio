@@ -40,10 +40,12 @@ function useNearby() {
   const step = useView((s) => Math.floor(s.scrollLeft / (s.width / 2)));
   const width = useView((s) => s.width);
   const pxPerMs = useView((s) => s.pxPerMs);
+  // Each step of a zoom changes every clip there is, so then only what can be seen is kept.
+  const zooming = useView((s) => s.zooming);
   const left = (step * width) / 2;
   return {
-    fromMs: Math.max(0, left - width * SCREENS_BEFORE) / pxPerMs,
-    toMs: (left + width * (1 + SCREENS_AFTER)) / pxPerMs,
+    fromMs: Math.max(0, left - (zooming ? 0 : width * SCREENS_BEFORE)) / pxPerMs,
+    toMs: (left + width * (zooming ? 1.5 : 1 + SCREENS_AFTER)) / pxPerMs,
   };
 }
 

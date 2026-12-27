@@ -51,6 +51,8 @@ export interface ClipViewProps {
 export const ClipView = memo(function ClipView(props: ClipViewProps) {
   const { clip, track, asset, name, fps, pxPerMs, selected, from, to } = props;
   const lifted = useView((s) => (s.lifted?.id === clip.id ? s.lifted.startMs : null));
+  // Nobody grabs a handle during a zoom, and leaving them out makes it much smoother.
+  const grabbable = useView((s) => !s.zooming) && !track.locked;
   const left = (lifted ?? clip.startMs) * pxPerMs;
   const width = Math.max(2, clip.durationMs * pxPerMs - 1);
   const kind = clipKind(clip, track);
@@ -98,7 +100,12 @@ export const ClipView = memo(function ClipView(props: ClipViewProps) {
             />
           )}
           {clip.type === "image" && asset && (
-            <Still assetId={clip.assetId} span={span} height={inner - LABEL_PX - 1} />
+            <Still
+              assetId={clip.assetId}
+              span={span}
+              height={inner - LABEL_PX - 1}
+              pxPerMs={pxPerMs}
+            />
           )}
           {clip.type === "audio" && asset && (
             <Waveform
@@ -135,13 +142,13 @@ export const ClipView = memo(function ClipView(props: ClipViewProps) {
         </>
       )}
       <i className="clip-edge pointer-events-none absolute inset-0 rounded-clip" />
-      {!track.locked && (
+      {grabbable && (
         <>
           <i data-part="trim-start" className="clip-handle left-0" style={{ width: handle }} />
           <i data-part="trim-end" className="clip-handle right-0" style={{ width: handle }} />
         </>
       )}
-      {sounds && isSourced(clip) && !track.locked && width > 48 && (
+      {sounds && isSourced(clip) && grabbable && width > 48 && (
         <SoundHandles clip={clip} width={width} pxPerMs={pxPerMs} />
       )}
     </div>
