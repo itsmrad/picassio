@@ -1,7 +1,7 @@
 {
   "compilerOptions": {
-    "target": "ES2023",
-    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "target": "ES2024",
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
     "module": "ESNext",
     "moduleResolution": "bundler",
     "jsx": "react-jsx",
@@ -15,7 +15,8 @@
     "types": ["node"]
   },
   "include": [
-    "apps/*/vite.config.ts",
+    "apps/*/*.config.ts",
+    "apps/*/e2e",
     "apps/*/scripts",
     "packages/*/src",
     "packages/*/test",

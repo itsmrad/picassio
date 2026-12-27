@@ -60,6 +60,17 @@ run changes: it locks the run's row, makes the edit, starts what is ready, and p
 - A handler can run twice if its worker dies, so it must not change a project or pay twice for the
   same media without checking first.
 
+## Media files
+
+`services.ffmpeg` is the only code that starts FFmpeg: no shell, local files and pipes only, a time
+limit, and no secrets in its environment. `scripts/install-ffmpeg` installs the version we test with.
+
+An uploaded file is judged by its content, so its kind and type can change after the upload. The asset
+is `ready` once the original and a thumbnail are stored. `proxy`, `strip`, and `peaks` follow, and each
+one is announced with an `asset` event. Their layout is in `packages/core/src/previews.ts`. Every video
+is played at one steady frame rate (`asset.fps`), so frame n is the same picture in the preview copy
+and in the export.
+
 ## Events
 
 `Events.publish` stores an event and tells every server process with Postgres `notify`. Browsers read
@@ -88,6 +99,22 @@ in it; without it, keys limited to one project are refused. A new kind of id is 
 The key behind the work in progress travels with it (`access/current.ts`), also into jobs, so
 `services.spending` applies the key's limit without being told.
 
+`/api/v1` is the public address of the same routes. `/api/openapi.json` and the page at `/docs/api`
+are built from the schemas that check the requests. Words for them are in `reference/notes.ts`.
+
+## Limits
+
+`access/limits.ts` counts requests for each address, person, and key in the memory of the process:
+writing them to Postgres would add a write to every request. Routes with the `generate` or `export`
+scope have a lower limit without being told. The password limits are in `auth.ts`.
+
+`createLog` hides anything that looks like a key in each finished log line.
+
+## Webhooks
+
+`services.webhooks.tell` queues a signed message to each address a person has added, for exports
+and runs that have finished. The address is checked when connecting, after the name is looked up.
+
 ## Neon
 
 | Service | Use |
@@ -98,6 +125,7 @@ The key behind the work in progress travels with it (`access/current.ts`), also 
 | Realtime | Live job list in the editor |
 
 Without Neon, the same code runs on embedded Postgres and a local folder, with no accounts.
+[DEPLOYMENT.md](DEPLOYMENT.md) says how to run it.
 `apps/server/scripts/check-neon.ts` tests all four against a running server.
 
 ## Security
