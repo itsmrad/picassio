@@ -61,7 +61,7 @@ work, not how the next new request will go. Run them with `SET=plain`.
 
 "Put something happy under my voice" first passed 1 of 4 times: Haiku added fitting music but left it
 at full level under the voice, in a project where music does not drop for speech. The tool now says so
-in its answer, and the request passes 17 of 18. "Add a whoosh at 10 seconds" passes 4 of 4. Nobody has
+in its answer, and the request passes 19 of 20. "Add a whoosh at 10 seconds" passes 4 of 4. Nobody has
 listened to the results.
 
 ## A half-hour talk
