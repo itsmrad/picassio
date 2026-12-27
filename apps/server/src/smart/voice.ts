@@ -17,7 +17,7 @@ import type { Services } from "../services.ts";
 const VERSION = 3;
 const LOUDNESS_LUFS = -16;
 /** How much of the noise to take away. More would also damage voices that talk at the same time. */
-const NOISE_DB = 12;
+const NOISE_DB = 15;
 /** The denoiser hears quiet speech as noise, so it gets the sound at about this level. */
 const HEARD_DB = -25;
 const PART_MS = 120_000;
