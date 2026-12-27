@@ -176,7 +176,11 @@ test("a server that never answers holds up nobody else, and one test waits at a 
       .select()
       .from(jobRows)
       .where(and(eq(jobRows.type, "webhook.send"), isNull(jobRows.finishedAt)));
-    expect(waiting.length).toBe(6);
+    // A job of the test before this one may still be ending.
+    const ours = waiting.filter(({ payload }) =>
+      hooks.some(({ body }) => body.id === (payload as { webhookId: string }).webhookId),
+    );
+    expect(ours.length).toBe(6);
     await until(async () => received.filter((r) => r.path === "/silent").length >= 2);
     const bob = await server.signUp("bob");
     const other = await jobs.enqueue({ type: "export.test", ownerId: bob.userId, payload: {} });
