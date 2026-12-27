@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import type { ZodType } from "zod";
-import { assets, chatMessages, jobs, projects, revisions, runs } from "../src/db/schema.ts";
+import { assets, chatMessages, jobs, projects, revisions, runs, styles } from "../src/db/schema.ts";
 import { NOTES, Problem } from "../src/reference/notes.ts";
 import type { Operation, Spec } from "../src/reference/spec.ts";
 import { testServer } from "./helpers.ts";
@@ -171,6 +171,26 @@ test("real answers match what the reference says", async () => {
   await matches("GET /projects/removed", "/projects/removed");
   await matches("POST /projects/:id/restore", `/projects/${copy.id}/restore`);
   await matches("DELETE /assets/:id", `/assets/${asset.id}`);
+  await matches("GET /styles/fields", "/styles/fields");
+  const style = await matches("POST /styles", "/styles", { name: "Calm" });
+  await matches("PATCH /styles/:id", `/styles/${style.id}`, {
+    chosen: { "pace.shotMs": 900, "captions.color": "#ffffff" },
+  });
+  await matches("GET /styles", "/styles");
+  const { url } = await matches("POST /imports/check", "/imports/check", {
+    url: "https://youtu.be/aaaaaaaaaaa",
+  });
+  const learning = `/styles/${style.id}/examples`;
+  const example = await matches("POST /styles/:id/examples", learning, { url });
+  const measured = { value: 900, confidence: 1, evidence: [{ atMs: 0, note: "a" }] };
+  await server.services.database.db
+    .update(styles)
+    .set({ measured: { "pace.shotMs": measured } })
+    .where(eq(styles.id, style.id));
+  await matches("GET /styles/:id", `/styles/${style.id}`);
+  await matches("GET /styles/:id/examples/:exampleId", `${learning}/${example.id}`);
+  await matches("DELETE /styles/:id/examples/:exampleId", `${learning}/${example.id}`);
+  await matches("DELETE /styles/:id", `/styles/${style.id}`);
   await matches("GET /sounds", "/sounds");
   await matches("POST /sounds/:id", "/sounds/pop", {});
   const described = operations().filter(([name]) => NOTES[name]?.answer);

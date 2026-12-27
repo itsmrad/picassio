@@ -22,6 +22,7 @@ import type { AppEnv } from "./routes/context.ts";
 import { eventRoutes } from "./routes/events.ts";
 import { exportRoutes } from "./routes/exports.ts";
 import { generateRoutes } from "./routes/generate.ts";
+import { importRoutes } from "./routes/imports.ts";
 import { liveRoutes } from "./routes/live.ts";
 import { projectFileRoutes } from "./routes/project-files.ts";
 import { projectRoutes } from "./routes/projects.ts";
@@ -30,6 +31,7 @@ import { setupRoutes } from "./routes/setup.ts";
 import { shareRoutes } from "./routes/shares.ts";
 import { smartRoutes } from "./routes/smart.ts";
 import { soundRoutes } from "./routes/sounds.ts";
+import { styleRoutes } from "./routes/styles.ts";
 import { webhookRoutes } from "./routes/webhooks.ts";
 import type { Services } from "./services.ts";
 import { sharePages } from "./share/pages.ts";
@@ -170,6 +172,8 @@ export function createApp(services: Services) {
     .route("/live", liveRoutes(services))
     .route("/runs", runRoutes(services))
     .route("/shares", shareRoutes(services))
+    .route("/styles", styleRoutes(services))
+    .route("/imports", importRoutes())
     .route("/smart", smartRoutes(services))
     .route("/api-keys", apiKeyRoutes(services))
     .route("/webhooks", webhookRoutes(services))

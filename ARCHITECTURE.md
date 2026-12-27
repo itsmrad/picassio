@@ -91,6 +91,20 @@ A project can also leave as a zip (`projects/package.ts`): its document, timelin
 editors, captions, and the original media. It is written while it is sent, so it needs no disk. The
 document can be read back into a new project. Media is then found by `assets.sha256`, not by id.
 
+## Styles
+
+`apps/server/src/style` learns how a video is edited. `fields.ts` is the one table of everything a
+style is made of. The analyser (`analyse.ts`, `measure/`) fills in those fields with plain code, and
+each value has a confidence and the moments that show it. One vision-model call per video adds what
+code cannot see. `combine.ts` makes one style out of several examples. What the user sets always wins
+over what was measured.
+
+An example is an upload marked `reference`, or a YouTube or Instagram link. References never appear in
+the library, and are deleted once measured unless the user keeps them. Links are fetched by yt-dlp, a
+separate program (`YTDLP_PATH`), whose only way out is a proxy that connects to those two sites on
+public addresses. Both sites refuse many data centres; an upload always works. `gate.ts` decides
+whether an example may be learned from.
+
 ## Events
 
 `Events.publish` stores an event and tells every server process with Postgres `notify`. Browsers read

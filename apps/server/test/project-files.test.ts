@@ -146,6 +146,11 @@ test("finds older media that has no saved sum, and never the media of someone el
   expect([back.status, back.body.doc]).toEqual([201, doc]);
   expect((await assets.get(id, cas.userId)).sha256).toBe(asset.sha256);
 
+  // A video that a style learns from is never in a project.
+  await database.db.update(assetTable).set({ source: "reference" }).where(eq(assetTable.id, id));
+  expect((await cas("POST", "/api/projects/import", file)).status).toBe(422);
+  await database.db.update(assetTable).set({ source: "upload" }).where(eq(assetTable.id, id));
+
   const dan = await server.signUp("dan");
   expect((await dan("POST", "/api/projects/import", file)).status).toBe(422);
   const mine = (await cas("GET", "/api/projects")).body[0].id;
