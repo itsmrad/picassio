@@ -16,7 +16,24 @@
   position: absolute;
   top: 0;
   bottom: 0;
+  width: min(8px, 25%);
   cursor: ew-resize;
+}
+/* Wide enough for a finger once the clip is chosen. */
+@media (pointer: coarse) {
+  .clip[aria-selected="true"] .clip-handle {
+    width: min(22px, 30%);
+  }
+}
+/* What a finger may drag. Anywhere else it scrolls. */
+.clip[aria-selected="true"],
+[data-part="ruler"],
+[data-part="marker"] {
+  touch-action: none;
+}
+/* Only what is dragged reacts to the pointer, not every clip it passes. */
+.dragging .clip {
+  pointer-events: none;
 }
 .clip:hover .clip-handle {
   background: rgb(255 255 255 / 0.25);

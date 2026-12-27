@@ -16,6 +16,7 @@ export function shortcuts(editor: Editor): [combo: string, label: string, run: (
     const at = Math.round((playback.getState().timeMs * fps) / 1000) + frames;
     seek(snapToFrame((at * 1000) / fps, doc().canvas));
   };
+  const frame = () => 1000 / doc().canvas.fps;
   const zoom = (by: number) =>
     zoomTo(doc(), view.getState().pxPerMs * by, undefined, playback.getState().timeMs);
   return [
@@ -41,6 +42,9 @@ export function shortcuts(editor: Editor): [combo: string, label: string, run: (
     ["mod+v", "Paste", () => act.paste(editor)],
     ["mod+d", "Duplicate", () => act.duplicate(editor)],
     ["mod+a", "Select all", () => act.selectAll(editor)],
+    ["shift+a", "Select everything from here on", () => act.selectOnwards(editor)],
+    [",", "Move one frame earlier", () => act.nudge(editor, -frame())],
+    [".", "Move one frame later", () => act.nudge(editor, frame())],
     ["shift+m", "Mute the clip", () => act.toggleMute(editor)],
     ["m", "Add a marker", () => act.addMarker(editor)],
     ["n", "Snapping on or off", () => view.setState((s) => ({ snapping: !s.snapping }))],

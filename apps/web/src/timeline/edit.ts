@@ -288,6 +288,28 @@ export function removeClips(
   return ops;
 }
 
+/** The empty time on a track at `atMs`, when something comes after it. */
+export function gapAt(track: Track, atMs: number): { startMs: number; endMs: number } | null {
+  const next = track.clips.find((c) => clipEnd(c) > atMs);
+  if (!next || next.startMs <= atMs) return null;
+  const before = track.clips[track.clips.indexOf(next) - 1];
+  return { startMs: before ? clipEnd(before) : 0, endMs: next.startMs };
+}
+
+/** Moves what follows a gap back over it. What sits over main clips goes along. */
+export function closeGapAt(doc: ProjectDoc, trackId: string, atMs: number): OpInput[] {
+  const track = doc.tracks.find((t) => t.id === trackId);
+  const gap = track && !track.locked && gapAt(track, atMs);
+  if (!gap) return [];
+  const by = gap.startMs - gap.endMs;
+  const later = track.clips.filter((c) => c.startMs >= gap.endMs);
+  const moves: Move[] = later.map((c) => ({ clipId: c.id, trackId, startMs: c.startMs + by }));
+  if (reach(doc, track) === "all") {
+    moves.push(...followers(doc, track, new Map(later.map((c) => [c.id, by])), moves));
+  }
+  return [{ type: "clip.move", moves }];
+}
+
 export function splitClips(doc: ProjectDoc, ids: readonly string[], atMs: number): OpInput[] {
   // Both parts last a frame at least. Nobody could see or grab a shorter one.
   const least = Math.floor(frameMs(doc.canvas));

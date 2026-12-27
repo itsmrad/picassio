@@ -13,9 +13,12 @@ import { playback } from "../editor/playback.ts";
 import type { Editor } from "../editor/store.ts";
 import {
   type Copied,
+  closeGapAt,
   copyClips,
   detachAudio,
+  gapAt,
   insertClips,
+  mainTrack,
   moveClips,
   removeClips,
   setSpeeds,
@@ -45,6 +48,8 @@ export function split(editor: Editor) {
 /** `flip` does the opposite of the "close gaps" setting, once. */
 export function remove(editor: Editor, flip = false) {
   const { doc, selection, commit } = editor.getState();
+  const main = mainTrack(doc);
+  if (!selection.length && main) return closeGap(editor, main.id);
   const ops = removeClips(
     doc,
     selection,
@@ -52,6 +57,18 @@ export function remove(editor: Editor, flip = false) {
   );
   if (!ops.length) return explainLocked(editor);
   commit(`Delete ${plural(selection.length, "clip")}`, ops);
+}
+
+/** Whether the playhead stands in an empty place of this track that something follows. */
+export const inGap = (doc: ProjectDoc, trackId: string) => {
+  const track = doc.tracks.find((t) => t.id === trackId);
+  return !!track && !track.locked && gapAt(track, playheadFrame(doc)) !== null;
+};
+
+export function closeGap(editor: Editor, trackId: string) {
+  const { doc, commit } = editor.getState();
+  const ops = closeGapAt(doc, trackId, playheadFrame(doc));
+  if (ops.length) commit("Close gap", ops);
 }
 
 export function copy(editor: Editor) {
@@ -85,6 +102,15 @@ function insert(editor: Editor, label: string, items: Copied[], atMs: number) {
 export function selectAll(editor: Editor) {
   const { doc, select } = editor.getState();
   select(doc.tracks.filter((t) => !t.locked).flatMap((t) => t.clips.map((c) => c.id)));
+}
+
+/** Selects everything that starts with the first selected clip or later, to make or close room. */
+export function selectOnwards(editor: Editor) {
+  const { doc, selection, select } = editor.getState();
+  const starts = selection.map((id) => findClip(doc, id)?.clip.startMs ?? 0);
+  const from = starts.length ? Math.min(...starts) : playheadFrame(doc);
+  const tracks = doc.tracks.filter((t) => !t.locked);
+  select(tracks.flatMap((t) => t.clips.filter((c) => c.startMs >= from).map((c) => c.id)));
 }
 
 /** Trims the selected clips, or the main one under the playhead, to the playhead. */
@@ -131,7 +157,8 @@ export function nudge(editor: Editor, shiftMs: number) {
   const found = firstSelected(editor);
   if (!found) return;
   const { clip, track } = found;
-  let by = Math.round(shiftMs);
+  const { doc } = editor.getState();
+  let by = snapToFrame(clip.startMs + shiftMs, doc.canvas) - clip.startMs;
   if (track.role === "main" && closeGaps()) {
     const { selection } = editor.getState();
     const others = track.clips.filter((c) => !selection.includes(c.id) || c === clip);
@@ -233,10 +260,13 @@ export function jumpToCut(editor: Editor, direction: 1 | -1) {
     playback.getState().seek(direction > 0 ? Math.min(...ahead) : Math.max(...ahead));
 }
 
+export const whyLocked = (track: Track) =>
+  `${track.name} is locked. Unlock it to change its clips.`;
+
 function explainLocked(editor: Editor) {
   const { doc, selection, say } = editor.getState();
   const locked = selection.map((id) => findClip(doc, id)?.track).find((t) => t?.locked);
-  if (locked) say(`${locked.name} is locked. Unlock it to change its clips.`);
+  if (locked) say(whyLocked(locked));
 }
 
 export const closesGaps = closeGaps;

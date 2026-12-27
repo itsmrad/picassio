@@ -1,14 +1,45 @@
-import type { OpInput, Track } from "@picassio/core";
-import { Eye, EyeOff, Lock, LockOpen, Volume2, VolumeX } from "lucide-react";
+import type { OpInput, Track, TrackRole } from "@picassio/core";
+import { Eye, EyeOff, Lock, LockOpen, Plus, Volume2, VolumeX } from "lucide-react";
 import { memo } from "react";
 import { useEditorStore } from "../editor/store.ts";
 import { Field } from "../ui/field.tsx";
 import { IconButton } from "../ui/icon-button.tsx";
 import { Input } from "../ui/input.tsx";
+import { Menu } from "../ui/menu.tsx";
 import { Popover } from "../ui/popover.tsx";
 import { Slider } from "../ui/slider.tsx";
+import { newTrack } from "./edit.ts";
 
 type Patch = Extract<OpInput, { type: "track.update" }>["patch"];
+
+const NEW_TRACKS: [label: string, role: TrackRole][] = [
+  ["Pictures and text", "overlay"],
+  ["Voice", "voice"],
+  ["Music", "music"],
+  ["Sound effects", "sfx"],
+];
+
+export function AddTrack() {
+  const editor = useEditorStore();
+  const add = (role: TrackRole) => {
+    const { doc, commit } = editor.getState();
+    const { id, op } = newTrack(doc, role);
+    if (!commit("Add track", [op])) return;
+    requestAnimationFrame(() =>
+      document.querySelector(`[data-track="${id}"]`)?.scrollIntoView({ block: "nearest" }),
+    );
+  };
+  return (
+    <Menu items={NEW_TRACKS.map(([label, role]) => ({ label, onSelect: () => add(role) }))}>
+      <button
+        type="button"
+        className="ml-2 flex h-full items-center gap-1 rounded-control px-1 text-sm text-text-2 hover:bg-bg-3 hover:text-text-1"
+      >
+        <Plus aria-hidden className="size-3.5" /> Add track
+      </button>
+    </Menu>
+  );
+}
 
 export const TrackHeader = memo(function TrackHeader({ track }: { track: Track }) {
   const editor = useEditorStore();
