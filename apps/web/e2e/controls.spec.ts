@@ -95,7 +95,7 @@ test("in a popover, Delete is left alone and undo still works", async ({ page })
   await page.getByRole("button", { name: "Open popover" }).click();
   await page.getByRole("button", { name: "Plain button" }).focus();
   await page.keyboard.press("Delete");
-  await page.keyboard.press("Control+z");
+  await page.keyboard.press("ControlOrMeta+z");
   await expect(calls(page)).toHaveText("undo");
 });
 

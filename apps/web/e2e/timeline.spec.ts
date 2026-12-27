@@ -247,6 +247,23 @@ test("zooming keeps the time under the pointer", async ({ project }) => {
   expect(Math.abs(zoomed.x - c.x)).toBeLessThan(2);
 });
 
+test("pinching in Safari zooms the timeline, not the page", async ({ project }) => {
+  await project.open(three(project));
+  const c = (await project.clip("c").boundingBox())!;
+  const pageKept = await project.clip("c").evaluate((clip, clientX) => {
+    const pinch = (type: string, scale: number) => {
+      const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX });
+      return clip.dispatchEvent(Object.assign(event, { scale }));
+    };
+    return pinch("gesturestart", 1) || pinch("gesturechange", 1.5) || pinch("gesturechange", 2);
+  }, c.x);
+  expect(pageKept).toBe(false);
+  await expect
+    .poll(async () => (await project.clip("c").boundingBox())!.width / c.width)
+    .toBeCloseTo(2, 1);
+  expect(Math.abs((await project.clip("c").boundingBox())!.x - c.x)).toBeLessThan(2);
+});
+
 test("a drag goes on from what someone else changed meanwhile", async ({ project }) => {
   const { page, open, places, drag, elsewhere } = project;
   await open(three(project));

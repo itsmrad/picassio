@@ -298,6 +298,15 @@ function useZoomAndScroll(scroller: React.RefObject<HTMLDivElement | null>) {
     const element = scroller.current!;
     let factor = 1;
     let frame = 0;
+    const zoomBy = (by: number, clientX: number) => {
+      factor *= by;
+      const at = clientX - element.getBoundingClientRect().left - HEADER_PX;
+      frame ||= requestAnimationFrame(() => {
+        frame = 0;
+        zoomTo(editor.getState().doc, view.getState().pxPerMs * factor, Math.max(0, at));
+        factor = 1;
+      });
+    };
     const onWheel = (e: WheelEvent) => {
       if (!e.ctrlKey && !e.metaKey) {
         view.setState({ following: false });
@@ -307,18 +316,24 @@ function useZoomAndScroll(scroller: React.RefObject<HTMLDivElement | null>) {
       }
       e.preventDefault();
       const lines = e.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : 1;
-      factor *= Math.exp(Math.max(-100, Math.min(100, -e.deltaY * lines)) * 0.004);
-      const at = e.clientX - element.getBoundingClientRect().left - HEADER_PX;
-      frame ||= requestAnimationFrame(() => {
-        frame = 0;
-        zoomTo(editor.getState().doc, view.getState().pxPerMs * factor, Math.max(0, at));
-        factor = 1;
-      });
+      zoomBy(Math.exp(Math.max(-100, Math.min(100, -e.deltaY * lines)) * 0.004), e.clientX);
+    };
+    // Safari reports a pinch on a trackpad as a gesture. Other browsers send a wheel with Ctrl.
+    let pinched = 1;
+    const onPinch = (e: Event) => {
+      e.preventDefault();
+      const { scale, clientX } = e as MouseEvent & { scale: number };
+      if (e.type === "gesturechange") zoomBy(scale / pinched, clientX);
+      pinched = scale;
     };
     element.addEventListener("wheel", onWheel, { passive: false });
+    element.addEventListener("gesturestart", onPinch);
+    element.addEventListener("gesturechange", onPinch);
     return () => {
       cancelAnimationFrame(frame);
       element.removeEventListener("wheel", onWheel);
+      element.removeEventListener("gesturestart", onPinch);
+      element.removeEventListener("gesturechange", onPinch);
     };
   }, [editor, scroller]);
 }

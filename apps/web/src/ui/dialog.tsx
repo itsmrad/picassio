@@ -17,11 +17,22 @@ interface Props {
   width?: number;
 }
 
+// Safari does not focus a button that is clicked, so the page would forget which one it was.
+let clicked: HTMLElement | null = null;
+globalThis.window?.addEventListener(
+  "click",
+  ({ target }) => {
+    clicked = target instanceof Element ? target.closest("button") : null;
+  },
+  true,
+);
+
 /** What to give the focus back to. An item in a menu is gone by then, but its button is not. */
 function opener() {
-  const menu = document.activeElement?.closest("[role=menu]");
+  const focused = document.activeElement === document.body ? clicked : document.activeElement;
+  const menu = focused?.closest("[role=menu]");
   const button = menu && document.getElementById(menu.getAttribute("aria-labelledby") ?? "");
-  return (button ?? document.activeElement) as HTMLElement | null;
+  return (button ?? focused) as HTMLElement | null;
 }
 
 export function Dialog({

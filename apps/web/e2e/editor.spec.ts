@@ -16,11 +16,11 @@ test("a hidden panel stays hidden after a reload, and comes back at its own size
   await page.mouse.move(divider.x + 60, 300, { steps: 4 });
   await page.mouse.up();
   expect(await widthOf(page, "Chat")).toBe(before + 60);
-  await page.keyboard.press("Control+j");
+  await page.keyboard.press("ControlOrMeta+j");
   await expect.poll(() => widthOf(page, "Chat")).toBe(0);
   await page.reload();
   await expect.poll(() => widthOf(page, "Chat")).toBe(0);
-  await page.keyboard.press("Control+j");
+  await page.keyboard.press("ControlOrMeta+j");
   await expect.poll(() => widthOf(page, "Chat")).toBe(before + 60);
 });
 
@@ -58,11 +58,11 @@ test("an undo that is refused says how to skip it, and the next one does", async
   await page.route("**/undo", (route) =>
     route.fulfill({ status: 409, json: { error: { code: "undo_blocked", message } } }),
   );
-  await page.keyboard.press("Control+z");
+  await page.keyboard.press("ControlOrMeta+z");
   await expect(page.getByText(`${message} Undo again to skip it.`).first()).toBeVisible();
   await page.unroute("**/undo");
   const again = page.waitForRequest("**/undo");
-  await page.keyboard.press("Control+z");
+  await page.keyboard.press("ControlOrMeta+z");
   expect((await again).postDataJSON()).toMatchObject({ skip: true });
   await expect.poll(() => savedTitles(page)).toEqual([]);
 });

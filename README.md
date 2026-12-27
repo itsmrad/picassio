@@ -8,11 +8,12 @@ timeline and do it yourself: both change the same project, and every change can 
 
 ## Run it
 
-You need [Node](https://nodejs.org) 24 or newer, [bun](https://bun.sh) to install packages, and
-[FFmpeg](https://ffmpeg.org) 7 or newer.
+You need [Node](https://nodejs.org) 24 or newer, [bun](https://bun.sh) to install packages, and on a
+Mac [Homebrew](https://brew.sh), which the second step uses to install FFmpeg.
 
 ```sh
 bun install
+scripts/install-ffmpeg
 npm run dev
 ```
 
