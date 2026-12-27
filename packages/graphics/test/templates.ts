@@ -16,13 +16,13 @@ import { anyContent } from "./content.ts";
 registerFonts();
 
 // A quarter of full size: the layout is the same and the tests are quick.
-const SHAPES = [
+export const SHAPES = [
   [480, 270],
   [270, 480],
   [270, 270],
 ] as const;
 const themes = Object.keys(THEMES);
-const context = (width: number, height: number) => {
+export const context = (width: number, height: number) => {
   const canvas = createCanvas(width, height);
   return { canvas, ctx: canvas.getContext("2d") as unknown as CanvasRenderingContext2D };
 };
@@ -73,6 +73,17 @@ export function checkTemplates(part: number, parts: number) {
               }
             }
           }
+        }
+    });
+
+    test("words stay above the captions", () => {
+      for (const variant of variants)
+        for (const [width, height] of SHAPES) {
+          const spec = { template: id, variant, theme: "riso", ...SAMPLES[id]![0]! };
+          const { ctx } = context(width, height);
+          const options = { localMs: 2900, durationMs: 4000, width, height, captions: true };
+          for (const { ink, text } of textsIn(ctx, spec, options))
+            expect(ink.y + ink.h, `${variant}: ${text}`).toBeLessThan(height * 0.772);
         }
     });
 

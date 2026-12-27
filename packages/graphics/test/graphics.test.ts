@@ -1,14 +1,18 @@
 import { describe, expect, test } from "vitest";
+import { SAMPLES } from "../scripts/samples.ts";
 import {
   describeTemplates,
+  drawGraphic,
   type GraphicSpec,
   lintGraphic,
   parseGraphic,
   TEMPLATES,
   THEMES,
   Theme,
+  textsIn,
   timeToNarration,
 } from "../src/index.ts";
+import { context, SHAPES } from "./templates.ts";
 
 const themes = Object.keys(THEMES);
 
@@ -42,12 +46,35 @@ describe("parseGraphic", () => {
       },
       /content.icon: there is no icon called "rockets". Close to it: rocket/,
     ],
+    [{ ...good, content: { title: "*".repeat(100_000) } }, /this has 100000/],
+    [{ ...good, content: { title: "***" } }, /content.title: write at least one letter/],
+    [{ ...good, content: { title: "東京" } }, /content.title: write at least one letter/],
+    [
+      { ...good, template: "number", content: { value: 1e308, label: "a lot" } },
+      /content.value: use a smaller number/,
+    ],
     ["nonsense", /graphic: /],
     [{ ...good, template: "constructor" }, /does not exist/],
   ])("explains what is wrong %#", (value, message) => {
     const parsed = parseGraphic(value);
     expect(parsed.ok ? "" : parsed.problems.join("\n")).toMatch(message);
   });
+});
+
+test("problems stay short however long the input is", () => {
+  const long = "x".repeat(1_000_000);
+  const extra = Object.fromEntries(Array.from({ length: 300 }, (_, i) => [`${i}${long}`, 1]));
+  const wrong = [
+    { template: long, theme: long, content: {} },
+    { template: "title", variant: long, theme: "riso", content: { title: long } },
+    { template: "title", theme: { [long]: long }, content: { title: "Hi", [long]: 1 } },
+    { template: "title", theme: "riso", content: { title: "Hi" }, ...extra },
+    { template: "end", theme: "riso", content: { title: "Bye", icon: long } },
+  ];
+  for (const value of wrong) {
+    const parsed = parseGraphic(value);
+    expect(parsed.ok ? "" : parsed.problems.join("\n")).toMatch(/^.{20,900}$/s);
+  }
 });
 
 describe("lintGraphic", () => {
@@ -76,6 +103,26 @@ describe("lintGraphic", () => {
     ).toMatch(/has 3 items here, but beats has 2/);
   });
 
+  test("notices items that flash past", () => {
+    const content = { heading: "Three", items: [{ text: "a" }, { text: "b" }, { text: "c" }] };
+    expect(
+      lintGraphic(spec({ template: "list", content, beats: [500, 1500, 1540] }), size).join(),
+    ).toMatch(/items 2 and 3 arrive 40 ms apart/);
+  });
+
+  test("notices a figure too long to read, which no single field holds", () => {
+    const content = { value: 999_999_999.999, decimals: 3, prefix: "US$ ", label: "spent" };
+    const parsed = parseGraphic({
+      template: "number",
+      theme: "bench",
+      content: { ...content, suffix: " a household" },
+    });
+    if (!parsed.ok) throw new Error(parsed.problems.join());
+    expect(lintGraphic(parsed.spec, { width: 1080, height: 1920 }).join()).toMatch(
+      /"US\$ .+ a household": too long to read/,
+    );
+  });
+
   test("names the field that is too long", () => {
     const content = {
       heading: "Points",
@@ -85,6 +132,55 @@ describe("lintGraphic", () => {
       lintGraphic(spec({ template: "list", content }), { width: 1080, height: 1080 }).join(),
     ).toMatch(/content\.items\.0\.text: too long/);
   });
+});
+
+describe("drawn over a video", () => {
+  test.each(["title", "number"])("%s has a solid block behind every word", (template) => {
+    for (const variant of Object.keys(TEMPLATES[template]!.variants))
+      for (const [width, height] of SHAPES) {
+        const { content } = SAMPLES[template]![0]!;
+        const spec: GraphicSpec = { template, variant, theme: "riso", content, ground: "none" };
+        const options = { localMs: 2500, durationMs: 4000, width, height };
+        const over = (footage: string) => {
+          const { ctx } = context(width, height);
+          ctx.fillStyle = footage;
+          ctx.fillRect(0, 0, width, height);
+          const texts = textsIn(ctx, spec, options);
+          return texts.map(({ ink }) =>
+            Buffer.from(ctx.getImageData(ink.x, ink.y, ink.w, ink.h).data).toString("base64"),
+          );
+        };
+        const onBlack = over("#000000");
+        expect(onBlack.length).toBeGreaterThan(2);
+        expect(onBlack, `${variant} ${width}x${height}`).toEqual(over("#ffffff"));
+      }
+  });
+});
+
+test("a clip keeps moving while it holds, and its words leave at the end", () => {
+  const { canvas, ctx } = context(480, 270);
+  const spec: GraphicSpec = { template: "title", theme: "signal", content: { title: "Hold *on*" } };
+  const options = { durationMs: 6000, width: 480, height: 270 };
+  const at = (localMs: number) => {
+    drawGraphic(ctx, spec, { ...options, localMs });
+    return Buffer.from(canvas.data());
+  };
+  expect(at(3000).equals(at(5000))).toBe(false);
+  const shown = (localMs: number) => textsIn(ctx, spec, { ...options, localMs })[0]!.opacity;
+  expect([shown(5700), shown(6000)]).toEqual([1, 0]);
+});
+
+test("a tiny figure is not shown as zero", () => {
+  const { ctx } = context(480, 270);
+  const last = (value: number) =>
+    textsIn(
+      ctx,
+      { template: "number", theme: "riso", content: { value, label: "of a metre" } },
+      { localMs: 3000, durationMs: 4000, width: 480, height: 270 },
+    ).map(({ text }) => text);
+  expect(last(1e-9)).toContain("0.000000001");
+  expect(last(0.0042)).toContain("0.0042");
+  expect(last(-0.004)).toContain("-0.004");
 });
 
 test("a theme with colours that clash still gives readable text", () => {

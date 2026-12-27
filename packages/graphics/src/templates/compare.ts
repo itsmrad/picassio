@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { backdrop } from "../art.ts";
+import { backdrop, leave } from "../art.ts";
 import { mix } from "../color.ts";
 import { badge, Icon } from "../icons.ts";
 import { fillBox, line, panel } from "../shapes.ts";
@@ -62,8 +62,7 @@ function clash(s: Stage, c: Content) {
   const verdict = c.winner ? s.grow(verdictAt(s, c), 500) : 0;
   const win = c.winner === "left" ? 1 : c.winner === "right" ? -1 : 0;
   const middle = s.w / 2 + win * verdict * s.w * 0.05;
-  if (s.overlay) backdrop(s);
-  else fillBox(ctx, { x: 0, y: 0, w: s.w, h: s.h }, sides[0]!.colors.bg);
+  if (!s.overlay) fillBox(ctx, { x: 0, y: 0, w: s.w, h: s.h }, sides[0]!.colors.bg);
   const settle = Math.min(1, p);
   fillBox(ctx, { x: -s.w * (1 - settle), y: 0, w: middle, h: s.h }, sides[0]!.colors.bg);
   fillBox(
@@ -71,6 +70,7 @@ function clash(s: Stage, c: Content) {
     { x: s.w - (s.w - middle) * settle, y: 0, w: s.w - middle, h: s.h },
     sides[1]!.colors.bg,
   );
+  leave(s);
 
   const top = safe.h * s.pick(0.33, 0.27, 0.3);
   const bodies = split(
