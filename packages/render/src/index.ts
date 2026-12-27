@@ -12,7 +12,7 @@ export {
   type MissingFont,
   missingFonts,
 } from "./fonts.ts";
-export { drawFrame, type FrameMedia, picturesAt } from "./frame.ts";
+export { drawFrame, type FrameMedia, type Picture, picturesAt } from "./frame.ts";
 export type { Ctx } from "./layers.ts";
 export { breakLines, characters } from "./lines.ts";
 export { clipGain } from "./sound.ts";
