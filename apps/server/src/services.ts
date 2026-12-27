@@ -12,6 +12,7 @@ import { Ffmpeg } from "./media/ffmpeg.ts";
 import { Projects } from "./projects/service.ts";
 import { openStorage, type Storage } from "./storage.ts";
 import { Styles } from "./style/service.ts";
+import { StyleUse } from "./style/use.ts";
 
 /** Everything the routes and job handlers share. Built once per process. */
 export interface Services {
@@ -28,6 +29,7 @@ export interface Services {
   spending: Spending;
   ai: Ai;
   styles: Styles;
+  styleUse: StyleUse;
 }
 
 export async function createServices(
@@ -56,6 +58,9 @@ export async function createServices(
   const ai = new Ai(config, spending);
   const auth = createAuth(database.db, config);
   const styles = new Styles({ config, database, events, jobs, assets, storage, ffmpeg, ai, log });
+  const styleUse = new StyleUse({
+    ...{ config, database, jobs, projects, assets, storage, ffmpeg, styles },
+  });
   return {
     config,
     log,
@@ -70,5 +75,6 @@ export async function createServices(
     spending,
     ai,
     styles,
+    styleUse,
   };
 }

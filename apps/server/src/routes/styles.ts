@@ -1,7 +1,9 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import type { Services } from "../services.ts";
+import { PARTS } from "../style/apply.ts";
 import { FIELD_KEYS, FIELDS } from "../style/fields.ts";
+import { PRESETS } from "../style/presets.ts";
 import { type Example, effective, type Style } from "../style/service.ts";
 import type { AppEnv } from "./context.ts";
 import { valid } from "./valid.ts";
@@ -22,13 +24,17 @@ const showExample = ({ analysis, ownerId, fileHash, ...example }: Example) => ({
   notes: analysis?.notes ?? [],
 });
 
-export const styleRoutes = ({ styles }: Services) =>
+const PresetId = z.enum(PRESETS.map((p) => p.id));
+
+export const styleRoutes = ({ styles, styleUse }: Services) =>
   new Hono<AppEnv>()
     .get("/", async (c) => c.json(await styles.list(c.get("userId"))))
     .get("/fields", (c) => c.json(FIELD_LIST))
-    .post("/", valid("json", z.object({ name: Name })), async (c) =>
-      c.json(showStyle(await styles.create(c.get("userId"), c.req.valid("json").name)), 201),
-    )
+    .get("/presets", (c) => c.json(PRESETS))
+    .post("/", valid("json", z.object({ name: Name, preset: PresetId.optional() })), async (c) => {
+      const { name, preset } = c.req.valid("json");
+      return c.json(showStyle(await styles.create(c.get("userId"), name, preset)), 201);
+    })
     .get("/:id", async (c) => {
       const [id, userId] = [c.req.param("id"), c.get("userId")];
       const style = await styles.get(id, userId);
@@ -57,6 +63,26 @@ export const styleRoutes = ({ styles }: Services) =>
     .delete("/:id", async (c) => {
       await styles.remove(c.req.param("id"), c.get("userId"));
       return c.json({ ok: true });
+    })
+    /** Edits a project in this style, as one step that can be undone. */
+    .post(
+      "/:id/apply",
+      valid(
+        "json",
+        z.object({ projectId: z.string(), parts: z.array(z.enum(PARTS)).min(1).optional() }),
+      ),
+      async (c) =>
+        c.json(await styleUse.apply(c.req.param("id"), c.get("userId"), c.req.valid("json")), 202),
+    )
+    /** What was changed by hand since. Send the ones to keep back as `chosen`. */
+    .get("/:id/corrections", valid("query", z.object({ projectId: z.string() })), async (c) => {
+      const { projectId } = c.req.valid("query");
+      return c.json(await styleUse.corrections(c.req.param("id"), c.get("userId"), projectId));
+    })
+    /** Measures a finished video and says how close it came. */
+    .post("/:id/compare", valid("json", z.object({ assetId: z.string() })), async (c) => {
+      const { assetId } = c.req.valid("json");
+      return c.json(await styleUse.compare(c.req.param("id"), c.get("userId"), assetId), 202);
     })
     .post(
       "/:id/examples",

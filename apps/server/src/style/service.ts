@@ -22,6 +22,7 @@ import { FIELD_KEYS, FIELDS, type FieldKey, type Measures, type StyleValues } fr
 import { assertMayLearnFrom } from "./gate.ts";
 import { importLink, readLink } from "./import-link.ts";
 import { readLook } from "./measure/look.ts";
+import { presetValues } from "./presets.ts";
 
 export type Style = typeof styles.$inferSelect;
 export type Example = typeof styleExamples.$inferSelect;
@@ -40,9 +41,9 @@ interface Needs {
   log: Logger;
 }
 
-/** What the user chose, over what was measured. */
-export function effective(style: Pick<Style, "measured" | "chosen">): StyleValues {
-  const values: Record<string, unknown> = {};
+/** What the user chose, over what was measured, over the built-in style it started from. */
+export function effective(style: Pick<Style, "preset" | "measured" | "chosen">): StyleValues {
+  const values: Record<string, unknown> = { ...presetValues(style.preset) };
   for (const key of FIELD_KEYS) {
     const value = key in style.chosen ? style.chosen[key] : style.measured[key]?.value;
     if (value !== undefined) values[key] = value;
@@ -71,6 +72,7 @@ export class Styles {
       .select({
         id: styles.id,
         name: styles.name,
+        preset: styles.preset,
         createdAt: styles.createdAt,
         updatedAt: styles.updatedAt,
         examples: count(styleExamples.id),
@@ -82,10 +84,10 @@ export class Styles {
       .orderBy(desc(styles.updatedAt));
   }
 
-  async create(ownerId: string, name: string): Promise<Style> {
+  async create(ownerId: string, name: string, preset: string | null = null): Promise<Style> {
     const [style] = await this.db
       .insert(styles)
-      .values({ id: newId("sty"), ownerId, name })
+      .values({ id: newId("sty"), ownerId, name, preset })
       .returning();
     return style!;
   }
