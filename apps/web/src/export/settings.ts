@@ -86,10 +86,47 @@ export function fileSize(bytes: number): string {
 export type Choice = Pick<ExportSettings, "format" | "resolution" | "fps" | "quality"> & {
   evenLoudness: boolean;
 };
+
+/** Settings that suit where the video goes. The frame rate stays the project's own. */
+export const PLACES: { value: string; label: string; hint: string; choice: Choice }[] = [
+  {
+    value: "social",
+    label: "Social media",
+    hint: "Full HD and even loudness, as most apps show it.",
+    choice: { format: "mp4", resolution: 1080, quality: "standard", evenLoudness: true },
+  },
+  {
+    value: "message",
+    label: "Email or chat",
+    hint: "A small file that sends quickly.",
+    choice: { format: "mp4", resolution: 720, quality: "small", evenLoudness: true },
+  },
+  {
+    value: "website",
+    label: "Website",
+    hint: "Loads fast in a browser. Takes longer to export.",
+    choice: { format: "webm", resolution: 1080, quality: "standard", evenLoudness: true },
+  },
+  {
+    value: "screen",
+    label: "Big screen",
+    hint: "4K in high quality. A large file.",
+    choice: { format: "mp4", resolution: 2160, quality: "high", evenLoudness: true },
+  },
+];
+
+/** The place these settings are for, or undefined when they are the person's own. */
+export const placeOf = (choice: Choice) =>
+  PLACES.find(
+    ({ choice: c }) =>
+      choice.fps === undefined &&
+      c.format === choice.format &&
+      c.resolution === choice.resolution &&
+      c.quality === choice.quality &&
+      c.evenLoudness === choice.evenLoudness,
+  );
+
 const KEY = "picassio.export";
-const USUAL: Choice = { format: "mp4", quality: "standard", evenLoudness: true };
-export const lastChoice = (): Choice => ({
-  ...USUAL,
-  ...JSON.parse(localStorage.getItem(KEY) ?? "{}"),
-});
+export const lastChoice = (): Choice =>
+  JSON.parse(localStorage.getItem(KEY) ?? "null") ?? PLACES[0]!.choice;
 export const rememberChoice = (choice: Choice) => localStorage.setItem(KEY, JSON.stringify(choice));

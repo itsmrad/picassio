@@ -25,8 +25,13 @@ test("a video is exported, survives a reload, and can be downloaded and shared",
     .toBe(1);
 
   await open();
-  await dialog.getByRole("combobox", { name: "Size" }).click();
-  await page.getByRole("option", { name: "1280 x 720" }).click();
+  const place = dialog.getByRole("combobox", { name: "For", exact: true });
+  await expect(place).toHaveText("Social media");
+  await place.click();
+  await page.getByRole("option", { name: "Email or chat" }).click();
+  await expect(dialog.getByRole("combobox", { name: "Size" })).toHaveText("1280 x 720");
+  await dialog.getByText("Standard").click();
+  await expect(place).toHaveText("Your own settings");
   await dialog.getByText("Only a part").click();
   await dialog.getByRole("spinbutton", { name: "From" }).fill("1");
   await dialog.getByRole("spinbutton", { name: "To" }).fill("3");

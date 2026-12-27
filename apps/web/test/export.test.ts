@@ -1,5 +1,13 @@
 import { expect, test } from "vitest";
-import { describe, fileSize, likelyBytes, pixels, sizesFor } from "../src/export/settings.ts";
+import {
+  describe,
+  fileSize,
+  likelyBytes,
+  PLACES,
+  pixels,
+  placeOf,
+  sizesFor,
+} from "../src/export/settings.ts";
 
 const tall = { width: 1080, height: 1920, fps: 30, background: "#000000" } as const;
 
@@ -35,4 +43,11 @@ test("an export is named by what sets it apart", () => {
     "MP3 sound, 0:02 to 1:05",
   );
   expect(describe({ format: "png", startMs: 2000 })).toEqual("PNG picture");
+});
+
+test("a place is recognised until one of its settings is changed", () => {
+  for (const { value, choice } of PLACES) expect(placeOf(choice)?.value).toBe(value);
+  const { choice } = PLACES[0]!;
+  expect(placeOf({ ...choice, fps: 60 })).toBeUndefined();
+  expect(placeOf({ ...choice, quality: "high" })).toBeUndefined();
 });

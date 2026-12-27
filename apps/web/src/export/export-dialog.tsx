@@ -22,7 +22,9 @@ import {
   isSound,
   lastChoice,
   likelyBytes,
+  PLACES,
   pixels,
+  placeOf,
   type Quality,
   rememberChoice,
   sizesFor,
@@ -35,7 +37,11 @@ const QUALITIES: { value: Quality; label: string }[] = [
   { value: "standard", label: "Standard" },
   { value: "high", label: "High" },
 ];
+const OWN = "own";
 const nothing = () => {};
+const Hint = ({ children }: { children: string }) => (
+  <p className="-mt-1 pl-21 text-sm text-text-3">{children}</p>
+);
 
 export function ExportDialog({ onClose }: { onClose: () => void }) {
   const queries = useQueryClient();
@@ -56,6 +62,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
     setProblem(null);
   };
   const { format, quality, evenLoudness } = choice;
+  const place = placeOf(choice);
   const { canvas } = doc;
   const lengthMs = projectDurationMs(doc);
   const [startMs, endMs] = part ?? [0, lengthMs];
@@ -126,14 +133,25 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
           onSubmit={(event) => event.preventDefault()}
         >
           <ChoiceRow
+            label="For"
+            value={place?.value ?? OWN}
+            options={[
+              ...PLACES.map((p) => [p.value, p.label] as const),
+              ...(place ? [] : [[OWN, "Your own settings"] as const]),
+            ]}
+            onSave={(value) => {
+              const next = PLACES.find((p) => p.value === value);
+              if (next) change({ fps: undefined, ...next.choice });
+            }}
+          />
+          {place && <Hint>{place.hint}</Hint>}
+          <ChoiceRow
             label="Format"
             value={format}
             options={FORMATS.map((f) => [f.value, f.label] as const)}
             onSave={(format) => change({ format })}
           />
-          <p className="-mt-1 pl-21 text-sm text-text-3">
-            {FORMATS.find((f) => f.value === format)!.hint}
-          </p>
+          {!place && <Hint>{FORMATS.find((f) => f.value === format)!.hint}</Hint>}
           {!isSound(format) && (
             <ChoiceRow
               label="Size"
