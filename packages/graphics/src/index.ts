@@ -163,6 +163,8 @@ export function imagesIn(spec: GraphicSpec): string[] {
 export interface DrawOptions {
   localMs: number;
   durationMs: number;
+  /** When the words and the artwork leave. The end of the clip if not given, `Infinity` for never. */
+  leavesAtMs?: number;
   width: number;
   height: number;
   /** The video shows captions during this clip, so the graphic leaves room for them. */
@@ -214,6 +216,7 @@ function drawInto(
     colors: paletteFor(theme, ground),
     localMs: options.localMs,
     durationMs: options.durationMs,
+    leavesAtMs: options.leavesAtMs ?? options.durationMs,
     width: options.width,
     height: options.height,
     seed: spec.seed ?? hash(JSON.stringify(spec.content)) % 1000,
