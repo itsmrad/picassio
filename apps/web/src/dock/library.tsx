@@ -1,4 +1,4 @@
-import { type AssetKind, clipEnd, findClip, frameMs, type ProjectDoc } from "@picassio/core";
+import { type AssetKind, clipEnd, findClip, type ProjectDoc } from "@picassio/core";
 import { useQueryClient } from "@tanstack/react-query";
 import { Upload as UploadIcon } from "lucide-react";
 import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
@@ -74,18 +74,19 @@ export function useLibrary(projectId: string) {
   }, [projectId, editor]);
 }
 
-/** Puts an asset on the timeline and selects the new clip. */
+/**
+ * Puts an asset on the timeline and selects the new clip. The playhead stays, so sound added next
+ * starts where the person is. Pictures go after the selected clip, or else to the nearest cut.
+ */
 export function useAddToTimeline() {
   const editor = useEditorStore();
   return (asset: Asset, role?: "voice" | "music" | "sfx") => {
-    const { doc, commit, select } = editor.getState();
-    const { ops, clipId } = placeAsset(doc, refOf(asset), playback.getState().timeMs, role);
-    if (!commit(`Add ${asset.name}`, ops)) return;
-    select([clipId]);
-    // Show what was added. The next picture then goes after this one, not before it.
-    const { clip } = findClip(editor.getState().doc, clipId)!;
-    const lastFrame = clipEnd(clip) - frameMs(doc.canvas);
-    playback.getState().seek(clip.type === "audio" ? clip.startMs : lastFrame);
+    const { doc, commit, select, selection } = editor.getState();
+    const before = selection.map((id) => findClip(doc, id)).find((f) => f?.track.role === "main");
+    const { timeMs } = playback.getState();
+    const atMs = before && asset.kind !== "audio" ? clipEnd(before.clip) : timeMs;
+    const { ops, clipId } = placeAsset(doc, refOf(asset), atMs, role);
+    if (commit(`Add ${asset.name}`.slice(0, 200), ops)) select([clipId]);
   };
 }
 

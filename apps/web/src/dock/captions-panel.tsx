@@ -24,7 +24,16 @@ import { CleanUp } from "./clean-up.tsx";
 import { same } from "./fields.tsx";
 import { MissingLetters } from "./missing-letters.tsx";
 import { readSubtitles, writeSrt } from "./subtitles.ts";
-import { captionTrack, cutOps, rewordOps, shownWords } from "./transcript.ts";
+import {
+  captionsOf,
+  captionTrack,
+  cutOps,
+  joinOps,
+  rewordOps,
+  shownWords,
+  splitOps,
+  wordNames,
+} from "./transcript.ts";
 import { TranscriptText } from "./transcript-text.tsx";
 import { useTranscripts } from "./use-transcripts.ts";
 
@@ -47,7 +56,7 @@ export function CaptionsPanel() {
   const [view, setView] = useState<"words" | "style" | "clean">("words");
   const file = useRef<HTMLInputElement>(null);
 
-  const track = doc.tracks.find((t) => t.role === "captions" && !t.locked);
+  const track = captionsOf(doc);
   const cues = (track?.clips ?? []) as ClipOf<"caption">[];
   const spoken = useMemo(() => spokenWords(doc, said.transcripts), [doc, said.transcripts]);
   const words = useMemo(
@@ -55,6 +64,12 @@ export function CaptionsPanel() {
     [doc, spoken, track],
   );
   const { commit, say } = editor.getState();
+  const inCaption = (word: SpokenWord) => !track?.locked && cues.some((c) => c.id === word.clipId);
+  /** A change to the captions around a word, or null when there is nothing to change. */
+  const captionEdit = (label: string, edit: typeof splitOps) => (word: SpokenWord) => {
+    const ops = inCaption(word) ? edit(doc, word) : null;
+    return ops && (() => commit(label, ops));
+  };
 
   const setCaptions = (label: string, clips: ClipOf<"caption">[]) => {
     const { track, ops } = captionTrack(doc);
@@ -75,13 +90,14 @@ export function CaptionsPanel() {
   const choose = (look: CaptionLook) => {
     if (!track) return;
     const captionStyle = captionLook(doc, look);
+    const { wordsPerCue } = captionStyle;
+    // Grouping again would undo captions that were split or joined by hand.
+    const clips =
+      wordsPerCue !== captionStyleOf(track).wordsPerCue &&
+      captionCues(captionWords(doc, track.id), wordsPerCue);
     commit("Change caption look", [
       { type: "track.update", trackId: track.id, patch: { captionStyle } },
-      {
-        type: "captions.set",
-        trackId: track.id,
-        clips: captionCues(captionWords(doc, track.id), captionStyle.wordsPerCue),
-      },
+      ...(clips ? [{ type: "captions.set" as const, trackId: track.id, clips }] : []),
     ]);
   };
   const importFile = async (chosen: File) => {
@@ -135,6 +151,11 @@ export function CaptionsPanel() {
             { value: "style", label: "Style" },
           ]}
         />
+        {view === "words" && spoken.length > 0 && (
+          <Button size="sm" className="ml-auto" onClick={() => setView("clean")}>
+            Cut pauses
+          </Button>
+        )}
         <Menu
           align="end"
           items={[
@@ -158,6 +179,11 @@ export function CaptionsPanel() {
           </button>
         </Menu>
       </div>
+      {track?.locked && cues.length > 0 && (
+        <p className="px-4 pb-2 text-sm text-warn">
+          {track.name} is locked. Unlock it in the timeline to change captions.
+        </p>
+      )}
       {track && <MissingLetters doc={doc} clipIds={cues.map((c) => c.id)} className="px-4 pb-2" />}
 
       {view === "style" ? (
@@ -177,23 +203,23 @@ export function CaptionsPanel() {
         <>
           <ToWriteDown said={said} />
           {said.error && <p className="px-4 pb-2 text-danger text-sm">{said.error.message}</p>}
-          {spoken.length > 0 && (
-            <div className="flex gap-2 px-4 pb-2">
-              {!cues.length && (
-                <Button size="sm" look="primary" onClick={addCaptions}>
-                  Add captions
-                </Button>
-              )}
-              <Button size="sm" onClick={() => setView("clean")}>
-                Cut pauses and fillers
-              </Button>
-            </div>
+          {spoken.length > 0 && !cues.length && (
+            <Button size="sm" look="primary" className="mx-4 mb-2" onClick={addCaptions}>
+              Add captions
+            </Button>
           )}
           {words.length > 0 ? (
             <TranscriptText
               words={words}
-              canFix={(word) => cues.some((c) => c.id === word.clipId)}
-              onFix={(word, text) => commit("Correct caption", rewordOps(doc, word, text))}
+              names={wordNames(doc, words)}
+              captioned={cues.length > 0}
+              canFix={inCaption}
+              split={captionEdit("Split caption", splitOps)}
+              join={captionEdit("Join captions", joinOps)}
+              onFix={(word, text) => {
+                const ops = rewordOps(doc, word, text);
+                if (ops.length) commit("Correct caption", ops);
+              }}
               onCut={(range, chosen) => {
                 const text = chosen.map((w: SpokenWord) => w.text).join(" ");
                 commit(`Cut "${text.slice(0, 40)}"`, cutOps([range]));

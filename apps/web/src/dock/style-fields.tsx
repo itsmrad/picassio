@@ -41,13 +41,19 @@ export function StyleFields({ styles, onShow, onSave }: Props) {
   const box = (s: TextStyle) => s.background ?? { color: "#000000cc", padding: 0.3, radius: 0.2 };
   const outline = (s: TextStyle) => s.stroke ?? { color: "#000000", width: 0.08 };
   const weight = shared(styles, (s) => s.weight);
+  const font = shared(styles, (s) => s.font);
 
   return (
     <>
       <ChoiceRow
         label="Font"
-        value={shared(styles, (s) => s.font)}
-        options={FONT_NAMES.map((name) => [name, name] as const)}
+        value={font}
+        options={[
+          ...FONT_NAMES.map((name) => [name, name] as const),
+          ...(font === null || FONT_NAMES.includes(font)
+            ? []
+            : [[font, `${font} (not available)`] as const]),
+        ]}
         onSave={(font) => onSave("Change font", () => ({ font }))}
       />
       <ChoiceRow
@@ -88,7 +94,7 @@ export function StyleFields({ styles, onShow, onSave }: Props) {
           size="sm"
           label="Italic"
           pressed={styles.every((s) => s.italic)}
-          onClick={() => onSave("Italic", (s) => ({ italic: !s.italic }))}
+          onClick={() => onSave("Italic", () => ({ italic: !styles.every((s) => s.italic) }))}
         >
           <Italic />
         </IconButton>
@@ -96,7 +102,9 @@ export function StyleFields({ styles, onShow, onSave }: Props) {
           size="sm"
           label="All capitals"
           pressed={styles.every((s) => s.uppercase)}
-          onClick={() => onSave("Capitals", (s) => ({ uppercase: !s.uppercase }))}
+          onClick={() =>
+            onSave("Capitals", () => ({ uppercase: !styles.every((s) => s.uppercase) }))
+          }
         >
           <CaseUpper />
         </IconButton>
@@ -139,7 +147,7 @@ export function StyleFields({ styles, onShow, onSave }: Props) {
       {styles.every((s) => s.stroke) && (
         <>
           <ColorRow
-            label="Colour"
+            label="Outline colour"
             value={shared(styles, (s) => outline(s).color)}
             {...color((s, color) => ({ stroke: { ...outline(s), color } }))}
           />

@@ -1,4 +1,4 @@
-import type { ClipOf } from "@picassio/core";
+import { type ClipOf, findClip, type OpInput } from "@picassio/core";
 import {
   type GraphicSpec,
   lintGraphic,
@@ -6,12 +6,23 @@ import {
   readGraphic,
   TEMPLATES,
 } from "@picassio/graphics";
-import { useDeferredValue, useMemo, useState } from "react";
-import { useEditor, useEditorStore } from "../editor/store.ts";
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { useEditor } from "../editor/store.ts";
 import { Select } from "../ui/select.tsx";
 import { ContentFields } from "./content-fields.tsx";
-import { ChoiceRow, Row, Section, shared, Toggle, useClipEdit } from "./fields.tsx";
-import { type Content, goesOver, readable, shapeOf, withContent } from "./graphic-content.ts";
+import { ChoiceRow, Row, Section, same, shared, Toggle, useClipEdit, useEdits } from "./fields.tsx";
+import {
+  arrange,
+  type Content,
+  followRows,
+  goesOver,
+  readable,
+  setAt,
+  shapeOf,
+  type Typed,
+  valueAt,
+  withContent,
+} from "./graphic-content.ts";
 import { GraphicPreview } from "./graphic-preview.tsx";
 import { THEME_OPTIONS } from "./graphics.tsx";
 
@@ -66,17 +77,40 @@ export function GraphicSections({ clips }: { clips: GraphicClip[] }) {
 }
 
 function OneGraphic({ clip }: { clip: GraphicClip }) {
-  const editor = useEditorStore();
-  const { show, save } = useClipEdit([clip]);
-  // Holds what is typed while the template does not accept it yet.
-  const [draft, setDraft] = useState<Content | null>(null);
-  const content = draft ?? (clip.graphic.content as Content);
+  const { save } = useClipEdit([clip]);
+  const { preview, commit, saved } = useEdits();
+  // Each field waits here on its own, so one that is not accepted never holds back another.
+  const [typed, setTyped] = useState<Typed>({});
+  const content = Object.entries(typed).reduce(
+    (all, [path, value]) => setAt(all, path, value),
+    clip.graphic.content as Content,
+  );
   // The last content the template accepted.
   const shown = readGraphic(clip.graphic);
-  const checked = useMemo(
-    () => parseGraphic({ ...clip.graphic, content }),
-    [clip.graphic, content],
-  );
+  const checked = parseGraphic({ ...clip.graphic, content });
+
+  /** Starts from what is saved now, which someone else may have changed. */
+  const apply = (edit: (content: Content) => Content, done: boolean, first: OpInput[] = []) => {
+    const now = findClip(saved(), clip.id)?.clip;
+    if (now?.type !== "graphic") return true;
+    const graphic = withContent(now.graphic, edit(now.graphic.content as Content));
+    if (!parseGraphic(graphic).ok) return false;
+    if (same(graphic, now.graphic)) return true;
+    const ops = [...first, { type: "clip.update" as const, clipId: clip.id, patch: { graphic } }];
+    return done ? commit("Change graphic", ops) : preview(ops);
+  };
+  const change = (path: string, value: unknown, done: boolean, first?: OpInput[]) => {
+    const accepted = apply((content) => setAt(content, path, value), done, first);
+    setTyped(({ [path]: _, ...others }) =>
+      accepted && done ? others : { ...others, [path]: value },
+    );
+  };
+  const leave = (path: string) => path in typed && change(path, typed[path], true);
+
+  const leaveAll = useRef(() => {});
+  leaveAll.current = () => Object.keys(typed).forEach(leave);
+  useEffect(() => () => leaveAll.current(), []);
+
   if (!Object.hasOwn(TEMPLATES, clip.graphic.template as string)) {
     return (
       <Section title="Content">
@@ -87,15 +121,6 @@ function OneGraphic({ clip }: { clip: GraphicClip }) {
     );
   }
 
-  const change = (next: Content, done: boolean) => {
-    const graphic = withContent(clip.graphic, next);
-    const { ok } = parseGraphic(graphic);
-    setDraft(ok && done ? null : next);
-    if (ok && done) save("Change graphic", () => ({ graphic }));
-    else if (ok) show(() => ({ graphic }));
-    else if (done) editor.getState().preview(null);
-  };
-
   return (
     <>
       <Section title="Content">
@@ -105,8 +130,15 @@ function OneGraphic({ clip }: { clip: GraphicClip }) {
             value={content}
             path="content"
             problems={checked.ok ? [] : checked.problems}
-            onChange={(next, done) => change(next as Content, done)}
-            onLeave={() => draft && change(draft, true)}
+            onChange={change}
+            onLeave={leave}
+            onArrange={(path, order) => {
+              const moved = apply((content) => {
+                const list = (valueAt(content, path) as unknown[] | undefined) ?? [];
+                return setAt(content, path, arrange(list, order));
+              }, true);
+              if (moved) setTyped((typed) => followRows(typed, path, order));
+            }}
           />
         </div>
         {shown && <Advice spec={shown} durationMs={clip.durationMs} />}
@@ -116,7 +148,7 @@ function OneGraphic({ clip }: { clip: GraphicClip }) {
           spec={shown}
           durationMs={clip.durationMs}
           onChoose={(variant) =>
-            save("Change layout", () => ({ graphic: { ...clip.graphic, variant } }))
+            save("Change layout", (clip) => ({ graphic: { ...clip.graphic, variant } }))
           }
         />
       )}

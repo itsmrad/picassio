@@ -1,7 +1,28 @@
+import { readdir, rm, stat } from "node:fs/promises";
+import { join } from "node:path";
 import type { Services } from "../services.ts";
-import { ingest } from "./ingest.ts";
+import { ingest, ingestStopped } from "./ingest.ts";
 
 /** Registers the jobs that work on media files. */
 export function registerMediaJobs(services: Services) {
-  services.jobs.handle("asset.ingest", (context) => ingest(services, context));
+  const { jobs, config, log } = services;
+  jobs.handle("asset.ingest", (context) => ingest(services, context), {
+    stopped: (job) => ingestStopped(services, job),
+  });
+  const tidy = () => sweep(config.DATA_DIR).catch((err) => log.warn({ err }, "sweep failed"));
+  void tidy();
+  setInterval(tidy, 3600_000).unref();
+}
+
+const KEEP_MS = 3 * 24 * 3600_000;
+
+/** Deletes uploads and work that nobody has touched for days: given up, or left by a crash. */
+async function sweep(dataDir: string) {
+  for (const folder of ["uploads", "work"].map((name) => join(dataDir, name))) {
+    for (const name of await readdir(folder).catch(() => [])) {
+      const path = join(folder, name);
+      const { mtimeMs } = await stat(path).catch(() => ({ mtimeMs: Date.now() }));
+      if (Date.now() - mtimeMs > KEEP_MS) await rm(path, { recursive: true, force: true });
+    }
+  }
 }

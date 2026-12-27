@@ -52,11 +52,38 @@ test("words cut the video, captions are corrected and restyled, and subtitles do
   const before = await voiceMs();
   expect(before).toBeLessThan(6500);
 
-  await page.getByRole("button", { name: "Cut pauses and fillers" }).click();
+  await page.getByRole("button", { name: "Cut pauses" }).click();
   await expect(page.getByRole("checkbox", { name: /Cut "Um"/ })).toBeChecked();
   await page.getByRole("button", { name: /^Cut \d+ parts$/ }).click();
   await expect.poll(text).toBe("today we brew coffee. Water");
   expect(await voiceMs()).toBeLessThan(before - 1000);
+
+  // Split by hand, then choose a look: only another number of words groups captions again.
+  const lines = async () => (await cues()).clips.map((c) => c.words.map((w) => w.text).join(" "));
+  await page.getByRole("option", { name: "brew" }).click();
+  await page.getByRole("button", { name: "Split" }).click();
+  await expect.poll(lines).toEqual(["today we", "brew coffee.", "Water"]);
+  await page.getByText("Style", { exact: true }).click();
+  await page.getByRole("button", { name: "Karaoke" }).click();
+  await expect.poll(async () => (await cues()).style.highlight).toBe("karaoke");
+  expect(await lines()).toEqual(["today we", "brew coffee.", "Water"]);
+  await page.getByText("Words", { exact: true }).click();
+  await page.getByRole("option", { name: "brew" }).click();
+  await page.getByRole("button", { name: "Join" }).click();
+  await expect.poll(lines).toEqual(["today we brew coffee.", "Water"]);
+
+  // Someone else cuts the first word away: the chosen word stays chosen, whatever its number is now.
+  await page.getByRole("option", { name: "coffee." }).click();
+  const [first] = (await cues()).clips;
+  await project.edit({
+    type: "clip.update",
+    clipId: first!.id,
+    patch: { words: first!.words.slice(1) },
+  });
+  await expect(page.getByRole("option", { name: "today" })).toBeHidden();
+  await expect(page.getByRole("option", { selected: true })).toHaveText("coffee. ");
+  await page.keyboard.press("ArrowLeft");
+  await expect(page.getByRole("option", { selected: true })).toHaveText("brew ");
 
   await page.getByText("Style", { exact: true }).click();
   await page.getByRole("button", { name: "Pop" }).click();
@@ -67,7 +94,7 @@ test("words cut the video, captions are corrected and restyled, and subtitles do
   const download = page.waitForEvent("download");
   await page.getByRole("menuitem", { name: "Download subtitles" }).click();
   const srt = readFileSync(await (await download).path(), "utf8");
-  expect(srt).toContain("today we\n");
+  expect(srt).toContain("we brew\n");
 
   const file = media("other.wav", "sine=220:d=1").replace(".wav", ".srt");
   writeFileSync(file, "1\n00:00:00,000 --> 00:00:01,000\nHello there\n");

@@ -1,24 +1,50 @@
 import { phrases, rangeOfWords, type SpokenWord } from "@picassio/core";
-import { Scissors, TextCursorInput } from "lucide-react";
-import { type KeyboardEvent, memo, type PointerEvent, useEffect, useRef, useState } from "react";
+import { Scissors } from "lucide-react";
+import {
+  type KeyboardEvent,
+  memo,
+  type PointerEvent,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { playback } from "../editor/playback.ts";
 import { Button } from "../ui/button.tsx";
 import { clock } from "./asset-card.tsx";
 
 interface Props {
   words: SpokenWord[];
+  /** Names for the words that outlive a cut or an undo, in the same order. */
+  names: string[];
+  /** Whether to show where one caption ends and the next begins. */
+  captioned: boolean;
   onCut(range: [number, number], words: SpokenWord[]): void;
   /** Whether this word is in a caption, so its spelling can change. */
   canFix(word: SpokenWord): boolean;
   onFix(word: SpokenWord, text: string): void;
+  /** Starts a new caption at this word, or joins its caption to the one before. null: not here. */
+  split(word: SpokenWord): (() => void) | null;
+  join(word: SpokenWord): (() => void) | null;
 }
 
 /** The words of the video as text. Click one to go there; choose some and delete them to cut. */
-export function TranscriptText({ words, onCut, canFix, onFix }: Props) {
+export function TranscriptText(props: Props) {
+  const { words, names, captioned, onCut, canFix, onFix } = props;
   const list = useRef<HTMLDivElement>(null);
-  /** Two word numbers: where choosing began, and where it is now. */
-  const [chosen, setChosen] = useState<{ from: number; to: number } | null>(null);
-  const [fixing, setFixing] = useState<number | null>(null);
+  /** The names of two words: where choosing began, and where it is now. */
+  const [picked, setPicked] = useState<{ from: string; to: string } | null>(null);
+  const [fixingName, setFixingName] = useState<string | null>(null);
+  const setChosen = (next: { from: number; to: number } | null) =>
+    setPicked(next && { from: names[next.from]!, to: names[next.to]! });
+  const setFixing = (i: number | null) => setFixingName(i === null ? null : names[i]!);
+  const numbers = useMemo(() => new Map(names.map((name, i) => [name, i])), [names]);
+  const [from, to] = [numbers.get(picked?.from ?? ""), numbers.get(picked?.to ?? "")];
+  const chosen = from === undefined || to === undefined ? null : { from, to };
+  const fixing = numbers.get(fixingName ?? "") ?? null;
+  // The word is gone: someone cut it, or it was undone.
+  if (picked && !chosen) setPicked(null);
+  if (fixingName && fixing === null) setFixingName(null);
   const first = chosen ? Math.min(chosen.from, chosen.to) : -1;
   const last = chosen ? Math.max(chosen.from, chosen.to) : -1;
   const selected = chosen ? words.slice(first, last + 1) : [];
@@ -50,11 +76,21 @@ export function TranscriptText({ words, onCut, canFix, onFix }: Props) {
   const onKeyDown = (event: KeyboardEvent) => {
     if (fixing !== null || !words.length) return;
     const at = chosen?.to ?? -1;
-    const step = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
-    if (step) {
-      const next = Math.min(words.length - 1, Math.max(0, at + step));
-      if (event.shiftKey && chosen) choose(chosen.from, next);
-      else go(next);
+    const last = words.length - 1;
+    const next = {
+      ArrowLeft: at - 1,
+      ArrowRight: at + 1,
+      ArrowUp: lineAway(list.current!, at, -1),
+      ArrowDown: lineAway(list.current!, at, 1),
+      Home: 0,
+      End: last,
+    }[event.key];
+    if (next !== undefined) {
+      const inside = Math.min(last, Math.max(0, next));
+      if (event.shiftKey && chosen) choose(chosen.from, inside);
+      else go(inside);
+    } else if (event.key.toLowerCase() === "a" && (event.metaKey || event.ctrlKey)) {
+      setChosen({ from: 0, to: last });
     } else if (event.key === "Delete" || event.key === "Backspace") {
       if (!chosen) return;
       cut();
@@ -66,6 +102,9 @@ export function TranscriptText({ words, onCut, canFix, onFix }: Props) {
     event.stopPropagation();
   };
 
+  const one = selected.length === 1 ? selected[0]! : null;
+  const split = one && props.split(one);
+  const join = one && props.join(one);
   let index = 0;
   return (
     <>
@@ -76,8 +115,14 @@ export function TranscriptText({ words, onCut, canFix, onFix }: Props) {
         aria-multiselectable
         aria-activedescendant={chosen ? `word-${chosen.to}` : undefined}
         tabIndex={0}
-        className="flex-1 cursor-text select-none px-4 py-2 leading-relaxed outline-none"
+        className="flex-1 cursor-text select-none px-4 py-2 leading-relaxed -outline-offset-2"
         onKeyDown={onKeyDown}
+        onMouseDown={(event) => {
+          if (!event.shiftKey) return;
+          // The browser would select the text of the page up to here.
+          event.preventDefault();
+          list.current?.focus();
+        }}
         onPointerDown={(event) => {
           const i = wordAt(event);
           if (i === null || event.button !== 0 || i === fixing) return;
@@ -100,6 +145,7 @@ export function TranscriptText({ words, onCut, canFix, onFix }: Props) {
               key={start}
               words={phrase.words}
               start={start}
+              captioned={captioned}
               first={inside ? first : -1}
               last={inside ? last : -1}
               fixing={fixing !== null && fixing >= start && fixing < index ? fixing : null}
@@ -107,7 +153,11 @@ export function TranscriptText({ words, onCut, canFix, onFix }: Props) {
                 const word = words[fixing!]!;
                 setFixing(null);
                 list.current?.focus();
-                if (text !== null && text.trim() !== word.text) onFix(word, text);
+                if (text === null || text.trim() === word.text) return;
+                onFix(word, text);
+                // The corrected word stays chosen under its new name.
+                const name = names[fixing!]!.slice(0, -word.text.length) + text.trim();
+                setPicked({ from: name, to: name });
               }}
             />
           );
@@ -118,13 +168,23 @@ export function TranscriptText({ words, onCut, canFix, onFix }: Props) {
           <span className="flex-1 text-sm text-text-2 tabular-nums">
             {selected.length === 1 ? "1 word" : `${selected.length} words`}
           </span>
-          {selected.length === 1 && canFix(selected[0]!) && (
-            <Button size="sm" onClick={() => fix(first)}>
-              <TextCursorInput /> Correct
+          {one && canFix(one) && (
+            <Button size="sm" title="Change the spelling of this word" onClick={() => fix(first)}>
+              Correct
             </Button>
           )}
-          <Button size="sm" onClick={cut}>
-            <Scissors /> Cut from video
+          {split && (
+            <Button size="sm" title="Start a new caption at this word" onClick={split}>
+              Split
+            </Button>
+          )}
+          {join && (
+            <Button size="sm" title="Join this caption to the one before it" onClick={join}>
+              Join
+            </Button>
+          )}
+          <Button size="sm" title="Cut from the video" onClick={cut}>
+            <Scissors /> Cut
           </Button>
         </div>
       )}
@@ -135,6 +195,7 @@ export function TranscriptText({ words, onCut, canFix, onFix }: Props) {
 interface PhraseProps {
   words: SpokenWord[];
   start: number;
+  captioned: boolean;
   first: number;
   last: number;
   fixing: number | null;
@@ -142,7 +203,7 @@ interface PhraseProps {
 }
 
 const Phrase = memo(
-  ({ words, start, first, last, fixing, onFixed }: PhraseProps) => (
+  ({ words, start, captioned, first, last, fixing, onFixed }: PhraseProps) => (
     <div className="grid grid-cols-[40px_1fr] py-1 [contain-intrinsic-size:auto_28px] [content-visibility:auto]">
       <span className="text-sm text-text-3 leading-[inherit] tabular-nums">
         {clock(words[0]!.startMs)}
@@ -151,6 +212,7 @@ const Phrase = memo(
         {words.map((word, n) => {
           const i = start + n;
           if (i === fixing) return <WordInput key={i} text={word.text} onDone={onFixed} />;
+          const opens = captioned && n > 0 && word.clipId !== words[n - 1]!.clipId;
           return (
             <span
               key={i}
@@ -159,7 +221,8 @@ const Phrase = memo(
               role="option"
               tabIndex={-1}
               aria-selected={i >= first && i <= last}
-              className="rounded-sm py-0.5 not-aria-selected:data-spoken:bg-bg-3 aria-selected:bg-primary aria-selected:text-on-primary"
+              data-opens={opens || undefined}
+              className="rounded-sm py-0.5 data-opens:ml-0.5 data-opens:border-line-control data-opens:border-l data-opens:pl-1.5 not-aria-selected:data-spoken:bg-bg-3 aria-selected:bg-primary aria-selected:text-on-primary"
             >
               {word.text}{" "}
             </span>
@@ -170,11 +233,15 @@ const Phrase = memo(
   ),
   (a, b) =>
     a.start === b.start &&
+    a.captioned === b.captioned &&
     a.first === b.first &&
     a.last === b.last &&
     a.fixing === b.fixing &&
     a.words.length === b.words.length &&
-    a.words.every((w, i) => w.text === b.words[i]!.text && w.startMs === b.words[i]!.startMs),
+    a.words.every((w, i) => {
+      const other = b.words[i]!;
+      return w.text === other.text && w.startMs === other.startMs && w.clipId === other.clipId;
+    }),
 );
 
 function WordInput({ text, onDone }: { text: string; onDone(text: string | null): void }) {
@@ -191,7 +258,7 @@ function WordInput({ text, onDone }: { text: string; onDone(text: string | null)
       autoFocus
       aria-label="Correct word"
       className="field-sizing-content mr-1 min-w-8 rounded-sm bg-bg-3 px-1"
-      maxLength={200}
+      maxLength={80}
       value={typed}
       onFocus={(event) => event.currentTarget.select()}
       onChange={(event) => setTyped(event.target.value)}
@@ -203,6 +270,24 @@ function WordInput({ text, onDone }: { text: string; onDone(text: string | null)
       }}
     />
   );
+}
+
+/** The word above or below, on the next line of text. */
+function lineAway(list: HTMLElement, at: number, direction: -1 | 1): number {
+  const boxOf = (i: number) => list.querySelector(`[data-i="${i}"]`)?.getClientRects()[0];
+  const from = boxOf(at);
+  if (!from) return at + direction;
+  let best = at;
+  let line: number | undefined;
+  for (let i = at + direction; ; i += direction) {
+    const box = boxOf(i);
+    if (!box || (line !== undefined && Math.abs(box.top - line) > 4)) return best;
+    if (Math.abs(box.top - from.top) <= 4) continue;
+    line ??= box.top;
+    if (best === at || Math.abs(box.left - from.left) < Math.abs(boxOf(best)!.left - from.left)) {
+      best = i;
+    }
+  }
 }
 
 /** Marks the word at the playhead. Outside React, because the time changes with every frame. */

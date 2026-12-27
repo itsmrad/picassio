@@ -2,6 +2,7 @@ import { z } from "zod";
 import { newId } from "./ids.ts";
 import { CaptionClip, CaptionStyle, type ClipOf, type ProjectDoc } from "./schema.ts";
 import type { SpokenWord } from "./speech.ts";
+import { clipEnd } from "./timeline.ts";
 
 /** Groups words into cues that never run over a pause, a sentence end, or a cut. */
 export function captionCues(words: SpokenWord[], wordsPerCue: number): ClipOf<"caption">[] {
@@ -21,10 +22,12 @@ export function captionCues(words: SpokenWord[], wordsPerCue: number): ClipOf<"c
   let free = 0;
   return groups.flatMap((group, i) => {
     const startMs = Math.max(free, group[0]!.startMs);
-    const spokenUntil = Math.max(startMs + 1, group.at(-1)!.endMs);
+    const last = group.at(-1)!;
+    const spokenUntil = Math.max(startMs + 1, last.endMs);
     const nextStart = groups[i + 1]?.[0]?.startMs ?? Number.POSITIVE_INFINITY;
-    // Stay up a moment after the last word, so short words can be read.
-    const endMs = Math.max(spokenUntil, Math.min(nextStart, spokenUntil + 250));
+    // Stay up a moment after the last word, so short words can be read, but not past the picture.
+    const until = Math.min(nextStart, last.clipEndMs, spokenUntil + 250);
+    const endMs = Math.max(spokenUntil, until);
     free = endMs;
     return CaptionClip.parse({
       type: "caption",
@@ -49,6 +52,7 @@ export const captionWords = (doc: ProjectDoc, trackId: string): SpokenWord[] =>
           startMs: clip.startMs + w.startMs,
           endMs: clip.startMs + w.endMs,
           clipId: clip.id,
+          clipEndMs: clipEnd(clip),
         }))
       : [],
   );

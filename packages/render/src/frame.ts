@@ -22,10 +22,15 @@ type SeenClip = Exclude<Clip, { type: "audio" }>;
 
 export interface FrameMedia {
   /** Decoded picture for a clip at this moment, or null while it is not loaded. */
-  picture(
-    clip: PictureClip,
-    sourceMs: number,
-  ): { image: CanvasImageSource; width: number; height: number } | null;
+  picture(clip: PictureClip, sourceMs: number): Picture | null;
+}
+
+export interface Picture {
+  image: CanvasImageSource;
+  width: number;
+  height: number;
+  /** True when no part is see-through. Drawing is much faster then. Leave it out when unsure. */
+  opaque?: boolean;
 }
 
 /** What one track shows at a moment. During a transition there are two clips, or a gap and a clip. */
@@ -104,6 +109,7 @@ export function drawFrame(ctx: Ctx, doc: ProjectDoc, timeMs: number, media: Fram
       drawTransition(ctx, doc.canvas, clip.transitionIn.type, progress, {
         from: from && ((layer) => drawClip(layer, from, track, frame)),
         to: (layer) => drawClip(layer, clip, track, frame),
+        toIsSolid: isSolid(ctx, clip, frame),
       });
     } else {
       drawClip(ctx, clip, track, frame);
@@ -133,27 +139,17 @@ function drawClip(ctx: Ctx, clip: SeenClip, track: Track, frame: Frame) {
 
   const look = {
     alpha,
-    scale,
     canvasHeight: canvas.height,
     frame: Math.round(frame.timeMs / frameMs(canvas)),
   };
   if (clip.type === "video" || clip.type === "image") {
     const picture = frame.media.picture(clip, pictureTimeMs(doc, clip, frame.timeMs));
     if (!picture) return;
-    const source = cropped(picture, transform);
-    if (transform.backdrop === "blur") drawBackdrop(ctx, source, canvas, alpha);
-    const { fit } = transform;
-    const ratio = [canvas.width / source.width, canvas.height / source.height] as const;
-    const size = fit === "cover" ? Math.max(...ratio) : Math.min(...ratio);
+    const box = boxOf(picture, transform, canvas);
+    if (transform.backdrop === "blur") drawBackdrop(ctx, box.source, canvas, alpha);
     ctx.save();
     moveTo(ctx, transform, localMs, canvas);
-    const box = {
-      source,
-      width: source.width * size,
-      height: source.height * size,
-      radius: transform.radius,
-    };
-    const fillsCanvas = clip.type === "video" && transform.radius === 0 && covers(ctx, box);
+    const fillsCanvas = picture.opaque === true && covers(ctx, box);
     drawPicture(ctx, { ...box, fillsCanvas }, clip.color, look);
     ctx.restore();
     return;
@@ -185,14 +181,50 @@ function drawClip(ctx: Ctx, clip: SeenClip, track: Track, frame: Frame) {
   });
 }
 
+/** The picture as it lies on the canvas, before it is moved. */
+function boxOf(picture: Picture, transform: Transform, canvas: { width: number; height: number }) {
+  const source = cropped(picture, transform);
+  const ratio = [canvas.width / source.width, canvas.height / source.height] as const;
+  const size = transform.fit === "cover" ? Math.max(...ratio) : Math.min(...ratio);
+  return {
+    source,
+    width: source.width * size,
+    height: source.height * size,
+    radius: transform.radius,
+  };
+}
+
+/** True when the clip hides everything under it. */
+function isSolid(ctx: Ctx, clip: SeenClip, { doc, media, timeMs }: Frame): boolean {
+  if (clip.type !== "video" && clip.type !== "image") return false;
+  if (clip.transform.backdrop !== "none") return false;
+  const localMs = Math.max(0, timeMs - clip.startMs) + clip.offsetMs;
+  if (animated(clip.transform, "opacity", localMs) < 1) return false;
+  const picture = media.picture(clip, pictureTimeMs(doc, clip, timeMs));
+  if (!picture?.opaque) return false;
+  ctx.save();
+  moveTo(ctx, clip.transform, localMs, doc.canvas);
+  const solid = covers(ctx, boxOf(picture, clip.transform, doc.canvas));
+  ctx.restore();
+  return solid;
+}
+
 /** True when an upright box, centred on the origin, reaches past every edge of the canvas. */
-function covers(ctx: Ctx, box: { width: number; height: number }): boolean {
+function covers(ctx: Ctx, box: { width: number; height: number; radius: number }): boolean {
   const { a, b, c, d, e, f } = ctx.getTransform();
-  const across = (Math.abs(a) * box.width) / 2;
-  const down = (Math.abs(d) * box.height) / 2;
+  // A sum that lands a hair short of the edge still covers it.
+  const hair = 0.01;
+  const across = (Math.abs(a) * box.width) / 2 + hair;
+  const down = (Math.abs(d) * box.height) / 2 + hair;
   const { width, height } = ctx.canvas;
   return (
-    b === 0 && c === 0 && e <= across && f <= down && e + across >= width && f + down >= height
+    box.radius === 0 &&
+    b === 0 &&
+    c === 0 &&
+    e <= across &&
+    f <= down &&
+    e + across >= width &&
+    f + down >= height
   );
 }
 
@@ -210,10 +242,7 @@ function moveTo(
   ctx.scale(transform.flipX ? -size : size, transform.flipY ? -size : size);
 }
 
-function cropped(
-  picture: { image: CanvasImageSource; width: number; height: number },
-  { crop }: Transform,
-): Source {
+function cropped(picture: Picture, { crop }: Transform): Source {
   return {
     image: picture.image,
     x: picture.width * crop.left,

@@ -31,3 +31,44 @@ test("a graphic is added from the gallery and gets its own words", async ({ page
   await heading.fill("ひらがな");
   await expect(page.getByText("Some Japanese text can't be shown yet")).toBeVisible();
 });
+
+test("a field that is not accepted holds back no other, nor someone else's change", async ({
+  page,
+  project,
+}) => {
+  await page.getByRole("tab", { name: "Graphics" }).click();
+  await page.getByRole("button", { name: "Add List" }).click();
+  const graphic = async () => {
+    const [clip] = (await project.doc()).tracks[0]!.clips as ClipOf<"graphic">[];
+    return { id: clip!.id, ...clip!.graphic } as {
+      id: string;
+      content: { heading: string; items: { text: string }[] };
+    };
+  };
+  const heading = page.getByRole("textbox", { name: "Heading" });
+  await heading.fill("");
+  const first = page.getByRole("textbox", { name: "Text 1" });
+  await first.fill("Mine");
+  await first.blur();
+  await expect.poll(async () => (await graphic()).content.items[0]!.text).toBe("Mine");
+
+  const { id, ...saved } = await graphic();
+  const items = saved.content.items.map((item, i) =>
+    i === 1 ? { ...item, text: "Theirs" } : item,
+  );
+  await project.edit({
+    type: "clip.update",
+    clipId: id,
+    patch: { graphic: { ...saved, content: { ...saved.content, items } } },
+  });
+  await expect(page.getByRole("textbox", { name: "Text 2" })).toHaveValue("Theirs");
+  await expect(heading).toHaveValue("");
+  await heading.fill("Ours");
+  await heading.blur();
+  await expect
+    .poll(async () => {
+      const { content } = await graphic();
+      return [content.heading, content.items[0]!.text, content.items[1]!.text];
+    })
+    .toEqual(["Ours", "Mine", "Theirs"]);
+});

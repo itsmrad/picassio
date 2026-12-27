@@ -19,6 +19,8 @@ export function Graphics({ onAdded }: { onAdded(): void }) {
   const editor = useEditorStore();
   const canvas = useEditor((s) => s.doc.canvas);
   const [theme, setTheme] = useState(() => themeOf(editor.getState().doc));
+  // One at a time, also when the pointer is on one and the focus on another.
+  const [playing, setPlaying] = useState<string | null>(null);
 
   const add = (template: GraphicTemplate, spec: GraphicSpec) => {
     const { doc, commit, select } = editor.getState();
@@ -51,7 +53,14 @@ export function Graphics({ onAdded }: { onAdded(): void }) {
         className={`mt-3 grid gap-x-2 gap-y-3 ${canvas.width < canvas.height ? "grid-cols-3" : "grid-cols-2"}`}
       >
         {Object.values(TEMPLATES).map((template) => (
-          <Card key={template.id} template={template} theme={theme} onAdd={add} />
+          <Card
+            key={template.id}
+            template={template}
+            theme={theme}
+            playing={playing === template.id}
+            onPlay={setPlaying}
+            onAdd={add}
+          />
         ))}
       </ul>
     </div>
@@ -61,14 +70,17 @@ export function Graphics({ onAdded }: { onAdded(): void }) {
 function Card({
   template,
   theme,
+  playing,
+  onPlay,
   onAdd,
 }: {
   template: GraphicTemplate;
   theme: GraphicSpec["theme"];
+  playing: boolean;
+  onPlay(id: string | null): void;
   onAdd(template: GraphicTemplate, spec: GraphicSpec): void;
 }) {
   const canvas = useEditor((s) => s.doc.canvas);
-  const [playing, setPlaying] = useState(false);
   const spec = useMemo<GraphicSpec>(
     () => ({
       template: template.id,
@@ -77,7 +89,6 @@ function Card({
     }),
     [template, theme],
   );
-  const play = { onStart: () => setPlaying(true), onStop: () => setPlaying(false) };
   return (
     <li className="min-w-0">
       <button
@@ -86,10 +97,10 @@ function Card({
         title={template.useFor}
         className="block w-full rounded-clip text-left hover:outline hover:outline-line-control"
         onClick={() => onAdd(template, spec)}
-        onPointerEnter={play.onStart}
-        onPointerLeave={play.onStop}
-        onFocus={play.onStart}
-        onBlur={play.onStop}
+        onPointerEnter={() => onPlay(template.id)}
+        onPointerLeave={() => onPlay(null)}
+        onFocus={() => onPlay(template.id)}
+        onBlur={() => onPlay(null)}
       >
         <GraphicPreview
           spec={spec}

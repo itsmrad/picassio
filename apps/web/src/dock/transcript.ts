@@ -1,5 +1,5 @@
 import {
-  type ClipOf,
+  clipEnd,
   findClip,
   isSourced,
   mergeRanges,
@@ -42,9 +42,17 @@ export const cutOps = (ranges: Range[]): OpInput[] =>
     .reverse()
     .map(([startMs, endMs]) => ({ type: "range.delete", startMs, endMs }));
 
+/** The captions people see. A locked track counts too, or its captions would be made twice. */
+export function captionsOf(doc: ProjectDoc): Track | undefined {
+  const tracks = doc.tracks.filter((t) => t.role === "captions");
+  const full = tracks.filter((t) => t.clips.length);
+  const among = full.length ? full : tracks;
+  return among.find((t) => !t.locked) ?? among[0];
+}
+
 /** The track captions go on, and the edit that adds it if there is none. */
 export function captionTrack(doc: ProjectDoc): { track: Track; ops: OpInput[] } {
-  const known = doc.tracks.find((t) => t.role === "captions" && !t.locked);
+  const known = captionsOf(doc);
   if (known) return { track: known, ops: [] };
   const track = Track.parse({
     id: newId("trk"),
@@ -56,11 +64,63 @@ export function captionTrack(doc: ProjectDoc): { track: Track; ops: OpInput[] } 
   return { track, ops: [{ type: "track.add", track }] };
 }
 
+/**
+ * Names for words that stay the same when the video is cut or something is undone, unlike their
+ * numbers: the clip, the time inside it, and the word itself.
+ */
+export function wordNames(doc: ProjectDoc, words: SpokenWord[]): string[] {
+  const starts = new Map(doc.tracks.flatMap((t) => t.clips.map((c) => [c.id, c.startMs])));
+  return words.map((w) => `${w.clipId} ${w.startMs - (starts.get(w.clipId) ?? 0)} ${w.text}`);
+}
+
+/** The caption a word is in, and its place there. */
+function inCue(doc: ProjectDoc, word: SpokenWord) {
+  const found = findClip(doc, word.clipId);
+  if (found?.clip.type !== "caption") return null;
+  const { clip, track } = found;
+  const at = clip.words.findIndex(
+    (w) => w.text === word.text && clip.startMs + w.startMs === word.startMs,
+  );
+  return at < 0 ? null : { clip, track, at };
+}
+
 /** Corrects one word of a caption and keeps its time. No text takes the word out of the caption. */
 export function rewordOps(doc: ProjectDoc, word: SpokenWord, text: string): OpInput[] {
-  const clip = findClip(doc, word.clipId)?.clip as ClipOf<"caption">;
-  const at = clip.words.findIndex((w) => clip.startMs + w.startMs === word.startMs);
-  const next = clip.words.map((w, i) => (i === at ? text.trim() : w.text)).join(" ");
-  if (!next.trim()) return [{ type: "clip.remove", clipIds: [clip.id], ripple: "none" }];
-  return [{ type: "clip.update", clipId: clip.id, patch: { words: rewordCue(clip, next) } }];
+  const found = inCue(doc, word);
+  if (!found) return [];
+  const { clip, at } = found;
+  const only = { ...clip, words: [clip.words[at]!] };
+  const words = clip.words.toSpliced(at, 1, ...(text.trim() ? rewordCue(only, text) : []));
+  if (!words.length) return [{ type: "clip.remove", clipIds: [clip.id], ripple: "none" }];
+  return [{ type: "clip.update", clipId: clip.id, patch: { words } }];
+}
+
+/** Starts a new caption at this word. null when it already starts one, or is in none. */
+export function splitOps(doc: ProjectDoc, word: SpokenWord): OpInput[] | null {
+  const found = inCue(doc, word);
+  if (!found?.at) return null;
+  const { clip } = found;
+  return [{ type: "clip.split", clipId: clip.id, atMs: word.startMs, newClipId: newId("clip") }];
+}
+
+/** Joins the caption that starts at this word to the one before it. null when there is none. */
+export function joinOps(doc: ProjectDoc, word: SpokenWord): OpInput[] | null {
+  const found = inCue(doc, word);
+  if (!found || found.at) return null;
+  const { clip, track } = found;
+  const before = track.clips[track.clips.indexOf(clip) - 1];
+  if (before?.type !== "caption") return null;
+  const later = clip.startMs - before.startMs;
+  const words = [
+    ...before.words,
+    ...clip.words.map((w) => ({ ...w, startMs: w.startMs + later, endMs: w.endMs + later })),
+  ];
+  return [
+    { type: "clip.remove", clipIds: [clip.id], ripple: "none" },
+    {
+      type: "clip.update",
+      clipId: before.id,
+      patch: { words, durationMs: clipEnd(clip) - before.startMs },
+    },
+  ];
 }

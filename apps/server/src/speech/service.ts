@@ -115,6 +115,7 @@ export class Speech {
       );
       progress(0.3, "Listening");
       try {
+        await reservation.sent();
         const transcript = await listener.listen(key, sound, { language: payload.language });
         await reservation.settle(costUsd, { seconds: minutes * 60 });
         await assets.update(asset.id, { transcript });

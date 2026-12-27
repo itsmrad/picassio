@@ -8,12 +8,19 @@ import {
   type Track,
 } from "@picassio/core";
 import { captionStyleOf } from "@picassio/render";
-import { useState } from "react";
-import { useEditorStore } from "../editor/store.ts";
+import { useEditor, useEditorStore } from "../editor/store.ts";
 import { Button } from "../ui/button.tsx";
 import { Textarea } from "../ui/textarea.tsx";
-import { rewordCue } from "./clip-edits.ts";
-import { ChoiceRow, ColorRow, Section, SliderRow, useClipEdit } from "./fields.tsx";
+import { cueProblem, rewordCue } from "./clip-edits.ts";
+import {
+  ChoiceRow,
+  ColorRow,
+  Section,
+  SliderRow,
+  useClipEdit,
+  useEdits,
+  useTyping,
+} from "./fields.tsx";
 import { StyleFields } from "./style-fields.tsx";
 
 type CaptionClip = ClipOf<"caption">;
@@ -42,8 +49,8 @@ export function CaptionSections({ clips, track }: { clips: CaptionClip[]; track:
 }
 
 export function CaptionLook({ track }: { track: Track }) {
-  const editor = useEditorStore();
-  const { doc, preview, commit } = editor.getState();
+  const canvas = useEditor((s) => s.doc.canvas);
+  const { preview, commit, saved } = useEdits();
   const style = captionStyleOf(track);
   const ops = (patch: Partial<CaptionStyle>) => [
     {
@@ -76,19 +83,23 @@ export function CaptionLook({ track }: { track: Track }) {
         min={1}
         max={12}
         onShow={(wordsPerCue) => show(wordsPerCue === null ? null : { wordsPerCue })}
-        onSave={(wordsPerCue) =>
+        onSave={(wordsPerCue) => {
+          const doc = saved();
+          const before = doc.tracks.find((t) => t.id === track.id);
+          // Grouping again would undo captions that were split or joined by hand.
+          if (!before || captionStyleOf(before).wordsPerCue === wordsPerCue) return;
           commit("Change words at once", [
             ...ops({ wordsPerCue }),
             {
               type: "captions.set",
               trackId: track.id,
-              clips: captionCues(captionWords(editor.getState().doc, track.id), wordsPerCue),
+              clips: captionCues(captionWords(doc, track.id), wordsPerCue),
             },
-          ])
-        }
+          ]);
+        }}
       />
       <SliderRow
-        label="Height"
+        label="Distance from bottom"
         value={Math.round((1 - style.y) * 100)}
         min={0}
         max={100}
@@ -97,7 +108,7 @@ export function CaptionLook({ track }: { track: Track }) {
         onShow={(v) => show(v === null ? null : { y: 1 - v / 100 })}
         onSave={(v) => save("Move captions", { y: 1 - v / 100 })}
       />
-      {isTall(doc.canvas) && (style.y > SAFE.bottom || style.y < SAFE.top) && (
+      {isTall(canvas) && (style.y > SAFE.bottom || style.y < SAFE.top) && (
         <div className="flex items-center gap-2 text-sm text-warn">
           <p className="flex-1">Phone apps put buttons and text over this part of the picture.</p>
           <Button
@@ -121,19 +132,21 @@ export function CaptionLook({ track }: { track: Track }) {
 
 function CueText({ clip }: { clip: CaptionClip }) {
   const { save } = useClipEdit([clip]);
+  const { say } = useEditorStore().getState();
   const text = clip.words.map((w) => w.text).join(" ");
-  const [typed, setTyped] = useState<string | null>(null);
-  const finish = () => {
-    setTyped(null);
-    if (typed?.trim() && typed !== text)
-      save("Correct caption", () => ({ words: rewordCue(clip, typed) }));
-  };
+  const { typed, setTyped, end } = useTyping((next) => {
+    if (!next.trim() || next === text) return true;
+    const problem = cueProblem(next);
+    if (problem) say(problem, "error");
+    else save("Correct caption", () => ({ words: rewordCue(clip, next) }));
+    return !problem;
+  });
   return (
     <Textarea
       aria-label="Caption words"
       value={typed ?? text}
       onChange={(event) => setTyped(event.target.value)}
-      onBlur={finish}
+      onBlur={end}
       onKeyDown={(event) => {
         if (event.key === "Escape") setTyped(null);
         if (event.key === "Enter") {
