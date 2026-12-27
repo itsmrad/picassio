@@ -3,7 +3,7 @@
 ## Ask the server first
 
 ```sh
-curl http://localhost:8787/api/ready
+curl -s http://localhost:8787/api/ready
 ```
 
 A healthy server answers:

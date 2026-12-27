@@ -39,7 +39,7 @@ Send `baseRevision`, the revision you read. If someone has changed the same thin
 {"error":{"code":"changed_meanwhile","message":"The user changed this in the meantime: clip:clip_2.text. Read the project again before editing it."}} 409
 ```
 
-This protects edits made in the app, not edits made by other programs.
+This protects edits made in the app and by other programs.
 
 ## Send again safely
 
