@@ -22,7 +22,7 @@ UPLOAD=$(call POST /assets "$DETAILS")
 ASSET=$(jq -r .asset.id <<<"$UPLOAD")
 PART=$(jq -r .partBytes <<<"$UPLOAD")
 for ((OFFSET = 0; OFFSET < SIZE; OFFSET += PART)); do
-  tail -c "+$((OFFSET + 1))" "$FILE" | head -c "$PART" |
+  dd if="$FILE" bs="$PART" skip="$((OFFSET / PART))" count=1 status=none |
     curl --fail-with-body --silent --show-error \
       --request PUT "$API/assets/$ASSET/upload?offset=$OFFSET" \
       --header "Authorization: Bearer $PICASSIO_KEY" \
