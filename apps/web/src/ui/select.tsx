@@ -62,7 +62,7 @@ export function Select<T extends string>(props: Props<T>) {
                 disabled={option.disabled}
                 className="flex select-none items-center gap-2 rounded-clip py-1 pr-2 pl-1.5 max-md:min-h-11 outline-none data-highlighted:bg-bg-3 data-disabled:opacity-45"
               >
-                <span className="size-3.5">
+                <span className="size-3.5 shrink-0">
                   <Radix.ItemIndicator>
                     <Check aria-hidden className="size-3.5" />
                   </Radix.ItemIndicator>

@@ -124,6 +124,16 @@ test("real answers match what the reference says", async () => {
   await ana("POST", `/api/runs/${run.id}/cancel`);
   await matches("POST /runs/:id/redo", `/runs/${run.id}/redo`, { tasks: ["a"] });
   await server.services.assets.update(asset.id, { status: "ready" });
+  Object.assign(server.services.config, { FAL_KEY: "x", ELEVENLABS_API_KEY: "x" });
+  const wish = { kind: "image", prompt: "A cup", projectId: id };
+  await matches("GET /generate/models", "/generate/models");
+  await matches("POST /generate/estimate", "/generate/estimate", wish);
+  const made = await matches("POST /generate", "/generate", wish);
+  await matches("POST /generate/:assetId/vary", `/generate/${made.id}/vary`, { prompt: "Two" });
+  await server.services.assets.update(made.id, { status: "failed" });
+  await matches("POST /generate/:assetId/retry", `/generate/${made.id}/retry`);
+  await server.services.assets.update(asset.id, { hasAudio: true });
+  await matches("POST /generate/:assetId/transcript", `/generate/${asset.id}/transcript`, {});
   await matches("POST /shares", "/shares", { assetId: asset.id, title: "A" });
   const share = await matches("GET /shares", `/shares?assetId=${asset.id}`);
   await matches("DELETE /shares/:id", `/shares/${share.id}`);

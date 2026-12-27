@@ -3,6 +3,7 @@ import { APICallError, type LanguageModelMiddleware, wrapLanguageModel } from "a
 import type { Config } from "../env.ts";
 import { AppError } from "../errors.ts";
 import { LANGUAGE_MODELS, type LanguageModelInfo, type Tokens, tokenCost } from "./catalog.ts";
+import { PROVIDERS, type ProviderId } from "./providers.ts";
 import type { Reservation, SpendContext, Spending } from "./spending.ts";
 
 type Middleware = Required<LanguageModelMiddleware>;
@@ -30,20 +31,28 @@ export class Ai {
 
   /** The key to use for a provider: the user's own if they saved one, else this server's. */
   async keyFor(
-    _ownerId: string,
-    provider: string,
+    ownerId: string,
+    provider: ProviderId,
   ): Promise<{ key: string; paidBy: "user" | "platform" }> {
-    const key = provider === "anthropic" ? this.config.ANTHROPIC_API_KEY : undefined;
-    if (!key) {
-      throw new AppError(422, "no_key", `Add a key for ${provider} in Settings to use this model.`);
-    }
-    return { key, paidBy: "platform" };
+    const found = await this.findKey(ownerId, provider);
+    if (found) return found;
+    const { label } = PROVIDERS[provider];
+    throw new AppError(422, "no_key", `Add a key for ${label} in Settings to use this model.`);
+  }
+
+  async hasKey(ownerId: string, provider: ProviderId): Promise<boolean> {
+    return (await this.findKey(ownerId, provider)) !== null;
+  }
+
+  private async findKey(_ownerId: string, provider: ProviderId) {
+    const key = this.config[PROVIDERS[provider].envKey];
+    return key ? { key, paidBy: "platform" as const } : null;
   }
 
   /** A model for the AI SDK's `generateText` and `streamText`. */
   async model(context: SpendContext, modelId: string) {
     const info = this.info(modelId);
-    const [provider, name] = modelId.split("/") as [string, string];
+    const [provider, name] = modelId.split("/") as [ProviderId, string];
     const { key, paidBy } = await this.keyFor(context.ownerId, provider);
     const reserve = (params: CallOptions) =>
       this.spending.reserve(context, {
