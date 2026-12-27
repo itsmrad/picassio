@@ -1,0 +1,18 @@
+{
+  "name": "@picassio/render",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./*": "./src/*.ts"
+  },
+  "dependencies": {
+    "@napi-rs/canvas": "^1.2.1",
+    "@picassio/core": "workspace:*"
+  },
+  "devDependencies": {
+    "playwright": "1.66.0",
+    "vite": "8.4.6"
+  }
+}
