@@ -114,6 +114,27 @@ test("clears away uploads nobody finished", async () => {
   expect((await ana("GET", `/api/assets/${old.id}`)).status).toBe(404);
 });
 
+test("does not clear away an upload that is finished at that moment", async () => {
+  const { assets, database } = server.services;
+  const { id } = (await start()).body.asset;
+  await ana("PUT", `/api/assets/${id}/upload?offset=0`, bytes("0123456789"));
+  const createdAt = new Date(Date.now() - 7 * 24 * 3600_000);
+  await database.db.update(rows).set({ createdAt }).where(eq(rows.id, id));
+  // Finished after the cleaning found it, and before it was removed.
+  const remove = assets.remove.bind(assets);
+  const finish = () => ana("POST", `/api/assets/${id}/upload/finish`);
+  vi.spyOn(assets, "remove").mockImplementationOnce(async (...args) => {
+    await finish();
+    return remove(...args);
+  });
+  const [, finished] = await Promise.all([assets.removeAbandoned(), finish()]);
+  const there = existsSync(assets.uploadPath(id));
+  expect(there).toBe(finished.status === 200);
+  const shown = (await ana("GET", `/api/assets/${id}`)).status;
+  expect(shown).toBe(there ? 200 : 404);
+  vi.restoreAllMocks();
+});
+
 test("refuses an empty change", async () => {
   const { id } = (await start()).body.asset;
   expect((await ana("PATCH", `/api/assets/${id}`, {})).status).toBe(400);

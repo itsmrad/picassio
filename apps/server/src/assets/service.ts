@@ -191,7 +191,9 @@ export class Assets {
       const [mine] = await tx
         .update(assets)
         .set({ status: "processing" })
-        .where(and(eq(assets.id, asset.id), eq(assets.status, "uploading")))
+        .where(
+          and(eq(assets.id, asset.id), eq(assets.status, "uploading"), isNull(assets.deletedAt)),
+        )
         .returning();
       return mine && this.ingest(mine, this.uploadPath(asset.id), tx);
     });
@@ -200,17 +202,22 @@ export class Assets {
 
   /** Uploads nobody finished, and the disk space they hold. */
   async removeAbandoned() {
+    // In one step, because an upload can be finished at this very moment.
     const old = await this.db
-      .select({ id: assets.id, ownerId: assets.ownerId })
-      .from(assets)
+      .update(assets)
+      .set({ deletedAt: new Date() })
       .where(
         and(
           eq(assets.status, "uploading"),
           isNull(assets.deletedAt),
           lt(assets.createdAt, new Date(Date.now() - ABANDONED_MS)),
         ),
-      );
-    for (const { id, ownerId } of old) await this.remove(id, ownerId);
+      )
+      .returning();
+    for (const asset of old) {
+      await rm(this.uploadPath(asset.id), { force: true });
+      await this.announce(asset);
+    }
   }
 
   /**

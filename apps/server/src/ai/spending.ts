@@ -16,7 +16,10 @@ export interface SpendContext {
   runId?: string;
   /** The limit for a `runId` that has no saved budget. */
   runLimitUsd?: number;
-  /** When this job dies or is cancelled, money still set aside is given back or counted. */
+  /**
+   * The job that makes the call. It must be running and not cancelled. When it ends or dies, money
+   * still set aside is given back or counted.
+   */
   jobId?: string;
 }
 
@@ -59,6 +62,7 @@ export class Spending {
             .where(eq(runs.id, context.runId))
             .for("share")
         : [];
+      if (context.jobId) await checkJob(tx, context.jobId);
       // One at a time, or two calls could each see room for only one of them.
       await tx.execute(sql`select pg_advisory_xact_lock(${LOCK})`);
       if (call.paidBy === "platform") {
@@ -158,6 +162,21 @@ export class Spending {
 
   async runTotal(runId: string, db: Database["db"] | Tx = this.database.db) {
     return total(db, eq(usage.runId, runId));
+  }
+}
+
+/**
+ * A stopped job may not go on paying. Its row is locked, so a job that ends now does so after this,
+ * and then finds the money to give back.
+ */
+async function checkJob(tx: Tx, jobId: string) {
+  const [job] = await tx
+    .select({ status: jobs.status, cancelRequested: jobs.cancelRequested })
+    .from(jobs)
+    .where(eq(jobs.id, jobId))
+    .for("share");
+  if (job?.status !== "running" || job.cancelRequested) {
+    throw new AppError(409, "stopped", "This work was stopped.");
   }
 }
 

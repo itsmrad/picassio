@@ -130,6 +130,25 @@ test("an agent's edit merges with edits on their way", async () => {
   expect(server.doc()).toEqual(editor.getState().doc);
 });
 
+test("a second undo passes over an edit that cannot be undone", async () => {
+  const server = fakeServer();
+  const asked: (boolean | undefined)[] = [];
+  server.remote.undo = async ({ skip }) => {
+    asked.push(skip);
+    if (!skip) throw Object.assign(new Error("In the way."), { status: 409, code: "undo_blocked" });
+    return { revision: 0, doc: server.doc() };
+  };
+  const editor = createEditor(server.start, server.remote);
+  await editor.getState().undo();
+  expect(editor.getState().notice?.text).toBe("In the way. Undo again to skip it.");
+  await editor.getState().undo();
+  // A new edit starts over.
+  editor.getState().commit("Add", [text("a", 0)]);
+  await saved(editor);
+  await editor.getState().undo();
+  expect(asked).toEqual([false, true, false]);
+});
+
 test("a drag shows each step from where it began, and leaves nothing behind", async () => {
   const server = fakeServer();
   const editor = createEditor(server.start, server.remote);

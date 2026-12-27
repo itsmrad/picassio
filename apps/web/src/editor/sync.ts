@@ -27,7 +27,7 @@ export interface Remote {
     clientId: string;
     commitId: string;
   }): Promise<CommitResult>;
-  undo(input: { clientId: string; groupId?: string }): Promise<CommitResult>;
+  undo(input: { clientId: string; groupId?: string; skip?: boolean }): Promise<CommitResult>;
   redo(input: { clientId: string }): Promise<CommitResult>;
   changes(after: number): Promise<Change[]>;
 }
@@ -85,9 +85,10 @@ export class ProjectSync {
     });
   }
 
-  undo = (groupId?: string) =>
+  /** `skip` passes over edits that later ones are in the way of. */
+  undo = (groupId?: string, skip?: boolean) =>
     this.inOrder(async () => {
-      const result = await this.remote.undo({ clientId: this.clientId, groupId });
+      const result = await this.remote.undo({ clientId: this.clientId, groupId, skip });
       this.accept(result);
       return result;
     });

@@ -228,7 +228,8 @@ function assertNewClipId(doc: ProjectDoc, clipId: string) {
     throw new OpError("duplicate_id", `Clip id "${clipId}" already exists.`);
 }
 
-function assertFits(doc: ProjectDoc, track: Track, clip: Clip) {
+/** Which clips a track takes. */
+export function assertOnRightTrack(track: Track, clip: Clip) {
   if ((clip.type === "audio") !== (track.kind === "audio")) {
     const need = clip.type === "audio" ? "an audio" : "a visual";
     throw new OpError(
@@ -242,6 +243,10 @@ function assertFits(doc: ProjectDoc, track: Track, clip: Clip) {
       `Captions, and only captions, go on a captions track; "${track.name}" is for ${track.role}.`,
     );
   }
+}
+
+function assertFits(doc: ProjectDoc, track: Track, clip: Clip) {
+  assertOnRightTrack(track, clip);
   if ("assetId" in clip) {
     const asset = doc.assets[clip.assetId];
     if (!asset) throw new OpError("not_found", `No asset "${clip.assetId}" in this project.`);

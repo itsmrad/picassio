@@ -472,6 +472,39 @@ describe("undoing one change after later edits", () => {
     expect(kept).toBeGreaterThan(0);
   });
 
+  it("keeps a value for all of a group, once a person has set it", () => {
+    const scale = (doc: ProjectDoc, value: number) =>
+      change(doc, { type: "clip.update", clipId: "a", patch: { transform: { scale: value } } });
+    const first = scale(base(), 1.5);
+    const second = scale(first.next, 2);
+    // By hand, back to the value between the two steps of the agent.
+    let doc = scale(second.next, 1.5).next;
+    const held = new Set<string>();
+    let kept = 0;
+    for (const { effects } of [second, first]) {
+      const result = revertEffects(doc, effects, held);
+      doc = result.doc;
+      kept += result.kept;
+    }
+    expect(findClip(doc, "a")!.clip).toMatchObject({ transform: { scale: 1.5 } });
+    expect(kept).toBe(1);
+  });
+
+  it("does not put a clip on a track that is now for something else", () => {
+    const text: OpInput = {
+      type: "clip.add",
+      trackId: "trk_overlay",
+      clip: { type: "text", id: "title", text: "Hello", startMs: 0, durationMs: 3000 },
+    };
+    const removed = change(run(base(), text), { type: "clip.remove", clipIds: ["title"] });
+    const now = run(removed.next, {
+      type: "track.update",
+      trackId: "trk_overlay",
+      patch: { role: "captions" },
+    });
+    expect(() => revertEffects(now, removed.effects)).toThrow("only captions");
+  });
+
   it("refuses when a clip would run past the end of its source", () => {
     const doc = run(base(), { type: "clip.remove", clipIds: ["a"] }, video("c", 0, 5000, 55_000));
     const agent = change(doc, { type: "clip.update", clipId: "c", patch: { inMs: 0 } });

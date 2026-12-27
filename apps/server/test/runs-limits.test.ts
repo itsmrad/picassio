@@ -274,12 +274,21 @@ test("cancelling frees or counts the money too, and says so when it is missed", 
 });
 
 test("a call whose money was taken back is not sent", async () => {
-  const { spending } = server.services;
-  const context = { ownerId: ana.userId, purpose: "test", jobId: "job_gone" };
+  const { spending, jobs, database } = server.services;
+  const { id: jobId } = await jobs.enqueue({ type: "none", ownerId: ana.userId, payload: {} });
+  const set = (change: Partial<typeof jobRows.$inferInsert>) =>
+    database.db.update(jobRows).set(change).where(eq(jobRows.id, jobId));
+  const context = { ownerId: ana.userId, purpose: "test", jobId };
   const call = { provider: "test", model: "m", paidBy: "user", maxUsd: 1 } as const;
+  await set({ status: "running" });
   const reservation = await spending.reserve(context, call);
-  await spending.closeJobs("job_gone");
+  await spending.closeJobs(jobId);
   await expect(reservation.sent()).rejects.toThrow("no longer set aside");
+  // And no more is set aside for a job that was cancelled or has ended.
+  await set({ cancelRequested: true });
+  await expect(spending.reserve(context, call)).rejects.toMatchObject({ code: "stopped" });
+  await set({ cancelRequested: false, status: "succeeded" });
+  await expect(spending.reserve(context, call)).rejects.toMatchObject({ code: "stopped" });
 });
 
 test("running out of money does not skip reading the plan", async () => {

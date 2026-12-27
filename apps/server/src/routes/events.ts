@@ -9,6 +9,8 @@ import type { AppEnv } from "./context.ts";
 import { valid } from "./valid.ts";
 
 const HEARTBEAT_MS = 15_000;
+/** Events kept for a browser that has stopped reading. It asks for the rest when it returns. */
+const MAX_QUEUE = 1000;
 
 /** One stream per open page. Without a project it carries only account-wide events. */
 export const eventRoutes = ({ access, events, projects }: Services) =>
@@ -41,7 +43,11 @@ export const eventRoutes = ({ access, events, projects }: Services) =>
           }
           if (hidden(event)) return;
           if (event.projectId && event.projectId !== projectId) return;
-          queue.push(event);
+          if (queue.length >= MAX_QUEUE) {
+            open = false;
+            queue.length = 0;
+            unsubscribe();
+          } else queue.push(event);
           wake();
         });
         stream.onAbort(() => {

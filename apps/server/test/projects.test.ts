@@ -98,6 +98,40 @@ test("undoing an agent's turn keeps edits made by hand after it", async () => {
   expect(clipIds(undone.body)).toEqual(["clp_mine"]);
 });
 
+test("passes over an agent's turn that later edits are in the way of", async () => {
+  const id = await newProject();
+  await commit(id, [text("clp_old", 9000)], "Old");
+  await commit(id, [text("clp_a", 0)]);
+  const agent = (...ops: unknown[]) =>
+    server.services.projects.commit({
+      projectId: id,
+      ownerId: ana.userId,
+      ops: ops as never,
+      label: "Tidy up",
+      author: "agent",
+      groupId: "run_around",
+    });
+  await agent({ type: "clip.remove", clipIds: ["clp_a"] });
+  await commit(id, [text("clp_mine", 0)], "By hand");
+  await agent(text("clp_b", 5000));
+
+  const undo = (body = {}) => ana("POST", `/api/projects/${id}/undo`, body);
+  const refused = await undo();
+  expect([refused.status, refused.body.error]).toMatchObject([
+    409,
+    {
+      code: "undo_blocked",
+      message: 'Later edits are in the way of undoing "Tidy up".',
+    },
+  ]);
+  // The edit by hand goes first, and then nothing is in the way of the agent's turn.
+  expect(clipIds((await undo({ skip: true })).body)).toEqual(["clp_b", "clp_old"]);
+  expect(clipIds((await undo({ skip: true })).body)).toEqual(["clp_a", "clp_old"]);
+  await undo({ skip: true });
+  expect(clipIds((await undo({ skip: true })).body)).toEqual([]);
+  expect((await undo({ skip: true })).body.error.code).toBe("nothing_to_undo");
+});
+
 test("an agent cannot overwrite a newer edit by hand, but can change other things", async () => {
   const id = await newProject();
   await commit(id, [text("clp_a", 0), text("clp_b", 2000)]);
@@ -155,6 +189,24 @@ test("saves text with characters that the database cannot store", async () => {
   const { status, body } = await commit(id, [text("clp_a", 0, `${halfEmoji}\0 😀`)], halfEmoji);
   expect(status).toBe(200);
   expect(body.doc.tracks[1].clips[0].text).toBe("Hi \ufffd\ufffd 😀");
+});
+
+test("saves an edit whose names have characters that the database cannot store", async () => {
+  const id = await newProject();
+  const graphic = { template: "title", data: { "a\0b": "x\0" } };
+  const clip = { id: "clp_g", type: "graphic", startMs: 0, durationMs: 1000, graphic };
+  const send = () =>
+    ana("POST", `/api/projects/${id}/commits`, {
+      ops: [{ type: "clip.add", trackId: "trk_overlay", clip }],
+      label: "Add",
+      clientId: "tab\0",
+      commitId: "cut\0",
+    });
+  const { status, body } = await send();
+  expect(status).toBe(200);
+  expect(body.doc.tracks[1].clips[0].graphic.data).toEqual({ "a\ufffdb": "x\ufffd" });
+  // The same edit again is still known.
+  expect((await send()).body.revision).toBe(1);
 });
 
 test("restores a saved version, and that can be undone", async () => {

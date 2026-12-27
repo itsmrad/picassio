@@ -11,7 +11,7 @@ import {
   projectDurationMs,
   revertEffects,
 } from "@picassio/core";
-import { and, asc, desc, eq, gt, inArray, isNull } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull, ne, or } from "drizzle-orm";
 import { currentKeyId } from "../access/current.ts";
 import type { Database, Tx } from "../db/client.ts";
 import { projects, type RevisionAuthor, revisions, versions } from "../db/schema.ts";
@@ -47,6 +47,8 @@ export interface CommitResult {
 
 /** Automatic checkpoints kept per project. Named versions are never removed. */
 const MAX_AUTO_VERSIONS = 50;
+/** Most edits that one undo passes over because later ones are in the way. */
+const MAX_SKIPPED = 100;
 
 export class Projects {
   private readonly database: Database;
@@ -196,10 +198,15 @@ export class Projects {
   async commit(input: CommitInput): Promise<CommitResult> {
     return this.db.transaction(async (tx) => {
       const project = await this.lock(tx, input.projectId, input.ownerId);
-      if (input.commitId && (await this.isSaved(tx, project.id, input.commitId))) {
+      const { ops, label, clientId, commitId } = storable({
+        ops: input.ops,
+        label: input.label,
+        clientId: input.clientId,
+        commitId: input.commitId,
+      });
+      if (commitId && (await this.isSaved(tx, project.id, commitId))) {
         return { revision: project.revision, doc: project.doc };
       }
-      const { ops, label } = storable({ ops: input.ops, label: input.label });
       const doc = explain(() => applyOps(project.doc, ops));
       const effects = diffDocs(project.doc, doc);
       if (effects.length === 0) return { revision: project.revision, doc: project.doc };
@@ -211,8 +218,8 @@ export class Projects {
         author: input.author,
         label,
         groupId: input.groupId,
-        clientId: input.clientId,
-        commitId: input.commitId,
+        clientId,
+        commitId,
         ops,
         effects,
       });
@@ -253,12 +260,14 @@ export class Projects {
 
   /**
    * Reverses the newest edit that is not undone, together with the rest of its group, or a chosen
-   * group such as one agent turn. Anything changed again since then keeps its newer value.
+   * group such as one agent turn. Anything changed again since then keeps its newer value. When
+   * later edits are in the way, it is refused with `undo_blocked`, or with `skip` the edit before
+   * it is undone instead.
    */
   async undo(
     projectId: string,
     ownerId: string,
-    options: { clientId?: string; groupId?: string } = {},
+    options: { clientId?: string; groupId?: string; skip?: boolean } = {},
   ): Promise<CommitResult> {
     return this.db.transaction(async (tx) => {
       const project = await this.lock(tx, projectId, ownerId);
@@ -267,27 +276,45 @@ export class Projects {
         eq(revisions.kind, "edit"),
         eq(revisions.undone, false),
       );
-      const [newest] = await tx
-        .select()
-        .from(revisions)
-        .where(and(undoable, options.groupId ? eq(revisions.groupId, options.groupId) : undefined))
-        .orderBy(desc(revisions.revision))
-        .limit(1);
-      if (!newest) throw new AppError(409, "nothing_to_undo", "There is nothing to undo.");
-      const group = newest.groupId
-        ? await tx
-            .select()
-            .from(revisions)
-            .where(and(undoable, eq(revisions.groupId, newest.groupId)))
-            .orderBy(desc(revisions.revision))
-        : [newest];
-      return this.reverse(tx, project, {
-        kind: "undo",
-        label: `Undo: ${newest.label}`,
-        clientId: options.clientId,
-        effects: group.map((r) => r.effects),
-        targets: group.map((r) => r.revision),
-      });
+      const wanted = [options.groupId ? eq(revisions.groupId, options.groupId) : undefined];
+      for (;;) {
+        const [newest] = await tx
+          .select()
+          .from(revisions)
+          .where(and(undoable, ...wanted))
+          .orderBy(desc(revisions.revision))
+          .limit(1);
+        if (!newest) throw new AppError(409, "nothing_to_undo", "There is nothing to undo.");
+        const { groupId } = newest;
+        const group = groupId
+          ? await tx
+              .select()
+              .from(revisions)
+              .where(and(undoable, eq(revisions.groupId, groupId)))
+              .orderBy(desc(revisions.revision))
+          : [newest];
+        const reversed = reverse(
+          project.doc,
+          group.map((r) => r.effects),
+        );
+        if (reversed) {
+          return this.saveReversed(tx, project, reversed, {
+            kind: "undo",
+            label: `Undo: ${newest.label}`,
+            clientId: options.clientId,
+            targets: group.map((r) => r.revision),
+          });
+        }
+        if (!options.skip || options.groupId || wanted.length > MAX_SKIPPED) {
+          const text = `Later edits are in the way of undoing "${newest.label}".`;
+          throw new AppError(409, "undo_blocked", text);
+        }
+        wanted.push(
+          groupId
+            ? or(isNull(revisions.groupId), ne(revisions.groupId, groupId))
+            : ne(revisions.revision, newest.revision),
+        );
+      }
     });
   }
 
@@ -313,35 +340,26 @@ export class Projects {
         }
       }
       if (!last?.targets) throw new AppError(409, "nothing_to_redo", "There is nothing to redo.");
-      return this.reverse(tx, project, {
+      const reversed = reverse(project.doc, [last.effects]);
+      if (!reversed) {
+        const text = `Later edits are in the way of "${last.label.replace("Undo", "Redo")}".`;
+        throw new AppError(409, "redo_blocked", text);
+      }
+      return this.saveReversed(tx, project, reversed, {
         kind: "redo",
         label: last.label.replace("Undo", "Redo"),
         clientId,
-        effects: [last.effects],
         targets: last.targets,
       });
     });
   }
 
-  private async reverse(
+  private async saveReversed(
     tx: Tx,
     project: Project,
-    change: {
-      kind: "undo" | "redo";
-      label: string;
-      clientId?: string;
-      /** Newest first. */
-      effects: Effect[][];
-      targets: number[];
-    },
+    { doc, kept }: { doc: ProjectDoc; kept: number },
+    change: { kind: "undo" | "redo"; label: string; clientId?: string; targets: number[] },
   ): Promise<CommitResult> {
-    let doc = project.doc;
-    let kept = 0;
-    for (const effects of change.effects) {
-      const result = explain(() => revertEffects(doc, effects));
-      doc = result.doc;
-      kept += result.kept;
-    }
     await this.mark(tx, project.id, change.targets, change.kind === "undo");
     const written = await this.write(tx, project, doc, {
       kind: change.kind,
@@ -463,16 +481,36 @@ export class Projects {
   }
 }
 
+/** Takes back changes, newest first, or returns nothing when later edits are in the way. */
+function reverse(doc: ProjectDoc, changes: Effect[][]) {
+  const held = new Set<string>();
+  let kept = 0;
+  try {
+    for (const effects of changes) {
+      const result = revertEffects(doc, effects, held);
+      doc = result.doc;
+      kept += result.kept;
+    }
+  } catch (error) {
+    if (error instanceof OpError) return undefined;
+    throw error;
+  }
+  return { doc, kept };
+}
+
 /**
- * Replaces what Postgres cannot keep in JSON: the zero character, and half an emoji left by cutting
- * a text. Refusing them would leave the browser sending the same edit for ever.
+ * Replaces what Postgres cannot keep: the zero character, and half an emoji left by cutting a text.
+ * Refusing them would leave the browser sending the same edit for ever.
  */
 function storable<T>(value: T): T {
-  const json = JSON.stringify(value);
-  if (!/\\u(0000|d[89a-f])/.test(json)) return value;
-  return JSON.parse(json, (_, v) =>
-    typeof v === "string" ? v.replace(/[\0\p{Surrogate}]/gu, "\ufffd") : v,
-  );
+  if (!/\\u(0000|d[89a-f])/.test(JSON.stringify(value))) return value;
+  const clean = (v: unknown): unknown => {
+    if (typeof v === "string") return v.replace(/[\0\p{Surrogate}]/gu, "\ufffd");
+    if (Array.isArray(v)) return v.map(clean);
+    if (!v || typeof v !== "object") return v;
+    return Object.fromEntries(Object.entries(v).map(([key, inner]) => [clean(key), clean(inner)]));
+  };
+  return clean(value) as T;
 }
 
 /** An API key acts for a program, not for a person at the keyboard. */

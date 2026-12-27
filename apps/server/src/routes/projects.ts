@@ -92,7 +92,15 @@ export const projectRoutes = ({ projects, jobs }: Services) =>
     .post(
       "/:id/undo",
       requireScope("edit", { param: "id" }),
-      valid("json", z.object({ clientId, groupId: z.string().max(64).optional() })),
+      valid(
+        "json",
+        z.object({
+          clientId,
+          groupId: z.string().max(64).optional(),
+          /** Passes over edits that cannot be undone because later ones are in the way. */
+          skip: z.boolean().optional(),
+        }),
+      ),
       async (c) =>
         c.json(await projects.undo(c.req.param("id"), c.get("userId"), c.req.valid("json"))),
     )

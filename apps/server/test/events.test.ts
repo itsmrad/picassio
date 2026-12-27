@@ -79,6 +79,42 @@ test("a stream without a project repeats only account events", async () => {
   expect(stream.text()).not.toContain("event: inside");
 });
 
+test("lets go of a browser that stopped reading, which then catches up", async () => {
+  const { events, database } = server.services;
+  const inside = events as unknown as {
+    listeners: Set<unknown>;
+    deliver(event: unknown): void;
+  };
+  const before = inside.listeners.size;
+  const response = await server.app.request("/api/events", { headers: { cookie: ana.cookie } });
+  await until(async () => inside.listeners.size === before + 1);
+  const added = await database.db
+    .insert(rows)
+    .values(
+      Array.from({ length: 3000 }, (_, n) => ({
+        ownerId: ana.userId,
+        projectId: null,
+        type: "flood",
+        data: { n },
+      })),
+    )
+    .returning();
+  for (const event of added) inside.deliver(event);
+  expect(inside.listeners.size).toBe(before);
+  // Reading again gives what was already on its way, and then the end.
+  const text = await response.text();
+  const last = Number(
+    text
+      .match(/id: (\d+)/g)!
+      .at(-1)!
+      .slice(4),
+  );
+  expect(last).toBeLessThan(added.at(-1)!.id);
+  const again = await listen(ana, last);
+  await until(async () => again.text().includes('"n":2999,'));
+  await again.stop();
+});
+
 test("a stream that fails to start leaves no listener behind", async () => {
   const { events } = server.services;
   const { listeners } = events as unknown as { listeners: Set<unknown> };
