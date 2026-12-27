@@ -24,6 +24,18 @@ cloud account, or key is needed. Picassio is being built in the open, so check
 To add AI, copy `.env.example` to `.env.local` and fill in what you have.
 [Which keys do what](CREDENTIALS_REQUIRED.md).
 
+## Guides
+
+- [Getting started](docs/getting-started.md) · [Timeline](docs/timeline.md) ·
+  [Captions and text](docs/captions-and-text.md) · [Media](docs/media.md) · [Sharing](docs/sharing.md)
+- [Keys and spending limits](docs/keys-and-limits.md)
+- [Your own server](docs/self-hosting.md) · [Backup and restore](docs/backup-and-restore.md) ·
+  [Updating](docs/updating.md) · [Troubleshooting](docs/troubleshooting.md)
+- For programmers: [first API call](docs/api.md) · [with fetch](docs/api-fetch.md) ·
+  [Titles and captions](docs/captions-api.md) · [AI media](docs/generate.md) ·
+  [Export and the agent](docs/export-and-agent.md) · [Live events](docs/events.md) ·
+  [Webhooks](docs/webhooks.md) · [Limits and errors](docs/limits-and-errors.md)
+
 ## Work on it
 
 Read [AGENTS.md](AGENTS.md). `npm run build`, `npm run check`, and `npm test` must pass.

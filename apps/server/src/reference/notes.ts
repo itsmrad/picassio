@@ -14,6 +14,7 @@ import {
 } from "@picassio/core";
 import { z } from "zod";
 import { ExportSettings } from "../media/export-settings.ts";
+import { FIELD_KEYS, FIELDS } from "../style/fields.ts";
 
 /** What the API answers. Tests hold real answers against these. */
 const date = z.iso.datetime();
@@ -36,13 +37,9 @@ const ProjectSummary = z.strictObject({
   updatedAt: date,
 });
 const Project = ProjectSummary.omit({ canvas: true }).extend({
+  ownerId: z.string().describe("The account it belongs to."),
   revision: z.int(),
   doc: ProjectDoc,
-});
-const Commit = z.strictObject({
-  revision: z.int(),
-  doc: ProjectDoc,
-  kept: z.int().optional().describe("Undo and redo: fields left alone because they changed later."),
 });
 const Revision = z.strictObject({
   revision: z.int(),
@@ -53,9 +50,25 @@ const Revision = z.strictObject({
   undone: z.boolean(),
   createdAt: date,
 });
+const effects = z
+  .array(
+    z.strictObject({
+      target: z.string(),
+      before: z.record(z.string(), z.unknown()).nullable(),
+      after: z.record(z.string(), z.unknown()).nullable(),
+    }),
+  )
+  .describe("The fields that changed, before and after.");
+const Commit = z.strictObject({
+  revision: z.int(),
+  effects: effects.describe(
+    "The fields this edit changed, before and after. Empty if it changed nothing or was already saved. If effects is empty and revision is above yours, or if revision is more than one above yours, read the changes after yours.",
+  ),
+  kept: z.int().optional().describe("Undo and redo: fields left alone because they changed later."),
+});
 const Change = Revision.omit({ createdAt: true, groupId: true, undone: true }).extend({
   clientId: nullableText.describe("What the program that made the edit called itself."),
-  effects: z.array(z.unknown()),
+  effects,
 });
 const Version = z.strictObject({
   id: z.string(),
@@ -71,7 +84,9 @@ const Asset = z.strictObject({
   name: z.string(),
   status: z.enum(["uploading", "processing", "ready", "failed"]),
   error: nullableText,
-  source: z.enum(["upload", "generated", "stock", "export"]),
+  source: z
+    .enum(["upload", "generated", "stock", "export", "reference"])
+    .describe("reference is a video to learn a style from. Projects cannot use it."),
   mime: z.string(),
   sizeBytes: z.number(),
   durationMs: z.int().nullable(),
@@ -145,6 +160,12 @@ const Sound = z.strictObject({
     .describe("Playing on from endMs at startMs cannot be heard as a cut."),
 });
 const data = z.record(z.string(), z.unknown());
+const SmartEdit = z.strictObject({
+  name: z.string(),
+  title: z.string(),
+  description: z.string(),
+  input: data.describe("A JSON Schema of the options."),
+});
 const RunSummary = z.strictObject({
   id: z.string(),
   status: z
@@ -189,6 +210,48 @@ const Share = z.strictObject({
   assetId: z.string(),
   title: z.string(),
   url: z.url(),
+});
+const StyleValues = z.strictObject(
+  Object.fromEntries(
+    FIELD_KEYS.map((key) => [key, FIELDS[key].schema.optional().describe(FIELDS[key].label)]),
+  ),
+);
+const Measures = z.record(
+  z.string(),
+  z.strictObject({
+    value: z.unknown(),
+    confidence: z.number().describe("0 is a guess, 1 is certain."),
+    evidence: z.array(
+      z.strictObject({
+        exampleId: z.string().optional(),
+        atMs: z.number(),
+        note: z.string().optional(),
+      }),
+    ),
+  }),
+);
+const Style = z.strictObject({
+  id: z.string(),
+  name: z.string(),
+  values: StyleValues.describe("What counts: your values, and the measured ones for the rest."),
+  measured: Measures.describe("What the videos show, and where."),
+  chosen: StyleValues.describe("Values you set. New videos do not change them."),
+  createdAt: date,
+  updatedAt: date,
+});
+const StyleExample = z.strictObject({
+  id: z.string(),
+  styleId: z.string(),
+  name: z.string(),
+  sourceUrl: nullableText,
+  assetId: nullableText,
+  keep: z.boolean().describe("Whether the video stays after it was measured."),
+  status: z.enum(["waiting", "analysing", "ready", "failed"]),
+  error: nullableText,
+  jobId: nullableText,
+  durationMs: z.number().nullable(),
+  notes: z.array(z.string()).describe("What could not be measured."),
+  createdAt: date,
 });
 const Chat = z.strictObject({
   id: z.string(),
@@ -278,6 +341,8 @@ export const ANSWERS = {
   RunSummary,
   Run,
   Share,
+  Style,
+  StyleExample,
   Chat,
   ChatMessage,
 };
@@ -394,6 +459,16 @@ export const NOTES: Record<string, Note> = {
     about: "file is original, proxy, thumb, strip, or peaks.",
     answers: "file",
   },
+  "GET /smart": {
+    title: "List the one-click edits",
+    about: "A key limited to one project has to name it as projectId.",
+    answer: z.array(SmartEdit),
+  },
+  "POST /smart/:name": {
+    title: "Run a one-click edit",
+    about: "Changes the project when the job succeeds. Undo takes it back in one step.",
+    answer: Job,
+  },
   "GET /generate/models": { title: "List models", answer: z.array(Model) },
   "POST /generate/estimate": {
     title: "Ask what a request would cost",
@@ -502,4 +577,48 @@ export const NOTES: Record<string, Note> = {
     answer: Share,
   },
   "DELETE /shares/:id": { title: "Remove a public link", answer: Ok },
+  "GET /styles": {
+    title: "List styles",
+    answer: z.array(
+      Style.pick({ id: true, name: true, createdAt: true, updatedAt: true }).extend({
+        examples: z.int().describe("How many videos it learned from."),
+      }),
+    ),
+  },
+  "GET /styles/fields": {
+    title: "List what a style is made of",
+    about: "accepts is the JSON Schema of the value.",
+    answer: z.array(z.strictObject({ key: z.string(), label: z.string(), accepts: data })),
+  },
+  "POST /styles": {
+    title: "Create a style",
+    about: "It is empty until you add a video or set values.",
+    answer: Style,
+  },
+  "GET /styles/:id": {
+    title: "Read a style and its videos",
+    answer: Style.extend({ examples: z.array(StyleExample) }),
+  },
+  "PATCH /styles/:id": {
+    title: "Rename a style or set its values",
+    about: "chosen sets values. release lists the keys that follow the videos again.",
+    answer: Style,
+  },
+  "DELETE /styles/:id": { title: "Remove a style and its videos", answer: Ok },
+  "POST /styles/:id/examples": {
+    title: "Learn from a video",
+    about:
+      "Upload the video with reference set to true, or send the link of one YouTube or Instagram video. Then wait until status is ready. This can cost money.",
+    answer: StyleExample,
+  },
+  "GET /styles/:id/examples/:exampleId": {
+    title: "Read what a video shows",
+    answer: StyleExample.extend({ analysis: data.nullable() }),
+  },
+  "DELETE /styles/:id/examples/:exampleId": { title: "Forget a video", answer: Ok },
+  "POST /imports/check": {
+    title: "Check a video link",
+    about: "Nothing is fetched yet.",
+    answer: z.strictObject({ site: z.enum(["YouTube", "Instagram"]), url: z.url() }),
+  },
 };

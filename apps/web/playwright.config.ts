@@ -1,9 +1,13 @@
 import { defineConfig, type PlaywrightWorkerOptions } from "@playwright/test";
 import { freePort, serverEnv } from "./e2e/server.ts";
 
-// Every test process reads this file, and all must agree on the port.
+// Every test process reads this file, and all must agree on the ports.
 process.env.E2E_PORT ??= String(await freePort());
+process.env.SCRIPTED_PORT ??= String(await freePort());
 const env = serverEnv(process.env.E2E_PORT, "node_modules/.e2e");
+const scripted = `http://localhost:${process.env.SCRIPTED_PORT}`;
+/** These need a language model, so they use a second server whose model follows a script. */
+const needsModel = /chat\.spec/;
 
 /** E2E_BROWSER picks another browser: webkit or firefox. */
 const browserName = (process.env.E2E_BROWSER ||
@@ -18,11 +22,29 @@ export default defineConfig({
   reporter: "list",
   // No device: it would claim to be Windows, and then Command does nothing on a Mac.
   use: { baseURL: env.APP_URL, trace: "retain-on-failure", browserName },
-  webServer: {
-    command:
-      "rm -rf node_modules/.e2e && npx vite build --logLevel warn && cd ../server && npx tsx src/main.ts",
-    url: `${env.APP_URL}/api/health`,
-    timeout: 90_000,
-    env,
-  },
+  projects: [
+    { name: "app", testIgnore: needsModel },
+    {
+      name: "scripted",
+      testMatch: needsModel,
+      fullyParallel: true,
+      use: { baseURL: scripted, viewport: { width: 1440, height: 900 } },
+    },
+  ],
+  // The second starts when the first is ready, so both serve the new build.
+  webServer: [
+    {
+      command:
+        "rm -rf node_modules/.e2e && npx vite build --logLevel warn && cd ../server && npx tsx src/main.ts",
+      url: `${env.APP_URL}/api/health`,
+      timeout: 90_000,
+      env,
+    },
+    {
+      command: "npx tsx e2e/scripted-server.ts",
+      url: `${scripted}/api/health`,
+      env: { PORT: process.env.SCRIPTED_PORT },
+      gracefulShutdown: { signal: "SIGTERM", timeout: 5000 },
+    },
+  ],
 });
