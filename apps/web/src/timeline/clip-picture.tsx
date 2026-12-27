@@ -11,17 +11,14 @@ export interface Span {
 
 type Draw = (ctx: CanvasRenderingContext2D, width: number, height: number) => void;
 
-function Picture({
-  span,
-  height,
-  draw,
-  className,
-}: {
+function Picture(props: {
   span: Span;
   height: number;
+  /** What the picture depends on besides its size. A clip that only moves is not drawn again. */
+  of: unknown[];
   draw: Draw;
-  className?: string;
 }) {
+  const { span, height, draw, of } = props;
   const ref = useRef<HTMLCanvasElement>(null);
   useLayoutEffect(() => {
     const canvas = ref.current!;
@@ -31,12 +28,12 @@ function Picture({
     const ctx = canvas.getContext("2d")!;
     ctx.scale(ratio, ratio);
     draw(ctx, span.width, height);
-  });
+  }, [span.left, span.width, height, ...of]);
   return (
     <canvas
       ref={ref}
       aria-hidden
-      className={`pointer-events-none absolute ${className ?? "bottom-px"}`}
+      className="pointer-events-none absolute bottom-px"
       style={{ left: span.left, width: span.width, height }}
     />
   );
@@ -77,7 +74,8 @@ export function Filmstrip(props: {
     const tile = Math.min(count - 1, Math.max(0, Math.floor((at / sourceMs) * count)));
     return [strip, tile * tileWidth, 0, tileWidth, strip.height];
   });
-  return <Picture span={span} height={height} draw={draw} />;
+  const of = [strip, ratio, clip.inMs, clip.speed, pxPerMs];
+  return <Picture span={span} height={height} of={of} draw={draw} />;
 }
 
 export function Still({ assetId, span, height }: { assetId: string; span: Span; height: number }) {
@@ -90,7 +88,7 @@ export function Still({ assetId, span, height }: { assetId: string; span: Span; 
     still.width,
     still.height,
   ]);
-  return <Picture span={span} height={height} draw={draw} />;
+  return <Picture span={span} height={height} of={[still]} draw={draw} />;
 }
 
 export function Waveform(props: {
@@ -116,5 +114,6 @@ export function Waveform(props: {
       bucketAt: (px) => (clip.inMs + ((span.left + px) / pxPerMs) * clip.speed) * perMs,
     });
   };
-  return <Picture span={span} height={height} draw={draw} />;
+  const of = [peaks, clip.inMs, clip.speed, clip.gainDb, pxPerMs, color];
+  return <Picture span={span} height={height} of={of} draw={draw} />;
 }

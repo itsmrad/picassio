@@ -87,6 +87,14 @@ test("carrying a main clip past others reorders them, and titles go along", () =
   expect(places(doc, "trk_music")).toEqual(["music 0-9000"]);
 });
 
+test("neighbours swap when the carried edge passes their middle", () => {
+  expect(places(move(project(), "a", 900, "trk_main"), "trk_main")[0]).toBe("a 0-4000");
+  expect(places(move(project(), "a", 1100, "trk_main"), "trk_main").slice(0, 2)).toEqual([
+    "b 0-2000",
+    "a 2000-6000",
+  ]);
+});
+
 test("titles stay when a separate voice leads", () => {
   const doc = move(withVoice(project()), "c", -5000, "trk_main");
   expect(places(doc, "trk_main")[0]).toBe("c 0-3000");

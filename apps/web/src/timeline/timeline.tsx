@@ -55,6 +55,7 @@ export function Timeline() {
   const viewWidth = useView((s) => s.width);
   const { fromMs, toMs } = useNearby();
   const scroller = useRef<HTMLDivElement>(null);
+  const carrying = useView((s) => s.lifted !== null);
   const [said, announce] = useState("");
   const rows = rowsOf(doc);
   const duration = projectDurationMs(doc);
@@ -116,6 +117,16 @@ export function Timeline() {
                 style={{ left: HEADER_PX, width: viewWidth, height: RULER_PX }}
               >
                 <Ruler />
+              </div>
+              {/* Starts a little to the left, so the playhead is whole at the very beginning. */}
+              <div
+                className="pointer-events-none sticky z-20 overflow-hidden"
+                style={{
+                  left: HEADER_PX - HEAD_PX,
+                  width: viewWidth + HEAD_PX,
+                  marginLeft: -viewWidth - HEAD_PX,
+                }}
+              >
                 <Playhead head />
               </div>
             </div>
@@ -140,7 +151,7 @@ export function Timeline() {
               aria-label="Tracks"
               aria-multiselectable
               tabIndex={0}
-              className="focus-visible:outline-none"
+              className={`focus-visible:outline-none ${carrying ? "making-room" : ""}`}
               onFocus={(e) => {
                 if (e.target !== e.currentTarget) return;
                 const first = selection[0] ?? rows.find((t) => t.clips.length)?.clips[0]?.id;
@@ -286,6 +297,9 @@ function useFollow(scroller: React.RefObject<HTMLDivElement | null>) {
   }, [scroller]);
 }
 
+/** Half the width of the playhead's handle. */
+const HEAD_PX = 6;
+
 /** Moves without React: its position changes on every frame while playing. */
 function Playhead({ head = false }: { head?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -308,7 +322,7 @@ function Playhead({ head = false }: { head?: boolean }) {
   return head ? (
     <div
       ref={ref}
-      className="-left-1.5 pointer-events-none absolute top-1 h-[15px] w-[13px] bg-(--playhead) [clip-path:polygon(0_0,100%_0,100%_62%,50%_100%,0_62%)]"
+      className="absolute top-1 left-0 h-[15px] w-[13px] bg-(--playhead) [clip-path:polygon(0_0,100%_0,100%_62%,50%_100%,0_62%)]"
     />
   ) : (
     <div

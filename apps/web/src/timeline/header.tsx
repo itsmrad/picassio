@@ -125,7 +125,7 @@ function TrackSettings(props: { track: Track; change(label: string, patch: Patch
           disabled={track.role === "main" || track.locked}
           onClick={() => commit("Delete track", [{ type: "track.remove", trackId: track.id }])}
         >
-          Delete track{track.clips.length > 0 && ` and ${track.clips.length} clips`}
+          Delete track{track.clips.length > 0 && " and its clips"}
         </button>
       </div>
     </>

@@ -25,7 +25,7 @@ const BITS = 12;
 
 /**
  * Every frame says which one it is: as a number for people, and as a row of black and white squares
- * along the bottom for tests. A beep and a white flash mark each full second.
+ * along the bottom for tests. A beep marks each full second.
  */
 function counter(width: number, height: number) {
   const size = Math.floor(width / BITS);

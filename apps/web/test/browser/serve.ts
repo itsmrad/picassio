@@ -3,7 +3,7 @@ import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serve } from "@hono/node-server";
-import { createServer } from "vite";
+import { createServer, preview } from "vite";
 import { createApp } from "../../../server/src/app.ts";
 import { loadConfig } from "../../../server/src/env.ts";
 import { createServices } from "../../../server/src/services.ts";
@@ -71,11 +71,11 @@ app.post("/setup", async (c) => {
 
 const api = serve({ fetch: app.fetch, port: 0 }, async ({ port: apiPort }) => {
   const target = `http://localhost:${apiPort}`;
-  const web = await createServer({
-    root: join(import.meta.dirname, "../.."),
-    server: { port, strictPort: true, proxy: { "/api": target, "/setup": target }, hmr: false },
-  });
-  await web.listen();
+  const root = join(import.meta.dirname, "../..");
+  const where = { port, strictPort: true, proxy: { "/api": target, "/setup": target } };
+  // BUILT=1 serves the last `vite build`, for measuring speed.
+  if (process.env.BUILT) await preview({ root, preview: where });
+  else await (await createServer({ root, server: { ...where, hmr: false } })).listen();
   console.log(`ready on ${origin}`);
 });
 

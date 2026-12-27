@@ -1,4 +1,5 @@
 import {
+  type Clip,
   clipEnd,
   findClip,
   isSourced,
@@ -143,8 +144,20 @@ export function rowTops(doc: ProjectDoc) {
 const contentY = (scroller: HTMLElement, y: number) =>
   y - scroller.getBoundingClientRect().top - TOP_PX + scroller.scrollTop;
 
-export function rowAt(rows: ReturnType<typeof rowTops>, y: number) {
-  return rows.find((r) => y < r.bottom + ROW_GAP_PX) ?? rows.at(-1);
+type Rows = ReturnType<typeof rowTops>;
+
+export const rowAt = (rows: Rows, y: number) =>
+  rows.find((r) => y < r.bottom + ROW_GAP_PX) ?? rows.at(-1);
+
+/** The nearest row that can hold a clip of this type. */
+function rowFor(rows: Rows, y: number, type: Clip["type"]) {
+  const away = (r: Rows[number]) => Math.max(r.top - y, y - r.bottom, 0);
+  return rows
+    .filter((r) => accepts(r.track, type))
+    .reduce<Rows[number] | undefined>(
+      (best, r) => (best && away(best) <= away(r) ? best : r),
+      undefined,
+    );
 }
 
 const signed = (ms: number, fps: number) => `${ms < 0 ? "-" : "+"}${timecode(ms, fps)}`;
@@ -224,13 +237,12 @@ function dragClip(e: PointerEvent, editor: Editor, scroller: HTMLElement, clipId
     move({ x, y, alt, mod }) {
       const { pxPerMs, snapping } = view.getState();
       const top = contentY(scroller, y);
-      const row = rowAt(rows, top);
+      const row = rowFor(rows, top, clip.type);
       const visual = track.kind === "visual" && track.role !== "captions";
-      const free = !(track.role === "main" && closeGaps && row?.track === track);
       const above = visual && top < -ROW_GAP_PX;
       const below = clip.type === "audio" && top > (rows.at(-1)?.bottom ?? 0) + ROW_GAP_PX;
       const wanted = Math.max(-first, timeAt(scroller, x) - grabbedAt);
-      const packs = row?.track.role === "main" && closeGaps && accepts(row.track, clip.type);
+      const packs = row?.track.role === "main" && closeGaps;
       const nudge = snap(
         edges.map((edge) => edge + wanted),
         pxPerMs,
@@ -255,13 +267,13 @@ function dragClip(e: PointerEvent, editor: Editor, scroller: HTMLElement, clipId
         editor.getState().preview([]);
       } else {
         const next = moveClips(doc, { ...input, shiftMs: exact, overwrite: mod });
-        if (editor.getState().preview(next)) ops = next;
+        if (JSON.stringify(next) !== JSON.stringify(ops) && editor.getState().preview(next))
+          ops = next;
       }
       view.setState({
         newTrack: above ? "above" : below ? "below" : null,
         snapMs: nudge.lineMs,
-        lifted:
-          packs || above || below || !free ? { id: clipId, startMs: clip.startMs + wanted } : null,
+        lifted: packs || above || below ? { id: clipId, startMs: clip.startMs + wanted } : null,
       });
     },
     end(at) {

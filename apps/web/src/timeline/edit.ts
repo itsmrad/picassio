@@ -140,8 +140,8 @@ function followers(doc: ProjectDoc, main: Track, shift: Map<string, number>, mov
 }
 
 /** Where in the row a carried clip goes: neighbours swap once its edge passes their middle. */
-function slot(clips: Clip[], startMs: number) {
-  let start = clips[0]?.startMs ?? 0;
+function slot(clips: Clip[], rowStartMs: number, startMs: number) {
+  let start = rowStartMs;
   let index = 0;
   for (const clip of clips) {
     if (startMs < start + clip.durationMs / 2) break;
@@ -180,7 +180,11 @@ export function moveClips(doc: ProjectDoc, input: MoveInput): OpInput[] {
     const ids = new Set(group.map((g) => g.clip.id));
     const rest = target.clips.filter((c) => !ids.has(c.id));
     const moving = group.map((g) => g.clip).sort((a, b) => a.startMs - b.startMs);
-    const order = rest.toSpliced(slot(rest, lead.clip.startMs + input.shiftMs), 0, ...moving);
+    const order = rest.toSpliced(
+      slot(rest, target.clips[0]?.startMs ?? 0, lead.clip.startMs + input.shiftMs),
+      0,
+      ...moving,
+    );
     const moves = pack(doc, target, order);
     return moves.length ? [{ type: "clip.move", moves }] : [];
   }

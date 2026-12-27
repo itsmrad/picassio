@@ -30,7 +30,20 @@ test("carrying a clip along the main track reorders it, undo and reload keep the
   const { page, open, places, drag } = project;
   await open(three(project));
   const second = await pixels(project, "a", 4000, 1000);
-  await drag("a", { x: 7 * second });
+  await drag(
+    "a",
+    { x: 3 * second },
+    {
+      before: async () => {
+        await page.waitForTimeout(200);
+        const [a, b] = [
+          await project.clip("a").boundingBox(),
+          await project.clip("b").boundingBox(),
+        ];
+        expect(b!.x).toBeLessThan(a!.x);
+      },
+    },
+  );
   await expect.poll(() => places()).toEqual(["b 0-4000", "a 4000-8000", "c 8000-12000"]);
   // The title sat over "a" and moves with it.
   await expect.poll(() => places("trk_overlay")).toEqual(["title 5000-7000"]);
@@ -80,6 +93,20 @@ test("a title snaps to a cut, and Alt lets it pass", async ({ project }) => {
   await drag("title", { x: 5 });
   await page.keyboard.up("Alt");
   await expect.poll(() => places("trk_overlay")).not.toEqual(["title 2000-4000"]);
+});
+
+test("a clip dropped above the tracks gets a track of its own", async ({ project }) => {
+  const { page, open, saved, drag } = project;
+  await open(three(project));
+  const tracks = (await saved()).tracks.length;
+  const top = (await page.getByText("Markers").boundingBox())!;
+  const b = (await project.clip("b").boundingBox())!;
+  await drag("b", { x: 0, y: top.y - b.y - b.height * 0.7 + 4 });
+  await expect.poll(async () => (await saved()).tracks.length).toBe(tracks + 1);
+  const track = (await saved()).tracks.find((t) => t.clips.some((c) => c.id === "b"))!;
+  expect(track).toMatchObject({ role: "overlay" });
+  expect(track.clips).toHaveLength(1);
+  await expect.poll(() => project.places()).toEqual(["a 0-4000", "c 4000-8000"]);
 });
 
 test("Escape during a drag leaves everything as it was", async ({ project }) => {
