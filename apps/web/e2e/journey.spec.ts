@@ -7,9 +7,6 @@ import { FFMPEG } from "./ffmpeg.ts";
 import { newProject, signUp } from "./helpers.ts";
 import { media, upload } from "./setup.ts";
 
-/** Steps whose part of the app is on main. Turn each on when its pull request is merged. */
-const HAS = { preview: false, chat: true, export: false };
-
 const FFPROBE = process.env.FFPROBE_PATH ?? join(homedir(), ".cache/picassio/bin/ffprobe");
 const SUBTITLES = "1\n00:00:00,500 --> 00:00:03,000\nHello from the beach\n";
 
@@ -89,22 +86,20 @@ test("a first video, from signing up to the finished file", async ({ page }, inf
     await expect.poll(async () => (await sound())[0]![1]).toBe(-12);
   });
 
-  if (HAS.preview) {
-    await test.step("play, and see the picture move", async () => {
-      const canvas = page.getByRole("region", { name: "Preview" }).locator("canvas").first();
-      await expect.poll(() => litShare(canvas)).toBeGreaterThan(0.1);
-      const still = await canvas.screenshot();
-      await button("Play").click();
-      await page.waitForTimeout(1000);
-      const moving = await canvas.screenshot();
-      await page.waitForTimeout(500);
-      const later = await canvas.screenshot();
-      expect(moving.equals(still)).toBe(false);
-      expect(later.equals(moving)).toBe(false);
-      expect(await litShare(canvas)).toBeGreaterThan(0.1);
-      await button("Pause").click();
-    });
-  }
+  await test.step("play, and see the picture move", async () => {
+    const canvas = page.getByRole("region", { name: "Preview" }).locator("canvas").first();
+    await expect.poll(() => litShare(canvas)).toBeGreaterThan(0.1);
+    const still = await canvas.screenshot();
+    await button("Play").click();
+    await page.waitForTimeout(1000);
+    const moving = await canvas.screenshot();
+    await page.waitForTimeout(500);
+    const later = await canvas.screenshot();
+    expect(moving.equals(still)).toBe(false);
+    expect(later.equals(moving)).toBe(false);
+    expect(await litShare(canvas)).toBeGreaterThan(0.1);
+    await button("Pause").click();
+  });
 
   const before = await saved();
   await test.step("reload, and find everything as it was", async () => {
@@ -115,43 +110,39 @@ test("a first video, from signing up to the finished file", async ({ page }, inf
     expect(await saved()).toEqual(before);
   });
 
-  if (HAS.chat) {
-    await test.step("ask for an edit, undo it, and redo it", async () => {
-      const box = page.getByPlaceholder("Describe a change");
-      await box.fill("Cut the first two seconds");
-      await box.press("Enter");
-      await expect(button("Undo this turn")).toBeVisible({ timeout: 20_000 });
-      const after = await saved();
-      expect(lengthOf(after)).toBe(lengthOf(before) - 2000);
-      await button("Undo").click();
-      await expect.poll(saved).toEqual(before);
-      await button("Redo").click();
-      await expect.poll(saved).toEqual(after);
-    });
-  }
+  await test.step("ask for an edit, undo it, and redo it", async () => {
+    const box = page.getByPlaceholder("Describe a change");
+    await box.fill("Cut the first two seconds");
+    await box.press("Enter");
+    await expect(button("Undo this turn")).toBeVisible({ timeout: 20_000 });
+    const after = await saved();
+    expect(lengthOf(after)).toBe(lengthOf(before) - 2000);
+    await button("Undo").click();
+    await expect.poll(saved).toEqual(before);
+    await button("Redo").click();
+    await expect.poll(saved).toEqual(after);
+  });
 
-  if (HAS.export) {
-    await test.step("export, download, and check the file", async () => {
-      const length = lengthOf(await saved()) / 1000;
-      const { width, height } = (await saved()).canvas;
-      await button("Export").click();
-      await page.getByRole("dialog").getByRole("button", { name: "Export", exact: true }).click();
-      const ready = page.getByRole("dialog").getByRole("button", { name: "Download", exact: true });
-      await expect(ready).toBeVisible({ timeout: 90_000 });
-      const started = page.waitForEvent("download");
-      await ready.click();
-      const file = info.outputPath("export.mp4");
-      await (await started).saveAs(file);
+  await test.step("export, download, and check the file", async () => {
+    const length = lengthOf(await saved()) / 1000;
+    const { width, height } = (await saved()).canvas;
+    await button("Export").click();
+    await page.getByRole("dialog").getByRole("button", { name: "Export", exact: true }).click();
+    const ready = page.getByRole("dialog").getByRole("button", { name: "Download", exact: true });
+    await expect(ready).toBeVisible({ timeout: 90_000 });
+    const started = page.waitForEvent("download");
+    await ready.click();
+    const file = info.outputPath("export.mp4");
+    await (await started).saveAs(file);
 
-      const { streams, format } = probe(file);
-      const picture = streams.find((s) => s.codec_type === "video");
-      expect(picture).toMatchObject({ width, height });
-      expect(Math.abs(Number(format.duration) - length)).toBeLessThan(0.1);
-      expect(streams.map((s) => s.codec_type).sort()).toEqual(["audio", "video"]);
-      expect(await brightness(file, length / 2)).toBeGreaterThan(30);
-      expect(loudest(file)).toBeGreaterThan(-30);
-    });
-  }
+    const { streams, format } = probe(file);
+    const picture = streams.find((s) => s.codec_type === "video");
+    expect(picture).toMatchObject({ width, height });
+    expect(Math.abs(Number(format.duration) - length)).toBeLessThan(0.1);
+    expect(streams.map((s) => s.codec_type).sort()).toEqual(["audio", "video"]);
+    expect(await brightness(file, length / 2)).toBeGreaterThan(30);
+    expect(loudest(file)).toBeGreaterThan(-30);
+  });
 });
 
 /** Adds a file from the library, once the server has prepared it. */

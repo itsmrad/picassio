@@ -18,22 +18,29 @@ export default defineConfig({
   reporter: "list",
   use: { baseURL: env.APP_URL, trace: "retain-on-failure", ...devices["Desktop Chrome"] },
   projects: [
-    { name: "app", testIgnore: needsModel },
+    { name: "app", testIgnore: needsModel, grepInvert: /@realtime/ },
     {
       name: "scripted",
       testMatch: needsModel,
       fullyParallel: true,
       use: { baseURL: scripted, viewport: { width: 1440, height: 900 } },
     },
+    // Watch and listen in real time, so they run last, one by one, and nothing disturbs them.
+    {
+      name: "realtime",
+      grep: /@realtime/,
+      workers: 1,
+      dependencies: ["app", "scripted"],
+    },
   ],
   // The second starts when the first is ready, so both serve the new build.
   webServer: [
     {
       command:
-        "rm -rf node_modules/.e2e && npx vite build --logLevel warn && cd ../server && npx tsx --import ../web/e2e/stand-in-model.ts src/main.ts",
+        "rm -rf node_modules/.e2e && npx vite build --logLevel warn && cd ../server && npx tsx --import ../web/e2e/stand-in-provider.ts --import ../web/e2e/stand-in-model.ts src/main.ts",
       url: `${env.APP_URL}/api/health`,
       timeout: 90_000,
-      env: { ...env, ANTHROPIC_API_KEY: "stand-in" },
+      env: { ...env, FAL_KEY: "stand-in", ANTHROPIC_API_KEY: "stand-in" },
     },
     {
       command: "npx tsx e2e/scripted-server.ts",
