@@ -1,7 +1,8 @@
 import type { ClipOf, TextAnimation, TextStyle } from "@picassio/core";
 import { clamp01, ease } from "./animate.ts";
 import { type Ctx, newCanvas } from "./layers.ts";
-import { characters, type Layout, layoutText, type PlacedWord } from "./layout.ts";
+import { type Layout, layoutText, type PlacedWord } from "./layout.ts";
+import { characters } from "./lines.ts";
 import { textCache } from "./text-cache.ts";
 
 type CanvasSize = { width: number; height: number };

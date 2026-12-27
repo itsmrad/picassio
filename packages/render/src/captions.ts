@@ -1,5 +1,6 @@
 import { CaptionStyle, type CaptionWord, type ClipOf, type Track } from "@picassio/core";
 import { clamp01, ease, mix } from "./animate.ts";
+import { contrast, textOn } from "./color.ts";
 import type { Ctx } from "./layers.ts";
 import { layoutWords } from "./layout.ts";
 import { drawBlock, type WordLook } from "./text.ts";
@@ -91,11 +92,7 @@ function lookOf(
         box: lit,
         scale: mix(0.92, 1, ease("back", arrival)),
         outline: false,
-        color: readable(style.text.color, lit)
-          ? style.text.color
-          : luminance(lit) > 0.35
-            ? "#000000"
-            : "#ffffff",
+        color: contrast(style.text.color, lit) >= 3 ? style.text.color : textOn(lit),
       };
     case "karaoke":
       if (word.emphasis || !started) return base;
@@ -108,14 +105,4 @@ function lookOf(
     case "reveal":
       return { ...base, alpha: started ? arrival : 0, scale: mix(0.85, 1, ease("out", arrival)) };
   }
-}
-
-function luminance(color: string): number {
-  const channel = (at: number) => (Number.parseInt(color.slice(at, at + 2), 16) / 255) ** 2.2;
-  return 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5);
-}
-
-function readable(text: string, behind: string): boolean {
-  const [a, b] = [luminance(text), luminance(behind)];
-  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) >= 3;
 }

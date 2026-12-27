@@ -131,6 +131,12 @@ export const fontsFor = (text: string, name: string, weight: number): FontFile[]
   ...FONTS.filter((f) => f.script?.test(text)),
 ];
 
+/** Value for `ctx.font`, with a font for every script in the text. */
+export const cssFont = (text: string, name: string, weight: number, size: number) =>
+  `${weight} ${size}px ${fontsFor(text, name, weight)
+    .map((f) => `"${f.family}"`)
+    .join(", ")}, sans-serif`;
+
 /** Files to load before drawing a project. */
 export function fontsUsed(doc: ProjectDoc): FontFile[] {
   const used = new Set<FontFile>();

@@ -194,6 +194,25 @@ export const SCENES: Array<{ name: string; doc: ProjectDoc; timeMs: number }> = 
     }),
   })),
   {
+    name: "everyday",
+    timeMs: 1200,
+    doc: project(
+      {
+        trk_main: [video("a")],
+        trk_overlay: [
+          text("How we grew to 10,000 readers", {
+            style: { font: "Montserrat", size: 0.07, shadow: true },
+            transform: { y: 0.15 },
+            animateIn: "rise",
+          }),
+        ],
+        trk_captions: [caption("Here is the first thing we changed about our letter")],
+      },
+      {},
+      [captionStyle({ highlight: "pop" })],
+    ),
+  },
+  {
     name: "title",
     timeMs: 2000,
     doc: project({
