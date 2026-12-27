@@ -4,8 +4,10 @@ export type Theme = "system" | "light" | "dark";
 const KEY = "picassio.theme";
 const prefersLight = matchMedia("(prefers-color-scheme: light)");
 
-export const useTheme = create<{ theme: Theme }>(() => ({
+export const useTheme = create<{ theme: Theme; shown: "light" | "dark" }>(() => ({
   theme: (localStorage.getItem(KEY) as Theme | null) ?? "dark",
+  /** What "system" comes down to. Canvases redraw when it changes. */
+  shown: "dark",
 }));
 
 export function setTheme(theme: Theme) {
@@ -16,7 +18,9 @@ export function setTheme(theme: Theme) {
 function apply() {
   const { theme } = useTheme.getState();
   const light = theme === "light" || (theme === "system" && prefersLight.matches);
-  document.documentElement.dataset.theme = light ? "light" : "dark";
+  const shown = light ? "light" : "dark";
+  document.documentElement.dataset.theme = shown;
+  if (shown !== useTheme.getState().shown) useTheme.setState({ shown });
 }
 apply();
 useTheme.subscribe(apply);
