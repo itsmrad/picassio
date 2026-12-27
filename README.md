@@ -1,10 +1,28 @@
 # Picassio
 
-An AI-native creative studio: generate, edit, and export video, images, and audio
-in one workspace, by conversation or by hand.
+A studio for making videos by asking for them, and by hand. Tell the agent what you want, or grab the
+timeline and do it yourself: both change the same project, and every change can be undone.
 
-Agents and manual tools edit the same project timeline, so every AI change can be
-inspected, adjusted, and undone.
+[What it is and who it is for](PRODUCT.md) · [How it works](ARCHITECTURE.md) ·
+[Why it is built this way](DECISIONS.md) · [What is done and what is next](ROADMAP.md)
 
-Status: early development. Work happens on feature branches and is merged into
-`main` after review and tests.
+## Run it
+
+You need [Node](https://nodejs.org) 24 or newer, [bun](https://bun.sh) to install packages, and
+[FFmpeg](https://ffmpeg.org) 7 or newer.
+
+```sh
+bun install
+npm run dev
+```
+
+Open http://localhost:5173. Everything is kept in `apps/server/data` on your computer: no database,
+cloud account, or key is needed. Picassio is being built in the open, so check
+[what works today](ROADMAP.md) first.
+
+To add AI, copy `.env.example` to `.env.local` and fill in what you have.
+[Which keys do what](CREDENTIALS_REQUIRED.md).
+
+## Work on it
+
+Read [AGENTS.md](AGENTS.md). `npm run build`, `npm run check`, and `npm test` must pass.
