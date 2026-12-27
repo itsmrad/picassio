@@ -22,7 +22,8 @@ export function testMedia(
         paint(canvas, clip.assetId);
         made.set(clip.assetId, canvas);
       }
-      return { image: canvas, width: canvas.width, height: canvas.height };
+      const { width, height } = canvas;
+      return { image: canvas, width, height, opaque: clip.assetId !== "logo" };
     },
   };
 }
@@ -224,6 +225,24 @@ export const SCENES: Array<{ name: string; doc: ProjectDoc; timeMs: number }> = 
     }),
   })),
   {
+    name: "graphic-crossfade",
+    timeMs: 1500,
+    doc: project({
+      trk_main: [
+        video("a", { durationMs: 1000 }),
+        {
+          type: "graphic",
+          id: "graphic",
+          startMs: 1000,
+          durationMs: 5000,
+          transitionIn: { type: "crossfade", durationMs: 1000 },
+          color: { contrast: 0.2, temperature: 0.4 },
+          graphic: { template: "title", theme: "signal", content: { title: "One picture" } },
+        },
+      ],
+    }),
+  },
+  {
     name: "everyday",
     timeMs: 1200,
     doc: project(
@@ -335,3 +354,7 @@ export const SCENES: Array<{ name: string; doc: ProjectDoc; timeMs: number }> = 
     }),
   },
 ];
+
+/** The time of the frame that is `i` frames into the second around a scene's moment. */
+export const around = (timeMs: number, i: number) =>
+  Math.max(0, timeMs - 400) + ((i % 30) * 1000) / 30;

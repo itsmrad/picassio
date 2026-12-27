@@ -61,7 +61,9 @@ function clash(s: Stage, c: Content) {
   const wide = s.shape === "wide";
   const verdict = c.winner ? s.grow(verdictAt(s, c), 500) : 0;
   const win = c.winner === "left" ? 1 : c.winner === "right" ? -1 : 0;
-  const middle = s.w / 2 + win * verdict * s.w * 0.05;
+  // Both sides are laid out for the narrower half, so the seam never moves over words.
+  const lean = Math.abs(win) * s.w * 0.05;
+  const middle = s.w / 2 + win * verdict * lean;
   if (!s.overlay) fillBox(ctx, { x: 0, y: 0, w: s.w, h: s.h }, sides[0]!.colors.bg);
   const settle = Math.min(1, p);
   fillBox(ctx, { x: -s.w * (1 - settle), y: 0, w: middle, h: s.h }, sides[0]!.colors.bg);
@@ -84,8 +86,16 @@ function clash(s: Stage, c: Content) {
     const { colors } = stage;
     const half =
       k === 0
-        ? { x: safe.x, y: safe.y, w: s.w / 2 - safe.x - gap, h: top }
-        : { x: s.w / 2 + gap, y: safe.y, w: safe.x + safe.w - s.w / 2 - gap, h: top };
+        ? { x: safe.x, y: safe.y, w: s.w / 2 - lean - safe.x - gap, h: top }
+        : {
+            x: s.w / 2 + lean + gap,
+            y: safe.y,
+            w: safe.x + safe.w - s.w / 2 - lean - gap,
+            h: top,
+          };
+    // Each side keeps to the middle of the half it has now.
+    ctx.save();
+    ctx.translate((middle - s.w / 2 + (k ? -lean : lean)) / 2, 0);
     const cx = half.x + half.w / 2;
     const radius = Math.min(top * 0.27, 84 * u);
     if (side.icon)
@@ -134,9 +144,11 @@ function clash(s: Stage, c: Content) {
         { at: at + s.after(100 + k * 140), enter: k ? "slide" : "mask" },
       );
     });
+    ctx.restore();
   });
   // One label for both sides, across the seam.
   const chip = s.on("alt");
+  ctx.translate(middle - s.w / 2, 0);
   c.rows.forEach((row, i) => {
     const at = s.beat(i, count, 900);
     const grown = s.grow(at, 380);

@@ -60,6 +60,7 @@ const FIRST = 300;
 function journey(s: Stage, c: Content) {
   backdrop(s);
   const { u, colors, safe, ctx } = s;
+  const start = s.rtl ? "right" : "left";
   const count = c.events.length;
   const now = Math.max(0, s.current(count, FIRST));
   // Where the camera is, in events. It leaves a little before the next one is named.
@@ -71,6 +72,7 @@ function journey(s: Stage, c: Content) {
   const y = road!.y + road!.h * 0.35;
   const spacing = s.w * s.pick(0.42, 0.62, 0.55);
   const home = wide ? safe.x + 60 * u : s.w / 2;
+  const along = (x: number) => (s.rtl ? s.w - x : x);
   const at = (i: number) => home + (i - camera) * spacing;
 
   // Small marks rush past, which is what makes the trip feel like distance.
@@ -80,7 +82,7 @@ function journey(s: Stage, c: Content) {
   const first = Math.floor((camera * spacing - home) / gap);
   for (let k = first; k <= first + s.w / gap + 1; k++) {
     const x = home + k * gap - camera * spacing;
-    if (k % ticks) ctx.fillRect(x, y - 12 * u, 3 * u, 24 * u);
+    if (k % ticks) ctx.fillRect(along(x), y - 12 * u, 3 * u, 24 * u);
   }
   line(
     s,
@@ -99,8 +101,8 @@ function journey(s: Stage, c: Content) {
   line(
     s,
     [
-      { x: 0, y },
-      { x: home, y },
+      { x: along(0), y },
+      { x: along(home), y },
     ],
     {
       color: colors.accent,
@@ -115,10 +117,10 @@ function journey(s: Stage, c: Content) {
     if (x < -80 * u || x > s.w + 80 * u) return;
     const near = clamp01(1 - Math.abs(i - camera) * 1.6);
     ctx.fillStyle = i <= camera + 0.05 ? colors.accent : colors.muted;
-    circle(ctx, x, y, (15 + 15 * near) * u);
+    circle(ctx, along(x), y, (15 + 15 * near) * u);
     ctx.fill();
     ctx.fillStyle = colors.bg;
-    circle(ctx, x, y, (6 + 6 * near) * u);
+    circle(ctx, along(x), y, (6 + 6 * near) * u);
     ctx.fill();
     const w = 260 * u;
     const from = x - (wide ? 30 * u : w / 2);
@@ -126,14 +128,14 @@ function journey(s: Stage, c: Content) {
     text(
       s,
       event.when,
-      { x: from, y: y + 38 * u, w, h: 50 * u },
-      { role: "label", maxLines: 1, align: wide ? "left" : "center", color: colors.muted },
+      s.along({ x: from, y: y + 38 * u, w, h: 50 * u }),
+      { role: "label", maxLines: 1, align: wide ? start : "center", color: colors.muted },
       { opacity: clamp01(1.2 - near * 2) * s.grow(300, 500), prop: true },
     );
   });
 
   const event = c.events[now]!;
-  const start = now ? s.beat(now, count, FIRST) : 120;
+  const since = now ? s.beat(now, count, FIRST) : 120;
   const picture = event.image ? s.image(event.image) : null;
   const visual = picture || event.icon;
   const [heading, rest] = split(
@@ -153,17 +155,17 @@ function journey(s: Stage, c: Content) {
   const [words, side] = !visual
     ? [rest!, null]
     : wide
-      ? split(rest!, "columns", [1.25, 1], 80 * u)
+      ? split(rest!, "columns", [1.25, 1], 80 * u).map((box) => s.along(box))
       : (split(rest!, "rows", [1, 0.82], 30 * u).reverse() as [typeof safe, typeof safe]).reverse();
-  if (side && picture) photoPrint(s, picture, side, { at: start, tilt: now % 2 ? 2 : -2 });
+  if (side && picture) photoPrint(s, picture, side, { at: since, tilt: now % 2 ? 2 : -2 });
   else if (side && event.icon) {
     const radius = Math.min(side.w, side.h) * (wide ? 0.4 : 0.42);
     badge(
       s,
       event.icon,
-      { x: wide ? side.x + side.w / 2 : side.x + radius, y: side.y + side.h / 2 },
+      { x: wide ? side.x + side.w / 2 : along(side.x + radius), y: side.y + side.h / 2 },
       radius,
-      { from: start },
+      { from: since },
     );
   }
   const [when, what] = split(words!, "rows", [1, 0.72], 10 * u);
@@ -173,19 +175,20 @@ function journey(s: Stage, c: Content) {
     when!,
     {
       role: "hero",
+      align: start,
       max: s.pick(330, 300, 240),
       maxLines: 1,
       valign: "bottom",
       color: colors.accentText,
     },
-    { at: start, enter: "mask", length: 480 },
+    { at: since, enter: "mask", length: 480 },
   );
   text(
     s,
     event.text,
     what!,
     { role: "title", max: s.pick(84, 84, 70), min: 44, maxLines: 3 },
-    { at: start + s.after(180) },
+    { at: since + s.after(180) },
   );
 }
 
@@ -208,18 +211,19 @@ function whole(s: Stage, c: Content) {
     for (let i = 0; i < count; i++) to += s.grow(s.beat(i, count) - 300, 700);
     return clamp01((to - 0.5) / count);
   })();
-  const cells = split(
+  const straight = split(
     body!,
     wide ? "columns" : "rows",
     c.events.map(() => 1),
     wide ? 26 * u : 0,
   );
+  const cells = straight.map((cell) => s.along(cell));
   const y = body!.y + body!.h * 0.5;
-  const x = body!.x + 34 * u;
+  const x = s.along({ ...body!, x: body!.x + 34 * u, w: 0 }).x;
   const rail = wide
     ? [
-        { x: body!.x, y },
-        { x: body!.x + body!.w, y },
+        { x: s.rtl ? body!.x + body!.w : body!.x, y },
+        { x: s.rtl ? body!.x : body!.x + body!.w, y },
       ]
     : [
         { x, y: body!.y },
@@ -248,11 +252,11 @@ function whole(s: Stage, c: Content) {
     // Wide: the year above the line and the words below it, so neighbours never touch.
     const when = wide
       ? { x: cell.x, y: body!.y, w: cell.w, h: y - body!.y - radius - 24 * u }
-      : { x: x + 80 * u, y: cell.y, w: cell.w - 114 * u, h: cell.h * 0.46 };
+      : s.along({ x: body!.x + 114 * u, y: cell.y, w: cell.w - 114 * u, h: cell.h * 0.46 });
     const what = wide
       ? { x: cell.x, y: y + radius + 26 * u, w: cell.w, h: body!.y + body!.h - y - radius - 26 * u }
       : { x: when.x, y: cell.y + cell.h * 0.48, w: when.w, h: cell.h * 0.48 };
-    const align = wide ? "center" : "left";
+    const align = wide ? "center" : s.rtl ? "right" : "left";
     text(
       s,
       event.when,

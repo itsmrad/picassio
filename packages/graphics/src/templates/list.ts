@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { backdrop } from "../art.ts";
+import { follow } from "../camera.ts";
 import { mix } from "../color.ts";
-import { EASE, lerp } from "../ease.ts";
+import { lerp } from "../ease.ts";
 import { fillBox } from "../shapes.ts";
 import { type Stage, split } from "../stage.ts";
 import { cue, readingMs, template, words } from "../template.ts";
@@ -252,22 +253,17 @@ function staircase(s: Stage, c: Content) {
   );
 
   const starts = c.items.map((_, i) => s.beat(i, count));
-  const away = s.grow(Math.min(starts.at(-1)! + 1500, s.durationMs - 1100), 800);
-  // Where the camera looks, in steps.
-  let at = 0;
-  for (let i = 1; i < count; i++) at += EASE.inOut(s.progress(starts[i]! - 160, 620));
-  const zoom = 1 + 0.3 * s.grow(starts[0]!, 700) * (1 - away);
-  const looksAt = { x: wide * (at + 0.5), y: tread(at) - 60 * u };
-  const shift = (size: number, target: number, goal: number) =>
-    Math.max(size - size * zoom, Math.min(0, goal - target * zoom));
-  ctx.translate(shift(s.w, looksAt.x, s.w / 2), shift(s.h, looksAt.y, safe.y + safe.h * 0.6));
-  ctx.scale(zoom, zoom);
-
+  const stops = c.items.map((_, i) => ({ x: wide * (i + 0.5), y: tread(i) - 60 * u }));
+  const away = follow(s, starts, stops, {
+    zoom: 1.3,
+    goal: { x: s.w / 2, y: safe.y + safe.h * 0.6 },
+  });
   c.items.forEach((point, i) => {
     const from = starts[i]!;
     if (s.t < from) return;
     const top = tread(i);
-    const p = s.arrive(from, 620);
+    // A stair that overshoots would cover its own words.
+    const p = Math.min(1, s.arrive(from, 620));
     const fill = mix(colors.bg, colors.accent, 0.3 + (0.7 * (i + 1)) / count);
     const y = s.h - (s.h - top) * p;
     fillBox(ctx, { x: wide * i, y, w: wide + 1, h: s.h * 1.2 - y }, fill);

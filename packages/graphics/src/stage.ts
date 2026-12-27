@@ -36,6 +36,8 @@ export interface TextRecord {
   color: string;
   on: string;
   opacity: number;
+  /** A word had to be cut in two to fit. */
+  broken: boolean;
   /** Text that belongs to a picture, such as a sign or a chat mock-up. */
   prop: boolean;
 }
@@ -47,11 +49,13 @@ export interface StageInput {
   ground: Ground;
   localMs: number;
   durationMs: number;
+  leavesAtMs: number;
   width: number;
   height: number;
   seed: number;
   variant: string;
   captions: boolean;
+  rtl: boolean;
   beats?: number[];
   speech?: Speech;
   image?: (id: string) => Picture | null;
@@ -85,6 +89,8 @@ export class Stage {
   safe: Box;
   /** The captions of the video are drawn over this graphic. */
   readonly captions: boolean;
+  /** The words are read from right to left, so what runs along with them is mirrored. */
+  readonly rtl: boolean;
   /** 1 until the clip's last moments, then down to 0. */
   readonly staying: number;
   /** Drawn over other footage. */
@@ -114,8 +120,9 @@ export class Stage {
     const ratio = this.w / this.h;
     this.shape = ratio > 1.2 ? "wide" : ratio < 0.85 ? "tall" : "square";
     this.captions = input.captions;
+    this.rtl = input.rtl;
     this.staying = clamp01(
-      (this.durationMs - this.realMs) / Math.min(EXIT_MS, this.durationMs / 6),
+      (input.leavesAtMs - input.localMs) / Math.min(EXIT_MS, this.durationMs / 6),
     );
     this.safe = this.safeBox(input.captions);
   }
@@ -152,6 +159,12 @@ export class Stage {
   grow(atMs: number, lengthMs = 600): number {
     const { ease } = this.theme.motion;
     return EASE[ease === "inOut" || ease === "soft" ? ease : "out"](this.progress(atMs, lengthMs));
+  }
+
+  /** Counting towards a figure, from 0 to 1. It is done well before the clip ends. */
+  count(atMs: number, lengthMs = 900): number {
+    const length = Math.min(lengthMs, Math.max(1, (this.durationMs - atMs) / 2));
+    return EASE.out(clamp01((this.realMs - atMs) / length));
   }
 
   after(ms: number): number {
@@ -201,6 +214,11 @@ export class Stage {
   /** The same frame in the colours of another ground, for a part that stands apart. */
   on(ground: Ground): Stage {
     return Object.assign(Object.create(this), { ground, colors: paletteFor(this.theme, ground) });
+  }
+
+  /** The mirror image of a box, for words that are read from right to left. */
+  along(box: Box): Box {
+    return this.rtl ? { ...box, x: this.w - box.x - box.w } : box;
   }
 
   image(id: string | undefined): Picture | null {

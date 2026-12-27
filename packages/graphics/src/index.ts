@@ -187,6 +187,8 @@ export function imagesIn(spec: GraphicSpec): string[] {
 export interface DrawOptions {
   localMs: number;
   durationMs: number;
+  /** When the words and the artwork leave. The end of the clip if not given, `Infinity` for never. */
+  leavesAtMs?: number;
   width: number;
   height: number;
   /** The video shows captions during this clip, so the graphic leaves room for them. */
@@ -200,6 +202,13 @@ function chooseVariant(template: GraphicTemplate, spec: GraphicSpec): string {
   return suitable[(spec.seed ?? 0) % suitable.length] ?? Object.keys(template.variants)[0]!;
 }
 
+/** Whether most letters are Arabic or Hebrew. */
+function readsRightToLeft(content: unknown): boolean {
+  const values = JSON.stringify(content).replace(/"\w+":/g, "");
+  const count = (letters: RegExp) => values.match(letters)?.length ?? 0;
+  return count(/[\p{Script=Arabic}\p{Script=Hebrew}]/gu) > count(/\p{L}/gu) / 2;
+}
+
 /** Holds stay alive: the camera moves in a little over the whole clip. */
 function push(s: Stage) {
   const zoom = 1 + (0.025 * s.realMs) / s.durationMs;
@@ -207,6 +216,12 @@ function push(s: Stage) {
   s.ctx.scale(zoom, zoom);
   s.ctx.translate(-s.w / 2, -s.h / 2);
 }
+
+const groundOf = (spec: GraphicSpec): Ground =>
+  spec.ground ?? TEMPLATES[spec.template]?.ground ?? "base";
+
+/** Whether a graphic hides everything under it, at every moment. */
+export const isOpaque = (spec: GraphicSpec): boolean => groundOf(spec) !== "none";
 
 function drawInto(
   ctx: CanvasRenderingContext2D,
@@ -217,7 +232,7 @@ function drawInto(
   const template = TEMPLATES[spec.template];
   if (!template) return;
   const theme = resolveTheme(spec.theme);
-  const ground = spec.ground ?? (template.id === "lowerThird" ? "none" : "base");
+  const ground = groundOf(spec);
   const stage = new Stage({
     ctx,
     theme,
@@ -225,11 +240,13 @@ function drawInto(
     colors: paletteFor(theme, ground),
     localMs: options.localMs,
     durationMs: options.durationMs,
+    leavesAtMs: options.leavesAtMs ?? options.durationMs,
     width: options.width,
     height: options.height,
     seed: spec.seed ?? hash(JSON.stringify(spec.content)) % 1000,
     variant: chooseVariant(template, spec),
     captions: spec.captions ?? options.captions ?? false,
+    rtl: readsRightToLeft(spec.content),
     beats: spec.beats,
     speech: spec.speech,
     image: options.image,
@@ -374,8 +391,10 @@ function shorthand(schema: JsonSchema): string {
   if (schema.type === "string")
     return `text${schema.maxLength ? ` max ${schema.maxLength}` : ""}${note}`;
   if (schema.type === "number" || schema.type === "integer") {
-    const limited = schema.minimum !== undefined && Math.abs(schema.minimum) < 1e9;
-    return `number${limited ? ` ${schema.minimum} to ${schema.maximum}` : ""}${note}`;
+    const { minimum = -1e15, maximum = 1e15 } = schema;
+    const from = minimum > -1e15 ? ` from ${minimum}` : "";
+    const to = maximum < 1e15 ? ` to ${maximum}` : "";
+    return `number${from}${to}${note}`;
   }
   return (schema.type ?? "any") + note;
 }

@@ -87,6 +87,8 @@ export function judge(
           `${name}: too long to read at this size. Cut it from ${r.text.length} to about ${fits} characters`,
         );
       }
+      if (r.broken && !r.prop)
+        report(`${name} broken`, `${name}: a long word is cut in two. Use a shorter word`);
       const { safe } = frame;
       const slack = Math.min(frame.width, frame.height) * 0.012;
       if (

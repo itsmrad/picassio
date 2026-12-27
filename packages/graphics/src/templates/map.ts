@@ -30,17 +30,27 @@ const Place = z
     cue,
   })
   .refine((place) => place.at || place.country, "give `at` for a town or `country` for a country");
-const Content = z.strictObject({
-  heading: words(44).optional(),
-  places: z.array(Place).min(1).max(6),
-  route: z.boolean().optional().describe("join the places in order"),
-});
+const Content = z
+  .strictObject({
+    heading: words(44).optional(),
+    places: z.array(Place).min(1).max(6),
+    route: z.boolean().optional().describe("join the places in order"),
+    borders: z
+      .enum(["international", "india"])
+      .optional()
+      .describe("whose view of disputed borders, else international"),
+  })
+  .refine((c) => c.places.every(({ country }) => !country || countryCalled(country, c.borders)), {
+    path: ["places"],
+    error: "one of these countries is not drawn on its own with these borders. Give `at` instead",
+  });
 type Content = z.infer<typeof Content>;
 
 export const map = template({
   id: "map",
   title: "Map",
-  useFor: "Where it happened: countries filled in, towns with pins, a route between them.",
+  useFor:
+    "Where it happened: countries filled in, towns with pins, a route between them. Some borders are disputed: `borders` picks whose view is drawn.",
   variants: {
     region: "zooms from the world to the whole area",
     follow: "the camera flies from place to place",
@@ -71,6 +81,8 @@ interface View {
 }
 
 const FIRST = 1100;
+/** Once around the world. */
+const TURN = Math.PI * 2;
 const WORLD: Box = around([project(-170, 75), project(180, -56)]);
 
 function fit(area: Box, room: Box, frame: { w: number; h: number }, closest: number): View {
@@ -94,10 +106,15 @@ function draw(s: Stage, c: Content) {
   backdrop(s, "plain");
   const { u, colors, ctx, safe } = s;
   const count = c.places.length;
+  let before: number | undefined;
   const spots = c.places.map((place) => {
-    const country = place.country ? countryCalled(place.country) : undefined;
+    const country = place.country ? countryCalled(place.country, c.borders) : undefined;
     const point = place.at ? project(place.at.lon, place.at.lat) : country!.centre;
-    return { place, country, point, area: country?.box ?? { x: point.x, y: point.y, w: 0, h: 0 } };
+    const area = country?.box ?? { x: point.x, y: point.y, w: 0, h: 0 };
+    // The short way round: from Tokyo to Los Angeles the map runs on across the Pacific.
+    const turn = before === undefined ? 0 : Math.round((before - point.x) / TURN) * TURN;
+    before = point.x + turn;
+    return { country, point: { x: before, y: point.y }, area: { ...area, x: area.x + turn } };
   });
   const all = around(spots.flatMap((spot) => [spot.point, ...corners(spot.area)]));
   const heading = c.heading
@@ -151,27 +168,39 @@ function draw(s: Stage, c: Content) {
   });
   const put = (p: Point) => through(view, p);
 
-  ground(s, put);
+  ground(s, view, put);
+  // The world repeats to both sides, so no view ever ends in empty space.
+  const reach = s.w / 2 / view.scale;
+  const copies: number[] = [];
+  for (
+    let k = Math.floor((view.x - reach + Math.PI) / TURN);
+    k * TURN - Math.PI < view.x + reach;
+    k++
+  )
+    copies.push(k * TURN);
+  // Land that crosses the date line reaches into the next copy.
+  const landCopies = [copies[0]! - TURN, ...copies];
   const chosen = new Map(spots.map((spot, i) => [spot.country?.name, i]));
   chosen.delete(undefined);
   const plain = mix(colors.bg, colors.muted, 0.3);
   const edge = mix(colors.bg, plain, 0.25);
   // All plain land is one path, and one more has the borders: far quicker than a path per country.
-  const world = worldAt(view.scale / u);
+  const world = worldAt(view.scale / u, c.borders);
   ctx.beginPath();
-  for (const country of world.countries) if (!chosen.has(country.name)) outline(s, country, view);
+  for (const country of world.countries)
+    if (!chosen.has(country.name)) outline(s, country, view, landCopies);
   ctx.fillStyle = plain;
   ctx.fill("evenodd");
   for (const country of world.countries) {
     const i = chosen.get(country.name);
     if (i === undefined) continue;
     ctx.beginPath();
-    outline(s, country, view);
+    outline(s, country, view, landCopies);
     ctx.fillStyle = mix(plain, colors.accent, s.grow(s.beat(i, count, FIRST), 520));
     ctx.fill("evenodd");
   }
   ctx.beginPath();
-  for (const border of world.borders) along(s, border, view);
+  for (const turn of copies) for (const border of world.borders) along(s, border, view, turn);
   ctx.strokeStyle = edge;
   ctx.lineWidth = 3 * u;
   ctx.lineJoin = "bevel";
@@ -201,14 +230,17 @@ function draw(s: Stage, c: Content) {
       }
     }
 
-  // Labels choose their side for the place where the camera comes to rest, and keep it.
-  const resting = spots.map((spot) => through(whole, spot.point));
+  // Labels choose their side for every view the camera rests in while they show, and keep it.
+  const views = follow ? settled : [whole];
   labels(
     s,
     c,
     spots.map((spot) => put(spot.point)),
-    settled.map((v) => (follow ? spots.map((spot) => through(v, spot.point)) : resting)),
+    views.map((v) => spots.map((spot) => through(v, spot.point))),
     room,
+    views.some(
+      (v) => Math.hypot(v.x - view.x, v.y - view.y) * v.scale < 1 && v.scale - view.scale < 1,
+    ),
   );
   if (heading) {
     const p = s.grow(60, 480);
@@ -224,42 +256,77 @@ function draw(s: Stage, c: Content) {
 }
 
 /** Adds the visible land of a country to the path. */
-function outline(s: Stage, country: Country, view: View) {
-  for (const { box, rings } of country.shapes) {
-    const x = s.w / 2 + (box.x - view.x) * view.scale;
-    const y = s.h / 2 + (box.y - view.y) * view.scale;
-    const w = box.w * view.scale;
-    const h = box.h * view.scale;
-    if (x > s.w || y > s.h || x + w < 0 || y + h < 0 || w + h < 6 * s.u) continue;
-    for (const ring of rings) {
-      along(s, ring, view);
-      s.ctx.closePath();
+function outline(s: Stage, country: Country, view: View, turns: number[]) {
+  for (const { box, rings } of country.shapes)
+    for (const turn of turns) {
+      const x = s.w / 2 + (box.x + turn - view.x) * view.scale;
+      const y = s.h / 2 + (box.y - view.y) * view.scale;
+      const w = box.w * view.scale;
+      const h = box.h * view.scale;
+      if (x > s.w || y > s.h || x + w < 0 || y + h < 0 || w + h < 6 * s.u) continue;
+      for (const ring of rings) {
+        along(s, ring, view, turn);
+        s.ctx.closePath();
+      }
     }
+}
+
+function along(s: Stage, points: Point[], view: View, turn: number) {
+  const { ctx, w, h } = s;
+  const left = w / 2 + (turn - view.x) * view.scale;
+  const top = h / 2 - view.y * view.scale;
+  const edge = 10 * s.u;
+  /** Which sides of the frame a point lies beyond, as bits. */
+  const beyond = (x: number, y: number) =>
+    (x < -edge ? 1 : x > w + edge ? 2 : 0) | (y < -edge ? 4 : y > h + edge ? 8 : 0);
+  let [x, y] = [left + points[0]!.x * view.scale, top + points[0]!.y * view.scale];
+  let kept = beyond(x, y);
+  let [lastX, lastY] = [x, y];
+  ctx.moveTo(x, y);
+  for (let i = 1; i < points.length; i++) {
+    [x, y] = [left + points[i]!.x * view.scale, top + points[i]!.y * view.scale];
+    const here = beyond(x, y);
+    const next = points[i + 1];
+    // A stretch that stays beyond one side is never seen, and takes most of the time to draw.
+    if (next && kept & here & beyond(left + next.x * view.scale, top + next.y * view.scale))
+      continue;
+    // Nor is a step shorter than the line is wide.
+    if (next && Math.abs(x - lastX) + Math.abs(y - lastY) < 3 * s.u) continue;
+    ctx.lineTo(x, y);
+    [lastX, lastY] = [x, y];
+    kept = here;
   }
 }
 
-function along(s: Stage, points: Point[], view: View) {
-  points.forEach((p, i) => {
-    const x = s.w / 2 + (p.x - view.x) * view.scale;
-    const y = s.h / 2 + (p.y - view.y) * view.scale;
-    if (i) s.ctx.lineTo(x, y);
-    else s.ctx.moveTo(x, y);
-  });
-}
-
 /** Faint lines of longitude and latitude that slide with the map. */
-function ground(s: Stage, put: (p: Point) => Point) {
+function ground(s: Stage, view: View, put: (p: Point) => Point) {
   const { ctx, colors, u } = s;
   ctx.fillStyle = alpha(colors.muted, 0.2);
-  for (let lon = -180; lon <= 180; lon += 15) ctx.fillRect(put(project(lon, 0)).x, 0, 2 * u, s.h);
+  const step = TURN / 24;
+  const reach = s.w / 2 / view.scale;
+  for (let x = Math.ceil((view.x - reach) / step) * step; x < view.x + reach; x += step)
+    ctx.fillRect(put({ x, y: 0 }).x, 0, 2 * u, s.h);
   for (let lat = -60; lat <= 75; lat += 15) ctx.fillRect(0, put(project(0, lat)).y, s.w, 2 * u);
 }
 
-function labels(s: Stage, c: Content, points: Point[], resting: Point[][], room: Box) {
-  const { u, colors, ctx } = s;
+function labels(
+  s: Stage,
+  c: Content,
+  points: Point[],
+  /** Where the places are in each view the camera rests in: one for all, or one for each place. */
+  views: Point[][],
+  room: Box,
+  resting: boolean,
+) {
+  const { u, colors, ctx, safe } = s;
   const count = c.places.length;
-  const around = (p: Point) => ({ x: p.x - 24 * u, y: p.y - 24 * u, w: 48 * u, h: 48 * u });
-  const taken: Box[] = [];
+  const placed: { way: Point; w: number; h: number }[] = [];
+  const at = (p: Point, { way, w, h }: (typeof placed)[0]): Box => ({
+    x: p.x + way.x,
+    y: p.y + way.y,
+    w,
+    h,
+  });
   c.places.forEach((place, i) => {
     const pin = place.at !== undefined;
     const options = {
@@ -275,37 +342,70 @@ function labels(s: Stage, c: Content, points: Point[], resting: Point[][], room:
     const w = size.w + 44 * u;
     const h = 68 * u;
     const gap = 36 * u;
-    const rest = resting[i]!;
-    const own = rest[i]!;
+    const own = (views[i] ?? views[0]!)[i]!;
+    /** Moved sideways as far as it takes to stay in the frame. */
+    const held = (x: number) => Math.max(room.x - own.x, Math.min(room.x + room.w - w - own.x, x));
+    // Beside, above, and below the place, then further away on a line of its own.
     const ways = [
       ...(pin ? [] : [{ x: -w / 2, y: -h / 2 }]),
       { x: gap, y: -h / 2 },
       { x: -gap - w, y: -h / 2 },
-      { x: -w / 2, y: -gap - h },
-      { x: -w / 2, y: gap },
+      { x: held(-w / 2), y: -gap - h },
+      { x: held(-w / 2), y: gap },
+      ...[1.4, 2.6, 3.8].flatMap((far) =>
+        [gap, -gap - w, -w / 2].flatMap((x) => [
+          { x: held(x), y: -gap - h * far },
+          { x: held(x), y: gap + h * (far - 1) },
+        ]),
+      ),
     ];
-    const placed = (way: Point): Box => ({ x: own.x + way.x, y: own.y + way.y, w, h });
-    const inside = (b: Box) =>
-      b.x >= room.x &&
-      b.y >= room.y &&
-      b.x + b.w <= room.x + room.w &&
-      b.y + b.h <= room.y + room.h;
-    const pins = rest.filter((_, k) => k !== i || pin).map(around);
-    const free = (b: Box) => ![...pins, ...taken].some((other) => touches(b, other));
-    const way =
-      ways.find((each) => inside(placed(each)) && free(placed(each))) ??
-      ways.find((each) => inside(placed(each))) ??
-      ways[0]!;
-    if (rest === resting[0]) taken.push(placed(way));
+    const cost = (way: Point) => {
+      const box = at(own, { way, w, h });
+      const out =
+        Math.max(0, room.x - box.x) +
+        Math.max(0, room.y - box.y) +
+        Math.max(0, box.x + w - room.x - room.w) +
+        Math.max(0, box.y + h - room.y - room.h);
+      let hits = 0;
+      // A label is on screen from its own view on.
+      for (const view of views.length > 1 ? views.slice(i) : views) {
+        const here = at(view[i]!, { way, w, h });
+        for (const [k, other] of placed.entries()) if (touches(here, at(view[k]!, other))) hits++;
+        for (const [k, p] of view.entries())
+          if (
+            (k !== i || pin) &&
+            touches(here, { x: p.x - gap / 2, y: p.y - gap / 2, w: gap, h: gap })
+          )
+            hits += 0.5;
+      }
+      return out / u + hits * 1000;
+    };
+    const way = ways.reduce((a, b) => (cost(b) < cost(a) ? b : a));
+    placed.push({ way, w, h });
 
-    const at = s.beat(i, count, FIRST);
-    const p = s.arrive(at, 460);
+    const start = s.beat(i, count, FIRST);
+    const p = s.arrive(start, 460);
     if (p <= 0) return;
     const here = points[i]!;
+    const box = at(here, placed[i]!);
     const focus = s.attention(i, count, FIRST);
+    const grown = s.grow(start + s.after(140), 380);
+    // A label leaves with its place, before the edge of the frame can cut it.
+    const shown =
+      box.x >= safe.x - 2 * u &&
+      box.y >= safe.y - 2 * u &&
+      box.x + w <= safe.x + safe.w + 2 * u &&
+      box.y + h <= safe.y + safe.h + 2 * u;
+    if (shown && Math.max(way.y - gap, -way.y - h - gap) > h * 0.3) {
+      const edge = {
+        x: Math.max(box.x + 20 * u, Math.min(box.x + w - 20 * u, here.x)),
+        y: way.y < 0 ? box.y + h : box.y,
+      };
+      line(s, [here, edge], { color: colors.ink, width: 4 * u, progress: grown, rough: 0 });
+    }
     if (pin) {
       // One ring spreads out as the pin lands.
-      const wave = s.progress(at + 60, 1100);
+      const wave = s.progress(start + 60, 1100);
       if (wave < 1) {
         ctx.strokeStyle = alpha(colors.accent, 1 - wave);
         ctx.lineWidth = 6 * u;
@@ -319,10 +419,7 @@ function labels(s: Stage, c: Content, points: Point[], resting: Point[][], room:
       circle(ctx, here.x, here.y, 18 * u * p);
       ctx.fill();
     }
-    const box = { x: here.x + way.x, y: here.y + way.y, w, h };
-    // A label leaves with its place, before the edge of the frame can cut it.
-    if (box.x < 0 || box.y < 0 || box.x + w > s.w || box.y + h > s.h) return;
-    const grown = s.grow(at + s.after(140), 380);
+    if (!shown) return;
     const fill = mix(colors.surface, colors.ink, 0.06 * focus);
     fillBox(ctx, { ...box, w: w * grown }, fill, Math.min(s.theme.shape.radius, 18) * u);
     text(
@@ -330,7 +427,7 @@ function labels(s: Stage, c: Content, points: Point[], resting: Point[][], room:
       place.label,
       { x: box.x + 20 * u, y: box.y, w: w - 38 * u, h },
       { ...options, color: mix(colors.muted, colors.ink, focus), on: fill },
-      { at: at + s.after(260), enter: "fade", prop: true },
+      { at: start + s.after(260), enter: "fade", prop: !resting },
     );
   });
 }

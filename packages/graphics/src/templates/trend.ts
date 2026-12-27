@@ -6,29 +6,49 @@ import { clamp01, EASE, lerp } from "../ease.ts";
 import { circle, fillBox, line, type Point, trace } from "../shapes.ts";
 import type { Box, Stage } from "../stage.ts";
 import { cue, figure, template, words } from "../template.ts";
-import { layout, text } from "../text.ts";
+import { layout, type TextOptions, text } from "../text.ts";
 
-const Content = z.strictObject({
-  title: words(60).describe("the finding, as a sentence"),
-  points: z
-    .array(
-      z.strictObject({
-        x: words(10),
-        y: figure,
-        y2: figure.optional().describe("a second line"),
-        note: words(30).optional(),
-        cue,
-      }),
-    )
-    .min(2)
-    .max(24),
-  name: words(18).optional(),
-  name2: words(18).optional(),
-  prefix: z.string().max(4).optional(),
-  suffix: z.string().max(8).optional(),
-  source: words(60).optional(),
-});
+const Content = z
+  .strictObject({
+    title: words(60).describe("the finding, as a sentence"),
+    points: z
+      .array(
+        z.strictObject({
+          x: words(10),
+          y: figure,
+          y2: figure.optional().describe("a second line"),
+          note: words(30).optional(),
+          cue,
+        }),
+      )
+      .min(2)
+      .max(24),
+    name: words(18).optional(),
+    name2: words(18).optional(),
+    prefix: z.string().max(4).optional(),
+    suffix: z.string().max(8).optional(),
+    source: words(60).optional(),
+  })
+  .refine((c) => numbersIn(c.points)?.every((x, i, all) => !i || x > all[i - 1]!) ?? true, {
+    path: ["points"],
+    error: 'x must grow from point to point. Sort the points, or write x in words, like "Jan"',
+  });
 type Content = z.infer<typeof Content>;
+
+/** The times as numbers, when all of them are. */
+function numbersIn(points: { x: string }[]): number[] | null {
+  const all = points.map(({ x }) =>
+    /^-?[\d.,]+$/.test(x.trim()) ? Number(x.replaceAll(",", "")) : Number.NaN,
+  );
+  return all.some(Number.isNaN) ? null : all;
+}
+
+/** Where each point sits along the time axis, from 0 to the last index: by value when x is a number. */
+function placesOf({ points }: Content): number[] {
+  const end = points.length - 1;
+  const at = numbersIn(points);
+  return points.map((_, i) => (at ? ((at[i]! - at[0]!) / (at[end]! - at[0]!)) * end : i));
+}
 
 const noted = (c: Content) => c.points.flatMap((point, i) => (point.note ? [{ ...point, i }] : []));
 
@@ -65,12 +85,12 @@ export const trend = template({
 });
 
 /** How far along the line the pen is, in points. It reaches each noted point as it is mentioned. */
-function pen(s: Stage, c: Content): number {
+function pen(s: Stage, c: Content, places: number[]): number {
   const notes = noted(c);
   const end = c.points.length - 1;
   const stops = [
     { at: Math.min(s.after(400), s.durationMs * 0.1), i: 0 },
-    ...notes.map((note, k) => ({ at: s.beat(k, notes.length, 1500), i: note.i })),
+    ...notes.map((note, k) => ({ at: s.beat(k, notes.length, 1500), i: places[note.i]! })),
   ];
   const last = stops.at(-1)!;
   if (last.i < end)
@@ -87,11 +107,16 @@ function pen(s: Stage, c: Content): number {
   for (let k = 1; k < stops.length; k++) {
     const [a, b] = [stops[k - 1]!, stops[k]!];
     const p = clamp01((s.realMs - a.at) / Math.max(1, b.at - a.at));
+    if (p <= 0) break;
     // Slows down at every note without stopping dead.
-    at += (b.i - a.i) * lerp(p, EASE.inOut(p), 0.7);
+    at = p < 1 ? lerp(a.i, b.i, lerp(p, EASE.inOut(p), 0.7)) : b.i;
   }
   return at;
 }
+
+const AXIS = { role: "label", max: 34, min: 20, maxLines: 1, valign: "middle" } as const;
+const VALUE = { role: "heading", max: 58, min: 24, maxLines: 1, valign: "bottom" } as const;
+const NAME = { role: "label", max: 30, min: 18, maxLines: 1 } as const;
 
 function draw(s: Stage, c: Content) {
   backdrop(s, "plain");
@@ -101,20 +126,38 @@ function draw(s: Stage, c: Content) {
   const [least, most] = [Math.min(...values), Math.max(...values)];
   // From zero whenever that does not flatten the line, and always under a filled area.
   const zero = least > 0 && (s.variant === "area" || least < most * 0.6);
-  const steps = ticks(zero ? 0 : least, most, s.pick(3, 4, 3));
+  const filled = s.variant === "area";
+  const steps = ticks(
+    zero ? 0 : filled ? Math.min(0, least) : least,
+    filled ? Math.max(0, most) : most,
+    s.pick(3, 4, 3),
+  );
   const [low, high] = [steps[0]!, steps.at(-1)!];
   const write = writer(c, values);
-  const axis = writer({ ...c, decimals: undefined }, steps);
-  const left = 130 * u;
-  // Space on the right for the value that travels with the pen.
+  const axis = writer(c, steps);
+  /** The width of the longest of some texts, up to a part of the chart. */
+  const widest = (texts: string[], options: TextOptions, part: number) => {
+    const longest = texts.reduce((a, b) => (b.length > a.length ? b : a), "");
+    const space = { x: 0, y: 0, w: room.w * part, h: 100 * u };
+    return longest ? layout(s, longest, space, options).box.w * 1.08 : 0;
+  };
+  const left = Math.max(70 * u, widest(steps.map(axis), AXIS, s.pick(0.16, 0.22)) + 22 * u);
+  // Space on the right for the values and names that travel with the pen.
+  const part = s.pick(0.24, 0.32);
+  const right = Math.max(
+    100 * u,
+    widest(values.map(write), VALUE, part),
+    widest([c.name ?? "", c.name2 ?? ""], NAME, part),
+  );
   const plot: Box = {
     x: room.x + left,
     y: room.y + 50 * u,
-    w: room.w - left - 170 * u,
+    w: room.w - left - right - 34 * u,
     h: room.h - 50 * u - 64 * u,
   };
   const end = c.points.length - 1;
-  const at = pen(s, c);
+  const places = placesOf(c);
+  const at = pen(s, c, places);
   // Which part of the time axis fills the plot.
   const wide =
     s.variant === "ride"
@@ -122,11 +165,13 @@ function draw(s: Stage, c: Content) {
       : 1;
   const span = end * wide;
   const from = s.variant === "ride" ? Math.max(0, Math.min(end - span, at - span * 0.75)) : 0;
-  const px = (i: number) => plot.x + ((i - from) / span) * plot.w;
+  const px = (place: number) => plot.x + ((place - from) / span) * plot.w;
   const py = (value: number) => plot.y + plot.h * (1 - (value - low) / (high - low || 1));
 
+  const ground = steps.includes(0) ? 0 : low;
   steps.forEach((step, k) => {
     const y = py(step);
+    const main = step === ground;
     line(
       s,
       [
@@ -134,8 +179,8 @@ function draw(s: Stage, c: Content) {
         { x: plot.x + plot.w + 12 * u, y },
       ],
       {
-        color: k ? alpha(colors.muted, 0.35) : colors.ink,
-        width: (k ? 2.5 : 5) * u,
+        color: main ? colors.ink : alpha(colors.muted, 0.35),
+        width: (main ? 5 : 2.5) * u,
         progress: s.grow(k * 70, 700),
         cap: "butt",
         rough: 0,
@@ -145,37 +190,27 @@ function draw(s: Stage, c: Content) {
       s,
       axis(step),
       { x: room.x, y: y - 24 * u, w: left - 22 * u, h: 48 * u },
-      {
-        role: "label",
-        max: 34,
-        min: 20,
-        maxLines: 1,
-        align: "right",
-        valign: "middle",
-        color: colors.muted,
-      },
+      { ...AXIS, align: "right", color: colors.muted },
       { at: 200 + k * 70, enter: "fade", prop: true },
     );
   });
   // As many time labels as fit without touching.
-  const every = Math.ceil((span + 1) / s.pick(7, 4, 4));
+  let last = Number.POSITIVE_INFINITY;
+  const labelled = new Set<number>();
+  for (let i = end; i >= 0; i--)
+    if (last - places[i]! >= span / s.pick(6.5, 3.6)) {
+      last = places[i]!;
+      labelled.add(i);
+    }
   c.points.forEach((point, i) => {
-    const x = px(i);
-    if ((end - i) % every || x < plot.x - 1 || x > plot.x + plot.w + 1) return;
+    const x = px(places[i]!);
+    if (!labelled.has(i) || x < plot.x - 1 || x > plot.x + plot.w + 1) return;
     const w = 150 * u;
     text(
       s,
       point.x,
       { x: x - w / 2, y: plot.y + plot.h + 18 * u, w, h: 44 * u },
-      {
-        role: "label",
-        max: 34,
-        min: 20,
-        maxLines: 1,
-        align: "center",
-        valign: "middle",
-        color: colors.muted,
-      },
+      { ...AXIS, align: "center", color: colors.muted },
       { at: 260, enter: "fade", prop: true },
     );
   });
@@ -192,7 +227,9 @@ function draw(s: Stage, c: Content) {
   const tips: { y: number; x: number; value: number; color: string; name?: string; key: string }[] =
     [];
   for (const { key, color, name } of series) {
-    const known = c.points.flatMap((p, i) => (p[key] === undefined ? [] : [{ i, value: p[key]! }]));
+    const known = c.points.flatMap((p, i) =>
+      p[key] === undefined ? [] : [{ i: places[i]!, value: p[key]! }],
+    );
     if (known.length < 2) continue;
     const seen = known.filter((p) => p.i <= at);
     const next = known.find((p) => p.i > at);
@@ -204,7 +241,7 @@ function draw(s: Stage, c: Content) {
     const tip = { x: px(next ? at : before.i), y: py(value) };
     const path: Point[] = [...seen.map((p) => ({ x: px(p.i), y: py(p.value) })), tip];
     if (s.variant === "area" && key === "y") {
-      trace(ctx, [...path, { x: tip.x, y: py(low) }, { x: path[0]!.x, y: py(low) }], true);
+      trace(ctx, [...path, { x: tip.x, y: py(ground) }, { x: path[0]!.x, y: py(ground) }], true);
       ctx.fillStyle = alpha(colors.accent, 0.24);
       ctx.fill();
     }
@@ -214,46 +251,53 @@ function draw(s: Stage, c: Content) {
     ctx.fill();
     tips.push({ ...tip, value, color, name, key });
   }
-  const rest = (i: number) => plot.x + (i / end) * plot.w;
-  notes(s, c, at, px, rest, py, plot);
+  const now = places.map(px);
+  const rest = places.map((place) => plot.x + (place / end) * plot.w);
+  const reached = places.map((place) => place <= at + 0.02);
+  const beside = { x: plot.x + plot.w + 20 * u, w: right + 14 * u, h: 110 * u };
+  const taken = (["y", "y2"] as const).flatMap((key) => {
+    const value = c.points[end]![key];
+    return value === undefined ? [] : [{ ...beside, y: py(value) - 55 * u }];
+  });
+  notes(s, c, { now, rest, reached, taken, py, plot });
   ctx.restore();
 
-  // Values ride beside the tips and push each other apart when they meet.
-  if (tips.length === 2) {
-    const [a, b] = tips as [(typeof tips)[0], (typeof tips)[0]];
-    const gap = 96 * u - Math.abs(a.y - b.y);
-    if (gap > 0) {
-      const way = a.y < b.y ? -1 : 1;
-      a.y += (way * gap) / 2;
-      b.y -= (way * gap) / 2;
-    }
+  // Values ride beside the tips, one above the other when they meet.
+  const height = 96 * u;
+  tips.sort((a, b) => a.y - b.y);
+  const highest = room.y;
+  const lowest = plot.y + plot.h - 80 * u;
+  const tops = tips.map((tip) => Math.max(highest, Math.min(lowest, tip.y - 50 * u)));
+  if (tips.length === 2 && tops[1]! - tops[0]! < height) {
+    const middle = (tops[0]! + tops[1]!) / 2;
+    tops[0] = Math.max(highest, Math.min(lowest - height, middle - height / 2));
+    tops[1] = tops[0] + height;
   }
-  for (const tip of tips) {
+  for (const [i, tip] of tips.entries()) {
     const main = tip.key === "y";
     const x = tip.x + 34 * u;
     const w = Math.max(60 * u, room.x + room.w - x);
-    const y = Math.max(room.y, Math.min(plot.y + plot.h - 80 * u, tip.y - 50 * u));
+    const y = tops[i]!;
+    // Only the last value is there to be read. Until then it runs.
+    const motion = { at: 0, enter: "none", prop: at < end } as const;
     text(
       s,
       write(tip.value),
       { x, y, w, h: 58 * u },
       {
-        role: "heading",
-        max: main ? 58 : 46,
-        min: 24,
-        maxLines: 1,
-        valign: "bottom",
+        ...VALUE,
+        max: main ? VALUE.max : 46,
         color: main ? readable(colors.accent, [colors.bg]) : colors.ink,
       },
-      { at: 0, enter: "none", prop: true },
+      motion,
     );
     if (tip.name)
       text(
         s,
         tip.name,
         { x, y: y + 60 * u, w, h: 36 * u },
-        { role: "label", max: 30, min: 18, maxLines: 1, color: colors.muted },
-        { at: 0, enter: "none", prop: true },
+        { ...NAME, color: colors.muted },
+        motion,
       );
   }
 }
@@ -262,12 +306,19 @@ function draw(s: Stage, c: Content) {
 function notes(
   s: Stage,
   c: Content,
-  at: number,
-  px: (i: number) => number,
-  rest: (i: number) => number,
-  py: (value: number) => number,
-  plot: Box,
+  chart: {
+    /** Where each point is across the frame, now and once the whole chart is in view. */
+    now: number[];
+    rest: number[];
+    /** Whether the pen has been there. */
+    reached: boolean[];
+    /** Space that other words need. */
+    taken: Box[];
+    py: (value: number) => number;
+    plot: Box;
+  },
 ) {
+  const { now, rest, taken, py, plot } = chart;
   const { u, colors, ctx } = s;
   const all = noted(c);
   // The lines as they lie once the whole chart is in view, as points to stay clear of.
@@ -277,12 +328,11 @@ function notes(
       const [a, b] = [c.points[i - 1]![key], c.points[i]![key]];
       if (a === undefined || b === undefined) continue;
       for (let k = 0; k < 8; k++)
-        marks.push({ x: lerp(rest(i - 1), rest(i), k / 8), y: py(lerp(a, b, k / 8)) });
+        marks.push({ x: lerp(rest[i - 1]!, rest[i]!, k / 8), y: py(lerp(a, b, k / 8)) });
     }
   // The rings on the line count for more than the line itself.
   for (const note of all)
-    marks.push(...Array.from({ length: 8 }, () => ({ x: rest(note.i), y: py(note.y) })));
-  const taken: Box[] = [];
+    marks.push(...Array.from({ length: 8 }, () => ({ x: rest[note.i]!, y: py(note.y) })));
   const stem = 32 * u;
   all.forEach((note, k) => {
     const options = {
@@ -298,7 +348,7 @@ function notes(
     const size = layout(s, note.note!, room, options).box;
     const w = size.w + 16 * u;
     const { h } = size;
-    const home = { x: rest(note.i), y: py(note.y) };
+    const home = { x: rest[note.i]!, y: py(note.y) };
     const ways = [-1, 1].flatMap((up) =>
       [-0.5, -0.12, -0.88, 0.05, -1.05].map((side) => ({
         up,
@@ -327,10 +377,10 @@ function notes(
     const way = ways.reduce((a, b) => (cost(b) < cost(a) ? b : a));
     taken.push({ x: home.x + way.x, y: home.y + way.y, w, h });
 
-    if (note.i > at + 0.02) return;
+    if (!chart.reached[note.i]) return;
     const start = s.beat(k, all.length, 1500);
     const p = s.arrive(start, 420);
-    const here = { x: px(note.i), y: home.y };
+    const here = { x: now[note.i]!, y: home.y };
     if (p <= 0 || here.x < plot.x - 10 * u) return;
     ctx.fillStyle = colors.bg;
     circle(ctx, here.x, here.y, 17 * u * p);

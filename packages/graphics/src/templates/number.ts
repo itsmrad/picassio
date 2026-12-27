@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { backdrop, plate } from "../art.ts";
 import { alpha, mix } from "../color.ts";
-import { decimalsIn } from "../data.ts";
+import { decimalsIn, writer } from "../data.ts";
 import { clamp01, EASE, lerp } from "../ease.ts";
 import { circle, fillBox, line } from "../shapes.ts";
 import { type Box, type Stage, split } from "../stage.ts";
@@ -22,22 +22,14 @@ const Content = z.strictObject({
 });
 type Content = z.infer<typeof Content>;
 
-export function formatNumber(value: number, decimals = 0): string {
-  return value.toLocaleString("en-US", {
-    minimumFractionDigits: decimals,
-    maximumFractionDigits: decimals,
-    // No "-0" on the way up to zero.
-    signDisplay: "negative",
-  });
+/** All digits, never shortened: this figure is the point of the clip. */
+function writerOf(c: Content) {
+  const values = c.from === undefined ? [c.value] : [c.from, c.value];
+  return writer({ ...c, decimals: c.decimals ?? Math.max(...values.map(decimalsIn)) }, values);
 }
-
-const decimalsOf = (c: { value: number; decimals?: number }) => c.decimals ?? decimalsIn(c.value);
-
 /** Counts up and lands on the value. The room is set by the final figure, so nothing jumps. */
 function countUp(s: Stage, c: Content, room: Box, align: "left" | "center", landsAt: number): Box {
-  const decimals = decimalsOf(c);
-  const show = (value: number) =>
-    `${c.prefix ?? ""}${formatNumber(value, decimals)}${c.suffix ?? ""}`;
+  const show = writerOf(c);
   const start = c.from ?? 0;
   const length = Math.max(500, Math.min(1500, landsAt - 100));
   const p = clamp01((s.realMs - (landsAt - length)) / length);
@@ -145,7 +137,7 @@ export const number = template({
     if (old) {
       const before = text(
         s,
-        `${c.prefix ?? ""}${formatNumber(c.from!, decimalsOf({ value: c.from!, decimals: c.decimals }))}${c.suffix ?? ""}`,
+        writerOf(c)(c.from!),
         top!,
         { role: "title", align, valign: "bottom", maxLines: 1, color: colors.muted, max: 120 },
         { at: 60 },

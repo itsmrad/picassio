@@ -6,6 +6,7 @@ import { openBrowser } from "./open-browser.ts";
 import { SCENES } from "./scenes.ts";
 
 const LONGEST = 960;
+const USES_FILTERS = ["lower-third", "title", "reframed", "picture-in-picture", "transition-blur"];
 /** Set to a folder to keep each pair of pictures. */
 const keep = process.env.KEEP_FRAMES;
 
@@ -16,22 +17,40 @@ beforeAll(async () => {
 afterAll(() => browser?.close());
 
 describe("a frame looks the same in Node and in Chromium", () => {
-  it.each(SCENES)("$name", async ({ name, doc, timeMs }) => {
-    const node = render(doc, timeMs, LONGEST);
-    const url = await browser.picture(name, LONGEST);
-    const image = await loadImage(url);
-    const web = createCanvas(image.width, image.height);
-    web.getContext("2d").drawImage(image, 0, 0);
-    if (keep) {
-      writeFileSync(`${keep}/${name}-node.png`, node.toBuffer("image/png"));
-      writeFileSync(`${keep}/${name}-web.png`, web.toBuffer("image/png"));
-    }
-    const { average, off } = difference(node, web);
-    if (keep) console.log(name, average.toFixed(2), `${(off * 100).toFixed(2)}%`);
+  it.each(SCENES)("$name", async (scene) => {
+    const { average, off } = await compare(scene);
     expect(average).toBeLessThan(1);
     expect(off).toBeLessThan(0.004);
   });
 });
+
+describe("a browser without canvas filters still shows", () => {
+  beforeAll(() => browser.removeFilters());
+
+  it.each(SCENES.filter((s) => USES_FILTERS.includes(s.name)))("$name", async (scene) => {
+    const { average, off } = await compare(scene, "-no-filters");
+    // Blurring in 8-bit steps rounds up a little: about 3 levels of 255, too few to see.
+    expect(average).toBeLessThan(4);
+    expect(off).toBeLessThan(0.004);
+  });
+});
+
+async function compare({ name, doc, timeMs }: (typeof SCENES)[number], note = "") {
+  const node = render(doc, timeMs, LONGEST);
+  const url = await browser.picture(name, LONGEST);
+  const image = await loadImage(url);
+  const web = createCanvas(image.width, image.height);
+  web.getContext("2d").drawImage(image, 0, 0);
+  if (keep) {
+    writeFileSync(`${keep}/${name}${note}-node.png`, node.toBuffer("image/png"));
+    writeFileSync(`${keep}/${name}${note}-web.png`, web.toBuffer("image/png"));
+  }
+  const result = difference(node, web);
+  if (keep) {
+    console.log(name + note, result.average.toFixed(2), `${(result.off * 100).toFixed(2)}%`);
+  }
+  return result;
+}
 
 /** Average difference per channel (0-255), and the share of pixels that are clearly different. */
 function difference(a: ReturnType<typeof render>, b: ReturnType<typeof render>) {

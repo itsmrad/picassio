@@ -5,6 +5,7 @@ import { picture, SAMPLES } from "../scripts/samples.ts";
 import {
   drawGraphic,
   type GraphicSpec,
+  isOpaque,
   lintGraphic,
   parseGraphic,
   TEMPLATES,
@@ -84,6 +85,24 @@ export function checkTemplates(part: number, parts: number) {
           const options = { localMs: 2900, durationMs: 4000, width, height, captions: true };
           for (const { ink, text } of textsIn(ctx, spec, options))
             expect(ink.y + ink.h, `${variant}: ${text}`).toBeLessThan(height * 0.772);
+        }
+    });
+
+    test("no part of the frame is see-through unless its ground is", () => {
+      const glass = createCanvas(16, 16) as unknown as CanvasImageSource;
+      const image = () => ({ source: glass, width: 16, height: 16 });
+      for (const variant of variants)
+        for (const [width, height] of SHAPES) {
+          const { canvas, ctx } = context(width, height);
+          const spec = { ...valid(id, variant, 5), ground: "alt" as const };
+          expect(isOpaque(spec)).toBe(true);
+          expect(isOpaque({ ...spec, ground: "none" })).toBe(false);
+          for (const localMs of [0, 900, 5900, 6000]) {
+            ctx.clearRect(0, 0, width, height);
+            drawGraphic(ctx, spec, { localMs, durationMs: 6000, width, height, image });
+            const clear = canvas.data().filter((value, i) => i % 4 === 3 && value < 255).length;
+            expect(clear, `${variant} ${width}x${height} at ${localMs}`).toBe(0);
+          }
         }
     });
 

@@ -48,8 +48,8 @@ function signature(s: Stage, c: Content, box: Box, at: number) {
   line(
     s,
     [
-      { x: box.x, y },
-      { x: box.x + 90 * u, y },
+      { x: s.rtl ? box.x + box.w : box.x, y },
+      { x: s.rtl ? box.x + box.w - 90 * u : box.x + 90 * u, y },
     ],
     {
       color: colors.accent,
@@ -97,9 +97,15 @@ function page(s: Stage, c: Content) {
   if (!picture)
     text(
       s,
-      "“",
+      s.rtl ? "”" : "“",
       { ...mark!, h: mark!.h * 2.2 },
-      { role: "hero", max: s.pick(520, 520, 420), maxLines: 1, color: colors.accentText },
+      {
+        role: "hero",
+        max: s.pick(520, 520, 420),
+        maxLines: 1,
+        align: s.rtl ? "right" : "left",
+        color: colors.accentText,
+      },
       { at: 0, enter: "mask", prop: true },
     );
   text(

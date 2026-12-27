@@ -17,6 +17,7 @@ export const lowerThird = template({
   example: { name: "Mira Halvorsen", role: "Bridge engineer, North Harbour" },
   minMs: 2000,
   idealMs: () => 4000,
+  ground: "none",
   overlay: true,
   ownPlate: true,
   draw(s, c) {
