@@ -5,7 +5,7 @@ import { chartFrame, ticks, writer } from "../data.ts";
 import { clamp01, EASE, lerp } from "../ease.ts";
 import { circle, fillBox, line, type Point, trace } from "../shapes.ts";
 import type { Box, Stage } from "../stage.ts";
-import { cue, template, words } from "../template.ts";
+import { cue, figure, template, words } from "../template.ts";
 import { layout, text } from "../text.ts";
 
 const Content = z.strictObject({
@@ -14,8 +14,8 @@ const Content = z.strictObject({
     .array(
       z.strictObject({
         x: words(10),
-        y: z.number(),
-        y2: z.number().optional().describe("a second line"),
+        y: figure,
+        y2: figure.optional().describe("a second line"),
         note: words(30).optional(),
         cue,
       }),

@@ -4,6 +4,7 @@ import land from "world-atlas/countries-110m.json" with { type: "json" };
 import { nearest } from "./icons.ts";
 import { type Point, simplify } from "./shapes.ts";
 import type { Box } from "./stage.ts";
+import { cut } from "./template.ts";
 
 /**
  * Country outlines from Natural Earth, which draws borders as they are controlled in practice.
@@ -215,4 +216,4 @@ export const countryCalled = (name: string): Country | undefined =>
   countries().find((country) => country.name === (ALIASES[name] ?? name));
 
 export const noSuchCountry = (name: string) =>
-  `there is no country called "${name}" on this map. Close to it: ${nearest(name, COUNTRY_NAMES).join(", ")}. For a small one, leave country out and give \`at\``;
+  `there is no country called "${cut(name)}" on this map. Close to it: ${nearest(cut(name), COUNTRY_NAMES).join(", ")}. For a small one, leave country out and give \`at\``;

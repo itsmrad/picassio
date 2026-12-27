@@ -3,6 +3,7 @@ import { EASE } from "./ease.ts";
 import ICONS from "./icons.json" with { type: "json" };
 import { circle, line, type Point, panel } from "./shapes.ts";
 import type { Box, Stage } from "./stage.ts";
+import { cut } from "./template.ts";
 
 export type IconName = keyof typeof ICONS;
 export const ICON_NAMES = Object.keys(ICONS) as [IconName, ...IconName[]];
@@ -34,7 +35,7 @@ export function nearest(wrong: string, names: readonly string[], count = 5): str
 
 export const Icon = z.enum(ICON_NAMES, {
   error: (issue) =>
-    `there is no icon called "${issue.input}". Close to it: ${nearest(String(issue.input), ICON_NAMES).join(", ")}`,
+    `there is no icon called "${cut(String(issue.input))}". Close to it: ${nearest(cut(String(issue.input)), ICON_NAMES).join(", ")}`,
 });
 
 const points = new Map<IconName, Point[][]>();

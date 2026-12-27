@@ -5,13 +5,13 @@ import { chartFrame, partColors, writer } from "../data.ts";
 import { clamp01, EASE } from "../ease.ts";
 import { fillBox } from "../shapes.ts";
 import { type Box, type Stage, split } from "../stage.ts";
-import { cue, readingMs, template, words } from "../template.ts";
+import { cue, figure, readingMs, template, words } from "../template.ts";
 import { text } from "../text.ts";
 
 const Content = z.strictObject({
   title: words(60).describe("the finding, as a sentence"),
   parts: z
-    .array(z.strictObject({ label: words(24), value: z.number().positive(), cue }))
+    .array(z.strictObject({ label: words(24), value: figure.positive(), cue }))
     .min(2)
     .max(5)
     .describe("most important first"),

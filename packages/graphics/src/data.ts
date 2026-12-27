@@ -9,7 +9,16 @@ export interface Unit {
   decimals?: number;
 }
 
-const decimalsIn = (value: number) => Math.min(2, (String(value).split(".")[1] ?? "").length);
+/** Decimals that show a value well: up to two, or more when it would round to zero. */
+export function decimalsIn(value: number): number {
+  const size = Math.abs(value);
+  // A tiny figure keeps two digits of its own, because 0.00 would be wrong.
+  if (size > 0 && size < 0.01) {
+    const places = Math.min(12, 1 - Math.floor(Math.log10(size)));
+    return size.toFixed(places).replace(/0+$/, "").length - 2;
+  }
+  return Math.min(2, (String(value).split(".")[1] ?? "").length);
+}
 
 /** One way of writing for all the values of a chart, so they line up and never flicker. */
 export function writer(unit: Unit, values: number[]): (value: number) => string {

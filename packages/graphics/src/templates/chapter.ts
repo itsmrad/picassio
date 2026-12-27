@@ -127,7 +127,7 @@ function beside(s: Stage, c: Content) {
     front,
     String(c.number),
     wide
-      ? inset({ x: 0, y: 0, w: size, h: s.h }, 50 * u)
+      ? inset({ x: 0, y: 0, w: size, h: s.captions ? safe.y + safe.h : s.h }, 50 * u)
       : { x: safe.x, y: safe.y, w: safe.w, h: size - safe.y },
     {
       role: "hero",

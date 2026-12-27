@@ -1,3 +1,4 @@
+import { drawableText } from "@picassio/render/fonts";
 import { z } from "zod";
 import type { Stage } from "./stage.ts";
 
@@ -19,6 +20,8 @@ export interface GraphicTemplate<C = unknown> {
   suits?(content: C): string[];
   /** Works well over footage, with a transparent ground. */
   overlay?: boolean;
+  /** Puts its own solid block behind its words over footage. Others get a veil over the frame. */
+  ownPlate?: boolean;
   draw(s: Stage, content: C): void;
 }
 
@@ -26,20 +29,40 @@ export const template = <S extends z.ZodType>(
   definition: Omit<GraphicTemplate<z.output<S>>, "content"> & { content: S },
 ): GraphicTemplate => definition as unknown as GraphicTemplate;
 
+/** Part of someone's input, short enough to repeat to a paid model. */
+export const cut = (text: string) => (text.length > 40 ? `${text.slice(0, 40)}...` : text);
+
+/** Room for the stars around a few stressed words. */
+const STARS = 20;
+
+/** The length a viewer sees, or the whole length when most of it is stars. */
+const lengthOf = (value: string) => {
+  const seen = value.replaceAll("*", "").length;
+  return value.length - seen > STARS ? value.length : seen;
+};
+
 /** Text with a length limit. `*stars*` mark the words to stress and do not count. */
 export const words = (max: number) =>
   z
     .string()
     .trim()
-    .min(1)
-    .refine((value) => value.replaceAll("*", "").length <= max, {
-      error: (issue) =>
-        `use at most ${max} characters, this has ${String(issue.input).replaceAll("*", "").length}`,
+    .refine((value) => lengthOf(value) <= max, {
+      error: (issue) => `use at most ${max} characters, this has ${lengthOf(String(issue.input))}`,
+      abort: true,
+    })
+    .refine((value) => /[\p{L}\p{N}\p{P}\p{S}]/u.test(drawableText(value).replaceAll("*", "")), {
+      error: "write at least one letter or number that our fonts can draw",
     })
     .meta({ maxLength: max });
 
-/** The words the narrator says when this item should appear. */
-export const cue = words(60).optional();
+/** A figure to show. Bigger ones read better in words. */
+export const figure = z
+  .number()
+  .min(-1e9, 'use a smaller number with a word after it, such as 2.5 and suffix " billion"')
+  .max(1e9, 'use a smaller number with a word after it, such as 2.5 and suffix " billion"');
+
+/** The words the narrator says when this item should appear. They are never drawn. */
+export const cue = z.string().trim().min(1).max(60).optional();
 
 /** The id of a photo or picture in the project. Always in a field called `image`. */
 export const photoId = z.string().min(1).max(200).describe("photo id");
