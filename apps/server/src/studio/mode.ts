@@ -23,8 +23,11 @@ export interface Setup {
 const byTier = (tier: "strong" | "balanced" | "fast") =>
   LANGUAGE_MODELS.find((m) => m.tier === tier)!.id;
 
-/** Up to this many scenes, splitting the work takes longer than doing it. */
-const FEW_SCENES = 6;
+/**
+ * Up to this many scenes, about a minute, a team saves little time, and judges preferred one strong model.
+ * Beyond it a team costs half as much: see `docs/benchmarks/swarm-evaluation.md`.
+ */
+const FEW_SCENES = 8;
 
 export function chooseSetup(request: StudioRequest, ai: Pick<Ai, "info">): Setup {
   const scenes = estimateScenes(request.durationMs);
@@ -63,7 +66,7 @@ function pick(
 ): [Setup["mode"], string] {
   if (asked !== "auto") return [asked, "You chose this."];
   if (scenes <= FEW_SCENES)
-    return ["single", `About ${scenes} scenes: one model is quicker than a team.`];
+    return ["single", `About ${scenes} scenes: for a video this short, one model does as well as a team.`];
   if (tier === "fast") return ["single", "A team needs a strong model to lead it."];
   return [
     "team",
