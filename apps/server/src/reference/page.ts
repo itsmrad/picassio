@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { html, raw } from "hono/html";
 import { PAGE } from "../db/page.ts";
+import { KEEP_MESSAGES_DAYS } from "../webhooks/service.ts";
 import type { Operation, Shape, Spec } from "./spec.ts";
 
 /** The examples in the files talk to a server on this computer; the page names its own. */
@@ -128,6 +129,16 @@ export function referencePage(spec: Spec) {
             Answer with any 2xx status within 10 seconds. Otherwise the message is sent again, up to
             6 times over about 11 minutes. The same message can arrive twice: its webhook-id is the
             same each time.
+          </p>
+          <p>
+            <code>GET /api/webhooks/{id}/deliveries</code> lists the last 20 messages. A failed one can be
+            sent again with <code>POST /api/webhooks/{id}/deliveries/{deliveryId}/retry</code>.
+            Messages are kept for ${KEEP_MESSAGES_DAYS} days after they were sent or given up.
+          </p>
+          <p>
+            To pause, send <code>{"paused": true}</code> to <code>PATCH /api/webhooks/{id}</code>. What
+            happens while paused is not sent later. A message that was already waiting or being tried
+            again still goes out, for up to about 11 minutes, so keep answering until then.
           </p>
           <p><code>POST /api/webhooks/{id}/test</code> sends this once, to try your server:</p>
           <pre tabindex="0"><code>${WEBHOOK_TEST}</code></pre>
