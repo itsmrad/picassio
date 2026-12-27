@@ -11,6 +11,7 @@ import { Events } from "./events.ts";
 import { Jobs } from "./jobs/queue.ts";
 import { Projects } from "./projects/service.ts";
 import { openStorage, type Storage } from "./storage.ts";
+import { Webhooks } from "./webhooks/service.ts";
 
 /** Everything the routes and job handlers share. Built once per process. */
 export interface Services {
@@ -24,6 +25,7 @@ export interface Services {
   assets: Assets;
   auth: Auth;
   access: Access;
+  webhooks: Webhooks;
   spending: Spending;
   ai: Ai;
 }
@@ -52,6 +54,7 @@ export async function createServices(
   const spending = new Spending(database, config);
   const ai = new Ai(config, spending);
   const access = new Access(database, events, projects);
+  const webhooks = new Webhooks(database, jobs, config);
   const auth = createAuth(database.db, config);
   return {
     config,
@@ -64,6 +67,7 @@ export async function createServices(
     assets,
     auth,
     access,
+    webhooks,
     spending,
     ai,
   };

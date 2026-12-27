@@ -43,6 +43,7 @@ export class Jobs {
   private readonly events: Events;
   private readonly log: Logger;
   private readonly handlers = new Map<string, JobHandler>();
+  private readonly finishListeners: ((job: Job) => Promise<void>)[] = [];
   private readonly running = new Map<string, AbortController>();
   private readonly workerId = randomUUID();
   private stopped = false;
@@ -60,6 +61,11 @@ export class Jobs {
 
   handle(type: string, handler: JobHandler) {
     this.handlers.set(type, handler);
+  }
+
+  /** Called in the worker once a job has ended for good. */
+  onFinish(listener: (job: Job) => Promise<void>) {
+    this.finishListeners.push(listener);
   }
 
   async enqueue(input: EnqueueInput): Promise<Job> {
@@ -328,7 +334,14 @@ export class Jobs {
       .set({ ...change, ...(final && { finishedAt: new Date(), leaseUntil: null }) })
       .where(and(eq(jobs.id, job.id), eq(jobs.workerId, this.workerId), eq(jobs.status, "running")))
       .returning();
-    if (row) await this.announce(row);
+    if (!row) return;
+    await this.announce(row);
+    if (!final) return;
+    // shortcut: a worker that dies right here never calls these, write them in the same
+    // transaction when a missed webhook matters.
+    for (const listener of this.finishListeners) {
+      await listener(row).catch((err) => this.log.error({ err, job: row.id }, "after a job"));
+    }
   }
 }
 

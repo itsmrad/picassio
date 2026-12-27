@@ -1,0 +1,129 @@
+import { createServer, type IncomingHttpHeaders } from "node:http";
+import type { AddressInfo } from "node:net";
+import { afterAll, beforeAll, expect, test } from "vitest";
+import { isFromPicassio } from "../src/reference/verify-webhook.ts";
+import { testServer, until } from "./helpers.ts";
+
+type Server = Awaited<ReturnType<typeof testServer>>;
+let server: Server;
+let ana: Awaited<ReturnType<Server["signUp"]>>;
+const received: { path: string; headers: IncomingHttpHeaders; body: string }[] = [];
+let failures = 0;
+
+/** Someone's own server. Fails as often as `failures` says, and tries to redirect from /moved. */
+const receiver = createServer(async (request, response) => {
+  let body = "";
+  for await (const chunk of request) body += chunk;
+  received.push({ path: request.url!, headers: request.headers, body });
+  if (request.url === "/moved") response.writeHead(302, { location: "/inside" }).end();
+  else response.writeHead(failures-- > 0 ? 500 : 200).end("hello");
+});
+let address: string;
+
+beforeAll(async () => {
+  server = await testServer();
+  ana = await server.signUp("ana");
+  await new Promise<void>((resolve) => receiver.listen(0, "127.0.0.1", resolve));
+  address = `http://127.0.0.1:${(receiver.address() as AddressInfo).port}`;
+  const { jobs } = server.services;
+  jobs.handle("export.test", async ({ job }) => ({ assetId: job.payload.assetId }));
+  await jobs.start(2);
+});
+afterAll(async () => {
+  receiver.close();
+  await server.close();
+});
+
+const add = (url: string) =>
+  ana("POST", "/api/webhooks", {
+    url: url.startsWith("/") ? address + url : url,
+    events: ["export.finished"],
+  });
+const withPrivateAllowed = async <T>(work: () => Promise<T>) => {
+  server.services.config.WEBHOOK_ALLOW_PRIVATE = true;
+  try {
+    return await work();
+  } finally {
+    server.services.config.WEBHOOK_ALLOW_PRIVATE = false;
+  }
+};
+
+test("a finished export reaches the person's server, signed, after a failure too", async () => {
+  await withPrivateAllowed(async () => {
+    const { id, secret } = (await add("/hook")).body;
+    failures = 1;
+    const { jobs } = server.services;
+    const project = (await ana("POST", "/api/projects", { name: "p" })).body.id;
+    const job = await jobs.enqueue({
+      ...{ type: "export.test", ownerId: ana.userId, projectId: project },
+      payload: { assetId: "ast_1" },
+    });
+    await until(async () => received.filter((r) => r.path === "/hook").length === 2, 15_000);
+    const [first, second] = received.filter((r) => r.path === "/hook");
+    expect(second!.headers["webhook-id"]).toBe(first!.headers["webhook-id"]);
+    expect(JSON.parse(second!.body)).toMatchObject({
+      type: "export.finished",
+      data: {
+        jobId: job.id,
+        projectId: project,
+        status: "succeeded",
+        result: { assetId: "ast_1" },
+      },
+    });
+    const headers = new Headers(second!.headers as Record<string, string>);
+    expect(isFromPicassio(secret, headers, second!.body)).toBe(true);
+    expect(isFromPicassio(secret, headers, second!.body.replace("ast_1", "ast_2"))).toBe(false);
+    expect(isFromPicassio(`${secret.slice(0, -8)}AAAAAAA=`, headers, second!.body)).toBe(false);
+    headers.set("webhook-timestamp", "1700000000");
+    expect(isFromPicassio(secret, headers, second!.body)).toBe(false);
+
+    await until(async () => (await ana("GET", "/api/webhooks")).body[0].lastSentAt);
+    const [listed] = (await ana("GET", "/api/webhooks")).body;
+    expect(listed.secret).toBeUndefined();
+    await ana("DELETE", `/api/webhooks/${id}`);
+  });
+});
+
+test("a redirect is not followed", async () => {
+  await withPrivateAllowed(async () => {
+    const { id } = (await add("/moved")).body;
+    await ana("POST", `/api/webhooks/${id}/test`);
+    const failed = await until(async () => (await ana("GET", "/api/webhooks")).body[0].lastError);
+    expect(failed).toBe("Your server answered 302.");
+    expect(received.some((r) => r.path === "/inside")).toBe(false);
+    await ana("DELETE", `/api/webhooks/${id}`);
+  });
+});
+
+test("never calls addresses inside the network", async () => {
+  expect((await add("/hook")).status).toBe(400);
+  const { port } = receiver.address() as AddressInfo;
+  const before = received.length;
+  for (const host of [
+    `127.0.0.1:${port}`,
+    `localhost:${port}`,
+    `[::1]:${port}`,
+    `[::ffff:127.0.0.1]:${port}`,
+    `2130706433:${port}`,
+    `0.0.0.0:${port}`,
+    "169.254.169.254",
+    "10.0.0.1",
+    "192.168.1.1",
+  ]) {
+    const { id } = (await add(`https://${host}/latest`)).body;
+    await ana("POST", `/api/webhooks/${id}/test`);
+    const error = await until(async () => (await ana("GET", "/api/webhooks")).body[0].lastError);
+    expect([host, error]).toEqual([host, "This address is in a private network."]);
+    await ana("DELETE", `/api/webhooks/${id}`);
+  }
+  expect(received.length).toBe(before);
+});
+
+test("webhooks belong to one person", async () => {
+  const { id } = (await add("https://example.com/hook")).body;
+  const bob = await server.signUp("bob");
+  expect((await bob("GET", "/api/webhooks")).body).toEqual([]);
+  expect((await bob("DELETE", `/api/webhooks/${id}`)).status).toBe(404);
+  expect((await bob("POST", `/api/webhooks/${id}/test`)).status).toBe(404);
+  await ana("DELETE", `/api/webhooks/${id}`);
+});
