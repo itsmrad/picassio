@@ -1,0 +1,258 @@
+import { createCanvas } from "@napi-rs/canvas";
+import { TextStyle } from "@picassio/core";
+import { describe, expect, it } from "vitest";
+import { pageAt } from "../src/captions.ts";
+import {
+  breakLines,
+  type Ctx,
+  contrast,
+  drawFrame,
+  fontsUsed,
+  missingFonts,
+  picturesAt,
+  textOn,
+} from "../src/index.ts";
+import { layoutText, layoutWords } from "../src/layout.ts";
+import { registerFonts } from "../src/node.ts";
+import { render } from "./node.ts";
+import { caption, captionStyle, project, text, video } from "./scenes.ts";
+
+registerFonts();
+const ctx = createCanvas(16, 16).getContext("2d") as unknown as Ctx;
+const HD = { width: 1920, height: 1080 };
+const pixel = (canvas: ReturnType<typeof render>, x: number, y: number) => [
+  ...canvas.getContext("2d").getImageData(x, y, 1, 1).data,
+];
+
+describe("picturesAt", () => {
+  const doc = project({
+    trk_main: [
+      video("a", { durationMs: 1000, inMs: 500, speed: 2 }),
+      video("b", { startMs: 1000, transitionIn: { type: "crossfade", durationMs: 400 } }),
+    ],
+  });
+  const at = (timeMs: number) => picturesAt(doc, timeMs).map((p) => [p.clip.assetId, p.sourceMs]);
+
+  it("asks for both clips in a transition, the first one past its end", () => {
+    expect(at(900)).toEqual([["a", 2300]]);
+    expect(at(1100)).toEqual([
+      ["a", 2700],
+      ["b", 100],
+    ]);
+    expect(at(1400)).toEqual([["b", 400]]);
+  });
+
+  it("is exactly what drawFrame asks for", () => {
+    for (const timeMs of [0, 1100, 3000]) {
+      const asked: unknown[] = [];
+      drawFrame(ctx, doc, timeMs, {
+        picture(clip, sourceMs) {
+          asked.push([clip.assetId, sourceMs]);
+          return null;
+        },
+      });
+      expect(asked).toEqual(at(timeMs));
+    }
+  });
+
+  it("stops at the last frame when the file ends", () => {
+    const end = project({
+      trk_main: [
+        video("a", { durationMs: 1000, inMs: 59_000 }),
+        video("b", { startMs: 1000, transitionIn: { type: "wipe", durationMs: 900 } }),
+      ],
+    });
+    expect(picturesAt(end, 1500)[0]!.sourceMs).toBeCloseTo(60_000 - 1000 / 30);
+  });
+});
+
+describe("text", () => {
+  const style = (extra: Partial<TextStyle> = {}) => TextStyle.parse({ size: 0.1, ...extra });
+
+  it("keeps every line inside the allowed width, whatever is typed", () => {
+    const samples = [
+      "A perfectly ordinary title that needs a few lines to fit",
+      "https://example.com/a/very/long/address/without/any/spaces/that/cannot/wrap/at/all/really",
+      "यह एक लंबा हिन्दी शीर्षक है जिसे कई पंक्तियों में बाँटना होगा",
+      "อักษรไทยเขียนติดกันโดยไม่มีช่องว่างระหว่างคำ",
+    ];
+    for (const sample of samples) {
+      const layout = layoutText(ctx, sample, style({ maxWidth: 0.4 }), HD);
+      expect(layout.width, sample).toBeLessThanOrEqual(0.4 * HD.width + 1);
+      expect(layout.words.map((w) => w.text).join("")).toBe(sample.replace(/\s/g, ""));
+    }
+  });
+
+  it("does not leave one word alone on the last line", () => {
+    const measure = (s: string) => s.length;
+    expect(breakLines("one two three four five", 19, measure)).toEqual([
+      "one two three",
+      "four five",
+    ]);
+  });
+
+  it("puts right-to-left words from the right, with a Latin phrase still readable", () => {
+    const words = ["مرحبا", "New", "York", "اليوم"];
+    const x = layoutWords(ctx, words, style(), HD).words.map((w) => w.x);
+    expect(x[0]).toBeGreaterThan(x[2]!);
+    expect(x[2]).toBeGreaterThan(x[1]!);
+    expect(x[1]).toBeGreaterThan(x[3]!);
+  });
+
+  it("keeps a number inside the Latin phrase it belongs to", () => {
+    const words = ["اشتر", "iPhone", "17", "Pro", "الآن"];
+    const placed = layoutWords(ctx, words, style({ size: 0.05 }), HD).words;
+    const fromLeft = placed.toSorted((a, b) => a.x - b.x).map((w) => w.text);
+    expect(fromLeft).toEqual(["الآن", "iPhone", "17", "Pro", "اشتر"]);
+  });
+
+  it("remembers which word each piece of a broken word came from", () => {
+    const { words } = layoutWords(ctx, ["go", "a".repeat(200), "now"], style(), HD);
+    expect(words.length).toBeGreaterThan(3);
+    expect([...new Set(words.map((w) => w.index))]).toEqual([0, 1, 2]);
+    expect(words.at(-1)).toMatchObject({ text: "now", index: 2 });
+  });
+
+  it("does not let the outline show through letters that are fading", () => {
+    const title = (opacity: number, extra = {}) =>
+      project(
+        {
+          trk_overlay: [
+            text("I", {
+              style: { size: 0.8, weight: 900, stroke: { color: "#000000", width: 0.05 } },
+              transform: { opacity },
+              ...extra,
+            }),
+          ],
+        },
+        { background: "#808080" },
+      );
+    const middle = (doc: ReturnType<typeof title>, timeMs: number) =>
+      pixel(render(doc, timeMs), 480, 270)[0]!;
+    expect(middle(title(1), 1000)).toBe(255);
+    // Halfway between grey and white. With the black outline under it, it would be 160.
+    expect(middle(title(0.5), 1000)).toBeCloseTo(191, -0.5);
+    expect(middle(title(1, { animateIn: "fade" }), 225)).toBeCloseTo(191, -0.5);
+    // "words" fades each word by itself.
+    const partly = middle(title(1, { animateIn: "words" }), 60);
+    expect(partly).toBeGreaterThan(135);
+  });
+
+  it("picks a text colour that can be read on a box", () => {
+    expect(textOn("#ffd84d")).toBe("#000000");
+    expect(textOn("#1b2a6b")).toBe("#ffffff");
+    expect(contrast("#ffffff", "#000000")).toBeCloseTo(21);
+  });
+});
+
+describe("captions", () => {
+  it("shows long captions in even groups", () => {
+    const { words } = caption("a b c d e f") as {
+      words: Array<{ text: string; startMs: number; endMs: number }>;
+    };
+    const shown = (timeMs: number) =>
+      pageAt(words, 5, timeMs)
+        .map((w) => w.text)
+        .join("");
+    expect(shown(0)).toBe("abc");
+    expect(shown(1499)).toBe("abc");
+    expect(shown(1500)).toBe("def");
+    expect(shown(9000)).toBe("def");
+  });
+
+  it("stay on the canvas when placed at its very edge", () => {
+    const doc = project({ trk_captions: [caption("hello there")] }, { background: "#000000" }, [
+      captionStyle({ y: 1, highlight: "none", text: { size: 0.1 } }),
+    ]);
+    const frame = render(doc, 100);
+    const { data } = frame.getContext("2d").getImageData(0, frame.height - 14, frame.width, 14);
+    expect(data.some((v, i) => i % 4 === 0 && v > 0)).toBe(false);
+  });
+});
+
+it("draws the same frame every time, in any order", () => {
+  const doc = project({
+    trk_main: [video("a", { color: { grain: 0.5, blur: 10 } })],
+    trk_overlay: [text("Hello there", { animateIn: "words", style: { shadow: true } })],
+  });
+  const first = render(doc, 200).toBuffer("image/png");
+  render(doc, 4000);
+  expect(render(doc, 200).toBuffer("image/png").equals(first)).toBe(true);
+});
+
+it("fills the sides of tall footage only when asked to", () => {
+  const plain = project({ trk_main: [video("tall")] }, { background: "#000000" });
+  const filled = project({ trk_main: [video("tall", { transform: { backdrop: "blur" } })] });
+  expect(pixel(render(plain, 0), 20, 200)).toEqual([0, 0, 0, 255]);
+  expect(pixel(render(filled, 0), 20, 200)[2]).toBeGreaterThan(20);
+});
+
+it("animates opacity between keyframes", () => {
+  const doc = project({
+    trk_main: [
+      video("a", {
+        transform: {
+          keyframes: {
+            opacity: [
+              { atMs: 1000, value: 0 },
+              { atMs: 2000, value: 1, ease: "linear" },
+            ],
+          },
+        },
+      }),
+    ],
+  });
+  expect(pixel(render(doc, 500), 10, 10)).toEqual([0, 0, 0, 255]);
+  const half = pixel(render(doc, 1500), 10, 10)[2]!;
+  const full = pixel(render(doc, 2500), 10, 10)[2]!;
+  expect(half / full).toBeCloseTo(0.5, 1);
+});
+
+it("tints a small video without colouring what is around it", () => {
+  const doc = project(
+    { trk_main: [video("a", { color: { temperature: 1 }, transform: { scale: 0.5001 } })] },
+    { background: "#ffffff" },
+  );
+  const frame = render(doc, 0);
+  for (let x = 0; x < frame.width; x++) {
+    const [r, g, b] = pixel(frame, x, 270);
+    // Around the video everything is white; a tinted edge would be yellow.
+    if (x < 238 || x > 721) expect([r, g, b], `at ${x}`).toEqual([255, 255, 255]);
+  }
+  const beside = pixel(frame, 239, 270);
+  expect(Math.min(...beside)).toBeGreaterThan(200);
+});
+
+it("uses Inter for letters a design lacks, and names what no font has", () => {
+  const families = (content: string) =>
+    fontsUsed(project({ trk_overlay: [text(content, { style: { font: "Anton" } })] })).map(
+      (f) => f.family,
+    );
+  expect(families("Plain title, 100%")).toEqual(["Anton"]);
+  expect(families("Привет")).toEqual(["Anton", "Inter"]);
+  expect(families("Done \u2713")).toEqual(["Anton", "Inter"]);
+  expect(families("\u266a la la")).toContain("Noto Sans Symbols");
+
+  const doc = project({ trk_overlay: [text("Hello 世界", { id: "t" })] });
+  expect(missingFonts(doc)).toEqual([{ clipId: "t", language: "Chinese", characters: "世界" }]);
+  const languages = ["こんにちは", "안녕"].map(
+    (t) => missingFonts(project({ trk_overlay: [text(t)] }))[0]!.language,
+  );
+  expect(languages).toEqual(["Japanese", "Korean"]);
+  const fine = "Hi, ¿qué? Привет नमस्ते। தமிழ் مرحبا، ไทย שלום 👩‍💻🇮🇳 1️⃣ ♪ ✓ ₹";
+  expect(missingFonts(project({ trk_overlay: [text(fine)] }))).toEqual([]);
+  // Left out rather than drawn as empty boxes.
+  const words = layoutText(ctx, "Hello 世界", TextStyle.parse({}), HD).words.map((w) => w.text);
+  expect(words.join("")).toBe("Hello");
+});
+
+it("lists only the fonts a project needs", () => {
+  const doc = project({ trk_captions: [caption("नमस्ते world 🚀")] }, {}, [
+    captionStyle({ text: { font: "Poppins", weight: 900 } }),
+  ]);
+  expect(fontsUsed(doc).map((f) => f.family)).toEqual([
+    "Poppins Black",
+    "Noto Sans Devanagari",
+    "Noto Color Emoji",
+  ]);
+});
