@@ -38,7 +38,7 @@ export function Segmented<T extends string>(props: Props<T>) {
             value={option.value}
             aria-label={option.label}
             disabled={option.disabled}
-            className="flex flex-1 select-none items-center justify-center whitespace-nowrap rounded-clip px-2 text-text-2 hover:text-text-1 disabled:opacity-45 data-[state=on]:bg-bg-3 data-[state=on]:text-text-1 [&_svg]:size-3.5"
+            className="flex flex-1 select-none items-center justify-center whitespace-nowrap rounded-clip px-2 text-text-2 hover:text-text-1 disabled:opacity-45 aria-checked:bg-bg-3 aria-checked:text-text-1 [&_svg]:size-3.5"
           >
             {option.icon ?? option.label}
           </Radix.Item>
