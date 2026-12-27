@@ -61,6 +61,35 @@ test("a number field: Escape cancels, and a limit is not a change", async ({ pag
   await expect(calls(page)).toHaveText("size 60");
 });
 
+test("a mixed number field changes only when someone types a number", async ({ page }) => {
+  const scale = page.getByRole("spinbutton", { name: "Scale" });
+  const box = (await scale.boundingBox())!;
+  await page.mouse.move(box.x + 20, box.y + 5);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 60, box.y + 5, { steps: 4 });
+  await page.mouse.up();
+  await expect(scale).toBeFocused();
+  await scale.press("ArrowUp");
+  await expect(calls(page)).toHaveText("");
+  await scale.fill("80");
+  await scale.press("Enter");
+  await expect(calls(page)).toHaveText("scale 80");
+});
+
+test("a color field stops choosing when the color is back where it began", async ({ page }) => {
+  const choose = (color: string) =>
+    page.getByLabel("Color, choose").evaluate((input: HTMLInputElement, value) => {
+      const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      set.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    }, color);
+  await choose("#112233");
+  await choose("#00aaff");
+  await expect(calls(page)).toHaveText("color drag #112233, color drag null");
+  await page.getByRole("button", { name: "Color to red" }).click();
+  await expect(page.getByLabel("Color", { exact: true })).toHaveValue("FF0000");
+});
+
 test("closing a dialog gives the focus back to what opened it", async ({ page }) => {
   const button = page.getByRole("button", { name: "Open dialog" });
   await button.click();

@@ -48,6 +48,7 @@ export class ProjectSync {
   private readonly handlers: Handlers;
   private work: Promise<unknown> = Promise.resolve();
   private closed = false;
+  private wake = () => {};
 
   constructor(start: CommitResult, remote: Remote, handlers: Handlers) {
     this.confirmed = start.doc;
@@ -107,6 +108,9 @@ export class ProjectSync {
       this.show();
     });
 
+  /** Tries a waiting edit again now, for when the reason it waited is gone. */
+  retry = () => this.wake();
+
   close() {
     this.closed = true;
   }
@@ -152,7 +156,10 @@ export class ProjectSync {
         const temporary = signedOut || status === 0 || status === 429 || (status ?? 0) >= 500;
         if (!temporary || this.closed) throw error;
         if (this.waiting.length) this.handlers.onStatus(signedOut ? "signed-out" : "offline");
-        await new Promise((resolve) => setTimeout(resolve, wait));
+        await new Promise<void>((resolve) => {
+          this.wake = resolve;
+          setTimeout(resolve, wait);
+        });
       }
     }
   }

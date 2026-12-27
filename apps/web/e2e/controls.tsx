@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Button } from "../src/ui/button.tsx";
+import { ColorField } from "../src/ui/color-field.tsx";
 import { Dialog } from "../src/ui/dialog.tsx";
 import { Input } from "../src/ui/input.tsx";
 import { Menu } from "../src/ui/menu.tsx";
@@ -17,6 +18,7 @@ function Controls() {
   const [log, setLog] = useState<string[]>([]);
   const [volume, setVolume] = useState(50);
   const [size, setSize] = useState(50);
+  const [color, setColor] = useState("#00aaff");
   const [open, setOpen] = useState(false);
   const note = (text: string) => setLog((lines) => [...lines, text]);
   useShortcut("delete", "Delete", () => note("delete"));
@@ -42,6 +44,19 @@ function Controls() {
           setSize(value);
         }}
       />
+      <NumberField
+        label="Scale"
+        value={null}
+        onDrag={(value) => note(`scale drag ${value}`)}
+        onChange={(value) => note(`scale ${value}`)}
+      />
+      <ColorField
+        label="Color"
+        value={color}
+        onDrag={(value) => note(`color drag ${value}`)}
+        onChange={setColor}
+      />
+      <Button onClick={() => setColor("#ff0000")}>Color to red</Button>
       <Button onClick={() => setOpen(true)}>Open dialog</Button>
       <Menu items={[{ label: "Open from menu", onSelect: () => setOpen(true) }]}>
         <Button>Menu</Button>

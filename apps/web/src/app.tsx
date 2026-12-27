@@ -39,15 +39,15 @@ function Pages() {
   const unsaved = useUnsaved((s) => s.unsaved);
   const user = useRef<{ id: string; email: string } | null>(null);
   if (!session) return null;
-  if (session.data) user.current = session.data.user;
-  // Unsaved edits live in the open editor, so it stays until the person has signed in again.
-  else if (!unsaved) user.current = null;
+  const now = session.data?.user;
+  // Unsaved edits live in the open editor, so it stays until their owner has signed in again.
+  if (!unsaved || !user.current) user.current = now ?? null;
 
   if (user.current) {
     return (
       <>
         <SignedIn key={user.current.id} />
-        {!session.data && <SignInAgain email={user.current.email} />}
+        {now?.id !== user.current.id && <SignInAgain email={user.current.email} />}
       </>
     );
   }
