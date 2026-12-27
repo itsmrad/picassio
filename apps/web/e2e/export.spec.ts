@@ -36,7 +36,7 @@ test("a video is exported, survives a reload, and can be downloaded and shared",
   await dialog.getByRole("spinbutton", { name: "From" }).fill("1");
   await dialog.getByRole("spinbutton", { name: "To" }).fill("3");
   await page.keyboard.press("Enter");
-  await expect(dialog).toContainText("1280 x 720, 0:02, about");
+  await expect(dialog).toContainText("1280 x 720, 0:02, usually under");
   await start.click();
   const item = dialog.getByRole("listitem").filter({ hasText: "MP4 video, 720p, 0:01 to 0:03" });
   await expect(item).toBeVisible();
