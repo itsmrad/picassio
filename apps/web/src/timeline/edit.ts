@@ -18,6 +18,7 @@ import {
   Track,
   type TrackRole,
 } from "@picassio/core";
+import { roleOf } from "../dock/place.ts";
 
 /**
  * Turns what a person does on the timeline into operations. Nothing here touches the screen.
@@ -452,7 +453,7 @@ export function placeAsset(
   const hovered = doc.tracks.find((t) => t.id === at.trackId);
   const type =
     asset.kind === "video" && hovered?.kind === "audio" && asset.hasAudio ? "audio" : asset.kind;
-  const role = hovered?.role ?? (type === "audio" ? (asset.hasAudio ? "music" : "sfx") : "main");
+  const role = hovered && accepts(hovered, type) ? hovered.role : roleOf({ ...asset, kind: type });
   const clip = {
     type,
     id: newId("clip"),
