@@ -41,6 +41,12 @@ export const words = (max: number) =>
 /** The words the narrator says when this item should appear. */
 export const cue = words(60).optional();
 
+/** The id of a photo or picture in the project. Always in a field called `image`. */
+export const photoId = z.string().min(1).max(200).describe("photo id");
+
+/** A place on a photo: 0 is left or top, 1 is right or bottom. */
+export const Spot = z.strictObject({ x: z.number().min(0).max(1), y: z.number().min(0).max(1) });
+
 /** Time to read everything in some content, at a calm pace. */
 export function readingMs(content: unknown): number {
   let count = 0;

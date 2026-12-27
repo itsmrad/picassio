@@ -6,9 +6,14 @@ import { ICON_NAMES } from "./icons.ts";
 import { judge, measuringCanvas, type Sample } from "./lint.ts";
 import { type Picture, type Speech, Stage, type TextRecord } from "./stage.ts";
 import type { GraphicTemplate } from "./template.ts";
+import { album } from "./templates/album.ts";
 import { bars } from "./templates/bars.ts";
+import { beforeAfter } from "./templates/before-after.ts";
+import { callouts } from "./templates/callouts.ts";
 import { causes } from "./templates/causes.ts";
 import { chapter } from "./templates/chapter.ts";
+import { chat } from "./templates/chat.ts";
+import { code } from "./templates/code.ts";
 import { compare } from "./templates/compare.ts";
 import { end } from "./templates/end.ts";
 import { hook } from "./templates/hook.ts";
@@ -16,6 +21,8 @@ import { list } from "./templates/list.ts";
 import { lowerThird } from "./templates/lower-third.ts";
 import { map } from "./templates/map.ts";
 import { number } from "./templates/number.ts";
+import { photo } from "./templates/photo.ts";
+import { post } from "./templates/post.ts";
 import { process } from "./templates/process.ts";
 import { quote } from "./templates/quote.ts";
 import { rank } from "./templates/rank.ts";
@@ -48,6 +55,13 @@ export const TEMPLATES: Record<string, GraphicTemplate> = Object.fromEntries(
     compare,
     timeline,
     quote,
+    photo,
+    album,
+    beforeAfter,
+    callouts,
+    chat,
+    post,
+    code,
     lowerThird,
     end,
   ].map((t) => [t.id, t]),
