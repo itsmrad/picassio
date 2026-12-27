@@ -1,6 +1,7 @@
 import { projectDurationMs } from "@picassio/core";
 import { Maximize, Minimize, Pause, Play, Repeat, SkipBack, SkipForward } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useAssets } from "../dock/assets.ts";
 import { playback, usePlayback } from "../editor/playback.ts";
 import { useEditor, useEditorStore } from "../editor/store.ts";
 import { jumpToCut } from "../timeline/commands.ts";
@@ -39,6 +40,9 @@ export function Preview() {
     player.current = new Player(editor, canvas.current!);
     return () => player.current!.close();
   }, [editor]);
+
+  const { data, isPending } = useAssets(useEditor((s) => s.projectId));
+  useEffect(() => player.current!.know({ data, isPending }), [editor, data, isPending]);
 
   useEffect(() => {
     const watch = new ResizeObserver(([entry]) => {

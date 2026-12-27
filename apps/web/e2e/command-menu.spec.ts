@@ -163,6 +163,9 @@ test("finds the preview, the sounds, the export, and the panels", async ({ page,
   await page.keyboard.press("Enter");
   const tab = page.getByRole("tab", { name: "Generate" });
   await expect(tab).toHaveAttribute("aria-selected", "true");
+  await find(page, "add text");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("textbox", { name: "Text", exact: true })).toBeFocused();
   await find(page, "export");
   await page.keyboard.press("Enter");
   await expect(page.getByRole("dialog", { name: "Export" })).toBeVisible();

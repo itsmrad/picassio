@@ -87,6 +87,7 @@ export function timelineActions(editor: Editor) {
     }),
     start: action("Go to the start", () => seek(0), { keys: ["home"] }),
     end: action("Go to the end", () => seek(projectDurationMs(doc())), { keys: ["end"] }),
+    text: action("Add text at playhead", () => act.addText(editor), { keys: ["t"] }),
     split: action("Split at playhead", () => act.split(editor), {
       keys: ["s", "mod+b"],
       blocked: () => act.cannotSplit(editor),

@@ -1,8 +1,11 @@
 import { applyOps, emptyProject, Op, type OpInput } from "@picassio/core";
-import { beforeEach, expect, test } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
 import { playback } from "../src/editor/playback.ts";
 import { createEditor } from "../src/editor/store.ts";
 import { timelineActions, trackActions } from "../src/timeline/actions.ts";
+
+// The side panel reads its last tab as soon as it is imported.
+vi.hoisted(() => vi.stubGlobal("localStorage", { getItem: () => null, setItem() {} }));
 
 const never = () => new Promise<never>(() => {});
 const remote = { commit: never, undo: never, redo: never, changes: never };

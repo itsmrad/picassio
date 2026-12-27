@@ -9,6 +9,8 @@ import {
   type Track,
   type Transition,
 } from "@picassio/core";
+import { typeInto } from "../dock/open.ts";
+import { placeClip } from "../dock/place.ts";
 import { playback } from "../editor/playback.ts";
 import type { Editor, EditorState } from "../editor/store.ts";
 import {
@@ -63,6 +65,17 @@ export function split(editor: Editor) {
   const why = cannotSplit(editor);
   if (why) return say(why);
   commit("Split", splitOps(editor.getState()));
+}
+
+const TEXT_MS = 3000;
+/** Adds words at the playhead, ready to type over. */
+export function addText(editor: Editor) {
+  const { doc, commit, select } = editor.getState();
+  const text = { type: "text" as const, text: "Your text", durationMs: TEXT_MS };
+  const { ops, clipId } = placeClip(doc, text, "overlay", playheadFrame(doc));
+  if (!commit("Add text", ops)) return;
+  select([clipId]);
+  typeInto(clipId);
 }
 
 /** `flip` does the opposite of the "close gaps" setting, once. */

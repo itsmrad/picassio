@@ -5,6 +5,7 @@ import {
   Plus,
   SquareSplitHorizontal,
   Trash2,
+  Type,
   UnfoldHorizontal,
 } from "lucide-react";
 import { type ReactNode, useMemo } from "react";
@@ -40,6 +41,7 @@ const STEPS = 100;
 export function Toolbar() {
   const editor = useEditorStore();
   const actions = useMemo(() => timelineActions(editor), [editor]);
+  const text = asButton(actions.text);
   const doc = useEditor((s) => s.doc);
   const some = useEditor((s) => s.selection.length > 0);
   const snapping = useView((s) => s.snapping);
@@ -56,6 +58,12 @@ export function Toolbar() {
       aria-label="Timeline"
       className="flex h-9 shrink-0 items-center gap-0.5 bg-bg-1 px-2"
     >
+      <Tooltip label={text.label} shortcut={text.shortcut}>
+        <Button look="quiet" onClick={text.onClick} className="px-2! text-sm! [&_svg]:size-3.5!">
+          <Type aria-hidden /> Text
+        </Button>
+      </Tooltip>
+      <span className="mx-1 h-4 w-px bg-line" />
       <IconButton {...asButton(actions.split)}>
         <SquareSplitHorizontal />
       </IconButton>

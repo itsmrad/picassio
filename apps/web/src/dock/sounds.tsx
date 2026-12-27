@@ -26,7 +26,7 @@ export function Sounds({ kind }: { kind: Sound["kind"] }) {
       </p>
       {[...groups].map(([group, sounds]) => (
         <section key={group} aria-label={labelOf(group)}>
-          <h3 className="mb-1 font-semibold text-sm">{labelOf(group)}</h3>
+          <h2 className="mb-1 font-semibold text-sm">{labelOf(group)}</h2>
           <ul>
             {sounds.map((sound) => (
               <Row key={sound.id} sound={sound} />
@@ -67,7 +67,7 @@ function Row({ sound }: { sound: Sound }) {
     setBusy(false);
   };
   return (
-    <li className="flex min-h-9 items-center gap-2">
+    <li className="-ml-1 flex min-h-9 items-center gap-2">
       <Listen name={sound.name} src={`/api/sounds/${sound.id}/file`} />
       <p className="min-w-0 flex-1 truncate">
         {sound.name}

@@ -13,6 +13,7 @@ import { useActions } from "../ui/shortcuts.ts";
 import { Page } from "./page.tsx";
 import {
   FORMATS,
+  MATCH_FIRST,
   type ProjectItem,
   useCreateProject,
   useProjectActions,
@@ -30,7 +31,8 @@ export function ProjectsPage() {
   const words = search.trim().toLowerCase();
   const found = all.filter((project) => project.name.toLowerCase().includes(words));
 
-  const formats = FORMATS.map((format) => ({
+  const shapes = [MATCH_FIRST, ...FORMATS];
+  const formats = shapes.map((format) => ({
     label: `New project: ${format.label}`,
     group: "Projects",
     run: () => create.mutate(format),
@@ -39,7 +41,7 @@ export function ProjectsPage() {
   const newProject = (
     <Menu
       align="end"
-      items={formats.map((action, i) => ({ ...menuItem(action), label: FORMATS[i]!.label }))}
+      items={formats.map((action, i) => ({ ...menuItem(action), label: shapes[i]!.label }))}
     >
       <Button look={all.length ? "primary" : "secondary"} busy={create.isPending}>
         New project
