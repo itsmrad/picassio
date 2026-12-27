@@ -1,11 +1,15 @@
 import { sql } from "drizzle-orm";
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { csrf } from "hono/csrf";
 import { HTTPException } from "hono/http-exception";
 import { requestId } from "hono/request-id";
 import { secureHeaders } from "hono/secure-headers";
+import { CLIENT_ADDRESS, clientAddress } from "./access/address.ts";
+import { isUpload, requireScope, signIn, usesKey } from "./access/scope.ts";
+import type { Scope } from "./access/service.ts";
 import { AppError } from "./errors.ts";
+import { apiKeyRoutes } from "./routes/api-keys.ts";
 import { assetRoutes } from "./routes/assets.ts";
 import type { AppEnv } from "./routes/context.ts";
 import { eventRoutes } from "./routes/events.ts";
@@ -48,32 +52,42 @@ export function createApp(services: Services) {
     await database.db.execute(sql`select 1`);
     return c.json({ ok: true });
   });
-  app.on(["GET", "POST"], "/api/auth/*", (c) => auth.handler(c.req.raw));
+  const addressOf = clientAddress(config.TRUSTED_PROXY);
+  app.on(["GET", "POST"], "/api/auth/*", (c) => {
+    c.req.raw.headers.set(CLIENT_ADDRESS, addressOf(c));
+    return auth.handler(c.req.raw);
+  });
 
   app.route("/s", sharePages(database.db, storage));
 
+  /** Cancelling or repeating a job takes the scope that starting it took. */
+  const jobScope = async (c: Context<AppEnv>): Promise<Scope> => {
+    const { type } = await jobs.get(c.req.param("id")!, c.get("userId"));
+    if (type.startsWith("asset.")) return "edit";
+    return type.startsWith("export") ? "export" : "generate";
+  };
+
+  const fromOurPages = csrf({ origin: new URL(config.APP_URL).origin });
   const api = new Hono<AppEnv>()
-    .use(csrf({ origin: new URL(config.APP_URL).origin }))
-    .use(async (c, next) => {
-      const session = await auth.api.getSession({ headers: c.req.raw.headers });
-      if (!session) throw new AppError(401, "signed_out", "Please sign in.");
-      c.set("userId", session.user.id);
-      await next();
-    })
+    .use((c, next) => (usesKey(c) ? next() : fromOurPages(c, next)))
+    .use(signIn(services))
     // Uploads have their own limit; everything else is small JSON.
     .use(async (c, next) =>
-      c.req.path.endsWith("/upload") ? next() : bodyLimit({ maxSize: 10 * 1024 * 1024 })(c, next),
+      isUpload(c) ? next() : bodyLimit({ maxSize: 10 * 1024 * 1024 })(c, next),
     )
     .route("/projects", projectRoutes(services))
     .route("/assets", assetRoutes(services))
     .route("/events", eventRoutes(services))
     .route("/live", liveRoutes(services))
     .route("/shares", shareRoutes(services))
-    .get("/jobs/:id", async (c) => c.json(await jobs.get(c.req.param("id"), c.get("userId"))))
-    .post("/jobs/:id/cancel", async (c) =>
+    .route("/api-keys", apiKeyRoutes(services))
+    .get("/jobs/:id", requireScope("read", { param: "id" }), async (c) =>
+      c.json(await jobs.get(c.req.param("id"), c.get("userId"))),
+    )
+    .post("/jobs/:id/cancel", requireScope(jobScope, { param: "id" }), async (c) =>
       c.json(await jobs.cancel(c.req.param("id"), c.get("userId"))),
     )
-    .post("/jobs/:id/retry", async (c) =>
+    .post("/jobs/:id/retry", requireScope(jobScope, { param: "id" }), async (c) =>
       c.json(await jobs.retry(c.req.param("id"), c.get("userId"))),
     );
 
