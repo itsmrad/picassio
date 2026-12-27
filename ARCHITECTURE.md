@@ -82,6 +82,11 @@ one is announced with an `asset` event. Their layout is in `packages/core/src/pr
 is played at one steady frame rate (`asset.fps`), so frame n is the same picture in the preview copy
 and in the export.
 
+An export is a job that works on the project as it was when asked. Pictures are rendered in parts of
+up to 20 seconds, in parallel threads, with `drawFrame`. Sound is mixed once for the whole length. The
+parts are then joined without encoding them again. Finished parts stay on disk, so a second try goes on
+from them. The result is an asset with the source `export`.
+
 ## Styles
 
 `apps/server/src/style` learns how a video is edited. `fields.ts` is the one table of everything a
@@ -95,10 +100,6 @@ the library, and are deleted once measured unless the user keeps them. Links are
 separate program (`YTDLP_PATH`), whose only way out is a proxy that connects to those two sites on
 public addresses. Both sites refuse many data centres; an upload always works. `gate.ts` decides
 whether an example may be learned from.
-An export is a job that works on the project as it was when asked. Pictures are rendered in parts of
-up to 20 seconds, in parallel threads, with `drawFrame`. Sound is mixed once for the whole length. The
-parts are then joined without encoding them again. Finished parts stay on disk, so a second try goes on
-from them. The result is an asset with the source `export`.
 
 ## Events
 

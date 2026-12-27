@@ -1,4 +1,4 @@
-import type { TranscriptWord } from "../db/schema.ts";
+import type { TranscriptWord } from "@picassio/core";
 import { PermanentError } from "../jobs/queue.ts";
 import type { Ffmpeg } from "../media/ffmpeg.ts";
 import { FIELD_KEYS, FIELDS, type Measures, measure } from "./fields.ts";

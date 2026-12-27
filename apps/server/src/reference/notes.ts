@@ -193,6 +193,49 @@ const Share = z.strictObject({
   title: z.string(),
   url: z.url(),
 });
+const StyleValues = z.strictObject(
+  Object.fromEntries(
+    FIELD_KEYS.map((key) => [key, FIELDS[key].schema.optional().describe(FIELDS[key].label)]),
+  ),
+);
+const Measures = z.record(
+  z.string(),
+  z.strictObject({
+    value: z.unknown(),
+    confidence: z.number().describe("0 is a guess, 1 is certain."),
+    evidence: z.array(
+      z.strictObject({
+        exampleId: z.string().optional(),
+        atMs: z.number(),
+        note: z.string().optional(),
+      }),
+    ),
+  }),
+);
+const Style = z.strictObject({
+  id: z.string(),
+  name: z.string(),
+  values: StyleValues.describe("What counts: your values, and the measured ones for the rest."),
+  measured: Measures.describe("What the videos show, and where."),
+  chosen: StyleValues.describe("Values you set. New videos do not change them."),
+  createdAt: date,
+  updatedAt: date,
+});
+const StyleExample = z.strictObject({
+  id: z.string(),
+  styleId: z.string(),
+  name: z.string(),
+  sourceUrl: nullableText,
+  assetId: nullableText,
+  keep: z.boolean().describe("Whether the video stays after it was measured."),
+  status: z.enum(["waiting", "analysing", "ready", "failed"]),
+  error: nullableText,
+  jobId: nullableText,
+  durationMs: z.number().nullable(),
+  costUsd: z.number().describe("What looking at it has cost so far."),
+  notes: z.array(z.string()).describe("What could not be measured."),
+  createdAt: date,
+});
 const Chat = z.strictObject({
   id: z.string(),
   ownerId: z.string(),
@@ -253,49 +296,6 @@ const ChatModels = z.strictObject({
     }),
   ),
 });
-const StyleValues = z.strictObject(
-  Object.fromEntries(
-    FIELD_KEYS.map((key) => [key, FIELDS[key].schema.optional().describe(FIELDS[key].label)]),
-  ),
-);
-const Measures = z.record(
-  z.string(),
-  z.strictObject({
-    value: z.unknown(),
-    confidence: z.number().describe("0 is a guess, 1 is certain."),
-    evidence: z.array(
-      z.strictObject({
-        exampleId: z.string().optional(),
-        atMs: z.number(),
-        note: z.string().optional(),
-      }),
-    ),
-  }),
-);
-const Style = z.strictObject({
-  id: z.string(),
-  name: z.string(),
-  values: StyleValues.describe("What counts: your values, and the measured ones for the rest."),
-  measured: Measures.describe("What the videos show, and where."),
-  chosen: StyleValues.describe("Values you set. New videos do not change them."),
-  createdAt: date,
-  updatedAt: date,
-});
-const StyleExample = z.strictObject({
-  id: z.string(),
-  styleId: z.string(),
-  name: z.string(),
-  sourceUrl: nullableText,
-  assetId: nullableText,
-  keep: z.boolean().describe("Whether the video stays after it was measured."),
-  status: z.enum(["waiting", "analysing", "ready", "failed"]),
-  error: nullableText,
-  jobId: nullableText,
-  durationMs: z.number().nullable(),
-  costUsd: z.number().describe("What looking at it has cost so far."),
-  notes: z.array(z.string()).describe("What could not be measured."),
-  createdAt: date,
-});
 
 /** Schemas with a name of their own in the reference. Answers contain these parts too. */
 export const PARTS = {
@@ -324,10 +324,10 @@ export const ANSWERS = {
   RunSummary,
   Run,
   Share,
-  Chat,
-  ChatMessage,
   Style,
   StyleExample,
+  Chat,
+  ChatMessage,
 };
 export const REQUESTS = { Op };
 

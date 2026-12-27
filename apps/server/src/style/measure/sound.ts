@@ -1,4 +1,4 @@
-import type { TranscriptWord } from "../../db/schema.ts";
+import type { TranscriptWord } from "@picassio/core";
 import { type Ffmpeg, FROM_ZERO } from "../../media/ffmpeg.ts";
 import { breathe } from "./breathe.ts";
 import { clamp, mean, median, quantile } from "./numbers.ts";
