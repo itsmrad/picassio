@@ -10,8 +10,10 @@ import { type Database, openDatabase } from "./db/client.ts";
 import type { Config } from "./env.ts";
 import { Events } from "./events.ts";
 import { Jobs } from "./jobs/queue.ts";
+import { Ffmpeg } from "./media/ffmpeg.ts";
 import { Projects } from "./projects/service.ts";
 import { openStorage, type Storage } from "./storage.ts";
+import { Styles } from "./style/service.ts";
 
 /** Everything the routes and job handlers share. Built once per process. */
 export interface Services {
@@ -23,10 +25,12 @@ export interface Services {
   jobs: Jobs;
   projects: Projects;
   assets: Assets;
+  ffmpeg: Ffmpeg;
   auth: Auth;
   spending: Spending;
   ai: Ai;
   chats: Chats;
+  styles: Styles;
 }
 
 export async function createServices(
@@ -50,12 +54,14 @@ export async function createServices(
   const jobs = new Jobs(database, events, log);
   const projects = new Projects(database, events);
   const assets = new Assets({ database, events, jobs, storage, config });
+  const ffmpeg = new Ffmpeg(config);
   const spending = new Spending(database, config);
   const ai = new Ai(config, spending);
   const auth = createAuth(database.db, config);
-  const shared = { config, log, database, storage, events, jobs, projects, assets, auth };
-  const chats = new Chats({ ...shared, spending, ai });
-  const services: Services = { ...shared, spending, ai, chats };
+  const styles = new Styles({ config, database, events, jobs, assets, storage, ffmpeg, ai, log });
+  const shared = { config, log, database, storage, events, jobs, projects, assets, ffmpeg, auth };
+  const chats = new Chats({ ...shared, spending, ai, styles });
+  const services: Services = { ...shared, spending, ai, chats, styles };
   jobs.handle(TURN_JOB, (context) => runTurn(services, context));
   return services;
 }

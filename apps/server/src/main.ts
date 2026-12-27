@@ -4,6 +4,7 @@ import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { createApp } from "./app.ts";
 import { loadConfig } from "./env.ts";
+import { registerMediaJobs } from "./media/index.ts";
 import { createServices } from "./services.ts";
 
 const config = loadConfig();
@@ -11,6 +12,8 @@ const services = await createServices(config);
 const { log, jobs, events, database } = services;
 
 if (config.ROLE !== "web") {
+  registerMediaJobs(services);
+  services.styles.registerJobs();
   await jobs.start(config.WORKER_CONCURRENCY);
   log.info({ concurrency: config.WORKER_CONCURRENCY }, "worker started");
 }
