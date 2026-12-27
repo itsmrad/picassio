@@ -218,6 +218,7 @@ for (const theme of ["dark", "light"]) {
   });
 }
 
+type Styled = { name: string; args: { elementCount?: number } };
 test("opens with little work with 1,000 clips and 500 media", async ({ page, project }) => {
   const clips = Array.from({ length: 1000 }, (_, i) => title(`c${i}`, i * 1000));
   for (let i = 0; i < clips.length; i += 200) {
@@ -247,7 +248,7 @@ test("opens with little work with 1,000 clips and 500 media", async ({ page, pro
   const devtools = await page.context().newCDPSession(page);
   let styled = 0;
   devtools.on("Tracing.dataCollected", ({ value }) => {
-    for (const { name, args } of value as { name: string; args: { elementCount?: number } }[])
+    for (const { name, args } of value as unknown as Styled[])
       if (name === "UpdateLayoutTree") styled += args.elementCount ?? 0;
   });
   await devtools.send("Tracing.start", { categories: "devtools.timeline" });
