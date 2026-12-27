@@ -84,6 +84,22 @@ test("finishing twice at once starts the work once", async () => {
   expect(made).toHaveLength(1);
 });
 
+test("an upload whose work could not be started can be finished again", async () => {
+  const { jobs: queue, database } = server.services;
+  const { id } = (await start()).body.asset;
+  await ana("PUT", `/api/assets/${id}/upload?offset=0`, bytes("0123456789"));
+  vi.spyOn(queue, "enqueue").mockRejectedValueOnce(new Error("The database is away."));
+  const finish = () => ana("POST", `/api/assets/${id}/upload/finish`);
+  expect((await finish()).status).toBe(500);
+  expect((await ana("GET", `/api/assets/${id}`)).body.status).toBe("uploading");
+  expect((await finish()).body.status).toBe("processing");
+  const made = await database.db
+    .select()
+    .from(jobs)
+    .where(sql`${jobs.payload}->>'assetId' = ${id}`);
+  expect(made).toHaveLength(1);
+});
+
 test("clears away uploads nobody finished", async () => {
   const { assets, database } = server.services;
   const [old, fresh] = [(await start()).body.asset, (await start()).body.asset];

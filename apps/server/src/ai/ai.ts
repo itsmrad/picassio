@@ -65,25 +65,43 @@ export class Ai {
   }
 }
 
+const NEVER_CONNECTED = /^(ECONNREFUSED|ENOTFOUND|EAI_AGAIN|UND_ERR_CONNECT_TIMEOUT)$/;
+
+/**
+ * False when the provider refused the call or never got it. A gateway that stopped waiting (504)
+ * did not refuse: the provider behind it may have done the work.
+ */
+export function mayBeCharged(error: unknown): boolean {
+  for (let e = error, depth = 0; e instanceof Error && depth < 5; e = e.cause, depth++) {
+    if (APICallError.isInstance(e) && (e.statusCode ?? 0) >= 300) return e.statusCode === 504;
+    if ("code" in e && NEVER_CONNECTED.test(String(e.code))) return false;
+  }
+  return true;
+}
+
 function metered(
   info: LanguageModelInfo,
   reserve: (params: CallOptions) => Promise<Reservation>,
 ): LanguageModelMiddleware {
-  // If this cannot be written down, the caller still gets the answer that was paid for, and the
-  // amount set aside goes on counting.
+  /** Makes the call with money set aside. If it fails, that is given back or counted in full. */
+  const send = async <T>(params: CallOptions, call: () => PromiseLike<T>) => {
+    params.abortSignal?.throwIfAborted();
+    const reservation = await reserve(params);
+    let sent = false;
+    try {
+      await reservation.sent();
+      sent = true;
+      return { reservation, result: await call() };
+    } catch (error) {
+      const close = sent && mayBeCharged(error) ? reservation.writeOff() : reservation.release();
+      // If this cannot be written down, the money stays set aside and goes on counting.
+      await close.catch(() => {});
+      throw error;
+    }
+  };
+  // The same here, and the caller still gets the answer that was paid for.
   const settle = (reservation: Reservation, tokens: Tokens) =>
     reservation.settle(tokenCost(info, tokens), { ...tokens }).catch(() => {});
-  /** A refused call is free. One that was cut off is not, so it counts as the most it can have cost. */
-  const fail = (reservation: Reservation, error: unknown, params: CallOptions, output: number) => {
-    const answered = APICallError.isInstance(error) && (error.statusCode ?? 500) < 400;
-    if (!answered && !params.abortSignal?.aborted) return reservation.release();
-    return settle(reservation, {
-      input: estimateTokens(params),
-      cacheRead: 0,
-      cacheWrite: 0,
-      output,
-    });
-  };
   return {
     specificationVersion: "v4",
     transformParams: async ({ params }) => ({
@@ -91,28 +109,12 @@ function metered(
       maxOutputTokens: params.maxOutputTokens ?? DEFAULT_MAX_OUTPUT,
     }),
     wrapGenerate: async ({ doGenerate, params }) => {
-      params.abortSignal?.throwIfAborted();
-      const reservation = await reserve(params);
-      let result: Awaited<ReturnType<typeof doGenerate>>;
-      try {
-        result = await doGenerate();
-      } catch (error) {
-        await fail(reservation, error, params, params.maxOutputTokens ?? DEFAULT_MAX_OUTPUT);
-        throw error;
-      }
+      const { reservation, result } = await send(params, doGenerate);
       await settle(reservation, readUsage(result.usage));
       return result;
     },
     wrapStream: async ({ doStream, params }) => {
-      params.abortSignal?.throwIfAborted();
-      const reservation = await reserve(params);
-      let result: Awaited<ReturnType<typeof doStream>>;
-      try {
-        result = await doStream();
-      } catch (error) {
-        await fail(reservation, error, params, 0);
-        throw error;
-      }
+      const { reservation, result } = await send(params, doStream);
       let usage: Usage | undefined;
       let written = 0;
       // A stopped stream never reports its usage, but what was written so far is still charged.

@@ -1,7 +1,7 @@
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { jobs as rows } from "../src/db/schema.ts";
-import { type JobContext, Jobs, PermanentError } from "../src/jobs/queue.ts";
+import { type Job, type JobContext, Jobs, PermanentError } from "../src/jobs/queue.ts";
 import { testServer, until } from "./helpers.ts";
 
 let server: Awaited<ReturnType<typeof testServer>>;
@@ -147,6 +147,107 @@ test.runIf(realDatabase)("a worker whose clock is slow still holds its lease", a
   expect(runs).toEqual([job.id]);
   await reach(job.id, "succeeded");
   await queue.stop();
+});
+
+test.runIf(realDatabase)("a retry is due by the database's clock, not the worker's", async () => {
+  const queue = worker();
+  let runs = 0;
+  queue.handle("ahead", async () => {
+    if (++runs === 1) throw new Error("Try again");
+    if (runs === 2) throw new PermanentError("No.");
+    return {};
+  });
+  const job = await enqueue("ahead");
+  vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 3600_000 });
+  try {
+    await queue.start(1);
+    // The second try comes two seconds after the first.
+    await until(async () => runs === 2);
+    await reach(job.id, "failed");
+    await server.services.jobs.retry(job.id, ana.userId);
+  } finally {
+    vi.useRealTimers();
+  }
+  await reach(job.id, "succeeded");
+  await queue.stop();
+});
+
+test("cleans up before anyone can see that a job ended", async () => {
+  const { jobs } = server.services;
+  const seen: unknown[] = [];
+  const stopped = async (job: Job) => {
+    const { status: shown } = await jobs.get(job.id, ana.userId);
+    const retry = await jobs.retry(job.id, ana.userId).catch((e) => e.code);
+    seen.push([job.status, job.error, shown, retry]);
+  };
+  const queue = worker();
+  const fail = async () => {
+    throw new PermanentError("No.");
+  };
+  queue.handle("tidy", fail, { stopped });
+  await queue.start(1);
+  await reach((await enqueue("tidy")).id, "failed");
+  await queue.stop();
+  // Cancelled before anything started it.
+  const idle = worker();
+  idle.handle("tidy", fail, { stopped });
+  const waiting = await enqueue("tidy");
+  expect((await idle.cancel(waiting.id, ana.userId)).status).toBe("cancelled");
+  expect(seen).toEqual([
+    ["failed", "No.", "running", "not_failed"],
+    ["cancelled", null, "running", "not_failed"],
+  ]);
+});
+
+test("a job that this process cannot clean up after is ended by a worker", async () => {
+  const { jobs } = server.services;
+  const job = await enqueue("elsewhere");
+  // Even one that waits for its next try.
+  await server.services.database.db
+    .update(rows)
+    .set({ runAt: new Date(Date.now() + 3600_000) })
+    .where(eq(rows.id, job.id));
+  const asked = await jobs.cancel(job.id, ana.userId);
+  expect(asked).toMatchObject({ status: "queued", cancelRequested: true });
+  const queue = worker();
+  const calls: string[] = [];
+  const run = async () => {
+    calls.push("run");
+    return {};
+  };
+  const stopped = async () => {
+    calls.push("stopped");
+  };
+  queue.handle("elsewhere", run, { stopped });
+  await queue.start(1);
+  await reach(job.id, "cancelled");
+  expect(calls).toEqual(["stopped"]);
+  await queue.stop();
+});
+
+test("stopping waits for the last job to be written down", async () => {
+  const { events } = server.services;
+  const queue = worker();
+  queue.handle("last", async () => {
+    throw new PermanentError("No.");
+  });
+  let written = false;
+  let reached = false;
+  const publish = events.publish.bind(events);
+  const slow = vi.spyOn(events, "publish").mockImplementation(async (event, tx) => {
+    if (event.data.type === "last" && event.data.status === "failed") {
+      reached = true;
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      written = true;
+    }
+    return publish(event, tx);
+  });
+  await enqueue("last");
+  await queue.start(1);
+  await until(async () => reached);
+  await queue.stop();
+  slow.mockRestore();
+  expect(written).toBe(true);
 });
 
 // Stops the worker at two moments just before the handler would start.
