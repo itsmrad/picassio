@@ -1,0 +1,97 @@
+/**
+ * The real app and server for browser tests, on a throwaway database. Only the language model is
+ * a script: it answers in the provider's own format, so everything around it is the real thing.
+ * Playwright starts it. By hand: `PORT=23456 npx tsx e2e/scripted-server.ts` in apps/web, after a build.
+ */
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { serve } from "@hono/node-server";
+import { serveStatic } from "@hono/node-server/serve-static";
+import { AssetRef, Op } from "@picassio/core";
+import { createApp } from "@picassio/server/app";
+import { Assets } from "../../server/src/assets/service.ts";
+import { loadConfig } from "../../server/src/env.ts";
+import { createServices } from "../../server/src/services.ts";
+import { scriptModel } from "./script-model.ts";
+
+const port = Number(process.env.PORT);
+/** `LIVE_AI=1` asks the real model, which costs money. */
+const liveKey = process.env.LIVE_AI ? process.env.ANTHROPIC_API_KEY : undefined;
+const dataDir = mkdtempSync(join(tmpdir(), "picassio-e2e-"));
+process.on("exit", () => rmSync(dataDir, { recursive: true, force: true }));
+const services = await createServices(
+  loadConfig({
+    NODE_ENV: "test",
+    LOG_LEVEL: "warn",
+    DATA_DIR: dataDir,
+    APP_URL: `http://localhost:${port}`,
+    ANTHROPIC_API_KEY: "scripted", FAL_KEY: "stand-in",
+    PLATFORM_LIMIT_USD: "0.25",
+  }),
+);
+if (!liveKey) scriptModel();
+await services.jobs.start(2);
+
+const app = createApp(services);
+/** Two talking clips, as if they were uploaded and transcribed. */
+app.post("/test/project", async (c) => {
+  const session = await services.auth.api.getSession({ headers: c.req.raw.headers });
+  const ownerId = session!.user.id;
+  const project = await services.projects.create(ownerId, "Kitchen tour");
+  const ops: unknown[] = [];
+  for (const [i, name] of ["Intro.mp4", "Counter tops.mp4"].entries()) {
+    const words = "So this is the kitchen and um we changed all of the counter tops".split(" ");
+    const asset = await services.assets.create({
+      ownerId,
+      projectId: project.id,
+      kind: "video",
+      name,
+      status: "ready",
+      source: "upload",
+      mime: "video/mp4",
+      durationMs: 12_000,
+      hasAudio: true,
+      width: 1920,
+      height: 1080,
+      transcript: {
+        language: "en",
+        words: words.map((text, w) => ({ text, startMs: 500 + w * 700, endMs: 900 + w * 700 })),
+      },
+    });
+    ops.push(
+      { type: "asset.add", asset: AssetRef.parse(Assets.ref(asset)) },
+      {
+        type: "clip.add",
+        trackId: "trk_main",
+        clip: {
+          type: "video",
+          id: `clip_talk0${i}`,
+          assetId: asset.id,
+          startMs: i * 12_000,
+          durationMs: 12_000,
+        },
+      },
+    );
+  }
+  await services.projects.commit({
+    projectId: project.id,
+    ownerId,
+    author: "user",
+    label: "Add footage",
+    ops: ops.map((op) => Op.parse(op)),
+  });
+  return c.json({ id: project.id });
+});
+const dist = fileURLToPath(new URL("../dist", import.meta.url));
+app.use("/*", serveStatic({ root: dist }));
+app.get("/*", serveStatic({ root: dist, path: "index.html" }));
+const server = serve({ fetch: app.fetch, port }, () => console.log(`listening on ${port}`));
+
+process.on("SIGTERM", async () => {
+  server.close();
+  await services.jobs.stop();
+  await services.database.close();
+  process.exit(0);
+});
