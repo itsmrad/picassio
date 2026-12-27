@@ -1,7 +1,6 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { AppError } from "../errors.ts";
 import { PROVIDERS, type ProviderId } from "./providers.ts";
-import type { Reservation } from "./spending.ts";
 
 type Reason =
   "bad_key" | "no_credit" | "plan" | "rate_limit" | "refused" | "invalid" | "unavailable";
@@ -77,16 +76,6 @@ export function providerError(
 /** True when a failed call cannot have been charged. An unknown error may have been. */
 export const wasFree = (error: unknown) =>
   error instanceof AppError && !(error instanceof ProviderError && error.maybeCharged);
-
-/**
- * Books a call whose answer never came at its full price, so that no limit is passed unseen.
- * shortcut: marked in the units, until `Reservation` can say "unknown" itself (runs change).
- */
-export const countUnknown = (
-  reservation: Reservation,
-  costUsd: number,
-  units: Record<string, number>,
-) => reservation.settle(costUsd, { ...units, unknown: 1 });
 
 const refusal = (label: string) =>
   new ProviderError("refused", `${label} refused this content. Change the prompt.`);
