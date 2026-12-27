@@ -12,6 +12,8 @@ const BLOCK = 20 * STEP;
 const EDGE = 5 * PER_MS;
 /** Files are opened this long before they are heard. */
 const AHEAD = 5 * SAMPLE_RATE;
+/** How much the pitch-keeping filter hears before the part that is wanted. */
+const LEAD = 200 * PER_MS;
 const FRAME_BYTES = 8;
 
 export interface SourceFile {
@@ -82,11 +84,14 @@ class Reader {
     this.stretch = stretch;
     this.at = Math.max(stretch.start, from);
     const { inMs, speed } = stretch.clips[0]!;
-    const shift = speed === 1 ? 0 : stretchDelayMs(speed) * PER_MS;
-    const first = Math.round(inMs * PER_MS + (this.at - stretch.start + shift) * speed);
-    const last = Math.round(inMs * PER_MS + (stretch.end - stretch.start + shift) * speed) + STEP;
-    this.silence = first < 0 ? Math.round(-first / speed) : 0;
-    const start = Math.max(0, first);
+    const sourceAt = (sample: number) => inMs * PER_MS + (sample - stretch.start) * speed;
+    // The pitch-keeping filter needs a moment to settle too, so it starts early. What it makes of
+    // that time is dropped, together with its delay.
+    const lead = speed === 1 ? 0 : Math.min(LEAD, sourceAt(this.at) / speed);
+    const extra = speed === 1 ? 0 : Math.round(lead + stretchDelayMs(speed) * PER_MS);
+    this.silence = Math.max(0, -extra);
+    const start = Math.round(sourceAt(this.at) - lead * speed);
+    const last = Math.round(sourceAt(stretch.end) + (speed === 1 ? STEP : LEAD * speed));
     const seconds = (samples: number) => (samples / SAMPLE_RATE).toFixed(9);
     const filters = [
       `aresample=${SAMPLE_RATE}`,
@@ -94,11 +99,15 @@ class Reader {
       // Sound that begins later in the file than asked for stays late.
       `aresample=async=1:first_pts=${start}`,
       "asetpts=PTS-STARTPTS",
-      ...(speed === 1 ? [] : [`rubberband=tempo=${speed}`]),
+      ...(speed === 1
+        ? []
+        : [`rubberband=tempo=${speed}`, `atrim=start_sample=${Math.max(0, extra)}`]),
     ];
+    // Begins a little early, because sound decoders need a moment to settle. Seeking to 0 would
+    // drop the packet that is in the file for that purpose.
+    const early = Math.max(0, start - SAMPLE_RATE / 2);
     this.output = ffmpeg.open(
-      // Begins a little early, because sound decoders need a moment to settle.
-      ["-copyts", "-start_at_zero", "-ss", seconds(Math.max(0, start - SAMPLE_RATE / 2))].concat(
+      ["-copyts", "-start_at_zero", ...(early ? ["-ss", seconds(early)] : [])].concat(
         ["-i", file.path, "-map", `0:${file.info.audio!.index}`, "-af", filters.join(",")],
         ["-ac", "2", "-ar", String(SAMPLE_RATE), "-f", "f32le", "pipe:1"],
       ),

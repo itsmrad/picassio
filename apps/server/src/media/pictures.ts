@@ -62,12 +62,12 @@ class FrameReader {
     const { step } = at;
     this.size = size;
     this.next = first;
-    // A fast clip skips frames. FFmpeg drops them before it converts them, by the same sum.
+    // A fast clip skips frames. FFmpeg drops them by the same sum.
     this.isKept = (n) =>
       step <= 1 || offset + step * Math.ceil((n - first - offset) / step) < n - first + 1;
-    const skip = step > 1 ? `select='lt(${offset}+${step}*ceil((n-${offset})/${step}),n+1)',` : "";
+    const skip = step > 1 ? `,select='lt(${offset}+${step}*ceil((n-${offset})/${step}),n+1)'` : "";
     this.output = ffmpeg.open(
-      // Starts at the keyframe before; the first filter then drops what comes too early.
+      // Starts at the keyframe before; `steady` then drops what comes too early.
       [
         "-copyts",
         "-start_at_zero",
@@ -81,7 +81,7 @@ class FrameReader {
           "-map",
           `0:${video.index}`,
           "-vf",
-          `${steady(video, first)},${skip}${drawable(video, size)}`,
+          `${drawable(video, size)},${steady(video, first)}${skip}`,
         ],
         ["-fps_mode", "passthrough", "-f", "rawvideo", "pipe:1"],
       ),

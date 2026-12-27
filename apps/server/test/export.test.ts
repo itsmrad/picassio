@@ -16,7 +16,7 @@ let song: string;
 const BITS = 12;
 const BARS = [
   "geq=lum='if(mod(floor(N/pow(2,X)),2),235,16)':cb=128:cr=128",
-  "scale=480:270:flags=neighbor",
+  "scale=480:270:flags=neighbor,setsar=1",
 ].join(",");
 const numbered = (fps: string, seconds: number) => [
   ...["-f", "lavfi", "-i", `nullsrc=s=${BITS}x2:r=${fps}:d=${seconds},format=yuv420p,${BARS}`],
@@ -105,31 +105,37 @@ async function frameNumbers(path: string): Promise<number[]> {
   });
 }
 
-/** Milliseconds at which beeps start. */
-async function beeps(path: string): Promise<number[]> {
+/**
+ * How many milliseconds each beep is off. `wanted` holds the middle of each. Every other place has
+ * to be quiet, except around a cut, where a changed speed can let a little of the next sound in.
+ */
+async function beepsOff(path: string, wanted: number[]): Promise<number[]> {
   const { stdout } = await server.services.ffmpeg.run([
-    ...["-i", path, "-map", "0:a", "-af", "aresample=async=1:first_pts=0,highpass=f=700:p=2"],
+    ...["-i", path, "-map", "0:a", "-af", "aresample=async=1:first_pts=0"],
     ...["-ac", "1", "-ar", "48000", "-f", "f32le", "pipe:1"],
   ]);
-  const found: number[] = [];
-  let last = Number.NEGATIVE_INFINITY;
-  for (let i = 0; i < stdout.length / 4; i++) {
-    if (Math.abs(stdout.readFloatLE(i * 4)) < 0.12) continue;
-    if (i - last > 4800) found.push(i / 48);
-    last = i;
+  const power = new Float32Array(stdout.length / 4).map((_, i) => stdout.readFloatLE(i * 4) ** 2);
+  const off = wanted.map((ms) => {
+    const start = Math.max(0, (ms - 60) * 48);
+    const near = power.slice(start, (ms + 60) * 48);
+    const total = near.reduce((sum, p) => sum + p, 0);
+    expect(total, `beep at ${ms} ms`).toBeGreaterThan(50);
+    return (start + near.reduce((sum, p, i) => sum + p * i, 0) / total) / 48 - ms;
+  });
+  for (const ms of [...wanted, 1967, 5000, 7000, 9000]) {
+    power.fill(0, Math.max(0, (ms - 60) * 48), (ms + 60) * 48);
   }
-  return found;
+  expect(power.reduce((loudest, p) => Math.max(loudest, p), 0)).toBeLessThan(0.01);
+  return off;
 }
 
 const count = (from: number, length: number, step = 1) =>
   Array.from({ length }, (_, i) => from + Math.floor(i * step));
 
-function expectNear(found: number[], wanted: number[], slack: number) {
-  expect(found).toHaveLength(wanted.length);
-  found.forEach((value, i) => {
-    expect(Math.abs(value - wanted[i]!), `${value} vs ${wanted[i]}`).toBeLessThan(slack);
-  });
-}
+const inSync = (off: number[], slack: number) =>
+  expect(Math.max(...off.map(Math.abs)), off.map((ms) => ms.toFixed(1)).join(" ")).toBeLessThan(
+    slack,
+  );
 
 const cuts = (asset: string): NewTrack => ({
   role: "main",
@@ -138,7 +144,7 @@ const cuts = (asset: string): NewTrack => ({
     // Starts between two whole milliseconds, 59 frames in, at source frame 310.
     { type: "video", assetId: asset, startMs: 1967, durationMs: 3033, inMs: 10_333 },
     { type: "video", assetId: asset, startMs: 5000, durationMs: 2000, inMs: 20_000, speed: 2 },
-    { type: "video", assetId: asset, startMs: 7000, durationMs: 2000, inMs: 5000, speed: 0.5 },
+    { type: "video", assetId: asset, startMs: 7000, durationMs: 2000, inMs: 5500, speed: 0.5 },
     // Runs in smaller steps than the parts an export is rendered in.
     { type: "video", assetId: asset, startMs: 9000, durationMs: 3000, inMs: 30_000 },
   ],
@@ -147,15 +153,16 @@ const cutFrames = [
   ...count(0, 59),
   ...count(310, 91),
   ...count(600, 60, 2),
-  ...count(150, 60, 0.5),
+  ...count(165, 60, 0.5),
   ...count(900, 90),
 ];
+/** The middle of each beep. They last 20 ms in the film. */
 const cutBeeps = [
-  ...[0, 1000],
-  ...[1967 + 667, 1967 + 1667, 1967 + 2667],
-  ...[5000, 5500, 6000, 6500],
-  7000,
-  ...[9000, 10_000, 11_000],
+  ...[10, 1010],
+  ...[1967 + 677, 1967 + 1677, 1967 + 2677],
+  ...[5005, 5505, 6005, 6505],
+  8020,
+  ...[9010, 10_010, 11_010],
 ];
 
 test("every cut lands on its frame, and sound stays with the picture", async () => {
@@ -166,7 +173,7 @@ test("every cut lands on its frame, and sound stays with the picture", async () 
   expect(Math.abs(info.durationMs - 12_000)).toBeLessThan(25);
   expect(asset).toMatchObject({ name: "Trip.mp4", source: "export", status: "ready" });
   expect(await frameNumbers(path)).toEqual(cutFrames);
-  expectNear(await beeps(path), cutBeeps, 10);
+  inSync(await beepsOff(path, cutBeeps), 10);
 }, 60_000);
 
 test("drawn frames are the same frames, at another size, rate, and format", async () => {
@@ -184,14 +191,14 @@ test("drawn frames are the same frames, at another size, rate, and format", asyn
   expect(webm.info.video).toMatchObject({ codec: "vp9", width: 640, height: 360 });
   expect(webm.info.audio?.codec).toBe("opus");
   expect(await frameNumbers(webm.path)).toEqual(cutFrames);
-  expectNear(await beeps(webm.path), cutBeeps, 10);
+  inSync(await beepsOff(webm.path, cutBeeps), 10);
   expect(gif.info).toMatchObject({ kind: "video", format: "gif", audio: null });
   expect(await frameNumbers(gif.path)).toEqual(
     Array.from({ length: 30 }, (_, i) => cutFrames[30 + 2 * i]),
   );
   // Twice the frame rate: a fast clip shows every frame, a slow one shows each four times.
   expect(part.info.video?.fps).toBe(60);
-  expect(await frameNumbers(part.path)).toEqual([...count(660, 60), ...count(150, 60, 0.25)]);
+  expect(await frameNumbers(part.path)).toEqual([...count(660, 60), ...count(165, 60, 0.25)]);
 }, 60_000);
 
 test("sound files: volume, fades, ducking, and loudness", async () => {
@@ -205,9 +212,9 @@ test("sound files: volume, fades, ducking, and loudness", async () => {
       role: "music",
       kind: "audio",
       clips: [
-        { type: "audio", assetId: song, startMs: 0, durationMs: 6000, inMs: 0, fadeInMs: 1000 },
+        { type: "audio", assetId: song, startMs: 0, durationMs: 6500, inMs: 0, fadeInMs: 1000 },
         // The same song played on after a split, then a jump in it.
-        { type: "audio", assetId: song, startMs: 6000, durationMs: 4000, inMs: 6000 },
+        { type: "audio", assetId: song, startMs: 6500, durationMs: 3500, inMs: 6500 },
         { type: "audio", assetId: song, startMs: 10_000, durationMs: 2000, inMs: 20_001 },
       ],
     },
@@ -228,10 +235,10 @@ test("sound files: volume, fades, ducking, and loudness", async () => {
   const full = level(2000, 3000);
   expect(level(0, 100) / full).toBeLessThan(0.2);
   expect(level(450, 500) / full).toBeCloseTo(Math.SQRT1_2, 1);
-  expect(20 * Math.log10(level(5000, 5900) / full)).toBeCloseTo(-14, 0);
+  expect(20 * Math.log10(level(5100, 5900) / full)).toBeCloseTo(-14, 0);
   expect(level(9000, 9900) / full).toBeCloseTo(1, 1);
   // No click or hole where the song was split.
-  expect(level(5990, 6010)).toBeCloseTo(level(5900, 5950), 2);
+  expect(level(6490, 6510)).toBeCloseTo(level(6400, 6450), 2);
 
   const loud = await exported(id, { format: "mp3" });
   expect(loud.info.audio?.codec).toBe("mp3");
@@ -297,7 +304,6 @@ test("cancel stops everything within a second and leaves nothing behind", async 
   await until(async () => (await ana("GET", `/api/jobs/${job.id}`)).body.status === "cancelled");
   expect(Date.now() - asked).toBeLessThan(1000);
   expect(ffmpegProcesses()).toEqual([]);
-  expect(readdirSync(join(server.services.config.DATA_DIR, "work"))).not.toContain(
-    `export-${job.id}`,
-  );
+  const work = join(server.services.config.DATA_DIR, "work");
+  await until(async () => !readdirSync(work).includes(`export-${job.id}`));
 }, 60_000);

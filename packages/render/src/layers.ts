@@ -77,12 +77,13 @@ export function drawBlurred(ctx: Ctx, from: Source, width: number, height: numbe
   const size = { width: w + 2 * margin, height: h + 2 * margin };
   borrowCanvas(ctx, size, (sharp, sharpCanvas) => {
     sharp.imageSmoothingQuality = "high";
-    // The margin repeats the picture, so its edges do not fade to nothing.
-    const place = (x: number, y: number, dw: number, dh: number) =>
-      sharp.drawImage(from.image, from.x, from.y, from.width, from.height, x, y, dw, dh);
-    place(0, 0, size.width, size.height);
-    sharp.clearRect(margin, margin, w, h);
-    place(margin, margin, w, h);
+    sharp.drawImage(from.image, from.x, from.y, from.width, from.height, margin, margin, w, h);
+    // Stretch the outermost pixels into the margin, so the edges do not fade to nothing.
+    const [W, H] = [size.width, size.height];
+    sharp.drawImage(sharpCanvas, margin, margin, 1, h, 0, margin, margin, h);
+    sharp.drawImage(sharpCanvas, margin + w - 1, margin, 1, h, margin + w, margin, margin, h);
+    sharp.drawImage(sharpCanvas, 0, margin, W, 1, 0, 0, W, margin);
+    sharp.drawImage(sharpCanvas, 0, margin + h - 1, W, 1, 0, margin + h, W, H - margin - h);
     borrowCanvas(ctx, size, (soft, softCanvas) => {
       if (hasFilters(soft)) {
         soft.filter = `blur(${sigma}px)`;

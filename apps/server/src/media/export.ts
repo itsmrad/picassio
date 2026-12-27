@@ -1,4 +1,4 @@
-import { mkdir, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, rm, stat, writeFile } from "node:fs/promises";
 import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import { isSourced, newId, type ProjectDoc } from "@picassio/core";
@@ -6,7 +6,7 @@ import { eq, sql } from "drizzle-orm";
 import type { Asset } from "../assets/service.ts";
 import { assets as assetTable } from "../db/schema.ts";
 import { AppError } from "../errors.ts";
-import { type JobContext, PermanentError } from "../jobs/queue.ts";
+import { type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
 import type { Services } from "../services.ts";
 import {
   type ExportPlan,
@@ -86,10 +86,10 @@ async function sources({ assets }: Services, doc: ProjectDoc, ownerId: string): 
 
 /** Renders a project into one file. Finished parts stay on disk, so a second try goes on from there. */
 export async function runExport(services: Services, context: JobContext) {
-  const { storage, ffmpeg, config, projects, assets, jobs, database } = services;
+  const { storage, ffmpeg, projects, assets, jobs, database } = services;
   const { job, signal, progress } = context;
   const { settings, revision, snapshot } = job.payload as unknown as ExportPayload;
-  const work = join(config.DATA_DIR, "work", `export-${job.id}`);
+  const work = workFolder(services, job);
   await mkdir(work, { recursive: true });
   try {
     const doc: ProjectDoc = JSON.parse(await text(storage.read(snapshot)));
@@ -104,7 +104,7 @@ export async function runExport(services: Services, context: JobContext) {
     const isVideo = info.kind === "video";
     const thumb = join(work, "thumb.jpg");
     if (info.video) {
-      const size = shrink(info.video, THUMB_SIZE / 2);
+      const size = shrink(info.video, { long: THUMB_SIZE });
       const at = isVideo ? String(Math.min(1, info.durationMs / 10_000)) : "0";
       const look = isVideo ? normalise(info.video, size) : `scale=${size.width}:${size.height}`;
       await ffmpeg.run(
@@ -165,7 +165,6 @@ export async function runExport(services: Services, context: JobContext) {
     await rm(work, { recursive: true, force: true });
     return { assetId: asset.id, revision };
   } catch (error) {
-    if (signal.reason === "cancelled") await rm(work, { recursive: true, force: true });
     if (signal.aborted) throw error;
     // The project changed state, not the machine: trying again cannot help.
     if (error instanceof AppError) throw new PermanentError(error.message);
@@ -178,6 +177,16 @@ export async function runExport(services: Services, context: JobContext) {
     }
     throw error;
   }
+}
+
+const workFolder = ({ config }: Services, job: Job) =>
+  join(config.DATA_DIR, "work", `export-${job.id}`);
+
+/** A failed export keeps its finished parts for another try. A cancelled one leaves nothing. */
+export async function exportStopped(services: Services, job: Job) {
+  if (job.status !== "cancelled") return;
+  await rm(workFolder(services, job), { recursive: true, force: true });
+  await services.storage.remove([(job.payload as unknown as ExportPayload).snapshot]);
 }
 
 async function text(stream: AsyncIterable<Buffer>) {
@@ -320,13 +329,3 @@ const exists = (path: string) =>
     () => true,
     () => false,
   );
-
-/** Deletes work that was given up: failed exports nobody retried, and leftovers of a crash. */
-export async function sweepWork(dataDir: string) {
-  const folder = join(dataDir, "work");
-  for (const name of await readdir(folder).catch(() => [])) {
-    const path = join(folder, name);
-    const { mtimeMs } = await stat(path).catch(() => ({ mtimeMs: Date.now() }));
-    if (Date.now() - mtimeMs > 24 * HOUR) await rm(path, { recursive: true, force: true });
-  }
-}

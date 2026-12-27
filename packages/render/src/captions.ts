@@ -1,5 +1,6 @@
 import { CaptionStyle, type CaptionWord, type ClipOf, type Track } from "@picassio/core";
 import { clamp01, ease, mix } from "./animate.ts";
+import { contrast, textOn } from "./color.ts";
 import type { Ctx } from "./layers.ts";
 import { layoutWords } from "./layout.ts";
 import { drawBlock, type WordLook } from "./text.ts";
@@ -26,16 +27,16 @@ export function drawCaption(
     words.map((w) => w.text),
     style.text,
     canvas,
+    // Leave room for the box, or for the word growing.
+    style.highlight === "box" || style.highlight === "pop" ? 0.18 : 0,
   );
-  // A word that had to be broken over lines has more pieces than there are spoken words.
-  const spoken = layout.words.length === words.length ? words : null;
   const margin = canvas.height * 0.03 + layout.height / 2;
   const y = Math.min(canvas.height - margin, Math.max(margin, style.y * canvas.height));
 
   ctx.save();
   ctx.translate(canvas.width / 2, y);
   drawBlock(ctx, layout, style.text, scale, (i) =>
-    spoken ? lookOf(spoken, i, style, localMs) : {},
+    lookOf(words, layout.words[i]!.index, style, localMs),
   );
   ctx.restore();
 }
@@ -88,9 +89,8 @@ function lookOf(
       return {
         box: lit,
         scale: mix(0.92, 1, ease("back", arrival)),
-        ...(readable(style.text.color, lit)
-          ? { outline: false }
-          : { outline: false, color: luminance(lit) > 0.35 ? "#000000" : "#ffffff" }),
+        outline: false,
+        color: contrast(style.text.color, lit) >= 3 ? style.text.color : textOn(lit),
       };
     case "karaoke":
       if (word.emphasis || !started) return base;
@@ -103,14 +103,4 @@ function lookOf(
     case "reveal":
       return { ...base, alpha: started ? arrival : 0, scale: mix(0.85, 1, ease("out", arrival)) };
   }
-}
-
-function luminance(color: string): number {
-  const channel = (at: number) => (Number.parseInt(color.slice(at, at + 2), 16) / 255) ** 2.2;
-  return 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5);
-}
-
-function readable(text: string, behind: string): boolean {
-  const [a, b] = [luminance(text), luminance(behind)];
-  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) >= 3;
 }

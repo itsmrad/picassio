@@ -19,6 +19,9 @@ export function drawTransition(
   const { width: w, height: h } = canvas;
   const p = ease("inOut", progress);
   const from = clips.from ?? (() => {});
+  // Whole pixels, so no seam shows between the two pictures.
+  const pixel = w / ctx.canvas.width;
+  const snap = (n: number) => Math.round(n / pixel) * pixel;
   const moved = (draw: Draw, x: number, y: number) => {
     ctx.save();
     ctx.translate(x, y);
@@ -30,8 +33,9 @@ export function drawTransition(
     ctx.restore();
   };
   const push = (x: number, y: number) => {
-    moved(from, -x * p * w, -y * p * h);
-    moved(clips.to, x * (1 - p) * w, y * (1 - p) * h);
+    const [dx, dy] = [snap(x * p * w), snap(y * p * h)];
+    moved(from, -dx, -dy);
+    moved(clips.to, x * w - dx, y * h - dy);
   };
 
   switch (type) {
@@ -50,7 +54,7 @@ export function drawTransition(
     case "slideDown":
       return push(0, -1);
     case "wipe": {
-      const edge = p * w;
+      const edge = snap(p * w);
       const strip = (draw: Draw, x: number, width: number) => {
         ctx.save();
         ctx.beginPath();

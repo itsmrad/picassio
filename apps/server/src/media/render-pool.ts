@@ -20,7 +20,11 @@ export async function renderParts(
   const queue = [...parts];
   const workers = Array.from(
     { length: Math.min(renderThreads(), parts.length) },
-    () => new Worker(new URL("./render-worker.ts", import.meta.url), { workerData: work, env: {} }),
+    () =>
+      new Worker(new URL("./render-worker.ts", import.meta.url), {
+        workerData: work,
+        env: { PATH: process.env.PATH },
+      }),
   );
   const running = workers.map(
     (worker) =>
