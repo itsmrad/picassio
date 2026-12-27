@@ -84,9 +84,9 @@ function sign(s: Stage, c: Content) {
     s,
     wide
       ? { x: s.w * 0.62, y: s.h * 0.08, w: s.w * 0.36, h: s.h * 0.86 }
-      : { x: s.w * 0.1, y: s.h * 0.7, w: s.w * 0.86, h: s.h * 0.3 },
+      : { x: s.w * 0.1, y: s.h * 0.74, w: s.w * 0.86, h: s.h * 0.26 },
   );
-  const room = wide ? { ...safe, w: safe.w * 0.6 } : { ...safe, h: safe.h * s.pick(1, 0.82, 0.74) };
+  const room = wide ? { ...safe, w: safe.w * 0.6 } : { ...safe, h: safe.h * s.pick(1, 0.82, 0.68) };
   const [title, action, handle] = split(
     room,
     "rows",

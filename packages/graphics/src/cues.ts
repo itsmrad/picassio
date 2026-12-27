@@ -1,3 +1,6 @@
+/** Items closer together than this flash past. */
+export const MIN_GAP_MS = 400;
+
 export interface SpokenWord {
   text: string;
   startMs: number;
@@ -45,7 +48,7 @@ export function beatsFromCues(
       time =
         before === undefined ? Math.min(400, after) : before + (after - before) / Math.max(1, left);
     }
-    beats.push(Math.round(Math.max(time, (beats[i - 1] ?? -250) + 250)));
+    beats.push(Math.round(Math.max(time, (beats[i - 1] ?? -MIN_GAP_MS) + MIN_GAP_MS)));
   }
   return { beats, missed };
 }

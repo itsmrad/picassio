@@ -67,22 +67,26 @@ export function judge(
     if (!problems.has(key)) problems.set(key, message);
   };
   const seen = new Map<string, number>();
+  // Text shows up somewhere between two samples.
+  const between = samples.length > 1 ? samples[1]!.atMs - samples[0]!.atMs : 0;
   const faint = new Map<string, number>();
 
   for (const { atMs, records } of samples) {
     const visible = records.filter((r) => r.opacity > 0.5);
     for (const r of visible) {
       const path = pathOf(content, r.text);
-      const name = path ?? `"${r.text}"`;
+      const name = path ?? `content: "${r.text}"`;
       if (!r.prop && r.role !== "caption" && !/^\d{1,2}$/.test(r.text) && !seen.has(r.text))
-        seen.set(r.text, atMs);
-      if (r.size < r.minSize * 0.985 && !r.prop && path) {
+        seen.set(r.text, atMs - between / 2);
+      if (r.size < r.minSize * 0.985 && !r.prop) {
         const fits = Math.max(1, Math.floor(r.text.length * (r.size / r.minSize) ** 1.6));
         report(
-          `${path} size`,
-          `${path}: too long to read at this size. Cut it from ${r.text.length} to about ${fits} characters`,
+          `${name} size`,
+          `${name}: too long to read at this size. Cut it from ${r.text.length} to about ${fits} characters`,
         );
       }
+      if (r.broken && !r.prop)
+        report(`${name} broken`, `${name}: a long word is cut in two. Use a shorter word`);
       const { safe } = frame;
       const slack = Math.min(frame.width, frame.height) * 0.012;
       if (

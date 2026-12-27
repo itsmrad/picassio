@@ -225,6 +225,24 @@ export const SCENES: Array<{ name: string; doc: ProjectDoc; timeMs: number }> = 
     }),
   })),
   {
+    name: "graphic-crossfade",
+    timeMs: 1500,
+    doc: project({
+      trk_main: [
+        video("a", { durationMs: 1000 }),
+        {
+          type: "graphic",
+          id: "graphic",
+          startMs: 1000,
+          durationMs: 5000,
+          transitionIn: { type: "crossfade", durationMs: 1000 },
+          color: { contrast: 0.2, temperature: 0.4 },
+          graphic: { template: "title", theme: "signal", content: { title: "One picture" } },
+        },
+      ],
+    }),
+  },
+  {
     name: "everyday",
     timeMs: 1200,
     doc: project(
