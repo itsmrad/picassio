@@ -21,16 +21,10 @@ import { Input } from "../ui/input.tsx";
 import { Menu } from "../ui/menu.tsx";
 import { Progress } from "../ui/progress.tsx";
 import { ASSET_DRAG_TYPE, type Asset, applyAsset, fileUrl } from "./assets.ts";
+import { clock } from "./clock.ts";
 import { FilePicker, useAddToTimeline } from "./library.tsx";
 import { cancelUpload, continueWith, retryUpload, type Upload, useUploads } from "./uploads.ts";
 import { Waveform } from "./waveform.tsx";
-
-export function clock(ms: number): string {
-  const total = Math.round(ms / 1000);
-  const [h, m, s] = [Math.floor(total / 3600), Math.floor(total / 60) % 60, total % 60];
-  const two = (n: number) => String(n).padStart(2, "0");
-  return h ? `${h}:${two(m)}:${two(s)}` : `${m}:${two(s)}`;
-}
 
 /** Saves a change to an asset and shows it in every list. */
 function useAssetActions(asset: Asset) {
@@ -69,7 +63,7 @@ export function AssetCard({ asset, uses }: { asset: Asset; uses: number }) {
   return <ArrivingCard asset={asset} upload={upload} />;
 }
 
-const KIND_ICON = { video: Video, image: Image, audio: AudioLines };
+export const KIND_ICON = { video: Video, image: Image, audio: AudioLines };
 
 function ReadyCard({ asset, uses }: { asset: Asset; uses: number }) {
   const add = useAddToTimeline();
@@ -199,7 +193,7 @@ const Caption = ({
 );
 
 /** The thumbnail. Moving the pointer across a video runs through it. */
-function Picture({ asset }: { asset: Asset }) {
+export function Picture({ asset }: { asset: Asset }) {
   const [at, setAt] = useState<number | null>(null);
   const { durationMs, width, height } = asset;
   const strip =
@@ -250,7 +244,7 @@ function Picture({ asset }: { asset: Asset }) {
 /** Only one sound plays at a time. */
 let playing: HTMLAudioElement | null = null;
 
-function SoundPicture({ asset }: { asset: Asset }) {
+export function SoundPicture({ asset }: { asset: Asset }) {
   const player = useRef<HTMLAudioElement>(null);
   const [on, setOn] = useState(false);
   useEffect(() => () => player.current?.pause(), []);

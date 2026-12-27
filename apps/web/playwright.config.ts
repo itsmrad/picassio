@@ -1,9 +1,13 @@
 import { defineConfig, devices } from "@playwright/test";
 import { freePort, serverEnv } from "./e2e/server.ts";
 
-// Every test process reads this file, and all must agree on the port.
+// Every test process reads this file, and all must agree on the ports.
 process.env.E2E_PORT ??= String(await freePort());
+process.env.SCRIPTED_PORT ??= String(await freePort());
 const env = serverEnv(process.env.E2E_PORT, "node_modules/.e2e");
+const scripted = `http://localhost:${process.env.SCRIPTED_PORT}`;
+/** These need a language model, so they use a second server whose model follows a script. */
+const needsModel = /chat\.spec/;
 
 /** The built app on the real server, with an embedded database that starts empty. */
 export default defineConfig({
@@ -13,11 +17,36 @@ export default defineConfig({
   forbidOnly: !!process.env.CI,
   reporter: "list",
   use: { baseURL: env.APP_URL, trace: "retain-on-failure", ...devices["Desktop Chrome"] },
-  webServer: {
-    command:
-      "rm -rf node_modules/.e2e && npx vite build --logLevel warn && cd ../server && npx tsx src/main.ts",
-    url: `${env.APP_URL}/api/health`,
-    timeout: 90_000,
-    env,
-  },
+  projects: [
+    { name: "app", testIgnore: needsModel, grepInvert: /@realtime/ },
+    {
+      name: "scripted",
+      testMatch: needsModel,
+      fullyParallel: true,
+      use: { baseURL: scripted, viewport: { width: 1440, height: 900 } },
+    },
+    // Watch and listen in real time, so they run last, one by one, and nothing disturbs them.
+    {
+      name: "realtime",
+      grep: /@realtime/,
+      workers: 1,
+      dependencies: ["app", "scripted"],
+    },
+  ],
+  // The second starts when the first is ready, so both serve the new build.
+  webServer: [
+    {
+      command:
+        "rm -rf node_modules/.e2e && npx vite build --logLevel warn && cd ../server && npx tsx --import ../web/e2e/stand-in-provider.ts src/main.ts",
+      url: `${env.APP_URL}/api/health`,
+      timeout: 90_000,
+      env: { ...env, FAL_KEY: "stand-in" },
+    },
+    {
+      command: "npx tsx e2e/scripted-server.ts",
+      url: `${scripted}/api/health`,
+      env: { PORT: process.env.SCRIPTED_PORT },
+      gracefulShutdown: { signal: "SIGTERM", timeout: 5000 },
+    },
+  ],
 });

@@ -13,7 +13,6 @@ let ana: Awaited<ReturnType<typeof server.signUp>>;
 let projectId: string;
 let calls: string[] = [];
 const times = (key: string) => calls.filter((c) => c === key).length;
-const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Lets a test decide when a step goes on. */
 function gate() {
@@ -189,22 +188,34 @@ test("keeps a paid result while the database is away for a moment", async () => 
 });
 
 test("a step that ran out of money starts again only when it is alone", async () => {
-  // Pays a little, and then needs more than is left while the others hold theirs.
-  doing.set("b", async (ctx) => {
-    await pay(ctx, 0.1);
-    await pay(ctx, 3, 0.1);
-    return undefined;
-  });
-  let turn = 0;
+  const most = gate();
+  const last = gate();
   doing.set("a", async (ctx) => {
     const call = { provider: "test", model: "m", paidBy: "user", maxUsd: 0.6 } as const;
     const reservation = await server.services.spending.reserve(ctx.spend("test"), call);
-    await wait(150 + 60 * turn++);
+    calls.push("held");
+    await (ctx.task.key === "other0" ? last : most).opened;
     await reservation.settle(0.1, {});
+    return undefined;
+  });
+  // Pays a little, and then needs more than is left while the others hold theirs.
+  doing.set("b", async (ctx) => {
+    await pay(ctx, 0.1);
+    await until(async () => times("held") === 5);
+    await pay(ctx, 3, 0.1);
     return undefined;
   });
   const others = Array.from({ length: 5 }, (_, i) => step(`other${i}`));
   const { id } = await create([...others, step("big", "b")]);
+  const count = async (status: string) =>
+    (await state(id)).tasks.filter((t: { status: string }) => t.status === status).length;
+
+  await until(async () => (await count("refused")) === 1);
+  most.open();
+  await until(async () => (await count("succeeded")) === 4);
+  // There is money enough again, but one step is still running.
+  expect(await count("refused")).toBe(1);
+  last.open();
   const run = await reach(id, "succeeded");
   expect(times("big")).toBe(2);
   expect(run.spentUsd).toBeCloseTo(0.8);
