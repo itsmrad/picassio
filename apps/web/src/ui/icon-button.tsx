@@ -31,6 +31,7 @@ export function IconButton({
         className={cx(
           "grid shrink-0 place-items-center rounded-control text-text-2 transition-colors duration-80 hover:bg-bg-3 hover:text-text-1 disabled:pointer-events-none disabled:opacity-45 aria-pressed:bg-bg-3 aria-pressed:text-text-1 [&_svg]:stroke-[1.5]",
           size === "sm" ? "size-6 [&_svg]:size-3.5" : "size-7 [&_svg]:size-4",
+          "max-md:size-11",
           className,
         )}
         {...rest}
