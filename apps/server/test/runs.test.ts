@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { jobs as jobRows, projects } from "../src/db/schema.ts";
 import { AppError } from "../src/errors.ts";
+import type { AppEvent } from "../src/events.ts";
 import type { NewTask } from "../src/studio/runs.ts";
 import { testServer, until } from "./helpers.ts";
 
@@ -230,9 +231,9 @@ test("tells browsers about each step", async () => {
   const since = await events.latestId(ana.userId);
   const { id } = await planned({ count: 2 });
   await reach(id, "succeeded");
-  const seen = (await events.replay(ana.userId, projectId, since)).filter(
-    (e) => e.type === "run" && e.data.id === id,
-  );
+  const seen: AppEvent[] = [];
+  for await (const e of events.replay(ana.userId, projectId, since))
+    if (e.type === "run" && e.data.id === id) seen.push(e);
   expect(seen.at(-1)!.data).toMatchObject({ status: "succeeded", total: 4, done: 4 });
   const changed = seen.flatMap((e) => e.data.changed as { key: string; status: string }[]);
   expect(changed).toContainEqual(expect.objectContaining({ key: "part:1", status: "started" }));
