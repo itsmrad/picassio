@@ -237,6 +237,8 @@ test("a request held open during a reset leaves nothing behind", async () => {
   const kit = await join("kit");
   const { email } = await emailOf(kit.userId);
   await linkFor(email, 1);
+  const url = "https://example.com/hook";
+  const own = (await kit("POST", "/api/webhooks", { url, events: ["export.finished"] })).body.id;
   const grant = { name: "k", scopes: ["export"] };
   const { key } = (await kit("POST", "/api/api-keys", grant)).body;
   const video = { kind: "video", status: "ready", source: "export", mime: "video/mp4" } as const;
@@ -279,12 +281,12 @@ test("a request held open during a reset leaves nothing behind", async () => {
       return (await answer).status;
     };
   };
-  const url = "https://example.com/hook";
   const share = ["POST", "/api/shares", { assetId, title: "v" }] as const;
   const password = { currentPassword: PASSWORD, newPassword: "the one of a thief" };
   const held = [
     await hold(["POST", "/api/api-keys", { name: "k", scopes: ["read"] }]),
     await hold(["POST", "/api/webhooks", { url, events: ["export.finished"] }]),
+    await hold(["PATCH", `/api/webhooks/${own}`, { paused: false }]),
     await hold(["PUT", "/api/providers/anthropic/key", { key: "k".repeat(20) }]),
     await hold(["PUT", "/api/providers/fallbacks", { models: [] }]),
     await hold(share),
@@ -301,7 +303,8 @@ test("a request held open during a reset leaves nothing behind", async () => {
   }
   const { access, webhooks, ai } = server.services;
   expect(await access.list(kit.userId)).toEqual([]);
-  expect(await webhooks.list(kit.userId)).toEqual([]);
+  const [only, ...more] = await webhooks.list(kit.userId);
+  expect([only, more]).toMatchObject([{ id: own, paused: true }, []]);
   expect((await ai.keys.list(kit.userId)).filter(({ saved }) => saved)).toEqual([]);
   expect(await db.select().from(shares).where(eq(shares.ownerId, kit.userId))).toEqual([]);
   expect(await signIn(email, NEXT)).toBe(200);
