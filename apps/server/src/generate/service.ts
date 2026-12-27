@@ -7,7 +7,7 @@ import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import { newId } from "@picassio/core";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import type { Ai } from "../ai/ai.ts";
 import { ProviderError, wasFree } from "../ai/http.ts";
 import type { SpendContext, Spending } from "../ai/spending.ts";
@@ -36,7 +36,7 @@ type PricedModel = (typeof MEDIA_MODELS)[number];
 /** Stored on the asset: what was asked for, and where the work stands. */
 export interface Generation {
   request: FinalRequest;
-  context: Omit<SpendContext, "ownerId" | "jobId">;
+  context: Omit<SpendContext, "ownerId" | "jobId" | "workerId">;
   costUsd: number;
   usageId: string;
   paidBy: "user" | "platform";
@@ -192,7 +192,7 @@ export class Generate {
     tryId: string,
   ): Promise<Generation> {
     const { ai, spending } = this.deps;
-    const { ownerId, jobId, ...rest } = context;
+    const { ownerId, jobId, workerId, ...rest } = context;
     const model = findModel(request.model);
     const { paidBy } = await ai.keyFor(ownerId, model.provider);
     const costUsd = model.cost(request);
@@ -277,7 +277,7 @@ export class Generate {
     signal: AbortSignal,
     progress: JobContext["progress"],
   ): Promise<Asset> {
-    const { ai, assets, spending } = this.deps;
+    const { ai, assets, database, spending } = this.deps;
     const generation = generationOf(asset);
     const { request, costUsd } = generation;
     const model = findModel(request.model);
@@ -289,8 +289,19 @@ export class Generate {
     const reservation = spending.resume(generation.usageId);
     const save = async (sent: Generation["sent"]) => {
       if (sent && !generation.sent) await reservation.sent();
+      if (!sent) {
+        await reservation.release();
+        // Counted after an earlier try, when nobody knew. Now it is known to be free.
+        await reservation.settle(0, unitsOf(request));
+      }
       generation.sent = sent;
-      await assets.update(asset.id, { generation: { ...generation } });
+      const sameTry = sql`${assetTable.generation}->>'tryId' = ${generation.tryId}`;
+      const rows = await database.db
+        .update(assetTable)
+        .set({ generation: { ...generation } })
+        .where(and(eq(assetTable.id, asset.id), sameTry))
+        .returning();
+      if (!rows.length) throw new Error("Another try has taken over.");
     };
 
     const folder = await mkdtemp(join(tmpdir(), "picassio-make-"));
@@ -308,7 +319,10 @@ export class Generate {
       const path = assets.uploadPath(asset.id);
       const settle = () => reservation.settle(costUsd, unitsOf(request));
       const made = await runMaker(making, model).catch(async (error) => {
-        if (wasFree(error)) await save(null);
+        // Without having sent it, this may be a worker that lost the job, and another has sent it.
+        if (wasFree(error)) {
+          if (generation.sent) await save(null);
+        }
         // Paid for, but looking at the same refused result again would not help.
         else if ((error as ProviderError).reason === "refused") {
           await settle();
@@ -386,14 +400,7 @@ export class Generate {
     const { assets, spending } = this.deps;
     const [asset] = await assets.getMany([id], ownerId);
     if (asset?.status !== "processing" || generationOf(asset).tryId !== tryId) return;
-    const { usageId, sent, request } = generationOf(asset);
-    const reservation = spending.resume(usageId);
-    if (sent) await reservation.writeOff();
-    else {
-      await reservation.release();
-      // Counted after an earlier try, when nobody knew. Now it is known to be free.
-      await reservation.settle(0, unitsOf(request));
-    }
+    await spending.resume(generationOf(asset).usageId).close();
     await assets.update(id, { status: "failed", error });
   }
 

@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { setPriority } from "node:os";
 import type { Readable, Writable } from "node:stream";
+import { finished } from "node:stream/promises";
 import type { Config } from "../env.ts";
 import { type MediaInfo, readProbe } from "./info.ts";
 
@@ -11,7 +12,7 @@ const UPLOAD_FORMATS =
 const MAX_PIXELS = 120_000_000;
 /** Every decoding thread keeps whole frames in memory, which adds up for 8K. */
 const DECODER_THREADS = "8";
-/** Silence is made in memory: about 25 minutes of stereo. A tiny file can ask for days of it. */
+/** Silence is made in memory: about 20 minutes of stereo. A tiny file can ask for days of it. */
 const MAX_SILENCE_BYTES = 500_000_000;
 const MINUTE = 60_000;
 
@@ -42,6 +43,12 @@ export interface RunOptions {
   read?: (stdout: Readable) => Promise<void>;
 }
 
+export interface Output {
+  /** The next `bytes` bytes, fewer at the end, then null. */
+  read(bytes: number): Promise<Buffer | null>;
+  close(): Promise<void>;
+}
+
 /**
  * The only place that starts FFmpeg. There is never a shell, inputs can only be local files or
  * pipes, and the process sees none of this server's secrets.
@@ -68,6 +75,42 @@ export class Ffmpeg {
       throw new FfmpegError("There is a very long gap in the sound.", "gap");
     }
     return result;
+  }
+
+  /**
+   * Starts FFmpeg and hands out its output (`pipe:1`) in pieces of the size asked for. FFmpeg waits
+   * while nobody reads. Always `close` it.
+   */
+  open(args: string[], signal: AbortSignal): Output {
+    const closing = new AbortController();
+    let stdout: Readable | undefined;
+    const done = this.run(args, {
+      signal: AbortSignal.any([signal, closing.signal]),
+      timeoutMs: 24 * 60 * MINUTE,
+      read: async (stream) => {
+        stdout = stream;
+        // Without a lasting listener, a half-filled buffer wakes the reader again and again, and
+        // the pipe never gets a turn to bring the rest.
+        stream.on("readable", () => {});
+        await finished(stream);
+      },
+    });
+    done.catch(() => {});
+    return {
+      read: async (bytes) => {
+        while (stdout && !stdout.readableEnded && !stdout.destroyed) {
+          const piece: Buffer | null = stdout.read(bytes);
+          if (piece) return piece;
+          await change(stdout);
+        }
+        await done;
+        return null;
+      },
+      close: async () => {
+        closing.abort();
+        await done.catch(() => {});
+      },
+    };
   }
 
   async probe(path: string, options: { signal?: AbortSignal } = {}): Promise<MediaInfo> {
@@ -111,27 +154,44 @@ export class Ffmpeg {
 
   /** Loudness of the whole file. `lufs` is -Infinity for silence. */
   async loudness(path: string, options: { signal?: AbortSignal } = {}) {
-    const { log } = await this.run(
-      ["-i", path, "-map", "0:a:0", "-af", "ebur128=peak=true:framelog=quiet", "-f", "null", "-"],
-      { ...options, timeoutMs: 30 * MINUTE },
-    );
-    const summary = log.slice(log.lastIndexOf("Summary:"));
-    const value = (pattern: RegExp) => {
-      const text = summary.match(pattern)?.[1];
-      return !text || text.includes("inf") ? Number.NEGATIVE_INFINITY : Number(text);
-    };
-    const lufs = value(/I:\s+(\S+) LUFS/);
-    return {
-      // The meter reports silence as its lowest reading.
-      lufs: lufs <= -70 ? Number.NEGATIVE_INFINITY : lufs,
-      truePeakDb: value(/Peak:\s+(\S+) dBFS/),
-      rangeLu: value(/LRA:\s+(\S+) LU/),
-    };
+    const { log } = await this.run(["-i", path, "-map", "0:a:0", "-af", METER, "-f", "null", "-"], {
+      ...options,
+      timeoutMs: 30 * MINUTE,
+    });
+    return readMeter(log);
   }
+}
+
+/** Measures sound that passes through it. `readMeter` finds the result in the log. */
+export const METER = "ebur128=peak=true:framelog=quiet";
+
+export interface Loudness {
+  lufs: number;
+  truePeakDb: number;
+  rangeLu: number;
+}
+
+export function readMeter(log: string): Loudness {
+  const summary = log.slice(log.lastIndexOf("Summary:"));
+  const value = (pattern: RegExp) => {
+    const text = summary.match(pattern)?.[1];
+    return !text || text.includes("inf") ? Number.NEGATIVE_INFINITY : Number(text);
+  };
+  const lufs = value(/I:\s+(\S+) LUFS/);
+  return {
+    // The meter reports silence as its lowest reading.
+    lufs: lufs <= -70 ? Number.NEGATIVE_INFINITY : lufs,
+    truePeakDb: value(/Peak:\s+(\S+) dBFS/),
+    rangeLu: value(/LRA:\s+(\S+) LU/),
+  };
 }
 
 /** Sound that starts late, or has holes, gets silence there, so that it stays with the picture. */
 export const FROM_ZERO = "aresample=async=1:first_pts=0";
+
+/** Goes before the filter that fills gaps, so that a gap costs the same memory in every file. */
+export const plainSound = (channels: number) =>
+  `aresample=48000:out_sample_fmt=s16${channels > 2 ? ":out_chlayout=stereo" : ""}`;
 
 /** Last filter before a JPEG, which has its own colour rules: full range, BT.601. */
 export const TO_JPEG = "scale=out_range=pc:out_color_matrix=bt601,format=yuv420p";
@@ -165,7 +225,11 @@ async function start(program: string, args: string[], options: RunOptions) {
     env: { PATH: process.env.PATH },
     stdio: ["pipe", "pipe", "pipe", "pipe"],
   });
-  const kill = () => child.kill("SIGKILL");
+  const kill = () => {
+    child.kill("SIGKILL");
+    // Unread output would keep the pipe open, even when the process ended by itself long ago.
+    child.stdout.destroy();
+  };
   signal?.addEventListener("abort", kill);
   let late = false;
   const timer = setTimeout(() => {
@@ -221,6 +285,17 @@ async function start(program: string, args: string[], options: RunOptions) {
   }
   return { stdout: Buffer.concat(stdout), log };
 }
+
+/** Resolves when a stream has more to read, or has ended. */
+const change = (stream: Readable) =>
+  new Promise<void>((resolve) => {
+    const events = ["readable", "end", "close"];
+    const settle = () => {
+      for (const event of events) stream.off(event, settle);
+      resolve();
+    };
+    for (const event of events) stream.on(event, settle);
+  });
 
 function ignoreErrors(action: () => void) {
   try {

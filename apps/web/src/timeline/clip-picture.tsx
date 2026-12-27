@@ -2,6 +2,7 @@ import type { ClipOf } from "@picassio/core";
 import { useLayoutEffect, useRef } from "react";
 import { useTheme } from "../lib/theme.ts";
 import { usePeaks, useStill, useStrip } from "./media.ts";
+import { useView } from "./view.ts";
 import { drawWaveform } from "./waveform.ts";
 
 /** The part of a clip that is near the screen, in pixels from the clip's left edge. */
@@ -15,27 +16,42 @@ type Draw = (ctx: CanvasRenderingContext2D, width: number, height: number) => vo
 function Picture(props: {
   span: Span;
   height: number;
+  pxPerMs: number;
   /** What the picture depends on besides its size. A clip that only moves is not drawn again. */
   of: unknown[];
   draw: Draw;
 }) {
-  const { span, height, draw, of } = props;
+  const { span, height, pxPerMs, draw, of } = props;
   const ref = useRef<HTMLCanvasElement>(null);
+  const zooming = useView((s) => s.zooming);
+  const drawn = useRef<{ span: Span; pxPerMs: number } | null>(null);
   useLayoutEffect(() => {
     const canvas = ref.current!;
+    const place = (left: number, width: number) => {
+      canvas.style.left = `${left}px`;
+      canvas.style.width = `${width}px`;
+    };
+    const last = drawn.current;
+    if (zooming && last) {
+      const scale = pxPerMs / last.pxPerMs;
+      place(last.span.left * scale, last.span.width * scale);
+      return;
+    }
+    place(span.left, span.width);
     const ratio = Math.min(devicePixelRatio, 2);
     canvas.width = Math.ceil(span.width * ratio);
     canvas.height = Math.ceil(height * ratio);
     const ctx = canvas.getContext("2d")!;
     ctx.scale(ratio, ratio);
     draw(ctx, span.width, height);
-  }, [span.left, span.width, height, ...of]);
+    drawn.current = { span, pxPerMs };
+  }, [zooming, span.left, span.width, height, pxPerMs, ...of]);
   return (
     <canvas
       ref={ref}
       aria-hidden
       className="pointer-events-none absolute bottom-px"
-      style={{ left: span.left, width: span.width, height }}
+      style={{ height }}
     />
   );
 }
@@ -75,11 +91,12 @@ export function Filmstrip(props: {
     const tile = Math.min(count - 1, Math.max(0, Math.floor((at / sourceMs) * count)));
     return [strip, tile * tileWidth, 0, tileWidth, strip.height];
   });
-  const of = [strip, ratio, clip.inMs, clip.speed, pxPerMs];
-  return <Picture span={span} height={height} of={of} draw={draw} />;
+  const of = [strip, ratio, clip.inMs, clip.speed];
+  return <Picture span={span} height={height} pxPerMs={pxPerMs} of={of} draw={draw} />;
 }
 
-export function Still({ assetId, span, height }: { assetId: string; span: Span; height: number }) {
+export function Still(props: { assetId: string; span: Span; height: number; pxPerMs: number }) {
+  const { assetId, span, height, pxPerMs } = props;
   const still = useStill(assetId);
   if (!still) return null;
   const draw = tiles(span, height, still.width / still.height, () => [
@@ -89,7 +106,7 @@ export function Still({ assetId, span, height }: { assetId: string; span: Span; 
     still.width,
     still.height,
   ]);
-  return <Picture span={span} height={height} of={[still]} draw={draw} />;
+  return <Picture span={span} height={height} pxPerMs={pxPerMs} of={[still]} draw={draw} />;
 }
 
 export function Waveform(props: {
@@ -116,6 +133,6 @@ export function Waveform(props: {
       bucketAt: (px) => (clip.inMs + ((span.left + px) / pxPerMs) * clip.speed) * perMs,
     });
   };
-  const of = [peaks, clip.inMs, clip.speed, clip.gainDb, pxPerMs, color, theme];
-  return <Picture span={span} height={height} of={of} draw={draw} />;
+  const of = [peaks, clip.inMs, clip.speed, clip.gainDb, color, theme];
+  return <Picture span={span} height={height} pxPerMs={pxPerMs} of={of} draw={draw} />;
 }

@@ -13,7 +13,7 @@ import {
   Transition,
 } from "@picassio/core";
 import { z } from "zod";
-import { GenerateRequest, MediaKind } from "../generate/request.ts";
+import { ExportSettings } from "../media/export-settings.ts";
 
 /** What the API answers. Tests hold real answers against these. */
 const date = z.iso.datetime();
@@ -39,11 +39,6 @@ const Project = ProjectSummary.omit({ canvas: true }).extend({
   revision: z.int(),
   doc: ProjectDoc,
 });
-const Commit = z.strictObject({
-  revision: z.int(),
-  doc: ProjectDoc,
-  kept: z.int().optional().describe("Undo and redo: fields left alone because they changed later."),
-});
 const Revision = z.strictObject({
   revision: z.int(),
   kind: z.enum(["edit", "undo", "redo"]),
@@ -53,9 +48,25 @@ const Revision = z.strictObject({
   undone: z.boolean(),
   createdAt: date,
 });
+const effects = z
+  .array(
+    z.strictObject({
+      target: z.string(),
+      before: z.record(z.string(), z.unknown()).nullable(),
+      after: z.record(z.string(), z.unknown()).nullable(),
+    }),
+  )
+  .describe("The fields that changed, before and after.");
+const Commit = z.strictObject({
+  revision: z.int(),
+  effects: effects.describe(
+    "The fields this edit changed, before and after. Empty if it changed nothing or was already saved. If effects is empty and revision is above yours, or if revision is more than one above yours, read the changes after yours.",
+  ),
+  kept: z.int().optional().describe("Undo and redo: fields left alone because they changed later."),
+});
 const Change = Revision.omit({ createdAt: true, groupId: true, undone: true }).extend({
   clientId: nullableText.describe("What the program that made the edit called itself."),
-  effects: z.array(z.unknown()),
+  effects,
 });
 const Version = z.strictObject({
   id: z.string(),
@@ -84,6 +95,10 @@ const Asset = z.strictObject({
     .array(z.enum(["original", "proxy", "thumb", "strip", "peaks"]))
     .describe("What can be read now, with Read a file made from the media."),
   hasTranscript: z.boolean(),
+  generation: z
+    .strictObject({ request: z.record(z.string(), z.unknown()), costUsd: z.number() })
+    .nullable()
+    .describe("How it was made here, or null."),
   createdAt: date,
 });
 const AssetDetails = Asset.extend({
@@ -93,46 +108,15 @@ const AssetDetails = Asset.extend({
       words: z.array(z.strictObject({ text: z.string(), startMs: z.int(), endMs: z.int() })),
     })
     .nullable(),
-  request: GenerateRequest.required({ model: true, referenceAssetIds: true, params: true })
-    .nullable()
-    .describe("For generated media: what was asked for."),
 });
-const range = z.strictObject({ min: z.number(), max: z.number() });
-const Model = z.strictObject({
-  id: z.string(),
-  kind: MediaKind,
-  provider: z.string(),
+const Model = z.looseObject({
+  id: z.string().describe("Send this as model."),
+  kind: z.string(),
   label: z.string(),
-  note: z.string().describe("What it is good at."),
-  maxPrompt: z.int().describe("Characters."),
-  aspects: z.array(z.string()).optional().describe("The first is used when you name none."),
-  resolutions: z.array(z.string()).optional().describe("The first is used when you name none."),
-  durationMs: range.extend({ default: z.number(), whole: z.boolean().optional() }).optional(),
-  references: z
-    .strictObject({ image: range.optional(), video: z.boolean().optional() })
-    .optional()
-    .describe("Media it can start from. Models with video change a clip."),
-  endFrame: z.boolean().optional().describe("Can end a video on a given picture."),
-  sound: z.boolean().optional().describe("Can add sound to a video."),
-  lyrics: z.boolean().optional().describe("Can sing given words."),
-  voices: z
-    .array(
-      z.strictObject({
-        id: z.string(),
-        name: z.string(),
-        languages: z.array(z.string()).optional().describe("Missing: many languages."),
-        description: z.string(),
-      }),
-    )
-    .optional(),
+  note: z.string(),
   price: z.string(),
   seconds: z.number().describe("How long it usually takes."),
-  available: z.boolean().describe("There is a key for its provider."),
-});
-const Estimate = z.strictObject({
-  model: z.string(),
-  usd: z.number(),
-  seconds: z.number().describe("How long it usually takes."),
+  available: z.boolean().describe("False until a key for its provider is added."),
 });
 const usd = z.number();
 const calls = z.int();
@@ -184,9 +168,11 @@ const Usage = z.strictObject({
     )
     .describe("The newest 100 calls."),
 });
+const Estimate = z.strictObject({ model: z.string(), usd: z.number(), seconds: z.number() });
 const Upload = z.strictObject({ asset: Asset, partBytes: z.int() });
 const Received = z.strictObject({ received: z.int().describe("Bytes received so far.") });
 const UploadState = Received.extend({ partBytes: z.int().describe("The largest part to send.") });
+const PartHashes = UploadState.extend({ hashes: z.array(z.string()) });
 const Job = z.strictObject({
   id: z.string(),
   type: z.string(),
@@ -199,6 +185,13 @@ const Job = z.strictObject({
   error: nullableText,
   createdAt: date,
   finishedAt: date.nullable(),
+});
+const Export = Job.pick({
+  ...{ id: true, status: true, progress: true, message: true, error: true },
+  ...{ createdAt: true, finishedAt: true },
+}).extend({
+  settings: ExportSettings,
+  assetId: nullableText.describe("The finished file, as media."),
 });
 const Sound = z.strictObject({
   id: z.string(),
@@ -241,6 +234,7 @@ const Run = RunSummary.extend({
   input: data.describe("What was asked for."),
   plan: data.nullable(),
   spentUsd: z.number(),
+  reviewSteps: z.array(z.string()).describe("Keys of the steps to read before you continue."),
   updatedAt: date,
   tasks: z.array(
     Task.extend({
@@ -256,6 +250,66 @@ const Share = z.strictObject({
   assetId: z.string(),
   title: z.string(),
   url: z.url(),
+});
+const Chat = z.strictObject({
+  id: z.string(),
+  ownerId: z.string(),
+  projectId: z.string(),
+  title: z.string().describe("The first question, shortened."),
+  createdAt: date,
+  updatedAt: date,
+});
+const ChatMessage = z.strictObject({
+  id: z.string(),
+  chatId: z.string(),
+  seq: z.int(),
+  role: z.enum(["user", "assistant"]),
+  parts: z.array(
+    z.discriminatedUnion("type", [
+      z.strictObject({ type: z.literal("text"), text: z.string() }),
+      z.strictObject({
+        type: z.literal("tool"),
+        id: z.string(),
+        name: z.string(),
+        title: z.string(),
+        status: z.enum(["running", "done", "failed"]),
+        summary: z.string().optional(),
+        said: z.string().optional().describe("What it did, in one line."),
+      }),
+    ]),
+  ),
+  status: z.enum(["queued", "running", "done", "stopped", "failed"]),
+  error: nullableText,
+  errorCode: nullableText,
+  context: data.nullable().describe("What was selected when the question was asked."),
+  sentId: nullableText.describe("The id you sent the question with."),
+  model: nullableText,
+  mode: z.enum(["apply", "propose"]).nullable(),
+  jobId: nullableText,
+  groupId: nullableText.describe("All edits of this answer. Name it to undo them together."),
+  proposal: z
+    .strictObject({
+      labels: z.array(z.string()),
+      ops: z.array(data).describe("Operations, as in Edit a project."),
+      baseRevision: z.int(),
+      status: z.enum(["open", "applied", "dismissed"]),
+    })
+    .nullable()
+    .describe("Edits that wait for a yes."),
+  costUsd: z.number().nullable(),
+  durationMs: z.int().nullable(),
+  createdAt: date,
+});
+const ChatModels = z.strictObject({
+  default: z.string(),
+  models: z.array(
+    z.strictObject({
+      id: z.string(),
+      label: z.string(),
+      tier: z.string(),
+      typicalUsd: z.number().describe("What an ordinary answer costs."),
+    }),
+  ),
 });
 
 /** Schemas with a name of their own in the reference. Answers contain these parts too. */
@@ -281,9 +335,12 @@ export const ANSWERS = {
   Version,
   Asset,
   Job,
+  Export,
   RunSummary,
   Run,
   Share,
+  Chat,
+  ChatMessage,
 };
 export const REQUESTS = { Op };
 
@@ -321,7 +378,7 @@ export const NOTES: Record<string, Note> = {
   "POST /projects/:id/commits": {
     title: "Edit a project",
     about:
-      "Applies all operations, or none. Send the revision you read as baseRevision to be refused with 409 when a person has changed the same thing since. Send a commitId of your own, and the same one again if no answer came: the edit is then saved once.",
+      "Applies all operations, or none. Send the revision you read as baseRevision to be refused with 409 when someone has changed the same thing, or moved, added, or removed a clip, since. Send a commitId of your own, and the same one again if no answer came: the edit is then saved once.",
     answer: Commit,
   },
   "GET /projects/:id/changes": {
@@ -344,6 +401,18 @@ export const NOTES: Record<string, Note> = {
     answer: Commit,
   },
   "GET /projects/:id/jobs": { title: "List a project's jobs", answer: z.array(Job) },
+  "POST /projects/:id/exports": {
+    title: "Export a project",
+    about:
+      "Makes a file from the project as it is now. When the job has succeeded, result.assetId is the finished file.",
+    answer: Job,
+  },
+  "GET /projects/:id/exports": { title: "List a project's exports", answer: z.array(Export) },
+  "GET /projects/:id/captions/:format": {
+    title: "Download captions",
+    about: "format is srt or vtt.",
+    answers: "file",
+  },
   "GET /assets": { title: "List media", answer: z.array(Asset) },
   "POST /assets": {
     title: "Start an upload",
@@ -359,6 +428,12 @@ export const NOTES: Record<string, Note> = {
     title: "See how much has arrived",
     about: "Continue an interrupted upload from here.",
     answer: UploadState,
+  },
+  "GET /assets/:id/upload/hashes": {
+    title: "Check the parts that arrived",
+    about:
+      "A SHA-256 for each part of partBytes received so far, to see that you continue with the same file.",
+    answer: PartHashes,
   },
   "PUT /assets/:id/upload": {
     title: "Send a part",
@@ -380,35 +455,30 @@ export const NOTES: Record<string, Note> = {
     about: "file is original, proxy, thumb, strip, or peaks.",
     answers: "file",
   },
-  "GET /generate/models": {
-    title: "List models",
-    about: "With their limits, prices, and voices.",
-    answer: z.array(Model),
-  },
+  "GET /generate/models": { title: "List models", answer: z.array(Model) },
   "POST /generate/estimate": {
-    title: "See what a request costs",
-    about: "Takes the same body as Generate media, and makes nothing.",
+    title: "Ask what a request would cost",
+    about: "Nothing is made or charged.",
     answer: Estimate,
   },
   "POST /generate": {
     title: "Generate media",
-    about:
-      "Makes a picture, a video, a voice, music, or a sound. This costs money. Answers at once with media that has the status processing. Wait until it is ready.",
+    about: "This costs money. Wait until the status of the media is ready.",
     answer: Asset,
   },
   "POST /generate/:assetId/retry": {
-    title: "Try failed media again",
-    about: "This costs money, unless the provider still has what the first try paid for.",
+    title: "Try again after a failure",
+    about: "This costs money.",
     answer: Asset,
   },
   "POST /generate/:assetId/vary": {
     title: "Make another version",
-    about: "Uses the same request, with the changes you send. This costs money.",
+    about: "Uses the same settings, except for those you send. This costs money.",
     answer: Asset,
   },
   "POST /generate/:assetId/transcript": {
     title: "Write down what is said",
-    about: "This costs money. When the job has succeeded, read the media details.",
+    about: "This can cost money. The words are in the media details when the job is done.",
     answer: Job,
   },
   "GET /usage": {
@@ -456,6 +526,35 @@ export const NOTES: Record<string, Note> = {
     title: "Do steps again",
     about: "Name them by key. Steps that build on them are done again too. This can cost money.",
     answer: Run,
+  },
+  "GET /chats/models": { title: "List models for chats", answer: ChatModels },
+  "GET /chats": { title: "List a project's chats", answer: z.array(Chat) },
+  "POST /chats": { title: "Start a chat", answer: Chat },
+  "GET /chats/:id": {
+    title: "Read a chat",
+    answer: Chat.extend({ messages: z.array(ChatMessage) }),
+  },
+  "DELETE /chats/:id": { title: "Remove a chat", answer: Ok },
+  "POST /chats/:id/messages": {
+    title: "Ask for an edit",
+    about:
+      "The answer is written in the background and costs money. Read the chat until its status is done, or listen to events. With mode propose the edits wait for a yes. Send an id of your own, and the same one again if no answer came: the question is then asked once.",
+    answer: z.strictObject({ question: ChatMessage, answer: ChatMessage }),
+  },
+  "POST /chats/:id/messages/:messageId/stop": {
+    title: "Stop an answer",
+    about: "Edits it has already made stay.",
+    answer: ChatMessage,
+  },
+  "POST /chats/:id/messages/:messageId/retry": {
+    title: "Answer again",
+    about: "Only the last answer. What it changed is taken back first.",
+    answer: ChatMessage,
+  },
+  "POST /chats/:id/messages/:messageId/proposal": {
+    title: "Accept or drop proposed edits",
+    about: "Refused with 409 when the project has changed since.",
+    answer: ChatMessage,
   },
   "GET /events": {
     title: "Listen for changes",

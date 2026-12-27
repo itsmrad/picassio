@@ -18,18 +18,22 @@ export interface SpendContext {
   runLimitUsd?: number;
   /** When this job dies or is cancelled, money still set aside is given back or counted. */
   jobId?: string;
+  /** Which run of the job this is. A run that lost the job to a later one is refused. */
+  workerId?: string | null;
 }
 
 export interface Reservation {
   /** Keeps the reservation reachable from another process: see `Spending.resume`. */
   id: string;
-  /** Call it right before sending the request. Throws if the money is no longer set aside. */
+  /** Call it right before sending the request. Only the first call succeeds, so only one is sent. */
   sent(): Promise<void>;
   settle(costUsd: number, units: Record<string, number>): Promise<void>;
   /** The provider did not charge: the call was refused or never sent. */
   release(): Promise<void>;
   /** The call was cut off after sending, so nobody knows. Counts the most it could cost. */
   writeOff(maxUsd?: number): Promise<void>;
+  /** For whoever does not know how far the call got: free if it was never sent, else counted. */
+  close(): Promise<void>;
 }
 
 const LOCK = 727002;
@@ -59,6 +63,7 @@ export class Spending {
             .where(eq(runs.id, context.runId))
             .for("share")
         : [];
+      if (context.jobId) await checkJob(tx, context.jobId, context.workerId);
       // One at a time, or two calls could each see room for only one of them.
       await tx.execute(sql`select pg_advisory_xact_lock(${LOCK})`);
       if (call.paidBy === "platform") {
@@ -112,8 +117,15 @@ export class Spending {
     return {
       id,
       sent: async () => {
-        const rows = await db.update(usage).set({ status: "sent" }).where(open).returning();
-        if (!rows.length) throw new Error("The money for this call is no longer set aside.");
+        const rows = await db
+          .update(usage)
+          .set({ status: "sent" })
+          .where(and(eq(usage.id, id), eq(usage.status, "reserved")))
+          .returning();
+        if (!rows.length) {
+          const message = "This was stopped, so its money is no longer set aside. Try again.";
+          throw new AppError(409, "stopped", message);
+        }
       },
       settle: async (costUsd, units) => {
         await db
@@ -132,6 +144,7 @@ export class Spending {
       writeOff: async (maxUsd) => {
         await db.update(usage).set({ status: "unknown", costUsd: maxUsd }).where(open);
       },
+      close: () => this.close(eq(usage.id, id)),
     };
   }
 
@@ -148,7 +161,11 @@ export class Spending {
       .where(inArray(jobs.status, ["succeeded", "failed", "cancelled"]));
     const itsJob = db.select().from(jobs).where(eq(jobs.id, usage.jobId));
     const forgotten = and(lt(usage.createdAt, sql`now() - interval '1 day'`), notExists(itsJob));
-    const mine = jobId ? eq(usage.jobId, jobId) : or(inArray(usage.jobId, over), forgotten);
+    await this.close(jobId ? eq(usage.jobId, jobId) : or(inArray(usage.jobId, over), forgotten));
+  }
+
+  private async close(mine: SQL | undefined) {
+    const { db } = this.database;
     await db.delete(usage).where(and(mine, eq(usage.status, "reserved")));
     await db
       .update(usage)
@@ -171,6 +188,14 @@ export class Spending {
 
 const onServerKey = (provider: string) =>
   and(eq(usage.provider, provider), eq(usage.paidBy, "platform"));
+
+/** A step may miss that it was stopped, and its run may already have started another in its place. */
+async function checkJob(tx: Tx, jobId: string, workerId?: string | null) {
+  const [job] = await tx.select().from(jobs).where(eq(jobs.id, jobId)).for("share");
+  const lost = workerId && job?.workerId !== workerId;
+  if (job?.status !== "running" || job.cancelRequested || lost)
+    throw new AppError(409, "stopped", "This step was stopped.");
+}
 
 /** Checked here too, so that no route or job can spend for a key that may not. */
 async function checkKey(tx: Tx, keyId: string, maxUsd: number) {

@@ -1,9 +1,9 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { PER_MINUTE } from "../src/access/limits.ts";
-import { assets as assetTable, usage } from "../src/db/schema.ts";
+import { assets as assetTable, jobs as jobTable, usage } from "../src/db/schema.ts";
 import { PATIENCE } from "../src/generate/fal.ts";
 import { testServer, until } from "./helpers.ts";
 
@@ -79,9 +79,13 @@ const settled = (id: string) =>
     return { ...body, generation };
   }, 20_000);
 /** The books for one asset: undefined when nothing was spent or set aside. */
-const booked = async (asset: { generation: { usageId: string } }) => {
+const booked = async ({ id }: { id: string }) => {
   const { db } = server.services.database;
-  const [row] = await db.select().from(usage).where(eq(usage.id, asset.generation.usageId));
+  const { generation } = await server.services.assets.get(id, ana.userId);
+  const [row] = await db
+    .select()
+    .from(usage)
+    .where(eq(usage.id, String(generation!.usageId)));
   return row;
 };
 
@@ -113,7 +117,7 @@ test("the shape follows the project, unless the request names one", async () => 
     prompt: "a cat",
     projectId: project.body.id,
   });
-  expect((await settled(body.id)).request.aspect).toBe("9:16");
+  expect((await settled(body.id)).generation.request.aspect).toBe("9:16");
 });
 
 test("a refused prompt costs nothing and says what to do", async () => {
@@ -283,6 +287,86 @@ test("a crash while sending is counted, and not sent again", async () => {
   expect((await settled(asset.id)).status).toBe("failed");
   expect(calls).toHaveLength(0);
   expect((await booked(asset as never))!.status).toBe("spent");
+});
+
+/** Lets one worker stand still where it calls `pass`, while a second one takes over its job. */
+function standstill() {
+  const here = Promise.withResolvers<void>();
+  const wake = Promise.withResolvers<void>();
+  let first = true;
+  const pass = async () => {
+    if (!first) return;
+    first = false;
+    here.resolve();
+    await wake.promise;
+  };
+  const { db } = server.services.database;
+  const takeOver = async (type: string) => {
+    await here.promise;
+    // As when the first worker has not renewed its lease for 30 seconds.
+    const first = and(eq(jobTable.type, type), eq(jobTable.attempts, 1));
+    const running = and(first, eq(jobTable.status, "running"));
+    await until(async () => {
+      const ended = { leaseUntil: new Date(0) };
+      return !(await db.update(jobTable).set(ended).where(running).returning()).length;
+    });
+  };
+  const goOn = async () => {
+    wake.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+  };
+  return { pass, takeOver, goOn };
+}
+/** Stands still right before the money is marked as sent, which is right before sending. */
+function stallBeforeSending(pass: () => Promise<void>) {
+  const { spending } = server.services;
+  const resume = spending.resume.bind(spending);
+  return vi.spyOn(spending, "resume").mockImplementation((id) => {
+    const reservation = resume(id);
+    return { ...reservation, sent: () => pass().then(reservation.sent) };
+  });
+}
+
+test("a worker that stood still while another took its job does not send it again", async () => {
+  const { pass, takeOver, goOn } = standstill();
+  const spy = stallBeforeSending(pass);
+  try {
+    const done = answers[`GET ${ticket.status_url}`]!;
+    answers[`GET ${ticket.status_url}`] = () => json({ status: "IN_PROGRESS" });
+    const { body } = await generate({ kind: "image", prompt: "x" });
+    await takeOver("generate");
+    // The second worker has sent it and still waits for fal when the first one wakes.
+    await until(async () => posts().length === 1);
+    await goOn();
+    expect(posts()).toHaveLength(1);
+    answers[`GET ${ticket.status_url}`] = done;
+    const asset = await settled(body.id);
+    expect(asset.status).toBe("ready");
+    expect(posts()).toHaveLength(1);
+    expect(await booked(asset)).toMatchObject({ status: "spent", costUsd: 0.006 });
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+test("a worker that lost its job right after it marked the money cannot make it free", async () => {
+  const { assets, database, generate: service, jobs, spending } = server.services;
+  const asset = await service.start(
+    { ownerId: ana.userId, purpose: "image" },
+    { kind: "image", prompt: "a lighthouse" },
+  );
+  await settled(asset.id);
+  // It said "sent" and stood still before the asset knew: only the money tells.
+  const { tryId, usageId } = asset.generation as { tryId: string; usageId: string };
+  await database.db.update(usage).set({ status: "sent" }).where(eq(usage.id, usageId));
+  await assets.update(asset.id, { status: "processing", generation: { ...asset.generation } });
+  calls = [];
+  const payload = { assetId: asset.id, tryId };
+  await jobs.enqueue({ type: "generate", ownerId: ana.userId, payload });
+  expect((await settled(asset.id)).status).toBe("failed");
+  expect(calls).toHaveLength(0);
+  expect((await booked(asset))!.status).toBe("unknown");
+  await expect(spending.resume(usageId).sent()).rejects.toMatchObject({ code: "stopped" });
 });
 
 test.each([
@@ -874,3 +958,59 @@ test("a transcript that may have been made is counted, and never made twice", as
   }
   expect((await assets.get(id, ana.userId)).transcript!.words).toHaveLength(1);
 }, 30_000);
+
+test.each(["before it is written down", "right before sending"])(
+  "a transcript is sent once when a worker stands still %s",
+  async (where) => {
+    const { assets, config, database, ffmpeg, jobs, spending, storage } = server.services;
+    const sound = join(config.DATA_DIR, "still.wav");
+    await ffmpeg.run(["-f", "lavfi", "-i", "sine=duration=1", sound]);
+    await storage.putFile("test/still", sound, "audio/wav");
+    const { id } = await assets.create({
+      ownerId: ana.userId,
+      kind: "audio",
+      name: "Tone",
+      status: "ready",
+      source: "upload",
+      mime: "audio/wav",
+      durationMs: 1000,
+      files: { original: "test/still" },
+    });
+    const url = "https://api.elevenlabs.io/v1/speech-to-text";
+    answers[`POST ${url}`] = () =>
+      json({ language_code: "eng", words: [{ text: "Hi", start: 0, end: 0.5, type: "word" }] });
+    await database.db.delete(usage);
+    const { pass, takeOver, goOn } = standstill();
+    const early = where.startsWith("before");
+    const reserve = spending.reserve.bind(spending);
+    const spy = early
+      ? vi.spyOn(spending, "reserve").mockImplementation(async (...given) => {
+          const reservation = await reserve(...given);
+          await pass();
+          return reservation;
+        })
+      : stallBeforeSending(pass);
+    try {
+      const { body } = await ana("POST", `/api/generate/${id}/transcript`, {});
+      await takeOver("asset.transcribe");
+      const job = await until(async () => {
+        const now = await jobs.get(body.id, ana.userId);
+        return ["succeeded", "failed"].includes(now.status) && now;
+      }, 20_000);
+      await goOn();
+      const sent = calls.filter((c) => c.url === url).length;
+      const books = await database.db.select().from(usage);
+      // Once it is written down that it may have been sent, nobody sends it again by themselves.
+      if (early) {
+        expect([job.status, sent]).toEqual(["succeeded", 1]);
+        expect(books).toMatchObject([{ status: "spent" }]);
+      } else {
+        expect([job.status, sent]).toEqual(["failed", 0]);
+        expect(books).toEqual([]);
+      }
+    } finally {
+      spy.mockRestore();
+    }
+  },
+  30_000,
+);

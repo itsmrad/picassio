@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import type { ZodType } from "zod";
-import { assets, jobs, projects, revisions, runs } from "../src/db/schema.ts";
+import { assets, chatMessages, jobs, projects, revisions, runs } from "../src/db/schema.ts";
 import { NOTES, Problem } from "../src/reference/notes.ts";
 import type { Operation, Spec } from "../src/reference/spec.ts";
 import { testServer } from "./helpers.ts";
@@ -89,6 +89,7 @@ test("real answers match what the reference says", async () => {
   await matches("PATCH /assets/:id", `/assets/${asset.id}`, { tags: ["a"] });
   await matches("GET /assets/:id/upload", `/assets/${asset.id}/upload`);
   await matches("PUT /assets/:id/upload", `/assets/${asset.id}/upload?offset=0`, new Uint8Array(3));
+  await matches("GET /assets/:id/upload/hashes", `/assets/${asset.id}/upload/hashes`);
   await matches("POST /assets/:id/upload/finish", `/assets/${asset.id}/upload/finish`);
   // Only a server that can clean up after a job ends it at once when it is cancelled.
   server.services.jobs.handle("asset.ingest", async () => undefined);
@@ -96,6 +97,17 @@ test("real answers match what the reference says", async () => {
   await matches("GET /jobs/:id", `/jobs/${job.id}`);
   await matches("POST /jobs/:id/cancel", `/jobs/${job.id}/cancel`);
   await matches("POST /jobs/:id/retry", `/jobs/${job.id}/retry`);
+  await matches("POST /projects/:id/commits", `/projects/${id}/commits`, {
+    label: "Say hello",
+    ops: [
+      {
+        ...{ type: "clip.add", trackId: "trk_overlay" },
+        clip: { id: "clip_hello", type: "text", text: "Hello", startMs: 0, durationMs: 1000 },
+      },
+    ],
+  });
+  await matches("POST /projects/:id/exports", `/projects/${id}/exports`, { format: "mp4" });
+  await matches("GET /projects/:id/exports", `/projects/${id}/exports`);
   const run = await server.services.runs.create({
     ...{ ownerId: ana.userId, projectId: id, input: { brief: "x" }, budgetUsd: 1, maxParallel: 1 },
     ...{ idempotencyKey: "secret", tasks: [{ key: "a", kind: "none", title: "A" }] },
@@ -107,7 +119,43 @@ test("real answers match what the reference says", async () => {
   await matches("POST /runs/:id/resume", `/runs/${run.id}/resume`, { budgetUsd: 2 });
   await ana("POST", `/api/runs/${run.id}/cancel`);
   await matches("POST /runs/:id/redo", `/runs/${run.id}/redo`, { tasks: ["a"] });
+  await matches("GET /chats/models", "/chats/models");
+  const chat = await matches("POST /chats", "/chats", { projectId: id });
+  await matches("GET /chats", `/chats?projectId=${id}`);
+  const { answer } = await matches("POST /chats/:id/messages", `/chats/${chat.id}/messages`, {
+    text: "Cut the first second",
+    context: { playheadMs: 0 },
+  });
+  const message = (action: string) => `/chats/${chat.id}/messages/${answer.id}/${action}`;
+  await matches("POST /chats/:id/messages/:messageId/stop", message("stop"));
+  await matches("POST /chats/:id/messages/:messageId/retry", message("retry"), {});
+  const proposal = { labels: ["Cut"], ops: [], baseRevision: 1, status: "open" as const };
+  const parts = [
+    { type: "text" as const, text: "I suggest a cut." },
+    {
+      ...{ type: "tool" as const, id: "a", name: "cut", title: "Cutting" },
+      status: "done" as const,
+    },
+  ];
+  const { db } = server.services.database;
+  const change = { status: "done" as const, proposal, parts };
+  await db.update(chatMessages).set(change).where(eq(chatMessages.id, answer.id));
+  await matches("POST /chats/:id/messages/:messageId/proposal", message("proposal"), {
+    accept: false,
+  });
+  await matches("GET /chats/:id", `/chats/${chat.id}`);
+  await matches("DELETE /chats/:id", `/chats/${chat.id}`);
   await server.services.assets.update(asset.id, { status: "ready" });
+  Object.assign(server.services.config, { FAL_KEY: "x", ELEVENLABS_API_KEY: "x" });
+  const wish = { kind: "image", prompt: "A cup", projectId: id };
+  await matches("GET /generate/models", "/generate/models");
+  await matches("POST /generate/estimate", "/generate/estimate", wish);
+  const made = await matches("POST /generate", "/generate", wish);
+  await matches("POST /generate/:assetId/vary", `/generate/${made.id}/vary`, { prompt: "Two" });
+  await server.services.assets.update(made.id, { status: "failed" });
+  await matches("POST /generate/:assetId/retry", `/generate/${made.id}/retry`);
+  await server.services.assets.update(asset.id, { hasAudio: true });
+  await matches("POST /generate/:assetId/transcript", `/generate/${asset.id}/transcript`, {});
   await matches("POST /shares", "/shares", { assetId: asset.id, title: "A" });
   const share = await matches("GET /shares", `/shares?assetId=${asset.id}`);
   await matches("DELETE /shares/:id", `/shares/${share.id}`);
@@ -116,17 +164,6 @@ test("real answers match what the reference says", async () => {
   await matches("DELETE /projects/:id", `/projects/${copy.id}`);
   await matches("GET /projects/removed", "/projects/removed");
   await matches("POST /projects/:id/restore", `/projects/${copy.id}/restore`);
-  Object.assign(server.services.config, { FAL_KEY: "test", ELEVENLABS_API_KEY: "test" });
-  await matches("GET /generate/models", "/generate/models");
-  const wish = { kind: "image", prompt: "A hill", projectId: id, params: { seed: 1 } };
-  await matches("POST /generate/estimate", "/generate/estimate", wish);
-  const picture = await matches("POST /generate", "/generate", wish);
-  await matches("GET /assets/:id", `/assets/${picture.id}`);
-  await matches("POST /generate/:assetId/vary", `/generate/${picture.id}/vary`, { prompt: "Sea" });
-  await server.services.assets.update(picture.id, { status: "failed", error: "No." });
-  await matches("POST /generate/:assetId/retry", `/generate/${picture.id}/retry`);
-  await server.services.assets.update(asset.id, { hasAudio: true });
-  await matches("POST /generate/:assetId/transcript", `/generate/${asset.id}/transcript`, {});
   const context = { ownerId: ana.userId, projectId: id, purpose: "chat", runId: run.id };
   await server.services.spending.reserve(context, {
     ...{ provider: "anthropic", model: "m", paidBy: "platform", maxUsd: 0.1 },
@@ -188,6 +225,7 @@ test("long lists continue from the last one, also when many share a moment", asy
   };
   await db.insert(revisions).values(each(501, (i) => ({ ...edit, revision: i + 1 })));
   await db.update(projects).set({ revision: 501 }).where(eq(projects.id, projectId));
+  const { id } = (await ana("POST", "/api/projects", { name: "Other" })).body;
   const all = async (path: string, next: (last: { id: string; revision: number }) => string) => {
     const seen = new Set<string | number>();
     for (let more = "", pages = 0; pages < 4; pages++) {
@@ -209,8 +247,21 @@ test("long lists continue from the last one, also when many share a moment", asy
     `/api/projects/${projectId}/changes?after=${first.at(-1).revision}`,
   );
   expect([first.length, rest.body.length]).toEqual([500, 1]);
-  // Someone else's id is not a place to continue from.
-  expect((await ana("GET", "/api/assets?before=ast_long1")).body).toEqual([]);
+  // Someone else's id is not a place to continue from, and neither is a revision that cannot be.
+  const history = `/api/projects/${projectId}/history?before=`;
+  const refused = [
+    await ana("GET", "/api/assets?before=ast_long1"),
+    await ana("GET", `/api/projects/${id}/jobs?before=tsk_long1`),
+    await ana("GET", `/api/runs?projectId=${id}&before=run_long1`),
+    await bea("GET", history),
+    await bea("GET", `${history}99999999999999`),
+    await bea("GET", `/api/projects/${projectId}/changes?after=99999999999999`),
+  ];
+  expect(refused.map((r) => r.status)).toEqual(refused.map(() => 400));
+  // The last one of a page can be gone by the time the next page is asked for.
+  expect(refused[0]!.body.error.message).toBe(
+    "The item in before no longer exists. Use the id of one you got earlier, or start again without before.",
+  );
 });
 
 test("a wrong address, a wrong method, and a body that is too large say so", async () => {

@@ -1,0 +1,242 @@
+import {
+  type AnimatableProp,
+  applyOps,
+  type CaptionWord,
+  type Clip,
+  type ClipOf,
+  clipEnd,
+  findClip,
+  frameMs,
+  isFree,
+  isSourced,
+  type Keyframe,
+  maxDurationMs,
+  Op,
+  OpError,
+  type OpInput,
+  type ProjectDoc,
+  type SourcedClip,
+  snapToFrame,
+  type Track,
+  type Transform,
+} from "@picassio/core";
+
+/** What the inspector's controls do to a project. Kept apart from the controls so it can be tested. */
+
+export type AnimatedClip = Extract<Clip, { transform: Transform }>;
+export const isAnimated = (clip: Clip): clip is AnimatedClip => "transform" in clip;
+
+/** Position inside the clip's own animation, kept within the clip. */
+export const animationTime = (clip: AnimatedClip, timeMs: number) =>
+  Math.round(clip.offsetMs + Math.min(Math.max(0, timeMs - clip.startMs), clip.durationMs));
+
+/** Close enough to the playhead to count as being on it. */
+const NEAR_MS = 20;
+export const keyframeAt = (keys: Keyframe[] | undefined, atMs: number) =>
+  keys?.find((k) => Math.abs(k.atMs - atMs) <= NEAR_MS);
+
+const withKeyframe = (keys: Keyframe[], atMs: number, value: number): Keyframe[] => {
+  const near = keyframeAt(keys, atMs);
+  const rest = keys.filter((k) => k !== near);
+  const key: Keyframe = near ? { ...near, value } : { atMs, value, ease: "inOut" };
+  return [...rest, key].sort((a, b) => a.atMs - b.atMs);
+};
+
+/** Changes values. A value that moves over time changes at the playhead only. */
+export function setValues(
+  clip: AnimatedClip,
+  values: Partial<Record<AnimatableProp, number>>,
+  timeMs: number,
+) {
+  const atMs = animationTime(clip, timeMs);
+  const transform: Record<string, unknown> = {};
+  const keyframes: Record<string, Keyframe[]> = {};
+  for (const [name, value] of Object.entries(values)) {
+    const keys = clip.transform.keyframes[name as AnimatableProp];
+    if (keys?.length) keyframes[name] = withKeyframe(keys, atMs, value);
+    else transform[name] = value;
+  }
+  return { transform: { ...transform, ...(Object.keys(keyframes).length && { keyframes }) } };
+}
+
+/** Adds a keyframe at the playhead, or removes the one that is there. */
+export function toggleKeyframe(
+  clip: AnimatedClip,
+  props: AnimatableProp[],
+  current: Record<string, number>,
+  timeMs: number,
+) {
+  const atMs = animationTime(clip, timeMs);
+  const all = clip.transform.keyframes;
+  const remove = props.some((p) => keyframeAt(all[p], atMs));
+  const keyframes: Record<string, Keyframe[]> = {};
+  const still: Record<string, number> = {};
+  for (const prop of props) {
+    const keys = all[prop] ?? [];
+    keyframes[prop] = remove
+      ? keys.filter((k) => k !== keyframeAt(keys, atMs))
+      : withKeyframe(keys, atMs, current[prop]!);
+    // Without keyframes the clip rests where it is now.
+    if (!keyframes[prop].length) still[prop] = current[prop]!;
+  }
+  return { transform: { ...still, keyframes } };
+}
+
+export const clearKeyframes = (props: AnimatableProp[], current: Record<string, number>) => ({
+  transform: {
+    ...Object.fromEntries(props.map((p) => [p, current[p]])),
+    keyframes: Object.fromEntries(props.map((p) => [p, []])),
+  },
+});
+
+/**
+ * How far an edit on this track moves what follows. Clips on other tracks belong to the main clips and
+ * go with them, except when a separate voice leads: a shorter picture must never cut the voice.
+ *
+ * shortcut: a copy of the timeline's rule; use the timeline's when it is on main.
+ */
+export function reach(doc: ProjectDoc, track: Track): "track" | "all" {
+  if (track.role !== "main") return "track";
+  const ownSound = new Set(track.clips.map((c) => (isSourced(c) ? c.assetId : "")));
+  const separateVoice = doc.tracks.some(
+    (t) => t.role === "voice" && t.clips.some((c) => isSourced(c) && !ownSound.has(c.assetId)),
+  );
+  return separateVoice ? "track" : "all";
+}
+
+/** Changes the end of a clip. On the main track what follows it moves along. */
+export function lengthOps(doc: ProjectDoc, clipId: string, durationMs: number): OpInput[] {
+  const found = findClip(doc, clipId);
+  if (!found) return [];
+  const { clip, track } = found;
+  const toMs = clip.startMs + durationMs;
+  const ripple = track.role === "main" ? reach(doc, track) : "none";
+  return [{ type: "clip.trim", clipId, edge: "end", toMs, ripple }];
+}
+
+/** Where a clip can start and how long it can be, given its file and its neighbours. */
+export function timingLimits(doc: ProjectDoc, clipId: string) {
+  const { clip, track } = findClip(doc, clipId)!;
+  const index = track.clips.indexOf(clip);
+  const before = track.clips[index - 1];
+  const nextMs = track.clips[index + 1]?.startMs ?? DAY_MS;
+  const file = maxDurationMs(clip, "assetId" in clip ? doc.assets[clip.assetId] : undefined);
+  const room = track.role === "main" ? DAY_MS : nextMs;
+  return {
+    firstStartMs: before ? clipEnd(before) : 0,
+    lastStartMs: nextMs - clip.durationMs,
+    longestMs: Math.min(file, room - clip.startMs),
+  };
+}
+const DAY_MS = 86_400_000;
+
+/**
+ * Plays the same part of the source faster or slower, so the clip gets shorter or longer and its
+ * keyframes stay on the same pictures. On the main track what follows moves along. Elsewhere clips
+ * only move when they would be in the way.
+ */
+export function speedOps(doc: ProjectDoc, clips: SourcedClip[], speed: number): OpInput[] {
+  const ops: OpInput[] = [];
+  let now = doc;
+  for (const { id } of [...clips].sort((a, b) => a.startMs - b.startMs)) {
+    const found = findClip(now, id);
+    // An earlier clip on the main track may have cut this one away.
+    if (!found || !isSourced(found.clip) || found.clip.speed === speed) continue;
+    const { clip, track } = found;
+    const frame = Math.ceil(frameMs(now.canvas));
+    const stretch = clip.speed / speed;
+    const durationMs = Math.max(frame, snapToFrame(clip.durationMs * stretch, now.canvas));
+    const room =
+      durationMs <= clip.durationMs || isFree(track, clip.startMs, durationMs, new Set([id]));
+    const ripple = track.role === "main" ? reach(now, track) : room ? "none" : "track";
+    const toMs = clip.startMs + durationMs;
+    const change: OpInput = {
+      type: "clip.update",
+      clipId: id,
+      patch: { speed, ...(isAnimated(clip) && stretched(clip, stretch)) },
+    };
+    const resize: OpInput = { type: "clip.trim", clipId: id, edge: "end", toMs, ripple };
+    // Slower first shows less of the source, faster first needs less time: either way it fits.
+    const step = durationMs > clip.durationMs ? [change, resize] : [resize, change];
+    ops.push(...step);
+    try {
+      now = applyOps(
+        now,
+        step.map((op) => Op.parse(op)),
+      );
+    } catch (error) {
+      // Not possible: saving it says why.
+      if (error instanceof OpError) return ops;
+      throw error;
+    }
+  }
+  return ops;
+}
+
+function stretched(clip: AnimatedClip, by: number) {
+  const keyframes = Object.fromEntries(
+    Object.entries(clip.transform.keyframes).map(([prop, keys]) => [
+      prop,
+      keys.map((k) => ({ ...k, atMs: Math.round(k.atMs * by) })),
+    ]),
+  );
+  return { offsetMs: Math.round(clip.offsetMs * by), transform: { keyframes } };
+}
+
+export const MOST_WORDS = 60;
+const MOST_LETTERS = 80;
+
+/** What to say when these words do not fit in one caption. */
+export function cueProblem(text: string): string | null {
+  const words = text.trim().split(/\s+/);
+  if (words.length > MOST_WORDS) {
+    return `One caption can hold ${MOST_WORDS} words. This has ${words.length}, so shorten it.`;
+  }
+  const long = words.find((word) => word.length > MOST_LETTERS);
+  return long
+    ? `"${long.slice(0, 20)}..." is too long for one word. Add a space, or use at most ${MOST_LETTERS} letters.`
+    : null;
+}
+
+/**
+ * New words for a caption. Words that did not change keep their times; new ones share the time of
+ * the words they replace, longer words getting more of it.
+ */
+export function rewordCue(clip: ClipOf<"caption">, text: string): CaptionWord[] {
+  const old = clip.words;
+  const next = text.trim().split(/\s+/);
+  let head = 0;
+  while (head < old.length && head < next.length && old[head]!.text === next[head]) head++;
+  let tail = 0;
+  while (
+    tail < Math.min(old.length, next.length) - head &&
+    old[old.length - 1 - tail]!.text === next[next.length - 1 - tail]
+  )
+    tail++;
+  const replaced = old.slice(head, old.length - tail);
+  const fresh = next.slice(head, next.length - tail);
+  const before = old.slice(0, head);
+  const after = old.slice(old.length - tail);
+  if (fresh.length === replaced.length)
+    return [...before, ...replaced.map((w, i) => ({ ...w, text: fresh[i]! })), ...after];
+
+  // Words added between two others take the time of the word before them, or of the one after.
+  if (!replaced.length && fresh.length) {
+    const neighbour = before.pop() ?? after.shift();
+    if (neighbour) {
+      replaced.push(neighbour);
+      if (neighbour === old[head - 1]) fresh.unshift(neighbour.text);
+      else fresh.push(neighbour.text);
+    }
+  }
+  const startMs = replaced[0]?.startMs ?? 0;
+  const span = (replaced.at(-1)?.endMs ?? clip.durationMs) - startMs;
+  const letters = fresh.reduce((sum, word) => sum + word.length, 0);
+  let passed = 0;
+  const spread = fresh.map((word) => {
+    const from = startMs + Math.round((span * passed) / letters);
+    passed += word.length;
+    return { text: word, startMs: from, endMs: startMs + Math.round((span * passed) / letters) };
+  });
+  return [...before, ...spread, ...after];
+}

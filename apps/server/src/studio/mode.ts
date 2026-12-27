@@ -1,0 +1,78 @@
+import type { Ai } from "../ai/ai.ts";
+import { LANGUAGE_MODELS } from "../ai/catalog.ts";
+import { AppError } from "../errors.ts";
+import { estimateScenes, type StudioRequest } from "./plan.ts";
+
+/** How a run is made. Only this differs between one model and a team: the steps are the same. */
+export interface Setup {
+  mode: "single" | "team";
+  /** Shown to the person. */
+  reason: string;
+  /** Writes the plan and the script. */
+  lead: string;
+  /** Fills in the pictures of each scene. */
+  scenes: string;
+  /** Looks at the finished video. Null: nobody does. */
+  reviewer: string | null;
+  /** Most scenes given to one call. */
+  scenesPerCall: number;
+  /** Each call sees what earlier ones made, so they cannot run side by side. */
+  inOrder: boolean;
+}
+
+const byTier = (tier: "strong" | "balanced" | "fast") =>
+  LANGUAGE_MODELS.find((m) => m.tier === tier)!.id;
+
+/**
+ * Up to this many scenes, about a minute, a team saves little time, and a judge preferred one strong model.
+ * Beyond it a team costs half as much: see `docs/benchmarks/swarm-evaluation.md`.
+ */
+const FEW_SCENES = 8;
+
+export function chooseSetup(request: StudioRequest, ai: Pick<Ai, "info">): Setup {
+  const scenes = estimateScenes(request.durationMs);
+  const lead = request.models.lead ?? byTier("strong");
+  const tier = ai.info(lead).tier;
+  const [mode, reason] = pick(request.mode, scenes, tier);
+  const team = mode === "team";
+  const setup: Setup = {
+    mode,
+    reason,
+    lead,
+    scenes: request.models.scenes ?? (team ? byTier("fast") : lead),
+    reviewer:
+      request.models.reviewer === undefined
+        ? team
+          ? byTier("balanced")
+          : null
+        : request.models.reviewer,
+    scenesPerCall: team ? 3 : 12,
+    inOrder: !team,
+  };
+  for (const model of [setup.scenes, setup.reviewer]) if (model) ai.info(model);
+  if (request.media !== "none" && request.budgetUsd < 0.5)
+    throw new AppError(
+      422,
+      "budget_too_low",
+      "Pictures and clips need a budget of at least $0.50.",
+    );
+  return setup;
+}
+
+function pick(
+  asked: StudioRequest["mode"],
+  scenes: number,
+  tier: "strong" | "balanced" | "fast",
+): [Setup["mode"], string] {
+  if (asked !== "auto") return [asked, "You chose this."];
+  if (scenes <= FEW_SCENES)
+    return [
+      "single",
+      `About ${scenes} scenes: for a video this short, one model does as well as a team.`,
+    ];
+  if (tier === "fast") return ["single", "A team needs a strong model to lead it."];
+  return [
+    "team",
+    `About ${scenes} scenes: a strong model writes, and small ones draw side by side.`,
+  ];
+}

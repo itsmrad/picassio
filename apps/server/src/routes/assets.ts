@@ -8,7 +8,7 @@ import { requireScope } from "../access/scope.ts";
 import { MAX_PART_BYTES } from "../assets/service.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { Services } from "../services.ts";
-import { shownAsset, shownAssetDetails } from "../shown.ts";
+import { shownAsset } from "../shown.ts";
 import type { AppEnv } from "./context.ts";
 import { sendFile } from "./send-file.ts";
 import { before, valid } from "./valid.ts";
@@ -60,11 +60,16 @@ export const assetRoutes = ({ assets, projects, storage }: Services) =>
       },
     )
     .get("/:id", requireScope("read", { param: "id" }), async (c) => {
-      return c.json(shownAssetDetails(await assets.get(c.req.param("id"), c.get("userId"))));
+      const asset = await assets.get(c.req.param("id"), c.get("userId"));
+      return c.json({ ...shownAsset(asset), transcript: asset.transcript });
     })
     .get("/:id/upload", requireScope("read", { param: "id" }), async (c) => {
       const asset = await assets.get(c.req.param("id"), c.get("userId"));
       return c.json({ received: await assets.received(asset), partBytes: MAX_PART_BYTES });
+    })
+    .get("/:id/upload/hashes", requireScope("read", { param: "id" }), async (c) => {
+      const asset = await assets.get(c.req.param("id"), c.get("userId"));
+      return c.json({ ...(await assets.receivedHashes(asset)), partBytes: MAX_PART_BYTES });
     })
     .put(
       "/:id/upload",
@@ -120,7 +125,7 @@ export const assetRoutes = ({ assets, projects, storage }: Services) =>
       const file = c.req.param("file");
       if (file !== "original" && !Object.hasOwn(DERIVED_TYPES, file)) throw notFound("File");
       const name = file as "original" | keyof typeof DERIVED_TYPES;
-      const asset = await assets.get(c.req.param("id"), c.get("userId"));
+      const asset = await assets.getKept(c.req.param("id"), c.get("userId"));
       const key = assets.fileKey(asset, name);
       const size = await storage.size(key);
       if (size === null) throw notFound("File");
