@@ -4,7 +4,7 @@ import { mkdir, open, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { type AssetKind, type AssetRef, newId } from "@picassio/core";
+import { type AssetKind, type AssetRef, findSound, newId, type Sound } from "@picassio/core";
 import { and, desc, eq, ilike, inArray, isNull, lt, not, sql } from "drizzle-orm";
 import { type Database, type Db, lockOwner, type Tx } from "../db/client.ts";
 import { olderThan, PAGE } from "../db/page.ts";
@@ -43,6 +43,14 @@ const TYPES: Record<string, AssetKind> = {
 export const ACCEPTED_TYPES = Object.keys(TYPES);
 export const MAX_PART_BYTES = 16 * 1024 * 1024;
 const ABANDONED_MS = 3 * 24 * 3600_000;
+
+export const SOUND_MIME = "audio/webm";
+/** Where the storage keeps a sound of the library. */
+export const soundFiles = ({ id }: Sound) => ({
+  original: `library/${id}.webm`,
+  proxy: `library/${id}.webm`,
+  peaks: `library/${id}.peaks`,
+});
 
 export class Assets {
   private readonly database: Database;
@@ -168,6 +176,29 @@ export class Assets {
       .values({ id: newId("ast"), ...values })
       .returning();
     await this.announce(asset!, tx);
+    return asset!;
+  }
+
+  /**
+   * Gives a project a sound from the library, ready to use. It takes none of the owner's storage,
+   * and asking again returns the same asset.
+   */
+  async addSound(ownerId: string, soundId: string, projectId: string | null = null) {
+    const sound = findSound(soundId);
+    if (!sound) throw notFound("Sound");
+    const { name, group, durationMs } = sound;
+    const key = createHash("sha256").update(`${ownerId}/${projectId}/${soundId}`).digest("hex");
+    const [asset] = await this.db
+      .insert(assets)
+      .values({
+        ...{ id: `ast_${key.slice(0, 24)}`, ownerId, projectId, name, durationMs },
+        ...{ kind: "audio", status: "ready", source: "stock", mime: SOUND_MIME, hasAudio: true },
+        files: soundFiles(sound),
+        tags: [group],
+      })
+      .onConflictDoUpdate({ target: assets.id, set: { deletedAt: null } })
+      .returning();
+    await this.announce(asset!);
     return asset!;
   }
 

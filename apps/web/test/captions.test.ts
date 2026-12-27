@@ -18,6 +18,7 @@ import { readSubtitles, writeSrt } from "../src/dock/subtitles.ts";
 import {
   captionTrack,
   cutOps,
+  follow,
   joinOps,
   rewordOps,
   shownWords,
@@ -175,4 +176,52 @@ test("locked captions are never made a second time", () => {
   const { track, ops } = captionTrack(locked);
   expect([track.id, ops]).toEqual([trackId, []]);
   expect(() => run(locked, [{ type: "captions.set", trackId, clips: [] }])).toThrow("locked");
+});
+
+test("a chosen word is found again after its caption is split, joined, cut, or corrected", () => {
+  const { doc, trackId } = talk();
+  const read = (doc: ProjectDoc) => {
+    const words = shown(doc, trackId);
+    return { words, names: wordNames(doc, words) };
+  };
+  const before = read(doc);
+  const goes = before.words[2]!;
+  const split = run(doc, splitOps(doc, goes)!);
+  expect(follow(before, read(split), 2)).toBe(2);
+  const joined = run(split, joinOps(split, read(split).words[2]!)!);
+  expect(follow(read(split), read(joined), 2)).toBe(2);
+  const cut = run(doc, cutOps([rangeOfWords(before.words, [before.words[1]!])]));
+  expect(follow(before, read(cut), 2)).toBe(1);
+  expect(follow(before, read(cut), 1)).toBeNull();
+  const respelled = run(doc, rewordOps(doc, goes, "runs"));
+  expect(follow(before, read(respelled), 2)).toBe(2);
+});
+
+test("captions are not joined when one could not hold all the words", () => {
+  const { doc, trackId } = talk();
+  const cue = (id: string, startMs: number, count: number) =>
+    CaptionClip.parse({
+      type: "caption",
+      id,
+      startMs,
+      durationMs: 1000,
+      words: Array.from({ length: count }, (_, i) => ({ text: "so", startMs: i, endMs: i + 1 })),
+    });
+  const joins = (count: number) => {
+    const clips = [cue("one", 0, 40), cue("two", 1000, count)];
+    const full = run(doc, [{ type: "captions.set", trackId, clips }]);
+    const ops = joinOps(full, captionWords(full, trackId)[40]!);
+    return ops && run(full, ops).tracks.find((t) => t.id === trackId)!.clips.length;
+  };
+  expect(joins(20)).toBe(1);
+  expect(joins(21)).toBeNull();
+});
+
+test("key words stay key words when captions are grouped again", () => {
+  const { doc, trackId } = talk();
+  const words = captionWords(doc, trackId).map((w, i) => ({ ...w, emphasis: i === 3 }));
+  const clips = captionCues(words, 2);
+  const again = run(doc, [{ type: "captions.set", trackId, clips }]);
+  const key = captionWords(again, trackId).filter((w) => w.emphasis);
+  expect(textOf(key)).toBe("in");
 });

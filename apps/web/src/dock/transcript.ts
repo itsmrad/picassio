@@ -10,7 +10,7 @@ import {
   type SpokenWord,
   Track,
 } from "@picassio/core";
-import { rewordCue } from "./clip-edits.ts";
+import { MOST_WORDS, rewordCue } from "./clip-edits.ts";
 
 /** The text to read and edit: captions, with their corrected spelling, and what no caption shows. */
 export function shownWords(spoken: SpokenWord[], captions: SpokenWord[]): SpokenWord[] {
@@ -73,6 +73,25 @@ export function wordNames(doc: ProjectDoc, words: SpokenWord[]): string[] {
   return words.map((w) => `${w.clipId} ${w.startMs - (starts.get(w.clipId) ?? 0)} ${w.text}`);
 }
 
+interface NamedWords {
+  words: SpokenWord[];
+  names: string[];
+}
+
+/** Where a word is after an edit, also when its clip was split, joined, or cut. null: it is gone. */
+export function follow(before: NamedWords, after: NamedWords, at: number): number | null {
+  const named = after.names.indexOf(before.names[at]!);
+  if (named >= 0) return named;
+  // It keeps its place counted from the start or from the end, if all words on that side stayed.
+  const longer = after.words.length - before.words.length;
+  const stayed = (from: number, to: number, by: number) =>
+    before.words.slice(from, to).every((w, i) => after.words[from + i + by]?.text === w.text);
+  if (stayed(0, at + 1, 0)) return at;
+  if (at + longer >= 0 && stayed(at, before.words.length, longer)) return at + longer;
+  const respelled = !longer && stayed(0, at, 0) && stayed(at + 1, before.words.length, 0);
+  return respelled ? at : null;
+}
+
 /** The caption a word is in, and its place there. */
 function inCue(doc: ProjectDoc, word: SpokenWord) {
   const found = findClip(doc, word.clipId);
@@ -103,13 +122,14 @@ export function splitOps(doc: ProjectDoc, word: SpokenWord): OpInput[] | null {
   return [{ type: "clip.split", clipId: clip.id, atMs: word.startMs, newClipId: newId("clip") }];
 }
 
-/** Joins the caption that starts at this word to the one before it. null when there is none. */
+/** Joins the caption that starts at this word to the one before it. null when there is none, or no room. */
 export function joinOps(doc: ProjectDoc, word: SpokenWord): OpInput[] | null {
   const found = inCue(doc, word);
   if (!found || found.at) return null;
   const { clip, track } = found;
   const before = track.clips[track.clips.indexOf(clip) - 1];
   if (before?.type !== "caption") return null;
+  if (before.words.length + clip.words.length > MOST_WORDS) return null;
   const later = clip.startMs - before.startMs;
   const words = [
     ...before.words,

@@ -1,4 +1,4 @@
-import { type Clip, type ClipType, findClip, type Track } from "@picassio/core";
+import { type Clip, type ClipType, findClip, isSourced, type Track } from "@picassio/core";
 import { useEditor } from "../editor/store.ts";
 import { Input } from "../ui/input.tsx";
 import { CaptionSections } from "./caption-sections.tsx";
@@ -55,7 +55,11 @@ export function Inspector() {
 
   return (
     <div key={key} ref={toTop} className="pb-4">
-      <Heading clips={clips} track={shared(found, (f) => f.track)} />
+      <Heading
+        clips={clips}
+        track={shared(found, (f) => f.track)}
+        alike={!!(framed || captions || all(clips, isSourced))}
+      />
       {locked && (
         <p className="px-4 pb-3 text-sm text-warn">
           {locked.name} is locked. Unlock it in the timeline to make changes.
@@ -77,13 +81,26 @@ export function Inspector() {
   );
 }
 
-function Heading({ clips, track }: { clips: Clip[]; track: Track | null }) {
+function Heading({
+  clips,
+  track,
+  alike,
+}: {
+  clips: Clip[];
+  track: Track | null;
+  /** Whether there is anything below that changes all of them. */
+  alike: boolean;
+}) {
   const [only] = clips;
   if (clips.length > 1 || !only) {
     return (
       <div className="px-4 pt-1.5 pb-2.5">
         <h2 className="font-semibold">{clips.length} clips</h2>
-        <p className="text-sm text-text-3">Changes apply to all of them.</p>
+        <p className="text-sm text-text-3">
+          {alike
+            ? "Changes apply to all of them."
+            : "These kinds have no settings in common. Select clips of one kind."}
+        </p>
       </div>
     );
   }

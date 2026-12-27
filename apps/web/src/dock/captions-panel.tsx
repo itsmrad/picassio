@@ -72,6 +72,15 @@ export function CaptionsPanel() {
     return ops && (() => commit(label, ops));
   };
 
+  /** Cuts the video. Locked captions would stay behind and no longer fit what is said. */
+  const cut = (label: string, ops: ReturnType<typeof cutOps>) => {
+    if (track?.locked && cues.length) {
+      say(`${track.name} is locked. Unlock it in the timeline, then cut.`, "error");
+      return false;
+    }
+    return commit(label, ops);
+  };
+
   const setCaptions = (label: string, clips: ClipOf<"caption">[]) => {
     const { track, ops } = captionTrack(doc);
     commit(label, [...ops, { type: "captions.set", trackId: track.id, clips }]);
@@ -120,7 +129,7 @@ export function CaptionsPanel() {
         words={spoken}
         onBack={() => setView("words")}
         onCut={(ops, count) => {
-          if (commit(`Cut ${count === 1 ? "1 part" : `${count} parts`}`, ops)) setView("words");
+          if (cut(`Cut ${count === 1 ? "1 part" : `${count} parts`}`, ops)) setView("words");
         }}
       />
     );
@@ -179,7 +188,7 @@ export function CaptionsPanel() {
       </div>
       {track?.locked && cues.length > 0 && (
         <p className="px-4 pb-2 text-sm text-warn">
-          {track.name} is locked. Unlock it in the timeline to change captions.
+          {track.name} is locked. Unlock it in the timeline to change captions or cut words.
         </p>
       )}
       {track && <MissingLetters doc={doc} clipIds={cues.map((c) => c.id)} className="px-4 pb-2" />}
@@ -220,7 +229,7 @@ export function CaptionsPanel() {
               }}
               onCut={(range, chosen) => {
                 const text = chosen.map((w: SpokenWord) => w.text).join(" ");
-                commit(`Cut "${text.slice(0, 40)}"`, cutOps([range]));
+                cut(`Cut "${text.slice(0, 40)}"`, cutOps([range]));
               }}
             />
           ) : (
