@@ -224,7 +224,13 @@ test("a stream without a final count is charged for its prompt and the longest a
         streamText({ ...ask, model, abortSignal: signal, onError: () => {} }).consumeStream(),
     );
     expect(rows).toHaveLength(1);
-    return rows[0]!;
+    // A stream that is stopped ends for its reader before its cost is written down.
+    return vi.waitFor(async () => {
+      const { db } = server.services.database;
+      const [row] = await db.select().from(usage).where(eq(usage.runId, runId));
+      expect(row!.status).not.toBe("sent");
+      return row!;
+    });
   };
   const stop = new AbortController();
   const known = [
