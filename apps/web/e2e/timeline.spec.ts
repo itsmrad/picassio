@@ -270,7 +270,7 @@ test("a drag goes on from what someone else changed meanwhile", async ({ project
     {
       before: async () => {
         await elsewhere([{ type: "clip.remove", clipIds: ["c"] }]);
-        await expect(page.getByText("so the drag stopped")).toBeVisible();
+        await expect(page.getByText(/^This changed .* so the drag stopped\.$/)).toBeVisible();
       },
     },
   );
