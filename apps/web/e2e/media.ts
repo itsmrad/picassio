@@ -60,3 +60,14 @@ export function makeSound(name: string, seconds: number, hertz: number) {
 
 export const makeImage = (name: string) =>
   ffmpeg(["-f", "lavfi", "-i", "mandelbrot=s=1280x720", "-frames:v", "1", join(DIR, name)]);
+
+/** One frame of a video file as a PNG. The first is 0. */
+export async function frameOf(path: string, number: number): Promise<Buffer> {
+  const pick = `select=eq(n\\,${number}),scale=in_color_matrix=bt709:out_range=pc,format=rgb24`;
+  const args = ["-v", "error", "-i", path, "-vf", pick, "-frames:v", "1"];
+  const { stdout } = await run(program, [...args, "-c:v", "png", "-f", "image2pipe", "-"], {
+    encoding: "buffer",
+    maxBuffer: 1 << 28,
+  });
+  return stdout;
+}
