@@ -329,7 +329,7 @@ test("thousands of jobs from one person do not slow down the next person's", asy
   const bob = await server.signUp("bea");
   const other = await enqueue("crowded", { ownerId: bob.userId });
   const claim = () =>
-    (queue as unknown as { claim(waits: boolean): Promise<Job | null> }).claim(true);
+    (queue as unknown as { claim(takes: () => boolean): Promise<Job | null> }).claim(() => true);
   const started = Date.now();
   expect((await claim())?.id).toBe(other.id);
   expect(await claim()).toBeNull();
