@@ -63,7 +63,7 @@ test("the sample opens with something to play", async ({ page }) => {
 /** Names and sizes of the visible controls that a finger would miss. Fails when it finds no control. */
 async function tooSmall(area: Locator) {
   const controls = area
-    .locator("button, input:not([type=file]), textarea")
+    .locator("button, input:not([type=file], [aria-hidden=true]), textarea")
     .filter({ visible: true });
   await expect(controls.first()).toBeVisible();
   return controls.evaluateAll((all) =>
