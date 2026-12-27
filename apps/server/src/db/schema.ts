@@ -188,6 +188,7 @@ export const webhooks = pgTable(
     ownerId,
     url: text("url").notNull(),
     events: jsonb("events").$type<WebhookEvent[]>().notNull(),
+    paused: boolean("paused").notNull().default(false),
     lastSentAt: time("last_sent_at"),
     /** Why the last attempt failed, or null if it worked. */
     lastError: text("last_error"),
@@ -313,6 +314,12 @@ export const jobs = pgTable(
     uniqueIndex("jobs_idempotency").on(t.ownerId, t.idempotencyKey),
   ],
 );
+
+/** Processes that run jobs, so that a web server can tell whether any is alive. */
+export const workers = pgTable("workers", {
+  id: text("id").primaryKey(),
+  seenAt: time("seen_at").notNull(),
+});
 
 /** `review` waits for the person. `paused` stopped at a spending limit. Both can continue. */
 export type RunStatus = "active" | "review" | "paused" | "succeeded" | "failed" | "cancelled";

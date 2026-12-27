@@ -22,6 +22,8 @@ export const NewWebhook = z.object({
   events: z.array(WebhookEvent).min(1),
 });
 
+export const WebhookChange = z.object({ paused: z.boolean() });
+
 const MAX_WEBHOOKS = 10;
 const ANSWER_WITHIN_MS = 10_000;
 const AT_ONCE = 4;
@@ -107,6 +109,52 @@ export class Webhooks {
       .orderBy(desc(webhooks.createdAt));
   }
 
+  /** While paused, nothing new is queued. A test, or a message sent again by hand, still goes. */
+  async update(webhookId: string, ownerId: string, change: z.infer<typeof WebhookChange>) {
+    const [row] = await this.db
+      .update(webhooks)
+      .set(change)
+      .where(owned(webhookId, ownerId))
+      .returning();
+    if (!row) throw notFound("Webhook");
+    return row;
+  }
+
+  private async get(webhookId: string, ownerId: string) {
+    const [row] = await this.db.select().from(webhooks).where(owned(webhookId, ownerId));
+    if (!row) throw notFound("Webhook");
+    return row;
+  }
+
+  /** The last 20 messages, newest first. */
+  async deliveries(webhookId: string, ownerId: string) {
+    await this.get(webhookId, ownerId);
+    const rows = await this.db
+      .select()
+      .from(jobs)
+      .where(sentTo(webhookId, ownerId))
+      .orderBy(desc(jobs.createdAt), desc(jobs.id))
+      .limit(20);
+    return rows.map(({ id, status, payload, error, createdAt, finishedAt }) => ({
+      id,
+      event: JSON.parse(payload.body as string).type as WebhookEvent | "test",
+      status: status === "succeeded" ? "sent" : finishedAt ? "failed" : "waiting",
+      error: status === "succeeded" ? null : error,
+      createdAt,
+      finishedAt,
+    }));
+  }
+
+  async retry(webhookId: string, deliveryId: string, ownerId: string) {
+    await this.get(webhookId, ownerId);
+    const [row] = await this.db
+      .select({ id: jobs.id })
+      .from(jobs)
+      .where(and(eq(jobs.id, deliveryId), sentTo(webhookId, ownerId)));
+    if (!row) throw notFound("Message");
+    await this.sending.retry(deliveryId, ownerId);
+  }
+
   async remove(webhookId: string, ownerId: string) {
     const [row] = await this.db.delete(webhooks).where(owned(webhookId, ownerId)).returning();
     if (!row) throw notFound("Webhook");
@@ -117,8 +165,7 @@ export class Webhooks {
    * of a test holds the one before it, so asking again while it waits does not send another.
    */
   async test(webhookId: string, ownerId: string) {
-    const [row] = await this.db.select().from(webhooks).where(owned(webhookId, ownerId));
-    if (!row) throw notFound("Webhook");
+    const row = await this.get(webhookId, ownerId);
     const [last] = await this.db
       .select({ id: jobs.id })
       .from(jobs)
@@ -143,7 +190,8 @@ export class Webhooks {
     tx?: Tx,
   ): Promise<void> {
     for (const webhook of await this.list(ownerId, tx)) {
-      if (webhook.events.includes(event)) await this.queue(webhook, event, eventId, data, tx);
+      if (webhook.events.includes(event) && !webhook.paused)
+        await this.queue(webhook, event, eventId, data, tx);
     }
   }
 
@@ -234,3 +282,10 @@ export class Webhooks {
 
 const owned = (webhookId: string, ownerId: string) =>
   and(eq(webhooks.id, webhookId), eq(webhooks.ownerId, ownerId));
+
+const sentTo = (webhookId: string, ownerId: string) =>
+  and(
+    eq(jobs.ownerId, ownerId),
+    eq(jobs.type, "webhook.send"),
+    like(jobs.idempotencyKey, `${webhookId}:%`),
+  );

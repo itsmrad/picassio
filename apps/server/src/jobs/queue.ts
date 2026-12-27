@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { newId } from "@picassio/core";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, lt, sql } from "drizzle-orm";
 import type { Logger } from "pino";
 import { actAs, currentKeyId } from "../access/current.ts";
 import type { Database, Db, Tx } from "../db/client.ts";
 import { olderThan, PAGE } from "../db/page.ts";
-import { jobs } from "../db/schema.ts";
+import { jobs, workers } from "../db/schema.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { Events } from "../events.ts";
 
@@ -42,6 +42,7 @@ export class PermanentError extends Error {
 }
 
 const LEASE_MS = 30_000;
+const ALIVE_MS = 20_000;
 const POLL_MS = 1000;
 const MAX_WAITING_JOBS = 16;
 const CHANNEL = "picassio_jobs";
@@ -55,6 +56,7 @@ export class Jobs {
   private readonly running = new Map<string, AbortController>();
   private readonly workerId = randomUUID();
   private closing = false;
+  private alive: NodeJS.Timeout | undefined;
   private readonly idle = new Set<() => void>();
   /** Counts wake-ups, so that one arriving while a lane looks for work is not lost. */
   private wakes = 0;
@@ -184,16 +186,32 @@ export class Jobs {
       if (message.startsWith("cancel:")) this.running.get(message.slice(7))?.abort("cancelled");
       else this.wakeAll();
     });
+    await this.sayAlive();
+    this.alive = setInterval(
+      () => this.sayAlive().catch((err) => this.log.warn({ err }, "could not say alive")),
+      ALIVE_MS,
+    );
     void this.lane(false, concurrency);
     void this.lane(true, MAX_WAITING_JOBS);
   }
 
+  private async sayAlive() {
+    const seenAt = new Date();
+    await this.db
+      .insert(workers)
+      .values({ id: this.workerId, seenAt })
+      .onConflictDoUpdate({ target: workers.id, set: { seenAt } });
+    await this.db.delete(workers).where(lt(workers.seenAt, new Date(Date.now() - 3600_000)));
+  }
+
   async stop() {
+    clearInterval(this.alive);
     this.closing = true;
     this.wakeAll();
     for (const controller of this.running.values()) controller.abort("shutdown");
     const deadline = Date.now() + 10_000;
     while (this.running.size && Date.now() < deadline) await sleep(50);
+    if (this.alive) await this.db.delete(workers).where(eq(workers.id, this.workerId));
   }
 
   /** Takes jobs of one sort and runs up to `limit` of them at a time. */
