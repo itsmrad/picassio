@@ -1,0 +1,59 @@
+import { z } from "zod";
+import { findWords, phrases } from "../speech.ts";
+import { span, Time } from "../time.ts";
+import { projectView, transcriptView } from "../view.ts";
+import { defineTool } from "./tool.ts";
+
+const part = { from: Time.optional(), to: Time.optional() };
+
+export const readProject = defineTool({
+  name: "read_project",
+  title: "Looking at the timeline",
+  description:
+    "The project as it is now: tracks, clips with their short names and times, sound, markers, and files that can be added. You get this at the start of each message, so call it only after edits or to see one time range.",
+  input: z.object(part),
+  does: "read",
+  async run(session, { from, to }) {
+    await session.reload();
+    return {
+      text: projectView(
+        session,
+        from === undefined ? undefined : session.at(from),
+        to === undefined ? undefined : session.at(to),
+      ),
+    };
+  },
+});
+
+export const readTranscript = defineTool({
+  name: "read_transcript",
+  title: "Reading what is said",
+  description:
+    "What is said on the timeline, with times. Give from and to for one part, or find to look up where words are said.",
+  input: z.object({ ...part, find: z.string().max(200).optional() }),
+  does: "read",
+  async run(session, { from, to, find }) {
+    if (!find) {
+      return {
+        text: transcriptView(
+          session,
+          from === undefined ? undefined : session.at(from),
+          to === undefined ? undefined : session.at(to),
+        ),
+      };
+    }
+    const words = session.needWords();
+    const matches = findWords(words, find).slice(0, 30);
+    if (!matches.length) return { text: `Nobody says "${find}" in this video.` };
+    const lines = phrases(words);
+    return {
+      text: matches
+        .map((m) => {
+          const [first, last] = [m[0]!, m.at(-1)!];
+          const line = lines.find((l) => l.words.includes(first));
+          return `[${span(first.startMs, last.endMs)}] in: ${line?.text ?? ""}`;
+        })
+        .join("\n"),
+    };
+  },
+});

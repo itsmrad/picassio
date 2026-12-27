@@ -1,0 +1,234 @@
+import {
+  applyOps,
+  isSourced,
+  type Op,
+  OpError,
+  type ProjectDoc,
+  projectDurationMs,
+} from "@picassio/core";
+import type { Asset } from "../assets/service.ts";
+import { AppError } from "../errors.ts";
+import type { Services } from "../services.ts";
+import { clipRefs, Refs } from "./refs.ts";
+import { type SpokenWord, spokenWords, type Transcripts } from "./speech.ts";
+import { sec, type Time, toMs } from "./time.ts";
+
+export interface SessionOptions {
+  ownerId: string;
+  projectId: string;
+  /** Edits with the same group are undone together. */
+  groupId: string;
+  /** Put before each entry in the history, for programs that connect from outside. */
+  actor?: string;
+  /** Name of the automatic version saved before the first edit. */
+  versionName: string;
+  /** Collect the edits for review instead of making them. */
+  propose?: boolean;
+}
+
+/**
+ * One helper's hold on a project: what it last saw, and the edits it makes. It builds edits from
+ * the copy it holds, and the server refuses them if a person has changed the same things since.
+ */
+export class EditSession {
+  doc!: ProjectDoc;
+  revision = 0;
+  name = "";
+  /** The owner's files that this project can use, newest first. */
+  library: Asset[] = [];
+  readonly options: SessionOptions;
+  readonly services: Services;
+  /** Edits waiting for review. Only filled when proposing. */
+  proposed: Op[] = [];
+  proposedLabels: string[] = [];
+  private transcripts: Transcripts = new Map();
+  private edited = false;
+  private queue: Promise<unknown> = Promise.resolve();
+
+  private constructor(services: Services, options: SessionOptions) {
+    this.services = services;
+    this.options = options;
+  }
+
+  static async open(services: Services, options: SessionOptions) {
+    const session = new EditSession(services, options);
+    await session.reload();
+    return session;
+  }
+
+  /** Reads the newest state. A proposal in progress keeps building on its own draft. */
+  async reload() {
+    const { projects, assets } = this.services;
+    const { projectId, ownerId, propose } = this.options;
+    const project = await projects.get(projectId, ownerId);
+    if (!propose || !this.proposed.length) {
+      this.doc = project.doc;
+      this.revision = project.revision;
+    }
+    this.name = project.name;
+    const [added, used] = await Promise.all([
+      assets.list(ownerId, { projectId }),
+      assets.getMany(Object.keys(this.doc.assets), ownerId),
+    ]);
+    const byId = new Map([...added, ...used].map((a) => [a.id, a]));
+    this.library = [...byId.values()];
+    this.transcripts = new Map(
+      this.library.flatMap((a) => (a.transcript ? [[a.id, a.transcript.words]] : [])),
+    );
+  }
+
+  /** Tools may be called at the same time, but each must see what the one before it did. */
+  inTurn<T>(work: () => Promise<T>): Promise<T> {
+    const result = this.queue.then(work);
+    this.queue = result.catch(() => {});
+    return result;
+  }
+
+  get durationMs() {
+    return projectDurationMs(this.doc);
+  }
+  get clips() {
+    return clipRefs(this.doc);
+  }
+  get tracks() {
+    return new Refs(
+      "track",
+      this.doc.tracks.map((t) => t.id),
+    );
+  }
+  get assets() {
+    return new Refs(
+      "file",
+      this.library.map((a) => a.id),
+      this.library.map((a) => [a.id, a.name]),
+    );
+  }
+
+  clip(ref: string) {
+    const id = this.clips.find(ref);
+    for (const track of this.doc.tracks) {
+      const clip = track.clips.find((c) => c.id === id);
+      if (clip) return { clip, track };
+    }
+    throw new AppError(404, "not_found", `No clip "${ref}".`);
+  }
+
+  track(ref: string) {
+    // People and models also use the name shown in the editor, or what the track is for.
+    const named = this.doc.tracks.filter(
+      (t) => t.role === ref.toLowerCase() || t.name.toLowerCase() === ref.toLowerCase(),
+    );
+    const id = named.length === 1 ? named[0]!.id : this.tracks.find(ref);
+    return this.doc.tracks.find((t) => t.id === id)!;
+  }
+
+  /** Words on the timeline as it is now. */
+  words(): SpokenWord[] {
+    return spokenWords(this.doc, this.transcripts);
+  }
+
+  /** Like `words`, but says why there are none. */
+  needWords(): SpokenWord[] {
+    const words = this.words();
+    if (words.length) return words;
+    const waiting = this.doc.tracks.some((t) =>
+      t.clips.some((c) => isSourced(c) && this.doc.assets[c.assetId]?.hasAudio),
+    );
+    throw new AppError(
+      422,
+      "no_transcript",
+      waiting
+        ? "The clips on the timeline have no transcript yet, so what is said is not known. Cut by time instead, or ask the user to transcribe the clip."
+        : "Nothing is said in this project: no clip on the timeline has sound.",
+    );
+  }
+
+  /** Makes one edit, or adds it to the proposal. Returns how the length changed, if it did. */
+  async edit(label: string, ops: Op[]): Promise<string> {
+    if (!ops.length) return "Nothing changed: it was already like that.";
+    const before = this.durationMs;
+    const { projects } = this.services;
+    const { projectId, ownerId, groupId, actor, versionName } = this.options;
+    if (this.options.propose) {
+      const draft = this.tryOut(ops);
+      if (draft === this.doc) return "Nothing changed: it was already like that.";
+      this.doc = draft;
+      this.proposed.push(...ops);
+      this.proposedLabels.push(label);
+      return this.lengthChange(before);
+    }
+    if (!this.edited) {
+      // Refuse a bad edit before saving a version for it.
+      this.tryOut(ops);
+      if (!(await projects.editsInGroup(projectId, ownerId, groupId)).length) {
+        await projects.saveVersion(projectId, ownerId, versionName.slice(0, 200), true);
+      }
+      this.edited = true;
+    }
+    const base = this.revision;
+    try {
+      const result = await projects.commit({
+        projectId,
+        ownerId,
+        ops,
+        label: (actor ? `${actor}: ${label}` : label).slice(0, 200),
+        author: "agent",
+        groupId,
+        baseRevision: base,
+      });
+      this.doc = result.doc;
+      this.revision = result.revision;
+    } catch (error) {
+      if (error instanceof AppError && error.code === "changed_meanwhile") {
+        await this.reload();
+        throw new AppError(
+          409,
+          "changed_meanwhile",
+          "The user changed the same part just now, so this edit was not made. Call read_project, then do it again if it still makes sense.",
+        );
+      }
+      throw error;
+    }
+    if (this.revision === base) return "Nothing changed: it was already like that.";
+    return this.lengthChange(before);
+  }
+
+  private tryOut(ops: Op[]) {
+    try {
+      return applyOps(this.doc, ops);
+    } catch (error) {
+      if (error instanceof OpError) throw new AppError(422, error.code, error.message);
+      throw error;
+    }
+  }
+
+  private lengthChange(before: number) {
+    const now = this.durationMs;
+    return now === before
+      ? `Length is still ${sec(now)}s.`
+      : `Length was ${sec(before)}s, now ${sec(now)}s.`;
+  }
+
+  /** A time on the timeline, refused when it is past the end. */
+  at(time: Time) {
+    const ms = toMs(time, this.durationMs);
+    if (ms > this.durationMs) {
+      throw new AppError(
+        422,
+        "past_end",
+        `${sec(ms)}s is past the end. The video is ${sec(this.durationMs)}s long.`,
+      );
+    }
+    return ms;
+  }
+
+  /** Clips named one by one, or every clip of a track, or "all" that can be heard or seen. */
+  pick(refs: string[]) {
+    const chosen = refs.flatMap((ref) => {
+      if (ref === "all") return this.doc.tracks.flatMap((t) => t.clips.map((c) => c.id));
+      if (ref.startsWith("track:")) return this.track(ref.slice(6)).clips.map((c) => c.id);
+      return [this.clips.find(ref)];
+    });
+    return [...new Set(chosen)].map((id) => this.clip(id));
+  }
+}

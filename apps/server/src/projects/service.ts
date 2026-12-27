@@ -364,6 +364,22 @@ export class Projects {
       .limit(500);
   }
 
+  /** What a group, such as one agent turn, has changed and not undone, oldest first. */
+  async editsInGroup(projectId: string, ownerId: string, groupId: string) {
+    await this.get(projectId, ownerId);
+    return this.db
+      .select({ revision: revisions.revision, label: revisions.label })
+      .from(revisions)
+      .where(
+        and(
+          eq(revisions.projectId, projectId),
+          eq(revisions.groupId, groupId),
+          eq(revisions.undone, false),
+        ),
+      )
+      .orderBy(asc(revisions.revision));
+  }
+
   async history(projectId: string, ownerId: string, limit = 200) {
     await this.get(projectId, ownerId);
     return this.db

@@ -7,6 +7,7 @@ import { requestId } from "hono/request-id";
 import { secureHeaders } from "hono/secure-headers";
 import { AppError } from "./errors.ts";
 import { assetRoutes } from "./routes/assets.ts";
+import { chatRoutes } from "./routes/chats.ts";
 import type { AppEnv } from "./routes/context.ts";
 import { eventRoutes } from "./routes/events.ts";
 import { liveRoutes } from "./routes/live.ts";
@@ -66,6 +67,7 @@ export function createApp(services: Services) {
     )
     .route("/projects", projectRoutes(services))
     .route("/assets", assetRoutes(services))
+    .route("/chats", chatRoutes(services))
     .route("/events", eventRoutes(services))
     .route("/live", liveRoutes(services))
     .route("/shares", shareRoutes(services))

@@ -1,0 +1,337 @@
+import {
+  APICallError,
+  InvalidToolInputError,
+  isStepCount,
+  type ModelMessage,
+  NoSuchToolError,
+  streamText,
+  type ToolSet,
+  tool,
+} from "ai";
+import type { ChatPart } from "../db/schema.ts";
+import { AppError } from "../errors.ts";
+import { type JobContext, PermanentError } from "../jobs/queue.ts";
+import type { Services } from "../services.ts";
+import type { Chat, ChatMessage } from "./chats.ts";
+import { INSTRUCTIONS, turnMessages } from "./prompt.ts";
+import { EditSession } from "./session.ts";
+import { type AgentTool, agentTools, type ToolResult } from "./tools/index.ts";
+
+const MAX_STEPS = 16;
+/** Most one answer may cost, whatever it does. */
+const TURN_LIMIT_USD = 0.5;
+const MAX_OUTPUT_TOKENS = 8000;
+const HISTORY = 30;
+const TYPING_MS = 60;
+const SAVE_MS = 1000;
+const CACHED = { anthropic: { cacheControl: { type: "ephemeral" as const } } };
+
+/** Answers one chat message. Runs as a job, so it goes on when the browser is closed. */
+export async function runTurn(services: Services, { job, signal }: JobContext) {
+  const { chats, projects } = services;
+  const { chatId, messageId, groupId } = job.payload as Record<string, string>;
+  const chat = await chats.get(chatId!, job.ownerId);
+  const message = await chats.message(chatId!, messageId!, job.ownerId);
+  // Stopped or started over before this job began.
+  if (message.groupId !== groupId || !["queued", "running"].includes(message.status)) return {};
+  const answer = new Answer(services, chat, message);
+  const started = Date.now();
+  const cost = async () => ({
+    costUsd: await services.spending.runTotal(message.groupId!),
+    durationMs: Date.now() - started,
+  });
+
+  try {
+    const [request, ...older] = (await chats.before(message, HISTORY)).reverse();
+    const session = await EditSession.open(services, {
+      ownerId: job.ownerId,
+      projectId: chat.projectId,
+      groupId: message.groupId!,
+      versionName: `Before "${textOf(request!).slice(0, 60)}"`,
+      propose: message.mode === "propose",
+    });
+    // A worker that died left this answer half done. What it changed is in the project's history.
+    const done = await projects.editsInGroup(chat.projectId, job.ownerId, message.groupId!);
+    await answer.start();
+    const messages = turnMessages(
+      session,
+      older.reverse(),
+      request!,
+      done.map((r) => r.label),
+    );
+    const stopped = await converse(services, session, answer, message, messages, signal);
+    if (stopped === "steps") {
+      answer.say(`I stopped after ${MAX_STEPS} steps. Say "go on" and I will continue.`);
+    }
+    const proposal = session.proposed.length
+      ? {
+          labels: session.proposedLabels,
+          ops: session.proposed,
+          baseRevision: session.revision,
+          status: "open" as const,
+        }
+      : null;
+    await answer.finish({ status: "done", proposal, ...(await cost()) });
+    return {};
+  } catch (error) {
+    // Another worker will go on with it, or already has.
+    if (signal.reason === "shutdown" || signal.reason === "lost") {
+      await answer.drop();
+      throw error;
+    }
+    if (signal.aborted) {
+      await answer.finish({ status: "stopped", ...(await cost()) });
+      throw error;
+    }
+    const said = explain(error);
+    services.log.warn({ err: error, job: job.id }, "chat turn failed");
+    await answer.finish({ status: "failed", error: said, ...(await cost()) });
+    throw new PermanentError(said);
+  }
+}
+
+const textOf = (message: ChatMessage) =>
+  message.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join(" ");
+
+/** Lets the model answer and use tools until it is finished. */
+async function converse(
+  services: Services,
+  session: EditSession,
+  answer: Answer,
+  message: ChatMessage,
+  messages: ModelMessage[],
+  signal: AbortSignal,
+): Promise<"steps" | undefined> {
+  const { ownerId, projectId, groupId } = session.options;
+  const model = await services.ai.model(
+    { ownerId, projectId, purpose: "chat", runId: groupId, runLimitUsd: TURN_LIMIT_USD },
+    message.model!,
+  );
+  const list = agentTools(services);
+  const result = streamText({
+    model,
+    instructions: { role: "system", content: INSTRUCTIONS, providerOptions: CACHED },
+    messages,
+    tools: Object.fromEntries(list.map((t) => [t.name, asSdkTool(t, session)])) as ToolSet,
+    stopWhen: isStepCount(MAX_STEPS),
+    reasoning: "medium",
+    maxOutputTokens: MAX_OUTPUT_TOKENS,
+    abortSignal: signal,
+    timeout: { chunkMs: 120_000 },
+    // Reads everything up to the newest message from the cache in the next step.
+    prepareStep: ({ messages: current }) => ({ messages: markLast(current) }),
+    onError: () => {},
+  });
+  const titles = new Map(list.map((t) => [t.name, t.title]));
+  let steps = 0;
+  let finish = "";
+  for await (const part of result.stream) {
+    switch (part.type) {
+      case "text-start":
+        answer.newText();
+        break;
+      case "text-delta":
+        answer.type(part.text);
+        break;
+      case "tool-call":
+        await answer.toolStarted(part.toolCallId, part.toolName, titles.get(part.toolName));
+        break;
+      case "tool-result":
+        await answer.toolEnded(part.toolCallId, "done", (part.output as ToolResult).text);
+        break;
+      case "tool-error":
+        await answer.toolEnded(part.toolCallId, "failed", explain(part.error));
+        break;
+      case "finish-step":
+        steps++;
+        finish = part.finishReason;
+        break;
+      case "abort":
+        signal.throwIfAborted();
+        throw new Error("The model took too long to answer.");
+      case "error":
+        throw part.error;
+    }
+  }
+  signal.throwIfAborted();
+  if (finish === "content-filter") {
+    throw new AppError(422, "refused", "The model declined to answer this. Try other words.");
+  }
+  if (finish === "length") answer.say("My answer was cut off because it became too long.");
+  return finish === "tool-calls" && steps >= MAX_STEPS ? "steps" : undefined;
+}
+
+function asSdkTool({ description, input, run }: AgentTool, session: EditSession) {
+  return tool({
+    description,
+    inputSchema: input,
+    execute: (args, { abortSignal }) =>
+      session.inTurn(async () => {
+        abortSignal?.throwIfAborted();
+        try {
+          return await run(session, args, abortSignal);
+        } catch (error) {
+          // Errors meant for people are useful to a model too. Others stay in our log.
+          if (error instanceof AppError || abortSignal?.aborted) throw error;
+          session.services.log.error({ err: error }, "agent tool failed");
+          throw new Error("This tool failed on our side. Try another way, or tell the user.");
+        }
+      }),
+    toModelOutput: ({ output }) => {
+      const { text, images = [] } = output as ToolResult;
+      if (!images.length) return { type: "text", value: text };
+      return {
+        type: "content",
+        value: [
+          { type: "text", text },
+          ...images.flatMap((image) => [
+            { type: "text" as const, text: image.caption },
+            {
+              type: "file" as const,
+              mediaType: image.mime,
+              data: { type: "data" as const, data: image.data.toString("base64") },
+            },
+          ]),
+        ],
+      };
+    },
+  });
+}
+
+/** A provider allows only a few cache marks, so there is one, and it moves along. */
+const markLast = (messages: ModelMessage[]): ModelMessage[] =>
+  messages.map((m, i) => {
+    const { providerOptions: _, ...rest } = m;
+    return (
+      i === messages.length - 1 ? { ...rest, providerOptions: CACHED } : rest
+    ) as ModelMessage;
+  });
+
+/** What went wrong, in words for the person in the chat. */
+function explain(error: unknown): string {
+  if (error instanceof AppError) return error.message;
+  if (InvalidToolInputError.isInstance(error) || NoSuchToolError.isInstance(error)) {
+    return error.message.slice(0, 600);
+  }
+  const cause = error instanceof Error && "lastError" in error ? error.lastError : error;
+  if (APICallError.isInstance(cause)) {
+    if (cause.statusCode === 401 || cause.statusCode === 403) {
+      return "The model's provider refused the key. Check it in Settings.";
+    }
+    if (cause.statusCode === 429 || cause.statusCode === 529) {
+      return "The model is very busy right now. Try again in a minute.";
+    }
+    return "The model could not answer. Try again, or pick another model.";
+  }
+  if (error instanceof Error && /took too long|failed on our side/.test(error.message)) {
+    return error.message;
+  }
+  return "Something went wrong while answering. Try again.";
+}
+
+/** The answer as it grows: saved at every step, and typed out live in between. */
+class Answer {
+  private readonly services: Services;
+  private readonly chat: Chat;
+  private readonly message: ChatMessage;
+  private readonly parts: ChatPart[];
+  private unsent = "";
+  private timer: NodeJS.Timeout | undefined;
+  private sending: Promise<unknown> = Promise.resolve();
+  private saving: NodeJS.Timeout | undefined;
+  private inText = false;
+
+  constructor(services: Services, chat: Chat, message: ChatMessage) {
+    this.services = services;
+    this.chat = chat;
+    this.message = message;
+    // Steps finished before an interruption stay visible. Half-typed text is written again.
+    // A proposal is built from nothing again, because its edits were never made.
+    this.parts =
+      message.mode === "propose"
+        ? []
+        : message.parts.filter((p) => p.type === "tool" && p.status !== "running");
+  }
+
+  async start() {
+    await this.save({ status: "running", error: null });
+  }
+
+  newText() {
+    this.flush();
+    this.inText = false;
+  }
+
+  say(text: string) {
+    this.newText();
+    this.type(text);
+  }
+
+  type(text: string) {
+    if (!this.inText) this.parts.push({ type: "text", text: "" });
+    this.inText = true;
+    this.unsent += text;
+    this.timer ??= setTimeout(() => this.flush(), TYPING_MS);
+  }
+
+  private flush() {
+    clearTimeout(this.timer);
+    this.timer = undefined;
+    const part = this.parts.at(-1);
+    if (!this.unsent || part?.type !== "text") return;
+    const text = this.unsent;
+    const at = part.text.length;
+    this.unsent = "";
+    part.text += text;
+    const index = this.parts.length - 1;
+    const { chats, log } = this.services;
+    this.sending = this.sending
+      .then(() => chats.typing(this.chat, this.message.id, index, at, text))
+      .catch((err) => log.warn({ err }, "could not send chat text"));
+    // A page opened now reads what is saved, so it must never be far behind.
+    this.saving ??= setTimeout(() => {
+      this.saving = undefined;
+      this.sending = this.sending
+        .then(() => chats.save(this.chat, this.message.id, { parts: this.parts }, false))
+        .catch((err) => log.warn({ err }, "could not save chat text"));
+    }, SAVE_MS);
+  }
+
+  /** Writes nothing more. Called when another worker takes over. */
+  async drop() {
+    clearTimeout(this.timer);
+    clearTimeout(this.saving);
+    await this.sending;
+  }
+
+  async toolStarted(id: string, name: string, title = name) {
+    this.newText();
+    this.parts.push({ type: "tool", id, name, title, status: "running" });
+    await this.save();
+  }
+
+  async toolEnded(id: string, status: "done" | "failed", summary: string) {
+    const part = this.parts.find((p) => p.type === "tool" && p.id === id);
+    if (part?.type !== "tool") return;
+    Object.assign(part, { status, summary: summary.slice(0, 4000) });
+    await this.save();
+  }
+
+  async finish(change: Partial<ChatMessage>) {
+    this.flush();
+    for (const part of this.parts) {
+      if (part.type === "tool" && part.status === "running") {
+        Object.assign(part, { status: "failed", summary: "Stopped before it finished." });
+      }
+    }
+    await this.save(change);
+  }
+
+  private async save(change: Partial<ChatMessage> = {}) {
+    this.flush();
+    clearTimeout(this.saving);
+    this.saving = undefined;
+    await this.sending;
+    await this.services.chats.save(this.chat, this.message.id, { ...change, parts: this.parts });
+  }
+}
