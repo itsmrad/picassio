@@ -55,14 +55,17 @@ function showingAt(doc: ProjectDoc, timeMs: number): Showing[] {
       const progress = Math.max(0, timeMs - clip.startMs) / lengthMs;
       if (progress < 1) {
         const before = track.clips[index - 1];
-        const touches = before && clip.startMs - clipEnd(before) <= frameMs(doc.canvas);
-        transition = { from: touches && before.type !== "audio" ? before : null, progress };
+        const from = before && before.type !== "audio" && touches(doc, before, clip);
+        transition = { from: from ? before : null, progress };
       }
     }
     showing.push({ track, clip, transition });
   }
   return showing;
 }
+
+const touches = (doc: ProjectDoc, before: Clip, clip: Clip) =>
+  clip.startMs - clipEnd(before) <= frameMs(doc.canvas);
 
 /**
  * Every picture `drawFrame` will ask for at a moment, so a player or an export can decode them
@@ -171,6 +174,7 @@ function drawClip(ctx: Ctx, clip: SeenClip, track: Track, frame: Frame) {
     paint(ctx);
     return;
   }
+  const fillsCanvas = isSolid(ctx, clip, frame);
   // Flatten first, or the outline would show through half-visible letters.
   onLayer(ctx, paint, (layer) => {
     if (!recoloured) {
@@ -180,7 +184,6 @@ function drawClip(ctx: Ctx, clip: SeenClip, track: Track, frame: Frame) {
     ctx.save();
     ctx.translate(canvas.width / 2, canvas.height / 2);
     const source = { image: layer, x: 0, y: 0, width: layer.width, height: layer.height };
-    const fillsCanvas = isSolid(ctx, clip, frame);
     drawPicture(ctx, { ...canvas, source, radius: 0, fillsCanvas }, clip.color, look);
     ctx.restore();
   });
@@ -304,6 +307,7 @@ function drawGraphicClip(ctx: Ctx, clip: ClipOf<"graphic">, localMs: number, fra
   drawGraphic(ctx as CanvasRenderingContext2D, spec, {
     localMs,
     durationMs: graphicLengthMs(clip),
+    leavesAtMs: leavesAt(frame.doc, clip),
     captions: hasCaptions(frame.doc, clip),
     width,
     height,
@@ -312,6 +316,15 @@ function drawGraphicClip(ctx: Ctx, clip: ClipOf<"graphic">, localMs: number, fra
       return picture ? { source: picture.image, ...picture } : null;
     },
   });
+}
+
+/** When the words of a graphic go. They stay for a clip that comes in over them. */
+function leavesAt(doc: ProjectDoc, clip: ClipOf<"graphic">): number {
+  const clips = doc.tracks.find((track) => track.clips.includes(clip))?.clips ?? [];
+  const next = clips[clips.indexOf(clip) + 1];
+  if (next && "transitionIn" in next && next.transitionIn && touches(doc, clip, next))
+    return Number.POSITIVE_INFINITY;
+  return Math.max(graphicLengthMs(clip), clip.offsetMs + clip.durationMs);
 }
 
 /**

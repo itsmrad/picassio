@@ -613,6 +613,8 @@ function apply(doc: ProjectDoc, op: Op): void {
           `Split point ${op.atMs} ms is outside clip "${clip.id}" (${clip.startMs}-${clipEnd(clip)} ms).`,
         );
       }
+      // Both halves show parts of one animation, however long they get.
+      if (clip.type === "graphic") clip.lengthMs = graphicLengthMs(clip);
       const right = copy(clip);
       right.id = op.newClipId;
       cutFront(right, op.atMs - clip.startMs);
