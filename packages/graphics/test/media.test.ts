@@ -163,6 +163,27 @@ describe("code", () => {
     ]);
   });
 
+  test("a note waits for its word, and until then the code is typed", () => {
+    const lines = ["let sum = 0;", "for (const item of items) {", "  sum += item;", "}"];
+    const notes = [
+      { from: 1, text: "Start at zero" },
+      { from: 3, text: "Add each one" },
+    ];
+    const shown = (localMs: number, more = {}) => {
+      const graphic = spec("code", "editor", { lines, notes }, more);
+      const { texts, letters } = watch(graphic, at(localMs, 9000, WIDE));
+      const typed = letters.reduce((sum, { text }) => sum + text.length, 0);
+      return { typed, noted: texts.some(({ text }) => text === "Start at zero") };
+    };
+    // Without cues there is still time to read some of the code.
+    expect(shown(1000).noted).toBe(false);
+    expect(shown(700).typed).toBeLessThan(lines.join("").length * 0.75);
+    expect(shown(2600).noted).toBe(true);
+    const late = { beats: [5000, 7000] };
+    expect(shown(4500, late).noted).toBe(false);
+    expect(shown(6000, late).noted).toBe(true);
+  });
+
   test("a note on a line that is not there is refused", () => {
     const parse = (from: number, to?: number) =>
       parseGraphic({

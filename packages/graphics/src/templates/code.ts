@@ -184,13 +184,15 @@ function draw(s: Stage, c: Content) {
       { at: 120, enter: "fade", prop: true },
     );
 
+  // The code is what opens the clip, so a note may wait for its word.
+  const noted = (i: number) => s.moment(i, notes.length, 700 + 330 * rows);
   // All the typing is done before the first note, or in half of the clip.
-  const first = notes.length ? s.beat(0, notes.length, 700 + 330 * rows) : s.durationMs * 0.55;
+  const first = notes.length ? noted(0) : s.durationMs * 0.55;
   const start = s.after(350);
   const each = Math.min(600, Math.max(60, (first - start - 200) / rows));
-  const now = s.current(notes.length, 700 + 330 * rows);
+  const now = notes.findLastIndex((_, i) => s.t >= noted(i));
   const note = notes[now];
-  const noteAt = note ? s.beat(now, notes.length, 700 + 330 * rows) : 0;
+  const noteAt = note ? noted(now) : 0;
   const spotlight = note ? s.grow(noteAt, 360) : 0;
   const top = box.y + bar + pad * 0.8;
   if (note) {
@@ -245,6 +247,21 @@ function draw(s: Stage, c: Content) {
       x += ctx.measureText(part).width;
       room -= letters.length;
     }
+    const written = { x: left, y: baseline - size, w: x - left, h: size * 1.3 };
+    if (shown)
+      s.records?.push({
+        text: line,
+        role: "code",
+        size: size / u,
+        minSize: 24,
+        box: written,
+        ink: written,
+        color: colors.ink,
+        on: colors.bg,
+        opacity: s.staying,
+        broken: false,
+        prop: true,
+      });
     if (typed < 1 || (i === rows - 1 && Math.floor(s.realMs / 450) % 2)) {
       ctx.fillStyle = on;
       ctx.fillRect(x + size * 0.1, baseline - size * 0.8, size * 0.5, size);
