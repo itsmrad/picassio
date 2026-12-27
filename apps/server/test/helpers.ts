@@ -9,14 +9,13 @@ import { createServices } from "../src/services.ts";
 const ORIGIN = "http://localhost:5173";
 
 /** A complete server on an in-memory database. Set TEST_DATABASE_URL to use a real, empty one. */
-export async function testServer() {
+export async function testServer(settings: Record<string, string> = {}) {
   const url = process.env.TEST_DATABASE_URL;
   const config = loadConfig({
     NODE_ENV: "test",
     LOG_LEVEL: "silent",
     DATA_DIR: mkdtempSync(join(tmpdir(), "picassio-test-")),
-    FFMPEG_PATH: process.env.FFMPEG_PATH,
-    FFPROBE_PATH: process.env.FFPROBE_PATH,
+    ...settings,
   });
   const services = await createServices(config, { database: await openDatabase({ url }) });
   const app = createApp(services);

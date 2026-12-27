@@ -42,6 +42,24 @@ Slow work is a row in `jobs`. `Jobs.handle(type, handler)` registers a handler; 
 row with `for update skip locked`, holds it with a lease, and renews the lease while it runs. If the
 worker dies, another takes over when the lease ends. Handlers must therefore be safe to run twice.
 
+A handler that mostly waits for a provider says `waits`, and up to 16 of those run at a time. The rest
+use this machine, so `WORKER_CONCURRENCY` limits them.
+
+## Runs
+
+A run (`apps/server/src/studio/runs.ts`) is a graph of tasks that together make a video. Each started
+task is one job, so retries and crash recovery come from the queue. `Runs.change` is the only way a
+run changes: it locks the run's row, makes the edit, starts what is ready, and publishes a `run` event.
+
+- A task's result is saved with the task. A finished task may add more tasks.
+- `runs.plan` holds the script and scenes. A run can stop at `review` so the person can edit it.
+- Pass `ctx.spend(purpose)` to every paid call. At the budget the run becomes `paused`, not failed.
+  A task that is refused money while others hold theirs starts again when it is alone.
+- `resume` continues after a review, a pause, a failure, or a cancellation. `redo` repeats chosen
+  tasks and what used their results, and keeps everything else.
+- A handler can run twice if its worker dies, so it must not change a project or pay twice for the
+  same media without checking first.
+
 ## Media files
 
 `services.ffmpeg` is the only code that starts FFmpeg: no shell, local files and pipes only, a time
@@ -77,7 +95,23 @@ live query through Neon Realtime.
 
 `services.ai.model(context, "provider/model")` returns a model for the AI SDK. `services.spending`
 sets money aside before every paid call, in every module, and refuses a call that could pass a
-limit. Nothing may call a paid provider without it.
+limit. Nothing may call a paid provider without it. Call `reservation.sent()` right before the request
+goes out: when a job dies or is cancelled, money that was not sent is free again, and the rest is
+counted in full as `unknown`, so spending is never shown too low.
+
+## API keys
+
+A person can make keys (`pcs_live_...`) for their own programs. `services.access.verify` is the only
+place that accepts one, for `/api` and for `/mcp`. A key has scopes, and may be limited to one
+project, a date, and an amount of money a month.
+
+`requireScope("edit", { param: "id" })` opens a route to keys. A route without it takes signed-in
+people only. The second argument says where the request names its project, or an asset, job, or run
+in it; without it, keys limited to one project are refused. A new kind of id is added to
+`access.kinds`.
+
+The key behind the work in progress travels with it (`access/current.ts`), also into jobs, so
+`services.spending` applies the key's limit without being told.
 
 ## Neon
 
@@ -93,6 +127,7 @@ Without Neon, the same code runs on embedded Postgres and a local folder, with n
 
 ## Security
 
+- API keys are stored as SHA-256 hashes. A key cannot manage keys, provider keys, or the account.
 - Every query for a user's data filters by owner. Another person's object answers 404.
 - Users' provider keys are encrypted at rest and never sent to a browser, a log, or a model.
 - FFmpeg only opens local files, with time and size limits. Playlists and SVG are refused.
