@@ -2,7 +2,7 @@ import { AssetRef, Clip, Op, type OpInput, projectDurationMs } from "@picassio/c
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { EditSession } from "../src/agent/session.ts";
 import { agentTools } from "../src/agent/tools/index.ts";
-import { projectView } from "../src/agent/view.ts";
+import { projectView, transcriptView } from "../src/agent/view.ts";
 import { Assets } from "../src/assets/service.ts";
 import { testServer } from "./helpers.ts";
 
@@ -472,6 +472,32 @@ test("library music repeats under a long video, and fades out at its end", async
   expect(clips.map((c) => c.startMs)).toEqual([10_000, 66_849, 123_198]);
   expect(clips.map((c) => c.type === "audio" && c.fadeOutMs)).toEqual([0, 0, 1500]);
   expect(session.durationMs).toBe(160_000);
+});
+
+test("an edit that moves main clips says where they are now", async () => {
+  const { use } = await talkingProject();
+  const said = await use("cut", { ranges: [{ from: 0, to: 3 }] });
+  expect(said).toContain('Main track now:\n  aaa video "talk.mp4" 0-5 from 3 of file\n  bbb');
+  expect(await use("sound", { track: "music", volume_db: -3 })).not.toContain("Main track now");
+  expect(await use("arrange", { action: "split", at: [2] })).toContain("0-2");
+  expect(await use("undo")).toContain('aaa video "talk.mp4" 0-8');
+});
+
+test("a long transcript is cut short at first, and read in full when asked for", async () => {
+  const { session, use, files } = await talkingProject();
+  const words = Array.from({ length: 2000 }, (_, i) => ({
+    text: i === 1999 ? "finale." : `word${i}.`,
+    startMs: i * 8,
+    endMs: i * 8 + 7,
+  }));
+  await server.services.assets.update(files.talk.id, { transcript: { language: "en", words } });
+  await session.reload();
+  const first = transcriptView(session);
+  expect(first.length).toBeLessThan(6500);
+  expect(first).toMatch(
+    /This is not all: people speak until 16s\. .* read_transcript from [\d.]+\.$/,
+  );
+  expect(await use("read_transcript")).toMatch(/finale\.$/);
 });
 
 test("undo says when something changed later was kept", async () => {

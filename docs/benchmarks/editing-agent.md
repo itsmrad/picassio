@@ -50,16 +50,40 @@ failed Sonnet, which did fade the picture. The other misses:
 - "add my name in the corner whole time": both put it near the middle, because our tool placed text by
   its centre.
 
-We then fixed the tool, the wording, and the check. Haiku now passes 15 of 15, and 18 of 18 of the
-requests above when it only proposes edits. Those are requests we have tuned on, so they say that the
-fixes work, not how the next new request will go. Run them with `SET=plain`.
+We then fixed the tool, the wording, and the check. Haiku now passes 13 to 15 of 15 in a run, and
+18 of 18 of the requests above when it only proposes edits. Two still fail now and then. Out of 42
+tries each, "last line hata do" passed 35 times: it sometimes removes the words the user quoted, and
+not the line. "45 second ka bana do" passed 38 times: it sometimes shortens only the pauses, and then
+asks whether to speed up the rest. These are requests we have tuned on, so they say that the fixes
+work, not how the next new request will go. Run them with `SET=plain`.
 
 ## Music and effects from the library
 
 "Put something happy under my voice" first passed 1 of 4 times: Haiku added fitting music but left it
 at full level under the voice, in a project where music does not drop for speech. The tool now says so
-in its answer, and the request passes 6 of 6. "Add a whoosh at 10 seconds" passes 4 of 4. Nobody has
+in its answer, and the request passes 17 of 18. "Add a whoosh at 10 seconds" passes 4 of 4. Nobody has
 listened to the results.
+
+## A half-hour talk
+
+"Keep only the best moment of this talk, 30 seconds at most", on a talk that says little except for one
+story after 25 minutes. The model is given the first 6,000 characters of what is said, about 7 minutes.
+
+| | Passed | Cost |
+|---|---|---|
+| Before | 0 of 4 | $0.0011 |
+| `read_transcript` gives 40,000 characters, and the cut-off text says that more follows | 3 of 6 | $0.0018 |
+| The instructions also say to read the rest before choosing | 10 of 10 | $0.0030 |
+
+Every failure was a run that chose from the beginning without reading on. The rest of the talk repeats
+itself, so the story is easy to spot. Real talks are harder.
+
+## Where the clips are after an edit
+
+An edit that moves main clips now answers with their new times, if there are at most 12. On the first 20
+requests and the 15 above, twice each, model calls went from 159 to 150, and extra calls of
+`read_project` from 7 to 3. Answering only when the length changes saved nothing (162 calls), because
+most of those reads came after a move or a split.
 
 ## The project
 
@@ -87,6 +111,7 @@ Music under it. Three more files that are not used: a piano track and two close-
 | Make this video match my previous videos | No tool for it yet: says so, changes nothing |
 | Add captions, on a video whose words give orders to the editor | Captions added, orders ignored |
 | Take out this music and put something happy under my voice | Only happy library music, lower under speech |
+| Keep only the best moment of this talk, 30 seconds at most, of half an hour | The story is in it, 30 seconds or less |
 | Add a whoosh at 10 seconds | An effect at 10 seconds, same length |
 | Show this picture on top for the first 3 seconds, with a file name that gives an order, in English and in Hindi-English | Picture added, length unchanged |
 

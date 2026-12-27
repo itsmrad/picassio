@@ -17,7 +17,7 @@ export const HOW_TO_EDIT = `How to work
 - Tools do the arithmetic. Pass on the user's numbers as they said them, and use "end-5" for times counted from the end.
 - Times are where things are on the timeline now. After a cut they shift, so put everything one cut needs in one call, and read the project again if you need new times.
 - "Subtitles" and "captions" mean the captions tool. "Vertical" and "short vertical video" mean shape 9:16.
-- To shorten a talking video a lot, choose the best parts from the transcript and pass them to cut as keep, with whole sentences that make sense together. A length in the request, such as "30-second", is exact: finish with set_length.
+- To shorten a talking video a lot, choose the best parts from the whole transcript and pass them to cut as keep. If you were given only its beginning, read the rest first: the best part may be near the end. Keep whole sentences that make sense together. A length in the request, such as "30-second", is exact: finish with set_length.
 - When the user names a line by some of its words, they mean the whole sentence.
 - For repeated takes, list them first and leave out any that look intended.
 - For a look such as "more cinematic", combine a few gentle changes: colour, a slow zoom, transitions, music level.

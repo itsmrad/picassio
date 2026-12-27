@@ -17,9 +17,10 @@ import {
   projectDurationMs,
   spokenWords,
 } from "@picassio/core";
+import { eq } from "drizzle-orm";
 import type { SendInput } from "../src/agent/chats.ts";
 import { Assets } from "../src/assets/service.ts";
-import { user } from "../src/db/schema.ts";
+import { usage, user } from "../src/db/schema.ts";
 import { loadConfig } from "../src/env.ts";
 import { createServices } from "../src/services.ts";
 
@@ -54,18 +55,49 @@ const SPOKEN = [
   "If you liked this, make it tonight and tell me how it went.",
   1.2,
 ];
-const words: { text: string; startMs: number; endMs: number }[] = [];
-let clock = 800;
-for (const part of SPOKEN) {
-  if (typeof part === "number") clock += part * 1000;
-  else {
-    for (const text of part.split(" ")) {
-      words.push({ text, startMs: clock, endMs: clock + 300 });
-      clock += 340;
+function speak(script: (string | number)[]) {
+  const words: { text: string; startMs: number; endMs: number }[] = [];
+  let clock = 800;
+  for (const part of script) {
+    if (typeof part === "number") clock += part * 1000;
+    else {
+      for (const text of part.split(" ")) {
+        words.push({ text, startMs: clock, endMs: clock + 300 });
+        clock += 340;
+      }
     }
   }
+  return { words, durationMs: clock };
 }
-const DURATION = clock;
+const { words, durationMs: DURATION } = speak(SPOKEN);
+
+const STORY =
+  "I once burned the rice at my sister's wedding, for two hundred guests, and my grandmother saved the night with one rule: stop touching it.";
+
+/** Half an hour that says little, except for the story after 25 minutes. */
+function longTalk() {
+  const things = ["pot", "lid", "bowl", "spoon", "towel", "stove", "sieve", "table", "jug"];
+  const lines = [
+    (a: string, b: string) => `I am just going to move the ${a} next to the ${b}.`,
+    (a: string, b: string) => `You can use any ${a} you have, and the same goes for the ${b}.`,
+    (a: string) => `Let me rinse the ${a} quickly before we go on.`,
+    (a: string, b: string) => `Some people put the ${a} here, and some put it by the ${b}.`,
+    (a: string) => `This ${a} is an ordinary one, nothing special about it.`,
+    (a: string, b: string) => `Okay, so the ${a} is dry now, and the ${b} is almost dry.`,
+    (a: string) => `We will need the ${a} again a bit later.`,
+  ];
+  const script: (string | number)[] = [];
+  let told = false;
+  for (let i = 0, seconds = 0; seconds < 1800; i++) {
+    const isTime: boolean = !told && seconds > 1500;
+    const [a, b] = [things[i % 9]!, things[(i * 4 + 2 + Math.floor(i / 9)) % 9]!];
+    const line = isTime ? STORY : lines[i % lines.length]!(a, b);
+    told ||= isTime;
+    script.push(line, 0.9);
+    seconds += line.split(" ").length * 0.34 + 0.9;
+  }
+  return speak(script).words;
+}
 
 const config = loadConfig({
   ...process.env,
@@ -83,6 +115,7 @@ async function talkingProject(transcript = words, attached = "") {
   const email = `${ownerId}@example.com`;
   await database.db.insert(user).values({ id: ownerId, name: "Bench", email });
   const project = await projects.create(ownerId, "Rice");
+  const length = Math.max(DURATION, transcript.at(-1)!.endMs + 1000);
   const file = (kind: "video" | "audio" | "image", name: string, durationMs: number, more = {}) =>
     assets.create({
       ownerId,
@@ -97,16 +130,16 @@ async function talkingProject(transcript = words, attached = "") {
       ...(kind !== "audio" && { width: 1920, height: 1080 }),
       ...more,
     });
-  const talk = await file("video", "me-talking.mp4", DURATION, {
+  const talk = await file("video", "me-talking.mp4", length, {
     transcript: { language: "en", words: transcript },
   });
-  const song = await file("audio", "upbeat-pop.mp3", 120_000);
+  const song = await file("audio", "upbeat-pop.mp3", Math.max(120_000, length));
   await file("audio", "calm-piano.mp3", 90_000);
   await file("video", "washing-rice-closeup.mp4", 6000, { hasAudio: false });
   await file("video", "steam-from-pot.mp4", 5000, { hasAudio: false });
   const picture =
     attached && (await file("image", attached, 0, { durationMs: null, hasAudio: false }));
-  const third = Math.round(DURATION / 3);
+  const third = Math.round(length / 3);
   const ops: OpInput[] = [
     { type: "asset.add", asset: AssetRef.parse(Assets.ref(talk)) },
     { type: "asset.add", asset: AssetRef.parse(Assets.ref(song)) },
@@ -121,7 +154,7 @@ async function talkingProject(transcript = words, attached = "") {
           assetId: talk.id,
           startMs: i * third,
           inMs: i * third,
-          durationMs: i === 2 ? DURATION - 2 * third : third,
+          durationMs: i === 2 ? length - 2 * third : third,
         },
       }),
     ),
@@ -133,7 +166,7 @@ async function talkingProject(transcript = words, attached = "") {
         id: "clip_song",
         assetId: song.id,
         startMs: 0,
-        durationMs: DURATION,
+        durationMs: length,
         gainDb: -8,
       },
     },
@@ -322,6 +355,11 @@ const TIDY: Case[] = [
     passes: ({ doc, seconds }) =>
       near(seconds, START) && track(doc, "sfx").some((c) => near(c.startMs / 1000, 10)),
   },
+  {
+    ask: "Keep only the best moment of this talk, 30 seconds at most.",
+    words: longTalk(),
+    passes: ({ said, seconds }) => said.includes(plain(STORY)) && seconds <= 30.5,
+  },
 ];
 
 const isYellow = (color = "") => {
@@ -449,9 +487,9 @@ const PLAIN: Case[] = [
 const CASES = process.env.SET === "plain" ? PLAIN : TIDY;
 /** Whole sentences only: what is left of the talk must end where a sentence ends. */
 const said30 = (doc: ProjectDoc) => /[.!?]$/.test(heard(doc).at(-1)?.text ?? "");
-const heard = (doc: ProjectDoc) => {
+const heard = (doc: ProjectDoc, transcript = words) => {
   const talk = Object.values(doc.assets).find((a) => a.name === "me-talking.mp4");
-  return talk ? spokenWords(doc, new Map([[talk.id, words]])) : [];
+  return talk ? spokenWords(doc, new Map([[talk.id, transcript]])) : [];
 };
 
 const model = `anthropic/${process.argv[2] ?? "claude-haiku-5-5"}`;
@@ -486,7 +524,7 @@ const results = await Promise.all(
       doc,
       before,
       said: plain(
-        heard(doc)
+        heard(doc, example.words)
           .map((w) => w.text)
           .join(" "),
       ),
@@ -503,6 +541,7 @@ const results = await Promise.all(
       status: done.status,
       error: done.error,
       costUsd: done.costUsd ?? 0,
+      steps: await database.db.$count(usage, eq(usage.runId, done.groupId!)),
       ms: done.durationMs ?? 0,
       seconds: after.seconds,
       tools: tools.map((t) => `${t.name}${t.status === "failed" ? " (failed)" : ""}`),
@@ -515,11 +554,14 @@ const results = await Promise.all(
 const rows = results.filter((r) => r !== undefined);
 for (const r of rows) {
   console.log(
-    `${r.ok ? "ok  " : "FAIL"} ${r.n}. ${r.ask}  $${r.costUsd.toFixed(4)}  ${(r.ms / 1000).toFixed(1)}s  ${r.tools.join(", ")}`,
+    `${r.ok ? "ok  " : "FAIL"} ${r.n}. ${r.ask}  $${r.costUsd.toFixed(4)}  ${(r.ms / 1000).toFixed(1)}s  ${r.steps} steps  ${r.tools.join(", ")}`,
   );
 }
 const sum = rows.reduce((total, r) => total + r.costUsd, 0);
-console.log(`${model}: ${rows.filter((r) => r.ok).length}/${rows.length}, $${sum.toFixed(4)}`);
+const steps = rows.reduce((total, r) => total + r.steps, 0);
+console.log(
+  `${model}: ${rows.filter((r) => r.ok).length}/${rows.length}, $${sum.toFixed(4)}, ${steps} steps`,
+);
 if (process.env.OUT) writeFileSync(process.env.OUT, JSON.stringify(rows, null, 1));
 await services.jobs.stop();
 await database.close();

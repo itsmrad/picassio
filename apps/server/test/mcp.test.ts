@@ -88,7 +88,9 @@ test("a program finds a project, edits it, and its edits carry its name", async 
   );
   expect(await use("cut", { project: project.id, ...threeSeconds })).toMatchObject({
     failed: false,
-    text: "Removed 3s. Length was 10s, now 7s.\nRevision: 2",
+    text: expect.stringMatching(
+      /^Removed 3s\. Length was 10s, now 7s\.\nMain track now:\n.* 0-7 from 3 of file\nRevision: 2$/,
+    ),
   });
   await use("cut", { project: project.id, ranges: [{ from: 0, to: 1 }], revision: 2 });
   expect(await project.seconds()).toBe(6);

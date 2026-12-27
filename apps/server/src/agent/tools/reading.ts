@@ -4,6 +4,8 @@ import { span, Time } from "../time.ts";
 import { projectView, transcriptView } from "../view.ts";
 import { defineTool } from "./tool.ts";
 
+/** An hour of quick speech takes two calls. */
+const LONG_TRANSCRIPT = 40_000;
 const part = { from: Time.optional(), to: Time.optional() };
 
 export const readProject = defineTool({
@@ -35,11 +37,11 @@ export const readTranscript = defineTool({
   async run(session, { from, to, find }) {
     if (!find) {
       return {
-        text: transcriptView(
-          session,
-          from === undefined ? undefined : session.at(from),
-          to === undefined ? undefined : session.at(to),
-        ),
+        text: transcriptView(session, {
+          from: from === undefined ? undefined : session.at(from),
+          to: to === undefined ? undefined : session.at(to),
+          size: LONG_TRANSCRIPT,
+        }),
       };
     }
     const words = session.needWords();
