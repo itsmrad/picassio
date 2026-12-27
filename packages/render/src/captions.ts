@@ -14,12 +14,14 @@ export function captionStyleOf(track: Track): CaptionStyle {
   return plainStyle;
 }
 
-export function drawCaption(
+type CanvasSize = { width: number; height: number };
+
+/** The words on screen at a moment, where they go, and the middle of the block. */
+export function captionLayout(
   ctx: Ctx,
   clip: ClipOf<"caption">,
   style: CaptionStyle,
-  canvas: { width: number; height: number },
-  scale: number,
+  canvas: CanvasSize,
   localMs: number,
   region?: Region,
 ) {
@@ -35,7 +37,19 @@ export function drawCaption(
   );
   const margin = canvas.height * 0.03 + layout.height / 2;
   const y = Math.min(canvas.height - margin, Math.max(margin, style.y * canvas.height));
+  return { words, layout, y };
+}
 
+export function drawCaption(
+  ctx: Ctx,
+  clip: ClipOf<"caption">,
+  style: CaptionStyle,
+  canvas: CanvasSize,
+  scale: number,
+  localMs: number,
+  region?: Region,
+) {
+  const { words, layout, y } = captionLayout(ctx, clip, style, canvas, localMs, region);
   ctx.save();
   ctx.translate(canvas.width / 2, y);
   drawBlock(ctx, layout, style.text, scale, (i) => {

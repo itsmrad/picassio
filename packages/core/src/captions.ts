@@ -141,3 +141,13 @@ export function tallCaptions(style: CaptionStyle): Partial<CaptionStyle> {
     },
   };
 }
+
+/**
+ * Moves the middle of a line of text so that all of it is in the picture.
+ * shortcut: guesses letters as 0.55 of their height, until the server measures with real fonts
+ */
+export function insideX(canvas: ProjectDoc["canvas"], x: number, words: string, size: number) {
+  const longest = Math.max(...words.split("\n").map((line) => [...line].length));
+  const half = Math.min(0.45, (longest * 0.55 * size * canvas.height) / canvas.width / 2);
+  return Math.round(Math.min(0.96 - half, Math.max(0.04 + half, x)) * 1000) / 1000;
+}

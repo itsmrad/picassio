@@ -1,14 +1,12 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import type { OpInput, ProjectDoc } from "@picassio/core";
 import { test as base, type Page } from "@playwright/test";
+import { FFMPEG } from "./ffmpeg.ts";
 
 /** Emptied before every run, with the server's own files. */
 const DIR = "node_modules/.e2e/made";
-const INSTALLED = join(homedir(), ".cache/picassio/bin/ffmpeg");
-const FFMPEG = process.env.FFMPEG_PATH ?? (existsSync(INSTALLED) ? INSTALLED : "ffmpeg");
 
 /** Makes a small media file with FFmpeg. `source` is its input, such as "sine=440:d=2". */
 export function media(name: string, ...source: string[]): string {

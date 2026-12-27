@@ -37,7 +37,7 @@ export { beatsFromCues, type SpokenWord } from "./cues.ts";
 export { ICON_NAMES } from "./icons.ts";
 export type { Picture, Speech, TextRecord } from "./stage.ts";
 export type { GraphicTemplate } from "./template.ts";
-export { type Ground, resolveTheme, THEMES, Theme, type ThemeRef } from "./theme.ts";
+export { type Ground, paletteFor, resolveTheme, THEMES, Theme, type ThemeRef } from "./theme.ts";
 
 export const TEMPLATES: Record<string, GraphicTemplate> = Object.fromEntries(
   [

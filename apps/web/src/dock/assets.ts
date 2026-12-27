@@ -9,9 +9,6 @@ export type PreviewFile = Listed["files"][number];
 /** `deletedAt` comes only with events: lists leave removed files out. */
 export type Asset = Listed & { deletedAt?: string | null };
 
-/** Set on a drag from the library. The data is `{ assetId }` as JSON. */
-export const ASSET_DRAG_TYPE = "application/x-picassio-asset";
-
 const EVERYTHING = "everything";
 const keyOf = (projectId: string | null) => ["assets", projectId ?? EVERYTHING] as const;
 
@@ -38,6 +35,15 @@ export function applyAsset(queries: QueryClient, asset: Asset) {
           : list;
     queries.setQueryData(key, next);
   }
+}
+
+/**
+ * Shows work that was just started. Its events can come before this answer and say more, such as
+ * that it failed, so what is known already stays.
+ */
+export function applyStarted(queries: QueryClient, asset: Asset) {
+  const lists = queries.getQueriesData<Asset[]>({ queryKey: ["assets"] });
+  if (!lists.some(([, list]) => list?.some((a) => a.id === asset.id))) applyAsset(queries, asset);
 }
 
 export const applyAssetEvent = (queries: QueryClient, event: ServerEvent) =>
