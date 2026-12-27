@@ -11,7 +11,10 @@ test("an upload survives a lost connection and a reload", async ({
   project,
   browserName,
 }) => {
-  test.skip(browserName === "webkit", "Tests run in a private window, where Safari keeps no files.");
+  test.skip(
+    browserName === "webkit",
+    "Tests run in a private window, where Safari keeps no files.",
+  );
   const path = media("long.wav", "sine=440:r=48000:d=420");
   const name = basename(path);
   let parts = 0;

@@ -237,14 +237,17 @@ test("zooming keeps the time under the pointer", async ({ project }) => {
   const { page, open } = project;
   await open(three(project));
   const c = (await project.clip("c").boundingBox())!;
-  await page.mouse.move(c.x, c.y + 10);
+  // Some browsers give the pointer in whole pixels.
+  const at = Math.ceil(c.x);
+  await page.mouse.move(at, c.y + 10);
   await page.keyboard.down("Control");
   for (let i = 0; i < 6; i++) await page.mouse.wheel(0, -100);
   await page.keyboard.up("Control");
   await page.waitForTimeout(200);
   const zoomed = (await project.clip("c").boundingBox())!;
   expect(zoomed.width).toBeGreaterThan(c.width * 3);
-  expect(Math.abs(zoomed.x - c.x)).toBeLessThan(2);
+  const same = at - ((at - c.x) * zoomed.width) / c.width;
+  expect(Math.abs(zoomed.x - same)).toBeLessThan(2);
 });
 
 test("pinching in Safari zooms the timeline, not the page", async ({ project }) => {
