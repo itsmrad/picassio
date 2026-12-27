@@ -176,6 +176,12 @@ test("real answers match what the reference says", async () => {
   await matches("DELETE /projects/:id", `/projects/${copy.id}`);
   await matches("GET /projects/removed", "/projects/removed");
   await matches("POST /projects/:id/restore", `/projects/${copy.id}/restore`);
+  const context = { ownerId: ana.userId, projectId: id, purpose: "chat", runId: run.id };
+  await server.services.spending.reserve(context, {
+    ...{ provider: "anthropic", model: "m", paidBy: "platform", maxUsd: 0.1 },
+  });
+  const spent = await matches("GET /usage", `/usage?projectId=${id}`);
+  expect([spent.byRun.length, spent.recent.length > 1]).toEqual([1, true]);
   await matches("DELETE /assets/:id", `/assets/${asset.id}`);
   await matches("GET /styles/fields", "/styles/fields");
   const style = await matches("POST /styles", "/styles", { name: "Calm" });
