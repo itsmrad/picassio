@@ -94,7 +94,9 @@ export function Timeline() {
         });
         scroller.current!.scrollLeft = view.getState().scrollLeft;
       }
-      find()?.focus();
+      const element = find();
+      element?.focus();
+      element?.scrollIntoView({ block: "nearest", inline: "nearest" });
     },
     [editor],
   );

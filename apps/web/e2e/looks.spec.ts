@@ -56,11 +56,13 @@ for (const theme of ["dark", "light"]) {
       const video = { type: "video", assetId: assets.counter.id, durationMs: 4000 } as const;
       const fade = { type: "crossfade", durationMs: 500 } as const;
       await page.setViewportSize({ width, height });
+      // So that nothing is measured while it fades in.
+      await page.emulateMedia({ reducedMotion: "reduce" });
       await page.addInitScript((name) => localStorage.setItem("picassio.theme", name), theme);
       await open([
         {
           type: "track.add",
-          track: { id: "music", kind: "audio", role: "music", name: "Music", muted: true },
+          track: { id: "music", kind: "audio", role: "music", name: "Song", muted: true },
         },
         { type: "clip.add", trackId: "trk_main", clip: { id: "a", startMs: 0, ...video } },
         {
@@ -102,8 +104,8 @@ for (const theme of ["dark", "light"]) {
       await expect(page.getByRole("menuitem", { name: "Duplicate" })).toBeVisible();
       await check(page);
       await page.keyboard.press("Escape");
-      await page.getByRole("button", { name: "Music", exact: true }).click();
-      await expect(page.getByRole("dialog", { name: "Music settings" })).toBeVisible();
+      await page.getByRole("button", { name: "Song", exact: true }).click();
+      await expect(page.getByRole("dialog", { name: "Song settings" })).toBeVisible();
       await check(page);
       await page.keyboard.press("Escape");
       await page.keyboard.press("?");

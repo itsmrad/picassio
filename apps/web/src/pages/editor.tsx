@@ -290,7 +290,12 @@ function Region({ name, className = "h-full bg-bg-1", children }: RegionProps) {
       aria-label={name}
       data-region
       tabIndex={-1}
-      className={cx("min-h-0 min-w-0 overflow-hidden -outline-offset-2", className)}
+      className={cx(
+        "relative min-h-0 min-w-0 overflow-hidden outline-none",
+        // On top, because an outline of its own would be behind what is in it.
+        "focus-visible:after:pointer-events-none focus-visible:after:absolute focus-visible:after:inset-0 focus-visible:after:z-50 focus-visible:after:border-2 focus-visible:after:border-focus",
+        className,
+      )}
     >
       <Boundary>{children}</Boundary>
     </section>

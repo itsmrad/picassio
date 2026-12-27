@@ -428,3 +428,26 @@ test("the ruler and the waveforms follow the theme", async ({ project }) => {
   await page.getByRole("menuitemcheckbox", { name: "Light" }).click();
   await expect.poll(drawn).not.toBe(dark);
 });
+
+test("arrow keys reach clips that are too far away or too narrow to be drawn", async ({
+  project,
+}) => {
+  const { page, open } = project;
+  const text = { type: "text", text: "Title" } as const;
+  await open(
+    [0, 1_200_000, 1_200_400].map((startMs, i) => ({
+      type: "clip.add",
+      trackId: "trk_overlay",
+      clip: { id: `t${i}`, startMs, durationMs: 400, ...text },
+    })),
+  );
+  // The whole video fits, so each title is less than a pixel wide.
+  await expect(project.clip("t0")).toHaveCount(0);
+  await page.getByRole("grid", { name: "Tracks" }).focus();
+  await expect(project.clip("t0")).toBeFocused();
+  for (const id of ["t1", "t2"]) {
+    await page.keyboard.press("ArrowRight");
+    await expect(project.clip(id)).toBeFocused();
+    await expect(project.clip(id)).toBeInViewport();
+  }
+});
