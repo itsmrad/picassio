@@ -123,8 +123,10 @@ export class ProjectSync {
   /** Tries a waiting edit again now, for when the reason it waited is gone. */
   retry = () => this.wake();
 
+  /** Resolves when the edits that were on their way have arrived or been given up. */
   close() {
     this.closed = true;
+    return this.work;
   }
 
   get unsaved() {

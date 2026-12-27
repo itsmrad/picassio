@@ -5,6 +5,14 @@ import { auth } from "../lib/api.ts";
 import { setTheme, THEMES, useTheme } from "../lib/theme.ts";
 import { Button } from "../ui/button.tsx";
 import { Menu } from "../ui/menu.tsx";
+import { toast } from "../ui/toast.tsx";
+
+export async function signOut() {
+  const { error } = await auth.signOut().catch(() => ({ error: true }));
+  if (error) {
+    toast("You are still signed in. Check your connection, then try again.", { kind: "error" });
+  }
+}
 
 /** The frame of every page except the editor. */
 export function Page({ children, wide }: { children: ReactNode; wide?: boolean }) {
@@ -45,7 +53,7 @@ function AccountMenu() {
           })),
         },
         "separator",
-        { label: "Sign out", onSelect: () => void auth.signOut() },
+        { label: "Sign out", onSelect: () => void signOut() },
       ]}
     >
       <Button look="quiet">

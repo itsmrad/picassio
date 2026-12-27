@@ -8,7 +8,7 @@ import { Field } from "../ui/field.tsx";
 import { Input } from "../ui/input.tsx";
 import { Segmented } from "../ui/segmented.tsx";
 import { toast } from "../ui/toast.tsx";
-import { Page } from "./page.tsx";
+import { Page, signOut } from "./page.tsx";
 
 /** `id` is the last part of the address, such as /settings/account. */
 const SECTIONS: { id: string; label: string; Section: ComponentType }[] = [
@@ -76,7 +76,7 @@ function Account() {
       </section>
       <Password />
       <section>
-        <Button onClick={() => void auth.signOut()}>Sign out</Button>
+        <Button onClick={() => void signOut()}>Sign out</Button>
       </section>
     </>
   );
