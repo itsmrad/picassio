@@ -1,5 +1,5 @@
 {
-  "id": "9e9f1147-73dd-4f22-962e-14c79fef7459",
+  "id": "7790166f-2e89-4e93-a31b-3a350175d425",
   "prevId": "d282d981-b7e5-4fa4-aad1-6bc5f2c68d5f",
   "version": "7",
   "dialect": "postgresql",
@@ -1202,11 +1202,12 @@
           "primaryKey": false,
           "notNull": false
         },
-        "review_step": {
-          "name": "review_step",
-          "type": "text",
+        "review_steps": {
+          "name": "review_steps",
+          "type": "jsonb",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true,
+          "default": "'[]'::jsonb"
         },
         "idempotency_key": {
           "name": "idempotency_key",

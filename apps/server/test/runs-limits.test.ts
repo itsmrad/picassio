@@ -433,3 +433,67 @@ test("a step that hears late that there was no money does not pause the run", as
   await reach(id, "succeeded");
   expect(times("late")).toBe(2);
 });
+
+test("doing one of two reviews again does not skip reading the other", async () => {
+  const { open, opened } = gate();
+  doing.set("a", async () => ({ review: "Read the plan." }));
+  doing.set("b", () => opened.then(() => ({ review: "Read the notes." })));
+  const { id } = await create([step("plan"), step("notes", "b"), step("next", "c", ["plan"])]);
+  await reach(id, "review");
+  open();
+  await until(async () => (await state(id)).tasks[1].status === "succeeded");
+  const redo = (key: string) => ana("POST", `/api/runs/${id}/redo`, { tasks: [key] });
+  expect((await redo("notes")).body.status).toBe("review");
+  expect(times("next")).toBe(0);
+  await ana("POST", `/api/runs/${id}/resume`, {});
+  await until(async () => times("notes") === 2);
+  await reach(id, "review");
+});
+
+test("a run that waits for nothing in particular starts the step to do again", async () => {
+  doing.set("a", async () => ({ review: "Read the plan." }));
+  const { id } = await create([step("plan")]);
+  await reach(id, "review");
+  // As a run from before reviews were written down.
+  await server.services.database.db
+    .update(runRows)
+    .set({ reviewSteps: [] })
+    .where(eq(runRows.id, id));
+  await ana("POST", `/api/runs/${id}/redo`, { tasks: ["plan"] });
+  await until(async () => times("plan") === 2);
+});
+
+test("steps are timed by the database, because the clocks of servers differ", async () => {
+  const { db } = server.services.database;
+  const before = Date.now();
+  vi.useFakeTimers({ toFake: ["Date"], now: before + 3_600_000 });
+  try {
+    const { id } = await create([step("one")]);
+    await reach(id, "succeeded");
+    const [task] = await db.select().from(runTasks).where(eq(runTasks.runId, id));
+    for (const time of [task!.startedAt!, task!.finishedAt!])
+      expect(Math.abs(time.getTime() - before)).toBeLessThan(60_000);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a worker that lost its step to another cannot pay for it", async () => {
+  const { db } = server.services.database;
+  const errors: string[] = [];
+  doing.set("a", async (ctx) => {
+    const mine = eq(jobRows.id, ctx.spend("test").jobId!);
+    const [job] = await db.select().from(jobRows).where(mine);
+    for (const taken of [{ workerId: "other" }, { attempts: job!.attempts + 1 }]) {
+      await db.update(jobRows).set(taken).where(mine);
+      await pay(ctx, 1).catch((error) => errors.push(error.code));
+      await db.update(jobRows).set({ workerId: job!.workerId, attempts: 1 }).where(mine);
+    }
+    await pay(ctx, 1);
+    return undefined;
+  });
+  const { id } = await create([step("one")]);
+  await reach(id, "succeeded");
+  expect(errors).toEqual(["stopped", "stopped"]);
+  expect((await state(id)).spentUsd).toBe(1);
+});

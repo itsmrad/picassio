@@ -1,8 +1,9 @@
-import { generateText, type ModelMessage } from "ai";
-import type { z } from "zod";
+import { type ModelMessage, streamText } from "ai";
+import { z } from "zod";
 import type { Ai } from "../ai/ai.ts";
 import type { SpendContext } from "../ai/spending.ts";
 import { AppError } from "../errors.ts";
+import { appErrorIn } from "./runs.ts";
 
 export type Effort = "low" | "medium" | "high";
 
@@ -13,7 +14,7 @@ export interface Question<T> {
   effort: Effort;
   /** The same for every call of its kind, so providers can cache it. Nothing about one scene. */
   rules: string;
-  /** Shared by the calls of one run. Cached too. */
+  /** Shared by the calls of one run, and cached too. People and models wrote it, so it is no rule. */
   context?: string;
   request: string;
   /** JPEG files. */
@@ -23,15 +24,15 @@ export interface Question<T> {
   check?: (value: T) => string[];
   /** Asks for the part to send again. The default is all of it. */
   again?: string;
-  /** Puts a part that was sent again into the last good answer. */
+  /** Puts a part that was sent again into the last good answer. Throws a `ZodError` if it cannot. */
   merge?: (before: T, part: unknown) => unknown;
   maxOutputTokens: number;
   signal: AbortSignal;
 }
 export interface Answer<T> {
-  /** Null when the last answer did not even have the right shape. */
+  /** The last answer that had the right shape. Null when none had. */
   value: T | null;
-  /** What is still wrong after the last try. */
+  /** What is still wrong with it. */
   problems: string[];
   /** What was wrong with each try. Empty lists are good ones. */
   tries: string[][];
@@ -47,62 +48,108 @@ export async function ask<T>(question: Question<T>, repairs = 1): Promise<Answer
   const { ai, spend, model, rules, context, request, images = [], signal } = question;
   const messages: ModelMessage[] = [
     { role: "system", content: rules, providerOptions: CACHED },
-    ...(context ? [{ role: "system" as const, content: context, providerOptions: CACHED }] : []),
     {
       role: "user",
       content: [
+        ...(context ? [{ type: "text" as const, text: context, providerOptions: CACHED }] : []),
         ...images.map((data) => ({ type: "file" as const, mediaType: "image/jpeg", data })),
         { type: "text", text: request },
       ],
     },
   ];
   const tries: string[][] = [];
-  let before: T | null = null;
+  let best: { value: T; problems: string[] } | undefined;
   for (;;) {
-    const result = await generateText({
-      model: await ai.model(spend, model),
-      messages,
-      allowSystemInMessages: true,
-      maxOutputTokens: question.maxOutputTokens,
-      abortSignal: signal,
-      providerOptions: { anthropic: { effort: question.effort } },
-    });
-    if (result.finishReason === "content-filter")
+    let answer: Awaited<ReturnType<typeof stream>>;
+    try {
+      answer = await stream({
+        model: await ai.model(spend, model),
+        messages,
+        allowSystemInMessages: true,
+        maxOutputTokens: question.maxOutputTokens,
+        abortSignal: signal,
+        providerOptions: { anthropic: { effort: question.effort } },
+      });
+    } catch (error) {
+      // Without money for a repair, the answer that was paid for is still worth keeping.
+      if (best && appErrorIn(error)?.status === 402) return { ...best, tries };
+      throw error;
+    }
+    if (answer.finishReason === "content-filter")
       throw new AppError(422, "declined", "The model declined this request. Change the brief.");
-    const { value, problems }: { value: T | null; problems: string[] } =
-      result.finishReason === "length"
+    const { value, problems } =
+      answer.finishReason === "length"
         ? { value: null, problems: ["The answer was cut off. Write a shorter one."] }
-        : read(result.text, question, before);
+        : read(answer.text, question, best?.value);
     tries.push(problems);
-    before = value ?? before;
-    if (!problems.length || tries.length > repairs) return { value: before, problems, tries };
-    messages.push(...result.response.messages, {
+    if (value) best = { value, problems };
+    if (!problems.length || tries.length > repairs)
+      return { value: null, problems, ...best, tries };
+    messages.push(...answer.messages, {
       role: "user",
-      content: `Fix these problems. ${(before && question.again) || "Return the whole JSON again."}\n${problems.map((p) => `- ${p}`).join("\n")}`,
+      content: `Fix these problems. ${(best && question.again) || "Return the whole JSON again."}\n${problems.map((p) => `- ${p}`).join("\n")}`,
     });
   }
 }
 
+/** Waits for a whole answer. Streamed, because a request that is silent for five minutes is cut off. */
+async function stream(call: Parameters<typeof streamText>[0]) {
+  const errors: unknown[] = [];
+  const result = streamText({ ...call, onError: ({ error }) => void errors.push(error) });
+  try {
+    const [text, finishReason, { messages }] = await Promise.all([
+      result.text,
+      result.finishReason,
+      result.response,
+    ]);
+    if (!errors.length) return { text, finishReason, messages };
+  } catch (error) {
+    errors.push(error);
+  }
+  // The first one says what went wrong. Later ones only say that there is no answer.
+  const [first] = errors;
+  if (first instanceof Error) throw first;
+  throw new Error("The model stopped in the middle of its answer.", { cause: first });
+}
+
 const MAX_PROBLEMS = 12;
+const MAX_BRACKETS = 5;
+
+/**
+ * Reads JSON with a bracket too many or too few. Models that make this mistake repeat it when they are
+ * asked again. The schema still decides whether the result makes sense.
+ */
+function parse(text: string): unknown {
+  let json = text;
+  for (let fixed = 0; ; fixed++) {
+    try {
+      return JSON.parse(json);
+    } catch (error) {
+      const { message } = error as Error;
+      const at = Number(/at position (\d+)/.exec(message)?.[1] ?? Number.NaN);
+      const after = /^Expected ',' or '([}\]])'/.exec(message)?.[1];
+      if (fixed >= MAX_BRACKETS || !after || !"}]".includes(json[at] ?? " ")) throw error;
+      // In a list, a stray "}" goes. In an object, "]" means that its "}" was forgotten.
+      json =
+        json.slice(0, at) + (after === "}" ? "}" : "") + json.slice(after === "}" ? at : at + 1);
+    }
+  }
+}
 
 export function read<T>(
   text: string,
   { schema, check, merge }: Pick<Question<T>, "schema" | "check" | "merge">,
-  before: T | null = null,
+  before?: T,
 ): { value: T | null; problems: string[] } {
-  let json: unknown;
   try {
-    json = JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1));
+    const json = parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1));
+    const value = schema.parse(before && merge ? merge(before, json) : json);
+    return { value, problems: (check?.(value) ?? []).slice(0, MAX_PROBLEMS) };
   } catch (error) {
-    return { value: null, problems: [`This is not valid JSON: ${(error as Error).message}`] };
-  }
-  if (before && merge) json = merge(before, json);
-  const parsed = schema.safeParse(json);
-  if (!parsed.success) {
-    const problems = parsed.error.issues.map(
-      (i) => `${i.path.join(".") || "answer"}: ${i.message}`,
-    );
+    const problems =
+      error instanceof z.ZodError
+        ? error.issues.map((i) => `${i.path.join(".") || "answer"}: ${i.message}`)
+        : [`This is not valid JSON: ${(error as Error).message}`];
     return { value: null, problems: problems.slice(0, MAX_PROBLEMS) };
   }
-  return { value: parsed.data, problems: (check?.(parsed.data) ?? []).slice(0, MAX_PROBLEMS) };
 }

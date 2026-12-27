@@ -18,6 +18,8 @@ export interface SpendContext {
   runLimitUsd?: number;
   /** When this job dies or is cancelled, money still set aside is given back or counted. */
   jobId?: string;
+  /** Which try of the job this is. Refuses a worker that lost the job to another one. */
+  claim?: Pick<typeof jobs.$inferSelect, "workerId" | "attempts">;
 }
 
 export interface Reservation {
@@ -59,7 +61,7 @@ export class Spending {
             .where(eq(runs.id, context.runId))
             .for("share")
         : [];
-      if (context.jobId) await checkJob(tx, context.jobId);
+      if (context.jobId) await checkJob(tx, context.jobId, context.claim);
       // One at a time, or two calls could each see room for only one of them.
       await tx.execute(sql`select pg_advisory_xact_lock(${LOCK})`);
       if (call.paidBy === "platform") {
@@ -151,13 +153,10 @@ export class Spending {
 }
 
 /** A step may miss that it was stopped, and its run may already have started another in its place. */
-async function checkJob(tx: Tx, jobId: string) {
-  const [job] = await tx
-    .select({ status: jobs.status, cancelRequested: jobs.cancelRequested })
-    .from(jobs)
-    .where(eq(jobs.id, jobId))
-    .for("share");
-  if (job?.status !== "running" || job.cancelRequested)
+async function checkJob(tx: Tx, jobId: string, claim?: SpendContext["claim"]) {
+  const [job] = await tx.select().from(jobs).where(eq(jobs.id, jobId)).for("share");
+  const lost = claim && (job?.workerId !== claim.workerId || job?.attempts !== claim.attempts);
+  if (job?.status !== "running" || job.cancelRequested || lost)
     throw new AppError(409, "stopped", "This step was stopped.");
 }
 

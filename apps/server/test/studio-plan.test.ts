@@ -1,7 +1,10 @@
 import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest";
+import { z } from "zod";
 import { usage } from "../src/db/schema.ts";
+import { PermanentError } from "../src/jobs/queue.ts";
 import { ask, read } from "../src/studio/ask.ts";
 import {
+  assemblePlan,
   changeScenes,
   type Menu,
   needsOutline,
@@ -10,15 +13,31 @@ import {
   writePlan,
 } from "../src/studio/director.ts";
 import { chooseSetup } from "../src/studio/mode.ts";
-import { checkScenes, SceneDraft, StudioRequest } from "../src/studio/plan.ts";
+import {
+  checkScenes,
+  countWords,
+  doubtsAbout,
+  SceneDraft,
+  StudioRequest,
+  wordsFor,
+} from "../src/studio/plan.ts";
 import { testServer } from "./helpers.ts";
 
 /** Only the provider is replaced: `answers` holds what it says next. */
 
 interface Asked {
+  stream?: boolean;
   system: { text: string; cache_control?: unknown }[];
   messages: { role: string; content: { type: string; text: string }[] }[];
 }
+interface Extra {
+  stop_reason?: string;
+  output_tokens?: number;
+}
+const MESSAGE = {
+  ...{ id: "msg_1", type: "message", role: "assistant", model: "m", content: [] },
+  ...{ stop_reason: null, stop_sequence: null },
+};
 let server: Awaited<ReturnType<typeof testServer>>;
 let ownerId: string;
 let asked: Asked[] = [];
@@ -30,13 +49,27 @@ beforeAll(async () => {
   vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
     asked.push(JSON.parse(String(init.body)));
     const next = answers.shift();
-    const { stop_reason = "end_turn", ...answer } = next as { stop_reason?: string };
-    return Response.json({
-      ...{ id: "msg_1", type: "message", role: "assistant", model: "m", stop_sequence: null },
-      content: [{ type: "text", text: JSON.stringify(answer) }],
-      stop_reason,
-      usage: { input_tokens: 1000, output_tokens: 500 },
-    });
+    const { stop_reason = "end_turn", output_tokens = 500, ...answer } = next as Extra;
+    const text = JSON.stringify(answer);
+    const events = [
+      {
+        type: "message_start",
+        message: { ...MESSAGE, usage: { input_tokens: 1000, output_tokens: 1 } },
+      },
+      { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+      { type: "content_block_delta", index: 0, delta: { type: "text_delta", text } },
+      { type: "content_block_stop", index: 0 },
+      {
+        type: "message_delta",
+        delta: { stop_reason, stop_sequence: null },
+        usage: { output_tokens },
+      },
+      { type: "message_stop" },
+    ];
+    return new Response(
+      events.map((e) => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join(""),
+      { headers: { "content-type": "text/event-stream" } },
+    );
   });
 });
 afterEach(() => {
@@ -66,7 +99,7 @@ const direction = (request: object) => ({
   request: StudioRequest.parse({ projectId: "p", brief: "Why rivers bend", ...request }),
   canvas: { width: 1920, height: 1080 },
 });
-const said = (index: number) => asked[index]!.messages.at(-1)!.content[0]!.text;
+const said = (index: number) => asked[index]!.messages.at(-1)!.content.at(-1)!.text;
 
 const draft = (narration: string, extra = {}) =>
   SceneDraft.parse({
@@ -81,7 +114,7 @@ const bible = {
     facts: [],
     avoid: [],
     say: [],
-    pace: "steady",
+    pace: "steady" as const,
     music: "Piano",
   },
 };
@@ -135,6 +168,13 @@ test("an answer may have text around its JSON, and says what is wrong with it", 
   });
   expect(read("Sorry", { schema }).problems[0]).toContain("not valid JSON");
   expect(read("{}", { schema }).problems[0]).toMatch(/^headline: /);
+  const list = z.object({ scenes: z.array(z.object({ id: z.string() })) });
+  const both = { scenes: [{ id: "a" }, { id: "b" }] };
+  for (const broken of [
+    '{"scenes": [{"id": "a"}}, {"id": "b"}]}',
+    '{"scenes": [{"id": "a"}, {"id": "b"]}',
+  ])
+    expect(read(broken, { schema: list }).value, broken).toEqual(both);
 });
 
 test("the mode follows from the length, and a person can overrule it", () => {
@@ -185,14 +225,21 @@ test("the conversation only grows, so the provider can cache what came before", 
   expect(asked[1]!.system).toEqual(asked[0]!.system);
   expect(asked[1]!.messages[0]).toEqual(asked[0]!.messages[0]);
   expect(asked[0]!.system.every((part) => part.cache_control)).toBe(true);
-  expect(asked[0]!.system[0]!.text).not.toContain("Why rivers bend");
+  // The brief may quote anything, so it is not among the rules.
+  expect(JSON.stringify(asked[0]!.system)).not.toContain("Why rivers bend");
+  expect(asked[0]!.messages[0]!.content[0]!.text).toContain("<brief>\nWhy rivers bend\n</brief>");
+  // Without streaming, a long answer is cut off after five minutes and paid for.
+  expect(asked.every((a) => a.stream)).toBe(true);
 });
 
 test("a script that is still unusable after the repair is an error, and both calls are booked", async () => {
   const { db } = server.services.database;
   const before = (await db.select().from(usage)).length;
   answers = [{ nothing: true }, { nothing: true }];
-  await expect(writePlan(direction({}))).rejects.toThrow("did not write a usable script");
+  const failed = await writePlan(direction({})).catch((error) => error);
+  expect(failed.message).toContain("did not write a usable script");
+  // The queue would pay for eight calls otherwise.
+  expect(failed).toBeInstanceOf(PermanentError);
   const rows = (await db.select().from(usage)).slice(before);
   expect(rows.map((r) => r.status)).toEqual(["spent", "spent"]);
 });
@@ -211,7 +258,8 @@ test("a long video gets an outline, and each chapter is written knowing the ones
   const long = direction({ durationMs: 450_000 });
   expect(needsOutline(long.request)).toBe(true);
   expect(needsOutline(direction({ durationMs: 60_000 }).request)).toBe(false);
-  const chapters = [350, 350, 360].map((words, i) => ({
+  // Whatever the model's sums came to, the chapters fill the video.
+  const chapters = [35, 35, 36].map((words, i) => ({
     ...{ title: `Part ${i + 1}`, goal: "Explain", words, points: ["One"] },
   }));
   answers = [
@@ -220,9 +268,83 @@ test("a long video gets an outline, and each chapter is written knowing the ones
     { scenes: scenes(14, 50) },
   ];
   const outline = await writeOutline(long);
+  const wanted = wordsFor(450_000);
+  const total = outline.chapters.reduce((sum, c) => sum + c.words, 0);
+  expect(Math.abs(total - wanted)).toBeLessThan(5);
   const first = await writeChapter(long, outline, 0, []);
   await writeChapter(long, outline, 1, [first.scenes]);
   expect(asked).toHaveLength(3);
   expect(said(2)).toContain(`## Part 1\n${first.scenes[0]!.narration}`);
   expect(said(2)).toContain("Do not end the video");
+});
+
+test("a script that still breaks the rules costs nothing extra, and a person reads it first", async () => {
+  const short = [draft("Rivers bend.", { picture: "video" })];
+  const wrong = { title: "Rivers", bible, chapters: [{ title: "A", goal: "B", scenes: short }] };
+  answers = [wrong, wrong];
+  const { plan, doubts } = await writePlan(direction({ durationMs: 300_000 }));
+  expect(plan.scenes[0]!.picture).toBe("graphic");
+  expect(doubts).toContain("2 words");
+  const fine = scenes(2);
+  expect(doubtsAbout(fine, 21_000)).toBeNull();
+  const slices = Array.from({ length: 50 }, () => draft("Bend."));
+  expect(doubtsAbout(slices, 21_000)).toContain("50 scenes");
+  const tooMany = [Array.from({ length: 1000 }, () => draft("Bend."))];
+  const parts = { title: "Rivers", bible, chapters: [{ title: "A", goal: "B" }] };
+  expect(() => assemblePlan(parts, tooMany, direction({}))).toThrow("usable script");
+});
+
+test("when the money for a repair is gone, the script that was paid for is kept", async () => {
+  const wrong = [draft(scenes(1)[0]!.narration, { templates: ["pie"] }), ...scenes(1, 5)];
+  answers = [
+    {
+      output_tokens: 20_000,
+      ...{ title: "Rivers", bible, chapters: [{ title: "A", goal: "B", scenes: wrong }] },
+    },
+  ];
+  const base = direction({ durationMs: 21_000 });
+  const spend = { ownerId, purpose: "script", runId: "run_poor", runLimitUsd: 0.015 };
+  const { plan } = await writePlan({ ...base, spend });
+  expect(asked).toHaveLength(1);
+  expect(plan.scenes).toHaveLength(2);
+});
+
+test("a useless repair does not lose the script, and a long headline is cut", async () => {
+  const headline = "The river bends because its outer bank wears away much faster than that";
+  const wrong = [{ ...draft("Hi"), templates: ["pie"], headline }, ...scenes(2)];
+  const whole = { title: "Rivers", bible, chapters: [{ title: "A", goal: "B", scenes: wrong }] };
+  answers = [whole, { changes: null }];
+  const { plan, tries } = await writePlan(direction({ durationMs: 21_000 }));
+  expect(tries[1]![0]).toContain("changes");
+  expect(plan.scenes).toHaveLength(3);
+  expect(plan.scenes[0]!.headline).toBe("The river bends because its outer bank wears away much…");
+});
+
+test("words are counted and compared whole, in every language", () => {
+  const options = { words: 20, templates: menu.templateIds, media: "none" as const };
+  const about = (text: string, avoid: string[]) =>
+    checkScenes([draft(text)], { ...options, avoid }).filter((p) => p.includes("avoided"));
+  expect(about("She said it again.", ["AI"])).toEqual([]);
+  expect(about("This AI, cheaply.", ["ai"])).toHaveLength(1);
+  expect(about("It is a Game Changer!", ["game changer"])).toHaveLength(1);
+  expect(
+    countWords("川は長い時間をかけて外側の岸を削り、内側に砂を積もらせながら曲がっていきます。"),
+  ).toBeGreaterThan(12);
+});
+
+test("a theme that the person chose is used, and refused when there is none", async () => {
+  const theme = "newsprint";
+  answers = [
+    {
+      ...{ title: "Rivers", bible: { ...bible, theme: "neon" } },
+      chapters: [{ title: "A", goal: "B", scenes: scenes(2) }],
+    },
+  ];
+  const { plan } = await writePlan(direction({ durationMs: 21_000, theme }));
+  expect(plan.bible.theme).toBe(theme);
+  expect(asked).toHaveLength(1);
+  await expect(writePlan(direction({ theme: "neon" }))).rejects.toMatchObject({
+    code: "unknown_theme",
+  });
+  expect(asked).toHaveLength(1);
 });
