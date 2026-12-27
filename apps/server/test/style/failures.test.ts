@@ -157,6 +157,28 @@ test("a failed video is tried again in its own place, and says what it has cost"
   await ann("DELETE", `/api/styles/${style}`);
 }, 60_000);
 
+test("a job that ended does not stop the next try at its video", async () => {
+  const { styles, jobs: queue } = server.services;
+  let goOn = () => {};
+  const waits = new Promise<void>((done) => {
+    goOn = done;
+  });
+  vi.mocked(readLook).mockImplementationOnce(() => waits.then(() => LOOK));
+  const style = await newStyle();
+  const { body } = await add(style, { assetId: await upload() });
+  await until(async () => vi.mocked(readLook).mock.calls.length === 1, 40_000);
+  const now = await queue.get(body.jobId, ann.userId);
+  const stop = Reflect.get(styles, "stopExample").bind(styles) as (
+    job: typeof now,
+  ) => Promise<void>;
+  await stop({ ...now, id: "job_before", status: "failed" });
+  const { examples } = (await ann("GET", `/api/styles/${style}`)).body;
+  goOn();
+  expect(examples).toMatchObject([{ status: "analysing", error: null }]);
+  expect((await settled(style)).examples).toMatchObject([{ status: "ready", error: null }]);
+  await ann("DELETE", `/api/styles/${style}`);
+}, 60_000);
+
 test("money for the look belongs to its job: a stopped one gets none, a crashed one frees it", async () => {
   const { database, spending } = server.services;
   const call = { provider: "anthropic", model: "m", paidBy: "platform", maxUsd: 0.01 } as const;

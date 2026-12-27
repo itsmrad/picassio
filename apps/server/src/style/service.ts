@@ -365,7 +365,7 @@ export class Styles {
   }
 
   /** Runs when the job ended without finishing, also when it never started. */
-  private async stopExample({ payload, ownerId, status }: Job) {
+  private async stopExample({ id, payload, ownerId, status }: Job) {
     const error = status === "cancelled" ? "Stopped." : UNREADABLE;
     await this.db
       .update(styleExamples)
@@ -374,6 +374,8 @@ export class Styles {
         and(
           eq(styleExamples.id, (payload as { exampleId: string }).exampleId),
           eq(styleExamples.ownerId, ownerId),
+          // The video may have been tried again by now, with another job.
+          eq(styleExamples.jobId, id),
           inArray(styleExamples.status, ["waiting", "analysing"]),
         ),
       );
