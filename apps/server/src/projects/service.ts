@@ -47,6 +47,8 @@ export interface CommitInput {
 export interface CommitResult {
   revision: number;
   doc: ProjectDoc;
+  /** What this one revision changed. Empty when nothing was saved. */
+  effects: Effect[];
   /** Undo and redo: fields left alone because they were changed later. */
   kept?: number;
 }
@@ -76,14 +78,14 @@ export class Projects {
         name: projects.name,
         durationMs: projects.durationMs,
         coverAssetId: projects.coverAssetId,
-        canvas: projects.doc,
+        // The rest of a project can be large, and a list does not show it.
+        canvas: sql<Canvas>`${projects.doc}->'canvas'`,
         createdAt: projects.createdAt,
         updatedAt: projects.updatedAt,
       })
       .from(projects)
       .where(and(eq(projects.ownerId, ownerId), isNull(projects.deletedAt)))
-      .orderBy(desc(projects.updatedAt))
-      .then((rows) => rows.map((r) => ({ ...r, canvas: r.canvas.canvas })));
+      .orderBy(desc(projects.updatedAt));
   }
 
   async create(ownerId: string, name: string, canvas: Partial<Canvas> = {}): Promise<Project> {
@@ -200,7 +202,7 @@ export class Projects {
       },
       tx,
     );
-    return { revision, doc };
+    return { revision, doc, effects: row.effects };
   }
 
   /**
@@ -217,7 +219,7 @@ export class Projects {
         commitId: input.commitId,
       });
       if (commitId && (await this.savedAs(project.id, commitId, tx))) {
-        return { revision: project.revision, doc: project.doc };
+        return { revision: project.revision, doc: project.doc, effects: [] };
       }
       if (input.onlyAtRevision !== undefined && input.onlyAtRevision !== project.revision) {
         throw new AppError(409, "changed_meanwhile", "The project changed in the meantime.");
@@ -228,7 +230,7 @@ export class Projects {
       if (effects.length === 0) {
         // What it was about is not there any more.
         if (isStale) throw changedMeanwhile();
-        return { revision: project.revision, doc: project.doc };
+        return { revision: project.revision, doc: project.doc, effects: [] };
       }
       if (isStale) {
         await this.refuseClash(tx, project.id, input, effects);

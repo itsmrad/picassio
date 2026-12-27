@@ -93,7 +93,8 @@ it("reframes an imported video in the background, and undoes it in one step", as
   const again = await run("reframe", project.id, { aspect: "9:16" });
   expect(again.result.changed).toBe(false);
 
-  const undone = await ana("POST", `/api/projects/${project.id}/undo`, {});
+  await ana("POST", `/api/projects/${project.id}/undo`, {});
+  const undone = await ana("GET", `/api/projects/${project.id}`);
   expect(undone.body.doc.canvas).toMatchObject({ width: 1920, height: 1080 });
 }, 90_000);
 
