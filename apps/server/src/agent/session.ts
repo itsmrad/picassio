@@ -1,10 +1,18 @@
-import { applyOps, isSourced, type Op, type ProjectDoc, projectDurationMs } from "@picassio/core";
+import {
+  applyOps,
+  isSourced,
+  type Op,
+  type ProjectDoc,
+  projectDurationMs,
+  type SpokenWord,
+  spokenWords,
+  type Transcripts,
+} from "@picassio/core";
 import type { Asset } from "../assets/service.ts";
 import { AppError } from "../errors.ts";
 import type { Services } from "../services.ts";
 import { orRefuse } from "./draft.ts";
 import { clipRefs, Refs } from "./refs.ts";
-import { type SpokenWord, spokenWords, type Transcripts } from "./speech.ts";
 import { clock, sec, type Time, toMs } from "./time.ts";
 
 export interface SessionOptions {

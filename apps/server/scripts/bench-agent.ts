@@ -8,9 +8,15 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AssetRef, Op, type OpInput, type ProjectDoc, projectDurationMs } from "@picassio/core";
+import {
+  AssetRef,
+  Op,
+  type OpInput,
+  type ProjectDoc,
+  projectDurationMs,
+  spokenWords,
+} from "@picassio/core";
 import type { SendInput } from "../src/agent/chats.ts";
-import { spokenWords } from "../src/agent/speech.ts";
 import { Assets } from "../src/assets/service.ts";
 import { user } from "../src/db/schema.ts";
 import { loadConfig } from "../src/env.ts";
