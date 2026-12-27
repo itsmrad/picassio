@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { Clip, type ClipInput, newId, type Op, type ProjectDoc, Track } from "@picassio/core";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { forgetSnapshots } from "../src/media/export.ts";
+import { ExportSettings, expectedBytes, planExport } from "../src/media/export-settings.ts";
 import { FfmpegError } from "../src/media/ffmpeg.ts";
 import { registerMediaJobs } from "../src/media/index.ts";
 import { mostThreads, renderThreads } from "../src/media/render-pool.ts";
@@ -235,6 +236,14 @@ test("a see-through background shows the same in every frame", async () => {
   expect(await corner({ format: "png", startMs: 1500 })).toEqual([255, 0, 0, 128]);
 }, 60_000);
 
+test("knows about how much room an export takes", async () => {
+  const id = await project([cuts(film)], { width: 480, height: 270 });
+  const { doc } = await server.services.projects.get(id, ana.userId);
+  const settings = ExportSettings.parse({ format: "wav" });
+  // Twelve seconds of two channels with two bytes each.
+  expect(expectedBytes(planExport(doc, settings), settings)).toBe(12 * 48_000 * 4);
+});
+
 test("large frames get fewer threads when memory is short", () => {
   const [hd, large] = [
     { width: 1920, height: 1080 },
@@ -294,6 +303,11 @@ test("see-through videos stay see-through, from import to export", async () => {
     const stored = (name: "proxy" | "thumb" | "strip") =>
       join(config.DATA_DIR, "files", asset.files[name]!);
     expect((await ffmpeg.probe(stored("proxy"))).mimes).toContain("video/webm");
+    const sent = await server.app.request(`/api/assets/${assetId}/files/proxy`, {
+      headers: { cookie: ana.cookie },
+    });
+    expect(sent.headers.get("content-type")).toBe("video/webm");
+    await sent.body?.cancel();
     const [hidden] = await colours(stored("proxy"), ["-c:v", "libvpx-vp9"]);
     expect(hidden![3]).toBeLessThan(5);
     near(await colours(stored("thumb")), [white!, red!]);
@@ -365,7 +379,7 @@ test("sound files: volume, fades, ducking, and loudness", async () => {
 test("a still picture, and captions as files", async () => {
   const words = [
     { text: "Hello", startMs: 0, endMs: 400 },
-    { text: "<you>", startMs: 500, endMs: 900 },
+    { text: "<you>\n\n", startMs: 500, endMs: 900 },
   ];
   const id = await project(
     [

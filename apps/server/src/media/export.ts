@@ -12,6 +12,7 @@ import type { Services } from "../services.ts";
 import {
   type ExportPlan,
   type ExportSettings,
+  expectedBytes,
   FORMATS,
   pictureEncoder,
   planExport,
@@ -43,12 +44,12 @@ export async function requestExport(
   const { projects, jobs, storage, config } = services;
   const { projectId, ownerId, settings } = input;
   const project = await projects.get(projectId, ownerId);
-  planExport(project.doc, settings);
+  const plan = planExport(project.doc, settings);
   if (FORMATS[settings.format].kind === "audio" && !hasSound(project.doc)) {
     throw new AppError(422, "no_sound", "This project has no sound. Export it as a video instead.");
   }
   await sources(services, project.doc, ownerId);
-  await services.assets.checkRoom(ownerId, 0);
+  await services.assets.checkRoom(ownerId, expectedBytes(plan, settings));
 
   const snapshot = `exports/${newId("tsk")}.json`;
   const folder = join(config.DATA_DIR, "work");

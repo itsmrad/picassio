@@ -85,6 +85,19 @@ export function planExport(doc: ProjectDoc, settings: ExportSettings): ExportPla
   return { size, fps, from, to };
 }
 
+/** About how large the file gets. Measured on real footage; busy pictures need more. */
+export function expectedBytes(plan: ExportPlan, { format, quality }: ExportSettings): number {
+  const pixels = plan.size.width * plan.size.height;
+  const seconds = (plan.to - plan.from) / plan.fps;
+  if (format === "png") return pixels;
+  if (format === "wav") return seconds * 192_000;
+  const sound = (Number.parseInt(BITRATE[quality], 10) * 1000 * seconds) / 8;
+  if (format === "mp3") return sound;
+  if (format === "gif") return pixels * (plan.to - plan.from) * 0.3;
+  const bits = { small: 0.02, standard: 0.04, high: 0.08 }[quality];
+  return (pixels * (plan.to - plan.from) * bits) / 8 + sound;
+}
+
 const CRF = {
   h264: { small: "27", standard: "20", high: "16" },
   vp9: { small: "37", standard: "30", high: "22" },
