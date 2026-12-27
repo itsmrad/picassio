@@ -294,7 +294,11 @@ export class Jobs {
     });
   }
 
-  /** Takes the next job that is due, or one whose worker stopped renewing its lease. */
+  /**
+   * Takes the next job that is due, or one whose worker stopped renewing its lease. Of equal ones,
+   * first that of whoever has the fewest running, so that 500 files of one person hold up nobody.
+   * shortcut: with one job at a time everywhere, nobody has one running and the oldest goes first.
+   */
   private async claim(waits: boolean): Promise<Job | null> {
     const types = [...this.handlers].filter(([, h]) => !!h.waits === waits).map(([t]) => t);
     if (!types.length) return null;
@@ -316,10 +320,13 @@ export class Jobs {
         eq(
           jobs.id,
           sql`(select id from jobs
+               left join (select owner_id as person, count(*) as at_work from jobs
+                          where status = 'running' and lease_until >= now() and type in (${list})
+                          group by owner_id) busy on person = owner_id
                where type in (${list})
                  and ((status = 'queued' and run_at <= now()) or (status = 'running' and lease_until < now()))
-               order by priority desc, run_at
-               limit 1 for update skip locked)`,
+               order by priority desc, coalesce(at_work, 0), run_at
+               limit 1 for update of jobs skip locked)`,
         ),
       )
       .returning();

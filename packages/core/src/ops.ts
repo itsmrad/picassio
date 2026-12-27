@@ -24,6 +24,8 @@ import {
   mergeRanges,
 } from "./timeline.ts";
 
+export { freeze };
+
 /**
  * Every change to a project is one of these operations. They refer to things by id, so an operation
  * made against a slightly older revision usually still means the same thing on a newer one.

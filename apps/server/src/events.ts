@@ -79,10 +79,23 @@ export class Events {
     return () => this.listeners.delete(listener);
   }
 
-  /** Stores and sends. Inside a transaction it is sent when the transaction commits. */
+  /**
+   * Stores and sends. Inside a transaction it is sent when the transaction commits. One statement,
+   * and the event itself is in the message when it fits: every process hears of every event, and a
+   * query for each would hold up everything else.
+   */
   async publish(event: Omit<AppEvent, "id">, tx: Db | Tx = this.database.db) {
-    const [row] = await tx.insert(events).values(event).returning({ id: events.id });
-    await tx.execute(sql`select pg_notify(${CHANNEL}, ${JSON.stringify({ id: row!.id })})`);
+    const { ownerId, projectId, type, data } = event;
+    const whole = sql`(jsonb_build_object('id', id) || ${JSON.stringify(event)}::jsonb)::text`;
+    await tx.execute(sql`
+      with stored as (
+        insert into events (owner_id, project_id, type, data)
+        values (${ownerId}, ${projectId}, ${type}, ${JSON.stringify(data)}::jsonb)
+        returning id
+      )
+      select pg_notify(${CHANNEL}, case when octet_length(${whole}) < ${MAX_NOTIFY}::int
+        then ${whole} else jsonb_build_object('id', id)::text end)
+      from stored`);
   }
 
   async live(event: Omit<AppEvent, "id">) {

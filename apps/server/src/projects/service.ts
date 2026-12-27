@@ -11,15 +11,29 @@ import {
   projectDurationMs,
   revertEffects,
 } from "@picassio/core";
-import { and, asc, desc, eq, gt, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  getTableColumns,
+  gt,
+  inArray,
+  isNull,
+  lt,
+  ne,
+  or,
+  sql,
+} from "drizzle-orm";
 import { currentKeyId } from "../access/current.ts";
-import type { Database, Tx } from "../db/client.ts";
+import type { Database, Db, Tx } from "../db/client.ts";
 import { PAGE } from "../db/page.ts";
 import { projects, type RevisionAuthor, revisions, versions } from "../db/schema.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { Events } from "../events.ts";
 import { keptSince } from "../keep.ts";
 import { storable } from "../text.ts";
+import { type Known, Recent } from "./recent.ts";
 
 export type Project = typeof projects.$inferSelect;
 
@@ -50,6 +64,8 @@ export interface CommitResult {
   kept?: number;
 }
 
+type Written = CommitResult & Pick<Known, "updatedAt">;
+
 /** Automatic checkpoints kept per project. Named versions are never removed. */
 const MAX_AUTO_VERSIONS = 50;
 /** Most edits that one undo passes over because later ones are in the way. */
@@ -58,6 +74,7 @@ const MAX_SKIPPED = 100;
 export class Projects {
   private readonly database: Database;
   private readonly events: Events;
+  private readonly recent = new Recent();
 
   constructor(database: Database, events: Events) {
     this.database = database;
@@ -108,14 +125,36 @@ export class Projects {
 
   /** The project, or a 404 that does not reveal whether someone else owns it. */
   async get(projectId: string, ownerId: string): Promise<Project> {
-    const [row] = await this.db
-      .select()
+    const known = this.recent.get(projectId);
+    const [row] = await this.query(this.db, projectId, ownerId, known);
+    return this.complete(row, known);
+  }
+
+  /** Leaves the content out when it is still what we know, because it can be large. */
+  private query(db: Db | Tx, projectId: string, ownerId: string, known?: Known) {
+    const same =
+      known && and(eq(projects.revision, known.revision), eq(projects.updatedAt, known.updatedAt));
+    return db
+      .select({
+        ...getTableColumns(projects),
+        doc: sql<ProjectDoc | null>`case when ${same ?? sql`false`} then null else ${projects.doc} end`,
+      })
       .from(projects)
       .where(
         and(eq(projects.id, projectId), eq(projects.ownerId, ownerId), isNull(projects.deletedAt)),
       );
+  }
+
+  private complete(
+    row: Awaited<ReturnType<Projects["query"]>>[number] | undefined,
+    known?: Known,
+  ): Project {
     if (!row) throw notFound("Project");
-    return upToDate(row);
+    // Fields added to the project format since this one was saved get their defaults.
+    const doc = row.doc ? ProjectDoc.parse(row.doc) : known!.doc;
+    const project = { ...row, doc };
+    this.recent.keep(row.id, project);
+    return project;
   }
 
   async rename(projectId: string, ownerId: string, name: string) {
@@ -159,17 +198,19 @@ export class Projects {
     if (!row) throw notFound("Project");
   }
 
-  /** Locks the project so that revisions are written one at a time. */
-  private async lock(tx: Tx, projectId: string, ownerId: string): Promise<Project> {
-    const [row] = await tx
-      .select()
-      .from(projects)
-      .where(
-        and(eq(projects.id, projectId), eq(projects.ownerId, ownerId), isNull(projects.deletedAt)),
-      )
-      .for("update");
-    if (!row) throw notFound("Project");
-    return upToDate(row);
+  /** Locks the project, so that revisions are written one at a time, and saves a new one. */
+  private async change(
+    projectId: string,
+    ownerId: string,
+    edit: (tx: Tx, project: Project) => Promise<Written>,
+  ): Promise<CommitResult> {
+    const { updatedAt, ...result } = await this.db.transaction(async (tx) => {
+      const known = this.recent.get(projectId);
+      const [row] = await this.query(tx, projectId, ownerId, known).for("update");
+      return edit(tx, this.complete(row, known));
+    });
+    this.recent.keep(projectId, { ...result, updatedAt });
+    return result;
   }
 
   private async write(
@@ -177,12 +218,13 @@ export class Projects {
     project: Project,
     doc: ProjectDoc,
     row: Omit<typeof revisions.$inferInsert, "projectId" | "revision">,
-  ): Promise<CommitResult> {
+  ): Promise<Written> {
     const revision = project.revision + 1;
     await tx.insert(revisions).values({ ...row, projectId: project.id, revision });
+    const updatedAt = new Date();
     await tx
       .update(projects)
-      .set({ doc, revision, durationMs: projectDurationMs(doc) })
+      .set({ doc, revision, durationMs: projectDurationMs(doc), updatedAt })
       .where(eq(projects.id, project.id));
     await this.events.publish(
       {
@@ -199,7 +241,7 @@ export class Projects {
       },
       tx,
     );
-    return { revision, doc, effects: row.effects };
+    return { revision, doc, effects: row.effects, updatedAt };
   }
 
   /**
@@ -207,8 +249,7 @@ export class Projects {
    * slightly older revision still applies; one that no longer makes sense is refused.
    */
   async commit(input: CommitInput): Promise<CommitResult> {
-    return this.db.transaction(async (tx) => {
-      const project = await this.lock(tx, input.projectId, input.ownerId);
+    return this.change(input.projectId, input.ownerId, async (tx, project) => {
       const { ops, label, clientId, commitId } = storable({
         ops: input.ops,
         label: input.label,
@@ -216,12 +257,11 @@ export class Projects {
         commitId: input.commitId,
       });
       if (commitId && (await this.isSaved(tx, project.id, commitId))) {
-        return { revision: project.revision, doc: project.doc, effects: [] };
+        return unchanged(project);
       }
       const doc = explain(() => applyOps(project.doc, ops));
       const effects = diffDocs(project.doc, doc);
-      if (effects.length === 0)
-        return { revision: project.revision, doc: project.doc, effects: [] };
+      if (effects.length === 0) return unchanged(project);
       if (input.baseRevision !== undefined && input.baseRevision < project.revision) {
         await this.refuseClash(tx, project.id, input.baseRevision, effects);
       }
@@ -281,8 +321,7 @@ export class Projects {
     ownerId: string,
     options: { clientId?: string; groupId?: string; skip?: boolean } = {},
   ): Promise<CommitResult> {
-    return this.db.transaction(async (tx) => {
-      const project = await this.lock(tx, projectId, ownerId);
+    return this.change(projectId, ownerId, async (tx, project) => {
       const undoable = and(
         eq(revisions.projectId, projectId),
         eq(revisions.kind, "edit"),
@@ -332,8 +371,7 @@ export class Projects {
 
   /** Brings back what the last undo reversed. A new edit after an undo ends the chance to redo. */
   async redo(projectId: string, ownerId: string, clientId?: string): Promise<CommitResult> {
-    return this.db.transaction(async (tx) => {
-      const project = await this.lock(tx, projectId, ownerId);
+    return this.change(projectId, ownerId, async (tx, project) => {
       const rows = await tx
         .select()
         .from(revisions)
@@ -371,7 +409,7 @@ export class Projects {
     project: Project,
     { doc, kept }: { doc: ProjectDoc; kept: number },
     change: { kind: "undo" | "redo"; label: string; clientId?: string; targets: number[] },
-  ): Promise<CommitResult> {
+  ): Promise<Written> {
     await this.mark(tx, project.id, change.targets, change.kind === "undo");
     const written = await this.write(tx, project, doc, {
       kind: change.kind,
@@ -521,11 +559,13 @@ function reverse(doc: ProjectDoc, changes: Effect[][]) {
   return { doc, kept };
 }
 
+const unchanged = ({ revision, doc, updatedAt }: Project): Written => ({
+  ...{ revision, doc, updatedAt },
+  effects: [],
+});
+
 /** An API key acts for a program, not for a person at the keyboard. */
 const author = (): RevisionAuthor => (currentKeyId() ? "agent" : "user");
-
-/** Fields added to the project format since this one was saved get their defaults. */
-const upToDate = (row: Project): Project => ({ ...row, doc: ProjectDoc.parse(row.doc) });
 
 /** Turns a refused edit into a response the editor and agents can act on. */
 function explain<T>(edit: () => T): T {

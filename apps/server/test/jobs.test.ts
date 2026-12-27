@@ -91,6 +91,24 @@ const worker = () => {
   return new Jobs(database, events, log);
 };
 
+test("one person's many jobs do not hold up someone else's", async () => {
+  const queue = worker();
+  const bob = await server.signUp("bob");
+  const order: string[] = [];
+  queue.handle("many", async ({ job }) => {
+    order.push(job.ownerId);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    return {};
+  });
+  for (let n = 0; n < 8; n++) await enqueue("many");
+  const his = await enqueue("many", { ownerId: bob.userId });
+  await queue.start(2);
+  await until(async () => (await bob("GET", `/api/jobs/${his.id}`)).body.status === "succeeded");
+  await until(async () => order.length === 9);
+  await queue.stop();
+  expect(order.indexOf(bob.userId)).toBe(1);
+});
+
 test("a run that lost its lease stops, also when the same process has the job again", async () => {
   const { database, jobs } = server.services;
   const queue = worker();
