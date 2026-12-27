@@ -1,22 +1,52 @@
 import { alpha, isDark, mix } from "./color.ts";
 import { clamp01, EASE, lerp, noise } from "./ease.ts";
-import { arcPoints, circle, curvePoints, fillBox, line, type Point, trace } from "./shapes.ts";
-import type { Box, Stage } from "./stage.ts";
+import {
+  arcPoints,
+  circle,
+  coverImage,
+  curvePoints,
+  fillBox,
+  line,
+  type Point,
+  trace,
+} from "./shapes.ts";
+import type { Box, Picture, Stage } from "./stage.ts";
 
 /**
  * The ground of a clip. Give `free`, the part of the frame without text, and the theme fills it with
- * its own large artwork. Without it the art stays quiet at the edges.
+ * its own large artwork. Without it the art stays quiet at the edges. A `photo` replaces both.
+ * Everything drawn after the ground leaves together when the clip ends.
  */
-export function backdrop(s: Stage, free?: Box) {
-  if (s.overlay) return;
+export function backdrop(s: Stage, free?: Box, photo?: Picture | null) {
   const { ctx } = s;
-  ctx.fillStyle = s.colors.bg;
-  ctx.fillRect(0, 0, s.w, s.h);
-  if (s.theme.texture === "grid") grid(s);
-  if (s.theme.texture === "vignette") glow(s, free);
+  if (photo) {
+    const zoom = 1.02 + (0.07 * s.realMs) / s.durationMs;
+    coverImage(ctx, photo, { x: 0, y: 0, w: s.w, h: s.h }, { zoom });
+  } else if (!s.overlay) {
+    ctx.fillStyle = s.colors.bg;
+    ctx.fillRect(0, 0, s.w, s.h);
+    if (s.theme.texture === "grid") grid(s);
+    if (s.theme.texture === "vignette") glow(s, free);
+  }
+  if (s.staying < 1) {
+    ctx.globalAlpha *= EASE.soft(s.staying);
+    ctx.translate(0, -26 * s.u * (1 - s.staying) ** 2);
+  }
+  if (photo || s.overlay) return;
   ctx.save();
   ART[s.theme.art](s, free ?? edge(s), !free);
   ctx.restore();
+}
+
+/**
+ * A solid block from the left edge of the frame to `right`, so words read over any picture.
+ * It runs off the bottom, except where captions or the buttons of a phone app are.
+ */
+export function plate(s: Stage, right: number, top: number, bottom: number) {
+  const reach = right * s.grow(0, 520);
+  const floor = s.shape === "tall" || s.captions ? bottom : s.h * 1.05;
+  fillBox(s.ctx, { x: 0, y: top, w: reach, h: floor - top }, s.colors.bg);
+  fillBox(s.ctx, { x: 0, y: top - 12 * s.u, w: reach, h: 12 * s.u }, s.colors.accent);
 }
 
 /** Where art goes when the clip has no free space: a corner, half outside the frame. */
@@ -424,7 +454,7 @@ export function cloud(s: Stage, x: number, y: number, size: number, color: strin
 }
 
 const hills: Art = (s, area, quiet) => {
-  const { ctx, colors, h, w, u } = s;
+  const { ctx, colors, h, u } = s;
   const drift = s.realMs / 1000;
   const c = centre(area);
   if (!quiet) {
@@ -463,7 +493,6 @@ const hills: Art = (s, area, quiet) => {
     s.seed + 3.4,
     drift * 16 * u,
   );
-  void w;
 };
 
 const burst: Art = (s, area, quiet) => {

@@ -58,6 +58,9 @@ export interface StageInput {
   records?: TextRecord[];
 }
 
+/** The last moments of a clip, when its words and artwork leave. */
+export const EXIT_MS = 250;
+
 /** One frame of one graphic: where things may go, what time it is, and the look to draw in. */
 export class Stage {
   readonly ctx;
@@ -80,6 +83,10 @@ export class Stage {
   readonly shape: "wide" | "tall" | "square";
   /** Text stays inside this box. */
   safe: Box;
+  /** The captions of the video are drawn over this graphic. */
+  readonly captions: boolean;
+  /** 1 until the clip's last moments, then down to 0. */
+  readonly staying: number;
   /** Drawn over other footage. */
   readonly overlay: boolean;
   private readonly beats;
@@ -106,6 +113,10 @@ export class Stage {
     this.u = Math.min(this.w, this.h) / 1080;
     const ratio = this.w / this.h;
     this.shape = ratio > 1.2 ? "wide" : ratio < 0.85 ? "tall" : "square";
+    this.captions = input.captions;
+    this.staying = clamp01(
+      (this.durationMs - this.realMs) / Math.min(EXIT_MS, this.durationMs / 6),
+    );
     this.safe = this.safeBox(input.captions);
   }
 
@@ -150,7 +161,7 @@ export class Stage {
   /** When item `index` of `count` arrives: as the narrator says it, else spread over the clip. */
   beat(index: number, count: number, firstMs = 450): number {
     const said = this.beats?.[index];
-    if (said !== undefined) return Math.max(0, Math.min(said - 120, this.durationMs - 200));
+    if (said !== undefined) return Math.max(0, Math.min(said - 120, this.durationMs - 700));
     const first = Math.min(this.after(firstMs), this.durationMs * 0.2);
     const last = Math.max(first, this.durationMs - Math.max(1300, this.durationMs * 0.28));
     return count < 2 ? first : first + ((last - first) * index) / (count - 1);
