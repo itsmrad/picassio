@@ -33,7 +33,7 @@ test("files become a project in the shape of the first picture", async ({ page }
   expect(doc.canvas).toMatchObject({ width: 1920, height: 1080 });
 
   // On the timeline, it becomes the project's picture in the list.
-  await page.getByRole("button", { name: /^Add .*beach.mp4 to the timeline/ }).click();
+  await page.getByRole("button", { name: /^Add .*beach.mp4 to the timeline/ }).dblclick();
   await expect(page.getByText("Saved", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "All projects" }).click();
   const picture = page.locator("li img");
