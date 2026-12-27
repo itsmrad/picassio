@@ -76,3 +76,15 @@ test("a light page is light from the first paint", async ({ page }) => {
   await page.goto("/");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
 });
+
+test("settings open from the editor and from the start page", async ({ page }) => {
+  await signUp(page);
+  await newProject(page);
+  await page.getByRole("button", { name: "View options" }).click();
+  await page.getByRole("menuitem", { name: "Settings" }).click();
+  await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
+  await page.getByRole("link", { name: "Picassio" }).click();
+  await page.getByRole("button", { name: "Account" }).click();
+  await page.getByRole("menuitem", { name: "Settings" }).click();
+  await expect(page.getByRole("link", { name: "Account" })).toHaveAttribute("aria-current", "page");
+});
