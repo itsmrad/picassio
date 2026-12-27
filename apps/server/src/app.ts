@@ -19,6 +19,7 @@ import type { AppEnv } from "./routes/context.ts";
 import { eventRoutes } from "./routes/events.ts";
 import { exportRoutes } from "./routes/exports.ts";
 import { liveRoutes } from "./routes/live.ts";
+import { projectFileRoutes } from "./routes/project-files.ts";
 import { projectRoutes } from "./routes/projects.ts";
 import { runRoutes } from "./routes/runs.ts";
 import { shareRoutes } from "./routes/shares.ts";
@@ -150,6 +151,7 @@ export function createApp(services: Services) {
     .use((c, next) => (isUpload(c) ? partBody : jsonBody)(c, next))
     .route("/projects", projectRoutes(services))
     .route("/projects", exportRoutes(services))
+    .route("/projects", projectFileRoutes(services))
     .route("/assets", assetRoutes(services))
     .route("/sounds", soundRoutes(services))
     .route("/events", eventRoutes(services))

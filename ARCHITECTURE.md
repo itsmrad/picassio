@@ -84,6 +84,10 @@ up to 20 seconds, in parallel threads, with `drawFrame`. Sound is mixed once for
 parts are then joined without encoding them again. Finished parts stay on disk, so a second try goes on
 from them. The result is an asset with the source `export`.
 
+A project can also leave as a zip (`projects/package.ts`): its document, timeline files for other
+editors, captions, and the original media. It is written while it is sent, so it needs no disk. The
+document can be read back into a new project. Media is then found by `assets.sha256`, not by id.
+
 ## Events
 
 `Events.publish` stores an event and tells every server process with Postgres `notify`. Browsers read

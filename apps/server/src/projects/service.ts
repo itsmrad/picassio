@@ -89,6 +89,20 @@ export class Projects {
     return this.insert(ownerId, name, doc);
   }
 
+  /**
+   * Makes a project from a document that came from outside. Every part is added as an operation, so
+   * it is checked like an edit.
+   */
+  async createFrom(ownerId: string, name: string, doc: ProjectDoc): Promise<Project> {
+    const checked = explain(() =>
+      applyOps({ ...doc, tracks: [], markers: [] }, [
+        ...doc.tracks.map((track) => ({ type: "track.add" as const, track })),
+        { type: "markers.set", markers: doc.markers },
+      ]),
+    );
+    return this.insert(ownerId, name, checked);
+  }
+
   private async insert(ownerId: string, name: string, doc: ProjectDoc, cover?: string | null) {
     const [row] = await this.db
       .insert(projects)
