@@ -7,13 +7,18 @@ import { inset, type Stage, split } from "../stage.ts";
 import { readingMs, template, words } from "../template.ts";
 import { text } from "../text.ts";
 
-const Content = z.strictObject({
-  number: z.number().int().min(0).max(99),
-  /** How many chapters there are. */
-  of: z.number().int().min(2).max(12).optional(),
-  title: words(48),
-  note: words(80).optional(),
-});
+const Content = z
+  .strictObject({
+    number: z.number().int().min(0).max(99),
+    /** How many chapters there are. */
+    of: z.number().int().min(2).max(12).optional(),
+    title: words(48),
+    note: words(80).optional(),
+  })
+  .refine((c) => !c.of || (c.number > 0 && c.number <= c.of), {
+    path: ["number"],
+    error: "use a number from 1 up to `of`",
+  });
 type Content = z.infer<typeof Content>;
 
 export const chapter = template({
@@ -34,11 +39,10 @@ export const chapter = template({
   },
   minMs: 1800,
   idealMs: (c) => Math.max(3000, 900 + readingMs(c)),
-  suits: (c) =>
-    c.of && c.number > 0 && c.number <= c.of ? ["track", "shutter"] : ["shutter", "split"],
+  suits: (c) => (c.of ? ["track", "shutter"] : ["shutter", "split"]),
   draw(s, c) {
     if (s.variant === "split") beside(s, c);
-    else if (s.variant === "track") track(s, c);
+    else if (s.variant === "track" && c.of) track(s, c, c.of);
     else shutter(s, c);
   },
 });
@@ -127,7 +131,7 @@ function beside(s: Stage, c: Content) {
     front,
     String(c.number),
     wide
-      ? inset({ x: 0, y: 0, w: size, h: s.h }, 50 * u)
+      ? inset({ x: 0, y: 0, w: size, h: s.captions ? safe.y + safe.h : s.h }, 50 * u)
       : { x: safe.x, y: safe.y, w: safe.w, h: size - safe.y },
     {
       role: "hero",
@@ -179,11 +183,10 @@ function beside(s: Stage, c: Content) {
     );
 }
 
-function track(s: Stage, c: Content) {
+function track(s: Stage, c: Content, count: number) {
   backdrop(s);
   const { safe, u, colors, ctx } = s;
-  const count = c.of ?? Math.max(3, c.number);
-  const now = Math.max(1, Math.min(count, c.number));
+  const now = c.number;
   const [rail, body] = split(safe, "rows", [s.pick(0.24, 0.16), 1], 30 * u);
   const y = rail!.y + rail!.h * 0.5;
   const left = rail!.x + 20 * u;
