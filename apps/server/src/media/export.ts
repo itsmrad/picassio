@@ -1,0 +1,335 @@
+import { mkdir, rm, stat, writeFile } from "node:fs/promises";
+import { availableParallelism } from "node:os";
+import { join } from "node:path";
+import { isSourced, newId, type ProjectDoc } from "@picassio/core";
+import { eq, sql } from "drizzle-orm";
+import type { Asset } from "../assets/service.ts";
+import { assets as assetTable } from "../db/schema.ts";
+import { AppError } from "../errors.ts";
+import { type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
+import type { Services } from "../services.ts";
+import {
+  type ExportPlan,
+  type ExportSettings,
+  FORMATS,
+  pictureEncoder,
+  planExport,
+  soundEncoder,
+} from "./export-settings.ts";
+import { FfmpegError, type Loudness, TO_JPEG } from "./ffmpeg.ts";
+import { finishSound, hasSound, mixSound, type SourceFile } from "./mix.ts";
+import { normalise, shrink } from "./picture.ts";
+import { renderParts, renderThreads } from "./render-pool.ts";
+import type { Part } from "./render-worker.ts";
+
+const HOUR = 3600_000;
+/** Whole seconds, so that a part's length is exact at every frame rate. */
+const PART_SECONDS = 20;
+const THUMB_SIZE = 480;
+
+interface ExportPayload {
+  settings: ExportSettings;
+  revision: number;
+  /** Storage key of the project as it was when the export was asked for. */
+  snapshot: string;
+}
+
+/** Queues an export of the project as it is now. Later edits do not change it. */
+export async function requestExport(
+  services: Services,
+  input: { projectId: string; ownerId: string; settings: ExportSettings },
+) {
+  const { projects, jobs, storage, config } = services;
+  const { projectId, ownerId, settings } = input;
+  const project = await projects.get(projectId, ownerId);
+  planExport(project.doc, settings);
+  if (FORMATS[settings.format].kind === "audio" && !hasSound(project.doc)) {
+    throw new AppError(422, "no_sound", "This project has no sound. Export it as a video instead.");
+  }
+  await sources(services, project.doc, ownerId);
+
+  const snapshot = `exports/${newId("tsk")}.json`;
+  const folder = join(config.DATA_DIR, "work");
+  const file = join(folder, snapshot.replace("/", "-"));
+  await mkdir(folder, { recursive: true });
+  try {
+    await writeFile(file, JSON.stringify(project.doc));
+    await storage.putFile(snapshot, file, "application/json");
+  } finally {
+    await rm(file, { force: true });
+  }
+  const payload: ExportPayload = { settings, revision: project.revision, snapshot };
+  return jobs.enqueue({ type: "export", ownerId, projectId, payload: { ...payload } });
+}
+
+/** The files a project plays. Fails when one of them cannot be used. */
+async function sources({ assets }: Services, doc: ProjectDoc, ownerId: string): Promise<Asset[]> {
+  const used = new Set<string>();
+  for (const track of doc.tracks) {
+    if (track.hidden && track.muted) continue;
+    for (const clip of track.clips)
+      if (isSourced(clip) || clip.type === "image") used.add(clip.assetId);
+  }
+  const found = await assets.getMany([...used], ownerId);
+  for (const id of used) {
+    const asset = found.find((a) => a.id === id);
+    const name = asset?.name ?? doc.assets[id]?.name ?? "A file";
+    if (!asset || asset.status === "failed") {
+      throw new AppError(422, "missing_file", `"${name}" cannot be used. Remove or replace it.`);
+    }
+    if (!asset.files.original) {
+      throw new AppError(409, "not_ready", `"${name}" is still being imported. Try again soon.`);
+    }
+  }
+  return found;
+}
+
+/** Renders a project into one file. Finished parts stay on disk, so a second try goes on from there. */
+export async function runExport(services: Services, context: JobContext) {
+  const { storage, ffmpeg, projects, assets, jobs, database } = services;
+  const { job, signal, progress } = context;
+  const { settings, revision, snapshot } = job.payload as unknown as ExportPayload;
+  const work = workFolder(services, job);
+  await mkdir(work, { recursive: true });
+  try {
+    const doc: ProjectDoc = JSON.parse(await text(storage.read(snapshot)));
+    const plan = planExport(doc, settings);
+    progress(0, "Getting files");
+    const files = await fetchFiles(services, doc, job.ownerId, work, signal);
+    const output = join(work, `result.${settings.format}`);
+    await renderFile(context, { doc, plan, settings, files, work, output, services });
+
+    progress(0.98, "Saving");
+    const info = await ffmpeg.probe(output, { signal });
+    const isVideo = info.kind === "video";
+    const thumb = join(work, "thumb.jpg");
+    if (info.video) {
+      const size = shrink(info.video, { long: THUMB_SIZE });
+      const at = isVideo ? String(Math.min(1, info.durationMs / 10_000)) : "0";
+      const look = isVideo ? normalise(info.video, size) : `scale=${size.width}:${size.height}`;
+      await ffmpeg.run(
+        ["-ss", at, "-i", output, "-frames:v", "1", "-vf", `${look},${TO_JPEG}`].concat([
+          "-c:v",
+          "mjpeg",
+          "-q:v",
+          "4",
+          "-f",
+          "image2",
+          "-update",
+          "1",
+          thumb,
+        ]),
+        { signal },
+      );
+    }
+    const original = `exports/${job.id}/original`;
+    const { mime, kind } = FORMATS[settings.format];
+    await storage.putFile(original, output, mime);
+    if (info.video) await storage.putFile(`exports/${job.id}/thumb`, thumb, "image/jpeg");
+
+    const project = await projects.get(job.projectId!, job.ownerId);
+    // Set when an earlier run got this far.
+    let [asset] = await database.db
+      .select()
+      .from(assetTable)
+      .where(
+        sql`${eq(assetTable.ownerId, job.ownerId)} and ${assetTable.files}->>'original' = ${original}`,
+      );
+    asset ??= await assets.create({
+      ownerId: job.ownerId,
+      projectId: job.projectId,
+      kind,
+      name: `${project.name}.${settings.format}`,
+      status: "ready",
+      source: "export",
+      mime,
+      sizeBytes: (await stat(output)).size,
+      durationMs: kind === "image" ? null : info.durationMs,
+      width: info.video?.width ?? null,
+      height: info.video?.height ?? null,
+      fps: isVideo ? info.video!.fps : null,
+      hasAudio: info.audio !== null,
+      files: { original, ...(info.video && { thumb: `exports/${job.id}/thumb` }) },
+      generation: { export: settings, revision },
+    });
+    // Previews for editing with the result. Nobody waits for these.
+    await jobs.enqueue({
+      type: "asset.ingest",
+      ownerId: job.ownerId,
+      projectId: job.projectId,
+      payload: { assetId: asset.id, path: join(work, "none") },
+      priority: -10,
+      idempotencyKey: `previews ${asset.id}`,
+    });
+    await storage.remove([snapshot]);
+    await rm(work, { recursive: true, force: true });
+    return { assetId: asset.id, revision };
+  } catch (error) {
+    if (signal.aborted) throw error;
+    // The project changed state, not the machine: trying again cannot help.
+    if (error instanceof AppError) throw new PermanentError(error.message);
+    if (/No space left/i.test(String(error))) {
+      throw new Error("The server has run out of disk space. Try again later.");
+    }
+    if (error instanceof FfmpegError) {
+      services.log.warn({ err: error, job: job.id }, "export failed in FFmpeg");
+      throw new Error("The video could not be made. Try again, or export a shorter part.");
+    }
+    throw error;
+  }
+}
+
+const workFolder = ({ config }: Services, job: Job) =>
+  join(config.DATA_DIR, "work", `export-${job.id}`);
+
+/** A failed export keeps its finished parts for another try. A cancelled one leaves nothing. */
+export async function exportStopped(services: Services, job: Job) {
+  if (job.status !== "cancelled") return;
+  await rm(workFolder(services, job), { recursive: true, force: true });
+  await services.storage.remove([(job.payload as unknown as ExportPayload).snapshot]);
+}
+
+async function text(stream: AsyncIterable<Buffer>) {
+  const chunks: Buffer[] = [];
+  for await (const chunk of stream) chunks.push(chunk);
+  return Buffer.concat(chunks).toString();
+}
+
+async function fetchFiles(
+  services: Services,
+  doc: ProjectDoc,
+  ownerId: string,
+  work: string,
+  signal: AbortSignal,
+): Promise<Record<string, SourceFile>> {
+  const files: Record<string, SourceFile> = {};
+  for (const asset of await sources(services, doc, ownerId)) {
+    const path = join(work, asset.id);
+    await services.storage.getFile(asset.files.original!, path, signal);
+    const info = await services.ffmpeg.probe(path, { signal });
+    // The import may have left out sound that cannot be used.
+    if (!asset.hasAudio) info.audio = null;
+    files[asset.id] = { path, info };
+  }
+  return files;
+}
+
+interface RenderInput {
+  services: Services;
+  doc: ProjectDoc;
+  plan: ExportPlan;
+  settings: ExportSettings;
+  files: Record<string, SourceFile>;
+  work: string;
+  output: string;
+}
+
+async function renderFile({ signal: jobSignal, progress }: JobContext, input: RenderInput) {
+  const { services, doc, plan, settings, files, work, output } = input;
+  const { ffmpeg, config } = services;
+  const { size, fps, from, to } = plan;
+  const { kind } = FORMATS[settings.format];
+  const range = { startMs: (from * 1000) / fps, durationMs: ((to - from) * 1000) / fps };
+  const renderWork = {
+    programs: { FFMPEG_PATH: config.FFMPEG_PATH, FFPROBE_PATH: config.FFPROBE_PATH },
+    ...{ doc, files, size, fps },
+  };
+  if (kind === "image") {
+    const still = [{ from, to: from + 1, path: output }];
+    const options = { signal: jobSignal, onFrames: () => {} };
+    await renderParts({ ...renderWork, encoder: [] }, still, options);
+    return;
+  }
+
+  // Sound and picture are made side by side. When one fails, the other stops.
+  const failure = new AbortController();
+  const signal = AbortSignal.any([jobSignal, failure.signal]);
+  const together = async <T extends unknown[]>(steps: { [K in keyof T]: Promise<T[K]> }) => {
+    for (const step of steps) step.catch((error) => failure.abort(error));
+    const results = await Promise.allSettled(steps);
+    jobSignal.throwIfAborted();
+    failure.signal.throwIfAborted();
+    return results.map((r) => (r as PromiseFulfilledResult<unknown>).value) as T;
+  };
+
+  const mix = join(work, "mix.wav");
+  const makeSound = async (): Promise<Loudness | null> => {
+    if (settings.format === "gif" || !hasSound(doc)) return null;
+    return mixSound(ffmpeg, doc, files, {
+      ...{ ...range, to: mix, signal },
+      onProgress: kind === "audio" ? (done) => progress(done * 0.9, "Mixing sound") : undefined,
+    });
+  };
+  const sound = (loudness: Loudness) => [
+    ...["-af", finishSound(loudness, doc.audio.masterGainDb, settings.evenLoudness)],
+    ...soundEncoder(settings),
+  ];
+
+  if (kind === "audio") {
+    const loudness = await makeSound();
+    if (!loudness) throw new PermanentError("This project has no sound to export.");
+    await ffmpeg.run(["-i", mix, ...sound(loudness), output], { signal, timeoutMs: 2 * HOUR });
+    return;
+  }
+
+  const makePictures = async () => {
+    const parts = split(plan, work);
+    const missing: Part[] = [];
+    for (const part of parts) if (!(await exists(part.path))) missing.push(part);
+    let done = missing.reduce((left, p) => left - (p.to - p.from), to - from);
+    const report = () => progress((done / (to - from)) * 0.95, "Rendering");
+    report();
+    const threads = Math.ceil(availableParallelism() / renderThreads());
+    const encoder = pictureEncoder(settings, fps, threads);
+    await renderParts({ ...renderWork, encoder }, missing, {
+      signal,
+      onFrames: (count) => {
+        done += count;
+        report();
+      },
+    });
+    return parts;
+  };
+
+  const [loudness, parts] = await together<[Loudness | null, Part[]]>([
+    makeSound(),
+    makePictures(),
+  ]);
+  progress(0.95, "Putting it together");
+  const list = join(work, "parts.txt");
+  const lines = parts.map((p) => `file '${p.path}'\nduration ${(p.to - p.from) / fps}`);
+  await writeFile(list, `ffconcat version 1.0\n${lines.join("\n")}\n`);
+  const joined = ["-f", "concat", "-safe", "0", "-i", list];
+  if (settings.format === "gif") {
+    const palette =
+      "split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4";
+    await ffmpeg.run([...joined, "-filter_complex", palette, output], { signal, timeoutMs: HOUR });
+    return;
+  }
+  const withSound = loudness ? ["-i", mix, "-map", "0:v", "-map", "1:a", ...sound(loudness)] : [];
+  const fastStart = settings.format === "mp4" ? ["-movflags", "+faststart"] : [];
+  await ffmpeg.run([...joined, ...withSound, "-c:v", "copy", ...fastStart, output], {
+    signal,
+    timeoutMs: 2 * HOUR,
+  });
+}
+
+function split({ from, to, fps }: ExportPlan, work: string): Part[] {
+  // Short videos get smaller parts, so that every thread has something to do. One thread
+  // gets two, so that a second try has a finished part to go on from.
+  const seconds = Math.ceil((to - from) / fps / Math.max(2, renderThreads()));
+  const length = Math.min(PART_SECONDS, Math.max(2, seconds)) * fps;
+  const parts: Part[] = [];
+  for (let start = from; start < to; start += length) {
+    const end = Math.min(to, start + length);
+    // VP9 fits in MP4 too, and MP4 keeps exact times.
+    parts.push({ from: start, to: end, path: join(work, `part-${start}-${end}.mp4`) });
+  }
+  return parts;
+}
+
+const exists = (path: string) =>
+  stat(path).then(
+    () => true,
+    () => false,
+  );

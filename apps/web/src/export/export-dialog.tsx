@@ -1,0 +1,240 @@
+import { clipEnd, findClip, projectDurationMs } from "@picassio/core";
+import { useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import { clock } from "../dock/asset-card.tsx";
+import { ChoiceRow, NumberCell, Row } from "../dock/fields.tsx";
+import { MissingLetters } from "../dock/missing-letters.tsx";
+import { usePlayback } from "../editor/playback.ts";
+import { useEditor } from "../editor/store.ts";
+import { api, read } from "../lib/api.ts";
+import { Button } from "../ui/button.tsx";
+import { Checkbox } from "../ui/checkbox.tsx";
+import { Dialog } from "../ui/dialog.tsx";
+import { Segmented } from "../ui/segmented.tsx";
+import { ExportList } from "./export-list.tsx";
+import {
+  type Choice,
+  FORMATS,
+  fileSize,
+  hasQuality,
+  isMoving,
+  isSound,
+  lastChoice,
+  likelyBytes,
+  pixels,
+  type Quality,
+  rememberChoice,
+  sizesFor,
+  usualSize,
+} from "./settings.ts";
+
+const RATES = [24, 25, 30, 50, 60] as const;
+const QUALITIES: { value: Quality; label: string }[] = [
+  { value: "small", label: "Small file" },
+  { value: "standard", label: "Standard" },
+  { value: "high", label: "High" },
+];
+const nothing = () => {};
+
+export function ExportDialog({ onClose }: { onClose: () => void }) {
+  const queries = useQueryClient();
+  const projectId = useEditor((s) => s.projectId);
+  const doc = useEditor((s) => s.doc);
+  const status = useEditor((s) => s.status);
+  const selection = useEditor((s) => s.selection);
+  const playheadMs = usePlayback((s) => s.timeMs);
+  const [choice, setChoice] = useState<Choice>(lastChoice);
+  const [part, setPart] = useState<[startMs: number, endMs: number] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+
+  const change = (some: Partial<Choice>) => {
+    setChoice({ ...choice, ...some });
+    rememberChoice({ ...choice, ...some });
+    setProblem(null);
+  };
+  const { format, quality, evenLoudness } = choice;
+  const { canvas } = doc;
+  const lengthMs = projectDurationMs(doc);
+  const [startMs, endMs] = part ?? [0, lengthMs];
+  const sizes = sizesFor(format, canvas);
+  const short = sizes.find((s) => s === choice.resolution) ?? usualSize(format, canvas);
+  const size = pixels(canvas, short);
+  const fps = choice.fps ?? canvas.fps;
+  const bytes = likelyBytes(choice, size, fps, (endMs - startMs) / 1000);
+  const captions = doc.tracks.some((t) => t.role === "captions" && !t.hidden && t.clips.length > 0);
+  const chosen = selection.flatMap((id) => findClip(doc, id)?.clip ?? []);
+
+  const start = async () => {
+    setBusy(true);
+    try {
+      const still = format === "png" ? { startMs: Math.round(playheadMs) } : null;
+      await read(
+        api.projects[":id"].exports.$post({
+          param: { id: projectId },
+          json: {
+            format,
+            quality,
+            evenLoudness,
+            ...(!isSound(format) && { resolution: short }),
+            ...(isMoving(format) && format !== "gif" && { fps }),
+            ...(still ?? (part && { startMs, endMs })),
+          },
+        }),
+      );
+      await queries.invalidateQueries({ queryKey: ["exports", projectId] });
+    } catch (error) {
+      setProblem((error as Error).message);
+    }
+    setBusy(false);
+  };
+
+  const saved = status === "saved";
+  const about = [
+    !isSound(format) && `${size.width} x ${size.height}`,
+    format !== "png" && clock(endMs - startMs),
+    bytes !== null && `about ${fileSize(bytes)}`,
+  ].filter(Boolean);
+  return (
+    <Dialog open onClose={onClose} title="Export" width={480}>
+      {lengthMs === 0 ? (
+        <p className="text-text-2">The timeline is empty. Add something to it first.</p>
+      ) : (
+        <form
+          aria-label="Export settings"
+          className="flex flex-col gap-2"
+          onSubmit={(event) => event.preventDefault()}
+        >
+          <ChoiceRow
+            label="Format"
+            value={format}
+            options={FORMATS.map((f) => [f.value, f.label] as const)}
+            onSave={(format) => change({ format })}
+          />
+          <p className="-mt-1 pl-21 text-sm text-text-3">
+            {FORMATS.find((f) => f.value === format)!.hint}
+          </p>
+          {!isSound(format) && (
+            <ChoiceRow
+              label="Size"
+              value={String(short)}
+              options={sizes.map((s) => {
+                const { width, height } = pixels(canvas, s);
+                return [String(s), `${width} x ${height}`] as const;
+              })}
+              onSave={(resolution) => change({ resolution: Number(resolution) })}
+            />
+          )}
+          {isMoving(format) && format !== "gif" && (
+            <ChoiceRow
+              label="Frame rate"
+              value={String(fps)}
+              options={RATES.map((rate) => [String(rate), `${rate} fps`] as const)}
+              onSave={(rate) => change({ fps: Number(rate) as (typeof RATES)[number] })}
+            />
+          )}
+          {hasQuality(format) && (
+            <Row label="Quality">
+              <Segmented
+                label="Quality"
+                className="w-full"
+                value={quality ?? "standard"}
+                onChange={(quality) => change({ quality })}
+                options={QUALITIES}
+              />
+            </Row>
+          )}
+          {format !== "png" && (
+            <Row label="Part">
+              <Segmented
+                label="Part"
+                className="w-full"
+                value={part ? "part" : "all"}
+                onChange={(next) => setPart(next === "all" ? null : [0, lengthMs])}
+                options={[
+                  { value: "all", label: "Everything" },
+                  { value: "part", label: "Only a part" },
+                ]}
+              />
+            </Row>
+          )}
+          {format !== "png" && part && (
+            <Row label="">
+              <NumberCell
+                label="From"
+                prefix="From"
+                unit="s"
+                min={0}
+                max={(endMs - 100) / 1000}
+                step={0.1}
+                value={startMs / 1000}
+                onShow={nothing}
+                onSave={(s) => setPart([Math.round(s * 1000), endMs])}
+              />
+              <NumberCell
+                label="To"
+                prefix="To"
+                unit="s"
+                min={(startMs + 100) / 1000}
+                max={lengthMs / 1000}
+                step={0.1}
+                value={endMs / 1000}
+                onShow={nothing}
+                onSave={(s) => setPart([startMs, Math.round(s * 1000)])}
+              />
+              {chosen.length > 0 && (
+                <Button
+                  size="sm"
+                  onClick={() =>
+                    setPart([
+                      Math.min(...chosen.map((c) => c.startMs)),
+                      Math.max(...chosen.map(clipEnd)),
+                    ])
+                  }
+                >
+                  Selected clips
+                </Button>
+              )}
+            </Row>
+          )}
+          {format !== "png" && format !== "gif" && (
+            <Checkbox
+              label="Set the loudness that social apps play at"
+              checked={evenLoudness}
+              onChange={(evenLoudness) => change({ evenLoudness })}
+            />
+          )}
+          {captions && (
+            <Row label="Captions file">
+              {(["srt", "vtt"] as const).map((kind) => (
+                <Button
+                  key={kind}
+                  size="sm"
+                  onClick={() => {
+                    const range = part ? `?startMs=${startMs}&endMs=${endMs}` : "";
+                    window.location.assign(`/api/projects/${projectId}/captions/${kind}${range}`);
+                  }}
+                >
+                  Download {kind.toUpperCase()}
+                </Button>
+              ))}
+            </Row>
+          )}
+          {!isSound(format) && <MissingLetters doc={doc} />}
+          <div className="mt-2 flex items-center gap-3">
+            <p className="min-w-0 flex-1 text-sm text-text-2">{about.join(", ")}</p>
+            <Button look="primary" busy={busy} disabled={!saved} onClick={start}>
+              {saved || busy ? "Export" : "Saving your changes"}
+            </Button>
+          </div>
+          {problem && (
+            <p role="alert" className="text-danger text-sm">
+              {problem}
+            </p>
+          )}
+        </form>
+      )}
+      <ExportList projectId={projectId} />
+    </Dialog>
+  );
+}

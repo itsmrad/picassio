@@ -1,0 +1,104 @@
+import { type ProjectDoc, projectDurationMs } from "@picassio/core";
+import { z } from "zod";
+import { AppError } from "../errors.ts";
+import { BT709, type Size } from "./picture.ts";
+
+export const ExportSettings = z.object({
+  format: z.enum(["mp4", "webm", "gif", "mp3", "wav", "png"]),
+  /** Shorter side in pixels: 720, 1080, 1440, 2160 for 4K, or any other. Default: the project's. */
+  resolution: z.number().int().min(100).max(4320).optional(),
+  fps: z
+    .union([z.literal(24), z.literal(25), z.literal(30), z.literal(50), z.literal(60)])
+    .optional(),
+  quality: z.enum(["small", "standard", "high"]).default("standard"),
+  /** Part of the timeline to export. A still picture is taken at `startMs`. */
+  startMs: z.number().int().min(0).default(0),
+  endMs: z.number().int().min(1).optional(),
+  /** Brings the sound to -14 LUFS, the level social platforms play at. */
+  evenLoudness: z.boolean().default(true),
+});
+export type ExportSettings = z.infer<typeof ExportSettings>;
+export type ExportFormat = ExportSettings["format"];
+
+export const FORMATS: Record<ExportFormat, { kind: "video" | "audio" | "image"; mime: string }> = {
+  mp4: { kind: "video", mime: "video/mp4" },
+  webm: { kind: "video", mime: "video/webm" },
+  gif: { kind: "video", mime: "image/gif" },
+  mp3: { kind: "audio", mime: "audio/mpeg" },
+  wav: { kind: "audio", mime: "audio/wav" },
+  png: { kind: "image", mime: "image/png" },
+};
+
+const MAX_PIXELS = 8192 * 4352;
+const GIF_FPS = 15;
+const GIF_SIZE = 480;
+
+export interface ExportPlan {
+  size: Size;
+  fps: number;
+  /** Frame numbers on the timeline at `fps`. `to` is not included. */
+  from: number;
+  to: number;
+}
+
+/** Works out the exact frames and size, or says why these settings cannot work. */
+export function planExport(doc: ProjectDoc, settings: ExportSettings): ExportPlan {
+  const length = projectDurationMs(doc);
+  if (!length) throw new AppError(422, "empty", "The timeline is empty. Add something to export.");
+  const endMs = Math.min(settings.endMs ?? length, length);
+  if (settings.startMs >= endMs) {
+    throw new AppError(
+      422,
+      "empty_range",
+      "That part of the timeline is empty. Pick another part.",
+    );
+  }
+  const gif = settings.format === "gif";
+  const fps = gif ? GIF_FPS : (settings.fps ?? doc.canvas.fps);
+  const from = Math.round((settings.startMs * fps) / 1000);
+  // A clip's end is rounded to whole milliseconds, which must not add a frame.
+  const to = Math.max(from + 1, Math.ceil(((endMs - 0.5) * fps) / 1000));
+
+  const { width, height } = doc.canvas;
+  const short = Math.min(width, height);
+  const wanted = settings.resolution ?? (gif ? Math.min(GIF_SIZE, short) : short);
+  const even = (side: number) => 2 * Math.round((side * wanted) / short / 2);
+  const size = { width: even(width), height: even(height) };
+  if (size.width * size.height > MAX_PIXELS) {
+    throw new AppError(422, "too_large", "That is larger than 8K. Pick a smaller size.");
+  }
+  return { size, fps, from, to };
+}
+
+const CRF = {
+  h264: { small: "27", standard: "20", high: "16" },
+  vp9: { small: "37", standard: "30", high: "22" },
+};
+
+/** Every part of a video uses the same arguments, so the parts can be joined as they are. */
+export function pictureEncoder(settings: ExportSettings, fps: number, threads: number): string[] {
+  const colours = "scale=out_color_matrix=bt709:out_range=tv,setsar=1";
+  const common = ["-an", "-threads", String(threads), "-g", String(2 * fps), ...BT709];
+  if (settings.format === "webm") {
+    return ["-vf", `${colours},format=yuv420p`, "-c:v", "libvpx-vp9", ...common].concat(
+      ["-crf", CRF.vp9[settings.quality], "-b:v", "0", "-row-mt", "1"],
+      ["-deadline", "good", "-cpu-used", "4"],
+    );
+  }
+  // A GIF is made from this in a second step, so it keeps full colour until then.
+  const [pixels, crf] =
+    settings.format === "gif" ? ["yuv444p", "8"] : ["yuv420p", CRF.h264[settings.quality]];
+  return ["-vf", `${colours},format=${pixels}`, "-c:v", "libx264", ...common].concat(
+    ["-preset", settings.quality === "high" ? "medium" : "veryfast", "-crf", crf],
+    ["-video_track_timescale", String(fps * 1000)],
+  );
+}
+
+const BITRATE = { small: "128k", standard: "192k", high: "320k" };
+
+export function soundEncoder({ format, quality }: ExportSettings): string[] {
+  if (format === "wav") return ["-c:a", "pcm_s16le", "-ar", "48000", "-rf64", "auto"];
+  const codec = { webm: "libopus", mp3: "libmp3lame" }[format as string] ?? "aac";
+  const rate = format === "webm" && quality === "high" ? "256k" : BITRATE[quality];
+  return ["-c:a", codec, "-b:a", rate, "-ar", "48000"];
+}

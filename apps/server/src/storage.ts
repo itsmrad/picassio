@@ -1,5 +1,5 @@
 import { createReadStream, createWriteStream } from "node:fs";
-import { mkdir, rename, rm, stat } from "node:fs/promises";
+import { link, mkdir, rename, rm, stat } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -51,6 +51,13 @@ export class DiskStorage implements Storage {
 
   async getFile(key: string, path: string, signal?: AbortSignal) {
     await mkdir(dirname(path), { recursive: true });
+    await rm(path, { force: true });
+    // A second name for the same file costs nothing. Files here are replaced, never changed.
+    const linked = await link(this.path(key), path).then(
+      () => true,
+      () => false,
+    );
+    if (linked) return;
     await pipeline(createReadStream(this.path(key)), createWriteStream(path), { signal });
   }
 
