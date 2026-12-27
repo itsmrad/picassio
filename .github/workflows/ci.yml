@@ -28,6 +28,9 @@ jobs:
       - run: test -x ~/.cache/picassio/bin/ffmpeg || scripts/install-ffmpeg
       - run: npm run check
       - run: npm run build
+      # One test compares frames drawn by Node and by a real browser.
+      - run: npx playwright install --with-deps --only-shell chromium
+        working-directory: packages/render
       - run: npm test
       # The queue relies on real row locks, which embedded Postgres does not exercise.
       - run: npx vitest run apps/server/test/jobs.test.ts apps/server/test/projects.test.ts apps/server/test/access.test.ts --no-file-parallelism
