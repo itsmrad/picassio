@@ -1,5 +1,6 @@
 import { Tabs as Radix } from "radix-ui";
 import type { ReactNode } from "react";
+import { Boundary } from "./boundary.tsx";
 import { cx } from "./cx.ts";
 
 interface Props<T extends string> {
@@ -11,7 +12,7 @@ interface Props<T extends string> {
   className?: string;
 }
 
-/** Fills its parent. Each tab's content scrolls by itself. */
+/** Fills its parent. Each tab's content scrolls by itself, and a fault in it leaves the tabs. */
 export function Tabs<T extends string>({ value, onChange, tabs, label, className }: Props<T>) {
   return (
     <Radix.Root
@@ -36,7 +37,7 @@ export function Tabs<T extends string>({ value, onChange, tabs, label, className
           value={tab.value}
           className="min-h-0 flex-1 overflow-y-auto outline-none"
         >
-          {tab.content}
+          <Boundary>{tab.content}</Boundary>
         </Radix.Content>
       ))}
     </Radix.Root>

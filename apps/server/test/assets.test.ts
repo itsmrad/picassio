@@ -140,6 +140,15 @@ test("does not clear away an upload that is finished at that moment", async () =
   vi.restoreAllMocks();
 });
 
+test("an exported file is not shown as one that can be generated again", async () => {
+  const { id } = await server.services.assets.create({
+    ...{ ownerId: ana.userId, kind: "video", name: "Test.mp4", mime: "video/mp4" },
+    ...{ status: "ready", source: "export" },
+    generation: { export: { format: "mp4" }, revision: 3 },
+  });
+  expect((await ana("GET", `/api/assets/${id}`)).body.generation).toBeNull();
+});
+
 test("refuses an empty change", async () => {
   const { id } = (await start()).body.asset;
   expect((await ana("PATCH", `/api/assets/${id}`, {})).status).toBe(400);
