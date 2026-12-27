@@ -1,0 +1,58 @@
+# Picassio on one machine. DEPLOYMENT.md explains the .env file it needs.
+x-picassio: &picassio
+  image: ${PICASSIO_IMAGE:-picassio}
+  build: .
+  restart: unless-stopped
+  init: true
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  volumes: ["media:/data"]
+  env_file: [{ path: .env, required: false }]
+  depends_on: { database: { condition: service_healthy } }
+
+x-settings: &settings
+  APP_URL: ${APP_URL:-http://localhost:8787}
+  DATABASE_URL: ${DATABASE_URL:-postgres://picassio:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@database/picassio}
+  AUTH_SECRET: ${AUTH_SECRET:?Set AUTH_SECRET in .env}
+  ENCRYPTION_KEY: ${ENCRYPTION_KEY:?Set ENCRYPTION_KEY in .env}
+  PORT: 8787
+  DATA_DIR: /data
+  FFMPEG_PATH: /usr/local/bin/ffmpeg
+  FFPROBE_PATH: /usr/local/bin/ffprobe
+
+services:
+  web:
+    <<: *picassio
+    environment: { <<: *settings, ROLE: web }
+    # Only this machine can connect. Put a proxy with HTTPS in front to let others in.
+    ports: ["127.0.0.1:${WEB_PORT:-8787}:8787"]
+    healthcheck:
+      test: >-
+        node -e "fetch('http://localhost:8787/api/health').then((r) => process.exit(r.ok ? 0 : 1))"
+      start_interval: 1s
+      start_period: 60s
+
+  worker:
+    <<: *picassio
+    environment: { <<: *settings, ROLE: worker }
+    # Time to hand a job back before it is stopped.
+    stop_grace_period: 15s
+
+  database:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: picassio
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+    volumes: ["database:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "--username", "picassio"]
+      interval: 5s
+      start_interval: 1s
+      start_period: 30s
+
+volumes:
+  media:
+  database:
