@@ -62,9 +62,11 @@ export function plate(s: Stage, right: number, top: number, bottom: number) {
 /** Where art goes when the clip has no free space: a corner, half outside the frame. */
 function edge(s: Stage): Box {
   const size = Math.min(s.w, s.h) * 0.5;
-  return s.shape === "tall"
-    ? { x: s.w * 0.45, y: s.h * 0.82, w: s.w * 0.65, h: s.h * 0.24 }
-    : { x: s.w - size * 0.45, y: s.h - size * 0.5, w: size, h: size };
+  const area =
+    s.shape === "tall"
+      ? { x: s.w * 0.45, y: s.h * 0.82, w: s.w * 0.65, h: s.h * 0.24 }
+      : { x: s.w - size * 0.45, y: s.h - size * 0.5, w: size, h: size };
+  return s.along(area);
 }
 
 /** Goes over everything, so ink and paper feel like one thing. */
@@ -179,7 +181,7 @@ const press: Art = (s, area, quiet) => {
 const route: Art = (s, area, quiet) => {
   const { ctx, colors, u } = s;
   const width = (quiet ? 16 : 30) * u;
-  const tall = s.shape === "tall";
+  const across = s.shape !== "wide";
   const c = centre(area);
   const lines = quiet ? [colors.accent] : [colors.accent2, colors.accent, colors.ink];
   lines.forEach((color, i) => {
@@ -202,7 +204,7 @@ const route: Art = (s, area, quiet) => {
       return;
     }
     // Each line runs along the frame, turns 45 degrees, and leaves.
-    const points = tall
+    const points = across
       ? [
           { x: -width, y: c.y + bend + gap },
           { x: c.x - bend + gap * 0.41, y: c.y + bend + gap },
