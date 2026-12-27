@@ -22,8 +22,8 @@ export interface SessionOptions {
   groupId: string;
   /** Put before each entry in the history, for programs that connect from outside. */
   actor?: string;
-  /** Name of the automatic version saved before the first edit. */
-  versionName: string;
+  /** Name of the automatic version saved before the first edit. Without it, none is saved. */
+  versionName?: string;
   /** Collect the edits for review instead of making them. */
   propose?: boolean;
   /** What undo may take back, newest first. Without it, whatever is newest at that moment. */
@@ -107,6 +107,15 @@ export class EditSession {
   /** After a clash, the other edits planned on the same old project would hit the wrong place. */
   refuseIfOutdated() {
     if (this.outdated) throw changedMeanwhile();
+  }
+
+  get isOutdated() {
+    return this.outdated;
+  }
+
+  /** For a program that plans outside: refuses what it planned on another revision. */
+  refuseIfNot(revision: number | undefined) {
+    if (revision !== this.revision) throw changedMeanwhile();
   }
 
   /** Someone else's change came before ours, so times the model has in mind may be wrong now. */
@@ -202,7 +211,7 @@ export class EditSession {
     if (!this.edited) {
       // Refuse a bad edit before saving a version for it.
       this.tryOut(ops);
-      if (!(await this.ownEdits()).length) {
+      if (versionName && !(await this.ownEdits()).length) {
         await projects.saveVersion(projectId, ownerId, versionName.slice(0, 200), true);
       }
       this.edited = true;
@@ -245,12 +254,13 @@ export class EditSession {
   }
 
   /**
-   * Takes back what this session did itself, or else the newest change from before it. Returns how
-   * many things keep a value that somebody gave them later.
+   * Takes back what this session did itself, or else the newest change from before it. A program
+   * from outside takes back only its own edits. Returns how many things keep a value that somebody
+   * gave them later.
    */
   async undo(): Promise<number> {
     const { projects } = this.services;
-    const { projectId, ownerId, groupId, hasUndone } = this.options;
+    const { projectId, ownerId, groupId, hasUndone, actor } = this.options;
     if (hasUndone) {
       throw new AppError(
         409,
@@ -258,13 +268,18 @@ export class EditSession {
         "You already undid it for this message, before you were interrupted. Do not undo again.",
       );
     }
-    this.undoable ??= await projects.undoable(projectId, ownerId);
+    this.undoable ??= await projects.undoable(projectId, ownerId, actor);
     const revision = (await this.ownEdits()).at(-1)?.revision ?? this.undoable.shift();
-    if (!revision) throw new AppError(409, "nothing_to_undo", "There is nothing to undo.");
+    if (!revision) {
+      const text = actor
+        ? "You have no edit left to undo here. The user can undo their own changes in the editor."
+        : "There is nothing to undo.";
+      throw new AppError(409, "nothing_to_undo", text);
+    }
     const base = this.revision;
     let kept = 0;
     try {
-      const undone = await projects.undo(projectId, ownerId, { revision, by: groupId });
+      const undone = await projects.undo(projectId, ownerId, { revision, by: groupId, actor });
       this.revision = undone.revision;
       kept = undone.kept ?? 0;
     } catch (error) {

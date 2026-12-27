@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
+import { drawWaveform } from "../timeline/waveform.ts";
 import { type Asset, fileUrl } from "./assets.ts";
 
 /** The whole sound as bars, in the current text colour. */
@@ -26,14 +27,7 @@ export function Waveform({ asset }: { asset: Asset }) {
     const ctx = element.getContext("2d")!;
     ctx.scale(scale, scale);
     ctx.fillStyle = getComputedStyle(element).color;
-    const bars = Math.floor(width / 3);
-    for (let bar = 0; bar < bars; bar++) {
-      const from = Math.floor((bar / bars) * peaks.length);
-      const to = Math.max(from + 1, Math.floor(((bar + 1) / bars) * peaks.length));
-      const loudest = peaks.subarray(from, to).reduce((a, b) => Math.max(a, b), 0);
-      const size = Math.max(1, (loudest / 255) * height);
-      ctx.fillRect(bar * 3, (height - size) / 2, 2, size);
-    }
+    drawWaveform(ctx, { peaks, width, height, bucketAt: (px) => (px / width) * peaks.length });
   }, [peaks]);
 
   return <canvas ref={canvas} className="h-full w-full" />;
