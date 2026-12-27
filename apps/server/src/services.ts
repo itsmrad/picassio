@@ -1,5 +1,7 @@
 import { join } from "node:path";
 import { type Logger, pino } from "pino";
+import { Chats, TURN_JOB } from "./agent/chats.ts";
+import { runTurn } from "./agent/turn.ts";
 import { Ai } from "./ai/ai.ts";
 import { Spending } from "./ai/spending.ts";
 import { Assets } from "./assets/service.ts";
@@ -24,6 +26,7 @@ export interface Services {
   auth: Auth;
   spending: Spending;
   ai: Ai;
+  chats: Chats;
 }
 
 export async function createServices(
@@ -50,5 +53,9 @@ export async function createServices(
   const spending = new Spending(database, config);
   const ai = new Ai(config, spending);
   const auth = createAuth(database.db, config);
-  return { config, log, database, storage, events, jobs, projects, assets, auth, spending, ai };
+  const shared = { config, log, database, storage, events, jobs, projects, assets, auth };
+  const chats = new Chats({ ...shared, spending, ai });
+  const services: Services = { ...shared, spending, ai, chats };
+  jobs.handle(TURN_JOB, (context) => runTurn(services, context));
+  return services;
 }

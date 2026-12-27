@@ -233,6 +233,85 @@ export const shares = pgTable(
   (t) => [uniqueIndex("shares_asset").on(t.assetId)],
 );
 
+// Chat ----------------------------------------------------------------------------------------
+
+export const chats = pgTable(
+  "chats",
+  {
+    id: text("id").primaryKey(),
+    ownerId,
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    title: text("title").notNull().default(""),
+    createdAt,
+    updatedAt,
+  },
+  (t) => [index("chats_project").on(t.projectId, t.updatedAt)],
+);
+
+/** What the user pointed at when they wrote a message. */
+export interface ChatContext {
+  clipIds?: string[];
+  range?: { startMs: number; endMs: number };
+  /** Where the playhead was, so that "here" means something. */
+  playheadMs?: number;
+}
+
+export type ChatPart =
+  | { type: "text"; text: string }
+  | {
+      type: "tool";
+      id: string;
+      name: string;
+      title: string;
+      status: "running" | "done" | "failed";
+      /** What it did, or why it could not. */
+      summary?: string;
+    };
+
+/** Edits that wait for the user's yes. */
+export interface ChatProposal {
+  labels: string[];
+  ops: Op[];
+  baseRevision: number;
+  status: "open" | "applied" | "dismissed";
+}
+
+export type ChatStatus = "queued" | "running" | "done" | "stopped" | "failed";
+
+export const chatMessages = pgTable(
+  "chat_messages",
+  {
+    id: text("id").primaryKey(),
+    chatId: text("chat_id")
+      .notNull()
+      .references(() => chats.id, { onDelete: "cascade" }),
+    /** Orders messages, because two can be made in the same millisecond. */
+    seq: bigserial("seq", { mode: "number" }).notNull(),
+    role: text("role").$type<"user" | "assistant">().notNull(),
+    parts: jsonb("parts").$type<ChatPart[]>().notNull().default([]),
+    status: text("status").$type<ChatStatus>().notNull().default("done"),
+    error: text("error"),
+    context: jsonb("context").$type<ChatContext>(),
+    /** For answers: the model, and whether edits are made or only proposed. */
+    model: text("model"),
+    mode: text("mode").$type<"apply" | "propose">(),
+    jobId: text("job_id"),
+    /** All edits of this answer carry this group, so they can be undone together. */
+    groupId: text("group_id"),
+    proposal: jsonb("proposal").$type<ChatProposal>(),
+    costUsd: numeric("cost_usd", { precision: 14, scale: 8, mode: "number" }),
+    durationMs: integer("duration_ms"),
+    createdAt,
+  },
+  (t) => [
+    index("chat_messages_chat").on(t.chatId, t.seq),
+    // One answer at a time, whatever the browser does.
+    uniqueIndex("chat_messages_busy").on(t.chatId).where(sql`${t.status} in ('queued', 'running')`),
+  ],
+);
+
 // Background work -----------------------------------------------------------------------------
 
 export type JobStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled";

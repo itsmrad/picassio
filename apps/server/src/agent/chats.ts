@@ -1,0 +1,326 @@
+import { newId } from "@picassio/core";
+import { and, desc, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
+import type { Database } from "../db/client.ts";
+import { type ChatContext, type ChatProposal, chatMessages, chats, jobs } from "../db/schema.ts";
+import { AppError, notFound } from "../errors.ts";
+import type { Services } from "../services.ts";
+
+export type Chat = typeof chats.$inferSelect;
+export type ChatMessage = typeof chatMessages.$inferSelect;
+
+export const TURN_JOB = "chat.turn";
+const BUSY = ["queued", "running"] as const;
+const stillWriting = () => new AppError(409, "busy", "This answer is still being written.");
+
+export interface SendInput {
+  text: string;
+  model: string;
+  mode: "apply" | "propose";
+  context?: ChatContext;
+}
+
+/** Saved conversations about a project. The answers themselves are written by `runTurn`. */
+export class Chats {
+  private readonly services: Omit<Services, "chats">;
+  private readonly database: Database;
+
+  constructor(services: Omit<Services, "chats">) {
+    this.services = services;
+    this.database = services.database;
+  }
+
+  private get db() {
+    return this.database.db;
+  }
+
+  async list(ownerId: string, projectId: string) {
+    await this.services.projects.get(projectId, ownerId);
+    return this.db
+      .select()
+      .from(chats)
+      .where(and(eq(chats.ownerId, ownerId), eq(chats.projectId, projectId)))
+      .orderBy(desc(chats.updatedAt))
+      .limit(100);
+  }
+
+  async create(ownerId: string, projectId: string): Promise<Chat> {
+    await this.services.projects.get(projectId, ownerId);
+    const [chat] = await this.db
+      .insert(chats)
+      .values({ id: newId("cht"), ownerId, projectId })
+      .returning();
+    return chat!;
+  }
+
+  async get(chatId: string, ownerId: string): Promise<Chat> {
+    const [chat] = await this.db
+      .select()
+      .from(chats)
+      .where(and(eq(chats.id, chatId), eq(chats.ownerId, ownerId)));
+    if (!chat) throw notFound("Chat");
+    // A chat about a project in the bin is as gone as the project.
+    await this.services.projects.get(chat.projectId, ownerId);
+    return chat;
+  }
+
+  async remove(chatId: string, ownerId: string) {
+    await this.get(chatId, ownerId);
+    const [busy] = await this.db
+      .select()
+      .from(chatMessages)
+      .where(and(eq(chatMessages.chatId, chatId), inArray(chatMessages.status, [...BUSY])));
+    if (busy) await this.stop(chatId, busy.id, ownerId);
+    await this.db.delete(chats).where(eq(chats.id, chatId));
+  }
+
+  /** The last messages, oldest first. */
+  async messages(chatId: string, ownerId: string, limit = 200): Promise<ChatMessage[]> {
+    await this.get(chatId, ownerId);
+    await this.closeAbandoned(chatId);
+    const rows = await this.db
+      .select()
+      .from(chatMessages)
+      .where(eq(chatMessages.chatId, chatId))
+      .orderBy(desc(chatMessages.seq))
+      .limit(limit);
+    return rows.reverse();
+  }
+
+  async message(chatId: string, messageId: string, ownerId: string): Promise<ChatMessage> {
+    await this.get(chatId, ownerId);
+    const [message] = await this.db
+      .select()
+      .from(chatMessages)
+      .where(and(eq(chatMessages.id, messageId), eq(chatMessages.chatId, chatId)));
+    if (!message) throw notFound("Message");
+    return message;
+  }
+
+  /** Messages before this one, for the model to read. */
+  before(message: ChatMessage, limit: number) {
+    return this.db
+      .select()
+      .from(chatMessages)
+      .where(and(eq(chatMessages.chatId, message.chatId), lt(chatMessages.seq, message.seq)))
+      .orderBy(desc(chatMessages.seq))
+      .limit(limit)
+      .then((rows) => rows.reverse());
+  }
+
+  /** An answer whose job ended without it, because its worker died too often, is not running. */
+  private async closeAbandoned(chatId: string) {
+    const ended = this.db
+      .select({ id: jobs.id })
+      .from(jobs)
+      .where(inArray(jobs.status, ["succeeded", "failed", "cancelled"]));
+    await this.db
+      .update(chatMessages)
+      .set({ status: "failed", error: "This was interrupted. Try again." })
+      .where(
+        and(
+          eq(chatMessages.chatId, chatId),
+          inArray(chatMessages.status, [...BUSY]),
+          or(
+            inArray(chatMessages.jobId, ended),
+            // The server stopped between saving the message and starting its job.
+            and(
+              isNull(chatMessages.jobId),
+              lt(chatMessages.createdAt, new Date(Date.now() - 60_000)),
+            ),
+          ),
+        ),
+      );
+  }
+
+  async send(chatId: string, ownerId: string, input: SendInput) {
+    const chat = await this.get(chatId, ownerId);
+    await this.closeAbandoned(chatId);
+    this.services.ai.info(input.model);
+    const [question, answer] = await this.db.transaction(async (tx) => {
+      const [first] = await tx
+        .insert(chatMessages)
+        .values({
+          id: newId("msg"),
+          chatId,
+          role: "user",
+          parts: [{ type: "text", text: input.text }],
+          context: input.context ?? null,
+        })
+        .returning();
+      const [second] = await tx
+        .insert(chatMessages)
+        .values({
+          id: newId("msg"),
+          chatId,
+          role: "assistant",
+          status: "queued",
+          model: input.model,
+          mode: input.mode,
+          groupId: newId("run"),
+        })
+        // Another answer is still being written.
+        .onConflictDoNothing()
+        .returning();
+      if (!second) {
+        throw new AppError(409, "busy", "Wait for the current answer, or stop it first.");
+      }
+      await tx
+        .update(chats)
+        .set({ updatedAt: new Date(), ...(!chat.title && { title: input.text.slice(0, 80) }) })
+        .where(eq(chats.id, chatId));
+      return [first!, second];
+    });
+    await this.announce(chat, question);
+    return { question, answer: await this.enqueue(chat, answer) };
+  }
+
+  /** Starts an answer over. What the first try changed is taken back first. */
+  async retry(chatId: string, messageId: string, ownerId: string, model?: string) {
+    const chat = await this.get(chatId, ownerId);
+    const message = await this.message(chatId, messageId, ownerId);
+    const [newer] = await this.db
+      .select({ id: chatMessages.id })
+      .from(chatMessages)
+      .where(and(eq(chatMessages.chatId, chatId), sql`${chatMessages.seq} > ${message.seq}`))
+      .limit(1);
+    if (message.role !== "assistant" || newer) {
+      throw new AppError(409, "not_last", "Only the last answer can be tried again.");
+    }
+    if (BUSY.some((s) => s === message.status)) throw stillWriting();
+    if (model) this.services.ai.info(model);
+    const { projects } = this.services;
+    if ((await projects.editsInGroup(chat.projectId, ownerId, message.groupId!)).length) {
+      await projects.undo(chat.projectId, ownerId, { groupId: message.groupId! });
+    }
+    const [fresh] = await this.db
+      .update(chatMessages)
+      .set({
+        status: "queued",
+        parts: [],
+        jobId: null,
+        error: null,
+        proposal: null,
+        costUsd: null,
+        groupId: newId("run"),
+        ...(model && { model }),
+      })
+      .where(
+        and(
+          eq(chatMessages.id, messageId),
+          sql`${chatMessages.status} not in ('queued', 'running')`,
+        ),
+      )
+      .returning();
+    if (!fresh) throw stillWriting();
+    return this.enqueue(chat, fresh);
+  }
+
+  private async enqueue(chat: Chat, message: ChatMessage) {
+    const job = await this.services.jobs.enqueue({
+      type: TURN_JOB,
+      ownerId: chat.ownerId,
+      projectId: chat.projectId,
+      payload: { chatId: chat.id, messageId: message.id, groupId: message.groupId },
+      // Someone is waiting for it.
+      priority: 20,
+    });
+    const [saved] = await this.db
+      .update(chatMessages)
+      .set({ jobId: job.id })
+      .where(eq(chatMessages.id, message.id))
+      .returning();
+    await this.announce(chat, saved!);
+    return saved!;
+  }
+
+  async stop(chatId: string, messageId: string, ownerId: string) {
+    const chat = await this.get(chatId, ownerId);
+    const message = await this.message(chatId, messageId, ownerId);
+    if (message.jobId) {
+      const job = await this.services.jobs.cancel(message.jobId, ownerId).catch((error) => {
+        if (error instanceof AppError && error.code === "finished") return null;
+        throw error;
+      });
+      // A running job closes the message itself, with what it wrote so far.
+      if (job?.status === "running") return message;
+    }
+    if (!BUSY.some((s) => s === message.status)) return message;
+    return this.save(chat, message.id, { status: "stopped" });
+  }
+
+  /** Makes, or drops, the edits that an answer proposed. */
+  async decide(chatId: string, messageId: string, ownerId: string, accept: boolean) {
+    const chat = await this.get(chatId, ownerId);
+    const message = await this.message(chatId, messageId, ownerId);
+    const { proposal, groupId } = message;
+    const set = async (from: ChatProposal["status"], to: ChatProposal["status"]) => {
+      const [row] = await this.db
+        .update(chatMessages)
+        .set({ proposal: { ...proposal!, status: to } })
+        .where(
+          and(eq(chatMessages.id, messageId), sql`${chatMessages.proposal}->>'status' = ${from}`),
+        )
+        .returning();
+      if (row) await this.announce(chat, row);
+      return row;
+    };
+    // Decided first, so that two clicks cannot make the edits twice.
+    const decided = await set("open", accept ? "applied" : "dismissed");
+    if (!decided || !proposal) {
+      throw new AppError(409, "not_open", "There is nothing waiting for review here.");
+    }
+    if (!accept) return decided;
+    const { projects } = this.services;
+    try {
+      await projects.saveVersion(chat.projectId, ownerId, "Before accepted edits", true);
+      await projects.commit({
+        projectId: chat.projectId,
+        ownerId,
+        ops: proposal.ops,
+        label: proposal.labels.join(", ").slice(0, 200),
+        author: "agent",
+        groupId: groupId!,
+        baseRevision: proposal.baseRevision,
+      });
+    } catch (error) {
+      await set("applied", "open");
+      if (!(error instanceof AppError)) throw error;
+      throw new AppError(
+        409,
+        "outdated",
+        "The project has changed since this was proposed, so it no longer fits. Ask for it again.",
+      );
+    }
+    return decided;
+  }
+
+  async save(chat: Chat, messageId: string, change: Partial<ChatMessage>, announce = true) {
+    const [message] = await this.db
+      .update(chatMessages)
+      .set(change)
+      .where(eq(chatMessages.id, messageId))
+      .returning();
+    if (!message) throw notFound("Message");
+    if (announce) await this.announce(chat, message);
+    return message;
+  }
+
+  private announce(chat: Chat, message: ChatMessage) {
+    return this.services.events.publish({
+      ownerId: chat.ownerId,
+      projectId: chat.projectId,
+      type: "chat.message",
+      data: message,
+    });
+  }
+
+  /** Text as it is typed. `at` is how much came before, so a page that joins late can tell. */
+  typing(chat: Chat, messageId: string, part: number, at: number, text: string) {
+    return this.services.events.live({
+      ownerId: chat.ownerId,
+      projectId: chat.projectId,
+      type: "chat.typing",
+      data: { chatId: chat.id, messageId, part, at, text },
+    });
+  }
+}
