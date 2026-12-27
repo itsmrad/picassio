@@ -1,11 +1,12 @@
 import type { OpInput, Track } from "@picassio/core";
 import { Eye, EyeOff, Lock, LockOpen, Volume2, VolumeX } from "lucide-react";
-import { Popover, Slider } from "radix-ui";
 import { memo } from "react";
 import { useEditorStore } from "../editor/store.ts";
-
-const iconButton =
-  "grid size-6 shrink-0 place-items-center rounded-control text-text-3 hover:bg-bg-3 hover:text-text-1";
+import { Field } from "../ui/field.tsx";
+import { IconButton } from "../ui/icon-button.tsx";
+import { Input } from "../ui/input.tsx";
+import { Popover } from "../ui/popover.tsx";
+import { Slider } from "../ui/slider.tsx";
 
 type Patch = Extract<OpInput, { type: "track.update" }>["patch"];
 
@@ -23,22 +24,24 @@ export const TrackHeader = memo(function TrackHeader({ track }: { track: Track }
     const Icon = on ? OnIcon : OffIcon;
     const label = `${on ? turnOff : turnOn} ${track.name}`;
     return (
-      <button
-        type="button"
-        className={`${iconButton} ${on ? "" : "text-text-1"}`}
-        aria-label={label}
-        title={label}
+      <IconButton
+        size="sm"
+        label={label}
+        className={on ? "text-text-3!" : "text-text-1!"}
         onClick={() => change(on ? turnOff : turnOn, patch)}
       >
-        <Icon className="size-3.5" />
-      </button>
+        <Icon />
+      </IconButton>
     );
   };
 
   return (
-    <Popover.Root>
-      <div className="flex h-full w-full items-center bg-bg-1 pr-1 pl-2 text-sm">
-        <Popover.Trigger asChild>
+    <div className="flex h-full w-full items-center bg-bg-1 pr-1 pl-2 text-sm">
+      <Popover
+        label={`${track.name} settings`}
+        side="right"
+        className="flex w-60 flex-col gap-3 text-sm"
+        trigger={
           <button
             type="button"
             className="mr-auto h-6 min-w-0 truncate rounded-control px-1 text-text-2 hover:bg-bg-3 hover:text-text-1"
@@ -46,24 +49,16 @@ export const TrackHeader = memo(function TrackHeader({ track }: { track: Track }
           >
             {track.name}
           </button>
-        </Popover.Trigger>
-        {sounds &&
-          toggle(!track.muted, [Volume2, VolumeX], ["Mute", "Unmute"], { muted: !track.muted })}
-        {track.kind === "visual" &&
-          toggle(!track.hidden, [Eye, EyeOff], ["Hide", "Show"], { hidden: !track.hidden })}
-        {toggle(!track.locked, [LockOpen, Lock], ["Lock", "Unlock"], { locked: !track.locked })}
-      </div>
-      <Popover.Portal>
-        <Popover.Content
-          side="right"
-          align="start"
-          collisionPadding={8}
-          className="z-50 flex w-60 flex-col gap-3 rounded-control border border-line bg-bg-2 p-3 text-sm shadow-black/40 shadow-lg"
-        >
-          <TrackSettings track={track} change={change} />
-        </Popover.Content>
-      </Popover.Portal>
-    </Popover.Root>
+        }
+      >
+        <TrackSettings track={track} change={change} />
+      </Popover>
+      {sounds &&
+        toggle(!track.muted, [Volume2, VolumeX], ["Mute", "Unmute"], { muted: !track.muted })}
+      {track.kind === "visual" &&
+        toggle(!track.hidden, [Eye, EyeOff], ["Hide", "Show"], { hidden: !track.hidden })}
+      {toggle(!track.locked, [LockOpen, Lock], ["Lock", "Unlock"], { locked: !track.locked })}
+    </div>
   );
 });
 
@@ -88,42 +83,33 @@ function TrackSettings(props: { track: Track; change(label: string, patch: Patch
 
   return (
     <>
-      <label className="flex flex-col gap-1 text-text-2">
-        Name
-        <input
+      <Field label="Name">
+        <Input
           key={track.name}
           defaultValue={track.name}
           maxLength={100}
-          className="h-7 rounded-control bg-bg-3 px-2 text-text-1"
+          className="bg-bg-3!"
           onBlur={(e) => rename(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && rename(e.currentTarget.value)}
         />
-      </label>
+      </Field>
       {track.role !== "captions" && (
         <div className="flex flex-col gap-1 text-text-2">
           <span className="flex justify-between">
             Volume <span className="text-text-1">{track.gainDb.toFixed(1)} dB</span>
           </span>
-          <Slider.Root
-            className="relative flex h-6 items-center"
+          <Slider
+            label={`Volume of ${track.name}`}
             min={-40}
             max={12}
             step={0.5}
-            value={[Math.max(-40, track.gainDb)]}
-            onValueChange={([db]) => preview(volume(db!))}
-            onValueCommit={([db]) => {
+            value={Math.max(-40, track.gainDb)}
+            onDrag={(db) => preview(volume(db))}
+            onChange={(db) => {
               preview(null);
-              commit("Change track volume", volume(db!));
+              commit("Change track volume", volume(db));
             }}
-          >
-            <Slider.Track className="relative h-px grow bg-line-control">
-              <Slider.Range className="absolute h-full bg-primary" />
-            </Slider.Track>
-            <Slider.Thumb
-              aria-label={`Volume of ${track.name}`}
-              className="block size-3 rounded-full bg-primary"
-            />
-          </Slider.Root>
+          />
         </div>
       )}
       <div className="flex flex-col border-line border-t pt-2">

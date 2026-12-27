@@ -6,7 +6,7 @@ import { api, read } from "../lib/api.ts";
 import { rowAt, rowTops, timeAt } from "./drag.ts";
 import { mainTrack, nearestCut, placeAsset } from "./edit.ts";
 import { createSnapper } from "./snap.ts";
-import { endDrag, MARKERS_PX, RULER_PX, view } from "./view.ts";
+import { endDrag, TOP_PX, view } from "./view.ts";
 
 /** Set on a drag from the library. The data is `{ assetId }` as JSON. */
 export const ASSET_DRAG_TYPE = "application/x-picassio-asset";
@@ -43,7 +43,7 @@ export function useDrop(scroller: React.RefObject<HTMLDivElement | null>) {
   const placeOf = (e: DragEvent): DropPlace => {
     const { doc } = editor.getState();
     const element = scroller.current!;
-    const top = element.getBoundingClientRect().top + RULER_PX + MARKERS_PX;
+    const top = element.getBoundingClientRect().top + TOP_PX;
     const row = rowAt(rowTops(doc), e.clientY - top + element.scrollTop);
     const ms = Math.max(0, timeAt(element, e.clientX));
     const { snapping, closeGaps, pxPerMs } = view.getState();

@@ -139,12 +139,12 @@ function followers(doc: ProjectDoc, main: Track, shift: Map<string, number>, mov
   return moves;
 }
 
-/** Where in the row of main clips something centred on `centreMs` would go. */
-function slot(clips: Clip[], centreMs: number) {
+/** Where in the row a carried clip goes: neighbours swap once its edge passes their middle. */
+function slot(clips: Clip[], startMs: number) {
   let start = clips[0]?.startMs ?? 0;
   let index = 0;
   for (const clip of clips) {
-    if (centreMs < start + clip.durationMs / 2) break;
+    if (startMs < start + clip.durationMs / 2) break;
     start += clip.durationMs;
     index++;
   }
@@ -179,9 +179,8 @@ export function moveClips(doc: ProjectDoc, input: MoveInput): OpInput[] {
     group = group.filter((g) => g.track === lead.track);
     const ids = new Set(group.map((g) => g.clip.id));
     const rest = target.clips.filter((c) => !ids.has(c.id));
-    const centre = lead.clip.startMs + input.shiftMs + lead.clip.durationMs / 2;
     const moving = group.map((g) => g.clip).sort((a, b) => a.startMs - b.startMs);
-    const order = rest.toSpliced(slot(rest, centre), 0, ...moving);
+    const order = rest.toSpliced(slot(rest, lead.clip.startMs + input.shiftMs), 0, ...moving);
     const moves = pack(doc, target, order);
     return moves.length ? [{ type: "clip.move", moves }] : [];
   }
@@ -293,7 +292,8 @@ export function splitClips(doc: ProjectDoc, ids: readonly string[], atMs: number
     .filter(({ clip }) => atMs > clip.startMs && atMs < clipEnd(clip));
   const chosen = under.filter(({ clip }) => ids.includes(clip.id));
   const main = under.filter(({ track }) => track.role === "main");
-  return (chosen.length ? chosen : main.length ? main : under).map(({ clip }) => ({
+  const others = under.filter(({ track }) => track.role !== "music" && track.role !== "captions");
+  return (chosen.length ? chosen : main.length ? main : others).map(({ clip }) => ({
     type: "clip.split",
     clipId: clip.id,
     atMs,

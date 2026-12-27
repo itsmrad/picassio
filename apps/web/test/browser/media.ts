@@ -1,14 +1,24 @@
 import { execFile } from "node:child_process";
-import { mkdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { existsSync } from "node:fs";
+import { mkdir, rename, writeFile } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 import { promisify } from "node:util";
 
 const run = promisify(execFile);
-const ffmpeg = (args: string[]) =>
-  run(process.env.FFMPEG_PATH || "ffmpeg", ["-v", "error", "-y", ...args], {
-    encoding: "buffer",
-    maxBuffer: 1 << 28,
-  });
+/** The last argument is the file to make. One that is already there stays. */
+async function ffmpeg(args: string[]) {
+  const to = args.at(-1)!;
+  if (existsSync(to)) return { stdout: Buffer.alloc(0) };
+  // Finished under another name first, so that a stopped run leaves nothing half made.
+  const partial = join(dirname(to), `partial-${process.pid}-${basename(to)}`);
+  const result = await run(
+    process.env.FFMPEG_PATH || "ffmpeg",
+    ["-v", "error", "-y", "-threads", "4", ...args.slice(0, -1), to === "-" ? to : partial],
+    { encoding: "buffer", maxBuffer: 1 << 28 },
+  );
+  if (to !== "-") await rename(partial, to);
+  return result;
+}
 
 export const FPS = 30;
 const BITS = 12;
@@ -108,9 +118,8 @@ export async function makeImage(dir: string, name: string) {
 
 /** One byte for each hundredth of a second: the loudest sample in it. */
 async function writePeaks(media: string, to: string) {
-  const { stdout } = await ffmpeg(
-    ["-i", media, "-ac", "1", "-ar", "8000", "-f", "s16le", "-"],
-  );
+  if (existsSync(to)) return;
+  const { stdout } = await ffmpeg(["-i", media, "-ac", "1", "-ar", "8000", "-f", "s16le", "-"]);
   const samples = new Int16Array(stdout.buffer, stdout.byteOffset, stdout.length >> 1);
   const peaks = new Uint8Array(Math.ceil(samples.length / 80));
   for (const [i, sample] of samples.entries()) {

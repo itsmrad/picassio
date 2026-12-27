@@ -21,7 +21,8 @@ const services = await createServices(
   loadConfig({ ...process.env, NODE_ENV: "test", LOG_LEVEL: "error", DATA_DIR, APP_URL: origin }),
 );
 const app = createApp(services);
-const media = join(DATA_DIR, "media");
+/** Kept between runs, because making it takes longer than everything else together. */
+const media = join(import.meta.dirname, "../../node_modules/.cache/browser-media");
 const made: Record<string, MediaFiles> = Object.fromEntries(
   await Promise.all([
     makeVideo(media, "counter", 20).then((m) => ["counter", m]),
@@ -63,7 +64,8 @@ app.post("/setup", async (c) => {
     const { id, kind, name: label, durationMs, width, height, hasAudio } = asset;
     assets[name] = { id, kind, name: label, durationMs, width, height, hasAudio };
   }
-  for (const cookie of signUp.headers.getSetCookie()) c.header("set-cookie", cookie, { append: true });
+  for (const cookie of signUp.headers.getSetCookie())
+    c.header("set-cookie", cookie, { append: true });
   return c.json({ projectId: project.id, assets });
 });
 

@@ -2,16 +2,16 @@ import { projectDurationMs } from "@picassio/core";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { playback } from "../editor/playback.ts";
 import { useEditor, useEditorStore } from "../editor/store.ts";
+import { ContextMenu } from "../ui/context-menu.tsx";
+import { useShortcut } from "../ui/shortcuts.ts";
 import { clipMenu } from "./clip-menu.ts";
 import { startDrag } from "./drag.ts";
 import { useDrop } from "./drop.ts";
 import { TrackHeader } from "./header.tsx";
-import { endKeyMode, gridKey } from "./keys.ts";
+import { endKeyMode, gridKey, shortcuts } from "./keys.ts";
 import { Lane } from "./lane.tsx";
 import { Markers } from "./markers.tsx";
-import { ContextMenu } from "./menu.tsx";
 import { Ruler } from "./ruler.tsx";
-import { listenForKeys } from "./shortcuts.ts";
 import "./timeline.css";
 import { Toolbar } from "./toolbar.tsx";
 import {
@@ -22,6 +22,7 @@ import {
   RULER_PX,
   rowHeight,
   rowsOf,
+  TOP_PX,
   timecode,
   useView,
   view,
@@ -59,9 +60,9 @@ export function Timeline() {
   const duration = projectDurationMs(doc);
   const width = contentWidth(duration, pxPerMs, viewWidth);
   const drop = useDrop(scroller);
+  const keys = useMemo(() => shortcuts(editor), [editor]);
   const { fps } = doc.canvas;
 
-  useEffect(() => listenForKeys(editor), [editor]);
   useSize(scroller);
   useZoomAndScroll(scroller);
   useFollow(scroller);
@@ -92,7 +93,10 @@ export function Timeline() {
   };
 
   return (
-    <section aria-label="Timeline" className="relative flex h-full min-h-0 flex-col bg-bg-1">
+    <div className="relative flex h-full min-h-0 flex-col bg-bg-1">
+      {keys.map(([combo, label, run]) => (
+        <Shortcut key={combo} combo={combo} label={label} run={run} />
+      ))}
       <Toolbar />
       <ContextMenu items={() => clipMenu(editor)}>
         {/* biome-ignore lint/a11y/noStaticElementInteractions: everything done here with a pointer also has a key or a menu entry */}
@@ -115,7 +119,10 @@ export function Timeline() {
                 <Playhead head />
               </div>
             </div>
-            <div className="sticky z-30 flex bg-bg-0" style={{ top: RULER_PX, height: MARKERS_PX }}>
+            <div
+              className="sticky z-30 flex bg-bg-0"
+              style={{ top: RULER_PX, height: MARKERS_PX + ROW_GAP_PX }}
+            >
               <div
                 className="sticky left-0 z-20 bg-bg-1 pl-3 text-sm text-text-2 leading-5"
                 style={{ width: HEADER_PX }}
@@ -195,8 +202,13 @@ export function Timeline() {
       <p aria-live="polite" className="sr-only">
         {said}
       </p>
-    </section>
+    </div>
   );
+}
+
+function Shortcut({ combo, label, run }: { combo: string; label: string; run(): void }) {
+  useShortcut(combo, label, () => view.getState().dragging || run(), { group: "Timeline" });
+  return null;
 }
 
 /** The width of the lanes follows the panel. */
@@ -313,9 +325,11 @@ function Overlays({ fps }: { fps: number }) {
   const snapMs = useView((s) => s.snapMs);
   const marquee = useView((s) => s.marquee);
   const newTrack = useView((s) => s.newTrack);
-  const top = RULER_PX + MARKERS_PX;
   return (
-    <div className="pointer-events-none absolute right-0 bottom-0" style={{ left: HEADER_PX, top }}>
+    <div
+      className="pointer-events-none absolute right-0 bottom-0"
+      style={{ left: HEADER_PX, top: TOP_PX }}
+    >
       <Playhead />
       {snapMs !== null && (
         <div

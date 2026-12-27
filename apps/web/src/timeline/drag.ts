@@ -14,11 +14,10 @@ import { createSnapper } from "./snap.ts";
 import {
   endDrag,
   HEADER_PX,
-  MARKERS_PX,
   ROW_GAP_PX,
-  RULER_PX,
   rowHeight,
   rowsOf,
+  TOP_PX,
   timecode,
   view,
 } from "./view.ts";
@@ -121,10 +120,7 @@ function scrollAtEdge(scroller: HTMLElement, { x, y }: Point): boolean {
         : 0;
   const before = [scroller.scrollLeft, scroller.scrollTop];
   scroller.scrollLeft += Math.max(-24, Math.min(24, push(x, box.left + HEADER_PX, box.right)));
-  scroller.scrollTop += Math.max(
-    -8,
-    Math.min(8, push(y, box.top + RULER_PX + MARKERS_PX, box.bottom)),
-  );
+  scroller.scrollTop += Math.max(-8, Math.min(8, push(y, box.top + TOP_PX, box.bottom)));
   return before[0] !== scroller.scrollLeft || before[1] !== scroller.scrollTop;
 }
 
@@ -145,7 +141,7 @@ export function rowTops(doc: ProjectDoc) {
 }
 
 const contentY = (scroller: HTMLElement, y: number) =>
-  y - scroller.getBoundingClientRect().top - RULER_PX - MARKERS_PX + scroller.scrollTop;
+  y - scroller.getBoundingClientRect().top - TOP_PX + scroller.scrollTop;
 
 export function rowAt(rows: ReturnType<typeof rowTops>, y: number) {
   return rows.find((r) => y < r.bottom + ROW_GAP_PX) ?? rows.at(-1);
@@ -158,7 +154,8 @@ const signed = (ms: number, fps: number) => `${ms < 0 ? "-" : "+"}${timecode(ms,
 export function startDrag(e: PointerEvent, editor: Editor, scroller: HTMLElement) {
   if (e.button !== 0) return;
   const target = e.target as HTMLElement;
-  const part = target.closest<HTMLElement>("[data-part]")?.dataset.part;
+  if (target.closest("[data-cut]")) return;
+  const part = target.closest<HTMLElement>("[data-part], [data-clip]")?.dataset.part;
   const clipId = target.closest<HTMLElement>("[data-clip]")?.dataset.clip;
   if (part === "ruler") return scrub(e, editor, scroller);
   if (part === "marker")

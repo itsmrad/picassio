@@ -1,4 +1,4 @@
-import { defineConfig } from "@playwright/test";
+import { defineConfig } from "playwright/test";
 
 const port = Number(process.env.WEB_PORT ?? 24173);
 
@@ -13,7 +13,6 @@ export default defineConfig({
   use: {
     baseURL: `http://localhost:${port}`,
     viewport: { width: 1440, height: 900 },
-    channel: "chromium",
     trace: "retain-on-failure",
   },
   webServer: {

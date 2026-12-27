@@ -62,6 +62,8 @@ export const HEADER_PX = 136;
 export const RULER_PX = 22;
 export const MARKERS_PX = 20;
 export const ROW_GAP_PX = 3;
+/** Above the first track. This part stays in place while the tracks scroll. */
+export const TOP_PX = RULER_PX + MARKERS_PX + ROW_GAP_PX;
 
 const ROW_PX: Record<Track["role"], number> = {
   main: 60,

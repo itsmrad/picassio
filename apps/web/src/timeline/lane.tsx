@@ -1,9 +1,9 @@
 import { type AssetRef, type Clip, clipEnd, type Track } from "@picassio/core";
 import { memo } from "react";
 import { useEditorStore } from "../editor/store.ts";
+import { Menu } from "../ui/menu.tsx";
 import { ClipView, clipName } from "./clip.tsx";
 import { transitionMenu } from "./clip-menu.ts";
-import { Menu } from "./menu.tsx";
 
 const TINY_PX = 3;
 const RUN_PX = 6;
@@ -122,6 +122,7 @@ function Cut({ clip, left }: { clip: Clip; left: number }) {
     <Menu items={transitionMenu(editor, clip.id)}>
       <button
         type="button"
+        data-cut
         tabIndex={-1}
         aria-label={active ? "Change transition" : "Add transition"}
         title={active ? "Change transition" : "Add transition"}

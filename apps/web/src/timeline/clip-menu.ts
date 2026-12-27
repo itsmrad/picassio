@@ -1,8 +1,8 @@
 import { clipEnd, findClip, isSourced, TransitionType } from "@picassio/core";
 import { playback } from "../editor/playback.ts";
 import type { Editor } from "../editor/store.ts";
+import type { MenuEntry } from "../ui/menu.tsx";
 import * as act from "./commands.ts";
-import type { MenuEntry } from "./menu.tsx";
 import { zoomToFit } from "./view.ts";
 
 export const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 4];
@@ -122,7 +122,7 @@ export function clipMenu(editor: Editor): MenuEntry[] {
   const main = track.role === "main";
   entries.push(
     "separator",
-    { label: "Delete", shortcut: "delete", onSelect: () => act.remove(editor) },
+    { label: "Delete", shortcut: "delete", danger: true, onSelect: () => act.remove(editor) },
     {
       label: main && act.closesGaps() ? "Delete and leave gap" : "Delete and close gap",
       shortcut: "shift+delete",
