@@ -26,7 +26,7 @@ const TOO_SLOW = "The previews took too long to make. You can still use the file
 const GAP =
   "The sound in this file stops for more than 20 minutes. Cut the file there, then upload the parts.";
 const NO_SOUND = "The sound was left out, because it stops for more than 20 minutes.";
-const DISK_FULL = "The server has run out of disk space. Please try again later.";
+export const DISK_FULL = "The server has run out of disk space. Please try again later.";
 const UNREADABLE = "This is not a video, picture, or sound file we can read.";
 
 /**

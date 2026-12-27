@@ -8,9 +8,10 @@ import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { Asset } from "../assets/service.ts";
 import { type Db, lockOwner, type Tx } from "../db/client.ts";
 import { assets as assetTable, jobs as jobTable } from "../db/schema.ts";
+import { AppError } from "../errors.ts";
 import { type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
-import { type Ffmpeg, FROM_ZERO, seconds } from "../media/ffmpeg.ts";
-import { ingest } from "../media/ingest.ts";
+import { type Ffmpeg, FfmpegError, FROM_ZERO, seconds } from "../media/ffmpeg.ts";
+import { DISK_FULL, ingest } from "../media/ingest.ts";
 import type { Services } from "../services.ts";
 
 /** Raise this when the sound of a cleaned voice changes, so that stored ones are made again. */
@@ -24,6 +25,8 @@ const PART_MS = 120_000;
 /** Heard before and after each part, so that the denoiser has settled where parts meet. */
 const EXTRA_MS = 2000;
 const PARTS_AT_ONCE = 3;
+/** A tenth of a second. The denoiser cannot read a file without sound. */
+const SHORTEST_BYTES = 9600;
 
 const LEVEL = [
   // Slowly brings quiet and loud speakers together, without raising pauses.
@@ -44,6 +47,7 @@ interface Options {
 export const CLEAN_FILE = "smart.cleanFile";
 const HOW = `clean-voice-${VERSION}`;
 const FILE_GONE = "The file was deleted.";
+const FAILED = "We could not clean this voice. Please try again.";
 
 /**
  * The same recording with noise and hum removed and speech at an even loudness, as a new asset of
@@ -147,6 +151,8 @@ export async function cleanFileJob(services: Services, { job, signal, progress }
     // An earlier run of this job may have stopped after storing the copy.
     let copy = await findCopy(services, ownerId, unfinished);
     if (!copy?.files.original) {
+      // The copy is about as large. Better to know now than after all the work.
+      if (!copy) await assets.checkRoom(ownerId, asset.sizeBytes);
       const source = join(work, "source");
       await storage.getFile(assets.fileKey(asset, "original"), source, signal);
       const sound = join(work, "clean.flac");
@@ -161,7 +167,7 @@ export async function cleanFileJob(services: Services, { job, signal, progress }
       const sizeBytes = (await stat(path)).size;
       copy = copy
         ? await assets.update(copy.id, { mime, sizeBytes })
-        : await assets.create({
+        : await assets.createIfItFits({
             ...{ ownerId, projectId, kind, mime, sizeBytes, attribution, generation: unfinished },
             name: `${asset.name} (clean voice)`.slice(-300),
             status: "processing",
@@ -177,9 +183,21 @@ export async function cleanFileJob(services: Services, { job, signal, progress }
     // Files round their length differently. A clip that ends with the original must fit the copy.
     await assets.update(copy.id, { durationMs, generation });
     return { assetId: copy.id };
+  } catch (error) {
+    throw inPlainWords(error);
   } finally {
     await rm(work, { recursive: true, force: true });
   }
+}
+
+/** People read what a job says when it fails, so no paths and no output of programs. */
+function inPlainWords(error: unknown): unknown {
+  // Such as no space left for this person. Trying again by itself would not help.
+  if (error instanceof AppError) return new PermanentError(error.message);
+  const { code } = error as NodeJS.ErrnoException;
+  const failed = error instanceof FfmpegError ? error.reason : code;
+  if (failed === "disk-full" || failed === "ENOSPC") return new Error(DISK_FULL);
+  return failed ? new Error(FAILED, { cause: error }) : error;
 }
 
 /** Deletes a copy that will not be finished. */
@@ -274,11 +292,18 @@ export async function removeNoise(
       ),
       { signal },
     );
-    const limit = String(NOISE_DB);
-    await runDenoiser(denoiser, ["-D", "-a", limit, "-o", cleaned, part], signal);
+    const clean = join(cleaned, basename(part));
+    if ((await stat(part)).size > SHORTEST_BYTES) {
+      const limit = String(NOISE_DB);
+      await runDenoiser(denoiser, ["-D", "-a", limit, "-o", cleaned, part], signal);
+    } else {
+      // The sound ended before this part. The rest of the silence is added when joining.
+      const silence = ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono:d=1"];
+      await ffmpeg.run([...silence, "-c:a", "pcm_s16le", clean], { signal });
+    }
     await rm(part);
     progress?.(++done / count);
-    return join(cleaned, basename(part));
+    return clean;
   };
   const parts: string[] = new Array(count);
   const waiting = starts.entries();
@@ -290,9 +315,9 @@ export async function removeNoise(
 
   const joined = parts.map((_, i) => {
     const skip = i ? EXTRA_MS : 0;
-    // The denoiser drops the last few milliseconds, so every part is filled up to its full length.
-    const length = seconds(Math.min(partMs, Math.max(1, durationMs - starts[i]!)));
-    return `[${i}]atrim=start=${seconds(skip)},asetpts=PTS-STARTPTS,apad=whole_dur=${length},atrim=end=${length}[p${i}]`;
+    const end = seconds(skip + Math.min(partMs, Math.max(1, durationMs - starts[i]!)));
+    // Filled up first: the sound may end early, and the denoiser drops the last few milliseconds.
+    return `[${i}]apad=whole_dur=${end},atrim=${seconds(skip)}:${end},asetpts=PTS-STARTPTS[p${i}]`;
   });
   const labels = parts.map((_, i) => `[p${i}]`).join("");
   await ffmpeg.run(
@@ -382,9 +407,12 @@ function runDenoiser(program: string, args: string[], signal: AbortSignal): Prom
       log = (log + text).slice(-2000);
     });
     child.on("error", reject);
-    child.on("close", (code) =>
-      code === 0 ? resolve() : reject(new Error(`The voice cleaner failed (${code}). ${log}`)),
-    );
+    child.on("close", (code) => {
+      if (code === 0) return resolve();
+      const full = log.includes("No space left on device");
+      const cause = new Error(`The voice cleaner failed (${code}). ${log}`);
+      reject(new Error(full ? DISK_FULL : FAILED, { cause }));
+    });
   });
 }
 
