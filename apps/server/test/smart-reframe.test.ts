@@ -33,10 +33,15 @@ function lookOf(durationMs: number, people: (atMs: number) => Person[], cuts: nu
   return { sights, cuts };
 }
 
-function project(durationMs: number, clip: Record<string, unknown> = {}): ProjectDoc {
+const HD = { width: 1920, height: 1080 };
+function project(
+  durationMs: number,
+  clip: Record<string, unknown> = {},
+  size: typeof HD & { durationMs?: number } = HD,
+): ProjectDoc {
   const asset = { id: "a", kind: "video", name: "a.mp4", durationMs: 600_000, hasAudio: true };
   return applyOps(emptyProject(), [
-    { type: "asset.add", asset: { ...asset, kind: "video", width: 1920, height: 1080 } },
+    { type: "asset.add", asset: { ...asset, kind: "video", ...size } },
     OpSchema.parse({
       type: "clip.add",
       trackId: "trk_main",
@@ -99,6 +104,76 @@ describe("reframe", () => {
     );
     expect(shownAt(doc, 1000)).toBeCloseTo(1 - 0.316 / 2, 2);
   });
+
+  it.each([1920 / 804, 32 / 9, 5])("fits very wide video, %s to 1", (ratio) => {
+    const size = { width: 1920, height: Math.round(1920 / ratio) };
+    for (const x of [0.02, 0.5, 0.97]) {
+      const look = lookOf(3000, () => [{ x, h: 0.05 }]);
+      const [clip] = reframe(project(3000, {}, size), look).tracks[0]!.clips;
+      if (clip?.type !== "video") throw new Error("no clip");
+      // Where the face is in the frame, in widths of the frame from its middle.
+      const width = (ratio / (9 / 16)) * clip.transform.scale;
+      expect(Math.abs(clip.transform.x - 0.5 + (x - 0.5) * width)).toBeLessThan(0.5);
+      expect(Math.abs(clip.transform.y - 0.5)).toBeLessThan(0.3);
+    }
+  });
+
+  it.each([
+    { rotation: 90 },
+    { rotation: -90, flipX: true },
+    { rotation: 180 },
+    { rotation: 270, crop: { left: 0.1, right: 0.2, top: 0, bottom: 0 } },
+  ])("keeps the face in view and the frame full in a turned clip: %j", (transform) => {
+    const face = { x: 0.7, y: 0.35 };
+    const look = lookOf(3000, () => [{ x: face.x }]);
+    for (const aspect of ["9:16", "1:1", "16:9"] as const) {
+      const { canvas, tracks } = reframe(project(3000, { transform }), look, { aspect });
+      const [clip] = tracks[0]!.clips;
+      if (clip?.type !== "video") throw new Error("no clip");
+      const { crop, scale, flipX, rotation, x, y } = clip.transform;
+      const shape = {
+        width: 1920 * (1 - crop.left - crop.right),
+        height: 1080 * (1 - crop.top - crop.bottom),
+      };
+      // The same steps as in the renderer: fit, scale, mirror, turn, move.
+      const both = [canvas.width / shape.width, canvas.height / shape.height];
+      const fit = Math[clip.transform.fit === "cover" ? "max" : "min"](...both) * scale;
+      const seen = (face.x - crop.left) / (1 - crop.left - crop.right);
+      const across = (seen - 0.5) * shape.width * fit * (flipX ? -1 : 1);
+      const down = (face.y - 0.5) * shape.height * fit;
+      const turn = (rotation * Math.PI) / 180;
+      const at = {
+        x: x + (across * Math.cos(turn) - down * Math.sin(turn)) / canvas.width,
+        y: y + (across * Math.sin(turn) + down * Math.cos(turn)) / canvas.height,
+      };
+      expect(at.x).toBeGreaterThan(0.1);
+      expect(at.x).toBeLessThan(0.9);
+      expect(at.y).toBeGreaterThan(0.1);
+      expect(at.y).toBeLessThan(0.9);
+      const onSide = rotation % 180 !== 0;
+      const width = (onSide ? shape.height : shape.width) * fit;
+      const height = (onSide ? shape.width : shape.height) * fit;
+      if (clip.transform.backdrop === "blur") continue;
+      expect(width / canvas.width / 2 - Math.abs(x - 0.5)).toBeGreaterThan(0.499);
+      expect(height / canvas.height / 2 - Math.abs(y - 0.5)).toBeGreaterThan(0.499);
+    }
+  });
+
+  it("plans an hour without a cut in a moment", () => {
+    const hour = 3_600_000;
+    const look = lookOf(hour, (t) => [
+      { x: 0.2 + Math.sin(t / 9000) * 0.1, talk: t % 20_000 < 10_000 ? 0.5 : 0 },
+      { x: 0.8, talk: t % 20_000 < 10_000 ? 0 : 0.5 },
+      // People who walk past, a new one every ten seconds.
+      { x: (t % 10_000) / 10_000, h: 0.2 },
+    ]);
+    const started = performance.now();
+    reframeOps(project(hour, {}, { ...HD, durationMs: hour }), new Map([["a", look]]), {
+      aspect: "9:16",
+      people: "speaker",
+    });
+    expect(performance.now() - started).toBeLessThan(5000);
+  }, 60_000);
 
   it("follows someone who walks, smoothly and with few keyframes", () => {
     const walk = (t: number) => 0.2 + 0.6 * Math.min(1, Math.max(0, (t - 2000) / 6000));

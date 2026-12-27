@@ -12,6 +12,7 @@ import { Jobs } from "./jobs/queue.ts";
 import { Ffmpeg } from "./media/ffmpeg.ts";
 import { Projects } from "./projects/service.ts";
 import { Models } from "./smart/models.ts";
+import { SmartThread } from "./smart/thread.ts";
 import { openStorage, type Storage } from "./storage.ts";
 import { Runs } from "./studio/runs.ts";
 
@@ -27,6 +28,7 @@ export interface Services {
   assets: Assets;
   ffmpeg: Ffmpeg;
   models: Models;
+  smartThread: SmartThread;
   auth: Auth;
   access: Access;
   spending: Spending;
@@ -57,6 +59,7 @@ export async function createServices(
   const assets = new Assets({ database, events, jobs, storage, config });
   const ffmpeg = new Ffmpeg(config);
   const models = new Models(config);
+  const smartThread = new SmartThread(config);
   const spending = new Spending(database, config);
   const ai = new Ai(config, spending);
   const access = new Access(database, events, projects);
@@ -73,6 +76,7 @@ export async function createServices(
     assets,
     ffmpeg,
     models,
+    smartThread,
     auth,
     access,
     spending,

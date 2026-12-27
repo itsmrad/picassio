@@ -1,8 +1,11 @@
 import { copyFileSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { Op } from "@picassio/core";
+import { eq } from "drizzle-orm";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { Assets } from "../src/assets/service.ts";
+import { jobs } from "../src/db/schema.ts";
 import { registerMediaJobs } from "../src/media/index.ts";
 import { registerSmartJobs } from "../src/smart/index.ts";
 import { testServer, until } from "./helpers.ts";
@@ -46,11 +49,14 @@ async function imported(kind: "video" | "audio", mime: string, name: string, ...
 async function run(edit: string, projectId: string, input: Record<string, unknown> = {}) {
   const started = await ana("POST", `/api/smart/${edit}`, { projectId, input });
   expect(started.status).toBe(202);
-  return until(async () => {
-    const job = (await ana("GET", `/api/jobs/${started.body.id}`)).body;
+  return finished(started.body.id);
+}
+
+const finished = (jobId: string) =>
+  until(async () => {
+    const job = (await ana("GET", `/api/jobs/${jobId}`)).body;
     return job.finishedAt && job;
   }, 50_000);
-}
 
 it("reframes an imported video in the background, and undoes it in one step", async () => {
   // A black card, then a busy picture: one cut at exactly one second.
@@ -89,6 +95,85 @@ it("reframes an imported video in the background, and undoes it in one step", as
 
   const undone = await ana("POST", `/api/projects/${project.id}/undo`, {});
   expect(undone.body.doc.canvas).toMatchObject({ width: 1920, height: 1080 });
+}, 90_000);
+
+/** A project with one clip: a black card for two seconds, then a busy picture. */
+async function moving() {
+  const asset = await imported(
+    "video",
+    "video/mp4",
+    `${crypto.randomUUID()}.mp4`,
+    ...["-f", "lavfi", "-i", "color=black:s=640x360:r=30:d=2"],
+    ...["-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=2"],
+    ...["-filter_complex", "[0:v][1:v]concat=n=2:v=1[out]", "-map", "[out]"],
+  );
+  const path = `/api/projects/${(await ana("POST", "/api/projects", { name: "Busy" })).body.id}`;
+  const clip = { type: "video", id: "c", assetId: asset.id, startMs: 0, durationMs: 4000 };
+  await ana("POST", `${path}/commits`, {
+    label: "Add clip",
+    ops: [
+      { type: "asset.add", asset: Assets.ref(asset) },
+      { type: "clip.add", trackId: "trk_main", clip },
+    ],
+  });
+  /** Does this right after the first plan is made, before it is saved. */
+  const meanwhile = (op: object) => {
+    const { projects } = server.services;
+    const commit = projects.commit.bind(projects);
+    vi.spyOn(projects, "commit").mockImplementationOnce(async (input) => {
+      const { doc } = await projects.get(input.projectId, input.ownerId);
+      const ops = [Op.parse(op)];
+      await commit({
+        ...input,
+        ops,
+        author: "user",
+        groupId: undefined,
+        onlyAtRevision: undefined,
+      });
+      expect(doc.tracks[0]!.clips).toHaveLength(1);
+      return commit(input);
+    });
+  };
+  return { path, id: path.split("/").at(-1)!, meanwhile };
+}
+
+it("plans again when a clip is sped up while the edit is being worked out", async () => {
+  const { path, id, meanwhile } = await moving();
+  meanwhile({ type: "clip.update", clipId: "c", patch: { speed: 2, durationMs: 2000 } });
+  expect(await run("reframe", id)).toMatchObject({
+    status: "succeeded",
+    result: { changed: true },
+  });
+  const [clip] = (await ana("GET", path)).body.doc.tracks[0].clips;
+  expect(clip).toMatchObject({ speed: 2, durationMs: 2000 });
+  // The picture changes after two seconds of the file, which is now after one.
+  expect(clip.transform.keyframes.scale[1].atMs).toBe(999);
+}, 90_000);
+
+it("says so when the clip was removed meanwhile, and changes nothing", async () => {
+  const { path, id, meanwhile } = await moving();
+  meanwhile({ type: "clip.remove", clipIds: ["c"] });
+  expect(await run("reframe", id)).toMatchObject({
+    status: "failed",
+    error: "The clip was removed while this was running.",
+  });
+  expect((await ana("GET", path)).body.doc.canvas).toMatchObject({ width: 1920, height: 1080 });
+}, 90_000);
+
+it("saves once when a worker stopped between saving and finishing", async () => {
+  const { path, id } = await moving();
+  const { id: jobId, result } = await run("reframe", id);
+  await ana("POST", `${path}/commits`, {
+    label: "Slower",
+    ops: [{ type: "clip.update", clipId: "c", patch: { speed: 0.5 } }],
+  });
+  const { revision } = (await ana("GET", path)).body;
+  await server.services.database.db
+    .update(jobs)
+    .set({ status: "queued", finishedAt: null })
+    .where(eq(jobs.id, jobId));
+  expect(await finished(jobId)).toMatchObject({ result: { revision: result.revision } });
+  expect((await ana("GET", path)).body.revision).toBe(revision);
 }, 90_000);
 
 it("refuses other people's projects, unknown edits, and wrong options", async () => {

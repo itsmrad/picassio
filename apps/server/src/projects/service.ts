@@ -34,6 +34,8 @@ export interface CommitInput {
    * changed the same fields, so that an agent never overwrites newer work by hand.
    */
   baseRevision?: number;
+  /** Commit only while the project is still at this revision, for work planned from all of it. */
+  onlyAtRevision?: number;
 }
 
 export interface CommitResult {
@@ -194,6 +196,9 @@ export class Projects {
   async commit(input: CommitInput): Promise<CommitResult> {
     return this.db.transaction(async (tx) => {
       const project = await this.lock(tx, input.projectId, input.ownerId);
+      if (input.onlyAtRevision !== undefined && input.onlyAtRevision !== project.revision) {
+        throw new AppError(409, "changed_meanwhile", "The project changed in the meantime.");
+      }
       const doc = explain(() => applyOps(project.doc, input.ops));
       const effects = diffDocs(project.doc, doc);
       if (effects.length === 0) return { revision: project.revision, doc: project.doc };
@@ -210,6 +215,16 @@ export class Projects {
         effects,
       });
     });
+  }
+
+  /** The revision that a group of edits, such as one job, has already saved. */
+  async savedBy(groupId: string, projectId: string): Promise<number | undefined> {
+    const [row] = await this.db
+      .select({ revision: revisions.revision })
+      .from(revisions)
+      .where(and(eq(revisions.projectId, projectId), eq(revisions.groupId, groupId)))
+      .limit(1);
+    return row?.revision;
   }
 
   private async refuseClash(tx: Tx, projectId: string, base: number, effects: Effect[]) {

@@ -9,7 +9,7 @@ const FILES = {
   /** Finds faces, eyes, and mouth corners. MIT. */
   faces: {
     file: "yunet.onnx",
-    url: "https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx",
+    url: "https://github.com/opencv/opencv_zoo/raw/f12e12798e8314f7c074a6656816c048dcc95b7a/models/face_detection_yunet/face_detection_yunet_2023mar.onnx",
     sha256: "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4",
   },
   /** Finds people, animals, and everyday things. Apache-2.0. */

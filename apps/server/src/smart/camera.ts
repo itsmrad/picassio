@@ -104,29 +104,48 @@ const isPlain = ({ sights }: Shot) =>
 function shots(look: Look, { startMs, endMs }: { startMs: number; endMs: number }): Shot[] {
   const cuts = look.cuts.filter((c) => c > startMs + 100 && c < endMs - 100);
   const edges = [startMs, ...cuts, endMs];
-  return edges.slice(1).map((end, i) => ({
+  return edges.slice(1).map((endMs, i) => ({
     startMs: edges[i]!,
-    endMs: end,
-    sights: look.sights.filter((s) => s.atMs >= edges[i]! && s.atMs < end),
+    endMs,
+    sights: between(look.sights, edges[i]!, endMs),
   }));
+}
+
+/** The items from `startMs` up to `endMs`. They are in order, so an hour of them is no problem. */
+function between<T extends { atMs: number }>(items: T[], startMs: number, endMs: number): T[] {
+  const first = (atMs: number) => {
+    let [low, high] = [0, items.length];
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (items[middle]!.atMs < atMs) low = middle + 1;
+      else high = middle;
+    }
+    return low;
+  };
+  return items.slice(first(startMs), first(endMs));
 }
 
 /** Joins what was seen from moment to moment into tracks. */
 function followAll(sights: Sight[], pick: (sight: Sight) => Point[]): Track[] {
   const tracks: Track[] = [];
+  let open: Track[] = [];
   for (const sight of sights) {
+    open = open.filter((track) => sight.atMs - track.at(-1)!.atMs <= 1500);
     const taken = new Set<Track>();
     for (const point of pick(sight)) {
-      const near = tracks
+      const near = open
         .filter((t) => {
           const last = t.at(-1)!;
           const reach = Math.max(last.reach, point.reach);
-          return !taken.has(t) && sight.atMs - last.atMs <= 1500 && gap(last, point) < reach;
+          return !taken.has(t) && gap(last, point) < reach;
         })
         .sort((a, b) => gap(a.at(-1)!, point) - gap(b.at(-1)!, point))[0];
-      if (near) near.push(point);
-      else tracks.push([point]);
-      taken.add(near ?? tracks.at(-1)!);
+      const track = near ?? [];
+      track.push(point);
+      taken.add(track);
+      if (near) continue;
+      tracks.push(track);
+      open.push(track);
     }
   }
   return tracks;
@@ -208,25 +227,28 @@ function turns(shot: Shot, window: { w: number; h: number }) {
   const tracks = [...people, ...otherIn(shot)];
   if (tracks.length < 2) return [{ startMs, track: tracks[0] ?? [] }];
 
+  const isPerson = new Set(people);
   const speech = (track: Track, atMs: number) => {
-    const near = track.filter((p) => Math.abs(p.atMs - atMs) <= 1000);
+    const near = between(track, atMs - 1000, atMs + 1001);
     const present = near.some((p) => Math.abs(p.atMs - atMs) <= 500);
     // Even a silent person comes before an animal or a thing.
-    const base = people.includes(track) ? 0.001 : 0;
+    const base = isPerson.has(track) ? 0.001 : 0;
     return present ? base + near.reduce((sum, p) => sum + p.talk, 0) / near.length : -1;
   };
   const result: { startMs: number; track: Track }[] = [];
   let since: number | null = null;
   for (const { atMs } of shot.sights) {
-    const scored = tracks.map((track) => ({ track, score: speech(track, atMs) }));
-    const loudest = scored.reduce((a, b) => (b.score > a.score ? b : a));
+    const scored = tracks
+      .filter((t) => t[0]!.atMs <= atMs + 500 && t.at(-1)!.atMs >= atMs - 500)
+      .map((track) => ({ track, score: speech(track, atMs) }));
+    const loudest = scored.reduce((a, b) => (b.score > a.score ? b : a), { track: [], score: -1 });
     const current = result.at(-1);
     if (loudest.score < 0) continue;
     if (!current) {
       result.push({ startMs, track: loudest.track });
       continue;
     }
-    const score = scored.find((s) => s.track === current.track)!.score;
+    const score = scored.find((s) => s.track === current.track)?.score ?? -1;
     if (score < 0) {
       result.push({ startMs: atMs, track: loudest.track });
       since = null;
@@ -244,7 +266,7 @@ function turns(shot: Shot, window: { w: number; h: number }) {
     const endMs = result[i + 1]?.startMs ?? shot.endMs;
     return {
       startMs: turn.startMs,
-      track: turn.track.filter((p) => p.atMs >= turn.startMs && p.atMs < endMs),
+      track: between(turn.track, turn.startMs, endMs),
     };
   });
 }
@@ -268,9 +290,13 @@ function follow(track: Track, window: { w: number; h: number }): Omit<Move, "jum
   // Someone seen mostly from head to toe, such as a dancer, is shown that way.
   const wide = track.filter((p) => p.whole).length > track.length / 2;
   const closer = !wide && h < 0.5 * window.h ? (SMALL_FACE * window.h) / h : 1;
-  const zoom = Math.min(CLOSEST, Math.max(1, Math.min(closer, (0.9 * window.w) / w)));
+  // A clip can lie at most two and a half frames off the middle, which very wide video would pass.
+  const farthest = 5.9 * Math.min(window.w, window.h);
+  const wanted = Math.max(1, Math.min(closer, (0.9 * window.w) / w));
+  const zoom = Math.min(CLOSEST, farthest, wanted);
   const shown = { w: window.w / zoom, h: window.h / zoom };
-  const keep = (value: number, size: number) => Math.min(1 - size / 2, Math.max(size / 2, value));
+  const keep = (value: number, size: number) =>
+    size >= 1 ? 0.5 : Math.min(1 - size / 2, Math.max(size / 2, value));
   // Eyes sit a little above the middle.
   const aim = evenly(track).map((p) => ({
     atMs: p.atMs,
