@@ -74,8 +74,18 @@ export async function createServices(
     await access.revokeAll(userId);
     await webhooks.pauseAll(userId);
   });
-  const generate = new Generate({ ai, assets, config, jobs, projects, spending, storage });
-  const speech = new Speech({ ai, assets, config, generate, jobs, spending, storage });
+  const generate = new Generate({
+    ai,
+    assets,
+    config,
+    database,
+    ffmpeg,
+    jobs,
+    projects,
+    spending,
+    storage,
+  });
+  const speech = new Speech({ ai, assets, database, ffmpeg, generate, jobs, spending, storage });
   const runs = new Runs({ database, events, jobs, spending, log });
   const webhooks = new Webhooks(database, events, log, jobs, runs, config);
   const parts = {
