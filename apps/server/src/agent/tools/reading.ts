@@ -1,5 +1,5 @@
+import { findWords, phrases } from "@picassio/core";
 import { z } from "zod";
-import { findWords, phrases } from "../speech.ts";
 import { span, Time } from "../time.ts";
 import { projectView, transcriptView } from "../view.ts";
 import { defineTool } from "./tool.ts";

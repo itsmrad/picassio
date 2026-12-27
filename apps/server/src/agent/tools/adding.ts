@@ -2,16 +2,18 @@ import {
   AssetRef,
   type ClipInput,
   Color,
+  captionWords,
   clipEnd,
   isSourced,
+  isTall,
   isVisual,
   newId,
+  SAFE,
   TextAnimation,
 } from "@picassio/core";
 import { z } from "zod";
 import { Assets } from "../../assets/service.ts";
 import { AppError } from "../../errors.ts";
-import { captionWords, isTall, SAFE } from "../captions.ts";
 import { Draft } from "../draft.ts";
 import { sec, span, Time } from "../time.ts";
 import { quoted } from "../view.ts";
