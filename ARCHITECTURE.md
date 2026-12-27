@@ -140,6 +140,15 @@ closes. Text arrives as `chat.typing` events; every step is saved and sent as `c
   marked part it sees only short ids. Tools take no project, owner, address, or command, so a hostile
   video can at worst spoil the open project.
 
+## Connected programs
+
+`/mcp` (`agent/mcp.ts`) gives the chat's tools to a program that a person connects with an API key, such
+as Claude Code or Codex. `GET /api/connections` has the setup commands. Every request stands alone, so
+an edit must name the `revision` that the last `read_project` or edit answered with. If the project has
+changed since, the edit is refused until the program reads again. Each edit is its own undo, and the
+history shows the program's name. Its `undo` takes back only edits made under that name. A key sees
+only the tools and projects that its scopes allow. One request holds one call, so that limits count.
+
 ## API keys
 
 A person can make keys (`pcs_live_...`) for their own programs. `services.access.verify` is the only
@@ -153,6 +162,10 @@ in it; without it, keys limited to one project are refused. A new kind of id is 
 
 The key behind the work in progress travels with it (`access/current.ts`), also into jobs, so
 `services.spending` applies the key's limit without being told.
+
+A person's own key (`ai/keys.ts`) comes before this server's, and a broken one never falls back to it.
+If a model cannot answer, the person's fallback models are tried, but never once it has begun to.
+Addresses that people type go through `public-fetch.ts`, which reaches only the public internet.
 
 `services.generate` makes pictures, video, voices, music, and sounds. `generate/catalog.ts` lists the
 models with their limits and prices. The asset exists at once as "processing"; `assets.generation`
