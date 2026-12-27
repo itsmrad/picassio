@@ -55,6 +55,20 @@ export function stamp(
   ctx.restore();
 }
 
+/** Canvas pixels per unit of the current transform. */
+export function scaleOf(ctx: Ctx): number {
+  const { a, b } = ctx.getTransform();
+  return Math.hypot(a, b);
+}
+
+/**
+ * Smoothing for a picture drawn at `ratio` times its size. The better kind starts to read a smaller
+ * copy just under 0.72. Above that both look the same, but the better kind takes twice as long, and
+ * switching lower would make a slow zoom jump in sharpness.
+ */
+export const smoothingFor = (ratio: number): ImageSmoothingQuality =>
+  ratio < 0.72 ? "medium" : "low";
+
 export type Source = {
   image: CanvasImageSource;
   x: number;
@@ -76,7 +90,7 @@ export function drawBlurred(ctx: Ctx, from: Source, width: number, height: numbe
   const margin = Math.ceil(sigma * 3);
   const size = { width: w + 2 * margin, height: h + 2 * margin };
   borrowCanvas(ctx, size, (sharp, sharpCanvas) => {
-    sharp.imageSmoothingQuality = "high";
+    sharp.imageSmoothingQuality = smoothingFor(w / from.width);
     sharp.drawImage(from.image, from.x, from.y, from.width, from.height, margin, margin, w, h);
     // Stretch the outermost pixels into the margin, so the edges do not fade to nothing.
     const [W, H] = [size.width, size.height];
@@ -91,7 +105,7 @@ export function drawBlurred(ctx: Ctx, from: Source, width: number, height: numbe
       } else {
         blurByAveraging(soft, sharpCanvas, sigma);
       }
-      ctx.imageSmoothingQuality = "medium";
+      ctx.imageSmoothingQuality = "low";
       ctx.drawImage(softCanvas, margin, margin, w, h, -width / 2, -height / 2, width, height);
     });
   });
@@ -100,16 +114,28 @@ export function drawBlurred(ctx: Ctx, from: Source, width: number, height: numbe
 /** Some browsers have no canvas filters. */
 export const hasFilters = (ctx: Ctx) => "filter" in ctx;
 
-/** Averages shifted copies of the picture, which looks close to a real blur. */
+/**
+ * Mixes two shifted copies of the picture half and half, again and again, which comes close to a
+ * real blur. Few, strong mixes: many faint ones would each round down and darken the picture.
+ */
 function blurByAveraging(ctx: Ctx, picture: Surface, sigma: number) {
-  let count = 0;
-  for (const ring of [0, 0.7, 1.4, 2.1]) {
-    const steps = ring === 0 ? 1 : 8;
-    for (let i = 0; i < steps; i++) {
-      const angle = (i / steps) * 2 * Math.PI + ring;
-      count++;
-      ctx.globalAlpha = 1 / count;
-      ctx.drawImage(picture, Math.cos(angle) * ring * sigma, Math.sin(angle) * ring * sigma);
+  borrowCanvas(ctx, picture, (spareCtx, spareCanvas) => {
+    let from = picture;
+    let [to, next] = [spareCtx, ctx];
+    // The squares add up to 4, which makes the whole as wide as a blur of `sigma`.
+    for (const shift of [1.5, 1, 0.75, 0.43]) {
+      const half = (shift * sigma) / 2;
+      for (const [x, y] of [[half, 0] as const, [0, half] as const]) {
+        to.clearRect(0, 0, picture.width, picture.height);
+        to.globalCompositeOperation = "lighter";
+        // Two halves that add up to exactly one in 8-bit colour, or the picture would get brighter.
+        to.globalAlpha = 128 / 255;
+        to.drawImage(from, x, y);
+        to.globalAlpha = 127 / 255;
+        to.drawImage(from, -x, -y);
+        from = to === ctx ? (ctx.canvas as Surface) : spareCanvas;
+        [to, next] = [next, to];
+      }
     }
-  }
+  });
 }

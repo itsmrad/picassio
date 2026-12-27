@@ -10,10 +10,10 @@ export interface VideoInfo {
   /** Steady rate we play it at, as FFmpeg writes it: "30000/1001". See `steadyRate`. */
   rate: string;
   fps: number;
-  /** Set when the colours need to be brought into the normal range. */
-  hdr: boolean;
-  /** Colour matrix to assume, because the file does not say. */
-  assumeMatrix: "bt709" | "bt601" | null;
+  /** FFmpeg names of the colours, when they need to be brought into the normal range. */
+  hdr: { transfer: string; primaries: string; matrix: string; range: string } | null;
+  /** Colour matrix to assume, because the file does not say, or names one FFmpeg cannot convert. */
+  assumeMatrix: "bt709" | "smpte170m" | null;
 }
 
 export interface MediaInfo {
@@ -27,8 +27,8 @@ export interface MediaInfo {
   durationMs: number;
   video: VideoInfo | null;
   audio: { index: number; codec: string; channels: number; sampleRate: number } | null;
-  /** Stream index of a cover picture inside a sound file. */
-  cover: number | null;
+  /** The first picture that comes with a sound file. */
+  cover: { index: number; width: number; height: number } | null;
 }
 
 interface Stream {
@@ -42,6 +42,8 @@ interface Stream {
   avg_frame_rate?: string;
   color_transfer?: string;
   color_space?: string;
+  color_primaries?: string;
+  color_range?: string;
   channels?: number;
   sample_rate?: string;
   duration?: string;
@@ -50,7 +52,12 @@ interface Stream {
 }
 interface Probe {
   streams?: Stream[];
-  format?: { format_name?: string; duration?: string; tags?: Record<string, string> };
+  format?: {
+    format_name?: string;
+    duration?: string;
+    start_time?: string;
+    tags?: Record<string, string>;
+  };
 }
 interface Frame {
   side_data_list?: { rotation?: number }[];
@@ -60,8 +67,10 @@ interface Frame {
 export function readProbe(probe: Probe, frames: Frame[]): MediaInfo {
   const streams = probe.streams ?? [];
   const format = probe.format?.format_name ?? "";
-  const cover = streams.find((s) => s.disposition?.attached_pic === 1);
-  const picture = streams.find((s) => s.codec_type === "video" && s !== cover && s.width);
+  const cover = streams.find((s) => s.disposition?.attached_pic === 1 && s.width && s.height);
+  const picture = streams.find(
+    (s) => s.codec_type === "video" && !s.disposition?.attached_pic && s.width,
+  );
   const sound = streams.find((s) => s.codec_type === "audio" && s.codec_name && s.channels);
 
   const still = picture && isStill(format, probe.format?.tags?.major_brand, frames.length);
@@ -69,13 +78,16 @@ export function readProbe(probe: Probe, frames: Frame[]): MediaInfo {
   const rotation = [...(picture?.side_data_list ?? []), ...(frames[0]?.side_data_list ?? [])].find(
     (d) => d.rotation !== undefined,
   )?.rotation;
-  const stated = Number(probe.format?.duration ?? picture?.duration ?? 0);
+  // We play from the first picture or sound. When that comes late, most Matroska files count the
+  // time before it. Some do not: `probe` and `ingest` put those right.
+  const skipped = format.startsWith("matroska") ? Number(probe.format?.start_time ?? 0) : 0;
+  const stated = Number(probe.format?.duration ?? picture?.duration ?? 0) - Math.max(0, skipped);
 
   return {
     kind,
     format,
     mimes: kind ? mimesFor(kind, format, probe.format?.tags?.major_brand, picture, sound) : [],
-    durationMs: still || !Number.isFinite(stated) ? 0 : Math.round(stated * 1000),
+    durationMs: still || !(stated > 0) ? 0 : Math.round(stated * 1000),
     video: picture ? readVideo(picture, rotation ?? 0) : null,
     audio: sound
       ? {
@@ -85,9 +97,11 @@ export function readProbe(probe: Probe, frames: Frame[]): MediaInfo {
           sampleRate: Number(sound.sample_rate),
         }
       : null,
-    cover: cover?.index ?? null,
+    cover: cover ? { index: cover.index, width: cover.width!, height: cover.height! } : null,
   };
 }
+
+const MATRICES = ["bt709", "fcc", "bt470bg", "smpte170m", "smpte240m", "bt2020nc", "gbr"];
 
 function readVideo(stream: Stream, rotation: number): VideoInfo {
   const [sarW = 1, sarH = 1] = (stream.sample_aspect_ratio ?? "").split(":").map(Number);
@@ -95,7 +109,10 @@ function readVideo(stream: Stream, rotation: number): VideoInfo {
   const height = stream.height!;
   const turned = Math.abs(Math.round(rotation / 90)) % 2 === 1;
   const rate = steadyRate(stream.r_frame_rate, stream.avg_frame_rate);
-  const known = stream.color_space && !["unknown", "reserved"].includes(stream.color_space);
+  const label = (value?: string) =>
+    value && !["unknown", "reserved"].includes(value) ? value : null;
+  const transfer = stream.color_transfer ?? "";
+  const matrix = MATRICES.find((name) => name === stream.color_space);
   return {
     index: stream.index,
     codec: stream.codec_name ?? "unknown",
@@ -103,9 +120,17 @@ function readVideo(stream: Stream, rotation: number): VideoInfo {
     height: turned ? width : height,
     rate,
     fps: toNumber(rate),
-    hdr: ["smpte2084", "arib-std-b67"].includes(stream.color_transfer ?? ""),
+    // Some files name only the brightness curve. The rest is then what HDR video always uses.
+    hdr: ["smpte2084", "arib-std-b67"].includes(transfer)
+      ? {
+          transfer,
+          primaries: label(stream.color_primaries) ?? "bt2020",
+          matrix: matrix ?? "bt2020nc",
+          range: label(stream.color_range) ?? "tv",
+        }
+      : null,
     // Players assume the same: old colours for small pictures, new ones for HD.
-    assumeMatrix: known ? null : Math.min(width, height) >= 720 ? "bt709" : "bt601",
+    assumeMatrix: matrix ? null : Math.min(width, height) >= 720 ? "bt709" : "smpte170m",
   };
 }
 
@@ -131,7 +156,7 @@ const isAvif = (brand?: string) => brand === "avif" || brand === "avis";
 function isStill(format: string, brand: string | undefined, frames: number) {
   if (format === "gif") return frames < 2;
   // shortcut: a moving WebP or PNG shows its first picture only, until somebody needs them to move.
-  return format.startsWith("image2") || /_pipe$|^webp_anim$/.test(format) || isAvif(brand);
+  return /^image2|^jpeg_mpf$|_pipe$|^webp_anim$/.test(format) || isAvif(brand);
 }
 
 const IMAGE_MIMES: Record<string, string> = {

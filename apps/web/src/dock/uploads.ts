@@ -140,11 +140,29 @@ export async function resumeUploads(unfinished: { id: string; sizeBytes: number 
   }
 }
 
-/** Continues with a file the person chose again. False when it is a different file. */
-export function continueWith(assetId: string, file: File): boolean {
+/**
+ * Continues with a file the person chose again. False when it is a different file: every part the
+ * server has must be the same, or two files would become one.
+ */
+export async function continueWith(assetId: string, file: File): Promise<boolean> {
   if (file.size !== uploadOf(assetId)?.totalBytes) return false;
-  begin(assetId, file);
+  const { hashes, received, partBytes } = await read(
+    api.assets[":id"].upload.hashes.$get({ param: { id: assetId } }),
+  );
+  for (const [i, hash] of hashes.entries()) {
+    const part = file.slice(i * partBytes, Math.min(received, (i + 1) * partBytes));
+    if ((await sha256(part)) !== hash) return false;
+  }
+  // Someone may have chosen the file twice, or cancelled, while it was compared.
+  if (uploadOf(assetId)?.state === "lost") begin(assetId, file);
   return true;
+}
+
+async function sha256(part: Blob): Promise<string> {
+  // Browsers offer this only on secure pages.
+  if (!crypto.subtle) throw new Error("Remove this file and upload it again.");
+  const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", await part.arrayBuffer()));
+  return [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 export function retryUpload(assetId: string) {

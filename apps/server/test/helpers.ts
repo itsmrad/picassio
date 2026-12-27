@@ -1,4 +1,4 @@
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApp } from "../src/app.ts";
@@ -9,7 +9,7 @@ import { createServices } from "../src/services.ts";
 const ORIGIN = "http://localhost:5173";
 
 /** A complete server on an in-memory database. Set TEST_DATABASE_URL to use a real, empty one. */
-export async function testServer() {
+export async function testServer(settings: Record<string, string> = {}) {
   const url = process.env.TEST_DATABASE_URL;
   const config = loadConfig({
     NODE_ENV: "test",
@@ -17,6 +17,7 @@ export async function testServer() {
     DATA_DIR: mkdtempSync(join(tmpdir(), "picassio-test-")),
     FFMPEG_PATH: process.env.FFMPEG_PATH,
     FFPROBE_PATH: process.env.FFPROBE_PATH,
+    ...settings,
   });
   const services = await createServices(config, { database: await openDatabase({ url }) });
   const app = createApp(services);
@@ -70,6 +71,7 @@ export async function testServer() {
     close: async () => {
       await services.jobs.stop();
       await services.database.close();
+      rmSync(config.DATA_DIR, { recursive: true, force: true });
     },
   };
 }

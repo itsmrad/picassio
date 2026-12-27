@@ -15,6 +15,11 @@ const Env = z.object({
   PORT: z.coerce.number().int().default(8787),
   /** Public address of the app. Used for auth callbacks and links. */
   APP_URL: z.url().default("http://localhost:5173"),
+  /**
+   * Addresses or ranges of the proxies in front of this server, with commas between them. Only
+   * they are believed when they say who is calling. Empty: the caller is whoever connects.
+   */
+  TRUSTED_PROXY: z.string().default(""),
   /** Which parts this process runs. Split them when renders should not share a machine with the API. */
   ROLE: z.enum(["all", "web", "worker"]).default("all"),
   /** Empty: an embedded Postgres in DATA_DIR, for one process only. */

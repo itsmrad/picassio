@@ -28,7 +28,10 @@ interface Props {
   spec: GraphicSpec;
   durationMs: number;
   canvas: { width: number; height: number };
-  /** Plays from the start, over and over. Otherwise one settled frame is shown. */
+  /**
+   * Plays from the start, over and over. Otherwise, and for people who asked for less motion, one
+   * settled frame is shown.
+   */
   playing: boolean;
 }
 
@@ -67,7 +70,8 @@ export function GraphicPreview({ spec, durationMs, canvas, playing }: Props) {
         };
         drawGraphic(ctx, spec, { localMs, durationMs, width, height, image });
       };
-      if (!playing) return draw(settledMs(durationMs));
+      if (!playing || matchMedia("(prefers-reduced-motion: reduce)").matches)
+        return draw(settledMs(durationMs));
       const from = performance.now();
       const tick = (now: number) => {
         draw(Math.max(0, now - from) % durationMs);

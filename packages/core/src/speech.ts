@@ -1,14 +1,14 @@
 import type { ProjectDoc } from "./schema.ts";
 import { clipEnd, isSourced } from "./timeline.ts";
 
-/** A word that was heard, timed in its file. */
+/** Deterministic work on what is said in a project. Models choose; this does the measuring. */
+
+/** A word of a transcript, timed in the source file. */
 export interface TranscriptWord {
   text: string;
   startMs: number;
   endMs: number;
 }
-
-/** Deterministic work on what is said in a project. Models choose; this does the measuring. */
 
 /** Words per asset id, timed in the source file. */
 export type Transcripts = Map<string, TranscriptWord[]>;
@@ -17,6 +17,7 @@ export type Range = [startMs: number, endMs: number];
 /** A word at its place on the timeline. */
 export interface SpokenWord extends TranscriptWord {
   clipId: string;
+  clipEndMs: number;
 }
 
 /** What is heard, in order. Clips that are muted, and music, say nothing. */
@@ -37,6 +38,7 @@ export function spokenWords(doc: ProjectDoc, transcripts: Transcripts): SpokenWo
           startMs: Math.max(clip.startMs, startMs),
           endMs: Math.min(clipEnd(clip), endMs),
           clipId: clip.id,
+          clipEndMs: clipEnd(clip),
         });
       }
     }

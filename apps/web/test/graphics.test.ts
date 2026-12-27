@@ -2,9 +2,13 @@ import { applyOps, clipEnd, emptyProject, Op, type OpInput, type ProjectDoc } fr
 import { parseGraphic, TEMPLATES } from "@picassio/graphics";
 import { expect, test } from "vitest";
 import {
+  arrange,
   type Content,
   fillIn,
+  followRows,
   readable,
+  sayProblem,
+  setAt,
   shapeOf,
   startingContent,
   themeOf,
@@ -70,4 +74,32 @@ test("advice names the field as the form does", () => {
   expect(readable("title: runs outside. Shorten it or choose another variant")).toBe(
     "Title: runs outside. Shorten it or choose another layout",
   );
+});
+
+test("one field changes without touching the others, and what was typed follows its row", () => {
+  const content = { heading: "Three", items: [{ text: "a" }, { text: "b" }, { text: "c" }] };
+  expect(setAt(content, "content.items.1.text", "B")).toEqual({
+    heading: "Three",
+    items: [{ text: "a" }, { text: "B" }, { text: "c" }],
+  });
+  expect(setAt(content, "content.heading", undefined)).not.toHaveProperty("heading");
+  // Someone else removed the row.
+  expect(setAt(content, "content.items.7.text", "late")).toEqual(content);
+
+  const typed = { "content.heading": "", "content.items.2.text": "", "content.items.0.text": "x" };
+  const upAndGone = [2, 1];
+  expect(arrange(content.items, upAndGone)).toEqual([{ text: "c" }, { text: "b" }]);
+  expect(followRows(typed, "content.items", upAndGone)).toEqual({
+    "content.heading": "",
+    "content.items.0.text": "",
+  });
+});
+
+test("a refused value is explained in plain words", () => {
+  const raw = "Too big: expected number to be <=100";
+  const percent = { type: "number", minimum: 0, maximum: 100 } as const;
+  expect(sayProblem(percent, 200, raw)).toBe("Use a number from 0 to 100.");
+  expect(sayProblem({ type: "integer" }, 1.5, raw)).toBe("Use a whole number.");
+  expect(sayProblem({ type: "number", minimum: 0 }, -1, raw)).toBe("Use 0 or more.");
+  expect(sayProblem({ type: "string" }, " ", raw)).toBe("Write something here.");
 });

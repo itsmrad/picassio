@@ -1,6 +1,7 @@
 import {
   AudioClip,
   applyOps,
+  CaptionClip,
   type ClipOf,
   captionCues,
   captionWords,
@@ -17,9 +18,12 @@ import { readSubtitles, writeSrt } from "../src/dock/subtitles.ts";
 import {
   captionTrack,
   cutOps,
+  joinOps,
   rewordOps,
   shownWords,
+  splitOps,
   talkingAssets,
+  wordNames,
 } from "../src/dock/transcript.ts";
 
 const run = (doc: ProjectDoc, ops: OpInput[]) =>
@@ -112,4 +116,63 @@ test("subtitle files are read and written with the same times", () => {
     [3000, 1000, "late"],
   ]);
   expect(() => readSubtitles("hello")).toThrow("no subtitles");
+});
+
+test("words keep their names when the video is cut before them or a word is corrected", () => {
+  const { doc, trackId } = talk();
+  const names = (doc: ProjectDoc) => wordNames(doc, shown(doc, trackId));
+  const words = shown(doc, trackId);
+  const wait = names(doc).at(-1)!;
+  // The caption with "wait." moves, and the words before it are gone.
+  const cut = run(doc, cutOps([rangeOfWords(words, words.slice(0, 2))]));
+  expect(names(cut).indexOf(wait)).toBe(words.length - 3);
+  expect(new Set(names(doc)).size).toBe(words.length);
+  const gone = run(doc, cutOps([rangeOfWords(words, words.slice(-1))]));
+  expect(names(gone)).not.toContain(wait);
+});
+
+test("a caption is split at a word and joined again, with its key words", () => {
+  const { doc, trackId } = talk();
+  const clips = (doc: ProjectDoc) =>
+    doc.tracks.find((t) => t.id === trackId)!.clips as ClipOf<"caption">[];
+  const marked = run(doc, [
+    {
+      type: "clip.update",
+      clipId: clips(doc)[0]!.id,
+      patch: { words: clips(doc)[0]!.words.map((w, i) => ({ ...w, emphasis: i === 3 })) },
+    },
+  ]);
+  const goes = shown(marked, trackId)[2]!;
+  expect(joinOps(marked, shown(marked, trackId)[0]!)).toBeNull();
+  const split = run(marked, splitOps(marked, goes)!);
+  expect(clips(split).map((c) => textOf(c.words))).toEqual([
+    "Water um",
+    "goes in slowly.",
+    "Then we wait.",
+  ]);
+  const first = shown(split, trackId)[2]!;
+  expect(splitOps(split, first)).toBeNull();
+  expect(clips(run(split, joinOps(split, first)!))).toEqual(clips(marked));
+});
+
+test("emptying one of several equal words takes that one, not the last", () => {
+  const { doc, trackId } = talk();
+  const cue = CaptionClip.parse({
+    type: "caption",
+    id: "no",
+    startMs: 0,
+    durationMs: 900,
+    words: [0, 300, 600].map((startMs) => ({ text: "no", startMs, endMs: startMs + 300 })),
+  });
+  const said = run(doc, [{ type: "captions.set", trackId, clips: [cue] }]);
+  const after = run(said, rewordOps(said, captionWords(said, trackId)[0]!, ""));
+  expect(captionWords(after, trackId).map((w) => w.startMs)).toEqual([300, 600]);
+});
+
+test("locked captions are never made a second time", () => {
+  const { doc, trackId } = talk();
+  const locked = run(doc, [{ type: "track.update", trackId, patch: { locked: true } }]);
+  const { track, ops } = captionTrack(locked);
+  expect([track.id, ops]).toEqual([trackId, []]);
+  expect(() => run(locked, [{ type: "captions.set", trackId, clips: [] }])).toThrow("locked");
 });

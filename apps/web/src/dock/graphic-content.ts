@@ -87,6 +87,60 @@ export function withContent(graphic: Content, content: Content): Content {
   return next;
 }
 
+/** Text and numbers in the form that are not saved yet, by field: "content.items.0.text". */
+export type Typed = Record<string, unknown>;
+
+export function valueAt(content: Content, path: string): unknown {
+  return keysOf(path).reduce<unknown>((at, key) => (at as Content | undefined)?.[key], content);
+}
+
+/** The content with one value changed, or removed when it is undefined. Rows that are gone stay gone. */
+export function setAt(content: Content, path: string, value: unknown): Content {
+  const next = structuredClone(content);
+  const keys = keysOf(path);
+  const last = keys.pop()!;
+  const parent = valueAt(next, ["content", ...keys].join("."));
+  if (typeof parent !== "object" || parent === null) return content;
+  if (Array.isArray(parent) && Number(last) >= parent.length) return content;
+  if (value === undefined) delete (parent as Content)[last];
+  else (parent as Content)[last] = value;
+  return next;
+}
+const keysOf = (path: string) => path.split(".").slice(1);
+
+/** A list in a new order: the old places of its rows, and new rows. */
+export type Order = (number | { add: unknown })[];
+
+export const arrange = (list: unknown[], order: Order) =>
+  order.flatMap((row) => (typeof row !== "number" ? [row.add] : row in list ? [list[row]] : []));
+
+/** What was typed goes along when its row moves, and away when its row does. */
+export function followRows(typed: Typed, path: string, order: Order): Typed {
+  return Object.fromEntries(
+    Object.entries(typed).flatMap(([field, value]) => {
+      if (!field.startsWith(`${path}.`)) return [[field, value]];
+      const [row, ...rest] = field.slice(path.length + 1).split(".");
+      const place = order.indexOf(Number(row));
+      return place < 0 ? [] : [[[path, place, ...rest].join("."), value]];
+    }),
+  );
+}
+
+/** Says in plain words why a field is not accepted. */
+export function sayProblem(shape: Shape, value: unknown, problem: string): string {
+  const number = shape.type === "number" || shape.type === "integer";
+  if (value === undefined || String(value).trim() === "") {
+    return number ? "Write a number here." : "Write something here.";
+  }
+  if (!number) return `${labelOf(problem)}.`;
+  if (shape.type === "integer" && !Number.isInteger(value)) return "Use a whole number.";
+  const [least, most] = [shape.minimum, shape.maximum].map((n) =>
+    Math.abs(n ?? Number.MAX_SAFE_INTEGER) < Number.MAX_SAFE_INTEGER ? n : undefined,
+  );
+  if (least !== undefined && most !== undefined) return `Use a number from ${least} to ${most}.`;
+  return least !== undefined ? `Use ${least} or more.` : `Use ${most} or less.`;
+}
+
 /** "content.items.0.text: too long" becomes "Items 1, text: too long". */
 export function readable(problem: string): string {
   const [, path = "", message = problem] = /^([\w.]+): (.*)$/s.exec(problem) ?? [];

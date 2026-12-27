@@ -1,6 +1,6 @@
-import type { Clip, OpInput } from "@picassio/core";
+import { type Clip, findClip, type OpInput } from "@picassio/core";
 import { ChevronDown, ChevronRight } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { useEditorStore } from "../editor/store.ts";
 import { Button } from "../ui/button.tsx";
 import { Checkbox } from "../ui/checkbox.tsx";
@@ -12,15 +12,110 @@ import { Slider } from "../ui/slider.tsx";
 /** A partial clip, merged into the clip by `clip.update`. */
 export type Patch = Record<string, unknown>;
 
+/**
+ * The editor's `preview` and `commit`. What is shown but not saved is put back when the control goes
+ * away, such as when someone else deletes the clip: an open preview hides every later change.
+ */
+export function useEdits() {
+  const editor = useEditorStore();
+  const showing = useRef(false);
+  const preview = (ops: OpInput[] | null) => {
+    showing.current = ops !== null;
+    return editor.getState().preview(ops);
+  };
+  useEffect(
+    () => () => {
+      if (showing.current) editor.getState().preview(null);
+    },
+    [editor],
+  );
+  return {
+    preview,
+    commit: (label: string, ops: OpInput[]) => {
+      showing.current = false;
+      return editor.getState().commit(label, ops);
+    },
+    /** The project as it is saved, without anything shown by a drag. */
+    saved: () => {
+      preview(null);
+      return editor.getState().doc;
+    },
+  };
+}
+
 /** Shows and saves one change to several clips at once. */
 export function useClipEdit<C extends Clip>(clips: C[]) {
-  const editor = useEditorStore();
-  const ops = (patch: (clip: C) => Patch): OpInput[] =>
-    clips.map((clip) => ({ type: "clip.update", clipId: clip.id, patch: patch(clip) }));
+  const { preview, commit, saved } = useEdits();
+  const ops = (among: C[], patch: (clip: C) => Patch): OpInput[] =>
+    among.map((clip) => ({ type: "clip.update", clipId: clip.id, patch: patch(clip) }));
   return {
     /** For every step of a drag. null puts the saved picture back. */
-    show: (patch: ((clip: C) => Patch) | null) => editor.getState().preview(patch && ops(patch)),
-    save: (label: string, patch: (clip: C) => Patch) => editor.getState().commit(label, ops(patch)),
+    show: (patch: ((clip: C) => Patch) | null) => preview(patch && ops(clips, patch)),
+    save: (label: string, patch: (clip: C) => Patch) => {
+      const doc = saved();
+      const left = clips.filter((clip) => findClip(doc, clip.id));
+      return left.length > 0 && commit(label, ops(left, patch));
+    },
+  };
+}
+
+/**
+ * Text being typed. `finish` saves it on leaving the field, and also when the field goes away first,
+ * such as when another clip is chosen. It returns false to keep what was typed.
+ */
+export function useTyping(finish: (typed: string) => unknown) {
+  const [typed, setTyped] = useState<string | null>(null);
+  const latest = useRef({ typed, finish });
+  latest.current = { typed, finish };
+  const end = () => {
+    const { typed, finish } = latest.current;
+    if (typed === null) return;
+    latest.current.typed = null;
+    if (finish(typed) !== false) setTyped(null);
+  };
+  const leave = useRef(end);
+  useEffect(() => leave.current, []);
+  return { typed, setTyped, end };
+}
+
+const STEP_KEYS = /^(Arrow|Page|Home$|End$)/;
+const REST_MS = 500;
+
+/**
+ * Key presses that follow each other become one edit: shown at once, saved after a short rest or on
+ * leaving the control.
+ */
+function useKeySteps({ onShow, onSave }: Pick<Range, "onShow" | "onSave">) {
+  const byKey = useRef(false);
+  const waiting = useRef<{ value: number; timer: number } | null>(null);
+  const save = useRef(onSave);
+  save.current = onSave;
+  const settle = useRef(() => {
+    if (!waiting.current) return;
+    const { value, timer } = waiting.current;
+    clearTimeout(timer);
+    waiting.current = null;
+    save.current(value);
+  }).current;
+  useEffect(() => settle, [settle]);
+  return {
+    onSave: (value: number) => {
+      clearTimeout(waiting.current?.timer);
+      waiting.current = null;
+      if (!byKey.current) return onSave(value);
+      onShow(value);
+      waiting.current = { value, timer: window.setTimeout(settle, REST_MS) };
+    },
+    events: {
+      onKeyDownCapture: (event: KeyboardEvent) => {
+        byKey.current = STEP_KEYS.test(event.key);
+      },
+      onPointerDownCapture: () => {
+        settle();
+        byKey.current = false;
+      },
+      onBlur: settle,
+    },
   };
 }
 
@@ -90,9 +185,7 @@ export function Section({
 
 export const Row = ({ label, children }: { label: string; children: ReactNode }) => (
   <div className="grid min-h-6 grid-cols-[76px_1fr] items-center gap-2">
-    <span className="truncate text-sm text-text-2" title={label}>
-      {label}
-    </span>
+    <span className="text-sm text-text-2 leading-4">{label}</span>
     <div className="flex min-w-0 items-center gap-2">{children}</div>
   </div>
 );
@@ -106,6 +199,7 @@ interface Range {
   unit?: string;
   /** What Ctrl or Cmd + click on the number goes back to. */
   reset?: number;
+  disabled?: boolean;
   /** Every step of a drag, or null when it is cancelled. */
   onShow: (value: number | null) => void;
   onSave: (value: number) => void;
@@ -125,11 +219,12 @@ export function SliderRow({
   rest?: number;
   after?: ReactNode;
 }) {
-  const { value, min, max, step = 1, unit, reset, onShow, onSave } = range;
+  const { value, min, max, step = 1, unit, reset, disabled, onShow } = range;
+  const { onSave, events } = useKeySteps(range);
   const [low, high] = slideTo ?? [min, max];
   return (
     <Row label={label}>
-      <div className="min-w-0 flex-1">
+      <div className="min-w-0 flex-1" {...events}>
         <Slider
           label={label}
           value={Math.min(high, Math.max(low, value ?? rest))}
@@ -137,11 +232,12 @@ export function SliderRow({
           max={high}
           step={step}
           valueText={value === null ? "Mixed" : `${value}${unit ?? ""}`}
+          disabled={disabled}
           onDrag={onShow}
           onChange={onSave}
         />
       </div>
-      <div className="w-16 shrink-0">
+      <div className="w-16 shrink-0" {...events}>
         <NumberField
           label={`${label}, exact`}
           value={value}
@@ -150,6 +246,7 @@ export function SliderRow({
           step={step}
           unit={unit}
           reset={reset}
+          disabled={disabled}
           onDrag={onShow}
           onChange={onSave}
         />
@@ -163,22 +260,26 @@ export const NumberCell = ({
   label,
   prefix,
   ...range
-}: Range & { label: string; prefix?: string }) => (
-  <div className="min-w-0 flex-1">
-    <NumberField
-      label={label}
-      prefix={prefix}
-      value={range.value}
-      min={range.min}
-      max={range.max}
-      step={range.step}
-      unit={range.unit}
-      reset={range.reset}
-      onDrag={range.onShow}
-      onChange={range.onSave}
-    />
-  </div>
-);
+}: Range & { label: string; prefix?: string }) => {
+  const { onSave, events } = useKeySteps(range);
+  return (
+    <div className="min-w-0 flex-1" {...events}>
+      <NumberField
+        label={label}
+        prefix={prefix}
+        value={range.value}
+        min={range.min}
+        max={range.max}
+        step={range.step}
+        unit={range.unit}
+        reset={range.reset}
+        disabled={range.disabled}
+        onDrag={range.onShow}
+        onChange={onSave}
+      />
+    </div>
+  );
+};
 
 export function ChoiceRow<V extends string>({
   label,

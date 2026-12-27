@@ -14,7 +14,7 @@ const Thumb = ({ asset }: { asset: Reference }) => (
       className="h-full w-full object-cover"
     />
     {asset.kind === "video" && (
-      <Video className="absolute bottom-1 left-1 size-3.5 text-white drop-shadow" />
+      <Video className="absolute bottom-1 left-1 size-3.5 text-on-clip drop-shadow" />
     )}
   </>
 );
@@ -54,7 +54,7 @@ export function ReferenceField({
             type="button"
             aria-label={`Remove ${asset.name}`}
             onClick={() => onChange(value.filter((v) => v.id !== asset.id))}
-            className="absolute top-0.5 right-0.5 grid size-5 place-items-center rounded-full bg-black/70 text-white"
+            className="absolute top-0.5 right-0.5 grid size-5 place-items-center rounded-full bg-bg-1 text-text-1"
           >
             <X className="size-3" />
           </button>

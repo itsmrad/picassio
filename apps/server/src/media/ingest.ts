@@ -1,25 +1,31 @@
 import { createWriteStream } from "node:fs";
 import { mkdir, mkdtemp, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
-import type { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { type AssetKind, PEAKS_PER_SECOND, stripLayout } from "@picassio/core";
 import type { Asset } from "../assets/service.ts";
 import type { AssetFiles } from "../db/schema.ts";
-import { type JobContext, PermanentError } from "../jobs/queue.ts";
+import { AppError } from "../errors.ts";
+import { type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
 import type { Services } from "../services.ts";
 import { type Ffmpeg, FfmpegError, FROM_ZERO, seconds, TO_JPEG } from "./ffmpeg.ts";
 import type { MediaInfo, VideoInfo } from "./info.ts";
-import { BT709, normalise, shrink } from "./picture.ts";
+import { BT709, normalise, shrink, steady } from "./picture.ts";
 
 const MINUTE = 60_000;
-const MAX_DURATION_MS = 24 * 60 * MINUTE;
+const MAX_HOURS = { video: 6, audio: 24 };
+/** Six hours of ordinary video take less. A file built to waste time does not get more. */
+const PREVIEW_LIMIT_MS = 120 * MINUTE;
 const MAX_VIDEO_PIXELS = 8192 * 4352;
 const THUMB_SIZE = 480;
 const PROXY_SIZE = 720;
 
 const DAMAGED = "This file is damaged or incomplete. Save or export it again, then upload it.";
 const TOO_LARGE = "This picture is over 120 megapixels. Make it smaller, then upload it.";
+const TOO_SLOW = "The previews took too long to make. You can still use the file.";
+const GAP =
+  "The sound in this file stops for a very long time. Cut the file there, then upload the parts.";
+const DISK_FULL = "The server has run out of disk space. Please try again later.";
 const UNREADABLE = "This is not a video, picture, or sound file we can read.";
 
 /**
@@ -29,17 +35,22 @@ const UNREADABLE = "This is not a video, picture, or sound file we can read.";
 export async function ingest(services: Services, { job, signal: jobSignal, progress }: JobContext) {
   const { assets, storage, ffmpeg, config } = services;
   const { assetId, path: upload } = job.payload as { assetId: string; path: string };
-  const asset = await assets.get(assetId, job.ownerId);
+  const asset = await assets.get(assetId, job.ownerId).catch((error) => {
+    if (!(error instanceof AppError)) throw error;
+    throw new PermanentError("This file was deleted.");
+  });
   await mkdir(join(config.DATA_DIR, "work"), { recursive: true });
   const work = await mkdtemp(join(config.DATA_DIR, "work", "ingest-"));
-  // One failed step ends the others.
+  // Without a usable original there is no point in making previews.
   const failure = new AbortController();
   const signal = AbortSignal.any([jobSignal, failure.signal]);
+  let ready = asset.status === "ready";
   try {
     const path = await locate(services, asset, upload, join(work, "original"), signal);
     const info = await inspect(ffmpeg, path, signal);
     const mime = info.mimes.includes(asset.mime) ? asset.mime : info.mimes[0]!;
     await assets.update(assetId, {
+      ...(!ready && { status: "processing", error: null }),
       kind: info.kind,
       mime,
       durationMs: info.kind === "image" ? null : info.durationMs,
@@ -50,7 +61,6 @@ export async function ingest(services: Services, { job, signal: jobSignal, progr
     });
 
     let files: AssetFiles = asset.files;
-    let ready = false;
     const add = async (name: keyof AssetFiles, file: string, type: string) => {
       const key = `assets/${assetId}/${name}`;
       await storage.putFile(key, file, type);
@@ -59,13 +69,13 @@ export async function ingest(services: Services, { job, signal: jobSignal, progr
     };
 
     const usable = Promise.all([
-      add("original", path, mime),
+      asset.files.original ? undefined : add("original", path, mime),
       makeThumb(ffmpeg, path, info, join(work, "thumb.jpg"), signal).then((thumb) =>
         thumb ? add("thumb", thumb, "image/jpeg") : undefined,
       ),
     ]).then(async () => {
       ready = true;
-      await assets.update(assetId, { files, status: "ready", error: null });
+      await assets.update(assetId, { files, status: "ready" });
     });
     const peaks = info.audio
       ? makePeaks(ffmpeg, path, info, join(work, "peaks"), signal).then((file) =>
@@ -77,6 +87,15 @@ export async function ingest(services: Services, { job, signal: jobSignal, progr
       onProgress: (ms) => progress(ms / info.durationMs, "Making a smooth preview"),
     }).then(async (file) => {
       if (!file) return;
+      const { durationMs } = await ffmpeg.probe(file, { signal });
+      if (durationMs < info.durationMs * 0.9) {
+        info.durationMs = durationMs;
+        const error = `This file ends early. Only the first ${clock(durationMs)} could be read.`;
+        await assets.update(assetId, { durationMs, error });
+      } else if (durationMs > info.durationMs * 1.1) {
+        info.durationMs = durationMs;
+        await assets.update(assetId, { durationMs });
+      }
       await add("proxy", file, info.kind === "video" ? "video/mp4" : "audio/mp4");
       if (info.kind !== "video") return;
       await add(
@@ -85,35 +104,59 @@ export async function ingest(services: Services, { job, signal: jobSignal, progr
         "image/jpeg",
       );
     });
-    const steps = [usable, peaks, proxy];
-    for (const step of steps) step?.catch((error) => failure.abort(error));
+    usable.catch((error) => failure.abort(error));
+    const stopAtGap = (error: unknown) => {
+      if (error instanceof FfmpegError && error.reason === "gap") failure.abort(error);
+    };
+    peaks?.catch(stopAtGap);
+    proxy.catch(stopAtGap);
     // Everything has to stop before the work folder is removed.
-    await Promise.allSettled(steps);
+    const results = await Promise.allSettled([usable, peaks, proxy]);
     failure.signal.throwIfAborted();
+    for (const result of results) if (result.status === "rejected") throw result.reason;
     await assets.update(assetId, { files });
     await rm(upload, { force: true });
     return { assetId };
   } catch (error) {
-    // After a restart the job starts over with the same upload.
-    if (jobSignal.aborted && jobSignal.reason !== "cancelled") throw error;
-    const final =
-      jobSignal.aborted || error instanceof PermanentError || job.attempts >= job.maxAttempts;
-    if (final) {
-      await assets.update(assetId, { status: "failed", error: explain(error, jobSignal) });
-      await rm(upload, { force: true });
+    if ((error as NodeJS.ErrnoException).code === "ENOSPC") throw new Error(DISK_FULL);
+    if (!(error instanceof FfmpegError)) throw error;
+    services.log.warn({ err: error, asset: assetId }, "import failed in FFmpeg");
+    if (error.reason === "failed") throw new PermanentError(DAMAGED);
+    if (error.reason === "disk-full") throw new Error(DISK_FULL);
+    if (error.reason === "gap") {
+      // Seen only while making previews, when the picture may already be in use.
+      await assets.update(assetId, { status: "failed", error: GAP });
+      throw new PermanentError(GAP);
     }
-    throw error;
+    // Previews that ran into their limit once would do so again.
+    if (error.reason === "timed-out" && ready) throw new PermanentError(TOO_SLOW);
+    throw new Error("We could not process this file. Please try again.");
   } finally {
     await rm(work, { recursive: true, force: true });
   }
 }
 
-const explain = (error: unknown, signal: AbortSignal) =>
-  signal.aborted
-    ? "The import was cancelled. Upload the file again to use it."
-    : error instanceof PermanentError
-      ? error.message
-      : "We could not process this file. Please upload it again.";
+/** Tidies up after an import that will not run again, whether or not it ever started. */
+export async function ingestStopped({ assets }: Services, job: Job) {
+  const { assetId, path: upload } = job.payload as { assetId: string; path: string };
+  const [asset] = await assets.getMany([assetId], job.ownerId);
+  const cancelled = job.status === "cancelled";
+  // When this machine was the problem, the upload waits a while for another try. See `sweep`.
+  const canRetry = !cancelled && !asset?.deletedAt && job.attempts >= job.maxAttempts;
+  if (!canRetry) await rm(upload, { force: true });
+  // An asset that already works stays usable without its previews.
+  if (asset && asset.status !== "ready") {
+    const error = cancelled
+      ? "The import was cancelled. Upload the file again to use it."
+      : job.error;
+    await assets.update(assetId, { status: "failed", error });
+  }
+}
+
+const clock = (ms: number) => {
+  const total = Math.round(ms / 1000);
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
+};
 
 /** The uploaded file, or the stored original when an earlier run got that far. */
 async function locate(
@@ -135,7 +178,7 @@ type Accepted = MediaInfo & { kind: AssetKind };
 /** Looks at the content, not at the name or type the browser gave. */
 async function inspect(ffmpeg: Ffmpeg, path: string, signal: AbortSignal): Promise<Accepted> {
   const info = await ffmpeg.probe(path, { signal }).catch((error) => {
-    if (!(error instanceof FfmpegError)) throw error;
+    if (!(error instanceof FfmpegError) || error.reason !== "failed") throw error;
     if (error.message.includes("Invalid image size")) throw new PermanentError(TOO_LARGE);
     const cutShort = /moov atom|EBML|truncat/i.test(error.message);
     throw new PermanentError(cutShort ? DAMAGED : UNREADABLE);
@@ -145,8 +188,9 @@ async function inspect(ffmpeg: Ffmpeg, path: string, signal: AbortSignal): Promi
   if (info.kind === "video" && pixels > MAX_VIDEO_PIXELS) {
     throw new PermanentError("This video is larger than 8K. Make it smaller, then upload it.");
   }
-  if (info.durationMs > MAX_DURATION_MS) {
-    throw new PermanentError("Files can be up to 24 hours long. Cut it into parts first.");
+  const hours = info.kind === "video" ? MAX_HOURS.video : MAX_HOURS.audio;
+  if (info.durationMs > hours * 60 * MINUTE) {
+    throw new PermanentError(`This is longer than ${hours} hours. Cut it into parts first.`);
   }
   if (info.kind !== "image" && info.durationMs < 1) throw new PermanentError(DAMAGED);
   return info as Accepted;
@@ -160,14 +204,14 @@ async function makeThumb(
   to: string,
   signal: AbortSignal,
 ): Promise<string | null> {
-  const index = info.kind === "audio" ? info.cover : info.video!.index;
-  if (index === null) return null;
-  const fit = `scale=${THUMB_SIZE}:${THUMB_SIZE}:force_original_aspect_ratio=decrease:force_divisible_by=2`;
+  const picture = info.kind === "audio" ? info.cover : info.video!;
+  if (!picture) return null;
+  const { width, height } = shrink(picture, { long: THUMB_SIZE });
   // Transparent pictures are shown on white.
   const filter =
     info.kind === "video"
-      ? normalise(info.video!, shrink(info.video!, THUMB_SIZE / 2))
-      : `${fit},format=rgba,split[a][b];[a]drawbox=color=white:t=fill:replace=1[white];[white][b]overlay=format=auto`;
+      ? normalise(info.video!, { width, height })
+      : `scale=${width}:${height},format=rgba,split[a][b];[a]drawbox=color=white:t=fill:replace=1[white];[white][b]overlay=format=auto`;
   const make = (atMs: number) =>
     ffmpeg.run(
       [
@@ -175,7 +219,7 @@ async function makeThumb(
         "-i",
         path,
         "-filter_complex",
-        `[0:${index}]${filter},${TO_JPEG}`,
+        `[0:${picture.index}]${filter},${TO_JPEG}`,
       ].concat([
         "-frames:v",
         "1",
@@ -194,7 +238,7 @@ async function makeThumb(
   const written = async (atMs: number) => {
     await rm(to, { force: true });
     await make(atMs).catch((error) => {
-      if (!(error instanceof FfmpegError)) throw error;
+      if (!(error instanceof FfmpegError) || error.reason !== "failed") throw error;
     });
     return stat(to).then(
       (s) => s.size > 0,
@@ -232,15 +276,15 @@ async function makeProxy(
       "+faststart",
       to,
     ]),
-    { ...options, timeoutMs: 30 * MINUTE + 4 * info.durationMs },
+    { ...options, timeoutMs: PREVIEW_LIMIT_MS },
   );
   return to;
 }
 
 function pictureOutput(video: VideoInfo) {
-  const size = shrink(video, PROXY_SIZE);
+  const size = shrink(video, { short: PROXY_SIZE });
   const interval = String(Math.max(1, Math.round(video.fps / 2)));
-  return ["-map", `0:${video.index}`, "-vf", normalise(video, size)].concat(
+  return ["-map", `0:${video.index}`, "-vf", `${normalise(video, size)},${steady(video)}`].concat(
     ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-g", interval],
     // Without B-frames a browser can show any frame after decoding fewer others.
     ["-bf", "0", ...BT709],
@@ -284,7 +328,7 @@ async function makeStrip(
       "1",
       to,
     ]),
-    { signal, timeoutMs: 30 * MINUTE + info.durationMs },
+    { signal, timeoutMs: PREVIEW_LIMIT_MS },
   );
   return to;
 }
@@ -299,22 +343,24 @@ async function makePeaks(
   to: string,
   signal: AbortSignal,
 ) {
-  const samples = ["-ac", "1", "-ar", String(PEAK_RATE), "-f", "s16le", "pipe:1"];
+  // Both channels count, so sound on one side, or with opposite sides, is not lost.
+  const channels = Math.min(2, info.audio!.channels);
+  const samples = ["-ac", String(channels), "-ar", String(PEAK_RATE), "-f", "s16le", "pipe:1"];
   await ffmpeg.run(["-i", path, "-map", `0:${info.audio!.index}`, "-af", FROM_ZERO, ...samples], {
     signal,
-    timeoutMs: 30 * MINUTE + info.durationMs,
-    read: (stdout) => pipeline(stdout, toPeaks, createWriteStream(to)),
+    timeoutMs: PREVIEW_LIMIT_MS,
+    read: (stdout) => pipeline(stdout, (pcm) => toPeaks(pcm, channels), createWriteStream(to)),
   });
   return to;
 }
 
-async function* toPeaks(pcm: Readable | AsyncIterable<Buffer>) {
-  const perBucket = PEAK_RATE / PEAKS_PER_SECOND;
+async function* toPeaks(pcm: AsyncIterable<Buffer>, channels: number) {
+  const perBucket = (channels * PEAK_RATE) / PEAKS_PER_SECOND;
   let rest: Buffer = Buffer.alloc(0);
   let loudest = 0;
   let count = 0;
   const byte = () => Math.min(255, Math.round((loudest / 32767) * 255));
-  for await (const chunk of pcm as AsyncIterable<Buffer>) {
+  for await (const chunk of pcm) {
     const data = rest.length ? Buffer.concat([rest, chunk]) : chunk;
     const whole = data.length >> 1;
     const peaks: number[] = [];

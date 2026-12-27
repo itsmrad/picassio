@@ -9,11 +9,12 @@ import { createServices } from "./services.ts";
 
 const config = loadConfig();
 const services = await createServices(config);
-const { log, jobs, events, database } = services;
+const { log, jobs, runs, events, database } = services;
 
 if (config.ROLE !== "web") {
   registerMediaJobs(services);
   await jobs.start(config.WORKER_CONCURRENCY);
+  runs.start();
   log.info({ concurrency: config.WORKER_CONCURRENCY }, "worker started");
 }
 
@@ -40,6 +41,7 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
     if (stopping) return;
     stopping = true;
     server?.close();
+    runs.stop();
     await jobs.stop();
     await database.close();
     process.exit(0);

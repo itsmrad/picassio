@@ -54,3 +54,9 @@ test("video goes into the nearest cut and makes room, sound to a free place at t
     [3800, 4600],
   ]);
 });
+
+test("a locked main track is refused, and never gets a second one beside it", () => {
+  const { doc } = add(emptyProject(), talk, 0);
+  const locked = { ...doc, tracks: doc.tracks.map((t) => ({ ...t, locked: true })) };
+  expect(() => add(locked, talk, 0)).toThrow(/"Main" is locked/);
+});

@@ -12,7 +12,7 @@ import {
   X,
 } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { useEditorStore } from "../editor/store.ts";
+import { useEditor, useEditorStore } from "../editor/store.ts";
 import { api, read } from "../lib/api.ts";
 import { Button } from "../ui/button.tsx";
 import { Dialog } from "../ui/dialog.tsx";
@@ -54,8 +54,9 @@ function useAssetActions(asset: Asset) {
       }),
     remove: () =>
       attempt(async () => {
-        cancelUpload(asset.id);
         await read(api.assets[":id"].$delete({ param }));
+        // Only now: without a connection the file must stay, or the upload could never go on.
+        cancelUpload(asset.id);
         applyAsset(queries, { ...asset, deletedAt: new Date().toISOString() });
       }),
   };
@@ -228,7 +229,7 @@ export function Picture({ asset }: { asset: Asset }) {
             }}
           />
           <span className="absolute inset-y-0 w-px bg-playhead" style={{ left: `${at * 100}%` }} />
-          <span className="absolute bottom-1 left-1 rounded-clip bg-black/70 px-1 text-white text-xs">
+          <span className="absolute bottom-1 left-1 rounded-clip bg-bg-1 px-1 text-xs">
             {clock(at * durationMs!)}
           </span>
         </>
@@ -291,6 +292,7 @@ export function SoundPicture({ asset }: { asset: Asset }) {
 function ArrivingCard({ asset, upload }: { asset: Asset; upload?: Upload }) {
   const { remove } = useAssetActions(asset);
   const Icon = KIND_ICON[asset.kind];
+  const projectId = useEditor((s) => s.projectId);
   const share = upload ? upload.sentBytes / upload.totalBytes : 0;
   const status =
     asset.status === "processing"
@@ -298,10 +300,12 @@ function ArrivingCard({ asset, upload }: { asset: Asset; upload?: Upload }) {
       : upload?.state === "queued"
         ? "Waiting"
         : upload?.state === "offline"
-          ? `Paused at ${Math.floor(share * 100)}%. Waiting for a connection`
+          ? `Offline, at ${Math.floor(share * 100)}%`
           : upload
             ? `Uploading, ${Math.floor(share * 100)}%`
-            : "Uploading in another window";
+            : asset.projectId === projectId
+              ? "Uploading in another window"
+              : "Uploading in another project";
   return (
     <li className="min-w-0">
       <Frame>
@@ -328,7 +332,19 @@ function Problem({ asset, upload }: { asset: Asset; upload?: Upload }) {
   const { remove } = useAssetActions(asset);
   const editor = useEditorStore();
   const picker = useRef<HTMLInputElement>(null);
+  const [checking, setChecking] = useState(false);
   const lost = upload?.state === "lost";
+  const goOnWith = async (file: File) => {
+    const { say } = editor.getState();
+    setChecking(true);
+    try {
+      if (!(await continueWith(asset.id, file)))
+        say(`That is not the same file as ${asset.name}.`, "error");
+    } catch (error) {
+      say((error as Error).message, "error");
+    }
+    setChecking(false);
+  };
   const text = lost
     ? `Stopped at ${Math.floor((upload.sentBytes / upload.totalBytes) * 100)}%. Choose the same file to continue.`
     : (upload?.error ?? asset.error ?? "This file could not be used. Upload it again.");
@@ -342,16 +358,13 @@ function Problem({ asset, upload }: { asset: Asset; upload?: Upload }) {
       <div className="mt-2 flex gap-2">
         {lost && (
           <>
-            <Button size="sm" onClick={() => picker.current?.click()}>
+            <Button size="sm" busy={checking} onClick={() => picker.current?.click()}>
               Choose file
             </Button>
             <FilePicker
               ref={picker}
               multiple={false}
-              onFiles={([file]) => {
-                if (file && !continueWith(asset.id, file))
-                  editor.getState().say(`That is not the same file as ${asset.name}.`, "error");
-              }}
+              onFiles={([file]) => file && void goOnWith(file)}
             />
           </>
         )}
@@ -380,8 +393,16 @@ function EditDialog({
   const { change } = useAssetActions(asset);
   const renaming = field === "rename";
   const [value, setValue] = useState(renaming ? asset.name : asset.tags.join(", "));
+  const tags = [...new Set(value.split(",").map((t) => t.trim()))].filter(Boolean);
+  const problem = renaming
+    ? null
+    : tags.length > 30
+      ? "Use up to 30 tags."
+      : tags.some((t) => t.length > 40)
+        ? "Keep each tag under 40 letters."
+        : null;
+  const ready = renaming ? !!value.trim() : !problem;
   const save = async () => {
-    const tags = [...new Set(value.split(",").map((t) => t.trim()))].filter(Boolean);
     if (await change(renaming ? { name: value.trim() } : { tags })) onClose();
   };
   return (
@@ -392,7 +413,7 @@ function EditDialog({
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button look="primary" disabled={renaming && !value.trim()} onClick={save}>
+          <Button look="primary" disabled={!ready} onClick={save}>
             Save
           </Button>
         </>
@@ -401,17 +422,23 @@ function EditDialog({
       <form
         onSubmit={(event) => {
           event.preventDefault();
-          if (!renaming || value.trim()) void save();
+          if (ready) void save();
         }}
       >
         <Input
           autoFocus
           aria-label={renaming ? "Name" : "Tags, separated by commas"}
+          maxLength={renaming ? 300 : undefined}
           value={value}
           onChange={(event) => setValue(event.target.value)}
         />
         {!renaming && (
-          <p className="mt-2 text-sm text-text-3">Separate tags with commas. Search finds them.</p>
+          <p
+            role={problem ? "alert" : undefined}
+            className={`mt-2 text-sm ${problem ? "text-danger" : "text-text-3"}`}
+          >
+            {problem ?? "Separate tags with commas. Search finds them."}
+          </p>
         )}
       </form>
     </Dialog>

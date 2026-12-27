@@ -1,7 +1,16 @@
 import { type OpInput, projectDurationMs } from "@picassio/core";
-import { useEditor, useEditorStore } from "../editor/store.ts";
+import { useEditor } from "../editor/store.ts";
 import { clock } from "./asset-card.tsx";
-import { ChoiceRow, ColorRow, NumberCell, Row, Section, SliderRow, Toggle } from "./fields.tsx";
+import {
+  ChoiceRow,
+  ColorRow,
+  NumberCell,
+  Row,
+  Section,
+  SliderRow,
+  Toggle,
+  useEdits,
+} from "./fields.tsx";
 
 const FORMATS = [
   ["1080x1920", "Vertical 9:16"],
@@ -16,11 +25,10 @@ type Settings = Omit<Extract<OpInput, { type: "project.update" }>, "type">;
 
 /** Shown while nothing is selected. */
 export function ProjectSettings() {
-  const editor = useEditorStore();
   const doc = useEditor((s) => s.doc);
   const name = useEditor((s) => s.name);
   const { canvas, audio } = doc;
-  const { preview, commit } = editor.getState();
+  const { preview, commit } = useEdits();
   const op = (settings: Settings): OpInput[] => [{ type: "project.update", ...settings }];
   const field = <V,>(label: string, settings: (value: V) => Settings) => ({
     onShow: (value: V | null) => preview(value === null ? null : op(settings(value))),
