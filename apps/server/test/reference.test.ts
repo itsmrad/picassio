@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import type { ZodType } from "zod";
-import { assets, jobs, projects, revisions, runs } from "../src/db/schema.ts";
+import { assets, chatMessages, jobs, projects, revisions, runs } from "../src/db/schema.ts";
 import { NOTES, Problem } from "../src/reference/notes.ts";
 import type { Operation, Spec } from "../src/reference/spec.ts";
 import { testServer } from "./helpers.ts";
@@ -108,6 +108,32 @@ test("real answers match what the reference says", async () => {
   await matches("POST /runs/:id/resume", `/runs/${run.id}/resume`, { budgetUsd: 2 });
   await ana("POST", `/api/runs/${run.id}/cancel`);
   await matches("POST /runs/:id/redo", `/runs/${run.id}/redo`, { tasks: ["a"] });
+  await matches("GET /chats/models", "/chats/models");
+  const chat = await matches("POST /chats", "/chats", { projectId: id });
+  await matches("GET /chats", `/chats?projectId=${id}`);
+  const { answer } = await matches("POST /chats/:id/messages", `/chats/${chat.id}/messages`, {
+    text: "Cut the first second",
+    context: { playheadMs: 0 },
+  });
+  const message = (action: string) => `/chats/${chat.id}/messages/${answer.id}/${action}`;
+  await matches("POST /chats/:id/messages/:messageId/stop", message("stop"));
+  await matches("POST /chats/:id/messages/:messageId/retry", message("retry"), {});
+  const proposal = { labels: ["Cut"], ops: [], baseRevision: 1, status: "open" as const };
+  const parts = [
+    { type: "text" as const, text: "I suggest a cut." },
+    {
+      ...{ type: "tool" as const, id: "a", name: "cut", title: "Cutting" },
+      status: "done" as const,
+    },
+  ];
+  const { db } = server.services.database;
+  const change = { status: "done" as const, proposal, parts };
+  await db.update(chatMessages).set(change).where(eq(chatMessages.id, answer.id));
+  await matches("POST /chats/:id/messages/:messageId/proposal", message("proposal"), {
+    accept: false,
+  });
+  await matches("GET /chats/:id", `/chats/${chat.id}`);
+  await matches("DELETE /chats/:id", `/chats/${chat.id}`);
   await server.services.assets.update(asset.id, { status: "ready" });
   Object.assign(server.services.config, { FAL_KEY: "x", ELEVENLABS_API_KEY: "x" });
   const wish = { kind: "image", prompt: "A cup", projectId: id };
