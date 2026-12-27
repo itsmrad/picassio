@@ -25,6 +25,7 @@ import { generateRoutes } from "./routes/generate.ts";
 import { liveRoutes } from "./routes/live.ts";
 import { projectRoutes } from "./routes/projects.ts";
 import { runRoutes } from "./routes/runs.ts";
+import { setupRoutes } from "./routes/setup.ts";
 import { shareRoutes } from "./routes/shares.ts";
 import { soundRoutes } from "./routes/sounds.ts";
 import { webhookRoutes } from "./routes/webhooks.ts";
@@ -177,7 +178,7 @@ export function createApp(services: Services) {
       c.json(shownJob(await jobs.retry(c.req.param("id"), c.get("userId")))),
     );
 
-  return app.route("/api", api);
+  return app.route("/api/setup", setupRoutes(services)).route("/api", api);
 }
 
 /** Gives the web app a typed client: `hc<AppType>("/")`. */

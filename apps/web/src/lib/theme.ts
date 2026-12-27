@@ -1,6 +1,11 @@
 import { create } from "zustand";
 
 export type Theme = "system" | "light" | "dark";
+export const THEMES: { value: Theme; label: string }[] = [
+  { value: "dark", label: "Dark" },
+  { value: "light", label: "Light" },
+  { value: "system", label: "Same as my computer" },
+];
 const KEY = "picassio.theme";
 const prefersLight = matchMedia("(prefers-color-scheme: light)");
 
