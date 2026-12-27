@@ -27,6 +27,8 @@ for (const theme of ["dark", "light"]) {
   for (const width of [390, 1280]) {
     test(`pages are readable in ${theme} at ${width} pixels`, async ({ page }) => {
       await page.setViewportSize({ width, height: 844 });
+      // Text cannot be read half way through a change of colour, and a check can land there.
+      await page.emulateMedia({ reducedMotion: "reduce" });
       await page.addInitScript((name) => localStorage.setItem("picassio.theme", name), theme);
       await page.goto("/");
       await expect(page.getByLabel("Email")).toBeVisible();
