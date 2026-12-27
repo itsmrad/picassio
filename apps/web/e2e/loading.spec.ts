@@ -21,7 +21,7 @@ test("a project loads side by side, and its panels open without a connection", a
   await expect.poll(() => asked.some((path) => path.startsWith("/assets/graphics-"))).toBe(true);
   await page.waitForTimeout(500);
   await page.context().setOffline(true);
-  for (const name of ["Graphics", "Captions", "Inspect"]) {
+  for (const name of ["Graphics", "Captions", "Generate", "Inspect"]) {
     await page.getByRole("tab", { name }).click();
     await expect(page.getByRole("tabpanel", { name })).not.toBeEmpty();
     await expect(page.getByText("This part did not load")).toBeHidden();

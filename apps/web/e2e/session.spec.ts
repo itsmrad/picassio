@@ -23,7 +23,7 @@ test("edits made without a connection survive a return to the tab, and are saved
   await expect(page.getByText("Not saved. No connection")).toBeVisible();
   await returnToTab(page);
   await expect(page.getByLabel("Project name")).toBeVisible();
-  await expect(page.getByText("Can't reach the server")).toBeHidden();
+  await expect(page.getByText("Can't reach the server", { exact: true })).toBeHidden();
   await reconnect(page);
   await expect(page.getByText("Saved", { exact: true })).toBeVisible({ timeout: 15_000 });
   expect(await savedTitles(page)).toEqual(["Kept"]);

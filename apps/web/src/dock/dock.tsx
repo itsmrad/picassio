@@ -2,24 +2,29 @@ import { lazy, type ReactNode, Suspense, useEffect, useState } from "react";
 import { useEditor } from "../editor/store.ts";
 import { Tabs } from "../ui/tabs.tsx";
 import { Library, useLibrary } from "./library.tsx";
+import { usePlacing } from "./use-generated.ts";
 
 // These bring the graphic templates, their maps, and their icons: more than the rest of the editor.
 const load = {
   inspect: () => import("./inspector.tsx"),
   captions: () => import("./captions-panel.tsx"),
   graphics: () => import("./graphics.tsx"),
+  generate: () => import("./generate.tsx"),
 };
 const Inspector = lazy(async () => ({ default: (await load.inspect()).Inspector }));
 const CaptionsPanel = lazy(async () => ({ default: (await load.captions()).CaptionsPanel }));
 const Graphics = lazy(async () => ({ default: (await load.graphics()).Graphics }));
+const Generate = lazy(async () => ({ default: (await load.generate()).Generate }));
 
-const TABS = ["inspect", "library", "captions", "graphics"] as const;
+const TABS = ["inspect", "library", "captions", "graphics", "generate"] as const;
 type Tab = (typeof TABS)[number];
 const KEY = "picassio.dock";
 
 /** The panel on the right. Selecting a clip never switches tabs. */
 export function Dock() {
-  useLibrary(useEditor((s) => s.projectId));
+  const projectId = useEditor((s) => s.projectId);
+  useLibrary(projectId);
+  usePlacing(projectId);
   const [tab, setTab] = useState<Tab>(
     () => TABS.find((t) => t === localStorage.getItem(KEY)) ?? "library",
   );
@@ -46,6 +51,7 @@ export function Dock() {
           // What was added holds example words, so its form comes next.
           content: later(<Graphics onAdded={() => open("inspect")} />),
         },
+        { value: "generate", label: "Generate", content: later(<Generate />) },
       ]}
     />
   );

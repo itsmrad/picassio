@@ -58,7 +58,7 @@ test("an upload goes on only with the same file, not one of the same size", asyn
   project,
 }) => {
   const path = media("lost.wav", "sine=440:r=48000:d=420");
-  const other = media("other.wav", "sine=880:r=48000:d=420");
+  const other = media("same-size.wav", "sine=880:r=48000:d=420");
   expect(readFileSync(other).length).toBe(readFileSync(path).length);
   await loseUpload(page, path);
   await expect(page.getByText(/^Stopped at \d\d%/)).toBeVisible();
@@ -132,4 +132,27 @@ test("clips added one after another play one after another", async ({ page, proj
   const sounds = async () =>
     (await project.doc()).tracks.find((t) => t.role === "sfx")?.clips.map((c) => c.startMs);
   await expect.poll(sounds).toEqual([0]);
+});
+
+test("a panel that stops working leaves the others, also after a reload", async ({
+  page,
+  project,
+}) => {
+  await expect(page).toHaveURL(new RegExp(project.id));
+  await upload(page, media("hum.wav", "sine=220:d=1"));
+  await expect(
+    page.getByRole("button", { name: /^Add .*hum\.wav to the timeline$/ }),
+  ).toBeVisible();
+  // No real answer looks like this.
+  await page.route("**/api/assets?projectId=*", async (route) => {
+    const assets = await (await route.fetch()).json();
+    await route.fulfill({ json: assets.map((asset: object) => ({ ...asset, generation: {} })) });
+  });
+  await page.getByRole("tab", { name: "Generate" }).click();
+  await page.reload();
+  await expect(page.getByText("This part stopped working")).toBeVisible();
+  await page.getByRole("tab", { name: "Library" }).click();
+  await expect(
+    page.getByRole("button", { name: /^Add .*hum\.wav to the timeline$/ }),
+  ).toBeVisible();
 });
