@@ -115,3 +115,35 @@ test("one press sets mixed clips the same, and key presses make one edit", async
   await expect(start).toBeDisabled();
   expect(commits).toEqual(["Move", "Move"]);
 });
+
+test("undo right after a key press takes back that press, not the edit before it", async ({
+  page,
+  project,
+}) => {
+  await project.edit(titles, title("One", 0), {
+    type: "clip.add",
+    trackId: "trk_captions",
+    clip: {
+      type: "caption",
+      id: "cue",
+      startMs: 0,
+      durationMs: 900,
+      words: [{ text: "Hi", startMs: 0, endMs: 900 }],
+    },
+  });
+  const clip = async () => (await project.doc()).tracks.at(-1)!.clips[0] as ClipOf<"text">;
+  await page.getByRole("tab", { name: "Inspect" }).click();
+  await choose(page, "One", "cue");
+  await expect(page.getByText("These kinds have no settings in common.")).toBeVisible();
+
+  await choose(page, "One");
+  await page.getByRole("textbox", { name: "Clip name" }).fill("Opening");
+  const opacity = page.getByRole("slider", { name: "Opacity" });
+  await opacity.focus();
+  for (let i = 0; i < 3; i++) await opacity.press("ArrowLeft");
+  await expect(opacity).toHaveAttribute("aria-valuenow", "97");
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(opacity).toHaveAttribute("aria-valuenow", "100");
+  await expect.poll(async () => (await clip()).name).toBe("Opening");
+  expect((await clip()).transform.opacity).toBe(1);
+});

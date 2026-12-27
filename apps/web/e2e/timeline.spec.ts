@@ -1,0 +1,430 @@
+import type { OpInput } from "@picassio/core";
+import { expect, pixels, type TestProject, test } from "./project.ts";
+
+const three = ({ assets }: TestProject): OpInput[] => [
+  ...["a", "b", "c"].map(
+    (id, i): OpInput => ({
+      type: "clip.add",
+      trackId: "trk_main",
+      clip: {
+        type: "video",
+        id,
+        assetId: assets.counter.id,
+        startMs: i * 4000,
+        durationMs: 4000,
+        inMs: 2000,
+      },
+    }),
+  ),
+  {
+    type: "clip.add",
+    trackId: "trk_overlay",
+    clip: { type: "text", id: "title", text: "Title", startMs: 1000, durationMs: 2000 },
+  },
+];
+const mod = "ControlOrMeta";
+
+test("carrying a clip along the main track reorders it, undo and reload keep the truth", async ({
+  project,
+}) => {
+  const { page, open, places, drag } = project;
+  await open(three(project));
+  const second = await pixels(project, "a", 4000, 1000);
+  await drag(
+    "a",
+    { x: 3 * second },
+    {
+      before: async () => {
+        await page.waitForTimeout(200);
+        const [a, b] = [
+          await project.clip("a").boundingBox(),
+          await project.clip("b").boundingBox(),
+        ];
+        expect(b!.x).toBeLessThan(a!.x);
+      },
+    },
+  );
+  await expect.poll(() => places()).toEqual(["b 0-4000", "a 4000-8000", "c 8000-12000"]);
+  // The title sat over "a" and moves with it.
+  await expect.poll(() => places("trk_overlay")).toEqual(["title 5000-7000"]);
+
+  await page.keyboard.press(`${mod}+z`);
+  await expect.poll(() => places()).toEqual(["a 0-4000", "b 4000-8000", "c 8000-12000"]);
+  await page.keyboard.press(`${mod}+Shift+z`);
+  await expect.poll(() => places()).toEqual(["b 0-4000", "a 4000-8000", "c 8000-12000"]);
+  await page.reload();
+  const [a, b] = [await project.clip("a").boundingBox(), await project.clip("b").boundingBox()];
+  expect(b!.x).toBeLessThan(a!.x);
+});
+
+test("trimming both ends respects the source and closes the gap", async ({ project }) => {
+  const { page, open, places, drag } = project;
+  await open(three(project));
+  const second = await pixels(project, "a", 4000, 1000);
+  await drag("a", { x: -second }, { at: "end" });
+  await expect.poll(() => places()).toEqual(["a 0-3000", "b 3000-7000", "c 7000-11000"]);
+  await drag("b", { x: second }, { at: "start" });
+  await expect.poll(() => places()).toEqual(["a 0-3000", "b 3000-6000", "c 6000-10000"]);
+  // The source has two more seconds before the start of "c", and no more.
+  await drag(
+    "c",
+    { x: -5 * second },
+    {
+      at: "start",
+      before: () => expect(page.getByText("No more footage")).toBeVisible(),
+    },
+  );
+  await expect.poll(() => places()).toEqual(["a 0-3000", "b 3000-6000", "c 6000-12000"]);
+});
+
+test("a title snaps to a cut, and Alt lets it pass", async ({ project }) => {
+  const { page, open, places, drag } = project;
+  await open(three(project));
+  const second = await pixels(project, "a", 4000, 1000);
+  await drag(
+    "title",
+    { x: second - 5 },
+    {
+      before: () => expect(page.getByTestId("snap-line")).toBeVisible(),
+    },
+  );
+  await expect.poll(() => places("trk_overlay")).toEqual(["title 2000-4000"]);
+  await page.keyboard.down("Alt");
+  await drag("title", { x: 5 });
+  await page.keyboard.up("Alt");
+  await expect.poll(() => places("trk_overlay")).not.toEqual(["title 2000-4000"]);
+});
+
+test("a clip dropped above the tracks gets a track of its own", async ({ project }) => {
+  const { page, open, saved, drag } = project;
+  await open(three(project));
+  const tracks = (await saved()).tracks.length;
+  const top = (await page.getByText("Markers").boundingBox())!;
+  const b = (await project.clip("b").boundingBox())!;
+  await drag("b", { x: 0, y: top.y - b.y - b.height * 0.7 + 4 });
+  await expect.poll(async () => (await saved()).tracks.length).toBe(tracks + 1);
+  const track = (await saved()).tracks.find((t) => t.clips.some((c) => c.id === "b"))!;
+  expect(track).toMatchObject({ role: "overlay" });
+  expect(track.clips).toHaveLength(1);
+  await expect.poll(() => project.places()).toEqual(["a 0-4000", "c 4000-8000"]);
+});
+
+test("Escape during a drag leaves everything as it was", async ({ project }) => {
+  const { page, open, saved, drag } = project;
+  await open(three(project));
+  const before = await saved();
+  await drag("a", { x: 400 }, { before: () => page.keyboard.press("Escape") });
+  await page.waitForTimeout(300);
+  expect(await saved()).toEqual(before);
+});
+
+test("split, delete with and without closing the gap", async ({ project }) => {
+  const { page, open, places } = project;
+  await open(three(project));
+  await page.keyboard.press("ArrowDown");
+  for (let i = 0; i < 3; i++) await page.keyboard.press("Shift+ArrowRight");
+  await page.keyboard.press("s");
+  await expect.poll(async () => (await places()).length).toBe(4);
+  expect((await places())[1]).toBe("b 4000-5000");
+  await project.clip("b").click();
+  await page.keyboard.press("Delete");
+  await expect.poll(async () => (await places())[0]).toBe("a 0-4000");
+  await expect.poll(async () => (await places())[1]).toMatch(/4000-7000$/);
+  await project.clip("a").click();
+  await page.keyboard.press("Shift+Delete");
+  await expect.poll(async () => (await places())[0]).toMatch(/4000-7000$/);
+});
+
+test("select several with a rectangle, duplicate, copy, and paste", async ({ project }) => {
+  const { page, open, places } = project;
+  await open(three(project));
+  const title = (await project.clip("title").boundingBox())!;
+  const c = (await project.clip("c").boundingBox())!;
+  // From the empty part of the overlay track, over both main clips on the left.
+  await page.mouse.move(c.x + 20, title.y + 5);
+  await page.mouse.down();
+  await page.mouse.move(title.x + 10, c.y + 20, { steps: 5 });
+  await page.mouse.up();
+  await expect(page.locator("[data-clip][aria-selected=true]")).toHaveCount(4);
+  await page.keyboard.press("Escape");
+  await project.clip("b").click();
+  await page.keyboard.press(`${mod}+d`);
+  await expect.poll(async () => (await places()).length).toBe(4);
+  expect((await places())[3]).toBe("c 12000-16000");
+  await page.keyboard.press(`${mod}+c`);
+  await page.keyboard.press("End");
+  await page.keyboard.press(`${mod}+v`);
+  await expect.poll(async () => (await places()).at(-1)).toMatch(/16000-20000$/);
+});
+
+test("media dragged from the library lands at the nearest cut", async ({ project }) => {
+  const { page, open, places, assets } = project;
+  await open(three(project));
+  const b = (await project.clip("b").boundingBox())!;
+  const data = await page.evaluateHandle((assetId) => {
+    const transfer = new DataTransfer();
+    transfer.setData("application/x-picassio-asset", JSON.stringify({ assetId }));
+    return transfer;
+  }, assets.still.id);
+  const at = { clientX: b.x + 12, clientY: b.y + 20, dataTransfer: data };
+  await project.clip("b").dispatchEvent("dragover", at);
+  await expect(page.getByTestId("snap-line")).toBeVisible();
+  await project.clip("b").dispatchEvent("drop", at);
+  await expect.poll(async () => (await places())[1]).toMatch(/4000-8000$/);
+  expect(await places()).toHaveLength(4);
+});
+
+test("volume, fades, speed, detached sound, and transitions", async ({ project }) => {
+  const { page, open, saved } = project;
+  await open(three(project));
+  const clip = async (id: string) =>
+    (await saved()).tracks.flatMap((t) => t.clips).find((c) => c.id === id) as never as Record<
+      string,
+      unknown
+    >;
+  await project.clip("b").click();
+  const line = project.clip("b").locator("[data-part=gain]");
+  const box = (await line.boundingBox())!;
+  await page.mouse.move(box.x + 60, box.y + 3);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 60, box.y + 15, { steps: 4 });
+  await page.mouse.up();
+  await expect.poll(async () => (await clip("b")).gainDb).toBeLessThan(-5);
+
+  const fade = (await project.clip("b").locator("[data-part=fade-in]").boundingBox())!;
+  await page.mouse.move(fade.x + 5, fade.y + 5);
+  await page.mouse.down();
+  await page.mouse.move(fade.x + 80, fade.y + 5, { steps: 4 });
+  await page.mouse.up();
+  await expect.poll(async () => (await clip("b")).fadeInMs).toBeGreaterThan(500);
+
+  await project.clip("b").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Detach audio" }).click();
+  await expect.poll(async () => (await clip("b")).muted).toBe(true);
+
+  await project.clip("c").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Speed" }).click();
+  await page.getByRole("menuitemcheckbox", { name: "2x", exact: true }).click();
+  await expect.poll(async () => (await clip("c")).durationMs).toBe(2000);
+
+  await page.getByRole("button", { name: "Add transition" }).first().click({ force: true });
+  await page.getByRole("menuitemcheckbox", { name: "Crossfade" }).click();
+  await expect
+    .poll(async () => (await clip("b")).transitionIn)
+    .toEqual({ type: "crossfade", durationMs: 500 });
+});
+
+test("everything works from the keyboard", async ({ project }) => {
+  const { page, open, places } = project;
+  await open(three(project));
+  await page.getByRole("grid", { name: "Tracks" }).focus();
+  await expect(project.clip("title")).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(project.clip("a")).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await expect(project.clip("b")).toBeFocused();
+  await page.keyboard.press("g");
+  await page.keyboard.press("ArrowRight");
+  await expect.poll(() => places()).toEqual(["a 0-4000", "c 4000-8000", "b 8000-12000"]);
+  await expect(project.clip("b")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("t");
+  await page.keyboard.press("Shift+ArrowLeft");
+  await expect.poll(async () => (await places())[2]).toBe("b 8000-11667");
+});
+
+test("zooming keeps the time under the pointer", async ({ project }) => {
+  const { page, open } = project;
+  await open(three(project));
+  const c = (await project.clip("c").boundingBox())!;
+  await page.mouse.move(c.x, c.y + 10);
+  await page.keyboard.down("Control");
+  for (let i = 0; i < 6; i++) await page.mouse.wheel(0, -100);
+  await page.keyboard.up("Control");
+  await page.waitForTimeout(200);
+  const zoomed = (await project.clip("c").boundingBox())!;
+  expect(zoomed.width).toBeGreaterThan(c.width * 3);
+  expect(Math.abs(zoomed.x - c.x)).toBeLessThan(2);
+});
+
+test("a drag goes on from what someone else changed meanwhile", async ({ project }) => {
+  const { page, open, places, drag, elsewhere } = project;
+  await open(three(project));
+  const second = await pixels(project, "a", 4000, 1000);
+  await drag(
+    "b",
+    { x: -second },
+    {
+      at: "end",
+      before: async () => {
+        await elsewhere([{ type: "clip.remove", clipIds: ["a"], ripple: "all" }]);
+        await expect(project.clip("a")).toHaveCount(0);
+      },
+    },
+  );
+  await expect.poll(() => places()).toEqual(["b 0-3000", "c 3000-7000"]);
+
+  await drag(
+    "c",
+    { x: -4 * second },
+    {
+      before: async () => {
+        await elsewhere([{ type: "clip.remove", clipIds: ["c"] }]);
+        await expect(page.getByText(/^This changed .* so the drag stopped\.$/)).toBeVisible();
+      },
+    },
+  );
+  await page.waitForTimeout(300);
+  expect(await places()).toEqual(["b 0-3000"]);
+});
+
+test("a drag ends when the button was released unseen, and is dropped on leaving", async ({
+  project,
+}) => {
+  const { page, open, places, drag } = project;
+  await open(three(project));
+  const second = await pixels(project, "a", 4000, 1000);
+  const release = () =>
+    page.evaluate(() => {
+      window.dispatchEvent(new PointerEvent("pointermove", { pointerId: 1, buttons: 0 }));
+    });
+  await drag("a", { x: -second }, { at: "end", before: release });
+  await expect.poll(async () => (await places())[0]).toBe("a 0-3000");
+
+  await drag(
+    "b",
+    { x: -second },
+    {
+      at: "end",
+      before: async () => {
+        await page.evaluate(() => history.pushState(null, "", "/"));
+        await expect(project.clip("b")).toHaveCount(0);
+      },
+    },
+  );
+  await page.waitForTimeout(300);
+  expect(await places()).toEqual(["a 0-3000", "b 3000-7000", "c 7000-11000"]);
+});
+
+test("after a click on a clip, keys still work on the whole timeline", async ({ project }) => {
+  const { page, open } = project;
+  await open(three(project));
+  const now = async () =>
+    Number(await page.getByRole("slider", { name: "Playhead" }).getAttribute("aria-valuenow"));
+  await project.clip("b").click();
+  await expect(project.clip("b")).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("ArrowRight");
+  await expect.poll(now).toBe(33);
+  await expect(project.clip("b")).toHaveAttribute("aria-selected", "true");
+  // Space belongs to a clip that has focus, and to playing otherwise.
+  await expect(project.clip("b")).not.toBeFocused();
+});
+
+test("Tab goes into the tracks, and Shift+Tab out of them again", async ({ project }) => {
+  const { page, open } = project;
+  // A busy computer runs timers late.
+  await page.addInitScript(() => {
+    const later = window.setTimeout;
+    const late = (run: () => void, ms = 0) => later(run, Math.max(ms, 400));
+    window.setTimeout = late as typeof setTimeout;
+  });
+  await open(three(project));
+  const inside = () =>
+    page.evaluate(() => !!document.activeElement?.closest("[role=grid][aria-label=Tracks]"));
+  await page.getByRole("slider", { name: "Playhead" }).focus();
+  for (let i = 0; i < 5 && !(await inside()); i++) await page.keyboard.press("Tab");
+  await expect(project.clip("title")).toBeFocused();
+  let presses = 0;
+  while ((await inside()) && presses < 30) {
+    await page.keyboard.press("Shift+Tab");
+    presses++;
+  }
+  expect(presses).toBeLessThan(30);
+  // And back in.
+  for (let i = 0; i < 5 && !(await inside()); i++) await page.keyboard.press("Tab");
+  await expect(project.clip("title")).toBeFocused();
+});
+
+test("focus moves on when the focused clip is deleted, here or elsewhere", async ({ project }) => {
+  const { page, open, elsewhere } = project;
+  await open(three(project));
+  await page.getByRole("slider", { name: "Playhead" }).focus();
+  // "p" leaves gaps open, so that the title over the deleted clip stays.
+  for (const key of ["p", "Tab", "ArrowDown", "Space", "Delete"]) await page.keyboard.press(key);
+  await expect(project.clip("a")).toHaveCount(0);
+  await expect(project.clip("b")).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await elsewhere([{ type: "clip.remove", clipIds: ["c"], ripple: "none" }]);
+  await expect(project.clip("c")).toHaveCount(0);
+  await expect(project.clip("b")).toBeFocused();
+  // The last clip of a track hands over to the first clip there is, and the last of all to the grid.
+  for (const key of ["ArrowUp", "Space", "Delete"]) await page.keyboard.press(key);
+  await expect(project.clip("b")).toBeFocused();
+  for (const key of ["Space", "Delete"]) await page.keyboard.press(key);
+  await expect(page.getByRole("grid", { name: "Tracks" })).toBeFocused();
+});
+
+test("a fade does not hide the name of a clip", async ({ project }) => {
+  const { page, open, assets } = project;
+  await open([...three(project), { type: "clip.update", clipId: "a", patch: { fadeInMs: 3000 } }]);
+  const name = project.clip("a").getByText(assets.counter.name, { exact: true });
+  for (const theme of ["dark", "light"]) {
+    await page.evaluate((to) => document.documentElement.setAttribute("data-theme", to), theme);
+    await expect(name).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  }
+});
+
+test("menu: to the playhead, and fades on a mixed selection", async ({ project }) => {
+  const { page, open, places, saved } = project;
+  await open(three(project));
+  await page.keyboard.press("End");
+  await project.clip("a").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Move" }).click();
+  await page.getByRole("menuitem", { name: "To playhead", exact: true }).click();
+  await expect.poll(() => places()).toEqual(["b 0-4000", "c 4000-8000", "a 8000-12000"]);
+
+  await page.keyboard.press(`${mod}+a`);
+  await project.clip("a").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Fade in and out" }).click();
+  await expect
+    .poll(async () =>
+      (await saved()).tracks
+        .flatMap((t) => t.clips)
+        .filter((c) => c.type === "video" && c.fadeInMs === 500 && c.fadeOutMs === 500),
+    )
+    .toHaveLength(3);
+});
+
+test("says how many tracks are out of sight below, and goes there", async ({ project }) => {
+  const { page, open } = project;
+  await open([
+    ...three(project),
+    ...[1, 2, 3, 4, 5, 6].map(
+      (n): OpInput => ({
+        type: "track.add",
+        track: { id: `more${n}`, kind: "audio", role: "sfx", name: `Effects ${n}` },
+      }),
+    ),
+  ]);
+  const last = page.getByRole("button", { name: "Effects 6", exact: true });
+  await expect(last).not.toBeInViewport();
+  const more = page.getByRole("button", { name: /^\d more tracks?$/ });
+  await more.click();
+  await expect(last).toBeInViewport();
+  await expect(more).toHaveCount(0);
+});
+
+test("the ruler and the waveforms follow the theme", async ({ project }) => {
+  const { page, open } = project;
+  await open(three(project));
+  const drawn = () =>
+    page
+      .getByRole("slider", { name: "Playhead" })
+      .locator("canvas")
+      .evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL());
+  const dark = await drawn();
+  await page.getByRole("button", { name: "View options" }).click();
+  await page.getByRole("menuitem", { name: "Theme" }).click();
+  await page.getByRole("menuitemcheckbox", { name: "Light" }).click();
+  await expect.poll(drawn).not.toBe(dark);
+});
