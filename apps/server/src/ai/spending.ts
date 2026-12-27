@@ -1,5 +1,5 @@
 import { newId } from "@picassio/core";
-import { and, eq, gte, inArray, type SQL, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, lt, notExists, or, type SQL, sql } from "drizzle-orm";
 import { currentKeyId } from "../access/current.ts";
 import { startOfMonth } from "../access/service.ts";
 import type { Database, Tx } from "../db/client.ts";
@@ -29,7 +29,7 @@ export interface Reservation {
   /** The provider did not charge: the call was refused or never sent. */
   release(): Promise<void>;
   /** The call was cut off after sending, so nobody knows. Counts the most it could cost. */
-  writeOff(): Promise<void>;
+  writeOff(maxUsd?: number): Promise<void>;
 }
 
 const LOCK = 727002;
@@ -49,9 +49,8 @@ export class Spending {
     call: { provider: string; model: string; paidBy: "user" | "platform"; maxUsd: number },
   ): Promise<Reservation> {
     const id = newId("tsk");
-    const { db } = this.database;
     const keyId = currentKeyId();
-    await db.transaction(async (tx) => {
+    await this.database.db.transaction(async (tx) => {
       // Locked, so that a budget that is being lowered cannot be missed.
       const [run] = context.runId
         ? await tx
@@ -133,15 +132,16 @@ export class Spending {
       release: async () => {
         await db.delete(usage).where(open);
       },
-      writeOff: async () => {
-        await db.update(usage).set({ status: "unknown" }).where(open);
+      writeOff: async (maxUsd) => {
+        await db.update(usage).set({ status: "unknown", costUsd: maxUsd }).where(open);
       },
     };
   }
 
   /**
    * Clears up after a job that lost its worker: money for calls that were never sent is free again,
-   * and the rest counts as spent. Without `jobId`, it does so for every job that has ended.
+   * and the rest counts as spent. Without `jobId`, it does so for every job that has ended, and for
+   * calls older than a day that have no job.
    */
   async closeJobs(jobId?: string) {
     const { db } = this.database;
@@ -149,7 +149,9 @@ export class Spending {
       .select({ id: jobs.id })
       .from(jobs)
       .where(inArray(jobs.status, ["succeeded", "failed", "cancelled"]));
-    const mine = jobId ? eq(usage.jobId, jobId) : inArray(usage.jobId, over);
+    const itsJob = db.select().from(jobs).where(eq(jobs.id, usage.jobId));
+    const forgotten = and(lt(usage.createdAt, sql`now() - interval '1 day'`), notExists(itsJob));
+    const mine = jobId ? eq(usage.jobId, jobId) : or(inArray(usage.jobId, over), forgotten);
     await db.delete(usage).where(and(mine, eq(usage.status, "reserved")));
     await db
       .update(usage)
@@ -185,6 +187,7 @@ async function checkKey(tx: Tx, keyId: string, maxUsd: number) {
   }
 }
 
+/** Counts every call until it is known that it was not sent, however old it is. */
 async function total(db: Database["db"] | Tx, where: SQL | undefined): Promise<number> {
   const [row] = await db
     .select({ sum: sql<number>`coalesce(sum(${usage.costUsd}), 0)`.mapWith(Number) })

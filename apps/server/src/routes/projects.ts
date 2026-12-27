@@ -64,6 +64,8 @@ export const projectRoutes = ({ projects, jobs }: Services) =>
             ops: z.array(Op).min(1).max(2000),
             label: z.string().min(1).max(200),
             clientId,
+            /** Stays the same when an edit is sent again, so that it is saved once. */
+            commitId: z.string().min(1).max(64).optional(),
             /** Refuses the edit if a person has changed the same things since this revision. */
             baseRevision: z.number().int().min(0).optional(),
           })
@@ -95,7 +97,15 @@ export const projectRoutes = ({ projects, jobs }: Services) =>
     .post(
       "/:id/undo",
       requireScope("edit", { param: "id" }),
-      valid("json", z.object({ clientId, groupId: z.string().max(64).optional() })),
+      valid(
+        "json",
+        z.object({
+          clientId,
+          groupId: z.string().max(64).optional(),
+          /** Passes over edits that cannot be undone because later ones are in the way. */
+          skip: z.boolean().optional(),
+        }),
+      ),
       async (c) =>
         c.json(await projects.undo(c.req.param("id"), c.get("userId"), c.req.valid("json"))),
     )

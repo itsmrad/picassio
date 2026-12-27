@@ -302,7 +302,7 @@ test("ready says what is missing, and health answers regardless", async () => {
 test("no secret reaches the log, wherever it hides", () => {
   const lines: string[] = [];
   const secrets = {
-    own: "s3cr3t/with+signs=",
+    own: "s3cr3t/with+signs/0123456789abcdefghijklmno=",
     picassio: `pcs_live_${"Ab3-_".repeat(8)}xyz`,
     anthropic: "sk-ant-api03-abcdefghijklmnop",
     eleven: "sk_0123456789abcdef0123456789abcdef",
