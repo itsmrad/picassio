@@ -60,6 +60,17 @@ run changes: it locks the run's row, makes the edit, starts what is ready, and p
 - A handler can run twice if its worker dies, so it must not change a project or pay twice for the
   same media without checking first.
 
+## Media files
+
+`services.ffmpeg` is the only code that starts FFmpeg: no shell, local files and pipes only, a time
+limit, and no secrets in its environment. `scripts/install-ffmpeg` installs the version we test with.
+
+An uploaded file is judged by its content, so its kind and type can change after the upload. The asset
+is `ready` once the original and a thumbnail are stored. `proxy`, `strip`, and `peaks` follow, and each
+one is announced with an `asset` event. Their layout is in `packages/core/src/previews.ts`. Every video
+is played at one steady frame rate (`asset.fps`), so frame n is the same picture in the preview copy
+and in the export.
+
 ## Events
 
 `Events.publish` stores an event and tells every server process with Postgres `notify`. Browsers read

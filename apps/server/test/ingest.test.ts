@@ -1,0 +1,526 @@
+import {
+  copyFileSync,
+  existsSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  truncateSync,
+  writeFileSync,
+} from "node:fs";
+import { mkdtemp } from "node:fs/promises";
+import { join } from "node:path";
+import { crc32 } from "node:zlib";
+import { PEAKS_PER_SECOND, stripLayout } from "@picassio/core";
+import { eq, sql } from "drizzle-orm";
+import { afterAll, beforeAll, expect, test, vi } from "vitest";
+import { jobs as jobTable } from "../src/db/schema.ts";
+import { Ffmpeg, FfmpegError, guardInputs } from "../src/media/ffmpeg.ts";
+import { registerMediaJobs } from "../src/media/index.ts";
+import { testServer, until } from "./helpers.ts";
+
+let server: Awaited<ReturnType<typeof testServer>>;
+let ana: Awaited<ReturnType<typeof server.signUp>>;
+let dir: string;
+beforeAll(async () => {
+  server = await testServer();
+  ana = await server.signUp("ana");
+  dir = await mkdtemp(join(server.services.config.DATA_DIR, "made-"));
+  registerMediaJobs(server.services);
+  await server.services.jobs.start(3);
+});
+afterAll(() => server.close());
+
+/** Makes a file with FFmpeg. "V" is a moving test picture and "A" a tone that is on every other second. */
+async function make(name: string, ...args: string[]) {
+  const path = join(dir, name);
+  const inputs: Record<string, string[]> = {
+    V: ["-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=3"],
+    A: ["-f", "lavfi", "-i", "aevalsrc='0.5*sin(2*PI*440*t)*lt(mod(t,2),1)':s=48000:d=3"],
+  };
+  await server.services.ffmpeg.run([...args.flatMap((a) => inputs[a] ?? [a]), path]);
+  return path;
+}
+
+/** Hands a file to the worker, as the end of an upload does, and waits for the job to end. */
+async function ingest(path: string, mime: string, kind: "video" | "image" | "audio" = "video") {
+  const { assets, config, jobs } = server.services;
+  const upload = join(config.DATA_DIR, `up-${crypto.randomUUID()}`);
+  copyFileSync(path, upload);
+  const { size } = statSync(path);
+  const made = await assets.create({
+    ownerId: ana.userId,
+    kind,
+    name: "file",
+    status: "uploading",
+    source: "upload",
+    mime,
+    sizeBytes: size,
+  });
+  await assets.ingest(made, upload);
+  const [row] = await server.services.database.db
+    .select({ id: jobTable.id })
+    .from(jobTable)
+    .where(sql`${jobTable.payload}->>'assetId' = ${made.id}`);
+  await until(async () => {
+    const job = await jobs.get(row!.id, ana.userId);
+    return job.finishedAt;
+  }, 40_000);
+  await until(async () => !existsSync(upload));
+  const asset = await until(async () => {
+    const now = await assets.get(made.id, ana.userId);
+    return ["ready", "failed"].includes(now.status) && now;
+  });
+  const stored = (name: keyof typeof asset.files) =>
+    join(config.DATA_DIR, "files", asset.files[name]!);
+  return { ...asset, stored };
+}
+
+const near = (value: number | null, wanted: number, slack: number) =>
+  expect(Math.abs((value ?? Number.NaN) - wanted), `${value} vs ${wanted}`).toBeLessThanOrEqual(
+    slack,
+  );
+
+/** The Multi-Picture Format: a list of pictures in the first one, then the others. */
+function twoPictures(jpeg: Buffer) {
+  const first = jpeg.length + 90;
+  const list = Buffer.from(
+    [
+      "ffe200584d504600 4d4d002a00000008 0003",
+      "b0000007 00000004 30313030 b0010004 00000001 00000002 b0020007 00000020 00000032 00000000",
+      "00030000 00000000 00000000 00000000 00000000 00000000 00000000 00000000",
+    ]
+      .join("")
+      .replaceAll(" ", ""),
+    "hex",
+  );
+  list.writeUInt32BE(first, 62);
+  list.writeUInt32BE(jpeg.length, 78);
+  list.writeUInt32BE(first - 10, 82);
+  return Buffer.concat([jpeg.subarray(0, 2), list, jpeg.subarray(2), jpeg]);
+}
+
+test("an ordinary video gets every preview", async () => {
+  const { ffmpeg, storage } = server.services;
+  const asset = await ingest(
+    await make("plain.mp4", "V", "A", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-shortest"),
+    "video/mp4",
+  );
+  expect(asset).toMatchObject({ status: "ready", kind: "video", width: 640, height: 360, fps: 30 });
+  expect(asset.hasAudio).toBe(true);
+  near(asset.durationMs, 3000, 40);
+  expect(Object.keys(asset.files).sort()).toEqual(["original", "peaks", "proxy", "strip", "thumb"]);
+
+  const proxy = await ffmpeg.probe(asset.stored("proxy"));
+  expect(proxy.video).toMatchObject({ codec: "h264", width: 640, height: 360, rate: "30/1" });
+  near(proxy.durationMs, 3000, 40);
+  const head = await storage.read(asset.files.proxy!, { start: 0, end: 4000 }).toArray();
+  expect(Buffer.concat(head).includes("moov")).toBe(true);
+
+  const { tiles, tileWidth, tileHeight } = stripLayout(asset as never);
+  expect((await ffmpeg.probe(asset.stored("strip"))).video).toMatchObject({
+    width: tiles * tileWidth,
+    height: tileHeight,
+  });
+
+  const peaks = Buffer.concat(await storage.read(asset.files.peaks!).toArray());
+  near(peaks.length, 3 * PEAKS_PER_SECOND, 3);
+  near(peaks[50]!, 128, 6);
+  expect(peaks[150]).toBeLessThan(3);
+}, 60_000);
+
+test("colours survive: a red picture is as red in the preview, thumbnail, and strip", async () => {
+  // Coded the old way, as small pictures are, and not labelled.
+  const red = await make(
+    "red.mp4",
+    ...[
+      "-f",
+      "lavfi",
+      "-i",
+      "color=0xc83232:s=640x360:r=30:d=1",
+      "-vf",
+      "format=gbrp,scale=out_color_matrix=bt601,format=yuv420p",
+    ],
+  );
+  const asset = await ingest(red, "video/mp4");
+  for (const file of ["proxy", "thumb", "strip"] as const) {
+    const { stdout } = await server.services.ffmpeg.run(
+      ["-i", asset.stored(file), "-frames:v", "1", "-vf", "scale=1:1,format=rgb24"].concat([
+        "-f",
+        "rawvideo",
+        "pipe:1",
+      ]),
+    );
+    for (const [i, value] of [200, 50, 50].entries()) near(stdout[i]!, value, 6);
+  }
+}, 60_000);
+
+test("a phone video: turned, HEVC, uneven frame rate, HDR", async () => {
+  const flat = await make(
+    "flat.mov",
+    ...["V", "-vf", "select='not(eq(mod(n,7),3))',scale=1920:1080,format=yuv420p10le"],
+    ...["-fps_mode", "vfr", "-c:v", "libx265", "-preset", "ultrafast", "-tag:v", "hvc1"],
+    ...[
+      "-x265-params",
+      "log-level=error:colorprim=bt2020:transfer=arib-std-b67:colormatrix=bt2020nc",
+    ],
+    ...["-color_primaries", "bt2020", "-color_trc", "arib-std-b67", "-colorspace", "bt2020nc"],
+  );
+  const phone = await make("phone.mov", "-display_rotation", "90", "-i", flat, "-c", "copy");
+  const asset = await ingest(phone, "video/quicktime");
+  expect(asset).toMatchObject({ status: "ready", width: 1080, height: 1920, hasAudio: false });
+  const proxy = await server.services.ffmpeg.probe(asset.stored("proxy"));
+  expect(proxy.video).toMatchObject({ codec: "h264", width: 720, height: 1280, hdr: null });
+  expect(proxy.video!.fps).toBe(asset.fps);
+  near(proxy.durationMs, 3000, 70);
+}, 60_000);
+
+test("HDR with only its brightness curve labelled, and pictures far apart", async () => {
+  const pq = await make(
+    "pq.mkv",
+    ...["V", "-vf", "setparams=color_trc=smpte2084:colorspace=unknown:color_primaries=unknown"],
+    ...["-pix_fmt", "yuv420p10le", "-c:v", "libx265", "-preset", "ultrafast"],
+    ...["-x265-params", "log-level=error:transfer=smpte2084"],
+  );
+  const { video } = await server.services.ffmpeg.probe(pq);
+  expect(video!.hdr).toMatchObject({ transfer: "smpte2084", matrix: "bt2020nc" });
+  const asset = await ingest(pq, "video/x-matroska");
+  expect(Object.keys(asset.files)).toContain("strip");
+
+  const slow = await make("slow.mkv", "V", "-vf", "scale=64:36,setpts=N*200/TB", "-frames:v", "3");
+  const started = Date.now();
+  const ready = until(async () => {
+    const [newest] = await server.services.assets.list(ana.userId, {});
+    return newest!.mime === "video/x-matroska" && newest!.status === "ready" && newest;
+  });
+  const whole = ingest(slow, "video/x-matroska");
+  await ready;
+  expect(Date.now() - started).toBeLessThan(15_000);
+  near((await whole).durationMs, 600_000, 201_000);
+}, 60_000);
+
+test("sound files, with and without a cover", async () => {
+  const cover = await make("cover.png", "V", "-frames:v", "1");
+  const song = await make(
+    "song.mp3",
+    ...["-i", cover, "A", "-map", "1:a", "-map", "0:v", "-c:v", "mjpeg"],
+    ...["-disposition:v", "attached_pic"],
+  );
+  const asset = await ingest(song, "audio/mpeg", "audio");
+  expect(asset).toMatchObject({ status: "ready", kind: "audio", width: null, hasAudio: true });
+  near(asset.durationMs, 3000, 60);
+  expect(Object.keys(asset.files).sort()).toEqual(["original", "peaks", "proxy", "thumb"]);
+
+  const two = await make(
+    "two.mp3",
+    ...["-i", cover, "-i", cover, "A", "-map", "2:a", "-map", "0:v", "-map", "1:v"],
+    ...["-c:v", "mjpeg", "-disposition:v", "attached_pic"],
+  );
+  expect(await ingest(two, "audio/mpeg", "audio")).toMatchObject({
+    status: "ready",
+    kind: "audio",
+  });
+
+  // The two sides cancel each other out when they are added up.
+  const wide = await make("wide.wav", "A", "-af", "pan=stereo|c0=c0|c1=-1*c0");
+  near(readFileSync((await ingest(wide, "audio/wav", "audio")).stored("peaks"))[50]!, 128, 6);
+
+  // A recording with only sound, sent as a video.
+  const memo = await ingest(await make("memo.mp4", "A"), "video/mp4");
+  expect(memo).toMatchObject({ status: "ready", kind: "audio", mime: "audio/mp4" });
+  expect(memo.files.thumb).toBeUndefined();
+}, 60_000);
+
+test("pictures, and a GIF that moves", async () => {
+  const png = await make(
+    "logo.png",
+    "V",
+    "-vf",
+    "format=rgba,colorchannelmixer=aa=0",
+    "-frames:v",
+    "1",
+  );
+  const image = await ingest(png, "image/png", "image");
+  expect(image).toMatchObject({ status: "ready", kind: "image", width: 640, durationMs: null });
+  expect(Object.keys(image.files).sort()).toEqual(["original", "thumb"]);
+  const { stdout } = await server.services.ffmpeg.run([
+    "-i",
+    image.stored("thumb"),
+    "-vf",
+    "scale=1:1,format=gray",
+    "-f",
+    "rawvideo",
+    "pipe:1",
+  ]);
+  expect(stdout[0]).toBeGreaterThan(250);
+
+  const webp = await make("a.webp", "V", "-frames:v", "1");
+  expect(await ingest(webp, "image/webp", "image")).toMatchObject({ kind: "image", height: 360 });
+  const avif = await make("a.avif", "V", "-frames:v", "1", "-c:v", "libaom-av1", "-cpu-used", "8");
+  expect(await ingest(avif, "image/avif", "image")).toMatchObject({ kind: "image", height: 360 });
+
+  // Two pictures in one file, as many phones write.
+  const jpeg = readFileSync(await make("a.jpg", "V", "-frames:v", "1"));
+  const pair = join(dir, "pair.jpg");
+  writeFileSync(pair, twoPictures(jpeg));
+  expect((await server.services.ffmpeg.probe(pair)).format).toBe("jpeg_mpf");
+  expect(await ingest(pair, "image/jpeg", "image")).toMatchObject({
+    ...{ status: "ready", kind: "image", mime: "image/jpeg", width: 640 },
+  });
+
+  const gif = await make("moving.gif", "V", "-vf", "fps=10,scale=320:-2");
+  const moving = await ingest(gif, "image/gif", "image");
+  expect(moving).toMatchObject({ status: "ready", kind: "video", mime: "image/gif", fps: 10 });
+  near(moving.durationMs, 3000, 110);
+  const still = await make("still.gif", "V", "-frames:v", "1");
+  expect(await ingest(still, "image/gif", "image")).toMatchObject({ kind: "image" });
+}, 60_000);
+
+test("odd but valid files", async () => {
+  const one = await make("one.mp4", "V", "-frames:v", "1", "-pix_fmt", "yuv420p");
+  const short = await ingest(one, "video/mp4");
+  expect(short.status).toBe("ready");
+  expect(short.files.strip).toBeDefined();
+  near(short.durationMs, 33, 2);
+
+  // A browser recording has no stated length.
+  const live = await make(
+    "live.webm",
+    ...["V", "A", "-c:v", "libvpx", "-deadline", "realtime", "-c:a", "libopus", "-live", "1"],
+  );
+  const recorded = await ingest(live, "video/webm");
+  expect(recorded).toMatchObject({ status: "ready", mime: "video/webm" });
+  near(recorded.durationMs, 3000, 60);
+
+  // A piece cut from the middle of a recording keeps its old times.
+  const piece = await make("piece.mkv", "V", "-output_ts_offset", "20", "-pix_fmt", "yuv420p");
+  near((await ingest(piece, "video/x-matroska")).durationMs, 3000, 60);
+  // Some programs state the length without the time before the first picture.
+  for (const late of ["20", "2"]) {
+    const args = ["V", "-output_ts_offset", late, "-pix_fmt", "yuv420p"];
+    const other = await make(`other${late}.mkv`, ...args);
+    const bytes = readFileSync(other);
+    bytes.writeDoubleBE(3000, bytes.indexOf(Buffer.from("448988", "hex")) + 3);
+    writeFileSync(other, bytes);
+    near((await ingest(other, "video/x-matroska")).durationMs, 3000, 70);
+  }
+
+  // Colours stored in a way that FFmpeg cannot convert.
+  const rare = await make(
+    "rare.mp4",
+    ...["V", "-pix_fmt", "yuv420p", "-c:v", "libx264", "-bsf:v"],
+    "h264_metadata=matrix_coefficients=8",
+  );
+  expect((await server.services.ffmpeg.probe(rare)).video!.assumeMatrix).toBe("smpte170m");
+  expect(Object.keys((await ingest(rare, "video/mp4")).files)).toContain("strip");
+
+  const thin = await make("thin.png", "V", "-vf", "scale=3000:2", "-frames:v", "1");
+  expect(await ingest(thin, "image/png", "image")).toMatchObject({ status: "ready", height: 2 });
+
+  // Sound that starts late stays late.
+  const late = await make("late.mp4", "V", "-itsoffset", "1", "A", "-pix_fmt", "yuv420p");
+  const shifted = await ingest(late, "video/mp4");
+  const peaks = readFileSync(shifted.stored("peaks"));
+  expect(Math.max(...peaks.subarray(0, 95))).toBeLessThan(3);
+  expect(peaks[110]).toBeGreaterThan(100);
+}, 60_000);
+
+test("files that cannot work say so", async () => {
+  const good = await make("good.mp4", "V", "-pix_fmt", "yuv420p");
+  const cut = join(dir, "cut.mp4");
+  copyFileSync(good, cut);
+  truncateSync(cut, 60_000);
+  const text = join(dir, "text.mp4");
+  writeFileSync(text, "this is not a video at all\n".repeat(200));
+  const playlist = join(dir, "list.mp4");
+  writeFileSync(playlist, `ffconcat version 1.0\nfile ${good}\n`);
+  const hls = join(dir, "hls.mp4");
+  writeFileSync(hls, "#EXTM3U\n#EXTINF:10,\nhttp://127.0.0.1:1/x.ts\n#EXT-X-ENDLIST\n");
+  const empty = join(dir, "blank.png");
+  writeFileSync(empty, Buffer.alloc(3000));
+
+  const svg = join(dir, "drawing.png");
+  writeFileSync(svg, '<svg xmlns="http://www.w3.org/2000/svg"><image href="/etc/passwd"/></svg>');
+  // A few bytes that claim 900 megapixels.
+  const bomb = join(dir, "bomb.png");
+  const still = readFileSync(await make("small.png", "V", "-frames:v", "1"));
+  still.writeUInt32BE(30_000, 16);
+  still.writeUInt32BE(30_000, 20);
+  still.writeUInt32BE(crc32(still.subarray(12, 29)), 29);
+  writeFileSync(bomb, still);
+
+  // This kind of file still plays up to where it was cut.
+  const half = await make("half.mkv", "V", "-pix_fmt", "yuv420p", "-g", "15");
+  truncateSync(half, statSync(half).size >> 1);
+  const partly = await ingest(half, "video/x-matroska");
+  expect(partly.status).toBe("ready");
+  expect(partly.error).toMatch(/ends early. Only the first 0:0[12] could be read/);
+  expect(partly.durationMs).toBeLessThan(2500);
+
+  // One picture an hour would become millions of frames.
+  const sparse = await make("sparse.mkv", "V", "-vf", "setpts=N*3600/TB", "-frames:v", "20");
+  expect((await ingest(sparse, "video/x-matroska")).error).toMatch(/longer than 6 hours/);
+
+  expect((await ingest(cut, "video/mp4")).error).toMatch(/damaged or incomplete/);
+  expect((await ingest(bomb, "image/png", "image")).error).toMatch(/over 120 megapixels/);
+  for (const path of [text, playlist, hls, svg, empty]) {
+    const asset = await ingest(path, "video/mp4");
+    expect([asset.status, asset.files]).toEqual(["failed", {}]);
+    expect(asset.error).toMatch(/not a video, picture, or sound file/);
+  }
+  expect(readdirSync(join(server.services.config.DATA_DIR, "work"))).toEqual([]);
+}, 60_000);
+
+test("measures loudness", async () => {
+  const { ffmpeg } = server.services;
+  const tone = await make("tone.wav", "-f", "lavfi", "-i", "sine=1000:d=4");
+  const { lufs, truePeakDb } = await ffmpeg.loudness(tone);
+  near(lufs, -21, 1);
+  near(truePeakDb, -18, 1);
+  const hush = await make("hush.wav", "-f", "lavfi", "-i", "anullsrc=d=2");
+  expect((await ffmpeg.loudness(hush)).lufs).toBe(Number.NEGATIVE_INFINITY);
+}, 60_000);
+
+test("cancelled, deleted, or crashed before it starts: nothing is left waiting", async () => {
+  // Nothing runs jobs on this server until the end.
+  const quiet = await testServer();
+  registerMediaJobs(quiet.services);
+  const { assets, jobs, config, database } = quiet.services;
+  const { userId } = await quiet.signUp("bo");
+  const picture = await make("later.png", "V", "-frames:v", "1");
+  const queued = async () => {
+    const upload = join(config.DATA_DIR, crypto.randomUUID());
+    copyFileSync(picture, upload);
+    const shared = { ownerId: userId, status: "uploading", source: "upload" } as const;
+    const made = await assets.create({ ...shared, kind: "image", name: "a", mime: "image/png" });
+    await assets.ingest(made, upload);
+    const [job] = await database.db
+      .select()
+      .from(jobTable)
+      .where(sql`${jobTable.payload}->>'assetId' = ${made.id}`);
+    return { id: made.id, upload, job: job! };
+  };
+  const [cancelled, deleted, crashed, working] = await Promise.all([1, 2, 3, 4].map(queued));
+
+  await jobs.cancel(cancelled!.job.id, userId);
+  expect(await assets.get(cancelled!.id, userId)).toMatchObject({ status: "failed" });
+  expect(existsSync(cancelled!.upload)).toBe(false);
+
+  await assets.remove(deleted!.id, userId);
+  await database.db.update(jobTable).set({ attempts: 3 }).where(eq(jobTable.id, crashed!.job.id));
+  // Previews that cannot be made do not take away a file that works.
+  await assets.update(working!.id, { status: "ready" });
+  await jobs.cancel(working!.job.id, userId);
+  expect(await assets.get(working!.id, userId)).toMatchObject({ status: "ready", error: null });
+
+  await jobs.start(2);
+  await until(async () => !existsSync(deleted!.upload));
+  const failed = await until(async () => {
+    const now = await assets.get(crashed!.id, userId);
+    return now.status === "failed" && now;
+  });
+  expect(failed.error).toMatch(/stopped too many times/);
+  // The file was not at fault, so it is still there for another try.
+  await jobs.retry(crashed!.job.id, userId);
+  await until(async () => (await assets.get(crashed!.id, userId)).status === "ready");
+  await quiet.close();
+}, 60_000);
+
+test("previews that take too long are not tried again, and the file still works", async () => {
+  const { ffmpeg, database } = server.services;
+  const run = ffmpeg.run.bind(ffmpeg);
+  const spy = vi
+    .spyOn(ffmpeg, "run")
+    .mockImplementation(async (args, options) =>
+      args.includes("libx264")
+        ? new Promise((_, fail) =>
+            setTimeout(() => fail(new FfmpegError("too slow", "timed-out")), 1500),
+          )
+        : run(args, options),
+    );
+  const asset = await ingest(await make("hard.mp4", "V", "-pix_fmt", "yuv420p"), "video/mp4");
+  spy.mockRestore();
+  expect(asset).toMatchObject({ status: "ready", error: null });
+  const [job] = await database.db
+    .select()
+    .from(jobTable)
+    .where(sql`${jobTable.payload}->>'assetId' = ${asset.id}`);
+  expect(job).toMatchObject({ status: "failed", attempts: 1 });
+  expect(job!.error).toMatch(/took too long/);
+}, 60_000);
+
+test("sound with a hole of hours is refused", async () => {
+  // Sound that stops for five hours, and sound that begins after five hours.
+  const pause = "sine=d=2:r=48000,asetpts='PTS+gte(T,1)*18000/TB'";
+  const holes = [
+    await make("pause.mkv", "V", "-f", "lavfi", "-i", pause),
+    await make("begin.mkv", "V", "-itsoffset", "18000", "A"),
+  ];
+  for (const path of holes) {
+    const asset = await ingest(path, "video/x-matroska");
+    expect(asset).toMatchObject({ status: "failed" });
+    expect(asset.error).toMatch(/stops for a very long time/);
+  }
+}, 60_000);
+
+test("a full disk does not blame the file", async () => {
+  const picture = ["-f", "lavfi", "-i", "testsrc2=d=1", "-f", "mjpeg", "/dev/full"];
+  const full = server.services.ffmpeg.run(picture);
+  await expect(full).rejects.toMatchObject({ reason: "disk-full" });
+}, 60_000);
+
+test("a machine without FFmpeg does not blame the file", async () => {
+  const broken = new Ffmpeg({ FFMPEG_PATH: "/nowhere/ffmpeg", FFPROBE_PATH: "/nowhere/ffprobe" });
+  const other = await testServer();
+  registerMediaJobs({ ...other.services, ffmpeg: broken });
+  const { assets, jobs, config } = other.services;
+  const { userId } = await other.signUp("cy");
+  const upload = join(config.DATA_DIR, "up");
+  copyFileSync(await make("fine.png", "V", "-frames:v", "1"), upload);
+  const shared = { ownerId: userId, status: "uploading", source: "upload" } as const;
+  const made = await assets.create({ ...shared, kind: "image", name: "a", mime: "image/png" });
+  await assets.ingest(made, upload);
+  await jobs.start(1);
+  const [job] = await until(async () => {
+    const rows = await other.services.database.db.select().from(jobTable);
+    return rows[0]?.error && rows;
+  });
+  expect(job).toMatchObject({ status: "queued", attempts: 1 });
+  expect((await assets.get(made.id, userId)).status).toBe("processing");
+  expect(existsSync(upload)).toBe(true);
+  await other.close();
+}, 60_000);
+
+test("FFmpeg stops at once when cancelled, or when it takes too long", async () => {
+  const { ffmpeg } = server.services;
+  const endless = ["-re", "-f", "lavfi", "-i", "testsrc", "-f", "null", "-"];
+  const controller = new AbortController();
+  let reported = 0;
+  const run = ffmpeg.run(endless, {
+    signal: controller.signal,
+    onProgress: (ms) => {
+      reported = ms;
+      controller.abort("cancelled");
+    },
+  });
+  await expect(run).rejects.toBe("cancelled");
+  expect(reported).toBeGreaterThan(0);
+  await expect(ffmpeg.run(endless, { timeoutMs: 300 })).rejects.toThrow(/stopped after/);
+});
+
+test("every input is limited to local files", () => {
+  const guarded = guardInputs([
+    "-ss",
+    "1",
+    "-i",
+    "a",
+    "-f",
+    "rawvideo",
+    "-i",
+    "pipe:0",
+    "-f",
+    "mp4",
+    "b",
+  ]);
+  expect(guarded.filter((a) => a === "file,pipe")).toHaveLength(2);
+  expect(guarded.filter((a) => a === "-format_whitelist")).toHaveLength(1);
+});
