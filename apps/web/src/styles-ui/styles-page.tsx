@@ -1,9 +1,8 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft } from "lucide-react";
 import { Link, useLocation } from "wouter";
+import { Page } from "../pages/page.tsx";
 import { Button } from "../ui/button.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
-import { IconButton } from "../ui/icon-button.tsx";
 import { toast } from "../ui/toast.tsx";
 import type { Values } from "./fields.ts";
 import { PRESETS } from "./presets.ts";
@@ -23,12 +22,9 @@ export function StylesPage() {
     onError: (error) => toast(error.message, { kind: "error" }),
   });
   return (
-    <main className="h-full overflow-y-auto bg-bg-1">
-      <div className="mx-auto flex max-w-220 flex-col gap-8 p-6">
+    <Page>
+      <div className="flex flex-col gap-8">
         <header className="flex items-center gap-2">
-          <IconButton label="All projects" onClick={() => go("/")}>
-            <ArrowLeft aria-hidden />
-          </IconButton>
           <h1 className="flex-1 font-semibold text-xl">Styles</h1>
           <Button
             look="primary"
@@ -96,6 +92,6 @@ export function StylesPage() {
           </ul>
         </section>
       </div>
-    </main>
+    </Page>
   );
 }

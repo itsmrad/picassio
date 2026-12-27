@@ -22,15 +22,15 @@ export function useLeave() {
     };
   }, [unsaved]);
 
-  const warn = () =>
+  const warn = (to = "/") =>
     toast("Your last changes are not saved yet. They will be lost if you leave.", {
       kind: "error",
-      action: { label: "Leave", run: () => go("/") },
+      action: { label: "Leave", run: () => go(to) },
     });
 
   useEffect(() => {
-    if (stuck) return holdHistory(warn);
+    if (stuck) return holdHistory(() => warn());
   }, [stuck]);
 
-  return () => (stuck ? warn() : go("/"));
+  return (to = "/") => (stuck ? warn(to) : go(to));
 }

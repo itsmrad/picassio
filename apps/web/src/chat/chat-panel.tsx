@@ -71,11 +71,12 @@ function Conversation({ chat }: { chat: ChatStore }) {
       retry: (turn) => retry(turn, latest.current.model),
       decide,
       undo,
-      async resend(turn, text) {
+      async resend(turn, text, onArrived) {
         const { edits, model } = latest.current;
         const standing = edits.get(turn.groupId)?.some((e) => !e.undone);
         if (standing && !(await undo(turn))) return false;
-        return send({ text, attachments: turn.attachments, mode: turn.mode, model });
+        const { attachments, mode } = turn;
+        return send({ text, attachments, mode, model }, onArrived);
       },
       openSettings: () => navigate("/settings"),
     };

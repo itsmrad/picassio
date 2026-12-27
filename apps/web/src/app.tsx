@@ -4,7 +4,9 @@ import { Redirect, Route, Switch } from "wouter";
 import { useUnsaved } from "./editor/unsaved.ts";
 import { auth } from "./lib/api.ts";
 import { createQueries } from "./lib/queries.ts";
+import { BinPage } from "./pages/bin.tsx";
 import { ProjectsPage } from "./pages/projects.tsx";
+import { SettingsPage } from "./pages/settings.tsx";
 import { SignInAgain, SignInPage } from "./pages/sign-in.tsx";
 import { StylePage } from "./styles-ui/style-page.tsx";
 import { StylesPage } from "./styles-ui/styles-page.tsx";
@@ -18,11 +20,14 @@ import { TooltipProvider } from "./ui/tooltip.tsx";
 const EditorPage = lazy(() => import("./pages/editor.tsx"));
 
 export function App() {
+  const [queries] = useState(createQueries);
   return (
     <TooltipProvider>
       <Boundary>
         <Suspense>
-          <Pages />
+          <QueryClientProvider client={queries}>
+            <Pages />
+          </QueryClientProvider>
         </Suspense>
       </Boundary>
       <Shortcuts />
@@ -73,6 +78,10 @@ function SignedIn() {
     <QueryClientProvider client={queries}>
       <Switch>
         <Route path="/" component={ProjectsPage} />
+        <Route path="/bin" component={BinPage} />
+        <Route path="/settings/:section?">
+          {({ section }) => <SettingsPage section={section} />}
+        </Route>
         <Route path="/project/:id">{({ id }) => <EditorPage key={id} projectId={id} />}</Route>
         <Route path="/styles" component={StylesPage} />
         <Route path="/styles/:id">{({ id }) => <StylePage key={id} id={id} />}</Route>

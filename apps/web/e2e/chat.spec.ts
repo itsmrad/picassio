@@ -155,6 +155,49 @@ test("a message is sent once when the reply to it is lost", async ({ page }) => 
   expect(await seconds(page)).toBe(22);
 });
 
+/** The server gets what is sent, and the page hears nothing back. */
+const cutOff = async (page: Page) => {
+  await page.route("**/api/events*", (route) => route.abort());
+  await page.reload();
+  await expect(turn(page, "done")).toHaveCount(1);
+  await page.route(SEND, async (route) => {
+    await route.fetch();
+    await route.abort();
+  });
+};
+
+test("after a cut connection and a reload, the same words are not sent twice", async ({ page }) => {
+  await say(page, "Answer briefly");
+  await expect(turn(page, "done")).toHaveCount(1);
+  await cutOff(page);
+  await say(page, "Remove the first two seconds");
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(message(page)).toHaveValue("Remove the first two seconds");
+  await page.unrouteAll();
+  await page.reload();
+  await expect(turn(page, "done")).toHaveCount(2);
+  await expect(message(page)).toHaveValue("");
+  await message(page).press("Enter");
+  expect(await asked(page)).toEqual(["Answer briefly", "Remove the first two seconds"]);
+});
+
+test("sending again closes its box when the message turns out to be sent", async ({ page }) => {
+  await say(page, "Answer briefly");
+  await expect(turn(page, "done")).toHaveCount(1);
+  await cutOff(page);
+  await page.getByRole("button", { name: "Edit and send again" }).click();
+  const field = page.getByRole("textbox", { name: "Edit your message" });
+  await field.fill("Remove the first two seconds");
+  await page.getByRole("button", { name: "Send again" }).click();
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(field).toHaveValue("Remove the first two seconds");
+  // The page tries the connection again by itself.
+  await page.unrouteAll();
+  await expect(turn(page, "done")).toHaveCount(2);
+  await expect(field).toHaveCount(0);
+  expect(await asked(page)).toEqual(["Answer briefly", "Remove the first two seconds"]);
+});
+
 test("a refused first message stays in the box, also after a reload", async ({ page }) => {
   await page.route(SEND, (route) => route.fulfill(refuse));
   await say(page, "Please polish the opening");
@@ -189,7 +232,8 @@ test("sending again stops when the edits cannot be undone or the message is refu
   const inTheWay = { code: "undo_blocked", message: "Later edits are in the way." };
   await page.route(undo, (route) => route.fulfill({ status: 409, json: { error: inTheWay } }));
   await again.click();
-  await expect(page.getByText("Later edits are in the way.", { exact: true })).toBeVisible();
+  const why = "Later edits are in the way. Undo those first.";
+  await expect(page.getByText(why, { exact: true })).toBeVisible();
   await expect(field).toHaveValue("Please polish the opening");
   expect(await asked(page)).toHaveLength(1);
   await page.unroute(undo);

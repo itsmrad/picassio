@@ -3,6 +3,7 @@ import { ArrowLeft } from "lucide-react";
 import { useState } from "react";
 import { useLocation } from "wouter";
 import { ApiError } from "../lib/api.ts";
+import { Page } from "../pages/page.tsx";
 import { Button } from "../ui/button.tsx";
 import { cx } from "../ui/cx.ts";
 import { Dialog } from "../ui/dialog.tsx";
@@ -70,8 +71,8 @@ function Profile({ style }: { style: Style }) {
   });
 
   return (
-    <main className="h-full overflow-y-auto bg-bg-1">
-      <div className="mx-auto flex max-w-220 flex-col gap-8 p-6">
+    <Page>
+      <div className="flex flex-col gap-8">
         <header className="flex items-center gap-2">
           <IconButton label="All styles" onClick={() => go("/styles")}>
             <ArrowLeft aria-hidden />
@@ -111,7 +112,7 @@ function Profile({ style }: { style: Style }) {
           </>
         }
       />
-    </main>
+    </Page>
   );
 }
 

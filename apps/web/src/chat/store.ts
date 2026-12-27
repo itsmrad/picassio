@@ -38,8 +38,11 @@ export interface ChatState {
   write(change: Partial<Draft>): void;
   /** Sends what is being written. It stays in the box until the server has it. */
   sendDraft(request: Request): Promise<boolean>;
-  /** False when the message could not be sent. Sending the same words again is safe. */
-  send(request: Request): Promise<boolean>;
+  /**
+   * False when the message could not be sent. Sending the same words again is safe. When only the
+   * reply was lost, `onArrived` is called once the chat shows the message.
+   */
+  send(request: Request, onArrived?: () => void): Promise<boolean>;
   sendNext(): Promise<void>;
   unqueue(id: string): Promise<void>;
   stop(turn: Turn): Promise<void>;
@@ -89,6 +92,31 @@ const drafts = {
   },
 };
 
+/** On its way, or sent without a reply: the server may have it already. */
+interface Unanswered extends NewTurn {
+  chatId: string | null;
+  fromDraft: boolean;
+  onArrived?(): void;
+}
+
+/** Their ids survive a reload, so the same words are not sent and paid for twice. */
+const unansweredIn = {
+  key: (projectId: string) => `picassio.chat.unanswered.${projectId}`,
+  read(projectId: string): Unanswered[] {
+    try {
+      return JSON.parse(sessionStorage.getItem(this.key(projectId)) ?? "[]");
+    } catch {
+      return [];
+    }
+  },
+  write(projectId: string, all: Unanswered[]) {
+    try {
+      if (all.length) sessionStorage.setItem(this.key(projectId), JSON.stringify(all));
+      else sessionStorage.removeItem(this.key(projectId));
+    } catch {}
+  },
+};
+
 /** One tab at a time. A page without a secure address has no locks: there the ids still help. */
 const alone = async <T>(name: string, run: () => Promise<T>): Promise<T> =>
   navigator.locks ? navigator.locks.request(name, run) : run();
@@ -98,8 +126,11 @@ export function createChat(remote: ChatRemote, projectId: string) {
     /** Whether `chatId` is decided. Until the list is here, null does not mean a new chat. */
     let chosen = false;
     let sending = false;
-    /** On its way, or sent without a reply: the server may have it already. */
-    let unsent: (NewTurn & { chatId: string | null; fromDraft: boolean }) | null = null;
+    let unanswered = unansweredIn.read(projectId);
+    const setUnanswered = (all: Unanswered[]) => {
+      unanswered = all;
+      unansweredIn.write(projectId, all);
+    };
 
     /** Runs a request and shows what went wrong. Lost connections can be tried again. */
     const attempt = async (run: () => Promise<unknown>, canRetry = true): Promise<boolean> => {
@@ -144,15 +175,19 @@ export function createChat(remote: ChatRemote, projectId: string) {
       });
     };
 
-    /** The server has it, whether or not its reply came through. */
+    const settle = (message: Unanswered) => {
+      setUnanswered(unanswered.filter((u) => u.id !== message.id));
+      if (message.fromDraft) clearDraft(message, message.chatId);
+      message.onArrived?.();
+    };
+
+    /** The server has them, whether or not its reply came through. */
     const arrived = () => {
-      const { messages, queue } = get();
+      const { chatId, messages, queue } = get();
       const has = (id: string) => messages.some((m) => m.sentId === id);
-      if (unsent && has(unsent.id)) {
-        if (unsent.fromDraft) clearDraft(unsent, unsent.chatId);
-        unsent = null;
-        set({ error: null });
-      }
+      const here = unanswered.filter((u) => u.chatId === chatId && has(u.id));
+      here.forEach(settle);
+      if (here.length) set({ error: null });
       if (queue.some((q) => has(q.id))) void changeQueue((all) => all.filter((q) => !has(q.id)));
     };
 
@@ -250,7 +285,8 @@ export function createChat(remote: ChatRemote, projectId: string) {
       if (!chatId) {
         const chat = await remote.create();
         chatId = chat.id;
-        if (unsent) unsent.chatId = chatId;
+        const started = chatId;
+        setUnanswered(unanswered.map((u) => (u.id === input.id ? { ...u, chatId: started } : u)));
         // What was written for a new chat belongs to this one now, also when sending fails.
         drafts.write(projectId, "");
         drafts.write(chatId, get().draft.text);
@@ -273,29 +309,27 @@ export function createChat(remote: ChatRemote, projectId: string) {
       }));
     };
 
-    const send = async (request: Request, fromDraft: boolean) => {
+    const send = async (request: Request, fromDraft: boolean, onArrived?: () => void) => {
       if (!chosen && !(await attempt(load, false))) return false;
       const { chatId } = get();
-      const again = unsent?.text === request.text && unsent.chatId === chatId;
-      const input = { ...request, id: again ? unsent!.id : newId("msg") };
+      const before = unanswered.find((u) => u.text === request.text && u.chatId === chatId);
+      const input = { ...request, id: before?.id ?? newId("msg") };
+      const others = unanswered.filter((u) => u !== before);
       if (isBusy(get()) || sending) {
+        setUnanswered(others);
         await changeQueue((queue) => [...queue, input]);
         if (fromDraft) clearDraft(input, chatId);
         return true;
       }
       sending = true;
-      unsent = { ...input, chatId, fromDraft };
-      let sent = await attempt(() => deliver(input), false);
+      setUnanswered([...others, { ...input, chatId, fromDraft, onArrived }]);
+      const sent = await attempt(() => deliver(input), false);
       sending = false;
-      if (unsent?.id !== input.id) {
-        // The reply was lost, but the message is in the chat.
-        if (!sent) set({ error: null });
-        sent = true;
-      } else if (sent) {
-        if (fromDraft) clearDraft(input, unsent.chatId);
-        unsent = null;
-      }
-      return sent;
+      const left = unanswered.find((u) => u.id === input.id);
+      if (sent && left) settle(left);
+      // The reply was lost, but the message is in the chat.
+      if (!sent && !left) set({ error: null });
+      return sent || !left;
     };
 
     return {
@@ -314,7 +348,7 @@ export function createChat(remote: ChatRemote, projectId: string) {
       },
       write,
       sendDraft: (request) => send(request, true),
-      send: (request) => send(request, false),
+      send: (request, onArrived) => send(request, false, onArrived),
       async sendNext() {
         const { chatId, queue } = get();
         const queued = () => (chatId && waiting.read(chatId)) || get().queue;
@@ -346,6 +380,7 @@ export function createChat(remote: ChatRemote, projectId: string) {
         if (!(await attempt(() => remote.remove(chatId)))) return;
         waiting.write(chatId, []);
         drafts.write(chatId, "");
+        setUnanswered(unanswered.filter((u) => u.chatId !== chatId));
         set((s) => ({ chats: s.chats.filter((c) => c.id !== chatId) }));
         if (get().chatId === chatId) await get().open(get().chats[0]?.id ?? null);
       },

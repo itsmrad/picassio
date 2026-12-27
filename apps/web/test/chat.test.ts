@@ -274,6 +274,57 @@ test("a message whose reply was lost leaves the box when the chat shows it", asy
   expect(chat.getState()).toMatchObject({ draft: { text: "" }, error: null });
 });
 
+test("a message whose reply was lost keeps its id over a reload", async () => {
+  memoryStorage();
+  const server = fakeServer();
+  const { send, messages } = server.remote;
+  server.remote.send = async (...input) => {
+    await send(...input);
+    throw offline();
+  };
+  const before = createChat(server.remote, "prj_1");
+  await settled();
+  before.getState().write({ text: "one" });
+  await before.getState().sendDraft(ask("one"));
+  before.getState().close();
+
+  // Sent again before the messages are here: still the same message.
+  server.remote.send = send;
+  server.remote.messages = () => new Promise(() => {});
+  const early = createChat(server.remote, "prj_1");
+  await settled();
+  expect(early.getState().draft.text).toBe("one");
+  await early.getState().sendDraft(ask("one"));
+  expect(server.asked()).toEqual(["one"]);
+  expect(early.getState().draft.text).toBe("");
+  early.getState().close();
+
+  server.remote.messages = messages;
+  const late = createChat(server.remote, "prj_1");
+  await settled();
+  server.finish();
+  // Sent and answered, so the same words are a new message now.
+  await late.getState().send(ask("one"));
+  expect(server.asked()).toEqual(["one", "one"]);
+});
+
+test("who sent a message hears that it arrived after its reply was lost", async () => {
+  const server = fakeServer();
+  const { send } = server.remote;
+  server.remote.send = async (...input) => {
+    await send(...input);
+    throw offline();
+  };
+  const chat = createChat(server.remote, "prj_1");
+  await settled();
+  const onArrived = vi.fn();
+  expect(await chat.getState().send(ask("one"), onArrived)).toBe(false);
+  expect(onArrived).not.toHaveBeenCalled();
+  server.connect();
+  await settled();
+  expect(onArrived).toHaveBeenCalledOnce();
+});
+
 test("a waiting message whose reply was lost is not sent again", async () => {
   memoryStorage();
   const server = fakeServer();
@@ -352,6 +403,14 @@ test("a message sent before the chats are listed goes to the newest chat", async
   expect(create).not.toHaveBeenCalled();
   expect(chat.getState()).toMatchObject({ chatId: "cht_1", draft: { text: "" } });
   expect(server.asked()).toEqual(["one"]);
+});
+
+test("an answer tried again is known by its own time", () => {
+  const question = message({ id: "q", role: "user" });
+  const answer = message({ id: "a", status: "done", costUsd: 0.002 });
+  expect(toTurns([question, answer])[0]!.retried).toBe(false);
+  const again = { ...answer, createdAt: "2026-12-27T20:01:00.000Z" };
+  expect(toTurns([question, again])[0]!.retried).toBe(true);
 });
 
 test("a turn that did not change stays the same object, so it is not drawn again", () => {

@@ -36,12 +36,12 @@ export interface EditorState {
   catchUp(revision?: number): Promise<void>;
   /** Saves waiting edits now, such as after signing in again. */
   retry(): void;
-  close(): void;
+  close(): Promise<unknown>;
 }
 
 export function createEditor(
-  project: { id: string; name: string; doc: ProjectDoc; revision: number },
-  remote: Remote = serverRemote(project.id),
+  project: { id: string; ownerId: string; name: string; doc: ProjectDoc; revision: number },
+  remote: Remote = serverRemote(project),
 ) {
   return createStore<EditorState>()((set, get) => {
     let dragging = false;
@@ -122,7 +122,8 @@ export function createEditor(
             return await sync.undo(groupId, !groupId && skip);
           } catch (error) {
             const { code, message } = error as { code?: string; message: string };
-            if (groupId || code !== "undo_blocked") throw error;
+            if (code !== "undo_blocked") throw error;
+            if (groupId) throw new Error(`${message} Undo those first.`);
             skip = true;
             throw new Error(`${message} Undo again to skip it.`);
           }
@@ -156,10 +157,9 @@ export function useEditorStore(): Editor {
 export const useEditor = <T>(select: (state: EditorState) => T): T =>
   useStore(useEditorStore(), select);
 
-function serverRemote(id: string): Remote {
+function serverRemote({ id, ownerId }: { id: string; ownerId: string }): Remote {
   const project = api.projects[":id"];
   const param = { id };
-  const owner = auth.$store.atoms.session?.get().data?.user.id;
   return {
     commit: async (json) => {
       const send = () => read(project.commits.$post({ param, json }));
@@ -171,7 +171,7 @@ function serverRemote(id: string): Remote {
         const session = await auth.getSession().catch(() => ({ data: null, error: true }));
         if (session.error) throw new ApiError(0, "offline", error.message);
         // The owner may have come back since the refusal, so only a second one counts.
-        if (session.data?.user.id === owner) return send();
+        if (session.data?.user.id === ownerId) return send();
         auth.$store.notify("$sessionSignal");
         throw new ApiError(401, "signed_out", "Sign in again to save this.");
       }
