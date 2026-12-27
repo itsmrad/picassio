@@ -1,5 +1,7 @@
 # Product
 
+This describes what we are building. [ROADMAP.md](ROADMAP.md) says what works today.
+
 Picassio is a studio for making videos by asking for them, and by hand. Both work on the same
 timeline, so nothing an AI does is hidden, final, or out of reach.
 

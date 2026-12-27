@@ -16,11 +16,12 @@ bun install
 npm run dev
 ```
 
-Open http://localhost:5173 and create an account. It lives in `./data` on your computer: no database,
-cloud account, or API key is needed to edit and export.
+Open http://localhost:5173. Everything is kept in `apps/server/data` on your computer: no database,
+cloud account, or key is needed. Picassio is being built in the open, so check
+[what works today](ROADMAP.md) first.
 
-To add AI, open Settings and save a key, or copy `.env.example` to `.env.local` and fill in what you
-have. [Which keys do what](CREDENTIALS_REQUIRED.md).
+To add AI, copy `.env.example` to `.env.local` and fill in what you have.
+[Which keys do what](CREDENTIALS_REQUIRED.md).
 
 ## Work on it
 

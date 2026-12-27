@@ -1,5 +1,7 @@
 # Decisions
 
+This describes what we are building. [ROADMAP.md](ROADMAP.md) says what works today.
+
 Each entry: what we chose, why, and what would change our mind.
 
 **One project document, changed only by operations.** Hand edits and agents would drift apart if each

@@ -6,12 +6,13 @@ What works is what is on `main` with a passing test. "In review" means built, no
 |---|---|
 | Projects, history, undo per change, live updates between tabs | Works |
 | Upload with resume, private storage, share links | Works |
-| Metered AI calls with a price before and a limit | Works |
+| Metered AI calls with a spending limit | Works |
 | Import: previews, waveforms, clear errors | In review |
 | Drawing frames, captions, sound mix | In review |
 | Runs of many AI tasks with budgets, resume, redo | In review |
 | API keys with scopes and limits | In review |
 | Pictures, video, voices, music from connected providers | In review |
+| Voice and transcription on your own computer, no key | Being built |
 | Timeline, preview, library, inspector, export screens | Being built |
 | Editing agent, MCP server, Claude Code and Codex | Being built |
 | Copying an editing style | Being built |
