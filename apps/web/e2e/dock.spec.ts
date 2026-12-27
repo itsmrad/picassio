@@ -174,7 +174,7 @@ test("a file from another project is in this one's lists as soon as it is used",
   expect(id).not.toBe(project.id);
   await page.goto(`/project/${id}`);
   await page.getByRole("tab", { name: "Library" }).click();
-  await expect(page.getByText("Nothing here yet.")).toBeVisible();
+  await expect(page.getByText("Nothing here yet")).toBeVisible();
 
   const from = async (name: string) => {
     await page.getByRole("combobox", { name: "Show media from" }).click();
