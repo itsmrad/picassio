@@ -1,6 +1,7 @@
 import { AssetKind } from "@picassio/core";
 import { Hono } from "hono";
 import { z } from "zod";
+import { requireScope } from "../access/scope.ts";
 import type { Services } from "../services.ts";
 import { STOCK_SOURCES } from "../stock/sources.ts";
 import type { AppEnv } from "./context.ts";
@@ -22,10 +23,10 @@ const Choice = z.object({
 
 export const stockRoutes = ({ projects, stock }: Services) =>
   new Hono<AppEnv>()
-    .get("/", valid("query", Search), async (c) =>
+    .get("/", requireScope("read", "filtered"), valid("query", Search), async (c) =>
       c.json(await stock.search(c.get("userId"), c.req.valid("query"))),
     )
-    .post("/", valid("json", Choice), async (c) => {
+    .post("/", requireScope("edit", { body: "projectId" }), valid("json", Choice), async (c) => {
       const choice = c.req.valid("json");
       if (choice.projectId) await projects.get(choice.projectId, c.get("userId"));
       return c.json(await stock.add(c.get("userId"), choice), 201);

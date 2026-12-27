@@ -19,8 +19,29 @@
     {
       "idx": 2,
       "version": "7",
-      "when": 1798402827891,
-      "tag": "0002_provider_keys",
+      "when": 1798402292840,
+      "tag": "0002_api_keys",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1798405033184,
+      "tag": "0003_runs",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1798405181009,
+      "tag": "0004_commit_id",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798408402621,
+      "tag": "0005_provider_keys",
       "breakpoints": true
     }
   ]

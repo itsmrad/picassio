@@ -386,14 +386,46 @@ async function patiently<T>(
   }
 }
 
+const NEVER_CONNECTED = /^(ECONNREFUSED|ENOTFOUND|EAI_AGAIN|UND_ERR_CONNECT_TIMEOUT)$/;
+
+/**
+ * False when the provider refused the call or never got it. A gateway that stopped waiting (504)
+ * did not refuse: the provider behind it may have done the work.
+ */
+export function mayBeCharged(error: unknown): boolean {
+  if (error instanceof AppError) return !wasFree(error);
+  for (let e = error, depth = 0; e instanceof Error && depth < 5; e = e.cause, depth++) {
+    if (APICallError.isInstance(e) && (e.statusCode ?? 0) >= 300) return e.statusCode === 504;
+    if ("code" in e && NEVER_CONNECTED.test(String(e.code))) return false;
+  }
+  return true;
+}
+
 function metered(
   info: LanguageModelInfo,
   provider: ProviderId,
   key: string,
   reserve: (params: CallOptions) => Promise<Reservation>,
 ): LanguageModelMiddleware {
+  /** Makes the call with money set aside. If it fails, that is given back or counted in full. */
+  const send = async <T>(params: CallOptions, call: () => PromiseLike<T>) => {
+    params.abortSignal?.throwIfAborted();
+    const reservation = await reserve(params);
+    let sent = false;
+    try {
+      await reservation.sent();
+      sent = true;
+      return { reservation, result: await call() };
+    } catch (error) {
+      const close = sent && mayBeCharged(error) ? reservation.writeOff() : reservation.release();
+      // If this cannot be written down, the money stays set aside and goes on counting.
+      await close.catch(() => {});
+      throw error;
+    }
+  };
+  // The same here, and the caller still gets the answer that was paid for.
   const settle = (reservation: Reservation, tokens: Tokens) =>
-    reservation.settle(tokenCost(info, tokens), { ...tokens });
+    reservation.settle(tokenCost(info, tokens), { ...tokens }).catch(() => {});
   return {
     specificationVersion: "v4",
     transformParams: async ({ params }) => ({
@@ -401,37 +433,33 @@ function metered(
       maxOutputTokens: params.maxOutputTokens ?? DEFAULT_MAX_OUTPUT,
     }),
     wrapGenerate: async ({ doGenerate, params }) => {
-      const reservation = await reserve(params);
-      try {
-        const result = await patiently(provider, key, params, doGenerate);
-        await settle(reservation, readUsage(result.usage));
-        return result;
-      } catch (error) {
-        // It may have written a whole answer that never arrived.
-        if (wasFree(error)) await reservation.release();
-        else await settle(reservation, unseen(params, params.maxOutputTokens));
-        throw error;
-      }
+      const call = () => patiently(provider, key, params, doGenerate);
+      const { reservation, result } = await send(params, call);
+      await settle(reservation, readUsage(result.usage));
+      return result;
     },
     wrapStream: async ({ doStream, params }) => {
-      const reservation = await reserve(params);
-      let result: Awaited<ReturnType<typeof doStream>>;
-      try {
-        result = await patiently(provider, key, params, doStream);
-      } catch (error) {
-        if (wasFree(error)) await reservation.release();
-        else await settle(reservation, unseen(params));
-        throw error;
-      }
+      const call = () => patiently(provider, key, params, doStream);
+      const { reservation, result } = await send(params, call);
       let usage: Usage | undefined;
-      let characters = 0;
+      let written = 0;
       // A stopped stream never reports its usage, but what was written so far is still charged.
       const finish = () =>
-        settle(reservation, usage ? readUsage(usage) : unseen(params, Math.ceil(characters / 3)));
+        settle(
+          reservation,
+          usage?.outputTokens.total !== undefined
+            ? readUsage(usage)
+            : {
+                input: estimateTokens(params),
+                cacheRead: 0,
+                cacheWrite: 0,
+                output: Math.ceil(written / 3),
+              },
+        );
       const meter: Transformer<StreamPart, StreamPart> & { cancel: () => Promise<void> } = {
         transform(part, controller) {
           if (part.type === "finish") usage = part.usage;
-          if ("delta" in part) characters += part.delta.length;
+          if ("delta" in part) written += Buffer.byteLength(part.delta);
           controller.enqueue(
             part.type === "error"
               ? { ...part, error: explainPart(provider, key, part.error) }
@@ -450,14 +478,6 @@ type StreamPart =
     ? T
     : never;
 
-/** Tokens of a call whose real numbers never arrived. */
-const unseen = (params: CallOptions, output = 0): Tokens => ({
-  input: estimateTokens(params),
-  cacheRead: 0,
-  cacheWrite: 0,
-  output,
-});
-
 const readUsage = ({ inputTokens, outputTokens }: Usage): Tokens => ({
   input: inputTokens.noCache ?? inputTokens.total ?? 0,
   cacheRead: inputTokens.cacheRead ?? 0,
@@ -465,7 +485,10 @@ const readUsage = ({ inputTokens, outputTokens }: Usage): Tokens => ({
   output: outputTokens.total ?? 0,
 });
 
-/** Errs on the high side: about three characters to a token, and 2000 tokens to an image. */
+/**
+ * Errs on the high side: three bytes to a token, and 2000 tokens to an image. Bytes, because a
+ * character of Hindi or Japanese is three of them and often a whole token.
+ */
 export function estimateTokens({ prompt, tools }: Pick<CallOptions, "prompt" | "tools">): number {
   let files = 0;
   const text = JSON.stringify([prompt, tools], (_, value) => {
@@ -475,5 +498,5 @@ export function estimateTokens({ prompt, tools }: Pick<CallOptions, "prompt" | "
     }
     return value;
   });
-  return Math.ceil(text.length / 3) + files * 2000 + 500;
+  return Math.ceil(Buffer.byteLength(text) / 3) + files * 2000 + 500;
 }

@@ -1,13 +1,25 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
 import { z } from "zod";
+
+/** What `scripts/install-ffmpeg` installed, or else whatever this system has. */
+const installed = (program: string) => {
+  const path = join(homedir(), ".cache/picassio/bin", program);
+  return existsSync(path) ? path : program;
+};
 
 const Env = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   PORT: z.coerce.number().int().default(8787),
   /** Public address of the app. Used for auth callbacks and links. */
   APP_URL: z.url().default("http://localhost:5173"),
+  /**
+   * Addresses or ranges of the proxies in front of this server, with commas between them. Only
+   * they are believed when they say who is calling. Empty: the caller is whoever connects.
+   */
+  TRUSTED_PROXY: z.string().default(""),
   /** Which parts this process runs. Split them when renders should not share a machine with the API. */
   ROLE: z.enum(["all", "web", "worker"]).default("all"),
   /** Empty: an embedded Postgres in DATA_DIR, for one process only. */
@@ -29,8 +41,8 @@ const Env = z.object({
   AUTH_SECRET: z.string().min(32).optional(),
   /** 32 bytes, base64. Encrypts the API keys users save. */
   ENCRYPTION_KEY: z
-    .base64()
-    .refine((value) => Buffer.from(value, "base64").length === 32, "must be 32 bytes, base64")
+    .string()
+    .refine((key) => Buffer.from(key, "base64").length === 32, "must be 32 bytes, base64")
     .optional(),
   /** Used when a user has not saved a key of their own. */
   ANTHROPIC_API_KEY: z.string().optional(),
@@ -52,8 +64,8 @@ const Env = z.object({
   PLATFORM_LIMIT_USD: z.coerce.number().min(0).default(5),
   GOOGLE_CLIENT_ID: z.string().optional(),
   GOOGLE_CLIENT_SECRET: z.string().optional(),
-  FFMPEG_PATH: z.string().default("ffmpeg"),
-  FFPROBE_PATH: z.string().default("ffprobe"),
+  FFMPEG_PATH: z.string().default(installed("ffmpeg")),
+  FFPROBE_PATH: z.string().default(installed("ffprobe")),
   WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(64).default(2),
   MAX_UPLOAD_BYTES: z.coerce
     .number()
@@ -74,6 +86,11 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): Config {
   const env = Env.parse(set);
   env.DATA_DIR = resolve(env.DATA_DIR);
   env.MODELS_DIR = resolve(env.MODELS_DIR ?? `${env.DATA_DIR}/models`);
+  if (env.ROLE !== "all" && !env.DATABASE_URL) {
+    throw new Error(
+      "ROLE=web and ROLE=worker need DATABASE_URL: embedded Postgres is for one process.",
+    );
+  }
   if (env.AUTH_SECRET && env.ENCRYPTION_KEY) return env as Config;
   if (env.NODE_ENV === "production") {
     throw new Error("AUTH_SECRET and ENCRYPTION_KEY must be set in production.");

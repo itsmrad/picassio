@@ -3,7 +3,6 @@ import { copyFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { usage } from "../src/db/schema.ts";
-import { ffmpeg } from "../src/ffmpeg.ts";
 import { openRecording } from "../src/speech/pcm.ts";
 import { testServer, until } from "./helpers.ts";
 
@@ -208,7 +207,7 @@ describe.runIf(LIVE_AI)("Free", { timeout: 300_000 }, () => {
     const { config, speech } = server.services;
     const plain = join(config.DATA_DIR, "plain");
     const format = ["-ac", "1", "-ar", "16000", "-f", "s16le", plain];
-    await ffmpeg(config.FFMPEG_PATH, ["-i", `${OUT}/english.wav`, ...format]);
+    await server.services.ffmpeg.run(["-i", `${OUT}/english.wav`, ...format]);
     const { words } = await speech.local!.listen("", await openRecording(plain, 16_000), {});
     expect(words.map((w) => w.text).join(" ")).toMatch(
       /^Good morning\. Today we cook a simple dal/i,

@@ -14,6 +14,7 @@ import {
   timestamp,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
+import type { Scope } from "../access/service.ts";
 
 const time = (name: string) => timestamp(name, { withTimezone: true });
 const createdAt = time("created_at").notNull().defaultNow();
@@ -127,6 +128,8 @@ export const revisions = pgTable(
     groupId: text("group_id"),
     /** Browser tab that made the change, so it can skip its own echo. */
     clientId: text("client_id"),
+    /** Chosen by the browser, so that an edit sent again after a lost answer is saved once. */
+    commitId: text("commit_id"),
     /** What was asked for. Kept for display; `effects` is what happened. */
     ops: jsonb("ops").$type<Op[]>().notNull(),
     effects: jsonb("effects").$type<Effect[]>().notNull(),
@@ -136,7 +139,10 @@ export const revisions = pgTable(
     targets: jsonb("targets").$type<number[]>(),
     createdAt,
   },
-  (t) => [primaryKey({ columns: [t.projectId, t.revision] })],
+  (t) => [
+    primaryKey({ columns: [t.projectId, t.revision] }),
+    uniqueIndex("revisions_commit").on(t.projectId, t.commitId),
+  ],
 );
 
 /** Full copies of a project at a point in time: named by the user, or taken before agent turns. */
@@ -156,6 +162,28 @@ export const versions = pgTable(
   (t) => [index("versions_project").on(t.projectId, t.createdAt)],
 );
 
+/** Lets a person's own programs use their account. The key itself is never stored. */
+export const apiKeys = pgTable(
+  "api_keys",
+  {
+    id: text("id").primaryKey(),
+    ownerId,
+    name: text("name").notNull(),
+    /** SHA-256. A plain hash is enough, because keys are 32 random bytes. */
+    hash: text("hash").notNull().unique(),
+    last4: text("last4").notNull(),
+    scopes: jsonb("scopes").$type<Scope[]>().notNull(),
+    /** Deleting the project deletes the key, which must never widen to all projects. */
+    projectId: text("project_id").references(() => projects.id, { onDelete: "cascade" }),
+    monthlyLimitUsd: numeric("monthly_limit_usd", { precision: 14, scale: 2, mode: "number" }),
+    expiresAt: time("expires_at"),
+    lastUsedAt: time("last_used_at"),
+    revokedAt: time("revoked_at"),
+    createdAt,
+  },
+  (t) => [index("api_keys_owner").on(t.ownerId, t.createdAt)],
+);
+
 // Media ---------------------------------------------------------------------------------------
 
 export type AssetStatus = "uploading" | "processing" | "ready" | "failed";
@@ -166,9 +194,9 @@ export interface AssetFiles {
   /** Small H.264 or AAC copy with frequent keyframes, for smooth scrubbing. */
   proxy?: string;
   thumb?: string;
-  /** Row of evenly spaced frames for the timeline. */
+  /** Row of evenly spaced frames for the timeline, see `stripLayout`. */
   strip?: string;
-  /** Waveform: one byte per bucket, see media/peaks. */
+  /** Waveform: one byte per bucket, see `PEAKS_PER_SECOND`. */
   peaks?: string;
 }
 export interface TranscriptWord {
@@ -245,6 +273,8 @@ export const jobs = pgTable(
     type: text("type").notNull(),
     ownerId,
     projectId: text("project_id").references(() => projects.id, { onDelete: "cascade" }),
+    /** API key that asked for it. Its limits apply while the job runs. */
+    keyId: text("key_id"),
     payload: jsonb("payload").$type<Record<string, unknown>>().notNull(),
     status: text("status").$type<JobStatus>().notNull().default("queued"),
     /** Higher runs first. */
@@ -273,6 +303,77 @@ export const jobs = pgTable(
   ],
 );
 
+/** `review` waits for the person. `paused` stopped at a spending limit. Both can continue. */
+export type RunStatus = "active" | "review" | "paused" | "succeeded" | "failed" | "cancelled";
+
+/** One request to make a video. Its work is split into `runTasks`. */
+export const runs = pgTable(
+  "runs",
+  {
+    id: text("id").primaryKey(),
+    ownerId,
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    status: text("status").$type<RunStatus>().notNull().default("active"),
+    /** Why it stopped, or what the person should do next. */
+    message: text("message"),
+    input: jsonb("input").$type<Record<string, unknown>>().notNull(),
+    /** Script and scenes. The person can edit it between tasks, so it is not a task's output. */
+    plan: jsonb("plan").$type<Record<string, unknown>>(),
+    budgetUsd: numeric("budget_usd", { precision: 14, scale: 8, mode: "number" }).notNull(),
+    maxParallel: integer("max_parallel").notNull(),
+    /** Asking twice with the same key returns the first run. */
+    idempotencyKey: text("idempotency_key"),
+    createdAt,
+    updatedAt,
+    finishedAt: time("finished_at"),
+  },
+  (t) => [
+    index("runs_project").on(t.projectId, t.createdAt),
+    uniqueIndex("runs_idempotency").on(t.ownerId, t.idempotencyKey),
+  ],
+);
+
+/** `refused`: there was no money for it while others were running, so it starts again alone. */
+export type RunTaskStatus = "pending" | "refused" | "started" | "succeeded" | "failed";
+
+/** A step of a run. While `started`, its job in `jobs` does the work, retries, and crash recovery. */
+export const runTasks = pgTable(
+  "run_tasks",
+  {
+    runId: text("run_id")
+      .notNull()
+      .references(() => runs.id, { onDelete: "cascade" }),
+    /** Names the step within its run, such as `scene:s07`. */
+    key: text("key").notNull(),
+    kind: text("kind").notNull(),
+    title: text("title").notNull(),
+    position: integer("position").notNull(),
+    /** Keys of the tasks that must succeed first. */
+    needs: jsonb("needs").$type<string[]>().notNull(),
+    /** The task that added this one. Doing that one again removes this one. */
+    spawnedBy: text("spawned_by"),
+    input: jsonb("input").$type<Record<string, unknown>>().notNull(),
+    status: text("status").$type<RunTaskStatus>().notNull().default("pending"),
+    output: jsonb("output").$type<Record<string, unknown>>(),
+    error: text("error"),
+    jobId: text("job_id"),
+    startedAt: time("started_at"),
+    finishedAt: time("finished_at"),
+  },
+  (t) => [
+    primaryKey({ columns: [t.runId, t.key] }),
+    index("run_tasks_job").on(t.jobId).where(sql`${t.status} = 'started'`),
+  ],
+);
+
+/**
+ * `reserved`: set aside, nothing sent yet. `sent`: the provider may charge from now on.
+ * `unknown`: cut off after sending, so the most it could cost is counted.
+ */
+export type UsageStatus = "reserved" | "sent" | "spent" | "unknown";
+
 /**
  * Money spent, or set aside, on AI providers. A call is written down with the most it can cost
  * before it is made, so that parallel calls cannot pass a limit together.
@@ -285,13 +386,17 @@ export const usage = pgTable(
     projectId: text("project_id").references(() => projects.id, { onDelete: "set null" }),
     /** Creative run, agent turn, or other unit with its own budget. */
     runId: text("run_id"),
+    /** The job that made the call. */
+    jobId: text("job_id"),
+    /** API key that spent it. */
+    keyId: text("key_id"),
     provider: text("provider").notNull(),
     model: text("model").notNull(),
     /** What it was for, such as "chat" or "scene". */
     purpose: text("purpose").notNull(),
     /** Whose key paid: the user's own, or the one this server was set up with. */
     paidBy: text("paid_by").$type<"user" | "platform">().notNull(),
-    status: text("status").$type<"reserved" | "spent">().notNull(),
+    status: text("status").$type<UsageStatus>().notNull(),
     costUsd: numeric("cost_usd", { precision: 14, scale: 8, mode: "number" }).notNull(),
     /** Tokens, seconds, characters, or whatever the provider charges for. */
     units: jsonb("units").$type<Record<string, number>>().notNull().default({}),
@@ -301,6 +406,8 @@ export const usage = pgTable(
   (t) => [
     index("usage_owner").on(t.ownerId, t.createdAt),
     index("usage_run").on(t.runId),
+    index("usage_open").on(t.jobId).where(sql`${t.status} in ('reserved', 'sent')`),
+    index("usage_key").on(t.keyId, t.createdAt),
     index("usage_platform").on(t.provider).where(sql`${t.paidBy} = 'platform'`),
   ],
 );

@@ -1,5 +1,7 @@
-import { streamText } from "ai";
-import { afterAll, beforeAll, expect, test } from "vitest";
+import { APICallError, generateText, streamText } from "ai";
+import { eq } from "drizzle-orm";
+import { afterAll, beforeAll, expect, test, vi } from "vitest";
+import { estimateTokens, mayBeCharged } from "../src/ai/ai.ts";
 import { usage } from "../src/db/schema.ts";
 import { testServer } from "./helpers.ts";
 
@@ -37,12 +39,181 @@ test("this server's keys stop at their limit, but users' own keys do not", async
   await paid("user");
 });
 
+test("knows which failed calls may still be charged", () => {
+  const refused = (statusCode?: number, cause?: unknown) =>
+    new APICallError({ message: "no", url: "", requestBodyValues: {}, statusCode, cause });
+  expect(mayBeCharged(refused(429))).toBe(false);
+  expect(mayBeCharged(refused(529))).toBe(false);
+  const offline = Object.assign(new Error("offline"), { code: "ECONNREFUSED" });
+  expect(mayBeCharged(refused(undefined, new TypeError("fetch failed", { cause: offline })))).toBe(
+    false,
+  );
+  expect(mayBeCharged(refused(200))).toBe(true);
+  // A gateway stopped waiting, but the provider may have finished the work.
+  expect(mayBeCharged(refused(504))).toBe(true);
+  expect(mayBeCharged(new DOMException("stopped", "AbortError"))).toBe(true);
+  expect(mayBeCharged("cancelled")).toBe(true);
+});
+
 test("a model without a key explains what to do", async () => {
   const model = server.services.ai.model(
     { ownerId, purpose: "test" },
     "anthropic/claude-haiku-5-5",
   );
   await expect(model).rejects.toMatchObject({ code: "no_key" });
+});
+
+test("money counts until its call is settled or known to be unsent, however old it is", async () => {
+  const { spending, database } = server.services;
+  const context = { ownerId, purpose: "test", runId: "run_old", runLimitUsd: 1 };
+  const reserve = () => spending.reserve(context, { ...call, paidBy: "user" });
+  const { id } = await reserve();
+  const createdAt = new Date(Date.now() - 24 * 3600_000);
+  await database.db.update(usage).set({ createdAt }).where(eq(usage.id, id));
+  await expect(reserve()).rejects.toMatchObject({ code: "run_limit" });
+  // Another process can pick it up by its id.
+  await spending.resume(id).settle(0.5, {});
+  expect(await spending.runTotal("run_old")).toBe(0.5);
+  const [row] = await database.db.select().from(usage).where(eq(usage.id, id));
+  expect(row!.durationMs).toBeGreaterThan(23 * 3600_000);
+});
+
+/** Calls a model whose provider answers with `reply`, and returns what was written down. */
+async function metered(
+  runId: string,
+  reply: (signal?: AbortSignal | null) => Response | Promise<Response>,
+  run: (model: Awaited<ReturnType<typeof server.services.ai.model>>) => Promise<unknown>,
+) {
+  const { config, ai, database } = server.services;
+  const fetch = vi
+    .spyOn(globalThis, "fetch")
+    .mockImplementation(async (_, init) => reply(init?.signal));
+  config.ANTHROPIC_API_KEY = "test";
+  try {
+    const context = { ownerId, purpose: "test", runId };
+    await run(await ai.model(context, "anthropic/claude-opus-5-6")).catch(() => {});
+  } finally {
+    config.ANTHROPIC_API_KEY = undefined;
+    fetch.mockRestore();
+  }
+  return database.db.select().from(usage).where(eq(usage.runId, runId));
+}
+const ask = { prompt: "Hello", maxRetries: 0 };
+const answer = () =>
+  Response.json({
+    type: "message",
+    id: "msg",
+    model: "claude-opus-5-6",
+    role: "assistant",
+    content: [{ type: "text", text: "Hello" }],
+    stop_reason: "end_turn",
+    stop_sequence: null,
+    usage: { input_tokens: 10, output_tokens: 1000 },
+  });
+
+test("an answer that was paid for is returned and counted when it cannot be written down", async () => {
+  const { db } = server.services.database;
+  let text = "";
+  const rows = await metered("run_unsettled", answer, async (model) => {
+    const update = db.update.bind(db);
+    // The first writes down that the call is being sent, the second what it cost.
+    vi.spyOn(db, "update")
+      .mockImplementationOnce(update)
+      .mockImplementationOnce(() => {
+        const failed = Promise.reject(new Error("The database is away."));
+        return { set: () => ({ where: () => failed }) } as never;
+      });
+    text = (await generateText({ ...ask, model })).text;
+  });
+  expect(text).toBe("Hello");
+  expect(rows).toHaveLength(1);
+  expect(rows[0]!.costUsd).toBeGreaterThan(0.02);
+});
+
+test("a call that was stopped is charged, a refused one is not", async () => {
+  const stop = new AbortController();
+  const stopped = await metered(
+    "run_stopped",
+    (signal) =>
+      new Promise((_, reject) => {
+        signal!.addEventListener("abort", () => reject(signal!.reason));
+        setTimeout(() => stop.abort(), 20);
+      }),
+    (model) => generateText({ ...ask, model, abortSignal: stop.signal }),
+  );
+  expect(stopped).toMatchObject([{ status: "unknown" }]);
+  expect(stopped[0]!.costUsd).toBeGreaterThan(0.02);
+  const refused = await metered(
+    "run_refused",
+    () => Response.json({ type: "error", error: { type: "x", message: "No" } }, { status: 400 }),
+    (model) => generateText({ ...ask, model }),
+  );
+  expect(refused).toEqual([]);
+});
+
+test("a call that may have been answered counts in full, one that never left is free", async () => {
+  const lost = (code: string) => () =>
+    Promise.reject(
+      new TypeError("fetch failed", { cause: Object.assign(new Error(code), { code }) }),
+    );
+  const gateway = () => new Response("Gateway Timeout", { status: 504 });
+  const replies = {
+    reset: lost("ECONNRESET"),
+    headers: lost("UND_ERR_HEADERS_TIMEOUT"),
+    gateway,
+  };
+  for (const [name, reply] of Object.entries(replies)) {
+    const whole = await metered(`run_${name}`, reply, (model) => generateText({ ...ask, model }));
+    const stream = await metered(`run_${name}_stream`, reply, async (model) =>
+      streamText({ ...ask, model, onError: () => {} }).consumeStream(),
+    );
+    for (const [row] of [whole, stream]) {
+      expect([name, row?.status]).toEqual([name, "unknown"]);
+      // The 16,000 tokens an answer may have.
+      expect(row!.costUsd).toBeGreaterThan(0.3);
+    }
+  }
+  const never = await metered("run_never", lost("ECONNREFUSED"), (model) =>
+    generateText({ ...ask, model }),
+  );
+  expect(never).toEqual([]);
+});
+
+test("a stream that ends too early is charged for what it wrote", async () => {
+  const parts = [
+    {
+      type: "message_start",
+      message: {
+        id: "msg",
+        type: "message",
+        role: "assistant",
+        model: "claude-opus-5-6",
+        content: [],
+        stop_reason: null,
+        stop_sequence: null,
+        usage: { input_tokens: 10, output_tokens: 1 },
+      },
+    },
+    { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+    {
+      type: "content_block_delta",
+      index: 0,
+      delta: { type: "text_delta", text: "word ".repeat(300) },
+    },
+  ];
+  const body = parts.map((p) => `event: ${p.type}\ndata: ${JSON.stringify(p)}\n\n`).join("");
+  const [row] = await metered(
+    "run_cut",
+    () => new Response(body, { headers: { "content-type": "text/event-stream" } }),
+    async (model) => streamText({ ...ask, model, onError: () => {} }).consumeStream(),
+  );
+  expect(row).toMatchObject({ status: "spent", units: { output: 500 } });
+});
+
+test("counts scripts whose characters are whole tokens", () => {
+  const text = "字".repeat(9000);
+  const prompt = [{ role: "user" as const, content: [{ type: "text" as const, text }] }];
+  expect(estimateTokens({ prompt })).toBeGreaterThanOrEqual(9000);
 });
 
 // Costs a fraction of a cent. Runs only with a real key.
