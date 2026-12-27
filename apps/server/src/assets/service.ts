@@ -223,6 +223,8 @@ export class Assets {
   /** Hides the asset. Files stay, because projects and older versions may still use them. */
   async remove(assetId: string, ownerId: string) {
     const asset = await this.get(assetId, ownerId);
+    // No project can use a reference, so nothing needs its files.
+    if (asset.source === "reference") return this.discardReference(asset);
     if (asset.status === "uploading") await rm(this.uploadPath(asset.id), { force: true });
     await this.update(assetId, { deletedAt: new Date() });
   }

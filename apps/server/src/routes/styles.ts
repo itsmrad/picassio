@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { z } from "zod";
+import { requireScope } from "../access/scope.ts";
 import type { Services } from "../services.ts";
 import { FIELD_KEYS, FIELDS } from "../style/fields.ts";
 import { type Example, effective, type Style } from "../style/service.ts";
@@ -24,12 +25,12 @@ const showExample = ({ analysis, ownerId, fileHash, ...example }: Example) => ({
 
 export const styleRoutes = ({ styles }: Services) =>
   new Hono<AppEnv>()
-    .get("/", async (c) => c.json(await styles.list(c.get("userId"))))
-    .get("/fields", (c) => c.json(FIELD_LIST))
-    .post("/", valid("json", z.object({ name: Name })), async (c) =>
+    .get("/", requireScope("read"), async (c) => c.json(await styles.list(c.get("userId"))))
+    .get("/fields", requireScope("read"), (c) => c.json(FIELD_LIST))
+    .post("/", requireScope("edit"), valid("json", z.object({ name: Name })), async (c) =>
       c.json(showStyle(await styles.create(c.get("userId"), c.req.valid("json").name)), 201),
     )
-    .get("/:id", async (c) => {
+    .get("/:id", requireScope("read"), async (c) => {
       const [id, userId] = [c.req.param("id"), c.get("userId")];
       const style = await styles.get(id, userId);
       const examples = await styles.examples(id, userId);
@@ -37,6 +38,7 @@ export const styleRoutes = ({ styles }: Services) =>
     })
     .patch(
       "/:id",
+      requireScope("edit"),
       valid(
         "json",
         z.object({
@@ -54,12 +56,14 @@ export const styleRoutes = ({ styles }: Services) =>
         return c.json(showStyle(await styles.update(id, userId, change)));
       },
     )
-    .delete("/:id", async (c) => {
+    .delete("/:id", requireScope("edit"), async (c) => {
       await styles.remove(c.req.param("id"), c.get("userId"));
       return c.json({ ok: true });
     })
     .post(
       "/:id/examples",
+      // Watching a video is paid work.
+      requireScope("generate"),
       valid(
         "json",
         z.union([
@@ -73,12 +77,12 @@ export const styleRoutes = ({ styles }: Services) =>
         return c.json(showExample(example), 202);
       },
     )
-    .get("/:id/examples/:exampleId", async (c) => {
+    .get("/:id/examples/:exampleId", requireScope("read"), async (c) => {
       const { id, exampleId } = c.req.param();
       const example = await styles.example(id, exampleId, c.get("userId"));
       return c.json({ ...showExample(example), analysis: example.analysis });
     })
-    .delete("/:id/examples/:exampleId", async (c) => {
+    .delete("/:id/examples/:exampleId", requireScope("edit"), async (c) => {
       const { id, exampleId } = c.req.param();
       await styles.removeExample(id, exampleId, c.get("userId"));
       return c.json({ ok: true });
