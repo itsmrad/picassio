@@ -117,6 +117,43 @@ describe("reframe", () => {
     expect(clip.type === "video" && clip.transform.keyframes.x!.length).toBeLessThan(15);
   });
 
+  it("keeps a dancer in view who shows their face only now and then", () => {
+    const dance = (t: number) => 0.5 + 0.3 * Math.sin(t / 2500);
+    const look = lookOf(20_000, (t) => (t % 3000 < 500 ? [{ x: dance(t), h: 0.06 }] : []));
+    look.sights.forEach((sight, i) => {
+      if (sight.faces.length || i % 4) return;
+      const size = { y: 0.6, w: 0.15, h: 0.6, score: 0.9 };
+      sight.things = [{ ...size, x: dance(sight.atMs), person: true, animal: false }];
+    });
+    const doc = reframe(project(20_000), look);
+    for (let t = 0; t < 19_500; t += 250) {
+      expect(Math.abs(shownAt(doc, t) - dance(t)), `at ${t} ms`).toBeLessThan(0.1);
+    }
+  });
+
+  it("follows a dog past parked cars, once its owner has left", () => {
+    const dog = (t: number) => 0.3 + (0.4 * (t - 4000)) / 8000;
+    const look = lookOf(12_000, (t) => (t < 4000 ? [{ x: 0.7, h: 0.2 }] : []));
+    look.sights.forEach((sight, i) => {
+      if (sight.faces.length || i % 4) return;
+      const car = { x: 0.2, y: 0.5, w: 0.5, h: 0.6, score: 0.9, person: false, animal: false };
+      const size = { y: 0.8, w: 0.2, h: 0.2, score: 0.8, person: false, animal: true };
+      sight.things = [car, { ...size, x: dog(sight.atMs) }];
+    });
+    const doc = reframe(project(12_000), look);
+    expect(shownAt(doc, 1000)).toBeCloseTo(0.7, 1);
+    for (let t = 5000; t < 11_500; t += 250) {
+      expect(Math.abs(shownAt(doc, t) - dog(t)), `at ${t} ms`).toBeLessThan(0.1);
+    }
+  });
+
+  it("does not take someone for background because a closer person comes later", () => {
+    const look = lookOf(8000, (t) => (t < 4000 ? [{ x: 0.3, h: 0.08 }] : [{ x: 0.7, h: 0.4 }]));
+    const doc = reframe(project(8000), look);
+    expect(shownAt(doc, 2000)).toBeCloseTo(0.3, 1);
+    expect(shownAt(doc, 6000)).toBeCloseTo(0.7, 1);
+  });
+
   it("jumps on a cut instead of gliding, also in a trimmed clip at double speed", () => {
     const look = lookOf(20_000, (t) => [{ x: t < 10_040 ? 0.25 : 0.75 }], [10_040]);
     const doc = reframe(project(6000, { inMs: 4000, speed: 2 }), look);

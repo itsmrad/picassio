@@ -1,5 +1,5 @@
-import type { Box } from "./detect.ts";
-import type { Look, Sight } from "./look.ts";
+import type { Box, Thing } from "./detect.ts";
+import { type Look, SIGHTS_PER_SECOND, type Sight } from "./look.ts";
 
 /** Decides where a smaller frame looks inside a video. Pure: the same look gives the same plan. */
 
@@ -29,8 +29,12 @@ export interface Pair {
 interface Point extends Box {
   atMs: number;
   talk: number;
+  /** How far it can get before it is seen again. */
+  reach: number;
+  /** Seen as a whole, not as a face. */
+  whole: boolean;
 }
-/** One face or thing, followed through a shot. */
+/** One person, animal, or thing, followed through a shot. */
 type Track = Point[];
 interface Shot {
   startMs: number;
@@ -87,7 +91,7 @@ export function findPairs(
 ): Pair[] {
   const window = windowSize(source, frame);
   return shots(look, range).flatMap((shot) => {
-    const tracks = mainTracks(shot).filter((t) => t.length >= shot.sights.length * 0.6);
+    const tracks = peopleIn(shot).filter((t) => lasts(t) >= (shot.endMs - shot.startMs) * 0.6);
     if (tracks.length !== 2 || fitTogether(tracks, window)) return [];
     const [a, b] = tracks.map(typical).sort((p, q) => p.x - q.x) as [Box, Box];
     return [{ startMs: shot.startMs, endMs: shot.endMs, people: [a, b] as [Box, Box] }];
@@ -116,8 +120,8 @@ function followAll(sights: Sight[], pick: (sight: Sight) => Point[]): Track[] {
       const near = tracks
         .filter((t) => {
           const last = t.at(-1)!;
-          const reach = 0.7 * Math.max(last.w, point.w);
-          return !taken.has(t) && sight.atMs - last.atMs <= 1000 && gap(last, point) < reach;
+          const reach = Math.max(last.reach, point.reach);
+          return !taken.has(t) && sight.atMs - last.atMs <= 1500 && gap(last, point) < reach;
         })
         .sort((a, b) => gap(a.at(-1)!, point) - gap(b.at(-1)!, point))[0];
       if (near) near.push(point);
@@ -129,27 +133,52 @@ function followAll(sights: Sight[], pick: (sight: Sight) => Point[]): Track[] {
 }
 const gap = (a: Box, b: Box) => Math.hypot(a.x - b.x, a.y - b.y);
 
-/** The people a shot is about, or, without any, its largest thing. */
-function mainTracks(shot: Shot): Track[] {
-  const { sights } = shot;
-  const lasting = (tracks: Track[]) =>
-    tracks.filter((t) => t.at(-1)!.atMs - t[0]!.atMs >= 400 || sights.length < 5);
-  const faces = lasting(followAll(sights, (s) => s.faces.map((f) => ({ ...f, atMs: s.atMs }))));
-  if (isPlain(shot) && !faces.length) return [];
-  if (faces.length) {
-    const tallest = Math.max(...faces.map((t) => typical(t).h));
-    return faces.filter((t) => typical(t).h > tallest * 0.45);
-  }
-  const things = (person: boolean) =>
-    lasting(
-      followAll(sights, (s) =>
-        s.things.filter((t) => t.person === person).map((t) => ({ ...t, atMs: s.atMs, talk: 0 })),
-      ),
-    );
-  const people = things(true);
-  const found = people.length ? people : things(false);
-  const area = (t: Track) => typical(t).w * typical(t).h * t.length;
-  return found.sort((a, b) => area(b) - area(a)).slice(0, 1);
+const lasts = (track: Track) => track.at(-1)!.atMs - track[0]!.atMs;
+const lasting = (tracks: Track[], { sights }: Shot) =>
+  tracks.filter((t) => lasts(t) >= 400 || sights.length < 5);
+
+const whole = (thing: Thing, atMs: number): Point => ({
+  ...thing,
+  atMs,
+  talk: 0,
+  reach: 0.7 * thing.w,
+  whole: true,
+});
+/** Where the face of someone turned away would be, so that they stay one person. */
+const headOf = (body: Point): Point => ({
+  ...body,
+  y: body.y - body.h * 0.4,
+  w: body.w * 0.4,
+  h: body.h * 0.15,
+});
+
+/** The people a shot is about, without those far in the background. */
+function peopleIn(shot: Shot): Track[] {
+  const seen = followAll(shot.sights, ({ atMs, faces, things }) => [
+    ...faces.map((f) => ({ ...f, atMs, reach: 0.7 * f.w, whole: false })),
+    ...things.filter((t) => t.person).map((t) => headOf(whole(t, atMs))),
+  ]);
+  const people = lasting(seen, shot);
+  // A person on a title card is part of the drawing, unless it has a real face.
+  if (isPlain(shot) && !people.some((t) => t.some((p) => !p.whole))) return [];
+  const height = new Map(people.map((t) => [t, typical(t).h]));
+  const meet = (a: Track, b: Track) => a[0]!.atMs <= b.at(-1)!.atMs && b[0]!.atMs <= a.at(-1)!.atMs;
+  return people.filter((t) =>
+    people.every((other) => !meet(t, other) || height.get(t)! > height.get(other)! * 0.45),
+  );
+}
+
+/** The animal a shot is about, or, without any, its largest thing. */
+function otherIn(shot: Shot): Track[] {
+  if (isPlain(shot)) return [];
+  const largest = (animal: boolean) => {
+    const pick = ({ atMs, things }: Sight) =>
+      things.filter((t) => !t.person && t.animal === animal).map((t) => whole(t, atMs));
+    const area = (t: Track) => typical(t).w * typical(t).h * t.length;
+    return lasting(followAll(shot.sights, pick), shot).sort((a, b) => area(b) - area(a));
+  };
+  const animals = largest(true);
+  return (animals.length ? animals : largest(false)).slice(0, 1);
 }
 
 const median = (values: number[]) =>
@@ -170,15 +199,21 @@ function fitTogether(tracks: Track[], window: { w: number; h: number }) {
 
 /** Who is shown when. People who fit in the frame are shown together, others by who speaks. */
 function turns(shot: Shot, window: { w: number; h: number }) {
-  const tracks = mainTracks(shot);
+  const people = peopleIn(shot);
   const { startMs } = shot;
+  const throughout = people.filter((t) => lasts(t) >= (shot.endMs - startMs) / 2);
+  if (throughout.length > 1 && fitTogether(people, window)) {
+    return [{ startMs, track: together(people) }];
+  }
+  const tracks = [...people, ...otherIn(shot)];
   if (tracks.length < 2) return [{ startMs, track: tracks[0] ?? [] }];
-  if (fitTogether(tracks, window)) return [{ startMs, track: together(tracks) }];
 
   const speech = (track: Track, atMs: number) => {
     const near = track.filter((p) => Math.abs(p.atMs - atMs) <= 1000);
     const present = near.some((p) => Math.abs(p.atMs - atMs) <= 500);
-    return present ? near.reduce((sum, p) => sum + p.talk, 0) / near.length : -1;
+    // Even a silent person comes before an animal or a thing.
+    const base = people.includes(track) ? 0.001 : 0;
+    return present ? base + near.reduce((sum, p) => sum + p.talk, 0) / near.length : -1;
   };
   const result: { startMs: number; track: Track }[] = [];
   let since: number | null = null;
@@ -230,12 +265,14 @@ function together(tracks: Track[]): Track {
 function follow(track: Track, window: { w: number; h: number }): Omit<Move, "jump">[] {
   if (!track.length) return [];
   const { h, w } = typical(track);
-  const closer = h < 0.5 * window.h ? (SMALL_FACE * window.h) / h : 1;
+  // Someone seen mostly from head to toe, such as a dancer, is shown that way.
+  const wide = track.filter((p) => p.whole).length > track.length / 2;
+  const closer = !wide && h < 0.5 * window.h ? (SMALL_FACE * window.h) / h : 1;
   const zoom = Math.min(CLOSEST, Math.max(1, Math.min(closer, (0.9 * window.w) / w)));
   const shown = { w: window.w / zoom, h: window.h / zoom };
   const keep = (value: number, size: number) => Math.min(1 - size / 2, Math.max(size / 2, value));
   // Eyes sit a little above the middle.
-  const aim = track.map((p) => ({
+  const aim = evenly(track).map((p) => ({
     atMs: p.atMs,
     x: keep(p.x, shown.w),
     y: keep(p.y + shown.h * 0.1, shown.h),
@@ -250,6 +287,20 @@ function follow(track: Track, window: { w: number; h: number }): Omit<Move, "jum
   );
   const path = aim.map((p, i) => ({ atMs: p.atMs, x: x[i]!, y: y[i]!, zoom }));
   return simplify(path, 0.012 * Math.min(1, shown.w * 2));
+}
+
+/** Fills in the moments between sightings, which come less often for things than for faces. */
+function evenly(track: Track): { atMs: number; x: number; y: number }[] {
+  const every = 1000 / SIGHTS_PER_SECOND;
+  return track.flatMap((p, i) => {
+    const next = track[i + 1];
+    const steps = next ? Math.max(1, Math.round((next.atMs - p.atMs) / every)) : 1;
+    return Array.from({ length: steps }, (_, n) => ({
+      atMs: next ? p.atMs + ((next.atMs - p.atMs) * n) / steps : p.atMs,
+      x: p.x + ((next?.x ?? p.x) - p.x) * (n / steps),
+      y: p.y + ((next?.y ?? p.y) - p.y) * (n / steps),
+    }));
+  });
 }
 
 /** Ignores movement within `slack`, and smooths the rest over about a second. */

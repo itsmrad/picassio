@@ -29,7 +29,7 @@ const EVERY_MS = 1000 / SIGHTS_PER_SECOND;
 const THINGS_EVERY = SIGHTS_PER_SECOND / 2;
 const PART_MS = 60_000;
 /** Raise this when the results of `lookAt` change, so that stored ones are made again. */
-const VERSION = 1;
+const VERSION = 2;
 
 /**
  * Finds faces and other subjects in part of a video. Works in stored parts of a minute, so asking
@@ -121,6 +121,7 @@ export async function examine(
                 : (await findThings(models, picture)).map((t) => ({
                     ...tidy(t),
                     person: t.person,
+                    animal: t.animal,
                   })),
             ...(!faces.length && isPlain(picture) && { plain: true }),
           });

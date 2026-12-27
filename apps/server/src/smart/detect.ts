@@ -22,6 +22,7 @@ export interface Face extends Box {
 }
 export interface Thing extends Box {
   person: boolean;
+  animal: boolean;
 }
 
 const FACE_INPUT = 640;
@@ -81,6 +82,8 @@ export async function findThings(models: Models, picture: Picture): Promise<Thin
       things.push({
         score,
         person: kind === 0,
+        // Bird, cat, dog, and so on, up to giraffe.
+        animal: kind >= 14 && kind <= 23,
         x: ((output[at]! + (i % cells)) * stride) / scale / picture.width,
         y: ((output[at + 1]! + Math.floor(i / cells)) * stride) / scale / picture.height,
         w: (Math.exp(output[at + 2]!) * stride) / scale / picture.width,
