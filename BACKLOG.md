@@ -23,6 +23,7 @@ An item leaves this list when it is on `main` with a passing test. What works to
 | Teams, roles, comments on a moment | Editing with others | Access kinds, live updates | L |
 | Post to social networks | Saves the last manual step | Export, each network's sign-in | L |
 | Files to exchange with other editors | People finish work elsewhere | `ProjectDoc` | M |
+| A free voice without a key | The best small one needs GPL code, so it must be a separate add-on | Voice providers | M |
 | Hardware video encoding | Faster exports where the machine has it | FFmpeg options | S |
 
 ## Later

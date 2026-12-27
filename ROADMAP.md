@@ -12,7 +12,7 @@ What works is what is on `main` with a passing test. "In review" means built, no
 | Runs of many AI tasks with budgets, resume, redo | In review |
 | API keys with scopes and limits | In review |
 | Pictures, video, voices, music from connected providers | In review |
-| Voice and transcription on your own computer, no key | Being built |
+| Transcription on your own computer, no key | Being built |
 | Editing agent | In review |
 | Timeline, preview, library, inspector, export screens | Being built |
 | MCP server, Claude Code and Codex | Being built |
