@@ -97,7 +97,7 @@ async function exported(projectId: string, settings: Record<string, unknown>) {
   expect(job.status, job.error).toBe("succeeded");
   const asset = await server.services.assets.get(job.result.assetId, ana.userId);
   const path = join(server.services.config.DATA_DIR, "files", asset.files.original!);
-  return { asset, path, info: await server.services.ffmpeg.probe(path) };
+  return { jobId: job.id, asset, path, info: await server.services.ffmpeg.probe(path) };
 }
 
 /** Reads the number on every frame. */
@@ -195,6 +195,12 @@ test("drawn frames are the same frames, at another size, rate, and format", asyn
     exported(id, { format: "gif", startMs: 1000, endMs: 3000 }),
     exported(id, { format: "mp4", startMs: 6000, endMs: 8000, fps: 60 }),
   ]);
+  // One person's exports wait for each other, so that imports get their turn.
+  const { jobs } = server.services;
+  const runs = await Promise.all([webm, gif, part].map((e) => jobs.get(e.jobId, ana.userId)));
+  runs.sort((a, b) => +a.startedAt! - +b.startedAt!);
+  for (const i of [1, 2])
+    expect(+runs[i]!.startedAt!).toBeGreaterThanOrEqual(+runs[i - 1]!.finishedAt!);
   expect(webm.info.video).toMatchObject({ codec: "vp9", width: 640, height: 360 });
   expect(webm.info.audio?.codec).toBe("opus");
   expect(await frameNumbers(webm.path)).toEqual(cutFrames);

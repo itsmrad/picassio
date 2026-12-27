@@ -11,6 +11,8 @@ export function registerMediaJobs(services: Services) {
     stopped: (job) => ingestStopped(services, job),
   });
   jobs.handle("export", (context) => runExport(services, context), {
+    // Each uses many cores, and imports wait in the same queue.
+    perPerson: 1,
     stopped: (job) => exportStopped(services, job),
   });
   const tidy = () => {
