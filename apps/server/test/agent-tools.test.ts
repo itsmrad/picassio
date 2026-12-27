@@ -419,3 +419,14 @@ test("hundreds of cuts are made a part at a time, by the same call again", async
   expect(second).not.toContain("are left");
   expect(spoken()).toBe(`${"rice ".repeat(250)}um`);
 });
+
+test("every clip of a very long video is found at once", async () => {
+  const { session } = await talkingProject();
+  const [first] = session.doc.tracks[0]!.clips;
+  const clips = Array.from({ length: 5000 }, (_, i) => ({ ...first!, id: `clip_${1000 + i}` }));
+  session.doc = { ...session.doc, tracks: [{ ...session.doc.tracks[0]!, clips }] };
+  const started = performance.now();
+  expect(session.pick(["track:main"])).toHaveLength(5000);
+  expect(session.pick(clips.slice(0, 500).map((c) => c.id))).toHaveLength(500);
+  expect(performance.now() - started).toBeLessThan(1000);
+});

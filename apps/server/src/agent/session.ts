@@ -287,7 +287,10 @@ export class EditSession {
       if (ref.startsWith("track:")) return this.track(ref.slice(6)).clips.map((c) => c.id);
       return [this.clips.find(ref)];
     });
-    return [...new Set(chosen)].map((id) => this.clip(id));
+    const all = new Map(
+      this.doc.tracks.flatMap((track) => track.clips.map((clip) => [clip.id, { clip, track }])),
+    );
+    return [...new Set(chosen)].map((id) => all.get(id)!);
   }
 }
 
