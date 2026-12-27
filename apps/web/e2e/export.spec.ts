@@ -137,4 +137,14 @@ test("an export can be stopped and started again, and captions come as a file", 
   ]);
   // It plays to the end.
   execFileSync(FFMPEG, ["-v", "error", "-xerror", "-i", await video.path(), "-f", "null", "-"]);
+
+  // After playing, the playhead is past the last picture.
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await page.keyboard.press("End");
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  await dialog.getByRole("combobox", { name: "Format" }).click();
+  await page.getByRole("option", { name: "PNG picture" }).click();
+  await start.click();
+  const picture = item.filter({ hasText: "PNG picture" });
+  await expect(picture.getByRole("button", { name: "Download" })).toBeVisible({ timeout: 30_000 });
 });

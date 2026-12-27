@@ -1,4 +1,4 @@
-import { clipEnd, findClip, projectDurationMs } from "@picassio/core";
+import { clipEnd, findClip, frameMs, projectDurationMs } from "@picassio/core";
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { clock } from "../dock/clock.ts";
@@ -30,6 +30,7 @@ import {
   rememberChoice,
   sizesFor,
   usualSize,
+  within,
 } from "./settings.ts";
 
 const QUALITIES: { value: Quality; label: string }[] = [
@@ -57,7 +58,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   const selection = useEditor((s) => s.selection);
   const playheadMs = usePlayback((s) => s.timeMs);
   const [choice, setChoice] = useState<Choice>(lastChoice);
-  const [part, setPart] = useState<[startMs: number, endMs: number] | null>(null);
+  const [chosenPart, setPart] = useState<[startMs: number, endMs: number] | null>(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
 
@@ -70,6 +71,8 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   const place = placeOf(choice);
   const { canvas } = doc;
   const lengthMs = projectDurationMs(doc);
+  // A picture has no part. Someone else may have made the project shorter since it was chosen.
+  const part = format === "png" ? null : chosenPart && within(chosenPart, lengthMs);
   const [startMs, endMs] = part ?? [0, lengthMs];
   const sizes = sizesFor(format, canvas);
   const short = sizes.find((s) => s === choice.resolution) ?? usualSize(format, canvas);
@@ -82,7 +85,10 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   const start = async () => {
     setBusy(true);
     try {
-      const still = format === "png" ? { startMs: Math.round(playheadMs) } : null;
+      // After playing, the playhead rests at the very end, where there is no picture.
+      const lastFrameMs = Math.max(0, lengthMs - frameMs(canvas));
+      const still =
+        format === "png" ? { startMs: Math.round(Math.min(playheadMs, lastFrameMs)) } : null;
       await read(
         api.projects[":id"].exports.$post({
           param: { id: projectId },

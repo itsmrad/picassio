@@ -6,7 +6,7 @@ import { Button } from "../ui/button.tsx";
 import { Menu } from "../ui/menu.tsx";
 import { Progress } from "../ui/progress.tsx";
 import { KIND_ICON, Picture, SoundPicture } from "./asset-card.tsx";
-import { type Asset, applyAsset, useAssets } from "./assets.ts";
+import { type Asset, applyAsset, applyStarted, useAssets } from "./assets.ts";
 import { clock } from "./clock.ts";
 import {
   change,
@@ -63,7 +63,7 @@ function Made({ asset, job, models }: { asset: Asset; job?: Job; models: MediaMo
       editor.getState().say((error as Error).message, "error");
     }
   };
-  const show = (changed: unknown) => applyAsset(queries, changed as Asset);
+  const show = (started: unknown) => applyStarted(queries, started as Asset);
   const again = () =>
     attempt(async () =>
       show(await read(api.generate[":assetId"].retry.$post({ param: { assetId: asset.id } }))),
@@ -77,7 +77,7 @@ function Made({ asset, job, models }: { asset: Asset; job?: Job; models: MediaMo
   const remove = () =>
     attempt(async () => {
       await read(api.assets[":id"].$delete({ param: { id: asset.id } }));
-      show({ ...asset, deletedAt: new Date().toISOString() });
+      applyAsset(queries, { ...asset, deletedAt: new Date().toISOString() });
     });
   const fill = (part: Parameters<typeof change>[0]) => {
     change(part);
