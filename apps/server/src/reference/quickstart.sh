@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Edits one video file. Needs curl and jq. PICASSIO_URL chooses another server.
+# Edits one video file and downloads the result. Needs curl and jq. PICASSIO_URL chooses another server.
 #   PICASSIO_KEY=pcs_live_... ./quickstart.sh holiday.mp4
 set -euo pipefail
 API="${PICASSIO_URL:-http://localhost:8787}/api/v1"
@@ -9,6 +9,18 @@ call() { # call METHOD PATH [JSON]
   curl --fail-with-body --silent --show-error --request "$1" "$API$2" \
     --header "Authorization: Bearer $PICASSIO_KEY" \
     ${3:+--header "Content-Type: application/json" --data "$3"}
+}
+wait_for() { # wait_for PATH STATUS, prints the answer that has this status
+  local answer status
+  while true; do
+    answer=$(call GET "$1") || exit 1
+    status=$(jq -r .status <<<"$answer")
+    case $status in
+      "$2") echo "$answer" && return ;;
+      failed | cancelled) jq -r '.error // .status' <<<"$answer" >&2 && exit 1 ;;
+    esac
+    sleep 1
+  done
 }
 
 # 1. Create a project.
@@ -31,10 +43,7 @@ done
 call POST "/assets/$ASSET/upload/finish" >/dev/null
 
 # 3. Wait until it is ready.
-until READY=$(call GET "/assets/$ASSET") && [ "$(jq -r .status <<<"$READY")" = ready ]; do
-  [ "$(jq -r .status <<<"$READY")" != failed ] || { jq -r .error <<<"$READY" >&2; exit 1; }
-  sleep 1
-done
+READY=$(wait_for "/assets/$ASSET" ready)
 
 # 4. Put it on the timeline with a title. All operations happen, or none.
 call POST "/projects/$PROJECT/commits" "$(jq '{
@@ -47,6 +56,13 @@ call POST "/projects/$PROJECT/commits" "$(jq '{
       clip: {type: "text", id: "clip_2", text: "Hello", startMs: 0,
         durationMs: ([2000, .durationMs] | min)}}
   ]
-}' <<<"$READY")" | jq '{revision}'
+}' <<<"$READY")" >/dev/null
 
-echo "Project: $PROJECT"
+# 5. Export it, and wait until that is done.
+JOB=$(call POST "/projects/$PROJECT/exports" '{"format":"mp4"}' | jq -r .id)
+VIDEO=$(wait_for "/jobs/$JOB" succeeded | jq -r .result.assetId)
+
+# 6. Download the finished video.
+curl --fail --silent --show-error --location --output my-first-video.mp4 \
+  "$API/assets/$VIDEO/download" --header "Authorization: Bearer $PICASSIO_KEY"
+echo "Saved my-first-video.mp4"
