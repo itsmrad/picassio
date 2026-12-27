@@ -20,8 +20,9 @@ export const eventRoutes = ({ events, projects }: Services) =>
       const userId = c.get("userId");
       const { projectId, after } = c.req.valid("query");
       if (projectId) await projects.get(projectId, userId);
-      const header = Number(c.req.header("last-event-id"));
-      const since = header || after;
+      // 0 is a real position: the page connected before anything had happened.
+      const header = Number.parseInt(c.req.header("last-event-id") ?? "", 10);
+      const since = Number.isNaN(header) ? after : header;
       return streamSSE(c, async (stream) => {
         const queue: AppEvent[] = [];
         let wake = () => {};
@@ -44,7 +45,7 @@ export const eventRoutes = ({ events, projects }: Services) =>
             ...(event.id && { id: String(event.id) }),
           });
 
-        if (since)
+        if (since !== undefined)
           for (const e of await events.replay(userId, projectId ?? null, since)) await send(e);
         else
           await stream.writeSSE({

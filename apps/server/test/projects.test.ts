@@ -212,3 +212,16 @@ test("a project saved before a setting existed opens with its default, and can c
   expect(edited.status).toBe(200);
   expect(transform(edited.body)).toMatchObject({ flipX: true, backdrop: "none" });
 });
+
+test("a page that saw no event yet still gets the first one after a reconnect", async () => {
+  const eva = await server.signUp("eva");
+  const { id } = (await eva("POST", "/api/projects", { name: "Lost" })).body;
+  await eva("PATCH", `/api/projects/${id}`, { name: "Found" });
+  const stream = await server.app.request(`/api/events?projectId=${id}`, {
+    headers: { cookie: eva.cookie, "last-event-id": "0" },
+  });
+  const reader = stream.body!.getReader();
+  const { value } = await reader.read();
+  await reader.cancel();
+  expect(new TextDecoder().decode(value)).toContain("event: project.renamed");
+});

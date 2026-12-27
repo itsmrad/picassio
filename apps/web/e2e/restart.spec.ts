@@ -51,7 +51,7 @@ test("an open project catches up after the server restarts", async ({ browser })
     // Saved before the page has connected again, so the page must ask for what it missed.
     const id = page.url().split("/").pop();
     const renamed = await page.request.patch(`/api/projects/${id}`, { data: { name: "Found" } });
-    expect(renamed.ok()).toBe(true);
+    expect(renamed.status(), await renamed.text()).toBe(200);
     await expect(name).toHaveValue("Found", { timeout: 15_000 });
     await page.close();
   } finally {
