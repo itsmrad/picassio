@@ -23,6 +23,8 @@ const PROXY_SIZE = 720;
 const DAMAGED = "This file is damaged or incomplete. Save or export it again, then upload it.";
 const TOO_LARGE = "This picture is over 120 megapixels. Make it smaller, then upload it.";
 const TOO_SLOW = "The previews took too long to make. You can still use the file.";
+const NO_PREVIEWS =
+  "We could not make a copy that plays here. Save the file as an MP4, then upload that.";
 const GAP =
   "The sound in this file stops for more than 20 minutes. Cut the file there, then upload the parts.";
 const NO_SOUND = "The sound was left out, because it stops for more than 20 minutes.";
@@ -137,7 +139,7 @@ export async function ingest(services: Services, { job, signal: jobSignal, progr
     if ((error as NodeJS.ErrnoException).code === "ENOSPC") throw new Error(DISK_FULL);
     if (!(error instanceof FfmpegError)) throw error;
     services.log.warn({ err: error, asset: assetId }, "import failed in FFmpeg");
-    if (error.reason === "failed") throw new PermanentError(DAMAGED);
+    if (error.reason === "failed") throw new PermanentError(ready ? NO_PREVIEWS : DAMAGED);
     if (error.reason === "disk-full") throw new Error(DISK_FULL);
     if (error.reason === "gap") {
       // Seen only while making previews, when the picture may already be in use.
