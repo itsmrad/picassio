@@ -47,7 +47,7 @@ export const assetRoutes = ({ assets, projects, storage }: Services) =>
           name: z.string().min(1).max(300),
           mime: z.string().max(100),
           sizeBytes: z.number().int().min(1),
-          projectId: z.string().nullish(),
+          projectId: z.string().min(1).nullish(),
         }),
       ),
       async (c) => {
