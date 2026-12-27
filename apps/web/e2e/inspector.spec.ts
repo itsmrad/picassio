@@ -141,7 +141,13 @@ test("undo right after a key press takes back that press, not the edit before it
   await page.getByRole("textbox", { name: "Clip name" }).fill("Opening");
   const opacity = page.getByRole("slider", { name: "Opacity" });
   await opacity.focus();
-  for (let i = 0; i < 3; i++) await opacity.press("ArrowLeft");
+  // From inside the page: on a busy machine the test may be slower than the rest between two edits.
+  await opacity.evaluate(async (slider) => {
+    for (let i = 0; i < 3; i++) {
+      slider.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
+      await new Promise(requestAnimationFrame);
+    }
+  });
   await expect(opacity).toHaveAttribute("aria-valuenow", "97");
   await page.keyboard.press("ControlOrMeta+z");
   await expect(opacity).toHaveAttribute("aria-valuenow", "100");

@@ -5,11 +5,11 @@ import { Generate } from "./generate.tsx";
 import { Graphics } from "./graphics.tsx";
 import { Inspector } from "./inspector.tsx";
 import { Library, useLibrary } from "./library.tsx";
-import { openTab, useDock } from "./smart.ts";
+import { openTab, useDock } from "./open.ts";
 import { usePlacing } from "./use-generated.ts";
 import { useSmartNews } from "./use-smart-jobs.ts";
 
-/** The panel on the right. Selecting a clip never switches tabs. */
+/** The panel on the right. Selecting a clip never switches tabs, adding something to fill in does. */
 export function Dock() {
   const projectId = useEditor((s) => s.projectId);
   useLibrary(projectId);

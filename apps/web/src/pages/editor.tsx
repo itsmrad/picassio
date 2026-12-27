@@ -4,7 +4,7 @@ import { Group, Panel, type PanelSize, Separator, usePanelRef } from "react-resi
 import { useLocation } from "wouter";
 import { ChatPanel } from "../chat/chat-panel.tsx";
 import { Dock } from "../dock/dock.tsx";
-import { useDock } from "../dock/smart.ts";
+import { useDock } from "../dock/open.ts";
 import { playback } from "../editor/playback.ts";
 import { createEditor, type Editor, EditorContext, useEditor } from "../editor/store.ts";
 import { ApiError, api, auth, read } from "../lib/api.ts";
@@ -164,12 +164,12 @@ function WideLayout() {
   useShortcut("shift+t", "Show or hide the timeline", toggle("timeline"), { group: "View" });
   useShortcut("f6", "Next panel", () => focusRegion(1), { group: "View" });
   useShortcut("shift+f6", "Previous panel", () => focusRegion(-1), { group: "View" });
-  // The clip's menu can open the panel on something in it.
-  const wanted = useDock((s) => s.wanted);
+  // Asked for from the timeline, so it has to be seen.
+  const asked = useDock((s) => s.typing ?? s.wanted);
   useEffect(() => {
-    if (wanted && dock.current?.isCollapsed())
-      dock.current.resize(savedLayout().dock ?? sizes().dock);
-  }, [wanted, dock]);
+    const panel = dock.current;
+    if (asked && panel?.isCollapsed()) panel.resize(savedLayout().dock ?? sizes().dock);
+  }, [asked, dock]);
   const reset = () => {
     const now = sizes();
     chat.current?.resize(now.chat);
