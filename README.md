@@ -25,7 +25,7 @@ To add AI, copy `.env.example` to `.env.local` and fill in what you have.
 
 ## Guides
 
-- [Getting started](docs/getting-started.md) · [Timeline](docs/timeline.md) ·
+- [Getting started](docs/getting-started.md) · [Your first video](docs/first-video.md) · [Timeline](docs/timeline.md) ·
   [Captions and text](docs/captions-and-text.md) · [Media](docs/media.md) · [Sharing](docs/sharing.md)
 - [Keys and spending limits](docs/keys-and-limits.md)
 - [Your own server](docs/self-hosting.md) · [Backup and restore](docs/backup-and-restore.md) ·

@@ -57,7 +57,6 @@ Picassio saves every change by itself. The top bar says **Saved**. To go back on
 
 ## What is not in the app yet
 
-The editor cannot yet export a finished video file, and it has no chat. **Settings** has no place for
-keys.
+The editor cannot yet export a finished video file. **Settings** has no place for keys.
 
-Next: [editing on the timeline](timeline.md). Then [captions and text](captions-and-text.md).
+Next: [your first video](first-video.md), with the chat, and [editing on the timeline](timeline.md). Then [captions and text](captions-and-text.md).

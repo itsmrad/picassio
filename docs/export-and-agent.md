@@ -1,6 +1,7 @@
 # Export a video and ask the agent
 
-The app has no export button or chat yet. Your program can do both. Set `API` and `AUTH` and make a
+The app has no export button yet, and its chat is [here](first-video.md). Your program can export and ask
+the agent too. Set `API` and `AUTH` and make a
 project as in [your first API call](api.md).
 
 ## Export
