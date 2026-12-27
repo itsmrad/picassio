@@ -5,15 +5,21 @@ import type { Box, Stage } from "./stage.ts";
 
 /**
  * The ground of a clip. Give `free`, the part of the frame without text, and the theme fills it with
- * its own large artwork. Without it the art stays quiet at the edges.
+ * its own large artwork. Without it the art stays quiet at the edges. `plain` is for clips that fill the
+ * frame themselves.
  */
-export function backdrop(s: Stage, free?: Box) {
-  if (s.overlay) return;
+export function backdrop(s: Stage, art?: Box | "plain") {
   const { ctx } = s;
-  ctx.fillStyle = s.colors.bg;
-  ctx.fillRect(0, 0, s.w, s.h);
+  if (s.overlay) {
+    // The footage stays visible, dark or pale enough for the words to be read.
+    fillBox(ctx, { x: 0, y: 0, w: s.w, h: s.h }, alpha(s.colors.bg, 0.74 * s.grow(0, 350)));
+    return;
+  }
+  fillBox(ctx, { x: 0, y: 0, w: s.w, h: s.h }, s.colors.bg);
+  const free = art === "plain" ? undefined : art;
   if (s.theme.texture === "grid") grid(s);
   if (s.theme.texture === "vignette") glow(s, free);
+  if (art === "plain") return;
   ctx.save();
   ART[s.theme.art](s, free ?? edge(s), !free);
   ctx.restore();
@@ -39,7 +45,7 @@ export function texture(s: Stage) {
   if (kind === "grain") {
     for (const color of [s.colors.ink, s.colors.bg]) {
       ctx.fillStyle = alpha(color, 0.2);
-      for (let i = 0; i < 260; i++) {
+      for (let i = 0; i < 200; i++) {
         const size = (1 + next() * 2.4) * u;
         ctx.fillRect(next() * w, next() * h, size, size);
       }
@@ -95,7 +101,7 @@ function grid(s: Stage) {
 function glow(s: Stage, free?: Box) {
   const { ctx, w, h } = s;
   const at = free ? centre(free) : { x: w * 0.5, y: h * 0.42 };
-  const r = Math.max(w, h) * 0.36 * (1 + 0.05 * noise(s.realMs / 2600, s.seed));
+  const r = Math.max(w, h) * 0.28 * (1 + 0.05 * noise(s.realMs / 2600, s.seed));
   const light = ctx.createRadialGradient(at.x, at.y, 0, at.x, at.y, r);
   light.addColorStop(0, mix(s.colors.bg, s.colors.accent, isDark(s.colors.bg) ? 0.2 : 0.1));
   light.addColorStop(0.5, mix(s.colors.bg, s.colors.accent, isDark(s.colors.bg) ? 0.07 : 0.035));
