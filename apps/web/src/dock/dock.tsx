@@ -3,18 +3,22 @@ import { useEditor, useEditorStore } from "../editor/store.ts";
 import { useActions } from "../ui/shortcuts.ts";
 import { Tabs } from "../ui/tabs.tsx";
 import { CaptionsPanel } from "./captions-panel.tsx";
+import { Generate } from "./generate.tsx";
 import { Graphics } from "./graphics.tsx";
 import { Inspector } from "./inspector.tsx";
 import { FilePicker, Library, upload, useLibrary } from "./library.tsx";
+import { usePlacing } from "./use-generated.ts";
 
-const TABS = ["inspect", "library", "captions", "graphics"] as const;
+const TABS = ["inspect", "library", "captions", "graphics", "generate"] as const;
 type Tab = (typeof TABS)[number];
 const KEY = "picassio.dock";
 
 /** The panel on the right. Selecting a clip never switches tabs. `onShow` brings it on screen. */
 export function Dock({ onShow }: { onShow(): void }) {
   const editor = useEditorStore();
-  useLibrary(useEditor((s) => s.projectId));
+  const projectId = useEditor((s) => s.projectId);
+  useLibrary(projectId);
+  usePlacing(projectId);
   const picker = useRef<HTMLInputElement>(null);
   const pick = () => picker.current?.click();
   const [tab, setTab] = useState<Tab>(
@@ -48,6 +52,7 @@ export function Dock({ onShow }: { onShow(): void }) {
             // What was added holds example words, so its form comes next.
             content: <Graphics onAdded={() => open("inspect")} />,
           },
+          { value: "generate", label: "Generate", content: <Generate /> },
         ]}
       />
     </>

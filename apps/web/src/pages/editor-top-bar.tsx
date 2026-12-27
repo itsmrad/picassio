@@ -54,7 +54,7 @@ export function TopBar({ view = [] }: { view?: Action[] }) {
         </button>
       </Menu>
       <SaveState />
-      <span aria-hidden className="mx-2 h-4 w-px bg-bg-3" />
+      <span aria-hidden className="mx-2 h-4 w-px bg-bg-3 max-md:hidden" />
       <IconButton {...asButton(back)}>
         <Undo2 />
       </IconButton>
@@ -81,10 +81,10 @@ const SaveState = () => {
       role="status"
       className={cx(
         "ml-1 text-sm",
-        // On a phone the warning gets its own line, so that all of it can be read.
+        // On a phone there is room for the warning only, on its own line, so that all of it can be read.
         stuck
           ? "text-warn max-md:order-last max-md:ml-0 max-md:w-full max-md:p-3 max-md:pt-0"
-          : "text-text-3",
+          : "text-text-3 max-md:sr-only",
       )}
     >
       {STATES[status]}

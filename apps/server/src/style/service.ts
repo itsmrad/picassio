@@ -301,7 +301,7 @@ export class Styles {
       const fileHash = await hashFile(video.path);
       // Saved at once, so that a failure later on does not pay for measuring again.
       const analysis = await this.measureOnce(example, fileHash, () =>
-        this.measure(video.path, job.ownerId, job.id, signal, (fraction) =>
+        this.measure(video.path, job, signal, (fraction) =>
           progress(0.1 + 0.85 * fraction, "Watching the video"),
         ),
       );
@@ -408,18 +408,17 @@ export class Styles {
 
   private measure(
     path: string,
-    ownerId: string,
-    runId: string,
+    { id: jobId, ownerId, workerId }: Job,
     signal: AbortSignal,
     progress: (fraction: number) => void,
   ): Promise<Analysis> {
     const { ffmpeg, ai } = this.needs;
+    const context = { ownerId, purpose: "style", runId: jobId, runLimitUsd: 0.1, jobId, workerId };
     return analyse(path, {
       ffmpeg,
       signal,
       progress,
-      look: (sheet, about) =>
-        readLook(ai, { ownerId, purpose: "style", runId, runLimitUsd: 0.1 }, sheet, about, signal),
+      look: (sheet, about) => readLook(ai, context, sheet, about, signal),
     });
   }
 
