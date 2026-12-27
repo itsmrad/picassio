@@ -465,3 +465,11 @@ describe("invariants", () => {
     expect(accepted).toBeGreaterThan(500);
   });
 });
+
+it("undo removes a field that was not there before, also after storing as JSON", () => {
+  const before = emptyProject();
+  const after = structuredClone(before);
+  Object.assign(after.tracks[0]!, { note: "new" });
+  const stored = JSON.parse(JSON.stringify(diffDocs(before, after)));
+  expect(revertEffects(after, stored)).toEqual({ doc: before, kept: 0 });
+});
