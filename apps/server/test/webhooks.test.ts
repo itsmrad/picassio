@@ -244,6 +244,24 @@ test("a paused address gets only tests, and a failed message can be sent again",
     // Waits for the last answers, so that they do not count in another test.
     const waiting = and(eq(jobRows.type, "webhook.send"), isNull(jobRows.finishedAt));
     await until(async () => (await database.db.$count(jobRows, waiting)) === 0, 10_000);
+
+    // Only messages that ended over 30 days ago go. One still being tried stays, however old.
+    const [newest, old, stuck] = last;
+    const daysAgo = (days: number) => new Date(Date.now() - days * 24 * 3600_000);
+    const change = (job: string, values: Partial<typeof jobRows.$inferInsert>) =>
+      database.db.update(jobRows).set(values).where(eq(jobRows.id, job));
+    await change(newest.id, { finishedAt: daysAgo(29) });
+    await change(old.id, { finishedAt: daysAgo(31) });
+    await change(stuck.id, { createdAt: daysAgo(31), finishedAt: null });
+    const { jobs } = server.services;
+    const work = await jobs.enqueue({ type: "export.old", ownerId: ana.userId, payload: {} });
+    await change(work.id, { status: "succeeded", finishedAt: daysAgo(31) });
+    await webhooks.removeOld();
+    const left = (await database.db.select({ id: jobRows.id }).from(jobRows)).map((r) => r.id);
+    expect([newest, old, stuck, work].map((job) => left.includes(job.id))).toEqual([
+      ...[true, false, true, true],
+    ]);
+    await change(stuck.id, { finishedAt: new Date() });
     for (const made of [id, other]) await ana("DELETE", `/api/webhooks/${made}`);
   });
 });

@@ -33,7 +33,12 @@ if (config.ROLE !== "worker") {
     log.info({ port: info.port }, "listening"),
   );
   setInterval(() => {
-    for (const clean of [events.prune(), assets.removeAbandoned(), assets.purge()]) {
+    for (const clean of [
+      events.prune(),
+      assets.removeAbandoned(),
+      assets.purge(),
+      webhooks.removeOld(),
+    ]) {
       clean.catch((err) => log.warn({ err }, "cleaning up failed"));
     }
   }, 3600_000).unref();
