@@ -60,7 +60,7 @@ export const callouts = template({
     };
     const tour = s.variant === "tour" || c.marks.some(cut);
     // Every part gets the same time, the last one too.
-    const start = (i: number) => s.beat(i, count + 1, 700);
+    const start = (i: number) => s.beat(i, count + 1, 450);
     let crop = WHOLE;
     if (tour)
       c.marks.forEach((mark, i) => {
@@ -96,19 +96,19 @@ export const callouts = template({
       line(s, [here, label.anchor], {
         color: colors.accent,
         width: 7 * u,
-        progress: s.grow(at + s.after(180), 320),
+        progress: s.grow(at + s.after(80), 260),
         rough: 0.4,
       });
       const fill = mix(colors.surface, colors.accent, focus);
       const { plate } = label;
-      const grown = s.grow(at + s.after(380), 380);
+      const grown = s.grow(at + s.after(180), 280);
       fillBox(ctx, { ...plate, w: plate.w * grown }, fill, Math.min(s.theme.shape.radius, 20) * u);
       text(
         s,
         mark.text,
         label.room,
         { ...label.options, color: s.textOn(fill), on: fill },
-        { at: at + s.after(520), enter: "fade" },
+        { at: at + s.after(240), enter: "fade" },
       );
     });
   },
