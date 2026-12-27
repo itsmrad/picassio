@@ -282,7 +282,7 @@ test("sound files: volume, fades, ducking, and loudness", async () => {
         { type: "audio", assetId: song, startMs: 0, durationMs: 6500, inMs: 0, fadeInMs: 1000 },
         // The same song played on after a split, then a jump in it.
         { type: "audio", assetId: song, startMs: 6500, durationMs: 3500, inMs: 6500 },
-        { type: "audio", assetId: song, startMs: 10_000, durationMs: 2000, inMs: 20_001 },
+        { type: "audio", assetId: song, startMs: 10_000, durationMs: 2000, inMs: 20_000 },
       ],
     },
   ]);
@@ -309,6 +309,9 @@ test("sound files: volume, fades, ducking, and loudness", async () => {
   // No click or hole where the song was split.
   expect(level(6490, 6510)).toBeCloseTo(level(6400, 6450), 2);
 
+  // A jump to a place that sounds the same, as when music repeats, has no dip.
+  for (let ms = 9980; ms < 10_020; ms += 2) expect(level(ms, ms + 2) / full).toBeGreaterThan(0.95);
+
   const loud = await exported(id, { format: "mp3" });
   expect(loud.info.audio?.codec).toBe("mp3");
   const { lufs, truePeakDb } = await ffmpeg.loudness(loud.path);
@@ -333,6 +336,17 @@ test("a still picture, and captions as files", async () => {
   expect(await frameNumbers(still.path)).toEqual([30]);
   const srt = await ana("GET", `/api/projects/${id}/captions/srt`);
   expect(srt.body).toBe("1\n00:00:01,500 --> 00:00:02,500\nHello <you>\n");
+  // Fifteen words in one clip become two subtitles.
+  const talk = Array.from({ length: 15 }, (_, i) => ({
+    ...{ text: `w${i}`, startMs: i * 100, endMs: i * 100 + 90 },
+  }));
+  const long = await project([
+    { role: "captions", clips: [{ type: "caption", startMs: 0, durationMs: 1500, words: talk }] },
+  ]);
+  expect((await ana("GET", `/api/projects/${long}/captions/srt`)).body).toBe(
+    "1\n00:00:00,000 --> 00:00:00,800\nw0 w1 w2 w3 w4 w5 w6 w7\n\n" +
+      "2\n00:00:00,800 --> 00:00:01,500\nw8 w9 w10 w11 w12 w13 w14\n",
+  );
   const vtt = await ana("GET", `/api/projects/${id}/captions/vtt?startMs=1000&endMs=2000`);
   expect(vtt.body).toBe("WEBVTT\n\n00:00:00.500 --> 00:00:01.000\nHello &lt;you&gt;\n");
 }, 60_000);

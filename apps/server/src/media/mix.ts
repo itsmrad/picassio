@@ -29,7 +29,11 @@ interface Stretch {
   end: number;
 }
 
-function stretches(doc: ProjectDoc): Stretch[] {
+/**
+ * With `files`, a stretch runs on a little under the next one when that jumps in the same file, so
+ * that a repeated piece of music has no dip where it starts again.
+ */
+function stretches(doc: ProjectDoc, files?: Record<string, SourceFile>): Stretch[] {
   const all: Stretch[] = [];
   for (const track of doc.tracks) {
     if (track.muted) continue;
@@ -39,10 +43,14 @@ function stretches(doc: ProjectDoc): Stretch[] {
       const start = clip.startMs * PER_MS;
       const end = clipEnd(clip) * PER_MS;
       const last = open?.clips.at(-1);
+      const touches = last?.assetId === clip.assetId && clipEnd(last) === clip.startMs;
       if (open && last && playsOn(last, clip)) {
         open.clips.push(clip);
         open.end = end;
       } else {
+        const sourceEnd = last ? last.inMs + (last.durationMs + EDGE / PER_MS) * last.speed : 0;
+        const length = files?.[clip.assetId]?.info.durationMs ?? 0;
+        if (open && touches && sourceEnd <= length) open.end += EDGE;
         open = { clips: [clip], start, end };
         all.push(open);
       }
@@ -175,7 +183,7 @@ export async function mixSound(
   const { signal, to, onProgress } = options;
   const begin = Math.round(options.startMs * PER_MS);
   const finish = begin + Math.round(options.durationMs * PER_MS);
-  const waiting = stretches(doc)
+  const waiting = stretches(doc, files)
     .filter((s) => s.end > begin && s.start < finish && files[s.clips[0]!.assetId]!.info.audio)
     .sort((a, b) => a.start - b.start);
   const readers = new Set<Reader>();
@@ -183,7 +191,7 @@ export async function mixSound(
   const gainOf = ({ clips }: Stretch) => {
     let i = 0;
     return (sample: number) => {
-      const time = sample / PER_MS;
+      const time = Math.min(sample / PER_MS, clipEnd(clips.at(-1)!) - 1 / PER_MS);
       if (time < clips[i]!.startMs) i = 0;
       while (i < clips.length - 1 && clipEnd(clips[i]!) <= time) i++;
       return clipGain(doc, clips[i]!, time);
