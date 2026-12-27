@@ -25,12 +25,14 @@ test("the likely size grows with quality and length, and is exact for WAV", () =
     likelyBytes({ format: "mp4", quality }, size, 30, seconds)!;
   expect(of("small", 10)).toBeLessThan(of("high", 10));
   expect(of("high", 20)).toEqual(2 * of("high", 10));
+  const film = likelyBytes({ format: "mp4", quality: "standard" }, size, 30, 26)!;
+  expect(fileSize(film)).toBe("11 MB");
   expect(likelyBytes({ format: "wav" }, size, 30, 1)).toEqual(192_000);
   expect(likelyBytes({ format: "png" }, size, 30, 1)).toEqual(null);
 });
 
 test("file sizes are short to read", () => {
-  expect([10, 877_400, 5_340_000, 11_200_000, 2.5e9].map(fileSize)).toEqual([
+  expect([10, 877_400, 5_340_000, 10_700_000, 2.5e9].map(fileSize)).toEqual([
     "1 KB",
     "877 KB",
     "5.3 MB",
