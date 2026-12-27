@@ -1,0 +1,173 @@
+import { feature } from "topojson-client";
+import type { GeometryCollection, Topology } from "topojson-specification";
+import land from "world-atlas/countries-110m.json" with { type: "json" };
+import { nearest } from "./icons.ts";
+import type { Point } from "./shapes.ts";
+import type { Box } from "./stage.ts";
+
+/**
+ * Country outlines from Natural Earth, which draws borders as they are controlled in practice.
+ * shortcut: small islands and city states are missing at this scale, use the 50m file for them.
+ */
+
+const FULL: Record<string, string> = {
+  "W. Sahara": "Western Sahara",
+  "United States of America": "United States",
+  "Dem. Rep. Congo": "DR Congo",
+  "Dominican Rep.": "Dominican Republic",
+  "Falkland Is.": "Falkland Islands",
+  "Fr. S. Antarctic Lands": "French Southern Lands",
+  "Côte d'Ivoire": "Ivory Coast",
+  "Central African Rep.": "Central African Republic",
+  "Eq. Guinea": "Equatorial Guinea",
+  "Solomon Is.": "Solomon Islands",
+  "N. Cyprus": "Northern Cyprus",
+  "Bosnia and Herz.": "Bosnia and Herzegovina",
+  Macedonia: "North Macedonia",
+  "S. Sudan": "South Sudan",
+};
+const ALIASES: Record<string, string> = {
+  USA: "United States",
+  US: "United States",
+  America: "United States",
+  "United States of America": "United States",
+  UK: "United Kingdom",
+  Britain: "United Kingdom",
+  "Great Britain": "United Kingdom",
+  UAE: "United Arab Emirates",
+  "Czech Republic": "Czechia",
+  "Democratic Republic of the Congo": "DR Congo",
+  "Republic of the Congo": "Congo",
+  "Côte d'Ivoire": "Ivory Coast",
+  Eswatini: "eSwatini",
+  Burma: "Myanmar",
+  Türkiye: "Turkey",
+  "East Timor": "Timor-Leste",
+  Holland: "Netherlands",
+};
+
+export interface Country {
+  name: string;
+  /** Every piece of land, with holes, on the flat map. */
+  shapes: { rings: Point[][]; box: Box; size: number }[];
+  /** Around its main land, without far islands. */
+  box: Box;
+  /** The middle of its largest piece. */
+  centre: Point;
+}
+
+/** Longitude and latitude on a flat map where shapes look natural up to the far north. */
+export function project(lon: number, lat: number): Point {
+  const held = Math.max(-85, Math.min(85, lat));
+  return {
+    x: (lon * Math.PI) / 180,
+    y: -1.25 * Math.log(Math.tan(Math.PI / 4 + 0.4 * ((held * Math.PI) / 180))),
+  };
+}
+
+export function around(points: Point[]): Box {
+  let [left, top, right, bottom] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const { x, y } of points) {
+    left = Math.min(left, x);
+    right = Math.max(right, x);
+    top = Math.min(top, y);
+    bottom = Math.max(bottom, y);
+  }
+  return { x: left, y: top, w: right - left, h: bottom - top };
+}
+
+export const corners = (box: Box): Point[] => [
+  { x: box.x, y: box.y },
+  { x: box.x + box.w, y: box.y + box.h },
+];
+
+function measure(ring: Point[]) {
+  let area = 0;
+  let x = 0;
+  let y = 0;
+  for (let i = 0; i < ring.length - 1; i++) {
+    const [a, b] = [ring[i]!, ring[i + 1]!];
+    const cross = a.x * b.y - b.x * a.y;
+    area += cross / 2;
+    x += (a.x + b.x) * cross;
+    y += (a.y + b.y) * cross;
+  }
+  return { size: Math.abs(area), centre: { x: x / (6 * area), y: y / (6 * area) } };
+}
+
+/** A ring that crosses the date line runs on past 180 degrees instead of jumping back. */
+function unrolled(ring: number[][]): Point[] {
+  let turn = 0;
+  const points = ring.map(([lon, lat], i) => {
+    const before = ring[i - 1]?.[0] ?? lon!;
+    if (lon! - before > 180) turn -= 360;
+    else if (lon! - before < -180) turn += 360;
+    return project(lon! + turn, lat!);
+  });
+  const past = points.some((p) => p.x < -Math.PI - 0.01);
+  return past ? points.map((p) => ({ x: p.x + 2 * Math.PI, y: p.y })) : points;
+}
+
+const moved = <S extends { rings: Point[][]; box: Box; centre: Point }>(
+  shape: S,
+  x: number,
+): S => ({
+  ...shape,
+  rings: shape.rings.map((ring) => ring.map((p) => ({ x: p.x + x, y: p.y }))),
+  box: { ...shape.box, x: shape.box.x + x },
+  centre: { ...shape.centre, x: shape.centre.x + x },
+});
+
+let world: Country[] | undefined;
+
+export function countries(): Country[] {
+  if (world) return world;
+  const topology = land as unknown as Topology<{ countries: GeometryCollection<{ name: string }> }>;
+  world = feature(topology, topology.objects.countries).features.flatMap(
+    ({ geometry, properties }) => {
+      const pieces =
+        geometry?.type === "Polygon"
+          ? [geometry.coordinates]
+          : geometry?.type === "MultiPolygon"
+            ? geometry.coordinates
+            : [];
+      const shapes = pieces.flatMap((piece) => {
+        const rings = piece.map(unrolled);
+        const shape = { rings, box: around(rings[0]!), ...measure(rings[0]!) };
+        // Land that crosses the date line is shown at both ends of the map.
+        const over = shape.box.x + shape.box.w > Math.PI + 0.01;
+        return over ? [shape, moved(shape, -2 * Math.PI)] : [shape];
+      });
+      if (!shapes.length || properties.name === "Antarctica") return [];
+      const main = shapes.reduce((a, b) => (b.size > a.size ? b : a));
+      const near = shapes.filter(
+        (shape) =>
+          shape.size > main.size * 0.2 && Math.abs(shape.centre.x - main.centre.x) < Math.PI,
+      );
+      return [
+        {
+          name: FULL[properties.name] ?? properties.name,
+          shapes,
+          box: around(near.flatMap((shape) => corners(shape.box))),
+          centre: main.centre,
+        },
+      ];
+    },
+  );
+  return world;
+}
+
+const names = land.objects.countries.geometries
+  .map(({ properties: { name } }) => FULL[name] ?? name)
+  .filter((name) => name !== "Antarctica")
+  .sort();
+export const COUNTRY_NAMES = [...new Set([...names, ...Object.keys(ALIASES)])] as [
+  string,
+  ...string[],
+];
+
+export const countryCalled = (name: string): Country | undefined =>
+  countries().find((country) => country.name === (ALIASES[name] ?? name));
+
+export const noSuchCountry = (name: string) =>
+  `there is no country called "${name}" on this map. Close to it: ${nearest(name, COUNTRY_NAMES).join(", ")}. For a small one, leave country out and give \`at\``;
