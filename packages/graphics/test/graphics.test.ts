@@ -48,7 +48,7 @@ describe("parseGraphic", () => {
     ],
     [{ ...good, content: { title: "*".repeat(100_000) } }, /this has 100000/],
     [{ ...good, content: { title: "***" } }, /content.title: write at least one letter/],
-    [{ ...good, content: { title: "東京" } }, /content.title: write at least one letter/],
+    [{ ...good, content: { title: "㐀㐁" } }, /content.title: write at least one letter/],
     [
       { ...good, template: "number", content: { value: 1e308, label: "a lot" } },
       /content.value: use a smaller number/,

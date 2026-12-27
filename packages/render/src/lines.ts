@@ -13,8 +13,18 @@ type Measure = (text: string) => number;
 export const UNSPACED =
   /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
 
-const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-const wordBreaks = new Intl.Segmenter(undefined, { granularity: "word" });
+/** Scripts whose digits and punctuation have no spaces around them either. */
+const EAST_ASIAN = /[\p{Script=Han}\u3000-\u30ff\uff00-\uffef]/u;
+/** What must not start a line: closing punctuation, small kana, and marks that repeat a letter. */
+const CLOSES =
+  /^[\p{Pe}\p{Pf}\p{Po}\p{Pd}\uff5e\u301c\u3005\u309b-\u309e\u30fc-\u30fe\u3041\u3043\u3045\u3047\u3049\u3063\u3083\u3085\u3087\u308e\u3095\u3096\u30a1\u30a3\u30a5\u30a7\u30a9\u30c3\u30e3\u30e5\u30e7\u30ee\u30f5\u30f6]/u;
+/** What must not end a line: opening brackets and quotes, and signs such as ¥. */
+const OPENS = /[\p{Ps}\p{Pi}\p{Sc}]$/u;
+
+// shortcut: browsers may know different words, so a line can break elsewhere there than in the
+// export. Send the breaks with the project when someone sees that.
+const graphemes = new Intl.Segmenter("en", { granularity: "grapheme" });
+const wordBreaks = new Intl.Segmenter("en", { granularity: "word" });
 
 /** Characters as people count them: an emoji or a letter with its vowel sign is one. */
 export const characters = (text: string) => Array.from(graphemes.segment(text), (s) => s.segment);
@@ -31,6 +41,13 @@ export function breakLines(text: string, maxWidth: number, measure: Measure): st
         line.map((word, i) => (i > 0 && word.spaceBefore ? " " : "") + word.text).join(""),
       ),
     );
+}
+
+/** Whether two spoken words have a space between them. */
+export function spaced(a: string, b: string): boolean {
+  if (UNSPACED.test(a) && UNSPACED.test(b)) return false;
+  const tight = (word: string) => EAST_ASIAN.test(word) || !/\p{L}/u.test(word);
+  return !((EAST_ASIAN.test(a) || EAST_ASIAN.test(b)) && tight(a) && tight(b));
 }
 
 export function splitWords(line: string): Word[] {
@@ -56,11 +73,13 @@ export function wrapWords(
   return balancedLines(measured, maxWidth, space);
 }
 
-/** Words of an unspaced script, with punctuation kept on the word before it. */
+/** Words of an unspaced script, with punctuation kept on the word it belongs to. */
 function unspacedParts(text: string): string[] {
   const parts: string[] = [];
   for (const { segment, isWordLike } of wordBreaks.segment(text)) {
-    if (!isWordLike && parts.length) parts[parts.length - 1] += segment;
+    const before = parts.at(-1);
+    const joins = CLOSES.test(segment) || (!isWordLike && !OPENS.test(segment));
+    if (before && (joins || OPENS.test(before))) parts[parts.length - 1] += segment;
     else parts.push(segment);
   }
   return parts;
@@ -79,24 +98,38 @@ function breakWord(word: Word, maxWidth: number, measure: Measure): MeasuredWord
       spaceBefore: pieces.length === 0 && word.spaceBefore,
       index: word.index,
     });
+  // Punctuation goes along with its letter, unless there is so much of it that nothing would fit.
+  const units: string[] = [];
   for (const c of characters(word.text)) {
-    if (piece && measure(piece + c) > maxWidth) {
+    const joined = (units.at(-1) ?? "") + c;
+    const sticks = units.length && (CLOSES.test(c) || OPENS.test(units.at(-1)!));
+    if (sticks && measure(joined) <= maxWidth) units[units.length - 1] = joined;
+    else units.push(c);
+  }
+  for (const unit of units) {
+    if (piece && measure(piece + unit) > maxWidth) {
       push();
       piece = "";
     }
-    piece += c;
+    piece += unit;
   }
   push();
   return pieces;
 }
+
+/** Whether no line may break between two pieces of text. */
+const sticks = (a: Word, b: Word) => !b.spaceBefore && (CLOSES.test(b.text) || OPENS.test(a.text));
 
 function wrap(tokens: MeasuredWord[], maxWidth: number, space: number): MeasuredWord[][] {
   const lines: MeasuredWord[][] = [[]];
   for (const token of tokens) {
     const line = lines.at(-1)!;
     // A sliver of slack, so a word shrunk to fit exactly does not wrap.
-    if (line.length && lineWidth([...line, token], space) > maxWidth + 0.5) lines.push([token]);
-    else line.push(token);
+    if (line.length && lineWidth([...line, token], space) > maxWidth + 0.5) {
+      let from = line.length;
+      while (from > 0 && sticks(line[from - 1]!, line[from] ?? token)) from--;
+      lines.push([...(from ? line.splice(from) : []), token]);
+    } else line.push(token);
   }
   return lines;
 }

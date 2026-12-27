@@ -1,6 +1,7 @@
 import type { Clip, ProjectDoc } from "@picassio/core";
 import { graphicFonts } from "@picassio/graphics/theme";
 import { captionStyleOf } from "./captions.ts";
+import { EAST, hasEastLetter, type Region, regionOf, regionsFor } from "./east.ts";
 import { clearTextCaches } from "./text-cache.ts";
 
 export interface FontFile {
@@ -8,61 +9,87 @@ export interface FontFile {
   family: string;
   /** Name people pick and `TextStyle.font` stores. Files of one design share it. */
   name: string;
+  /**
+   * Height of an H, as a part of the font size. Node rounds what it measures, which can put a line one
+   * pixel lower than in a browser. 0 on fonts that only fill in.
+   */
+  capHeight: number;
   /** Range for `@font-face`. It is always the full range, so no browser fakes a bold. */
   weight: string;
   style: "normal";
   url: string;
   /** Set on fonts that fill in for scripts the picked font lacks. */
   script?: RegExp;
+  /** Set on the fonts that share Han letters. The text decides which of them is used. */
+  region?: Region;
 }
 
 // Each `new URL` stays a literal so that web bundlers find the file.
-const design = (family: string, url: URL, name = family): FontFile => ({
+const design = (family: string, capHeight: number, url: URL, name = family): FontFile => ({
   family,
+  capHeight,
   name,
   weight: "100 900",
   style: "normal",
   url: url.href,
 });
 const script = (family: string, chars: RegExp, url: URL): FontFile => ({
-  ...design(family, url),
+  ...design(family, 0, url),
   script: chars,
+});
+const east = (region: Region, url: URL): FontFile => ({
+  ...script(`Noto Sans ${region.toUpperCase()}`, EAST, url),
+  region,
 });
 
 /** Every font a project can use. All are under the SIL Open Font License. */
 export const FONTS: readonly FontFile[] = [
-  design("Inter", new URL("../fonts/inter.woff2", import.meta.url)),
-  design("Montserrat", new URL("../fonts/montserrat.woff2", import.meta.url)),
+  design("Inter", 0.728, new URL("../fonts/inter.woff2", import.meta.url)),
+  design("Montserrat", 0.7, new URL("../fonts/montserrat.woff2", import.meta.url)),
   // The Node canvas cannot pick between files of one family, so each weight is its own family.
-  design("Poppins Medium", new URL("../fonts/poppins-medium.woff2", import.meta.url), "Poppins"),
-  design("Poppins Bold", new URL("../fonts/poppins-bold.woff2", import.meta.url), "Poppins"),
-  design("Poppins Black", new URL("../fonts/poppins-black.woff2", import.meta.url), "Poppins"),
-  design("Nunito", new URL("../fonts/nunito.woff2", import.meta.url)),
-  design("Space Grotesk", new URL("../fonts/space-grotesk.woff2", import.meta.url)),
-  design("Oswald", new URL("../fonts/oswald.woff2", import.meta.url)),
-  design("Anton", new URL("../fonts/anton.woff2", import.meta.url)),
-  design("Bebas Neue", new URL("../fonts/bebas-neue.woff2", import.meta.url)),
-  design("Bangers", new URL("../fonts/bangers.woff2", import.meta.url)),
-  design("Fraunces", new URL("../fonts/fraunces.woff2", import.meta.url)),
-  design("Instrument Serif", new URL("../fonts/instrument-serif.woff2", import.meta.url)),
-  design("Caveat", new URL("../fonts/caveat.woff2", import.meta.url)),
-  design("JetBrains Mono", new URL("../fonts/jetbrains-mono.woff2", import.meta.url)),
-  design("Besley", new URL("../fonts/besley.woff2", import.meta.url)),
-  design("Bricolage Grotesque", new URL("../fonts/bricolage-grotesque.woff2", import.meta.url)),
-  design("Overpass", new URL("../fonts/overpass.woff2", import.meta.url)),
-  design("Young Serif", new URL("../fonts/young-serif.woff2", import.meta.url)),
-  design("Gloock", new URL("../fonts/gloock.woff2", import.meta.url)),
-  design("Grandstander", new URL("../fonts/grandstander.woff2", import.meta.url)),
-  design("Baloo 2", new URL("../fonts/baloo-2.woff2", import.meta.url)),
-  design("Caveat Brush", new URL("../fonts/caveat-brush.woff2", import.meta.url)),
-  design("Patrick Hand", new URL("../fonts/patrick-hand.woff2", import.meta.url)),
-  design("Libre Franklin", new URL("../fonts/libre-franklin.woff2", import.meta.url)),
-  design("Figtree", new URL("../fonts/figtree.woff2", import.meta.url)),
-  design("Karla", new URL("../fonts/karla.woff2", import.meta.url)),
-  design("Albert Sans", new URL("../fonts/albert-sans.woff2", import.meta.url)),
-  design("Rethink Sans", new URL("../fonts/rethink-sans.woff2", import.meta.url)),
-  design("Martian Mono", new URL("../fonts/martian-mono.woff2", import.meta.url)),
-  design("Overpass Mono", new URL("../fonts/overpass-mono.woff2", import.meta.url)),
+  design(
+    "Poppins Medium",
+    0.695,
+    new URL("../fonts/poppins-medium.woff2", import.meta.url),
+    "Poppins",
+  ),
+  design("Poppins Bold", 0.702, new URL("../fonts/poppins-bold.woff2", import.meta.url), "Poppins"),
+  design(
+    "Poppins Black",
+    0.708,
+    new URL("../fonts/poppins-black.woff2", import.meta.url),
+    "Poppins",
+  ),
+  design("Nunito", 0.712, new URL("../fonts/nunito.woff2", import.meta.url)),
+  design("Space Grotesk", 0.7, new URL("../fonts/space-grotesk.woff2", import.meta.url)),
+  design("Oswald", 0.81, new URL("../fonts/oswald.woff2", import.meta.url)),
+  design("Anton", 0.859, new URL("../fonts/anton.woff2", import.meta.url)),
+  design("Bebas Neue", 0.7, new URL("../fonts/bebas-neue.woff2", import.meta.url)),
+  design("Bangers", 0.74, new URL("../fonts/bangers.woff2", import.meta.url)),
+  design("Fraunces", 0.7, new URL("../fonts/fraunces.woff2", import.meta.url)),
+  design("Instrument Serif", 0.72, new URL("../fonts/instrument-serif.woff2", import.meta.url)),
+  design("Caveat", 0.701, new URL("../fonts/caveat.woff2", import.meta.url)),
+  design("JetBrains Mono", 0.73, new URL("../fonts/jetbrains-mono.woff2", import.meta.url)),
+  design("Besley", 0.75, new URL("../fonts/besley.woff2", import.meta.url)),
+  design(
+    "Bricolage Grotesque",
+    0.66,
+    new URL("../fonts/bricolage-grotesque.woff2", import.meta.url),
+  ),
+  design("Overpass", 0.7, new URL("../fonts/overpass.woff2", import.meta.url)),
+  design("Young Serif", 0.75, new URL("../fonts/young-serif.woff2", import.meta.url)),
+  design("Gloock", 0.75, new URL("../fonts/gloock.woff2", import.meta.url)),
+  design("Grandstander", 0.652, new URL("../fonts/grandstander.woff2", import.meta.url)),
+  design("Baloo 2", 0.613, new URL("../fonts/baloo-2.woff2", import.meta.url)),
+  design("Caveat Brush", 0.66, new URL("../fonts/caveat-brush.woff2", import.meta.url)),
+  design("Patrick Hand", 0.662, new URL("../fonts/patrick-hand.woff2", import.meta.url)),
+  design("Libre Franklin", 0.742, new URL("../fonts/libre-franklin.woff2", import.meta.url)),
+  design("Figtree", 0.7, new URL("../fonts/figtree.woff2", import.meta.url)),
+  design("Karla", 0.628, new URL("../fonts/karla.woff2", import.meta.url)),
+  design("Albert Sans", 0.7, new URL("../fonts/albert-sans.woff2", import.meta.url)),
+  design("Rethink Sans", 0.7, new URL("../fonts/rethink-sans.woff2", import.meta.url)),
+  design("Martian Mono", 0.8, new URL("../fonts/martian-mono.woff2", import.meta.url)),
+  design("Overpass Mono", 0.7, new URL("../fonts/overpass-mono.woff2", import.meta.url)),
   script(
     "Noto Sans Devanagari",
     /\p{Script=Devanagari}/u,
@@ -123,6 +150,10 @@ export const FONTS: readonly FontFile[] = [
     /\p{Script=Thai}/u,
     new URL("../fonts/noto-sans-thai.woff2", import.meta.url),
   ),
+  east("sc", new URL("../fonts/noto-sans-sc.woff2", import.meta.url)),
+  east("tc", new URL("../fonts/noto-sans-tc.woff2", import.meta.url)),
+  east("jp", new URL("../fonts/noto-sans-jp.woff2", import.meta.url)),
+  east("kr", new URL("../fonts/noto-sans-kr.woff2", import.meta.url)),
   script(
     "Noto Sans Symbols",
     /[\u2669-\u266f]/u,
@@ -141,7 +172,7 @@ export const FONT_NAMES: readonly string[] = [
 ];
 
 /** The file for a style, or Inter when the project names a font we do not have. */
-function designFont(name: string, weight: number): FontFile {
+export function designFont(name: string, weight: number): FontFile {
   const files = FONTS.filter((f) => !f.script && f.name === name);
   if (files.length === 3) return files[weight < 600 ? 0 : weight < 800 ? 1 : 2]!;
   return files[0] ?? FONTS[0]!;
@@ -151,23 +182,28 @@ function designFont(name: string, weight: number): FontFile {
 const BEYOND_BASIC = /[\u00a0-\u00bf\u00d7\u00f7\u0100-\u02ff\u0370-\u052f\u1e00-\u2bff]/u;
 
 /** Files needed to draw this text in this font, in the order they are tried. */
-export function fontsFor(text: string, name: string, weight: number): FontFile[] {
-  const fonts = [designFont(name, weight), ...FONTS.filter((f) => f.script?.test(text))];
+export function fontsFor(text: string, name: string, weight: number, region?: Region): FontFile[] {
+  const fonts = [
+    designFont(name, weight),
+    ...regionsFor(text, region).map((r) => FONTS.find((f) => f.region === r)!),
+    ...FONTS.filter((f) => !f.region && f.script?.test(text)),
+  ];
   if (BEYOND_BASIC.test(text)) fonts.splice(1, 0, FONTS[0]!);
   return [...new Set(fonts)];
 }
 
-/** Characters none of the fonts has: everything except what the font files were cut down to. */
+/** Characters no font has, besides those `hasEastLetter` knows: all that the files were cut down to. */
 const MISSING =
   // biome-ignore lint/suspicious/noMisleadingCharacterClass: marks are meant to be tested by themselves
   /[^\p{Cc}\u0020-\u024f\u0259\u02bb-\u02dc\u0370-\u052f\u0590-\u06ff\u0750-\u077f\u08a0-\u08ff\u0900-\u0d7f\u0e00-\u0e7f\u1e80-\u1e85\u1e9e\u1ea0-\u1ef9\u2000-\u2079\u20a0-\u20c0\u20e3\u2113\u2116\u2122\u2190-\u2199\u2212\u2318\u2460-\u2468\u221a\u221e\u2248\u2260-\u2265\u25a0-\u25cf\u2605\u2606\u2661\u2669-\u266f\u2713\u2717\ufb01\ufb02\ufb1d-\ufdff\ufe00-\ufe0f\ufe70-\ufeff\p{Script=Inherited}\p{Extended_Pictographic}\p{Regional_Indicator}\p{Emoji_Component}]/gu;
 
 /** The text without characters we have no font for, so no empty boxes are drawn. */
-export const drawableText = (text: string) => text.replace(MISSING, "");
+export const drawableText = (text: string) =>
+  text.replace(MISSING, (c) => (hasEastLetter(c) ? c : ""));
 
 export interface MissingFont {
   clipId: string;
-  /** For a message such as "There is no font for Japanese yet". */
+  /** For a message such as "Some Chinese text can't be shown". */
   language: string;
   characters: string;
 }
@@ -176,8 +212,10 @@ export interface MissingFont {
 export function missingFonts(doc: ProjectDoc): MissingFont[] {
   return doc.tracks.flatMap((track) =>
     track.clips.flatMap((clip) => {
-      const found = textOf(clip).match(MISSING);
-      if (!found) return [];
+      const found = textOf(clip)
+        .match(MISSING)
+        ?.filter((c) => !hasEastLetter(c));
+      if (!found?.length) return [];
       const characters = [...new Set(found)].join("");
       return [{ clipId: clip.id, language: languageOf(characters), characters }];
     }),
@@ -197,28 +235,47 @@ function languageOf(text: string): string {
   return "these characters";
 }
 
+const usualRegions = new WeakMap<ProjectDoc, Region | undefined>();
+
+/** Whose letters a clip is drawn with, so that a Japanese video never shows a Chinese form. */
+export function regionIn(doc: ProjectDoc, clip: Clip): Region | undefined {
+  if (!usualRegions.has(doc)) {
+    const all = doc.tracks.flatMap((track) => track.clips.map(textOf)).join(" ");
+    usualRegions.set(doc, regionOf(all));
+  }
+  const usual = usualRegions.get(doc);
+  return usual && regionOf(textOf(clip), usual);
+}
+
 /** Value for `ctx.font`, with a font for every script in the text. */
-export const cssFont = (text: string, name: string, weight: number, size: number) =>
-  `${weight} ${size}px ${fontsFor(text, name, weight)
+export const cssFont = (
+  text: string,
+  name: string,
+  weight: number,
+  size: number,
+  region?: Region,
+) =>
+  `${weight} ${size}px ${fontsFor(text, name, weight, region)
     .map((f) => `"${f.family}"`)
     .join(", ")}, sans-serif`;
 
 /** Files to load before drawing a project. */
 export function fontsUsed(doc: ProjectDoc): FontFile[] {
   const used = new Set<FontFile>();
-  const add = (text: string, name: string, weight: number) => {
-    for (const font of fontsFor(text, name, weight)) used.add(font);
-  };
   for (const track of doc.tracks) {
     for (const clip of track.clips) {
       const text = textOf(clip);
+      const region = regionIn(doc, clip);
+      const add = (name: string, weight: number) => {
+        for (const font of fontsFor(text, name, weight, region)) used.add(font);
+      };
       if (clip.type === "text") {
-        add(text, clip.style.font, clip.style.weight);
+        add(clip.style.font, clip.style.weight);
       } else if (clip.type === "caption") {
         const { font, weight } = captionStyleOf(track).text;
-        add(text, font, weight);
+        add(font, weight);
       } else if (clip.type === "graphic") {
-        for (const name of graphicFonts(clip.graphic)) add(text, name, 400);
+        for (const name of graphicFonts(clip.graphic)) add(name, 400);
       }
     }
   }

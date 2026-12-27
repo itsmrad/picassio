@@ -101,7 +101,7 @@ export function layout(s: Stage, value: string, room: Box, options: TextOptions)
   const font = fontWith(s, options);
   // Lint guesses widths, and its guesses must not reach a real canvas.
   const guessed = guessesWidths(s.ctx);
-  const key = JSON.stringify([text, room, options, font, s.u, guessed]);
+  const key = JSON.stringify([text, room, options, font, s.u, s.region, guessed]);
   return layouts(key, () => fit(s, text, room, options, font));
 }
 
@@ -111,7 +111,7 @@ function fit(s: Stage, text: string, room: Box, options: TextOptions, font: Font
   if (isJoinedScript(text)) Object.assign(font, { tracking: 0, uppercase: false });
   const words = readWords(font.uppercase ? text.toUpperCase() : text);
   ctx.save();
-  ctx.font = cssFont(text, font.family, font.weight, MEASURE);
+  ctx.font = cssFont(text, font.family, font.weight, MEASURE, s.region);
   ctx.letterSpacing = `${font.tracking * MEASURE}px`;
   ctx.textRendering = "geometricPrecision";
   const widths = new Map<string, number>();
@@ -228,7 +228,7 @@ export function drawLayout(s: Stage, l: TextLayout, motion: Motion = {}): TextLa
   if (opacity <= 0.01) return l;
 
   ctx.save();
-  ctx.font = cssFont(l.source, l.font.family, l.font.weight, l.size);
+  ctx.font = cssFont(l.source, l.font.family, l.font.weight, l.size, s.region);
   ctx.letterSpacing = `${l.font.tracking * l.size}px`;
   ctx.textRendering = "geometricPrecision";
   ctx.textBaseline = "alphabetic";

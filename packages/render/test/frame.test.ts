@@ -247,17 +247,99 @@ it("uses Inter for letters a design lacks, and names what no font has", () => {
   expect(families("Done \u2713")).toEqual(["Anton", "Inter"]);
   expect(families("\u266a la la")).toContain("Noto Sans Symbols");
 
-  const doc = project({ trk_overlay: [text("Hello 世界", { id: "t" })] });
-  expect(missingFonts(doc)).toEqual([{ clipId: "t", language: "Chinese", characters: "世界" }]);
-  const languages = ["こんにちは", "안녕"].map(
-    (t) => missingFonts(project({ trk_overlay: [text(t)] }))[0]!.language,
-  );
-  expect(languages).toEqual(["Japanese", "Korean"]);
-  const fine = "Hi, ¿qué? Привет नमस्ते। தமிழ் مرحبا، ไทย שלום 👩‍💻🇮🇳 1️⃣ ♪ ✓ ₹";
+  // Rare letters, and an old script.
+  const doc = project({
+    trk_overlay: [text("Hello 㐀龘", { id: "t" }), text("𐎀", { startMs: 6000 })],
+  });
+  expect(missingFonts(doc)).toEqual([
+    { clipId: "t", language: "Chinese", characters: "㐀龘" },
+    { clipId: "t_6000", language: "these characters", characters: "𐎀" },
+  ]);
+  const fine =
+    "Hi, ¿qué? Привет नमस्ते। தமிழ் مرحبا، ไทย שלום 👩‍💻🇮🇳 1️⃣ ♪ ✓ ₹ 你好，世界！「喺臺灣」 ビデオを〜 ｶﾅ 안녕하세요 ㅋㅋ";
   expect(missingFonts(project({ trk_overlay: [text(fine)] }))).toEqual([]);
   // Left out rather than drawn as empty boxes.
-  const words = layoutText(ctx, "Hello 世界", TextStyle.parse({}), HD).words.map((w) => w.text);
+  const words = layoutText(ctx, "Hello 㐀龘", TextStyle.parse({}), HD).words.map((w) => w.text);
   expect(words.join("")).toBe("Hello");
+});
+
+describe("Chinese, Japanese, and Korean", () => {
+  const fonts = (...clips: string[]) =>
+    fontsUsed(project({ trk_overlay: clips.map((t, i) => text(t, { startMs: i * 6000 })) }))
+      .map((f) => f.family)
+      .filter((f) => / (SC|TC|JP|KR)$/.test(f));
+
+  it("are drawn with the letters of their own region", () => {
+    expect(fonts("Plain")).toEqual([]);
+    expect(fonts("我们学习视频")).toEqual(["Noto Sans SC"]);
+    expect(fonts("我們學習影片")).toEqual(["Noto Sans TC"]);
+    expect(fonts("編集を学ぶ")).toEqual(["Noto Sans JP"]);
+    expect(fonts("영상 편집")).toEqual(["Noto Sans KR"]);
+    // Letters that every region writes follow the rest of the project.
+    expect(fonts("中国", "これはビデオです")).toEqual(["Noto Sans JP"]);
+    // One region can lack a letter that another has.
+    expect(fonts("우리는 大韓民國 만세라고")).toEqual(["Noto Sans KR", "Noto Sans TC"]);
+  });
+
+  const measure = (t: string) => [...t].length;
+  const lines = (t: string, width: number) => breakLines(t, width, measure);
+
+  it("break between words, with punctuation where it belongs", () => {
+    expect(lines("我们用三分钟学会剪辑视频。", 7).join("|")).toBe("我们用三分钟|学会剪辑视频。");
+    for (const sample of [
+      "他说：「我们学会了」，然后（很快）离开。",
+      "東京タワーで「ビデオ」を編集して、みんなで見ましょう！",
+      "价格是¥100，“很便宜”。",
+    ]) {
+      for (let width = 5; width < 20; width++) {
+        const broken = lines(sample, width);
+        expect(broken.join("")).toBe(sample);
+        for (const line of broken) {
+          expect(line).not.toMatch(/^[，。、！」）”：ーッャュョ]/);
+          expect(line).not.toMatch(/[「（“¥]$/);
+        }
+      }
+    }
+    // Even inside a word that has to be cut.
+    expect(lines("aaaa。", 4)).toEqual(["aaa", "a。"]);
+  });
+
+  it("keep spoken words whole, without spaces, and never start a line with punctuation", () => {
+    const words = ["2026", "年", "、", "東京", "で", "ビデオ", "を", "編集", "しました", "。"];
+    for (const maxWidth of [0.15, 0.2, 0.3, 0.5]) {
+      const placed = layoutWords(ctx, words, TextStyle.parse({ size: 0.05, maxWidth }), HD).words;
+      expect(placed.map((w) => w.text)).toEqual(words);
+      placed.forEach((word, i) => {
+        const before = placed[i - 1];
+        if (before?.y === word.y) expect(word.x).toBeCloseTo(before.x + before.width);
+        else expect(word.text).not.toMatch(/^[、。]/);
+      });
+    }
+  });
+
+  it("break a sentence that came as one spoken word, and sweep through it in order", () => {
+    const sentence = "今天我们一起学习怎么用手机拍摄好看的视频然后分享给朋友";
+    const style = TextStyle.parse({ size: 0.08, maxWidth: 0.4 });
+    const layout = layoutWords(ctx, [sentence], style, HD);
+    expect(layout.size).toBeCloseTo(0.08 * HD.height);
+    expect(new Set(layout.words.map((w) => w.y)).size).toBeGreaterThan(1);
+    expect(new Set(layout.words.map((w) => w.index))).toEqual(new Set([0]));
+
+    const doc = project({ trk_captions: [caption(sentence)] }, { background: "#000000" }, [
+      captionStyle({ highlight: "karaoke", highlightColor: "#ff0000", y: 0.5, text: style }),
+    ]);
+    const { data, width, height } = render(doc, 150).getContext("2d").getImageData(0, 0, 960, 540);
+    const lit = (row: number) => {
+      let count = 0;
+      const half = (width * height * 4) / 2;
+      for (let i = row * half; i < (row + 1) * half; i += 4)
+        if (data[i]! > 200 && data[i + 1]! < 50) count++;
+      return count;
+    };
+    // Before the middle of the word, no line below the middle is lit.
+    expect(lit(0)).toBeGreaterThan(100);
+    expect(lit(1)).toBe(0);
+  });
 });
 
 it("lists only the fonts a project needs", () => {
