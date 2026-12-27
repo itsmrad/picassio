@@ -86,6 +86,20 @@ test("keeps edits when the session ends, and saves them after signing in again",
   expect(ids(server.doc())).toEqual(["a"]);
 });
 
+test("saves at once when told that the reason for waiting is gone", async () => {
+  const server = fakeServer();
+  const editor = createEditor(server.start, server.remote);
+  const signedOut = () => Object.assign(new Error("Please sign in."), { status: 401 });
+  // Four refusals in a row put the next try four seconds away.
+  server.failures.push(signedOut(), signedOut(), signedOut(), signedOut());
+  editor.getState().commit("Add", [text("a", 0)]);
+  await vi.waitFor(() => {
+    editor.getState().retry();
+    expect(editor.getState().status).toBe("saved");
+  }, 1000);
+  expect(ids(server.doc())).toEqual(["a"]);
+});
+
 test("does not speak of unsaved edits when there are none", async () => {
   const server = fakeServer();
   const { changes } = server.remote;

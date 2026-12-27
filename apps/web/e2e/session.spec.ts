@@ -50,11 +50,44 @@ test("a session that ends asks to sign in again, and keeps the edits", async ({ 
   await page.context().clearCookies();
   await addTitle(page, "Kept");
   const dialog = page.getByRole("dialog", { name: "Sign in again" });
+  await expect(dialog.getByLabel("Email")).not.toBeEditable();
+  // Long enough for the next try to be seconds away, which signing in must not wait for.
+  await page.waitForTimeout(3500);
   await dialog.getByLabel("Password").fill(PASSWORD);
   await dialog.getByRole("button", { name: "Sign in" }).click();
   await expect(dialog).toBeHidden();
-  await expect(page.getByText("Saved", { exact: true })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible({ timeout: 1500 });
   expect(await savedTitles(page)).toEqual(["Kept"]);
+});
+
+test("another account in another tab does not take the edits away", async ({ page }) => {
+  const email = await signUp(page);
+  await newProject(page);
+  await page.context().clearCookies();
+  const other = `e2e-${crypto.randomUUID()}@example.com`;
+  const joined = await page.request.post("/api/auth/sign-up/email", {
+    data: { email: other, password: PASSWORD, name: "Other" },
+    headers: { origin: new URL(page.url()).origin },
+  });
+  expect(joined.ok()).toBe(true);
+  await addTitle(page, "Kept");
+  const dialog = page.getByRole("dialog", { name: "Sign in again" });
+  await expect(dialog.getByLabel("Email")).toHaveValue(email);
+  await dialog.getByLabel("Password").fill(PASSWORD);
+  await dialog.getByRole("button", { name: "Sign in" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  expect(await savedTitles(page)).toEqual(["Kept"]);
+});
+
+test("someone else can sign in after discarding the edits", async ({ page }) => {
+  await signUp(page);
+  await newProject(page);
+  await page.context().clearCookies();
+  await addTitle(page, "Dropped");
+  await page.getByRole("button", { name: "Discard changes and use another account" }).click();
+  await expect(page.getByRole("heading", { name: "Sign in to Picassio" })).toBeVisible();
+  await expect(page.getByLabel("Email")).toBeEditable();
 });
 
 test("the next account in the same tab does not see the last one's projects", async ({ page }) => {

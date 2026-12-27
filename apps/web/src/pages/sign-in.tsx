@@ -1,9 +1,11 @@
 import { type FormEvent, useState } from "react";
+import { useUnsaved } from "../editor/unsaved.ts";
 import { auth } from "../lib/api.ts";
 import { Button } from "../ui/button.tsx";
 import { Dialog } from "../ui/dialog.tsx";
 import { Field } from "../ui/field.tsx";
 import { Input } from "../ui/input.tsx";
+import { explain } from "./explain-sign-in.ts";
 
 const MIN_PASSWORD = 10;
 const MAX_PASSWORD = 128;
@@ -15,7 +17,7 @@ export const SignInPage = () => (
   </main>
 );
 
-/** Over an editor whose session ended while it held unsaved edits. */
+/** Over an editor whose owner was signed out while it held unsaved edits. */
 export const SignInAgain = ({ email }: { email: string }) => (
   <Dialog
     open
@@ -24,6 +26,14 @@ export const SignInAgain = ({ email }: { email: string }) => (
     description="You were signed out. Your last changes are still here, and are saved once you sign in."
   >
     <SignInForm again={email} />
+    <Button
+      look="quiet"
+      size="lg"
+      className="mt-2 w-full"
+      onClick={() => useUnsaved.setState({ unsaved: false })}
+    >
+      Discard changes and use another account
+    </Button>
   </Dialog>
 );
 
@@ -73,6 +83,7 @@ function SignInForm({ again }: { again?: string }) {
           name="email"
           autoComplete="email"
           autoFocus={!again}
+          readOnly={!!again}
           value={email}
           onChange={(event) => setEmail(event.target.value)}
         />
@@ -112,21 +123,4 @@ function SignInForm({ again }: { again?: string }) {
       )}
     </form>
   );
-}
-
-/** What to tell someone whose sign-in was refused. Status 0: no answer came. */
-export function explain({ code, status }: { code?: string; status: number }) {
-  if (code === "USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL" || code === "USER_ALREADY_EXISTS") {
-    return { field: "email", text: "This email already has an account. Sign in instead." } as const;
-  }
-  if (code === "INVALID_EMAIL_OR_PASSWORD") {
-    return { field: "password", text: "Email or password is wrong." } as const;
-  }
-  if (status === 429) {
-    return { field: "password", text: "Too many tries. Wait a minute, then try again." } as const;
-  }
-  const text = status
-    ? "Something went wrong on our side. Try again in a moment."
-    : "Can't reach the server. Check your connection, then try again.";
-  return { field: "password", text } as const;
 }
