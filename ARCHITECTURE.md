@@ -42,8 +42,8 @@ Slow work is a row in `jobs`. `Jobs.handle(type, handler)` registers a handler; 
 row with `for update skip locked`, holds it with a lease, and renews the lease while it runs. If the
 worker dies, another takes over when the lease ends. Handlers must therefore be safe to run twice.
 
-Jobs are `heavy` (they use this machine, `WORKER_CONCURRENCY` at a time) or `light` (they mostly wait
-for a provider, 16 at a time).
+A handler that mostly waits for a provider says `waits`, and up to 16 of those run at a time. The rest
+use this machine, so `WORKER_CONCURRENCY` limits them.
 
 ## Runs
 

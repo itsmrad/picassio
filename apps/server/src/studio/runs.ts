@@ -6,7 +6,7 @@ import type { Database, Tx } from "../db/client.ts";
 import { jobs as jobRows, runs, runTasks } from "../db/schema.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { Events } from "../events.ts";
-import { type JobContext, type Jobs, type Load, PermanentError } from "../jobs/queue.ts";
+import { type JobContext, type Jobs, PermanentError } from "../jobs/queue.ts";
 
 /**
  * Runs a graph of tasks on the job queue. The queue retries a task, moves it when a worker dies,
@@ -50,12 +50,14 @@ export interface TaskContext {
 }
 export type TaskHandler = (ctx: TaskContext) => Promise<TaskResult | undefined>;
 
-const JOB_TYPES: Record<Load, string> = { light: "run.task", heavy: "run.heavy" };
+/** Most tasks wait for a provider. Heavy ones use this machine, so fewer run at once. */
+const WAITING = "run.task";
+const HEAVY = "run.heavy";
 const MAX_ATTEMPTS = 4;
 const SWEEP_MS = 15_000;
 
 export class Runs {
-  private readonly handlers = new Map<string, { handler: TaskHandler; load: Load }>();
+  private readonly handlers = new Map<string, { handler: TaskHandler; heavy: boolean }>();
   private readonly deps: {
     database: Database;
     events: Events;
@@ -64,30 +66,25 @@ export class Runs {
     log: Logger;
   };
   private sweeper?: NodeJS.Timeout;
-  private unsubscribe?: () => void;
 
   constructor(deps: Runs["deps"]) {
     this.deps = deps;
-    for (const load of ["light", "heavy"] as const)
-      deps.jobs.handle(JOB_TYPES[load], (ctx) => this.work(ctx), load);
+    const work = (ctx: JobContext) => this.work(ctx);
+    const stopped = (job: { id: string }) => this.settle(job.id);
+    deps.jobs.handle(WAITING, work, { waits: true, stopped });
+    deps.jobs.handle(HEAVY, work, { stopped });
   }
 
   private get db() {
     return this.deps.database.db;
   }
 
-  handle(kind: string, handler: TaskHandler, load: Load = "light") {
-    this.handlers.set(kind, { handler, load });
+  handle(kind: string, handler: TaskHandler, { heavy = false } = {}) {
+    this.handlers.set(kind, { handler, heavy });
   }
 
-  /** Watches for jobs that ended without a result. Call in processes that run jobs. */
+  /** Regularly looks for jobs that ended while the process that should notice was dying. */
   start() {
-    const ended = ["failed", "cancelled"];
-    this.unsubscribe = this.deps.events.subscribe(({ type, data }) => {
-      if (type !== "job" || !Object.values(JOB_TYPES).includes(data.type as string)) return;
-      if (ended.includes(data.status as string)) this.settle(data.id as string).catch(this.warn);
-    });
-    // Finds what was missed while no process was listening.
     const sweep = async () => {
       const lost = await this.db
         .select({ id: jobRows.id })
@@ -104,7 +101,6 @@ export class Runs {
 
   stop() {
     clearInterval(this.sweeper);
-    this.unsubscribe?.();
   }
 
   private readonly warn = (err: unknown) => this.deps.log.warn({ err }, "could not update a run");
@@ -375,10 +371,9 @@ export class Runs {
       .filter((t) => t.status === "pending" && t.needs.every((key) => done.has(key)))
       .slice(0, Math.max(0, run.maxParallel - started));
     for (const task of ready) {
-      const load = this.handlers.get(task.kind)?.load ?? "light";
       const job = await this.deps.jobs.enqueue(
         {
-          type: JOB_TYPES[load],
+          type: this.handlers.get(task.kind)?.heavy ? HEAVY : WAITING,
           ownerId: run.ownerId,
           projectId: run.projectId,
           payload: { runId: run.id, key: task.key, title: task.title },
@@ -524,11 +519,11 @@ export class Runs {
   /** Records that a task's job failed for good, or that someone cancelled just that job. */
   private async settle(jobId: string) {
     const lost = await this.current(jobId);
-    if (!lost) return;
     const [job] = await this.db.select().from(jobRows).where(eq(jobRows.id, jobId));
+    if (!lost || !job) return;
     await this.change(lost.runId, async (tx) => {
       const task = await this.current(jobId, tx);
-      if (!task || !job) return {};
+      if (!task) return {};
       const error =
         job.status === "cancelled" ? "It was stopped." : (job.error ?? "Unknown error.");
       await tx
