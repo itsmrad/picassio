@@ -23,6 +23,7 @@ test("controls change the selected clip, and one drag is one saved edit", async 
     page.getByRole("slider", { name: "Scale" }),
     page.getByRole("spinbutton", { name: "Horizontal position" }),
   ]) {
+    await control.scrollIntoViewIfNeeded();
     const box = (await control.boundingBox())!;
     await page.mouse.move(box.x + 5, box.y + 5);
     await page.mouse.down();

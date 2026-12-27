@@ -95,7 +95,7 @@ test("cleaning up leaves nothing of a filler word, also right before the next wo
 });
 
 test("only what lies in the chosen clips is cut", () => {
-  const [clip] = talk().tracks.flatMap((track) => track.clips);
+  const [clip] = talk().doc.tracks.flatMap((track) => track.clips);
   const chosen = { ...clip!, startMs: 1000, durationMs: 2000 };
   const cut = (startMs: number, endMs: number) => ({
     reason: "pause" as const,
