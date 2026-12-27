@@ -63,6 +63,7 @@ export function Timeline() {
   const { fromMs, toMs } = useNearby();
   const scroller = useRef<HTMLDivElement>(null);
   const carrying = useView((s) => s.lifted !== null);
+  const expecting = useView((s) => s.arriving.length > 0);
   const grid = useRef<HTMLDivElement>(null);
   const [said, announce] = useState("");
   const rows = rowsOf(doc);
@@ -229,7 +230,7 @@ export function Timeline() {
             <Overlays fps={fps} />
             <ArrivingFiles doc={doc} />
           </div>
-          {!hasClips && (
+          {!hasClips && !expecting && (
             <p
               className="pointer-events-none sticky left-0 z-10 -mt-24 w-full text-center text-text-2"
               style={{ width: viewWidth + HEADER_PX }}

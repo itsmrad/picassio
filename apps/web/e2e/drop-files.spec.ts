@@ -48,6 +48,7 @@ test("files dropped on the timeline upload and land there, in their order", asyn
   ]);
   await expect(page.getByTestId("arriving")).toHaveCount(3);
   await expect(page.getByTestId("arriving").first()).toContainText(basename(long));
+  await expect(page.getByText(/^Drag media here/)).toHaveCount(0);
   await expect(page.getByText(/We can't read notes.txt/).first()).toBeVisible();
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/arriving.png` });
   held = false;
