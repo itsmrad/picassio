@@ -15,6 +15,7 @@ const { log, jobs, runs, events, assets, webhooks, database } = services;
 
 if (config.ROLE !== "web") {
   registerMediaJobs(services);
+  services.styles.registerJobs();
   registerSmartJobs(services);
   await jobs.start(config.WORKER_CONCURRENCY);
   runs.start();
