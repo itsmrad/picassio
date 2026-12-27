@@ -1,0 +1,29 @@
+name: CI
+on:
+  push: { branches: [main] }
+  pull_request:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env: { POSTGRES_PASSWORD: test }
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready" --health-interval 2s --health-retries 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 24 }
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: npm run check
+      - run: npm run build
+      - run: npm test
+      # The queue relies on real row locks, which embedded Postgres does not exercise.
+      - run: npx vitest run apps/server/test/jobs.test.ts apps/server/test/projects.test.ts --no-file-parallelism
+        env: { TEST_DATABASE_URL: "postgres://postgres:test@localhost:5432/postgres" }
