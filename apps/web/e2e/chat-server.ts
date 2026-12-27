@@ -17,6 +17,8 @@ import { createServices } from "../../server/src/services.ts";
 import { scriptModel } from "./script-model.ts";
 
 const port = Number(process.env.PORT);
+/** `LIVE_AI=1` asks the real model, which costs money. */
+const liveKey = process.env.LIVE_AI ? process.env.ANTHROPIC_API_KEY : undefined;
 const dataDir = mkdtempSync(join(tmpdir(), "picassio-e2e-"));
 process.on("exit", () => rmSync(dataDir, { recursive: true, force: true }));
 const services = await createServices(
@@ -25,10 +27,11 @@ const services = await createServices(
     LOG_LEVEL: "warn",
     DATA_DIR: dataDir,
     APP_URL: `http://localhost:${port}`,
-    ANTHROPIC_API_KEY: "scripted",
+    ANTHROPIC_API_KEY: liveKey ?? "scripted",
+    PLATFORM_LIMIT_USD: "0.25",
   }),
 );
-scriptModel();
+if (!liveKey) scriptModel();
 await services.jobs.start(2);
 
 const app = createApp(services);

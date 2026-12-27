@@ -16,6 +16,7 @@ const message = (more: Partial<Message> & Pick<Message, "id">): Message => ({
   parts: [],
   status: "running",
   error: null,
+  errorCode: null,
   context: null,
   model: "m",
   mode: "apply",
@@ -61,7 +62,7 @@ test("loading while text is typed does not take back what is on screen", () => {
   expect(mergeLoaded([done], [shown])).toEqual([done]);
 });
 
-test("a turn is a question with its answer, and long results stay out of the steps", () => {
+test("a turn is a question with its answer, and steps show the line written for people", () => {
   const tool = { type: "tool" as const, name: "x", status: "done" as const };
   const [turn] = toTurns([
     message({
@@ -73,8 +74,8 @@ test("a turn is a question with its answer, and long results stay out of the ste
     message({
       id: "a",
       parts: [
-        { ...tool, id: "1", title: "Read the project", summary: "Tracks:\nmain: 40 clips" },
-        { ...tool, id: "2", title: "Cut", summary: "Removed 2 pauses, 1.4 s shorter" },
+        { ...tool, id: "1", title: "Read the project", summary: "Tracks: main" },
+        { ...tool, id: "2", title: "Cutting", summary: "aaa: -1.4", said: "Cut 0:01 to 0:02.4" },
       ],
     }),
   ]);
@@ -86,7 +87,7 @@ test("a turn is a question with its answer, and long results stay out of the ste
       { type: "clips", clipIds: ["clip_a"] },
       { type: "range", startMs: 0, endMs: 10 },
     ],
-    parts: [{ text: "Read the project" }, { text: "Removed 2 pauses, 1.4 s shorter" }],
+    parts: [{ text: "Read the project" }, { text: "Cut 0:01 to 0:02.4" }],
   });
 });
 

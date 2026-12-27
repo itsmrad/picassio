@@ -39,6 +39,7 @@ export interface Turn {
   status: TurnStatus;
   parts: Part[];
   error: string | null;
+  errorCode: string | null;
   /** Its edits carry this id in the project's history. */
   groupId: string;
   proposal: { status: "open" | "applied" | "dismissed"; labels: string[]; ops: Op[] } | null;

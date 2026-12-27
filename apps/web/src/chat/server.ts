@@ -95,6 +95,7 @@ export function toTurns(messages: Message[]): Turn[] {
         status: answer.status,
         parts: answer.parts.map(toPart),
         error: answer.error,
+        errorCode: answer.errorCode,
         groupId: answer.groupId ?? "",
         proposal: answer.proposal as Turn["proposal"],
         costUsd: answer.costUsd,
@@ -105,12 +106,10 @@ export function toTurns(messages: Message[]): Turn[] {
   });
 }
 
-/** Results are written for the model too. A long one, such as a transcript, is not for the chat. */
 function toPart(part: Message["parts"][number]): Part {
   if (part.type === "text") return part;
-  const { id, status, title, summary } = part;
-  const short = summary && summary.length <= 200 && !summary.includes("\n");
-  return { type: "step", id, status, text: short ? summary : title };
+  const { id, status, title, said } = part;
+  return { type: "step", id, status, text: said ?? title };
 }
 
 export type Engine = InferResponseType<typeof api.chats.models.$get, 200>["models"][number];

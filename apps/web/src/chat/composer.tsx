@@ -6,6 +6,7 @@ import { AttachMenu, useAttachmentName } from "./attach.tsx";
 import { Picker } from "./picker.tsx";
 import type { Engine } from "./server.ts";
 import type { Attachment, Mode, NewTurn } from "./types.ts";
+import { dollars } from "./words.ts";
 
 interface Props {
   field: RefObject<HTMLTextAreaElement | null>;
@@ -26,6 +27,8 @@ const NOTES: Record<Engine["tier"], string> = {
   balanced: "Good for most edits.",
   fast: "For quick, simple edits.",
 };
+
+const usualCost = (usd: number) => (usd < 0.001 ? dollars(usd) : `about ${dollars(usd)}`);
 
 /** Where a request is written. The clips selected on the timeline go with it unless removed. */
 export function Composer(props: Props) {
@@ -118,6 +121,7 @@ export function Composer(props: Props) {
             value: e.id,
             label: e.label,
             note: NOTES[e.tier],
+            aside: usualCost(e.typicalUsd),
           }))}
         />
         <span className="flex-1" />

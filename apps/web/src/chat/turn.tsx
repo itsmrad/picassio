@@ -302,8 +302,7 @@ function Ending({ turn, edits, last, actions }: Props) {
   }
   if (turn.status === "done") return <Line text={facts} />;
   const failed = turn.status === "failed";
-  // shortcut: finds the fix by its name in the message. Use a code once answers carry one.
-  const settings = failed && /\bSettings\b/.test(turn.error ?? "");
+  const settings = ["no_key", "bad_key", "platform_limit"].includes(turn.errorCode ?? "");
   return (
     <>
       <p role="status" className="grid grid-cols-[16px_1fr] gap-2 text-sm">
