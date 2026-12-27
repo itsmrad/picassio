@@ -61,7 +61,7 @@ export const projectRoutes = ({ projects, jobs }: Services) =>
           ops: z.array(Op).min(1).max(2000),
           label: z.string().min(1).max(200),
           clientId,
-          commitId: z.string().max(64).optional(),
+          commitId: z.string().min(1).max(64).optional(),
           /** Refuses the edit if a person has changed the same things since this revision. */
           baseRevision: z.number().int().min(0).optional(),
         }),

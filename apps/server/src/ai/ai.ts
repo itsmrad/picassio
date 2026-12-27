@@ -116,24 +116,17 @@ function metered(
     wrapStream: async ({ doStream, params }) => {
       const { reservation, result } = await send(params, doStream);
       let usage: Usage | undefined;
-      let written = 0;
-      // A stopped stream never reports its usage, but what was written so far is still charged.
-      const finish = () =>
-        settle(
-          reservation,
-          usage?.outputTokens.total !== undefined
-            ? readUsage(usage)
-            : {
-                input: estimateTokens(params),
-                cacheRead: 0,
-                cacheWrite: 0,
-                output: Math.ceil(written / 3),
-              },
-        );
+      let input: Omit<Tokens, "output"> | undefined;
+      const finish = async () => {
+        if (usage?.outputTokens.total !== undefined) return settle(reservation, readUsage(usage));
+        // Cut off or stopped. What it wrote is not known, because thinking can be hidden.
+        const output = params.maxOutputTokens ?? DEFAULT_MAX_OUTPUT;
+        await reservation.writeOff(input && tokenCost(info, { ...input, output })).catch(() => {});
+      };
       const meter: Transformer<StreamPart, StreamPart> & { cancel: () => Promise<void> } = {
         transform(part, controller) {
           if (part.type === "finish") usage = part.usage;
-          if ("delta" in part) written += Buffer.byteLength(part.delta);
+          input ??= readFirstUsage(part);
           controller.enqueue(part);
         },
         flush: finish,
@@ -147,6 +140,18 @@ type StreamPart =
   Awaited<ReturnType<Middleware["wrapStream"]>>["stream"] extends ReadableStream<infer T>
     ? T
     : never;
+
+/** What the prompt cost, which this provider says before it answers. */
+function readFirstUsage(part: StreamPart): Omit<Tokens, "output"> | undefined {
+  if (part.type !== "custom" || part.kind !== "anthropic.message_start") return;
+  const usage = part.providerMetadata?.anthropic?.usage as Record<string, number> | undefined;
+  if (typeof usage?.input_tokens !== "number") return;
+  return {
+    input: usage.input_tokens,
+    cacheRead: usage.cache_read_input_tokens ?? 0,
+    cacheWrite: usage.cache_creation_input_tokens ?? 0,
+  };
+}
 
 const readUsage = ({ inputTokens, outputTokens }: Usage): Tokens => ({
   input: inputTokens.noCache ?? inputTokens.total ?? 0,
