@@ -11,7 +11,7 @@ import {
 } from "react";
 import { playback } from "../editor/playback.ts";
 import { Button } from "../ui/button.tsx";
-import { clock } from "./asset-card.tsx";
+import { clock } from "./clock.ts";
 
 interface Props {
   words: SpokenWord[];

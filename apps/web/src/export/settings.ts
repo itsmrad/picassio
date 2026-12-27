@@ -1,6 +1,6 @@
 import type { ProjectDoc } from "@picassio/core";
 import type { InferRequestType } from "hono/client";
-import { clock } from "../dock/asset-card.tsx";
+import { clock } from "../dock/clock.ts";
 import type { api } from "../lib/api.ts";
 
 export type ExportSettings = InferRequestType<

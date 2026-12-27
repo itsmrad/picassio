@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { newId } from "@picassio/core";
 import { FFMPEG } from "./ffmpeg.ts";
 import { expect, media, test, upload } from "./setup.ts";
 
@@ -25,12 +26,12 @@ test("a video is exported, survives a reload, and can be downloaded and shared",
 
   await open();
   await dialog.getByRole("combobox", { name: "Size" }).click();
-  await page.getByRole("option", { name: "720 x 1280" }).click();
+  await page.getByRole("option", { name: "1280 x 720" }).click();
   await dialog.getByText("Only a part").click();
   await dialog.getByRole("spinbutton", { name: "From" }).fill("1");
   await dialog.getByRole("spinbutton", { name: "To" }).fill("3");
   await page.keyboard.press("Enter");
-  await expect(dialog).toContainText("720 x 1280, 0:02, about");
+  await expect(dialog).toContainText("1280 x 720, 0:02, about");
   await start.click();
   const item = dialog.getByRole("listitem").filter({ hasText: "MP4 video, 720p, 0:01 to 0:03" });
   await expect(item).toBeVisible();
@@ -43,12 +44,15 @@ test("a video is exported, survives a reload, and can be downloaded and shared",
   ]);
   expect(file.suggestedFilename()).toBe("Test.mp4");
   const path = await file.path();
-  const said = execFileSync(FFMPEG, ["-i", path, "-f", "null", "-"], { stdio: "pipe" });
-  expect(said).toBeTruthy();
+  // Two seconds at 30 frames each.
+  const frames = execFileSync(FFMPEG, ["-v", "error", "-i", path, "-f", "framecrc", "-an", "-"]);
+  expect(frames.toString().match(/^0,/gm)).toHaveLength(60);
 
   // The link works for a stranger, until the person stops sharing.
   await item.getByRole("button", { name: "Create a public link" }).click();
-  await expect(page.getByText("Link copied. Anyone who has it can watch.")).toBeVisible();
+  await expect(
+    page.getByText("Link copied. Anyone who has it can watch.", { exact: true }),
+  ).toBeVisible();
   const url = await page.evaluate(() => navigator.clipboard.readText());
   await expect(item.getByLabel("Public link")).toHaveValue(url);
   expect((await fetch(url)).status).toBe(200);
@@ -66,8 +70,16 @@ test("an export can be stopped and started again, and captions come as a file", 
   await project.edit({
     type: "captions.set",
     trackId: captions.id,
-    clips: [{ startMs: 0, durationMs: 60_000, words: [{ text: "Hello", startMs: 0, endMs: 900 }] }],
-  } as never);
+    clips: [
+      {
+        type: "caption",
+        id: newId("clip"),
+        startMs: 0,
+        durationMs: 60_000,
+        words: [{ text: "Hello", startMs: 0, endMs: 900 }],
+      },
+    ],
+  });
   const dialog = page.getByRole("dialog", { name: "Export" });
   await page.getByRole("button", { name: "Export", exact: true }).click();
 

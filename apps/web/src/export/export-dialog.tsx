@@ -1,7 +1,7 @@
 import { clipEnd, findClip, projectDurationMs } from "@picassio/core";
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { clock } from "../dock/asset-card.tsx";
+import { clock } from "../dock/clock.ts";
 import { ChoiceRow, NumberCell, Row } from "../dock/fields.tsx";
 import { MissingLetters } from "../dock/missing-letters.tsx";
 import { usePlayback } from "../editor/playback.ts";
