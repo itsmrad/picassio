@@ -43,6 +43,13 @@
       "when": 1798406816379,
       "tag": "0005_workers",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798407651537,
+      "tag": "0006_webhook_pause",
+      "breakpoints": true
     }
   ]
 }
