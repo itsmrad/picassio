@@ -1,0 +1,83 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createApp } from "../src/app.ts";
+import { openDatabase } from "../src/db/client.ts";
+import { loadConfig } from "../src/env.ts";
+import { createServices } from "../src/services.ts";
+
+const ORIGIN = "http://localhost:5173";
+
+/** A complete server on an in-memory database. Set TEST_DATABASE_URL to use a real, empty one. */
+export async function testServer() {
+  const url = process.env.TEST_DATABASE_URL;
+  const config = loadConfig({
+    NODE_ENV: "test",
+    LOG_LEVEL: "silent",
+    DATA_DIR: mkdtempSync(join(tmpdir(), "picassio-test-")),
+  });
+  const services = await createServices(config, { database: await openDatabase({ url }) });
+  const app = createApp(services);
+
+  const request = (cookie: string) => async (method: string, path: string, body?: unknown) => {
+    const raw = body instanceof Uint8Array;
+    const response = await app.request(path, {
+      method,
+      headers: {
+        cookie,
+        origin: ORIGIN,
+        ...(body !== undefined && !raw && { "content-type": "application/json" }),
+      },
+      ...(body !== undefined && { body: raw ? (body as BodyInit) : JSON.stringify(body) }),
+    });
+    const text = await response.text();
+    const json = response.headers.get("content-type")?.includes("json");
+    return {
+      status: response.status,
+      headers: response.headers,
+      // biome-ignore lint/suspicious/noExplicitAny: each test checks the shape it needs
+      body: (json ? JSON.parse(text) : text) as any,
+    };
+  };
+
+  /** Creates an account and returns a function that sends requests as that person. */
+  const signUp = async (name: string) => {
+    const response = await app.request("/api/auth/sign-up/email", {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: ORIGIN },
+      body: JSON.stringify({
+        name,
+        email: `${name}-${crypto.randomUUID()}@example.com`,
+        password: "correct horse battery",
+      }),
+    });
+    if (!response.ok) throw new Error(`Sign-up failed: ${await response.text()}`);
+    const cookie = response.headers
+      .getSetCookie()
+      .map((c) => c.split(";")[0])
+      .join("; ");
+    const { user } = (await response.json()) as { user: { id: string } };
+    return Object.assign(request(cookie), { userId: user.id, cookie });
+  };
+
+  return {
+    app,
+    services,
+    signUp,
+    anonymous: request(""),
+    close: async () => {
+      await services.jobs.stop();
+      await services.database.close();
+    },
+  };
+}
+
+export async function until<T>(check: () => Promise<T | false | null | undefined>, ms = 5000) {
+  const deadline = Date.now() + ms;
+  while (Date.now() < deadline) {
+    const value = await check();
+    if (value) return value;
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  throw new Error("Timed out waiting.");
+}

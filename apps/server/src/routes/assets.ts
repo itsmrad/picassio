@@ -1,0 +1,127 @@
+import { Readable } from "node:stream";
+import type { ReadableStream } from "node:stream/web";
+import { zValidator } from "@hono/zod-validator";
+import { AssetKind } from "@picassio/core";
+import { Hono } from "hono";
+import { z } from "zod";
+import { MAX_PART_BYTES } from "../assets/service.ts";
+import { AppError, notFound } from "../errors.ts";
+import type { Services } from "../services.ts";
+import type { AppEnv } from "./context.ts";
+import { sendFile } from "./send-file.ts";
+
+const DERIVED_TYPES = {
+  proxy: null,
+  thumb: "image/jpeg",
+  strip: "image/jpeg",
+  peaks: "application/octet-stream",
+};
+
+export const assetRoutes = ({ assets, projects, storage }: Services) =>
+  new Hono<AppEnv>()
+    .get(
+      "/",
+      zValidator(
+        "query",
+        z.object({
+          projectId: z.string().optional(),
+          kind: AssetKind.optional(),
+          search: z.string().max(200).optional(),
+        }),
+      ),
+      async (c) => {
+        const rows = await assets.list(c.get("userId"), c.req.valid("query"));
+        // Transcripts can be long; they are read one at a time.
+        return c.json(rows.map(({ transcript, ...a }) => ({ ...a, hasTranscript: !!transcript })));
+      },
+    )
+    .post(
+      "/",
+      zValidator(
+        "json",
+        z.object({
+          name: z.string().min(1).max(300),
+          mime: z.string().max(100),
+          sizeBytes: z.number().int().min(1),
+          projectId: z.string().nullish(),
+        }),
+      ),
+      async (c) => {
+        const input = c.req.valid("json");
+        if (input.projectId) await projects.get(input.projectId, c.get("userId"));
+        const asset = await assets.startUpload(c.get("userId"), input);
+        return c.json({ asset, partBytes: MAX_PART_BYTES }, 201);
+      },
+    )
+    .get("/:id", async (c) => c.json(await assets.get(c.req.param("id"), c.get("userId"))))
+    .get("/:id/upload", async (c) => {
+      const asset = await assets.get(c.req.param("id"), c.get("userId"));
+      return c.json({ received: await assets.received(asset), partBytes: MAX_PART_BYTES });
+    })
+    .put(
+      "/:id/upload",
+      zValidator("query", z.object({ offset: z.coerce.number().int().min(0) })),
+      async (c) => {
+        const asset = await assets.get(c.req.param("id"), c.get("userId"));
+        if (Number(c.req.header("content-length") ?? 0) > MAX_PART_BYTES) {
+          throw new AppError(413, "part_too_large", `Send parts of up to ${MAX_PART_BYTES} bytes.`);
+        }
+        if (!c.req.raw.body) throw new AppError(400, "empty", "The part has no data.");
+        const body = Readable.fromWeb(c.req.raw.body as ReadableStream);
+        return c.json({
+          received: await assets.appendPart(asset, c.req.valid("query").offset, body),
+        });
+      },
+    )
+    .post("/:id/upload/finish", async (c) =>
+      c.json(await assets.finishUpload(await assets.get(c.req.param("id"), c.get("userId")))),
+    )
+    .patch(
+      "/:id",
+      zValidator(
+        "json",
+        z.object({
+          name: z.string().trim().min(1).max(300).optional(),
+          tags: z.array(z.string().trim().min(1).max(40)).max(30).optional(),
+        }),
+      ),
+      async (c) => {
+        await assets.get(c.req.param("id"), c.get("userId"));
+        return c.json(await assets.update(c.req.param("id"), c.req.valid("json")));
+      },
+    )
+    .delete("/:id", async (c) => {
+      await assets.remove(c.req.param("id"), c.get("userId"));
+      return c.json({ ok: true });
+    })
+    .get("/:id/download", async (c) => {
+      const asset = await assets.get(c.req.param("id"), c.get("userId"));
+      const key = assets.fileKey(asset, "original");
+      const url = await storage.signedUrl(key, { downloadAs: asset.name });
+      return c.redirect(url ?? `/api/assets/${asset.id}/files/original?download=1`);
+    })
+    // Same-origin on purpose: the preview draws these on a canvas and reads their sound.
+    .get("/:id/files/:file", async (c) => {
+      const file = c.req.param("file");
+      if (file !== "original" && !Object.hasOwn(DERIVED_TYPES, file)) throw notFound("File");
+      const name = file as "original" | keyof typeof DERIVED_TYPES;
+      const asset = await assets.get(c.req.param("id"), c.get("userId"));
+      const key = assets.fileKey(asset, name);
+      const size = await storage.size(key);
+      if (size === null) throw notFound("File");
+
+      const derived = name === "original" ? asset.mime : DERIVED_TYPES[name];
+      const type = derived ?? (asset.kind === "video" ? "video/mp4" : "audio/mp4");
+      const headers: Record<string, string> = {
+        "content-type": type,
+        // Files never change under a key, and only the owner may keep a copy.
+        "cache-control": "private, max-age=31536000, immutable",
+        "content-security-policy": "sandbox; default-src 'none'",
+        "x-content-type-options": "nosniff",
+      };
+      if (c.req.query("download")) {
+        headers["content-disposition"] =
+          `attachment; filename*=UTF-8''${encodeURIComponent(asset.name)}`;
+      }
+      return sendFile(c, storage, key, size, headers);
+    });

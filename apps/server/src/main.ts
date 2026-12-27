@@ -1,0 +1,45 @@
+import { existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { serve } from "@hono/node-server";
+import { serveStatic } from "@hono/node-server/serve-static";
+import { createApp } from "./app.ts";
+import { loadConfig } from "./env.ts";
+import { createServices } from "./services.ts";
+
+const config = loadConfig();
+const services = await createServices(config);
+const { log, jobs, events, database } = services;
+
+if (config.ROLE !== "web") {
+  await jobs.start(config.WORKER_CONCURRENCY);
+  log.info({ concurrency: config.WORKER_CONCURRENCY }, "worker started");
+}
+
+let server: ReturnType<typeof serve> | undefined;
+if (config.ROLE !== "worker") {
+  const app = createApp(services);
+  const web = fileURLToPath(new URL("../../web/dist", import.meta.url));
+  if (existsSync(web)) {
+    app.use("/*", serveStatic({ root: web }));
+    app.get("/*", serveStatic({ root: web, path: "index.html" }));
+  }
+  server = serve({ fetch: app.fetch, port: config.PORT }, (info) =>
+    log.info({ port: info.port }, "listening"),
+  );
+  setInterval(
+    () => events.prune().catch((err) => log.warn({ err }, "prune failed")),
+    3600_000,
+  ).unref();
+}
+
+let stopping = false;
+for (const signal of ["SIGINT", "SIGTERM"] as const) {
+  process.on(signal, async () => {
+    if (stopping) return;
+    stopping = true;
+    server?.close();
+    await jobs.stop();
+    await database.close();
+    process.exit(0);
+  });
+}

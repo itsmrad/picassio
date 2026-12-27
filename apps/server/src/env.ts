@@ -12,10 +12,23 @@ const Env = z.object({
   ROLE: z.enum(["all", "web", "worker"]).default("all"),
   /** Empty: an embedded Postgres in DATA_DIR, for one process only. */
   DATABASE_URL: z.string().optional(),
+  /** Direct connection. Neon's pooled address cannot run LISTEN. Defaults to DATABASE_URL. */
+  DATABASE_URL_UNPOOLED: z.string().optional(),
   DATA_DIR: z.string().default("./data"),
+  /** Empty: files are kept in DATA_DIR. Otherwise AWS_* must point at an S3-compatible service. */
+  S3_BUCKET: z.string().optional(),
+  /** Neon Realtime. Without it, the editor hears about jobs only through /api/events. */
+  NEON_REALTIME_URL: z.string().optional(),
+  NEON_REALTIME_SECRET: z.string().optional(),
+  /** Address of the public video page. Empty: this server shows it under /s. */
+  SHARE_URL: z.string().optional(),
   AUTH_SECRET: z.string().min(32).optional(),
   /** 32 bytes, base64. Encrypts the API keys users save. */
   ENCRYPTION_KEY: z.string().optional(),
+  /** Used when a user has not saved a key of their own. */
+  ANTHROPIC_API_KEY: z.string().optional(),
+  /** Most this server's own keys may ever spend, per provider. Users' own keys are not limited. */
+  PLATFORM_LIMIT_USD: z.coerce.number().min(0).default(5),
   GOOGLE_CLIENT_ID: z.string().optional(),
   GOOGLE_CLIENT_SECRET: z.string().optional(),
   FFMPEG_PATH: z.string().default("ffmpeg"),

@@ -45,7 +45,7 @@ export class Jobs {
   private readonly running = new Map<string, AbortController>();
   private readonly workerId = randomUUID();
   private stopped = false;
-  private wake: () => void = () => {};
+  private readonly idle = new Set<() => void>();
 
   constructor(database: Database, events: Events, log: Logger) {
     this.database = database;
@@ -158,14 +158,14 @@ export class Jobs {
   async start(concurrency: number) {
     await this.database.listen(CHANNEL, (message) => {
       if (message.startsWith("cancel:")) this.running.get(message.slice(7))?.abort("cancelled");
-      else this.wake();
+      else this.wakeAll();
     });
     for (let i = 0; i < concurrency; i++) void this.loop();
   }
 
   async stop() {
     this.stopped = true;
-    this.wake();
+    this.wakeAll();
     for (const controller of this.running.values()) controller.abort("shutdown");
     const deadline = Date.now() + 10_000;
     while (this.running.size && Date.now() < deadline) await sleep(50);
@@ -176,7 +176,7 @@ export class Jobs {
       try {
         const job = await this.claim();
         if (job) await this.run(job);
-        else await this.idle();
+        else await this.pause();
       } catch (error) {
         this.log.error({ err: error }, "job loop error");
         await sleep(POLL_MS);
@@ -184,15 +184,20 @@ export class Jobs {
     }
   }
 
-  private idle() {
+  private wakeAll() {
+    for (const wake of this.idle) wake();
+  }
+
+  /** Waits for a new job, or for the next poll, which finds retries and expired leases. */
+  private pause() {
     return new Promise<void>((resolve) => {
-      const timer = setTimeout(resolve, POLL_MS);
-      const previous = this.wake;
-      this.wake = () => {
+      const wake = () => {
         clearTimeout(timer);
-        previous();
+        this.idle.delete(wake);
         resolve();
       };
+      const timer = setTimeout(wake, POLL_MS);
+      this.idle.add(wake);
     });
   }
 

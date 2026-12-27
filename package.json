@@ -11,6 +11,9 @@
     "apps/*"
   ],
   "scripts": {
+    "dev": "npm run dev --workspace @picassio/server",
+    "build": "npm run typecheck && npm run build --workspaces --if-present",
+    "start": "npm run start --workspace @picassio/server",
     "check": "biome check .",
     "fix": "biome check --write .",
     "typecheck": "tsc --noEmit -p tsconfig.json",
@@ -21,5 +24,9 @@
     "@types/node": "^24.0.0",
     "typescript": "7.1.2",
     "vitest": "5.1.2"
+  },
+  "dependencies": {
+    "@neon/config": "^1.20.0",
+    "@neon/env": "^2.2.1"
   }
 }

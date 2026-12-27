@@ -24,8 +24,15 @@ export interface Database {
 const migrationsFolder = fileURLToPath(new URL("../../drizzle", import.meta.url));
 
 /** Opens the database and brings it up to date. No url: embedded Postgres, in memory without a dir. */
-export async function openDatabase(options: { url?: string; dir?: string }): Promise<Database> {
-  return options.url ? openServer(options.url) : openEmbedded(options.dir);
+export async function openDatabase(options: {
+  url?: string;
+  /** Direct address for migrations and LISTEN, when `url` goes through a pooler. */
+  directUrl?: string;
+  dir?: string;
+}): Promise<Database> {
+  return options.url
+    ? openServer(options.url, options.directUrl ?? options.url)
+    : openEmbedded(options.dir);
 }
 
 async function openEmbedded(dir?: string): Promise<Database> {
@@ -45,26 +52,26 @@ async function openEmbedded(dir?: string): Promise<Database> {
   };
 }
 
-async function openServer(url: string): Promise<Database> {
+async function openServer(url: string, directUrl: string): Promise<Database> {
   const pool = new pg.Pool({ connectionString: url, max: 10 });
   // Without a handler, an idle connection dropped by the server would crash the process.
   pool.on("error", () => {});
   const db = drizzlePg(pool, { schema });
   // Two processes starting together must not both migrate.
-  const lock = await pool.connect();
+  const direct = new pg.Client({ connectionString: directUrl });
+  await direct.connect();
   try {
-    await lock.query("select pg_advisory_lock(727001)");
-    await migratePg(db, { migrationsFolder });
+    await direct.query("select pg_advisory_lock(727001)");
+    await migratePg(drizzlePg(direct), { migrationsFolder });
   } finally {
-    await lock.query("select pg_advisory_unlock(727001)").catch(() => {});
-    lock.release();
+    await direct.end();
   }
 
   const handlers = new Map<string, Set<(payload: string) => void>>();
   let listener: pg.Client | null = null;
   let closed = false;
   const connect = async () => {
-    const client = new pg.Client({ connectionString: url });
+    const client = new pg.Client({ connectionString: directUrl, keepAlive: true });
     client.on("notification", (m) => {
       for (const handle of handlers.get(m.channel) ?? []) handle(m.payload ?? "");
     });

@@ -58,7 +58,10 @@ export class Events {
     if (Buffer.byteLength(payload) < MAX_NOTIFY) await this.database.notify(CHANNEL, payload);
   }
 
-  /** Stored events after `afterId`, oldest first. */
+  /**
+   * Stored events after `afterId`, oldest first. Starts a little earlier, because transactions can
+   * commit out of id order. Events carry whole states, so seeing one twice does no harm.
+   */
   replay(ownerId: string, projectId: string | null, afterId: number, limit = 1000) {
     return this.database.db
       .select()
@@ -66,7 +69,7 @@ export class Events {
       .where(
         and(
           eq(events.ownerId, ownerId),
-          gt(events.id, afterId),
+          gt(events.id, afterId - 50),
           projectId ? or(eq(events.projectId, projectId), isNull(events.projectId)) : undefined,
         ),
       )

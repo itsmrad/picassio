@@ -1,13 +1,15 @@
 import {
   applyOps,
-  applyPatches,
   Canvas,
+  diffDocs,
+  type Effect,
   emptyProject,
   newId,
   type Op,
   OpError,
   type ProjectDoc,
   projectDurationMs,
+  revertEffects,
 } from "@picassio/core";
 import { and, asc, desc, eq, gt, inArray, isNull } from "drizzle-orm";
 import type { Database, Tx } from "../db/client.ts";
@@ -26,11 +28,18 @@ export interface CommitInput {
   author: RevisionAuthor;
   groupId?: string;
   clientId?: string;
+  /**
+   * Revision the author was looking at. When given, the commit is refused if a person has since
+   * changed the same fields, so that an agent never overwrites newer work by hand.
+   */
+  baseRevision?: number;
 }
 
 export interface CommitResult {
   revision: number;
   doc: ProjectDoc;
+  /** Undo and redo: fields left alone because they were changed later. */
+  kept?: number;
 }
 
 /** Automatic checkpoints kept per project. Named versions are never removed. */
@@ -184,8 +193,12 @@ export class Projects {
   async commit(input: CommitInput): Promise<CommitResult> {
     return this.db.transaction(async (tx) => {
       const project = await this.lock(tx, input.projectId, input.ownerId);
-      const { doc, patches, inverse } = applyOrExplain(project.doc, input.ops);
-      if (patches.length === 0) return { revision: project.revision, doc: project.doc };
+      const doc = explain(() => applyOps(project.doc, input.ops));
+      const effects = diffDocs(project.doc, doc);
+      if (effects.length === 0) return { revision: project.revision, doc: project.doc };
+      if (input.baseRevision !== undefined && input.baseRevision < project.revision) {
+        await this.refuseClash(tx, project.id, input.baseRevision, effects);
+      }
       return this.write(tx, project, doc, {
         kind: "edit",
         author: input.author,
@@ -193,47 +206,71 @@ export class Projects {
         groupId: input.groupId,
         clientId: input.clientId,
         ops: input.ops,
-        patches,
-        inverse,
+        effects,
       });
     });
   }
 
-  /** Reverses the newest edit that is not undone, together with the rest of its group. */
-  async undo(projectId: string, ownerId: string, clientId?: string): Promise<CommitResult> {
+  private async refuseClash(tx: Tx, projectId: string, base: number, effects: Effect[]) {
+    const newer = await tx
+      .select({ effects: revisions.effects })
+      .from(revisions)
+      .where(
+        and(
+          eq(revisions.projectId, projectId),
+          gt(revisions.revision, base),
+          eq(revisions.author, "user"),
+        ),
+      );
+    const fields = (e: Effect) =>
+      Object.keys(e.after ?? e.before ?? {}).map((field) => `${e.target}.${field}`);
+    const touched = new Set(newer.flatMap((r) => r.effects.flatMap(fields)));
+    const clash = effects.flatMap(fields).filter((f) => touched.has(f));
+    if (clash.length) {
+      throw new AppError(
+        409,
+        "changed_meanwhile",
+        `The user changed this in the meantime: ${clash.slice(0, 5).join(", ")}. Read the project again before editing it.`,
+      );
+    }
+  }
+
+  /**
+   * Reverses the newest edit that is not undone, together with the rest of its group, or a chosen
+   * group such as one agent turn. Anything changed again since then keeps its newer value.
+   */
+  async undo(
+    projectId: string,
+    ownerId: string,
+    options: { clientId?: string; groupId?: string } = {},
+  ): Promise<CommitResult> {
     return this.db.transaction(async (tx) => {
       const project = await this.lock(tx, projectId, ownerId);
-      const done = await tx
+      const undoable = and(
+        eq(revisions.projectId, projectId),
+        eq(revisions.kind, "edit"),
+        eq(revisions.undone, false),
+      );
+      const [newest] = await tx
         .select()
         .from(revisions)
-        .where(
-          and(
-            eq(revisions.projectId, projectId),
-            eq(revisions.kind, "edit"),
-            eq(revisions.undone, false),
-          ),
-        )
+        .where(and(undoable, options.groupId ? eq(revisions.groupId, options.groupId) : undefined))
         .orderBy(desc(revisions.revision))
-        .limit(500);
-      const newest = done[0];
+        .limit(1);
       if (!newest) throw new AppError(409, "nothing_to_undo", "There is nothing to undo.");
-      const group = [newest];
-      for (const row of done.slice(1)) {
-        if (!newest.groupId || row.groupId !== newest.groupId) break;
-        group.push(row);
-      }
-      const inverse = group.flatMap((r) => r.inverse);
-      const targets = group.map((r) => r.revision);
-      await this.mark(tx, projectId, targets, true);
-      return this.write(tx, project, applyPatches(project.doc, inverse), {
+      const group = newest.groupId
+        ? await tx
+            .select()
+            .from(revisions)
+            .where(and(undoable, eq(revisions.groupId, newest.groupId)))
+            .orderBy(desc(revisions.revision))
+        : [newest];
+      return this.reverse(tx, project, {
         kind: "undo",
-        author: "user",
         label: `Undo: ${newest.label}`,
-        clientId,
-        ops: [],
-        patches: inverse,
-        inverse: [],
-        targets,
+        clientId: options.clientId,
+        effects: group.map((r) => r.effects),
+        targets: group.map((r) => r.revision),
       });
     });
   }
@@ -260,24 +297,46 @@ export class Projects {
         }
       }
       if (!last?.targets) throw new AppError(409, "nothing_to_redo", "There is nothing to redo.");
-      const edits = await tx
-        .select()
-        .from(revisions)
-        .where(and(eq(revisions.projectId, projectId), inArray(revisions.revision, last.targets)))
-        .orderBy(asc(revisions.revision));
-      const patches = edits.flatMap((r) => r.patches);
-      await this.mark(tx, projectId, last.targets, false);
-      return this.write(tx, project, applyPatches(project.doc, patches), {
+      return this.reverse(tx, project, {
         kind: "redo",
-        author: "user",
-        label: `Redo: ${edits.at(-1)!.label}`,
+        label: last.label.replace("Undo", "Redo"),
         clientId,
-        ops: [],
-        patches,
-        inverse: [],
+        effects: [last.effects],
         targets: last.targets,
       });
     });
+  }
+
+  private async reverse(
+    tx: Tx,
+    project: Project,
+    change: {
+      kind: "undo" | "redo";
+      label: string;
+      clientId?: string;
+      /** Newest first. */
+      effects: Effect[][];
+      targets: number[];
+    },
+  ): Promise<CommitResult> {
+    let doc = project.doc;
+    let kept = 0;
+    for (const effects of change.effects) {
+      const result = explain(() => revertEffects(doc, effects));
+      doc = result.doc;
+      kept += result.kept;
+    }
+    await this.mark(tx, project.id, change.targets, change.kind === "undo");
+    const written = await this.write(tx, project, doc, {
+      kind: change.kind,
+      author: "user",
+      label: change.label,
+      clientId: change.clientId,
+      ops: [],
+      effects: diffDocs(project.doc, doc),
+      targets: change.targets,
+    });
+    return { ...written, kept };
   }
 
   private mark(tx: Tx, projectId: string, targets: number[], undone: boolean) {
@@ -287,7 +346,7 @@ export class Projects {
       .where(and(eq(revisions.projectId, projectId), inArray(revisions.revision, targets)));
   }
 
-  /** Changes after a revision, as patches a browser can apply to catch up. */
+  /** Changes after a revision, as effects a browser can apply to catch up. */
   async changesSince(projectId: string, ownerId: string, revision: number) {
     await this.get(projectId, ownerId);
     return this.db
@@ -297,7 +356,7 @@ export class Projects {
         author: revisions.author,
         label: revisions.label,
         clientId: revisions.clientId,
-        patches: revisions.patches,
+        effects: revisions.effects,
       })
       .from(revisions)
       .where(and(eq(revisions.projectId, projectId), gt(revisions.revision, revision)))
@@ -388,9 +447,10 @@ export class Projects {
   }
 }
 
-function applyOrExplain(doc: ProjectDoc, ops: Op[]) {
+/** Turns a refused edit into a response the editor and agents can act on. */
+function explain<T>(edit: () => T): T {
   try {
-    return applyOps(doc, ops);
+    return edit();
   } catch (error) {
     if (error instanceof OpError) throw new AppError(422, error.code, error.message);
     throw error;

@@ -1,4 +1,4 @@
-import type { Op, Patch, ProjectDoc } from "@picassio/core";
+import type { Effect, Op, ProjectDoc } from "@picassio/core";
 import { sql } from "drizzle-orm";
 import {
   bigserial,
@@ -127,9 +127,9 @@ export const revisions = pgTable(
     groupId: text("group_id"),
     /** Browser tab that made the change, so it can skip its own echo. */
     clientId: text("client_id"),
+    /** What was asked for. Kept for display; `effects` is what happened. */
     ops: jsonb("ops").$type<Op[]>().notNull(),
-    patches: jsonb("patches").$type<Patch[]>().notNull(),
-    inverse: jsonb("inverse").$type<Patch[]>().notNull(),
+    effects: jsonb("effects").$type<Effect[]>().notNull(),
     /** For edits: true while the edit is undone. */
     undone: boolean("undone").notNull().default(false),
     /** For undo and redo: the edits they reversed or brought back. */
@@ -217,6 +217,22 @@ export const assets = pgTable(
   ],
 );
 
+/** A public link to one finished video. Deleting the row ends access. */
+export const shares = pgTable(
+  "shares",
+  {
+    /** Random, and the only thing needed to watch. */
+    id: text("id").primaryKey(),
+    ownerId,
+    assetId: text("asset_id")
+      .notNull()
+      .references(() => assets.id, { onDelete: "cascade" }),
+    title: text("title").notNull(),
+    createdAt,
+  },
+  (t) => [uniqueIndex("shares_asset").on(t.assetId)],
+);
+
 // Background work -----------------------------------------------------------------------------
 
 export type JobStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled";
@@ -253,6 +269,38 @@ export const jobs = pgTable(
     index("jobs_ready").on(t.priority, t.runAt).where(sql`${t.status} in ('queued', 'running')`),
     index("jobs_project").on(t.projectId, t.createdAt),
     uniqueIndex("jobs_idempotency").on(t.ownerId, t.idempotencyKey),
+  ],
+);
+
+/**
+ * Money spent, or set aside, on AI providers. A call is written down with the most it can cost
+ * before it is made, so that parallel calls cannot pass a limit together.
+ */
+export const usage = pgTable(
+  "usage",
+  {
+    id: text("id").primaryKey(),
+    ownerId,
+    projectId: text("project_id").references(() => projects.id, { onDelete: "set null" }),
+    /** Creative run, agent turn, or other unit with its own budget. */
+    runId: text("run_id"),
+    provider: text("provider").notNull(),
+    model: text("model").notNull(),
+    /** What it was for, such as "chat" or "scene". */
+    purpose: text("purpose").notNull(),
+    /** Whose key paid: the user's own, or the one this server was set up with. */
+    paidBy: text("paid_by").$type<"user" | "platform">().notNull(),
+    status: text("status").$type<"reserved" | "spent">().notNull(),
+    costUsd: numeric("cost_usd", { precision: 14, scale: 8, mode: "number" }).notNull(),
+    /** Tokens, seconds, characters, or whatever the provider charges for. */
+    units: jsonb("units").$type<Record<string, number>>().notNull().default({}),
+    durationMs: integer("duration_ms"),
+    createdAt,
+  },
+  (t) => [
+    index("usage_owner").on(t.ownerId, t.createdAt),
+    index("usage_run").on(t.runId),
+    index("usage_platform").on(t.provider).where(sql`${t.paidBy} = 'platform'`),
   ],
 );
 

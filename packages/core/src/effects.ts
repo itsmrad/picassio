@@ -1,0 +1,156 @@
+import { OpError } from "./ops.ts";
+import type { Clip, ProjectDoc, Track } from "./schema.ts";
+import { clipEnd } from "./timeline.ts";
+
+/**
+ * What a change did, as before and after values per object ("clip:x", "track:y"). Stored with every
+ * revision. Browsers use effects to catch up, and undo uses them to reverse one change while
+ * keeping later edits to other things. Replaying them never depends on how operations work today.
+ */
+export interface Effect {
+  /** "canvas", "audio", "order", or a kind and id such as "clip:clip_ab12". */
+  target: string;
+  /** Changed fields. null when the object did not exist. */
+  before: Fields | null;
+  after: Fields | null;
+}
+type Fields = Record<string, unknown>;
+
+function* objects(doc: ProjectDoc): Generator<[string, Fields]> {
+  yield ["canvas", doc.canvas];
+  yield ["audio", doc.audio];
+  yield ["order", { tracks: doc.tracks.map((t) => t.id) }];
+  for (const asset of Object.values(doc.assets)) yield [`asset:${asset.id}`, asset];
+  for (const marker of doc.markers) yield [`marker:${marker.id}`, marker];
+  for (const track of doc.tracks) {
+    const { clips, ...fields } = track;
+    yield [`track:${track.id}`, fields];
+    for (const clip of clips) yield [`clip:${clip.id}`, { ...clip, trackId: track.id }];
+  }
+}
+
+export function diffDocs(before: ProjectDoc, after: ProjectDoc): Effect[] {
+  const old = new Map(objects(before));
+  const effects: Effect[] = [];
+  for (const [target, now] of objects(after)) {
+    const was = old.get(target);
+    old.delete(target);
+    if (!was) {
+      effects.push({ target, before: null, after: now });
+      continue;
+    }
+    const from: Fields = {};
+    const to: Fields = {};
+    let changed = false;
+    for (const key of new Set([...Object.keys(was), ...Object.keys(now)])) {
+      if (same(was[key], now[key])) continue;
+      from[key] = was[key];
+      to[key] = now[key];
+      changed = true;
+    }
+    if (changed) effects.push({ target, before: from, after: to });
+  }
+  for (const [target, was] of old) effects.push({ target, before: was, after: null });
+  return effects;
+}
+
+/** Moves a document from the state before the effects to the state after them. */
+export const applyEffects = (doc: ProjectDoc, effects: readonly Effect[]): ProjectDoc =>
+  rebuild(doc, effects, false).doc;
+
+/**
+ * Reverses effects. A field somebody changed since keeps its newer value and is counted in `kept`.
+ * Throws OpError when what remains would not be a valid timeline.
+ */
+export function revertEffects(doc: ProjectDoc, effects: readonly Effect[]) {
+  const reversed = effects.map(({ target, before, after }) => ({
+    target,
+    before: after,
+    after: before,
+  }));
+  return rebuild(doc, reversed, true);
+}
+
+function rebuild(doc: ProjectDoc, effects: readonly Effect[], careful: boolean) {
+  const state = new Map(objects(doc));
+  let kept = 0;
+  for (const { target, before, after } of effects) {
+    const current = state.get(target);
+    if (after === null) {
+      if (careful && current && before && !matches(current, before)) kept++;
+      else state.delete(target);
+    } else if (before === null) {
+      if (careful && current) kept++;
+      else state.set(target, after);
+    } else if (!current) {
+      kept++;
+    } else {
+      const next = { ...current };
+      for (const key of Object.keys(after)) {
+        if (careful && !same(current[key], before[key])) kept++;
+        else next[key] = after[key];
+      }
+      state.set(target, next);
+    }
+  }
+  return { doc: assemble(doc, state), kept };
+}
+
+function assemble(doc: ProjectDoc, state: Map<string, Fields>): ProjectDoc {
+  const tracks = new Map<string, Track>();
+  const assets: ProjectDoc["assets"] = {};
+  const markers: ProjectDoc["markers"] = [];
+  const clips: Array<Clip & { trackId: string }> = [];
+  for (const [target, fields] of state) {
+    const kind = target.slice(0, target.indexOf(":"));
+    if (kind === "track") tracks.set(fields.id as string, { ...(fields as Track), clips: [] });
+    else if (kind === "asset") assets[fields.id as string] = fields as ProjectDoc["assets"][string];
+    else if (kind === "marker") markers.push(fields as ProjectDoc["markers"][number]);
+    else if (kind === "clip") clips.push(fields as Clip & { trackId: string });
+  }
+  for (const { trackId, ...clip } of clips) {
+    const track = tracks.get(trackId);
+    if (!track) throw new OpError("invalid", `Clip "${clip.id}" would lose its track.`);
+    if ("assetId" in clip && !assets[clip.assetId]) {
+      throw new OpError("invalid", `Clip "${clip.id}" would lose its media.`);
+    }
+    track.clips.push(clip as Clip);
+  }
+  for (const track of tracks.values()) {
+    track.clips.sort((a, b) => a.startMs - b.startMs);
+    track.clips.forEach((clip, i) => {
+      const next = track.clips[i + 1];
+      if (next && clipEnd(clip) > next.startMs) {
+        throw new OpError("overlap", `Later edits on "${track.name}" are in the way.`);
+      }
+    });
+  }
+  const order = state.get("order")!.tracks as string[];
+  const ordered = order.flatMap((id) => {
+    const track = tracks.get(id);
+    tracks.delete(id);
+    return track ? [track] : [];
+  });
+  return {
+    ...doc,
+    canvas: state.get("canvas") as ProjectDoc["canvas"],
+    audio: state.get("audio") as ProjectDoc["audio"],
+    tracks: [...ordered, ...tracks.values()],
+    assets,
+    markers: markers.sort((a, b) => a.atMs - b.atMs),
+  };
+}
+
+const matches = (current: Fields, expected: Fields) =>
+  Object.keys(expected).every((key) => same(current[key], expected[key]));
+
+function same(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== "object" || typeof b !== "object" || !a || !b) return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const keys = Object.keys(a);
+  return (
+    keys.length === Object.keys(b).length &&
+    keys.every((k) => Object.hasOwn(b, k) && same((a as Fields)[k], (b as Fields)[k]))
+  );
+}

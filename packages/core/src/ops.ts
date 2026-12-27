@@ -1,4 +1,4 @@
-import { applyPatches, enablePatches, type Patch, produceWithPatches } from "immer";
+import { produce } from "immer";
 import { z } from "zod";
 import {
   AssetRef,
@@ -14,10 +14,6 @@ import {
   TrackRole,
 } from "./schema.ts";
 import { clipEnd, findClip, isFree, isSourced, isVisual, maxDurationMs } from "./timeline.ts";
-
-enablePatches();
-
-export { applyPatches, type Patch };
 
 /**
  * Every change to a project is one of these operations. They refer to things by id, so an operation
@@ -158,19 +154,11 @@ export class OpError extends Error {
   }
 }
 
-export interface Applied {
-  doc: ProjectDoc;
-  patches: Patch[];
-  /** Applying these to `doc` gives back the document the operations started from. */
-  inverse: Patch[];
-}
-
 /** Applies all operations or none. Throws OpError. */
-export function applyOps(doc: ProjectDoc, ops: readonly Op[]): Applied {
-  const [next, patches, inverse] = produceWithPatches(doc, (draft: ProjectDoc) => {
+export function applyOps(doc: ProjectDoc, ops: readonly Op[]): ProjectDoc {
+  return produce(doc, (draft: ProjectDoc) => {
     for (const op of ops) apply(draft, op);
   });
-  return { doc: next, patches, inverse };
 }
 
 export function emptyProject(canvas: Partial<Canvas> = {}): ProjectDoc {

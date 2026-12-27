@@ -1,8 +1,9 @@
-import { applyPatches } from "immer";
 import { describe, expect, it } from "vitest";
 import {
+  applyEffects,
   applyOps,
   clipEnd,
+  diffDocs,
   emptyProject,
   findClip,
   Op,
@@ -10,13 +11,14 @@ import {
   type OpInput,
   type ProjectDoc,
   projectDurationMs,
+  revertEffects,
 } from "../src/index.ts";
 
 const run = (doc: ProjectDoc, ...ops: OpInput[]) =>
   applyOps(
     doc,
     ops.map((op) => Op.parse(op)),
-  ).doc;
+  );
 
 const track = (doc: ProjectDoc, id: string) => doc.tracks.find((t) => t.id === id)!;
 const spans = (doc: ProjectDoc, id: string) =>
@@ -338,6 +340,48 @@ describe("other operations", () => {
   });
 });
 
+describe("undoing one change after later edits", () => {
+  const change = (doc: ProjectDoc, ...ops: OpInput[]) => {
+    const next = run(doc, ...ops);
+    return { next, effects: diffDocs(doc, next) };
+  };
+
+  it("keeps newer values and reverses the rest", () => {
+    const agent = change(
+      base(),
+      { type: "clip.update", clipId: "a", patch: { transform: { scale: 1.5 } } },
+      { type: "clip.update", clipId: "b", patch: { transform: { scale: 1.5 } } },
+    );
+    const user = run(agent.next, {
+      type: "clip.update",
+      clipId: "a",
+      patch: { transform: { scale: 2 } },
+    });
+    const { doc, kept } = revertEffects(user, agent.effects);
+    expect(kept).toBe(1);
+    expect(findClip(doc, "a")!.clip).toMatchObject({ transform: { scale: 2 } });
+    expect(findClip(doc, "b")!.clip).toMatchObject({ transform: { scale: 1 } });
+  });
+
+  it("does not delete something the user has worked on since", () => {
+    const agent = change(base(), {
+      type: "clip.add",
+      trackId: "trk_overlay",
+      clip: { type: "text", id: "title", text: "Hello", startMs: 0, durationMs: 3000 },
+    });
+    const untouched = revertEffects(agent.next, agent.effects);
+    expect(findClip(untouched.doc, "title")).toBeNull();
+    const edited = run(agent.next, { type: "clip.update", clipId: "title", patch: { text: "Hi" } });
+    expect(findClip(revertEffects(edited, agent.effects).doc, "title")).not.toBeNull();
+  });
+
+  it("refuses when a later edit took the space", () => {
+    const agent = change(base(), { type: "clip.remove", clipIds: ["b"] });
+    const user = run(agent.next, video("c", 12_000, 5000));
+    expect(code(() => revertEffects(user, agent.effects))).toBe("overlap");
+  });
+});
+
 describe("invariants", () => {
   // Small deterministic generator, so a failure can be replayed from its seed.
   const rng = (seed: number) => () => {
@@ -387,7 +431,7 @@ describe("invariants", () => {
           { type: "clip.reorder", clipId: clip.id, index: int(4) },
         ];
         const op = Op.parse(ops[int(ops.length)]);
-        let result: ReturnType<typeof applyOps>;
+        let result: ProjectDoc;
         try {
           result = applyOps(doc, [op]);
         } catch (error) {
@@ -395,8 +439,10 @@ describe("invariants", () => {
           throw new Error(`seed ${seed} step ${step} ${JSON.stringify(op)}`, { cause: error });
         }
         accepted++;
-        expect(applyPatches(result.doc, result.inverse)).toEqual(doc);
-        doc = result.doc;
+        const effects = JSON.parse(JSON.stringify(diffDocs(doc, result)));
+        expect(applyEffects(doc, effects)).toEqual(result);
+        expect(revertEffects(result, effects)).toEqual({ doc, kept: 0 });
+        doc = result;
         const ids = doc.tracks.flatMap((t) => t.clips.map((c) => c.id));
         expect(new Set(ids).size, `duplicate ids, seed ${seed} ${JSON.stringify(op)}`).toBe(
           ids.length,
