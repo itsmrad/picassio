@@ -1,4 +1,4 @@
-import { produce } from "immer";
+import { freeze, produce } from "immer";
 import { z } from "zod";
 import {
   AssetRef,
@@ -154,11 +154,90 @@ export class OpError extends Error {
   }
 }
 
-/** Applies all operations or none. Throws OpError. */
+/** Applies all operations or none. Throws OpError. What did not change is the same object as before. */
 export function applyOps(doc: ProjectDoc, ops: readonly Op[]): ProjectDoc {
-  return produce(doc, (draft: ProjectDoc) => {
-    for (const op of ops) apply(draft, op);
-  });
+  // Drafts cost nothing for what an edit leaves alone, but a lot for each thing it looks at. That
+  // suits a step of a drag. Copying everything once suits an agent that makes a thousand cuts.
+  if (size(ops) <= SMALL) return produce(doc, (draft: ProjectDoc) => applyAll(draft, ops));
+  const work = workingCopy(doc);
+  applyAll(work, ops);
+  return freeze(keepUnchanged(doc, work), true);
+}
+
+const SMALL = 3;
+const size = (ops: readonly Op[]) =>
+  ops.reduce(
+    (sum, op) =>
+      sum +
+      (op.type === "clip.move"
+        ? op.moves.length
+        : op.type === "clip.remove"
+          ? op.clipIds.length
+          : 1),
+    0,
+  );
+
+function applyAll(doc: ProjectDoc, ops: readonly Op[]) {
+  for (const op of ops) {
+    apply(doc, op);
+    if (!KEEPS_NAMES.has(op.type)) namesInUse.delete(doc);
+  }
+}
+
+/**
+ * A copy whose clips, tracks, and markers can be changed in place. Things inside a clip are shared
+ * with the original, so they are replaced and never changed.
+ */
+const workingCopy = (doc: ProjectDoc): ProjectDoc => ({
+  ...doc,
+  canvas: { ...doc.canvas },
+  audio: { ...doc.audio, ducking: { ...doc.audio.ducking } },
+  assets: { ...doc.assets },
+  markers: doc.markers.map((marker) => ({ ...marker })),
+  tracks: doc.tracks.map((track) => ({ ...track, clips: track.clips.map((c) => ({ ...c })) })),
+});
+
+/** Puts the original objects back where nothing changed, so that nothing is drawn or saved twice. */
+function keepUnchanged(before: ProjectDoc, after: ProjectDoc): ProjectDoc {
+  const oldTracks = new Map(before.tracks.map((track) => [track.id, track]));
+  let oldClips: Map<string, Clip> | undefined;
+  for (const track of after.tracks) {
+    const old = oldTracks.get(track.id);
+    track.clips = track.clips.map((clip, i) => {
+      let was = old?.clips[i];
+      if (was?.id !== clip.id) {
+        oldClips ??= new Map(before.tracks.flatMap((t) => t.clips.map((c) => [c.id, c])));
+        was = oldClips.get(clip.id);
+      }
+      return older(was, clip);
+    });
+    track.clips = older(old?.clips, track.clips);
+  }
+  after.tracks = older(
+    before.tracks,
+    after.tracks.map((track) => older(oldTracks.get(track.id), track)),
+  );
+  after.markers = older(
+    before.markers,
+    after.markers.map((marker, i) => older(before.markers[i], marker)),
+  );
+  after.assets = older(before.assets, after.assets);
+  after.canvas = older(before.canvas, after.canvas);
+  after.audio.ducking = older(before.audio.ducking, after.audio.ducking);
+  after.audio = older(before.audio, after.audio);
+  return older(before, after);
+}
+
+/** The old object when both hold the very same values. */
+function older<T extends object>(old: T | undefined, now: T): T {
+  if (!old) return now;
+  let fields = 0;
+  for (const key in now) {
+    if (old[key] !== now[key]) return now;
+    fields++;
+  }
+  for (const _ in old) fields--;
+  return fields === 0 ? old : now;
 }
 
 export function emptyProject(canvas: Partial<Canvas> = {}): ProjectDoc {
@@ -202,6 +281,26 @@ function getEditable(doc: ProjectDoc, clipId: string): { clip: Clip; track: Trac
   return found;
 }
 const noClip = (clipId: string) => new OpError("not_found", `No clip "${clipId}".`);
+
+interface Place {
+  clip: Clip;
+  track: Track;
+}
+/** Where these clips are. Those that do not exist are left out. */
+function findClips(doc: ProjectDoc, wanted: readonly { clipId: string }[]): Map<string, Place> {
+  const places = new Map<string, Place>();
+  if (wanted.length < 8) {
+    for (const { clipId } of wanted) {
+      const place = findClip(doc, clipId);
+      if (place) places.set(clipId, place);
+    }
+    return places;
+  }
+  for (const track of doc.tracks) {
+    for (const clip of track.clips) places.set(clip.id, { clip, track });
+  }
+  return places;
+}
 
 function assertUnlocked(track: Track) {
   if (track.locked)
@@ -249,6 +348,14 @@ function assertFits(doc: ProjectDoc, track: Track, clip: Clip) {
 }
 
 function assertNoOverlap(track: Track) {
+  // Most edits leave the order alone, and looking is much cheaper than sorting.
+  let end = Number.NEGATIVE_INFINITY;
+  let fits = true;
+  for (const clip of track.clips) {
+    if (clip.startMs < end) fits = false;
+    end = clip.startMs + clip.durationMs;
+  }
+  if (fits) return;
   track.clips.sort((a, b) => a.startMs - b.startMs);
   for (let i = 1; i < track.clips.length; i++) {
     const before = track.clips[i - 1]!;
@@ -296,57 +403,76 @@ function cutWords(words: CaptionWord[], fromMs: number, toMs: number) {
 const isUsable = (clip: Clip) =>
   clip.durationMs >= 1 && (clip.type !== "caption" || clip.words.length > 0);
 
-const copy = <T>(value: T): T => structuredClone(JSON.parse(JSON.stringify(value)));
+const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+
+const stemOf = (clipId: string) => clipId.replace(/_\d+$/, "").slice(0, 56);
 
 /** Names pieces cut off clips with the next unused id: "x" gives "x_2", then "x_3". */
-function pieceNamer(doc: ProjectDoc) {
-  const used = new Set(doc.tracks.flatMap((track) => track.clips.map((clip) => clip.id)));
-  const last = new Map<string, number>();
-  return (clipId: string): string => {
-    const stem = clipId.replace(/_\d+$/, "").slice(0, 56);
-    let n = (last.get(stem) ?? 1) + 1;
-    while (used.has(`${stem}_${n}`)) n++;
-    last.set(stem, n);
+class PieceNames {
+  private readonly used: Set<string>;
+  /** No free number is lower than this. */
+  private readonly lowest = new Map<string, number>();
+  constructor(doc: ProjectDoc) {
+    this.used = new Set(doc.tracks.flatMap((track) => track.clips.map((clip) => clip.id)));
+  }
+  next(clipId: string): string {
+    const stem = stemOf(clipId);
+    let n = this.lowest.get(stem) ?? 2;
+    while (this.used.has(`${stem}_${n}`)) n++;
+    this.lowest.set(stem, n);
+    this.used.add(`${stem}_${n}`);
     return `${stem}_${n}`;
-  };
+  }
+  free(clipId: string) {
+    this.used.delete(clipId);
+    this.lowest.delete(stemOf(clipId));
+  }
 }
 
-/** Clears spans on one track by cutting whatever is there. Nothing moves. */
-function carve(doc: ProjectDoc, track: Track, spans: [number, number][], keep: Set<string>) {
-  const kept: Clip[] = [];
-  let pieceId: ReturnType<typeof pieceNamer> | undefined;
-  let next = 0;
-  spans.sort((a, b) => a[0] - b[0]);
-  for (const clip of track.clips) {
-    if (keep.has(clip.id)) {
-      kept.push(clip);
-      continue;
+/** Kept while a project is being worked on, because a long list of cuts would collect them each time. */
+const namesInUse = new WeakMap<ProjectDoc, PieceNames>();
+/** Operations that add and remove no clips, or tell the names about it. */
+const KEEPS_NAMES = new Set<OpType>(["range.delete", "clip.trim", "clip.update"]);
+function namesOf(doc: ProjectDoc): PieceNames {
+  const names = namesInUse.get(doc) ?? new PieceNames(doc);
+  namesInUse.set(doc, names);
+  return names;
+}
+
+/** Clears a span by cutting whatever is there. Nothing moves. The clips are in order. */
+function carve(clips: Clip[], from: number, to: number, names: PieceNames) {
+  for (let i = firstEndingAfter(clips, from); i < clips.length && clips[i]!.startMs < to; ) {
+    const clip = clips[i]!;
+    const pieces: Clip[] = [];
+    const goesOn = clipEnd(clip) > to;
+    if (goesOn) {
+      const right = copy(clip);
+      if (clip.startMs < from) right.id = names.next(clip.id);
+      cutFront(right, to - right.startMs);
+      right.startMs = to;
+      if (isUsable(right)) pieces.push(right);
+      else if (right.id !== clip.id) names.free(right.id);
     }
-    while (next < spans.length && spans[next]![1] <= clip.startMs) next++;
-    let rest: Clip | null = clip;
-    for (let i = next; rest && i < spans.length && spans[i]![0] < clipEnd(rest); i++) {
-      const [from, to] = spans[i]!;
-      if (to <= rest.startMs) continue;
-      const left: Clip = rest;
-      const right: Clip | null = clipEnd(left) > to ? copy(left) : null;
-      if (right) {
-        if (left.startMs < from) {
-          pieceId ??= pieceNamer(doc);
-          right.id = pieceId(clip.id);
-        }
-        cutFront(right, to - left.startMs);
-        right.startMs = to;
-      }
-      if (left.startMs < from) {
-        if (right) cutBack(left, from - left.startMs);
-        else shorten(left, from - left.startMs);
-        if (isUsable(left)) kept.push(left);
-      }
-      rest = right && isUsable(right) ? right : null;
+    if (clip.startMs < from) {
+      if (goesOn) cutBack(clip, from - clip.startMs);
+      else shorten(clip, from - clip.startMs);
+      if (isUsable(clip)) pieces.unshift(clip);
     }
-    if (rest) kept.push(rest);
+    if (!pieces.some((piece) => piece.id === clip.id)) names.free(clip.id);
+    clips.splice(i, 1, ...pieces);
+    i += pieces.length;
   }
-  track.clips = kept;
+}
+
+function firstEndingAfter(clips: Clip[], ms: number): number {
+  let low = 0;
+  let high = clips.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (clipEnd(clips[middle]!) <= ms) low = middle + 1;
+    else high = middle;
+  }
+  return low;
 }
 
 /** `advance` for a piece that no longer follows its old neighbour. */
@@ -368,12 +494,12 @@ function deleteRange(doc: ProjectDoc, from: number, to: number) {
   const length = to - from;
   for (const track of doc.tracks) {
     if (track.locked) continue;
-    const kept: Clip[] = [];
-    for (const clip of track.clips) {
+    const first = firstEndingAfter(track.clips, from);
+    const kept = track.clips.slice(0, first);
+    const removed: string[] = [];
+    for (const clip of track.clips.slice(first)) {
       const end = clipEnd(clip);
-      if (end <= from) {
-        kept.push(clip);
-      } else if (clip.startMs >= to) {
+      if (clip.startMs >= to) {
         clip.startMs -= length;
         kept.push(clip);
       } else if (track.role === "music") {
@@ -381,22 +507,28 @@ function deleteRange(doc: ProjectDoc, from: number, to: number) {
         clip.durationMs -= Math.min(end, to) - Math.max(clip.startMs, from);
         clip.startMs = Math.min(clip.startMs, from);
         if (isUsable(clip)) kept.push(clip);
+        else removed.push(clip.id);
       } else {
         const right = end > to ? copy(clip) : null;
         if (clip.startMs < from) {
           if (right) cutBack(clip, from - clip.startMs);
           else shorten(clip, from - clip.startMs);
           if (isUsable(clip)) kept.push(clip);
-          if (right) right.id = pieceNamer(doc)(clip.id);
+          else removed.push(clip.id);
+          if (right) right.id = namesOf(doc).next(clip.id);
         }
         if (right) {
           cutFront(right, to - right.startMs);
           right.startMs = from;
           if (isUsable(right)) kept.push(right);
+          else removed.push(right.id);
+        } else if (clip.startMs >= from) {
+          removed.push(clip.id);
         }
       }
     }
     track.clips = kept;
+    for (const id of removed) namesInUse.get(doc)?.free(id);
     assertNoOverlap(track);
   }
   for (const marker of doc.markers) {
@@ -510,7 +642,7 @@ function apply(doc: ProjectDoc, op: Op): void {
       if (op.ripple !== "none") {
         insertGap(doc, clip.startMs, clip.durationMs, op.ripple === "track" ? track : undefined);
       }
-      if (op.overwrite) carve(doc, track, [[clip.startMs, clipEnd(clip)]], new Set());
+      if (op.overwrite) carve(track.clips, clip.startMs, clipEnd(clip), new PieceNames(doc));
       track.clips.push(clip);
       assertNoOverlap(track);
       return;
@@ -530,38 +662,43 @@ function apply(doc: ProjectDoc, op: Op): void {
       return;
     }
     case "clip.move": {
-      const places = new Map<string, { clip: Clip; track: Track }>();
-      for (const track of doc.tracks)
-        for (const clip of track.clips) places.set(clip.id, { clip, track });
+      const places = findClips(doc, op.moves);
       const touched = new Set<Track>();
-      const changed = new Set<Track>();
+      const left = new Set<Track>();
+      const gone = new Set<Clip>();
+      const arrived = new Map<Track, Set<Clip>>();
       for (const move of op.moves) {
         const place = places.get(move.clipId);
         if (!place) throw noClip(move.clipId);
-        assertUnlocked(place.track);
+        const { clip, track } = place;
+        assertUnlocked(track);
         const target = getTrack(doc, move.trackId);
         assertUnlocked(target);
-        assertFits(doc, target, place.clip);
-        place.clip.startMs = move.startMs;
-        if (target !== place.track) {
-          changed.add(place.track).add(target);
+        assertFits(doc, target, clip);
+        clip.startMs = move.startMs;
+        if (target !== track) {
+          left.add(track);
+          gone.add(clip);
+          arrived.get(track)?.delete(clip);
+          arrived.set(target, (arrived.get(target) ?? new Set()).add(clip));
           place.track = target;
         }
         touched.add(target);
       }
-      const moved = new Map(op.moves.map((m) => [m.clipId, places.get(m.clipId)!]));
-      for (const track of changed) {
-        const stayed = track.clips.filter((c) => !moved.has(c.id));
-        const here = [...moved.values()].filter((m) => m.track === track).map((m) => m.clip);
-        track.clips = [...stayed, ...here];
-      }
+      for (const track of left) track.clips = track.clips.filter((clip) => !gone.has(clip));
+      for (const [track, clips] of arrived) track.clips.push(...clips);
       if (op.overwrite) {
-        const keep = new Set(moved.keys());
-        for (const track of touched) {
-          const spans = [...moved.values()]
-            .filter((m) => m.track === track)
-            .map(({ clip }): [number, number] => [clip.startMs, clipEnd(clip)]);
-          carve(doc, track, spans, keep);
+        const moved = new Set(op.moves.map((m) => places.get(m.clipId)!));
+        const carried = new Set([...moved].map((m) => m.clip));
+        const names = new PieceNames(doc);
+        const others = new Map(
+          [...touched].map((track) => [track, track.clips.filter((c) => !carried.has(c))]),
+        );
+        for (const { clip, track } of moved) {
+          carve(others.get(track)!, clip.startMs, clipEnd(clip), names);
+        }
+        for (const [track, rest] of others) {
+          track.clips = [...rest, ...track.clips.filter((c) => carried.has(c))];
         }
       }
       for (const track of touched) assertNoOverlap(track);
@@ -713,6 +850,7 @@ function apply(doc: ProjectDoc, op: Op): void {
           track.clips.findIndex((c) => c.id === clip.id),
           1,
         );
+        namesInUse.get(doc)?.free(clip.id);
         if (op.ripple === "all") deleteRange(doc, start, end);
         else if (op.ripple === "track") closeGap(track, start, end);
       }
@@ -736,7 +874,7 @@ function apply(doc: ProjectDoc, op: Op): void {
       return;
     }
     case "markers.set": {
-      doc.markers = [...op.markers].sort((a, b) => a.atMs - b.atMs);
+      doc.markers = op.markers.map((marker) => ({ ...marker })).sort((a, b) => a.atMs - b.atMs);
       return;
     }
     case "doc.restore": {
