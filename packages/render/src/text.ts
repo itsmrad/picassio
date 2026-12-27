@@ -166,11 +166,13 @@ function drawShadow(
   look: WordLook,
   layout: Layout,
   style: TextStyle,
-  scale: number,
+  canvasScale: number,
 ) {
   const text = shownText(word, look);
   if (!text) return;
   const { size, font, letterSpacing } = layout;
+  // A blur needs no more detail than this, and large words at 4K would not fit in the cache.
+  const scale = Math.min(canvasScale, 64 / size);
   const outline = look.outline === false ? 0 : (style.stroke?.width ?? 0);
   const margin = size * (0.6 + outline);
   const width = word.width + 2 * margin;

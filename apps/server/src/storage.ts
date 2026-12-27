@@ -153,12 +153,13 @@ export class S3Storage implements Storage {
 
   async remove(keys: string[]) {
     for (let i = 0; i < keys.length; i += 1000) {
-      await this.client.send(
+      const { Errors: [problem] = [] } = await this.client.send(
         new DeleteObjectsCommand({
           Bucket: this.bucket,
           Delete: { Objects: keys.slice(i, i + 1000).map((Key) => ({ Key })) },
         }),
       );
+      if (problem) throw new Error(`Could not delete ${problem.Key}: ${problem.Message}`);
     }
   }
 }

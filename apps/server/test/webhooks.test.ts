@@ -1,6 +1,9 @@
 import { createServer, type IncomingHttpHeaders } from "node:http";
 import type { AddressInfo } from "node:net";
+import { and, eq, isNull, like } from "drizzle-orm";
 import { afterAll, beforeAll, expect, test } from "vitest";
+import { jobs as jobRows } from "../src/db/schema.ts";
+import { AppError } from "../src/errors.ts";
 import { isFromPicassio } from "../src/reference/verify-webhook.ts";
 import { testServer, until } from "./helpers.ts";
 
@@ -15,6 +18,7 @@ const receiver = createServer(async (request, response) => {
   let body = "";
   for await (const chunk of request) body += chunk;
   received.push({ path: request.url!, headers: request.headers, body });
+  if (request.url === "/silent") return;
   if (request.url === "/moved") response.writeHead(302, { location: "/inside" }).end();
   else response.writeHead(failures-- > 0 ? 500 : 200).end("hello");
 });
@@ -28,6 +32,7 @@ beforeAll(async () => {
   const { jobs } = server.services;
   jobs.handle("export.test", async ({ job }) => ({ assetId: job.payload.assetId }));
   await jobs.start(2);
+  await server.services.webhooks.start();
 });
 afterAll(async () => {
   receiver.close();
@@ -84,6 +89,47 @@ test("a finished export reaches the person's server, signed, after a failure too
   });
 });
 
+test("a finished run is told once, also when it fails, and a stopped one is not", async () => {
+  await withPrivateAllowed(async () => {
+    const { id } = (
+      await ana("POST", "/api/webhooks", { url: `${address}/run`, events: ["run.finished"] })
+    ).body;
+    const projectId = (await ana("POST", "/api/projects", { name: "p" })).body.id;
+    const { runs } = server.services;
+    runs.handle("works", async () => undefined);
+    runs.handle("fails", async () => {
+      throw new AppError(422, "bad", "The brief is empty.");
+    });
+    const start = (kind: string) =>
+      runs.create({
+        ...{ ownerId: ana.userId, projectId, input: {}, budgetUsd: 1, maxParallel: 1 },
+        tasks: [{ key: "a", kind, title: "Script" }],
+      });
+    const [good, bad] = [await start("works"), await start("fails")];
+    const told = () =>
+      received.filter((r) => r.path === "/run").map((r) => JSON.parse(r.body).data);
+    await until(async () => told().length === 2);
+    expect(told().find((d) => d.runId === good.id)).toEqual({
+      ...{ runId: good.id, projectId, status: "succeeded", message: null },
+    });
+    expect(told().find((d) => d.runId === bad.id)).toMatchObject({
+      ...{ status: "failed", message: "Script did not work: The brief is empty." },
+    });
+    await runs.redo(bad.id, ana.userId, { tasks: ["a"] });
+    await until(async () => told().length === 3);
+    runs.handle(
+      "waits",
+      ({ signal }) => new Promise((_, no) => signal.addEventListener("abort", no)),
+    );
+    const stopped = await start("waits");
+    await runs.cancel(stopped.id, ana.userId);
+    // Messages are written down in the same step that ends a run, so one would be here by now.
+    const { db } = server.services.database;
+    expect(await db.$count(jobRows, like(jobRows.idempotencyKey, `${id}:%`))).toBe(3);
+    await ana("DELETE", `/api/webhooks/${id}`);
+  });
+});
+
 test("a redirect is not followed", async () => {
   await withPrivateAllowed(async () => {
     const { id } = (await add("/moved")).body;
@@ -117,6 +163,49 @@ test("never calls addresses inside the network", async () => {
     await ana("DELETE", `/api/webhooks/${id}`);
   }
   expect(received.length).toBe(before);
+});
+
+test("a server that never answers holds up nobody else, and one test waits at a time", async () => {
+  await withPrivateAllowed(async () => {
+    const hooks = await Promise.all(Array.from({ length: 6 }, () => add("/silent")));
+    const press = () =>
+      Promise.all(hooks.map(({ body }) => ana("POST", `/api/webhooks/${body.id}/test`)));
+    await Promise.all(Array.from({ length: 10 }, press));
+    const { jobs, database } = server.services;
+    const waiting = await database.db
+      .select()
+      .from(jobRows)
+      .where(and(eq(jobRows.type, "webhook.send"), isNull(jobRows.finishedAt)));
+    expect(waiting.length).toBe(6);
+    await until(async () => received.filter((r) => r.path === "/silent").length >= 4);
+    const bob = await server.signUp("bob");
+    const other = await jobs.enqueue({ type: "export.test", ownerId: bob.userId, payload: {} });
+    await until(async () => (await jobs.get(other.id, bob.userId)).status === "succeeded", 3000);
+
+    // Once a test has ended, there can be another.
+    const [first] = hooks;
+    const id = first!.body.id;
+    await database.db
+      .update(jobRows)
+      .set({ status: "failed", finishedAt: new Date() })
+      .where(eq(jobRows.type, "webhook.send"));
+    await ana("POST", `/api/webhooks/${id}/test`);
+    const tests = await database.db
+      .select()
+      .from(jobRows)
+      .where(like(jobRows.idempotencyKey, `${id}:test:%`));
+    expect(tests.length).toBe(2);
+    for (const { body } of hooks) await ana("DELETE", `/api/webhooks/${body.id}`);
+  });
+});
+
+test("adding many at once stops at the limit", async () => {
+  const made = await Promise.all(Array.from({ length: 25 }, () => add("https://example.com/hook")));
+  expect(made.filter((m) => m.status === 201).length).toBe(10);
+  expect(made.filter((m) => m.body.error?.code === "too_many").length).toBe(15);
+  for (const { status, body } of made) {
+    if (status === 201) await ana("DELETE", `/api/webhooks/${body.id}`);
+  }
 });
 
 test("webhooks belong to one person", async () => {

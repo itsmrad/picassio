@@ -2,7 +2,7 @@ import type { Context } from "hono";
 import { createMiddleware } from "hono/factory";
 import { AppError } from "../errors.ts";
 import type { AppEnv } from "../routes/context.ts";
-import { answeringScope } from "./scope.ts";
+import { startsWork } from "./scope.ts";
 
 /** Requests a minute. High enough for a busy editor, which reads many small media files. */
 export const PER_MINUTE = { address: 6000, person: 3000, key: 600, generate: 60, export: 20 };
@@ -45,12 +45,14 @@ export const limitAddress = (limits: Limits, addressOf: (c: Context) => string) 
     await next();
   });
 
-/** After sign-in. Routes that generate or export, by their scope, have a lower limit of their own. */
+/** After sign-in. Generating and exporting have a lower limit of their own. */
 export const limitCaller = (limits: Limits) =>
   createMiddleware<AppEnv>(async (c, next) => {
-    const [userId, grant, scope] = [c.get("userId"), c.get("grant"), answeringScope(c)];
-    hold(c, limits.take(`person:${userId}`, PER_MINUTE.person));
+    const [userId, grant] = [c.get("userId"), c.get("grant")];
+    // First, so that a busy key does not use up what the person may do on the website.
     if (grant) hold(c, limits.take(`key:${grant.keyId}`, PER_MINUTE.key));
+    hold(c, limits.take(`person:${userId}`, PER_MINUTE.person));
+    const scope = await startsWork(c);
     if (scope === "generate" || scope === "export") {
       hold(c, limits.take(`${scope}:${userId}`, PER_MINUTE[scope]));
     }

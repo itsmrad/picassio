@@ -2,14 +2,17 @@ import { createHmac } from "node:crypto";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { newId } from "@picassio/core";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, isNotNull, like } from "drizzle-orm";
+import type { Logger } from "pino";
 import { useAgent } from "request-filtering-agent";
 import { z } from "zod";
-import type { Database } from "../db/client.ts";
-import { webhooks } from "../db/schema.ts";
+import { type Database, type Db, lockOwner, type Tx } from "../db/client.ts";
+import { jobs, webhooks } from "../db/schema.ts";
 import type { Config } from "../env.ts";
 import { AppError, notFound } from "../errors.ts";
-import { type Job, type Jobs, PermanentError } from "../jobs/queue.ts";
+import type { Events } from "../events.ts";
+import { type Job, Jobs, PermanentError } from "../jobs/queue.ts";
+import type { Runs } from "../studio/runs.ts";
 
 export const WebhookEvent = z.enum(["export.finished", "run.finished"]);
 export type WebhookEvent = z.infer<typeof WebhookEvent>;
@@ -21,18 +24,27 @@ export const NewWebhook = z.object({
 
 const MAX_WEBHOOKS = 10;
 const ANSWER_WITHIN_MS = 10_000;
+const AT_ONCE = 4;
 
 /** Tells people's own servers when slow work has finished. */
 export class Webhooks {
   private readonly database: Database;
-  private readonly jobs: Jobs;
+  /** Its own queue, so that a server that never answers keeps no export or import waiting. */
+  private readonly sending: Jobs;
   private readonly config: Config;
 
-  constructor(database: Database, jobs: Jobs, config: Config) {
+  constructor(
+    database: Database,
+    events: Events,
+    log: Logger,
+    jobs: Jobs,
+    runs: Runs,
+    config: Config,
+  ) {
     this.database = database;
-    this.jobs = jobs;
+    this.sending = new Jobs(database, events, log);
     this.config = config;
-    jobs.handle("webhook.send", ({ job, signal }) => this.deliver(job, signal));
+    this.sending.handle("webhook.send", ({ job, signal }) => this.deliver(job, signal));
     jobs.onFinish(async (job) => {
       if (!job.type.startsWith("export") || job.status === "cancelled") return;
       const { id: jobId, projectId, status, result, error } = job;
@@ -40,7 +52,20 @@ export class Webhooks {
         ...{ jobId, projectId, status, result, error },
       });
     });
+    runs.onFinish(({ id: runId, ownerId, projectId, status, message, finishedAt }, tx) =>
+      this.tell(
+        ownerId,
+        "run.finished",
+        `${runId}:${finishedAt?.getTime()}`,
+        { runId, projectId, status, message },
+        tx,
+      ),
+    );
   }
+
+  /** Sends webhooks until `stop`. */
+  start = () => this.sending.start(AT_ONCE);
+  stop = () => this.sending.stop();
 
   private get db() {
     return this.database.db;
@@ -56,22 +81,26 @@ export class Webhooks {
     if (!this.config.WEBHOOK_ALLOW_PRIVATE && !input.url.startsWith("https:")) {
       throw new AppError(400, "invalid", "Use an address that starts with https://.");
     }
-    if ((await this.list(ownerId)).length >= MAX_WEBHOOKS) {
-      throw new AppError(
-        409,
-        "too_many",
-        `You can have ${MAX_WEBHOOKS} webhooks. Remove one first.`,
-      );
-    }
-    const [row] = await this.db
-      .insert(webhooks)
-      .values({ id: newId("whk"), ownerId, url: input.url, events: [...new Set(input.events)] })
-      .returning();
-    return { ...row!, secret: this.secret(row!.id) };
+    const row = await this.db.transaction(async (tx) => {
+      await lockOwner(tx, ownerId);
+      if ((await tx.$count(webhooks, eq(webhooks.ownerId, ownerId))) >= MAX_WEBHOOKS) {
+        throw new AppError(
+          409,
+          "too_many",
+          `You can have ${MAX_WEBHOOKS} webhooks. Remove one first.`,
+        );
+      }
+      const [added] = await tx
+        .insert(webhooks)
+        .values({ id: newId("whk"), ownerId, url: input.url, events: [...new Set(input.events)] })
+        .returning();
+      return added!;
+    });
+    return { ...row, secret: this.secret(row.id) };
   }
 
-  list(ownerId: string) {
-    return this.db
+  list(ownerId: string, db: Db | Tx = this.db) {
+    return db
       .select()
       .from(webhooks)
       .where(eq(webhooks.ownerId, ownerId))
@@ -83,11 +112,26 @@ export class Webhooks {
     if (!row) throw notFound("Webhook");
   }
 
-  /** Sends a sample, so that people can try their receiver without waiting for an export. */
+  /**
+   * Sends a sample, so that people can try their receiver without waiting for an export. The name
+   * of a test holds the one before it, so asking again while it waits does not send another.
+   */
   async test(webhookId: string, ownerId: string) {
     const [row] = await this.db.select().from(webhooks).where(owned(webhookId, ownerId));
     if (!row) throw notFound("Webhook");
-    await this.queue(row, "test", newId("op"), { message: "It works." });
+    const [last] = await this.db
+      .select({ id: jobs.id })
+      .from(jobs)
+      .where(
+        and(
+          eq(jobs.ownerId, ownerId),
+          like(jobs.idempotencyKey, `${webhookId}:test:%`),
+          isNotNull(jobs.finishedAt),
+        ),
+      )
+      .orderBy(desc(jobs.createdAt))
+      .limit(1);
+    await this.queue(row, "test", `test:${last?.id ?? ""}`, { message: "It works." });
   }
 
   /** `eventId` names what happened. The same event is sent to each webhook once. */
@@ -96,9 +140,10 @@ export class Webhooks {
     event: WebhookEvent,
     eventId: string,
     data: Record<string, unknown>,
+    tx?: Tx,
   ): Promise<void> {
-    for (const webhook of await this.list(ownerId)) {
-      if (webhook.events.includes(event)) await this.queue(webhook, event, eventId, data);
+    for (const webhook of await this.list(ownerId, tx)) {
+      if (webhook.events.includes(event)) await this.queue(webhook, event, eventId, data, tx);
     }
   }
 
@@ -107,18 +152,22 @@ export class Webhooks {
     type: string,
     eventId: string,
     data: Record<string, unknown>,
+    tx?: Tx,
   ) {
-    return this.jobs.enqueue({
-      type: "webhook.send",
-      ownerId: webhook.ownerId,
-      payload: {
-        webhookId: webhook.id,
-        body: JSON.stringify({ type, createdAt: new Date().toISOString(), data }),
+    return this.sending.enqueue(
+      {
+        type: "webhook.send",
+        ownerId: webhook.ownerId,
+        payload: {
+          webhookId: webhook.id,
+          body: JSON.stringify({ type, createdAt: new Date().toISOString(), data }),
+        },
+        // Waits 2, 8, 32, 128, and 512 seconds between attempts. A person waits for a test.
+        maxAttempts: type === "test" ? 1 : 6,
+        idempotencyKey: `${webhook.id}:${eventId}`,
       },
-      // Waits 2, 8, 32, 128, and 512 seconds between attempts.
-      maxAttempts: 6,
-      idempotencyKey: `${webhook.id}:${eventId}`,
-    });
+      tx,
+    );
   }
 
   private async deliver(job: Job, signal: AbortSignal) {

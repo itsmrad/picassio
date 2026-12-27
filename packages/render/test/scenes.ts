@@ -22,7 +22,8 @@ export function testMedia(
         paint(canvas, clip.assetId);
         made.set(clip.assetId, canvas);
       }
-      return { image: canvas, width: canvas.width, height: canvas.height };
+      const { width, height } = canvas;
+      return { image: canvas, width, height, opaque: clip.assetId !== "logo" };
     },
   };
 }
@@ -307,3 +308,7 @@ export const SCENES: Array<{ name: string; doc: ProjectDoc; timeMs: number }> = 
     }),
   },
 ];
+
+/** The time of the frame that is `i` frames into the second around a scene's moment. */
+export const around = (timeMs: number, i: number) =>
+  Math.max(0, timeMs - 400) + ((i % 30) * 1000) / 30;

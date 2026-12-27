@@ -18,14 +18,14 @@ import { z } from "zod";
 const date = z.iso.datetime();
 const nullableText = z.string().nullable();
 
-export const Problem = z.object({
+export const Problem = z.strictObject({
   error: z.object({
     code: z.string().describe("For programs. Does not change."),
     message: z.string().describe("For people. May change."),
   }),
 });
-const Ok = z.object({ ok: z.literal(true) });
-const ProjectSummary = z.object({
+const Ok = z.strictObject({ ok: z.literal(true) });
+const ProjectSummary = z.strictObject({
   id: z.string(),
   name: z.string(),
   durationMs: z.int(),
@@ -38,27 +38,39 @@ const Project = ProjectSummary.omit({ canvas: true }).extend({
   revision: z.int(),
   doc: ProjectDoc,
 });
-const Commit = z.object({
+const Commit = z.strictObject({
   revision: z.int(),
   doc: ProjectDoc,
   kept: z.int().optional().describe("Undo and redo: fields left alone because they changed later."),
 });
-const Revision = z.object({
+const Revision = z.strictObject({
   revision: z.int(),
   kind: z.enum(["edit", "undo", "redo"]),
   author: z.enum(["user", "agent", "system"]),
   label: z.string(),
+  groupId: nullableText.describe("Edits with the same one are undone together."),
+  undone: z.boolean(),
   createdAt: date,
 });
-const Change = Revision.omit({ createdAt: true }).extend({ effects: z.array(z.unknown()) });
-const Version = z.object({ id: z.string(), revision: z.int(), name: z.string() });
-const Asset = z.object({
+const Change = Revision.omit({ createdAt: true, groupId: true, undone: true }).extend({
+  clientId: nullableText.describe("What the program that made the edit called itself."),
+  effects: z.array(z.unknown()),
+});
+const Version = z.strictObject({
+  id: z.string(),
+  revision: z.int(),
+  name: z.string(),
+  auto: z.boolean().describe("Saved by Picassio. The newest 50 of these are kept."),
+  createdAt: date,
+});
+const Asset = z.strictObject({
   id: z.string(),
   projectId: nullableText,
   kind: z.enum(["video", "image", "audio"]),
   name: z.string(),
   status: z.enum(["uploading", "processing", "ready", "failed"]),
   error: nullableText,
+  source: z.enum(["upload", "generated", "stock", "export"]),
   mime: z.string(),
   sizeBytes: z.number(),
   durationMs: z.int().nullable(),
@@ -67,14 +79,28 @@ const Asset = z.object({
   fps: z.number().nullable(),
   hasAudio: z.boolean(),
   tags: z.array(z.string()),
+  files: z
+    .array(z.enum(["original", "proxy", "thumb", "strip", "peaks"]))
+    .describe("What can be read now, with Read a file made from the media."),
+  hasTranscript: z.boolean(),
   createdAt: date,
 });
-const Upload = z.object({ asset: Asset, partBytes: z.int() });
-const Received = z.object({ received: z.int().describe("Bytes received so far.") });
-const Job = z.object({
+const AssetDetails = Asset.extend({
+  transcript: z
+    .strictObject({
+      language: z.string(),
+      words: z.array(z.strictObject({ text: z.string(), startMs: z.int(), endMs: z.int() })),
+    })
+    .nullable(),
+});
+const Upload = z.strictObject({ asset: Asset, partBytes: z.int() });
+const Received = z.strictObject({ received: z.int().describe("Bytes received so far.") });
+const UploadState = Received.extend({ partBytes: z.int().describe("The largest part to send.") });
+const Job = z.strictObject({
   id: z.string(),
   type: z.string(),
   projectId: nullableText,
+  assetId: nullableText.describe("The media it works on."),
   status: z.enum(["queued", "running", "succeeded", "failed", "cancelled"]),
   progress: z.number().describe("0 to 1."),
   message: nullableText,
@@ -83,7 +109,51 @@ const Job = z.object({
   createdAt: date,
   finishedAt: date.nullable(),
 });
-const Share = z.object({ id: z.string(), assetId: z.string(), title: z.string(), url: z.url() });
+const data = z.record(z.string(), z.unknown());
+const RunSummary = z.strictObject({
+  id: z.string(),
+  status: z
+    .enum(["active", "review", "paused", "succeeded", "failed", "cancelled"])
+    .describe("review waits for you. paused stopped at a spending limit. Both can continue."),
+  message: nullableText.describe("Why it stopped, or what to do next."),
+  budgetUsd: z.number(),
+  createdAt: date,
+  finishedAt: date.nullable(),
+});
+const Task = z.strictObject({
+  key: z.string().describe("Its name within the run, such as scene:s07."),
+  kind: z.string(),
+  title: z.string(),
+  needs: z.array(z.string()).describe("Keys of the steps that must succeed first."),
+  status: z
+    .enum(["pending", "refused", "started", "succeeded", "failed"])
+    .describe("refused had no money left while others were running. It starts again alone."),
+  error: nullableText,
+  jobId: nullableText,
+  startedAt: date.nullable(),
+  finishedAt: date.nullable(),
+});
+const Run = RunSummary.extend({
+  projectId: z.string(),
+  input: data.describe("What was asked for."),
+  plan: data.nullable(),
+  spentUsd: z.number(),
+  updatedAt: date,
+  tasks: z.array(
+    Task.extend({
+      progress: z.number().nullable().describe("0 to 1."),
+      message: nullableText,
+      attempts: z.int().nullable(),
+    }),
+  ),
+});
+const TaskDetails = Task.extend({ input: data, output: data.nullable() });
+const Share = z.strictObject({
+  id: z.string(),
+  assetId: z.string(),
+  title: z.string(),
+  url: z.url(),
+});
 
 /** Schemas with a name of their own in the reference. Answers contain these parts too. */
 export const PARTS = {
@@ -108,6 +178,8 @@ export const ANSWERS = {
   Version,
   Asset,
   Job,
+  RunSummary,
+  Run,
   Share,
 };
 export const REQUESTS = { Op };
@@ -124,7 +196,10 @@ export interface Note {
 /** Words for each route open to API keys. A route without an entry is still listed. */
 export const NOTES: Record<string, Note> = {
   "GET /projects": { title: "List projects", answer: z.array(ProjectSummary) },
-  "GET /projects/removed": { title: "List removed projects" },
+  "GET /projects/removed": {
+    title: "List removed projects",
+    answer: z.array(z.strictObject({ id: z.string(), name: z.string(), deletedAt: date })),
+  },
   "POST /projects": {
     title: "Create a project",
     about:
@@ -135,7 +210,7 @@ export const NOTES: Record<string, Note> = {
   "PATCH /projects/:id": { title: "Rename a project", answer: Ok },
   "DELETE /projects/:id": {
     title: "Remove a project",
-    about: "Restore brings it back.",
+    about: "Restore brings it back for 7 days.",
     answer: Ok,
   },
   "POST /projects/:id/restore": { title: "Restore a removed project", answer: Ok },
@@ -174,12 +249,12 @@ export const NOTES: Record<string, Note> = {
   "GET /assets/:id": {
     title: "Read media details",
     about: "After an upload, wait until status is ready.",
-    answer: Asset,
+    answer: AssetDetails,
   },
   "GET /assets/:id/upload": {
     title: "See how much has arrived",
     about: "Continue an interrupted upload from here.",
-    answer: Received,
+    answer: UploadState,
   },
   "PUT /assets/:id/upload": {
     title: "Send a part",
@@ -204,6 +279,33 @@ export const NOTES: Record<string, Note> = {
   "GET /jobs/:id": { title: "Read a job", about: "Slow work is a job.", answer: Job },
   "POST /jobs/:id/cancel": { title: "Cancel a job", answer: Job },
   "POST /jobs/:id/retry": { title: "Run a failed job again", answer: Job },
+  "GET /runs": {
+    title: "List a project's runs",
+    about: "A run makes a video in steps.",
+    answer: z.array(RunSummary),
+  },
+  "GET /runs/:id": { title: "Read a run and its steps", answer: Run },
+  "GET /runs/:id/tasks/:key": {
+    title: "Read a step",
+    about: "With what it was given and what it made.",
+    answer: TaskDetails,
+  },
+  "POST /runs/:id/cancel": {
+    title: "Stop a run",
+    about: "Finished steps are kept. Continue a run goes on from there.",
+    answer: Run,
+  },
+  "POST /runs/:id/resume": {
+    title: "Continue a run",
+    about:
+      "After a review, a spending limit, a failure, or a stop. Send budgetUsd to change the limit for the whole run.",
+    answer: Run,
+  },
+  "POST /runs/:id/redo": {
+    title: "Do steps again",
+    about: "Name them by key. Steps that build on them are done again too. This can cost money.",
+    answer: Run,
+  },
   "GET /events": {
     title: "Listen for changes",
     about: "Server-sent events for one project, or for the account without projectId.",

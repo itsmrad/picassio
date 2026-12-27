@@ -13,6 +13,7 @@ import { createLog } from "./log.ts";
 import { Ffmpeg } from "./media/ffmpeg.ts";
 import { Projects } from "./projects/service.ts";
 import { openStorage, type Storage } from "./storage.ts";
+import { Runs } from "./studio/runs.ts";
 import { Webhooks } from "./webhooks/service.ts";
 
 /** Everything the routes and job handlers share. Built once per process. */
@@ -31,6 +32,7 @@ export interface Services {
   webhooks: Webhooks;
   spending: Spending;
   ai: Ai;
+  runs: Runs;
 }
 
 export async function createServices(
@@ -55,8 +57,9 @@ export async function createServices(
   const spending = new Spending(database, config);
   const ai = new Ai(config, spending);
   const access = new Access(database, events, projects);
-  const webhooks = new Webhooks(database, jobs, config);
-  const auth = createAuth(database.db, config);
+  const auth = createAuth(database.db, config, log);
+  const runs = new Runs({ database, events, jobs, spending, log });
+  const webhooks = new Webhooks(database, events, log, jobs, runs, config);
   return {
     config,
     log,
@@ -72,5 +75,6 @@ export async function createServices(
     webhooks,
     spending,
     ai,
+    runs,
   };
 }

@@ -3,7 +3,8 @@ import { newId } from "@picassio/core";
 import { and, desc, eq, lt, sql } from "drizzle-orm";
 import type { Logger } from "pino";
 import { actAs, currentKeyId } from "../access/current.ts";
-import type { Database } from "../db/client.ts";
+import type { Database, Db, Tx } from "../db/client.ts";
+import { olderThan, PAGE } from "../db/page.ts";
 import { jobs, workers } from "../db/schema.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { Events } from "../events.ts";
@@ -19,6 +20,8 @@ export interface JobContext {
 }
 export type JobHandler = (ctx: JobContext) => Promise<Record<string, unknown> | undefined>;
 export interface HandlerOptions {
+  /** The handler mostly waits for an outside service, so many can run at once. */
+  waits?: boolean;
   /** Runs when a job fails for good or is cancelled, even if its handler never started. */
   stopped?: (job: Job) => Promise<void>;
 }
@@ -41,6 +44,7 @@ export class PermanentError extends Error {
 const LEASE_MS = 30_000;
 const ALIVE_MS = 20_000;
 const POLL_MS = 1000;
+const MAX_WAITING_JOBS = 16;
 const CHANNEL = "picassio_jobs";
 
 export class Jobs {
@@ -54,6 +58,8 @@ export class Jobs {
   private closing = false;
   private alive: NodeJS.Timeout | undefined;
   private readonly idle = new Set<() => void>();
+  /** Counts wake-ups, so that one arriving while a lane looks for work is not lost. */
+  private wakes = 0;
 
   constructor(database: Database, events: Events, log: Logger) {
     this.database = database;
@@ -74,18 +80,19 @@ export class Jobs {
     this.finishListeners.push(listener);
   }
 
-  async enqueue(input: EnqueueInput): Promise<Job> {
-    const [created] = await this.db
+  /** Inside a transaction, the job exists only if the transaction commits. */
+  async enqueue(input: EnqueueInput, tx: Db | Tx = this.db): Promise<Job> {
+    const [created] = await tx
       .insert(jobs)
       .values({ id: newId("tsk"), keyId: currentKeyId(), ...input })
       .onConflictDoNothing()
       .returning();
     if (created) {
-      await this.announce(created);
-      await this.database.notify(CHANNEL, "new");
+      await this.announce(created, tx);
+      await tx.execute(sql`select pg_notify(${CHANNEL}, 'new')`);
       return created;
     }
-    const [existing] = await this.db
+    const [existing] = await tx
       .select()
       .from(jobs)
       .where(and(eq(jobs.ownerId, input.ownerId), eq(jobs.idempotencyKey, input.idempotencyKey!)));
@@ -101,7 +108,7 @@ export class Jobs {
     return job;
   }
 
-  list(ownerId: string, projectId: string, type?: string) {
+  list(ownerId: string, projectId: string, type?: string, before?: string) {
     return this.db
       .select()
       .from(jobs)
@@ -110,10 +117,11 @@ export class Jobs {
           eq(jobs.ownerId, ownerId),
           eq(jobs.projectId, projectId),
           type ? eq(jobs.type, type) : undefined,
+          olderThan(jobs, ownerId, before),
         ),
       )
-      .orderBy(desc(jobs.createdAt))
-      .limit(100);
+      .orderBy(desc(jobs.createdAt), desc(jobs.id))
+      .limit(PAGE.jobs);
   }
 
   async cancel(jobId: string, ownerId: string): Promise<Job> {
@@ -159,14 +167,17 @@ export class Jobs {
     return job;
   }
 
-  private announce(job: Job) {
+  private announce(job: Job, tx?: Db | Tx) {
     const { id, type, status, progress, message, error, result } = job;
-    return this.events.publish({
-      ownerId: job.ownerId,
-      projectId: job.projectId,
-      type: "job",
-      data: { id, type, status, progress, message, error, result },
-    });
+    return this.events.publish(
+      {
+        ownerId: job.ownerId,
+        projectId: job.projectId,
+        type: "job",
+        data: { id, type, status, progress, message, error, result },
+      },
+      tx,
+    );
   }
 
   /** Runs jobs until `stop`. Handlers must be registered first. */
@@ -180,7 +191,8 @@ export class Jobs {
       () => this.sayAlive().catch((err) => this.log.warn({ err }, "could not say alive")),
       ALIVE_MS,
     );
-    for (let i = 0; i < concurrency; i++) void this.loop();
+    void this.lane(false, concurrency);
+    void this.lane(true, MAX_WAITING_JOBS);
   }
 
   private async sayAlive() {
@@ -202,12 +214,24 @@ export class Jobs {
     if (this.alive) await this.db.delete(workers).where(eq(workers.id, this.workerId));
   }
 
-  private async loop() {
+  /** Takes jobs of one sort and runs up to `limit` of them at a time. */
+  private async lane(waits: boolean, limit: number) {
+    let active = 0;
     while (!this.closing) {
+      const seen = this.wakes;
       try {
-        const job = await this.claim();
-        if (job) await this.run(job);
-        else await this.pause();
+        const job = active < limit ? await this.claim(waits) : null;
+        if (!job) {
+          if (seen === this.wakes) await this.pause();
+          continue;
+        }
+        active++;
+        void this.run(job)
+          .catch((error) => this.log.error({ err: error }, "could not finish job"))
+          .finally(() => {
+            active--;
+            this.wakeAll();
+          });
       } catch (error) {
         this.log.error({ err: error }, "job loop error");
         await sleep(POLL_MS);
@@ -216,6 +240,7 @@ export class Jobs {
   }
 
   private wakeAll() {
+    this.wakes++;
     for (const wake of this.idle) wake();
   }
 
@@ -233,8 +258,8 @@ export class Jobs {
   }
 
   /** Takes the next job that is due, or one whose worker stopped renewing its lease. */
-  private async claim(): Promise<Job | null> {
-    const types = [...this.handlers.keys()];
+  private async claim(waits: boolean): Promise<Job | null> {
+    const types = [...this.handlers].filter(([, h]) => !!h.waits === waits).map(([t]) => t);
     if (!types.length) return null;
     const list = sql.join(
       types.map((t) => sql`${t}`),
