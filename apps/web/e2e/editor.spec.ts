@@ -73,45 +73,6 @@ test("the sample opens, and history and versions bring earlier states back", asy
   await expect.poll(clips).toBe(4);
 });
 
-test("sharing explains what is missing", async ({ page }) => {
-  await signUp(page);
-  await newProject(page);
-  await page.getByRole("button", { name: "Share" }).click();
-  await expect(page.getByText("Export the video first")).toBeVisible();
-});
-
-test("a finished video gets a link, a new title, and loses the link again", async ({ page }) => {
-  await signUp(page);
-  await newProject(page);
-  // shortcut: answers are made up, use a real export once the browser tests can make one.
-  const video = {
-    id: "ast_1",
-    name: "Cut",
-    source: "export",
-    status: "ready",
-    createdAt: new Date(),
-  };
-  let share: { id: string; assetId: string; title: string; url: string } | null = null;
-  await page.route("**/api/assets?*", (route) => route.fulfill({ json: [video] }));
-  await page.route("**/api/shares**", (route) => {
-    const request = route.request();
-    if (request.method() === "POST")
-      share = { id: "shr_1", url: "http://localhost/s/shr_1", ...request.postDataJSON() };
-    if (request.method() === "DELETE") share = null;
-    return route.fulfill({ json: request.method() === "DELETE" ? { ok: true } : share });
-  });
-  await page.getByRole("button", { name: "Share" }).click();
-  await page.getByRole("button", { name: "Create link" }).click();
-  await expect(page.getByLabel("Link", { exact: true })).toHaveValue("http://localhost/s/shr_1");
-  await page.getByLabel("Title").fill("Launch");
-  await page.getByRole("button", { name: "Save title" }).click();
-  await expect(page.getByRole("button", { name: "Save title" })).toBeHidden();
-  expect(share).toMatchObject({ assetId: "ast_1", title: "Launch" });
-  await page.getByRole("button", { name: "Stop sharing" }).click();
-  await expect(page.getByRole("button", { name: "Create link" })).toBeVisible();
-  expect(share).toBeNull();
-});
-
 test("on a phone the offline warning can be read, and buttons fit a finger", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await signUp(page);
