@@ -1,57 +1,79 @@
 import { Canvas, Op } from "@picassio/core";
 import { Hono } from "hono";
 import { z } from "zod";
+import { requireScope } from "../access/scope.ts";
 import type { Services } from "../services.ts";
+import { shownJob, shownProject } from "../shown.ts";
+import { storable } from "../text.ts";
 import type { AppEnv } from "./context.ts";
-import { valid } from "./valid.ts";
+import { before, valid } from "./valid.ts";
 
 const name = z.string().trim().min(1).max(200);
 const clientId = z.string().max(64).optional();
 
 export const projectRoutes = ({ projects, jobs }: Services) =>
   new Hono<AppEnv>()
-    .get("/", async (c) => c.json(await projects.list(c.get("userId"))))
-    .get("/removed", async (c) => c.json(await projects.listRemoved(c.get("userId"))))
+    .get("/", requireScope("read", "filtered"), async (c) => {
+      const only = c.get("grant")?.projectId;
+      const all = await projects.list(c.get("userId"));
+      return c.json(only ? all.filter((p) => p.id === only) : all);
+    })
+    .get("/removed", requireScope("read"), async (c) =>
+      c.json(await projects.listRemoved(c.get("userId"))),
+    )
     .post(
       "/",
+      requireScope("edit"),
       valid("json", z.object({ name, canvas: Canvas.partial().optional() })),
       async (c) => {
         const body = c.req.valid("json");
         const project = await projects.create(c.get("userId"), body.name, body.canvas);
-        return c.json(project, 201);
+        return c.json(shownProject(project), 201);
       },
     )
-    .get("/:id", async (c) => c.json(await projects.get(c.req.param("id"), c.get("userId"))))
-    .patch("/:id", valid("json", z.object({ name })), async (c) => {
-      await projects.rename(c.req.param("id"), c.get("userId"), c.req.valid("json").name);
-      return c.json({ ok: true });
-    })
-    .delete("/:id", async (c) => {
+    .get("/:id", requireScope("read", { param: "id" }), async (c) =>
+      c.json(shownProject(await projects.get(c.req.param("id"), c.get("userId")))),
+    )
+    .patch(
+      "/:id",
+      requireScope("edit", { param: "id" }),
+      valid("json", z.object({ name })),
+      async (c) => {
+        await projects.rename(c.req.param("id"), c.get("userId"), c.req.valid("json").name);
+        return c.json({ ok: true });
+      },
+    )
+    .delete("/:id", requireScope("edit", { param: "id" }), async (c) => {
       await projects.remove(c.req.param("id"), c.get("userId"));
       return c.json({ ok: true });
     })
-    .post("/:id/restore", async (c) => {
+    .post("/:id/restore", requireScope("edit", { param: "id" }), async (c) => {
       await projects.restore(c.req.param("id"), c.get("userId"));
       return c.json({ ok: true });
     })
-    .post("/:id/duplicate", async (c) =>
-      c.json(await projects.duplicate(c.req.param("id"), c.get("userId")), 201),
+    .post("/:id/duplicate", requireScope("edit"), async (c) =>
+      c.json(shownProject(await projects.duplicate(c.req.param("id"), c.get("userId"))), 201),
     )
     .post(
       "/:id/commits",
+      requireScope("edit", { param: "id" }),
       valid(
         "json",
-        z.object({
-          ops: z.array(Op).min(1).max(2000),
-          label: z.string().min(1).max(200),
-          clientId,
-        }),
+        z
+          .object({
+            ops: z.array(Op).min(1).max(2000),
+            label: z.string().min(1).max(200),
+            clientId,
+            /** Refuses the edit if a person has changed the same things since this revision. */
+            baseRevision: z.number().int().min(0).optional(),
+          })
+          .transform(storable),
       ),
       async (c) => {
         const result = await projects.commit({
           projectId: c.req.param("id"),
           ownerId: c.get("userId"),
-          author: "user",
+          author: c.get("grant") ? "agent" : "user",
           ...c.req.valid("json"),
         });
         return c.json(result);
@@ -59,6 +81,7 @@ export const projectRoutes = ({ projects, jobs }: Services) =>
     )
     .get(
       "/:id/changes",
+      requireScope("read", { param: "id" }),
       valid("query", z.object({ after: z.coerce.number().int().min(0) })),
       async (c) =>
         c.json(
@@ -71,35 +94,72 @@ export const projectRoutes = ({ projects, jobs }: Services) =>
     )
     .post(
       "/:id/undo",
+      requireScope("edit", { param: "id" }),
       valid("json", z.object({ clientId, groupId: z.string().max(64).optional() })),
       async (c) =>
         c.json(await projects.undo(c.req.param("id"), c.get("userId"), c.req.valid("json"))),
     )
-    .post("/:id/redo", valid("json", z.object({ clientId })), async (c) =>
-      c.json(await projects.redo(c.req.param("id"), c.get("userId"), c.req.valid("json").clientId)),
+    .post(
+      "/:id/redo",
+      requireScope("edit", { param: "id" }),
+      valid("json", z.object({ clientId })),
+      async (c) =>
+        c.json(
+          await projects.redo(c.req.param("id"), c.get("userId"), c.req.valid("json").clientId),
+        ),
     )
-    .get("/:id/history", async (c) =>
-      c.json(await projects.history(c.req.param("id"), c.get("userId"))),
+    .get(
+      "/:id/history",
+      requireScope("read", { param: "id" }),
+      valid(
+        "query",
+        z.object({
+          before: z.coerce
+            .number()
+            .int()
+            .optional()
+            .describe("The revision of the last entry you have. The next ones follow."),
+        }),
+      ),
+      async (c) =>
+        c.json(
+          await projects.history(c.req.param("id"), c.get("userId"), c.req.valid("query").before),
+        ),
     )
-    .get("/:id/versions", async (c) =>
+    .get("/:id/versions", requireScope("read", { param: "id" }), async (c) =>
       c.json(await projects.listVersions(c.req.param("id"), c.get("userId"))),
     )
-    .post("/:id/versions", valid("json", z.object({ name })), async (c) =>
-      c.json(
-        await projects.saveVersion(c.req.param("id"), c.get("userId"), c.req.valid("json").name),
-        201,
-      ),
-    )
-    .post("/:id/versions/:versionId/restore", valid("json", z.object({ clientId })), async (c) =>
-      c.json(
-        await projects.restoreVersion(
-          c.req.param("id"),
-          c.get("userId"),
-          c.req.param("versionId"),
-          c.req.valid("json").clientId,
+    .post(
+      "/:id/versions",
+      requireScope("edit", { param: "id" }),
+      valid("json", z.object({ name })),
+      async (c) =>
+        c.json(
+          await projects.saveVersion(c.req.param("id"), c.get("userId"), c.req.valid("json").name),
+          201,
         ),
-      ),
     )
-    .get("/:id/jobs", valid("query", z.object({ type: z.string().optional() })), async (c) =>
-      c.json(await jobs.list(c.get("userId"), c.req.param("id"), c.req.valid("query").type)),
+    .post(
+      "/:id/versions/:versionId/restore",
+      requireScope("edit", { param: "id" }),
+      valid("json", z.object({ clientId })),
+      async (c) =>
+        c.json(
+          await projects.restoreVersion(
+            c.req.param("id"),
+            c.get("userId"),
+            c.req.param("versionId"),
+            c.req.valid("json").clientId,
+          ),
+        ),
+    )
+    .get(
+      "/:id/jobs",
+      requireScope("read", { param: "id" }),
+      valid("query", z.object({ type: z.string().optional(), before })),
+      async (c) => {
+        const { type, before } = c.req.valid("query");
+        const rows = await jobs.list(c.get("userId"), c.req.param("id"), type, before);
+        return c.json(rows.map(shownJob));
+      },
     );

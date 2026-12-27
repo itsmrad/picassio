@@ -11,8 +11,10 @@ import {
   projectDurationMs,
   revertEffects,
 } from "@picassio/core";
-import { and, asc, desc, eq, gt, inArray, isNull } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull, lt } from "drizzle-orm";
+import { currentKeyId } from "../access/current.ts";
 import type { Database, Tx } from "../db/client.ts";
+import { PAGE } from "../db/page.ts";
 import { projects, type RevisionAuthor, revisions, versions } from "../db/schema.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { Events } from "../events.ts";
@@ -329,7 +331,7 @@ export class Projects {
     await this.mark(tx, project.id, change.targets, change.kind === "undo");
     const written = await this.write(tx, project, doc, {
       kind: change.kind,
-      author: "user",
+      author: author(),
       label: change.label,
       clientId: change.clientId,
       ops: [],
@@ -361,10 +363,10 @@ export class Projects {
       .from(revisions)
       .where(and(eq(revisions.projectId, projectId), gt(revisions.revision, revision)))
       .orderBy(asc(revisions.revision))
-      .limit(500);
+      .limit(PAGE.changes);
   }
 
-  async history(projectId: string, ownerId: string, limit = 200) {
+  async history(projectId: string, ownerId: string, before?: number) {
     await this.get(projectId, ownerId);
     return this.db
       .select({
@@ -377,9 +379,14 @@ export class Projects {
         createdAt: revisions.createdAt,
       })
       .from(revisions)
-      .where(eq(revisions.projectId, projectId))
+      .where(
+        and(
+          eq(revisions.projectId, projectId),
+          before === undefined ? undefined : lt(revisions.revision, before),
+        ),
+      )
       .orderBy(desc(revisions.revision))
-      .limit(limit);
+      .limit(PAGE.history);
   }
 
   async listVersions(projectId: string, ownerId: string) {
@@ -409,7 +416,13 @@ export class Projects {
         auto,
         doc: project.doc,
       })
-      .returning({ id: versions.id, revision: versions.revision, name: versions.name });
+      .returning({
+        id: versions.id,
+        revision: versions.revision,
+        name: versions.name,
+        auto: versions.auto,
+        createdAt: versions.createdAt,
+      });
     if (auto) {
       const old = await this.db
         .select({ id: versions.id })
@@ -441,7 +454,7 @@ export class Projects {
       ownerId,
       ops: [{ type: "doc.restore", doc: ProjectDoc.parse(version.doc) }],
       label: `Restore "${version.name}"`,
-      author: "user",
+      author: author(),
       clientId,
     });
   }
@@ -457,10 +470,13 @@ function coverOf(doc: ProjectDoc): string | null {
   return first?.assetId ?? null;
 }
 
-/** Turns a refused edit into a response the editor and agents can act on. */
+/** An API key acts for a program, not for a person at the keyboard. */
+const author = (): RevisionAuthor => (currentKeyId() ? "agent" : "user");
+
 /** Fields added to the project format since this one was saved get their defaults. */
 const upToDate = (row: Project): Project => ({ ...row, doc: ProjectDoc.parse(row.doc) });
 
+/** Turns a refused edit into a response the editor and agents can act on. */
 function explain<T>(edit: () => T): T {
   try {
     return edit();
