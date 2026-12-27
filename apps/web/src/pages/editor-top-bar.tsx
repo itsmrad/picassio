@@ -129,7 +129,8 @@ function ProjectName() {
           event.currentTarget.blur();
         }
       }}
-      className="field-sizing-content h-7 min-w-8 max-w-80 truncate rounded-control px-1.5 font-semibold hover:bg-bg-2 focus:bg-bg-2 max-md:h-11 max-md:max-w-28"
+      // On a narrow phone the name gives way, so that the bar stays one row while an export runs.
+      className="field-sizing-content h-7 min-w-8 max-w-80 truncate rounded-control px-1.5 font-semibold hover:bg-bg-2 focus:bg-bg-2 max-md:h-11 max-md:max-w-[min(7rem,100vw-17.25rem)]"
     />
   );
 }

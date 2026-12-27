@@ -67,7 +67,9 @@ test("on a phone the offline warning can be read, and buttons fit a finger", asy
   const text = page.getByText("Not saved. No connection, keep this tab open.");
   await expect(text).toBeVisible();
   expect(await text.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
-  for (const button of await page.getByRole("banner").getByRole("button").all()) {
+  const buttons = page.locator("header").first().getByRole("button");
+  await expect(buttons).toHaveCount(5);
+  for (const button of await buttons.all()) {
     const box = (await button.boundingBox())!;
     expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
   }
