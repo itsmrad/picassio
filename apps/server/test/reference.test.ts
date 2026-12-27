@@ -137,6 +137,8 @@ test("real answers match what the reference says", async () => {
   await matches("GET /styles/:id/examples/:exampleId", `${learning}/${example.id}`);
   await matches("DELETE /styles/:id/examples/:exampleId", `${learning}/${example.id}`);
   await matches("DELETE /styles/:id", `/styles/${style.id}`);
+  await matches("GET /sounds", "/sounds");
+  await matches("POST /sounds/:id", "/sounds/pop", {});
   const described = operations().filter(([name]) => NOTES[name]?.answer);
   expect(described.map(([name]) => name).filter((name) => !tried.has(name))).toEqual([]);
   expect(operations().filter(([name]) => !NOTES[name]?.answer && !NOTES[name]?.answers)).toEqual(
