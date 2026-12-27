@@ -8,7 +8,7 @@ import { type ColorStats, readColor } from "./measure/color.ts";
 import { type Cut, type CutScan, findCuts } from "./measure/cuts.ts";
 import { combineDrawings, readDrawing } from "./measure/drawing.ts";
 import type { Look } from "./measure/look.ts";
-import { drawingsPerSecond, readMotion, type ShotMotion } from "./measure/motion.ts";
+import { drawingsPerSecond, FASTEST_ZOOM, readMotion, type ShotMotion } from "./measure/motion.ts";
 import { clamp, mean, median, mostCommon, quantile, round } from "./measure/numbers.ts";
 import { planSpans, type Scan, scan, type VideoShape } from "./measure/scan.ts";
 import { readSound, type SoundStats } from "./measure/sound.ts";
@@ -224,7 +224,9 @@ function camera(shots: Shot[], cuts: Cut[], totalMs: number): Measures {
     .map((c) => ({ atMs: c.atMs, scale: c.punch! }));
   const inside = shots.flatMap((s) => s.motion.punches).filter((p) => p.scale > 1);
   const punches = [...onCuts, ...inside];
-  const drifting = shots.filter((s) => s.motion.drift !== 0);
+  const drifting = shots.filter(
+    ({ motion }) => motion.drift !== 0 && Math.abs(motion.drift) <= FASTEST_ZOOM,
+  );
   const longEnough = shots.filter((s) => s.endMs - s.startMs > 600);
   const total = longEnough.reduce((t, s) => t + s.endMs - s.startMs, 0) || 1;
   const mix: Partial<Record<ShotMotion["kind"], number>> = {};
@@ -300,16 +302,14 @@ function drawn(
     .filter((h) => h !== null);
   const held = holds.length ? median(holds.map((h) => h.value)) : null;
   const fps = scans[0]!.fps;
-  // Drawn pictures are made of even areas and few colours, and often hold each drawing.
-  const score =
-    1.6 * (d.flat - 0.45) +
-    1.4 * (d.fewColors - 0.6) +
-    (held && held < fps * 0.7 ? 0.5 : 0) +
-    (d.lines > 0.006 ? 0.2 : 0);
+  // Said only when it is clear: a filmed style taken for a drawn one loses its colours. Drawings are
+  // painted in a few even colours, and often stay for more than one frame.
+  const score = 2.5 * (d.painted - 0.3) + (held && held < fps * 0.7 ? 0.35 : 0);
   const animated = score > 0;
   const kind = measure<"animated" | "filmed">(
     animated ? "animated" : "filmed",
-    clamp(0.35 + Math.abs(score) * 0.5, 0, 0.8),
+    // Drawings with a lot of texture measure like film, so film is never certain.
+    clamp(0.35 + Math.abs(score) * 0.5, 0, animated ? 0.8 : 0.6),
     shots.slice(0, 3).map((s) => ({ atMs: s.startMs })),
   );
   if (!animated) return { "look.kind": kind };
@@ -339,7 +339,8 @@ const ON_BEAT_MS = 75;
 function sound(heard: SoundStats | null, cuts: Cut[]): Measures {
   if (!heard) return { "music.on": measure(false, 0.9), "voice.share": measure(0, 0.9) };
   const { speech, music } = heard;
-  const trust = speech.exact ? 0.9 : 0.35;
+  // Without a transcript, singing passes for speech. With no music there is nothing to mistake.
+  const trust = speech.exact ? 0.9 : music.on ? 0.35 : 0.6;
   const optional = <K extends keyof Measures>(key: K, value: number | null, sure: number) =>
     value === null ? {} : { [key]: measure(value, sure) };
   const result: Measures = {

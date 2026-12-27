@@ -19,9 +19,10 @@ import {
   type Transcripts,
   TransitionType,
 } from "@picassio/core";
-import type { CutKind, StyleValues } from "./fields.ts";
+import type { CutKind, FieldKey, StyleValues } from "./fields.ts";
 import { gradeFor, type PictureLook } from "./grade.ts";
 import { captionStyleFor, lettering, themeFor } from "./make.ts";
+import { FASTEST_ZOOM } from "./measure/motion.ts";
 import { clamp, median, round } from "./measure/numbers.ts";
 
 /** Edits a project so that it looks, moves, and sounds like a style. */
@@ -47,7 +48,20 @@ export interface StyleContext {
   /** Beats in each piece of music, timed in its file, for styles that cut on them. */
   beats?: Map<string, number[]>;
   parts?: readonly Part[];
+  /** What was measured, but not clearly enough to be in the style. */
+  unsure?: readonly FieldKey[];
 }
+
+/** What each part cannot do without. */
+const NEEDS: Record<Part, { name: string; keys: FieldKey[] }> = {
+  pauses: { name: "pauses", keys: ["voice.pauseMs"] },
+  shots: { name: "shot lengths", keys: ["pace.shotMs"] },
+  transitions: { name: "transitions", keys: ["cuts.mix"] },
+  color: { name: "colours", keys: ["look.kind", "color.brightness", "color.saturation"] },
+  captions: { name: "captions", keys: ["captions.on"] },
+  titles: { name: "titles", keys: ["color.palette"] },
+  music: { name: "music level", keys: ["music.on", "music.underVoiceDb"] },
+};
 
 export interface StyleEdit {
   ops: Op[];
@@ -78,8 +92,17 @@ export function planStyle(
     music: () => setMusic(edit),
   };
   const chosen = context.parts ?? PARTS;
-  if (chosen.includes("shots")) rejoin(edit);
-  for (const part of PARTS) if (chosen.includes(part)) steps[part]();
+  const unclear = (part: Part) => NEEDS[part].keys.some((key) => context.unsure?.includes(key));
+  const left = PARTS.filter((part) => chosen.includes(part) && unclear(part));
+  const clear = PARTS.filter((part) => chosen.includes(part) && !unclear(part));
+  if (clear.includes("shots")) rejoin(edit);
+  for (const part of clear) steps[part]();
+  if (left.length) {
+    const names = left.map((part) => NEEDS[part].name).join(", ");
+    edit.notes.push(
+      `Left as it was, because the videos do not show it clearly: ${names}. To change it, set it in the style yourself.`,
+    );
+  }
   return { ops: edit.ops, doc: edit.doc, notes: edit.notes };
 }
 
@@ -268,9 +291,6 @@ function isSlowZoom({ transform }: Shot): boolean {
     keys.some((k) => Math.abs(k.value - transform.scale) < 1e-3)
   );
 }
-
-/** Percent per second. Faster than this, a zoom no longer reads as slow. */
-const FASTEST_ZOOM = 5;
 
 function setSlowZooms(edit: Edit) {
   const share = edit.style["zoom.driftShare"];

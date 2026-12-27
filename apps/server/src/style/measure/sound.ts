@@ -322,24 +322,27 @@ export async function findTempo(onsets: Float32Array): Promise<Tempo | null> {
     const low = Math.floor(lag);
     return (echo[low]! + (echo[low + 1]! - echo[low]!) * (lag - low)) / echo[0]!;
   };
-  const tempos: Array<{ bpm: number; score: number; strength: number }> = [];
+  const tempos: Array<{ bpm: number; fit: number; score: number; strength: number }> = [];
   for (let bpm = 60; bpm <= 190; bpm += 0.25) {
     const period = (60 / bpm) * perSecond;
     const echoes: number[] = [];
     for (let k = 1; k * period < longest && k <= 8; k++) echoes.push(at(k * period));
     const strength = mean(echoes);
-    // Music also moves on half beats. A tempo that only fits every third beat has nothing there.
-    const fit = Math.max(0, strength + 0.35 * at(period / 2));
+    // Music also moves in halves and quarters of a beat, and repeats after four. A tempo that only
+    // fits every third half of a beat has nothing at some of these.
+    const bar = 4 * period < longest ? at(4 * period) : 0;
+    const fit = Math.max(0, strength + 0.35 * at(period / 2) + 0.15 * at(period / 4) + 0.3 * bar);
     // Half and double tempo fit almost as well; most people tap near 110.
-    const score = fit * Math.exp(-0.5 * (Math.log2(bpm / 110) / 0.6) ** 2);
-    tempos.push({ bpm, score, strength });
+    const score = fit * Math.exp(-0.5 * (Math.log2(bpm / 110) / 0.8) ** 2);
+    tempos.push({ bpm, fit, score, strength });
   }
   const best = tempos.reduce((a, b) => (b.score > a.score ? b : a));
   const others = tempos.filter(({ bpm }) =>
     [0.5, 1, 2].every((times) => Math.abs(bpm / best.bpm / times - 1) > 0.04),
   );
-  const second = Math.max(0, ...others.map((t) => t.score));
-  const sure = best.score > 0 ? clamp((1 - second / best.score) * 3) : 0;
+  // By how well it fits alone: what people usually tap says nothing about this piece.
+  const second = Math.max(0, ...others.map((t) => t.fit));
+  const sure = best.fit > 0 ? clamp((1 - second / best.fit) * 3) : 0;
   return { bpm: best.bpm, strength: best.strength, sure };
 }
 

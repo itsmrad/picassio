@@ -53,6 +53,23 @@ export function effective(style: Pick<Style, "preset" | "measured" | "chosen">):
   return values as StyleValues;
 }
 
+/** Measured with less certainty than this, a value is a guess, and acting on it can do harm. */
+const SURE_ENOUGH = 0.45;
+
+/** The values to act on, and those too uncertain for it. What a person chose is never uncertain. */
+export function usable(style: Pick<Style, "preset" | "measured" | "chosen">) {
+  const preset = presetValues(style.preset);
+  const guesses = FIELD_KEYS.filter(
+    (key) => !(key in style.chosen) && (style.measured[key]?.confidence ?? 1) < SURE_ENOUGH,
+  );
+  const measured = { ...style.measured };
+  for (const key of guesses) delete measured[key];
+  return {
+    values: effective({ ...style, measured }),
+    unsure: guesses.filter((key) => preset[key] === undefined),
+  };
+}
+
 /** Styles and the videos they were learned from. */
 export class Styles {
   private readonly needs: Needs;
@@ -303,7 +320,7 @@ export class Styles {
       const fileHash = await hashFile(video.path);
       // Saved at once, so that a failure later on does not pay for measuring again.
       const analysis = await this.measureOnce(example, fileHash, () =>
-        this.measure(video.path, job.ownerId, job.id, signal, (fraction) =>
+        this.measure(video.path, job, signal, (fraction) =>
           progress(0.1 + 0.85 * fraction, "Watching the video"),
         ),
       );
@@ -410,18 +427,17 @@ export class Styles {
 
   private measure(
     path: string,
-    ownerId: string,
-    runId: string,
+    { id: jobId, ownerId, workerId }: Job,
     signal: AbortSignal,
     progress: (fraction: number) => void,
   ): Promise<Analysis> {
     const { ffmpeg, ai } = this.needs;
+    const context = { ownerId, purpose: "style", runId: jobId, runLimitUsd: 0.1, jobId, workerId };
     return analyse(path, {
       ffmpeg,
       signal,
       progress,
-      look: (sheet, about) =>
-        readLook(ai, { ownerId, purpose: "style", runId, runLimitUsd: 0.1 }, sheet, about, signal),
+      look: (sheet, about) => readLook(ai, context, sheet, about, signal),
     });
   }
 

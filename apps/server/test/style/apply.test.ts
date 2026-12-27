@@ -14,11 +14,12 @@ import { describe, expect, test } from "vitest";
 import { applyStyle, planStyle, type StyleContext } from "../../src/style/apply.ts";
 import { readCorrections } from "../../src/style/corrections.ts";
 import { distance } from "../../src/style/distance.ts";
-import type { StyleValues } from "../../src/style/fields.ts";
+import { measure, type StyleValues } from "../../src/style/fields.ts";
 import { styleForRun } from "../../src/style/for-run.ts";
 import { graded, gradeFor } from "../../src/style/grade.ts";
 import { captionStyleFor, themeFor } from "../../src/style/make.ts";
 import { PRESETS, presetProblems, presetValues } from "../../src/style/presets.ts";
+import { usable } from "../../src/style/service.ts";
 
 const TALK = 40_000;
 const asset = (id: string, kind: "video" | "audio" | "image", durationMs: number | null) => ({
@@ -193,6 +194,30 @@ describe("applying a style", () => {
     const { gainDb } = track(doc, "trk_music");
     const underSpeech = -14 + gainDb + doc.audio.ducking.amountDb;
     expect(-20 - underSpeech).toBeCloseTo(fast["music.underVoiceDb"]!, 0);
+  });
+
+  test("what was not measured clearly is left alone, and said", () => {
+    const measured = {
+      "captions.on": measure(false, 0.6),
+      "pace.shotMs": measure(900, 0.4),
+      "zoom.punchesPerMin": measure(20, 0.75),
+      "look.kind": measure<"filmed">("filmed", 0.42),
+      "color.brightness": measure(0.9, 0.9),
+    } as const;
+    const { values, unsure } = usable({ preset: null, chosen: {}, measured });
+    expect(unsure).toEqual(["pace.shotMs", "look.kind"]);
+    const { doc, notes } = planStyle(project(), values, { ...context, unsure });
+    expect(main(doc)).toEqual(main(project()));
+    expect(track(doc, "trk_captions").hidden).toBe(true);
+    expect(notes.join(" ")).toContain("not show it clearly: shot lengths, colours.");
+    // Nothing the style did, so nothing to learn from.
+    expect(readCorrections(project(), {}, context.looks)).toEqual({});
+
+    const chosen = { "pace.shotMs": 900 };
+    expect(usable({ preset: null, chosen, measured }).unsure).toEqual(["look.kind"]);
+    const preset = usable({ preset: "loud-challenge", chosen: {}, measured });
+    expect(preset.unsure).toEqual([]);
+    expect(preset.values["pace.shotMs"]).toBe(loud["pace.shotMs"]);
   });
 
   test("locked tracks stay as they are, and notes say what is missing", () => {

@@ -31,7 +31,7 @@ const tracksOf = (doc: ProjectDoc, role: Track["role"]) =>
 
 function fromCaptions(doc: ProjectDoc, style: StyleValues): StyleValues {
   const [track] = tracksOf(doc, "captions");
-  if (!track) return {};
+  if (!track || style["captions.on"] === undefined) return {};
   if (track.hidden) return { "captions.on": false };
   if (!track.captionStyle) return { "captions.on": true };
   const now = captionValues(track.captionStyle, style, doc.canvas);
@@ -45,7 +45,7 @@ function fromCaptions(doc: ProjectDoc, style: StyleValues): StyleValues {
 
 function fromMusic(doc: ProjectDoc, style: StyleValues): StyleValues {
   const [track] = tracksOf(doc, "music");
-  if (!track) return {};
+  if (!track || style["music.on"] === undefined) return {};
   if (track.muted) return { "music.on": false };
   if (style["music.on"] === false) return { "music.on": true };
   const { enabled, amountDb } = doc.audio.ducking;

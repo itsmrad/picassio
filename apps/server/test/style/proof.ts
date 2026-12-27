@@ -11,8 +11,9 @@ import { Ffmpeg } from "../../src/media/ffmpeg.ts";
 import { type Analysis, analyse } from "../../src/style/analyse.ts";
 import { planStyle, type StyleContext } from "../../src/style/apply.ts";
 import { type Distance, distance } from "../../src/style/distance.ts";
-import type { StyleValues } from "../../src/style/fields.ts";
+import type { Measures, StyleValues } from "../../src/style/fields.ts";
 import { measureFootage } from "../../src/style/footage.ts";
+import { effective, usable } from "../../src/style/service.ts";
 import { film } from "./film.ts";
 import { CALM, FFMPEG, FFPROBE, makeReference, type Plan } from "./references.ts";
 
@@ -46,7 +47,7 @@ export interface Proof {
 export async function prove(
   dir: string,
   name: string,
-  style: StyleValues,
+  measures: Measures,
   footage: Footage,
 ): Promise<Proof> {
   const { doc, files, transcripts } = footage;
@@ -68,7 +69,9 @@ export async function prove(
       if (levelDb !== null) context.levels.set(id, levelDb);
     }),
   );
-  const styled = planStyle(doc, style, context);
+  const { values: sure, unsure } = usable({ preset: null, chosen: {}, measured: measures });
+  const style = effective({ preset: null, chosen: {}, measured: measures });
+  const styled = planStyle(doc, sure, { ...context, unsure });
   const watch = async (which: ProjectDoc, label: string) => {
     const path = await film(which, files, join(dir, `${name}-${label}.mp4`));
     const words = spokenWords(which, transcripts);

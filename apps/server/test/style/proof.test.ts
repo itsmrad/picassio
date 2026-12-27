@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { expect, test } from "vitest";
 import { analyse } from "../../src/style/analyse.ts";
 import { distance } from "../../src/style/distance.ts";
-import { ffmpeg, plainFootage, prove, valuesOf } from "./proof.ts";
+import { effective } from "../../src/style/service.ts";
+import { ffmpeg, plainFootage, prove } from "./proof.ts";
 import { CALM, FAST, makeReference, words } from "./references.ts";
 
 /** The whole way: learn from a video, edit other footage like it, film that, and measure again. */
@@ -20,8 +21,9 @@ test("the same footage comes close to the video it was edited like, and not to a
       const said = words(plan);
       const reference = await makeReference(dir, name, plan);
       const transcribe = said.length ? async () => said : undefined;
-      const style = valuesOf(await analyse(reference, { ffmpeg, transcribe }));
-      edited.push({ style, ...(await prove(dir, `${name}-result`, style, footage)) });
+      const { measures } = await analyse(reference, { ffmpeg, transcribe });
+      const style = effective({ preset: null, chosen: {}, measured: measures });
+      edited.push({ style, ...(await prove(dir, `${name}-result`, measures, footage)) });
     }
     const [fast, calm] = edited as [(typeof edited)[0], (typeof edited)[0]];
     for (const [one, other] of [

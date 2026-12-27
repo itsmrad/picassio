@@ -17,7 +17,7 @@ import { readCorrections } from "./corrections.ts";
 import { distance } from "./distance.ts";
 import type { StyleValues } from "./fields.ts";
 import { type Footage, measureFootage } from "./footage.ts";
-import { effective, type Styles } from "./service.ts";
+import { effective, type Styles, usable } from "./service.ts";
 
 interface Needs {
   config: Config;
@@ -61,7 +61,7 @@ export class StyleUse {
     const { styleId, parts } = job.payload as { styleId: string; parts?: Part[] };
     const projectId = job.projectId!;
     const style = await styles.get(styleId, ownerId);
-    const values = effective(style);
+    const { values, unsure } = usable(style);
     const known = new Map<string, Footage>();
     const transcripts: Transcripts = new Map();
 
@@ -79,7 +79,7 @@ export class StyleUse {
       });
       const looks = new Map([...known].flatMap(([id, f]) => (f.look ? [[id, f.look]] : [])));
       const { ops, notes } = planStyle(project.doc, values, {
-        ...{ transcripts, looks, parts },
+        ...{ transcripts, looks, parts, unsure },
         levels: new Map(
           [...known].flatMap(([id, f]) => (f.levelDb === null ? [] : [[id, f.levelDb]])),
         ),

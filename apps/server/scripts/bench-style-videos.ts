@@ -36,7 +36,7 @@ async function bench(name: string) {
   const style = valuesOf(analysis);
   const tall = analysis.height > analysis.width;
   const canvas = { ...(tall ? { width: 1080, height: 1920 } : { width: 1920, height: 1080 }) };
-  const proof = await prove(out, name, style, await realFootage(canvas));
+  const proof = await prove(out, name, analysis.measures, await realFootage(canvas));
   const { notes, beforeValues: before, afterValues: after } = proof;
   const result: Result = { name, style, before, after, notes };
   writeFileSync(join(out, `${name}.json`), JSON.stringify(result, null, 1));

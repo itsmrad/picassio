@@ -5,7 +5,7 @@
  */
 import { mkdirSync } from "node:fs";
 import { analyse } from "../src/style/analyse.ts";
-import { ffmpeg, plainFootage, prove, valuesOf } from "../test/style/proof.ts";
+import { ffmpeg, plainFootage, prove } from "../test/style/proof.ts";
 import { CALM, FAST, makeReference, words } from "../test/style/references.ts";
 
 const [dir = "bench-style", ...only] = process.argv.slice(2);
@@ -21,11 +21,11 @@ for (const [name, { plan, canvas }] of Object.entries(REFERENCES)) {
   const reference = await makeReference(folder, "reference", plan);
   const said = words(plan);
   const transcribe = said.length ? async () => said : undefined;
-  const style = valuesOf(await analyse(reference, { ffmpeg, transcribe }));
+  const { measures } = await analyse(reference, { ffmpeg, transcribe });
   const { before, after, notes } = await prove(
     folder,
     name,
-    style,
+    measures,
     await plainFootage(folder, canvas),
   );
   console.log(`${name}: ${before.total} without the style, ${after.total} with it`);
