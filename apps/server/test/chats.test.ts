@@ -1,6 +1,6 @@
 import { AssetRef, Op, type OpInput, projectDurationMs } from "@picassio/core";
 import { eq } from "drizzle-orm";
-import { afterAll, beforeAll, expect, test } from "vitest";
+import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { TURN_JOB } from "../src/agent/chats.ts";
 import { agentTools } from "../src/agent/tools/index.ts";
 import { runTurn } from "../src/agent/turn.ts";
@@ -92,7 +92,7 @@ async function newChat(said = "Hello there and welcome") {
       label: "Quieter",
       ops: [{ type: "clip.update", clipId: "clip_aaa111", patch: { gainDb: -9 } }],
     });
-  return { project, chat, ask, last, answered, doc, seconds, url, quieter };
+  return { project, asset, chat, ask, last, answered, doc, seconds, url, quieter };
 }
 const cut = (from: number, to: number) => ({
   tool: "cut",
@@ -118,7 +118,12 @@ test("an answer types live, edits the project, and is one undo", async () => {
     "tool",
     "text",
   ]);
-  expect(answer.parts[1]).toMatchObject({ status: "done", name: "cut" });
+  expect(answer.parts[1]).toMatchObject({
+    status: "done",
+    name: "cut",
+    said: "Cut 0:00 to 0:03, now 0:07 long",
+  });
+  expect(answer.parts[2].said).toBe("Set 1 marker");
   expect(answer.costUsd).toBeGreaterThan(0);
   expect(await seconds()).toBe(7);
 
@@ -134,17 +139,20 @@ test("an answer types live, edits the project, and is one undo", async () => {
 });
 
 test("the next answer knows what was said and done before, and sees the project as it is", async () => {
-  const { ask, answered } = await newChat();
+  const { asset, ask, answered } = await newChat();
   claude.will([cut(0, 3)], ["Done."]);
   await ask("Remove the first three seconds");
   await answered();
   claude.will(["It is seven seconds long."]);
-  await ask("How long is it?", { context: { clipIds: ["clip_aaa111"], playheadMs: 2000 } });
+  await ask("How long is it?", {
+    context: { clipIds: ["clip_aaa111"], playheadMs: 2000, assetIds: [asset.id, "ast_unknown"] },
+  });
   await answered();
   const sent = claude.lastRequest();
   expect(sent).toContain("Remove the first three seconds");
   expect(sent).toMatch(/your_last_actions>.*now 7s/);
   expect(sent).toContain("The user selected");
+  expect(sent).toMatch(/The user attached these files: \w+ video \\"talk.mp4\\"/);
   expect(sent).toContain("The playhead is at 2");
   expect(sent.match(/<project>/g)).toHaveLength(1);
 });
@@ -300,10 +308,16 @@ test("money set aside before a crash still counts", async () => {
 test("a provider error is explained without its details", async () => {
   const { ask, answered } = await newChat();
   claude.will({ blocks: [], status: 401 });
-  await ask("Hello");
+  const logged = vi.spyOn(server.services.log, "warn");
+  await ask("Greet me");
   const answer = await answered();
   expect(answer.error).toBe("The model's provider refused the key. Check it in Settings.");
+  expect(answer.errorCode).toBe("bad_key");
   expect(JSON.stringify(answer)).not.toContain("secret detail");
+  // The error holds the whole request. What people say in their videos must not reach the log.
+  const line = JSON.stringify(logged.mock.calls);
+  expect(line).toContain(`"status":401`);
+  expect(line).not.toMatch(/welcome|Greet me|secret detail/);
 });
 
 test("words in a video cannot leave the part marked as material or reach other projects", async () => {

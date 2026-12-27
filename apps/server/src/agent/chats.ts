@@ -115,7 +115,11 @@ export class Chats {
       .where(inArray(jobs.status, ["succeeded", "failed", "cancelled"]));
     await this.db
       .update(chatMessages)
-      .set({ status: "failed", error: "This was interrupted. Try again." })
+      .set({
+        status: "failed",
+        error: "This was interrupted. Try again.",
+        errorCode: "interrupted",
+      })
       .where(
         and(
           eq(chatMessages.chatId, chatId),
@@ -199,6 +203,7 @@ export class Chats {
         parts: [],
         jobId: null,
         error: null,
+        errorCode: null,
         proposal: null,
         costUsd: null,
         groupId: newId("run"),

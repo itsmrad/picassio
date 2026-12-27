@@ -22,4 +22,11 @@ export function toMs(time: Time, endMs: number): number {
 
 /** 12340 gives "12.34". */
 export const sec = (ms: number) => String(Math.round(ms / 10) / 100);
+/** 63500 gives "1:03.5", for people. */
+export const clock = (ms: number) => {
+  const tenths = Math.round(ms / 100);
+  const seconds = Math.floor(tenths / 10) % 60;
+  const part = tenths % 10 ? `.${tenths % 10}` : "";
+  return `${Math.floor(tenths / 600)}:${String(seconds).padStart(2, "0")}${part}`;
+};
 export const span = (fromMs: number, toMs: number) => `${sec(fromMs)}-${sec(toMs)}`;

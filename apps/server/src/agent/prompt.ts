@@ -95,6 +95,11 @@ function pointedAt(session: EditSession, context: ChatContext) {
   if (clips.length) {
     lines.push(`The user selected: ${clips.map((c) => clipLine(session, c)).join("; ")}`);
   }
+  const files = session.library.filter((a) => context.assetIds?.includes(a.id));
+  if (files.length) {
+    const names = files.map((a) => `${session.assets.of(a.id)} ${a.kind} "${contained(a.name)}"`);
+    lines.push(`The user attached these files: ${names.join(", ")}`);
+  }
   if (context.range) {
     lines.push(`The user marked the time ${span(context.range.startMs, context.range.endMs)}.`);
   }

@@ -88,7 +88,7 @@ export const captions = defineTool({
           { type: "track.update", trackId, patch: { captionStyle: style, hidden: false } },
           { type: "captions.set", trackId, clips: cues },
         );
-        return say("Add captions", `Added ${cues.length} captions.`);
+        return say(`Add ${cues.length} captions`, `Added ${cues.length} captions.`);
       }
       case "style": {
         draft.do({ type: "track.update", trackId, patch: { captionStyle: style } });
@@ -329,7 +329,7 @@ export const markers = defineTool({
       name: m.name,
     }));
     draft.do({ type: "markers.set", markers: list });
-    await session.edit("Set markers", draft.ops);
+    await session.edit(`Set ${list.length} marker${list.length === 1 ? "" : "s"}`, draft.ops);
     return {
       text: list.length
         ? `Set ${list.length}: ${list.map((m) => `${sec(m.atMs)} "${m.name}"`).join(", ")}.`

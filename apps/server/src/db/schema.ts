@@ -253,6 +253,7 @@ export const chats = pgTable(
 /** What the user pointed at when they wrote a message. */
 export interface ChatContext {
   clipIds?: string[];
+  assetIds?: string[];
   range?: { startMs: number; endMs: number };
   /** Where the playhead was, so that "here" means something. */
   playheadMs?: number;
@@ -266,8 +267,10 @@ export type ChatPart =
       name: string;
       title: string;
       status: "running" | "done" | "failed";
-      /** What it did, or why it could not. */
+      /** What it did, or why it could not, as the model reads it. */
       summary?: string;
+      /** What it did, in one line for people. */
+      said?: string;
     };
 
 /** Edits that wait for the user's yes. */
@@ -293,6 +296,8 @@ export const chatMessages = pgTable(
     parts: jsonb("parts").$type<ChatPart[]>().notNull().default([]),
     status: text("status").$type<ChatStatus>().notNull().default("done"),
     error: text("error"),
+    /** Says what kind of problem it was, so that the chat can offer the fix. */
+    errorCode: text("error_code"),
     context: jsonb("context").$type<ChatContext>(),
     /** For answers: the model, and whether edits are made or only proposed. */
     model: text("model"),
