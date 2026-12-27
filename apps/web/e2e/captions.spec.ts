@@ -1,0 +1,76 @@
+import { readFileSync, writeFileSync } from "node:fs";
+import { basename } from "node:path";
+import type { ClipOf } from "@picassio/core";
+import { expect, media, test, upload } from "./setup.ts";
+
+const SAID = "Um today we make coffee. Water goes in slowly.".split(" ").map((text, i) => ({
+  text,
+  startMs: 500 + i * 400 + (i > 4 ? 1500 : 0),
+  endMs: 800 + i * 400 + (i > 4 ? 1500 : 0),
+}));
+
+test("words cut the video, captions are corrected and restyled, and subtitles download", async ({
+  page,
+  project,
+}) => {
+  // Listening to a file costs money, so only its answer is made up here.
+  await page.route(/\/api\/assets\/ast_\w+$/, async (route) => {
+    const response = await route.fetch();
+    const asset = await response.json();
+    await route.fulfill({ json: { ...asset, transcript: { language: "en", words: SAID } } });
+  });
+  const talk = media("talk.wav", "sine=220:d=7");
+  await upload(page, talk);
+  await page.getByRole("button", { name: `More for ${basename(talk)}` }).click();
+  await page.getByRole("menuitem", { name: "Add as voice" }).click();
+  await page.getByRole("tab", { name: "Captions" }).click();
+
+  const cues = async () => {
+    const { tracks } = await project.doc();
+    const track = tracks.find((t) => t.role === "captions")!;
+    return { style: track.captionStyle!, clips: track.clips as ClipOf<"caption">[] };
+  };
+  const text = async () =>
+    (await cues()).clips.flatMap((c) => c.words.map((w) => w.text)).join(" ");
+  const voiceMs = async () => {
+    const { tracks } = await project.doc();
+    const { clips } = tracks.find((t) => t.role === "voice")!;
+    return clips.reduce((sum, c) => sum + c.durationMs, 0);
+  };
+  await page.getByRole("button", { name: "Add captions" }).click();
+  await expect.poll(text).toBe("Um today we make coffee. Water goes in slowly.");
+
+  await page.getByRole("option", { name: "make" }).dblclick();
+  await page.getByRole("textbox", { name: "Correct word" }).fill("brew");
+  await page.keyboard.press("Enter");
+  await expect.poll(text).toContain("we brew coffee.");
+
+  await page.getByRole("option", { name: "goes" }).click();
+  await page.getByRole("option", { name: "slowly." }).click({ modifiers: ["Shift"] });
+  await page.keyboard.press("Delete");
+  await expect.poll(text).toBe("Um today we brew coffee. Water");
+  const before = await voiceMs();
+  expect(before).toBeLessThan(6500);
+
+  await page.getByRole("button", { name: "Cut pauses and fillers" }).click();
+  await expect(page.getByRole("checkbox", { name: /Cut "Um"/ })).toBeChecked();
+  await page.getByRole("button", { name: /^Cut \d+ parts$/ }).click();
+  await expect.poll(text).toBe("today we brew coffee. Water");
+  expect(await voiceMs()).toBeLessThan(before - 1000);
+
+  await page.getByText("Style", { exact: true }).click();
+  await page.getByRole("button", { name: "Pop" }).click();
+  await expect.poll(async () => (await cues()).style.highlight).toBe("pop");
+  expect((await cues()).clips.every((c) => c.words.length <= 2)).toBe(true);
+
+  await page.getByRole("button", { name: "More for captions" }).click();
+  const download = page.waitForEvent("download");
+  await page.getByRole("menuitem", { name: "Download subtitles" }).click();
+  const srt = readFileSync(await (await download).path(), "utf8");
+  expect(srt).toContain("today we\n");
+
+  const file = media("other.wav", "sine=220:d=1").replace(".wav", ".srt");
+  writeFileSync(file, "1\n00:00:00,000 --> 00:00:01,000\nHello there\n");
+  await page.getByLabel("Subtitle file").setInputFiles(file);
+  await expect.poll(text).toBe("Hello there");
+});
