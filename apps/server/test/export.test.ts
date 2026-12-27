@@ -1,8 +1,9 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { mkdtempSync, readdirSync, statSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { Clip, type ClipInput, newId, type Op, type ProjectDoc, Track } from "@picassio/core";
-import { afterAll, beforeAll, expect, test } from "vitest";
+import { afterAll, beforeAll, expect, test, vi } from "vitest";
+import { FfmpegError } from "../src/media/ffmpeg.ts";
 import { registerMediaJobs } from "../src/media/index.ts";
 import { testServer, until } from "./helpers.ts";
 
@@ -284,6 +285,28 @@ test("keeps to the project as it was, and refuses what cannot work", async () =>
   const empty = await project([]);
   expect((await ana("POST", `/api/projects/${empty}/exports`, { format: "mp4" })).status).toBe(422);
   expect((await ana("GET", `/api/projects/${id}/captions/srt`)).status).toBe(422);
+}, 60_000);
+
+test("a second try goes on from the finished parts", async () => {
+  const { ffmpeg, config } = server.services;
+  const run = ffmpeg.run.bind(ffmpeg);
+  const seen: string[][] = [];
+  const spy = vi.spyOn(ffmpeg, "run").mockImplementation(async (args, options) => {
+    const list = args.find((arg) => arg.endsWith("parts.txt"));
+    if (list?.startsWith(config.DATA_DIR)) {
+      const parts = readdirSync(dirname(list)).filter((name) => name.startsWith("part-"));
+      seen.push(parts.map((name) => `${name} ${statSync(join(dirname(list), name)).mtimeMs}`));
+      if (seen.length === 1) throw new FfmpegError("disk trouble");
+    }
+    return run(args, options);
+  });
+  const id = await project([cuts(film)], { width: 480, height: 270 });
+  const { path } = await exported(id, { format: "mp4" });
+  spy.mockRestore();
+  expect(await frameNumbers(path)).toEqual(cutFrames);
+  expect(seen).toHaveLength(2);
+  expect(seen[0]!.length).toBeGreaterThan(1);
+  expect(seen[1]).toEqual(seen[0]);
 }, 60_000);
 
 const ffmpegProcesses = () =>

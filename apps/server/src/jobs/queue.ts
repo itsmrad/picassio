@@ -291,7 +291,13 @@ export class Jobs {
         },
       });
       clearInterval(beat);
-      await this.finish(job, { status: "succeeded", progress: 1, result: result ?? {} });
+      await this.finish(job, {
+        status: "succeeded",
+        progress: 1,
+        result: result ?? {},
+        // What went wrong in an earlier try.
+        error: null,
+      });
       log.info({ ms: Date.now() - started }, "job done");
     } catch (error) {
       clearInterval(beat);
