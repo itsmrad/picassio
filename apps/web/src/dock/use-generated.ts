@@ -9,6 +9,7 @@ import { clock } from "./asset-card.tsx";
 import { type Asset, refOf, useAssets } from "./assets.ts";
 import { generationOf } from "./draft.ts";
 import { placeAsset } from "./place.ts";
+import { fileOf } from "./use-transcripts.ts";
 
 export type Job = InferResponseType<(typeof api.jobs)[":id"]["$get"], 200>;
 
@@ -45,7 +46,7 @@ export function useMaking(projectId: string): Map<string, Job> {
 
   const latest = new Map<string, Job>();
   for (const job of jobs) {
-    const { assetId } = job.payload as { assetId: string };
+    const assetId = fileOf(job)!;
     const other = latest.get(assetId);
     if (!other || other.createdAt < job.createdAt) latest.set(assetId, job);
   }
