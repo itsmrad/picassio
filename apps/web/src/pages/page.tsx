@@ -1,0 +1,69 @@
+import { ChevronDown } from "lucide-react";
+import type { ReactNode } from "react";
+import { Link, useLocation } from "wouter";
+import { auth } from "../lib/api.ts";
+import { themeActions, useTheme } from "../lib/theme.ts";
+import { Button } from "../ui/button.tsx";
+import { Menu, menuItem } from "../ui/menu.tsx";
+import { useActions } from "../ui/shortcuts.ts";
+import { toast } from "../ui/toast.tsx";
+import { useProjectFinder } from "./project-finder.ts";
+
+export async function signOut() {
+  const { error } = await auth.signOut().catch(() => ({ error: true }));
+  if (error) {
+    toast("You are still signed in. Check your connection, then try again.", { kind: "error" });
+  }
+}
+
+/** The frame of every page except the editor. */
+export function Page({ children, wide }: { children: ReactNode; wide?: boolean }) {
+  return (
+    <div className="flex h-full flex-col bg-bg-1">
+      <header className="flex h-11 shrink-0 items-center gap-1 border-line border-b px-4">
+        <Link href="/" className="rounded-clip font-semibold">
+          Picassio
+        </Link>
+        <span className="flex-1" />
+        <AccountMenu />
+      </header>
+      <main className="min-h-0 flex-1 overflow-y-auto">
+        <div className={`mx-auto px-4 py-8 sm:px-6 ${wide ? "max-w-300" : "max-w-220"}`}>
+          {children}
+        </div>
+      </main>
+    </div>
+  );
+}
+
+function AccountMenu() {
+  const [, go] = useLocation();
+  const { data } = auth.useSession();
+  // The menu shows which theme is on.
+  useTheme((s) => s.theme);
+  const settings = { label: "Settings", group: "Account", run: () => go("/settings") };
+  const leave = { label: "Sign out", group: "Account", run: () => void signOut() };
+  useActions([
+    { label: "All projects", group: "Projects", run: () => go("/") },
+    { label: "Bin", group: "Projects", run: () => go("/bin") },
+    settings,
+    leave,
+  ]);
+  useProjectFinder(go);
+  return (
+    <Menu
+      align="end"
+      items={[
+        { heading: data?.user.email ?? "" },
+        menuItem(settings),
+        { label: "Theme", items: themeActions.map(menuItem) },
+        "separator",
+        menuItem(leave),
+      ]}
+    >
+      <Button look="quiet">
+        Account <ChevronDown aria-hidden className="size-3!" />
+      </Button>
+    </Menu>
+  );
+}

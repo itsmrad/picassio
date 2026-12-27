@@ -139,6 +139,25 @@ test("opens a project from the start page and from another project", async ({ pa
   await expect(page).toHaveURL(`/project/${project.id}`);
 });
 
+test("finds the actions of the pages outside the editor", async ({ page, project }) => {
+  expect(project.id).toBeTruthy();
+  await ready(page);
+  for (const [typed, heading] of [
+    ["settings", "Settings"],
+    ["bin", "Bin"],
+    ["all projects", "Projects"],
+  ] as const) {
+    await find(page, typed);
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("heading", { name: heading, level: 1 })).toBeVisible();
+  }
+  await find(page, "new project wide");
+  await expect(picked(page)).toContainText("New project: Wide, 16:9");
+  await page.keyboard.press("Enter");
+  await ready(page);
+  await expect(page).not.toHaveURL(`/project/${project.id}`);
+});
+
 for (const theme of ["dark", "light"]) {
   test(`is readable in ${theme}`, async ({ page, project }) => {
     expect(project.id).toBeTruthy();

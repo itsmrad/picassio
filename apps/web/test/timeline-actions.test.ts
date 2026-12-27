@@ -29,7 +29,7 @@ function open() {
     emptyProject(),
     ops.map((op) => Op.parse(op)),
   );
-  return createEditor({ id: "p", name: "Test", doc, revision: 1 }, remote);
+  return createEditor({ id: "p", ownerId: "u", name: "Test", doc, revision: 1 }, remote);
 }
 beforeEach(() => playback.getState().seek(0));
 

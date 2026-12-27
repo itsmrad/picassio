@@ -1,5 +1,6 @@
 import { ChevronDown, ChevronLeft, Redo2, Undo2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { useEditor } from "../editor/store.ts";
 import { ExportButton } from "../export/export-button.tsx";
 import { api, read } from "../lib/api.ts";
@@ -22,7 +23,8 @@ export function TopBar({ view = [] }: { view?: Action[] }) {
   const projects = { label: "All projects", group: "Editor", run: () => leave() };
   const back = { label: "Undo", group: "Editor", keys: ["mod+z"], run: () => void undo() };
   const again = { label: "Redo", group: "Editor", keys: ["mod+shift+z"], run: () => void redo() };
-  useActions([back, again, projects]);
+  const settings = { label: "Settings", group: "Editor", run: () => leave("/settings") };
+  useActions([back, again, projects, settings]);
   useProjectFinder(
     leave,
     useEditor((s) => s.projectId),
@@ -40,6 +42,7 @@ export function TopBar({ view = [] }: { view?: Action[] }) {
           ...view.map(menuItem),
           "separator",
           { label: "Theme", items: themeActions.map(menuItem) },
+          menuItem(settings),
         ]}
       >
         <button
@@ -128,10 +131,9 @@ function ProjectName() {
       onKeyDown={(event) => {
         if (event.key === "Enter") event.currentTarget.blur();
         if (event.key === "Escape") {
-          setTyped(null);
-          // After React has put the old name back, so that blur does not save the new one.
-          const input = event.currentTarget;
-          setTimeout(() => input.blur());
+          // Puts the old name back first, so that blur does not save the new one.
+          flushSync(() => setTyped(null));
+          event.currentTarget.blur();
         }
       }}
       className="field-sizing-content h-7 min-w-8 max-w-80 truncate rounded-control px-1.5 font-semibold hover:bg-bg-2 focus:bg-bg-2 max-md:h-11 max-md:max-w-28"

@@ -1,15 +1,9 @@
-import { useQuery } from "@tanstack/react-query";
-import { api, read } from "../lib/api.ts";
 import { useCommandMenu, useFinder } from "../ui/shortcuts.ts";
+import { useProjects } from "./use-projects.ts";
 
 /** Lets Ctrl+K open the other projects. The list is loaded when the menu first opens. */
 export function useProjectFinder(go: (path: string) => void, current?: string) {
-  const enabled = useCommandMenu((s) => s.open);
-  const { data } = useQuery({
-    queryKey: ["projects"],
-    queryFn: () => read(api.projects.$get()),
-    enabled,
-  });
+  const { data } = useProjects(useCommandMenu((s) => s.open));
   useFinder(
     () =>
       (data ?? [])
