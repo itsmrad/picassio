@@ -69,7 +69,8 @@ const playsOn = (a: SourcedClip, b: SourcedClip) =>
 export const hasSound = (doc: ProjectDoc) => stretches(doc).length > 0;
 
 /**
- * Changes the speed and keeps the pitch. `rubberband` makes held notes waver by up to 5 dB. One step can at most double or halve the speed without losing sound.
+ * Changes the speed and keeps the pitch. `rubberband` makes held notes waver by up to 5 dB. One step
+ * can at most double or halve the speed without losing sound.
  */
 function changeSpeed(speed: number): string[] {
   const steps = Math.ceil(Math.abs(Math.log2(speed)));

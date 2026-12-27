@@ -1,5 +1,16 @@
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join as tempPath } from "node:path";
 import { expect, test } from "vitest";
-import { fromBytes, join, lengthMs, splitAtQuiet } from "../src/speech/pcm.ts";
+import {
+  findParts,
+  fromBytes,
+  join,
+  lengthMs,
+  openRecording,
+  readPart,
+  splitAtQuiet,
+} from "../src/speech/pcm.ts";
 import { alignScript, splitText, wordsFromCharacters } from "../src/speech/words.ts";
 
 const heard = (list: string) =>
@@ -45,7 +56,7 @@ test("long text is split between sentences, and nothing is lost", () => {
   expect(splitText("x".repeat(250), 100).join("")).toBe("x".repeat(250));
 });
 
-test("long sound is cut where it is quiet, and nothing is lost", () => {
+test("long sound is cut where it is quiet, and nothing is lost", async () => {
   const rate = 1000;
   const samples = Int16Array.from({ length: 65 * rate }, (_, i) =>
     // Silence between seconds 24 and 25, and between 48 and 49.
@@ -57,4 +68,13 @@ test("long sound is cut where it is quiet, and nothing is lost", () => {
   expect(join(parts).samples).toEqual(samples);
   expect(lengthMs(parts[0]!)).toBeGreaterThan(24_000);
   expect(lengthMs(parts[0]!)).toBeLessThan(25_000);
+
+  // From a file, one part at a time, the cuts are the same.
+  const path = tempPath(mkdtempSync(tempPath(tmpdir(), "picassio-pcm-")), "sound");
+  writeFileSync(path, Buffer.from(samples.buffer));
+  const recording = await openRecording(path, rate);
+  const places = await findParts(recording, 28);
+  expect(places.map(({ start, end }) => end - start)).toEqual(parts.map((p) => p.samples.length));
+  const read = await Promise.all(places.map((p) => readPart(recording, p.start, p.end)));
+  expect(join(read).samples).toEqual(samples);
 });
