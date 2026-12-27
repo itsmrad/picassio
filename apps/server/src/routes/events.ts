@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
+import { requireScope } from "../access/scope.ts";
 import type { AppEvent } from "../events.ts";
 import type { Services } from "../services.ts";
 import type { AppEnv } from "./context.ts";
@@ -12,12 +13,14 @@ const HEARTBEAT_MS = 15_000;
 export const eventRoutes = ({ events, projects }: Services) =>
   new Hono<AppEnv>().get(
     "/",
+    requireScope("read", { query: "projectId" }),
     valid(
       "query",
       z.object({ projectId: z.string().optional(), after: z.coerce.number().int().optional() }),
     ),
     async (c) => {
       const userId = c.get("userId");
+      const grant = c.get("grant");
       const { projectId, after } = c.req.valid("query");
       if (projectId) await projects.get(projectId, userId);
       const header = Number(c.req.header("last-event-id"));
@@ -26,8 +29,15 @@ export const eventRoutes = ({ events, projects }: Services) =>
         const queue: AppEvent[] = [];
         let wake = () => {};
         let open = true;
+        // A key limited to one project does not hear about the rest of the account.
+        const hidden = (event: AppEvent) => !!grant?.projectId && event.projectId !== projectId;
         const unsubscribe = events.subscribe((event) => {
           if (event.ownerId !== userId) return;
+          if (grant && event.type === "key.revoked" && event.data.id === grant.keyId) {
+            open = false;
+            return wake();
+          }
+          if (hidden(event)) return;
           if (event.projectId && event.projectId !== projectId) return;
           queue.push(event);
           wake();
@@ -45,7 +55,9 @@ export const eventRoutes = ({ events, projects }: Services) =>
           });
 
         if (since)
-          for (const e of await events.replay(userId, projectId ?? null, since)) await send(e);
+          for (const e of await events.replay(userId, projectId ?? null, since)) {
+            if (!hidden(e)) await send(e);
+          }
         else
           await stream.writeSSE({
             event: "hello",
@@ -53,7 +65,7 @@ export const eventRoutes = ({ events, projects }: Services) =>
             id: String(await events.latestId(userId)),
           });
 
-        while (open) {
+        while (open && !(grant?.expiresAt && grant.expiresAt <= new Date())) {
           const event = queue.shift();
           if (event) {
             await send(event);
