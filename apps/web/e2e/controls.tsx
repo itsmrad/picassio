@@ -44,6 +44,12 @@ function Controls() {
           setSize(value);
         }}
       />
+      <NumberField
+        label="Scale"
+        value={null}
+        onDrag={(value) => note(`scale drag ${value}`)}
+        onChange={(value) => note(`scale ${value}`)}
+      />
       <ColorField
         label="Color"
         value={color}
