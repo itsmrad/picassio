@@ -1,5 +1,12 @@
 import { cssFont, drawableText } from "@picassio/render/fonts";
-import { characters, lineWidth, splitWords, type Word, wrapWords } from "@picassio/render/lines";
+import {
+  characters,
+  lineWidth,
+  splitWords,
+  UNSPACED,
+  type Word,
+  wrapWords,
+} from "@picassio/render/lines";
 import { textCache } from "@picassio/render/text-cache";
 import { alpha, mix, textOn } from "./color.ts";
 import { clamp01, EASE } from "./ease.ts";
@@ -81,11 +88,21 @@ function fontWith(s: Stage, options: TextOptions): FontStyle {
 /** `*Starred*` words are the ones to stress. */
 function readWords(text: string): (Word & { strong?: boolean })[] {
   let strong = false;
-  return splitWords(text).flatMap((word) => {
-    if (word.text.startsWith("*")) strong = true;
-    const read = { ...word, text: word.text.replaceAll("*", ""), strong };
-    if (/\*[^\p{L}\p{N}]*$/u.test(word.text)) strong = false;
-    return read.text ? [read] : [];
+  return [...text.matchAll(/\S+/g)].flatMap(({ 0: word, index: at }, index) => {
+    if (!UNSPACED.test(word)) {
+      if (word.startsWith("*")) strong = true;
+      const read = { text: word.replaceAll("*", ""), spaceBefore: index > 0, index, strong };
+      if (/\*[^\p{L}\p{N}]*$/u.test(word)) strong = false;
+      return read.text ? [read] : [];
+    }
+    // Without spaces, a star can stand anywhere. One that is never closed stresses nothing.
+    return [...word.matchAll(/\*|[^*]+/g)]
+      .flatMap(({ 0: part, index: from }) => {
+        if (part !== "*") return splitWords(part).map((w) => ({ ...w, index, strong }));
+        strong = !strong && text.includes("*", at + from + 1);
+        return [];
+      })
+      .map((w, i) => ({ ...w, spaceBefore: i === 0 && index > 0 }));
   });
 }
 

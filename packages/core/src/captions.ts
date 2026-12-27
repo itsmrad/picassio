@@ -4,10 +4,36 @@ import { CaptionClip, CaptionStyle, type ClipOf, type ProjectDoc } from "./schem
 import type { SpokenWord } from "./speech.ts";
 import { clipEnd } from "./timeline.ts";
 
+const MAX_WORD = 80;
+const segmentsOf = (text: string, granularity: "word" | "grapheme") =>
+  Array.from(new Intl.Segmenter("en", { granularity }).segment(text), (s) => s.segment);
+
+/** A sentence without spaces can come as one word. In parts it fits, each timed by its length. */
+function fittingParts(word: SpokenWord): SpokenWord[] {
+  if (word.text.length <= MAX_WORD) return [word];
+  const parts = [""];
+  const pieces = segmentsOf(word.text, "word").flatMap((piece) =>
+    piece.length > MAX_WORD ? segmentsOf(piece, "grapheme") : [piece],
+  );
+  for (const piece of pieces) {
+    const part = parts.at(-1)!;
+    if (part && part.length + piece.length > MAX_WORD) parts.push("");
+    parts[parts.length - 1] += piece;
+  }
+  let read = 0;
+  const now = () =>
+    Math.round(word.startMs + ((word.endMs - word.startMs) * read) / word.text.length);
+  return parts.map((text) => {
+    const startMs = now();
+    read += text.length;
+    return { ...word, text, startMs, endMs: now() };
+  });
+}
+
 /** Groups words into cues that never run over a pause, a sentence end, or a cut. */
 export function captionCues(words: SpokenWord[], wordsPerCue: number): ClipOf<"caption">[] {
   const groups: SpokenWord[][] = [];
-  for (const word of words) {
+  for (const word of words.flatMap(fittingParts)) {
     const group = groups.at(-1);
     const last = group?.at(-1);
     const joins =
@@ -15,7 +41,7 @@ export function captionCues(words: SpokenWord[], wordsPerCue: number): ClipOf<"c
       last &&
       group.length < wordsPerCue &&
       word.startMs - last.endMs < 400 &&
-      !/[.?!।]$/.test(last.text);
+      !/[.?!।。！？]$/.test(last.text);
     if (joins) group.push(word);
     else groups.push([word]);
   }
@@ -35,7 +61,7 @@ export function captionCues(words: SpokenWord[], wordsPerCue: number): ClipOf<"c
       startMs,
       durationMs: endMs - startMs,
       words: group.map((w) => ({
-        text: w.text.slice(0, 80),
+        text: w.text.slice(0, MAX_WORD),
         startMs: Math.max(0, w.startMs - startMs),
         endMs: Math.max(1, w.endMs - startMs),
         ...(w.emphasis && { emphasis: true }),

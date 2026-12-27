@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { createCanvas } from "@napi-rs/canvas";
 import { applyOps, Op, type ProjectDoc, TextStyle } from "@picassio/core";
 import { describe, expect, it, vi } from "vitest";
@@ -6,8 +8,11 @@ import {
   breakLines,
   type Ctx,
   contrast,
+  drawableText,
   drawFrame,
+  FONTS,
   fontsUsed,
+  loadFonts,
   missingFonts,
   type Picture,
   picturesAt,
@@ -300,6 +305,11 @@ describe("Chinese, Japanese, and Korean", () => {
         }
       }
     }
+    expect(lines("周末去#旅行真开心", 5).join("|")).toBe("周末去|#旅行|真开心");
+    for (let width = 3; width < 9; width++)
+      for (const line of lines("周末去#旅行真开心，写信给@小明", width))
+        expect(line).not.toMatch(/[#@]$/);
+    expect(lines("学C#语言", 4)).toEqual(["学", "C#语言"]);
     // Even inside a word that has to be cut.
     expect(lines("aaaa。", 4)).toEqual(["aaa", "a。"]);
   });
@@ -314,6 +324,59 @@ describe("Chinese, Japanese, and Korean", () => {
         if (before?.y === word.y) expect(word.x).toBeCloseTo(before.x + before.width);
         else expect(word.text).not.toMatch(/^[、。]/);
       });
+    }
+  });
+
+  it("have no space beside their punctuation, even next to a Latin word", () => {
+    const joined = (...words: string[]) => {
+      const placed = layoutWords(ctx, words, TextStyle.parse({ size: 0.03 }), HD).words;
+      return placed
+        .map((w, i) => {
+          const before = placed[i - 1];
+          return (before && w.x - before.x - before.width > 1 ? " " : "") + w.text;
+        })
+        .join("");
+    };
+    expect(joined("用", "iPhone", "，", "Mac", "。")).toBe("用 iPhone，Mac。");
+    expect(joined("（", "iPhone", "）", "「", "Mac", "」")).toBe("（iPhone）「Mac」");
+    expect(joined("Hello", ",", "(", "world", ")", "!")).toBe("Hello, (world)!");
+    expect(joined("室温", "25", "℃", "100", "㎡")).toBe("室温25℃ 100㎡");
+    expect(joined("fish", "&", "chips", "#1", ".NET", "...and")).toBe(
+      "fish & chips #1 .NET ...and",
+    );
+  });
+
+  it("have the prices, units, and names people write", () => {
+    for (const sample of [
+      "只要￥100，25℃，３０％，⑩ ⑳ ㈠ ㎡ ㎏ ㎝ Ⅱ ± × ÷ ∴ ※ → ￠ ￡",
+      "欧阳娜娜 陶喆 游錫堃 朱镕基 王珺玥 赵䶮 李翀 冼星海 单田芳 仇英 尉迟恭 佘诗曼",
+      "NT＄1,200 HK＄88 ３坪 ㎞ ℃ 陳喆 游錫堃 栢芝 衞斯理 林煊 張燊 邨 蔡珮軒 黃瑠",
+      "山﨑さんと髙橋さん 濵田 渡邉 渡邊 齋藤 𠮷田 塚本 神谷 福田 栁田 桒原 嵜本 德川 𠮟る",
+      "㈱山田 ㍿ ℡03-1234 〒100-0001 ￥1,980 ㍑ ㌔ ㋿ ㍻ ◎ ◯ 〆切 々 ㊤ № ①②③",
+      "￦10,000 ㈜한국 ㉠ ㉮ ㎖ ㎢ 25℃ 김철수 남궁민 황보라 제갈량 선우은숙 뷁 金哲洙 李承晩",
+    ]) {
+      expect(drawableText(sample)).toBe(sample);
+      expect(missingFonts(project({ trk_overlay: [text(sample)] }))).toEqual([]);
+    }
+  });
+
+  it("are whole when their letters were stored in parts", () => {
+    const [korean, kana] = ["한국어 영상", "ガギグ"];
+    expect(drawableText(korean.normalize("NFD"))).toBe(korean);
+    expect(drawableText(kana.normalize("NFD"))).toBe(kana);
+    expect(fonts(korean.normalize("NFD"))).toEqual(["Noto Sans KR"]);
+    expect(missingFonts(project({ trk_overlay: [text(korean.normalize("NFD"))] }))).toEqual([]);
+    // Old Korean files have a second copy of some Han letters. No font has it.
+    expect(drawableText("\uf95c")).toBe("樂");
+  });
+
+  it("are in font files made from the recorded sources", () => {
+    const file = (name: string) => readFileSync(new URL(`../fonts/${name}`, import.meta.url));
+    const sums = file("noto-sans-east.sha256").toString().trim().split("\n");
+    expect(sums).toHaveLength(4);
+    for (const line of sums) {
+      const [sum, name] = line.split("  ") as [string, string];
+      expect(createHash("sha256").update(file(name)).digest("hex")).toBe(sum);
     }
   });
 
@@ -340,6 +403,29 @@ describe("Chinese, Japanese, and Korean", () => {
     expect(lit(0)).toBeGreaterThan(100);
     expect(lit(1)).toBe(0);
   });
+});
+
+it("measures text again when a font arrives, even if another one failed", async () => {
+  let arrive = () => {};
+  const arrived = new Promise<void>((resolve) => {
+    arrive = resolve;
+  });
+  vi.stubGlobal("fonts", new Set());
+  vi.stubGlobal(
+    "FontFace",
+    class {
+      constructor(private family: string) {}
+      load = () => (this.family === "Anton" ? arrived : Promise.reject(new Error("offline")));
+    },
+  );
+  const measured = () => layoutText(ctx, "Late", TextStyle.parse({ font: "Anton" }), HD);
+  const needed = FONTS.filter((f) => ["Anton", "Gloock"].includes(f.family));
+  await expect(loadFonts(needed)).rejects.toThrow("offline");
+  const before = measured();
+  expect(measured()).toBe(before);
+  arrive();
+  await vi.waitFor(() => expect(measured()).not.toBe(before));
+  vi.unstubAllGlobals();
 });
 
 it("lists only the fonts a project needs", () => {

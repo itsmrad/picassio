@@ -168,9 +168,23 @@ const SCRIPTS = {
   gujarati: ["આપણે", "સાથે", "મળીને", "સુંદર", "વિડિઓ", "બનાવતાં", "શીખીશું."],
   gurmukhi: ["ਅਸੀਂ", "ਇਕੱਠੇ", "ਸੁੰਦਰ", "ਵੀਡੀਓ", "ਬਣਾਉਣਾ", "ਸਿੱਖਾਂਗੇ।"],
   kannada: ["ನಾವು", "ಒಟ್ಟಿಗೆ", "ಸುಂದರ", "ವೀಡಿಯೊಗಳನ್ನು", "ಮಾಡಲು", "ಕಲಿಯೋಣ."],
+  signs: [
+    "山﨑さんと",
+    "髙橋さんは",
+    "￥100",
+    "，",
+    "iPhone",
+    "、",
+    "25",
+    "℃",
+    "⑩",
+    "㈱",
+    "㎡",
+    "Ⅱ",
+  ],
   malayalam: ["നമുക്ക്", "ഒരുമിച്ച്", "മനോഹരമായ", "വീഡിയോകൾ", "ഉണ്ടാക്കാൻ", "പഠിക്കാം."],
 };
-const SPACELESS = ["simplified", "traditional", "japanese"];
+const SPACELESS = ["simplified", "traditional", "japanese", "signs"];
 
 /** Named frames that must look the same in Node and in a browser. */
 export const SCENES: Array<{ name: string; doc: ProjectDoc; timeMs: number }> = [
@@ -249,6 +263,25 @@ export const SCENES: Array<{ name: string; doc: ProjectDoc; timeMs: number }> = 
       ],
     }),
   })),
+  {
+    name: "graphic-code-japanese",
+    timeMs: 5500,
+    doc: project({
+      trk_main: [
+        {
+          type: "graphic",
+          id: "graphic",
+          startMs: 0,
+          durationMs: 6000,
+          graphic: {
+            template: "code",
+            theme: "bench",
+            content: { title: "ファイルを直す", lines: ["// 直海角骨令", "open()"] },
+          },
+        },
+      ],
+    }),
+  },
   ...(["title", "number", "list", "lowerThird"] as const).map((template, i) => ({
     name: `graphic-${template}`,
     timeMs: 3000,

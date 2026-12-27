@@ -1,29 +1,31 @@
-import { HAN } from "./east-letters.ts";
+import { HAN, MORE_HAN, SIGNS } from "./east-letters.ts";
 
 /** Simplified Chinese, Traditional Chinese, Japanese, Korean. Each draws shared letters its own way. */
 export type Region = "sc" | "tc" | "jp" | "kr";
 const REGIONS: readonly Region[] = ["sc", "tc", "jp", "kr"];
 
-export const EAST =
-  /[\u3000-\u30ff\u3105-\u3129\u3131-\u318e\u4e00-\u9fff\uac00-\ud7a3\uff01-\uff9f]/;
-const EACH = new RegExp(EAST, "g");
+export const EAST = new RegExp(
+  `[\\u3000-\\u30ff\\u3105-\\u3129\\u3131-\\u318e\\uac00-\\ud7a3\\uff01-\\uff9f\\p{Script=Han}${SIGNS}]`,
+  "u",
+);
+const EACH = new RegExp(EAST, "gu");
 
 /** What the fonts have besides Han letters. scripts/east-fonts.py checks the same ranges. */
+const other = (more = "") =>
+  new RegExp(`[\\u3000-\\u3003\\u3005-\\u3020\\uff01-\\uff5e${SIGNS}${more}]`);
 const OTHER: Record<Region, RegExp> = {
-  sc: /[\u3000-\u3003\u3005-\u3020\uff01-\uff5e]/,
-  tc: /[\u3000-\u3003\u3005-\u3020\uff01-\uff5e\u3105-\u3129]/,
-  jp: /[\u3000-\u3003\u3005-\u3020\uff01-\uff5e\u3041-\u3096\u309b-\u30ff\uff61-\uff9f]/,
-  kr: /[\u3000-\u3003\u3005-\u3020\uff01-\uff5e\u3131-\u318e\uac00-\ud7a3]/,
+  sc: other(),
+  tc: other("\\u3105-\\u3129"),
+  jp: other("\\u3041-\\u3096\\u309b-\\u30ff\\uff61-\\uff9f"),
+  kr: other("\\u3131-\\u318e\\uac00-\\ud7a3"),
 };
-const han = Object.entries(HAN).map(
-  ([region, bits]) => [region, Uint8Array.from(atob(bits), (c) => c.charCodeAt(0))] as const,
-);
-const hanOf = new Map<string, Uint8Array>(han);
+const bitsOf = (region: Region) => Uint8Array.from(atob(HAN[region]), (c) => c.charCodeAt(0));
+const HAN_BITS = { sc: bitsOf("sc"), tc: bitsOf("tc"), jp: bitsOf("jp"), kr: bitsOf("kr") };
 
 function has(region: Region, letter: string): boolean {
-  const at = letter.charCodeAt(0) - 0x4e00;
-  if (at < 0 || at > 0x51ff) return OTHER[region].test(letter);
-  return (((hanOf.get(region)?.[at >> 3] ?? 0) >> (at & 7)) & 1) === 1;
+  const at = letter.codePointAt(0)! - 0x4e00;
+  if (at >= 0 && at <= 0x51ff) return (((HAN_BITS[region][at >> 3] ?? 0) >> (at & 7)) & 1) === 1;
+  return OTHER[region].test(letter) || MORE_HAN[region].includes(letter);
 }
 
 export const hasEastLetter = (letter: string) => REGIONS.some((region) => has(region, letter));

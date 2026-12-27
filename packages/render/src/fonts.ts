@@ -197,9 +197,18 @@ const MISSING =
   // biome-ignore lint/suspicious/noMisleadingCharacterClass: marks are meant to be tested by themselves
   /[^\p{Cc}\u0020-\u024f\u0259\u02bb-\u02dc\u0370-\u052f\u0590-\u06ff\u0750-\u077f\u08a0-\u08ff\u0900-\u0d7f\u0e00-\u0e7f\u1e80-\u1e85\u1e9e\u1ea0-\u1ef9\u2000-\u2079\u20a0-\u20c0\u20e3\u2113\u2116\u2122\u2190-\u2199\u2212\u2318\u2460-\u2468\u221a\u221e\u2248\u2260-\u2265\u25a0-\u25cf\u2605\u2606\u2661\u2669-\u266f\u2713\u2717\ufb01\ufb02\ufb1d-\ufdff\ufe00-\ufe0f\ufe70-\ufeff\p{Script=Inherited}\p{Extended_Pictographic}\p{Regional_Indicator}\p{Emoji_Component}]/gu;
 
+/**
+ * Letters stored in parts, as one letter each: fonts have 한, not its three parts. Han letters that
+ * Unicode would swap for a common form, such as 神, stay when a font has them: they are in names.
+ */
+const composed = (text: string) =>
+  text
+    .replace(/[^\uf900-\ufaff]+/g, (part) => part.normalize("NFC"))
+    .replace(/[\uf900-\ufaff]/g, (c) => (hasEastLetter(c) ? c : c.normalize("NFC")));
+
 /** The text without characters we have no font for, so no empty boxes are drawn. */
 export const drawableText = (text: string) =>
-  text.replace(MISSING, (c) => (hasEastLetter(c) ? c : ""));
+  composed(text).replace(MISSING, (c) => (hasEastLetter(c) ? c : ""));
 
 export interface MissingFont {
   clipId: string;
@@ -223,9 +232,9 @@ export function missingFonts(doc: ProjectDoc): MissingFont[] {
 }
 
 function textOf(clip: Clip): string {
-  if (clip.type === "text") return clip.text;
-  if (clip.type === "caption") return clip.words.map((w) => w.text).join(" ");
-  return clip.type === "graphic" ? JSON.stringify(clip.graphic) : "";
+  if (clip.type === "text") return composed(clip.text);
+  if (clip.type === "caption") return composed(clip.words.map((w) => w.text).join(" "));
+  return clip.type === "graphic" ? composed(JSON.stringify(clip.graphic)) : "";
 }
 
 function languageOf(text: string): string {
@@ -290,14 +299,17 @@ export async function loadFonts(fonts: readonly FontFile[] = FONTS): Promise<voi
   const available = ("document" in globalThis ? document : globalThis) as unknown as {
     fonts: Set<FontFace>;
   };
-  const added = fonts.filter((f) => !loads.has(f.family));
-  for (const font of added) {
+  for (const font of fonts) {
+    if (loads.has(font.family)) continue;
     const face = new FontFace(font.family, `url(${JSON.stringify(font.url)})`, {
       weight: font.weight,
       style: font.style,
     });
     const load = face.load().then(
-      () => available.fonts.add(face),
+      () => {
+        available.fonts.add(face);
+        clearTextCaches();
+      },
       (error) => {
         loads.delete(font.family);
         throw error;
@@ -306,5 +318,4 @@ export async function loadFonts(fonts: readonly FontFile[] = FONTS): Promise<voi
     loads.set(font.family, load);
   }
   await Promise.all(fonts.map((f) => loads.get(f.family)));
-  if (added.length) clearTextCaches();
 }

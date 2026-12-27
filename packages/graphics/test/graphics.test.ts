@@ -61,6 +61,51 @@ describe("parseGraphic", () => {
   });
 });
 
+/** What a graphic writes: each text with its font and colour. */
+function written(spec: unknown) {
+  const parsed = parseGraphic(spec);
+  if (!parsed.ok) throw new Error(parsed.problems.join("\n"));
+  const { ctx } = context(480, 270);
+  const seen: { text: string; font: string; color: string }[] = [];
+  const fillText = ctx.fillText.bind(ctx);
+  ctx.fillText = (text, x, y) => {
+    seen.push({ text, font: ctx.font, color: String(ctx.fillStyle) });
+    fillText(text, x, y);
+  };
+  drawGraphic(ctx, parsed.spec, { width: 480, height: 270, localMs: 5500, durationMs: 6000 });
+  return seen;
+}
+
+test("code in a Japanese graphic has Japanese letters", () => {
+  const seen = written({
+    template: "code",
+    theme: "bench",
+    content: { title: "ファイルを直す", lines: ["// 直海角骨令"] },
+  });
+  expect(seen.map((s) => s.text).join("")).toContain("直海角骨令");
+  for (const { font } of seen) expect(font).not.toContain("Noto Sans SC");
+});
+
+test.each([
+  ["我们今天*一起学会*剪辑视频", "一起学会"],
+  ["*東京*、*大阪*で会う", "東京大阪"],
+  ["Learn *this today* please", "thistoday"],
+  ["今天 *Hello 世界* 你好", "Hello世界"],
+  ["数量是5*3倍", ""],
+])("stresses the starred words of %s", (title, strong) => {
+  const theme = Object.entries(THEMES).find(([, t]) => t.emphasis === "color")![0];
+  const plain = written({
+    template: "title",
+    theme,
+    content: { title: title.replaceAll("*", "") },
+  });
+  const seen = written({ template: "title", theme, content: { title } });
+  const same = (list: typeof seen) => list.map((s) => s.text).join("");
+  expect(same(seen)).toBe(same(plain));
+  const colors = new Set(plain.map((s) => s.color));
+  expect(same(seen.filter((s) => !colors.has(s.color)))).toBe(strong);
+});
+
 test("problems stay short however long the input is", () => {
   const long = "x".repeat(1_000_000);
   const extra = Object.fromEntries(Array.from({ length: 300 }, (_, i) => [`${i}${long}`, 1]));

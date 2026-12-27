@@ -14,12 +14,18 @@ export const UNSPACED =
   /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
 
 /** Scripts whose digits and punctuation have no spaces around them either. */
-const EAST_ASIAN = /[\p{Script=Han}\u3000-\u30ff\uff00-\uffef]/u;
+const EAST_ASIAN = /[\p{Script=Han}\u3000-\u30ff\u3200-\u33ff\uff00-\uffef]/u;
+/** Their punctuation, which is as wide as a letter and has its space inside. */
+const WIDE_SIGN =
+  "[\\u3001-\\u3003\\u3008-\\u301f\\uff01-\\uff0f\\uff1a-\\uff20\\uff3b-\\uff40\\uff5b-\\uff65]";
+/** Between two words: whether the first ends, or the second starts, with a sign that takes no space. */
+const NO_SPACE_AFTER = new RegExp(`${WIDE_SIGN}$|^[\\p{Ps}\\p{Pi}]+$`, "u");
+const NO_SPACE_BEFORE = new RegExp(`^${WIDE_SIGN}|^[\\p{Pe}\\p{Pf},.!?;:…%℃℉]+$`, "u");
 /** What must not start a line: closing punctuation, small kana, and marks that repeat a letter. */
 const CLOSES =
-  /^[\p{Pe}\p{Pf}\p{Po}\p{Pd}\uff5e\u301c\u3005\u309b-\u309e\u30fc-\u30fe\u3041\u3043\u3045\u3047\u3049\u3063\u3083\u3085\u3087\u308e\u3095\u3096\u30a1\u30a3\u30a5\u30a7\u30a9\u30c3\u30e3\u30e5\u30e7\u30ee\u30f5\u30f6]/u;
-/** What must not end a line: opening brackets and quotes, and signs such as ¥. */
-const OPENS = /[\p{Ps}\p{Pi}\p{Sc}]$/u;
+  /^(?![#＃@＠])[℃℉\p{Pe}\p{Pf}\p{Po}\p{Pd}\uff5e\u301c\u3005\u309b-\u309e\u30fc-\u30fe\u3041\u3043\u3045\u3047\u3049\u3063\u3083\u3085\u3087\u308e\u3095\u3096\u30a1\u30a3\u30a5\u30a7\u30a9\u30c3\u30e3\u30e5\u30e7\u30ee\u30f5\u30f6]/u;
+/** What must not end a line: opening brackets and quotes, and signs such as ¥ and #. */
+const OPENS = /[\p{Ps}\p{Pi}\p{Sc}#＃@＠]$/u;
 
 // shortcut: browsers may know different words, so a line can break elsewhere there than in the
 // export. Send the breaks with the project when someone sees that.
@@ -45,6 +51,7 @@ export function breakLines(text: string, maxWidth: number, measure: Measure): st
 
 /** Whether two spoken words have a space between them. */
 export function spaced(a: string, b: string): boolean {
+  if (NO_SPACE_AFTER.test(a) || NO_SPACE_BEFORE.test(b)) return false;
   if (UNSPACED.test(a) && UNSPACED.test(b)) return false;
   const tight = (word: string) => EAST_ASIAN.test(word) || !/\p{L}/u.test(word);
   return !((EAST_ASIAN.test(a) || EAST_ASIAN.test(b)) && tight(a) && tight(b));
@@ -79,7 +86,9 @@ function unspacedParts(text: string): string[] {
   for (const { segment, isWordLike } of wordBreaks.segment(text)) {
     const before = parts.at(-1);
     const joins = CLOSES.test(segment) || (!isWordLike && !OPENS.test(segment));
-    if (before && (joins || OPENS.test(before))) parts[parts.length - 1] += segment;
+    // C# and a@b.com are one word.
+    const inWord = /^[#@]/.test(segment) && /[a-z\d]$/i.test(before ?? "");
+    if (before && (joins || inWord || OPENS.test(before))) parts[parts.length - 1] += segment;
     else parts.push(segment);
   }
   return parts;
