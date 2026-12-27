@@ -1,11 +1,12 @@
-import { createReadStream, createWriteStream } from "node:fs";
-import { mkdir, rename, rm, stat } from "node:fs/promises";
+import { constants, createReadStream, createWriteStream } from "node:fs";
+import { access, mkdir, rename, rm, stat } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
 import { PassThrough, type Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import {
   DeleteObjectsCommand,
   GetObjectCommand,
+  HeadBucketCommand,
   HeadObjectCommand,
   S3Client,
 } from "@aws-sdk/client-s3";
@@ -18,10 +19,15 @@ export interface Storage {
   /** Copies an object to a local file, for FFmpeg. */
   getFile(key: string, path: string, signal?: AbortSignal): Promise<void>;
   /** Address a browser can read directly, or null when the API has to serve the file itself. */
-  signedUrl(key: string, options?: { downloadAs?: string }): Promise<string | null>;
+  signedUrl(
+    key: string,
+    options?: { downloadAs?: string; seconds?: number },
+  ): Promise<string | null>;
   size(key: string): Promise<number | null>;
   read(key: string, range?: { start: number; end: number }): Readable;
   remove(keys: string[]): Promise<void>;
+  /** Throws if files cannot be stored right now. */
+  check(): Promise<unknown>;
 }
 
 /** Long enough to watch a film. Links are handed out per request to the owner only. */
@@ -69,6 +75,11 @@ export class DiskStorage implements Storage {
     return createReadStream(this.path(key), range);
   }
 
+  async check() {
+    await mkdir(this.root, { recursive: true });
+    await access(this.root, constants.W_OK);
+  }
+
   async remove(keys: string[]) {
     await Promise.all(keys.map((key) => rm(this.path(key), { force: true })));
   }
@@ -98,7 +109,7 @@ export class S3Storage implements Storage {
     await pipeline(object.Body as Readable, createWriteStream(path), { signal });
   }
 
-  signedUrl(key: string, options: { downloadAs?: string } = {}): Promise<string> {
+  signedUrl(key: string, options: { downloadAs?: string; seconds?: number } = {}): Promise<string> {
     const name = options.downloadAs;
     return getSignedUrl(
       this.client,
@@ -107,7 +118,7 @@ export class S3Storage implements Storage {
         Key: key,
         ...(name && { ResponseContentDisposition: contentDisposition(name) }),
       }),
-      { expiresIn: SIGNED_URL_SECONDS },
+      { expiresIn: options.seconds ?? SIGNED_URL_SECONDS },
     );
   }
 
@@ -138,14 +149,19 @@ export class S3Storage implements Storage {
     return out;
   }
 
+  check() {
+    return this.client.send(new HeadBucketCommand({ Bucket: this.bucket }));
+  }
+
   async remove(keys: string[]) {
     for (let i = 0; i < keys.length; i += 1000) {
-      await this.client.send(
+      const { Errors: [problem] = [] } = await this.client.send(
         new DeleteObjectsCommand({
           Bucket: this.bucket,
           Delete: { Objects: keys.slice(i, i + 1000).map((Key) => ({ Key })) },
         }),
       );
+      if (problem) throw new Error(`Could not delete ${problem.Key}: ${problem.Message}`);
     }
   }
 }

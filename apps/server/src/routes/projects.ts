@@ -3,8 +3,10 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { requireScope } from "../access/scope.ts";
 import type { Services } from "../services.ts";
+import { shownJob, shownProject } from "../shown.ts";
+import { storable } from "../text.ts";
 import type { AppEnv } from "./context.ts";
-import { valid } from "./valid.ts";
+import { before, valid } from "./valid.ts";
 
 const name = z.string().trim().min(1).max(200);
 const clientId = z.string().max(64).optional();
@@ -26,11 +28,11 @@ export const projectRoutes = ({ projects, jobs }: Services) =>
       async (c) => {
         const body = c.req.valid("json");
         const project = await projects.create(c.get("userId"), body.name, body.canvas);
-        return c.json(project, 201);
+        return c.json(shownProject(project), 201);
       },
     )
     .get("/:id", requireScope("read", { param: "id" }), async (c) =>
-      c.json(await projects.get(c.req.param("id"), c.get("userId"))),
+      c.json(shownProject(await projects.get(c.req.param("id"), c.get("userId")))),
     )
     .patch(
       "/:id",
@@ -50,21 +52,24 @@ export const projectRoutes = ({ projects, jobs }: Services) =>
       return c.json({ ok: true });
     })
     .post("/:id/duplicate", requireScope("edit"), async (c) =>
-      c.json(await projects.duplicate(c.req.param("id"), c.get("userId")), 201),
+      c.json(shownProject(await projects.duplicate(c.req.param("id"), c.get("userId"))), 201),
     )
     .post(
       "/:id/commits",
       requireScope("edit", { param: "id" }),
       valid(
         "json",
-        z.object({
-          ops: z.array(Op).min(1).max(2000),
-          label: z.string().min(1).max(200),
-          clientId,
-          commitId: z.string().min(1).max(64).optional(),
-          /** Refuses the edit if a person has changed the same things since this revision. */
-          baseRevision: z.number().int().min(0).optional(),
-        }),
+        z
+          .object({
+            ops: z.array(Op).min(1).max(2000),
+            label: z.string().min(1).max(200),
+            clientId,
+            /** Stays the same when an edit is sent again, so that it is saved once. */
+            commitId: z.string().min(1).max(64).optional(),
+            /** Refuses the edit if a person has changed the same things since this revision. */
+            baseRevision: z.number().int().min(0).optional(),
+          })
+          .transform(storable),
       ),
       async (c) => {
         const result = await projects.commit({
@@ -113,8 +118,23 @@ export const projectRoutes = ({ projects, jobs }: Services) =>
           await projects.redo(c.req.param("id"), c.get("userId"), c.req.valid("json").clientId),
         ),
     )
-    .get("/:id/history", requireScope("read", { param: "id" }), async (c) =>
-      c.json(await projects.history(c.req.param("id"), c.get("userId"))),
+    .get(
+      "/:id/history",
+      requireScope("read", { param: "id" }),
+      valid(
+        "query",
+        z.object({
+          before: z.coerce
+            .number()
+            .int()
+            .optional()
+            .describe("The revision of the last entry you have. The next ones follow."),
+        }),
+      ),
+      async (c) =>
+        c.json(
+          await projects.history(c.req.param("id"), c.get("userId"), c.req.valid("query").before),
+        ),
     )
     .get("/:id/versions", requireScope("read", { param: "id" }), async (c) =>
       c.json(await projects.listVersions(c.req.param("id"), c.get("userId"))),
@@ -146,7 +166,10 @@ export const projectRoutes = ({ projects, jobs }: Services) =>
     .get(
       "/:id/jobs",
       requireScope("read", { param: "id" }),
-      valid("query", z.object({ type: z.string().optional() })),
-      async (c) =>
-        c.json(await jobs.list(c.get("userId"), c.req.param("id"), c.req.valid("query").type)),
+      valid("query", z.object({ type: z.string().optional(), before })),
+      async (c) => {
+        const { type, before } = c.req.valid("query");
+        const rows = await jobs.list(c.get("userId"), c.req.param("id"), type, before);
+        return c.json(rows.map(shownJob));
+      },
     );

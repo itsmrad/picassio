@@ -6,6 +6,7 @@ import {
   diffDocs,
   emptyProject,
   findClip,
+  graphicLengthMs,
   Op,
   OpError,
   type OpInput,
@@ -635,5 +636,49 @@ describe("a title cut in two plays its exit once, at the end of the second piece
     const doc = run(base(), title, op);
     expect(findClip(doc, "t")!.clip).toMatchObject({ animateOut: "none" });
     expect(findClip(doc, "t_2")!.clip).toMatchObject({ animateOut: "fade", offsetMs: 2000 });
+  });
+});
+
+describe("graphics", () => {
+  const graphic = { type: "graphic", id: "g", startMs: 0, durationMs: 6000, graphic: {} } as const;
+  const doc = run(emptyProject(), { type: "clip.add", trackId: "trk_overlay", clip: graphic });
+  const timing = (d: ProjectDoc) =>
+    track(d, "trk_overlay").clips.map((c) =>
+      c.type === "graphic" ? [c.offsetMs, c.durationMs, graphicLengthMs(c)] : [],
+    );
+
+  it("keep their timing when they are split or trimmed", () => {
+    const split = run(doc, { type: "clip.split", clipId: "g", atMs: 3000, newClipId: "h" });
+    expect(timing(split)).toEqual([
+      [0, 3000, 6000],
+      [3000, 3000, 6000],
+    ]);
+    const cut = run(doc, { type: "clip.trim", clipId: "g", edge: "end", toMs: 2000 });
+    expect(timing(cut)).toEqual([[0, 2000, 6000]]);
+    const back = run(cut, { type: "clip.trim", clipId: "g", edge: "end", toMs: 6000 });
+    expect(timing(back)).toEqual([[0, 6000, 6000]]);
+  });
+
+  it("hold a cut-off end when it is pulled longer, whatever made the cut", () => {
+    const over = { type: "graphic", id: "over", startMs: 2000, durationMs: 1000, graphic: {} };
+    const pull = (d: ProjectDoc) => {
+      const last = track(d, "trk_overlay").clips.at(-1)!;
+      const toMs = clipEnd(last) + 3000;
+      return timing(run(d, { type: "clip.trim", clipId: last.id, edge: "end", toMs })).at(-1);
+    };
+    const cuts = [
+      { type: "range.delete", startMs: 2000, endMs: 3000 },
+      { type: "clip.add", trackId: "trk_overlay", overwrite: true, clip: over },
+      { type: "clip.trim", clipId: "g", edge: "start", toMs: 3000 },
+    ];
+    for (const cut of cuts)
+      expect(pull(run(doc, cut as never)), cut.type).toEqual([3000, 6000, 6000]);
+  });
+
+  it("get a new length when their duration is set or they are pulled longer", () => {
+    const set = run(doc, { type: "clip.update", clipId: "g", patch: { durationMs: 4000 } });
+    expect(timing(set)).toEqual([[0, 4000, 4000]]);
+    const longer = run(doc, { type: "clip.trim", clipId: "g", edge: "end", toMs: 8000 });
+    expect(timing(longer)).toEqual([[0, 8000, 8000]]);
   });
 });

@@ -67,7 +67,7 @@ export async function testServer(settings: Record<string, string> = {}) {
     signUp,
     anonymous: request(""),
     close: async () => {
-      await services.jobs.stop();
+      await Promise.all([services.jobs.stop(), services.webhooks.stop()]);
       await services.database.close();
       rmSync(config.DATA_DIR, { recursive: true, force: true });
     },

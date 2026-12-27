@@ -53,6 +53,10 @@ const Env = z.object({
     .number()
     .int()
     .default(4 * 1024 ** 3),
+  /** Lets webhooks call addresses in your own network. Leave it off where strangers can sign up. */
+  WEBHOOK_ALLOW_PRIVATE: z.stringbool().default(false),
+  /** Media one person may keep. 0: no limit. */
+  STORAGE_LIMIT_GB: z.coerce.number().min(0).default(100),
   LOG_LEVEL: z.string().default("info"),
 });
 
