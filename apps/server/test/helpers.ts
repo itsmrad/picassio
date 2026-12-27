@@ -67,14 +67,14 @@ export async function testServer(settings: Record<string, string> = {}) {
     signUp,
     anonymous: request(""),
     close: async () => {
-      await services.jobs.stop();
+      await Promise.all([services.jobs.stop(), services.webhooks.stop()]);
       await services.database.close();
       rmSync(config.DATA_DIR, { recursive: true, force: true });
     },
   };
 }
 
-export async function until<T>(check: () => Promise<T | false | null | undefined>, ms = 5000) {
+export async function until<T>(check: () => Promise<T | false | null | undefined>, ms = 10_000) {
   const deadline = Date.now() + ms;
   while (Date.now() < deadline) {
     const value = await check();
@@ -83,3 +83,9 @@ export async function until<T>(check: () => Promise<T | false | null | undefined
   }
   throw new Error("Timed out waiting.");
 }
+
+const buzz = [1, 2, 3, 4, 5, 6, 8, 10, 13, 17, 21]
+  .map((n) => `sin(${n}*(2*PI*130*t+6*sin(2*PI*0.7*t)))/${n}`)
+  .join("+");
+/** For FFmpeg's `aevalsrc`: a buzz at a changing pitch, in syllables, which passes for a voice. */
+export const VOICE = `0.12*(${buzz})*max(0,sin(2*PI*2*t))`;

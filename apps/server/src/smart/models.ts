@@ -75,6 +75,7 @@ export class Models {
 
   private async fetch(name: ModelName): Promise<string> {
     const { file, url, sha256 } = FILES[name];
+    if (!sha256) throw new Error("Clean voice does not work on this kind of computer.");
     const path = join(this.dir, file);
     if ((await stat(path).catch(() => null)) && (await hash(path)) === sha256) return path;
     const partial = `${path}.${process.pid}.partial`;

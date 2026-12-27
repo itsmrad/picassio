@@ -6,6 +6,7 @@ import { CUT_SCORES, readCuts } from "../media/cuts.ts";
 import { seconds } from "../media/ffmpeg.ts";
 import type { Services } from "../services.ts";
 import { type Box, type Face, findFaces, findThings, type Picture, type Thing } from "./detect.ts";
+import { lookKey, PART_MS } from "./stored.ts";
 
 /** What is in the picture at one moment of a video. */
 export interface Sight {
@@ -28,9 +29,6 @@ export const SIGHTS_PER_SECOND = 8;
 const EVERY_MS = 1000 / SIGHTS_PER_SECOND;
 /** Faces and things change slowly, so things are looked for twice a second. */
 const THINGS_EVERY = SIGHTS_PER_SECOND / 2;
-const PART_MS = 60_000;
-/** Raise this when the results of `lookAt` change, so that stored ones are made again. */
-const VERSION = 3;
 /** Read before and after each part, because a cut only shows next to its neighbours. */
 const AROUND_MS = 1000;
 
@@ -47,14 +45,12 @@ export async function lookAt(
   const { storage, config, smartThread } = services;
   const first = Math.floor(range.startMs / PART_MS);
   const last = Math.max(first, Math.ceil(range.endMs / PART_MS) - 1);
-  // A copy with a cleaned voice has the same picture.
-  const picture = asset.source === "edited" ? (asset.generation?.from ?? asset.id) : asset.id;
   const parts: Look[] = [];
   let work: string | undefined;
   let video: string | undefined;
   try {
     for (let n = first; n <= last; n++) {
-      const key = `assets/${picture}/look${VERSION}-${n}`;
+      const key = lookKey(asset, n);
       const stored = await storage.size(key);
       if (!work) {
         await mkdir(join(config.DATA_DIR, "work"), { recursive: true });

@@ -17,6 +17,8 @@
   },
   "devDependencies": {
     "@napi-rs/canvas": "^1.2.1",
+    "lucide-static": "^1.96.0",
+    "svg-path-properties": "^2.2.1",
     "tsx": "^4.23.0"
   }
 }

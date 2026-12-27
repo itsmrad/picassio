@@ -1,23 +1,46 @@
 import { z } from "zod";
-import { texture } from "./art.ts";
+import { texture, veil } from "./art.ts";
 import { beatsFromCues, MIN_GAP_MS, type SpokenWord } from "./cues.ts";
 import { hash } from "./ease.ts";
+import { ICON_NAMES } from "./icons.ts";
 import { judge, measuringCanvas, type Sample } from "./lint.ts";
 import { EXIT_MS, type Picture, type Speech, Stage, type TextRecord } from "./stage.ts";
-import type { GraphicTemplate } from "./template.ts";
+import { cut, type GraphicTemplate } from "./template.ts";
+import { causes } from "./templates/causes.ts";
+import { chapter } from "./templates/chapter.ts";
+import { compare } from "./templates/compare.ts";
+import { end } from "./templates/end.ts";
+import { hook } from "./templates/hook.ts";
 import { list } from "./templates/list.ts";
 import { lowerThird } from "./templates/lower-third.ts";
 import { number } from "./templates/number.ts";
+import { process } from "./templates/process.ts";
+import { quote } from "./templates/quote.ts";
+import { timeline } from "./templates/timeline.ts";
 import { title } from "./templates/title.ts";
 import { type Ground, paletteFor, resolveTheme, THEMES, Theme, type ThemeRef } from "./theme.ts";
 
 export { beatsFromCues, type SpokenWord } from "./cues.ts";
+export { ICON_NAMES } from "./icons.ts";
 export type { Picture, Speech, TextRecord } from "./stage.ts";
 export type { GraphicTemplate } from "./template.ts";
 export { type Ground, resolveTheme, THEMES, Theme, type ThemeRef } from "./theme.ts";
 
 export const TEMPLATES: Record<string, GraphicTemplate> = Object.fromEntries(
-  [title, number, list, lowerThird].map((t) => [t.id, t]),
+  [
+    hook,
+    title,
+    chapter,
+    number,
+    list,
+    process,
+    causes,
+    compare,
+    timeline,
+    quote,
+    lowerThird,
+    end,
+  ].map((t) => [t.id, t]),
 );
 
 export interface GraphicSpec {
@@ -59,8 +82,6 @@ const Spec = z.strictObject({
     .optional(),
 });
 
-/** Part of someone's input, short enough to repeat to a paid model. */
-const cut = (text: string) => (text.length > 40 ? `${text.slice(0, 40)}...` : text);
 const oneOf = (names: string[]) => names.join(", ");
 
 function explain(error: z.ZodError, prefix: string): string[] {
@@ -157,6 +178,13 @@ function chooseVariant(template: GraphicTemplate, spec: GraphicSpec): string {
   return suitable[(spec.seed ?? 0) % suitable.length] ?? Object.keys(template.variants)[0]!;
 }
 
+/** Whether most letters are Arabic or Hebrew. */
+function readsRightToLeft(content: unknown): boolean {
+  const values = JSON.stringify(content).replace(/"\w+":/g, "");
+  const count = (letters: RegExp) => values.match(letters)?.length ?? 0;
+  return count(/[\p{Script=Arabic}\p{Script=Hebrew}]/gu) > count(/\p{L}/gu) / 2;
+}
+
 /** Holds stay alive: the camera moves in a little over the whole clip. */
 function push(s: Stage) {
   const zoom = 1 + (0.025 * s.realMs) / s.durationMs;
@@ -166,7 +194,7 @@ function push(s: Stage) {
 }
 
 const groundOf = (spec: GraphicSpec): Ground =>
-  spec.ground ?? (spec.template === "lowerThird" ? "none" : "base");
+  spec.ground ?? TEMPLATES[spec.template]?.ground ?? "base";
 
 /** Whether a graphic hides everything under it, at every moment. */
 export const isOpaque = (spec: GraphicSpec): boolean => groundOf(spec) !== "none";
@@ -194,6 +222,7 @@ function drawInto(
     seed: spec.seed ?? hash(JSON.stringify(spec.content)) % 1000,
     variant: chooseVariant(template, spec),
     captions: spec.captions ?? options.captions ?? false,
+    rtl: readsRightToLeft(spec.content),
     beats: spec.beats,
     speech: spec.speech,
     image: options.image,
@@ -205,6 +234,7 @@ function drawInto(
   ctx.clip();
   ctx.save();
   if (!stage.overlay) push(stage);
+  else if (!template.ownPlate) veil(stage);
   template.draw(stage, spec.content);
   ctx.restore();
   texture(stage);
@@ -326,8 +356,8 @@ function shorthand(schema: JsonSchema): string {
   if (schema.anyOf) return schema.anyOf.map(shorthand).join(" or ") + note;
   if (schema.type === "object") {
     const fields = Object.entries(schema.properties ?? {}).map(([name, field]) =>
-      name === "cue"
-        ? "cue?"
+      name === "cue" || name === "icon"
+        ? `${name}?`
         : `${name}${schema.required?.includes(name) ? "" : "?"}: ${shorthand(field)}`,
     );
     return `{${fields.join(", ")}}${note}`;
@@ -337,8 +367,10 @@ function shorthand(schema: JsonSchema): string {
   if (schema.type === "string")
     return `text${schema.maxLength ? ` max ${schema.maxLength}` : ""}${note}`;
   if (schema.type === "number" || schema.type === "integer") {
-    const limited = schema.minimum !== undefined && Math.abs(schema.minimum) < 1e9;
-    return `number${limited ? ` ${schema.minimum} to ${schema.maximum}` : ""}${note}`;
+    const { minimum = -1e15, maximum = 1e15 } = schema;
+    const from = minimum > -1e15 ? ` from ${minimum}` : "";
+    const to = maximum < 1e15 ? ` to ${maximum}` : "";
+    return `number${from}${to}${note}`;
   }
   return (schema.type ?? "any") + note;
 }
@@ -355,7 +387,8 @@ export function describeTemplates(): string {
     "Send {template, theme, content}. Leave out variant unless you need a certain one.",
     "Lengths are in characters. In titles and quotes, put *stars* around the one phrase to stress.",
     "cue is 1 to 6 words copied from the narration: the item appears as they are said.",
-    'ground: "none" is transparent, for use over footage.',
+    'ground: "none" lets footage show through.',
+    `icon is one of: ${ICON_NAMES.join(" ")}`,
     "",
     "TEMPLATES",
     ...templates,

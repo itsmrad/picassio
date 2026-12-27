@@ -7,7 +7,14 @@ import type { Project } from "../projects/service.ts";
 import type { Services } from "../services.ts";
 import { lookAt } from "./look.ts";
 import { ASPECTS, type Aspect, clipsToReframe, sourceRange } from "./reframe.ts";
-import { cleanVoice, clipsToClean, useCopies } from "./voice.ts";
+import {
+  CLEAN_FILE,
+  cleanFileJob,
+  cleanFileStopped,
+  cleanVoice,
+  clipsToClean,
+  useCopies,
+} from "./voice.ts";
 
 /** What an edit is given to work with. */
 export interface SmartContext {
@@ -29,6 +36,8 @@ export interface SmartEdit<Input extends z.ZodType = z.ZodType> {
   /** Something a person has to know first. Shown next to the button. */
   note?: string;
   input: Input;
+  /** The edit mostly waits for other jobs, so many can run at once. */
+  waits?: boolean;
   plan: (services: Services, context: SmartContext, input: z.output<Input>) => Promise<SmartResult>;
 }
 const edit = <Input extends z.ZodType>(value: SmartEdit<Input>) => value;
@@ -94,8 +103,9 @@ function unique<T>(items: T[], time: (item: T) => number): T[] {
 const cleanVoiceEdit = edit({
   title: "Clean voice",
   description:
-    "Removes background noise and hum from speech and evens out its loudness. Music and sound effects in the same recording are removed too. Each clip plays a cleaned copy of its file. on: false goes back to the original.",
-  note: "Removes music too.",
+    "Lowers background noise and hum in speech and evens out its loudness. Music and sound effects in the same recording are removed too. Each clip plays a cleaned copy of its file. on: false goes back to the original.",
+  note: "Removes music too. People who talk at the same time can get quieter.",
+  waits: true,
   input: z.object({
     on: z.boolean().default(true).describe("false brings the original sound back"),
     clipIds: z.array(z.string()).max(5000).optional().describe("Leave out for every voice"),
@@ -199,9 +209,14 @@ export async function startSmartEdit(
 }
 
 export function registerSmartJobs(services: Services) {
+  const { jobs } = services;
   for (const name of Object.keys(SMART_EDITS)) {
-    services.jobs.handle(jobType(name), (context) => runSmartEdit(services, name, context));
+    const { waits } = find(name);
+    jobs.handle(jobType(name), (context) => runSmartEdit(services, name, context), { waits });
   }
+  jobs.handle(CLEAN_FILE, (context) => cleanFileJob(services, context), {
+    stopped: (job) => cleanFileStopped(services, job),
+  });
 }
 
 const TRIES = 5;

@@ -33,8 +33,14 @@ jobs:
         working-directory: packages/render
       - run: npm test
       # The queue relies on real row locks, which embedded Postgres does not exercise.
-      - run: npx vitest run apps/server/test/jobs.test.ts apps/server/test/projects.test.ts apps/server/test/access.test.ts apps/server/test/runs.test.ts apps/server/test/runs-limits.test.ts --no-file-parallelism
+      - run: npx vitest run apps/server/test/jobs.test.ts apps/server/test/projects.test.ts apps/server/test/events.test.ts apps/server/test/assets.test.ts apps/server/test/ai.test.ts apps/server/test/access.test.ts apps/server/test/runs.test.ts apps/server/test/runs-limits.test.ts apps/server/test/webhooks.test.ts apps/server/test/limits.test.ts --no-file-parallelism
         env: { TEST_DATABASE_URL: "postgres://postgres:test@localhost:5432/postgres" }
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - run: scripts/test-image
   browser:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
