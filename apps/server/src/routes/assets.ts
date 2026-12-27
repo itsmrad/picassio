@@ -8,9 +8,10 @@ import { requireScope } from "../access/scope.ts";
 import { MAX_PART_BYTES } from "../assets/service.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { Services } from "../services.ts";
+import { shownAsset } from "../shown.ts";
 import type { AppEnv } from "./context.ts";
 import { sendFile } from "./send-file.ts";
-import { valid } from "./valid.ts";
+import { before, valid } from "./valid.ts";
 
 const DERIVED_TYPES = {
   proxy: null,
@@ -30,12 +31,13 @@ export const assetRoutes = ({ assets, projects, storage }: Services) =>
           projectId: z.string().optional(),
           kind: AssetKind.optional(),
           search: z.string().max(200).optional(),
+          before,
         }),
       ),
       async (c) => {
         const rows = await assets.list(c.get("userId"), c.req.valid("query"));
         // Transcripts can be long; they are read one at a time.
-        return c.json(rows.map(({ transcript, ...a }) => ({ ...a, hasTranscript: !!transcript })));
+        return c.json(rows.map(shownAsset));
       },
     )
     .post(
@@ -54,12 +56,13 @@ export const assetRoutes = ({ assets, projects, storage }: Services) =>
         const input = c.req.valid("json");
         if (input.projectId) await projects.get(input.projectId, c.get("userId"));
         const asset = await assets.startUpload(c.get("userId"), input);
-        return c.json({ asset, partBytes: MAX_PART_BYTES }, 201);
+        return c.json({ asset: shownAsset(asset), partBytes: MAX_PART_BYTES }, 201);
       },
     )
-    .get("/:id", requireScope("read", { param: "id" }), async (c) =>
-      c.json(await assets.get(c.req.param("id"), c.get("userId"))),
-    )
+    .get("/:id", requireScope("read", { param: "id" }), async (c) => {
+      const asset = await assets.get(c.req.param("id"), c.get("userId"));
+      return c.json({ ...shownAsset(asset), transcript: asset.transcript });
+    })
     .get("/:id/upload", requireScope("read", { param: "id" }), async (c) => {
       const asset = await assets.get(c.req.param("id"), c.get("userId"));
       return c.json({ received: await assets.received(asset), partBytes: MAX_PART_BYTES });
@@ -80,9 +83,10 @@ export const assetRoutes = ({ assets, projects, storage }: Services) =>
         });
       },
     )
-    .post("/:id/upload/finish", requireScope("edit", { param: "id" }), async (c) =>
-      c.json(await assets.finishUpload(await assets.get(c.req.param("id"), c.get("userId")))),
-    )
+    .post("/:id/upload/finish", requireScope("edit", { param: "id" }), async (c) => {
+      const asset = await assets.get(c.req.param("id"), c.get("userId"));
+      return c.json(shownAsset(await assets.finishUpload(asset)));
+    })
     .patch(
       "/:id",
       requireScope("edit", { param: "id" }),
@@ -95,7 +99,7 @@ export const assetRoutes = ({ assets, projects, storage }: Services) =>
       ),
       async (c) => {
         await assets.get(c.req.param("id"), c.get("userId"));
-        return c.json(await assets.update(c.req.param("id"), c.req.valid("json")));
+        return c.json(shownAsset(await assets.update(c.req.param("id"), c.req.valid("json"))));
       },
     )
     .delete("/:id", requireScope("edit", { param: "id" }), async (c) => {
@@ -105,7 +109,9 @@ export const assetRoutes = ({ assets, projects, storage }: Services) =>
     .get("/:id/download", requireScope("read", { param: "id" }), async (c) => {
       const asset = await assets.get(c.req.param("id"), c.get("userId"));
       const key = assets.fileKey(asset, "original");
-      const url = await storage.signedUrl(key, { downloadAs: asset.name });
+      // The address keeps working after a key is revoked, so programs get a short one.
+      const seconds = c.get("grant") ? 15 * 60 : undefined;
+      const url = await storage.signedUrl(key, { downloadAs: asset.name, seconds });
       return c.redirect(url ?? `/api/assets/${asset.id}/files/original?download=1`);
     })
     // Same-origin on purpose: the preview draws these on a canvas and reads their sound.

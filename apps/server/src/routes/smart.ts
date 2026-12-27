@@ -2,21 +2,26 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { requireScope } from "../access/scope.ts";
 import type { Services } from "../services.ts";
+import { shownJob } from "../shown.ts";
 import { SMART_EDITS, startSmartEdit } from "../smart/index.ts";
 import type { AppEnv } from "./context.ts";
 import { valid } from "./valid.ts";
 
 export const smartRoutes = (services: Services) =>
   new Hono<AppEnv>()
-    .get("/", requireScope("read", { query: "projectId" }), (c) =>
-      c.json(
-        Object.entries(SMART_EDITS).map(([name, { title, description, input }]) => ({
-          name,
-          title,
-          description,
-          input: z.toJSONSchema(input, { io: "input" }),
-        })),
-      ),
+    .get(
+      "/",
+      requireScope("read", { query: "projectId" }),
+      valid("query", z.object({ projectId: z.string().max(64).optional() })),
+      (c) =>
+        c.json(
+          Object.entries(SMART_EDITS).map(([name, { title, description, input }]) => ({
+            name,
+            title,
+            description,
+            input: z.toJSONSchema(input, { io: "input" }),
+          })),
+        ),
     )
     .post(
       "/:name",
@@ -33,6 +38,6 @@ export const smartRoutes = (services: Services) =>
           ownerId: c.get("userId"),
           ...c.req.valid("json"),
         });
-        return c.json(job, 202);
+        return c.json(shownJob(job), 202);
       },
     );
