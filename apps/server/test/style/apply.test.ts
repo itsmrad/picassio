@@ -144,6 +144,14 @@ describe("applying a style", () => {
     expect(midWord).toHaveLength(0);
   });
 
+  test("a take is not split more often than the style itself jumps", () => {
+    const values: StyleValues = { "pace.shotMs": 2000, "zoom.punchesPerMin": 2, "cuts.jump": 0 };
+    const { doc, notes } = planStyle(project(), values, { ...context, parts: ["shots"] });
+    const pieces = main(doc).filter((c) => c.type === "video" && c.assetId === "talk");
+    expect([2, 3]).toContain(pieces.length);
+    expect(notes.join(" ")).toContain("add more footage");
+  });
+
   test("another style starts from the whole takes again", () => {
     const once = planStyle(project(), fast, { ...context, parts: ["shots"] }).doc;
     const twice = planStyle(once, calm, { ...context, parts: ["shots"] }).doc;

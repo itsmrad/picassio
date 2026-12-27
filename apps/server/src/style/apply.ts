@@ -202,7 +202,13 @@ function setShots(edit: Edit) {
   const { style } = edit;
   const usual = style["pace.shotMs"];
   if (!usual) return;
-  const reframes = (style["zoom.punchesPerMin"] ?? 0) >= 1 || (style["cuts.jump"] ?? 0) >= 0.15;
+  // Splitting one take makes jump cuts and punch-ins, so there are no more splits than the style has
+  // of those. Its other cuts go to another shot, which takes footage that is not here.
+  const jumpsPerMin = (style["cuts.jump"] ?? 0) * (60_000 / usual);
+  const splitsPerMin = Math.max(2 * (style["zoom.punchesPerMin"] ?? 0), jumpsPerMin);
+  const reframes = splitsPerMin >= 2;
+  const allowed = 60_000 / splitsPerMin;
+  const apart = allowed < usual * 1.5 ? usual : allowed;
   const closer = clamp(style["zoom.punchScale"] ?? 1.18, 1.08, 1.5);
   const totalMs = projectDurationMs(edit.doc);
   const { words } = edit;
@@ -212,10 +218,8 @@ function setShots(edit: Edit) {
   for (const track of edit.tracks("main")) {
     for (const clip of track.clips) {
       if (clip.type !== "video" || animates(clip) || clip.durationMs < usual * 1.5) continue;
-      if (!reframes) {
-        if (clip.durationMs > usual * 3) tooLong++;
-        continue;
-      }
+      if (clip.durationMs > usual * 3 && (!reframes || apart > usual)) tooLong++;
+      if (!reframes) continue;
       const inside = (t: number) => t > clip.startMs + 300 && t < clipEnd(clip) - 300;
       const gaps = words.slice(1).flatMap((word, i) => {
         const before = words[i]!;
@@ -226,7 +230,7 @@ function setShots(edit: Edit) {
       const times: number[] = [];
       let from = clip.startMs;
       for (let n = 0; n < 1000; n++) {
-        const length = usual * paceAt(style, from / totalMs) * vary(style, n);
+        const length = apart * paceAt(style, from / totalMs) * vary(style, n);
         const ideal = from + length;
         if (ideal > clipEnd(clip) - Math.max(300, length * 0.5)) break;
         const score = (p: (typeof places)[number]) => Math.abs(p.atMs - ideal) / length - p.bonus;
@@ -392,7 +396,7 @@ function setCaptions(edit: Edit) {
     if (!track) return;
     if (!track.hidden) hide(edit, track, true);
     // Hidden captions still tell the renderer when to lower the music.
-    if (!track.clips.length && edit.words.length) {
+    if (!track.clips.length && edit.words.length && (style["music.duckDb"] ?? 0) >= 1) {
       const clips = captionCues(edit.words, 5);
       edit.do({ type: "captions.set", trackId: track.id, clips });
     }

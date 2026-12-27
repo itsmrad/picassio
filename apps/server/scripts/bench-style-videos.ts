@@ -3,6 +3,7 @@
  * every reference. A result should be closest to its own reference.
  *   node scripts/bench-style-videos.ts <folder> [reference ...]   edits and measures
  *   node scripts/bench-style-videos.ts <folder> table             prints all results
+ * With LIVE_AI=1 a model also looks at each reference, as in the app, for about a cent each.
  * The folder holds `references/*.mp4`, and `footage/` with talk.mp4, talk.srt, other.mp4, song.mp4.
  */
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -11,6 +12,8 @@ import { emptyProject, type TranscriptWord } from "@picassio/core";
 import { analyse } from "../src/style/analyse.ts";
 import { distance } from "../src/style/distance.ts";
 import type { StyleValues } from "../src/style/fields.ts";
+import { type Look, readLook } from "../src/style/measure/look.ts";
+import { testServer } from "../test/helpers.ts";
 import { type Footage, ffmpeg, prove, put, valuesOf } from "../test/style/proof.ts";
 
 const [dir = "bench-style", ...asked] = process.argv.slice(2);
@@ -28,11 +31,29 @@ interface Result {
   notes: string[];
 }
 
+const server = process.env.LIVE_AI === "1" ? await testServer() : null;
+if (server) server.services.config.ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY;
+
 if (asked[0] === "table") table();
 else for (const name of asked.length ? asked : names) await bench(name);
+await server?.close();
+
+/** What a model sees in the pictures of one video, and what that cost. */
+async function look(
+  sheet: Buffer,
+  about: { times: number[]; durationMs: number; transcript: string | null },
+): Promise<Look> {
+  const { services, signUp } = server!;
+  const { userId: ownerId } = await signUp(`bench${Date.now()}`);
+  const context = { ownerId, purpose: "style", runId: ownerId, runLimitUsd: 0.1 };
+  const seen = await readLook(services.ai, context, sheet, about);
+  console.error(`The look cost $${(await services.spending.runTotal(ownerId)).toFixed(4)}`);
+  return seen;
+}
 
 async function bench(name: string) {
-  const analysis = await analyse(join(dir, "references", `${name}.mp4`), { ffmpeg });
+  const video = join(dir, "references", `${name}.mp4`);
+  const analysis = await analyse(video, { ffmpeg, ...(server && { look }) });
   const style = valuesOf(analysis);
   const tall = analysis.height > analysis.width;
   const canvas = { ...(tall ? { width: 1080, height: 1920 } : { width: 1920, height: 1080 }) };
