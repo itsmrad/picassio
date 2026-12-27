@@ -105,14 +105,14 @@ function Share({ assetId }: { assetId: string }) {
     queryKey,
     queryFn: () => read(api.shares.$get({ query: { assetId } })),
   });
-  const write = async (url: string | Promise<string>) =>
-    navigator.clipboard.write([new ClipboardItem({ "text/plain": url })]);
-  const report = (writing: Promise<void>) =>
-    writing.then(
-      () => toast("Link copied. Anyone who has it can watch."),
-      () =>
-        toast("The link could not be copied. Select it and copy it yourself.", { kind: "error" }),
-    );
+  const copy = async (url: string) => {
+    try {
+      await navigator.clipboard.writeText(url);
+      toast("Link copied. Anyone who has it can watch.");
+    } catch {
+      toast("The link could not be copied. Select it and copy it yourself.", { kind: "error" });
+    }
+  };
   if (isPending) return null;
   if (!share)
     return (
@@ -121,12 +121,9 @@ function Share({ assetId }: { assetId: string }) {
         className="self-start"
         onClick={() =>
           attempt(async () => {
-            const making = read(api.shares.$post({ json: { assetId, title } }));
-            // Safari copies only during the click, so the copy starts now and waits for the link.
-            const writing = write(making.then((made) => made.url));
-            writing.catch(() => {});
-            queries.setQueryData(queryKey, await making);
-            await report(writing);
+            const made = await read(api.shares.$post({ json: { assetId, title } }));
+            queries.setQueryData(queryKey, made);
+            await copy(made.url);
           })
         }
       >
@@ -142,7 +139,7 @@ function Share({ assetId }: { assetId: string }) {
         value={share.url}
         onFocus={(event) => event.target.select()}
       />
-      <Button onClick={() => report(write(share.url))}>Copy</Button>
+      <Button onClick={() => copy(share.url)}>Copy</Button>
       <Button
         look="quiet"
         onClick={() =>

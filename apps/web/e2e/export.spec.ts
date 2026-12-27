@@ -10,9 +10,11 @@ test("a video is exported, survives a reload, and can be downloaded and shared",
   browserName,
 }) => {
   test.setTimeout(120_000);
-  // The others have no such permission, and ask the person at every read.
+  // The others have no such permissions, and ask the person at every read.
   const canReadClipboard = browserName === "chromium";
-  if (canReadClipboard) await page.context().grantPermissions(["clipboard-read"]);
+  if (canReadClipboard) {
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  }
   const dialog = page.getByRole("dialog", { name: "Export" });
   const open = () => page.getByRole("button", { name: "Export", exact: true }).click();
   const start = dialog.getByRole("button", { name: "Export", exact: true });
