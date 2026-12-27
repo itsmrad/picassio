@@ -76,12 +76,13 @@ export async function createServices(
     assets,
     config,
     database,
+    ffmpeg,
     jobs,
     projects,
     spending,
     storage,
   });
-  const speech = new Speech({ ai, assets, config, database, generate, jobs, spending, storage });
+  const speech = new Speech({ ai, assets, database, ffmpeg, generate, jobs, spending, storage });
   const runs = new Runs({ database, events, jobs, spending, log });
   const webhooks = new Webhooks(database, events, log, jobs, runs, config);
   const parts = {
