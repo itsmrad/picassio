@@ -1,11 +1,12 @@
-import { projectDurationMs } from "@picassio/core";
+import { type ProjectDoc, projectDurationMs } from "@picassio/core";
+import { ChevronDown } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { playback } from "../editor/playback.ts";
 import { useEditor, useEditorStore } from "../editor/store.ts";
 import { ContextMenu } from "../ui/context-menu.tsx";
 import { useShortcut } from "../ui/shortcuts.ts";
 import { clipMenu } from "./clip-menu.ts";
-import { cancelDrag, startDrag } from "./drag.ts";
+import { cancelDrag, rowTops, startDrag } from "./drag.ts";
 import { useDrop } from "./drop.ts";
 import { TrackHeader } from "./header.tsx";
 import { endKeyMode, gridKey, shortcuts } from "./keys.ts";
@@ -115,7 +116,7 @@ export function Timeline() {
           onContextMenu={onContextMenu}
           onScroll={(e) => {
             const { scrollLeft } = e.currentTarget;
-            view.setState({ scrollLeft, moreBelow: hasMoreBelow(e.currentTarget) });
+            view.setState({ scrollLeft, moreBelow: countBelow(e.currentTarget, doc) });
           }}
           {...drop}
         >
@@ -222,7 +223,7 @@ export function Timeline() {
           )}
         </div>
       </ContextMenu>
-      <MoreBelow />
+      <MoreBelow scroller={scroller} />
       <Hint />
       <p aria-live="polite" className="sr-only">
         {said}
@@ -244,34 +245,41 @@ function skipOnce(grid: HTMLElement) {
   });
 }
 
-const hasMoreBelow = (element: HTMLElement) =>
-  element.scrollTop + element.clientHeight < element.scrollHeight - ROW_GAP_PX;
+const countBelow = (element: HTMLElement, doc: ProjectDoc) => {
+  const end = element.scrollTop + element.clientHeight - TOP_PX;
+  return rowTops(doc).filter((row) => (row.top + row.bottom) / 2 > end).length;
+};
 
-function MoreBelow() {
-  const more = useView((s) => s.moreBelow);
-  if (!more) return null;
+function MoreBelow({ scroller }: { scroller: React.RefObject<HTMLDivElement | null> }) {
+  const count = useView((s) => s.moreBelow);
+  if (!count) return null;
   return (
-    <div
-      data-testid="more-below"
-      className="pointer-events-none absolute inset-x-0 bottom-0 z-40 h-6 bg-gradient-to-t from-black/45 to-transparent"
-    />
+    <button
+      type="button"
+      className="-translate-x-1/2 absolute bottom-2 left-1/2 z-40 flex h-6 items-center gap-1 rounded-control bg-bg-3 px-2 text-sm text-text-1 shadow-black/40 shadow-lg"
+      onClick={() => scroller.current?.scrollTo({ top: scroller.current.scrollHeight })}
+    >
+      {count} more {count === 1 ? "track" : "tracks"}
+      <ChevronDown aria-hidden className="size-3" />
+    </button>
   );
 }
 
 /** The width of the lanes follows the panel. */
 function useSize(scroller: React.RefObject<HTMLDivElement | null>, rows: number) {
+  const editor = useEditorStore();
   useLayoutEffect(() => {
     const element = scroller.current!;
     const measure = () =>
       view.setState({
         width: Math.max(100, element.clientWidth - HEADER_PX),
-        moreBelow: hasMoreBelow(element),
+        moreBelow: countBelow(element, editor.getState().doc),
       });
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [scroller, rows]);
+  }, [editor, scroller, rows]);
 }
 
 function useZoomAndScroll(scroller: React.RefObject<HTMLDivElement | null>) {

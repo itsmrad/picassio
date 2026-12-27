@@ -6,8 +6,8 @@ import { subscribeWithSelector } from "zustand/middleware";
 export interface ViewState {
   pxPerMs: number;
   scrollLeft: number;
-  /** Tracks continue below the visible part. */
-  moreBelow: boolean;
+  /** How many tracks are out of sight below. */
+  moreBelow: number;
   /** Width of the visible part of the lanes. */
   width: number;
   snapping: boolean;
@@ -33,7 +33,7 @@ export const view = createStore<ViewState>()(
     (): ViewState => ({
       pxPerMs: 0.05,
       scrollLeft: 0,
-      moreBelow: false,
+      moreBelow: 0,
       width: 1000,
       snapping: true,
       closeGaps: true,

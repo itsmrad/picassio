@@ -360,9 +360,7 @@ test("menu: to the playhead, and fades on a mixed selection", async ({ project }
     .toHaveLength(3);
 });
 
-test("a shadow shows that more tracks follow below, until the last one is in view", async ({
-  project,
-}) => {
+test("says how many tracks are out of sight below, and goes there", async ({ project }) => {
   const { page, open } = project;
   await open([
     ...three(project),
@@ -373,9 +371,25 @@ test("a shadow shows that more tracks follow below, until the last one is in vie
       }),
     ),
   ]);
-  await expect(page.getByTestId("more-below")).toBeVisible();
-  await page.getByText("Effects 6").scrollIntoViewIfNeeded();
-  await page.mouse.move(700, 700);
-  await page.mouse.wheel(0, 2000);
-  await expect(page.getByTestId("more-below")).toHaveCount(0);
+  const last = page.getByRole("button", { name: "Effects 6", exact: true });
+  await expect(last).not.toBeInViewport();
+  const more = page.getByRole("button", { name: /^\d more tracks?$/ });
+  await more.click();
+  await expect(last).toBeInViewport();
+  await expect(more).toHaveCount(0);
+});
+
+test("the ruler and the waveforms follow the theme", async ({ project }) => {
+  const { page, open } = project;
+  await open(three(project));
+  const drawn = () =>
+    page
+      .getByRole("slider", { name: "Playhead" })
+      .locator("canvas")
+      .evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL());
+  const dark = await drawn();
+  await page.getByRole("button", { name: "View options" }).click();
+  await page.getByRole("menuitem", { name: "Theme" }).click();
+  await page.getByRole("menuitemcheckbox", { name: "Light" }).click();
+  await expect.poll(drawn).not.toBe(dark);
 });
