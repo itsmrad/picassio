@@ -136,6 +136,8 @@ test("two tabs keep each other's waiting messages, and send each once", async ({
 });
 
 test("a message is sent once when the reply to it is lost", async ({ page }) => {
+  await say(page, "Answer briefly");
+  await expect(turn(page, "done")).toHaveCount(1);
   let lost = 0;
   await page.route(SEND, async (route) => {
     await route.fetch();
@@ -144,12 +146,12 @@ test("a message is sent once when the reply to it is lost", async ({ page }) => 
   });
   await say(page, "Remove the first two seconds");
   // The chat shows it, so it is no longer in the box.
-  await expect(turn(page, "done")).toHaveCount(1);
+  await expect(turn(page, "done")).toHaveCount(2);
   await expect(message(page)).toHaveValue("");
   expect(lost).toBe(1);
   await page.unroute(SEND);
   await message(page).press("Enter");
-  expect(await asked(page)).toEqual(["Remove the first two seconds"]);
+  expect(await asked(page)).toEqual(["Answer briefly", "Remove the first two seconds"]);
   expect(await seconds(page)).toBe(22);
 });
 
@@ -187,7 +189,7 @@ test("sending again stops when the edits cannot be undone or the message is refu
   const inTheWay = { code: "undo_blocked", message: "Later edits are in the way." };
   await page.route(undo, (route) => route.fulfill({ status: 409, json: { error: inTheWay } }));
   await again.click();
-  await expect(page.getByText("Later edits are in the way.")).toBeVisible();
+  await expect(page.getByText("Later edits are in the way.", { exact: true })).toBeVisible();
   await expect(field).toHaveValue("Please polish the opening");
   expect(await asked(page)).toHaveLength(1);
   await page.unroute(undo);
