@@ -21,6 +21,7 @@ import { liveRoutes } from "./routes/live.ts";
 import { projectRoutes } from "./routes/projects.ts";
 import { runRoutes } from "./routes/runs.ts";
 import { shareRoutes } from "./routes/shares.ts";
+import { soundRoutes } from "./routes/sounds.ts";
 import { webhookRoutes } from "./routes/webhooks.ts";
 import type { Services } from "./services.ts";
 import { sharePages } from "./share/pages.ts";
@@ -148,6 +149,7 @@ export function createApp(services: Services) {
     .use((c, next) => (isUpload(c) ? partBody : jsonBody)(c, next))
     .route("/projects", projectRoutes(services))
     .route("/assets", assetRoutes(services))
+    .route("/sounds", soundRoutes(services))
     .route("/events", eventRoutes(services))
     .route("/live", liveRoutes(services))
     .route("/runs", runRoutes(services))
