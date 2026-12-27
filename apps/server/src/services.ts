@@ -1,6 +1,8 @@
 import { join } from "node:path";
 import type { Logger } from "pino";
 import { Access } from "./access/service.ts";
+import { Chats, TURN_JOB } from "./agent/chats.ts";
+import { runTurn } from "./agent/turn.ts";
 import { Ai } from "./ai/ai.ts";
 import { Spending } from "./ai/spending.ts";
 import { Assets } from "./assets/service.ts";
@@ -13,6 +15,8 @@ import { Jobs } from "./jobs/queue.ts";
 import { createLog } from "./log.ts";
 import { Ffmpeg } from "./media/ffmpeg.ts";
 import { Projects } from "./projects/service.ts";
+import { Models } from "./smart/models.ts";
+import { SmartThread } from "./smart/thread.ts";
 import { Speech } from "./speech/service.ts";
 import { openStorage, type Storage } from "./storage.ts";
 import { Runs } from "./studio/runs.ts";
@@ -29,6 +33,8 @@ export interface Services {
   projects: Projects;
   assets: Assets;
   ffmpeg: Ffmpeg;
+  models: Models;
+  smartThread: SmartThread;
   auth: Auth;
   access: Access;
   webhooks: Webhooks;
@@ -36,6 +42,7 @@ export interface Services {
   ai: Ai;
   generate: Generate;
   speech: Speech;
+  chats: Chats;
   runs: Runs;
 }
 
@@ -58,6 +65,8 @@ export async function createServices(
   const projects = new Projects(database, events);
   const assets = new Assets({ database, events, jobs, storage, config });
   const ffmpeg = new Ffmpeg(config);
+  const models = new Models(config);
+  const smartThread = new SmartThread(config);
   const spending = new Spending(database, config);
   const ai = new Ai(config, spending);
   const access = new Access(database, events, projects);
@@ -66,7 +75,7 @@ export async function createServices(
   const speech = new Speech({ ai, assets, config, generate, jobs, spending, storage });
   const runs = new Runs({ database, events, jobs, spending, log });
   const webhooks = new Webhooks(database, events, log, jobs, runs, config);
-  return {
+  const parts = {
     config,
     log,
     database,
@@ -76,6 +85,8 @@ export async function createServices(
     projects,
     assets,
     ffmpeg,
+    models,
+    smartThread,
     auth,
     access,
     webhooks,
@@ -85,4 +96,7 @@ export async function createServices(
     speech,
     runs,
   };
+  const services: Services = { ...parts, chats: new Chats(parts) };
+  jobs.handle(TURN_JOB, (context) => runTurn(services, context));
+  return services;
 }

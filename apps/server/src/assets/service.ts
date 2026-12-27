@@ -15,6 +15,7 @@ import type { Events } from "../events.ts";
 import type { Jobs } from "../jobs/queue.ts";
 import { KEEP_REMOVED_DAYS, keptSince } from "../keep.ts";
 import { shownAsset } from "../shown.ts";
+import { lookKeys } from "../smart/stored.ts";
 import type { Storage } from "../storage.ts";
 
 export type Asset = typeof assets.$inferSelect;
@@ -98,7 +99,7 @@ export class Assets {
           filter.projectId ? eq(assets.projectId, filter.projectId) : undefined,
           filter.kind ? eq(assets.kind, filter.kind) : undefined,
           pattern ? ilike(assets.name, pattern) : undefined,
-          olderThan(assets, ownerId, filter.before),
+          await olderThan(this.db, assets, ownerId, filter.before),
         ),
       )
       .orderBy(desc(assets.createdAt), desc(assets.id))
@@ -134,6 +135,18 @@ export class Assets {
     return row!.total;
   }
 
+  /** Refuses a file that would go over the person's storage limit. */
+  async checkRoom(ownerId: string, sizeBytes: number, tx: Db | Tx = this.db) {
+    const allowed = this.config.STORAGE_LIMIT_GB * 1024 ** 3;
+    if (allowed && (await this.usedBytes(ownerId, tx)) + sizeBytes > allowed) {
+      throw new AppError(
+        413,
+        "storage_full",
+        `This file does not fit in your ${this.config.STORAGE_LIMIT_GB} GB. Remove media you do not need. Its space is free again after ${KEEP_REMOVED_DAYS} days.`,
+      );
+    }
+  }
+
   uploadPath = (assetId: string) => join(this.config.DATA_DIR, "uploads", assetId);
 
   async startUpload(
@@ -153,16 +166,9 @@ export class Assets {
       throw new AppError(413, "too_large", `Files can be up to ${limit} GB.`);
     }
     await mkdir(join(this.config.DATA_DIR, "uploads"), { recursive: true });
-    const allowed = this.config.STORAGE_LIMIT_GB * 1024 ** 3;
     return this.db.transaction(async (tx) => {
       await lockOwner(tx, ownerId);
-      if (allowed && (await this.usedBytes(ownerId, tx)) + input.sizeBytes > allowed) {
-        throw new AppError(
-          413,
-          "storage_full",
-          `This file does not fit in your ${this.config.STORAGE_LIMIT_GB} GB. Remove media you do not need. Its space is free again after ${KEEP_REMOVED_DAYS} days.`,
-        );
-      }
+      await this.checkRoom(ownerId, input.sizeBytes, tx);
       return this.create({ ...input, ownerId, kind, status: "uploading", source: "upload" }, tx);
     });
   }
@@ -351,11 +357,11 @@ export class Assets {
       .from(assets)
       .where(and(lt(assets.deletedAt, keptSince(now)), not(used)));
     const problems: unknown[] = [];
-    for (const { id, files } of old) {
+    for (const { id, files, durationMs } of old) {
       try {
         // Files first: while the row is there, they still count and the next round tries again.
         await rm(this.uploadPath(id), { force: true });
-        await this.storage.remove(Object.values(files));
+        await this.storage.remove([...Object.values(files), ...lookKeys({ id, durationMs })]);
         await this.db.delete(assets).where(eq(assets.id, id));
       } catch (error) {
         problems.push(error);

@@ -4,6 +4,7 @@ import { Redirect, Route, Switch } from "wouter";
 import { useUnsaved } from "./editor/unsaved.ts";
 import { auth } from "./lib/api.ts";
 import { createQueries } from "./lib/queries.ts";
+import { BinPage } from "./pages/bin.tsx";
 import { ProjectsPage } from "./pages/projects.tsx";
 import { SignInAgain, SignInPage } from "./pages/sign-in.tsx";
 import { Boundary } from "./ui/boundary.tsx";
@@ -15,13 +16,19 @@ import { TooltipProvider } from "./ui/tooltip.tsx";
 
 const loadEditor = () => import("./pages/editor.tsx");
 const EditorPage = lazy(loadEditor);
+const SettingsPage = lazy(async () => ({
+  default: (await import("./pages/settings.tsx")).SettingsPage,
+}));
 
 export function App() {
+  const [queries] = useState(createQueries);
   return (
     <TooltipProvider>
       <Boundary>
         <Suspense>
-          <Pages />
+          <QueryClientProvider client={queries}>
+            <Pages />
+          </QueryClientProvider>
         </Suspense>
       </Boundary>
       <Shortcuts />
@@ -74,6 +81,10 @@ function SignedIn() {
     <QueryClientProvider client={queries}>
       <Switch>
         <Route path="/" component={ProjectsPage} />
+        <Route path="/bin" component={BinPage} />
+        <Route path="/settings/:section?">
+          {({ section }) => <SettingsPage section={section} />}
+        </Route>
         <Route path="/project/:id">{({ id }) => <EditorPage key={id} projectId={id} />}</Route>
         <Route>
           <Redirect to="/" replace />

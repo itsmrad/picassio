@@ -1,4 +1,7 @@
-import { type ClipOf, findClip, type ProjectDoc } from "@picassio/core";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { gunzipSync } from "node:zlib";
+import { applyEffects, type ClipOf, emptyProject, findClip, type ProjectDoc } from "@picassio/core";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { projects } from "../src/db/schema.ts";
@@ -19,6 +22,20 @@ const text = (id: string, startMs: number, value = "Hello") => ({
 });
 const commit = (id: string, ops: unknown[], label = "Edit") =>
   ana("POST", `/api/projects/${id}/commits`, { ops, label });
+const known = new Map<string, ProjectDoc>();
+const open = async (id: string) => (await ana("GET", `/api/projects/${id}`)).body;
+/** The project after an edit. Use it for every edit in a test. What the answer says has changed must lead to the same document. */
+const after = async (id: string, answer: ReturnType<typeof ana>) => {
+  const before = known.get(id) ?? emptyProject();
+  const { status, body } = await answer;
+  expect(status).toBe(200);
+  expect(Object.keys(body)).not.toContain("doc");
+  const { doc, revision } = await open(id);
+  expect(body.revision).toBe(revision);
+  expect(applyEffects(before, body.effects)).toEqual(doc);
+  known.set(id, doc);
+  return { doc };
+};
 const newProject = async () =>
   (await ana("POST", "/api/projects", { name: "Trip" })).body.id as string;
 const clipIds = (body: { doc: { tracks: { clips: { id: string }[] }[] } }) =>
@@ -50,13 +67,13 @@ test("refuses requests from another site", async () => {
 
 test("edits, undoes, and redoes", async () => {
   const id = await newProject();
-  expect(clipIds((await commit(id, [text("clp_a", 0)])).body)).toEqual(["clp_a"]);
-  expect(clipIds((await commit(id, [text("clp_b", 2000)])).body)).toEqual(["clp_a", "clp_b"]);
-  expect(clipIds((await ana("POST", `/api/projects/${id}/undo`, {})).body)).toEqual(["clp_a"]);
-  expect(clipIds((await ana("POST", `/api/projects/${id}/undo`, {})).body)).toEqual([]);
+  expect(clipIds(await after(id, commit(id, [text("clp_a", 0)])))).toEqual(["clp_a"]);
+  expect(clipIds(await after(id, commit(id, [text("clp_b", 2000)])))).toEqual(["clp_a", "clp_b"]);
+  expect(clipIds(await after(id, ana("POST", `/api/projects/${id}/undo`, {})))).toEqual(["clp_a"]);
+  expect(clipIds(await after(id, ana("POST", `/api/projects/${id}/undo`, {})))).toEqual([]);
   expect((await ana("POST", `/api/projects/${id}/undo`, {})).status).toBe(409);
-  expect(clipIds((await ana("POST", `/api/projects/${id}/redo`, {})).body)).toEqual(["clp_a"]);
-  expect(clipIds((await ana("POST", `/api/projects/${id}/redo`, {})).body)).toEqual([
+  expect(clipIds(await after(id, ana("POST", `/api/projects/${id}/redo`, {})))).toEqual(["clp_a"]);
+  expect(clipIds(await after(id, ana("POST", `/api/projects/${id}/redo`, {})))).toEqual([
     "clp_a",
     "clp_b",
   ]);
@@ -94,8 +111,8 @@ test("undoing an agent's turn keeps edits made by hand after it", async () => {
   await agent([text("clp_a", 0)]);
   await agent([text("clp_b", 2000)]);
   await commit(id, [text("clp_mine", 4000)]);
-  const undone = await ana("POST", `/api/projects/${id}/undo`, { groupId: "run_1" });
-  expect(clipIds(undone.body)).toEqual(["clp_mine"]);
+  await ana("POST", `/api/projects/${id}/undo`, { groupId: "run_1" });
+  expect(clipIds(await open(id))).toEqual(["clp_mine"]);
 });
 
 test("passes over an agent's turn that later edits are in the way of", async () => {
@@ -125,10 +142,13 @@ test("passes over an agent's turn that later edits are in the way of", async () 
     },
   ]);
   // The edit by hand goes first, and then nothing is in the way of the agent's turn.
-  expect(clipIds((await undo({ skip: true })).body)).toEqual(["clp_b", "clp_old"]);
-  expect(clipIds((await undo({ skip: true })).body)).toEqual(["clp_a", "clp_old"]);
   await undo({ skip: true });
-  expect(clipIds((await undo({ skip: true })).body)).toEqual([]);
+  expect(clipIds(await open(id))).toEqual(["clp_b", "clp_old"]);
+  await undo({ skip: true });
+  expect(clipIds(await open(id))).toEqual(["clp_a", "clp_old"]);
+  await undo({ skip: true });
+  await undo({ skip: true });
+  expect(clipIds(await open(id))).toEqual([]);
   expect((await undo({ skip: true })).body.error.code).toBe("nothing_to_undo");
 });
 
@@ -156,6 +176,33 @@ test("an agent cannot overwrite a newer edit by hand, but can change other thing
   await expect(agent([change("clp_b", "By agent")])).resolves.toMatchObject({ revision: 3 });
 });
 
+test("an agent's edit is refused when clips have moved, come, or gone since it looked", async () => {
+  const byHand: [string, unknown][] = [
+    [
+      "moved",
+      { type: "clip.move", moves: [{ clipId: "clp_a", trackId: "trk_overlay", startMs: 500 }] },
+    ],
+    ["shortened", { type: "clip.trim", clipId: "clp_a", edge: "end", toMs: 500 }],
+    ["added", text("clp_c", 4000)],
+    ["removed", { type: "clip.remove", clipIds: ["clp_b"] }],
+    ["cut", { type: "range.delete", startMs: 0, endMs: 500 }],
+  ];
+  for (const [what, op] of byHand) {
+    const id = await newProject();
+    await commit(id, [text("clp_a", 0), text("clp_b", 2000)]);
+    expect([what, (await commit(id, [op])).status]).toEqual([what, 200]);
+    const title = server.services.projects.commit({
+      projectId: id,
+      ownerId: ana.userId,
+      ops: [text("clp_new", 8000)] as never,
+      label: "Add a title",
+      author: "agent",
+      baseRevision: 1,
+    });
+    await expect(title, what).rejects.toMatchObject({ code: "changed_meanwhile" });
+  }
+});
+
 test("edits sent at the same time all land, each with its own revision", async () => {
   const id = await newProject();
   const results = await Promise.all(
@@ -179,8 +226,8 @@ test("an edit sent again after its answer got lost is saved once", async () => {
   const answers = [await cut(), ...(await Promise.all([cut(), cut()]))];
   for (const { status, body } of answers) {
     expect([status, body.revision]).toEqual([200, 2]);
-    expect(body.doc.tracks[1].clips[1].startMs).toBe(4000);
   }
+  expect((await open(id)).doc.tracks[1].clips[1].startMs).toBe(4000);
 });
 
 test("refuses an empty id for an edit, however often it is sent", async () => {
@@ -194,9 +241,9 @@ test("refuses an empty id for an edit, however often it is sent", async () => {
 test("saves text with characters that the database cannot store", async () => {
   const id = await newProject();
   const halfEmoji = "Hi 😀".slice(0, 4);
-  const { status, body } = await commit(id, [text("clp_a", 0, `${halfEmoji}\0 😀`)], halfEmoji);
+  const { status } = await commit(id, [text("clp_a", 0, `${halfEmoji}\0 😀`)], halfEmoji);
   expect(status).toBe(200);
-  expect(body.doc.tracks[1].clips[0].text).toBe("Hi \ufffd\ufffd 😀");
+  expect((await open(id)).doc.tracks[1].clips[0].text).toBe("Hi \ufffd\ufffd 😀");
 });
 
 test("saves an edit whose names have characters that the database cannot store", async () => {
@@ -210,21 +257,21 @@ test("saves an edit whose names have characters that the database cannot store",
       clientId: "tab\0",
       commitId: "cut\0",
     });
-  const { status, body } = await send();
+  const { status } = await send();
   expect(status).toBe(200);
-  expect(body.doc.tracks[1].clips[0].graphic.data).toEqual({ "a\ufffdb": "x\ufffd" });
+  expect((await open(id)).doc.tracks[1].clips[0].graphic.data).toEqual({ "a\ufffdb": "x\ufffd" });
   // The same edit again is still known.
   expect((await send()).body.revision).toBe(1);
 });
 
 test("restores a saved version, and that can be undone", async () => {
   const id = await newProject();
-  await commit(id, [text("clp_a", 0)]);
+  await after(id, commit(id, [text("clp_a", 0)]));
   const version = (await ana("POST", `/api/projects/${id}/versions`, { name: "First cut" })).body;
-  await commit(id, [{ type: "clip.remove", clipIds: ["clp_a"] }, text("clp_b", 0)]);
-  const restored = await ana("POST", `/api/projects/${id}/versions/${version.id}/restore`, {});
-  expect(clipIds(restored.body)).toEqual(["clp_a"]);
-  expect(clipIds((await ana("POST", `/api/projects/${id}/undo`, {})).body)).toEqual(["clp_b"]);
+  await after(id, commit(id, [{ type: "clip.remove", clipIds: ["clp_a"] }, text("clp_b", 0)]));
+  const restored = ana("POST", `/api/projects/${id}/versions/${version.id}/restore`, {});
+  expect(clipIds(await after(id, restored))).toEqual(["clp_a"]);
+  expect(clipIds(await after(id, ana("POST", `/api/projects/${id}/undo`, {})))).toEqual(["clp_b"]);
 });
 
 test("removes, restores, and duplicates projects", async () => {
@@ -239,6 +286,42 @@ test("removes, restores, and duplicates projects", async () => {
   ).toContain(id);
   await ana("POST", `/api/projects/${id}/restore`);
   expect((await ana("GET", `/api/projects/${id}`)).status).toBe(200);
+});
+
+test("the list shows the first picture of each project", async () => {
+  const id = await newProject();
+  const cover = async () =>
+    (await ana("GET", "/api/projects")).body.find((p: { id: string }) => p.id === id).coverAssetId;
+  const picture = (name: string, startMs: number) => [
+    {
+      type: "asset.add",
+      asset: {
+        id: name,
+        kind: "image",
+        name,
+        durationMs: null,
+        width: 10,
+        height: 10,
+        hasAudio: false,
+      },
+    },
+    {
+      type: "clip.add",
+      trackId: "trk_overlay",
+      clip: { id: `clp_${name}`, type: "image", assetId: name, startMs, durationMs: 1000 },
+    },
+  ];
+  await commit(id, [text("clp_title", 0)]);
+  expect(await cover()).toBeNull();
+  await commit(id, picture("ast_late", 5000));
+  await commit(id, picture("ast_early", 2000));
+  expect(await cover()).toBe("ast_early");
+  await commit(id, [{ type: "clip.remove", clipIds: ["clp_ast_early"] }]);
+  expect(await cover()).toBe("ast_late");
+});
+
+test("says what the server offers before signing in", async () => {
+  expect((await server.anonymous("GET", "/api/setup")).body).toEqual({ google: false });
 });
 
 test("a project saved before a setting existed opens with its default, and can change it", async () => {
@@ -258,5 +341,49 @@ test("a project saved before a setting existed opens with its default, and can c
   const patch = { transform: { flipX: true } };
   const edited = await commit(id, [{ type: "clip.update", clipId: "clp_a", patch }]);
   expect(edited.status).toBe(200);
-  expect(transform(edited.body)).toMatchObject({ flipX: true, backdrop: "none" });
+  expect(transform(await open(id))).toMatchObject({ flipX: true, backdrop: "none" });
+});
+
+test("answers are compressed for whoever asks, except events and media", async () => {
+  const id = await newProject();
+  await commit(
+    id,
+    Array.from({ length: 50 }, (_, i) => text(`clp_${i}`, i * 2000)),
+  );
+  const get = (path: string, encoding = "gzip, deflate, br") =>
+    server.app.request(path, { headers: { cookie: ana.cookie, "accept-encoding": encoding } });
+  const small = await get(`/api/projects/${id}`);
+  expect(small.headers.get("content-encoding")).toBe("gzip");
+  expect(small.headers.get("vary")).toContain("Accept-Encoding");
+  const packed = await small.arrayBuffer();
+  const plain = await (await get(`/api/projects/${id}`, "identity")).text();
+  expect(packed.byteLength).toBeLessThan(plain.length / 10);
+  expect(gunzipSync(packed).toString()).toBe(plain);
+
+  const events = await get(`/api/events?projectId=${id}`);
+  expect(events.headers.get("content-encoding")).toBeNull();
+  await events.body!.cancel();
+  const { asset } = (
+    await ana("POST", "/api/assets", { name: "a.mp4", mime: "video/mp4", sizeBytes: 3000 })
+  ).body;
+  const { storage, assets } = server.services;
+  const path = join(server.services.config.DATA_DIR, "a.mp4");
+  writeFileSync(path, "a".repeat(3000));
+  await storage.putFile("a.mp4", path, "video/mp4");
+  await assets.update(asset.id, { status: "ready", files: { original: "a.mp4" } });
+  const file = await get(`/api/assets/${asset.id}/files/original`);
+  expect([file.status, file.headers.get("content-encoding")]).toEqual([200, null]);
+});
+
+test("a page that saw no event yet still gets the first one after a reconnect", async () => {
+  const eva = await server.signUp("eva");
+  const { id } = (await eva("POST", "/api/projects", { name: "Lost" })).body;
+  await eva("PATCH", `/api/projects/${id}`, { name: "Found" });
+  const stream = await server.app.request(`/api/events?projectId=${id}`, {
+    headers: { cookie: eva.cookie, "last-event-id": "0" },
+  });
+  const reader = stream.body!.getReader();
+  const { value } = await reader.read();
+  await reader.cancel();
+  expect(new TextDecoder().decode(value)).toContain("event: project.renamed");
 });

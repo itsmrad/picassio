@@ -88,6 +88,7 @@ export const roleRanges = (doc: ProjectDoc, role: Track["role"]) =>
       .flatMap((t) => t.clips.map((c) => [c.startMs, clipEnd(c)] as const)),
   );
 
+/** Sorted ranges without overlaps. Empty ones are left out. */
 export function mergeRanges(ranges: ReadonlyArray<readonly [number, number]>) {
   const merged: Array<[number, number]> = [];
   for (const [start, end] of ranges.filter(([a, b]) => b > a).sort((a, b) => a[0] - b[0])) {
