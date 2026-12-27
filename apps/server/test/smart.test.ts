@@ -100,3 +100,29 @@ it("refuses other people's projects, unknown edits, and wrong options", async ()
   expect((await ask(ana, "constructor")).status).toBe(404);
   expect((await ask(ana, "reframe", { aspect: "7:3" })).status).toBe(400);
 });
+
+it("lets an API key edit only its own project, and cancel what it started", async () => {
+  const make = async (name: string) => (await ana("POST", "/api/projects", { name })).body.id;
+  const [mine, other] = [await make("Mine"), await make("Other")];
+  const withKey = async (scope: string) => {
+    const input = { name: scope, scopes: [scope], projectId: mine };
+    const { key } = (await ana("POST", "/api/api-keys", input)).body;
+    return async (path: string, body?: object) => {
+      const response = await server.app.request(path, {
+        method: body ? "POST" : "GET",
+        headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+        body: body && JSON.stringify(body),
+      });
+      return { status: response.status, body: await response.json() };
+    };
+  };
+  const [reader, editor] = [await withKey("read"), await withKey("edit")];
+  expect((await reader("/api/smart")).status).toBe(200);
+  expect((await reader("/api/smart/reframe", { projectId: mine })).status).toBe(403);
+  expect((await editor("/api/smart/reframe", { projectId: other })).status).toBe(404);
+  expect((await editor("/api/smart/reframe", {})).status).toBe(403);
+  const started = await editor("/api/smart/reframe", { projectId: mine });
+  expect(started.status).toBe(202);
+  // Too quick to stop is fine. Not being allowed to is not.
+  expect([200, 409]).toContain((await editor(`/api/jobs/${started.body.id}/cancel`, {})).status);
+});

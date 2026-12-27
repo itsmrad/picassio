@@ -47,6 +47,6 @@ export function normalise(video: VideoInfo, { width, height }: Size): string {
     const labels = `color_trc=${transfer}:color_primaries=${primaries}:colorspace=${matrix}:range=${range}`;
     return [`setparams=${labels}`, `scale=${width}:${height}`, ...TO_SDR, end].join(",");
   }
-  const from = video.assumeMatrix ? `:in_color_matrix=${video.assumeMatrix}` : "";
-  return `scale=${width}:${height}${from}:out_color_matrix=bt709:out_range=tv,${end}`;
+  const from = video.assumeMatrix ? `setparams=colorspace=${video.assumeMatrix},` : "";
+  return `${from}scale=${width}:${height}:out_color_matrix=bt709:out_range=tv,${end}`;
 }

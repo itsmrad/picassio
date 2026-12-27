@@ -1,6 +1,6 @@
 import type { ProjectDoc } from "@picassio/core";
 import { drawFrame, fontsUsed, loadFonts } from "../src/index.ts";
-import { SCENES, testMedia } from "./scenes.ts";
+import { around, SCENES, testMedia } from "./scenes.ts";
 
 const media = testMedia((w, h) => new OffscreenCanvas(w, h));
 
@@ -22,15 +22,21 @@ const page = {
     return canvas.toDataURL("image/png");
   },
 
+  /** Makes this tab like the browsers that have no canvas filters. */
+  removeFilters() {
+    Reflect.deleteProperty(CanvasRenderingContext2D.prototype, "filter");
+    Reflect.deleteProperty(OffscreenCanvasRenderingContext2D.prototype, "filter");
+  },
+
   /** Average milliseconds per frame, with the drawing really finished. */
   async msPerFrame(name: string, frames: number): Promise<number> {
-    const { doc } = SCENES.find((s) => s.name === name)!;
+    const { doc, timeMs } = SCENES.find((s) => s.name === name)!;
     await loadFonts(fontsUsed(doc));
     const { ctx } = canvasFor(doc, Math.max(doc.canvas.width, doc.canvas.height));
     // Reading one pixel waits until everything before it is drawn.
     const finish = () => ctx.getImageData(0, 0, 1, 1);
     const draw = (count: number) => {
-      for (let i = 0; i < count; i++) drawFrame(ctx, doc, (i * 1000) / 30, media);
+      for (let i = 0; i < count; i++) drawFrame(ctx, doc, around(timeMs, i), media);
       finish();
     };
     draw(10);
