@@ -21,7 +21,7 @@ export function Picker({
   onChange,
 }: {
   label: string;
-  value: string;
+  value: string | undefined;
   options: Option[];
   onChange(value: string): void;
 }) {

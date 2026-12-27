@@ -57,5 +57,6 @@ export interface NewTurn {
   text: string;
   attachments: Attachment[];
   mode: Mode;
-  model: string;
+  /** Undefined until the list has loaded: the server uses its usual one. */
+  model: string | undefined;
 }

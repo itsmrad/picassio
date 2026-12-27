@@ -13,7 +13,7 @@ interface Props {
   onText(text: string): void;
   busy: boolean;
   engines: Engine[];
-  model: string;
+  model: string | undefined;
   onModel(id: string): void;
   mode: Mode;
   onMode(mode: Mode): void;
@@ -41,7 +41,7 @@ export function Composer(props: Props) {
   const attachments = [...selected, ...added];
 
   const send = async () => {
-    if (!text.trim() || !model || sending) return;
+    if (!text.trim() || sending) return;
     setSending(true);
     const sent = await onSend({ text: text.trim(), attachments, mode, model });
     setSending(false);
@@ -126,7 +126,7 @@ export function Composer(props: Props) {
           type="submit"
           look="primary"
           aria-label={busy ? "Send, starts next" : "Send"}
-          disabled={!text.trim() || !model || sending}
+          disabled={!text.trim() || sending}
           className="w-7 px-0"
         >
           <ArrowUp aria-hidden />

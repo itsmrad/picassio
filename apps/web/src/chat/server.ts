@@ -21,7 +21,7 @@ export interface ChatRemote {
   /** The question and the start of its answer. */
   send(chatId: string, input: NewTurn, playheadMs: number): Promise<Message[]>;
   stop(chatId: string, messageId: string): Promise<Message>;
-  retry(chatId: string, messageId: string, model: string): Promise<Message>;
+  retry(chatId: string, messageId: string, model?: string): Promise<Message>;
   decide(chatId: string, messageId: string, accept: boolean): Promise<Message>;
   listen(on: {
     message(message: Message): void;
@@ -121,5 +121,5 @@ export function useEngines() {
     queryKey: ["chat-engines"],
     queryFn: () => read(api.chats.models.$get()),
   });
-  return data ?? { default: "", models: [] };
+  return data ?? { default: undefined, models: [] };
 }

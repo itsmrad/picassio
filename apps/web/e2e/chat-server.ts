@@ -18,6 +18,7 @@ import { scriptModel } from "./script-model.ts";
 
 const port = Number(process.env.PORT);
 const dataDir = mkdtempSync(join(tmpdir(), "picassio-e2e-"));
+process.on("exit", () => rmSync(dataDir, { recursive: true, force: true }));
 const services = await createServices(
   loadConfig({
     NODE_ENV: "test",
@@ -89,6 +90,5 @@ process.on("SIGTERM", async () => {
   server.close();
   await services.jobs.stop();
   await services.database.close();
-  rmSync(dataDir, { recursive: true, force: true });
   process.exit(0);
 });

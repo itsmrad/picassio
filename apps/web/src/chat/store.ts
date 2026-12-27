@@ -22,7 +22,7 @@ export interface ChatState {
   sendNext(): Promise<void>;
   unqueue(index: number): void;
   stop(turn: Turn): Promise<void>;
-  retry(turn: Turn, model: string): Promise<void>;
+  retry(turn: Turn, model?: string): Promise<void>;
   /** False when it no longer fits the project. */
   decide(turn: Turn, accept: boolean): Promise<boolean>;
   remove(chatId: string): Promise<void>;
