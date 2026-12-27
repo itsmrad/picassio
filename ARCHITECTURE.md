@@ -102,6 +102,11 @@ The key behind the work in progress travels with it (`access/current.ts`), also 
 `/api/v1` is the public address of the same routes. `/api/openapi.json` and the page at `/docs/api`
 are built from the schemas that check the requests. Words for them are in `reference/notes.ts`.
 
+## Webhooks
+
+`services.webhooks.tell` queues a signed message to each address a person has added, for exports
+and runs that have finished. The address is checked when connecting, after the name is looked up.
+
 ## Neon
 
 | Service | Use |

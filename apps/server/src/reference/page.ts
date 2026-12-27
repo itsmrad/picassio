@@ -7,6 +7,17 @@ import type { Operation, Shape, Spec } from "./spec.ts";
 const example = (file: string, server = "") =>
   readFileSync(new URL(file, import.meta.url), "utf8").replace("http://localhost:8787", server);
 
+const WEBHOOK_BODY = `{
+  "type": "export.finished",
+  "createdAt": "2027-01-31T09:30:00.000Z",
+  "data": { "jobId": "tsk_...", "projectId": "prj_...", "status": "succeeded", "result": {...}, "error": null }
+}
+{
+  "type": "run.finished",
+  "createdAt": "2027-01-31T09:30:00.000Z",
+  "data": { "runId": "run_...", "projectId": "prj_...", "status": "failed", "message": "Scene 7 did not work: ..." }
+}`;
+const WEBHOOK_TEST = `{ "type": "test", "createdAt": "2027-01-31T09:30:00.000Z", "data": { "message": "It works." } }`;
 const SCOPES = [
   ["read", "See projects, media, jobs, and runs."],
   ["edit", "Change projects and upload media."],
@@ -63,6 +74,7 @@ export function referencePage(spec: Spec) {
           <a href="#start">Start</a>
           <a href="#keys">Keys</a>
           <a href="#problems">Errors</a>
+          <a href="#webhooks">Webhooks</a>
           <a href="#lists">Long lists</a>
           <a href="#operations">Edits</a>
           ${[...groups.keys()].map((name) => html`<a href="#${name}">${title(name)}</a>`)}
@@ -103,6 +115,24 @@ export function referencePage(spec: Spec) {
             <code>{"error": {"code": "not_found", "message": "Project was not found."}}</code>
           </p>
           ${table(["Status", "Meaning"], PROBLEMS)}
+
+          <h2 id="webhooks">Webhooks</h2>
+          <p>
+            Picassio can send a POST to your own https address when an export or a creative run has
+            finished or failed. One that you cancel sends nothing, and so does a run that waits for
+            you. A signed-in person adds the address, with <code>POST /api/webhooks</code>; an API key
+            cannot. The answer holds the secret, which is shown only then.
+          </p>
+          <pre tabindex="0"><code>${WEBHOOK_BODY}</code></pre>
+          <p>
+            Answer with any 2xx status within 10 seconds. Otherwise the message is sent again, up to
+            6 times over about 11 minutes. The same message can arrive twice: its webhook-id is the
+            same each time.
+          </p>
+          <p><code>POST /api/webhooks/{id}/test</code> sends this once, to try your server:</p>
+          <pre tabindex="0"><code>${WEBHOOK_TEST}</code></pre>
+          <p>Check that a message is really from Picassio before you act on it:</p>
+          <pre tabindex="0"><code>${example("verify-webhook.ts")}</code></pre>
 
           <h2 id="lists">Long lists</h2>
           <p>

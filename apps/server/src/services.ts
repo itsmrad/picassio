@@ -13,6 +13,7 @@ import { Ffmpeg } from "./media/ffmpeg.ts";
 import { Projects } from "./projects/service.ts";
 import { openStorage, type Storage } from "./storage.ts";
 import { Runs } from "./studio/runs.ts";
+import { Webhooks } from "./webhooks/service.ts";
 
 /** Everything the routes and job handlers share. Built once per process. */
 export interface Services {
@@ -27,6 +28,7 @@ export interface Services {
   ffmpeg: Ffmpeg;
   auth: Auth;
   access: Access;
+  webhooks: Webhooks;
   spending: Spending;
   ai: Ai;
   runs: Runs;
@@ -59,6 +61,7 @@ export async function createServices(
   const access = new Access(database, events, projects);
   const auth = createAuth(database.db, config);
   const runs = new Runs({ database, events, jobs, spending, log });
+  const webhooks = new Webhooks(database, events, log, jobs, runs, config);
   return {
     config,
     log,
@@ -71,6 +74,7 @@ export async function createServices(
     ffmpeg,
     auth,
     access,
+    webhooks,
     spending,
     ai,
     runs,

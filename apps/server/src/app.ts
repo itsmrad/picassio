@@ -19,6 +19,7 @@ import { liveRoutes } from "./routes/live.ts";
 import { projectRoutes } from "./routes/projects.ts";
 import { runRoutes } from "./routes/runs.ts";
 import { shareRoutes } from "./routes/shares.ts";
+import { webhookRoutes } from "./routes/webhooks.ts";
 import type { Services } from "./services.ts";
 import { sharePages } from "./share/pages.ts";
 import { shownJob } from "./shown.ts";
@@ -126,6 +127,7 @@ export function createApp(services: Services) {
     .route("/runs", runRoutes(services))
     .route("/shares", shareRoutes(services))
     .route("/api-keys", apiKeyRoutes(services))
+    .route("/webhooks", webhookRoutes(services))
     .get("/jobs/:id", requireScope("read", { param: "id" }), async (c) =>
       c.json(shownJob(await jobs.get(c.req.param("id"), c.get("userId")))),
     )

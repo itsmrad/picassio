@@ -255,6 +255,7 @@ test("the page loads nothing from elsewhere, and its links and examples are whol
   expect(body).not.toMatch(/<script|<link|<img|@import|url\(/);
   for (const [, operation] of operations()) expect(body).toContain(`id="${operation.operationId}"`);
   expect(body).toContain("&lt;&lt;&lt;&quot;$UPLOAD&quot;");
+  expect(body).not.toMatch(/<{7}|>{7}|={7}/);
   // The examples name this server, not the one in the files.
   expect(body).not.toContain("localhost:8787");
   expect(body).toContain("PICASSIO_URL:-http://localhost:5173}");

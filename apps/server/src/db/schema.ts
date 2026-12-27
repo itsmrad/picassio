@@ -15,6 +15,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/pg-core";
 import type { Scope } from "../access/service.ts";
+import type { WebhookEvent } from "../webhooks/service.ts";
 
 const time = (name: string) => timestamp(name, { withTimezone: true });
 const createdAt = time("created_at").notNull().defaultNow();
@@ -177,6 +178,22 @@ export const apiKeys = pgTable(
     createdAt,
   },
   (t) => [index("api_keys_owner").on(t.ownerId, t.createdAt)],
+);
+
+/** A person's own server that wants to hear when slow work has finished. */
+export const webhooks = pgTable(
+  "webhooks",
+  {
+    id: text("id").primaryKey(),
+    ownerId,
+    url: text("url").notNull(),
+    events: jsonb("events").$type<WebhookEvent[]>().notNull(),
+    lastSentAt: time("last_sent_at"),
+    /** Why the last attempt failed, or null if it worked. */
+    lastError: text("last_error"),
+    createdAt,
+  },
+  (t) => [index("webhooks_owner").on(t.ownerId, t.createdAt)],
 );
 
 // Media ---------------------------------------------------------------------------------------

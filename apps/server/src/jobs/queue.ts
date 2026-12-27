@@ -51,6 +51,7 @@ export class Jobs {
   private readonly events: Events;
   private readonly log: Logger;
   private readonly handlers = new Map<string, HandlerOptions & { run: JobHandler }>();
+  private readonly finishListeners: ((job: Job) => Promise<void>)[] = [];
   private readonly running = new Map<string, AbortController>();
   private readonly workerId = randomUUID();
   private closing = false;
@@ -70,6 +71,11 @@ export class Jobs {
 
   handle(type: string, run: JobHandler, options: HandlerOptions = {}) {
     this.handlers.set(type, { run, ...options });
+  }
+
+  /** Called in the worker once a job has ended for good. */
+  onFinish(listener: (job: Job) => Promise<void>) {
+    this.finishListeners.push(listener);
   }
 
   /** Inside a transaction, the job exists only if the transaction commits. */
@@ -361,6 +367,12 @@ export class Jobs {
     if (!row) return;
     if (row.status === "failed" || row.status === "cancelled") await this.stopped(row);
     await this.announce(row);
+    if (!final) return;
+    // shortcut: a worker that dies right here never calls these, write them in the same
+    // transaction when a missed webhook matters.
+    for (const listener of this.finishListeners) {
+      await listener(row).catch((err) => this.log.error({ err, job: row.id }, "after a job"));
+    }
   }
 
   private async stopped(job: Job) {

@@ -76,6 +76,7 @@ const SAVE_TRIES = 6;
 const MAX_RESULT_BYTES = 1_000_000;
 
 export class Runs {
+  private readonly finishListeners: ((run: Run, tx: Tx) => Promise<void>)[] = [];
   private readonly handlers = new Map<string, { handler: TaskHandler; heavy: boolean }>();
   private readonly deps: {
     database: Database;
@@ -96,6 +97,11 @@ export class Runs {
 
   private get db() {
     return this.deps.database.db;
+  }
+
+  /** Called when a run succeeds or fails, in the transaction that ends it. */
+  onFinish(listener: (run: Run, tx: Tx) => Promise<void>) {
+    this.finishListeners.push(listener);
   }
 
   handle(kind: string, handler: TaskHandler, { heavy = false } = {}) {
@@ -369,6 +375,9 @@ export class Runs {
       .where(eq(runs.id, runId))
       .returning();
     await this.announce(tx, after!, before);
+    const { status } = after!;
+    if (status !== run.status && (status === "succeeded" || status === "failed"))
+      for (const listener of this.finishListeners) await listener(after!, tx);
   }
 
   /** Starts every task that is ready, up to the run's limit, or ends the run. */

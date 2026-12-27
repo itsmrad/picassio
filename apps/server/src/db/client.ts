@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PGlite } from "@electric-sql/pglite";
+import { sql } from "drizzle-orm";
 import { drizzle as drizzlePg } from "drizzle-orm/node-postgres";
 import { migrate as migratePg } from "drizzle-orm/node-postgres/migrator";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
@@ -110,3 +111,7 @@ async function openServer(url: string, directUrl: string): Promise<Database> {
     },
   };
 }
+
+/** One request of a person at a time from here to the end of the transaction, such as to keep a limit. */
+export const lockOwner = (tx: Tx, ownerId: string) =>
+  tx.execute(sql`select pg_advisory_xact_lock(727002, hashtext(${ownerId}))`);
