@@ -8,6 +8,7 @@ import { type Database, openDatabase } from "./db/client.ts";
 import type { Config } from "./env.ts";
 import { Events } from "./events.ts";
 import { Jobs } from "./jobs/queue.ts";
+import { Ffmpeg } from "./media/ffmpeg.ts";
 import { Projects } from "./projects/service.ts";
 import { openStorage, type Storage } from "./storage.ts";
 
@@ -21,6 +22,7 @@ export interface Services {
   jobs: Jobs;
   projects: Projects;
   assets: Assets;
+  ffmpeg: Ffmpeg;
   auth: Auth;
   spending: Spending;
   ai: Ai;
@@ -47,8 +49,22 @@ export async function createServices(
   const jobs = new Jobs(database, events, log);
   const projects = new Projects(database, events);
   const assets = new Assets({ database, events, jobs, storage, config });
+  const ffmpeg = new Ffmpeg(config);
   const spending = new Spending(database, config);
   const ai = new Ai(config, spending);
   const auth = createAuth(database.db, config);
-  return { config, log, database, storage, events, jobs, projects, assets, auth, spending, ai };
+  return {
+    config,
+    log,
+    database,
+    storage,
+    events,
+    jobs,
+    projects,
+    assets,
+    ffmpeg,
+    auth,
+    spending,
+    ai,
+  };
 }

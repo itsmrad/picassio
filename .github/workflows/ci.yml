@@ -21,6 +21,11 @@ jobs:
         with: { node-version: 24 }
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/picassio/bin
+          key: ffmpeg-${{ hashFiles('scripts/install-ffmpeg') }}
+      - run: test -x ~/.cache/picassio/bin/ffmpeg || scripts/install-ffmpeg
       - run: npm run check
       - run: npm run build
       - run: npm test

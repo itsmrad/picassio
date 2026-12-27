@@ -42,6 +42,17 @@ Slow work is a row in `jobs`. `Jobs.handle(type, handler)` registers a handler; 
 row with `for update skip locked`, holds it with a lease, and renews the lease while it runs. If the
 worker dies, another takes over when the lease ends. Handlers must therefore be safe to run twice.
 
+## Media files
+
+`services.ffmpeg` is the only code that starts FFmpeg: no shell, local files and pipes only, a time
+limit, and no secrets in its environment. `scripts/install-ffmpeg` installs the version we test with.
+
+An uploaded file is judged by its content, so its kind and type can change after the upload. The asset
+is `ready` once the original and a thumbnail are stored. `proxy`, `strip`, and `peaks` follow, and each
+one is announced with an `asset` event. Their layout is in `packages/core/src/previews.ts`. Every video
+is played at one steady frame rate (`asset.fps`), so frame n is the same picture in the preview copy
+and in the export.
+
 ## Events
 
 `Events.publish` stores an event and tells every server process with Postgres `notify`. Browsers read
