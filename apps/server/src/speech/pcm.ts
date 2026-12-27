@@ -1,14 +1,34 @@
+import { type FileHandle, open, stat } from "node:fs/promises";
+
 /** Sound as one channel of 16-bit numbers. */
 export interface Pcm {
   samples: Int16Array;
   rate: number;
 }
 
+/** The same kind of sound in a file, because hours of it would fill the memory. */
+export interface Recording {
+  path: string;
+  samples: number;
+  rate: number;
+}
+
+export const openRecording = async (path: string, rate: number): Promise<Recording> => ({
+  path,
+  rate,
+  samples: Math.floor((await stat(path)).size / 2),
+});
+
 export function toWav({ samples, rate }: Pcm): Buffer {
   const data = Buffer.from(samples.buffer, samples.byteOffset, samples.byteLength);
+  return Buffer.concat([wavHeader(samples.length, rate), data]);
+}
+
+export function wavHeader(samples: number, rate: number): Buffer {
+  const bytes = samples * 2;
   const header = Buffer.alloc(44);
   header.write("RIFF", 0);
-  header.writeUInt32LE(36 + data.length, 4);
+  header.writeUInt32LE(36 + bytes, 4);
   header.write("WAVEfmt ", 8);
   header.writeUInt32LE(16, 16);
   header.writeUInt16LE(1, 20);
@@ -18,8 +38,8 @@ export function toWav({ samples, rate }: Pcm): Buffer {
   header.writeUInt16LE(2, 32);
   header.writeUInt16LE(16, 34);
   header.write("data", 36);
-  header.writeUInt32LE(data.length, 40);
-  return Buffer.concat([header, data]);
+  header.writeUInt32LE(bytes, 40);
+  return header;
 }
 
 export const fromBytes = (bytes: Buffer, rate: number): Pcm => ({
@@ -61,5 +81,48 @@ export function splitAtQuiet({ samples, rate }: Pcm, maxSeconds: number): Pcm[] 
     start = cut;
   }
   parts.push({ samples: samples.subarray(start), rate });
+  return parts;
+}
+
+export async function readPart(
+  { path, rate }: Recording,
+  start: number,
+  end: number,
+): Promise<Pcm> {
+  const file = await open(path);
+  try {
+    return await read(file, rate, start, end);
+  } finally {
+    await file.close();
+  }
+}
+
+async function read(file: FileHandle, rate: number, start: number, end: number): Promise<Pcm> {
+  const bytes = Buffer.alloc((end - start) * 2);
+  await file.read(bytes, 0, bytes.length, start * 2);
+  return fromBytes(bytes, rate);
+}
+
+/** Where `splitAtQuiet` would cut, reading only one part at a time. */
+export async function findParts(
+  { path, rate, samples }: Recording,
+  maxSeconds: number,
+): Promise<{ start: number; end: number }[]> {
+  const most = maxSeconds * rate;
+  const parts: { start: number; end: number }[] = [];
+  const file = await open(path);
+  try {
+    let start = 0;
+    while (samples - start > most) {
+      // One sample too long, so that it is cut exactly once.
+      const [first] = splitAtQuiet(await read(file, rate, start, start + most + 1), maxSeconds);
+      const end = start + first!.samples.length;
+      parts.push({ start, end });
+      start = end;
+    }
+    parts.push({ start, end: samples });
+  } finally {
+    await file.close();
+  }
   return parts;
 }

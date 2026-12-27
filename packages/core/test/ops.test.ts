@@ -672,6 +672,21 @@ describe("invariants", () => {
       }
     }
     expect(accepted).toBeGreaterThan(500);
+    // Thousands of edits: about 2 seconds, and more on a busy machine.
+  }, 20_000);
+});
+
+it("undo is refused when it would show another part of a clip that was cut by hand since", () => {
+  const before = base();
+  const after = run(before, { type: "range.delete", startMs: 0, endMs: 1000 });
+  const effects = diffDocs(before, after);
+  const [clip] = track(after, "trk_main").clips;
+  const split = run(after, { type: "clip.split", clipId: clip!.id, atMs: 500, newClipId: "new" });
+  expect(() => revertEffects(split, effects)).toThrow("are in the way");
+  const louder = run(after, { type: "clip.update", clipId: clip!.id, patch: { gainDb: 3 } });
+  expect(track(revertEffects(louder, effects).doc, "trk_main").clips[0]).toMatchObject({
+    ...track(before, "trk_main").clips[0],
+    gainDb: 3,
   });
 });
 

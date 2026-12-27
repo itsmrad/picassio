@@ -1,0 +1,71 @@
+# Troubleshooting
+
+## Ask the server first
+
+```sh
+curl -s http://localhost:8787/api/ready
+```
+
+A healthy server answers:
+
+```json
+{"ok":true,"database":true,"storage":true,"worker":true,"ffmpeg":true}
+```
+
+A `false` shows which part to fix. The server's messages are in the terminal, or in
+`docker compose logs`.
+
+## `"ffmpeg":false`, or "We could not process this file"
+
+Picassio cannot run FFmpeg. Install it (version 7 or newer), or set `FFMPEG_PATH` and `FFPROBE_PATH`
+to the programs, and start again. Then upload the file again.
+
+If `ffmpeg` is `true`, the file itself may be damaged. Try playing it in another player.
+
+## `listen EADDRINUSE: address already in use`
+
+Another program, often an older Picassio, uses the port. Stop it, or choose another port:
+
+```sh
+PORT=8800 API_URL=http://localhost:8800 npm run dev
+```
+
+With Docker Compose, set `WEB_PORT` and `APP_URL` in `.env`.
+
+## "Add a key for ... in Settings"
+
+You cannot add a key in **Settings** yet. The person who runs the server adds the
+[provider key](keys-and-limits.md#keys-for-ai-providers) and restarts.
+
+## Signing in does not work
+
+If you see **Invalid origin**, open the page at exactly the address in `APP_URL` (default http://localhost:5173 with `npm run dev`,
+http://localhost:8787 with Docker). `127.0.0.1` is not the same as `localhost`. There is no password
+reset yet.
+
+## "Not saved"
+
+- **No connection, keep this tab open**: your changes are sent when the server answers again.
+- **Sign in again, keep this tab open**: sign in. Your changes are then saved.
+
+## An upload stops
+
+It continues by itself when the connection returns. If Picassio asks for the file again, choose
+exactly the same file. Behind a proxy, allow requests of 16 MB.
+
+## Changes from elsewhere do not appear
+
+A proxy may hold back `/api/events`. Turn off buffering for that address.
+
+## `AUTH_SECRET and ENCRYPTION_KEY must be set in production`
+
+Add both to your settings. Make each with `openssl rand -base64 32`. Keep them: changing
+`ENCRYPTION_KEY` makes saved provider keys unreadable.
+
+## `ROLE=web and ROLE=worker need DATABASE_URL`
+
+The built-in database works for one process only. Set `DATABASE_URL` to a Postgres server.
+
+## API errors
+
+See [limits and errors](limits-and-errors.md).

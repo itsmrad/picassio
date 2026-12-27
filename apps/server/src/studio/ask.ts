@@ -20,8 +20,11 @@ export interface Question<T> {
   /** JPEG files. */
   images?: Uint8Array[];
   schema: z.ZodType<T>;
-  /** Problems that a schema cannot express. Each says what is wrong and what would be right. */
-  check?: (value: T) => string[];
+  /**
+   * Problems that a schema cannot express. Each says what is wrong and what would be right. `tries` is
+   * how many answers came before this one.
+   */
+  check?: (value: T, tries: number) => string[];
   /** Asks for the part to send again. The default is all of it. */
   again?: string;
   /** Puts a part that was sent again into the last good answer. Throws a `ZodError` if it cannot. */
@@ -71,16 +74,19 @@ export async function ask<T>(question: Question<T>, repairs = 1): Promise<Answer
         providerOptions: { anthropic: { effort: question.effort } },
       });
     } catch (error) {
-      // Without money for a repair, the answer that was paid for is still worth keeping.
-      if (best && appErrorIn(error)?.status === 402) return { ...best, tries };
+      // Whatever stops a repair, the answer that was paid for is worth keeping.
+      const over = signal.aborted || appErrorIn(error)?.code === "stopped";
+      if (best && !over) return { ...best, tries };
       throw error;
     }
-    if (answer.finishReason === "content-filter")
+    if (answer.finishReason === "content-filter") {
+      if (best) return { ...best, tries };
       throw new AppError(422, "declined", "The model declined this request. Change the brief.");
+    }
     const { value, problems } =
       answer.finishReason === "length"
         ? { value: null, problems: ["The answer was cut off. Write a shorter one."] }
-        : read(answer.text, question, best?.value);
+        : read(answer.text, question, best?.value, tries.length);
     tries.push(problems);
     if (value) best = { value, problems };
     if (!problems.length || tries.length > repairs)
@@ -140,11 +146,12 @@ export function read<T>(
   text: string,
   { schema, check, merge }: Pick<Question<T>, "schema" | "check" | "merge">,
   before?: T,
+  tries = 0,
 ): { value: T | null; problems: string[] } {
   try {
     const json = parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1));
     const value = schema.parse(before && merge ? merge(before, json) : json);
-    return { value, problems: (check?.(value) ?? []).slice(0, MAX_PROBLEMS) };
+    return { value, problems: (check?.(value, tries) ?? []).slice(0, MAX_PROBLEMS) };
   } catch (error) {
     const problems =
       error instanceof z.ZodError

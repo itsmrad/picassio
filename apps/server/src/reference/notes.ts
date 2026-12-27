@@ -13,6 +13,8 @@ import {
   Transition,
 } from "@picassio/core";
 import { z } from "zod";
+import { ExportSettings } from "../media/export-settings.ts";
+import { FIELD_KEYS, FIELDS } from "../style/fields.ts";
 
 /** What the API answers. Tests hold real answers against these. */
 const date = z.iso.datetime();
@@ -35,13 +37,9 @@ const ProjectSummary = z.strictObject({
   updatedAt: date,
 });
 const Project = ProjectSummary.omit({ canvas: true }).extend({
+  ownerId: z.string().describe("The account it belongs to."),
   revision: z.int(),
   doc: ProjectDoc,
-});
-const Commit = z.strictObject({
-  revision: z.int(),
-  doc: ProjectDoc,
-  kept: z.int().optional().describe("Undo and redo: fields left alone because they changed later."),
 });
 const Revision = z.strictObject({
   revision: z.int(),
@@ -52,9 +50,25 @@ const Revision = z.strictObject({
   undone: z.boolean(),
   createdAt: date,
 });
+const effects = z
+  .array(
+    z.strictObject({
+      target: z.string(),
+      before: z.record(z.string(), z.unknown()).nullable(),
+      after: z.record(z.string(), z.unknown()).nullable(),
+    }),
+  )
+  .describe("The fields that changed, before and after.");
+const Commit = z.strictObject({
+  revision: z.int(),
+  effects: effects.describe(
+    "The fields this edit changed, before and after. Empty if it changed nothing or was already saved. If effects is empty and revision is above yours, or if revision is more than one above yours, read the changes after yours.",
+  ),
+  kept: z.int().optional().describe("Undo and redo: fields left alone because they changed later."),
+});
 const Change = Revision.omit({ createdAt: true, groupId: true, undone: true }).extend({
   clientId: nullableText.describe("What the program that made the edit called itself."),
-  effects: z.array(z.unknown()),
+  effects,
 });
 const Version = z.strictObject({
   id: z.string(),
@@ -70,7 +84,9 @@ const Asset = z.strictObject({
   name: z.string(),
   status: z.enum(["uploading", "processing", "ready", "failed"]),
   error: nullableText,
-  source: z.enum(["upload", "generated", "stock", "export"]),
+  source: z
+    .enum(["upload", "generated", "stock", "export", "reference"])
+    .describe("reference is a video to learn a style from. Projects cannot use it."),
   mime: z.string(),
   sizeBytes: z.number(),
   durationMs: z.int().nullable(),
@@ -106,6 +122,56 @@ const Model = z.looseObject({
   seconds: z.number().describe("How long it usually takes."),
   available: z.boolean().describe("False until a key for its provider is added."),
 });
+const usd = z.number();
+const calls = z.int();
+const Usage = z.strictObject({
+  total: z.strictObject({
+    usd,
+    setAsideUsd: usd.describe("For calls that are still running. Only part of it may be spent."),
+    calls,
+    ownKeysUsd: usd.describe("Paid with your own provider keys."),
+    serverKeysUsd: usd.describe("Paid with the keys of this server."),
+    unknownUsd: usd.describe("For calls that were cut off: the most they could cost."),
+    unknownCalls: calls,
+  }),
+  serverKeys: z
+    .array(
+      z.strictObject({
+        provider: z.string(),
+        limitUsd: usd,
+        usedShare: z.number().describe("0 to 1, in tenths, for everybody on this server."),
+      }),
+    )
+    .describe("Keys that this server lets you use."),
+  byProvider: z.array(z.strictObject({ provider: z.string(), usd, calls })),
+  byProject: z.array(z.strictObject({ projectId: nullableText, name: nullableText, usd, calls })),
+  byRun: z.array(
+    z.strictObject({ runId: z.string(), purpose: z.string(), startedAt: date, usd, calls }),
+  ),
+  recent: z
+    .array(
+      z.strictObject({
+        id: z.string(),
+        projectId: nullableText,
+        runId: nullableText,
+        purpose: z.string(),
+        provider: z.string(),
+        model: z.string(),
+        paidBy: z.enum(["user", "platform"]).describe("Whose provider key was used."),
+        status: z
+          .enum(["reserved", "sent", "spent", "unknown"])
+          .describe("unknown was cut off, so it counts as much as it could have cost."),
+        costUsd: usd,
+        units: z
+          .record(z.string(), z.number())
+          .describe(
+            "What was counted, such as tokens. unpriced: 1 means the price is not known, so the cost is 0.",
+          ),
+        createdAt: date,
+      }),
+    )
+    .describe("The newest 100 calls."),
+});
 const Estimate = z.strictObject({ model: z.string(), usd: z.number(), seconds: z.number() });
 const Upload = z.strictObject({ asset: Asset, partBytes: z.int() });
 const Received = z.strictObject({ received: z.int().describe("Bytes received so far.") });
@@ -124,6 +190,13 @@ const Job = z.strictObject({
   createdAt: date,
   finishedAt: date.nullable(),
 });
+const Export = Job.pick({
+  ...{ id: true, status: true, progress: true, message: true, error: true },
+  ...{ createdAt: true, finishedAt: true },
+}).extend({
+  settings: ExportSettings,
+  assetId: nullableText.describe("The finished file, as media."),
+});
 const Sound = z.strictObject({
   id: z.string(),
   kind: z.enum(["music", "effect"]),
@@ -137,6 +210,12 @@ const Sound = z.strictObject({
     .describe("Playing on from endMs at startMs cannot be heard as a cut."),
 });
 const data = z.record(z.string(), z.unknown());
+const SmartEdit = z.strictObject({
+  name: z.string(),
+  title: z.string(),
+  description: z.string(),
+  input: data.describe("A JSON Schema of the options."),
+});
 const RunSummary = z.strictObject({
   id: z.string(),
   status: z
@@ -182,6 +261,108 @@ const Share = z.strictObject({
   title: z.string(),
   url: z.url(),
 });
+const StyleValues = z.strictObject(
+  Object.fromEntries(
+    FIELD_KEYS.map((key) => [key, FIELDS[key].schema.optional().describe(FIELDS[key].label)]),
+  ),
+);
+const Measures = z.record(
+  z.string(),
+  z.strictObject({
+    value: z.unknown(),
+    confidence: z.number().describe("0 is a guess, 1 is certain."),
+    evidence: z.array(
+      z.strictObject({
+        exampleId: z.string().optional(),
+        atMs: z.number(),
+        note: z.string().optional(),
+      }),
+    ),
+  }),
+);
+const Style = z.strictObject({
+  id: z.string(),
+  name: z.string(),
+  values: StyleValues.describe("What counts: your values, and the measured ones for the rest."),
+  measured: Measures.describe("What the videos show, and where."),
+  chosen: StyleValues.describe("Values you set. New videos do not change them."),
+  createdAt: date,
+  updatedAt: date,
+});
+const StyleExample = z.strictObject({
+  id: z.string(),
+  styleId: z.string(),
+  name: z.string(),
+  sourceUrl: nullableText,
+  assetId: nullableText,
+  keep: z.boolean().describe("Whether the video stays after it was measured."),
+  status: z.enum(["waiting", "analysing", "ready", "failed"]),
+  error: nullableText,
+  jobId: nullableText,
+  durationMs: z.number().nullable(),
+  notes: z.array(z.string()).describe("What could not be measured."),
+  createdAt: date,
+});
+const Chat = z.strictObject({
+  id: z.string(),
+  ownerId: z.string(),
+  projectId: z.string(),
+  title: z.string().describe("The first question, shortened."),
+  createdAt: date,
+  updatedAt: date,
+});
+const ChatMessage = z.strictObject({
+  id: z.string(),
+  chatId: z.string(),
+  seq: z.int(),
+  role: z.enum(["user", "assistant"]),
+  parts: z.array(
+    z.discriminatedUnion("type", [
+      z.strictObject({ type: z.literal("text"), text: z.string() }),
+      z.strictObject({
+        type: z.literal("tool"),
+        id: z.string(),
+        name: z.string(),
+        title: z.string(),
+        status: z.enum(["running", "done", "failed"]),
+        summary: z.string().optional(),
+        said: z.string().optional().describe("What it did, in one line."),
+      }),
+    ]),
+  ),
+  status: z.enum(["queued", "running", "done", "stopped", "failed"]),
+  error: nullableText,
+  errorCode: nullableText,
+  context: data.nullable().describe("What was selected when the question was asked."),
+  sentId: nullableText.describe("The id you sent the question with."),
+  model: nullableText,
+  mode: z.enum(["apply", "propose"]).nullable(),
+  jobId: nullableText,
+  groupId: nullableText.describe("All edits of this answer. Name it to undo them together."),
+  proposal: z
+    .strictObject({
+      labels: z.array(z.string()),
+      ops: z.array(data).describe("Operations, as in Edit a project."),
+      baseRevision: z.int(),
+      status: z.enum(["open", "applied", "dismissed"]),
+    })
+    .nullable()
+    .describe("Edits that wait for a yes."),
+  costUsd: z.number().nullable(),
+  durationMs: z.int().nullable(),
+  createdAt: date,
+});
+const ChatModels = z.strictObject({
+  default: z.string(),
+  models: z.array(
+    z.strictObject({
+      id: z.string(),
+      label: z.string(),
+      tier: z.string(),
+      typicalUsd: z.number().describe("What an ordinary answer costs."),
+    }),
+  ),
+});
 
 /** Schemas with a name of their own in the reference. Answers contain these parts too. */
 export const PARTS = {
@@ -206,9 +387,14 @@ export const ANSWERS = {
   Version,
   Asset,
   Job,
+  Export,
   RunSummary,
   Run,
   Share,
+  Style,
+  StyleExample,
+  Chat,
+  ChatMessage,
 };
 export const REQUESTS = { Op };
 
@@ -246,7 +432,7 @@ export const NOTES: Record<string, Note> = {
   "POST /projects/:id/commits": {
     title: "Edit a project",
     about:
-      "Applies all operations, or none. Send the revision you read as baseRevision to be refused with 409 when a person has changed the same thing since. Send a commitId of your own, and the same one again if no answer came: the edit is then saved once.",
+      "Applies all operations, or none. Send the revision you read as baseRevision to be refused with 409 when someone has changed the same thing, or moved, added, or removed a clip, since. Send a commitId of your own, and the same one again if no answer came: the edit is then saved once.",
     answer: Commit,
   },
   "GET /projects/:id/changes": {
@@ -269,6 +455,18 @@ export const NOTES: Record<string, Note> = {
     answer: Commit,
   },
   "GET /projects/:id/jobs": { title: "List a project's jobs", answer: z.array(Job) },
+  "POST /projects/:id/exports": {
+    title: "Export a project",
+    about:
+      "Makes a file from the project as it is now. When the job has succeeded, result.assetId is the finished file.",
+    answer: Job,
+  },
+  "GET /projects/:id/exports": { title: "List a project's exports", answer: z.array(Export) },
+  "GET /projects/:id/captions/:format": {
+    title: "Download captions",
+    about: "format is srt or vtt.",
+    answers: "file",
+  },
   "GET /assets": { title: "List media", answer: z.array(Asset) },
   "POST /assets": {
     title: "Start an upload",
@@ -311,6 +509,16 @@ export const NOTES: Record<string, Note> = {
     about: "file is original, proxy, thumb, strip, or peaks.",
     answers: "file",
   },
+  "GET /smart": {
+    title: "List the one-click edits",
+    about: "A key limited to one project has to name it as projectId.",
+    answer: z.array(SmartEdit),
+  },
+  "POST /smart/:name": {
+    title: "Run a one-click edit",
+    about: "Changes the project when the job succeeds. Undo takes it back in one step.",
+    answer: Job,
+  },
   "GET /generate/models": { title: "List models", answer: z.array(Model) },
   "POST /generate/estimate": {
     title: "Ask what a request would cost",
@@ -336,6 +544,11 @@ export const NOTES: Record<string, Note> = {
     title: "Write down what is said",
     about: "This can cost money. The words are in the media details when the job is done.",
     answer: Job,
+  },
+  "GET /usage": {
+    title: "See what was spent",
+    about: "In total, and for each provider, project, and run.",
+    answer: Usage,
   },
   "GET /sounds": {
     title: "List music and effects",
@@ -378,6 +591,35 @@ export const NOTES: Record<string, Note> = {
     about: "Name them by key. Steps that build on them are done again too. This can cost money.",
     answer: Run,
   },
+  "GET /chats/models": { title: "List models for chats", answer: ChatModels },
+  "GET /chats": { title: "List a project's chats", answer: z.array(Chat) },
+  "POST /chats": { title: "Start a chat", answer: Chat },
+  "GET /chats/:id": {
+    title: "Read a chat",
+    answer: Chat.extend({ messages: z.array(ChatMessage) }),
+  },
+  "DELETE /chats/:id": { title: "Remove a chat", answer: Ok },
+  "POST /chats/:id/messages": {
+    title: "Ask for an edit",
+    about:
+      "The answer is written in the background and costs money. Read the chat until its status is done, or listen to events. With mode propose the edits wait for a yes. Send an id of your own, and the same one again if no answer came: the question is then asked once.",
+    answer: z.strictObject({ question: ChatMessage, answer: ChatMessage }),
+  },
+  "POST /chats/:id/messages/:messageId/stop": {
+    title: "Stop an answer",
+    about: "Edits it has already made stay.",
+    answer: ChatMessage,
+  },
+  "POST /chats/:id/messages/:messageId/retry": {
+    title: "Answer again",
+    about: "Only the last answer. What it changed is taken back first.",
+    answer: ChatMessage,
+  },
+  "POST /chats/:id/messages/:messageId/proposal": {
+    title: "Accept or drop proposed edits",
+    about: "Refused with 409 when the project has changed since.",
+    answer: ChatMessage,
+  },
   "GET /events": {
     title: "Listen for changes",
     about: "Server-sent events for one project, or for the account without projectId.",
@@ -390,4 +632,48 @@ export const NOTES: Record<string, Note> = {
     answer: Share,
   },
   "DELETE /shares/:id": { title: "Remove a public link", answer: Ok },
+  "GET /styles": {
+    title: "List styles",
+    answer: z.array(
+      Style.pick({ id: true, name: true, createdAt: true, updatedAt: true }).extend({
+        examples: z.int().describe("How many videos it learned from."),
+      }),
+    ),
+  },
+  "GET /styles/fields": {
+    title: "List what a style is made of",
+    about: "accepts is the JSON Schema of the value.",
+    answer: z.array(z.strictObject({ key: z.string(), label: z.string(), accepts: data })),
+  },
+  "POST /styles": {
+    title: "Create a style",
+    about: "It is empty until you add a video or set values.",
+    answer: Style,
+  },
+  "GET /styles/:id": {
+    title: "Read a style and its videos",
+    answer: Style.extend({ examples: z.array(StyleExample) }),
+  },
+  "PATCH /styles/:id": {
+    title: "Rename a style or set its values",
+    about: "chosen sets values. release lists the keys that follow the videos again.",
+    answer: Style,
+  },
+  "DELETE /styles/:id": { title: "Remove a style and its videos", answer: Ok },
+  "POST /styles/:id/examples": {
+    title: "Learn from a video",
+    about:
+      "Upload the video with reference set to true, or send the link of one YouTube or Instagram video. Then wait until status is ready. This can cost money.",
+    answer: StyleExample,
+  },
+  "GET /styles/:id/examples/:exampleId": {
+    title: "Read what a video shows",
+    answer: StyleExample.extend({ analysis: data.nullable() }),
+  },
+  "DELETE /styles/:id/examples/:exampleId": { title: "Forget a video", answer: Ok },
+  "POST /imports/check": {
+    title: "Check a video link",
+    about: "Nothing is fetched yet.",
+    answer: z.strictObject({ site: z.enum(["YouTube", "Instagram"]), url: z.url() }),
+  },
 };

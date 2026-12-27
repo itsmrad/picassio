@@ -121,7 +121,7 @@ const routes = (ids: { project: string; asset: string; job: string; run: string 
     if (
       method === "ALL" ||
       !path.startsWith("/api/") ||
-      /^\/api\/(auth|health|ready|openapi\.json)/.test(path)
+      /^\/api\/(auth|health|ready|setup|openapi\.json)(\/|$)/.test(path)
     )
       continue;
     const name = `${method} ${path}`;
@@ -140,6 +140,7 @@ const routes = (ids: { project: string; asset: string; job: string; run: string 
     });
     const filled = path
       .replace(":id", id)
+      .replace(":assetId", ids.asset)
       .replace(":file", "original")
       .replace(/:\w+/g, ids.project);
     const scope = scopeNeeded(handler) ?? seen.get(name)?.scope;
@@ -183,7 +184,12 @@ test("each route takes only the scope it was given, and none without one", async
     expect([name, (await send(without)).body.error.code]).toEqual([name, "missing_scope"]);
   }
   const closed = all.filter(([, r]) => !r.scope).map(([name]) => name);
-  expect(closed.filter((name) => !/api-keys|webhooks/.test(name))).toEqual(["POST /api/live/jobs"]);
+  // An API key must not read, change, or use up the keys a person has saved.
+  const people = /\/(api-keys|providers|webhooks)/;
+  expect(closed.filter((name) => !people.test(name))).toEqual([
+    "POST /api/live/jobs",
+    "GET /api/connections",
+  ]);
 });
 
 test("a route nobody gave a scope is closed to keys", async () => {
@@ -213,6 +219,9 @@ test("a key for one project cannot reach another through any route", async () =>
     const answer = await key(method, path, bodyFor(method, ids));
     if (name === "GET /api/projects") {
       expect(answer.body.map((p: { id: string }) => p.id)).toEqual([mine]);
+    } else if (name === "GET /api/generate/models") {
+      // The same list for everybody.
+      expect(answer.status).toBe(200);
     } else if (name === "GET /api/sounds") {
       // The same list for everyone. It holds nothing of any project.
       expect(answer.body).toEqual(SOUNDS);

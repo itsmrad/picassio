@@ -1,0 +1,478 @@
+import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { mkdir, mkdtemp, rm, stat } from "node:fs/promises";
+import { join } from "node:path";
+import { pipeline } from "node:stream/promises";
+import { newId } from "@picassio/core";
+import { and, asc, count, desc, eq, inArray, ne, or, sql } from "drizzle-orm";
+import type { Logger } from "pino";
+import type { Ai } from "../ai/ai.ts";
+import type { Assets } from "../assets/service.ts";
+import type { Database, Tx } from "../db/client.ts";
+import { assets as assetTable, styleExamples, styles } from "../db/schema.ts";
+import type { Config } from "../env.ts";
+import { AppError, notFound } from "../errors.ts";
+import type { Events } from "../events.ts";
+import { type Job, type JobContext, type Jobs, PermanentError } from "../jobs/queue.ts";
+import type { Ffmpeg } from "../media/ffmpeg.ts";
+import type { Storage } from "../storage.ts";
+import { storable } from "../text.ts";
+import { ANALYSER_VERSION, type Analysis, analyse } from "./analyse.ts";
+import { combine } from "./combine.ts";
+import { FIELD_KEYS, FIELDS, type FieldKey, type Measures, type StyleValues } from "./fields.ts";
+import { assertMayLearnFrom } from "./gate.ts";
+import { importLink, readLink } from "./import-link.ts";
+import { readLook } from "./measure/look.ts";
+
+export type Style = typeof styles.$inferSelect;
+export type Example = typeof styleExamples.$inferSelect;
+
+export const MAX_EXAMPLES = 10;
+const UNREADABLE = "We could not read this video. Try it again, or use another one.";
+
+interface Needs {
+  config: Config;
+  database: Database;
+  events: Events;
+  jobs: Jobs;
+  assets: Assets;
+  storage: Storage;
+  ffmpeg: Ffmpeg;
+  ai: Ai;
+  log: Logger;
+}
+
+/** What the user chose, over what was measured. */
+export function effective(style: Pick<Style, "measured" | "chosen">): StyleValues {
+  const values: Record<string, unknown> = {};
+  for (const key of FIELD_KEYS) {
+    const value = key in style.chosen ? style.chosen[key] : style.measured[key]?.value;
+    if (value !== undefined) values[key] = value;
+  }
+  return values as StyleValues;
+}
+
+/** Styles and the videos they were learned from. */
+export class Styles {
+  private readonly needs: Needs;
+  private readonly measuring = new Map<string, Promise<Analysis>>();
+
+  constructor(needs: Needs) {
+    this.needs = needs;
+  }
+
+  private get db() {
+    return this.needs.database.db;
+  }
+
+  registerJobs() {
+    this.needs.jobs.handle("style.example", (context) => this.runExample(context), {
+      stopped: (job) => this.stopExample(job),
+    });
+  }
+
+  list(ownerId: string) {
+    return this.db
+      .select({
+        id: styles.id,
+        name: styles.name,
+        createdAt: styles.createdAt,
+        updatedAt: styles.updatedAt,
+        examples: count(styleExamples.id),
+      })
+      .from(styles)
+      .leftJoin(styleExamples, eq(styleExamples.styleId, styles.id))
+      .where(eq(styles.ownerId, ownerId))
+      .groupBy(styles.id)
+      .orderBy(desc(styles.updatedAt));
+  }
+
+  async create(ownerId: string, name: string): Promise<Style> {
+    const [style] = await this.db
+      .insert(styles)
+      .values({ id: newId("sty"), ownerId, name })
+      .returning();
+    return style!;
+  }
+
+  async get(styleId: string, ownerId: string): Promise<Style> {
+    const [style] = await this.db
+      .select()
+      .from(styles)
+      .where(and(eq(styles.id, styleId), eq(styles.ownerId, ownerId)));
+    if (!style) throw notFound("Style");
+    return style;
+  }
+
+  async update(
+    styleId: string,
+    ownerId: string,
+    change: { name?: string; chosen?: Record<string, unknown> },
+  ): Promise<Style> {
+    const edits = Object.entries(change.chosen ?? {}).map(([key, value]) => {
+      if (!Object.hasOwn(FIELDS, key)) {
+        throw new AppError(422, "unknown_field", `A style has no field "${key}".`);
+      }
+      const checked = FIELDS[key as FieldKey].schema.safeParse(value);
+      if (!checked.success) {
+        const { label } = FIELDS[key as FieldKey];
+        throw new AppError(422, "bad_value", `${label}: ${checked.error.issues[0]!.message}.`);
+      }
+      return [key, checked.data] as const;
+    });
+    return this.change(styleId, ownerId, (style) => {
+      const chosen = { ...style.chosen, ...Object.fromEntries(edits) } as StyleValues;
+      return { ...(change.name && { name: change.name }), chosen };
+    });
+  }
+
+  /** Drops the user's values for these fields, so the measured ones count again. */
+  release(styleId: string, ownerId: string, keys: string[]): Promise<Style> {
+    return this.change(styleId, ownerId, (style) => ({
+      chosen: Object.fromEntries(
+        Object.entries(style.chosen).filter(([key]) => !keys.includes(key)),
+      ) as StyleValues,
+    }));
+  }
+
+  private async change(
+    styleId: string,
+    ownerId: string,
+    make: (style: Style, tx: Tx) => Partial<Style> | Promise<Partial<Style>>,
+  ): Promise<Style> {
+    const changed = await this.db.transaction(async (tx) => {
+      const mine = and(eq(styles.id, styleId), eq(styles.ownerId, ownerId));
+      const [style] = await tx.select().from(styles).where(mine).for("update");
+      if (!style) throw notFound("Style");
+      const [row] = await tx
+        .update(styles)
+        .set(await make(style, tx))
+        .where(mine)
+        .returning();
+      return row!;
+    });
+    await this.announce(changed);
+    return changed;
+  }
+
+  async remove(styleId: string, ownerId: string) {
+    await this.get(styleId, ownerId);
+    for (const example of await this.examples(styleId, ownerId)) {
+      await this.removeExample(styleId, example.id, ownerId);
+    }
+    await this.db.delete(styles).where(and(eq(styles.id, styleId), eq(styles.ownerId, ownerId)));
+  }
+
+  // Examples ------------------------------------------------------------------------------------
+
+  examples(styleId: string, ownerId: string): Promise<Example[]> {
+    return this.db
+      .select()
+      .from(styleExamples)
+      .where(and(eq(styleExamples.styleId, styleId), eq(styleExamples.ownerId, ownerId)))
+      .orderBy(asc(styleExamples.createdAt));
+  }
+
+  async example(styleId: string, exampleId: string, ownerId: string): Promise<Example> {
+    const [example] = await this.db
+      .select()
+      .from(styleExamples)
+      .where(
+        and(
+          eq(styleExamples.id, exampleId),
+          eq(styleExamples.styleId, styleId),
+          eq(styleExamples.ownerId, ownerId),
+        ),
+      );
+    if (!example) throw notFound("Example");
+    return example;
+  }
+
+  /** Adds a video to learn from: one uploaded as a reference, or a link. */
+  async addExample(
+    styleId: string,
+    ownerId: string,
+    input: ({ assetId: string } | { url: string }) & { keep: boolean },
+  ): Promise<Example> {
+    await this.get(styleId, ownerId);
+    let from: Pick<Example, "name" | "sourceUrl" | "assetId">;
+    if ("url" in input) {
+      const link = readLink(input.url);
+      from = { name: `${link.site} video`, sourceUrl: link.url, assetId: null };
+    } else {
+      const asset = await this.needs.assets.get(input.assetId, ownerId);
+      if (asset.kind !== "video")
+        throw new AppError(422, "not_a_video", "Choose a video to learn a style from.");
+      if (asset.status !== "ready")
+        throw new AppError(409, "not_ready", "Wait until this upload has finished.");
+      from = { name: asset.name, sourceUrl: null, assetId: asset.id };
+    }
+    await assertMayLearnFrom({
+      ownerId,
+      kind: from.sourceUrl ? "link" : "upload",
+      url: from.sourceUrl ?? undefined,
+    });
+    return this.db.transaction(async (tx) => {
+      await tx.select({ id: styles.id }).from(styles).where(eq(styles.id, styleId)).for("update");
+      const [{ have }] = (await tx
+        .select({ have: count() })
+        .from(styleExamples)
+        .where(eq(styleExamples.styleId, styleId))) as [{ have: number }];
+      if (have >= MAX_EXAMPLES) {
+        throw new AppError(
+          422,
+          "too_many",
+          `A style can have ${MAX_EXAMPLES} videos. Remove one first.`,
+        );
+      }
+      // Together with its job, because an example without one would wait for ever.
+      const id = newId("exm");
+      const job = await this.needs.jobs.enqueue(
+        { type: "style.example", ownerId, payload: { exampleId: id } },
+        tx,
+      );
+      const [row] = await tx
+        .insert(styleExamples)
+        .values({
+          ...{ id, ownerId, styleId, jobId: job.id, keep: input.keep, status: "waiting" },
+          ...from,
+        })
+        .returning();
+      return row!;
+    });
+  }
+
+  async removeExample(styleId: string, exampleId: string, ownerId: string) {
+    const example = await this.example(styleId, exampleId, ownerId);
+    if (example.jobId) await this.needs.jobs.cancel(example.jobId, ownerId).catch(() => {});
+    await this.db.delete(styleExamples).where(eq(styleExamples.id, exampleId));
+    await this.discardUnused(example.assetId, ownerId);
+    await this.recombine(styleId, ownerId);
+  }
+
+  private async setExample(exampleId: string, change: Partial<Example>) {
+    const [row] = await this.db
+      .update(styleExamples)
+      .set(change)
+      .where(eq(styleExamples.id, exampleId))
+      .returning();
+    return row;
+  }
+
+  private async recombine(styleId: string, ownerId: string) {
+    await this.change(styleId, ownerId, async (_, tx) => {
+      const ready = await tx
+        .select({
+          id: styleExamples.id,
+          measures: sql<Measures>`${styleExamples.analysis}->'measures'`,
+        })
+        .from(styleExamples)
+        .where(and(eq(styleExamples.styleId, styleId), eq(styleExamples.status, "ready")))
+        .orderBy(asc(styleExamples.createdAt));
+      return { measured: combine(ready) };
+    });
+  }
+
+  private announce(style: Style) {
+    return this.needs.events.publish({
+      ownerId: style.ownerId,
+      projectId: null,
+      type: "style",
+      data: { id: style.id, name: style.name },
+    });
+  }
+
+  // The job -------------------------------------------------------------------------------------
+
+  private async runExample({ job, signal, progress }: JobContext) {
+    const { config, log } = this.needs;
+    const { exampleId } = job.payload as { exampleId: string };
+    const [example] = await this.db
+      .select()
+      .from(styleExamples)
+      .where(and(eq(styleExamples.id, exampleId), eq(styleExamples.ownerId, job.ownerId)));
+    if (!example || example.status === "ready") return {};
+    await this.setExample(exampleId, { status: "analysing", error: null });
+    await mkdir(join(config.DATA_DIR, "work"), { recursive: true });
+    const work = await mkdtemp(join(config.DATA_DIR, "work", "style-"));
+    try {
+      progress(0.02, example.sourceUrl ? "Fetching the video" : "Watching the video");
+      const video = await this.openVideo(example, work, signal);
+      const fileHash = await hashFile(video.path);
+      // Saved at once, so that a failure later on does not pay for measuring again.
+      const analysis = await this.measureOnce(example, fileHash, () =>
+        this.measure(video.path, job, signal, (fraction) =>
+          progress(0.1 + 0.85 * fraction, "Watching the video"),
+        ),
+      );
+      const assetId = example.keep ? await this.keepVideo(example, video) : example.assetId;
+      const saved = await this.setExample(exampleId, {
+        ...{ status: "ready", name: video.name, fileHash, analysis, assetId },
+      });
+      // The example can be removed while it is measured.
+      if (saved) await this.recombine(example.styleId, job.ownerId);
+      await this.discardUnused(assetId, job.ownerId);
+      return { exampleId, styleId: example.styleId };
+    } catch (error) {
+      if (!signal.aborted && (error instanceof PermanentError || job.attempts >= job.maxAttempts)) {
+        log.warn({ err: error, exampleId }, "style example failed");
+        const message = error instanceof PermanentError ? error.message : UNREADABLE;
+        await this.setExample(exampleId, { status: "failed", error: message });
+      }
+      throw error;
+    } finally {
+      await rm(work, { recursive: true, force: true });
+    }
+  }
+
+  /** Runs when the job ended without finishing, also when it never started. */
+  private async stopExample({ payload, ownerId, status }: Job) {
+    const error = status === "cancelled" ? "Stopped." : UNREADABLE;
+    await this.db
+      .update(styleExamples)
+      .set({ status: "failed", error })
+      .where(
+        and(
+          eq(styleExamples.id, (payload as { exampleId: string }).exampleId),
+          eq(styleExamples.ownerId, ownerId),
+          inArray(styleExamples.status, ["waiting", "analysing"]),
+        ),
+      );
+  }
+
+  /**
+   * Looks at the same video only once, also when it was added twice at the same moment.
+   * shortcut: only within one server process, until several workers often get the same file.
+   */
+  private async measureOnce(
+    { id, ownerId }: Example,
+    fileHash: string,
+    measure: () => Promise<Analysis>,
+  ): Promise<Analysis> {
+    const key = `${ownerId} ${fileHash}`;
+    for (let same = this.measuring.get(key); same; same = this.measuring.get(key)) {
+      await same.catch(() => {});
+    }
+    const work = (async () => {
+      const analysis = (await this.measuredBefore(ownerId, fileHash)) ?? storable(await measure());
+      await this.setExample(id, { fileHash, analysis });
+      return analysis;
+    })();
+    this.measuring.set(key, work);
+    try {
+      return await work;
+    } finally {
+      this.measuring.delete(key);
+    }
+  }
+
+  private async openVideo(example: Example, work: string, signal: AbortSignal) {
+    const { config, assets, storage } = this.needs;
+    const asset = example.assetId ? await assets.get(example.assetId, example.ownerId) : null;
+    // A linked video has no file of its own until it is stored, which can fail halfway.
+    if (example.sourceUrl && !asset?.files.original) {
+      const { path, title } = await importLink(readLink(example.sourceUrl), {
+        program: config.YTDLP_PATH,
+        ffmpeg: config.FFMPEG_PATH,
+        cookies: config.IMPORT_COOKIES_FILE,
+        dir: work,
+        signal,
+      });
+      return { path, name: title };
+    }
+    if (!asset) throw new PermanentError("The video is gone. Add it again.");
+    const uploaded = assets.uploadPath(asset.id);
+    if (await stat(uploaded).catch(() => null)) return { path: uploaded, name: asset.name };
+    if (!asset.files.original) throw new PermanentError("The video is gone. Add it again.");
+    const path = join(work, "video");
+    await storage.getFile(asset.files.original, path, signal);
+    return { path, name: asset.name };
+  }
+
+  private async measuredBefore(ownerId: string, fileHash: string): Promise<Analysis | null> {
+    const [same] = await this.db
+      .select({ analysis: styleExamples.analysis })
+      .from(styleExamples)
+      .where(
+        and(
+          eq(styleExamples.ownerId, ownerId),
+          eq(styleExamples.fileHash, fileHash),
+          sql`(${styleExamples.analysis}->>'version')::int = ${ANALYSER_VERSION}`,
+          // Without the look, it is worth trying again.
+          sql`(${styleExamples.analysis}->>'looked')::boolean`,
+        ),
+      )
+      .limit(1);
+    return same?.analysis ?? null;
+  }
+
+  private measure(
+    path: string,
+    { id: jobId, ownerId, workerId }: Job,
+    signal: AbortSignal,
+    progress: (fraction: number) => void,
+  ): Promise<Analysis> {
+    const { ffmpeg, ai } = this.needs;
+    const context = { ownerId, purpose: "style", runId: jobId, runLimitUsd: 0.1, jobId, workerId };
+    return analyse(path, {
+      ffmpeg,
+      signal,
+      progress,
+      look: (sheet, about) => readLook(ai, context, sheet, about, signal),
+    });
+  }
+
+  /** Moves the video from its temporary place into storage, and returns its asset. */
+  private async keepVideo(example: Example, video: { path: string; name: string }) {
+    const { assets, storage } = this.needs;
+    const existing = example.assetId ? await assets.get(example.assetId, example.ownerId) : null;
+    if (existing?.files.original) return existing.id;
+    const asset =
+      existing ??
+      (await assets
+        .createIfItFits({
+          ownerId: example.ownerId,
+          ...{ kind: "video", name: video.name, status: "processing", source: "reference" },
+          mime: "video/mp4",
+          sizeBytes: (await stat(video.path)).size,
+        })
+        .catch((error) => {
+          throw error instanceof AppError ? new PermanentError(error.message) : error;
+        }));
+    // Known before anything is stored, so that a failure cannot leave it behind.
+    await this.setExample(example.id, { assetId: asset.id });
+    const original = `assets/${asset.id}/original`;
+    await storage.putFile(original, video.path, asset.mime);
+    await assets.update(asset.id, { status: "ready", files: { original } });
+    await rm(assets.uploadPath(asset.id), { force: true });
+    return asset.id;
+  }
+
+  /** Deletes a reference video once no example waits for it or keeps it. */
+  private async discardUnused(assetId: string | null, ownerId: string) {
+    if (!assetId) return;
+    const [needed] = await this.db
+      .select({ id: styleExamples.id })
+      .from(styleExamples)
+      .where(
+        and(
+          eq(styleExamples.assetId, assetId),
+          or(eq(styleExamples.keep, true), ne(styleExamples.status, "ready")),
+        ),
+      )
+      .limit(1);
+    if (needed) return;
+    const [asset] = await this.db
+      .select()
+      .from(assetTable)
+      .where(and(eq(assetTable.id, assetId), eq(assetTable.ownerId, ownerId)));
+    // A video from the library belongs to the user's projects and stays.
+    if (asset?.source === "reference") await this.needs.assets.discardReference(asset);
+  }
+}
+
+async function hashFile(path: string): Promise<string> {
+  const hash = createHash("sha256");
+  await pipeline(createReadStream(path), hash);
+  return hash.digest("hex");
+}
