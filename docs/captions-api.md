@@ -24,10 +24,14 @@ edit '{"label":"Captions","ops":[{"type":"captions.set","trackId":"trk_captions"
     {"text":"it!","startMs":700,"endMs":1600}]}]}]}' | jq '{revision}'
 
 edit '{"label":"Caption look","ops":[{"type":"track.update","trackId":"trk_captions",
-  "patch":{"captionStyle":{"highlight":"box","y":0.75}}}]}' | jq '.doc.tracks[] | select(.id=="trk_captions") | .captionStyle | {highlight, y, highlightColor}'
+  "patch":{"captionStyle":{"highlight":"box","y":0.75}}}]}' | jq '{revision}'
 
 edit '{"label":"Fix a word","ops":[{"type":"clip.update","clipId":"title_1","patch":{"text":"Goa, June","style":{"uppercase":true}}}]}' \
-  | jq '.doc.tracks[] | select(.id=="trk_overlay") | .clips[0] | {text, size: .style.size, uppercase: .style.uppercase}'
+  | jq '{revision}'
+
+curl -s $API/projects/$PROJECT -H "$AUTH" > project.json
+jq '.doc.tracks[] | select(.id=="trk_captions") | .captionStyle | {highlight, y, highlightColor}' project.json
+jq '.doc.tracks[] | select(.id=="trk_overlay") | .clips[0] | {text, size: .style.size, uppercase: .style.uppercase}' project.json
 ```
 
 ```
@@ -36,6 +40,12 @@ edit '{"label":"Fix a word","ops":[{"type":"clip.update","clipId":"title_1","pat
 }
 {
   "revision": 2
+}
+{
+  "revision": 3
+}
+{
+  "revision": 4
 }
 {
   "highlight": "box",

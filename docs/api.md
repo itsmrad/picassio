@@ -77,17 +77,18 @@ jq '{label: "First cut", ops: [
    clip: {type: "text", id: "clip_2", text: "Hello", startMs: 0, durationMs: 2000}}
 ]}' asset.json > ops.json
 curl -s $API/projects/$PROJECT/commits -H "$AUTH" -H 'Content-Type: application/json' \
-  -d @ops.json | jq -c '{revision, clips: [.doc.tracks[].clips[].id]}'
+  -d @ops.json | jq -c '{revision, changed: [.effects[].target]}'
 curl -s -X POST $API/projects/$PROJECT/undo -H "$AUTH" -H 'Content-Type: application/json' -d '{}' | jq -c '{revision}'
 curl -s -X POST $API/projects/$PROJECT/redo -H "$AUTH" -H 'Content-Type: application/json' -d '{}' | jq -c '{revision}'
 ```
 
 ```
-{"revision":1,"clips":["clip_1","clip_2"]}
+{"revision":1,"changed":["asset:ast_73r0tjla8zl2","clip:clip_1","clip:clip_2"]}
 {"revision":2}
 {"revision":3}
 ```
 
-Open the project in the app to see it.
+The answer to an edit lists what changed, in `effects`. To see the whole project, use
+`GET /projects/$PROJECT`. Or open it in the app.
 
 Next: [export it as a video file](export-and-agent.md), or do the [same with fetch](api-fetch.md).
