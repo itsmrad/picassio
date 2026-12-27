@@ -82,6 +82,7 @@ test("a video is made with the keyboard alone, from signing up to undo", async (
   await keyboard.press("ArrowRight");
   await expect(page.getByRole("menuitemcheckbox", { name: "Dark" })).toBeFocused();
   await keyboard.press("ArrowDown");
+  await expect(page.getByRole("menuitemcheckbox", { name: "Light" })).toBeFocused();
   await keyboard.press("Enter");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   await expect(button("View options")).toBeFocused();
