@@ -14,11 +14,13 @@ export function drawTransition(
   canvas: Size,
   type: TransitionType,
   progress: number,
-  clips: { from: Draw | null; to: Draw },
+  clips: { from: Draw | null; to: Draw; toIsSolid: boolean },
 ) {
   const { width: w, height: h } = canvas;
   const p = ease("inOut", progress);
   const from = clips.from ?? (() => {});
+  const blend = (before: Draw, after: Draw, amount: number) =>
+    mixed(ctx, before, after, amount, clips.toIsSolid);
   // Whole pixels, so no seam shows between the two pictures.
   const pixel = w / ctx.canvas.width;
   const snap = (n: number) => Math.round(n / pixel) * pixel;
@@ -40,7 +42,7 @@ export function drawTransition(
 
   switch (type) {
     case "crossfade":
-      return blend(ctx, from, clips.to, progress);
+      return blend(from, clips.to, progress);
     case "fadeBlack":
       return dip(ctx, canvas, "#000000", progress, clips);
     case "fadeWhite":
@@ -77,7 +79,6 @@ export function drawTransition(
       };
       const cross = ease("inOut", (progress - 0.25) / 0.5);
       return blend(
-        ctx,
         zoomed(from, mix(1, 1.6, ease("in", progress))),
         zoomed(clips.to, mix(1.6, 1, ease("out", progress))),
         cross,
@@ -95,13 +96,27 @@ export function drawTransition(
           layer.restore();
         });
       };
-      return blend(ctx, blurred(from), blurred(clips.to), p);
+      return blend(blurred(from), blurred(clips.to), p);
     }
   }
 }
 
 /** A true mix of two pictures: both are weighted, so nothing under them shows through halfway. */
-function blend(ctx: Ctx, from: Draw, to: Draw, amount: number) {
+function mixed(ctx: Ctx, from: Draw, to: Draw, amount: number, toIsSolid: boolean) {
+  const direct = (draw: Draw, alpha: number) => {
+    ctx.save();
+    ctx.globalAlpha *= alpha;
+    draw(ctx);
+    ctx.restore();
+  };
+  if (amount <= 0) return direct(from, 1);
+  if (amount >= 1) return direct(to, 1);
+  if (toIsSolid) {
+    // A solid picture hides exactly as much as it adds, so no layers are needed.
+    direct(from, 1);
+    direct(to, amount);
+    return;
+  }
   onLayer(
     ctx,
     (sum) => {

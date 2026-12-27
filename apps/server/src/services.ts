@@ -13,6 +13,7 @@ import { Events } from "./events.ts";
 import { Jobs } from "./jobs/queue.ts";
 import { Projects } from "./projects/service.ts";
 import { openStorage, type Storage } from "./storage.ts";
+import { Runs } from "./studio/runs.ts";
 
 /** Everything the routes and job handlers share. Built once per process. */
 export interface Services {
@@ -28,6 +29,7 @@ export interface Services {
   access: Access;
   spending: Spending;
   ai: Ai;
+  runs: Runs;
   chats: Chats;
 }
 
@@ -57,8 +59,9 @@ export async function createServices(
   const access = new Access(database, events, projects);
   const auth = createAuth(database.db, config);
   const shared = { config, log, database, storage, events, jobs, projects, assets, auth, access };
-  const chats = new Chats({ ...shared, spending, ai });
-  const services: Services = { ...shared, spending, ai, chats };
+  const runs = new Runs({ database, events, jobs, spending, log });
+  const chats = new Chats({ ...shared, spending, ai, runs });
+  const services: Services = { ...shared, spending, ai, runs, chats };
   jobs.handle(TURN_JOB, (context) => runTurn(services, context));
   return services;
 }
