@@ -68,14 +68,14 @@ test("money counts until its call is settled or known to be unsent, however old 
   const context = { ownerId, purpose: "test", runId: "run_old", runLimitUsd: 1 };
   const reserve = () => spending.reserve(context, { ...call, paidBy: "user" });
   const { id } = await reserve();
-  const createdAt = new Date(Date.now() - 24 * 3600_000);
+  const createdAt = new Date(Date.now() - 23 * 3600_000);
   await database.db.update(usage).set({ createdAt }).where(eq(usage.id, id));
   await expect(reserve()).rejects.toMatchObject({ code: "run_limit" });
   // Another process can pick it up by its id.
   await spending.resume(id).settle(0.5, {});
   expect(await spending.runTotal("run_old")).toBe(0.5);
   const [row] = await database.db.select().from(usage).where(eq(usage.id, id));
-  expect(row!.durationMs).toBeGreaterThan(23 * 3600_000);
+  expect(row!.durationMs).toBeGreaterThan(22 * 3600_000);
 });
 
 /** Calls a model whose provider answers with `reply`, and returns what was written down. */
@@ -179,7 +179,7 @@ test("a call that may have been answered counts in full, one that never left is 
   expect(never).toEqual([]);
 });
 
-test("a stream that ends too early is charged for what it wrote", async () => {
+test("a stream without a final count is charged for its prompt and the longest answer", async () => {
   const parts = [
     {
       type: "message_start",
@@ -191,23 +191,80 @@ test("a stream that ends too early is charged for what it wrote", async () => {
         content: [],
         stop_reason: null,
         stop_sequence: null,
-        usage: { input_tokens: 10, output_tokens: 1 },
+        usage: {
+          input_tokens: 10,
+          cache_read_input_tokens: 2000,
+          cache_creation_input_tokens: 1000,
+          output_tokens: 1,
+        },
       },
     },
     { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
-    {
-      type: "content_block_delta",
-      index: 0,
-      delta: { type: "text_delta", text: "word ".repeat(300) },
-    },
+    { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "word" } },
   ];
-  const body = parts.map((p) => `event: ${p.type}\ndata: ${JSON.stringify(p)}\n\n`).join("");
-  const [row] = await metered(
-    "run_cut",
-    () => new Response(body, { headers: { "content-type": "text/event-stream" } }),
-    async (model) => streamText({ ...ask, model, onError: () => {} }).consumeStream(),
-  );
-  expect(row).toMatchObject({ status: "spent", units: { output: 500 } });
+  const encode = (list: typeof parts) =>
+    new TextEncoder().encode(
+      list.map((p) => `event: ${p.type}\ndata: ${JSON.stringify(p)}\n\n`).join(""),
+    );
+  type Ending = (stream: ReadableStreamDefaultController) => void;
+  const cut = async (runId: string, sent: typeof parts, end: Ending, signal?: AbortSignal) => {
+    const rows = await metered(
+      runId,
+      (abort) => {
+        const body = new ReadableStream({
+          start(stream) {
+            abort?.addEventListener("abort", () => stream.error(abort.reason));
+            stream.enqueue(encode(sent));
+            setTimeout(() => end(stream), 20);
+          },
+        });
+        return new Response(body, { headers: { "content-type": "text/event-stream" } });
+      },
+      async (model) =>
+        streamText({ ...ask, model, abortSignal: signal, onError: () => {} }).consumeStream(),
+    );
+    expect(rows).toHaveLength(1);
+    return rows[0]!;
+  };
+  const stop = new AbortController();
+  const known = [
+    await cut("run_cut", parts, (stream) => stream.close()),
+    await cut("run_dropped", parts, (stream) => stream.error(new Error("reset"))),
+    await cut("run_halted", parts, () => stop.abort(), stop.signal),
+  ];
+  for (const { status, costUsd } of known) {
+    expect(status).toBe("unknown");
+    // 10 new, 2000 cached, and 1000 stored tokens, and the 16,000 an answer may have.
+    expect(costUsd).toBeCloseTo((10 * 4 + 2000 * 0.2 + 1000 * 5 + 16_000 * 20) / 1e6, 8);
+  }
+  const silent = await cut("run_silent", [], (stream) => stream.close());
+  expect(silent.status).toBe("unknown");
+  expect(silent.costUsd).toBeGreaterThan(0.32);
+});
+
+test("a call that a crash left open is closed after a day, unless its job still runs", async () => {
+  const { spending, database, jobs } = server.services;
+  const job = await jobs.enqueue({ type: "nobody", ownerId, payload: {} });
+  const reserve = async (name: string, hours: number, jobId?: string) => {
+    const context = { ownerId, purpose: name, runId: "run_crashed", runLimitUsd: 99, jobId };
+    const reservation = await spending.reserve(context, { ...call, paidBy: "user" });
+    const createdAt = new Date(Date.now() - hours * 3600_000);
+    await database.db.update(usage).set({ createdAt }).where(eq(usage.id, reservation.id));
+    return reservation;
+  };
+  await reserve("old, not sent", 25);
+  await (await reserve("old, sent", 25)).sent();
+  await (await reserve("old, its job is deleted", 25, "job_deleted")).sent();
+  await (await reserve("old, its job goes on", 25, job.id)).sent();
+  await (await reserve("new", 23)).sent();
+  await spending.closeJobs();
+  const rows = await database.db.select().from(usage).where(eq(usage.runId, "run_crashed"));
+  expect(Object.fromEntries(rows.map((r) => [r.purpose, r.status]))).toEqual({
+    "old, sent": "unknown",
+    "old, its job is deleted": "unknown",
+    "old, its job goes on": "sent",
+    new: "sent",
+  });
 });
 
 test("counts scripts whose characters are whole tokens", () => {

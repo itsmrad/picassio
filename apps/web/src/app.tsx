@@ -1,4 +1,81 @@
-/** Pages arrive with the interface branch. */
+import { QueryClientProvider } from "@tanstack/react-query";
+import { lazy, Suspense, useRef, useState } from "react";
+import { Redirect, Route, Switch } from "wouter";
+import { useUnsaved } from "./editor/unsaved.ts";
+import { auth } from "./lib/api.ts";
+import { createQueries } from "./lib/queries.ts";
+import { ProjectsPage } from "./pages/projects.tsx";
+import { SignInAgain, SignInPage } from "./pages/sign-in.tsx";
+import { Boundary } from "./ui/boundary.tsx";
+import { Button } from "./ui/button.tsx";
+import { EmptyState } from "./ui/empty-state.tsx";
+import { Shortcuts } from "./ui/shortcut-list.tsx";
+import { Toasts } from "./ui/toast.tsx";
+import { TooltipProvider } from "./ui/tooltip.tsx";
+
+const EditorPage = lazy(() => import("./pages/editor.tsx"));
+
 export function App() {
-  return <p className="p-4 text-text-2">Picassio</p>;
+  return (
+    <TooltipProvider>
+      <Boundary>
+        <Suspense>
+          <Pages />
+        </Suspense>
+      </Boundary>
+      <Shortcuts />
+      <Toasts />
+    </TooltipProvider>
+  );
+}
+
+function Pages() {
+  const session = useSession();
+  const unsaved = useUnsaved((s) => s.unsaved);
+  const user = useRef<{ id: string; email: string } | null>(null);
+  if (!session) return null;
+  const now = session.data?.user;
+  // Unsaved edits live in the open editor, so it stays until their owner has signed in again.
+  if (!unsaved || !user.current) user.current = now ?? null;
+
+  if (user.current) {
+    return (
+      <>
+        <SignedIn key={user.current.id} />
+        {now?.id !== user.current.id && <SignInAgain email={user.current.email} />}
+      </>
+    );
+  }
+  if (!session.error) return <SignInPage />;
+  return (
+    <EmptyState
+      className="h-full"
+      title="Can't reach the server"
+      hint="Check your connection, then try again."
+      action={<Button onClick={() => session.refetch()}>Try again</Button>}
+    />
+  );
+}
+
+/** The session as last known. Asking again must not blank the page or a half-typed form. */
+function useSession() {
+  const session = auth.useSession();
+  const known = useRef<typeof session | null>(null);
+  if (!session.isPending) known.current = session;
+  return known.current;
+}
+
+function SignedIn() {
+  const [queries] = useState(createQueries);
+  return (
+    <QueryClientProvider client={queries}>
+      <Switch>
+        <Route path="/" component={ProjectsPage} />
+        <Route path="/project/:id">{({ id }) => <EditorPage key={id} projectId={id} />}</Route>
+        <Route>
+          <Redirect to="/" replace />
+        </Route>
+      </Switch>
+    </QueryClientProvider>
+  );
 }

@@ -18,7 +18,8 @@
     "fix": "biome check --write .",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
-    "test:live": "LIVE_AI=1 vitest run apps/server/test/live.test.ts"
+    "test:live": "LIVE_AI=1 vitest run apps/server/test/live.test.ts",
+    "e2e": "npm run e2e --workspace @picassio/web"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.12",

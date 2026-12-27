@@ -41,6 +41,10 @@ export const clipAt = (track: Track, tMs: number): Clip | null =>
 export const sourceTimeMs = (clip: SourcedClip, tMs: number) =>
   clip.inMs + (tMs - clip.startMs) * clip.speed;
 
+/** Length of a graphic's whole animation. A cut keeps it, so later changes to a piece do not re-time it. */
+export const graphicLengthMs = (clip: ClipOf<"graphic">) =>
+  clip.lengthMs ?? clip.offsetMs + clip.durationMs;
+
 export const frameMs = (canvas: Pick<Canvas, "fps">) => 1000 / canvas.fps;
 
 /** Nearest frame boundary, in whole milliseconds. */

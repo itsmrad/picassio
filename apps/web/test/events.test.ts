@@ -6,9 +6,11 @@ class FakeSource extends EventTarget {
   static readonly all: FakeSource[] = [];
   readyState = 1;
   readonly url: string;
+  onerror?: (event: Event) => void;
   constructor(url: string) {
     super();
     this.url = url;
+    this.addEventListener("error", (event) => this.onerror?.(event));
     FakeSource.all.push(this);
   }
   close() {
