@@ -177,6 +177,10 @@ test("renames media only where the project names media", async () => {
           ...{ type: "graphic", id: "c2", startMs: 1000, durationMs: 1000 },
           graphic: { template: "photo", content: { image: id, caption: "x" } },
         },
+        {
+          ...{ type: "graphic", id: "c3", startMs: 2000, durationMs: 1000 },
+          graphic: { template: "none", content: { image: [id, { image: id, caption: "x" }] } },
+        },
       ];
       made.tracks[0]!.clips = main.map((clip) => Clip.parse(clip));
       return made;
@@ -222,11 +226,13 @@ test("a refused import leaves nothing, and a lost file stops only what needs it"
   const unnamed = await send({ ...doc, assets: { s: sound, [long]: ref } }, { s: pop });
   expect([unnamed.status, unnamed.body.error.code]).toEqual([400, "invalid"]);
   const many = Object.fromEntries(Array.from({ length: 10_001 }, (_, i) => [`m${i}`, file]));
-  const tooMany = await send(doc, many);
-  expect([tooMany.status, tooMany.body.error.message]).toEqual([
-    400,
-    expect.stringContaining("up to 10000 media files"),
-  ]);
+  const manyRefs = Object.fromEntries(Object.keys(many).map((id) => [id, { ...ref, id }]));
+  for (const tooMany of [await send(doc, many), await send({ ...doc, assets: manyRefs }, {})]) {
+    expect([tooMany.status, tooMany.body.error.message]).toEqual([
+      400,
+      expect.stringContaining("up to 10000 media files"),
+    ]);
+  }
   expect((await gus("GET", "/api/projects")).body.length).toBe(before);
   const left = await database.db
     .select()

@@ -13,12 +13,14 @@ import type { Project } from "./service.ts";
 import { leftOut } from "./timeline.ts";
 
 const MAX_MEDIA = 10_000;
+const TOO_MANY = `A project file can list up to ${MAX_MEDIA} media files.`;
+const fits = (listed: object) => Object.keys(listed).length <= MAX_MEDIA;
 
 /** A project outside Picassio. `media` says what each asset holds, because ids mean nothing there. */
 export const ProjectFile = z
   .object({
     name: z.string().trim().min(1).max(200),
-    doc: ProjectDocSchema,
+    doc: ProjectDocSchema.refine(({ assets }) => fits(assets), TOO_MANY),
     media: z
       .record(
         z.string(),
@@ -29,10 +31,7 @@ export const ProjectFile = z
           sound: z.string().max(64).optional().describe("For a sound that comes with Picassio."),
         }),
       )
-      .refine(
-        (media) => Object.keys(media).length <= MAX_MEDIA,
-        `A project file can list up to ${MAX_MEDIA} media files.`,
-      ),
+      .refine(fits, TOO_MANY),
   })
   .transform(storable);
 export type ProjectFile = z.infer<typeof ProjectFile>;
@@ -206,10 +205,15 @@ export async function importProject(
 /** Points clips, and the images inside graphics, at other assets. */
 function withMedia(doc: ProjectDoc, ids: ReadonlyMap<string, string>): ProjectDoc {
   const other = (id: string) => ids.get(id) ?? id;
-  const inGraphic = (graphic: Record<string, unknown>) =>
-    JSON.parse(JSON.stringify(graphic), (key, value) =>
-      key === "image" && typeof value === "string" ? other(value) : value,
-    );
+  // Finds what `imagesIn` finds: an image can also be a list of them.
+  const inGraphic = (value: unknown, key = ""): unknown => {
+    if (typeof value === "string") return key === "image" ? other(value) : value;
+    if (Array.isArray(value)) return value.map((item) => inGraphic(item, key));
+    if (!value || typeof value !== "object") return value;
+    return inFields(value);
+  };
+  const inFields = (fields: object) =>
+    Object.fromEntries(Object.entries(fields).map(([name, item]) => [name, inGraphic(item, name)]));
   const assets = Object.entries(doc.assets).map(([key, ref]) => {
     const id = other(key);
     return [id, { ...ref, id }];
@@ -218,7 +222,7 @@ function withMedia(doc: ProjectDoc, ids: ReadonlyMap<string, string>): ProjectDo
     ...track,
     clips: track.clips.map((clip) => {
       if ("assetId" in clip) return { ...clip, assetId: other(clip.assetId) };
-      return clip.type === "graphic" ? { ...clip, graphic: inGraphic(clip.graphic) } : clip;
+      return clip.type === "graphic" ? { ...clip, graphic: inFields(clip.graphic) } : clip;
     }),
   }));
   return { ...doc, assets: Object.fromEntries(assets), tracks };
