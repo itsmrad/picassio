@@ -1,10 +1,10 @@
-import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { Services } from "../services.ts";
 import { FIELD_KEYS, FIELDS } from "../style/fields.ts";
 import { type Example, effective, type Style } from "../style/service.ts";
 import type { AppEnv } from "./context.ts";
+import { valid } from "./valid.ts";
 
 const Name = z.string().trim().min(1).max(120);
 
@@ -26,7 +26,7 @@ export const styleRoutes = ({ styles }: Services) =>
   new Hono<AppEnv>()
     .get("/", async (c) => c.json(await styles.list(c.get("userId"))))
     .get("/fields", (c) => c.json(FIELD_LIST))
-    .post("/", zValidator("json", z.object({ name: Name })), async (c) =>
+    .post("/", valid("json", z.object({ name: Name })), async (c) =>
       c.json(showStyle(await styles.create(c.get("userId"), c.req.valid("json").name)), 201),
     )
     .get("/:id", async (c) => {
@@ -37,7 +37,7 @@ export const styleRoutes = ({ styles }: Services) =>
     })
     .patch(
       "/:id",
-      zValidator(
+      valid(
         "json",
         z.object({
           name: Name.optional(),
@@ -60,7 +60,7 @@ export const styleRoutes = ({ styles }: Services) =>
     })
     .post(
       "/:id/examples",
-      zValidator(
+      valid(
         "json",
         z.union([
           z.object({ assetId: z.string(), keep: z.boolean().default(false) }),
