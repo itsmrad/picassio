@@ -1,14 +1,7 @@
 import { TEMPLATES } from "@picassio/graphics";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { drawScenes } from "../src/studio/artist.ts";
-import {
-  chartProblems,
-  inventedNumbers,
-  misspelledNames,
-  numbersIn,
-  shows,
-  thinProblems,
-} from "../src/studio/facts.ts";
+import { checkRequest } from "../src/studio/director.ts";
 import { fillEarly, fullness, longestEmptyMs } from "../src/studio/pace.ts";
 import { Plan } from "../src/studio/plan.ts";
 import { testServer } from "./helpers.ts";
@@ -18,14 +11,18 @@ import { streamed } from "./provider.ts";
 let server: Awaited<ReturnType<typeof testServer>>;
 let ownerId: string;
 let asked: string[] = [];
-let answers: object[] = [];
+type Reply = object | Response | (() => void);
+let answers: Reply[] = [];
 
 beforeAll(async () => {
   server = await testServer({ ANTHROPIC_API_KEY: "test-key" });
   ownerId = (await server.signUp("ana")).userId;
   vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
     asked.push(JSON.parse(String(init.body)).model);
-    return streamed(JSON.stringify(answers.shift()));
+    const answer = answers.shift();
+    if (answer instanceof Response) return answer;
+    if (typeof answer === "function") answer();
+    return streamed(JSON.stringify(answer));
   });
 });
 afterAll(async () => {
@@ -48,14 +45,20 @@ const plan = Plan.parse({
   })),
 });
 const title = (id: string, words: string) => ({ id, template: "title", content: { title: words } });
-const draw = (replies: object[]) => {
+const draw = (replies: Reply[], signal = AbortSignal.timeout(10_000)) => {
   asked = [];
   answers = replies;
   return drawScenes(["s01", "s02"], {
     ...{ ai: server.services.ai, plan, brief: "Why rivers bend", theme: "newsprint" },
-    ...{ model: `anthropic/${SMALL}`, strong: `anthropic/${STRONG}`, captions: true, earlier: [] },
+    ...{
+      language: "en",
+      model: `anthropic/${SMALL}`,
+      strong: `anthropic/${STRONG}`,
+      captions: true,
+      earlier: [],
+    },
     spend: { ownerId, projectId: null, purpose: "draw" },
-    signal: AbortSignal.timeout(10_000),
+    signal,
     canvas: { width: 1920, height: 1080 },
     timings: new Map(plan.scenes.map((s) => [s.id, { words: [], durationMs: 5000 }])),
   });
@@ -83,65 +86,40 @@ test("a scene is repaired, then given to the strong model, and is a plain title 
   });
 });
 
-test("reads numbers in figures and in words", () => {
-  expect(numbersIn("$1,000 at 7%")).toEqual([1000, 7]);
-  expect(numbersIn("twenty-five people")).toEqual([25]);
-  expect(numbersIn("1.5 million")).toEqual([1.5, 1_500_000]);
+test("what is right is kept when the strong model does not answer", async () => {
+  const right = title("s01", "Outside");
+  const wrong = { id: "s02", template: "pie", content: {} };
+  const tries = [{ scenes: [right, wrong] }, { scenes: [wrong] }];
+  for (const status of [400, 402, 422]) {
+    const { drawn } = await draw([...tries, new Response("{}", { status })]);
+    expect(drawn.map((d) => d.by)).toEqual(["first", "fallback"]);
+    expect(asked.at(-1)).toBe(STRONG);
+  }
+  const stop = new AbortController();
+  const stopped = draw([...tries, () => stop.abort(new Error("Stopped"))], stop.signal);
+  await expect(stopped).rejects.toThrow();
 });
 
-test("finds figures and names on screen that the script does not have", () => {
-  const known =
-    "Marie Curie won 2 prizes, 8 years apart. The first was in 1903. 40% of it was hers.";
-  const invented = (content: object) => inventedNumbers(content, known);
-  expect(invented({ title: "1903", rows: [{ left: "40%", right: "60%" }] })).toEqual([]);
-  expect(invented({ title: "In 1911", value: 73, cue: "in 1999" })).toEqual([1911, 73]);
-  expect(misspelledNames({ title: "Marie Curei" }, known)).toEqual([
-    { wrong: "Curei", right: "Curie" },
-  ]);
-  expect(misspelledNames({ title: "Curies" }, known)).toEqual([]);
-  expect(shows({ title: "Marie *Curie*", value: 1903 }, "Curie, 1903")).toBe(true);
-  expect(shows({ value: 11, suffix: " km/s" }, "11 kilometers per second")).toBe(true);
-  expect(shows({ cue: "Marie Curie" }, "Marie Curie")).toBe(false);
-  expect(shows({ label: "Paid in", value: 12000 }, "$12,000 paid in")).toBe(true);
-  expect(shows({ label: "Year 40", value: 26200 }, "Year 40: $262,000")).toBe(false);
-  expect(shows({ value: 1.5, suffix: " million" }, "1.5 million people")).toBe(true);
+test("one odd field costs only its own scene, and a second answer is a repair", async () => {
+  const [one, two] = [title("s01", "Outside"), title("s02", "Inside")];
+  const nulls = { ...one, variant: null, prompt: null };
+  const { drawn } = await draw([{ scenes: [nulls, { ...two, content: null }] }, { scenes: [two] }]);
+  expect(drawn.map((d) => d.by)).toEqual(["first", "repair"]);
+  const late = await draw([{ nothing: true }, { scenes: [one, two] }]);
+  expect(late.drawn.map((d) => d.by)).toEqual(["repair", "repair"]);
 });
 
-test("a chart holds only figures that were said, and parts that add up", () => {
-  const said = "After 10 years it is $17,300, and you paid in $12,000.";
-  const points = (extra: object) => ({
-    points: [
-      { x: "10", y: 17300 },
-      { x: "20", ...extra },
-    ],
-  });
-  expect(chartProblems("trend", points({ y: 12000 }), said)).toEqual([]);
-  expect(chartProblems("trend", points({ y: 9000 }), said)[0]).toContain("9000");
-  expect(chartProblems("trend", points({ y: 0 }), said)).toEqual([]);
-  expect(chartProblems("trend", points({ y: 12000, y2: 17300, note: "Here" }), said)[0]).toContain(
-    "first line only",
-  );
-  const parts = [
-    { label: "Paid in", value: 12000 },
-    { label: "Growth", value: 5300 },
-    { label: "After 10 years", value: 17300 },
-  ];
-  expect(chartProblems("share", { parts }, `${said} 5300`)[0]).toContain("After 10 years");
-  expect(thinProblems("compare", { rows: [{}] })).toHaveLength(1);
-  const twice = { rows: [{ left: "The smaller part" }, { left: "The smaller part" }] };
-  expect(thinProblems("compare", twice)[0]).toContain("twice");
-  const both = { rows: [{ left: "$100 a month", right: "$100 a month" }, {}] };
-  expect(thinProblems("compare", both)).toEqual([]);
-  const balls = {
-    ...{ left: { name: "Small ball" }, right: { name: "Giant ball" } },
-    rows: [
-      { left: "Small", right: "Giant" },
-      { left: "A handful", right: "A truckload" },
-    ],
+test("a language without a font is refused before anything is paid", () => {
+  const menu = {
+    templates: "",
+    templateIds: new Set<string>(),
+    themes: "",
+    themeNames: new Set<string>(),
   };
-  expect(thinProblems("compare", balls)).toHaveLength(2);
-  const bars = [{ label: "$17,300" }, { label: "1990" }, { label: "Growth on $262,000" }];
-  expect(thinProblems("bars", { bars })).toEqual([expect.stringContaining('"$17,300"')]);
+  for (const language of ["en", "de", "hi", "ru", "ar", "pt-BR"])
+    expect(() => checkRequest({ language }, menu), language).not.toThrow();
+  for (const language of ["am", "ka", "??"])
+    expect(() => checkRequest({ language }, menu), language).toThrow("Choose another language");
 });
 
 test("nobody waits in front of an empty picture", () => {

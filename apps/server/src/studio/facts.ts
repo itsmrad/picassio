@@ -1,54 +1,9 @@
+import { type Figure, figuresIn, overlap, sameUnit } from "./numbers.ts";
+
 /** Checks that what stands on screen agrees with the script. Works on plain text, in code. */
 
-const SMALL =
-  "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(
-    " ",
-  );
-const TENS = "twenty thirty forty fifty sixty seventy eighty ninety".split(" ");
-const LARGE: Record<string, number> = {
-  hundred: 100,
-  thousand: 1e3,
-  k: 1e3,
-  million: 1e6,
-  m: 1e6,
-  billion: 1e9,
-  bn: 1e9,
-  trillion: 1e12,
-};
 /** Counting this far is not a claim. */
 const HARMLESS = 12;
-
-function readNumber(word: string): number | null {
-  if (/^\d/.test(word)) return Number(word);
-  const small = SMALL.indexOf(word);
-  if (small >= 0) return small;
-  const tens = TENS.indexOf(word);
-  return tens >= 0 ? (tens + 2) * 10 : null;
-}
-
-/** Every number in a text, in figures or in English words: "25", "twenty-five", "1.5 million". */
-export function numbersIn(text: string): number[] {
-  const words = text
-    .toLowerCase()
-    .replace(/(?<=\d),(?=\d{3})/g, "")
-    .match(/\d+(?:\.\d+)?|\p{L}+/gu);
-  const found: number[] = [];
-  let open = false;
-  for (const word of words ?? []) {
-    const last = found.at(-1);
-    const value = readNumber(word);
-    if (value !== null) {
-      const joins = open && last! >= 20 && last! < 100 && last! % 10 === 0 && value < 10;
-      if (joins && !/^\d/.test(word)) found[found.length - 1] = last! + value;
-      else found.push(value);
-      open = !/^\d/.test(word) || value < 1000;
-    } else if (open && LARGE[word]) {
-      // Both are kept: a chart may show 1.5 with "million" as its unit.
-      found.push(last! * LARGE[word]);
-    } else open = false;
-  }
-  return found;
-}
 
 /** The words a viewer will read, with the name of the field each came from. */
 export function textsOf(content: unknown, field = ""): { field: string; text: string }[] {
@@ -62,46 +17,96 @@ export function textsOf(content: unknown, field = ""): { field: string; text: st
   return [];
 }
 
-function figuresOf(content: unknown, field = ""): number[] {
-  if (typeof content === "number") return /^(value|from|y2?)$/.test(field) ? [content] : [];
-  if (Array.isArray(content)) return content.flatMap((item) => figuresOf(item, field));
-  if (content && typeof content === "object")
-    return Object.entries(content).flatMap(([name, value]) => figuresOf(value, name));
-  return [];
+/** The figures that a chart draws, each with the unit that is written next to it. */
+function drawnFigures(content: unknown): Figure[] {
+  const { prefix = "", suffix = "", label } = content as Record<string, string | undefined>;
+  // "1.5" above "million people" is 1.5 million.
+  const after = `${suffix} ${label ?? ""}`;
+  const find = (value: unknown, field = ""): Figure[] => {
+    if (typeof value === "number" && /^(value|from|y2?)$/.test(field)) {
+      const [one] = figuresIn(`${prefix}1${after}`);
+      const size = Math.abs(value);
+      return [
+        {
+          text: `${prefix}${value}${suffix}`,
+          values: one!.values.map((scale) => scale * size),
+          bare: [size],
+          units: one!.units,
+        },
+      ];
+    }
+    if (Array.isArray(value)) return value.flatMap((item) => find(item, field));
+    if (value && typeof value === "object")
+      return Object.entries(value).flatMap(([name, item]) => find(item, name));
+    return [];
+  };
+  return find(content);
+}
+
+const isShare = ({ units }: Figure) => units.includes("%");
+
+/** Finds what is shown among the figures that were said. */
+function wasSaid(shown: Figure, said: Figure[]): boolean {
+  const everywhere = said.flatMap((f) => f.units);
+  return said.some((f) => {
+    // When 40% is said, the other 60% may be shown.
+    const rest =
+      isShare(f) && !shown.units.some((u) => u !== "%") ? f.values.map((n) => 100 - n) : [];
+    const sizes = [...f.values, ...rest];
+    const agrees =
+      overlap(shown.values, sizes) ||
+      // The heading can say "in millions".
+      (shown.values.length === 1 && overlap(shown.values, f.bare));
+    return agrees && sameUnit(shown.units, f.units, everywhere);
+  });
 }
 
 /**
  * What makes a chart untrue even when its figures are in the script. `said` is what the narrator and the
  * brief say: the notes of the person who planned the pictures are no source for a figure.
  */
-export function chartProblems(template: string, content: unknown, said: string): string[] {
+export function chartProblems(
+  template: string,
+  content: unknown,
+  said: string,
+  language = "en",
+): string[] {
   const problems: string[] = [];
-  const spoken = new Set(numbersIn(said));
+  const spoken = figuresIn(said, language);
   const { points = [], parts = [] } = content as {
     points?: { note?: string; y2?: number }[];
     parts?: { label: string; value: number }[];
   };
   if (template !== "number") {
     // Many charts start from nothing, and nobody says so.
-    const made = figuresOf(content).filter((n) => n !== 0 && !spoken.has(Math.abs(n)));
+    const made = drawnFigures(content).filter((f) => f.values[0] !== 0 && !wasSaid(f, spoken));
     if (made.length)
       problems.push(
-        `its chart needs ${[...new Set(made)].slice(0, 4).join(", ")}, which nobody gave. A chart may hold only figures from the narration or the brief. Use a template without figures`,
+        `its chart needs ${[...new Set(made.map((f) => f.text))].slice(0, 4).join(", ")}, which nobody gave. A chart may hold only figures from the narration or the brief. Use a template without figures`,
       );
   }
   if (points.some((p) => p.y2 !== undefined) && points.some((p) => p.note))
     problems.push(
       "a note stands on the first line only, and this chart has two. Leave out the notes or the second line",
     );
-  for (const [i, part] of parts.entries()) {
-    const rest = parts.reduce((sum, p, k) => (k === i ? sum : sum + p.value), 0);
-    const isSum = parts.length > 2 && Math.abs(part.value - rest) <= rest * 0.01;
-    if (isSum || /\b(total|sum|altogether|overall|whole)\b/i.test(part.label))
-      problems.push(
-        `"${part.label}" is the whole and not one of its parts. Show only parts that add up to it`,
-      );
-  }
+  const whole = theWhole(parts, spoken);
+  if (whole)
+    problems.push(
+      `"${whole}" is the whole and not one of its parts. Show only parts that add up to it`,
+    );
   return problems;
+}
+
+/**
+ * The label of a part that is really the sum of the others. Half of 100% is a part like any other, and so
+ * is half of a sum that the narrator names.
+ */
+function theWhole(parts: { label: string; value: number }[], spoken: Figure[]) {
+  const sum = parts.reduce((total, p) => total + p.value, 0);
+  const near = (a: number, b: number) => Math.abs(a - b) <= b * 0.01;
+  if (parts.length < 3 || near(sum, 100)) return;
+  if (spoken.some((f) => [...f.values, ...f.bare].some((n) => near(sum, n)))) return;
+  return parts.find((p) => near(p.value, sum - p.value))?.label;
 }
 
 interface Sides {
@@ -149,39 +154,79 @@ export function thinProblems(template: string, content: unknown): string[] {
   return problems;
 }
 
-/** Numbers on screen that are nowhere in `known`. */
-export function inventedNumbers(content: unknown, known: string): number[] {
-  const allowed = new Set(numbersIn(known));
-  const shown = [
-    ...textsOf(content).flatMap(({ text }) => numbersIn(text)),
-    ...figuresOf(content).map(Math.abs),
-  ];
-  const fine = (n: number) =>
-    (Number.isInteger(n) && n <= HARMLESS) || allowed.has(n) || allowed.has(100 - n);
-  return [...new Set(shown.filter((n) => !fine(n)))];
+/**
+ * Figures on screen that are nowhere in `known`. The one big figure of a "number" must be exactly what
+ * was said, with its unit: small ones are claims there too.
+ */
+export function inventedFigures(
+  template: string,
+  content: unknown,
+  known: string,
+  language = "en",
+): string[] {
+  const said = figuresIn(known, language);
+  const texts = textsOf(content).map(({ text }) => text);
+  const written = texts.flatMap((text) => figuresIn(text, language));
+  const harmless = ({ values, units }: Figure) =>
+    values.some((n) => Number.isInteger(n) && n <= HARMLESS) && !units.includes("%");
+  const wrong = [...written, ...drawnFigures(content)].filter(
+    (f) => !harmless(f) && !wasSaid(f, said),
+  );
+  if (template === "number") {
+    const { from: _, ...now } = content as { from?: number };
+    const everywhere = said.flatMap((f) => f.units);
+    const percent = texts.some((text) => /%|per ?cent/i.test(text));
+    const exact = (big: Figure) =>
+      said.some(
+        (f) =>
+          overlap(big.values, f.values) &&
+          sameUnit(big.units, f.units, everywhere) &&
+          (!isShare(f) || f.units.length > 1 || percent),
+      );
+    wrong.push(...drawnFigures(now).filter((big) => !exact(big)));
+  }
+  return [...new Set(wrong.map((f) => f.text.trim()))];
 }
 
 const wordsOf = (text: string) => text.match(/\p{L}[\p{L}\p{M}'’]*/gu) ?? [];
 
-/** Names on screen spelled almost, but not quite, as in `known`. */
+/** Words that a text writes with a capital in the middle of a sentence, each with the word before it. */
+function namesIn(text: string) {
+  const inside = text.matchAll(/(\p{L}[\p{L}\p{M}'’]*),? +(?=(\p{Lu}[\p{L}\p{M}'’]*))/gu);
+  return [...inside].map(([, before, name]) => ({ name: name!, before: before!.toLowerCase() }));
+}
+
+/** From this length on, a word that is one letter off is hardly ever another word. */
+const LONG_NAME = 7;
+
+/**
+ * Names on screen spelled almost, but not quite, as in `known`. It is `sure` when the word before is the
+ * same, or the name is long: "Nobel Price" is wrong, and "The Price" may be about money.
+ */
 export function misspelledNames(
   content: unknown,
   known: string,
-): { wrong: string; right: string }[] {
+): { wrong: string; right: string; sure: boolean }[] {
   const vocabulary = new Set(wordsOf(known).map((w) => w.toLowerCase()));
-  const names = [...new Set(wordsOf(known).filter((w) => w.length >= 5 && /^\p{Lu}/u.test(w)))];
-  const found: { wrong: string; right: string }[] = [];
-  for (const word of new Set(textsOf(content).flatMap(({ text }) => wordsOf(text)))) {
-    const plain = word.toLowerCase();
-    if (word.length < 5 || !/^\p{Lu}/u.test(word) || vocabulary.has(plain)) continue;
-    const right = names.find((name) => {
-      const other = name.toLowerCase();
-      const ending = plain.startsWith(other.slice(0, -1)) || other.startsWith(plain.slice(0, -1));
-      return !ending && plain[0] === other[0] && oneLetterApart(plain, other);
-    });
-    if (right) found.push({ wrong: word, right });
+  const names = namesIn(known).filter(({ name }) => name.length >= 5);
+  const found = new Map<string, { wrong: string; right: string; sure: boolean }>();
+  for (const { text } of textsOf(content)) {
+    const words = wordsOf(text);
+    for (const [i, word] of words.entries()) {
+      const plain = word.toLowerCase();
+      if (word.length < 5 || !/^\p{Lu}/u.test(word) || vocabulary.has(plain)) continue;
+      const near = names.filter(({ name }) => {
+        const other = name.toLowerCase();
+        const ending = plain.startsWith(other.slice(0, -1)) || other.startsWith(plain.slice(0, -1));
+        return !ending && plain[0] === other[0] && oneLetterApart(plain, other);
+      });
+      const beside = near.find(({ before }) => before === words[i - 1]?.toLowerCase());
+      const right = (beside ?? near[0])?.name;
+      if (right)
+        found.set(word, { wrong: word, right, sure: !!beside || word.length >= LONG_NAME });
+    }
   }
-  return found;
+  return [...found.values()];
 }
 
 /** One letter changed, added, or left out, or two neighbours swapped. */
@@ -210,29 +255,20 @@ export const plain = (text: string) =>
  * True when every word of `wanted` is somewhere in the content. Of a text with figures only the
  * figures count, because "11 km/s" shows "11 kilometers per second".
  */
-export function shows(content: unknown, wanted: string): boolean {
-  const seen = new Set(
-    `${textsOf(content)
-      .map(({ text }) => plain(text))
-      .join(" ")} ${figuresOf(content).join(" ")}`.split(" "),
-  );
-  const numbers = new Set([
-    ...textsOf(content).flatMap(({ text }) => numbersIn(text)),
-    ...figuresOf(content),
-  ]);
-  const figures = numbersIn(wanted);
-  if (!figures.length)
-    return plain(wanted)
-      .split(" ")
-      .every((word) => seen.has(word));
-  // "1.5 million" is read as 1.5 and as 1500000, and one of them is enough.
-  const either = (a = 0, b = 0) => Object.values(LARGE).includes(b / a);
-  return figures.every(
-    (n, i) =>
-      numbers.has(n) ||
-      (either(n, figures[i + 1]) && numbers.has(figures[i + 1]!)) ||
-      (either(figures[i - 1], n) && numbers.has(figures[i - 1]!)),
-  );
+export function shows(content: unknown, wanted: string, language = "en"): boolean {
+  const texts = textsOf(content).map(({ text }) => text);
+  const figures = figuresIn(wanted, language);
+  if (figures.length) {
+    const there = [...texts.flatMap((t) => figuresIn(t, language)), ...drawnFigures(content)];
+    // "1.5 million" is there when a chart shows 1.5.
+    return figures.every((f) =>
+      there.some((t) => overlap(t.values, f.values) || overlap(t.values, f.bare)),
+    );
+  }
+  const seen = new Set(texts.flatMap((text) => plain(text).split(" ")));
+  return plain(wanted)
+    .split(" ")
+    .every((word) => seen.has(word));
 }
 
 /** The on-screen text that only repeats what the narrator says, if there is one. */

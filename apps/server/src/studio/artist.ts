@@ -12,7 +12,7 @@ import { z } from "zod";
 import { ask, type Question } from "./ask.ts";
 import {
   chartProblems,
-  inventedNumbers,
+  inventedFigures,
   misspelledNames,
   plain,
   repeatsNarration,
@@ -21,6 +21,7 @@ import {
 } from "./facts.ts";
 import { fillEarly, longestEmptyMs } from "./pace.ts";
 import { DRAWN, mostOfOne, type Plan, type Scene } from "./plan.ts";
+import { appErrorIn } from "./runs.ts";
 
 /** When things are said in a scene, from the start of its clip. */
 export interface Timing {
@@ -44,6 +45,7 @@ export interface Drawing extends Pick<Question<unknown>, "ai" | "spend" | "model
   strong: string;
   plan: Plan;
   brief: string;
+  language: string;
   theme: ThemeRef;
   canvas: { width: number; height: number };
   captions: boolean;
@@ -112,20 +114,22 @@ function describeScene(scene: Scene, { timings, plan, notes }: Drawing): string 
     .join("\n");
 }
 
-const Answered = z.object({
-  scenes: z
-    .array(
-      z.looseObject({
-        id: z.string(),
-        template: z.string(),
-        variant: z.string().optional(),
-        content: z.record(z.string(), z.unknown()),
-        prompt: z.string().max(1500).optional(),
-      }),
-    )
-    .min(1),
+const AnsweredScene = z.looseObject({
+  id: z.string(),
+  template: z.string(),
+  // Models write null for what they leave out.
+  variant: z.string().optional().catch(undefined),
+  content: z.record(z.string(), z.unknown()),
+  prompt: z.string().max(1500).optional().catch(undefined),
 });
-type AnsweredScene = z.infer<typeof Answered>["scenes"][number];
+type AnsweredScene = z.infer<typeof AnsweredScene>;
+/** A scene that cannot be read counts as missing, and the others are kept. */
+const Answered = z.object({ scenes: z.array(z.unknown()).min(1) }).transform(({ scenes }) => ({
+  scenes: scenes.flatMap((scene) => {
+    const { data } = AnsweredScene.safeParse(scene);
+    return data ? [data] : [];
+  }),
+}));
 
 /** Variants that mean something else are used only when a model asks for them. */
 const USUAL: Record<string, string> = { process: "flow", end: "sign", list: "rows" };
@@ -147,9 +151,11 @@ export async function drawScenes(
   /** The best answer so far for each scene that is not right yet. */
   const nearly = new Map<string, Drawn>();
   let left = new Map<string, string[]>();
-  let by: Drawn["by"] = "first";
 
-  const check = ({ scenes: answered }: z.infer<typeof Answered>): string[] => {
+  const check = (
+    { scenes: answered }: z.infer<typeof Answered>,
+    by: Exclude<Drawn["by"], "fallback">,
+  ): string[] => {
     left = new Map();
     for (const scene of scenes) {
       if (done.has(scene.id)) continue;
@@ -168,7 +174,6 @@ export async function drawScenes(
       }
       if (wrong.length + small.length) left.set(scene.id, [...wrong, ...small]);
     }
-    by = "repair";
     return [...left].flatMap(([id, problems]) => problems.map((p) => `${id}: ${p}`));
   };
 
@@ -192,29 +197,33 @@ export async function drawScenes(
     rules,
     context: contextOf(drawing),
     schema: Answered,
-    check,
     again: "Return only the scenes named here, in the same shape.",
     maxOutputTokens: 16_000,
   };
   const again = strong === model ? 2 : 1;
-  const answer = await ask({ ...common, model, effort: "low", request: request(scenes) }, again);
+  const answer = await ask(
+    {
+      ...common,
+      check: (value, tries) => check(value, tries ? "repair" : "first"),
+      model,
+      effort: "low",
+      request: request(scenes),
+    },
+    again,
+  );
   if (!answer.value) for (const s of scenes) if (!done.has(s.id)) left.set(s.id, answer.problems);
 
   // Small problems are not worth the price of the strong model.
   const { tries } = answer;
   const stuck = scenes.filter((s) => !nearly.has(s.id));
   if (stuck.length && strong !== model) {
-    by = "strong";
     const problems = stuck
       .map((s) => `${s.id}: ${(left.get(s.id) ?? []).join("; ") || "no usable answer"}`)
       .join("\n");
     const last = await ask(
       {
         ...common,
-        check: (value) => {
-          by = "strong";
-          return check(value);
-        },
+        check: (value) => check(value, "strong"),
         model: strong,
         effort: "low",
         // The most it could cost is set aside, and several groups can be stuck at once.
@@ -222,7 +231,11 @@ export async function drawScenes(
         request: `${request(stuck)}\n\n# An earlier answer was refused because\n${problems}`,
       },
       0,
-    );
+    ).catch((error: unknown) => {
+      // The other scenes are paid for, and a plain title is better than drawing them all again.
+      if (drawing.signal.aborted || appErrorIn(error)?.code === "stopped") throw error;
+      return { tries: [[`The strong model gave no answer: ${(error as Error).message}`]] };
+    });
     tries.push(...last.tries);
   }
   const drawn = scenes.map(
@@ -260,7 +273,7 @@ function checkScene(
   drawing: Drawing,
   others: Drawn[],
 ): { drawn?: Omit<Drawn, "by" | "problems">; wrong: string[]; small: string[] } {
-  const { plan, brief, canvas, theme, captions, timings } = drawing;
+  const { plan, brief, language, canvas, theme, captions, timings } = drawing;
   // Small models often put the variant one level too deep.
   const { variant: inside, ...given } = answer.content;
   const parsed = parseGraphic({
@@ -280,7 +293,7 @@ function checkScene(
   const said = [brief, ...plan.scenes.map((s) => s.narration)].join("\n");
   // A source that nobody named is made up.
   const honest =
-    typeof source === "string" && !shows({ said }, source) ? rest : parsed.spec.content;
+    typeof source === "string" && !shows({ said }, source, language) ? rest : parsed.spec.content;
   const timed = timeToNarration({ ...parsed.spec, content: honest }, words, durationMs);
   const { missedCues } = timed;
   const shot = { ...canvas, durationMs };
@@ -294,21 +307,29 @@ function checkScene(
   ].join("\n");
 
   const speaker = spec.template === "quote" && String(content.who);
-  const wrong = [
-    ...(speaker && !shows({ known }, speaker)
-      ? [`it quotes "${speaker}", who is not in the script. Use another template`]
-      : []),
-    ...inventedNumbers(content, known).map(
+  const figures = [
+    ...inventedFigures(spec.template, content, known, language).map(
       (n) => `it shows ${n}, which is not in the script. Use only figures from the script`,
     ),
-    ...chartProblems(spec.template, content, said),
-    ...misspelledNames(content, known).map(
-      ({ wrong, right }) => `it shows "${wrong}". Did you mean "${right}"?`,
-    ),
+    ...chartProblems(spec.template, content, said, language),
+  ];
+  // Only English number words can be read, so elsewhere a figure may be right after all.
+  const readable = language.startsWith("en");
+  const names = misspelledNames(content, known);
+  const wrongName = (n: (typeof names)[number]) =>
+    `it shows "${n.wrong}". Did you mean "${n.right}"?`;
+  const wrong = [
+    ...(speaker && !shows({ known }, speaker, language)
+      ? [`it quotes "${speaker}", who is not in the script. Use another template`]
+      : []),
+    ...(readable ? figures : []),
+    ...names.filter((n) => n.sure).map(wrongName),
   ];
   const small = [
+    ...(readable ? [] : figures),
+    ...names.filter((n) => !n.sure).map(wrongName),
     ...scene.mustShow
-      .filter((wanted) => !shows(content, wanted))
+      .filter((wanted) => !shows(content, wanted, language))
       .map((wanted) => `"${wanted}" must be on screen`),
     ...lintGraphic(spec, { ...canvas, durationMs: Math.max(durationMs, shortestMs(spec)) }),
   ];

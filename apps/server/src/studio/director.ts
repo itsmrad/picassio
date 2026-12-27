@@ -143,14 +143,39 @@ interface Direction extends Pick<Question<unknown>, "ai" | "spend" | "model" | "
 export const needsOutline = (request: StudioRequest) =>
   wordsFor(request.durationMs) > CHAPTER_WORDS;
 
-/** Call it before a run starts, so that nobody waits for an error. */
-export function checkTheme({ theme }: Pick<StudioRequest, "theme">, { themeNames }: Menu) {
+/**
+ * Writing that the fonts can draw.
+ * shortcut: kept by hand, add to it when `@picassio/render` gets a font for another script.
+ */
+const SCRIPTS = "Latn Cyrl Grek Deva Taml Telu Knda Mlym Beng Gujr Guru Orya Arab Hebr Thai".split(
+  " ",
+);
+
+function scriptOf(language: string) {
+  try {
+    return new Intl.Locale(language).maximize().script ?? "";
+  } catch {
+    return "";
+  }
+}
+
+/** Call it before a run starts, so that nobody waits for an error or pays for one. */
+export function checkRequest(
+  { theme, language }: Pick<StudioRequest, "theme" | "language">,
+  { themeNames }: Menu,
+) {
+  if (!SCRIPTS.includes(scriptOf(language)))
+    throw new AppError(
+      422,
+      "unknown_language",
+      `Videos cannot be written in "${language}" yet. Choose another language.`,
+    );
   if (theme && !themeNames.has(theme))
     throw new AppError(422, "unknown_theme", `There is no theme called ${theme}.`);
 }
 
 function common({ ai, spend, model, signal, menu, request, canvas }: Direction) {
-  checkTheme(request, menu);
+  checkRequest(request, menu);
   return {
     ai,
     spend,
