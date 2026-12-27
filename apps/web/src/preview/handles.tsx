@@ -123,7 +123,7 @@ export function Handles({ scale, guides }: { scale: number; guides: boolean }) {
     );
   };
 
-  const onKeyDown = (e: React.KeyboardEvent) => {
+  const onKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
     const { framed } = e.currentTarget.dataset;
     const at = chosen.find(({ clip }) => clip.id === framed);
     if (!at || !isPlaced(at.clip) || at.track.locked || e.target !== e.currentTarget) return;
@@ -205,7 +205,7 @@ const CORNERS = [
 /** Pixels on screen. */
 const CORNER_PX = 12;
 /** On anything smaller, corners go around it, so that there is something left to hold. */
-const SMALL_PX = 48;
+const SMALL_PX = 36;
 
 function Frame(props: {
   id: string;
@@ -213,11 +213,11 @@ function Frame(props: {
   scale: number;
   label: string;
   handles: boolean;
-  onKeyDown(e: React.KeyboardEvent): void;
+  onKeyDown(e: React.KeyboardEvent<HTMLElement>): void;
 }) {
   const { box, scale, handles } = props;
   const small = Math.min(box.width, box.height) * scale < SMALL_PX;
-  const out = small ? -CORNER_PX - 1 : -CORNER_PX / 2;
+  const out = small ? 2 - CORNER_PX : -CORNER_PX / 2;
   return (
     // biome-ignore lint/a11y/useSemanticElements: a button cannot hold the handles
     <div

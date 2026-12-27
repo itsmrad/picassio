@@ -272,7 +272,6 @@ test("arrow keys move everything that is selected", async ({ project }) => {
 
 test("on a phone the corners of a small title leave it free to drag", async ({ project }) => {
   const { page, open, saved } = project;
-  await page.setViewportSize({ width: 390, height: 844 });
   await open([
     {
       type: "clip.add",
@@ -288,6 +287,8 @@ test("on a phone the corners of a small title leave it free to drag", async ({ p
       },
     },
   ]);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForTimeout(300);
   const picture = (await page.getByTestId("picture").boundingBox())!;
   const [x, y] = [picture.x + picture.width / 2, picture.y + picture.height / 2];
   await page.mouse.click(x, y);
@@ -298,11 +299,11 @@ test("on a phone the corners of a small title leave it free to drag", async ({ p
       Math.min(box.x + box.width, frame.x + frame.width) - Math.max(box.x, frame.x),
       Math.min(box.y + box.height, frame.y + frame.height) - Math.max(box.y, frame.y),
     ];
-    expect(Math.min(across, down)).toBeLessThanOrEqual(1);
+    expect(Math.min(across, down)).toBeLessThanOrEqual(3);
   }
-  await page.mouse.move(frame.x + 3, frame.y + 3);
+  await page.mouse.move(frame.x + 4, frame.y + 4);
   await page.mouse.down();
-  await page.mouse.move(frame.x + 63, frame.y + 3, { steps: 5 });
+  await page.mouse.move(frame.x + 64, frame.y + 4, { steps: 5 });
   await page.mouse.up();
   await expect
     .poll(async () => {
