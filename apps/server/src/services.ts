@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { type Logger, pino } from "pino";
+import { Access } from "./access/service.ts";
 import { Ai } from "./ai/ai.ts";
 import { Spending } from "./ai/spending.ts";
 import { Assets } from "./assets/service.ts";
@@ -11,6 +12,7 @@ import { Jobs } from "./jobs/queue.ts";
 import { Ffmpeg } from "./media/ffmpeg.ts";
 import { Projects } from "./projects/service.ts";
 import { openStorage, type Storage } from "./storage.ts";
+import { Runs } from "./studio/runs.ts";
 
 /** Everything the routes and job handlers share. Built once per process. */
 export interface Services {
@@ -24,8 +26,10 @@ export interface Services {
   assets: Assets;
   ffmpeg: Ffmpeg;
   auth: Auth;
+  access: Access;
   spending: Spending;
   ai: Ai;
+  runs: Runs;
 }
 
 export async function createServices(
@@ -52,7 +56,9 @@ export async function createServices(
   const ffmpeg = new Ffmpeg(config);
   const spending = new Spending(database, config);
   const ai = new Ai(config, spending);
+  const access = new Access(database, events, projects);
   const auth = createAuth(database.db, config);
+  const runs = new Runs({ database, events, jobs, spending, log });
   return {
     config,
     log,
@@ -64,7 +70,9 @@ export async function createServices(
     assets,
     ffmpeg,
     auth,
+    access,
     spending,
     ai,
+    runs,
   };
 }

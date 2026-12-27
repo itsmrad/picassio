@@ -1,4 +1,5 @@
-import { createWriteStream } from "node:fs";
+import { createHash } from "node:crypto";
+import { createReadStream, createWriteStream } from "node:fs";
 import { mkdir, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { Readable } from "node:stream";
@@ -158,6 +159,21 @@ export class Assets {
     );
   }
 
+  /** A fingerprint of each part received, to tell whether a file chosen again is the same one. */
+  async receivedHashes(asset: Asset) {
+    const have = await this.received(asset);
+    const hashes: string[] = [];
+    for (let start = 0; start < have; start += MAX_PART_BYTES) {
+      const end = Math.min(have, start + MAX_PART_BYTES) - 1;
+      const hash = createHash("sha256");
+      for await (const chunk of createReadStream(this.uploadPath(asset.id), { start, end })) {
+        hash.update(chunk);
+      }
+      hashes.push(hash.digest("hex"));
+    }
+    return { received: have, hashes };
+  }
+
   /** Appends one part. `offset` must be where the last one ended, so a repeated part is harmless. */
   async appendPart(asset: Asset, offset: number, body: Readable): Promise<number> {
     if (asset.status !== "uploading")
@@ -213,7 +229,9 @@ export class Assets {
     return asset;
   }
 
-  /** Hides the asset. Files stay, because projects and older versions may still use them. */
+  // shortcut: files of removed assets stay for good, because undo and older versions may still use
+  // them. Delete them some weeks after `deletedAt`, once no project refers to them.
+  /** Hides the asset. */
   async remove(assetId: string, ownerId: string) {
     const asset = await this.get(assetId, ownerId);
     if (asset.status === "uploading") await rm(this.uploadPath(asset.id), { force: true });

@@ -34,7 +34,8 @@ export function placeAsset(
   const ops: OpInput[] = [];
   if (!doc.assets[asset.id]) ops.push({ type: "asset.add", asset });
 
-  let track = doc.tracks.find((t) => t.role === role && !t.locked);
+  // A locked main track is refused with a message. There is never a second one.
+  let track = doc.tracks.find((t) => t.role === role && (role === "main" || !t.locked));
   if (!track) {
     const names = { main: "Main", voice: "Voice", music: "Music", sfx: "Effects" };
     track = Track.parse({
