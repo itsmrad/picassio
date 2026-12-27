@@ -1,11 +1,12 @@
-import { createReadStream, createWriteStream } from "node:fs";
-import { mkdir, rename, rm, stat } from "node:fs/promises";
+import { constants, createReadStream, createWriteStream } from "node:fs";
+import { access, mkdir, rename, rm, stat } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import {
   DeleteObjectsCommand,
   GetObjectCommand,
+  HeadBucketCommand,
   HeadObjectCommand,
   S3Client,
 } from "@aws-sdk/client-s3";
@@ -25,6 +26,8 @@ export interface Storage {
   size(key: string): Promise<number | null>;
   read(key: string, range?: { start: number; end: number }): Readable;
   remove(keys: string[]): Promise<void>;
+  /** Throws if files cannot be stored right now. */
+  check(): Promise<unknown>;
 }
 
 /** Long enough to watch a film. Links are handed out per request to the owner only. */
@@ -70,6 +73,11 @@ export class DiskStorage implements Storage {
 
   read(key: string, range?: { start: number; end: number }) {
     return createReadStream(this.path(key), range);
+  }
+
+  async check() {
+    await mkdir(this.root, { recursive: true });
+    await access(this.root, constants.W_OK);
   }
 
   async remove(keys: string[]) {
@@ -137,6 +145,10 @@ export class S3Storage implements Storage {
         yield* object.Body as Readable;
       })(),
     );
+  }
+
+  check() {
+    return this.client.send(new HeadBucketCommand({ Bucket: this.bucket }));
   }
 
   async remove(keys: string[]) {

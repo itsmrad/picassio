@@ -70,13 +70,14 @@ async function jsonBody(c: Context<AppEnv>): Promise<unknown> {
   });
 }
 
-/** Looks only at the route that will answer. A broader route behind it may match as well. */
-function opensToKeys(c: Context) {
+/** The scope of the route that will answer. A broader route behind it may match as well. */
+export function answeringScope(c: Context): Needed | undefined {
   const routes = matchedRoutes(c);
   const answering = routes.find((r) => r.method !== "ALL" || !r.path.endsWith("*"));
-  return routes.some(
-    (r) => r.method === answering?.method && r.path === answering.path && !!scopeNeeded(r.handler),
-  );
+  return routes
+    .filter((r) => r.method === answering?.method && r.path === answering.path)
+    .map((r) => scopeNeeded(r.handler))
+    .find(Boolean);
 }
 
 /** Signs a request in by API key, or else by session cookie. */
@@ -91,7 +92,7 @@ export const signIn = ({ access, auth }: Pick<Services, "access" | "auth">) =>
       return next();
     }
     const grant = await access.verify(header!);
-    if (!opensToKeys(c)) {
+    if (!answeringScope(c)) {
       throw new AppError(403, "not_for_keys", "API keys cannot do this. Sign in to the website.");
     }
     c.set("userId", grant.userId);

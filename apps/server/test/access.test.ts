@@ -114,7 +114,7 @@ const routes = (ids: { project: string; asset: string; job: string }) => {
     if (
       method === "ALL" ||
       !path.startsWith("/api/") ||
-      /^\/api\/(auth|health|openapi\.json)/.test(path)
+      /^\/api\/(auth|health|ready|openapi\.json)/.test(path)
     )
       continue;
     const name = `${method} ${path}`;

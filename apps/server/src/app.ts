@@ -1,4 +1,3 @@
-import { sql } from "drizzle-orm";
 import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { csrf } from "hono/csrf";
@@ -6,9 +5,12 @@ import { HTTPException } from "hono/http-exception";
 import { requestId } from "hono/request-id";
 import { secureHeaders } from "hono/secure-headers";
 import { CLIENT_ADDRESS, clientAddress } from "./access/address.ts";
+import { Limits, limitAddress, limitCaller } from "./access/limits.ts";
 import { isUpload, requireScope, signIn, usesKey } from "./access/scope.ts";
 import type { Scope } from "./access/service.ts";
+import { MAX_PART_BYTES } from "./assets/service.ts";
 import { AppError } from "./errors.ts";
+import { createHealth } from "./health.ts";
 import { referencePage } from "./reference/page.ts";
 import { describeApi } from "./reference/spec.ts";
 import { apiKeyRoutes } from "./routes/api-keys.ts";
@@ -21,6 +23,9 @@ import { shareRoutes } from "./routes/shares.ts";
 import { webhookRoutes } from "./routes/webhooks.ts";
 import type { Services } from "./services.ts";
 import { sharePages } from "./share/pages.ts";
+
+/** Everything but uploads is JSON. A project of two hours is about 2 MB. */
+const MAX_BODY_BYTES = 10 * 1024 ** 2;
 
 export function createApp(services: Services) {
   const { config, log, auth, jobs, database, storage } = services;
@@ -57,14 +62,32 @@ export function createApp(services: Services) {
     );
   });
 
-  app.get("/api/health", async (c) => {
-    await database.db.execute(sql`select 1`);
-    return c.json({ ok: true });
-  });
+  const limits = new Limits();
   const addressOf = clientAddress(config.TRUSTED_PROXY);
-  app.on(["GET", "POST"], "/api/auth/*", (c) => {
+  app.use(limitAddress(limits, addressOf));
+  app.use((c, next) => {
+    const maxSize = isUpload(c) ? MAX_PART_BYTES : MAX_BODY_BYTES;
+    const onError = () => {
+      const megabytes = maxSize / 1024 ** 2;
+      throw new AppError(413, "too_large", `Send up to ${megabytes} MB in one request.`);
+    };
+    return bodyLimit({ maxSize, onError })(c, next);
+  });
+
+  /** The process answers. For restarts. */
+  app.get("/api/health", (c) => c.json({ ok: true }));
+  /** Everything it needs answers too. For sending it visitors. */
+  const health = createHealth(services);
+  app.get("/api/ready", async (c) => {
+    const state = await health();
+    return c.json(state, state.ok ? 200 : 503);
+  });
+  app.on(["GET", "POST"], "/api/auth/*", async (c) => {
     c.req.raw.headers.set(CLIENT_ADDRESS, addressOf(c));
-    return auth.handler(c.req.raw);
+    const response = await auth.handler(c.req.raw);
+    const wait = response.headers.get("x-retry-after");
+    if (wait) response.headers.set("retry-after", wait);
+    return response;
   });
 
   let reference: { spec: string; page: string } | undefined;
@@ -92,10 +115,7 @@ export function createApp(services: Services) {
   const api = new Hono<AppEnv>()
     .use((c, next) => (usesKey(c) ? next() : fromOurPages(c, next)))
     .use(signIn(services))
-    // Uploads have their own limit; everything else is small JSON.
-    .use(async (c, next) =>
-      isUpload(c) ? next() : bodyLimit({ maxSize: 10 * 1024 * 1024 })(c, next),
-    )
+    .use(limitCaller(limits))
     .route("/projects", projectRoutes(services))
     .route("/assets", assetRoutes(services))
     .route("/events", eventRoutes(services))

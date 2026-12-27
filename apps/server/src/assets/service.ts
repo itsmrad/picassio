@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { type AssetKind, type AssetRef, newId } from "@picassio/core";
-import { and, desc, eq, ilike, inArray, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, ilike, inArray, isNull, lt, not, or, sql } from "drizzle-orm";
 import type { Database } from "../db/client.ts";
 import { type AssetFiles, assets } from "../db/schema.ts";
 import type { Config } from "../env.ts";
@@ -37,6 +37,8 @@ const TYPES: Record<string, AssetKind> = {
   "audio/webm": "audio",
 };
 export const ACCEPTED_TYPES = Object.keys(TYPES);
+/** Undo can bring removed media back into a project for this long. */
+const KEEP_REMOVED_DAYS = 7;
 export const MAX_PART_BYTES = 16 * 1024 * 1024;
 
 export class Assets {
@@ -131,6 +133,14 @@ export class Assets {
       const limit = Math.floor(this.config.MAX_UPLOAD_BYTES / 1024 ** 3);
       throw new AppError(413, "too_large", `Files can be up to ${limit} GB.`);
     }
+    const allowed = this.config.STORAGE_LIMIT_GB * 1024 ** 3;
+    if (allowed && (await this.usedBytes(ownerId)) + input.sizeBytes > allowed) {
+      throw new AppError(
+        413,
+        "storage_full",
+        `This file does not fit in your ${this.config.STORAGE_LIMIT_GB} GB. Remove media you do not need. Its space is free again after ${KEEP_REMOVED_DAYS} days.`,
+      );
+    }
     await mkdir(join(this.config.DATA_DIR, "uploads"), { recursive: true });
     return this.create({ ...input, ownerId, kind, status: "uploading", source: "upload" });
   }
@@ -214,6 +224,25 @@ export class Assets {
     const asset = await this.get(assetId, ownerId);
     if (asset.status === "uploading") await rm(this.uploadPath(asset.id), { force: true });
     await this.update(assetId, { deletedAt: new Date() });
+  }
+
+  /** Deletes the files of media removed a while ago that no project or saved version uses. */
+  async purge() {
+    const before = new Date(Date.now() - KEEP_REMOVED_DAYS * 24 * 3600_000);
+    const used = sql`exists (select 1 from projects p where p.owner_id = ${assets.ownerId} and (
+      jsonb_exists(p.doc->'assets', ${assets.id}) or exists (
+        select 1 from versions v
+        where v.project_id = p.id and jsonb_exists(v.doc->'assets', ${assets.id}))))`;
+    const abandoned = and(eq(assets.status, "uploading"), lt(assets.createdAt, before));
+    const gone = await this.db
+      .delete(assets)
+      .where(or(abandoned, and(lt(assets.deletedAt, before), not(used))))
+      .returning();
+    for (const { id, files } of gone) {
+      await rm(this.uploadPath(id), { force: true });
+      await this.storage.remove(Object.values(files));
+    }
+    return gone.length;
   }
 
   fileKey(asset: Asset, file: keyof AssetFiles): string {

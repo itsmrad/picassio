@@ -314,6 +314,12 @@ export const jobs = pgTable(
   ],
 );
 
+/** Processes that run jobs, so that a web server can tell whether any is alive. */
+export const workers = pgTable("workers", {
+  id: text("id").primaryKey(),
+  seenAt: time("seen_at").notNull(),
+});
+
 /**
  * Money spent, or set aside, on AI providers. A call is written down with the most it can cost
  * before it is made, so that parallel calls cannot pass a limit together.
