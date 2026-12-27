@@ -13,7 +13,4 @@ and the theme decide layout, type, colour, artwork, and motion.
 `npm run sheets -- title --theme riso` draws contact sheets. Add `--film` for MP4s.
 `npm run speed` times every template. After changing a theme's fonts, run `npx tsx scripts/measure-fonts.ts`.
 
-Browser: `await loadGraphicFonts(theme)` from `@picassio/graphics/fonts` before the first frame.
-Node: `registerGraphicFonts(GlobalFonts)` from `@picassio/graphics/fonts.node` once.
-
-The bundled fonts are under the SIL Open Font License 1.1. Each font package holds its licence.
+Fonts, line breaking, and colour maths come from `@picassio/render`. A theme may use any name in `FONT_NAMES`.

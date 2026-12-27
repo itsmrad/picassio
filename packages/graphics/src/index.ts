@@ -104,6 +104,33 @@ export function parseGraphic(
   return problems.length ? { ok: false, problems } : { ok: true, spec: spec as GraphicSpec };
 }
 
+const read = new WeakMap<object, GraphicSpec | null>();
+
+/** A graphic from a project, checked once and remembered. null when it cannot be drawn. */
+export function readGraphic(graphic: Record<string, unknown>): GraphicSpec | null {
+  let spec = read.get(graphic);
+  if (spec === undefined) {
+    const parsed = parseGraphic(graphic);
+    spec = parsed.ok ? parsed.spec : null;
+    read.set(graphic, spec);
+  }
+  return spec;
+}
+
+/** Ids of the images a graphic shows, so they can be decoded first. */
+export function imagesIn(spec: GraphicSpec): string[] {
+  const found: string[] = [];
+  const walk = (value: unknown, key: string) => {
+    if (typeof value === "string") {
+      if (key === "image") found.push(value);
+    } else if (Array.isArray(value)) for (const item of value) walk(item, key);
+    else if (value && typeof value === "object")
+      for (const [name, item] of Object.entries(value)) walk(item, name);
+  };
+  walk(spec.content, "");
+  return found;
+}
+
 export interface DrawOptions {
   localMs: number;
   durationMs: number;

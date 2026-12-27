@@ -193,6 +193,34 @@ export const SCENES: Array<{ name: string; doc: ProjectDoc; timeMs: number }> = 
       ],
     }),
   })),
+  ...(["title", "number", "list", "lowerThird"] as const).map((template, i) => ({
+    name: `graphic-${template}`,
+    timeMs: 3000,
+    doc: project({
+      trk_main: [video("a")],
+      trk_overlay: [
+        {
+          type: "graphic",
+          id: "graphic",
+          startMs: 0,
+          durationMs: 6000,
+          graphic: {
+            template,
+            theme: ["storybook", "bench", "herbarium", "riso"][i],
+            content: {
+              title: { title: "Why every river *bends*", image: "logo" },
+              number: { value: 68.5, suffix: "%", label: "of the city lives near a park" },
+              list: {
+                heading: "नींद की आदतें",
+                items: [{ text: "Same bedtime" }, { text: "शांत कमरा" }],
+              },
+              lowerThird: { name: "Asha Menon", role: "Founder" },
+            }[template],
+          },
+        },
+      ],
+    }),
+  })),
   {
     name: "everyday",
     timeMs: 1200,

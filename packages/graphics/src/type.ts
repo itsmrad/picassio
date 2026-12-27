@@ -1,9 +1,5 @@
 import type { Theme } from "./theme.ts";
 
-/** Packages register "Name Variable"; a system or creator font uses its plain name. */
-export const fontStack = (family: string) =>
-  `"${family}", "${family} Variable", "Noto Sans Devanagari Variable", "Noto Sans Devanagari", sans-serif`;
-
 export type Role = "hero" | "title" | "heading" | "quote" | "body" | "label" | "caption" | "code";
 
 interface RoleStyle {
@@ -43,6 +39,3 @@ export function fontFor(theme: Theme, role: Role): FontStyle {
 /** Scripts that join letters or stack marks: no letter spacing, no all-caps, more line height. */
 export const isJoinedScript = (text: string) =>
   /[\u0590-\u08ff\u0900-\u0dff\u0e00-\u0fff]/.test(text);
-
-export const cssFont = (font: FontStyle, size: number) =>
-  `${font.weight} ${size}px ${fontStack(font.family)}`;

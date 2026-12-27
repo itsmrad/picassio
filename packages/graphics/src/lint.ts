@@ -22,7 +22,7 @@ export function measuringCanvas(): CanvasRenderingContext2D {
   };
   const nothing = () => gradient;
   const gradient = { addColorStop() {} };
-  return new Proxy({} as CanvasRenderingContext2D, {
+  return new Proxy({ guessesWidths: true } as unknown as CanvasRenderingContext2D, {
     get: (_, key) => (key === "measureText" ? measure : nothing),
     set: (_, key, value) => {
       if (key === "font") font = value;

@@ -1,17 +1,16 @@
-export const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
-export const lerp = (from: number, to: number, p: number) => from + (to - from) * p;
+import { ease, mix as lerp } from "@picassio/render/animate";
 
-/** Every curve is a formula, so any frame can be drawn alone. */
+export { clamp01, mix as lerp } from "@picassio/render/animate";
+
 export const EASE = {
   linear: (p: number) => p,
-  /** Long, confident arrival. */
+  /** Long, confident arrival: most of the way in a quarter of the time. */
   out: (p: number) => 1 - (1 - p) ** 5,
-  soft: (p: number) => 1 - (1 - p) ** 3,
-  in: (p: number) => p ** 3,
-  inOut: (p: number) => (p < 0.5 ? 4 * p ** 3 : 1 - (-2 * p + 2) ** 3 / 2),
-  back: (p: number) => 1 + 2.4 * (p - 1) ** 3 + 1.4 * (p - 1) ** 2,
-  spring: (p: number) =>
-    p >= 1 ? 1 : 1 - Math.exp(-7 * p) * (Math.cos(9 * p) + 0.78 * Math.sin(9 * p)),
+  soft: (p: number) => ease("out", p),
+  in: (p: number) => ease("in", p),
+  inOut: (p: number) => ease("inOut", p),
+  back: (p: number) => ease("back", p),
+  spring: (p: number) => ease("spring", p),
 };
 export type EaseName = keyof typeof EASE;
 

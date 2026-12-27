@@ -1,7 +1,7 @@
-import { createCanvas, GlobalFonts } from "@napi-rs/canvas";
+import { createCanvas } from "@napi-rs/canvas";
+import { registerFonts } from "@picassio/render/node";
 import { describe, expect, test } from "vitest";
 import { picture, SAMPLES } from "../scripts/samples.ts";
-import { registerGraphicFonts } from "../src/fonts.node.ts";
 import {
   describeTemplates,
   drawGraphic,
@@ -16,7 +16,7 @@ import {
 } from "../src/index.ts";
 import { anyContent } from "./content.ts";
 
-registerGraphicFonts(GlobalFonts);
+registerFonts();
 
 // A quarter of full size: the layout is the same and the tests are quick.
 const SHAPES = [

@@ -1,4 +1,5 @@
 import type { ProjectDoc } from "@picassio/core";
+import { graphicFonts } from "@picassio/graphics/theme";
 import { captionStyleOf } from "./captions.ts";
 import { clearTextCaches } from "./text-cache.ts";
 
@@ -46,6 +47,22 @@ export const FONTS: readonly FontFile[] = [
   design("Instrument Serif", new URL("../fonts/instrument-serif.woff2", import.meta.url)),
   design("Caveat", new URL("../fonts/caveat.woff2", import.meta.url)),
   design("JetBrains Mono", new URL("../fonts/jetbrains-mono.woff2", import.meta.url)),
+  design("Besley", new URL("../fonts/besley.woff2", import.meta.url)),
+  design("Bricolage Grotesque", new URL("../fonts/bricolage-grotesque.woff2", import.meta.url)),
+  design("Overpass", new URL("../fonts/overpass.woff2", import.meta.url)),
+  design("Young Serif", new URL("../fonts/young-serif.woff2", import.meta.url)),
+  design("Gloock", new URL("../fonts/gloock.woff2", import.meta.url)),
+  design("Grandstander", new URL("../fonts/grandstander.woff2", import.meta.url)),
+  design("Baloo 2", new URL("../fonts/baloo-2.woff2", import.meta.url)),
+  design("Caveat Brush", new URL("../fonts/caveat-brush.woff2", import.meta.url)),
+  design("Patrick Hand", new URL("../fonts/patrick-hand.woff2", import.meta.url)),
+  design("Libre Franklin", new URL("../fonts/libre-franklin.woff2", import.meta.url)),
+  design("Figtree", new URL("../fonts/figtree.woff2", import.meta.url)),
+  design("Karla", new URL("../fonts/karla.woff2", import.meta.url)),
+  design("Albert Sans", new URL("../fonts/albert-sans.woff2", import.meta.url)),
+  design("Rethink Sans", new URL("../fonts/rethink-sans.woff2", import.meta.url)),
+  design("Martian Mono", new URL("../fonts/martian-mono.woff2", import.meta.url)),
+  design("Overpass Mono", new URL("../fonts/overpass-mono.woff2", import.meta.url)),
   script(
     "Noto Sans Devanagari",
     /\p{Script=Devanagari}/u,
@@ -151,10 +168,8 @@ export function fontsUsed(doc: ProjectDoc): FontFile[] {
         const { font, weight } = captionStyleOf(track).text;
         add(clip.words.map((w) => w.text).join(" "), font, weight);
       } else if (clip.type === "graphic") {
-        // A graphic's fields belong to its own module, so look for font names in all of them.
         const fields = JSON.stringify(clip.graphic);
-        add(fields, "Inter", 400);
-        for (const f of FONTS) if (!f.script && fields.includes(f.name)) used.add(f);
+        for (const name of graphicFonts(clip.graphic)) add(fields, name, 400);
       }
     }
   }

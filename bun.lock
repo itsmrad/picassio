@@ -82,23 +82,7 @@
       "name": "@picassio/graphics",
       "version": "0.0.0",
       "dependencies": {
-        "@fontsource-variable/albert-sans": "^6.0.0",
-        "@fontsource-variable/baloo-2": "^6.0.1",
-        "@fontsource-variable/besley": "^6.0.0",
-        "@fontsource-variable/bricolage-grotesque": "^6.0.1",
-        "@fontsource-variable/figtree": "^6.0.0",
-        "@fontsource-variable/grandstander": "^6.0.1",
-        "@fontsource-variable/karla": "^6.0.0",
-        "@fontsource-variable/libre-franklin": "^6.0.1",
-        "@fontsource-variable/martian-mono": "^6.0.1",
-        "@fontsource-variable/noto-sans-devanagari": "^6.0.0",
-        "@fontsource-variable/overpass": "^6.0.1",
-        "@fontsource-variable/overpass-mono": "^6.0.1",
-        "@fontsource-variable/rethink-sans": "^6.0.0",
-        "@fontsource/caveat-brush": "^6.0.0",
-        "@fontsource/gloock": "^6.0.0",
-        "@fontsource/patrick-hand": "^6.0.1",
-        "@fontsource/young-serif": "^6.0.1",
+        "@picassio/render": "workspace:*",
         "zod": "^4.6.0",
       },
       "devDependencies": {
@@ -112,6 +96,7 @@
       "dependencies": {
         "@napi-rs/canvas": "^1.2.1",
         "@picassio/core": "workspace:*",
+        "@picassio/graphics": "workspace:*",
       },
       "devDependencies": {
         "playwright": "1.66.0",
@@ -276,41 +261,7 @@
 
     "@floating-ui/utils": ["@floating-ui/utils@0.2.13", "", {}, "sha512-5dSoJ3TQsGLtUbvINWs/cpQv8VIzMF7s3axJYsYdhE7D8CFVwT60c3RTEuXZVCmwlIp36dqaeBQ5mvy4c0A2jg=="],
 
-    "@fontsource-variable/albert-sans": ["@fontsource-variable/albert-sans@6.0.0", "", {}, "sha512-vgSEzYoWpuS/nIAvLFtW6VkDR7fVt17Muj1ERedRkNHkuM1i0ISIR0/9ae4si3vx6Bl2o5aSWSg6Z9KY6mJIMw=="],
-
-    "@fontsource-variable/baloo-2": ["@fontsource-variable/baloo-2@6.0.1", "", {}, "sha512-QD23qlfMCHyWWQ5n6WW22yIuVyS4dxYrppqMLPIzYAekfxpmKw3K7kVppCxMDFcWaZFVGTlTOtczjepdhGvYEQ=="],
-
-    "@fontsource-variable/besley": ["@fontsource-variable/besley@6.0.0", "", {}, "sha512-kNFyw4RbeskYAWcbOHU3XG3R37qHxjh389GRfEqTg0f1JmwFYaDQp6ae3IYjTx9lT0grQJmY6G0RG8iiYF17Nw=="],
-
-    "@fontsource-variable/bricolage-grotesque": ["@fontsource-variable/bricolage-grotesque@6.0.1", "", {}, "sha512-329Nr6FZzTYvsL07LhjmZIGAgT+ep3sDwHl1OAIyYPZ8HN7SAWDSIJili++NNrrNRYxFGKhnTHHq5lbvlOvYRA=="],
-
-    "@fontsource-variable/figtree": ["@fontsource-variable/figtree@6.0.0", "", {}, "sha512-fJjZUuNjKa3b/zyJzZC6+47M28sVtfJbaQjHziDSazPwhd+YpV9M967ygkPwVSvm6KHoZWBLG1aOruprrYh2Iw=="],
-
-    "@fontsource-variable/grandstander": ["@fontsource-variable/grandstander@6.0.1", "", {}, "sha512-yJeZmKEdUTQyXlqtptUATt3ovitKPDICBxf5xDTYb/VPHq+GOZ5vTXRdY3bao+uq38fU3UNfEPDkjVmDNOCOaA=="],
-
     "@fontsource-variable/hanken-grotesk": ["@fontsource-variable/hanken-grotesk@6.0.1", "", {}, "sha512-UEqBEkKoF7NM4wkTRtBJYsZAXkqSqa38mwwrQ0dY69eccSXn4m52SxEp7fPezRdn1u93+sv7DgLQHWBJQClyEg=="],
-
-    "@fontsource-variable/karla": ["@fontsource-variable/karla@6.0.0", "", {}, "sha512-+hJBmtY+ZUENIyzf0/F6FKSi/qSA5zKV6f1IN+T63RFPpdv4bQsg5u60RTnJdp2gFJb2RsRLV5HU6NUcACfKyw=="],
-
-    "@fontsource-variable/libre-franklin": ["@fontsource-variable/libre-franklin@6.0.1", "", {}, "sha512-kLVYifnqBSf6GPcdcM8v1CA1JLsaqHoQAaar7bwiL/kYpeYC4kZ7RV4Q3Y/fp2zOR3NGRpd+69AjT7razRR9Xg=="],
-
-    "@fontsource-variable/martian-mono": ["@fontsource-variable/martian-mono@6.0.1", "", {}, "sha512-ddggG0CK2/wTC8nTcGP2Q6jc2/D7WLOgcidx03Hq3hD8M9umJYE97JVSo/2WZTX1Q7hMy2/MTADQZ0tz7yuIfg=="],
-
-    "@fontsource-variable/noto-sans-devanagari": ["@fontsource-variable/noto-sans-devanagari@6.0.0", "", {}, "sha512-ZgVYToePGzej738QPvGWi34KOgtLPZtesVpfAKHJ3wNxh/ncQsxXll0Vve0nusRaww7+o5QD3Rr09l8dywBhuA=="],
-
-    "@fontsource-variable/overpass": ["@fontsource-variable/overpass@6.0.1", "", {}, "sha512-sjei0Kxlg7nYrAG/U6xpIMAlDzVMK3+lhszmNDREHX2LN38u/v3tbcydz/Jtdywfd+FUp7iGlzvXYpFnPBYEQw=="],
-
-    "@fontsource-variable/overpass-mono": ["@fontsource-variable/overpass-mono@6.0.1", "", {}, "sha512-5hs+nTgDwHO2eQR7DfAVVoFGJdUM4hiBqmkA9dyiiRtR2NRndFR00ysMIoyIRiKxatnr6apXeqi1jHau3jDP+w=="],
-
-    "@fontsource-variable/rethink-sans": ["@fontsource-variable/rethink-sans@6.0.0", "", {}, "sha512-Q8L1AK6NO1gT97ukCVHLYmjaaj5D/aomBKkpoiJdmh1wKjxTpMiYNZ3Sh347xlaU1xK4ndz0tve43ghprS5XJw=="],
-
-    "@fontsource/caveat-brush": ["@fontsource/caveat-brush@6.0.0", "", {}, "sha512-2DXhCltObCRCW9C08Ki1PpStcOk80kutoJWn9qVptHLzazPjZNFcLrdWasBbWUlrdQf+7Iz5Y33gIqgl5NBAdA=="],
-
-    "@fontsource/gloock": ["@fontsource/gloock@6.0.0", "", {}, "sha512-zSyCOrd15rwNNJM1blPDBEmHiSJ30TGiUewlA1tY1ODgkLQmZpfHgN3BkFhY2E6HtnhbKHC1XhAi1zvRO6KDpA=="],
-
-    "@fontsource/patrick-hand": ["@fontsource/patrick-hand@6.0.1", "", {}, "sha512-fX4Jl/nSFeBYMEGUEw0uHLJVhXHcmM9LQvxda+6fWgYocOfjuoVIgQuHdp0u2ZWwQhB/3wNOiMEcxwZvaSnXoA=="],
-
-    "@fontsource/young-serif": ["@fontsource/young-serif@6.0.1", "", {}, "sha512-qXIyQNozu4UGLH3PFzmWZT5lAw4fht20oQdB9GiL/djrKXWa2I9rObjNjJwKBThzRcL/j8FHQBmm0m+7yVK54w=="],
 
     "@hono/node-server": ["@hono/node-server@2.2.0", "", { "peerDependencies": { "hono": "^4 || ^5.0.0-0" } }, "sha512-eRiJ2DMgLE5RPSUmU/MApJpXf5TqK3RnGdqXldPExzX/90FdXN4o92r4TDSXowMSEJ6HSNJB6XfBiuiGsqdP4g=="],
 

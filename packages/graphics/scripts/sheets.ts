@@ -6,12 +6,12 @@ import { spawn } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { createCanvas, GlobalFonts } from "@napi-rs/canvas";
-import { registerGraphicFonts } from "../src/fonts.node.ts";
+import { createCanvas } from "@napi-rs/canvas";
+import { registerFonts } from "@picassio/render/node";
 import { drawGraphic, type GraphicSpec, parseGraphic, TEMPLATES, THEMES } from "../src/index.ts";
 import { picture, SAMPLES } from "./samples.ts";
 
-registerGraphicFonts(GlobalFonts);
+registerFonts();
 const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: {

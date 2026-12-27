@@ -54,6 +54,19 @@ describe("picturesAt", () => {
     }
   });
 
+  it("includes the images inside a graphic", () => {
+    const graphic = {
+      template: "title",
+      theme: "riso",
+      content: { title: "Hello", image: "logo" },
+    };
+    const clip = { type: "graphic", id: "g", startMs: 0, durationMs: 3000, graphic } as const;
+    const withGraphic = project({ trk_overlay: [clip] });
+    expect(picturesAt(withGraphic, 500).map((p) => p.clip.assetId)).toEqual(["logo"]);
+    const families = fontsUsed(withGraphic).map((font) => font.family);
+    expect(families).toEqual(expect.arrayContaining(["Bricolage Grotesque", "Figtree"]));
+  });
+
   it("stops at the last frame when the file ends", () => {
     const end = project({
       trk_main: [

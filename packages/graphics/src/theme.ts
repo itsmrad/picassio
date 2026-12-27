@@ -285,6 +285,22 @@ export const THEMES: Record<string, Theme> = Object.fromEntries(
 
 export type ThemeRef = string | z.input<typeof Theme>;
 
+const resolved = new WeakMap<object, Theme>();
+
 export function resolveTheme(ref: ThemeRef): Theme {
-  return typeof ref === "string" ? (THEMES[ref] ?? THEMES.newsprint!) : Theme.parse(ref);
+  if (typeof ref === "string") return THEMES[ref] ?? THEMES.newsprint!;
+  let theme = resolved.get(ref);
+  if (!theme) {
+    theme = Theme.parse(ref);
+    resolved.set(ref, theme);
+  }
+  return theme;
+}
+
+/** Font names a graphic needs, for loading them first. */
+export function graphicFonts(graphic: Record<string, unknown>): string[] {
+  const { theme } = graphic;
+  const found = typeof theme === "string" ? THEMES[theme] : Theme.safeParse(theme).data;
+  const { display, text, mono } = (found ?? THEMES.newsprint!).fonts;
+  return [display.family, text.family, mono.family];
 }

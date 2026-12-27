@@ -1,18 +1,18 @@
-import { alpha, mix } from "./color.ts";
+import { cssFont } from "@picassio/render/fonts";
+import { characters, lineWidth, splitWords, type Word, wrapWords } from "@picassio/render/lines";
+import { textCache } from "@picassio/render/text-cache";
+import { alpha, mix, textOn } from "./color.ts";
 import { clamp01, EASE } from "./ease.ts";
 import { line, roundRect } from "./shapes.ts";
 import type { Box, Stage } from "./stage.ts";
 import type { Enter } from "./theme.ts";
-import { cssFont, type FontStyle, fontFor, isJoinedScript, ROLES, type Role } from "./type.ts";
+import { type FontStyle, fontFor, isJoinedScript, ROLES, type Role } from "./type.ts";
 
-interface Word {
+interface PlacedWord {
   text: string;
-  /** Widths and offsets are in ems until `place` turns them into pixels. */
   width: number;
+  /** One of the `*starred*` words. */
   strong: boolean;
-}
-
-interface PlacedWord extends Word {
   x: number;
   line: number;
   index: number;
@@ -76,91 +76,88 @@ function fontWith(s: Stage, options: TextOptions): FontStyle {
   };
 }
 
-/** Splits text into words. `*starred*` words are the ones to stress. */
-function readWords(s: Stage, text: string, font: FontStyle): { words: Word[]; space: number } {
+/** `*Starred*` words are the ones to stress. */
+function readWords(text: string): (Word & { strong?: boolean })[] {
+  let strong = false;
+  return splitWords(text).flatMap((word) => {
+    if (word.text.startsWith("*")) strong = true;
+    const read = { ...word, text: word.text.replaceAll("*", ""), strong };
+    if (/\*[^\p{L}\p{N}]*$/u.test(word.text)) strong = false;
+    return read.text ? [read] : [];
+  });
+}
+
+const RTL = /^[^\p{L}]*[\p{Script=Arabic}\p{Script=Hebrew}]/u;
+const layouts = textCache<TextLayout>(800);
+
+/** Finds the largest size that fits the box, and places every word. */
+export function layout(s: Stage, text: string, room: Box, options: TextOptions): TextLayout {
+  const font = fontWith(s, options);
+  // Lint guesses widths, and its guesses must not reach a real canvas.
+  const guessed = "guessesWidths" in s.ctx;
+  const key = JSON.stringify([text, room, options, font, s.u, guessed]);
+  return layouts(key, () => fit(s, text, room, options, font));
+}
+
+function fit(s: Stage, text: string, room: Box, options: TextOptions, font: FontStyle): TextLayout {
   const { ctx } = s;
-  ctx.font = cssFont(font, MEASURE);
+  const role = ROLES[options.role];
+  if (isJoinedScript(text)) Object.assign(font, { tracking: 0, uppercase: false });
+  const words = readWords(font.uppercase ? text.toLocaleUpperCase() : text);
+  ctx.save();
+  ctx.font = cssFont(text, font.family, font.weight, MEASURE);
   ctx.letterSpacing = `${font.tracking * MEASURE}px`;
   ctx.textRendering = "geometricPrecision";
-  const width = (value: string) => ctx.measureText(value).width / MEASURE;
-  let strong = false;
-  const words: Word[] = [];
-  for (const raw of text.split(/\s+/).filter(Boolean)) {
-    if (raw.startsWith("*")) strong = true;
-    const plain = raw.replaceAll("*", "");
-    const shown = font.uppercase ? plain.toLocaleUpperCase() : plain;
-    if (shown) words.push({ text: shown, width: width(shown), strong });
-    if (/\*[^\p{L}\p{N}]*$/u.test(raw)) strong = false;
-  }
-  return { words, space: width("a b") - width("ab") };
-}
-
-/** Line breaks at a width in ems. Returns the index of the first word on each line. */
-function breakLines(words: Word[], space: number, width: number): number[] {
-  const starts = [0];
-  let used = 0;
-  words.forEach((word, i) => {
-    const needed = used ? used + space + word.width : word.width;
-    if (used && needed > width) {
-      starts.push(i);
-      used = word.width;
-    } else used = needed;
-  });
-  return starts;
-}
-
-/** Finds the largest size that fits the box, then evens out the lines. */
-export function layout(s: Stage, text: string, room: Box, options: TextOptions): TextLayout {
-  const role = ROLES[options.role];
-  const joined = isJoinedScript(text);
-  const font = fontWith(s, options);
-  if (joined) Object.assign(font, { tracking: 0, uppercase: false });
-  const { words, space } = readWords(s, text, font);
-  const lineScale = joined ? Math.max(1.3, role.line) : role.line;
-  const maxLines = options.maxLines ?? 99;
-  const widest = Math.max(0.01, ...words.map((w) => w.width));
-  const width = room.w * 0.985;
-
-  let size = Math.min((options.max ?? role.max) * s.u, width / widest, room.h / lineScale);
-  let starts = breakLines(words, space, width / size);
-  while (
-    size > 1 &&
-    (starts.length > maxLines || starts.length * lineScale * size > room.h + size * 0.05)
-  ) {
-    size *= 0.965;
-    starts = breakLines(words, space, width / size);
-  }
-
-  // Narrow the measure while the number of lines stays the same: no lonely last word.
-  if (starts.length > 1 && options.role !== "code") {
-    let low = widest;
-    let high = width / size;
-    for (let i = 0; i < 8; i++) {
-      const middle = (low + high) / 2;
-      if (breakLines(words, space, middle).length > starts.length) low = middle;
-      else high = middle;
+  const widths = new Map<string, number>();
+  const measure = (value: string) => {
+    let width = widths.get(value);
+    if (width === undefined) {
+      width = ctx.measureText(value).width;
+      widths.set(value, width);
     }
-    starts = breakLines(words, space, high);
+    return width;
+  };
+  const space = measure("a b") - measure("ab");
+  const lineScale = isJoinedScript(text) ? Math.max(1.3, role.line) : role.line;
+  const maxLines = options.maxLines ?? 99;
+  const width = room.w * 0.985;
+  const widest = Math.max(1, ...words.map((word) => measure(word.text))) / MEASURE;
+  const smallest = (options.min ?? role.min) * 0.7 * s.u;
+  const wrapAt = (size: number) => wrapWords(words, (width / size) * MEASURE, measure, space);
+
+  const largest = Math.min((options.max ?? role.max) * s.u, room.h / lineScale);
+  // A very long word is broken rather than shrunk to nothing.
+  let size = Math.min(largest, Math.max(width / widest, Math.min(largest, smallest)));
+  let rows = wrapAt(size);
+  while (size > 1 && (rows.length > maxLines || rows.length * lineScale * size > room.h * 1.01)) {
+    size *= 0.965;
+    rows = wrapAt(size);
   }
+  ctx.restore();
 
   const lineHeight = size * lineScale;
-  const align = options.align ?? "left";
+  const rtl = RTL.test(text);
+  const align = rtl && options.align !== "center" ? "right" : (options.align ?? "left");
   const placed: PlacedWord[] = [];
-  const lines = starts.map((start, line) => {
-    const group = words.slice(start, starts[line + 1]);
-    const total = group.reduce((sum, w) => sum + w.width, space * (group.length - 1)) * size;
-    let x =
-      align === "left"
-        ? room.x
-        : align === "right"
-          ? room.x + room.w - total
-          : room.x + (room.w - total) / 2;
-    const lineX = x;
-    group.forEach((word, i) => {
-      placed.push({ ...word, width: word.width * size, x, line, index: start + i });
-      x += (word.width + space) * size;
+  const lines = rows.map((row, line) => {
+    const total = (lineWidth(row, space) * size) / MEASURE;
+    const free = room.w - total;
+    const left = room.x + (align === "left" ? 0 : align === "right" ? free : free / 2);
+    let x = left;
+    row.forEach((word, i) => {
+      const wide = (word.width * size) / MEASURE;
+      if (i > 0 && word.spaceBefore) x += (space * size) / MEASURE;
+      placed.push({
+        text: word.text,
+        width: wide,
+        strong: (word as { strong?: boolean }).strong ?? false,
+        x: rtl ? left + total - (x - left) - wide : x,
+        line,
+        index: placed.length,
+      });
+      x += wide;
     });
-    return { x: lineX, width: total };
+    return { x: left, width: total };
   });
   const height = lines.length * lineHeight;
   const valign = options.valign ?? "top";
@@ -170,8 +167,8 @@ export function layout(s: Stage, text: string, room: Box, options: TextOptions):
       : valign === "bottom"
         ? room.y + room.h - height
         : room.y + (room.h - height) / 2;
-  const left = Math.min(...lines.map((l) => l.x), room.x + room.w);
-  const right = Math.max(...lines.map((l) => l.x + l.width), left);
+  const left = Math.min(room.x + room.w, ...lines.map((l) => l.x));
+  const right = Math.max(left, ...lines.map((l) => l.x + l.width));
   return {
     words: placed,
     lines,
@@ -212,7 +209,7 @@ export function landing(s: Stage, l: TextLayout, motion: Motion): number {
 }
 
 const typingMs = (l: TextLayout) =>
-  Math.min(1500, l.words.reduce((sum, w) => sum + w.text.length + 1, 0) * 34);
+  Math.min(1500, l.words.reduce((sum, w) => sum + characters(w.text).length + 1, 0) * 34);
 
 export function drawLayout(s: Stage, l: TextLayout, motion: Motion = {}): TextLayout {
   const { ctx } = s;
@@ -224,7 +221,7 @@ export function drawLayout(s: Stage, l: TextLayout, motion: Motion = {}): TextLa
   if (opacity <= 0.01) return l;
 
   ctx.save();
-  ctx.font = cssFont(l.font, l.size);
+  ctx.font = cssFont(l.source, l.font.family, l.font.weight, l.size);
   ctx.letterSpacing = `${l.font.tracking * l.size}px`;
   ctx.textRendering = "geometricPrecision";
   ctx.textBaseline = "alphabetic";
@@ -252,7 +249,7 @@ export function text(
   return drawLayout(s, layout(s, value ?? "", room, options), motion);
 }
 
-function wordColor(s: Stage, word: Word, base: string, emphasisAt: number): string {
+function wordColor(s: Stage, word: PlacedWord, base: string, emphasisAt: number): string {
   if (!word.strong) return base;
   const p = s.grow(emphasisAt, 300);
   const { colors } = s;
@@ -278,8 +275,7 @@ const MARKER = (s: Stage) => {
     Number.parseInt(hex.slice(1, 3), 16) + Number.parseInt(hex.slice(3, 5), 16);
   return sum(accent) > sum(accent2) ? accent : accent2;
 };
-const markerInk = (s: Stage) =>
-  Number.parseInt(markerColor(s).slice(3, 5), 16) > 110 ? "#15181a" : "#ffffff";
+const markerInk = (s: Stage) => textOn(markerColor(s));
 
 function drawWord(
   s: Stage,
@@ -384,12 +380,12 @@ function typeWords(
   emphasisAt: number,
 ) {
   const { ctx } = s;
-  const total = l.words.reduce((sum, w) => sum + [...w.text].length + 1, 0);
+  const total = l.words.reduce((sum, w) => sum + characters(w.text).length + 1, 0);
   let left = Math.floor((total * (s.t - at)) / Math.max(1, typingMs(l)));
   let cursor: { x: number; line: number } | null = null;
   for (const word of l.words) {
     if (left <= 0) break;
-    const letters = [...word.text];
+    const letters = characters(word.text);
     const part = left >= letters.length ? word.text : letters.slice(0, left).join("");
     const color = wordColor(s, word, base, emphasisAt);
     ctx.fillStyle = opacity >= 1 ? color : alpha(color, opacity);
