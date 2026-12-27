@@ -64,7 +64,7 @@ export const assetRoutes = ({ assets, projects, storage }: Services) =>
       const asset = await assets.get(c.req.param("id"), c.get("userId"));
       return c.json({ received: await assets.received(asset), partBytes: MAX_PART_BYTES });
     })
-    .get("/:id/upload/hashes", async (c) => {
+    .get("/:id/upload/hashes", requireScope("read", { param: "id" }), async (c) => {
       const asset = await assets.get(c.req.param("id"), c.get("userId"));
       return c.json({ ...(await assets.receivedHashes(asset)), partBytes: MAX_PART_BYTES });
     })
