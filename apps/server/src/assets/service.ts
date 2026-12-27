@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { type AssetKind, type AssetRef, findSound, newId, type Sound } from "@picassio/core";
-import { and, desc, eq, ilike, inArray, isNull, lt, not, sql } from "drizzle-orm";
+import { and, desc, eq, ilike, inArray, isNull, lt, ne, not, sql } from "drizzle-orm";
 import { type Database, type Db, lockOwner, type Tx } from "../db/client.ts";
 import { olderThan, PAGE } from "../db/page.ts";
 import { type AssetFiles, assets } from "../db/schema.ts";
@@ -97,6 +97,7 @@ export class Assets {
         and(
           eq(assets.ownerId, ownerId),
           isNull(assets.deletedAt),
+          ne(assets.source, "reference"),
           filter.projectId ? eq(assets.projectId, filter.projectId) : undefined,
           filter.kind ? eq(assets.kind, filter.kind) : undefined,
           pattern ? ilike(assets.name, pattern) : undefined,
@@ -152,8 +153,15 @@ export class Assets {
 
   async startUpload(
     ownerId: string,
-    input: { name: string; mime: string; sizeBytes: number; projectId?: string | null },
+    input: {
+      name: string;
+      mime: string;
+      sizeBytes: number;
+      projectId?: string | null;
+      reference?: boolean;
+    },
   ): Promise<Asset> {
+    const { reference, ...file } = input;
     const kind = TYPES[input.mime];
     if (!kind) {
       throw new AppError(
@@ -167,10 +175,16 @@ export class Assets {
       throw new AppError(413, "too_large", `Files can be up to ${limit} GB.`);
     }
     await mkdir(join(this.config.DATA_DIR, "uploads"), { recursive: true });
+    const source = reference ? "reference" : "upload";
+    return this.createIfItFits({ ...file, ownerId, kind, status: "uploading", source });
+  }
+
+  /** Refuses a file for which the person has no space left. */
+  async createIfItFits(values: Omit<typeof assets.$inferInsert, "id"> & { sizeBytes: number }) {
     return this.db.transaction(async (tx) => {
-      await lockOwner(tx, ownerId);
-      await this.checkRoom(ownerId, input.sizeBytes, tx);
-      return this.create({ ...input, ownerId, kind, status: "uploading", source: "upload" }, tx);
+      await lockOwner(tx, values.ownerId);
+      await this.checkRoom(values.ownerId, values.sizeBytes, tx);
+      return this.create(values, tx);
     });
   }
 
@@ -265,16 +279,18 @@ export class Assets {
     if (have !== asset.sizeBytes) {
       throw new AppError(409, "incomplete", `Received ${have} of ${asset.sizeBytes} bytes.`);
     }
+    // The style job reads references straight from the upload; they need no previews.
+    const reference = asset.source === "reference";
     // Only one of two requests at once may start the work.
     const started = await this.db.transaction(async (tx) => {
       const [mine] = await tx
         .update(assets)
-        .set({ status: "processing" })
+        .set({ status: reference ? "ready" : "processing" })
         .where(
           and(eq(assets.id, asset.id), eq(assets.status, "uploading"), isNull(assets.deletedAt)),
         )
         .returning();
-      return mine && this.ingest(mine, this.uploadPath(asset.id), tx);
+      return reference || !mine ? mine : this.ingest(mine, this.uploadPath(asset.id), tx);
     });
     return started ?? this.get(asset.id, asset.ownerId);
   }
@@ -330,6 +346,8 @@ export class Assets {
    */
   async remove(assetId: string, ownerId: string) {
     const asset = await this.get(assetId, ownerId);
+    // No project can use a reference, so nothing needs its files.
+    if (asset.source === "reference") return this.discardReference(asset);
     const [unfinished] = await this.db
       .delete(assets)
       .where(and(eq(assets.id, assetId), eq(assets.status, "uploading")))
@@ -393,6 +411,14 @@ export class Assets {
     }
     if (problems.length) throw new AggregateError(problems, "Some removed media could not go yet.");
     return old.length;
+  }
+
+  /** Deletes a reference and its files for good. */
+  async discardReference(asset: Asset) {
+    if (asset.source !== "reference") throw new Error("Only references can be discarded.");
+    await rm(this.uploadPath(asset.id), { force: true });
+    await this.storage.remove(Object.values(asset.files));
+    await this.db.delete(assets).where(eq(assets.id, asset.id));
   }
 
   fileKey(asset: Asset, file: keyof AssetFiles): string {
