@@ -1,25 +1,23 @@
 import {
+  CaptionLook,
   CaptionStyle,
   Color,
+  captionCues,
+  captionLook,
+  captionWords,
   isSourced,
+  isTall,
   isVisual,
   newId,
   type OpInput,
   type ProjectDoc,
+  plain,
+  SAFE,
+  tallCaptions,
 } from "@picassio/core";
 import { z } from "zod";
 import { AppError } from "../../errors.ts";
-import {
-  CaptionLook,
-  captionCues,
-  captionLook,
-  captionWords,
-  isTall,
-  SAFE,
-  tallCaptions,
-} from "../captions.ts";
 import { Draft } from "../draft.ts";
-import { plain } from "../speech.ts";
 import { sec, Time } from "../time.ts";
 import { quoted } from "../view.ts";
 import { defineTool } from "./tool.ts";

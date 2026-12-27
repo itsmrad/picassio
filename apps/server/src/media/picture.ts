@@ -31,22 +31,44 @@ const TO_SDR = [
   "zscale=t=bt709:m=bt709:r=tv",
 ];
 
-/**
- * Turns uneven frames into a steady rate, from time 0. The preview copy and the export both use
- * this, so frame n is the same picture in both. It comes after `normalise`: a file with minutes
- * between two pictures repeats one thousands of times at once, which has to be free.
- */
-export const steady = (video: VideoInfo) => `fps=${video.rate}:start_time=0`;
+/** Goes before `-i`. FFmpeg's own decoders for these two leave the transparency out. */
+export const decoder = ({ transparent, codec }: VideoInfo) =>
+  transparent && ["vp8", "vp9"].includes(codec)
+    ? ["-c:v", codec === "vp8" ? "libvpx" : "libvpx-vp9"]
+    : [];
 
-/** Turns any decoded frame into an upright one of this size, in ordinary HD video colours. */
-export function normalise(video: VideoInfo, { width, height }: Size): string {
-  // Transparency is dropped here.
-  const end = "setsar=1,format=yuv420p";
+/** Filters that turn a decoded frame into an upright one of this size. */
+function upright(video: VideoInfo, { width, height }: Size, output: string) {
   if (video.hdr) {
     const { transfer, primaries, matrix, range } = video.hdr;
     const labels = `color_trc=${transfer}:color_primaries=${primaries}:colorspace=${matrix}:range=${range}`;
-    return [`setparams=${labels}`, `scale=${width}:${height}`, ...TO_SDR, end].join(",");
+    const sdr = [...TO_SDR, "format=yuv420p", `scale=${output}`, "setsar=1"];
+    return [`setparams=${labels}`, `scale=${width}:${height}`, ...sdr].join(",");
   }
   const from = video.assumeMatrix ? `setparams=colorspace=${video.assumeMatrix},` : "";
-  return `${from}scale=${width}:${height}:out_color_matrix=bt709:out_range=tv,${end}`;
+  if (!video.transparent) return `${from}scale=${width}:${height}:${output},setsar=1`;
+  // The hidden colour of see-through pixels must not leak into the edges when the size changes.
+  const resize = `premultiply=inplace=1,scale=${width}:${height},unpremultiply=inplace=1`;
+  return `${from}scale,format=gbrap,${resize},scale=${output},setsar=1`;
 }
+
+/**
+ * Turns uneven frames into a steady rate, beginning with frame `first`. The preview copy and the
+ * export both use this, so frame n is the same picture in both. It comes after the other filters:
+ * a file with minutes between two pictures repeats one thousands of times at once, which has to be
+ * free.
+ */
+export const steady = (video: VideoInfo, first = 0) =>
+  `fps=${video.rate}:start_time=${first / video.fps}`;
+
+/** For players: ordinary HD video colours. */
+export const normalise = (video: VideoInfo, size: Size) =>
+  `${upright(video, size, "out_color_matrix=bt709:out_range=tv")},format=${video.transparent ? "yuva420p" : "yuv420p"}`;
+
+/** For drawing: RGBA pixels. */
+export const drawable = (video: VideoInfo, size: Size) =>
+  `${upright(video, size, "flags=bicubic+accurate_rnd+full_chroma_int")},format=rgba`;
+
+/** Transparent pictures are shown on white where a file has no transparency. */
+export const ON_WHITE =
+  "format=rgba,split[a][b];[a]drawbox=color=white:t=fill:replace=1[white];[white][b]overlay=format=auto";
