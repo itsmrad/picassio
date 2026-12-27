@@ -320,11 +320,12 @@ function useWide() {
 }
 
 function useRetryAfterSignIn() {
-  const { data: session } = auth.useSession();
+  // The person, not the session: a session that is only read again is no reason to try again.
+  const user = auth.useSession().data?.user.id;
   const retry = useEditor((s) => s.retry);
   useEffect(() => {
-    if (session) retry();
-  }, [session, retry]);
+    if (user) retry();
+  }, [user, retry]);
 }
 
 /** Shows what the editor store has to say, such as why an edit was refused. */

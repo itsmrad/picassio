@@ -100,6 +100,19 @@ test("saves at once when told that the reason for waiting is gone", async () => 
   expect(ids(server.doc())).toEqual(["a"]);
 });
 
+test("discarded edits are not sent after all", async () => {
+  const server = fakeServer();
+  const editor = createEditor(server.start, server.remote);
+  server.failures.push(Object.assign(new Error("Please sign in."), { status: 401 }));
+  editor.getState().commit("Add", [text("a", 0)]);
+  editor.getState().commit("Add", [text("b", 2000)]);
+  await vi.waitFor(() => expect(editor.getState().status).toBe("signed-out"));
+  editor.getState().close();
+  editor.getState().retry();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(ids(server.doc())).toEqual([]);
+});
+
 test("does not speak of unsaved edits when there are none", async () => {
   const server = fakeServer();
   const { changes } = server.remote;

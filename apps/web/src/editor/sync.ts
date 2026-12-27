@@ -66,6 +66,7 @@ export class ProjectSync {
     this.handlers.onDoc(doc, this.revision);
     this.handlers.onStatus("saving");
     void this.inOrder(async () => {
+      if (!this.waiting.includes(edit)) return;
       try {
         const saved = await this.retrying(() =>
           this.remote.commit({ ...edit, clientId: this.clientId }),
@@ -160,6 +161,11 @@ export class ProjectSync {
           this.wake = resolve;
           setTimeout(resolve, wait);
         });
+        // Someone chose to leave without these edits.
+        if (this.closed) {
+          this.waiting.length = 0;
+          throw error;
+        }
       }
     }
   }
