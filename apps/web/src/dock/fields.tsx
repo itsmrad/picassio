@@ -82,33 +82,41 @@ const STEP_KEYS = /^(Arrow|Page|Home$|End$)/;
 const REST_MS = 500;
 
 /**
- * Key presses that follow each other become one edit: shown at once, saved after a short rest or on
- * leaving the control.
+ * Key presses that follow each other become one edit: shown at once, saved after a short rest, on
+ * leaving the control, or before another key, which may be the one for undo.
  */
-function useKeySteps({ onShow, onSave }: Pick<Range, "onShow" | "onSave">) {
+function useKeySteps({ value, onShow, onSave }: Pick<Range, "value" | "onShow" | "onSave">) {
   const byKey = useRef(false);
-  const waiting = useRef<{ value: number; timer: number } | null>(null);
-  const save = useRef(onSave);
-  save.current = onSave;
+  const [held, setHeld] = useState<number | null>(null);
+  const waiting = useRef<{ from: number | null; to: number; timer: number } | null>(null);
+  const latest = useRef({ onShow, onSave });
+  latest.current = { onShow, onSave };
   const settle = useRef(() => {
     if (!waiting.current) return;
-    const { value, timer } = waiting.current;
+    const { from, to, timer } = waiting.current;
     clearTimeout(timer);
     waiting.current = null;
-    save.current(value);
+    setHeld(null);
+    if (to === from) latest.current.onShow(null);
+    else latest.current.onSave(to);
   }).current;
   useEffect(() => settle, [settle]);
   return {
-    onSave: (value: number) => {
+    value: held ?? value,
+    onSave: (to: number) => {
+      const from = waiting.current ? waiting.current.from : value;
       clearTimeout(waiting.current?.timer);
       waiting.current = null;
-      if (!byKey.current) return onSave(value);
-      onShow(value);
-      waiting.current = { value, timer: window.setTimeout(settle, REST_MS) };
+      setHeld(null);
+      if (!byKey.current) return onSave(to);
+      setHeld(to);
+      onShow(to);
+      waiting.current = { from, to, timer: window.setTimeout(settle, REST_MS) };
     },
     events: {
       onKeyDownCapture: (event: KeyboardEvent) => {
         byKey.current = STEP_KEYS.test(event.key);
+        if (!byKey.current && event.key !== "Shift") settle();
       },
       onPointerDownCapture: () => {
         settle();
@@ -219,8 +227,8 @@ export function SliderRow({
   rest?: number;
   after?: ReactNode;
 }) {
-  const { value, min, max, step = 1, unit, reset, disabled, onShow } = range;
-  const { onSave, events } = useKeySteps(range);
+  const { min, max, step = 1, unit, reset, disabled, onShow } = range;
+  const { value, onSave, events } = useKeySteps(range);
   const [low, high] = slideTo ?? [min, max];
   return (
     <Row label={label}>
@@ -261,13 +269,13 @@ export const NumberCell = ({
   prefix,
   ...range
 }: Range & { label: string; prefix?: string }) => {
-  const { onSave, events } = useKeySteps(range);
+  const { value, onSave, events } = useKeySteps(range);
   return (
     <div className="min-w-0 flex-1" {...events}>
       <NumberField
         label={label}
         prefix={prefix}
-        value={range.value}
+        value={value}
         min={range.min}
         max={range.max}
         step={range.step}

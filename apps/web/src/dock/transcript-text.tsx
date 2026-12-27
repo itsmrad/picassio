@@ -1,17 +1,10 @@
 import { phrases, rangeOfWords, type SpokenWord } from "@picassio/core";
 import { Scissors } from "lucide-react";
-import {
-  type KeyboardEvent,
-  memo,
-  type PointerEvent,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { type KeyboardEvent, memo, type PointerEvent, useEffect, useRef, useState } from "react";
 import { playback } from "../editor/playback.ts";
 import { Button } from "../ui/button.tsx";
 import { clock } from "./asset-card.tsx";
+import { follow } from "./transcript.ts";
 
 interface Props {
   words: SpokenWord[];
@@ -32,19 +25,20 @@ interface Props {
 export function TranscriptText(props: Props) {
   const { words, names, captioned, onCut, canFix, onFix } = props;
   const list = useRef<HTMLDivElement>(null);
-  /** The names of two words: where choosing began, and where it is now. */
-  const [picked, setPicked] = useState<{ from: string; to: string } | null>(null);
-  const [fixingName, setFixingName] = useState<string | null>(null);
-  const setChosen = (next: { from: number; to: number } | null) =>
-    setPicked(next && { from: names[next.from]!, to: names[next.to]! });
-  const setFixing = (i: number | null) => setFixingName(i === null ? null : names[i]!);
-  const numbers = useMemo(() => new Map(names.map((name, i) => [name, i])), [names]);
-  const [from, to] = [numbers.get(picked?.from ?? ""), numbers.get(picked?.to ?? "")];
-  const chosen = from === undefined || to === undefined ? null : { from, to };
-  const fixing = numbers.get(fixingName ?? "") ?? null;
-  // The word is gone: someone cut it, or it was undone.
-  if (picked && !chosen) setPicked(null);
-  if (fixingName && fixing === null) setFixingName(null);
+  /** Where choosing began, and where it is now. */
+  const [chosen, setChosen] = useState<{ from: number; to: number } | null>(null);
+  /** The word being corrected, and what is typed for it so far. */
+  const [fix, setFix] = useState<{ at: number; typed: string } | null>(null);
+  const [known, setKnown] = useState({ words, names });
+  if (known.words !== words) {
+    const now = { words, names };
+    const moved = (at: number) => follow(known, now, at);
+    const [from, to] = chosen ? [moved(chosen.from), moved(chosen.to)] : [null, null];
+    const at = fix && moved(fix.at);
+    setKnown(now);
+    setChosen(from === null || to === null ? null : { from, to });
+    setFix(fix && at !== null ? { ...fix, at } : null);
+  }
   const first = chosen ? Math.min(chosen.from, chosen.to) : -1;
   const last = chosen ? Math.max(chosen.from, chosen.to) : -1;
   const selected = chosen ? words.slice(first, last + 1) : [];
@@ -63,8 +57,8 @@ export function TranscriptText(props: Props) {
     onCut(rangeOfWords(words, selected), selected);
     setChosen(null);
   };
-  const fix = (i: number) => {
-    if (canFix(words[i]!)) setFixing(i);
+  const correct = (i: number) => {
+    if (canFix(words[i]!)) setFix({ at: i, typed: words[i]!.text });
   };
 
   const wordAt = (event: PointerEvent) => {
@@ -74,7 +68,7 @@ export function TranscriptText(props: Props) {
       : null;
   };
   const onKeyDown = (event: KeyboardEvent) => {
-    if (fixing !== null || !words.length) return;
+    if (fix || !words.length) return;
     const at = chosen?.to ?? -1;
     const last = words.length - 1;
     const next = {
@@ -94,7 +88,7 @@ export function TranscriptText(props: Props) {
     } else if (event.key === "Delete" || event.key === "Backspace") {
       if (!chosen) return;
       cut();
-    } else if (event.key === "Enter" && chosen) fix(chosen.to);
+    } else if (event.key === "Enter" && chosen) correct(chosen.to);
     else if (event.key === "Escape" && chosen) setChosen(null);
     else return;
     // These keys would also move or remove clips.
@@ -125,16 +119,16 @@ export function TranscriptText(props: Props) {
         }}
         onPointerDown={(event) => {
           const i = wordAt(event);
-          if (i === null || event.button !== 0 || i === fixing) return;
-          setFixing(null);
+          if (i === null || event.button !== 0 || i === fix?.at) return;
+          setFix(null);
           if (event.shiftKey && chosen) choose(chosen.from, i);
           else go(i);
         }}
         onPointerMove={(event) => {
-          const i = event.buttons === 1 && chosen && fixing === null ? wordAt(event) : null;
+          const i = event.buttons === 1 && chosen && !fix ? wordAt(event) : null;
           if (i !== null && i !== chosen!.to) choose(chosen!.from, i);
         }}
-        onDoubleClick={() => chosen && fix(chosen.to)}
+        onDoubleClick={() => chosen && correct(chosen.to)}
       >
         {phrases(words).map((phrase) => {
           const start = index;
@@ -148,16 +142,13 @@ export function TranscriptText(props: Props) {
               captioned={captioned}
               first={inside ? first : -1}
               last={inside ? last : -1}
-              fixing={fixing !== null && fixing >= start && fixing < index ? fixing : null}
+              fix={fix && fix.at >= start && fix.at < index ? fix : null}
+              onType={(typed) => setFix((fix) => fix && { ...fix, typed })}
               onFixed={(text) => {
-                const word = words[fixing!]!;
-                setFixing(null);
+                const word = words[fix!.at]!;
+                setFix(null);
                 list.current?.focus();
-                if (text === null || text.trim() === word.text) return;
-                onFix(word, text);
-                // The corrected word stays chosen under its new name.
-                const name = names[fixing!]!.slice(0, -word.text.length) + text.trim();
-                setPicked({ from: name, to: name });
+                if (text !== null && text.trim() !== word.text) onFix(word, text);
               }}
             />
           );
@@ -169,7 +160,11 @@ export function TranscriptText(props: Props) {
             {selected.length === 1 ? "1 word" : `${selected.length} words`}
           </span>
           {one && canFix(one) && (
-            <Button size="sm" title="Change the spelling of this word" onClick={() => fix(first)}>
+            <Button
+              size="sm"
+              title="Change the spelling of this word"
+              onClick={() => correct(first)}
+            >
               Correct
             </Button>
           )}
@@ -198,12 +193,13 @@ interface PhraseProps {
   captioned: boolean;
   first: number;
   last: number;
-  fixing: number | null;
+  fix: { at: number; typed: string } | null;
+  onType(typed: string): void;
   onFixed(text: string | null): void;
 }
 
 const Phrase = memo(
-  ({ words, start, captioned, first, last, fixing, onFixed }: PhraseProps) => (
+  ({ words, start, captioned, first, last, fix, onType, onFixed }: PhraseProps) => (
     <div className="grid grid-cols-[40px_1fr] py-1 [contain-intrinsic-size:auto_28px] [content-visibility:auto]">
       <span className="text-sm text-text-3 leading-[inherit] tabular-nums">
         {clock(words[0]!.startMs)}
@@ -211,7 +207,16 @@ const Phrase = memo(
       <span>
         {words.map((word, n) => {
           const i = start + n;
-          if (i === fixing) return <WordInput key={i} text={word.text} onDone={onFixed} />;
+          if (i === fix?.at)
+            return (
+              <WordInput
+                key={i}
+                text={word.text}
+                typed={fix.typed}
+                onType={onType}
+                onDone={onFixed}
+              />
+            );
           const opens = captioned && n > 0 && word.clipId !== words[n - 1]!.clipId;
           return (
             <span
@@ -236,7 +241,7 @@ const Phrase = memo(
     a.captioned === b.captioned &&
     a.first === b.first &&
     a.last === b.last &&
-    a.fixing === b.fixing &&
+    a.fix === b.fix &&
     a.words.length === b.words.length &&
     a.words.every((w, i) => {
       const other = b.words[i]!;
@@ -244,8 +249,17 @@ const Phrase = memo(
     }),
 );
 
-function WordInput({ text, onDone }: { text: string; onDone(text: string | null): void }) {
-  const [typed, setTyped] = useState(text);
+function WordInput({
+  text,
+  typed,
+  onType,
+  onDone,
+}: {
+  text: string;
+  typed: string;
+  onType(typed: string): void;
+  onDone(text: string | null): void;
+}) {
   const done = useRef(false);
   const finish = (result: string | null) => {
     if (done.current) return;
@@ -260,8 +274,12 @@ function WordInput({ text, onDone }: { text: string; onDone(text: string | null)
       className="field-sizing-content mr-1 min-w-8 rounded-sm bg-bg-3 px-1"
       maxLength={80}
       value={typed}
-      onFocus={(event) => event.currentTarget.select()}
-      onChange={(event) => setTyped(event.target.value)}
+      onFocus={({ currentTarget }) => {
+        // A word that moved while it was corrected comes back here with what was typed.
+        if (typed === text) currentTarget.select();
+        else currentTarget.setSelectionRange(typed.length, typed.length);
+      }}
+      onChange={(event) => onType(event.target.value)}
       onBlur={() => finish(typed)}
       onKeyDown={(event) => {
         event.stopPropagation();

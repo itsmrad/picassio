@@ -74,3 +74,22 @@ test("a field that is not accepted holds back no other, nor someone else's chang
     })
     .toEqual(["Ours", "Mine", "Theirs"]);
 });
+
+test("a place is added to a map", async ({ page, project }) => {
+  await page.getByRole("tab", { name: "Graphics" }).click();
+  await page.getByRole("button", { name: "Add Map" }).click();
+  const places = page.getByRole("group", { name: /^Places \d$/ });
+  const before = await places.count();
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(places).toHaveCount(before + 1);
+  await places.last().getByRole("textbox", { name: "Label" }).fill("Cairo");
+  await places.last().getByRole("spinbutton", { name: "Latitude" }).fill("30");
+  await places.last().getByRole("spinbutton", { name: "Longitude" }).fill("31.2");
+  await places.last().getByRole("spinbutton", { name: "Longitude" }).blur();
+  await expect
+    .poll(async () => {
+      const [clip] = (await project.doc()).tracks[0]!.clips as ClipOf<"graphic">[];
+      return (clip!.graphic.content as { places: unknown[] }).places.at(-1);
+    })
+    .toEqual({ label: "Cairo", at: { lat: 30, lon: 31.2 } });
+});
