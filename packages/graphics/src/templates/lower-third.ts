@@ -23,8 +23,7 @@ export const lowerThird = template({
   draw(s, c) {
     backdrop(s);
     const { u, colors, safe, ctx } = s;
-    const leaving = s.durationMs - s.after(320);
-    const out = s.t > leaving ? 1 - s.progress(leaving, 300) ** 2 : 1;
+    const out = 1 - s.leaving(320, 300) ** 2;
     const pad = 30 * u;
     const room = { ...safe, w: safe.w * s.pick(0.5, 0.94, 0.8), h: 120 * u };
     const name = layout(
