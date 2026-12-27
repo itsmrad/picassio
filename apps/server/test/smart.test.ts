@@ -195,14 +195,18 @@ it("lets an API key edit only its own project, and cancel what it started", asyn
     return async (path: string, body?: object) => {
       const response = await server.app.request(path, {
         method: body ? "POST" : "GET",
-        headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+        headers: {
+          authorization: `Bearer ${key}`,
+          ...(body && { "content-type": "application/json" }),
+        },
         body: body && JSON.stringify(body),
       });
       return { status: response.status, body: await response.json() };
     };
   };
   const [reader, editor] = [await withKey("read"), await withKey("edit")];
-  expect((await reader("/api/smart")).status).toBe(200);
+  expect((await reader(`/api/smart?projectId=${mine}`)).status).toBe(200);
+  expect((await reader(`/api/smart?projectId=${other}`)).status).toBe(404);
   expect((await reader("/api/smart/reframe", { projectId: mine })).status).toBe(403);
   expect((await editor("/api/smart/reframe", { projectId: other })).status).toBe(404);
   expect((await editor("/api/smart/reframe", {})).status).toBe(403);
