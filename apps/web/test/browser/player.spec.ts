@@ -111,11 +111,14 @@ test("music that repeats goes on without a dip", { tag: "@realtime" }, async ({ 
   await page.keyboard.press("Space");
   await page.waitForTimeout(4500);
   const heard = await levels(page);
-  const start = heard.findIndex((l) => l.peak > 0.2);
-  const around = heard.slice(start).filter((l) => Math.abs(l.at - heard[start]!.at - 3) < 0.2);
+  const start = heard.find((l) => l.peak > 0.2)!.at;
+  const around = heard.filter((l) => Math.abs(l.at - start - 3) < 0.2);
   expect(around.length).toBeGreaterThan(30);
-  // The tone itself is at 0.35 here, slowly rising.
-  for (const { peak } of around) expect(peak).toBeGreaterThan(0.28);
+  for (const { at, peak } of around) {
+    // How loud the file itself is here, see `makeSound`.
+    const tone = 0.35 + 0.3 * Math.sin((2 * Math.PI * (at - start)) / 3);
+    expect(Math.abs(peak - tone), `${(at - start).toFixed(3)} s in`).toBeLessThan(0.02);
+  }
 });
 
 test("one track can be heard alone", { tag: "@realtime" }, async ({ project }) => {

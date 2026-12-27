@@ -16,7 +16,7 @@ export interface Recording {
   /** When each beep was heard, on the same clock. */
   beeps: number[];
 }
-/** The loudest sample in each hundredth of a second, in seconds of the audio clock. */
+/** The loudest sample in every 2 ms, in seconds of the audio clock. */
 export interface Level {
   at: number;
   peak: number;
@@ -35,7 +35,7 @@ export const listenIn = (page: Page) =>
         if (!channel) { this.quiet += 128; return true; }
         for (let i = 0; i < channel.length; i++) {
           this.peak = Math.max(this.peak, Math.abs(channel[i]));
-          if (++this.count === 480) {
+          if (++this.count === 96) {
             this.port.postMessage({ at: currentTime + i / sampleRate, peak: this.peak });
             this.peak = this.count = 0;
           }
