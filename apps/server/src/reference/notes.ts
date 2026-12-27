@@ -240,7 +240,7 @@ export const NOTES: Record<string, Note> = {
   "POST /projects/:id/commits": {
     title: "Edit a project",
     about:
-      "Applies all operations, or none. Send the revision you read as baseRevision to be refused with 409 when a person has changed the same thing since.",
+      "Applies all operations, or none. Send the revision you read as baseRevision to be refused with 409 when a person has changed the same thing since. Send a commitId of your own, and the same one again if no answer came: the edit is then saved once.",
     answer: Commit,
   },
   "GET /projects/:id/changes": {
@@ -249,7 +249,8 @@ export const NOTES: Record<string, Note> = {
   },
   "POST /projects/:id/undo": {
     title: "Undo",
-    about: "Reverses the last edit, or the group of edits you name.",
+    about:
+      "Reverses the last edit, or the group of edits you name. Answers 409 undo_blocked when later edits are in the way. Send skip to pass over those.",
     answer: Commit,
   },
   "POST /projects/:id/redo": { title: "Redo", answer: Commit },
