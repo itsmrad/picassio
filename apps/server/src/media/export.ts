@@ -3,9 +3,9 @@ import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import { isSourced, newId, type ProjectDoc } from "@picassio/core";
 import { imagesIn, readGraphic } from "@picassio/graphics";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, inArray, lt, or, sql } from "drizzle-orm";
 import type { Asset } from "../assets/service.ts";
-import { assets as assetTable } from "../db/schema.ts";
+import { assets as assetTable, jobs as jobTable } from "../db/schema.ts";
 import { AppError } from "../errors.ts";
 import { type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
 import type { Services } from "../services.ts";
@@ -20,7 +20,7 @@ import {
 import { FfmpegError, type Loudness, TO_JPEG } from "./ffmpeg.ts";
 import { finishSound, hasSound, mixSound, type SourceFile } from "./mix.ts";
 import { normalise, shrink } from "./picture.ts";
-import { renderParts, renderThreads } from "./render-pool.ts";
+import { mostThreads, renderParts, renderThreads } from "./render-pool.ts";
 import type { Part } from "./render-worker.ts";
 
 const HOUR = 3600_000;
@@ -96,8 +96,9 @@ export async function runExport(services: Services, context: JobContext) {
   const { job, signal, progress } = context;
   const { settings, revision, snapshot } = job.payload as unknown as ExportPayload;
   const work = workFolder(services, job);
-  await mkdir(work, { recursive: true });
   try {
+    if (!snapshot) throw new PermanentError("This export is too old. Start a new one.");
+    await mkdir(work, { recursive: true });
     const doc: ProjectDoc = JSON.parse(await text(storage.read(snapshot)));
     const plan = planExport(doc, settings);
     progress(0, "Getting files");
@@ -167,11 +168,10 @@ export async function runExport(services: Services, context: JobContext) {
       priority: -10,
       idempotencyKey: `previews ${asset.id}`,
     });
-    await storage.remove([snapshot]);
     await rm(work, { recursive: true, force: true });
     return { assetId: asset.id, revision };
   } catch (error) {
-    if (signal.aborted) throw error;
+    if (signal.aborted || error instanceof PermanentError) throw error;
     // The project changed state, not the machine: trying again cannot help.
     if (error instanceof AppError) throw new PermanentError(error.message);
     if (/No space left/i.test(String(error))) {
@@ -181,18 +181,40 @@ export async function runExport(services: Services, context: JobContext) {
       services.log.warn({ err: error, job: job.id }, "export failed in FFmpeg");
       throw new Error("The video could not be made. Try again, or export a shorter part.");
     }
-    throw error;
+    // The message is shown to people, and this one may hold a path or a storage key.
+    services.log.error({ err: error, job: job.id }, "export failed");
+    throw new Error("Something went wrong on our side. Please try again.");
   }
 }
 
 const workFolder = ({ config }: Services, job: Job) =>
   join(config.DATA_DIR, "work", `export-${job.id}`);
 
-/** A failed export keeps its finished parts for another try. A cancelled one leaves nothing. */
+/** A failed export keeps its finished parts for another try. A cancelled one starts from nothing. */
 export async function exportStopped(services: Services, job: Job) {
   if (job.status !== "cancelled") return;
   await rm(workFolder(services, job), { recursive: true, force: true });
-  await services.storage.remove([(job.payload as unknown as ExportPayload).snapshot]);
+}
+
+/** Removes the saved projects of exports that are done, or that ended before `since`. */
+export async function forgetSnapshots({ database: { db }, storage }: Services, since: Date) {
+  const over = and(
+    eq(jobTable.type, "export"),
+    sql`jsonb_exists(${jobTable.payload}, 'snapshot')`,
+    or(
+      eq(jobTable.status, "succeeded"),
+      and(inArray(jobTable.status, ["failed", "cancelled"]), lt(jobTable.finishedAt, since)),
+    ),
+  );
+  for (const { id, payload } of await db.select().from(jobTable).where(over)) {
+    // Checked again, because someone may have asked for another try just now.
+    const [row] = await db
+      .update(jobTable)
+      .set({ payload: sql`${jobTable.payload} - 'snapshot'` })
+      .where(and(eq(jobTable.id, id), over))
+      .returning();
+    if (row) await storage.remove([(payload as unknown as ExportPayload).snapshot]);
+  }
 }
 
 async function text(stream: AsyncIterable<Buffer>) {
@@ -242,7 +264,7 @@ async function renderFile({ signal: jobSignal, progress }: JobContext, input: Re
   };
   if (kind === "image") {
     const still = [{ from, to: from + 1, path: output }];
-    const options = { signal: jobSignal, onFrames: () => {} };
+    const options = { signal: jobSignal, threads: 1, onFrames: () => {} };
     await renderParts({ ...renderWork, encoder: [] }, still, options);
     return;
   }
@@ -285,10 +307,11 @@ async function renderFile({ signal: jobSignal, progress }: JobContext, input: Re
     let done = missing.reduce((left, p) => left - (p.to - p.from), to - from);
     const report = () => progress((done / (to - from)) * 0.95, "Rendering");
     report();
-    const threads = Math.ceil(availableParallelism() / renderThreads());
-    const encoder = pictureEncoder(settings, fps, threads);
+    const threads = renderThreads(size);
+    const perThread = Math.ceil(availableParallelism() / mostThreads());
+    const encoder = pictureEncoder(settings, fps, perThread);
     await renderParts({ ...renderWork, encoder }, missing, {
-      signal,
+      ...{ signal, threads },
       onFrames: (count) => {
         done += count;
         report();
@@ -307,9 +330,12 @@ async function renderFile({ signal: jobSignal, progress }: JobContext, input: Re
   await writeFile(list, `ffconcat version 1.0\n${lines.join("\n")}\n`);
   const joined = ["-f", "concat", "-safe", "0", "-i", list];
   if (settings.format === "gif") {
-    const palette =
-      "split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4";
-    await ffmpeg.run([...joined, "-filter_complex", palette, output], { signal, timeoutMs: HOUR });
+    // In two runs, because one would keep every frame in memory until it knows all colours.
+    const palette = join(work, "palette.png");
+    const options = { signal, timeoutMs: HOUR };
+    await ffmpeg.run([...joined, "-vf", "palettegen=stats_mode=diff", palette], options);
+    const use = ["-lavfi", "paletteuse=dither=bayer:bayer_scale=4"];
+    await ffmpeg.run([...joined, "-i", palette, ...use, output], options);
     return;
   }
   const withSound = loudness ? ["-i", mix, "-map", "0:v", "-map", "1:a", ...sound(loudness)] : [];
@@ -322,8 +348,9 @@ async function renderFile({ signal: jobSignal, progress }: JobContext, input: Re
 
 function split({ from, to, fps }: ExportPlan, work: string): Part[] {
   // Short videos get smaller parts, so that every thread has something to do. One thread
-  // gets two, so that a second try has a finished part to go on from.
-  const seconds = Math.ceil((to - from) / fps / Math.max(2, renderThreads()));
+  // gets two, so that a second try has a finished part to go on from. Free memory has no say
+  // here, or a second try would cut other parts.
+  const seconds = Math.ceil((to - from) / fps / Math.max(2, mostThreads()));
   const length = Math.min(PART_SECONDS, Math.max(2, seconds)) * fps;
   const parts: Part[] = [];
   for (let start = from; start < to; start += length) {

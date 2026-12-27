@@ -38,6 +38,7 @@ export const FORMATS: Record<ExportFormat, { kind: "video" | "audio" | "image"; 
 const MAX_PIXELS = 8192 * 4352;
 const GIF_FPS = 15;
 const GIF_SIZE = 480;
+const GIF_MAX_SECONDS = 60;
 
 export interface ExportPlan {
   size: Size;
@@ -65,6 +66,14 @@ export function planExport(doc: ProjectDoc, settings: ExportSettings): ExportPla
   // A clip's end is rounded to whole milliseconds, which must not add a frame.
   const to = Math.max(from + 1, Math.ceil(((endMs - 0.5) * fps) / 1000));
 
+  if (gif && to - from > GIF_MAX_SECONDS * fps) {
+    throw new AppError(
+      422,
+      "too_long",
+      `A GIF can be up to ${GIF_MAX_SECONDS} seconds long. Pick a shorter part, or export a video.`,
+    );
+  }
+
   const { width, height } = doc.canvas;
   const short = Math.min(width, height);
   const wanted = settings.resolution ?? (gif ? Math.min(GIF_SIZE, short) : short);
@@ -83,7 +92,9 @@ const CRF = {
 
 /** Every part of a video uses the same arguments, so the parts can be joined as they are. */
 export function pictureEncoder(settings: ExportSettings, fps: number, threads: number): string[] {
-  const colours = "scale=out_color_matrix=bt709:out_range=tv,setsar=1";
+  // The encoder options in BT709 do not reach frames that arrive without a label.
+  const labels = "setparams=color_primaries=bt709:color_trc=bt709";
+  const colours = `scale=out_color_matrix=bt709:out_range=tv,${labels},setsar=1`;
   const common = ["-an", "-threads", String(threads), "-g", String(2 * fps), ...BT709];
   if (settings.format === "webm") {
     return ["-vf", `${colours},format=yuv420p`, "-c:v", "libvpx-vp9", ...common].concat(

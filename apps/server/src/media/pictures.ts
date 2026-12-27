@@ -11,7 +11,7 @@ import {
 import { type Ctx, drawFrame, picturesAt } from "@picassio/render";
 import { type Ffmpeg, FfmpegError, type Output } from "./ffmpeg.ts";
 import type { SourceFile } from "./mix.ts";
-import { decoder, drawable, type Size, steady } from "./picture.ts";
+import { decoder, drawable, SHORT_QUEUE, type Size, steady } from "./picture.ts";
 
 type PictureClip = ClipOf<"video"> | ClipOf<"image">;
 
@@ -89,7 +89,7 @@ class FrameReader {
           "-vf",
           `${drawable(video, size)},${steady(video, first)}${skip}`,
         ],
-        ["-fps_mode", "passthrough", "-f", "rawvideo", "pipe:1"],
+        ["-fps_mode", "passthrough", ...SHORT_QUEUE, "-f", "rawvideo", "pipe:1"],
       ),
       signal,
     );
@@ -138,17 +138,22 @@ export class FrameRenderer {
     this.ctx = this.canvas.getContext("2d") as unknown as Ctx;
   }
 
-  /** The finished frame as RGBA pixels. */
-  async render(timeMs: number): Promise<Buffer> {
+  /**
+   * The finished frame as RGBA pixels, on black where it is see-through. A frame that is only a
+   * copy of a picture is not drawn, unless `always`.
+   */
+  async render(timeMs: number, always = false): Promise<Buffer> {
     const { doc } = this.project;
     const wanted = picturesAt(doc, timeMs);
     const pictures = await Promise.all(wanted.map((w) => this.load(w.clip, w.sourceMs)));
     await this.lookAhead(timeMs, new Set(wanted.map((w) => w.clip.id)));
 
-    if (wanted.length === 1 && this.isUntouched(wanted[0]!.clip, pictures[0]!, timeMs)) {
+    if (!always && wanted.length === 1 && this.isUntouched(wanted[0]!.clip, pictures[0]!, timeMs)) {
       return pictures[0]!.pixels;
     }
     const byClip = new Map(wanted.map((w, i) => [w.clip.id, pictures[i]!]));
+    // A see-through background would let the frame before shine through.
+    this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
     drawFrame(this.ctx, doc, timeMs, {
       picture: (clip) => {
         const picture = byClip.get(clip.id) ?? null;
@@ -159,16 +164,8 @@ export class FrameRenderer {
   }
 
   async png(timeMs: number): Promise<Buffer> {
-    const pixels = await this.render(timeMs);
-    const { width, height } = this.project.size;
-    const canvas = createCanvas(width, height);
-    const bytes = new Uint8ClampedArray(
-      pixels.buffer as ArrayBuffer,
-      pixels.byteOffset,
-      pixels.length,
-    );
-    canvas.getContext("2d").putImageData(new ImageData(bytes, width, height), 0, 0);
-    return canvas.encode("png");
+    await this.render(timeMs, true);
+    return this.canvas.encode("png");
   }
 
   async close() {

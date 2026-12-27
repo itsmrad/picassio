@@ -5,7 +5,7 @@ import type { ProjectDoc } from "@picassio/core";
 import { registerFonts } from "@picassio/render/node";
 import { Ffmpeg } from "./ffmpeg.ts";
 import type { SourceFile } from "./mix.ts";
-import type { Size } from "./picture.ts";
+import { SHORT_QUEUE, type Size } from "./picture.ts";
 import { FrameRenderer } from "./pictures.ts";
 
 /** Draws parts of a video in its own thread. `render-pool.ts` is the other side. */
@@ -70,7 +70,7 @@ async function render({ from, to, path }: Part) {
 
 async function encode(renderer: FrameRenderer, from: number, to: number, path: string) {
   const pixels = ["-f", "rawvideo", "-pix_fmt", "rgba", "-s", `${size.width}x${size.height}`];
-  await ffmpeg.run([...pixels, "-r", String(fps), "-i", "pipe:0", ...encoder, path], {
+  await ffmpeg.run([...pixels, "-r", String(fps), ...SHORT_QUEUE, "-i", "pipe:0", ...encoder, path], {
     signal: stop.signal,
     timeoutMs: 2 * 3600_000,
     write: async (stdin) => {

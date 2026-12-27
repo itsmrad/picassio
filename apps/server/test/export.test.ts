@@ -3,8 +3,10 @@ import { mkdtempSync, readdirSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { Clip, type ClipInput, newId, type Op, type ProjectDoc, Track } from "@picassio/core";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
+import { forgetSnapshots } from "../src/media/export.ts";
 import { FfmpegError } from "../src/media/ffmpeg.ts";
 import { registerMediaJobs } from "../src/media/index.ts";
+import { mostThreads, renderThreads } from "../src/media/render-pool.ts";
 import { testServer, until } from "./helpers.ts";
 
 let server: Awaited<ReturnType<typeof testServer>>;
@@ -202,6 +204,47 @@ test("drawn frames are the same frames, at another size, rate, and format", asyn
   expect(await frameNumbers(part.path)).toEqual([...count(660, 60), ...count(165, 60, 0.25)]);
 }, 60_000);
 
+test("every player is told which colours the video has", async () => {
+  const id = await project([cuts(film)], { width: 480, height: 270 });
+  for (const format of ["mp4", "webm"]) {
+    const { path } = await exported(id, { format, endMs: 500 });
+    const entries = ["-show_entries", "stream=color_space,color_transfer,color_primaries"];
+    const found = execFileSync(server.services.config.FFPROBE_PATH, [
+      ...["-v", "error", "-select_streams", "v", ...entries, "-of", "csv=p=0", path],
+    ]);
+    expect(found.toString().trim()).toBe("bt709,bt709,bt709");
+  }
+}, 60_000);
+
+test("a see-through background shows the same in every frame", async () => {
+  const clip = { type: "text", text: ".", startMs: 0, durationMs: 2000 } as const;
+  const id = await project([{ role: "overlay", clips: [clip] }], {
+    ...{ width: 480, height: 270, background: "#ff000080" },
+  });
+  const corner = async (settings: object, before: string[] = []) => {
+    const { path } = await exported(id, { ...settings });
+    const { stdout } = await server.services.ffmpeg.run([
+      ...[...before, "-i", path, "-vf", "crop=2:2:0:0,format=rgba", "-frames:v", "1"],
+      ...["-f", "rawvideo", "pipe:1"],
+    ]);
+    return [...stdout.subarray(0, 4)];
+  };
+  // Half of the red, because a video has black behind it.
+  const [red] = await corner({ format: "mp4" }, ["-ss", "1.5"]);
+  expect(Math.abs(red! - 128)).toBeLessThan(4);
+  expect(await corner({ format: "png", startMs: 1500 })).toEqual([255, 0, 0, 128]);
+}, 60_000);
+
+test("large frames get fewer threads when memory is short", () => {
+  const [hd, large] = [
+    { width: 1920, height: 1080 },
+    { width: 7680, height: 4320 },
+  ];
+  expect(renderThreads(hd, 64e9)).toBe(mostThreads());
+  expect(renderThreads(large, 8e9)).toBe(1);
+  expect(renderThreads(hd, 1e6)).toBe(1);
+});
+
 test("see-through videos stay see-through, from import to export", async () => {
   const { ffmpeg, assets, config } = server.services;
   // Red on the right. The left is see-through, with green hidden in it.
@@ -384,6 +427,11 @@ test("keeps to the project as it was, and refuses what cannot work", async () =>
   expect((await ana("POST", `/api/projects/${empty}/exports`, { format: "mp4" })).status).toBe(422);
   expect((await ana("GET", `/api/projects/${id}/captions/srt`)).status).toBe(422);
 
+  const minute = { type: "text", text: "Hi", startMs: 0, durationMs: 61_000 } as const;
+  const long = await project([{ role: "overlay", clips: [minute] }]);
+  const gif = await ana("POST", `/api/projects/${long}/exports`, { format: "gif" });
+  expect([gif.status, gif.body.error.code]).toEqual([422, "too_long"]);
+
   const { config } = server.services;
   const usual = config.STORAGE_LIMIT_GB;
   config.STORAGE_LIMIT_GB = 1e-6;
@@ -434,4 +482,47 @@ test("cancel stops everything within a second and leaves nothing behind", async 
   expect(ffmpegProcesses()).toEqual([]);
   const work = join(server.services.config.DATA_DIR, "work");
   await until(async () => !readdirSync(work).includes(`export-${job.id}`));
+}, 60_000);
+
+test("a cancelled export can run again, until its saved project is swept away", async () => {
+  const { services } = server;
+  const id = await project([cuts(film)], { width: 480, height: 270 });
+  const { body: job } = await ana("POST", `/api/projects/${id}/exports`, { format: "mp4" });
+  const ended = () =>
+    until(async () => {
+      const now = (await ana("GET", `/api/jobs/${job.id}`)).body;
+      return now.finishedAt && now;
+    }, 30_000);
+  const snapshot = (await services.jobs.get(job.id, ana.userId)).payload.snapshot as string;
+  await ana("POST", `/api/jobs/${job.id}/cancel`);
+  expect((await ended()).status).toBe("cancelled");
+  await forgetSnapshots(services, new Date(Date.now() - 60_000));
+  expect((await ana("POST", `/api/jobs/${job.id}/retry`)).status).toBe(200);
+  expect((await ended()).status).toBe("succeeded");
+  await forgetSnapshots(services, new Date(0));
+  expect(await services.storage.size(snapshot)).toBeNull();
+
+  const { body: other } = await ana("POST", `/api/projects/${id}/exports`, { format: "mp4" });
+  await ana("POST", `/api/jobs/${other.id}/cancel`);
+  await until(async () => (await ana("GET", `/api/jobs/${other.id}`)).body.finishedAt);
+  await forgetSnapshots(services, new Date(Date.now() + 60_000));
+  await ana("POST", `/api/jobs/${other.id}/retry`);
+  const late = await until(async () => {
+    const now = (await ana("GET", `/api/jobs/${other.id}`)).body;
+    return now.finishedAt && now;
+  });
+  expect([late.status, late.error]).toEqual(["failed", "This export is too old. Start a new one."]);
+}, 60_000);
+
+test("an error of the server is told in plain words, without its paths", async () => {
+  const { assets, storage } = server.services;
+  const red = ["-f", "lavfi", "-i", "color=red:s=90x90", "-frames:v", "1"];
+  const image = await importFile("red.png", "image/png", red);
+  const clip = { type: "image", assetId: image, startMs: 0, durationMs: 1000 } as const;
+  const id = await project([{ role: "main", clips: [clip] }], { width: 480, height: 270 });
+  await storage.remove([(await assets.get(image, ana.userId)).files.original!]);
+  const { body: job } = await ana("POST", `/api/projects/${id}/exports`, { format: "mp4" });
+  const error = await until(async () => (await ana("GET", `/api/jobs/${job.id}`)).body.error);
+  expect(error).toBe("Something went wrong on our side. Please try again.");
+  await ana("POST", `/api/jobs/${job.id}/cancel`);
 }, 60_000);

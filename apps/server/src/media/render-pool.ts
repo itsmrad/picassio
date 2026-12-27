@@ -1,10 +1,35 @@
-import { availableParallelism } from "node:os";
+import { readFileSync } from "node:fs";
+import { availableParallelism, freemem } from "node:os";
 import { Worker } from "node:worker_threads";
 import { FfmpegError } from "./ffmpeg.ts";
+import type { Size } from "./picture.ts";
 import type { FromWorker, Part, RenderWork } from "./render-worker.ts";
 
 /** Each thread also keeps a decoder and an encoder busy, so there are fewer threads than cores. */
-export const renderThreads = () => Math.min(6, Math.max(1, Math.floor(availableParallelism() / 3)));
+export const mostThreads = () => Math.min(6, Math.max(1, Math.floor(availableParallelism() / 3)));
+
+/** Measured: what a thread needs with its decoder and encoder, at least and for each pixel. */
+const THREAD_BYTES = 200_000_000;
+const PIXEL_BYTES = 200;
+
+/** Large frames get fewer threads, so that an export takes at most half of the free memory. */
+export function renderThreads({ width, height }: Size, free = freeMemory()): number {
+  const each = THREAD_BYTES + PIXEL_BYTES * width * height;
+  return Math.max(1, Math.min(mostThreads(), Math.floor(free / 2 / each)));
+}
+
+/** What this machine, or the container with a limit of its own, can still give. */
+function freeMemory(): number {
+  const read = (name: string) => readFileSync(`/sys/fs/cgroup/${name}`, "utf8");
+  try {
+    // Files that were only read count as used, but are dropped when the room is needed.
+    const cached = Number(/^inactive_file (\d+)/m.exec(read("memory.stat"))?.[1] ?? 0);
+    const left = Number(read("memory.max")) - Number(read("memory.current")) + cached;
+    return Math.min(freemem(), Number.isNaN(left) ? Number.POSITIVE_INFINITY : left);
+  } catch {
+    return freemem();
+  }
+}
 
 /** A thread that has not stopped by now is ended by force. */
 const STOP_MS = 500;
@@ -13,17 +38,17 @@ const STOP_MS = 500;
 export async function renderParts(
   work: RenderWork,
   parts: Part[],
-  options: { signal: AbortSignal; onFrames: (count: number) => void },
+  options: { signal: AbortSignal; threads: number; onFrames: (count: number) => void },
 ): Promise<void> {
-  const { signal, onFrames } = options;
+  const { signal, threads, onFrames } = options;
   signal.throwIfAborted();
   const queue = [...parts];
   const workers = Array.from(
-    { length: Math.min(renderThreads(), parts.length) },
+    { length: Math.min(threads, parts.length) },
     () =>
       new Worker(new URL("./render-worker.ts", import.meta.url), {
         workerData: work,
-        env: { PATH: process.env.PATH },
+        env: { PATH: process.env.PATH, X_Q: process.env.X_Q ?? "" },
       }),
   );
   const running = workers.map(
