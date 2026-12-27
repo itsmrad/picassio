@@ -3,6 +3,7 @@ import {
   clipEnd,
   isSourced,
   isVisual,
+  type Keyframe,
   mergeRanges,
   newId,
   type Range,
@@ -50,7 +51,14 @@ export const changeClips = defineTool({
     volume_db: db.optional().describe("Exact volume; 0 is as recorded"),
     volume_change_db: z.number().min(-60).max(60).optional().describe("Louder or quieter by this"),
     mute: z.boolean().optional(),
-    fade_in: z.number().min(0).max(30).optional().describe("Seconds. Fades the sound"),
+    fade_in: z
+      .number()
+      .min(0)
+      .max(30)
+      .optional()
+      .describe(
+        "Seconds. Fades picture and sound up from black; for music, the sound. With several clips, only the first fades in and only the last fades out",
+      ),
     fade_out: z.number().min(0).max(30).optional(),
     fill: z
       .boolean()
@@ -84,8 +92,13 @@ export const changeClips = defineTool({
     const draft = new Draft(session.doc);
     const notes: string[] = [];
 
-    for (const { clip } of picked) {
-      const change = appearance(clip, input);
+    for (const { clip, track } of picked) {
+      const same = picked.filter((p) => p.track.id === track.id).map((p) => p.clip.startMs);
+      const change = appearance(clip, {
+        ...input,
+        fade_in: clip.startMs === Math.min(...same) ? input.fade_in : undefined,
+        fade_out: clip.startMs === Math.max(...same) ? input.fade_out : undefined,
+      });
       if (Object.keys(change).length) {
         draft.do({ type: "clip.update", clipId: clip.id, patch: change });
       }
@@ -167,22 +180,50 @@ function appearance(clip: Clip, input: Changes): Record<string, unknown> {
   for (const key of ["x", "y", "scale", "rotation", "opacity"] as const) {
     if (input[key] !== undefined) transform[key] = input[key];
   }
+  const keyframes: Partial<Record<"scale" | "opacity", Keyframe[]>> = {};
+  if ((input.fade_in ?? input.fade_out) !== undefined) {
+    keyframes.opacity = fadeFrames(clip, input);
+  }
   if (input.slow_zoom) {
     const base = input.scale ?? clip.transform.scale;
     const [from, to] = input.slow_zoom === "in" ? [base, base * 1.15] : [base * 1.15, base];
-    transform.keyframes = {
-      scale:
-        input.slow_zoom === "none"
-          ? []
-          : [
-              { atMs: clip.offsetMs, value: from, ease: "linear" },
-              { atMs: clip.offsetMs + clip.durationMs, value: to, ease: "linear" },
-            ],
-    };
+    keyframes.scale =
+      input.slow_zoom === "none"
+        ? []
+        : [
+            { atMs: clip.offsetMs, value: from, ease: "linear" },
+            { atMs: clip.offsetMs + clip.durationMs, value: to, ease: "linear" },
+          ];
   }
+  if (Object.keys(keyframes).length) transform.keyframes = keyframes;
   if (Object.keys(transform).length) change.transform = transform;
   if (input.color) change.color = input.color;
   return change;
+}
+
+/** Opacity over a clip with the asked fades. A side that was not asked for keeps what it had. */
+function fadeFrames(
+  clip: Exclude<Clip, { type: "audio" | "caption" }>,
+  { fade_in, fade_out, opacity }: Changes,
+): Keyframe[] {
+  const full = opacity ?? clip.transform.opacity;
+  const start = clip.offsetMs;
+  const end = start + clip.durationMs;
+  const middle = start + clip.durationMs / 2;
+  const had = clip.transform.keyframes.opacity ?? [];
+  const length = (seconds: number) => Math.min(Math.round(seconds * 1000), clip.durationMs / 2);
+  const side = (seconds: number | undefined, from: number, to: (ms: number) => number) => {
+    if (seconds === undefined) return had.filter((k) => k.atMs <= middle === (from === start));
+    if (!seconds) return [];
+    return [
+      { atMs: from, value: 0, ease: "linear" as const },
+      { atMs: Math.round(to(length(seconds))), value: full, ease: "linear" as const },
+    ];
+  };
+  return [
+    ...side(fade_in, start, (ms) => start + ms),
+    ...side(fade_out, end, (ms) => end - ms),
+  ].sort((a, b) => a.atMs - b.atMs);
 }
 
 function setSpeed(session: EditSession, draft: Draft, clips: Clip[], speed: number) {

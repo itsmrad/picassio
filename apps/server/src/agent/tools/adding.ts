@@ -1,9 +1,11 @@
 import {
   AssetRef,
+  type Canvas,
   type ClipInput,
   Color,
   captionWords,
   clipEnd,
+  insideX,
   isSourced,
   isTall,
   isVisual,
@@ -180,7 +182,9 @@ export const addMedia = defineTool({
   },
 });
 
-const Place = z.enum(["top", "middle", "bottom", "top_left", "bottom_left"]);
+const Place = z
+  .enum(["top", "middle", "bottom", "top_left", "top_right", "bottom_left", "bottom_right"])
+  .describe("Corners are for small labels, such as a name");
 
 export const text = defineTool({
   name: "text",
@@ -220,9 +224,10 @@ export const text = defineTool({
       ...(input.font && { font: input.font }),
       ...(input.weight && { weight: input.weight }),
       ...(input.uppercase !== undefined && { uppercase: input.uppercase }),
-      ...(input.place && { align: input.place.endsWith("left") ? "left" : "center" }),
+      ...(input.place && { align: input.place.split("_")[1] ?? "center" }),
     };
-    const position = input.place && placeText(input.place, tall);
+    const placed = (words: string, size: number) =>
+      input.place && placeText(doc.canvas, input.place, words, size);
     const animate = input.animate && {
       animateIn: input.animate,
       animateOut: input.animate === "none" ? "none" : "fade",
@@ -237,7 +242,9 @@ export const text = defineTool({
         ...(input.text && { text: input.text }),
         startMs,
         ...(input.seconds && { durationMs: Math.round(input.seconds * 1000) }),
-        ...(position && { transform: position }),
+        ...(input.place && {
+          transform: placed(input.text ?? clip.text, input.size ?? clip.style.size),
+        }),
         ...animate,
         style,
       };
@@ -251,6 +258,8 @@ export const text = defineTool({
     // Text that outlasts the picture would leave a black end.
     if (left >= 500) durationMs = Math.min(durationMs, left);
     const track = draft.trackFor("overlay", startMs, durationMs);
+    const title = input.place?.includes("_") ? 0.04 : 0.09;
+    const size = input.size ?? (tall ? Math.min(title, 0.05) : title);
     draft.do({
       type: "clip.add",
       trackId: track.id,
@@ -260,9 +269,9 @@ export const text = defineTool({
         startMs,
         durationMs,
         text: input.text,
-        transform: position ?? placeText("middle", tall),
+        transform: placed(input.text, size) ?? placeText(doc.canvas, "middle", input.text, size),
         style: {
-          size: tall ? 0.05 : 0.09,
+          size,
           shadow: true,
           maxWidth: tall ? 0.64 : 0.8,
           ...style,
@@ -285,9 +294,11 @@ export const text = defineTool({
 });
 
 /** Clear of the edges, and of what phone apps draw over a tall video. */
-function placeText(place: z.infer<typeof Place>, tall: boolean) {
-  const top = tall ? SAFE.top + 0.05 : 0.14;
-  const bottom = tall ? SAFE.bottom - 0.1 : 0.84;
+function placeText(canvas: Canvas, place: z.infer<typeof Place>, words: string, size: number) {
+  const tall = isTall(canvas);
+  const top = tall ? SAFE.top + 0.05 : size < 0.06 ? 0.08 : 0.14;
+  const bottom = tall ? SAFE.bottom - 0.1 : size < 0.06 ? 0.92 : 0.84;
   const y = place === "middle" ? (tall ? 0.42 : 0.5) : place.startsWith("top") ? top : bottom;
-  return { x: place.endsWith("left") ? 0.42 : 0.5, y };
+  const side = place.split("_")[1];
+  return { x: insideX(canvas, side === "left" ? 0 : side ? 1 : 0.5, words, size), y };
 }

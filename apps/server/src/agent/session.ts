@@ -22,8 +22,8 @@ export interface SessionOptions {
   groupId: string;
   /** Put before each entry in the history, for programs that connect from outside. */
   actor?: string;
-  /** Name of the automatic version saved before the first edit. */
-  versionName: string;
+  /** Name of the automatic version saved before the first edit. Without it, none is saved. */
+  versionName?: string;
   /** Collect the edits for review instead of making them. */
   propose?: boolean;
   /** What undo may take back, newest first. Without it, whatever is newest at that moment. */
@@ -107,6 +107,15 @@ export class EditSession {
   /** After a clash, the other edits planned on the same old project would hit the wrong place. */
   refuseIfOutdated() {
     if (this.outdated) throw changedMeanwhile();
+  }
+
+  get isOutdated() {
+    return this.outdated;
+  }
+
+  /** For a program that plans outside: refuses what it planned on another revision. */
+  refuseIfNot(revision: number | undefined) {
+    if (revision !== this.revision) throw changedMeanwhile();
   }
 
   /** Someone else's change came before ours, so times the model has in mind may be wrong now. */
@@ -202,7 +211,7 @@ export class EditSession {
     if (!this.edited) {
       // Refuse a bad edit before saving a version for it.
       this.tryOut(ops);
-      if (!(await this.ownEdits()).length) {
+      if (versionName && !(await this.ownEdits()).length) {
         await projects.saveVersion(projectId, ownerId, versionName.slice(0, 200), true);
       }
       this.edited = true;

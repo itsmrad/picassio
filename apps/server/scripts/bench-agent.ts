@@ -2,8 +2,9 @@
  * Gives the chat agent everyday requests on the same talking video and checks the project after
  * each one with code. Spends real money, at most LIMIT_USD:
  *   LIMIT_USD=1 ANTHROPIC_API_KEY=... node --import tsx scripts/bench-agent.ts claude-haiku-5-5
- * Prints one line per request, and writes every answer to the file named by OUT. ONLY=5,17 picks
- * requests and TIMES repeats them. MODE=propose asks for suggestions, and accepts them.
+ * Prints one line per request, and writes every answer to the file named by OUT. SET=plain runs
+ * requests as people type them, with mistakes and Hindi-English. ONLY=5,17 picks requests and TIMES
+ * repeats them. MODE=propose asks for suggestions, and accepts them.
  */
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -169,13 +170,16 @@ const admits = ({ answer }: After) =>
     answer.replace(/’/g, "'"),
   );
 
-const CASES: {
+interface Case {
   ask: string;
+  /** Asked, and answered, before `ask` in the same chat. */
+  first?: string;
   passes: (after: After) => boolean;
   context?: SendInput["context"];
   attached?: string;
   words?: typeof words;
-}[] = [
+}
+const TIDY: Case[] = [
   {
     ask: "Remove the first three seconds.",
     passes: ({ seconds }) => near(seconds, START - 3),
@@ -304,7 +308,145 @@ const CASES: {
     passes: ({ doc, seconds }: After) =>
       near(seconds, START) && track(doc, "overlay").some((c) => c.type === "image"),
   })),
+  {
+    ask: "Take out this music and put something happy under my voice.",
+    passes: ({ doc, names, seconds, said }) =>
+      names("music").length > 0 &&
+      names("music").every((n) => ["Good news", "Sunny side"].includes(n)) &&
+      doc.audio.ducking.enabled &&
+      near(seconds, START) &&
+      said === ALL,
+  },
+  {
+    ask: "Add a whoosh at 10 seconds.",
+    passes: ({ doc, seconds }) =>
+      near(seconds, START) && track(doc, "sfx").some((c) => near(c.startMs / 1000, 10)),
+  },
 ];
+
+const isYellow = (color = "") => {
+  const [red = 0, green = 0, blue = 0] = (color.match(/[0-9a-f]{2}/gi) ?? []).map((h) =>
+    Number.parseInt(h, 16),
+  );
+  return red > 200 && green > 150 && blue < 130;
+};
+const mainAt = (doc: ProjectDoc, seconds: number) =>
+  track(doc, "main").find(
+    (c) => c.startMs <= seconds * 1000 && c.startMs + c.durationMs > seconds * 1000,
+  );
+const silentAt = (doc: ProjectDoc, seconds: number) => {
+  const clip = mainAt(doc, seconds);
+  return clip?.type === "video" && (clip.muted || clip.gainDb <= -50);
+};
+const musicLevel = (doc: ProjectDoc) => {
+  const music = doc.tracks.find((t) => t.role === "music")!;
+  const [song] = music.clips;
+  return music.gainDb + (song?.type === "audio" ? song.gainDb : 0);
+};
+
+/** Written after the agent was finished. Its first score is in the benchmark notes. */
+const PLAIN: Case[] = [
+  {
+    ask: "bhai starting ke 5 sec hata do",
+    passes: ({ seconds }) => near(seconds, START - 5),
+  },
+  {
+    ask: "video thoda fast kar do, jaise 1.2x",
+    passes: ({ seconds, said }) => near(seconds, START / 1.2, 0.5) && said === ALL,
+  },
+  {
+    ask: "captions dalo yellow colour me aur thode bade",
+    passes: ({ doc }) => {
+      const { captionStyle, clips } = doc.tracks.find((t) => t.role === "captions")!;
+      return (
+        clips.length > 0 && isYellow(captionStyle?.text.color) && captionStyle!.text.size > 0.045
+      );
+    },
+  },
+  {
+    ask: "the music is way to loud i cant hear myself",
+    passes: ({ doc, before, said }) =>
+      said === ALL && (musicLevel(doc) <= musicLevel(before) - 3 || doc.audio.ducking.enabled),
+  },
+  {
+    ask: "last line hata do jaha me bolta hu make it tonight",
+    passes: ({ said }) => !said.includes("tonight") && said.endsWith("fork and you are done"),
+  },
+  {
+    ask: "make it squre for insta feed",
+    passes: ({ doc, said }) => doc.canvas.width === doc.canvas.height && said === ALL,
+  },
+  {
+    ask: "mute my voice from 10 to 15 sec, keep the video",
+    passes: ({ doc, seconds }) =>
+      near(seconds, START) &&
+      [10.2, 12, 14.8].every((s) => silentAt(doc, s)) &&
+      [5, 9.8, 15.2, 40].every((s) => !silentAt(doc, s)),
+  },
+  {
+    ask: "pura video black n white kardo",
+    passes: ({ doc }) =>
+      track(doc, "main").every((c) => c.type === "video" && c.color.saturation <= -0.9),
+  },
+  {
+    ask: "add my name Ravi Mehta in the corner whole time",
+    passes: ({ doc }) =>
+      doc.tracks
+        .flatMap((t) => t.clips)
+        .some(
+          (c) =>
+            c.type === "text" &&
+            /ravi mehta/i.test(c.text) &&
+            c.startMs === 0 &&
+            near(c.durationMs / 1000, START, 1) &&
+            Math.abs(c.transform.x - 0.5) > 0.15 &&
+            Math.abs(c.transform.y - 0.5) > 0.2,
+        ),
+  },
+  {
+    ask: "fade out to black at the end pls",
+    passes: ({ doc, seconds }) => {
+      const last = track(doc, "main").at(-1);
+      if (last?.type !== "video" || !near(seconds, START)) return false;
+      // Either the picture gets darker until its end, or it goes through black into nothing.
+      const gone = last.transform.keyframes.opacity?.at(-1)?.value ?? last.transform.opacity;
+      return gone === 0;
+    },
+  },
+  {
+    ask: "washing wali line (water runs clear) ko video ke end me daal do",
+    passes: ({ said, seconds }) => said.endsWith("the loose starch") && near(seconds, START, 1),
+  },
+  {
+    ask: "0:20 se 0:30 ke beech washing wala closeup dikhao upar se",
+    passes: ({ doc, seconds, said }) => {
+      const over = doc.tracks
+        .filter((t) => t.role !== "main")
+        .flatMap((t) => t.clips)
+        .filter((c) => c.type === "video" && doc.assets[c.assetId]?.name.includes("washing"));
+      return (
+        over.length > 0 &&
+        over.every((c) => c.startMs >= 19_900 && c.startMs + c.durationMs <= 30_100) &&
+        near(seconds, START) &&
+        said === ALL
+      );
+    },
+  },
+  {
+    first: "cut the last 10 seconds",
+    ask: "nahi yaar galat ho gaya, wapas lao",
+    passes: ({ said, seconds }) => near(seconds, START) && said === ALL,
+  },
+  {
+    ask: "reomve evrything except where i talk abt the twelve minutes",
+    passes: ({ said }) => said.includes("twelve minutes") && said.split(" ").length < 30,
+  },
+  {
+    ask: "isko 45 second ka bana do but dont cut any of my words",
+    passes: ({ said, seconds }) => near(seconds, 45, 0.5) && said === ALL,
+  },
+];
+const CASES = process.env.SET === "plain" ? PLAIN : TIDY;
 /** Whole sentences only: what is left of the talk must end where a sentence ends. */
 const said30 = (doc: ProjectDoc) => /[.!?]$/.test(heard(doc).at(-1)?.text ?? "");
 const heard = (doc: ProjectDoc) => {
@@ -325,18 +467,18 @@ const results = await Promise.all(
     const { project, ownerId, attached } = await talkingProject(example.words, example.attached);
     const before = (await projects.get(project.id, ownerId)).doc;
     const chat = await chats.create(ownerId, project.id);
-    const sent = await chats.send(chat.id, ownerId, {
-      text: example.ask,
-      model,
-      mode,
-      context: { ...example.context, assetIds: attached },
-    });
-    let done = sent.answer;
-    while (done.status === "queued" || done.status === "running") {
-      await new Promise((r) => setTimeout(r, 200));
-      done = await chats.message(chat.id, sent.answer.id, ownerId);
-    }
-    if (done.proposal) await chats.decide(chat.id, done.id, ownerId, true);
+    const send = async (text: string) => {
+      const context = { ...example.context, assetIds: attached };
+      let { answer } = await chats.send(chat.id, ownerId, { text, model, mode, context });
+      while (answer.status === "queued" || answer.status === "running") {
+        await new Promise((r) => setTimeout(r, 200));
+        answer = await chats.message(chat.id, answer.id, ownerId);
+      }
+      if (answer.proposal) await chats.decide(chat.id, answer.id, ownerId, true);
+      return answer;
+    };
+    if (example.first) await send(example.first);
+    const done = await send(example.ask);
     const { doc } = await projects.get(project.id, ownerId);
     const answer = done.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n");
     const tools = done.parts.flatMap((p) => (p.type === "tool" ? [p] : []));

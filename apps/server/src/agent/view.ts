@@ -86,8 +86,9 @@ export function clipLine(session: EditSession, clip: Clip): string {
     if (clip.speed !== 1) parts.push(`speed ${clip.speed}`);
     if (clip.muted) parts.push("muted");
     if (clip.gainDb) parts.push(`${signed(clip.gainDb)}dB`);
-    if (clip.fadeInMs) parts.push(`sound fades in ${sec(clip.fadeInMs)}`);
-    if (clip.fadeOutMs) parts.push(`sound fades out ${sec(clip.fadeOutMs)}`);
+    const what = isVisual(clip) && clip.transform.keyframes.opacity?.length ? "" : "sound ";
+    if (clip.fadeInMs) parts.push(`${what}fades in ${sec(clip.fadeInMs)}`);
+    if (clip.fadeOutMs) parts.push(`${what}fades out ${sec(clip.fadeOutMs)}`);
   }
   if (clip.type !== "caption" && isVisual(clip)) {
     if (clip.transitionIn)

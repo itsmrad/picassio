@@ -114,11 +114,12 @@ test("the first and last seconds go, and everything stays in step", async () => 
 test("words are cut by quoting them, and an unclear quote asks which one", async () => {
   const { use, spoken } = await talkingProject();
   await expect(use("cut", { words: ["you wash"] })).rejects.toThrow("said 2 times: at 8.5s, 10.5s");
-  await use("cut", { words: ["hello everyone"] });
+  expect(await use("cut", { words: ["hello everyone"] })).not.toContain("Still there");
   expect(spoken()).toMatch(/^Um today/);
   await use("cut", { words: ["Bye Anupam"] });
   expect(spoken()).toMatch(/the rice\.$/);
   await expect(use("cut", { words: ["goodbye"] })).rejects.toThrow("Nobody says");
+  expect(await use("cut", { words: ["wash the"] })).toContain('Still there: "First you rice."');
 });
 
 test("keep leaves only the chosen parts, in order", async () => {
@@ -291,9 +292,44 @@ test("transitions, colour, fades, and markers", async () => {
     fade_in: 1,
   });
   expect(track("main")[0]).toMatchObject({ color: { temperature: 0.2 }, fadeInMs: 1000 });
+  expect(track("main")[1]).toMatchObject({ color: { temperature: 0.2 }, fadeInMs: 0 });
   await use("markers", { markers: [{ at: 8, name: "Wash" }] });
   expect(session.doc.markers).toMatchObject([{ atMs: 8000, name: "Wash" }]);
   expect(projectView(session)).toContain('Markers: 8 "Wash"');
+});
+
+test("a fade out darkens the picture and its sound, and only at the very end", async () => {
+  const { use, track } = await talkingProject();
+  await use("change_clips", { clips: ["track:main"], slow_zoom: "in", fade_out: 2 });
+  await use("change_clips", { clips: ["bbb"], fade_in: 1 });
+  const frames = track("main").map((c) => "transform" in c && c.transform.keyframes);
+  expect(frames[0]).not.toHaveProperty("opacity");
+  // Times count from the start of the clip, which is 8 seconds long.
+  expect(frames[1]).toMatchObject({
+    scale: [{ value: 1 }, { value: 1.15 }],
+    opacity: [
+      { atMs: 0, value: 0 },
+      { atMs: 1000, value: 1 },
+      { atMs: 6000, value: 1 },
+      { atMs: 8000, value: 0 },
+    ],
+  });
+  expect(track("main")[1]).toMatchObject({ fadeOutMs: 2000 });
+});
+
+test("text in a corner is in the corner, and still inside after the picture gets narrow", async () => {
+  const { session, use } = await talkingProject();
+  const label = () =>
+    session.doc.tracks
+      .flatMap((t) => t.clips)
+      .find((c) => c.type === "text" && c.text === "Anupam Rai")!;
+  await use("text", { text: "Anupam Rai", place: "bottom_right", seconds: 16 });
+  expect(label()).toMatchObject({ durationMs: 16_000, style: { align: "right" } });
+  const { x, y } = (label() as { transform: { x: number; y: number } }).transform;
+  expect(x).toBeGreaterThan(0.8);
+  expect(y).toBeGreaterThan(0.85);
+  await use("project_settings", { shape: "9:16" });
+  expect((label() as { transform: { x: number } }).transform.x).toBeLessThan(0.85);
 });
 
 test("an edit is refused when the user has just changed the same clip, and can be done again", async () => {
@@ -412,6 +448,30 @@ test("hundreds of cuts are one call", async () => {
   const said = await use("clean_up_speech", { fillers: true, leave: 0, to: 15.2, apply: true });
   expect(said).toContain("Cut 250 filler words");
   expect(spoken()).toBe(`${"rice ".repeat(250)}um`);
+});
+
+test("music from the library plays until the video ends, and an effect once", async () => {
+  const { use, track } = await talkingProject();
+  const music = await use("library_sound", { sound: "easy-stroll" });
+  expect(music).toContain('Added "Easy stroll", calm music, at 0-16.');
+  expect(music).toContain("Other music plays at the same time: sss");
+  await use("arrange", { action: "delete", clips: ["sss"] });
+  await use("library_sound", { sound: "pop", at: 2 });
+  expect(track("sfx")).toMatchObject([{ startMs: 2000, durationMs: 151 }]);
+  await expect(use("library_sound", { sound: "jazz" })).rejects.toThrow("Use one from the list");
+});
+
+test("library music repeats under a long video, and fades out at its end", async () => {
+  const { session, use } = await talkingProject();
+  await use("change_clips", { clips: ["aaa", "bbb"], speed: 0.1 });
+  expect(session.durationMs).toBe(160_000);
+  await use("library_sound", { sound: "warm-strings", at: 10 });
+  const clips = session.doc.tracks
+    .flatMap((t) => t.clips)
+    .filter((c) => c.type === "audio" && c.name === "Warm strings");
+  expect(clips.map((c) => c.startMs)).toEqual([10_000, 66_849, 123_198]);
+  expect(clips.map((c) => c.type === "audio" && c.fadeOutMs)).toEqual([0, 0, 1500]);
+  expect(session.durationMs).toBe(160_000);
 });
 
 test("undo says when something changed later was kept", async () => {

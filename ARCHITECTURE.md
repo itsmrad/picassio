@@ -120,6 +120,14 @@ closes. Text arrives as `chat.typing` events; every step is saved and sent as `c
   marked part it sees only short ids. Tools take no project, owner, address, or command, so a hostile
   video can at worst spoil the open project.
 
+## Connected programs
+
+`/mcp` (`agent/mcp.ts`) gives the chat's tools to a program that a person connects with an API key, such
+as Claude Code or Codex. `GET /api/connections` has the setup commands. Every request stands alone, so
+an edit must name the `revision` that the last `read_project` or edit answered with. If the project has
+changed since, the edit is refused until the program reads again. Each edit is its own undo, and the
+history shows the program's name. A key sees only the tools and projects that its scopes allow.
+
 ## API keys
 
 A person can make keys (`pcs_live_...`) for their own programs. `services.access.verify` is the only
