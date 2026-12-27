@@ -1,5 +1,6 @@
 export { animated, ease } from "./animate.ts";
 export { type ClipBox, clipBox } from "./box.ts";
+export { captionStyleOf } from "./captions.ts";
 export { contrast, luminance, mixColors, textOn, withAlpha } from "./color.ts";
 export {
   cssFont,

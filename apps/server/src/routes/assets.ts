@@ -67,6 +67,10 @@ export const assetRoutes = ({ assets, projects, storage }: Services) =>
       const asset = await assets.get(c.req.param("id"), c.get("userId"));
       return c.json({ received: await assets.received(asset), partBytes: MAX_PART_BYTES });
     })
+    .get("/:id/upload/hashes", requireScope("read", { param: "id" }), async (c) => {
+      const asset = await assets.get(c.req.param("id"), c.get("userId"));
+      return c.json({ ...(await assets.receivedHashes(asset)), partBytes: MAX_PART_BYTES });
+    })
     .put(
       "/:id/upload",
       requireScope("edit", { param: "id" }),
@@ -121,12 +125,13 @@ export const assetRoutes = ({ assets, projects, storage }: Services) =>
       const file = c.req.param("file");
       if (file !== "original" && !Object.hasOwn(DERIVED_TYPES, file)) throw notFound("File");
       const name = file as "original" | keyof typeof DERIVED_TYPES;
-      const asset = await assets.get(c.req.param("id"), c.get("userId"));
+      const asset = await assets.getKept(c.req.param("id"), c.get("userId"));
       const key = assets.fileKey(asset, name);
       const size = await storage.size(key);
       if (size === null) throw notFound("File");
 
-      const derived = name === "original" ? asset.mime : DERIVED_TYPES[name];
+      const derived =
+        name === "original" || key === asset.files.original ? asset.mime : DERIVED_TYPES[name];
       const type = derived ?? (asset.kind === "video" ? "video/mp4" : "audio/mp4");
       const headers: Record<string, string> = {
         "content-type": type,

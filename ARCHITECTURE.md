@@ -42,6 +42,13 @@ decides the time and the picture follows; while it stands still, it draws exactl
 It reads the small `proxy` files, keeps a few open, and closes the rest. `currentFrame()` gives the
 picture at the playhead as a PNG.
 
+## Sound library
+
+`apps/server/library` holds music and effects that need no key, listed in `SOUNDS` in
+`packages/core`. `services.assets.addSound(ownerId, soundId, projectId)` makes one a ready asset
+that takes no storage. `soundClips(sound, lengthMs)` gives the clips that repeat it for as long as
+the video needs.
+
 ## Jobs
 
 Slow work is a row in `jobs`. `Jobs.handle(type, handler)` registers a handler; a worker takes a
