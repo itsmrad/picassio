@@ -1,10 +1,11 @@
 import type { AssetRef, Op } from "@picassio/core";
 import { z } from "zod";
-import { Assets } from "../assets/service.ts";
+import { type Asset, Assets } from "../assets/service.ts";
 import { AppError } from "../errors.ts";
 import { type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
 import type { Project } from "../projects/service.ts";
 import type { Services } from "../services.ts";
+import { Cut, findHighlights, makeHighlightProject } from "./highlights.ts";
 import { lookAt } from "./look.ts";
 import { ASPECTS, type Aspect, clipsToReframe, reframeOps, sourceRange } from "./reframe.ts";
 import { cleanVoice, cleanVoiceOps, clipsToClean, originalVoiceOps } from "./voice.ts";
@@ -12,7 +13,7 @@ import { cleanVoice, cleanVoiceOps, clipsToClean, originalVoiceOps } from "./voi
 /** What an edit is given to work with. */
 export interface SmartContext {
   ownerId: string;
-  project: Project;
+  project: Pick<Project, "doc">;
   signal: AbortSignal;
   progress: (fraction: number, message?: string) => void;
 }
@@ -146,6 +147,8 @@ export const SMART_EDITS = { reframe, cleanVoice: cleanVoiceEdit } satisfies Rec
 >;
 export type SmartEditName = keyof typeof SMART_EDITS;
 
+const FIND = "highlights.find";
+const MAKE = "highlights.project";
 const jobType = (name: string) => `smart.${name}`;
 
 function find(name: string): SmartEdit {
@@ -187,6 +190,46 @@ export async function startSmartEdit(
   });
 }
 
+export const HighlightProjects = z.object({
+  assetId: z.string().max(64),
+  aspect: reframe.input.shape.aspect,
+  clips: z.array(Cut).min(1).max(20),
+});
+
+function mustBeVideo({ kind, status }: Asset) {
+  if (kind !== "video") throw new AppError(400, "invalid", "Clips can only be made from a video.");
+  if (status !== "ready") {
+    throw new AppError(409, "not_ready", "This video is still being prepared. Try again shortly.");
+  }
+}
+
+/** Finds the best short clips in a long video. The job's result is `{ highlights }`. */
+export async function startHighlights(
+  { ai, assets, jobs }: Services,
+  { ownerId, assetId }: { ownerId: string; assetId: string },
+): Promise<Job> {
+  mustBeVideo(await assets.get(assetId, ownerId));
+  // Says at once that a key is missing, instead of in a failed job.
+  await ai.keyFor(ownerId, "anthropic");
+  return jobs.enqueue({ type: FIND, ownerId, payload: { assetId } });
+}
+
+/** Makes each clip its own project, one job per clip. A job's result is `{ projectId }`. */
+export async function startHighlightProjects(
+  { assets, jobs }: Services,
+  ownerId: string,
+  { assetId, aspect, clips }: z.output<typeof HighlightProjects>,
+): Promise<Job[]> {
+  const asset = await assets.get(assetId, ownerId);
+  mustBeVideo(asset);
+  if (clips.some((clip) => clip.startMs >= asset.durationMs!)) {
+    throw new AppError(400, "invalid", "A clip starts after the end of the video.");
+  }
+  return Promise.all(
+    clips.map((clip) => jobs.enqueue({ type: MAKE, ownerId, payload: { assetId, aspect, clip } })),
+  );
+}
+
 export function registerSmartJobs(services: Services) {
   for (const [name, { title }] of Object.entries(SMART_EDITS)) {
     services.jobs.handle(jobType(name), async ({ job, signal, progress }: JobContext) => {
@@ -212,4 +255,25 @@ export function registerSmartJobs(services: Services) {
       return { summary, changed: revision !== baseRevision, revision };
     });
   }
+
+  services.jobs.handle(FIND, async ({ job, signal, progress }) => {
+    const asset = await services.assets.get(job.payload.assetId as string, job.ownerId);
+    progress(0.1, "Reading what is said");
+    return { highlights: await findHighlights(services, asset, { ownerId: job.ownerId, signal }) };
+  });
+
+  services.jobs.handle(MAKE, async ({ job, signal, progress }) => {
+    const { ownerId } = job;
+    const { assetId, aspect, clip } = job.payload as { assetId: string; aspect: Aspect; clip: Cut };
+    const asset = await services.assets.get(assetId, ownerId);
+    const project = await makeHighlightProject(services, asset, clip, {
+      ownerId,
+      signal,
+      reframe: async (doc) => {
+        const context = { ownerId, project: { doc }, signal, progress };
+        return (await reframe.plan(services, context, reframe.input.parse({ aspect }))).ops;
+      },
+    });
+    return { projectId: project.id };
+  });
 }
