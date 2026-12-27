@@ -24,12 +24,20 @@ const Env = z.object({
   SHARE_URL: z.string().optional(),
   AUTH_SECRET: z.string().min(32).optional(),
   /** 32 bytes, base64. Encrypts the API keys users save. */
-  ENCRYPTION_KEY: z.string().optional(),
+  ENCRYPTION_KEY: z
+    .base64()
+    .refine((value) => Buffer.from(value, "base64").length === 32, "must be 32 bytes, base64")
+    .optional(),
   /** Used when a user has not saved a key of their own. */
   ANTHROPIC_API_KEY: z.string().optional(),
   FAL_KEY: z.string().optional(),
   ELEVENLABS_API_KEY: z.string().optional(),
   SARVAM_API_KEY: z.string().optional(),
+  OPENAI_API_KEY: z.string().optional(),
+  GEMINI_API_KEY: z.string().optional(),
+  OPENROUTER_API_KEY: z.string().optional(),
+  /** Lets users connect models on this machine or network. Only for a server you use alone. */
+  ALLOW_LOCAL_MODELS: z.stringbool().default(false),
   /** Most this server's own keys may ever spend, per provider. Users' own keys are not limited. */
   PLATFORM_LIMIT_USD: z.coerce.number().min(0).default(5),
   GOOGLE_CLIENT_ID: z.string().optional(),
