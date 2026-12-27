@@ -333,6 +333,15 @@ function assertNewClipId(doc: ProjectDoc, clipId: string) {
     throw new OpError("duplicate_id", `Clip id "${clipId}" already exists.`);
 }
 
+/** Collects the ids in use once, because looking through the project for each clip is slow. */
+function assertNewClipIds(doc: ProjectDoc, clips: readonly Clip[]) {
+  const taken = new Set(doc.tracks.flatMap((track) => track.clips.map((clip) => clip.id)));
+  for (const { id } of clips) {
+    if (taken.has(id)) throw new OpError("duplicate_id", `Clip id "${id}" already exists.`);
+    taken.add(id);
+  }
+}
+
 /** Which clips a track takes. */
 export function assertOnRightTrack(track: Track, clip: Clip) {
   if ((clip.type === "audio") !== (track.kind === "audio")) {
@@ -637,10 +646,8 @@ function apply(doc: ProjectDoc, op: Op): void {
       }
       const track = copy(op.track);
       assertUniqueIds(track.clips, "Clip");
-      for (const clip of track.clips) {
-        assertNewClipId(doc, clip.id);
-        assertFits(doc, track, clip);
-      }
+      assertNewClipIds(doc, track.clips);
+      for (const clip of track.clips) assertFits(doc, track, clip);
       assertNoOverlap(track);
       doc.tracks.splice(op.index ?? doc.tracks.length, 0, track);
       return;
@@ -917,8 +924,8 @@ function apply(doc: ProjectDoc, op: Op): void {
         throw new OpError("wrong_track", `Track "${track.name}" is not a captions track.`);
       }
       track.clips = [];
+      assertNewClipIds(doc, op.clips);
       for (const clip of op.clips) {
-        assertNewClipId(doc, clip.id);
         assertFits(doc, track, clip);
         track.clips.push(copy(clip));
       }

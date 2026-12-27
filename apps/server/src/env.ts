@@ -42,6 +42,9 @@ const Env = z.object({
     .optional(),
   /** Used when a user has not saved a key of their own. */
   ANTHROPIC_API_KEY: z.string().optional(),
+  FAL_KEY: z.string().optional(),
+  ELEVENLABS_API_KEY: z.string().optional(),
+  SARVAM_API_KEY: z.string().optional(),
   /** Most this server's own keys may ever spend, per provider. Users' own keys are not limited. */
   PLATFORM_LIMIT_USD: z.coerce.number().min(0).default(5),
   /** Mail server, such as smtps://user:password@mail.example.com. Empty: this server sends no email. */

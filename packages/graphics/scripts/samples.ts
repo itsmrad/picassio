@@ -16,6 +16,20 @@ const MORE: Record<string, Sample[]> = {
       },
     },
   ],
+  post: [
+    {
+      variant: "card",
+      content: {
+        name: "Tomas Vik",
+        handle: "@tomasbakes",
+        text: "Day 41 of the sourdough. It has a name now. It has *opinions*.",
+        image: "street",
+        likes: 18400,
+        comments: 962,
+        date: "3 March",
+      },
+    },
+  ],
   timeline: [
     {
       variant: "journey",
@@ -47,7 +61,7 @@ export function picture(id: string): Picture | null {
   if (known) return known;
   const canvas = createCanvas(1600, 1200);
   const ctx = canvas.getContext("2d");
-  const hues = { street: 215, forest: 130, desert: 28 }[id] ?? 260;
+  const hues = { street: 215, forest: 130, desert: 28 }[id] ?? 200;
   const sky = ctx.createLinearGradient(0, 0, 0, 1200);
   sky.addColorStop(0, `hsl(${hues} 45% 62%)`);
   sky.addColorStop(1, `hsl(${hues + 25} 40% 38%)`);
