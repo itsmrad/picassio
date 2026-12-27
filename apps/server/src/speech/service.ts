@@ -136,11 +136,13 @@ export class Speech {
     const { language, runId, provider } = work;
     const { ai, assets, spending } = this.deps;
     const { ownerId, id: jobId, workerId } = job;
-    const listener = LISTENERS[provider]!;
+    const changed = () =>
+      new AppError(409, "key_changed", "The key for transcripts changed. Start it again.");
+    const listener = LISTENERS[provider];
+    // A job from before the provider was written down with it.
+    if (!listener) throw changed();
     const { key, paidBy } = await ai.keyFor(ownerId, provider);
-    if (paidBy !== work.paidBy) {
-      throw new AppError(409, "key_changed", "The key for transcripts changed. Start it again.");
-    }
+    if (paidBy !== work.paidBy) throw changed();
     const seconds = sound.samples / sound.rate;
     const units = { seconds };
     const costUsd = (listener.usdPerMinute * seconds) / 60;

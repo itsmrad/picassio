@@ -52,7 +52,7 @@ export function Generate() {
     return (
       <EmptyState
         className="h-full"
-        title="The list of models did not load."
+        title="The list of models did not load"
         hint={models.error.message}
         action={<Button onClick={() => models.refetch()}>Try again</Button>}
       />
@@ -86,8 +86,7 @@ function Form({ models, projectId }: { models: MediaModel[]; projectId: string }
       />
       <Textarea
         aria-label="Prompt"
-        rows={3}
-        className="max-h-60"
+        className="max-h-60 min-h-13"
         placeholder={prompt}
         value={draft.prompt}
         onChange={(event) => change({ prompt: event.target.value })}

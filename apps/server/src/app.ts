@@ -10,6 +10,7 @@ import { Limits, limitAddress, limitCaller } from "./access/limits.ts";
 import { isUpload, requireScope, signIn, usesKey } from "./access/scope.ts";
 import type { Scope } from "./access/service.ts";
 import { TURN_JOB } from "./agent/chats.ts";
+import { mcpRoutes } from "./agent/mcp.ts";
 import { MAX_PART_BYTES } from "./assets/service.ts";
 import { AppError, notFound } from "./errors.ts";
 import { createHealth } from "./health.ts";
@@ -18,6 +19,7 @@ import { describeApi } from "./reference/spec.ts";
 import { apiKeyRoutes } from "./routes/api-keys.ts";
 import { assetRoutes } from "./routes/assets.ts";
 import { chatRoutes } from "./routes/chats.ts";
+import { connectionRoutes } from "./routes/connections.ts";
 import type { AppEnv } from "./routes/context.ts";
 import { eventRoutes } from "./routes/events.ts";
 import { exportRoutes } from "./routes/exports.ts";
@@ -126,6 +128,8 @@ export function createApp(services: Services) {
   app.get("/docs/api", (c) => c.html(describe().page));
 
   app.route("/s", sharePages(database.db, storage));
+  app.use("/mcp", bodyUpTo(1024 ** 2));
+  app.route("/mcp", mcpRoutes(services, limits));
 
   /** Cancelling or repeating a job takes the scope that starting it took. */
   const jobScope = async (c: Context<AppEnv>): Promise<Scope[]> => {
@@ -178,6 +182,7 @@ export function createApp(services: Services) {
     .route("/imports", importRoutes())
     .route("/smart", smartRoutes(services))
     .route("/api-keys", apiKeyRoutes(services))
+    .route("/connections", connectionRoutes(services))
     .route("/webhooks", webhookRoutes(services))
     .get("/jobs/:id", requireScope("read", { param: "id" }), async (c) =>
       c.json(shownJob(await jobs.get(c.req.param("id"), c.get("userId")))),
