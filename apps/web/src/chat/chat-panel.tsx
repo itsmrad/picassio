@@ -267,7 +267,7 @@ function Suggestions({ onPick }: { onPick(idea: string): void }) {
           <li key={idea}>
             <button
               type="button"
-              className="w-full rounded-control px-2 py-1.5 text-left hover:bg-bg-3"
+              className="w-full rounded-control px-2 py-1.5 max-md:min-h-11 text-left hover:bg-bg-3"
               onClick={() => onPick(idea)}
             >
               {idea}

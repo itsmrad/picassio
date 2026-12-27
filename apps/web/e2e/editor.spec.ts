@@ -1,5 +1,7 @@
+import type { ProjectDoc } from "@picassio/core";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { addTitle, newProject, renameTo, savedTitles, signUp, titles } from "./helpers.ts";
+import { makeImage } from "./media.ts";
 
 const widthOf = (page: Page, panel: string) =>
   page.getByRole("region", { name: panel, exact: true }).evaluate((e) => e.clientWidth);
@@ -95,8 +97,18 @@ test("on a phone every panel is one tap away, and buttons fit a finger", async (
   await open("Library");
   const chooser = page.waitForEvent("filechooser");
   await page.getByRole("button", { name: "Upload", exact: true }).click();
-  await chooser;
+  await (await chooser).setFiles(await makeImage("still.png"));
+  // A finger cannot point at the picture to bring its button out.
+  const add = page.getByLabel("Add to timeline", { exact: true });
+  await expect(add.locator("..")).toHaveCSS("opacity", "1");
   await check("Library");
+  await add.click();
+  const project = `/api/projects/${page.url().split("/").pop()}`;
+  const clips = async () => {
+    const { doc } = (await (await page.request.get(project)).json()) as { doc: ProjectDoc };
+    return doc.tracks.flatMap((track) => track.clips).length;
+  };
+  await expect.poll(clips).toBe(1);
   await open("Chat");
   await check("Chat");
   await open("Captions");
@@ -108,6 +120,8 @@ test("on a phone every panel is one tap away, and buttons fit a finger", async (
   await page.getByRole("button", { name: "Add Title" }).click();
   await expect(page.getByRole("tab", { name: "Inspect" })).toHaveAttribute("aria-selected", "true");
   await check("Inspect, a graphic");
+  await open("Chat");
+  await check("Chat, a graphic goes with the message");
 
   // A wider window has the timeline too.
   await page.setViewportSize({ width: 1440, height: 900 });

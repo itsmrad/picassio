@@ -75,7 +75,7 @@ export function Composer(props: Props) {
                 <button
                   type="button"
                   aria-label={`Leave out ${name}`}
-                  className="grid size-6 flex-none place-items-center rounded-control hover:text-text-1"
+                  className="grid size-6 max-md:size-11 flex-none place-items-center rounded-control hover:text-text-1"
                   onClick={() =>
                     a.type === "clips"
                       ? setIgnored(selection)
@@ -94,7 +94,7 @@ export function Composer(props: Props) {
         aria-label="Message"
         placeholder={busy ? "Add another request, it starts next" : "Describe a change"}
         rows={2}
-        className="field-sizing-content block max-h-40 w-full resize-none bg-transparent px-0.5 outline-none placeholder:text-text-3"
+        className="field-sizing-content block max-h-40 max-md:min-h-11 w-full resize-none bg-transparent px-0.5 outline-none placeholder:text-text-3"
         value={text}
         onChange={(e) => write({ text: e.target.value })}
         onKeyDown={(e) => {
@@ -140,7 +140,7 @@ export function Composer(props: Props) {
           look="primary"
           aria-label={busy ? "Send, starts next" : "Send"}
           disabled={!text.trim() || !!problem || sending}
-          className="w-7 px-0"
+          className="w-7 px-0 max-md:w-11"
         >
           <ArrowUp aria-hidden />
         </Button>

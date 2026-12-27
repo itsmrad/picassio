@@ -101,7 +101,7 @@ function ReadyCard({ asset, uses }: { asset: Asset; uses: number }) {
       >
         <Frame>
           {audio ? <SoundPicture asset={asset} /> : <Picture asset={asset} />}
-          <span className="absolute right-1 bottom-1 opacity-0 focus-within:opacity-100 group-hover:opacity-100">
+          <span className="absolute right-1 bottom-1 opacity-0 focus-within:opacity-100 group-hover:opacity-100 max-md:opacity-100">
             <IconButton
               size="sm"
               className="bg-bg-1"

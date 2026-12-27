@@ -106,7 +106,7 @@ function Files({ onAdd }: { onAdd(attachment: Attachment): void }) {
           <li key={a.id}>
             <button
               type="button"
-              className="flex w-full items-center gap-2 rounded-control px-1.5 py-1 text-left hover:bg-bg-3"
+              className="flex w-full items-center gap-2 rounded-control px-1.5 py-1 max-md:min-h-11 text-left hover:bg-bg-3"
               onClick={() => onAdd({ type: "file", assetId: a.id })}
             >
               <span className="h-6 w-8 flex-none overflow-hidden rounded-clip bg-bg-3">
