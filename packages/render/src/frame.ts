@@ -14,7 +14,7 @@ import { animated } from "./animate.ts";
 import { captionStyleOf, drawCaption } from "./captions.ts";
 import { type Ctx, drawBlurred, onLayer, type Source, stamp } from "./layers.ts";
 import { drawPicture } from "./picture.ts";
-import { drawTextClip, textIsFading } from "./text.ts";
+import { drawTextClip } from "./text.ts";
 import { drawTransition } from "./transitions.ts";
 
 type PictureClip = ClipOf<"video"> | ClipOf<"image">;
@@ -152,9 +152,9 @@ function drawClip(ctx: Ctx, clip: SeenClip, track: Track, frame: Frame) {
       width: source.width * size,
       height: source.height * size,
       radius: transform.radius,
-      opaque: clip.type === "video",
     };
-    drawPicture(ctx, box, clip.color, look);
+    const fillsCanvas = clip.type === "video" && transform.radius === 0 && covers(ctx, box);
+    drawPicture(ctx, { ...box, fillsCanvas }, clip.color, look);
     ctx.restore();
     return;
   }
@@ -167,7 +167,7 @@ function drawClip(ctx: Ctx, clip: SeenClip, track: Track, frame: Frame) {
     target.restore();
   };
   const recoloured = Object.values(clip.color).some((v) => v !== 0);
-  if (!recoloured && alpha === 1 && !(clip.type === "text" && textIsFading(clip, localMs))) {
+  if (!recoloured && alpha === 1) {
     paint(ctx);
     return;
   }
@@ -180,9 +180,20 @@ function drawClip(ctx: Ctx, clip: SeenClip, track: Track, frame: Frame) {
     ctx.save();
     ctx.translate(canvas.width / 2, canvas.height / 2);
     const source = { image: layer, x: 0, y: 0, width: layer.width, height: layer.height };
-    drawPicture(ctx, { ...canvas, source, radius: 0, opaque: false }, clip.color, look);
+    drawPicture(ctx, { ...canvas, source, radius: 0, fillsCanvas: false }, clip.color, look);
     ctx.restore();
   });
+}
+
+/** True when an upright box, centred on the origin, reaches past every edge of the canvas. */
+function covers(ctx: Ctx, box: { width: number; height: number }): boolean {
+  const { a, b, c, d, e, f } = ctx.getTransform();
+  const across = (Math.abs(a) * box.width) / 2;
+  const down = (Math.abs(d) * box.height) / 2;
+  const { width, height } = ctx.canvas;
+  return (
+    b === 0 && c === 0 && e <= across && f <= down && e + across >= width && f + down >= height
+  );
 }
 
 /** Puts the origin at the clip's centre, with its rotation, size, and flip. */

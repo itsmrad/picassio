@@ -1,6 +1,11 @@
 /** Line breaking for any script. Everything that wraps text uses this file. */
 
-export type Word = { text: string; spaceBefore: boolean };
+export type Word = {
+  text: string;
+  spaceBefore: boolean;
+  /** Which word of the text this is, or is a piece of. */
+  index: number;
+};
 export type MeasuredWord = Word & { width: number };
 type Measure = (text: string) => number;
 
@@ -34,7 +39,7 @@ export function splitWords(line: string): Word[] {
     .filter(Boolean)
     .flatMap((word, index) => {
       const parts = UNSPACED.test(word) ? unspacedParts(word) : [word];
-      return parts.map((text, i) => ({ text, spaceBefore: i === 0 && index > 0 }));
+      return parts.map((text, i) => ({ text, spaceBefore: i === 0 && index > 0, index }));
     });
 }
 
@@ -72,6 +77,7 @@ function breakWord(word: Word, maxWidth: number, measure: Measure): MeasuredWord
       text: piece,
       width: measure(piece),
       spaceBefore: pieces.length === 0 && word.spaceBefore,
+      index: word.index,
     });
   for (const c of characters(word.text)) {
     if (piece && measure(piece + c) > maxWidth) {
