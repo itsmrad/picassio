@@ -4,6 +4,7 @@ import type { Database, Tx } from "../db/client.ts";
 import { type ChatContext, type ChatProposal, chatMessages, chats, jobs } from "../db/schema.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { Services } from "../services.ts";
+import { storable } from "../text.ts";
 
 export type Chat = typeof chats.$inferSelect;
 export type ChatMessage = typeof chatMessages.$inferSelect;
@@ -232,7 +233,10 @@ export class Chats {
       }
       await tx
         .update(chats)
-        .set({ updatedAt: new Date(), ...(!chat.title && { title: input.text.slice(0, 80) }) })
+        .set({
+          updatedAt: new Date(),
+          ...(!chat.title && { title: storable(input.text.slice(0, 80)) }),
+        })
         .where(eq(chats.id, chatId));
       await this.announce(chat, question!, tx);
       return {
@@ -387,7 +391,7 @@ export class Chats {
   async save(chat: Chat, messageId: string, change: Partial<ChatMessage>, announce = true) {
     const [message] = await this.db
       .update(chatMessages)
-      .set(change)
+      .set(storable(change))
       .where(eq(chatMessages.id, messageId))
       .returning();
     if (!message) throw notFound("Message");

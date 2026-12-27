@@ -105,7 +105,6 @@ closes. Text arrives as `chat.typing` events; every step is saved and sent as `c
   To propose instead, the same tools build on a draft, and the edits wait for a yes.
 - When somebody else changes the project during an answer, further edits are refused until the agent
   has read it again, even if the change had nothing to do with the edit before.
-- One call makes at most 200 cuts, the last ones first, and says how many are left.
 - `undo` means what was newest when the message was sent. It is recorded with the answer, so it is
   never done twice, and trying the answer again reverses it first.
 - An answer stops at 16 steps or $0.50, and one person has at most three written at once. If a worker

@@ -83,7 +83,10 @@ export class EditSession {
 
   /** Reads the newest state for the model, so that it can plan again after a clash. */
   async readAgain() {
+    const before = this.revision;
     await this.reload();
+    // Edits asked for together with this were planned before anyone saw the change.
+    if (this.revision !== before) this.outdated = true;
     this.wasRead = true;
   }
 
@@ -108,6 +111,11 @@ export class EditSession {
     const result = this.queue.then(work);
     this.queue = result.catch(() => {});
     return result;
+  }
+
+  /** Waits for a tool that is still at work, because an edit being saved cannot be called back. */
+  async settled() {
+    await this.queue;
   }
 
   get durationMs() {
@@ -228,8 +236,11 @@ export class EditSession {
     return done.filter((r) => r.kind === "edit");
   }
 
-  /** Takes back what this session did itself, or else the newest change from before it. */
-  async undo() {
+  /**
+   * Takes back what this session did itself, or else the newest change from before it. Returns how
+   * many things keep a value that somebody gave them later.
+   */
+  async undo(): Promise<number> {
     const { projects } = this.services;
     const { projectId, ownerId, groupId, hasUndone } = this.options;
     if (hasUndone) {
@@ -243,8 +254,11 @@ export class EditSession {
     const revision = (await this.ownEdits()).at(-1)?.revision ?? this.undoable.shift();
     if (!revision) throw new AppError(409, "nothing_to_undo", "There is nothing to undo.");
     const base = this.revision;
+    let kept = 0;
     try {
-      this.revision = (await projects.undo(projectId, ownerId, { revision, by: groupId })).revision;
+      const undone = await projects.undo(projectId, ownerId, { revision, by: groupId });
+      this.revision = undone.revision;
+      kept = undone.kept ?? 0;
     } catch (error) {
       // The next one on the list is an older change, which nobody asked to undo.
       this.undoable = [];
@@ -257,6 +271,7 @@ export class EditSession {
     }
     this.noticeOthers(base);
     await this.reload();
+    return kept;
   }
 
   private lengthChange(before: number, label: string) {
