@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { backdrop, plate } from "../art.ts";
 import { alpha, mix } from "../color.ts";
+import { decimalsIn, writer } from "../data.ts";
 import { clamp01, EASE, lerp } from "../ease.ts";
 import { circle, fillBox, line } from "../shapes.ts";
 import { type Box, type Stage, split } from "../stage.ts";
@@ -21,31 +22,16 @@ const Content = z.strictObject({
 });
 type Content = z.infer<typeof Content>;
 
-export function formatNumber(value: number, decimals = 0): string {
-  return value.toLocaleString("en-US", {
-    minimumFractionDigits: decimals,
-    maximumFractionDigits: decimals,
-    // No "-0" on the way up to zero.
-    signDisplay: "negative",
-  });
-}
+const isPercent = (c: Content) => c.suffix?.trim() === "%" && c.value >= 0 && c.value <= 100;
 
-function decimalsOf({ value, decimals }: { value: number; decimals?: number }): number {
-  if (decimals !== undefined) return decimals;
-  const size = Math.abs(value);
-  // A tiny figure keeps two digits of its own, because 0.00 would be wrong.
-  if (size > 0 && size < 0.01) {
-    const places = Math.min(12, 1 - Math.floor(Math.log10(size)));
-    return size.toFixed(places).replace(/0+$/, "").length - 2;
-  }
-  return Math.min(2, (String(value).split(".")[1] ?? "").length);
+/** All digits, never shortened: this figure is the point of the clip. */
+function writerOf(c: Content) {
+  const values = c.from === undefined ? [c.value] : [c.from, c.value];
+  return writer({ ...c, decimals: c.decimals ?? Math.max(...values.map(decimalsIn)) }, values);
 }
-
 /** Counts up and lands on the value. The room is set by the final figure, so nothing jumps. */
 function countUp(s: Stage, c: Content, room: Box, align: "left" | "center", landsAt: number): Box {
-  const decimals = decimalsOf(c);
-  const show = (value: number) =>
-    `${c.prefix ?? ""}${formatNumber(value, decimals)}${c.suffix ?? ""}`;
+  const show = writerOf(c);
   const start = c.from ?? 0;
   const length = Math.max(500, Math.min(1500, landsAt - 100));
   const p = clamp01((s.realMs - (landsAt - length)) / length);
@@ -90,7 +76,7 @@ export const number = template({
   items: (c) => [{ cue: c.cue }],
   suits: (c) => [
     ...(c.from !== undefined ? ["change"] : []),
-    ...(c.suffix?.trim() === "%" && c.value >= 0 && c.value <= 100 ? ["dots"] : []),
+    ...(isPercent(c) ? ["dots"] : []),
     "figure",
   ],
   overlay: true,
@@ -101,8 +87,10 @@ export const number = template({
       return;
     }
     const { u, colors, ctx } = s;
-    const beside = s.variant !== "dots" && s.shape === "wide";
-    const beneath = s.variant !== "dots" && s.shape === "tall";
+    // A hundred dots cannot show 150%.
+    const dots = s.variant === "dots" && isPercent(c);
+    const beside = !dots && s.shape === "wide";
+    const beneath = !dots && s.shape === "tall";
     backdrop(
       s,
       beside
@@ -120,7 +108,7 @@ export const number = template({
         ? { ...safe, h: safe.h * 0.84 }
         : safe;
     let align: "left" | "center" = s.shape === "wide" ? "left" : "center";
-    if (s.variant === "dots") {
+    if (dots) {
       const [figureSide, dotSide] =
         s.shape === "wide"
           ? split(safe, "columns", [1.15, 1], 90 * u)
@@ -135,7 +123,7 @@ export const number = template({
         `Source: ${c.source}`,
         {
           ...words,
-          y: (s.variant === "dots" ? safe.y + safe.h : words.y + words.h) + 8 * u,
+          y: (dots ? safe.y + safe.h : words.y + words.h) + 8 * u,
           h: 36 * u,
         },
         { role: "caption", align, color: colors.muted, maxLines: 1 },
@@ -153,7 +141,7 @@ export const number = template({
     if (old) {
       const before = text(
         s,
-        `${c.prefix ?? ""}${formatNumber(c.from!, decimalsOf({ value: c.from!, decimals: c.decimals }))}${c.suffix ?? ""}`,
+        writerOf(c)(c.from!),
         top!,
         { role: "title", align, valign: "bottom", maxLines: 1, color: colors.muted, max: 120 },
         { at: 60 },
@@ -198,7 +186,8 @@ export const number = template({
 });
 
 /** When the count is done. */
-const landing = (s: Stage) => Math.min(s.durationMs * 0.6, Math.max(700, s.beat(0, 1, 1200) + 120));
+const landing = (s: Stage) =>
+  Math.min(s.durationMs * 0.6, Math.max(700, s.moment(0, 1, 1200) + 120));
 
 /** Over footage: the figure and its words on a solid block in the lower corner. */
 function onPlate(s: Stage, c: Content) {
@@ -232,7 +221,8 @@ function hundredDots(s: Stage, box: Box, value: number, landsAt: number) {
   const gap = size / 10;
   const x0 = box.x + (box.w - size) / 2;
   const y0 = box.y + (box.h - size) / 2;
-  const filled = Math.round(value);
+  // All or none only when it is all or none: 99.6% leaves a dot open.
+  const filled = value > 0 && value < 100 ? Math.max(1, Math.min(99, Math.round(value))) : value;
   const start = Math.max(150, landsAt - 1300);
   for (let i = 0; i < 100; i++) {
     const row = Math.floor(i / 10);

@@ -1,0 +1,445 @@
+import { stripLayout } from "@picassio/core";
+import { useQueryClient } from "@tanstack/react-query";
+import {
+  AudioLines,
+  Ellipsis,
+  Image,
+  Pause,
+  Play,
+  Plus,
+  TriangleAlert,
+  Video,
+  X,
+} from "lucide-react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
+import { useEditor, useEditorStore } from "../editor/store.ts";
+import { api, read } from "../lib/api.ts";
+import { Button } from "../ui/button.tsx";
+import { Dialog } from "../ui/dialog.tsx";
+import { IconButton } from "../ui/icon-button.tsx";
+import { Input } from "../ui/input.tsx";
+import { Menu } from "../ui/menu.tsx";
+import { Progress } from "../ui/progress.tsx";
+import { ASSET_DRAG_TYPE, type Asset, applyAsset, fileUrl } from "./assets.ts";
+import { FilePicker, useAddToTimeline } from "./library.tsx";
+import { cancelUpload, continueWith, retryUpload, type Upload, useUploads } from "./uploads.ts";
+import { Waveform } from "./waveform.tsx";
+
+export function clock(ms: number): string {
+  const total = Math.round(ms / 1000);
+  const [h, m, s] = [Math.floor(total / 3600), Math.floor(total / 60) % 60, total % 60];
+  const two = (n: number) => String(n).padStart(2, "0");
+  return h ? `${h}:${two(m)}:${two(s)}` : `${m}:${two(s)}`;
+}
+
+/** Saves a change to an asset and shows it in every list. */
+function useAssetActions(asset: Asset) {
+  const queries = useQueryClient();
+  const editor = useEditorStore();
+  const param = { id: asset.id };
+  const attempt = async (task: () => Promise<void>) => {
+    try {
+      await task();
+      return true;
+    } catch (error) {
+      editor.getState().say((error as Error).message, "error");
+      return false;
+    }
+  };
+  return {
+    change: (json: { name?: string; tags?: string[] }) =>
+      attempt(async () => {
+        applyAsset(queries, await read(api.assets[":id"].$patch({ param, json })));
+      }),
+    remove: () =>
+      attempt(async () => {
+        await read(api.assets[":id"].$delete({ param }));
+        // Only now: without a connection the file must stay, or the upload could never go on.
+        cancelUpload(asset.id);
+        applyAsset(queries, { ...asset, deletedAt: new Date().toISOString() });
+      }),
+  };
+}
+
+export function AssetCard({ asset, uses }: { asset: Asset; uses: number }) {
+  const upload = useUploads((s) => s.uploads[asset.id]);
+  if (asset.status === "failed" || upload?.state === "failed" || upload?.state === "lost")
+    return <Problem asset={asset} upload={upload} />;
+  if (asset.status === "ready") return <ReadyCard asset={asset} uses={uses} />;
+  return <ArrivingCard asset={asset} upload={upload} />;
+}
+
+const KIND_ICON = { video: Video, image: Image, audio: AudioLines };
+
+function ReadyCard({ asset, uses }: { asset: Asset; uses: number }) {
+  const add = useAddToTimeline();
+  const { remove } = useAssetActions(asset);
+  const [dialog, setDialog] = useState<"rename" | "tags" | "delete" | null>(null);
+  const audio = asset.kind === "audio";
+  const close = () => setDialog(null);
+
+  return (
+    <li className="group relative min-w-0">
+      {/* biome-ignore lint/a11y/useSemanticElements: it holds other buttons, which a button may not */}
+      <div
+        role="button"
+        tabIndex={0}
+        aria-label={`Add ${asset.name} to the timeline`}
+        title={asset.name}
+        draggable
+        className="rounded-clip"
+        onDragStart={(event) => {
+          event.dataTransfer.setData(ASSET_DRAG_TYPE, JSON.stringify({ assetId: asset.id }));
+          event.dataTransfer.effectAllowed = "copy";
+        }}
+        onDoubleClick={() => add(asset)}
+        onKeyDown={(event) => {
+          if (event.key !== "Enter" || event.target !== event.currentTarget) return;
+          event.preventDefault();
+          add(asset);
+        }}
+      >
+        <Frame>
+          {audio ? <SoundPicture asset={asset} /> : <Picture asset={asset} />}
+          <span className="absolute right-1 bottom-1 opacity-0 focus-within:opacity-100 group-hover:opacity-100">
+            <IconButton
+              size="sm"
+              className="bg-bg-1"
+              label="Add to timeline"
+              onClick={() => add(asset)}
+            >
+              <Plus />
+            </IconButton>
+          </span>
+        </Frame>
+      </div>
+      <Caption
+        name={asset.name}
+        detail={
+          <>
+            {asset.durationMs ? clock(asset.durationMs) : "Picture"}
+            {uses > 0 && <> · used {uses === 1 ? "once" : `${uses} times`}</>}
+          </>
+        }
+      >
+        <Menu
+          align="end"
+          items={[
+            ...(audio
+              ? [
+                  { label: "Add as voice", onSelect: () => add(asset, "voice") },
+                  { label: "Add as music", onSelect: () => add(asset, "music") },
+                  { label: "Add as sound effect", onSelect: () => add(asset, "sfx") },
+                ]
+              : [{ label: "Add to timeline", onSelect: () => add(asset) }]),
+            "separator",
+            { label: "Rename", onSelect: () => setDialog("rename") },
+            { label: "Tags", onSelect: () => setDialog("tags") },
+            {
+              label: "Download",
+              onSelect: () => window.location.assign(`/api/assets/${asset.id}/download`),
+            },
+            "separator",
+            { label: "Delete", danger: true, onSelect: () => setDialog("delete") },
+          ]}
+        >
+          <button
+            type="button"
+            aria-label={`More for ${asset.name}`}
+            className="grid size-6 shrink-0 place-items-center rounded-control text-text-2 hover:bg-bg-3 hover:text-text-1"
+          >
+            <Ellipsis className="size-3.5" />
+          </button>
+        </Menu>
+      </Caption>
+      {(dialog === "rename" || dialog === "tags") && (
+        <EditDialog asset={asset} field={dialog} onClose={close} />
+      )}
+      {dialog === "delete" && (
+        <Dialog
+          open
+          onClose={close}
+          title={`Delete ${asset.name}?`}
+          footer={
+            <>
+              <Button onClick={close}>Cancel</Button>
+              <Button look="danger" onClick={() => remove().then(close)}>
+                Delete
+              </Button>
+            </>
+          }
+        >
+          It leaves your library. Clips already on a timeline keep working.
+        </Dialog>
+      )}
+    </li>
+  );
+}
+
+const Frame = ({ children }: { children: ReactNode }) => (
+  <div className="relative aspect-video overflow-hidden rounded-clip bg-bg-0">{children}</div>
+);
+
+const Caption = ({
+  name,
+  detail,
+  children,
+}: {
+  name: string;
+  detail: ReactNode;
+  children?: ReactNode;
+}) => (
+  <div className="flex items-start gap-1 pt-1">
+    <div className="min-w-0 flex-1">
+      <p className="truncate text-sm">{name}</p>
+      <p className="truncate text-text-3 text-xs">{detail}</p>
+    </div>
+    {children}
+  </div>
+);
+
+/** The thumbnail. Moving the pointer across a video runs through it. */
+function Picture({ asset }: { asset: Asset }) {
+  const [at, setAt] = useState<number | null>(null);
+  const { durationMs, width, height } = asset;
+  const strip =
+    asset.files.includes("strip") && durationMs && width && height
+      ? stripLayout({ durationMs, width, height })
+      : null;
+  const tile = strip && at !== null ? Math.min(strip.tiles - 1, Math.floor(at * strip.tiles)) : 0;
+  return (
+    <div
+      className="grid h-full place-items-center"
+      onPointerMove={(event) => {
+        const box = event.currentTarget.getBoundingClientRect();
+        setAt(Math.min(0.999, Math.max(0, (event.clientX - box.left) / box.width)));
+      }}
+      onPointerLeave={() => setAt(null)}
+    >
+      {strip && at !== null ? (
+        <>
+          <div
+            className="h-full max-w-full"
+            style={{
+              aspectRatio: `${strip.tileWidth} / ${strip.tileHeight}`,
+              backgroundImage: `url(${fileUrl(asset.id, "strip")})`,
+              backgroundSize: `${strip.tiles * 100}% 100%`,
+              backgroundPositionX: strip.tiles > 1 ? `${(tile / (strip.tiles - 1)) * 100}%` : 0,
+            }}
+          />
+          <span className="absolute inset-y-0 w-px bg-playhead" style={{ left: `${at * 100}%` }} />
+          <span className="absolute bottom-1 left-1 rounded-clip bg-bg-1 px-1 text-xs">
+            {clock(at * durationMs!)}
+          </span>
+        </>
+      ) : asset.files.includes("thumb") ? (
+        <img
+          src={fileUrl(asset.id, "thumb")}
+          alt=""
+          draggable={false}
+          loading="lazy"
+          className="absolute inset-0 h-full w-full object-contain"
+        />
+      ) : (
+        <Image className="size-5 text-text-3" />
+      )}
+    </div>
+  );
+}
+
+/** Only one sound plays at a time. */
+let playing: HTMLAudioElement | null = null;
+
+function SoundPicture({ asset }: { asset: Asset }) {
+  const player = useRef<HTMLAudioElement>(null);
+  const [on, setOn] = useState(false);
+  useEffect(() => () => player.current?.pause(), []);
+  const toggle = () => {
+    const audio = player.current!;
+    if (!audio.paused) return audio.pause();
+    playing?.pause();
+    playing = audio;
+    audio.currentTime = 0;
+    void audio.play();
+  };
+  return (
+    <div className="h-full px-2 py-3 text-text-3">
+      <Waveform asset={asset} />
+      {/* biome-ignore lint/a11y/useMediaCaption: a sound from the person's own library */}
+      <audio
+        ref={player}
+        preload="none"
+        src={fileUrl(asset.id, asset.files.includes("proxy") ? "proxy" : "original")}
+        onPlay={() => setOn(true)}
+        onPause={() => setOn(false)}
+      />
+      <span className="absolute bottom-1 left-1">
+        <IconButton
+          size="sm"
+          className="bg-bg-1"
+          label={on ? "Stop" : `Listen to ${asset.name}`}
+          onClick={toggle}
+        >
+          {on ? <Pause /> : <Play />}
+        </IconButton>
+      </span>
+    </div>
+  );
+}
+
+/** Being uploaded or prepared. */
+function ArrivingCard({ asset, upload }: { asset: Asset; upload?: Upload }) {
+  const { remove } = useAssetActions(asset);
+  const Icon = KIND_ICON[asset.kind];
+  const projectId = useEditor((s) => s.projectId);
+  const share = upload ? upload.sentBytes / upload.totalBytes : 0;
+  const status =
+    asset.status === "processing"
+      ? "Preparing"
+      : upload?.state === "queued"
+        ? "Waiting"
+        : upload?.state === "offline"
+          ? `Offline, at ${Math.floor(share * 100)}%`
+          : upload
+            ? `Uploading, ${Math.floor(share * 100)}%`
+            : asset.projectId === projectId
+              ? "Uploading in another window"
+              : "Uploading in another project";
+  return (
+    <li className="min-w-0">
+      <Frame>
+        <Icon className="absolute inset-0 m-auto size-5 text-text-3" />
+        {upload && (
+          <div className="absolute inset-x-2 bottom-2">
+            <Progress value={share} label={`Uploading ${asset.name}`} />
+          </div>
+        )}
+      </Frame>
+      <Caption name={asset.name} detail={<span title={status}>{status}</span>}>
+        {asset.status === "uploading" && (
+          <IconButton size="sm" label={`Cancel upload of ${asset.name}`} onClick={remove}>
+            <X />
+          </IconButton>
+        )}
+      </Caption>
+    </li>
+  );
+}
+
+/** Says what went wrong and what to do. Takes a full row, so the text has room. */
+function Problem({ asset, upload }: { asset: Asset; upload?: Upload }) {
+  const { remove } = useAssetActions(asset);
+  const editor = useEditorStore();
+  const picker = useRef<HTMLInputElement>(null);
+  const [checking, setChecking] = useState(false);
+  const lost = upload?.state === "lost";
+  const goOnWith = async (file: File) => {
+    const { say } = editor.getState();
+    setChecking(true);
+    try {
+      if (!(await continueWith(asset.id, file)))
+        say(`That is not the same file as ${asset.name}.`, "error");
+    } catch (error) {
+      say((error as Error).message, "error");
+    }
+    setChecking(false);
+  };
+  const text = lost
+    ? `Stopped at ${Math.floor((upload.sentBytes / upload.totalBytes) * 100)}%. Choose the same file to continue.`
+    : (upload?.error ?? asset.error ?? "This file could not be used. Upload it again.");
+  return (
+    <li className="col-span-2 rounded-control bg-bg-2 p-3">
+      <p className="flex items-center gap-2 text-sm">
+        <TriangleAlert className={`size-4 shrink-0 ${lost ? "text-warn" : "text-danger"}`} />
+        <span className="truncate font-medium">{asset.name}</span>
+      </p>
+      <p className="mt-1 text-sm text-text-2">{text}</p>
+      <div className="mt-2 flex gap-2">
+        {lost && (
+          <>
+            <Button size="sm" busy={checking} onClick={() => picker.current?.click()}>
+              Choose file
+            </Button>
+            <FilePicker
+              ref={picker}
+              multiple={false}
+              onFiles={([file]) => file && void goOnWith(file)}
+            />
+          </>
+        )}
+        {upload?.state === "failed" && (
+          <Button size="sm" onClick={() => retryUpload(asset.id)}>
+            Try again
+          </Button>
+        )}
+        <Button size="sm" look="quiet" onClick={remove}>
+          Remove
+        </Button>
+      </div>
+    </li>
+  );
+}
+
+function EditDialog({
+  asset,
+  field,
+  onClose,
+}: {
+  asset: Asset;
+  field: "rename" | "tags";
+  onClose: () => void;
+}) {
+  const { change } = useAssetActions(asset);
+  const renaming = field === "rename";
+  const [value, setValue] = useState(renaming ? asset.name : asset.tags.join(", "));
+  const tags = [...new Set(value.split(",").map((t) => t.trim()))].filter(Boolean);
+  const problem = renaming
+    ? null
+    : tags.length > 30
+      ? "Use up to 30 tags."
+      : tags.some((t) => t.length > 40)
+        ? "Keep each tag under 40 letters."
+        : null;
+  const ready = renaming ? !!value.trim() : !problem;
+  const save = async () => {
+    if (await change(renaming ? { name: value.trim() } : { tags })) onClose();
+  };
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      title={renaming ? "Rename" : "Tags"}
+      footer={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button look="primary" disabled={!ready} onClick={save}>
+            Save
+          </Button>
+        </>
+      }
+    >
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (ready) void save();
+        }}
+      >
+        <Input
+          autoFocus
+          aria-label={renaming ? "Name" : "Tags, separated by commas"}
+          maxLength={renaming ? 300 : undefined}
+          value={value}
+          onChange={(event) => setValue(event.target.value)}
+        />
+        {!renaming && (
+          <p
+            role={problem ? "alert" : undefined}
+            className={`mt-2 text-sm ${problem ? "text-danger" : "text-text-3"}`}
+          >
+            {problem ?? "Separate tags with commas. Search finds them."}
+          </p>
+        )}
+      </form>
+    </Dialog>
+  );
+}
