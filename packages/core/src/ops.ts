@@ -619,7 +619,10 @@ const isPlain = (v: unknown): v is Record<string, unknown> =>
 function apply(doc: ProjectDoc, op: Op): void {
   switch (op.type) {
     case "project.update": {
-      if (op.canvas) Object.assign(doc.canvas, op.canvas);
+      if (op.canvas) {
+        if (doc.canvas.auto && (op.canvas.width || op.canvas.height)) doc.canvas.auto = false;
+        Object.assign(doc.canvas, op.canvas);
+      }
       if (op.masterGainDb !== undefined) doc.audio.masterGainDb = op.masterGainDb;
       if (op.ducking) Object.assign(doc.audio.ducking, op.ducking);
       return;

@@ -8,7 +8,8 @@ import {
   type ProjectDoc,
 } from "@picassio/core";
 import { expect, test } from "vitest";
-import { placeAsset } from "../src/dock/place.ts";
+import { fitIn, musicStart } from "../src/dock/fit.ts";
+import { placeAsset, roleOf } from "../src/dock/place.ts";
 
 const run = (doc: ProjectDoc, ops: OpInput[]) =>
   applyOps(
@@ -59,4 +60,63 @@ test("a locked main track is refused, and never gets a second one beside it", ()
   const { doc } = add(emptyProject(), talk, 0);
   const locked = { ...doc, tracks: doc.tracks.map((t) => ({ ...t, locked: true })) };
   expect(() => add(locked, talk, 0)).toThrow(/"Main" is locked/);
+});
+
+/** Adds an asset the way the library does. */
+const addFitted = (doc: ProjectDoc, asset: AssetRef, atMs: number, role = roleOf(asset)) => {
+  const from = role === "music" ? musicStart(doc, atMs) : atMs;
+  const { ops, notice } = fitIn(doc, asset, placeAsset(doc, asset, from, role).ops, atMs);
+  return { doc: run(doc, ops), notice };
+};
+const undecided = emptyProject({ width: 1080, height: 1920, auto: true });
+const size = ({ canvas }: ProjectDoc) => `${canvas.width}x${canvas.height}`;
+
+test("the first picture gives a new project the nearest shape, until someone chooses one", () => {
+  const { doc, notice } = addFitted(undecided, talk, 0);
+  expect(size(doc)).toBe("1920x1080");
+  expect(notice).toBe("Project set to 16:9 to match your video.");
+  const shapes = [
+    [720, 1280, "1080x1920"],
+    [1000, 1000, "1080x1080"],
+    [1200, 1500, "1080x1350"],
+    [4000, 3000, "1920x1080"],
+    [2560, 1080, "1920x1080"],
+  ] as const;
+  for (const [width, height, want] of shapes) {
+    const still = { ...talk, kind: "image" as const, durationMs: null, width, height };
+    expect(size(addFitted(undecided, still, 0).doc)).toBe(want);
+  }
+  // Already right, not the first clip, only sound, and chosen by a person.
+  expect(addFitted(undecided, { ...talk, width: 720, height: 1280 }, 0).notice).toBeNull();
+  const started = addFitted(undecided, beep, 0).doc;
+  expect(size(started)).toBe("1080x1920");
+  expect(size(addFitted(started, talk, 0).doc)).toBe("1080x1920");
+  const chosen = run(undecided, [
+    { type: "project.update", canvas: { width: 1080, height: 1080 } },
+    { type: "project.update", canvas: { width: 1080, height: 1920 } },
+  ]);
+  expect(addFitted(chosen, talk, 0)).toMatchObject({ notice: null });
+  expect(size(addFitted(chosen, talk, 0).doc)).toBe("1080x1920");
+  const other = run(undecided, [{ type: "project.update", canvas: { background: "#ffffff" } }]);
+  expect(size(addFitted(other, talk, 0).doc)).toBe("1920x1080");
+});
+
+test("sound ends with the picture, and music added at the end starts at the beginning", () => {
+  const { doc } = addFitted(emptyProject(), talk, 0);
+  const song = { ...beep, id: "ast_song", name: "song.mp3", durationMs: 28_300 };
+  const cut = addFitted(doc, song, 4000);
+  expect(spans(cut.doc, "music")).toEqual([[4000, 10_000]]);
+  expect(cut.notice).toBe("Music was cut to end with your video. Drag its end to make it longer.");
+  const whole = addFitted(doc, song, 10_000);
+  expect(spans(whole.doc, "music")).toEqual([[0, 10_000]]);
+  expect(whole.notice).toMatch(/^Music starts at 0:00 and ends with your video/);
+  const short = addFitted(doc, { ...song, durationMs: 9000 }, 10_000, "music");
+  expect(spans(short.doc, "music")).toEqual([[0, 9000]]);
+  expect(short.notice).toMatch(/^Music starts at 0:00/);
+  // A voice keeps its words, an effect stays where it was put, and without pictures nothing is cut.
+  expect(spans(addFitted(doc, song, 4000, "voice").doc, "voice")).toEqual([[4000, 32_300]]);
+  expect(spans(addFitted(doc, beep, 10_000).doc, "sfx")).toEqual([[10_000, 10_800]]);
+  const alone = addFitted(emptyProject(), song, 0);
+  expect(spans(alone.doc, "music")).toEqual([[0, 28_300]]);
+  expect(alone.notice).toBeNull();
 });

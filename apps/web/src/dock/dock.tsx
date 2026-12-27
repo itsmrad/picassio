@@ -1,30 +1,20 @@
-import { useState } from "react";
 import { useEditor } from "../editor/store.ts";
 import { Tabs } from "../ui/tabs.tsx";
 import { CaptionsPanel } from "./captions-panel.tsx";
 import { Graphics } from "./graphics.tsx";
 import { Inspector } from "./inspector.tsx";
 import { Library, useLibrary } from "./library.tsx";
+import { openTab, useDock } from "./open.ts";
 
-const TABS = ["inspect", "library", "captions", "graphics"] as const;
-type Tab = (typeof TABS)[number];
-const KEY = "picassio.dock";
-
-/** The panel on the right. Selecting a clip never switches tabs. */
+/** The panel on the right. Selecting a clip never switches tabs, adding something to fill in does. */
 export function Dock() {
   useLibrary(useEditor((s) => s.projectId));
-  const [tab, setTab] = useState<Tab>(
-    () => TABS.find((t) => t === localStorage.getItem(KEY)) ?? "library",
-  );
-  const open = (next: Tab) => {
-    localStorage.setItem(KEY, next);
-    setTab(next);
-  };
+  const tab = useDock((s) => s.tab);
   return (
     <Tabs
       label="Dock"
       value={tab}
-      onChange={open}
+      onChange={openTab}
       tabs={[
         { value: "inspect", label: "Inspect", content: <Inspector /> },
         { value: "library", label: "Library", content: <Library /> },
@@ -33,7 +23,7 @@ export function Dock() {
           value: "graphics",
           label: "Graphics",
           // What was added holds example words, so its form comes next.
-          content: <Graphics onAdded={() => open("inspect")} />,
+          content: <Graphics onAdded={() => openTab("inspect")} />,
         },
       ]}
     />

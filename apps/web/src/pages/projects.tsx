@@ -13,7 +13,7 @@ export function ProjectsPage() {
     mutationFn: () =>
       read(
         api.projects.$post({
-          json: { name: "Untitled project", canvas: { width: 1080, height: 1920 } },
+          json: { name: "Untitled project", canvas: { width: 1080, height: 1920, auto: true } },
         }),
       ),
     onSuccess: (project) => {

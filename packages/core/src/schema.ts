@@ -281,6 +281,8 @@ export const Canvas = z.object({
   height: z.number().int().min(16).max(7680).multipleOf(2),
   fps: z.union([z.literal(24), z.literal(25), z.literal(30), z.literal(50), z.literal(60)]),
   background: Color,
+  /** Nobody has chosen the shape yet, so the first picture may. Choosing a size turns it off. */
+  auto: z.boolean().optional(),
 });
 export type Canvas = z.infer<typeof Canvas>;
 

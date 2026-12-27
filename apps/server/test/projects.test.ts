@@ -71,6 +71,14 @@ test("edits, undoes, and redoes", async () => {
   expect(saved.durationMs).toBe(6000);
 });
 
+test("a project made without a size says that nobody chose its shape", async () => {
+  const canvasOf = async (canvas?: object) =>
+    (await ana("POST", "/api/projects", { name: "Trip", canvas })).body.doc.canvas;
+  expect((await canvasOf()).auto).toBe(true);
+  expect((await canvasOf({ fps: 60 })).auto).toBe(true);
+  expect((await canvasOf({ width: 1080, height: 1920 })).auto).toBeUndefined();
+});
+
 test("refuses an invalid edit and changes nothing", async () => {
   const id = await newProject();
   const result = await commit(id, [text("clp_a", 0), { type: "clip.remove", clipIds: ["clp_no"] }]);
