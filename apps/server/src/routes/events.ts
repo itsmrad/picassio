@@ -68,8 +68,8 @@ export const eventRoutes = ({ access, events, projects }: Services) =>
               id: String(await events.latestId(userId)),
             });
 
-          while (open) {
-            // In case the message that a key was revoked got lost, and for keys that expire.
+          while (open && !(grant?.expiresAt && grant.expiresAt <= new Date())) {
+            // In case the message that a key was revoked got lost.
             if (grant && Date.now() - checked >= HEARTBEAT_MS) {
               await access.verify(bearer);
               checked = Date.now();
