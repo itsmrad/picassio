@@ -30,15 +30,13 @@ export function drawCaption(
     // Leave room for the box, or for the word growing.
     style.highlight === "box" || style.highlight === "pop" ? 0.18 : 0,
   );
-  // A word that had to be broken over lines has more pieces than there are spoken words.
-  const spoken = layout.words.length === words.length ? words : null;
   const margin = canvas.height * 0.03 + layout.height / 2;
   const y = Math.min(canvas.height - margin, Math.max(margin, style.y * canvas.height));
 
   ctx.save();
   ctx.translate(canvas.width / 2, y);
   drawBlock(ctx, layout, style.text, scale, (i) =>
-    spoken ? lookOf(spoken, i, style, localMs) : {},
+    lookOf(words, layout.words[i]!.index, style, localMs),
   );
   ctx.restore();
 }
