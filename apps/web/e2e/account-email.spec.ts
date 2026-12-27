@@ -39,6 +39,7 @@ test("a forgotten password is replaced, and other devices are signed out", async
   await elsewhere.getByRole("button", { name: "Change password" }).click();
   await expect(elsewhere.getByRole("heading", { name: "Password changed" })).toBeVisible();
   await expect(elsewhere.getByText("Your API keys stopped working too.")).toBeVisible();
+  await expect(elsewhere.getByText("Your webhooks are paused.")).toBeVisible();
 
   await page.reload();
   await expect(page.getByRole("heading", { name: "Sign in to Picassio" })).toBeVisible();
