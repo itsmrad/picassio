@@ -203,3 +203,25 @@ export function coverImage(
   const y = (picture.height - h) * clamp01(focusY);
   ctx.drawImage(picture.source, x, y, w, h, box.x, box.y, box.w, box.h);
 }
+
+type Pair = [number, number];
+
+/** Drops points that lie on the line between their neighbours. */
+export function simplify(points: Pair[], tolerance: number): Pair[] {
+  const [a, b] = [points[0]!, points.at(-1)!];
+  let far = 0;
+  let at = 0;
+  const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  points.forEach(([x, y], i) => {
+    const away =
+      length < 1e-6
+        ? Math.hypot(x - a[0], y - a[1])
+        : Math.abs((b[0] - a[0]) * (a[1] - y) - (a[0] - x) * (b[1] - a[1])) / length;
+    if (away > far) [far, at] = [away, i];
+  });
+  if (far <= tolerance) return [a, b];
+  return [
+    ...simplify(points.slice(0, at + 1), tolerance).slice(0, -1),
+    ...simplify(points.slice(at), tolerance),
+  ];
+}

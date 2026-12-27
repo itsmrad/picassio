@@ -31,13 +31,11 @@ if (config.ROLE !== "worker") {
   server = serve({ fetch: app.fetch, port: config.PORT }, (info) =>
     log.info({ port: info.port }, "listening"),
   );
-  setInterval(
-    () =>
-      Promise.all([events.prune(), assets.purge()]).catch((err) =>
-        log.warn({ err }, "cleaning up failed"),
-      ),
-    3600_000,
-  ).unref();
+  setInterval(() => {
+    for (const clean of [events.prune(), assets.removeAbandoned(), assets.purge()]) {
+      clean.catch((err) => log.warn({ err }, "cleaning up failed"));
+    }
+  }, 3600_000).unref();
 }
 
 let stopping = false;

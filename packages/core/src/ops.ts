@@ -21,6 +21,7 @@ import {
   isSourced,
   isVisual,
   maxDurationMs,
+  mergeRanges,
 } from "./timeline.ts";
 
 /**
@@ -319,12 +320,21 @@ function assertUnlocked(track: Track) {
     throw new OpError("locked", `Track "${track.name}" is locked. Unlock it first.`);
 }
 
+function assertUniqueIds(items: readonly { id: string }[], what: string) {
+  const ids = new Set<string>();
+  for (const { id } of items) {
+    if (ids.has(id)) throw new OpError("duplicate_id", `${what} id "${id}" is used twice.`);
+    ids.add(id);
+  }
+}
+
 function assertNewClipId(doc: ProjectDoc, clipId: string) {
   if (findClip(doc, clipId))
     throw new OpError("duplicate_id", `Clip id "${clipId}" already exists.`);
 }
 
-function assertFits(doc: ProjectDoc, track: Track, clip: Clip) {
+/** Which clips a track takes. */
+export function assertOnRightTrack(track: Track, clip: Clip) {
   if ((clip.type === "audio") !== (track.kind === "audio")) {
     const need = clip.type === "audio" ? "an audio" : "a visual";
     throw new OpError(
@@ -338,6 +348,10 @@ function assertFits(doc: ProjectDoc, track: Track, clip: Clip) {
       `Captions, and only captions, go on a captions track; "${track.name}" is for ${track.role}.`,
     );
   }
+}
+
+function assertFits(doc: ProjectDoc, track: Track, clip: Clip) {
+  assertOnRightTrack(track, clip);
   if ("assetId" in clip) {
     const asset = doc.assets[clip.assetId];
     if (!asset) throw new OpError("not_found", `No asset "${clip.assetId}" in this project.`);
@@ -574,11 +588,11 @@ function closeGap(track: Track, from: number, to: number) {
 function mergePatch(target: Record<string, unknown>, patch: Record<string, unknown>, path: string) {
   for (const [key, value] of Object.entries(patch)) {
     const where = path ? `${path}.${key}` : key;
-    // Keyframe maps start empty, so their keys are checked by the schema instead.
+    // Keyframe maps start empty, so their keys are checked by the schema instead. "__proto__" would
+    // reach the prototype that every object in the process shares.
     if (
-      !Object.hasOwn(target, key) &&
-      path !== "transform.keyframes" &&
-      !path.startsWith("graphic")
+      key === "__proto__" ||
+      (!Object.hasOwn(target, key) && path !== "transform.keyframes" && !path.startsWith("graphic"))
     ) {
       throw new OpError(
         "invalid",
@@ -622,6 +636,7 @@ function apply(doc: ProjectDoc, op: Op): void {
         throw new OpError("duplicate_id", `Track id "${op.track.id}" already exists.`);
       }
       const track = copy(op.track);
+      assertUniqueIds(track.clips, "Clip");
       for (const clip of track.clips) {
         assertNewClipId(doc, clip.id);
         assertFits(doc, track, clip);
@@ -770,6 +785,8 @@ function apply(doc: ProjectDoc, op: Op): void {
           // The clip still follows the same neighbour, so its opening stays.
           const transitionIn = "transitionIn" in clip ? clip.transitionIn : null;
           const fadeInMs = isSourced(clip) ? clip.fadeInMs : 0;
+          // Elsewhere music only gets shorter, but here its beginning is what has to go.
+          if (track.role === "music" && isSourced(clip)) clip.inMs += Math.round(cut * clip.speed);
           deleteRange(doc, start, op.toMs);
           const trimmed = findClip(doc, op.clipId)?.clip;
           if (trimmed && "transitionIn" in trimmed) trimmed.transitionIn = transitionIn;
@@ -864,18 +881,27 @@ function apply(doc: ProjectDoc, op: Op): void {
       return;
     }
     case "clip.remove": {
-      const found = op.clipIds.map((clipId) => getEditable(doc, clipId));
-      // Latest first, so closing one gap does not move the next one to close.
-      found.sort((a, b) => b.clip.startMs - a.clip.startMs);
+      const found = [...new Set(op.clipIds)].map((clipId) => getEditable(doc, clipId));
+      const gone = found.map(({ clip, track }) => ({
+        track,
+        from: clip.startMs,
+        to: clipEnd(clip),
+      }));
       for (const { clip, track } of found) {
-        const [start, end] = [clip.startMs, clipEnd(clip)];
         track.clips.splice(
           track.clips.findIndex((c) => c.id === clip.id),
           1,
         );
         namesInUse.get(doc)?.free(clip.id);
-        if (op.ripple === "all") deleteRange(doc, start, end);
-        else if (op.ripple === "track") closeGap(track, start, end);
+      }
+      // Latest first, so closing one gap does not move the next one to close.
+      gone.sort((a, b) => b.from - a.from);
+      if (op.ripple === "all") {
+        // Clips that play at the same time leave one gap, not two.
+        const spans = mergeRanges(gone.map(({ from, to }) => [from, to]));
+        for (const [from, to] of spans.reverse()) deleteRange(doc, from, to);
+      } else if (op.ripple === "track") {
+        for (const { track, from, to } of gone) closeGap(track, from, to);
       }
       return;
     }
@@ -887,6 +913,9 @@ function apply(doc: ProjectDoc, op: Op): void {
     case "captions.set": {
       const track = getTrack(doc, op.trackId);
       assertUnlocked(track);
+      if (track.role !== "captions") {
+        throw new OpError("wrong_track", `Track "${track.name}" is not a captions track.`);
+      }
       track.clips = [];
       for (const clip of op.clips) {
         assertNewClipId(doc, clip.id);
@@ -897,6 +926,7 @@ function apply(doc: ProjectDoc, op: Op): void {
       return;
     }
     case "markers.set": {
+      assertUniqueIds(op.markers, "Marker");
       doc.markers = op.markers.map((marker) => ({ ...marker })).sort((a, b) => a.atMs - b.atMs);
       return;
     }
