@@ -69,7 +69,7 @@ test("tries again after a failure, but not a permanent one", async () => {
   const [flaky, hopeless] = await Promise.all([enqueue("flaky"), enqueue("hopeless")]);
   expect((await reach(hopeless.id, "failed")).error).toBe("The file is damaged.");
   expect(attempts[hopeless.id]).toBe(1);
-  await reach(flaky.id, "succeeded");
+  expect((await reach(flaky.id, "succeeded")).error).toBeNull();
   expect(attempts[flaky.id]).toBe(2);
 });
 
