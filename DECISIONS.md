@@ -48,3 +48,7 @@ needs that, it goes to an outside sandbox, never to our server.
 **TypeScript everywhere.** The document, its operations, and the renderer run in both places.
 
 **bun installs, Node runs.** Fast installs; the media libraries are tested on Node.
+
+**The preview unpacks video itself, and the sound clock leads.** The browser's decoder hands the preview
+single frames, so a cut or a jump shows exactly the right one; a video element was one to three frames
+off while playing. Video elements stay as the way out for browsers without that decoder.
