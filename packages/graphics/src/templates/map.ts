@@ -272,12 +272,30 @@ function outline(s: Stage, country: Country, view: View, turns: number[]) {
 }
 
 function along(s: Stage, points: Point[], view: View, turn: number) {
-  points.forEach((p, i) => {
-    const x = s.w / 2 + (p.x + turn - view.x) * view.scale;
-    const y = s.h / 2 + (p.y - view.y) * view.scale;
-    if (i) s.ctx.lineTo(x, y);
-    else s.ctx.moveTo(x, y);
-  });
+  const { ctx, w, h } = s;
+  const left = w / 2 + (turn - view.x) * view.scale;
+  const top = h / 2 - view.y * view.scale;
+  const edge = 10 * s.u;
+  /** Which sides of the frame a point lies beyond, as bits. */
+  const beyond = (x: number, y: number) =>
+    (x < -edge ? 1 : x > w + edge ? 2 : 0) | (y < -edge ? 4 : y > h + edge ? 8 : 0);
+  let [x, y] = [left + points[0]!.x * view.scale, top + points[0]!.y * view.scale];
+  let kept = beyond(x, y);
+  let [lastX, lastY] = [x, y];
+  ctx.moveTo(x, y);
+  for (let i = 1; i < points.length; i++) {
+    [x, y] = [left + points[i]!.x * view.scale, top + points[i]!.y * view.scale];
+    const here = beyond(x, y);
+    const next = points[i + 1];
+    // A stretch that stays beyond one side is never seen, and takes most of the time to draw.
+    if (next && kept & here & beyond(left + next.x * view.scale, top + next.y * view.scale))
+      continue;
+    // Nor is a step shorter than the line is wide.
+    if (next && Math.abs(x - lastX) + Math.abs(y - lastY) < 3 * s.u) continue;
+    ctx.lineTo(x, y);
+    [lastX, lastY] = [x, y];
+    kept = here;
+  }
 }
 
 /** Faint lines of longitude and latitude that slide with the map. */
