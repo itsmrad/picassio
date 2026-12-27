@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { History as HistoryIcon } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { useEditor } from "../editor/store.ts";
 import { api, read } from "../lib/api.ts";
@@ -21,7 +22,12 @@ export function History() {
       label="History"
       open={open}
       onOpenChange={setOpen}
-      trigger={<Button look="quiet">History</Button>}
+      trigger={
+        <Button look="quiet" aria-label="History" className="max-md:w-11 max-md:px-0">
+          <HistoryIcon aria-hidden className="md:hidden" />
+          <span className="max-md:hidden">History</span>
+        </Button>
+      }
       className="w-85 p-0!"
     >
       <Tabs

@@ -104,6 +104,8 @@ test("on a phone every panel is one tap away, and buttons fit a finger", async (
   await newProject(page);
   const open = (name: string) => page.getByRole("tab", { name, exact: true }).click();
   const check = async (name: string) => {
+    // A panel that is still on its way has nothing to measure.
+    await expect(page.getByRole("tabpanel")).not.toHaveText("Loading");
     expect(await tooSmall(page.getByRole("main")), name).toEqual([]);
     await expect(page.getByRole("region", { name: "Preview" })).toBeInViewport({ ratio: 1 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
@@ -144,6 +146,15 @@ test("on a phone every panel is one tap away, and buttons fit a finger", async (
   await expect(dialog).toBeInViewport({ ratio: 1 });
   expect(await tooSmall(dialog), "Export").toEqual([]);
   await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "History" }).click();
+  await expect(dialog).toBeInViewport({ ratio: 1 });
+  await expect(dialog.getByText("Add Title")).toBeVisible();
+  expect(await tooSmall(dialog), "History").toEqual([]);
+  await dialog.getByRole("tab", { name: "Versions" }).click();
+  expect(await tooSmall(dialog), "Versions").toEqual([]);
+  await page.keyboard.press("Escape");
+  // Everything in the bar is on one line.
+  expect((await page.getByRole("banner").boundingBox())!.height).toBe(44);
 
   // A wider window has the timeline too.
   await page.setViewportSize({ width: 1440, height: 900 });

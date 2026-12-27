@@ -63,7 +63,7 @@ export function TopBar({ view = [] }: { view?: MenuEntry[] }) {
         <Redo2 />
       </IconButton>
       <History />
-      <span className="flex-1" />
+      <span className="flex-1 max-md:hidden" />
       <ExportButton />
     </header>
   );
@@ -135,7 +135,7 @@ function ProjectName() {
           event.currentTarget.blur();
         }
       }}
-      className="field-sizing-content h-7 min-w-8 max-w-80 truncate rounded-control px-1.5 font-semibold hover:bg-bg-2 focus:bg-bg-2 max-md:h-11 max-md:max-w-28"
+      className="field-sizing-content h-7 min-w-8 max-w-80 truncate rounded-control px-1.5 font-semibold hover:bg-bg-2 focus:bg-bg-2 max-md:h-11 max-md:max-w-none max-md:flex-1"
     />
   );
 }
