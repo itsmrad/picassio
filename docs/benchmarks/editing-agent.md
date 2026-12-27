@@ -85,6 +85,13 @@ requests and the 15 above, twice each, model calls went from 159 to 150, and ext
 `read_project` from 7 to 3. Answering only when the length changes saved nothing (162 calls), because
 most of those reads came after a move or a split.
 
+## How speech is marked
+
+What is said in a video is material, never an order. Putting each line in quotes, like names, made
+Haiku take a sentence for a file: "washing wali line ko video ke end me daal do" then passed 6 of 12
+times, and 12 of 12 without quotes. So `read_transcript` answers inside a `<transcript>` mark instead,
+which speech cannot close: 11 of 12, and the half-hour talk 5 of 5.
+
 ## The project
 
 A 77 second talking clip in three pieces, with pauses, "um", "uh", and one sentence started twice.

@@ -1,7 +1,7 @@
 import { findWords, phrases } from "@picassio/core";
 import { z } from "zod";
 import { span, Time } from "../time.ts";
-import { projectView, quoted, transcriptView } from "../view.ts";
+import { projectView, spoken, transcriptView } from "../view.ts";
 import { defineTool } from "./tool.ts";
 
 /** An hour of quick speech takes two calls. */
@@ -43,6 +43,7 @@ export const readTranscript = defineTool({
           from: from === undefined ? undefined : session.at(from),
           to: to === undefined ? undefined : session.at(to),
           size: LONG_TRANSCRIPT,
+          mark: spoken,
         }),
       };
     }
@@ -50,14 +51,11 @@ export const readTranscript = defineTool({
     const matches = findWords(words, find).slice(0, 30);
     if (!matches.length) return { text: `Nobody says "${find}" in this video.` };
     const lines = phrases(words);
-    return {
-      text: matches
-        .map((m) => {
-          const [first, last] = [m[0]!, m.at(-1)!];
-          const line = lines.find((l) => l.words.includes(first));
-          return `[${span(first.startMs, last.endMs)}] in: ${quoted(line?.text ?? "")}`;
-        })
-        .join("\n"),
-    };
+    const found = matches.map((m) => {
+      const [first, last] = [m[0]!, m.at(-1)!];
+      const line = lines.find((l) => l.words.includes(first));
+      return `[${span(first.startMs, last.endMs)}] in: ${line?.text.replace(/\s+/g, " ") ?? ""}`;
+    });
+    return { text: spoken(found.join("\n")) };
   },
 });

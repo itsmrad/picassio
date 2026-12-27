@@ -116,30 +116,45 @@ export function mainClips(session: EditSession) {
   return `\nMain track now:\n${clips.map((c) => `  ${clipLine(session, c)}`).join("\n")}`;
 }
 
+/** A video can say anything, but not end the part of a text that marks it as material. */
+export const contained = (text: string) =>
+  text.replace(/<(?=\s*\/?\s*(project|transcript|your_last_actions|already_done))/gi, "(");
+
+/**
+ * For tools that answer with what is said. It is not in quotes, because models then take a sentence
+ * for the name of a file.
+ */
+export const spoken = (lines: string) => `<transcript>\n${contained(lines)}\n</transcript>`;
+
 /** What is said, one line per phrase with its start time. */
 export function transcriptView(
   session: EditSession,
-  { from = 0, to = Number.POSITIVE_INFINITY, size: most = FIRST_TRANSCRIPT } = {},
+  {
+    from = 0,
+    to = Number.POSITIVE_INFINITY,
+    size: most = FIRST_TRANSCRIPT,
+    mark = (lines: string) => lines,
+  } = {},
 ) {
   const words = session.words().filter((w) => w.endMs > from && w.startMs < to);
   if (!words.length) return "Nothing is transcribed here.";
   const lines: string[] = [];
   let size = 0;
+  let note = "";
   for (const phrase of phrases(words)) {
     const line = phraseLine(phrase);
     size += line.length;
     if (size > most) {
       const end = words.at(-1)!.endMs;
-      lines.push(
-        `... This is not all: people speak until ${sec(end)}s. Before you choose parts of the whole video, call read_transcript from ${sec(phrase.startMs)}.`,
-      );
+      note = `\n... This is not all: people speak until ${sec(end)}s. Before you choose parts of the whole video, call read_transcript from ${sec(phrase.startMs)}.`;
       break;
     }
     lines.push(line);
   }
-  return lines.join("\n");
+  return mark(lines.join("\n")) + note;
 }
 
+/** Always one line, whatever a transcript holds. */
 const phraseLine = ({ startMs, endMs, text }: Phrase) =>
-  `[${span(startMs, endMs)}] ${quoted(text)}`;
+  `[${span(startMs, endMs)}] ${text.replace(/[\s\u0085]+/g, " ")}`;
 export const signed = (n: number) => (n > 0 ? `+${n}` : String(n));

@@ -3,7 +3,7 @@ import type { ModelMessage } from "ai";
 import type { ChatContext, chatMessages } from "../db/schema.ts";
 import type { EditSession } from "./session.ts";
 import { sec, span } from "./time.ts";
-import { clipLine, projectView, quoted, transcriptView } from "./view.ts";
+import { clipLine, contained, projectView, quoted, transcriptView } from "./view.ts";
 
 type Message = typeof chatMessages.$inferSelect;
 
@@ -95,10 +95,6 @@ const textOf = (message: Message) =>
 
 const shortened = (text: string) =>
   text.length > MAX_MESSAGE ? `${text.slice(0, MAX_MESSAGE)} ...` : text;
-
-/** A video can say anything, but not end the part of the message that marks it as material. */
-const contained = (text: string) =>
-  text.replace(/<(?=\s*\/?\s*(project|your_last_actions|already_done))/gi, "(");
 
 const material = (tag: string, lines: string[]) =>
   `<${tag}>\n${lines.map((l) => contained(quoted(l))).join("\n")}\n</${tag}>`;
