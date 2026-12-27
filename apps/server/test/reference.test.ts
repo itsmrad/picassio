@@ -97,6 +97,17 @@ test("real answers match what the reference says", async () => {
   await matches("GET /jobs/:id", `/jobs/${job.id}`);
   await matches("POST /jobs/:id/cancel", `/jobs/${job.id}/cancel`);
   await matches("POST /jobs/:id/retry", `/jobs/${job.id}/retry`);
+  await matches("POST /projects/:id/commits", `/projects/${id}/commits`, {
+    label: "Say hello",
+    ops: [
+      {
+        ...{ type: "clip.add", trackId: "trk_overlay" },
+        clip: { id: "clip_hello", type: "text", text: "Hello", startMs: 0, durationMs: 1000 },
+      },
+    ],
+  });
+  await matches("POST /projects/:id/exports", `/projects/${id}/exports`, { format: "mp4" });
+  await matches("GET /projects/:id/exports", `/projects/${id}/exports`);
   const run = await server.services.runs.create({
     ...{ ownerId: ana.userId, projectId: id, input: { brief: "x" }, budgetUsd: 1, maxParallel: 1 },
     ...{ idempotencyKey: "secret", tasks: [{ key: "a", kind: "none", title: "A" }] },

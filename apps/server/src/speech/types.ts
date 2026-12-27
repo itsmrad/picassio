@@ -1,4 +1,4 @@
-import type { TranscriptWord } from "../db/schema.ts";
+import type { TranscriptWord } from "@picassio/core";
 import type { Pcm } from "./pcm.ts";
 
 export interface Transcript {

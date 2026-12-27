@@ -1,10 +1,18 @@
-import { type Clip, clipEnd, isSourced, isVisual, newId, TransitionType } from "@picassio/core";
+import {
+  type Clip,
+  clipEnd,
+  isSourced,
+  isVisual,
+  mergeRanges,
+  newId,
+  type Range,
+  TransitionType,
+} from "@picassio/core";
 import { z } from "zod";
 import { AppError } from "../../errors.ts";
 import { Draft } from "../draft.ts";
 import { retime } from "../retime.ts";
 import type { EditSession } from "../session.ts";
-import { mergeRanges, type Range } from "../speech.ts";
 import { sec, span, Time } from "../time.ts";
 import { clipLine } from "../view.ts";
 import { withTheirSound } from "./cutting.ts";

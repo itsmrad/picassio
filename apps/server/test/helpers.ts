@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApp } from "../src/app.ts";
@@ -7,6 +7,17 @@ import { loadConfig } from "../src/env.ts";
 import { createServices } from "../src/services.ts";
 
 const ORIGIN = "http://localhost:5173";
+
+/** A run that is killed leaves its folder, and on some machines /tmp is in memory. */
+for (const name of readdirSync(tmpdir())) {
+  if (!/^picassio-(test|e2e|browser)-/.test(name)) continue;
+  const folder = join(tmpdir(), name);
+  try {
+    if (Date.now() - statSync(folder).mtimeMs > 2 * 3600_000) rmSync(folder, { recursive: true });
+  } catch {
+    // Another run was faster, or it belongs to someone else.
+  }
+}
 
 /** A complete server on an in-memory database. Set TEST_DATABASE_URL to use a real, empty one. */
 export async function testServer(settings: Record<string, string> = {}) {
