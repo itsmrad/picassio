@@ -144,14 +144,16 @@ function serverRemote(id: string): Remote {
   const owner = auth.$store.atoms.session?.get().data?.user.id;
   return {
     commit: async (json) => {
+      const send = () => read(project.commits.$post({ param, json }));
       try {
-        return await read(project.commits.$post({ param, json }));
+        return await send();
       } catch (error) {
         if (!(error instanceof ApiError) || error.status !== 404) throw error;
         // Another tab may have signed in as someone else, who cannot see this project.
         const session = await auth.getSession().catch(() => ({ data: null, error: true }));
         if (session.error) throw new ApiError(0, "offline", error.message);
-        if (session.data?.user.id === owner) throw error;
+        // The owner may have come back since the refusal, so only a second one counts.
+        if (session.data?.user.id === owner) return send();
         auth.$store.notify("$sessionSignal");
         throw new ApiError(401, "signed_out", "Sign in again to save this.");
       }

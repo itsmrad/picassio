@@ -80,6 +80,31 @@ test("another account in another tab does not take the edits away", async ({ pag
   expect(await savedTitles(page)).toEqual(["Kept"]);
 });
 
+test("an edit refused under another account is kept when its owner is back by then", async ({
+  page,
+}) => {
+  const email = await signUp(page);
+  await newProject(page);
+  const headers = { origin: new URL(page.url()).origin };
+  await page.context().clearCookies();
+  const other = { email: `e2e-${crypto.randomUUID()}@example.com`, password: PASSWORD, name: "O" };
+  await page.request.post("/api/auth/sign-up/email", { data: other, headers });
+  let refused = 0;
+  await page.route("**/commits", async (route) => {
+    const response = await route.fetch();
+    // The owner signs in after the server has refused the edit, and before the page knows.
+    if (response.status() === 404 && !refused++) {
+      const data = { email, password: PASSWORD };
+      await page.request.post("/api/auth/sign-in/email", { data, headers });
+    }
+    await route.fulfill({ response });
+  });
+  await addTitle(page, "Kept");
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  expect(refused).toBe(1);
+  expect(await savedTitles(page)).toEqual(["Kept"]);
+});
+
 test("someone else can sign in after discarding the edits", async ({ page }) => {
   await signUp(page);
   await newProject(page);
