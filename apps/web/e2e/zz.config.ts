@@ -1,1 +1,1 @@
-export default { testDir: ".", testMatch: "zz-walk.spec.ts", reporter: "list" };
+export default { testDir: ".", testMatch: "zz-walk.ts", reporter: "list" };
