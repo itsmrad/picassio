@@ -1,0 +1,86 @@
+import { CaptionClip, type ClipOf, clipEnd, newId } from "@picassio/core";
+
+type Cue = ClipOf<"caption">;
+
+const LINE =
+  /(?:(\d+):)?(\d{1,2}):(\d{2})[.,](\d{1,3})\s*-->\s*(?:(\d+):)?(\d{1,2}):(\d{2})[.,](\d{1,3})/;
+/** What one caption can hold. */
+const MAX_WORDS = 60;
+const MAX_CUES = 5000;
+
+/** Reads an SRT or WebVTT file. Throws an Error that says what to do when it holds no subtitles. */
+export function readSubtitles(file: string): Cue[] {
+  const cues: Cue[] = [];
+  let free = 0;
+  const blocks = file
+    .replace(/^\uFEFF/, "")
+    .replace(/\r\n?/g, "\n")
+    .split(/\n\s*\n/);
+  const timed = blocks.flatMap((block) => {
+    const lines = block.split("\n");
+    const at = lines.findIndex((line) => LINE.test(line));
+    if (at < 0) return [];
+    const [, ...parts] = LINE.exec(lines[at]!)!;
+    const ms = (from: number) => {
+      const [h = "0", m, s, fraction] = parts.slice(from, from + 4);
+      return (
+        ((Number(h) * 60 + Number(m)) * 60 + Number(s)) * 1000 + Number(fraction!.padEnd(3, "0"))
+      );
+    };
+    const text = lines
+      .slice(at + 1)
+      .join(" ")
+      .replace(/<[^>]*>|\{\\[^}]*\}/g, "")
+      .trim();
+    return text ? [{ startMs: ms(0), endMs: ms(4), words: text.split(/\s+/) }] : [];
+  });
+  timed.sort((a, b) => a.startMs - b.startMs);
+
+  for (const { words, ...cue } of timed) {
+    const startMs = Math.max(free, cue.startMs);
+    if (cue.endMs <= startMs) continue;
+    const all = spread(words, cue.endMs - startMs);
+    for (let i = 0; i < all.length; i += MAX_WORDS) {
+      const part = all.slice(i, i + MAX_WORDS);
+      const from = part[0]!.startMs;
+      cues.push(
+        CaptionClip.parse({
+          type: "caption",
+          id: newId("clip"),
+          startMs: startMs + from,
+          durationMs: Math.max(1, part.at(-1)!.endMs - from),
+          words: part.map((w) => ({ ...w, startMs: w.startMs - from, endMs: w.endMs - from })),
+        }),
+      );
+    }
+    free = cue.endMs;
+  }
+  if (!cues.length) throw new Error("There are no subtitles in this file. Use an SRT or VTT file.");
+  if (cues.length > MAX_CUES)
+    throw new Error(
+      `This file has ${cues.length} subtitles. Up to ${MAX_CUES} fit in one project.`,
+    );
+  return cues;
+}
+
+/** Subtitle files time whole lines, so longer words get more of the line's time. */
+function spread(words: string[], durationMs: number) {
+  const letters = words.reduce((sum, word) => sum + word.length + 1, 0);
+  let passed = 0;
+  return words.map((word) => {
+    const startMs = Math.round((passed / letters) * durationMs);
+    passed += word.length + 1;
+    return { text: word.slice(0, 80), startMs, endMs: Math.round((passed / letters) * durationMs) };
+  });
+}
+
+const stamp = (ms: number) => new Date(ms).toISOString().slice(11, 23).replace(".", ",");
+
+// shortcut: SRT times wrap after 24 hours, which no project reaches.
+export const writeSrt = (cues: Cue[]) =>
+  cues
+    .map((cue, i) => {
+      const text = cue.words.map((w) => w.text).join(" ");
+      return `${i + 1}\n${stamp(cue.startMs)} --> ${stamp(clipEnd(cue))}\n${text}\n`;
+    })
+    .join("\n");

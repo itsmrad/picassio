@@ -97,6 +97,17 @@ test("real answers match what the reference says", async () => {
   await matches("GET /jobs/:id", `/jobs/${job.id}`);
   await matches("POST /jobs/:id/cancel", `/jobs/${job.id}/cancel`);
   await matches("POST /jobs/:id/retry", `/jobs/${job.id}/retry`);
+  await matches("POST /projects/:id/commits", `/projects/${id}/commits`, {
+    label: "Say hello",
+    ops: [
+      {
+        ...{ type: "clip.add", trackId: "trk_overlay" },
+        clip: { id: "clip_hello", type: "text", text: "Hello", startMs: 0, durationMs: 1000 },
+      },
+    ],
+  });
+  await matches("POST /projects/:id/exports", `/projects/${id}/exports`, { format: "mp4" });
+  await matches("GET /projects/:id/exports", `/projects/${id}/exports`);
   const run = await server.services.runs.create({
     ...{ ownerId: ana.userId, projectId: id, input: { brief: "x" }, budgetUsd: 1, maxParallel: 1 },
     ...{ idempotencyKey: "secret", tasks: [{ key: "a", kind: "none", title: "A" }] },
@@ -135,6 +146,16 @@ test("real answers match what the reference says", async () => {
   await matches("GET /chats/:id", `/chats/${chat.id}`);
   await matches("DELETE /chats/:id", `/chats/${chat.id}`);
   await server.services.assets.update(asset.id, { status: "ready" });
+  Object.assign(server.services.config, { FAL_KEY: "x", ELEVENLABS_API_KEY: "x" });
+  const wish = { kind: "image", prompt: "A cup", projectId: id };
+  await matches("GET /generate/models", "/generate/models");
+  await matches("POST /generate/estimate", "/generate/estimate", wish);
+  const made = await matches("POST /generate", "/generate", wish);
+  await matches("POST /generate/:assetId/vary", `/generate/${made.id}/vary`, { prompt: "Two" });
+  await server.services.assets.update(made.id, { status: "failed" });
+  await matches("POST /generate/:assetId/retry", `/generate/${made.id}/retry`);
+  await server.services.assets.update(asset.id, { hasAudio: true });
+  await matches("POST /generate/:assetId/transcript", `/generate/${asset.id}/transcript`, {});
   await matches("POST /shares", "/shares", { assetId: asset.id, title: "A" });
   const share = await matches("GET /shares", `/shares?assetId=${asset.id}`);
   await matches("DELETE /shares/:id", `/shares/${share.id}`);
@@ -198,6 +219,7 @@ test("long lists continue from the last one, also when many share a moment", asy
   };
   await db.insert(revisions).values(each(501, (i) => ({ ...edit, revision: i + 1 })));
   await db.update(projects).set({ revision: 501 }).where(eq(projects.id, projectId));
+  const { id } = (await ana("POST", "/api/projects", { name: "Other" })).body;
   const all = async (path: string, next: (last: { id: string; revision: number }) => string) => {
     const seen = new Set<string | number>();
     for (let more = "", pages = 0; pages < 4; pages++) {
@@ -219,8 +241,21 @@ test("long lists continue from the last one, also when many share a moment", asy
     `/api/projects/${projectId}/changes?after=${first.at(-1).revision}`,
   );
   expect([first.length, rest.body.length]).toEqual([500, 1]);
-  // Someone else's id is not a place to continue from.
-  expect((await ana("GET", "/api/assets?before=ast_long1")).body).toEqual([]);
+  // Someone else's id is not a place to continue from, and neither is a revision that cannot be.
+  const history = `/api/projects/${projectId}/history?before=`;
+  const refused = [
+    await ana("GET", "/api/assets?before=ast_long1"),
+    await ana("GET", `/api/projects/${id}/jobs?before=tsk_long1`),
+    await ana("GET", `/api/runs?projectId=${id}&before=run_long1`),
+    await bea("GET", history),
+    await bea("GET", `${history}99999999999999`),
+    await bea("GET", `/api/projects/${projectId}/changes?after=99999999999999`),
+  ];
+  expect(refused.map((r) => r.status)).toEqual(refused.map(() => 400));
+  // The last one of a page can be gone by the time the next page is asked for.
+  expect(refused[0]!.body.error.message).toBe(
+    "The item in before no longer exists. Use the id of one you got earlier, or start again without before.",
+  );
 });
 
 test("a wrong address, a wrong method, and a body that is too large say so", async () => {

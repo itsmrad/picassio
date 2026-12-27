@@ -399,7 +399,7 @@ test("the answer to a change always says what changed", async () => {
   expect(await use("project_settings", { name: "Pilaf" })).toContain('was "Rice"');
 });
 
-test("hundreds of cuts are made a part at a time, by the same call again", async () => {
+test("hundreds of cuts are one call", async () => {
   const { session, use, spoken, files } = await talkingProject();
   // 250 times "um rice" in 15 seconds, and one last "um" that should stay.
   const words = Array.from({ length: 250 }, (_, i) => [
@@ -409,15 +409,27 @@ test("hundreds of cuts are made a part at a time, by the same call again", async
   words.push({ text: "um", startMs: 15_500, endMs: 15_600 });
   await server.services.assets.update(files.talk.id, { transcript: { language: "en", words } });
   await session.reload();
-  const input = { fillers: true, leave: 0, to: 15.2, apply: true };
-  const first = await use("clean_up_speech", input);
-  expect(first).toContain("Cut 200 filler words");
-  const [, left, to] = first.match(/(\d+) more cuts are left.*but to ([\d.]+),/)!;
-  expect(left).toBe("50");
-  const second = await use("clean_up_speech", { ...input, to: Number(to) });
-  expect(second).toContain("Cut 50 filler words");
-  expect(second).not.toContain("are left");
+  const said = await use("clean_up_speech", { fillers: true, leave: 0, to: 15.2, apply: true });
+  expect(said).toContain("Cut 250 filler words");
   expect(spoken()).toBe(`${"rice ".repeat(250)}um`);
+});
+
+test("undo says when something changed later was kept", async () => {
+  const { session, use, project } = await talkingProject();
+  await use("change_clips", { clips: ["aaa"], volume_change_db: 3, corner_radius: 0.1 });
+  const patch = { gainDb: -9 };
+  await server.services.projects.commit({
+    projectId: project.id,
+    ownerId,
+    author: "user",
+    label: "Quieter",
+    ops: [Op.parse({ type: "clip.update", clipId: "clip_aaa111", patch })],
+  });
+  expect(await use("undo")).toContain("changed later were kept");
+  expect(session.clip("aaa").clip).toMatchObject({
+    gainDb: -9,
+    transform: { radius: 0 },
+  });
 });
 
 test("every clip of a very long video is found at once", async () => {
