@@ -1,0 +1,177 @@
+import { existsSync } from "node:fs";
+import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { eq } from "drizzle-orm";
+import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { assets } from "../../src/db/schema.ts";
+import { type Look, readLook } from "../../src/style/measure/look.ts";
+import { testServer, until } from "../helpers.ts";
+import { INK, makeReference } from "./references.ts";
+
+/** What happens when something goes wrong while a video is measured. No real model is called. */
+
+vi.mock("../../src/style/measure/look.ts", async (real) => ({
+  ...(await real()),
+  readLook: vi.fn(),
+}));
+const LOOK: Look = {
+  ...{ madeWith: "animated", layout: "drawings", subjectSize: 0.4, subjectX: 0.5, fill: "flat" },
+  ...{ hasCaptions: false, lettering: "sans", background: "plain", characterHeads: 3, sure: 0.8 },
+  ...{ characters: "", opening: "story", beats: ["problem"], tone: "dry", energy: 3, writing: "" },
+  callToAction: false,
+};
+
+type Server = Awaited<ReturnType<typeof testServer>>;
+let server: Server;
+let ann: Awaited<ReturnType<Server["signUp"]>>;
+let dir: string;
+let video: Buffer;
+
+beforeAll(async () => {
+  dir = await mkdtemp(join(tmpdir(), "picassio-fails-"));
+  const path = await makeReference(dir, "ink", { ...INK, shots: INK.shots.slice(0, 1) });
+  video = await readFile(path);
+  const program = join(dir, "fetch");
+  await writeFile(program, `#!/bin/sh\necho 'A linked video'\ncp '${path}' video.mp4\n`);
+  await chmod(program, 0o755);
+  server = await testServer();
+  server.services.config.YTDLP_PATH = program;
+  server.services.styles.registerJobs();
+  await server.services.jobs.start(2);
+  ann = await server.signUp("ann");
+}, 60_000);
+afterAll(async () => {
+  await server?.close();
+  await rm(dir, { recursive: true, force: true });
+});
+beforeEach(() => {
+  vi.mocked(readLook).mockReset().mockResolvedValue(LOOK);
+});
+
+/** A file of its own, so that no earlier test has measured it already. */
+async function upload() {
+  const data = Buffer.concat([video, Buffer.from(`\0\0\0\x18free${Math.random().toFixed(14)}`)]);
+  const about = { name: "clip.mp4", mime: "video/mp4", sizeBytes: data.length, reference: true };
+  const { body } = await ann("POST", "/api/assets", about);
+  await ann("PUT", `/api/assets/${body.asset.id}/upload?offset=0`, new Uint8Array(data));
+  return (await ann("POST", `/api/assets/${body.asset.id}/upload/finish`)).body.id as string;
+}
+const newStyle = async () => (await ann("POST", "/api/styles", { name: "S" })).body.id as string;
+const add = (style: string, input: object) => ann("POST", `/api/styles/${style}/examples`, input);
+const settled = (style: string, n = 1) =>
+  until(async () => {
+    const { body } = await ann("GET", `/api/styles/${style}`);
+    const over = body.examples.filter((e: { status: string }) => /ready|failed/.test(e.status));
+    return over.length === n && body;
+  }, 40_000);
+const references = () =>
+  server.services.database.db.select().from(assets).where(eq(assets.source, "reference"));
+
+test("a storage failure does not pay again, or leave a file behind", async () => {
+  const { storage } = server.services;
+  const putFile = vi.spyOn(storage, "putFile").mockRejectedValueOnce(new Error("no storage"));
+  const style = await newStyle();
+  await add(style, { url: "https://youtu.be/dQw4w9WgXcQ", keep: true });
+  const { examples } = await settled(style);
+  expect(examples[0].status).toBe("ready");
+  expect(putFile).toHaveBeenCalledTimes(2);
+  expect(readLook).toHaveBeenCalledTimes(1);
+  expect(await references()).toHaveLength(1);
+  await ann("DELETE", `/api/styles/${style}`);
+  expect(await references()).toHaveLength(0);
+  putFile.mockRestore();
+}, 60_000);
+
+test("a linked video that does not fit in the storage limit is not kept", async () => {
+  const { config } = server.services;
+  const before = config.STORAGE_LIMIT_GB;
+  config.STORAGE_LIMIT_GB = 1 / 1024 ** 3;
+  try {
+    const style = await newStyle();
+    await add(style, { url: "https://youtu.be/dQw4w9WgXcQ", keep: true });
+    const { examples } = await settled(style);
+    expect(examples[0]).toMatchObject({ status: "failed", assetId: null });
+    expect(examples[0].error).toMatch(/does not fit/);
+    expect(await references()).toHaveLength(0);
+    await ann("DELETE", `/api/styles/${style}`);
+  } finally {
+    config.STORAGE_LIMIT_GB = before;
+  }
+}, 60_000);
+
+test("a video that could not be queued is not left waiting", async () => {
+  const style = await newStyle();
+  const enqueue = vi.spyOn(server.services.jobs, "enqueue").mockRejectedValueOnce(new Error("no"));
+  expect((await add(style, { url: "https://youtu.be/dQw4w9WgXcQ" })).status).toBe(500);
+  expect((await ann("GET", `/api/styles/${style}`)).body.examples).toEqual([]);
+  enqueue.mockRestore();
+});
+
+test("a failed look is tried again when the video is added again", async () => {
+  vi.mocked(readLook).mockRejectedValueOnce(new Error("no answer"));
+  const [first, second] = [await newStyle(), await newStyle()];
+  await add(first, { url: "https://youtu.be/dQw4w9WgXcQ" });
+  const without = await settled(first);
+  await add(second, { url: "https://youtu.be/dQw4w9WgXcQ" });
+  const withLook = await settled(second);
+  expect(without.values["frame.layout"]).toBeUndefined();
+  expect(withLook.values["frame.layout"]).toBe("drawings");
+}, 60_000);
+
+test("the same file added twice at once is looked at once", async () => {
+  const id = await upload();
+  const path = server.services.assets.uploadPath(id);
+  const copy = await upload();
+  await writeFile(server.services.assets.uploadPath(copy), await readFile(path));
+  const style = await newStyle();
+  await Promise.all([id, copy].map((assetId) => add(style, { assetId })));
+  const { examples } = await settled(style, 2);
+  expect(examples.map((e: { status: string }) => e.status)).toEqual(["ready", "ready"]);
+  expect(readLook).toHaveBeenCalledTimes(1);
+}, 60_000);
+
+test("cancelling before the work starts ends the example", async () => {
+  const quiet = await testServer();
+  quiet.services.styles.registerJobs();
+  const bob = await quiet.signUp("bob");
+  const { body: style } = await bob("POST", "/api/styles", { name: "S" });
+  const url = `/api/styles/${style.id}`;
+  const link = { url: "https://youtu.be/dQw4w9WgXcQ" };
+  const { body: example } = await bob("POST", `${url}/examples`, link);
+  await bob("POST", `/api/jobs/${example.jobId}/cancel`);
+  const { body } = await bob("GET", url);
+  expect(body.examples[0]).toMatchObject({ status: "failed", error: "Stopped." });
+  await quiet.close();
+}, 30_000);
+
+test("deleting an uploaded reference deletes its file", async () => {
+  const id = await upload();
+  const path = server.services.assets.uploadPath(id);
+  expect(existsSync(path)).toBe(true);
+  expect((await ann("DELETE", `/api/assets/${id}`)).status).toBe(200);
+  expect(existsSync(path)).toBe(false);
+  expect(await references()).toHaveLength(0);
+});
+
+test("API keys reach styles only with the right scope, and not when made for one project", async () => {
+  const { body: project } = await ann("POST", "/api/projects", { name: "P" });
+  const style = await newStyle();
+  const withKey = async (scopes: string[], projectId?: string) => {
+    const { body } = await ann("POST", "/api/api-keys", { name: "k", scopes, projectId });
+    return async (method: string, path: string, json?: object) => {
+      const headers = { authorization: `Bearer ${body.key}`, "content-type": "application/json" };
+      const init = { method, headers, ...(json && { body: JSON.stringify(json) }) };
+      return (await server.app.request(path, init)).status;
+    };
+  };
+  const reader = await withKey(["read"]);
+  expect(await reader("GET", `/api/styles/${style}`)).toBe(200);
+  expect(await reader("PATCH", `/api/styles/${style}`, { name: "x" })).toBe(403);
+  const editor = await withKey(["read", "edit"]);
+  expect(await editor("PATCH", `/api/styles/${style}`, { name: "x" })).toBe(200);
+  const link = { url: "https://youtu.be/dQw4w9WgXcQ" };
+  expect(await editor("POST", `/api/styles/${style}/examples`, link)).toBe(403);
+  const narrow = await withKey(["read", "edit"], project.id);
+  expect(await narrow("GET", `/api/styles/${style}`)).toBe(403);
+});
