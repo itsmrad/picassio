@@ -3,11 +3,14 @@
  * a text. Refusing them would leave the browser sending the same edit for ever.
  */
 export function storable<T>(value: T): T {
-  const json = JSON.stringify(value);
-  if (!/\\u(0000|d[89a-f])/.test(json)) return value;
-  return JSON.parse(json, (_, v) =>
-    typeof v === "string" ? v.replace(/[\0\p{Surrogate}]/gu, "\ufffd") : v,
-  );
+  if (!/\\u(0000|d[89a-f])/.test(JSON.stringify(value))) return value;
+  const clean = (v: unknown): unknown => {
+    if (typeof v === "string") return v.replace(/[\0\p{Surrogate}]/gu, "\ufffd");
+    if (Array.isArray(v)) return v.map(clean);
+    if (!v || typeof v !== "object") return v;
+    return Object.fromEntries(Object.entries(v).map(([key, inner]) => [clean(key), clean(inner)]));
+  };
+  return clean(value) as T;
 }
 
 /** Postgres refuses the zero character in ids and texts. Looks everywhere inside a value. */

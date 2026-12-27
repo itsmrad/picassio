@@ -69,10 +69,21 @@ export const chatRoutes = ({ chats }: Services) =>
           /** "propose" shows the edits for review instead of making them. */
           mode: z.enum(["apply", "propose"]).default("apply"),
           context: Context.optional(),
+          id: z
+            .string()
+            .regex(/^[A-Za-z0-9_-]{16,64}$/)
+            .optional()
+            .describe("Made by you. The same id sent again is answered with the first message."),
         }),
       ),
-      async (c) =>
-        c.json(await chats.send(c.req.param("id"), c.get("userId"), c.req.valid("json")), 201),
+      async (c) => {
+        const { isNew, ...sent } = await chats.send(
+          c.req.param("id"),
+          c.get("userId"),
+          c.req.valid("json"),
+        );
+        return c.json(sent, isNew ? 201 : 200);
+      },
     )
     .post("/:id/messages/:messageId/stop", requireScope("edit", inChat), async (c) =>
       c.json(await chats.stop(c.req.param("id"), c.req.param("messageId"), c.get("userId"))),

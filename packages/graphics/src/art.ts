@@ -14,11 +14,12 @@ import type { Box, Picture, Stage } from "./stage.ts";
 
 /**
  * The ground of a clip. Give `free`, the part of the frame without text, and the theme fills it with
- * its own large artwork. Without it the art stays quiet at the edges. A `photo` replaces both.
- * Everything drawn after the ground leaves together when the clip ends.
+ * its own large artwork. Without it the art stays quiet at the edges. `plain` is for clips that fill the
+ * frame themselves. A `photo` replaces the ground and the art.
  */
-export function backdrop(s: Stage, free?: Box, photo?: Picture | null) {
+export function backdrop(s: Stage, art?: Box | "plain", photo?: Picture | null) {
   const { ctx } = s;
+  const free = art === "plain" ? undefined : art;
   if (!s.overlay) {
     // Under a photo too, which may have see-through parts.
     ctx.fillStyle = s.colors.bg;
@@ -31,14 +32,24 @@ export function backdrop(s: Stage, free?: Box, photo?: Picture | null) {
     if (s.theme.texture === "grid") grid(s);
     if (s.theme.texture === "vignette") glow(s, free);
   }
-  if (s.staying < 1) {
-    ctx.globalAlpha *= EASE.soft(s.staying);
-    ctx.translate(0, -26 * s.u * (1 - s.staying) ** 2);
-  }
-  if (photo || s.overlay) return;
+  leave(s);
+  if (photo || s.overlay || art === "plain") return;
   ctx.save();
   ART[s.theme.art](s, free ?? edge(s), !free);
   ctx.restore();
+}
+
+/** Everything drawn after this fades and lifts away in the last moments of the clip. */
+export function leave(s: Stage) {
+  if (s.staying === 1) return;
+  s.ctx.globalAlpha *= EASE.soft(s.staying);
+  s.ctx.translate(0, -26 * s.u * (1 - s.staying) ** 2);
+}
+
+/** Covers footage with nearly solid ground. Words stay readable on pure black and pure white. */
+export function veil(s: Stage) {
+  const shown = 0.88 * s.grow(0, 350) * EASE.soft(s.staying);
+  fillBox(s.ctx, { x: 0, y: 0, w: s.w, h: s.h }, alpha(s.colors.bg, shown));
 }
 
 /**
@@ -55,9 +66,11 @@ export function plate(s: Stage, right: number, top: number, bottom: number) {
 /** Where art goes when the clip has no free space: a corner, half outside the frame. */
 function edge(s: Stage): Box {
   const size = Math.min(s.w, s.h) * 0.5;
-  return s.shape === "tall"
-    ? { x: s.w * 0.45, y: s.h * 0.82, w: s.w * 0.65, h: s.h * 0.24 }
-    : { x: s.w - size * 0.45, y: s.h - size * 0.5, w: size, h: size };
+  const area =
+    s.shape === "tall"
+      ? { x: s.w * 0.45, y: s.h * 0.82, w: s.w * 0.65, h: s.h * 0.24 }
+      : { x: s.w - size * 0.45, y: s.h - size * 0.5, w: size, h: size };
+  return s.along(area);
 }
 
 /** Goes over everything, so ink and paper feel like one thing. */
@@ -72,7 +85,7 @@ export function texture(s: Stage) {
   if (kind === "grain") {
     for (const color of [s.colors.ink, s.colors.bg]) {
       ctx.fillStyle = alpha(color, 0.2);
-      for (let i = 0; i < 260; i++) {
+      for (let i = 0; i < 200; i++) {
         const size = (1 + next() * 2.4) * u;
         ctx.fillRect(next() * w, next() * h, size, size);
       }
@@ -128,7 +141,7 @@ function grid(s: Stage) {
 function glow(s: Stage, free?: Box) {
   const { ctx, w, h } = s;
   const at = free ? centre(free) : { x: w * 0.5, y: h * 0.42 };
-  const r = Math.max(w, h) * 0.36 * (1 + 0.05 * noise(s.realMs / 2600, s.seed));
+  const r = Math.max(w, h) * 0.28 * (1 + 0.05 * noise(s.realMs / 2600, s.seed));
   const light = ctx.createRadialGradient(at.x, at.y, 0, at.x, at.y, r);
   light.addColorStop(0, mix(s.colors.bg, s.colors.accent, isDark(s.colors.bg) ? 0.2 : 0.1));
   light.addColorStop(0.5, mix(s.colors.bg, s.colors.accent, isDark(s.colors.bg) ? 0.07 : 0.035));
@@ -172,7 +185,7 @@ const press: Art = (s, area, quiet) => {
 const route: Art = (s, area, quiet) => {
   const { ctx, colors, u } = s;
   const width = (quiet ? 16 : 30) * u;
-  const tall = s.shape === "tall";
+  const across = s.shape !== "wide";
   const c = centre(area);
   const lines = quiet ? [colors.accent] : [colors.accent2, colors.accent, colors.ink];
   lines.forEach((color, i) => {
@@ -195,7 +208,7 @@ const route: Art = (s, area, quiet) => {
       return;
     }
     // Each line runs along the frame, turns 45 degrees, and leaves.
-    const points = tall
+    const points = across
       ? [
           { x: -width, y: c.y + bend + gap },
           { x: c.x - bend + gap * 0.41, y: c.y + bend + gap },

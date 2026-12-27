@@ -83,11 +83,17 @@ export const title = template({
     plate: "words on a solid block over the artwork or a photo",
   },
   content: Content,
+  example: {
+    kicker: "The long way home",
+    title: "Why every river *bends*",
+    subtitle: "A pebble, a fallen tree, and ten thousand years of patience",
+  },
   minMs: 2000,
   idealMs: (c) => Math.max(2600, readingMs(c)),
   suits: (c) =>
     c.image ? ["plate"] : c.title.length <= 34 ? ["side", "poster", "plate"] : ["side", "plate"],
   overlay: true,
+  ownPlate: true,
   draw(s, c) {
     const { safe, u } = s;
     if (s.variant === "poster" && !s.overlay) {
@@ -99,18 +105,20 @@ export const title = template({
     if (s.variant === "plate" || s.overlay) {
       const art = { x: s.w * 0.1, y: s.h * 0.04, w: s.w * 0.8, h: s.h * s.pick(0.96, 0.62, 0.7) };
       backdrop(s, art, s.image(c.image));
+      // Over its own artwork the block takes the other ground, so that its edge shows.
+      const front = s.overlay || c.image ? s : s.on(s.ground === "alt" ? "base" : "alt");
       const pad = 46 * u;
       const room = { ...safe, w: safe.w * s.pick(0.62, 1, 0.94) };
       const block = stack(
-        s,
+        front,
         c,
         inset({ ...room, h: safe.h * 0.62 }, pad),
         "left",
         s.pick(120, 118),
       );
       const top = safe.y + safe.h - block.height - pad * 2;
-      plate(s, room.x + room.w, top, safe.y + safe.h);
-      drawStack(s, block, top + pad, false);
+      plate(front, room.x + room.w, top, safe.y + safe.h);
+      drawStack(front, block, top + pad, false);
       return;
     }
     const wide = s.shape === "wide";

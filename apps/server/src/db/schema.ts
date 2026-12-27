@@ -129,6 +129,8 @@ export const revisions = pgTable(
     groupId: text("group_id"),
     /** Browser tab that made the change, so it can skip its own echo. */
     clientId: text("client_id"),
+    /** Chosen by the browser, so that an edit sent again after a lost answer is saved once. */
+    commitId: text("commit_id"),
     /** What was asked for. Kept for display; `effects` is what happened. */
     ops: jsonb("ops").$type<Op[]>().notNull(),
     effects: jsonb("effects").$type<Effect[]>().notNull(),
@@ -138,7 +140,10 @@ export const revisions = pgTable(
     targets: jsonb("targets").$type<number[]>(),
     createdAt,
   },
-  (t) => [primaryKey({ columns: [t.projectId, t.revision] })],
+  (t) => [
+    primaryKey({ columns: [t.projectId, t.revision] }),
+    uniqueIndex("revisions_commit").on(t.projectId, t.commitId),
+  ],
 );
 
 /** Full copies of a project at a point in time: named by the user, or taken before agent turns. */
@@ -339,6 +344,8 @@ export const chatMessages = pgTable(
     /** Says what kind of problem it was, so that the chat can offer the fix. */
     errorCode: text("error_code"),
     context: jsonb("context").$type<ChatContext>(),
+    /** For questions: the id their sender gave them, so that sending twice asks once. */
+    sentId: text("sent_id"),
     /** For answers: the model, and whether edits are made or only proposed. */
     model: text("model"),
     mode: text("mode").$type<"apply" | "propose">(),
@@ -352,6 +359,7 @@ export const chatMessages = pgTable(
   },
   (t) => [
     index("chat_messages_chat").on(t.chatId, t.seq),
+    uniqueIndex("chat_messages_sent").on(t.chatId, t.sentId),
     // One answer at a time, whatever the browser does.
     uniqueIndex("chat_messages_busy").on(t.chatId).where(sql`${t.status} in ('queued', 'running')`),
   ],
