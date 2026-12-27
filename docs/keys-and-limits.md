@@ -1,11 +1,13 @@
-# API keys and spending limits
+# Keys and spending limits
+
+## Your API keys
 
 An **API key** lets your own program work with your projects. It starts with `pcs_live_`.
 
 There is no screen for keys yet. Make them with the API while signed in. First
 [sign in from the command line](api.md#1-make-a-key), which saves `cookies.txt`.
 
-## Make a key
+### Make a key
 
 ```sh
 curl -s -b cookies.txt $PICASSIO/api/api-keys \
@@ -25,7 +27,7 @@ be shown again.
 
 A key can never see or make keys, manage webhooks, or change your account.
 
-## See and remove keys
+### See and remove keys
 
 ```sh
 curl -s -b cookies.txt $PICASSIO/api/api-keys | jq -c '.[] | {name, last4, scopes, monthlyLimitUsd, spentUsd}'
@@ -49,5 +51,19 @@ Every paid AI call first sets money aside, and is refused if it could pass a lim
 
 If a call is cut off and nobody knows whether it was charged, Picassio counts it in full.
 
-**The app and the API cannot start paid AI work yet**, so today nothing you do on these pages costs
-money. You cannot yet add your own provider key.
+## Keys for AI providers
+
+AI work, such as writing down speech, uses a provider's key and **costs money** at that provider. The
+person who runs the server adds keys to `.env.local` (`npm run dev`) or `.env` (Docker Compose), then
+restarts. There is no screen for them, and you cannot add your own key, although some error messages
+say "in Settings". [Which keys do what](../CREDENTIALS_REQUIRED.md).
+
+```
+ELEVENLABS_API_KEY=
+SARVAM_API_KEY=
+FAL_KEY=
+PLATFORM_LIMIT_USD=5
+```
+
+These keys serve everyone who can sign in. To try the generate calls, see
+[making media with AI](generate.md).

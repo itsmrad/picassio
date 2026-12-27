@@ -1,6 +1,7 @@
 # Editing on the timeline
 
-The timeline is at the bottom of the editor. Time goes from left to right. Each row is a **track**.
+The timeline is at the bottom of the editor. To change the look or sound of a selected clip, use the
+**Inspect** tab on the right ([more](captions-and-text.md)). Time goes from left to right. Each row is a **track**.
 You need a window at least 1024 pixels wide; on a phone you can only watch.
 
 ## With the mouse

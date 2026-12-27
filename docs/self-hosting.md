@@ -30,7 +30,11 @@ curl http://localhost:8787/api/ready
 docker compose logs --follow
 ```
 
-`ok` is `true` when the database, the storage, a worker, and FFmpeg all work.
+```
+{"ok":true,"database":true,"storage":true,"worker":true}
+```
+
+`ok` is `true` when all parts work.
 
 ## Let other people in
 
@@ -55,6 +59,8 @@ Then run `docker compose up --detach --wait` again. The proxy must add the calle
 | `WORKER_CONCURRENCY` | Jobs a worker does at a time. Default 2 |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Adds "Continue with Google" |
 | `WEBHOOK_ALLOW_PRIVATE` | `true` lets [webhooks](webhooks.md) call your own network. Keep it off if strangers can sign up |
+
+For AI work, also add [provider keys](keys-and-limits.md#keys-for-ai-providers) to `.env`.
 
 ## More workers
 

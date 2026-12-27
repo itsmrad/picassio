@@ -32,6 +32,11 @@ PORT=8800 API_URL=http://localhost:8800 npm run dev
 
 With Docker Compose, set `WEB_PORT` and `APP_URL` in `.env`.
 
+## "Add a key for ... in Settings"
+
+There is no Settings screen yet. The person who runs the server adds the
+[provider key](keys-and-limits.md#keys-for-ai-providers) and restarts.
+
 ## Signing in does not work
 
 If you see **Invalid origin**, open the page at exactly the address in `APP_URL` (default http://localhost:5173 with `npm run dev`,

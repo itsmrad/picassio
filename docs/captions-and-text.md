@@ -1,68 +1,44 @@
 # Captions and text
 
-The app shows titles and captions in the preview, and you can move, trim, split, copy, and delete
-them on the [timeline](timeline.md). **There is no screen yet to write them or change their look, and
-Picassio does not yet write captions from speech.** You add them with the [API](api.md).
+The panel on the right has four tabs: **Inspect**, **Library**, **Captions**, and **Graphics**.
 
-## Try it
+## Titles and graphics
 
-First set `PICASSIO` and `PICASSIO_KEY` as in [the API guide](api.md). Save this as `captions.sh`
-and run `bash captions.sh`. It makes a new project.
+Open **Graphics** and click a card: a title, a lower third (a name over the picture), a number, a
+list, a chart, a map, and more. It is added at the playhead. **Theme** changes its colours and fonts.
+It holds example words: change them in **Inspect**, which opens next.
 
-```sh
-API=$PICASSIO/api/v1
-AUTH="Authorization: Bearer $PICASSIO_KEY"
-edit() { curl -s $API/projects/$PROJECT/commits -H "$AUTH" -H 'Content-Type: application/json' -d "$1"; }
-PROJECT=$(curl -s $API/projects -H "$AUTH" -H 'Content-Type: application/json' -d '{"name":"Titles"}' | jq -r .id)
+## Change what is selected
 
-edit '{"label":"Add title","ops":[{"type":"clip.add","trackId":"trk_overlay","clip":
-  {"type":"text","id":"title_1","text":"Goa, May","startMs":0,"durationMs":3000,
-   "animateIn":"rise","style":{"size":0.09,"color":"#ffd84d"}}}]}' | jq '{revision}'
+Click a clip on the timeline and open **Inspect**. You find its text, style, position, size, crop,
+colour, sound, transition, and animation there, as far as that kind of clip has them. With nothing
+selected, **Inspect** shows the settings of the whole video, such as its format.
 
-edit '{"label":"Captions","ops":[{"type":"captions.set","trackId":"trk_captions","clips":[
-  {"type":"caption","id":"cue_1","startMs":0,"durationMs":1600,"words":[
-    {"text":"We","startMs":0,"endMs":300},{"text":"made","startMs":300,"endMs":700},
-    {"text":"it!","startMs":700,"endMs":1600}]}]}]}' | jq '{revision}'
+## Captions from speech
 
-edit '{"label":"Caption look","ops":[{"type":"track.update","trackId":"trk_captions",
-  "patch":{"captionStyle":{"highlight":"box","y":0.75}}}]}' | jq '.doc.tracks[] | select(.id=="trk_captions") | .captionStyle | {highlight, y, highlightColor}'
+This needs a key for ElevenLabs or Sarvam on the server, and it **costs money**. See
+[keys](keys-and-limits.md#keys-for-ai-providers).
 
-edit '{"label":"Fix a word","ops":[{"type":"clip.update","clipId":"title_1","patch":{"text":"Goa, June","style":{"uppercase":true}}}]}' \
-  | jq '.doc.tracks[] | select(.id=="trk_overlay") | .clips[0] | {text, size: .style.size, uppercase: .style.uppercase}'
-```
+1. Put a video with speech, or a voice recording, on the timeline.
+2. Open **Captions**, choose the spoken language, and press **Transcribe**.
+3. Press **Add captions**.
 
-```
-{
-  "revision": 1
-}
-{
-  "revision": 2
-}
-{
-  "highlight": "box",
-  "y": 0.75,
-  "highlightColor": "#ffd84d"
-}
-{
-  "text": "Goa, June",
-  "size": 0.09,
-  "uppercase": true
-}
-```
+## Subtitle files
 
-## What you can set
+This is free. In **Captions**, choose **Import subtitles** and pick an `.srt` or `.vtt` file.
+**Download subtitles**, in the **⋯** menu, saves your captions as `captions.srt`.
 
-- Times are in milliseconds. Word times count from the start of their caption.
-- `size` is a part of the video height: `0.09` is 9%. `y` is where captions sit, from `0` (top) to
-  `1` (bottom).
-- Colours are `#rrggbb` or `#rrggbbaa`.
-- Caption `highlight` (how the spoken word stands out): `none`, `color`, `box`, `pop`, `karaoke`,
-  `reveal`. `wordsPerCue` goes from 1 to 12.
-- Title `animateIn` and `animateOut`: `none`, `fade`, `rise`, `pop`, `slide`, `typewriter`, `words`.
-- More style fields: `font`, `weight`, `italic`, `align`, `lineHeight`, `letterSpacing`,
-  `maxWidth`, `background`, `stroke`, `shadow`.
-- Fonts that come with Picassio include Inter, Anton, Bangers, Bebas Neue, Caveat, Fraunces,
-  Montserrat, Oswald, and Space Grotesk. Many Indian scripts, Arabic, Hebrew, and Thai work too.
+## Correct and cut by the words
 
-`captions.set` replaces **all** captions on the track. The reference at `/docs/api` on your server
-lists every field.
+In **Captions**, under **Words**:
+
+- Double-click a word (or press Enter) to correct its spelling.
+- Select words and press **Delete**, or **Cut**, to cut them **from the video**. Undo brings them back.
+- **Split** starts a new caption at a word. **Join** joins a caption to the one before it.
+- **Cut pauses** lists long pauses, filler words such as "um", and repeats. Tick what to remove. It
+  needs words from **Transcribe**.
+
+Under **Style**, choose how all captions look: the look, how the spoken word stands out, how many
+words show at once, and how high they sit.
+
+Programmers: [titles and captions with the API](captions-api.md).

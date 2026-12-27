@@ -27,10 +27,11 @@ To add AI, copy `.env.example` to `.env.local` and fill in what you have.
 
 - [Getting started](docs/getting-started.md) · [Timeline](docs/timeline.md) ·
   [Captions and text](docs/captions-and-text.md) · [Media](docs/media.md) · [Sharing](docs/sharing.md)
-- [API keys and spending limits](docs/keys-and-limits.md)
+- [Keys and spending limits](docs/keys-and-limits.md)
 - [Your own server](docs/self-hosting.md) · [Backup and restore](docs/backup-and-restore.md) ·
   [Updating](docs/updating.md) · [Troubleshooting](docs/troubleshooting.md)
-- For programmers: [first API call](docs/api.md) · [with fetch](docs/api-fetch.md) · [Live events](docs/events.md) ·
+- For programmers: [first API call](docs/api.md) · [with fetch](docs/api-fetch.md) ·
+  [Titles and captions](docs/captions-api.md) · [AI media](docs/generate.md) · [Live events](docs/events.md) ·
   [Webhooks](docs/webhooks.md) · [Limits and errors](docs/limits-and-errors.md)
 
 ## Work on it
