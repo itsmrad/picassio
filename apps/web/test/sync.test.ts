@@ -75,6 +75,33 @@ test("keeps edits while offline and saves them later", async () => {
   expect(ids(server.doc())).toEqual(["a"]);
 });
 
+test("keeps edits when the session ends, and saves them after signing in again", async () => {
+  const server = fakeServer();
+  const editor = createEditor(server.start, server.remote);
+  server.failures.push(Object.assign(new Error("Please sign in."), { status: 401 }));
+  editor.getState().commit("Add", [text("a", 0)]);
+  await vi.waitFor(() => expect(editor.getState().status).toBe("signed-out"));
+  expect(ids(editor.getState().doc)).toEqual(["a"]);
+  await saved(editor);
+  expect(ids(server.doc())).toEqual(["a"]);
+});
+
+test("does not speak of unsaved edits when there are none", async () => {
+  const server = fakeServer();
+  const { changes } = server.remote;
+  let answers = 0;
+  server.remote.changes = async (after) => {
+    if (!answers++) throw Object.assign(new Error("Offline"), { status: 0 });
+    return changes(after);
+  };
+  const editor = createEditor(server.start, server.remote);
+  const seen: string[] = [];
+  editor.subscribe((s) => seen.push(s.status));
+  await editor.getState().catchUp(server.agent([text("agent", 0)]));
+  expect(ids(editor.getState().doc)).toEqual(["agent"]);
+  expect(new Set(seen)).toEqual(new Set(["saved"]));
+});
+
 test("an agent's edit merges with edits on their way", async () => {
   const server = fakeServer();
   const editor = createEditor(server.start, server.remote);

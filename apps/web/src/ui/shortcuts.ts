@@ -15,7 +15,8 @@ export const listShortcuts = () => [...active];
  * `mod` is Command on a Mac and Ctrl elsewhere. Other names: shift, alt, space, enter, escape,
  * delete, backspace, tab, home, end, left, right, up, down, f1 to f12, or the character itself.
  *
- * Nothing runs while someone types in a field or a dialog or menu is open. If two components use
+ * Nothing runs while someone types in a field or a dialog or menu is open. In a popover, only keys
+ * with `mod` do. If two components use
  * the same key, the newest one wins. `event.repeat` is true while a key is held.
  */
 export function useShortcut(
@@ -77,6 +78,7 @@ export function listenForShortcuts(): () => void {
     const target = event.target instanceof Element ? event.target : null;
     if (target?.closest(`${TYPING}, [role=menu], [role=listbox], [role=separator]`)) return;
     if (document.querySelector("[data-modal]")) return;
+    if (target?.closest("[role=dialog]") && !event.ctrlKey && !event.metaKey) return;
     const presses = event.key === " " || event.key === "Enter";
     if (presses && usingKeyboard && target?.closest("button, a, summary, [role=button]")) return;
     const shortcut = [...active].reverse().find((s) => matches(s.combo, event));
