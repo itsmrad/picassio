@@ -3,7 +3,7 @@ import { newId } from "@picassio/core";
 import { and, desc, eq, gte, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Database } from "../db/client.ts";
-import { apiKeys, assets, jobs, usage } from "../db/schema.ts";
+import { apiKeys, assets, jobs, runs, usage } from "../db/schema.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { Events } from "../events.ts";
 import type { Projects } from "../projects/service.ts";
@@ -147,7 +147,7 @@ export class Access {
   }
 
   /**
-   * For things other than projects, assets, and jobs: given ids, returns those in the project.
+   * For things other than projects, assets, jobs, and runs: given ids, returns those in the project.
    * The name is the start of the id, such as "run". Without an entry, keys limited to one
    * project cannot reach that kind of thing.
    */
@@ -155,9 +155,14 @@ export class Access {
     ["prj", async (ids, projectId) => ids.filter((id) => id === projectId)],
     ["ast", (ids, projectId) => this.ids(assets, ids, eq(assets.projectId, projectId))],
     ["tsk", (ids, projectId) => this.ids(jobs, ids, eq(jobs.projectId, projectId))],
+    ["run", (ids, projectId) => this.ids(runs, ids, eq(runs.projectId, projectId))],
   ]);
 
-  private async ids(table: typeof assets | typeof jobs, ids: string[], where = sql`true`) {
+  private async ids(
+    table: typeof assets | typeof jobs | typeof runs,
+    ids: string[],
+    where = sql`true`,
+  ) {
     const rows = await this.db
       .select({ id: table.id })
       .from(table as typeof assets)

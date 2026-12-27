@@ -6,12 +6,13 @@ import { and, desc, eq, isNotNull, like } from "drizzle-orm";
 import type { Logger } from "pino";
 import { useAgent } from "request-filtering-agent";
 import { z } from "zod";
-import { type Database, lockOwner } from "../db/client.ts";
+import { type Database, type Db, lockOwner, type Tx } from "../db/client.ts";
 import { jobs, webhooks } from "../db/schema.ts";
 import type { Config } from "../env.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { Events } from "../events.ts";
 import { type Job, Jobs, PermanentError } from "../jobs/queue.ts";
+import type { Runs } from "../studio/runs.ts";
 
 export const WebhookEvent = z.enum(["export.finished", "run.finished"]);
 export type WebhookEvent = z.infer<typeof WebhookEvent>;
@@ -32,7 +33,14 @@ export class Webhooks {
   private readonly sending: Jobs;
   private readonly config: Config;
 
-  constructor(database: Database, events: Events, log: Logger, jobs: Jobs, config: Config) {
+  constructor(
+    database: Database,
+    events: Events,
+    log: Logger,
+    jobs: Jobs,
+    runs: Runs,
+    config: Config,
+  ) {
     this.database = database;
     this.sending = new Jobs(database, events, log);
     this.config = config;
@@ -44,6 +52,15 @@ export class Webhooks {
         ...{ jobId, projectId, status, result, error },
       });
     });
+    runs.onFinish(({ id: runId, ownerId, projectId, status, message, finishedAt }, tx) =>
+      this.tell(
+        ownerId,
+        "run.finished",
+        `${runId}:${finishedAt?.getTime()}`,
+        { runId, projectId, status, message },
+        tx,
+      ),
+    );
   }
 
   /** Sends webhooks until `stop`. */
@@ -82,8 +99,8 @@ export class Webhooks {
     return { ...row, secret: this.secret(row.id) };
   }
 
-  list(ownerId: string) {
-    return this.db
+  list(ownerId: string, db: Db | Tx = this.db) {
+    return db
       .select()
       .from(webhooks)
       .where(eq(webhooks.ownerId, ownerId))
@@ -123,9 +140,10 @@ export class Webhooks {
     event: WebhookEvent,
     eventId: string,
     data: Record<string, unknown>,
+    tx?: Tx,
   ): Promise<void> {
-    for (const webhook of await this.list(ownerId)) {
-      if (webhook.events.includes(event)) await this.queue(webhook, event, eventId, data);
+    for (const webhook of await this.list(ownerId, tx)) {
+      if (webhook.events.includes(event)) await this.queue(webhook, event, eventId, data, tx);
     }
   }
 
@@ -134,18 +152,22 @@ export class Webhooks {
     type: string,
     eventId: string,
     data: Record<string, unknown>,
+    tx?: Tx,
   ) {
-    return this.sending.enqueue({
-      type: "webhook.send",
-      ownerId: webhook.ownerId,
-      payload: {
-        webhookId: webhook.id,
-        body: JSON.stringify({ type, createdAt: new Date().toISOString(), data }),
+    return this.sending.enqueue(
+      {
+        type: "webhook.send",
+        ownerId: webhook.ownerId,
+        payload: {
+          webhookId: webhook.id,
+          body: JSON.stringify({ type, createdAt: new Date().toISOString(), data }),
+        },
+        // Waits 2, 8, 32, 128, and 512 seconds between attempts. A person waits for a test.
+        maxAttempts: type === "test" ? 1 : 6,
+        idempotencyKey: `${webhook.id}:${eventId}`,
       },
-      // Waits 2, 8, 32, 128, and 512 seconds between attempts. A person waits for a test.
-      maxAttempts: type === "test" ? 1 : 6,
-      idempotencyKey: `${webhook.id}:${eventId}`,
-    });
+      tx,
+    );
   }
 
   private async deliver(job: Job, signal: AbortSignal) {
