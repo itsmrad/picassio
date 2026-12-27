@@ -5,6 +5,7 @@ import { picture, SAMPLES } from "../scripts/samples.ts";
 import {
   drawGraphic,
   type GraphicSpec,
+  isOpaque,
   lintGraphic,
   parseGraphic,
   TEMPLATES,
@@ -16,13 +17,13 @@ import { anyContent } from "./content.ts";
 registerFonts();
 
 // A quarter of full size: the layout is the same and the tests are quick.
-const SHAPES = [
+export const SHAPES = [
   [480, 270],
   [270, 480],
   [270, 270],
 ] as const;
 const themes = Object.keys(THEMES);
-const context = (width: number, height: number) => {
+export const context = (width: number, height: number) => {
   const canvas = createCanvas(width, height);
   return { canvas, ctx: canvas.getContext("2d") as unknown as CanvasRenderingContext2D };
 };
@@ -72,6 +73,35 @@ export function checkTemplates(part: number, parts: number) {
                 expect(ink.y + ink.h, where).toBeLessThanOrEqual(height + 1);
               }
             }
+          }
+        }
+    });
+
+    test("words stay above the captions", () => {
+      for (const variant of variants)
+        for (const [width, height] of SHAPES) {
+          const spec = { template: id, variant, theme: "riso", ...SAMPLES[id]![0]! };
+          const { ctx } = context(width, height);
+          const options = { localMs: 2900, durationMs: 4000, width, height, captions: true };
+          for (const { ink, text } of textsIn(ctx, spec, options))
+            expect(ink.y + ink.h, `${variant}: ${text}`).toBeLessThan(height * 0.772);
+        }
+    });
+
+    test("no part of the frame is see-through unless its ground is", () => {
+      const glass = createCanvas(16, 16) as unknown as CanvasImageSource;
+      const image = () => ({ source: glass, width: 16, height: 16 });
+      for (const variant of variants)
+        for (const [width, height] of SHAPES) {
+          const { canvas, ctx } = context(width, height);
+          const spec = { ...valid(id, variant, 5), ground: "alt" as const };
+          expect(isOpaque(spec)).toBe(true);
+          expect(isOpaque({ ...spec, ground: "none" })).toBe(false);
+          for (const localMs of [0, 900, 5900, 6000]) {
+            ctx.clearRect(0, 0, width, height);
+            drawGraphic(ctx, spec, { localMs, durationMs: 6000, width, height, image });
+            const clear = canvas.data().filter((value, i) => i % 4 === 3 && value < 255).length;
+            expect(clear, `${variant} ${width}x${height} at ${localMs}`).toBe(0);
           }
         }
     });
