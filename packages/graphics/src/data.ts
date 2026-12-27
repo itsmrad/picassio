@@ -79,6 +79,13 @@ export function ticks(low: number, high: number, count = 3): number[] {
 export const sameSize = (s: Stage, texts: [string, Box][], options: TextOptions): number =>
   Math.min(...texts.map(([value, box]) => layout(s, value, box, options).size)) / s.u;
 
+/** As `sameSize`, but a single long text gets small alone, and the others stay large. */
+export function commonSize(s: Stage, texts: [string, Box][], options: TextOptions): number {
+  const sizes = texts.map((text) => sameSize(s, [text], options)).sort((a, b) => a - b);
+  const [least, next] = sizes;
+  return sizes.length > 2 && least! < next! * 0.8 ? next! : least!;
+}
+
 /** Colours for the parts of a whole: the accent leads and the rest step back. */
 export function partColors(s: Stage, count: number): string[] {
   const { accent, accent2, ink, bg, muted } = s.colors;

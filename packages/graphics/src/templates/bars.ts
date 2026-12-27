@@ -1,11 +1,12 @@
 import { z } from "zod";
 import { backdrop } from "../art.ts";
-import { mix } from "../color.ts";
-import { chartFrame, sameSize, writer } from "../data.ts";
+import { contrast, mix } from "../color.ts";
+import { chartFrame, commonSize, sameSize, writer } from "../data.ts";
 import { fillBox } from "../shapes.ts";
 import { type Box, type Stage, split } from "../stage.ts";
 import { cue, figure, readingMs, template, words } from "../template.ts";
 import { layout, type TextOptions, text } from "../text.ts";
+import { isJoinedScript } from "../type.ts";
 
 const Content = z.strictObject({
   title: words(60).describe("the finding, as a sentence"),
@@ -66,6 +67,13 @@ export const bars = template({
   },
 });
 
+/** For bars that step back: as pale as a figure inside can still be read on. */
+function paleFill(s: Stage): string {
+  const { muted, bg } = s.colors;
+  const fills = [0.3, 0.2, 0.1].map((amount) => mix(muted, bg, amount));
+  return fills.find((fill) => contrast(s.textOn(fill), fill) >= 4.5) ?? muted;
+}
+
 function look(s: Stage, c: Content, i: number) {
   const count = c.bars.length;
   // The name and an empty track hold the place, so the bar itself can wait for its word.
@@ -81,7 +89,7 @@ function look(s: Stage, c: Content, i: number) {
     flare,
     // The bar and its figure grow as one, so neither ever says something else than the other.
     grown: s.count(at),
-    fill: lead ? colors.accent : mix(colors.muted, colors.bg, 0.3),
+    fill: lead ? colors.accent : paleFill(s),
     name: mix(colors.muted, colors.ink, s.grow(at - 60, 300)),
     figure: flare ? mix(colors.ink, colors.accentText, flare) : colors.ink,
   };
@@ -128,7 +136,7 @@ function columns(s: Stage, c: Content, room: Box, write: (n: number) => string, 
     valign: "bottom",
     on: colors.surface,
   };
-  const nameSize = sameSize(
+  const nameSize = commonSize(
     s,
     c.bars.map((bar, i) => [bar.label, nameBox(cells[i]!)]),
     names,
@@ -141,7 +149,7 @@ function columns(s: Stage, c: Content, room: Box, write: (n: number) => string, 
       write(bar.value),
       {
         ...room,
-        w: count > 5 ? cells[0]!.w + 14 * u : (width * 0.94) / (1 + FLARE),
+        w: (width * (count > 5 ? 1 : 0.94)) / (1 + FLARE),
         h: tallest * 0.36,
       },
     ]),
@@ -206,18 +214,21 @@ function rows(s: Stage, c: Content, room: Box, write: (n: number) => string, mos
     min: 24,
     maxLines: wide ? 2 : 1,
     valign: "middle",
+    align: s.rtl ? "right" : "left",
+    keepAlign: true,
     weight: 600,
   };
   // Beside the bar in a wide frame, above it in a narrow one.
   const above = wide ? 0 : Math.min((few ? 104 : 48) * u, lane * 0.42);
+  // The bar below would cover the dots under some Arabic letters.
+  const dots = c.bars.some((bar) => isJoinedScript(bar.label)) ? above * 0.12 : 0;
   const nameBox = (y: number) =>
-    wide ? { ...room, y, w: room.w * 0.28, h: lane } : { ...room, y, h: above };
-  const nameSize = sameSize(
+    wide ? { ...room, y, w: room.w * 0.28, h: lane } : { ...room, y, h: above - dots };
+  names.max = commonSize(
     s,
     c.bars.map((bar) => [bar.label, nameBox(0)]),
     names,
   );
-  names.max = nameSize;
   const beside = wide
     ? Math.max(...c.bars.map((bar) => layout(s, bar.label, nameBox(0), names).box.w)) + 40 * u
     : 0;
@@ -230,6 +241,7 @@ function rows(s: Stage, c: Content, room: Box, write: (n: number) => string, mos
     maxLines: 1,
     valign: "middle",
     align: s.rtl ? "right" : "left",
+    keepAlign: true,
     on: colors.surface,
   };
   const figureBox = { ...track, w: track.w * 0.5, h: thick * 0.8 };

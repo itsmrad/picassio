@@ -1,12 +1,13 @@
 import { z } from "zod";
 import { backdrop, leave } from "../art.ts";
 import { mix } from "../color.ts";
-import { sameSize } from "../data.ts";
+import { commonSize, sameSize } from "../data.ts";
 import { badge, Icon } from "../icons.ts";
 import { fillBox, panel } from "../shapes.ts";
 import { type Box, inset, type Stage, split } from "../stage.ts";
 import { cue, readingMs, template, words } from "../template.ts";
 import { layout, type TextOptions, text } from "../text.ts";
+import { isJoinedScript } from "../type.ts";
 
 const Side = z.strictObject({ name: words(20), icon: Icon.optional() });
 const Content = z.strictObject({
@@ -133,12 +134,10 @@ function answerLook(s: Stage, c: Content, max: number, boxOf: (k: number, i: num
   const answers = c.rows.flatMap(({ left, right }, i): [string, Box][] =>
     [left, right].map((value, k) => [value, boxOf(k, i)]),
   );
-  const look = (maxLines: number) => {
-    const options = { ...VALUE, max, maxLines };
-    return { ...options, max: sameSize(s, answers, options) };
-  };
-  const single = look(1);
-  return single.max >= 60 ? single : look(2);
+  const sizeOn = (maxLines: number) => commonSize(s, answers, { ...VALUE, max, maxLines });
+  const single = sizeOn(1);
+  // At this size only an answer much longer than the others needs its second line.
+  return { ...VALUE, maxLines: 2, max: single >= 60 ? single : sizeOn(2) };
 }
 
 function clash(s: Stage, c: Content) {
@@ -277,12 +276,16 @@ function table(s: Stage, c: Content) {
     min: 30,
     maxLines: wide ? 2 : 1,
     valign: "middle",
+    align: s.rtl ? "right" : "left",
+    keepAlign: true,
     weight: 600,
   };
   // Beside the answers in a wide frame, above them in a narrow one.
   const above = wide ? 0 : Math.min(74 * u, rows[0]!.h * 0.36);
-  const nameBox = (row: Box) => (wide ? { ...row, w: safe.w * 0.27 } : { ...row, h: above });
-  names.max = sameSize(
+  // The tile below would cover the dots under some Arabic letters.
+  const dots = c.rows.some((row) => isJoinedScript(row.label)) ? above * 0.12 : 0;
+  const nameBox = (row: Box) => (wide ? { ...row, w: safe.w * 0.27 } : { ...row, h: above - dots });
+  names.max = commonSize(
     s,
     c.rows.map(({ label }, i) => [label, nameBox(rows[i]!)]),
     names,

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { SAMPLES } from "../scripts/samples.ts";
+import { contrast } from "../src/color.ts";
 import {
   describeTemplates,
   drawGraphic,
@@ -266,6 +267,90 @@ describe("a comparison that says nothing", () => {
   test("is noticed when its one row has no figure", () => {
     expect(judged([{ label: "Speed", left: "Slow", right: "Fast" }])).toMatch(/one row without/);
   });
+});
+
+describe("names beside and above their bars", () => {
+  const barsOf = (title: string, labels: string[]) => ({
+    title,
+    bars: labels.map((label, i) => ({ label, value: 130 - i * 45 })),
+  });
+  const tableOf = (left: string, right: string, labels: string[]) => ({
+    left: { name: left },
+    right: { name: right },
+    rows: labels.map((label) => ({ label, left: "14", right: "182" })),
+  });
+  const years = ["2019", "2022", "iPhone"];
+  const cities = ["القاهرة", "دبي", "الرياض"];
+
+  test.each([
+    ["bars", "rows", barsOf("المبيعات في ثلاث سنوات", years), years, "right"],
+    ["bars", "rows", barsOf("Three cities grow very fast", cities), cities, "left"],
+    ["compare", "table", tableOf("القطار السريع", "الطائرة", years), years, "right"],
+    ["compare", "table", tableOf("The night train", "A short flight", cities), cities, "left"],
+  ])(
+    "%s/%s: they start where the frame does, in any script %#",
+    (id, variant, content, names, side) => {
+      for (const [width, height] of SHAPES) {
+        const spec: GraphicSpec = { template: id, variant, theme: "signal", content };
+        const at = { localMs: 5900, durationMs: 6000, width, height };
+        const texts = textsIn(context(width, height).ctx, spec, at);
+        const margin = width * (width > height ? 0.055 : width < height ? 0.085 : 0.07);
+        for (const name of names) {
+          const { ink } = texts.find((r) => r.text === name)!;
+          const gap = side === "left" ? ink.x - margin : width - margin - ink.x - ink.w;
+          expect(Math.abs(gap), `${name} in ${width}x${height}`).toBeLessThan(width * 0.03);
+        }
+      }
+    },
+  );
+});
+
+test("figures inside bars that step back can be read in every look", () => {
+  const values = [70, 95, 132, 50, 120, 110];
+  const bars = values.map((value) => ({ label: `No ${value}`, value, highlight: value === 132 }));
+  for (const theme of themes)
+    for (const ground of ["base", "alt", "accent", "none"] as const)
+      for (const variant of ["columns", "rows"]) {
+        const spec = { template: "bars", variant, theme, ground, content: { title: "Six", bars } };
+        const at = { localMs: 5900, durationMs: 6000, width: 480, height: 270, captions: true };
+        for (const { text, color, on } of textsIn(context(480, 270).ctx, spec, at))
+          expect(contrast(color, on), `${theme} ${ground} ${variant}: ${text}`).toBeGreaterThan(
+            4.49,
+          );
+      }
+});
+
+test("one long text gets small alone", () => {
+  const rows = [
+    { label: "Time", left: "11 hours", right: "6 hours" },
+    { label: "Carbon", left: "14 kg", right: "182 kg" },
+    { label: "Sleep", left: "A real bed with sheets", right: "None" },
+  ];
+  const content = { left: { name: "Train" }, right: { name: "Plane" }, rows };
+  const at = { localMs: 5900, durationMs: 6000, width: 480, height: 270 };
+  for (const variant of ["table", "clash"]) {
+    const spec = { template: "compare", variant, theme: "signal", content };
+    const texts = textsIn(context(480, 270).ctx, spec, at);
+    const sizeOf = (text: string) => texts.find((r) => r.text === text)!.size;
+    expect(sizeOf("11 hours")).toBeCloseTo(sizeOf("None"));
+    expect(sizeOf("11 hours")).toBeGreaterThan(sizeOf("A real bed with sheets") * 1.3);
+  }
+});
+
+test("a long figure stays inside its column", () => {
+  const bars = Array.from("ABCDEFGH", (label, i) => ({ label, value: 1_000_000 - i * 50_000 }));
+  const spec = {
+    template: "bars",
+    variant: "columns",
+    theme: "signal",
+    content: { title: "Eight", bars },
+  };
+  const at = { localMs: 5900, durationMs: 6000, width: 1920, height: 1080 };
+  const texts = textsIn(context(1920, 1080).ctx, spec, at);
+  // Eight columns with 18 px between them.
+  const column = (1920 * 0.89 - 18 * 7) / 8;
+  for (const { ink } of texts.filter((r) => r.text.includes(",")))
+    expect(ink.w).toBeLessThan(column);
 });
 
 describe("while an item waits for its word", () => {
