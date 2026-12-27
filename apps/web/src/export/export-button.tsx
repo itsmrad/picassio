@@ -17,11 +17,16 @@ export function ExportButton() {
     <>
       {running.length > 0 && (
         <Button look="quiet" onClick={() => setOpen(true)}>
-          Exporting {Math.round(share * 100)}%
-          <Progress value={share} label="Export" className="w-16" />
+          <span className="max-md:sr-only">Exporting</span> {Math.round(share * 100)}%
+          <Progress value={share} label="Export" className="w-16 max-md:w-8" />
         </Button>
       )}
-      <Button look="primary" onClick={() => setOpen(true)}>
+      <Button
+        look="primary"
+        // On a phone there is room for one. Both open the same dialog.
+        className={running.length > 0 ? "max-md:hidden" : undefined}
+        onClick={() => setOpen(true)}
+      >
         Export
       </Button>
       {open && <ExportDialog onClose={() => setOpen(false)} />}

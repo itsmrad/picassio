@@ -41,7 +41,15 @@ test("a video is exported, survives a reload, and can be downloaded and shared",
   const item = dialog.getByRole("listitem").filter({ hasText: "MP4 video, 720p, 0:01 to 0:03" });
   await expect(item).toBeVisible();
 
+  // On a phone everything stays in one row, also during an export.
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.reload();
+  await expect(page.getByRole("button", { name: /^Export/ })).toHaveCount(1);
+  const name = page.getByLabel("Project name");
+  await name.fill("The road that carried paper west");
+  expect((await page.locator("header").boundingBox())!.height).toBe(44);
+  await name.press("Escape");
+  await page.setViewportSize({ width: 1280, height: 720 });
   await open();
   const [file] = await Promise.all([
     page.waitForEvent("download", { timeout: 90_000 }),
