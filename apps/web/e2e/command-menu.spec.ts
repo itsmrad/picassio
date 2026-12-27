@@ -218,7 +218,7 @@ for (const theme of ["dark", "light"]) {
   });
 }
 
-type Styled = { name: string; args: { elementCount?: number } };
+type Traced = { name: string; ts: number; args: { elementCount?: number } };
 test("opens with little work with 1,000 clips and 500 media", async ({ page, project }) => {
   const clips = Array.from({ length: 1000 }, (_, i) => title(`c${i}`, i * 1000));
   for (let i = 0; i < clips.length; i += 200) {
@@ -246,17 +246,30 @@ test("opens with little work with 1,000 clips and 500 media", async ({ page, pro
   // Not the time, which depends on what else the computer does, but the work: how many elements the
   // browser styles again. The library's cards out of sight, and most rows, must not be among them.
   const devtools = await page.context().newCDPSession(page);
-  let styled = 0;
+  const events: Traced[] = [];
   devtools.on("Tracing.dataCollected", ({ value }) => {
-    for (const { name, args } of value as unknown as Styled[])
-      if (name === "UpdateLayoutTree") styled += args.elementCount ?? 0;
+    events.push(...(value as unknown as Traced[]));
   });
-  await devtools.send("Tracing.start", { categories: "devtools.timeline" });
-  await page.keyboard.press("ControlOrMeta+k");
-  await expect(field(page)).toBeFocused();
+  await devtools.send("Tracing.start", { categories: "devtools.timeline,blink.user_timing" });
+  // All in the page, between two marks: the test's own recorder styles the hidden cards as well.
+  await page.evaluate(async () => {
+    const mac = /Mac/.test(navigator.platform);
+    const key = { key: "k", code: "KeyK", ctrlKey: !mac, metaKey: mac, bubbles: true };
+    performance.mark("opening");
+    document.body.dispatchEvent(new KeyboardEvent("keydown", key));
+    while (!document.querySelector("[role=option]")) await new Promise((go) => setTimeout(go));
+    // Reading a size makes the browser finish the styles and the layout.
+    document.querySelector("[role=listbox]")!.getBoundingClientRect();
+    performance.mark("opened");
+  });
   const traced = new Promise((done) => devtools.once("Tracing.tracingComplete", done));
   await devtools.send("Tracing.end");
   await traced;
+  const at = (mark: string) => events.find((e) => e.name === mark)!.ts;
+  const [from, to] = [at("opening"), at("opened")];
+  const styled = events
+    .filter((e) => e.name === "UpdateLayoutTree" && e.ts > from && e.ts < to)
+    .reduce((sum, e) => sum + (e.args.elementCount ?? 0), 0);
   expect(styled).toBeGreaterThan(0);
   expect(styled).toBeLessThan(4000);
   expect(await page.getByRole("option").count()).toBeLessThan(100);
