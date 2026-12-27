@@ -1,4 +1,5 @@
-export { ease } from "./animate.ts";
+export { animated, ease } from "./animate.ts";
+export { captionStyleOf } from "./captions.ts";
 export { contrast, luminance, mixColors, textOn, withAlpha } from "./color.ts";
 export {
   cssFont,

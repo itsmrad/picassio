@@ -1,6 +1,7 @@
 import { Tabs as Radix } from "radix-ui";
 import type { ReactNode } from "react";
 import { cx } from "./cx.ts";
+import { useActions } from "./shortcuts.ts";
 
 interface Props<T extends string> {
   value: T;
@@ -9,10 +10,24 @@ interface Props<T extends string> {
   /** Names the group for screen readers. */
   label: string;
   className?: string;
+  /** Lets Ctrl+K open each tab. Runs after one was opened that way. */
+  onFound?(): void;
 }
 
 /** Fills its parent. Each tab's content scrolls by itself. */
-export function Tabs<T extends string>({ value, onChange, tabs, label, className }: Props<T>) {
+export function Tabs<T extends string>(props: Props<T>) {
+  const { value, onChange, tabs, label, className, onFound } = props;
+  useActions(
+    tabs.map((tab) => ({
+      label: `Open panel: ${tab.label}`,
+      group: "Panels",
+      run: () => {
+        onChange(tab.value);
+        onFound?.();
+      },
+    })),
+    !!onFound,
+  );
   return (
     <Radix.Root
       value={value}

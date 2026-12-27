@@ -10,6 +10,7 @@ import {
   Track,
   type TrackRole,
 } from "@picassio/core";
+import { reach } from "./clip-edits.ts";
 
 const PICTURE_MS = 4000;
 /** Sounds up to this long are usually effects; longer ones are music. */
@@ -50,7 +51,7 @@ export function placeAsset(
   const clipId = newId("clip");
   const durationMs = Math.max(1, asset.durationMs ?? PICTURE_MS);
   const base = { id: clipId, name: withoutEnding(asset.name), assetId: asset.id, durationMs };
-  const add = (startMs: number, ripple: "none" | "all") => {
+  const add = (startMs: number, ripple: "none" | "track" | "all") => {
     const clip = { ...base, type: asset.kind, startMs } as ClipInput;
     ops.push({ type: "clip.add", trackId: track.id, clip, ripple });
   };
@@ -61,7 +62,7 @@ export function placeAsset(
     const end = track.clips.length ? clipEnd(track.clips.at(-1)!) : 0;
     const cuts = [...track.clips.map((c) => c.startMs), end];
     const cut = cuts.reduce((a, b) => (Math.abs(b - atMs) < Math.abs(a - atMs) ? b : a));
-    add(cut, cut === end ? "none" : "all");
+    add(cut, cut === end ? "none" : reach(doc, track));
   }
   return { ops, clipId };
 }
