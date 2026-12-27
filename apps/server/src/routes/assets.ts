@@ -96,10 +96,12 @@ export const assetRoutes = ({ assets, projects, storage }: Services) =>
       requireScope("edit", { param: "id" }),
       valid(
         "json",
-        z.object({
-          name: z.string().trim().min(1).max(300).optional(),
-          tags: z.array(z.string().trim().min(1).max(40)).max(30).optional(),
-        }),
+        z
+          .object({
+            name: z.string().trim().min(1).max(300).optional(),
+            tags: z.array(z.string().trim().min(1).max(40)).max(30).optional(),
+          })
+          .refine((change) => change.name || change.tags, "Send a name or tags."),
       ),
       async (c) => {
         await assets.get(c.req.param("id"), c.get("userId"));
