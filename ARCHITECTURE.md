@@ -26,8 +26,9 @@ values before and after). Undo reverses effects field by field, so undoing an ag
 what you changed by hand afterwards. Commits with the same `groupId` are undone together. An agent
 passes the `baseRevision` it read; if you have since changed the same fields, its commit is refused.
 
-The browser applies operations at once and sends them. The server is the judge: if it refuses, the
-browser goes back to the server's document.
+The browser applies operations at once and sends them. Each edit has a `commitId`, so one sent again
+after a lost answer is saved once. The server is the judge: if it refuses, the browser goes back to
+the server's document.
 
 ## Drawing
 
@@ -35,6 +36,13 @@ browser goes back to the server's document.
 The browser calls it for the preview and the worker calls it for the export, so both show the same
 picture. It must depend only on its arguments: no clock, no random numbers, no network.
 `clipGain(doc, clip, timeMs)` does the same for sound.
+
+## Sound library
+
+`apps/server/library` holds music and effects that need no key, listed in `SOUNDS` in
+`packages/core`. `services.assets.addSound(ownerId, soundId, projectId)` makes one a ready asset
+that takes no storage. `soundClips(sound, lengthMs)` gives the clips that repeat it for as long as
+the video needs.
 
 ## Jobs
 

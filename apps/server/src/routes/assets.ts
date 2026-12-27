@@ -94,10 +94,12 @@ export const assetRoutes = ({ assets, projects, storage }: Services) =>
       requireScope("edit", { param: "id" }),
       valid(
         "json",
-        z.object({
-          name: z.string().trim().min(1).max(300).optional(),
-          tags: z.array(z.string().trim().min(1).max(40)).max(30).optional(),
-        }),
+        z
+          .object({
+            name: z.string().trim().min(1).max(300).optional(),
+            tags: z.array(z.string().trim().min(1).max(40)).max(30).optional(),
+          })
+          .refine((change) => change.name || change.tags, "Send a name or tags."),
       ),
       async (c) => {
         await assets.get(c.req.param("id"), c.get("userId"));
@@ -126,7 +128,8 @@ export const assetRoutes = ({ assets, projects, storage }: Services) =>
       const size = await storage.size(key);
       if (size === null) throw notFound("File");
 
-      const derived = name === "original" ? asset.mime : DERIVED_TYPES[name];
+      const derived =
+        name === "original" || key === asset.files.original ? asset.mime : DERIVED_TYPES[name];
       const type = derived ?? (asset.kind === "video" ? "video/mp4" : "audio/mp4");
       const headers: Record<string, string> = {
         "content-type": type,

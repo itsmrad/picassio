@@ -1,8 +1,9 @@
 import { constants, createReadStream, createWriteStream } from "node:fs";
 import { access, mkdir, rename, rm, stat } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
-import { Readable } from "node:stream";
+import { PassThrough, type Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import { fileURLToPath } from "node:url";
 import {
   DeleteObjectsCommand,
   GetObjectCommand,
@@ -133,18 +134,20 @@ export class S3Storage implements Storage {
   }
 
   read(key: string, range?: { start: number; end: number }) {
-    const client = this.client;
     const command = new GetObjectCommand({
       Bucket: this.bucket,
       Key: key,
       ...(range && { Range: `bytes=${range.start}-${range.end}` }),
     });
-    return Readable.from(
-      (async function* () {
-        const object = await client.send(command);
-        yield* object.Body as Readable;
-      })(),
-    );
+    // A reader that leaves early must free the connection at once, even while the store is silent.
+    const stop = new AbortController();
+    const out = new PassThrough();
+    out.once("close", () => stop.abort());
+    this.client
+      .send(command, { abortSignal: stop.signal })
+      .then((object) => pipeline(object.Body as Readable, out))
+      .catch((error) => out.destroy(error));
+    return out;
   }
 
   check() {
@@ -164,10 +167,35 @@ export class S3Storage implements Storage {
   }
 }
 
+const LIBRARY = "library/";
+
+/**
+ * Adds the sounds that come with the server. Their keys start with `library/`, every account shares
+ * them, and nothing can change or delete them.
+ */
+function withLibrary(storage: Storage): Storage {
+  const library = new DiskStorage(fileURLToPath(new URL("..", import.meta.url)));
+  const from = (key: string) => (key.startsWith(LIBRARY) ? library : storage);
+  return {
+    async putFile(key, path, mime) {
+      if (key.startsWith(LIBRARY)) throw new Error("The sound library cannot be changed.");
+      await storage.putFile(key, path, mime);
+    },
+    getFile: (key, path, signal) => from(key).getFile(key, path, signal),
+    signedUrl: (key, options) => from(key).signedUrl(key, options),
+    size: (key) => from(key).size(key),
+    read: (key, range) => from(key).read(key, range),
+    check: () => storage.check(),
+    remove: (keys) => storage.remove(keys.filter((key) => !key.startsWith(LIBRARY))),
+  };
+}
+
 export function openStorage(config: { S3_BUCKET?: string; DATA_DIR: string }): Storage {
-  return config.S3_BUCKET
-    ? new S3Storage(config.S3_BUCKET)
-    : new DiskStorage(join(config.DATA_DIR, "files"));
+  return withLibrary(
+    config.S3_BUCKET
+      ? new S3Storage(config.S3_BUCKET)
+      : new DiskStorage(join(config.DATA_DIR, "files")),
+  );
 }
 
 /** A download header that survives any file name. */

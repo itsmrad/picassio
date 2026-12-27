@@ -1,9 +1,10 @@
+import { createHash } from "node:crypto";
 import { createWriteStream } from "node:fs";
-import { mkdir, rm, stat } from "node:fs/promises";
+import { mkdir, open, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { type AssetKind, type AssetRef, newId } from "@picassio/core";
+import { type AssetKind, type AssetRef, findSound, newId, type Sound } from "@picassio/core";
 import { and, desc, eq, ilike, inArray, isNull, lt, ne, not, sql } from "drizzle-orm";
 import { type Database, type Db, lockOwner, type Tx } from "../db/client.ts";
 import { olderThan, PAGE } from "../db/page.ts";
@@ -41,6 +42,15 @@ const TYPES: Record<string, AssetKind> = {
 };
 export const ACCEPTED_TYPES = Object.keys(TYPES);
 export const MAX_PART_BYTES = 16 * 1024 * 1024;
+const ABANDONED_MS = 3 * 24 * 3600_000;
+
+export const SOUND_MIME = "audio/webm";
+/** Where the storage keeps a sound of the library. */
+export const soundFiles = ({ id }: Sound) => ({
+  original: `library/${id}.webm`,
+  proxy: `library/${id}.webm`,
+  peaks: `library/${id}.peaks`,
+});
 
 export class Assets {
   private readonly database: Database;
@@ -179,6 +189,29 @@ export class Assets {
     return asset!;
   }
 
+  /**
+   * Gives a project a sound from the library, ready to use. It takes none of the owner's storage,
+   * and asking again returns the same asset.
+   */
+  async addSound(ownerId: string, soundId: string, projectId: string | null = null) {
+    const sound = findSound(soundId);
+    if (!sound) throw notFound("Sound");
+    const { name, group, durationMs } = sound;
+    const key = createHash("sha256").update(`${ownerId}/${projectId}/${soundId}`).digest("hex");
+    const [asset] = await this.db
+      .insert(assets)
+      .values({
+        ...{ id: `ast_${key.slice(0, 24)}`, ownerId, projectId, name, durationMs },
+        ...{ kind: "audio", status: "ready", source: "stock", mime: SOUND_MIME, hasAudio: true },
+        files: soundFiles(sound),
+        tags: [group],
+      })
+      .onConflictDoUpdate({ target: assets.id, set: { deletedAt: null } })
+      .returning();
+    await this.announce(asset!);
+    return asset!;
+  }
+
   // shortcut: parts pass through this server's disk, so the API and the media worker must share it.
   // Switch to presigned multipart uploads when they run on different machines.
   /** Bytes received so far. An interrupted upload continues from here. */
@@ -195,6 +228,9 @@ export class Assets {
       throw new AppError(409, "not_uploading", "This upload has already finished.");
     const have = await this.received(asset);
     if (offset > have) throw new AppError(409, "gap", `Expected offset ${have}.`);
+    const path = this.uploadPath(asset.id);
+    // Never emptied, because a repeated first part may arrive while later ones are being written.
+    await (await open(path, "a")).close();
     let room = asset.sizeBytes - offset;
     await pipeline(
       body,
@@ -206,7 +242,7 @@ export class Assets {
           yield chunk;
         }
       },
-      createWriteStream(this.uploadPath(asset.id), { flags: have ? "r+" : "w", start: offset }),
+      createWriteStream(path, { flags: "r+", start: offset }),
     );
     return this.received(asset);
   }
@@ -218,31 +254,63 @@ export class Assets {
       throw new AppError(409, "incomplete", `Received ${have} of ${asset.sizeBytes} bytes.`);
     }
     // The style job reads references straight from the upload; they need no previews.
-    if (asset.source === "reference") return this.update(asset.id, { status: "ready" });
-    return this.ingest(asset, this.uploadPath(asset.id));
+    const reference = asset.source === "reference";
+    // Only one of two requests at once may start the work.
+    const started = await this.db.transaction(async (tx) => {
+      const [mine] = await tx
+        .update(assets)
+        .set({ status: reference ? "ready" : "processing" })
+        .where(
+          and(eq(assets.id, asset.id), eq(assets.status, "uploading"), isNull(assets.deletedAt)),
+        )
+        .returning();
+      return reference || !mine ? mine : this.ingest(mine, this.uploadPath(asset.id), tx);
+    });
+    return started ?? this.get(asset.id, asset.ownerId);
   }
 
-  /** Hands a local file to the media worker, which stores it and makes previews. */
-  async ingest(asset: Asset, path: string): Promise<Asset> {
-    const processing = await this.update(asset.id, { status: "processing", error: null });
-    await this.jobs.enqueue({
-      type: "asset.ingest",
-      ownerId: asset.ownerId,
-      projectId: asset.projectId,
-      payload: { assetId: asset.id, path },
-      priority: 10,
-    });
+  /** Uploads nobody finished, and the disk space they hold. */
+  async removeAbandoned() {
+    // In one step, because an upload can be finished at this very moment.
+    const old = await this.db
+      .delete(assets)
+      .where(
+        and(
+          eq(assets.status, "uploading"),
+          lt(assets.createdAt, new Date(Date.now() - ABANDONED_MS)),
+        ),
+      )
+      .returning();
+    for (const asset of old) {
+      await rm(this.uploadPath(asset.id), { force: true });
+      await this.announce({ ...asset, deletedAt: new Date() });
+    }
+  }
+
+  /**
+   * Hands a local file to the media worker, which stores it and makes previews. In one transaction,
+   * because an asset that is "processing" without a job would stay so for ever.
+   */
+  async ingest(asset: Asset, path: string, tx?: Tx): Promise<Asset> {
+    if (!tx) return this.db.transaction((tx) => this.ingest(asset, path, tx));
+    const processing = await this.update(asset.id, { status: "processing", error: null }, tx);
+    await this.jobs.enqueue(
+      {
+        type: "asset.ingest",
+        ownerId: asset.ownerId,
+        projectId: asset.projectId,
+        payload: { assetId: asset.id, path },
+        priority: 10,
+      },
+      tx,
+    );
     return processing;
   }
 
-  async update(assetId: string, change: Partial<Asset>): Promise<Asset> {
-    const [asset] = await this.db
-      .update(assets)
-      .set(change)
-      .where(eq(assets.id, assetId))
-      .returning();
+  async update(assetId: string, change: Partial<Asset>, db: Db | Tx = this.db): Promise<Asset> {
+    const [asset] = await db.update(assets).set(change).where(eq(assets.id, assetId)).returning();
     if (!asset) throw notFound("Asset");
-    await this.announce(asset);
+    await this.announce(asset, db);
     return asset;
   }
 

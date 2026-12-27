@@ -112,6 +112,18 @@ const Job = z.strictObject({
   createdAt: date,
   finishedAt: date.nullable(),
 });
+const Sound = z.strictObject({
+  id: z.string(),
+  kind: z.enum(["music", "effect"]),
+  name: z.string(),
+  group: z.string().describe("The mood of music, or what sort of effect it is."),
+  tempo: z.number().nullable().describe("Beats per minute."),
+  durationMs: z.int(),
+  loop: z
+    .strictObject({ startMs: z.int(), endMs: z.int() })
+    .nullable()
+    .describe("Playing on from endMs at startMs cannot be heard as a cut."),
+});
 const data = z.record(z.string(), z.unknown());
 const RunSummary = z.strictObject({
   id: z.string(),
@@ -269,7 +281,7 @@ export const NOTES: Record<string, Note> = {
   "POST /projects/:id/commits": {
     title: "Edit a project",
     about:
-      "Applies all operations, or none. Send the revision you read as baseRevision to be refused with 409 when a person has changed the same thing since.",
+      "Applies all operations, or none. Send the revision you read as baseRevision to be refused with 409 when a person has changed the same thing since. Send a commitId of your own, and the same one again if no answer came: the edit is then saved once.",
     answer: Commit,
   },
   "GET /projects/:id/changes": {
@@ -278,7 +290,8 @@ export const NOTES: Record<string, Note> = {
   },
   "POST /projects/:id/undo": {
     title: "Undo",
-    about: "Reverses the last edit, or the group of edits you name.",
+    about:
+      "Reverses the last edit, or the group of edits you name. Answers 409 undo_blocked when later edits are in the way. Send skip to pass over those.",
     answer: Commit,
   },
   "POST /projects/:id/redo": { title: "Redo", answer: Commit },
@@ -326,6 +339,17 @@ export const NOTES: Record<string, Note> = {
     title: "Read a file made from the media",
     about: "file is original, proxy, thumb, strip, or peaks.",
     answers: "file",
+  },
+  "GET /sounds": {
+    title: "List music and effects",
+    about: "They come with Picassio, and you may use them in any video.",
+    answer: z.array(Sound),
+  },
+  "GET /sounds/:id/file": { title: "Listen to a sound", answers: "file" },
+  "POST /sounds/:id": {
+    title: "Add a sound to your media",
+    about: "It is ready at once. Asking again answers with the same media.",
+    answer: Asset,
   },
   "GET /jobs/:id": { title: "Read a job", about: "Slow work is a job.", answer: Job },
   "POST /jobs/:id/cancel": { title: "Cancel a job", answer: Job },

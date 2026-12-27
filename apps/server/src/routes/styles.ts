@@ -2,11 +2,10 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { requireScope } from "../access/scope.ts";
 import type { Services } from "../services.ts";
-import { shownJob } from "../shown.ts";
+import { shownExample, shownJob, shownStyle } from "../shown.ts";
 import { PARTS } from "../style/apply.ts";
 import { FIELD_KEYS, FIELDS } from "../style/fields.ts";
 import { PRESETS } from "../style/presets.ts";
-import { type Example, effective, type Style } from "../style/service.ts";
 import type { AppEnv } from "./context.ts";
 import { valid } from "./valid.ts";
 
@@ -16,14 +15,6 @@ const Name = z.string().trim().min(1).max(120);
 const FIELD_LIST = FIELD_KEYS.map((key) => {
   const { $schema, ...accepts } = z.toJSONSchema(FIELDS[key].schema);
   return { key, label: FIELDS[key].label, accepts };
-});
-
-const showStyle = ({ ownerId, ...style }: Style) => ({ ...style, values: effective(style) });
-/** The analysis has pictures in it, so it is read one at a time. */
-const showExample = ({ analysis, ownerId, fileHash, ...example }: Example) => ({
-  ...example,
-  durationMs: analysis?.durationMs ?? null,
-  notes: analysis?.notes ?? [],
 });
 
 const PresetId = z.enum(PRESETS.map((p) => p.id));
@@ -39,14 +30,14 @@ export const styleRoutes = ({ styles, styleUse }: Services) =>
       valid("json", z.object({ name: Name, preset: PresetId.optional() })),
       async (c) => {
         const { name, preset } = c.req.valid("json");
-        return c.json(showStyle(await styles.create(c.get("userId"), name, preset)), 201);
+        return c.json(shownStyle(await styles.create(c.get("userId"), name, preset)), 201);
       },
     )
     .get("/:id", requireScope("read"), async (c) => {
       const [id, userId] = [c.req.param("id"), c.get("userId")];
       const style = await styles.get(id, userId);
       const examples = await styles.examples(id, userId);
-      return c.json({ ...showStyle(style), examples: examples.map(showExample) });
+      return c.json({ ...shownStyle(style), examples: examples.map(shownExample) });
     })
     .patch(
       "/:id",
@@ -65,7 +56,7 @@ export const styleRoutes = ({ styles, styleUse }: Services) =>
         const { release, ...change } = c.req.valid("json");
         const [id, userId] = [c.req.param("id"), c.get("userId")];
         if (release?.length) await styles.release(id, userId, release);
-        return c.json(showStyle(await styles.update(id, userId, change)));
+        return c.json(shownStyle(await styles.update(id, userId, change)));
       },
     )
     .delete("/:id", requireScope("edit"), async (c) => {
@@ -121,13 +112,13 @@ export const styleRoutes = ({ styles, styleUse }: Services) =>
       async (c) => {
         const input = c.req.valid("json");
         const example = await styles.addExample(c.req.param("id"), c.get("userId"), input);
-        return c.json(showExample(example), 202);
+        return c.json(shownExample(example), 202);
       },
     )
     .get("/:id/examples/:exampleId", requireScope("read"), async (c) => {
       const { id, exampleId } = c.req.param();
       const example = await styles.example(id, exampleId, c.get("userId"));
-      return c.json({ ...showExample(example), analysis: example.analysis });
+      return c.json({ ...shownExample(example), analysis: example.analysis });
     })
     .delete("/:id/examples/:exampleId", requireScope("edit"), async (c) => {
       const { id, exampleId } = c.req.param();

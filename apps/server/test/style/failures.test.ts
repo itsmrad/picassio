@@ -100,6 +100,14 @@ test("a linked video that does not fit in the storage limit is not kept", async 
   }
 }, 60_000);
 
+test("a video that could not be queued is not left waiting", async () => {
+  const style = await newStyle();
+  const enqueue = vi.spyOn(server.services.jobs, "enqueue").mockRejectedValueOnce(new Error("no"));
+  expect((await add(style, { url: "https://youtu.be/dQw4w9WgXcQ" })).status).toBe(500);
+  expect((await ann("GET", `/api/styles/${style}`)).body.examples).toEqual([]);
+  enqueue.mockRestore();
+});
+
 test("a failed look is tried again when the video is added again", async () => {
   vi.mocked(readLook).mockRejectedValueOnce(new Error("no answer"));
   const [first, second] = [await newStyle(), await newStyle()];

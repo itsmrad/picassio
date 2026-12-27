@@ -75,10 +75,11 @@ async function realFootage(size: { width: number; height: number }): Promise<Foo
   ]);
   const doc = emptyProject({ ...size, fps: 30 });
   for (const [id, path] of files) {
-    const { video, durationMs } = await ffmpeg.probe(path);
+    const { video, audio, durationMs } = await ffmpeg.probe(path);
     const { width, height } = video!;
-    const kind = id === "song" ? "audio" : "video";
-    doc.assets[id] = { id, kind, name: id, durationMs: durationMs!, hasAudio: true, width, height };
+    const kind = id === "song" ? ("audio" as const) : ("video" as const);
+    const about = { kind, name: id, durationMs: durationMs!, hasAudio: !!audio, width, height };
+    doc.assets[id] = { id, ...about };
   }
   const talkMs = 40_000;
   const clip = (
