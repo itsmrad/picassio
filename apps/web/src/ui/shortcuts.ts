@@ -25,7 +25,8 @@ export interface Action {
 
 type Ref<T> = { readonly current: T };
 const active = new Set<Ref<Action[]>>();
-const finders = new Set<Ref<() => Action[]>>();
+type Find = () => Action[] | undefined;
+const finders = new Set<Ref<Find>>();
 /** `version` changes when a finder has something new. */
 export const useCommandMenu = create(() => ({ open: false, version: 0 }));
 
@@ -70,9 +71,9 @@ export function useActions(actions: Action[], enabled = true) {
 
 /**
  * Things to find in Ctrl+K by name, such as media. Built when the menu opens, and again when one of
- * `changes` is another value than before.
+ * `changes` is another value than before. `find` returns undefined while they are still loading.
  */
-export function useFinder(find: () => Action[], ...changes: unknown[]) {
+export function useFinder(find: Find, ...changes: unknown[]) {
   const latest = useRef(find);
   latest.current = find;
   useEffect(() => {

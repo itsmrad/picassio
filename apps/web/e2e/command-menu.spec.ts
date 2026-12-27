@@ -118,6 +118,50 @@ test("opens panels, markers, and media with a Hindi name", async ({ page, projec
   await expect(page.getByRole("region", { name: "Side panel" })).toBeFocused();
 });
 
+test("holding the keys opens or closes it once", async ({ page, project }) => {
+  expect(project.id).toBeTruthy();
+  await ready(page);
+  await page.keyboard.down("ControlOrMeta");
+  for (const shown of [true, false]) {
+    for (let i = 0; i < 4; i++) {
+      await page.keyboard.down("k");
+      await expect(field(page)).toBeVisible({ visible: shown });
+    }
+    await page.keyboard.up("k");
+  }
+  await page.keyboard.up("ControlOrMeta");
+});
+
+test("uploads media whichever panel shows", async ({ page, project }) => {
+  expect(project.id).toBeTruthy();
+  await ready(page);
+  await page.getByRole("tab", { name: "Inspect" }).click();
+  await find(page, "upload media");
+  const chooser = page.waitForEvent("filechooser");
+  await page.keyboard.press("Enter");
+  expect((await chooser).isMultiple()).toBe(true);
+  await expect(page.getByRole("tab", { name: "Library" })).toHaveAttribute("aria-selected", "true");
+});
+
+test("says that projects are still loading", async ({ page, project }) => {
+  expect(project.id).toBeTruthy();
+  await ready(page);
+  let answer = () => {};
+  const held = new Promise<void>((go) => {
+    answer = go;
+  });
+  await page.route("**/api/projects", async (route) => {
+    await held;
+    await route.fulfill({ json: [{ id: "prj_other", name: "Holiday film" }] });
+  });
+  await find(page, "holiday");
+  await expect(page.getByText("Still loading.")).toBeVisible();
+  answer();
+  await expect(picked(page)).toContainText("Holiday film");
+  await field(page).fill("zzzzzz");
+  await expect(page.getByText("Nothing has this name.")).toBeVisible();
+});
+
 test("opens a project from the start page and from another project", async ({ page, project }) => {
   const { origin } = new URL(page.url());
   const response = await page.request.post("/api/projects", {
@@ -174,7 +218,7 @@ for (const theme of ["dark", "light"]) {
   });
 }
 
-test("opens in under 50 ms with 1,000 clips and 500 media", async ({ page, project }) => {
+test("opens with little work with 1,000 clips and 500 media", async ({ page, project }) => {
   const clips = Array.from({ length: 1000 }, (_, i) => title(`c${i}`, i * 1000));
   for (let i = 0; i < clips.length; i += 200) {
     await commit(page, project.id, clips.slice(i, i + 200));
@@ -198,26 +242,25 @@ test("opens in under 50 ms with 1,000 clips and 500 media", async ({ page, proje
   await page.getByRole("grid", { name: "Tracks" }).focus();
   await page.keyboard.press("ControlOrMeta+a");
 
-  const times: number[] = [];
-  for (let i = 0; i < 7; i++) {
-    times.push(
-      await page.evaluate(async () => {
-        const mac = /Mac/.test(navigator.platform);
-        const key = { key: "k", code: "KeyK", ctrlKey: !mac, metaKey: mac, bubbles: true };
-        const start = performance.now();
-        document.body.dispatchEvent(new KeyboardEvent("keydown", { ...key, cancelable: true }));
-        while (!document.querySelector("[role=option]")) await new Promise((go) => setTimeout(go));
-        // Reading a size makes the browser finish the styles and the layout.
-        document.querySelector("[role=listbox]")!.getBoundingClientRect();
-        return performance.now() - start;
-      }),
-    );
-    await page.keyboard.press("Escape");
-    await expect(field(page)).toBeHidden();
-  }
-  const middle = times.toSorted((a, b) => a - b)[3]!;
-  console.log(`The menu opened in ${times.map((t) => t.toFixed(1)).join(", ")} ms`);
-  expect(middle).toBeLessThan(50);
+  // Not the time, which depends on what else the computer does, but the work: how many elements the
+  // browser styles again. The library's cards out of sight, and most rows, must not be among them.
+  const devtools = await page.context().newCDPSession(page);
+  let styled = 0;
+  devtools.on("Tracing.dataCollected", ({ value }) => {
+    for (const { name, args } of value as { name: string; args: { elementCount?: number } }[])
+      if (name === "UpdateLayoutTree") styled += args.elementCount ?? 0;
+  });
+  await devtools.send("Tracing.start", { categories: "devtools.timeline" });
+  await page.keyboard.press("ControlOrMeta+k");
+  await expect(field(page)).toBeFocused();
+  const traced = new Promise((done) => devtools.once("Tracing.tracingComplete", done));
+  await devtools.send("Tracing.end");
+  await traced;
+  expect(styled).toBeGreaterThan(0);
+  expect(styled).toBeLessThan(4000);
+  expect(await page.getByRole("option").count()).toBeLessThan(100);
+  await page.keyboard.press("Escape");
+  await expect(field(page)).toBeHidden();
   await find(page, "holiday 499");
   await expect(picked(page)).toContainText("Holiday 499.png");
 });

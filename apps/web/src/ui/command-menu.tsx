@@ -23,7 +23,8 @@ export const findAction: Action = {
   group: "General",
   keys: [KEY],
   whileTyping: true,
-  run: () => useCommandMenu.setState({ open: true }),
+  // Holding the keys that just closed it must not open it again.
+  run: (event) => event.repeat || useCommandMenu.setState({ open: true }),
 };
 const ALWAYS = [findAction, ...themeActions];
 
@@ -79,8 +80,10 @@ function look() {
   const actions = listActions()
     .filter((action) => action !== findAction)
     .map(row);
-  const found = findActions().map((list) => list.map(row));
+  const lists = findActions();
+  const found = lists.map((list) => (list ?? []).map(row));
   return {
+    loading: lists.includes(undefined),
     // What sits in a menu inside a menu, such as each speed, is only found by typing.
     first: [
       ...actions.filter((row) => !row.action.short),
@@ -97,7 +100,7 @@ function Finder({ onChoose }: { onChoose(action: Action): void }) {
   const [picked, setPicked] = useState<string | null>(null);
   const list = useRef<HTMLDivElement>(null);
   // A new version means there is something new to find.
-  const { first, search } = useMemo(look, [version]);
+  const { first, search, loading } = useMemo(look, [version]);
   const searching = typed.trim() !== "";
   const rows = useMemo(
     () => (searching ? search(typed).slice(0, MOST) : first),
@@ -124,7 +127,7 @@ function Finder({ onChoose }: { onChoose(action: Action): void }) {
       const next = Math.abs(step) === 1 ? (to + rows.length) % rows.length : to;
       setPicked(rows[Math.max(0, Math.min(rows.length - 1, next))]!.id);
     } else if (event.key === "Enter") choose(current);
-    else if (matches(KEY, event.nativeEvent)) close();
+    else if (matches(KEY, event.nativeEvent)) event.repeat || close();
     else return;
     event.preventDefault();
   };
@@ -201,7 +204,9 @@ function Finder({ onChoose }: { onChoose(action: Action): void }) {
           className={rows.length ? "sr-only" : "absolute inset-x-4 top-4 text-text-2"}
         >
           {!rows.length
-            ? "Nothing has this name. Try another word."
+            ? loading
+              ? "Still loading. This takes a moment."
+              : "Nothing has this name. Try another word."
             : searching && `${rows.length} found`}
         </p>
       </div>

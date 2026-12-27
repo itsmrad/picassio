@@ -3,13 +3,13 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Upload as UploadIcon } from "lucide-react";
 import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import { playback } from "../editor/playback.ts";
-import { useEditor, useEditorStore } from "../editor/store.ts";
+import { type Editor, useEditor, useEditorStore } from "../editor/store.ts";
 import { listen } from "../lib/events.ts";
 import { Button } from "../ui/button.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
 import { Input } from "../ui/input.tsx";
 import { type Option, Select } from "../ui/select.tsx";
-import { useActions, useFinder } from "../ui/shortcuts.ts";
+import { useFinder } from "../ui/shortcuts.ts";
 import { AssetCard } from "./asset-card.tsx";
 import { type Asset, applyAssetEvent, refOf, useAssets } from "./assets.ts";
 import { placeAsset } from "./place.ts";
@@ -28,16 +28,23 @@ const KINDS: Option<Kind>[] = [
   { value: "audio", label: "Sound" },
 ];
 
+/** Adds files to the open project, and says which could not be used. */
+export async function upload(editor: Editor, files: File[]) {
+  const { projectId, say } = editor.getState();
+  const problems = await addFiles(files, projectId);
+  if (problems.length) say(problems.join(" "), "error");
+}
+
 /** Uploads and live changes work for as long as the project is open, whichever tab shows. */
 export function useLibrary(projectId: string) {
   const queries = useQueryClient();
   const editor = useEditorStore();
-  const { data } = useAssets(projectId);
+  const { data, error } = useAssets(projectId);
   const resumed = useRef(false);
   const add = useAddToTimeline();
   useFinder(
     () =>
-      (data ?? []).map((asset) => ({
+      (data ?? (error ? [] : undefined))?.map((asset) => ({
         label: asset.name,
         group: "Add to the timeline",
         run: () => add(asset),
@@ -47,6 +54,7 @@ export function useLibrary(projectId: string) {
             : asset.status !== "ready" && "Wait until it is uploaded and prepared.",
       })),
     data,
+    error,
   );
 
   useEffect(
@@ -67,14 +75,13 @@ export function useLibrary(projectId: string) {
 
   // Files dropped or pasted anywhere that no other panel wants.
   useEffect(() => {
-    const upload = async (files: FileList | undefined, event: Event) => {
+    const take = (files: FileList | undefined, event: Event) => {
       if (!files?.length || event.defaultPrevented) return;
       event.preventDefault();
-      const problems = await addFiles([...files], projectId);
-      if (problems.length) editor.getState().say(problems.join(" "), "error");
+      void upload(editor, [...files]);
     };
-    const onPaste = (event: ClipboardEvent) => upload(event.clipboardData?.files, event);
-    const onDrop = (event: DragEvent) => upload(event.dataTransfer?.files, event);
+    const onPaste = (event: ClipboardEvent) => take(event.clipboardData?.files, event);
+    const onDrop = (event: DragEvent) => take(event.dataTransfer?.files, event);
     const onDragOver = (event: DragEvent) => {
       if (event.dataTransfer?.types.includes("Files")) event.preventDefault();
     };
@@ -86,7 +93,7 @@ export function useLibrary(projectId: string) {
       window.removeEventListener("drop", onDrop);
       window.removeEventListener("dragover", onDragOver);
     };
-  }, [projectId, editor]);
+  }, [editor]);
 }
 
 /**
@@ -119,21 +126,18 @@ const matches = (asset: Asset, search: string) =>
     .split(/\s+/)
     .every((word) => [asset.name, ...asset.tags].some((t) => t.toLowerCase().includes(word)));
 
-export function Library() {
-  const editor = useEditorStore();
+export function Library({ onUpload }: { onUpload(): void }) {
   const projectId = useEditor((s) => s.projectId);
   const doc = useEditor((s) => s.doc);
   const [scope, setScope] = useState<Scope>("project");
   const [kind, setKind] = useState<Kind>("any");
   const [search, setSearch] = useState("");
-  const picker = useRef<HTMLInputElement>(null);
   const { data: assets, error, refetch } = useAssets(scope === "all" ? null : projectId);
   const used = useMemo(() => uses(doc), [doc]);
 
   const shown = assets?.filter(
     (a) => (kind === "any" || a.kind === kind) && matches(a, search.trim()),
   );
-  useActions([{ label: "Upload media", group: "Library", run: () => picker.current?.click() }]);
   const filtered = kind !== "any" || search.trim() !== "";
 
   return (
@@ -147,16 +151,9 @@ export function Library() {
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
-          <Button onClick={() => picker.current?.click()}>
+          <Button onClick={onUpload}>
             <UploadIcon /> Upload
           </Button>
-          <FilePicker
-            ref={picker}
-            onFiles={async (files) => {
-              const problems = await addFiles(files, projectId);
-              if (problems.length) editor.getState().say(problems.join(" "), "error");
-            }}
-          />
         </div>
         <div className="flex gap-2">
           <Select
@@ -209,7 +206,7 @@ export function Library() {
           <EmptyState
             title="Nothing here yet."
             hint="Drop videos, pictures or sound here, or paste them."
-            action={<Button onClick={() => picker.current?.click()}>Upload files</Button>}
+            action={<Button onClick={onUpload}>Upload files</Button>}
           />
         )}
       </div>

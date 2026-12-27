@@ -47,10 +47,12 @@ function distance(typed: string, words: string[]): number {
 
 /** Finds items by name, best first. Every typed word must be in the name, in any order. */
 export function createSearch<T extends { label: string }>(items: T[]): (typed: string) => T[] {
-  const known = items.map((item) => ({ item, words: wordsOf(item.label) }));
+  // Made at the first search, so that opening the menu does not wait for it.
+  let known: { item: T; words: string[] }[] | undefined;
   return (typed) => {
     const wanted = wordsOf(typed);
     if (!wanted.length) return typed.trim() ? [] : items;
+    known ??= items.map((item) => ({ item, words: wordsOf(item.label) }));
     return known
       .map(({ item, words }) => ({
         item,
