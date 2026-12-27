@@ -35,16 +35,21 @@ mkdirSync(values.out, { recursive: true });
 for (const id of ids) {
   const variants = values.variant?.split(",") ?? Object.keys(TEMPLATES[id]!.variants);
   const specs = variants.flatMap((variant, v) =>
-    (SAMPLES[id] ?? []).slice(0, 1).map(
-      (sample, i): GraphicSpec => ({
-        template: id,
-        variant,
-        theme: themes[(ids.indexOf(id) + v + i) % themes.length]!,
-        ground: values.ground as GraphicSpec["ground"],
-        seed: v + i,
-        ...sample,
-      }),
-    ),
+    // A sample made for one variant is shown there, and the example everywhere else.
+    (SAMPLES[id] ?? [])
+      .filter((sample, i, all) =>
+        all.some((other) => other.variant === variant) ? sample.variant === variant : i === 0,
+      )
+      .map(
+        (sample, i): GraphicSpec => ({
+          template: id,
+          variant,
+          theme: themes[(ids.indexOf(id) + v + i) % themes.length]!,
+          ground: values.ground as GraphicSpec["ground"],
+          seed: v + i,
+          ...sample,
+        }),
+      ),
   );
   for (const spec of specs) {
     const parsed = parseGraphic(JSON.parse(JSON.stringify(spec)));

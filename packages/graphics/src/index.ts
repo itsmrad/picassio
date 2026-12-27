@@ -2,22 +2,45 @@ import { z } from "zod";
 import { texture } from "./art.ts";
 import { beatsFromCues, type SpokenWord } from "./cues.ts";
 import { hash } from "./ease.ts";
+import { ICON_NAMES } from "./icons.ts";
 import { judge, measuringCanvas, type Sample } from "./lint.ts";
 import { type Picture, type Speech, Stage, type TextRecord } from "./stage.ts";
 import type { GraphicTemplate } from "./template.ts";
+import { causes } from "./templates/causes.ts";
+import { chapter } from "./templates/chapter.ts";
+import { compare } from "./templates/compare.ts";
+import { end } from "./templates/end.ts";
+import { hook } from "./templates/hook.ts";
 import { list } from "./templates/list.ts";
 import { lowerThird } from "./templates/lower-third.ts";
 import { number } from "./templates/number.ts";
+import { process } from "./templates/process.ts";
+import { quote } from "./templates/quote.ts";
+import { timeline } from "./templates/timeline.ts";
 import { title } from "./templates/title.ts";
 import { type Ground, paletteFor, resolveTheme, THEMES, Theme, type ThemeRef } from "./theme.ts";
 
 export { beatsFromCues, type SpokenWord } from "./cues.ts";
+export { ICON_NAMES } from "./icons.ts";
 export type { Picture, Speech, TextRecord } from "./stage.ts";
 export type { GraphicTemplate } from "./template.ts";
 export { type Ground, resolveTheme, THEMES, Theme, type ThemeRef } from "./theme.ts";
 
 export const TEMPLATES: Record<string, GraphicTemplate> = Object.fromEntries(
-  [title, number, list, lowerThird].map((t) => [t.id, t]),
+  [
+    hook,
+    title,
+    chapter,
+    number,
+    list,
+    process,
+    causes,
+    compare,
+    timeline,
+    quote,
+    lowerThird,
+    end,
+  ].map((t) => [t.id, t]),
 );
 
 export interface GraphicSpec {
@@ -145,6 +168,14 @@ function chooseVariant(template: GraphicTemplate, spec: GraphicSpec): string {
   return suitable[(spec.seed ?? 0) % suitable.length] ?? Object.keys(template.variants)[0]!;
 }
 
+/** The camera moves in a little for the whole clip, so nothing on screen ever stands dead still. */
+function push(s: Stage) {
+  const zoom = 1 + (0.03 * s.realMs) / s.durationMs;
+  s.ctx.translate(s.w / 2, s.h / 2);
+  s.ctx.scale(zoom, zoom);
+  s.ctx.translate(-s.w / 2, -s.h / 2);
+}
+
 function drawInto(
   ctx: CanvasRenderingContext2D,
   spec: GraphicSpec,
@@ -176,7 +207,10 @@ function drawInto(
   ctx.beginPath();
   ctx.rect(0, 0, options.width, options.height);
   ctx.clip();
+  ctx.save();
+  if (!stage.overlay) push(stage);
   template.draw(stage, spec.content);
+  ctx.restore();
   texture(stage);
   ctx.restore();
   return stage;
@@ -289,8 +323,8 @@ function shorthand(schema: JsonSchema): string {
   if (schema.anyOf) return schema.anyOf.map(shorthand).join(" or ") + note;
   if (schema.type === "object") {
     const fields = Object.entries(schema.properties ?? {}).map(([name, field]) =>
-      name === "cue"
-        ? "cue?"
+      name === "cue" || name === "icon"
+        ? `${name}?`
         : `${name}${schema.required?.includes(name) ? "" : "?"}: ${shorthand(field)}`,
     );
     return `{${fields.join(", ")}}${note}`;
@@ -318,7 +352,8 @@ export function describeTemplates(): string {
     "Send {template, theme, content}. Leave out variant unless you need a certain one.",
     "Lengths are in characters. In titles and quotes, put *stars* around the one phrase to stress.",
     "cue is 1 to 6 words copied from the narration: the item appears as they are said.",
-    'ground: "none" is transparent, for use over footage.',
+    'ground: "none" lets footage show through.',
+    `icon is one of: ${ICON_NAMES.join(" ")}`,
     "",
     "TEMPLATES",
     ...templates,

@@ -14,6 +14,7 @@ export const lowerThird = template({
     tab: "a tab that grows from the side of the frame",
   },
   content: z.strictObject({ name: words(34), role: words(48).optional() }),
+  example: { name: "Mira Halvorsen", role: "Bridge engineer, North Harbour" },
   minMs: 2000,
   idealMs: () => 4000,
   overlay: true,
