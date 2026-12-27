@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { type Logger, pino } from "pino";
+import { Access } from "./access/service.ts";
 import { Ai } from "./ai/ai.ts";
 import { Spending } from "./ai/spending.ts";
 import { Assets } from "./assets/service.ts";
@@ -22,6 +23,7 @@ export interface Services {
   projects: Projects;
   assets: Assets;
   auth: Auth;
+  access: Access;
   spending: Spending;
   ai: Ai;
 }
@@ -49,6 +51,20 @@ export async function createServices(
   const assets = new Assets({ database, events, jobs, storage, config });
   const spending = new Spending(database, config);
   const ai = new Ai(config, spending);
+  const access = new Access(database, events, projects);
   const auth = createAuth(database.db, config);
-  return { config, log, database, storage, events, jobs, projects, assets, auth, spending, ai };
+  return {
+    config,
+    log,
+    database,
+    storage,
+    events,
+    jobs,
+    projects,
+    assets,
+    auth,
+    access,
+    spending,
+    ai,
+  };
 }
