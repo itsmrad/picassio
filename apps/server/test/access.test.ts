@@ -117,7 +117,11 @@ const routes = (ids: { project: string; asset: string; job: string; run: string 
     { method: string; path: string; scope: ReturnType<typeof scopeNeeded> }
   >();
   for (const { method, path, handler } of server.app.routes) {
-    if (method === "ALL" || !path.startsWith("/api/") || /^\/api\/(auth|health)/.test(path))
+    if (
+      method === "ALL" ||
+      !path.startsWith("/api/") ||
+      /^\/api\/(auth|health|ready|openapi\.json)/.test(path)
+    )
       continue;
     const name = `${method} ${path}`;
     const id = path.startsWith("/api/assets")
@@ -180,8 +184,8 @@ test("each route takes only the scope it was given, and none without one", async
   }
   const closed = all.filter(([, r]) => !r.scope).map(([name]) => name);
   // An API key must not read, change, or use up the keys a person has saved.
-  const keys = /\/(api-keys|providers)/;
-  expect(closed.filter((name) => !keys.test(name))).toEqual(["POST /api/live/jobs"]);
+  const people = /\/(api-keys|providers|webhooks)/;
+  expect(closed.filter((name) => !people.test(name))).toEqual(["POST /api/live/jobs"]);
 });
 
 test("a route nobody gave a scope is closed to keys", async () => {

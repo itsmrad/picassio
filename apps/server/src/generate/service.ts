@@ -34,7 +34,7 @@ import type { FinalRequest, GenerateRequest, MediaKind } from "./request.ts";
 type PricedModel = (typeof MEDIA_MODELS)[number];
 
 /** Stored on the asset: what was asked for, and where the work stands. */
-interface Generation {
+export interface Generation {
   request: FinalRequest;
   context: Omit<SpendContext, "ownerId" | "jobId">;
   costUsd: number;

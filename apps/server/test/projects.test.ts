@@ -183,6 +183,14 @@ test("an edit sent again after its answer got lost is saved once", async () => {
   }
 });
 
+test("refuses an empty id for an edit, however often it is sent", async () => {
+  const id = await newProject();
+  for (const start of [0, 5000]) {
+    const edit = { ops: [text(`clp_${start}`, start)], label: "Add", commitId: "" };
+    expect((await ana("POST", `/api/projects/${id}/commits`, edit)).status).toBe(400);
+  }
+});
+
 test("saves text with characters that the database cannot store", async () => {
   const id = await newProject();
   const halfEmoji = "Hi 😀".slice(0, 4);

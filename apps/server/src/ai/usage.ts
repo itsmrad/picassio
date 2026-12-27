@@ -1,6 +1,7 @@
 import { and, desc, eq, gte, type SQL, sql } from "drizzle-orm";
 import type { Database } from "../db/client.ts";
 import { projects, usage } from "../db/schema.ts";
+import { shownUsage } from "../shown.ts";
 
 /** What a person's AI calls cost: in total, and by provider, project, and run. */
 export async function usageReport(
@@ -53,7 +54,7 @@ export async function usageReport(
       .select({
         runId: usage.runId,
         purpose: sql<string>`min(${usage.purpose})`,
-        startedAt: sql<string>`min(${usage.createdAt})`,
+        startedAt: sql<Date>`min(${usage.createdAt})`.mapWith(usage.createdAt),
         usd,
         calls,
       })
@@ -69,6 +70,6 @@ export async function usageReport(
     byProvider,
     byProject,
     byRun,
-    recent: recent.map(({ ownerId: _, ...row }) => row),
+    recent: recent.map(shownUsage),
   };
 }

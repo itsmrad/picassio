@@ -8,6 +8,6 @@ export default defineConfig({
   plugins: [react(), tailwind()],
   server: {
     port: Number(process.env.WEB_PORT ?? 5173),
-    proxy: { "/api": api, "/s/": api, "/mcp": api },
+    proxy: { "/api": api, "/s/": api, "/mcp": api, "/docs": api },
   },
 });

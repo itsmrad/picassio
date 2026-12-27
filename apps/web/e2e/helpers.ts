@@ -1,0 +1,63 @@
+import { expect, type Page } from "@playwright/test";
+
+export const PASSWORD = "correct horse battery";
+
+/** Creates an account through the page and ends on the list of projects. */
+export async function signUp(page: Page): Promise<string> {
+  const email = `e2e-${crypto.randomUUID()}@example.com`;
+  await page.goto("/");
+  await page.getByRole("button", { name: "Create an account" }).click();
+  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Password").fill(PASSWORD);
+  await page.getByRole("button", { name: "Create account" }).click();
+  await expect(page.getByRole("heading", { name: "Projects" })).toBeVisible();
+  return email;
+}
+
+/** Makes a project and ends in the editor. */
+export async function newProject(page: Page) {
+  await page.getByRole("button", { name: "New project" }).click();
+  await expect(page.getByLabel("Project name")).toHaveValue("Untitled project");
+}
+
+/**
+ * The open editor's state.
+ * shortcut: finds the store inside React, replace with clicks once a panel can edit.
+ */
+const editorState = (page: Page) =>
+  page.evaluateHandle(() => {
+    // biome-ignore lint/suspicious/noExplicitAny: React's own tree has no public type.
+    type Fiber = any;
+    const root: Fiber = document.getElementById("root");
+    const key = Object.keys(root).find((name) => name.startsWith("__reactContainer$"))!;
+    const find = (fiber: Fiber): Fiber => {
+      if (!fiber) return null;
+      const value = fiber.memoizedProps?.value;
+      if (value?.getState?.()?.commit) return value;
+      return find(fiber.child) ?? find(fiber.sibling);
+    };
+    return find(root[key].stateNode.current).getState();
+  });
+
+/** Adds a title to the open project. */
+export async function addTitle(page: Page, text: string) {
+  const state = await editorState(page);
+  await state.evaluate(({ commit }, words) => {
+    const clip = { id: `c_${words}`, type: "text", startMs: 0, durationMs: 1000, text: words };
+    commit("Add title", [{ type: "clip.add", trackId: "trk_overlay", clip }]);
+  }, text);
+}
+
+const titlesIn = (doc: { tracks: { clips: { text: string }[] }[] }) =>
+  doc.tracks.flatMap((track) => track.clips.map((clip) => clip.text));
+
+/** Titles the open page shows. */
+export const titles = async (page: Page): Promise<string[]> =>
+  titlesIn(await (await editorState(page)).evaluate(({ doc }) => doc));
+
+/** Titles the server has for the open project. */
+export const savedTitles = async (page: Page): Promise<string[]> => {
+  const id = page.url().split("/").pop();
+  const { doc } = await (await page.request.get(`/api/projects/${id}`)).json();
+  return titlesIn(doc);
+};

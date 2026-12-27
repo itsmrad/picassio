@@ -15,6 +15,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/pg-core";
 import type { Scope } from "../access/service.ts";
+import type { WebhookEvent } from "../webhooks/service.ts";
 
 const time = (name: string) => timestamp(name, { withTimezone: true });
 const createdAt = time("created_at").notNull().defaultNow();
@@ -184,6 +185,22 @@ export const apiKeys = pgTable(
   (t) => [index("api_keys_owner").on(t.ownerId, t.createdAt)],
 );
 
+/** A person's own server that wants to hear when slow work has finished. */
+export const webhooks = pgTable(
+  "webhooks",
+  {
+    id: text("id").primaryKey(),
+    ownerId,
+    url: text("url").notNull(),
+    events: jsonb("events").$type<WebhookEvent[]>().notNull(),
+    lastSentAt: time("last_sent_at"),
+    /** Why the last attempt failed, or null if it worked. */
+    lastError: text("last_error"),
+    createdAt,
+  },
+  (t) => [index("webhooks_owner").on(t.ownerId, t.createdAt)],
+);
+
 // Media ---------------------------------------------------------------------------------------
 
 export type AssetStatus = "uploading" | "processing" | "ready" | "failed";
@@ -301,6 +318,12 @@ export const jobs = pgTable(
     uniqueIndex("jobs_idempotency").on(t.ownerId, t.idempotencyKey),
   ],
 );
+
+/** Processes that run jobs, so that a web server can tell whether any is alive. */
+export const workers = pgTable("workers", {
+  id: text("id").primaryKey(),
+  seenAt: time("seen_at").notNull(),
+});
 
 /** `review` waits for the person. `paused` stopped at a spending limit. Both can continue. */
 export type RunStatus = "active" | "review" | "paused" | "succeeded" | "failed" | "cancelled";

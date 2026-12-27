@@ -16,6 +16,7 @@ import {
 import {
   clipEnd,
   findClip,
+  graphicLengthMs,
   isFree,
   isSourced,
   isVisual,
@@ -282,8 +283,14 @@ function assertNoOverlap(track: Track) {
   }
 }
 
+/** A piece of a graphic goes on showing its part of the whole animation, however long it gets. */
+function keepLength(clip: Clip) {
+  if (clip.type === "graphic") clip.lengthMs = graphicLengthMs(clip);
+}
+
 /** Drops `cutMs` off the front of a clip without moving it; the caller sets its new start. */
 function advance(clip: Clip, cutMs: number) {
+  if (cutMs > 0) keepLength(clip);
   clip.durationMs -= cutMs;
   if (isSourced(clip)) clip.inMs = Math.max(0, Math.round(clip.inMs + cutMs * clip.speed));
   if (clip.type === "caption") {
@@ -294,6 +301,7 @@ function advance(clip: Clip, cutMs: number) {
 }
 
 function shorten(clip: Clip, durationMs: number) {
+  if (durationMs < clip.durationMs) keepLength(clip);
   clip.durationMs = durationMs;
   if (clip.type === "caption") clip.words = cutWords(clip.words, 0, durationMs);
 }

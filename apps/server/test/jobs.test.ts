@@ -117,7 +117,7 @@ test("a run that lost its lease stops, also when the same process has the job ag
       .update(rows)
       .set({ leaseUntil: new Date(0) })
       .where(and(eq(rows.id, job.id), eq(rows.attempts, 1)));
-    return (await status(job.id)).attempts === 2;
+    return (await jobs.get(job.id, ana.userId)).attempts === 2;
   });
   await until(async () => ended.length === 1);
   expect(ended).toEqual(["1 lost"]);
@@ -274,7 +274,8 @@ test.each(["claim", "announce"])(
     await until(async () => reached);
     await queue.stop();
     expect(started).not.toContain(job.id);
-    expect(await status(job.id)).toMatchObject({ status: "queued", attempts: 0 });
+    const row = await server.services.jobs.get(job.id, ana.userId);
+    expect(row).toMatchObject({ status: "queued", attempts: 0 });
   },
 );
 

@@ -2,6 +2,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import { PER_MINUTE } from "../src/access/limits.ts";
 import { assets as assetTable, usage } from "../src/db/schema.ts";
 import { PATIENCE } from "../src/generate/fal.ts";
 import { testServer, until } from "./helpers.ts";
@@ -32,6 +33,8 @@ const falPicture = () => ({
 });
 
 beforeAll(async () => {
+  // More than a person sends in a minute.
+  PER_MINUTE.generate = 1000;
   server = await testServer();
   const { config, jobs, assets } = server.services;
   config.FAL_KEY = "fal-secret";
@@ -70,7 +73,10 @@ const generate = (body: object) => ana("POST", "/api/generate", body);
 const settled = (id: string) =>
   until(async () => {
     const { body } = await ana("GET", `/api/assets/${id}`);
-    return ["ready", "failed"].includes(body.status) && body;
+    if (!["ready", "failed"].includes(body.status)) return false;
+    // What the server keeps for itself is not in the answer.
+    const { generation } = await server.services.assets.get(id, ana.userId);
+    return { ...body, generation };
   }, 20_000);
 /** The books for one asset: undefined when nothing was spent or set aside. */
 const booked = async (asset: { generation: { usageId: string } }) => {
@@ -107,8 +113,7 @@ test("the shape follows the project, unless the request names one", async () => 
     prompt: "a cat",
     projectId: project.body.id,
   });
-  expect(body.generation.request.aspect).toBe("9:16");
-  await settled(body.id);
+  expect((await settled(body.id)).request.aspect).toBe("9:16");
 });
 
 test("a refused prompt costs nothing and says what to do", async () => {
