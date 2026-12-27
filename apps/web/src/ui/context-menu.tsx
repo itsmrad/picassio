@@ -1,0 +1,26 @@
+import { ContextMenu as Radix } from "radix-ui";
+import type { ReactNode } from "react";
+import { type MenuEntry, MenuItems, menuSurface } from "./menu-items.tsx";
+
+interface Props {
+  /** The area to right-click: one element that can hold a ref. */
+  children: ReactNode;
+  /** Built when the menu opens, so that it can depend on what was clicked. */
+  items(): MenuEntry[];
+  onOpenChange?(open: boolean): void;
+}
+
+export function ContextMenu({ children, items, onOpenChange }: Props) {
+  return (
+    <Radix.Root modal={false} onOpenChange={onOpenChange}>
+      <Radix.Trigger asChild>{children}</Radix.Trigger>
+      <Radix.Portal>
+        <Radix.Content collisionPadding={8} className={menuSurface}>
+          <LateItems items={items} />
+        </Radix.Content>
+      </Radix.Portal>
+    </Radix.Root>
+  );
+}
+
+const LateItems = ({ items }: Pick<Props, "items">) => <MenuItems parts={Radix} items={items()} />;
