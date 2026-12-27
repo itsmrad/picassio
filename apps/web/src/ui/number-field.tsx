@@ -1,4 +1,5 @@
 import { type PointerEvent, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { cx, field } from "./cx.ts";
 import { readNumber } from "./number-text.ts";
 
@@ -40,18 +41,21 @@ export function NumberField(props: Props) {
   const decimals = Math.max(0, (String(step).split(".")[1] ?? "").length);
   const tidy = (n: number) => Number(Math.min(max, Math.max(min, n)).toFixed(decimals));
   const shown = dragged ?? value;
+  const save = (next: number) => {
+    if (next !== value) onChange(next);
+  };
 
   const finish = () => {
     if (typed === null) return;
     const next = readNumber(typed, value ?? 0);
     setTyped(null);
-    if (next !== null && tidy(next) !== value) onChange(tidy(next));
+    if (next !== null) save(tidy(next));
   };
 
   const onPointerDown = (event: PointerEvent) => {
     if (disabled || event.button !== 0 || document.activeElement === input.current) return;
     event.preventDefault();
-    if ((event.metaKey || event.ctrlKey) && reset !== undefined) return onChange(reset);
+    if ((event.metaKey || event.ctrlKey) && reset !== undefined) return save(reset);
     event.currentTarget.setPointerCapture(event.pointerId);
     drag.current = { x: event.clientX, from: value ?? 0, now: value ?? 0, moved: false };
   };
@@ -114,14 +118,15 @@ export function NumberField(props: Props) {
             finish();
             input.current?.select();
           } else if (event.key === "Escape") {
-            setTyped(null);
+            // At once, so that losing the focus finds nothing to save.
+            flushSync(() => setTyped(null));
             input.current?.blur();
           } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
             event.preventDefault();
             const from = (typed === null ? null : readNumber(typed, value ?? 0)) ?? value ?? 0;
             const by = step * (event.shiftKey ? 10 : 1) * (event.key === "ArrowUp" ? 1 : -1);
             setTyped(null);
-            onChange(tidy(from + by));
+            save(tidy(from + by));
           }
         }}
         className="w-full min-w-0 cursor-[inherit] bg-transparent outline-none placeholder:text-text-3"
