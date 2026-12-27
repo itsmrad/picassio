@@ -1,5 +1,5 @@
 {
-  "id": "e0f84cf6-c5e5-404b-a45e-7412095c06ae",
+  "id": "5308acef-9d0c-4fe6-a65a-c5d4404f99dd",
   "prevId": "c41cefa2-ce86-4ec4-bb96-b14df66833c8",
   "version": "7",
   "dialect": "postgresql",
@@ -394,12 +394,6 @@
           "primaryKey": false,
           "notNull": true,
           "default": "'{}'::jsonb"
-        },
-        "sha256": {
-          "name": "sha256",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
         },
         "transcript": {
           "name": "transcript",
@@ -2649,6 +2643,13 @@
           "type": "jsonb",
           "primaryKey": false,
           "notNull": true
+        },
+        "paused": {
+          "name": "paused",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         },
         "last_sent_at": {
           "name": "last_sent_at",
