@@ -14,7 +14,7 @@ export interface Option<T extends string = string> {
 interface Props<T extends string> {
   /** null shows `placeholder`, such as "Mixed". */
   value: T | null;
-  onChange(value: T): void;
+  onChange(value: NoInfer<T>): void;
   options: readonly Option<T>[];
   label: string;
   placeholder?: string;

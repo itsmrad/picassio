@@ -48,10 +48,11 @@ export default function EditorPage({ projectId }: { projectId: string }) {
     setEditor(opened);
     return () => {
       stop();
-      opened.getState().close();
       setEditor(null);
-      // The name and the picture in the list may have changed.
-      void queries.invalidateQueries({ queryKey: ["projects"] });
+      // The name and the picture in the list may have changed, also by an edit still on its way.
+      const refresh = () => queries.invalidateQueries({ queryKey: ["projects"] });
+      void refresh();
+      void opened.getState().close().then(refresh);
     };
   }, [project.data, projectId, queries]);
 

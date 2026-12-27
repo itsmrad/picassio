@@ -48,7 +48,7 @@ test("the first video gives a new project its shape, in one step to undo", async
 }) => {
   expect(project.id).toBeTruthy();
   await page.goto("/");
-  await newProject(page);
+  await newProject(page, "Match my first video");
   const shape = async () => {
     const { canvas, tracks } = await docOf(page);
     return [canvas.width, canvas.height, tracks[0].clips.length];
