@@ -5,6 +5,7 @@ import {
   findClip,
   type ProjectDoc,
   type TextStyle,
+  type Transform,
 } from "@picassio/core";
 import { animated } from "./animate.ts";
 import { captionLayout, captionStyleOf } from "./captions.ts";
@@ -55,14 +56,20 @@ function withPadding(layout: Layout, { background }: TextStyle) {
   return { width: layout.width + 2 * padding, height: layout.height + 1.2 * padding };
 }
 
-function pictureSize(
-  { crop, fit }: { crop: Record<"left" | "right" | "top" | "bottom", number>; fit: string },
-  asset: AssetRef | undefined,
-  canvas: Canvas,
-) {
-  const width = Math.max(1, (asset?.width || canvas.width) * (1 - crop.left - crop.right));
-  const height = Math.max(1, (asset?.height || canvas.height) * (1 - crop.top - crop.bottom));
-  const ratios = [canvas.width / width, canvas.height / height];
-  const size = fit === "cover" ? Math.max(...ratios) : Math.min(...ratios);
-  return { width: width * size, height: height * size };
+function pictureSize(transform: Transform, asset: AssetRef | undefined, canvas: Canvas) {
+  const { crop } = transform;
+  const size = {
+    width: Math.max(1, (asset?.width || canvas.width) * (1 - crop.left - crop.right)),
+    height: Math.max(1, (asset?.height || canvas.height) * (1 - crop.top - crop.bottom)),
+  };
+  return fitted(size, transform.fit, canvas);
+}
+
+type Size = Pick<ClipBox, "width" | "height">;
+
+/** A size made as large as the canvas allows, or large enough to cover it. */
+export function fitted(size: Size, fit: Transform["fit"], canvas: Size): Size {
+  const ratios = [canvas.width / size.width, canvas.height / size.height];
+  const ratio = fit === "cover" ? Math.max(...ratios) : Math.min(...ratios);
+  return { width: size.width * ratio, height: size.height * ratio };
 }

@@ -1,36 +1,33 @@
 import { projectDurationMs } from "@picassio/core";
-import {
-  Maximize,
-  Minimize,
-  Pause,
-  Play,
-  Repeat,
-  SkipBack,
-  SkipForward,
-  Smartphone,
-} from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Maximize, Minimize, Pause, Play, Repeat, SkipBack, SkipForward } from "lucide-react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { playback, usePlayback } from "../editor/playback.ts";
 import { useEditor, useEditorStore } from "../editor/store.ts";
 import { jumpToCut } from "../timeline/commands.ts";
 import { timecode } from "../timeline/view.ts";
+import { Button } from "../ui/button.tsx";
 import { IconButton } from "../ui/icon-button.tsx";
+import { Menu } from "../ui/menu.tsx";
 import { useShortcut } from "../ui/shortcuts.ts";
 import { Spinner } from "../ui/spinner.tsx";
 import { Handles } from "./handles.tsx";
 import { shortcuts, toggleFullScreen, toggleLoop } from "./keys.ts";
-import { options, useOptions, useStatus } from "./options.ts";
+import { options, startAfresh, useOptions, useStatus } from "./options.ts";
 import { frameAt, Player } from "./player.ts";
 import { isVertical } from "./stage.ts";
 
 const MARGIN = 16;
+const SPEEDS = [0.5, 1, 1.5, 2];
+const ZOOMS = [0.5, 1, 2];
+const LEAST_ZOOM = 0.1;
+const MOST_ZOOM = 8;
 
 export function Preview() {
   const editor = useEditorStore();
   const project = useEditor((s) => s.doc.canvas);
   const empty = useEditor((s) => projectDurationMs(s.doc) === 0);
   const guides = useOptions((s) => s.guides);
-  const waiting = useStatus((s) => s.waiting);
+  const zoom = useOptions((s) => s.zoom);
   const root = useRef<HTMLDivElement>(null);
   const space = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -40,6 +37,7 @@ export function Preview() {
   const [full, setFull] = useState(false);
 
   useEffect(() => {
+    startAfresh();
     player.current = new Player(editor, canvas.current!);
     return () => player.current!.close();
   }, [editor]);
@@ -59,10 +57,12 @@ export function Preview() {
   }, []);
 
   const margin = full ? 0 : MARGIN * 2;
-  const scale = Math.max(
+  const fit = Math.max(
     0.01,
     Math.min((room.width - margin) / project.width, (room.height - margin) / project.height),
   );
+  const scale = full ? fit : (zoom ?? fit);
+  useWheelZoom(space, canvas, scale);
   const width = Math.round(project.width * scale);
   const height = Math.round(project.height * scale);
   useEffect(() => {
@@ -77,33 +77,106 @@ export function Preview() {
       {keys.map(([combo, label, run]) => (
         <Shortcut key={combo} combo={combo} label={label} run={run} />
       ))}
-      <div ref={space} className="relative min-h-0 flex-1 overflow-hidden">
+      <div className="relative min-h-0 flex-1">
         <div
-          className="-translate-x-1/2 -translate-y-1/2 absolute top-1/2 left-1/2"
-          style={{ width, height }}
+          ref={space}
+          className={`size-full ${zoom && !full ? "overflow-auto" : "overflow-hidden"}`}
         >
-          <canvas
-            ref={canvas}
-            data-testid="picture"
-            role="img"
-            aria-label="Picture at the playhead"
-            className="block size-full"
-          />
-          {!full && <Handles scale={scale} guides={guides} />}
-          {empty && (
-            <p className="absolute inset-0 grid place-items-center p-4 text-center text-sm text-text-3">
-              Add media to the timeline to see it here.
-            </p>
-          )}
-          {waiting && (
-            <div role="status" aria-label="Loading" className="absolute top-2 right-2">
-              <Spinner />
+          <div className="grid min-h-full w-max min-w-full place-items-center">
+            <div className="relative" style={{ width, height }}>
+              <canvas
+                ref={canvas}
+                data-testid="picture"
+                role="img"
+                aria-label="Picture at the playhead"
+                className="block size-full"
+              />
+              {!full && <Handles scale={scale} guides={guides} />}
+              {empty && (
+                <p className="pointer-events-none absolute inset-0 grid place-items-center p-4 text-center text-sm text-white/70">
+                  Add media to the timeline to see it here.
+                </p>
+              )}
             </div>
-          )}
+          </div>
         </div>
+        <Notes />
       </div>
       <Transport vertical={isVertical(project)} full={full} />
     </div>
+  );
+}
+
+/** Ctrl or Command with the wheel, or a pinch, zooms towards the pointer. */
+function useWheelZoom(
+  space: React.RefObject<HTMLDivElement | null>,
+  canvas: React.RefObject<HTMLCanvasElement | null>,
+  scale: number,
+) {
+  const latest = useRef(scale);
+  latest.current = scale;
+  /** The part of the picture under the pointer, as fractions, and where the pointer is. */
+  const held = useRef<{ x: number; y: number; left: number; top: number } | null>(null);
+  useEffect(() => {
+    const element = space.current!;
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      if (document.fullscreenElement) return;
+      const box = canvas.current!.getBoundingClientRect();
+      const [left, top] = [e.clientX, e.clientY];
+      held.current = {
+        x: (left - box.left) / box.width,
+        y: (top - box.top) / box.height,
+        left,
+        top,
+      };
+      const next = latest.current * Math.exp(-Math.max(-50, Math.min(50, e.deltaY)) / 200);
+      options.setState({ zoom: Math.min(MOST_ZOOM, Math.max(LEAST_ZOOM, next)) });
+    };
+    element.addEventListener("wheel", onWheel, { passive: false });
+    return () => element.removeEventListener("wheel", onWheel);
+  }, [space, canvas]);
+  useLayoutEffect(() => {
+    const point = held.current;
+    if (!point) return;
+    held.current = null;
+    const box = canvas.current!.getBoundingClientRect();
+    space.current!.scrollBy(
+      box.left + point.x * box.width - point.left,
+      box.top + point.y * box.height - point.top,
+    );
+  }, [space, canvas, scale]);
+}
+
+/** What the player has to say, over the picture. */
+function Notes() {
+  const { waiting, problem } = useStatus((s) => s);
+  const solo = useOptions((s) => s.solo);
+  const track = useEditor((s) => s.doc.tracks.find((t) => t.id === solo)?.name);
+  return (
+    <>
+      {waiting && !problem && (
+        <div role="status" aria-label="Loading" className="absolute top-2 right-2">
+          <Spinner />
+        </div>
+      )}
+      {track && (
+        <div className="absolute top-2 left-2 flex max-w-[90%] items-center gap-2 rounded-control bg-bg-2 py-1 pr-1 pl-2 text-sm text-text-1">
+          <span className="truncate">Only {track} is heard</span>
+          <Button size="sm" onClick={() => options.setState({ solo: null })}>
+            Hear all
+          </Button>
+        </div>
+      )}
+      <div role="status" className="pointer-events-none absolute inset-x-2 bottom-2 grid">
+        {problem && (
+          <p className="max-w-96 justify-self-center rounded-control bg-bg-2 px-3 py-2 text-center text-sm text-text-1">
+            {problem}
+          </p>
+        )}
+      </div>
+    </>
   );
 }
 
@@ -115,13 +188,15 @@ function Shortcut(props: { combo: string; label: string; run(): void }) {
 function Transport(props: { vertical: boolean; full: boolean }) {
   const editor = useEditorStore();
   const playing = usePlayback((s) => s.playing);
-  const { loop, guides } = useOptions((s) => s);
-  const { toggle } = playback.getState();
+  const speed = usePlayback((s) => s.speed);
+  const { loop, guides, zoom } = useOptions((s) => s);
+  const { toggle, setSpeed } = playback.getState();
+  const zoomTo = (to: number | null) => options.setState({ zoom: to });
   return (
     <div
       role="toolbar"
       aria-label="Playback"
-      className="grid h-10 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-2 bg-bg-1 px-3"
+      className="@container grid h-10 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-2 bg-bg-1 px-3"
     >
       <Clock />
       <div className="flex items-center gap-1">
@@ -136,18 +211,46 @@ function Transport(props: { vertical: boolean; full: boolean }) {
         </IconButton>
       </div>
       <div className="flex items-center justify-end gap-1">
+        <Menu
+          side="top"
+          align="end"
+          items={SPEEDS.map((s) => ({
+            label: `${s}×`,
+            checked: s === speed,
+            onSelect: () => setSpeed(s),
+          }))}
+        >
+          <Button look="quiet" size="sm" className="px-1.5!" aria-label={`Speed: ${speed}×`}>
+            {speed}×
+          </Button>
+        </Menu>
+        {!props.full && (
+          <Menu
+            side="top"
+            align="end"
+            items={[
+              { label: "Fit", shortcut: "z", checked: zoom === null, onSelect: () => zoomTo(null) },
+              ...ZOOMS.map((z) => ({
+                label: `${z * 100}%`,
+                checked: z === zoom,
+                onSelect: () => zoomTo(z),
+              })),
+              props.vertical && "separator",
+              props.vertical && {
+                label: "Show the area that apps leave free",
+                checked: guides,
+                onSelect: () => options.setState({ guides: !guides }),
+              },
+            ]}
+          >
+            <Button look="quiet" size="sm" className="px-1.5!" aria-label="Size of the picture">
+              {zoom === null ? "Fit" : `${Math.round(zoom * 100)}%`}
+            </Button>
+          </Menu>
+        )}
         <IconButton label="Loop" shortcut="shift+l" pressed={loop} onClick={toggleLoop}>
           <Repeat />
         </IconButton>
-        {props.vertical && (
-          <IconButton
-            label="Show the area that apps leave free"
-            pressed={guides}
-            onClick={() => options.setState({ guides: !guides })}
-          >
-            <Smartphone />
-          </IconButton>
-        )}
         <IconButton
           label={props.full ? "Leave full screen" : "Full screen"}
           shortcut="f"
@@ -175,7 +278,7 @@ function Clock() {
   return (
     <div className="truncate text-sm text-text-3 tabular-nums">
       <span ref={now} data-testid="time" className="text-text-1" />
-      <span className="ml-2">{timecode(durationMs, fps)}</span>
+      <span className="ml-2 @max-md:hidden">{timecode(durationMs, fps)}</span>
     </div>
   );
 }

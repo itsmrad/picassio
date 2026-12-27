@@ -16,15 +16,29 @@ export interface Recording {
   /** When each beep was heard, on the same clock. */
   beeps: number[];
 }
+/** The loudest sample in each hundredth of a second, in seconds of the audio clock. */
+export interface Level {
+  at: number;
+  peak: number;
+}
+export const levels = (page: Page): Promise<Level[]> =>
+  page.evaluate(() => (window as unknown as { levels: Level[] }).levels);
 
 /** Call before the page opens. */
 export const listenIn = (page: Page) =>
   page.addInitScript(() => {
     const listener = `registerProcessor("beeps", class extends AudioWorkletProcessor {
       quiet = 1e9;
+      peak = 0;
+      count = 0;
       process([[channel]]) {
         if (!channel) { this.quiet += 128; return true; }
         for (let i = 0; i < channel.length; i++) {
+          this.peak = Math.max(this.peak, Math.abs(channel[i]));
+          if (++this.count === 480) {
+            this.port.postMessage({ at: currentTime + i / sampleRate, peak: this.peak });
+            this.peak = this.count = 0;
+          }
           if (Math.abs(channel[i]) < 0.05) this.quiet++;
           else {
             if (this.quiet > sampleRate * 0.2) this.port.postMessage(currentTime + i / sampleRate);
@@ -34,8 +48,9 @@ export const listenIn = (page: Page) =>
         return true;
       }
     });`;
-    const page = window as unknown as { heard: number[]; audio: AudioContext };
+    const page = window as unknown as { heard: number[]; levels: Level[]; audio: AudioContext };
     page.heard = [];
+    page.levels = [];
     const taps = new WeakMap<BaseAudioContext, Promise<AudioNode>>();
     const connect = AudioNode.prototype.connect;
     AudioNode.prototype.connect = function (this: AudioNode, to: AudioNode, ...rest: number[]) {
@@ -47,7 +62,8 @@ export const listenIn = (page: Page) =>
           const url = URL.createObjectURL(new Blob([listener], { type: "text/javascript" }));
           tap = context.audioWorklet.addModule(url).then(() => {
             const node = new AudioWorkletNode(context, "beeps", { numberOfOutputs: 0 });
-            node.port.onmessage = ({ data }) => page.heard.push(data);
+            node.port.onmessage = ({ data }) =>
+              typeof data === "number" ? page.heard.push(data) : page.levels.push(data);
             return node;
           });
           taps.set(context, tap);

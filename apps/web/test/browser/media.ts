@@ -128,3 +128,15 @@ async function writePeaks(media: string, to: string) {
   }
   await writeFile(to, peaks);
 }
+
+/** One frame of a test video, unpacked by FFmpeg, as a PNG. */
+export async function frameOf(path: string, number: number): Promise<Buffer> {
+  const pick = `select=eq(n\\,${number}),scale=in_color_matrix=bt709:out_range=pc,format=rgb24`;
+  const { stdout } = await ffmpeg(
+    ["-i", path, "-vf", pick, "-frames:v", "1"].concat(["-c:v", "png", "-f", "image2pipe", "-"]),
+  );
+  return stdout;
+}
+
+/** Kept between runs, because making it takes longer than everything else together. */
+export const MEDIA_DIR = join(import.meta.dirname, "../../node_modules/.cache/browser-media");

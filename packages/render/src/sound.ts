@@ -1,4 +1,4 @@
-import { type Clip, clipEnd, type ProjectDoc } from "@picassio/core";
+import { type Clip, clipEnd, isSourced, type ProjectDoc, type SourcedClip } from "@picassio/core";
 import { clamp01 } from "./animate.ts";
 
 const fromDb = (db: number) => 10 ** (db / 20);
@@ -60,4 +60,62 @@ function speech(doc: ProjectDoc): Array<[number, number]> {
     speechOf.set(doc.tracks, ranges);
   }
   return ranges;
+}
+
+/** Where sound starts or stops it is faded this long, so that it does not click. */
+const EDGE_MS = 5;
+
+/** Clips that play on in the same file without a jump. They are read, and heard, as one. */
+export interface SoundRun {
+  clips: SourcedClip[];
+  startMs: number;
+  /**
+   * Where the last sound stops. When the same file goes on right after with a jump, such as music
+   * that repeats, that is a little past the end of the last clip: the two fade into each other.
+   */
+  endMs: number;
+}
+
+const runsOf = new WeakMap<ProjectDoc["tracks"], SoundRun[]>();
+
+/** Everything that is heard, track by track. */
+export function soundRuns(doc: ProjectDoc): SoundRun[] {
+  const known = runsOf.get(doc.tracks);
+  if (known) return known;
+  const runs: SoundRun[] = [];
+  for (const track of doc.tracks) {
+    if (track.muted) continue;
+    let open: SoundRun | undefined;
+    for (const clip of track.clips) {
+      if (!isSourced(clip) || clip.muted || !doc.assets[clip.assetId]?.hasAudio) continue;
+      const last = open?.clips.at(-1);
+      if (open && last && playsOn(last, clip)) {
+        open.clips.push(clip);
+        open.endMs = clipEnd(clip);
+        continue;
+      }
+      if (open && last?.assetId === clip.assetId && clipEnd(last) === clip.startMs) {
+        open.endMs += EDGE_MS;
+      }
+      open = { clips: [clip], startMs: clip.startMs, endMs: clipEnd(clip) };
+      runs.push(open);
+    }
+  }
+  runsOf.set(doc.tracks, runs);
+  return runs;
+}
+
+/** Splitting a clip rounds to whole milliseconds, so the parts may be off by a little. */
+const playsOn = (a: SourcedClip, b: SourcedClip) =>
+  a.assetId === b.assetId &&
+  a.speed === b.speed &&
+  clipEnd(a) === b.startMs &&
+  Math.abs(a.inMs + a.durationMs * a.speed - b.inMs) <= Math.max(1, b.speed) + 0.5;
+
+/** `clipGain` for a run, with soft edges. `endMs` is earlier than the run's when playing stops there. */
+export function runGain(doc: ProjectDoc, run: SoundRun, timeMs: number, endMs = run.endMs): number {
+  const edge = Math.min(1, (timeMs - run.startMs) / EDGE_MS, (endMs - timeMs) / EDGE_MS);
+  if (edge <= 0) return 0;
+  const clip = run.clips.find((c) => timeMs < clipEnd(c)) ?? run.clips.at(-1)!;
+  return clipGain(doc, clip, Math.min(timeMs, clipEnd(clip))) * edge;
 }

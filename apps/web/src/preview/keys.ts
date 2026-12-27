@@ -32,6 +32,7 @@ export function shortcuts(editor: Editor): [combo: string, label: string, run: (
     ["o", "Loop up to here", mark("endMs")],
     ["shift+l", "Loop on or off", toggleLoop],
     ["f", "Full screen", toggleFullScreen],
+    ["z", "Picture at full size, or fit again", toggleZoom],
   ];
 }
 
@@ -40,6 +41,8 @@ export function toggleLoop() {
   const { loop } = options.getState();
   options.setState(loop ? { loop: false, range: null } : { loop: true });
 }
+
+const toggleZoom = () => options.setState((s) => ({ zoom: s.zoom === null ? 1 : null }));
 
 export function toggleFullScreen() {
   const preview = document.querySelector("[data-preview]");

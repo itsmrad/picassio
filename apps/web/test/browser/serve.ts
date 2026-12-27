@@ -7,7 +7,7 @@ import { createServer, preview } from "vite";
 import { createApp } from "../../../server/src/app.ts";
 import { loadConfig } from "../../../server/src/env.ts";
 import { createServices } from "../../../server/src/services.ts";
-import { type MediaFiles, makeImage, makeSound, makeVideo } from "./media.ts";
+import { type MediaFiles, makeImage, makeSound, makeVideo, MEDIA_DIR as media } from "./media.ts";
 
 /**
  * The real server on a new embedded database, with the web app in front of it. `POST /setup` gives
@@ -21,8 +21,6 @@ const services = await createServices(
   loadConfig({ ...process.env, NODE_ENV: "test", LOG_LEVEL: "error", DATA_DIR, APP_URL: origin }),
 );
 const app = createApp(services);
-/** Kept between runs, because making it takes longer than everything else together. */
-const media = join(import.meta.dirname, "../../node_modules/.cache/browser-media");
 const made: Record<string, MediaFiles> = Object.fromEntries(
   await Promise.all([
     makeVideo(media, "counter", 20).then((m) => ["counter", m]),

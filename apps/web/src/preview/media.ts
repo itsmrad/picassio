@@ -8,7 +8,7 @@ import {
   type VideoSample,
   VideoSampleSink,
 } from "mediabunny";
-import { ElementFile } from "./element-media.ts";
+import { openInElement } from "./element-media.ts";
 
 /** Reads pictures and sound out of preview files. Times are milliseconds inside the file. */
 
@@ -29,8 +29,13 @@ export interface SourceFile {
   stream(ms: number, speed: number): Stream;
   /** Sound from a moment on, in pieces. */
   sound(ms: number): AsyncGenerator<{ atMs: number; buffer: AudioBuffer }>;
+  /** Something is reading from it, so it has to stay open. */
+  readonly busy: boolean;
   close(): void;
 }
+
+/** The file is fine, but this browser has no way to show or play it. */
+export class UnplayableError extends Error {}
 
 export interface Stream {
   /**
@@ -46,10 +51,16 @@ export interface Stream {
 /** Clip edges are rounded to whole milliseconds, so a frame may be asked for up to 1 ms early. */
 const seconds = (ms: number) => (ms + 1) / 1000;
 
+/** About 45 seconds of preview video. The browser keeps the rest on disk. */
+const CACHE_BYTES = 8 << 20;
+
 export async function openFile(url: string): Promise<SourceFile> {
   if ("VideoDecoder" in globalThis && "AudioDecoder" in globalThis) {
     const input = new Input({
-      source: new UrlSource(url, { getRetryDelay: (tries) => (tries < 4 ? 2 ** tries / 4 : null) }),
+      source: new UrlSource(url, {
+        maxCacheSize: CACHE_BYTES,
+        getRetryDelay: (tries) => (tries < 4 ? 2 ** tries / 4 : null),
+      }),
       formats: ALL_FORMATS,
     });
     const [video, audio] = await Promise.all([
@@ -61,7 +72,7 @@ export async function openFile(url: string): Promise<SourceFile> {
     if ((await plays(video)) && (await plays(audio))) return new DecodedFile(input, video, audio);
     input.dispose();
   }
-  return new ElementFile(url);
+  return openInElement(url);
 }
 
 const pictureOf = (sample: VideoSample): Picture => ({
@@ -86,11 +97,16 @@ class DecodedFile implements SourceFile {
   private readonly audio: AudioBufferSink | null;
   private pictures: Held[] = [];
   private closed = false;
+  private readers = 0;
 
   constructor(input: Input, video: InputVideoTrack | null, audio: InputAudioTrack | null) {
     this.input = input;
     this.video = video && new VideoSampleSink(video);
     this.audio = audio && new AudioBufferSink(audio);
+  }
+
+  get busy() {
+    return this.readers > 0;
   }
 
   held(ms: number) {
@@ -102,7 +118,8 @@ class DecodedFile implements SourceFile {
   async load(ms: number) {
     const at = seconds(ms);
     if (!this.video || this.pictures.some((p) => p.from <= at && at < p.to)) return;
-    const sample = (await this.video.getSample(at)) ?? (await this.first());
+    this.readers++;
+    const sample = await this.read(at).finally(() => this.readers--);
     if (!sample) return;
     if (this.closed) return sample.close();
     const { timestamp, duration } = sample;
@@ -112,20 +129,28 @@ class DecodedFile implements SourceFile {
     if (this.pictures.length > MOST_HELD) this.pictures.shift()!.sample.close();
   }
 
-  private async first(): Promise<VideoSample | null> {
-    for await (const sample of this.video!.samples()) return sample;
+  private async read(at: number): Promise<VideoSample | null> {
+    const sample = await this.video!.getSample(at);
+    if (sample) return sample;
+    for await (const first of this.video!.samples()) return first;
     return null;
   }
 
-  stream = (ms: number): Stream =>
-    this.video
-      ? new DecodedStream(this.video, ms)
-      : { at: nothing, ready: async () => {}, close() {} };
+  stream = (ms: number): Stream => {
+    if (!this.video) return { at: nothing, ready: async () => {}, close() {} };
+    this.readers++;
+    return new DecodedStream(this.video, ms, () => this.readers--);
+  };
 
   async *sound(ms: number) {
     if (!this.audio) return;
-    for await (const { buffer, timestamp } of this.audio.buffers(ms / 1000)) {
-      yield { atMs: timestamp * 1000, buffer };
+    this.readers++;
+    try {
+      for await (const { buffer, timestamp } of this.audio.buffers(ms / 1000)) {
+        yield { atMs: timestamp * 1000, buffer };
+      }
+    } finally {
+      this.readers--;
     }
   }
 
@@ -165,8 +190,11 @@ class DecodedStream implements Stream {
   private taken = signal();
   private arrived = signal();
 
-  constructor(sink: VideoSampleSink, ms: number) {
+  private readonly onClose: () => void;
+
+  constructor(sink: VideoSampleSink, ms: number, onClose: () => void) {
     this.sink = sink;
+    this.onClose = onClose;
     void this.read(seconds(ms));
   }
 
@@ -223,7 +251,9 @@ class DecodedStream implements Stream {
   }
 
   close() {
+    if (this.closed) return;
     this.closed = true;
+    this.onClose();
     this.reading++;
     this.tell("taken");
     this.tell("arrived");

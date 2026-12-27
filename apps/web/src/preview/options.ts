@@ -10,11 +10,18 @@ interface PreviewOptions {
   range: { startMs: number; endMs: number } | null;
   /** Lines around the area that social apps leave uncovered. */
   guides: boolean;
+  /** Screen pixels for each project pixel. `null` fits the picture to the space. */
+  zoom: number | null;
+  /** The only track to hear, without muting the others in the project. */
+  solo: string | null;
 }
+
+/** What starts afresh with every project. */
+const FRESH = { loop: false, range: null, zoom: null, solo: null };
 
 export const options = createStore<PreviewOptions>()(
   subscribeWithSelector(
-    persist((): PreviewOptions => ({ loop: false, range: null, guides: false }), {
+    persist((): PreviewOptions => ({ ...FRESH, guides: false }), {
       name: "picassio.preview",
       partialize: ({ guides }) => ({ guides }) as PreviewOptions,
     }),
@@ -22,7 +29,13 @@ export const options = createStore<PreviewOptions>()(
 );
 export const useOptions = <T>(select: (state: PreviewOptions) => T): T => useStore(options, select);
 
-/** What the player is waiting for, for the screen. */
-export const status = createStore<{ waiting: boolean }>()(() => ({ waiting: false }));
-export const useStatus = <T>(select: (state: { waiting: boolean }) => T): T =>
-  useStore(status, select);
+export const startAfresh = () => options.setState(FRESH);
+
+/** What the screen says about the player. */
+interface PlayerStatus {
+  waiting: boolean;
+  /** Why a clip at the playhead cannot be shown or heard. */
+  problem: string | null;
+}
+export const status = createStore<PlayerStatus>()(() => ({ waiting: false, problem: null }));
+export const useStatus = <T>(select: (state: PlayerStatus) => T): T => useStore(status, select);

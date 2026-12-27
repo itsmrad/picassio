@@ -1,4 +1,4 @@
-import type { Picture, SourceFile, Stream } from "./media.ts";
+import { type Picture, type SourceFile, type Stream, UnplayableError } from "./media.ts";
 
 /**
  * For browsers that cannot hand us single frames: video elements that play by themselves. Cuts may
@@ -43,10 +43,21 @@ function release(video: HTMLVideoElement) {
   video.load();
 }
 
-export class ElementFile implements SourceFile {
+export async function openInElement(url: string): Promise<SourceFile> {
+  const video = element(url, 0);
+  await settled(video);
+  const { error } = video;
+  release(video);
+  if (error) throw new UnplayableError(error.message);
+  return new ElementFile(url);
+}
+
+class ElementFile implements SourceFile {
   private readonly url: string;
   private still: HTMLVideoElement | null = null;
   private stillMs = -1;
+  /** Playing and listening have elements and copies of their own. */
+  readonly busy = false;
 
   constructor(url: string) {
     this.url = url;

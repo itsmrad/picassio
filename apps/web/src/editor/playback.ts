@@ -7,11 +7,14 @@ export interface PlaybackState {
   playing: boolean;
   /** 1 is normal, 2 twice as fast, -1 backwards. */
   rate: number;
+  /** The rate that Play starts with. */
+  speed: number;
   /** The preview moves the time while playing. Everyone else asks for a position with `seek`. */
   seek(timeMs: number): void;
   play(rate?: number): void;
   pause(): void;
   toggle(): void;
+  setSpeed(speed: number): void;
 }
 
 /**
@@ -23,10 +26,12 @@ export const playback = createStore<PlaybackState>()(
     timeMs: 0,
     playing: false,
     rate: 1,
+    speed: 1,
     seek: (timeMs) => set({ timeMs: Math.max(0, timeMs) }),
-    play: (rate = 1) => set({ playing: true, rate }),
+    play: (rate) => set((s) => ({ playing: true, rate: rate ?? s.speed })),
     pause: () => set({ playing: false }),
-    toggle: () => set((s) => ({ playing: !s.playing, rate: 1 })),
+    toggle: () => set((s) => ({ playing: !s.playing, rate: s.speed })),
+    setSpeed: (speed) => set({ speed, rate: speed }),
   })),
 );
 export const usePlayback = <T>(select: (state: PlaybackState) => T): T =>

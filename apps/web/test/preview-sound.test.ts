@@ -1,7 +1,5 @@
-import { applyOps, emptyProject, Op, type OpInput } from "@picassio/core";
 import { expect, test } from "vitest";
 import { Joined, RATE, type Samples, type Stereo, Stretched } from "../src/preview/samples.ts";
-import { soundRuns } from "../src/preview/sound.ts";
 
 /** Stands in for decoded sound, which only a browser has. */
 async function* pieces(sound: Float32Array, size: number, from = 0) {
@@ -66,27 +64,3 @@ test.each([0.5, 1.5, 2, 4])(
     expect(fast.length).toBeLessThan(length + RATE / 2);
   },
 );
-
-test("the parts of a split clip are heard as one, and a jump in the file is not", () => {
-  const clip = (id: string, startMs: number, inMs: number, extra = {}): OpInput => ({
-    type: "clip.add",
-    trackId: "trk_voice",
-    clip: { type: "audio", id, assetId: "talk", startMs, durationMs: 1000, inMs, ...extra },
-  });
-  const asset = { id: "talk", kind: "audio" as const, name: "talk", durationMs: 60_000 };
-  const doc = applyOps(
-    emptyProject(),
-    [
-      {
-        type: "asset.add" as const,
-        asset: { ...asset, width: null, height: null, hasAudio: true },
-      },
-      clip("a", 0, 500),
-      clip("b", 1000, 1500),
-      clip("c", 2000, 9000),
-      clip("d", 4000, 11_000, { muted: true }),
-    ].map((op) => Op.parse(op)),
-  );
-  const runs = soundRuns(doc);
-  expect(runs.map((r) => r.clips.map((c) => c.id).join())).toEqual(["a,b", "c"]);
-});

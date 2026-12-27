@@ -1,9 +1,16 @@
-import { type Clip, type ProjectDoc, projectDurationMs, sourceTimeMs } from "@picassio/core";
+import {
+  type Clip,
+  clipAt,
+  type ProjectDoc,
+  projectDurationMs,
+  sourceTimeMs,
+} from "@picassio/core";
 import { drawFrame, type FrameMedia, fontsUsed, loadFonts, picturesAt } from "@picassio/render";
 import { playback } from "../editor/playback.ts";
 import type { Editor } from "../editor/store.ts";
 import { view } from "../timeline/view.ts";
-import { openFile, type Picture, type SourceFile, type Stream } from "./media.ts";
+import { Files } from "./files.ts";
+import type { Picture, Stream } from "./media.ts";
 import { options, status } from "./options.ts";
 import { Mixer, type Timing } from "./sound.ts";
 
@@ -29,58 +36,6 @@ export function lastFrameMs(doc: ProjectDoc): number {
   return (Math.max(0, frames - 1) * 1000) / fps;
 }
 
-/** The files a project uses, opened when they are first needed. */
-class Files {
-  private readonly opening = new Map<string, Promise<SourceFile>>();
-  private readonly open = new Map<string, SourceFile>();
-  private readonly pictures = new Map<string, Picture>();
-  private readonly loading = new Map<string, Promise<void>>();
-  private closed = false;
-
-  get = (assetId: string) => this.open.get(assetId);
-
-  /** Waits for a file. One that is still being prepared after an upload is asked for again later. */
-  ready = (assetId: string): Promise<SourceFile> => {
-    let file = this.opening.get(assetId);
-    if (!file) {
-      file = openFile(`/api/assets/${assetId}/files/proxy`).then((opened) => {
-        if (this.closed) opened.close();
-        else this.open.set(assetId, opened);
-        return opened;
-      });
-      file.catch(() => setTimeout(() => this.opening.delete(assetId), 3000));
-      this.opening.set(assetId, file);
-    }
-    return file;
-  };
-
-  still = (assetId: string) => this.pictures.get(assetId) ?? null;
-
-  loadStill(assetId: string): Promise<void> {
-    let load = this.loading.get(assetId);
-    if (!load) {
-      load = readImage(assetId).then((picture) => void this.pictures.set(assetId, picture));
-      load.catch(() => setTimeout(() => this.loading.delete(assetId), 3000));
-      this.loading.set(assetId, load);
-    }
-    return load;
-  }
-
-  close() {
-    this.closed = true;
-    for (const file of this.open.values()) file.close();
-  }
-}
-
-async function readImage(assetId: string): Promise<Picture> {
-  const response = await fetch(`/api/assets/${assetId}/files/original`);
-  if (!response.ok) throw new Error(`No picture for ${assetId}`);
-  const blob = await response.blob();
-  const image = await createImageBitmap(blob);
-  const opaque = blob.type === "image/jpeg";
-  return { image, width: image.width, height: image.height, opaque };
-}
-
 /** One uninterrupted piece of playing: from a start, to the end or to where a loop starts again. */
 class Round {
   readonly timing: Timing;
@@ -94,7 +49,7 @@ class Round {
     this.timing = timing;
     this.endMs = endMs;
     this.files = files;
-    this.mixer = context && new Mixer(context, timing, files.ready);
+    this.mixer = context && new Mixer(context, timing, (id) => files.media.ready(id));
   }
 
   /** Opens what shows now or soon, and closes what is over. */
@@ -113,7 +68,7 @@ class Round {
       }
     }
     for (const { clip, sourceMs } of showing.values()) {
-      if (clip.type === "image") this.files.loadStill(clip.assetId).catch(() => {});
+      if (clip.type === "image") this.files.stills.ready(clip.assetId).catch(() => {});
       else this.streamOf(clip, sourceMs);
     }
     for (const [id, stream] of this.streams) {
@@ -126,9 +81,9 @@ class Round {
   private streamOf(clip: PictureClip, sourceMs: number): Stream | null {
     let stream = this.streams.get(clip.id);
     if (stream) return stream;
-    const file = this.files.get(clip.assetId);
+    const file = this.files.media.get(clip.assetId);
     if (!file) {
-      this.files.ready(clip.assetId).catch(() => {});
+      this.files.media.ready(clip.assetId).catch(() => {});
       return null;
     }
     const speed = clip.type === "video" ? clip.speed * this.timing.rate : 1;
@@ -138,7 +93,7 @@ class Round {
   }
 
   picture = (clip: PictureClip, sourceMs: number) => {
-    if (clip.type === "image") return { picture: this.files.still(clip.assetId), late: false };
+    if (clip.type === "image") return { picture: this.files.stills.get(clip.assetId), late: false };
     return this.streamOf(clip, sourceMs)?.at(sourceMs) ?? { picture: null, late: true };
   };
 
@@ -146,8 +101,8 @@ class Round {
   async ready(doc: ProjectDoc) {
     const { startMs } = this.timing;
     const pictures = picturesAt(doc, startMs).map(async ({ clip, sourceMs }) => {
-      if (clip.type === "image") return this.files.loadStill(clip.assetId);
-      await this.files.ready(clip.assetId);
+      if (clip.type === "image") return this.files.stills.ready(clip.assetId);
+      await this.files.media.ready(clip.assetId);
       await this.streamOf(clip, sourceMs)?.ready(sourceMs);
     });
     await Promise.allSettled([...pictures, this.mixer?.ready()]);
@@ -180,7 +135,7 @@ export class Player {
   private readonly editor: Editor;
   private readonly canvas: HTMLCanvasElement;
   private readonly context: CanvasRenderingContext2D;
-  private readonly files = new Files();
+  private readonly files = new Files(() => this.redraw());
   private readonly stops: Array<() => void> = [];
   private audio: AudioContext | null = null;
   /** The audio clock minus the page's clock, in seconds. */
@@ -193,6 +148,7 @@ export class Player {
   private animation = 0;
   private timer = 0;
   private shownFrame = -1;
+  private alone: { doc: ProjectDoc; solo: string | null; heard: ProjectDoc } | null = null;
   /** The time this player set itself. Any other change of the time is somebody seeking. */
   private ownMs = -1;
   private stale = false;
@@ -241,12 +197,29 @@ export class Player {
         },
         { equalityFn: (a, b) => a[0] === b[0] && a[1] === b[1] },
       ),
+      options.subscribe(
+        (s) => s.solo,
+        () => this.sound(),
+      ),
     );
+    onScreen = this;
     this.redraw();
   }
 
   private get doc() {
     return this.editor.getState().doc;
+  }
+
+  /** The project with every track but one silent while someone listens to just that one. */
+  private get heard(): ProjectDoc {
+    const { doc } = this;
+    const { solo } = options.getState();
+    if (!doc.tracks.some((t) => t.id === solo)) return doc;
+    if (this.alone?.doc !== doc || this.alone.solo !== solo) {
+      const tracks = doc.tracks.map((t) => ({ ...t, muted: t.id !== solo }));
+      this.alone = { doc, solo, heard: { ...doc, tracks } };
+    }
+    return this.alone.heard;
   }
 
   private loadFonts(doc: ProjectDoc) {
@@ -276,26 +249,23 @@ export class Player {
 
   private stillOf = (clip: PictureClip, sourceMs: number): Picture | null =>
     clip.type === "image"
-      ? this.files.still(clip.assetId)
-      : (this.files.get(clip.assetId)?.held(sourceMs) ?? null);
+      ? this.files.stills.get(clip.assetId)
+      : (this.files.media.get(clip.assetId)?.held(sourceMs) ?? null);
 
   private async settle() {
     this.settling = true;
     while (this.stale && !this.closed && !this.round) {
       this.stale = false;
       const { doc } = this;
-      const wantedMs = view.getState().peekMs ?? playback.getState().timeMs;
-      const { fps } = doc.canvas;
-      const frame = Math.max(0, frameAt(Math.min(wantedMs, lastFrameMs(doc)), fps));
-      const ms = (frame * 1000) / fps;
+      const { frame, ms } = this.frameOn(view.getState().peekMs ?? playback.getState().timeMs);
       const missing = picturesAt(doc, ms).filter((w) => !this.stillOf(w.clip, w.sourceMs));
       if (missing.length) {
         const slow = setTimeout(() => status.setState({ waiting: true }), 300);
         const loads = await Promise.allSettled(missing.map((w) => this.loadStill(w)));
         clearTimeout(slow);
         if (this.closed || this.round) break;
+        status.setState({ waiting: false });
         if (loads.some((l) => l.status === "rejected")) this.tryAgain();
-        else status.setState({ waiting: false });
       }
       // While someone scrubs, a newer moment may be waiting. Show this one anyway: it is on the way.
       this.draw(doc, ms, frame, this.stillOf);
@@ -304,9 +274,28 @@ export class Player {
     this.settling = false;
   }
 
+  private frameOn(wantedMs: number): { frame: number; ms: number } {
+    const { doc } = this;
+    const { fps } = doc.canvas;
+    const frame = Math.max(0, frameAt(Math.min(wantedMs, lastFrameMs(doc)), fps));
+    return { frame, ms: (frame * 1000) / fps };
+  }
+
+  /** The picture at the playhead as a PNG, at the size of the project. */
+  async snapshot(): Promise<Blob | null> {
+    const { doc } = this;
+    if (projectDurationMs(doc) === 0) return null;
+    const { ms } = this.frameOn(playback.getState().timeMs);
+    await loadFonts(fontsUsed(doc));
+    await Promise.all(picturesAt(doc, ms).map((w) => this.loadStill(w)));
+    const canvas = new OffscreenCanvas(doc.canvas.width, doc.canvas.height);
+    drawFrame(canvas.getContext("2d")!, doc, ms, { picture: this.stillOf });
+    return canvas.convertToBlob({ type: "image/png" });
+  }
+
   private async loadStill({ clip, sourceMs }: Wanted) {
-    if (clip.type === "image") return this.files.loadStill(clip.assetId);
-    await (await this.files.ready(clip.assetId)).load(sourceMs);
+    if (clip.type === "image") return this.files.stills.ready(clip.assetId);
+    await (await this.files.media.ready(clip.assetId)).load(sourceMs);
   }
 
   /** A file is not there yet. It may still be on its way from an upload. */
@@ -317,8 +306,25 @@ export class Player {
 
   private draw(doc: ProjectDoc, ms: number, frame: number, picture: FrameMedia["picture"]) {
     drawFrame(this.context, doc, ms, { picture });
+    const problem = this.problemAt(doc, ms);
+    if (problem !== status.getState().problem) status.setState({ problem });
     this.shownFrame = frame;
     this.canvas.dataset.frame = String(frame);
+  }
+
+  /** What to tell people when something at this moment cannot be shown or heard. */
+  private problemAt(doc: ProjectDoc, ms: number): string | null {
+    const { problems } = this.files;
+    if (problems.size === 0) return null;
+    const used = [
+      ...picturesAt(doc, ms).map((w) => w.clip),
+      ...doc.tracks.flatMap((t) => (t.muted ? [] : (clipAt(t, ms) ?? []))),
+    ];
+    for (const clip of used) {
+      const problem = "assetId" in clip && problems.get(clip.assetId);
+      if (problem) return problem;
+    }
+    return null;
   }
 
   // Playing ---------------------------------------------------------------------------------------
@@ -376,7 +382,7 @@ export class Player {
     if (turn !== this.turn) return;
     const round = new Round(audio, this.files, { startMs, startAt: null, rate }, endMs);
     round.prepare(doc, startMs);
-    round.mixer?.update(doc, startMs, endMs);
+    round.mixer?.update(this.heard, startMs, endMs);
     const slow = setTimeout(() => status.setState({ waiting: true }), 300);
     await Promise.race([round.ready(doc), sleep(PATIENCE_MS)]);
     clearTimeout(slow);
@@ -468,11 +474,11 @@ export class Player {
 
   /** Keeps sound planned ahead. Runs on a timer, because a hidden tab draws nothing but still plays. */
   private sound() {
-    const { round, doc } = this;
+    const { round, doc, heard } = this;
     if (!round) return;
     const now = this.now();
-    round.mixer?.update(doc, this.timeOf(round, now), round.endMs);
-    this.nextRound?.mixer?.update(doc, this.nextRound.timing.startMs, this.nextRound.endMs);
+    round.mixer?.update(heard, this.timeOf(round, now), round.endMs);
+    this.nextRound?.mixer?.update(heard, this.nextRound.timing.startMs, this.nextRound.endMs);
     if (round.endMs === Number.POSITIVE_INFINITY) {
       if (document.hidden && this.timeOf(round, now) >= projectDurationMs(doc)) {
         this.tick(performance.now());
@@ -486,7 +492,7 @@ export class Player {
     const mixing = round.mixer ? this.audio : null;
     this.nextRound = new Round(mixing, this.files, { startMs: again, startAt: endAt, rate }, endMs);
     this.nextRound.prepare(doc, again);
-    this.nextRound.mixer?.update(doc, again, endMs);
+    this.nextRound.mixer?.update(heard, again, endMs);
   }
 
   private setTime(timeMs: number) {
@@ -509,12 +515,22 @@ export class Player {
 
   close() {
     this.closed = true;
+    if (onScreen === this) onScreen = null;
     this.halt();
     clearTimeout(this.resting);
     for (const stop of this.stops) stop();
+    status.setState({ waiting: false, problem: null });
     this.files.close();
     void this.audio?.close();
   }
 }
+
+let onScreen: Player | null = null;
+
+/**
+ * The picture at the playhead as a PNG at the size of the project, without handles or guides.
+ * `null` when the project is empty. Fails when a file for it cannot be opened.
+ */
+export const currentFrame = async (): Promise<Blob | null> => onScreen?.snapshot() ?? null;
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));

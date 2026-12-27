@@ -1,5 +1,5 @@
-import { clipEnd, isSourced, type ProjectDoc, type SourcedClip } from "@picassio/core";
-import { clipGain } from "@picassio/render";
+import type { ProjectDoc } from "@picassio/core";
+import { runGain, type SoundRun, soundRuns } from "@picassio/render";
 import { type SourceFile, signal } from "./media.ts";
 import { Joined, RATE, type Samples, Stretched } from "./samples.ts";
 
@@ -15,60 +15,14 @@ const AHEAD_S = 1.6;
 const GAIN_AHEAD_S = 1.3;
 /** Files are opened this long before they are heard. */
 const OPEN_AHEAD_MS = 3000;
+const RETRY_MS = 3000;
 const GAIN_STEP_MS = 5;
-/** Where sound starts or stops it is faded this long, so that it does not click. */
-const EDGE_MS = 5;
 const BLOCK = RATE / 10;
 
-/** Clips that play on in the same file without a jump. They are read, and heard, as one. */
-export interface Run {
-  key: string;
-  clips: SourcedClip[];
-  startMs: number;
-  endMs: number;
-}
-
-const known = new WeakMap<ProjectDoc["tracks"], Run[]>();
-
-export function soundRuns(doc: ProjectDoc): Run[] {
-  const before = known.get(doc.tracks);
-  if (before) return before;
-  const runs: Run[] = [];
-  for (const track of doc.tracks) {
-    if (track.muted) continue;
-    let open: Run | null = null;
-    for (const clip of track.clips) {
-      if (!isSourced(clip) || clip.muted || !doc.assets[clip.assetId]?.hasAudio) continue;
-      const last = open?.clips.at(-1);
-      if (open && last && playsOn(last, clip)) {
-        open.clips.push(clip);
-        open.endMs = clipEnd(clip);
-      } else {
-        open = { key: "", clips: [clip], startMs: clip.startMs, endMs: clipEnd(clip) };
-        runs.push(open);
-      }
-    }
-  }
-  for (const run of runs) {
-    const { assetId, inMs, speed } = run.clips[0]!;
-    run.key = [assetId, inMs, speed, run.startMs, run.endMs].join(" ");
-  }
-  known.set(doc.tracks, runs);
-  return runs;
-}
-
-/** Splitting a clip rounds to whole milliseconds, so the parts may be off by a little. */
-const playsOn = (a: SourcedClip, b: SourcedClip) =>
-  a.assetId === b.assetId &&
-  a.speed === b.speed &&
-  clipEnd(a) === b.startMs &&
-  Math.abs(a.inMs + a.durationMs * a.speed - b.inMs) <= Math.max(1, b.speed) + 0.5;
-
-function gainAt(doc: ProjectDoc, run: Run, ms: number, endMs: number): number {
-  const edge = Math.min(1, (ms - run.startMs) / EDGE_MS, (endMs - ms) / EDGE_MS);
-  if (edge <= 0) return 0;
-  const clip = run.clips.find((c) => ms < clipEnd(c)) ?? run.clips.at(-1)!;
-  return clipGain(doc, clip, ms) * edge;
+/** Changes when other samples have to be read. Volume does not matter here. */
+function keyOf({ clips, startMs, endMs }: SoundRun): string {
+  const { id, assetId, inMs, speed } = clips[0]!;
+  return [id, assetId, inMs, speed, startMs, endMs].join(" ");
 }
 
 /** Ties the timeline to the audio clock. `startAt` is set once everything needed at the start is here. */
@@ -110,7 +64,7 @@ export class Mixer {
     const wanted = new Map(
       soundRuns(doc)
         .filter((r) => r.endMs > nowMs && r.startMs < Math.min(endMs, nowMs + OPEN_AHEAD_MS))
-        .map((r) => [r.key, r]),
+        .map((r) => [keyOf(r), r]),
     );
     for (const [key, voice] of this.voices) {
       if (wanted.has(key)) continue;
@@ -119,7 +73,10 @@ export class Mixer {
     }
     for (const [key, run] of wanted) {
       let voice = this.voices.get(key);
-      if (!voice) {
+      // Its file may be there by now, for example when an upload has finished.
+      const again = voice && performance.now() - voice.failedAt > RETRY_MS;
+      if (again) voice!.stop();
+      if (!voice || again) {
         const file = this.fileOf(run.clips[0]!.assetId);
         voice = new Voice(this.context, this.out, this.timing, run, file, nowMs, endMs);
         this.voices.set(key, voice);
@@ -143,8 +100,10 @@ export class Mixer {
 }
 
 class Voice {
-  run: Run;
+  run: SoundRun;
   readonly ready: Promise<void>;
+  /** On the clock of the page. */
+  failedAt = Number.POSITIVE_INFINITY;
   private readonly context: AudioContext;
   private readonly timing: Timing;
   private readonly gain: GainNode;
@@ -160,7 +119,7 @@ class Voice {
     context: AudioContext,
     out: AudioNode,
     timing: Timing,
-    run: Run,
+    run: SoundRun,
     file: Promise<SourceFile>,
     fromMs: number,
     endMs: number,
@@ -177,6 +136,7 @@ class Voice {
     this.ready = promise;
     this.play(file, resolve)
       .catch((error) => {
+        this.failedAt = performance.now();
         if (!this.closed) console.warn("A sound stopped playing", error);
       })
       .finally(resolve);
@@ -240,7 +200,7 @@ class Voice {
     let from = this.planned?.ms;
     if (from === undefined) {
       from = Math.max(this.startMs, nowMs);
-      const value = gainAt(doc, run, from, this.endMs);
+      const value = runGain(doc, run, from, this.endMs);
       const when = Math.max(this.context.currentTime, heardAt(timing, from));
       if (from === run.startMs) {
         gain.setValueAtTime(value, when);
@@ -254,7 +214,7 @@ class Voice {
     let { value } = this.planned!;
     let steady = true;
     for (let ms = from + step; ms <= until; ms += step) {
-      const next = gainAt(doc, run, ms, this.endMs);
+      const next = runGain(doc, run, ms, this.endMs);
       if (next === value) {
         steady = true;
       } else {
