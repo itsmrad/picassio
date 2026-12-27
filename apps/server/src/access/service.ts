@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { newId } from "@picassio/core";
-import { and, desc, eq, gte, inArray, isNull, lt, or, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNull, lt, or, type SQL, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Database } from "../db/client.ts";
 import { apiKeys, assets, jobs, runs, usage } from "../db/schema.ts";
@@ -99,18 +99,28 @@ export class Access {
 
   /** Ends the key at once, in every process: requests, open event streams, and further spending. */
   async revoke(keyId: string, userId: string) {
-    const [row] = await this.db
+    if (!(await this.end(userId, eq(apiKeys.id, keyId)))) throw notFound("Key");
+  }
+
+  async revokeAll(userId: string) {
+    await this.end(userId);
+  }
+
+  private async end(userId: string, which?: SQL) {
+    const rows = await this.db
       .update(apiKeys)
       .set({ revokedAt: new Date() })
-      .where(and(eq(apiKeys.id, keyId), eq(apiKeys.ownerId, userId), isNull(apiKeys.revokedAt)))
+      .where(and(eq(apiKeys.ownerId, userId), isNull(apiKeys.revokedAt), which))
       .returning({ id: apiKeys.id });
-    if (!row) throw notFound("Key");
-    await this.events.publish({
-      ownerId: userId,
-      projectId: null,
-      type: "key.revoked",
-      data: { id: keyId },
-    });
+    for (const { id } of rows) {
+      await this.events.publish({
+        ownerId: userId,
+        projectId: null,
+        type: "key.revoked",
+        data: { id },
+      });
+    }
+    return rows.length;
   }
 
   /** Who a key belongs to and what it may do. Takes the key with or without "Bearer ". */

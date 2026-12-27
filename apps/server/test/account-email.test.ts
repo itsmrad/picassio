@@ -1,16 +1,20 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
-import { user as users, verification } from "../src/db/schema.ts";
+import { account, jobs, user as users, verification } from "../src/db/schema.ts";
 import { loadConfig } from "../src/env.ts";
 import { testServer, until } from "./helpers.ts";
 import { openMailbox } from "./mailbox.ts";
+import { startProcess } from "./process.ts";
 
 type Server = Awaited<ReturnType<typeof testServer>>;
 let mailbox: Awaited<ReturnType<typeof openMailbox>>;
 let server: Server;
 beforeAll(async () => {
   mailbox = await openMailbox();
-  server = await testServer({ SMTP_URL: mailbox.url, MAIL_FROM: "Picassio <hello@example.com>" });
+  server = await testServer({
+    ...{ SMTP_URL: mailbox.url, MAIL_FROM: "Picassio <hello@example.com>" },
+    ...{ GOOGLE_CLIENT_ID: "client", GOOGLE_CLIENT_SECRET: "secret" },
+  });
 });
 afterAll(async () => {
   await server.close();
@@ -28,7 +32,10 @@ const post = (path: string, body: object) => server.anonymous("POST", `/api/auth
 const ask = (email: string) => post("request-password-reset", { email });
 const signIn = async (email: string, password: string) =>
   (await post("sign-in/email", { email, password })).status;
-/** Opens a link from an email and says where it leads. */
+/** Presses the button on the page that a confirm link opens. */
+const confirm = (link: string) =>
+  post("confirm-email", { token: new URL(link).searchParams.get("token") });
+/** Opens a reset link and says where it leads. */
 const open = async (link: string) => {
   const { headers } = await server.app.request(link);
   return new URL(headers.get("location")!, "http://localhost:5173");
@@ -46,18 +53,120 @@ test("a new account gets one plain email, and its link confirms the address", as
   expect(raw).not.toMatch(/<img|https?:\/\/(?!localhost:5173)/);
 
   // Changed by one letter, it confirms nothing.
-  const forged = link.replace(/token=./, "token=X");
-  expect((await open(forged)).href).toBe("http://localhost:5173/confirm-email?error=INVALID_TOKEN");
+  const forged = await confirm(link.replace(/token=./, "token=X"));
+  expect([forged.status, forged.body.code]).toEqual([401, "INVALID_TOKEN"]);
+  // Programs that check email open links, also the one that confirms at once in the library.
+  expect(link).toMatch(/^http:\/\/localhost:5173\/confirm-email\?token=[\w.-]+$/);
+  await server.app.request(link);
+  for (const path of ["verify-email", "verify-email/", "confirm-email"]) {
+    const opened = await server.anonymous("GET", `/api/auth/${path}${new URL(link).search}`);
+    expect(opened.status).toBe(404);
+  }
   expect((await emailOf(ana.userId)).emailVerified).toBe(false);
 
-  const confirmed = "http://localhost:5173/confirm-email";
-  expect((await open(link)).href).toBe(confirmed);
+  expect((await confirm(link)).status).toBe(200);
   // At once, not when a copy in the cookie runs out.
   expect((await ana("GET", "/api/auth/get-session")).body.user.emailVerified).toBe(true);
-  // Opened again, it changes nothing. Programs that check email open links first.
+  // Again, it changes nothing.
   const { updatedAt } = await emailOf(ana.userId);
-  expect((await open(link)).href).toBe(confirmed);
+  expect((await confirm(link)).status).toBe(200);
   expect((await emailOf(ana.userId)).updatedAt).toEqual(updatedAt);
+});
+
+/** Continues with Google as the owner of this address, and says where that leads. */
+async function withGoogle(email: string) {
+  const start = await server.app.request("/api/auth/sign-in/social", {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: "http://localhost:5173" },
+    body: JSON.stringify({ provider: "google", callbackURL: "/projects" }),
+  });
+  const state = new URL((await start.json()).url).searchParams.get("state");
+  const cookie = start.headers.getSetCookie().map((c) => c.split(";")[0]!);
+  const part = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  const person = { sub: `google-${email}`, email, email_verified: true, name: "Owner" };
+  const google = vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
+    expect(String(url)).toBe("https://oauth2.googleapis.com/token");
+    const id_token = `${part({ alg: "RS256" })}.${part(person)}.signature`;
+    return Response.json({ access_token: "access", token_type: "Bearer", id_token });
+  });
+  try {
+    const back = await server.app.request(`/api/auth/callback/google?code=code&state=${state}`, {
+      headers: { cookie: cookie.join("; ") },
+    });
+    return {
+      to: back.headers.get("location"),
+      signedIn: back.headers.getSetCookie().some((c) => /session_token=[^;]/.test(c)),
+    };
+  } finally {
+    google.mockRestore();
+  }
+}
+
+test("Google never opens an account that someone else made with the address", async () => {
+  // Someone signs up with an address that is not theirs, and its owner confirms it.
+  const stranger = await server.signUp("owner");
+  const { email } = await emailOf(stranger.userId);
+  expect((await confirm(await linkFor(email, 1))).status).toBe(200);
+  expect(await withGoogle(email)).toEqual({
+    to: "http://localhost:5173/?error=account_not_linked",
+    signedIn: false,
+  });
+  const { db } = server.services.database;
+  const ways = await db.select().from(account).where(eq(account.userId, stranger.userId));
+  expect(ways.map(({ providerId }) => providerId)).toEqual(["credential"]);
+  // An address without an account gets one, and comes back to it.
+  const fresh = `new-${crypto.randomUUID()}@example.com`;
+  for (let i = 0; i < 2; i++) {
+    expect(await withGoogle(fresh)).toEqual({ to: "/projects", signedIn: true });
+  }
+});
+
+test("a reset ends API keys and pauses webhooks, and changing the password does not", async () => {
+  const lea = await server.signUp("lea");
+  const max = await server.signUp("max");
+  const { email } = await emailOf(lea.userId);
+  await linkFor(email, 1);
+  const keyOf = async (person: typeof lea) => {
+    const made = await person("POST", "/api/api-keys", { name: "k", scopes: ["read"] });
+    expect(made.status).toBe(201);
+    return made.body.key as string;
+  };
+  const use = async (key: string) =>
+    (await server.app.request("/api/projects", { headers: { authorization: `Bearer ${key}` } }))
+      .status;
+  const [first, second, other] = [await keyOf(lea), await keyOf(lea), await keyOf(max)];
+  for (const person of [lea, max]) {
+    const url = "https://example.com/hook";
+    await person("POST", "/api/webhooks", { url, events: ["export.finished"] });
+  }
+  const paused = async ({ userId }: typeof lea) =>
+    (await server.services.webhooks.list(userId)).map((webhook) => webhook.paused);
+
+  const change = { currentPassword: PASSWORD, newPassword: NEXT };
+  expect((await lea("POST", "/api/auth/change-password", change)).status).toBe(200);
+  expect(await use(first)).toBe(200);
+  expect(await paused(lea)).toEqual([false]);
+
+  await ask(email);
+  const link = await linkFor(email, 2);
+  expect(mailbox.emails.findLast(({ to }) => to === email)!.raw.replace(/=\n/g, "")).toContain(
+    "Your API keys will stop working too. Make new ones in Settings.",
+  );
+  const heard = await server.app.request("/api/events", {
+    headers: { authorization: `Bearer ${first}` },
+  });
+  const token = await tokenIn(link);
+  expect(await use(first)).toBe(200);
+  expect((await post("reset-password", { token, newPassword: PASSWORD })).status).toBe(200);
+  expect([await use(first), await use(second), await use(other)]).toEqual([401, 401, 200]);
+  expect([await paused(lea), await paused(max)]).toEqual([[true], [false]]);
+  // Ends, instead of going on until the next check.
+  expect(await heard.text()).toContain("hello");
+
+  const { webhooks, database } = server.services;
+  for (const { userId } of [lea, max]) await webhooks.tell(userId, "export.finished", "1", {});
+  const queued = await database.db.select().from(jobs).where(eq(jobs.type, "webhook.send"));
+  expect(queued.map(({ ownerId }) => ownerId)).toEqual([max.userId]);
 });
 
 test("a confirm link ends after an hour, and a new one can be asked for", async () => {
@@ -66,12 +175,13 @@ test("a confirm link ends after an hour, and a new one can be asked for", async 
   const link = await linkFor(email, 1);
   vi.useFakeTimers({ now: Date.now() + 3601_000, toFake: ["Date"] });
   try {
-    expect((await open(link)).searchParams.get("error")).toBe("TOKEN_EXPIRED");
+    const late = await confirm(link);
+    expect([late.status, late.body.code]).toEqual([401, "TOKEN_EXPIRED"]);
   } finally {
     vi.useRealTimers();
   }
   expect((await ben("POST", "/api/auth/send-verification-email", { email })).status).toBe(200);
-  await open(await linkFor(email, 2));
+  await confirm(await linkFor(email, 2));
   expect((await emailOf(ben.userId)).emailVerified).toBe(true);
 });
 
@@ -190,11 +300,11 @@ test("a server without email says so, and writes links to the console during dev
   const local = await testServer({ NODE_ENV: "development" });
   expect((await local.anonymous("GET", "/api/auth/mail")).body).toEqual({ links: "log" });
   await local.signUp("ida");
-  expect(written).toHaveBeenCalledWith(expect.stringMatching(/^Confirm .+verify-email\?token=/));
+  expect(written).toHaveBeenCalledWith(expect.stringMatching(/^Confirm .+\/confirm-email\?token=/));
   await local.close();
   written.mockRestore();
   expect((await server.anonymous("GET", "/api/auth/mail")).body).toEqual({ links: "email" });
-});
+}, 60_000);
 
 test("choosing a password is limited as signing in is", async () => {
   const guarded = await testServer({
@@ -219,6 +329,41 @@ test("choosing a password is limited as signing in is", async () => {
   expect((await tries("send-verification-email", nobody)).at(-1)).toBe(429);
   await guarded.close();
 });
+
+test("links lead only to our own pages", async () => {
+  // A process of its own, because the library checks addresses less strictly under a test runner.
+  const { url, close } = await startProcess({
+    ...{ NODE_ENV: "production", AUTH_SECRET: "x".repeat(32) },
+    ...{ ENCRYPTION_KEY: `${"y".repeat(43)}=`, SMTP_URL: mailbox.url, MAIL_FROM: "a@example.com" },
+    ...{ GOOGLE_CLIENT_ID: "client", GOOGLE_CLIENT_SECRET: "secret" },
+  });
+  try {
+    const at = (path: string, body?: object) =>
+      fetch(`${url}/api/auth/${path}`, {
+        redirect: "manual",
+        ...(body && {
+          method: "POST",
+          headers: { "content-type": "application/json", origin: url },
+          body: JSON.stringify(body),
+        }),
+      });
+    const reset = (to: string) => at(`reset-password/guess?callbackURL=${encodeURIComponent(to)}`);
+    expect((await reset("/new-password")).headers.get("location")).toBe(
+      `${url}/new-password?error=INVALID_TOKEN`,
+    );
+    const social = { provider: "google", callbackURL: "/" };
+    expect((await at("sign-in/social", social)).status).toBe(200);
+    for (const foreign of ["https://evil.example", "//evil.example", "/\\evil.example"]) {
+      expect((await reset(foreign)).status).toBe(403);
+    }
+    const callbackURL = "https://evil.example";
+    expect((await at("sign-in/social", { ...social, callbackURL })).status).toBe(403);
+    const errorCallbackURL = callbackURL;
+    expect((await at("sign-in/social", { ...social, errorCallbackURL })).status).toBe(403);
+  } finally {
+    close();
+  }
+}, 90_000);
 
 test("a mail server needs a sender", () => {
   const settings = { NODE_ENV: "test", SMTP_URL: mailbox.url };

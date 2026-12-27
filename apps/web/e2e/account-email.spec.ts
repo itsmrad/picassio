@@ -38,6 +38,7 @@ test("a forgotten password is replaced, and other devices are signed out", async
   await elsewhere.getByLabel("New password").fill(NEXT);
   await elsewhere.getByRole("button", { name: "Change password" }).click();
   await expect(elsewhere.getByRole("heading", { name: "Password changed" })).toBeVisible();
+  await expect(elsewhere.getByText("Your API keys stopped working too.")).toBeVisible();
 
   await page.reload();
   await expect(page.getByRole("heading", { name: "Sign in to Picassio" })).toBeVisible();
@@ -75,12 +76,18 @@ test("a new account confirms its address, also after the first link has expired"
   const part = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
   const old = `${part({ alg: "HS256" })}.${part({ email, exp: 1_700_000_000 })}`;
   const signed = createHmac("sha256", E2E_SECRET).update(old).digest("base64url");
-  await page.goto(link.replace(/token=[^&]+/, `token=${old}.${signed}`));
-  expect(page.url()).toContain("TOKEN_EXPIRED");
+  const press = () => page.getByRole("button", { name: "Confirm email address" }).click();
+  await page.goto(link.replace(/token=.+/, `token=${old}.${signed}`));
+  await press();
   await expect(page.getByRole("heading", { name: "This link has expired" })).toBeVisible();
   await expect(page.getByLabel("Email")).toHaveValue(email);
   await page.getByRole("button", { name: "Send link" }).click();
+  // Opened without a link, the page says what to do.
+  await page.goto("/confirm-email");
+  await expect(page.getByText("Open the link in the email we sent you")).toBeVisible();
   await page.goto(await linkFor(email, 2));
+  await expect(page.getByRole("heading", { name: "Confirm your email" })).toBeVisible();
+  await press();
   await expect(page.getByRole("heading", { name: "Your email is confirmed" })).toBeVisible();
   await page.getByRole("link", { name: "Continue to Picassio" }).click();
   await expect(page.getByRole("heading", { name: "Projects" })).toBeVisible();
@@ -107,4 +114,11 @@ test("no connection is said, and the address stays", async ({ page }) => {
   await page.getByRole("button", { name: "Send link" }).click();
   await expect(page.getByText("Can't reach the server")).toBeVisible();
   await expect(page.getByLabel("Email")).toHaveValue("someone@example.com");
+});
+
+test("someone Google sent back is told to use the password", async ({ page }) => {
+  await page.goto("/?error=account_not_linked");
+  await expect(
+    page.getByText("This address has a password. Sign in with it, or reset it."),
+  ).toBeVisible();
 });

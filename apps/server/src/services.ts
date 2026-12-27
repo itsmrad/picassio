@@ -64,7 +64,10 @@ export async function createServices(
   const spending = new Spending(database, config);
   const ai = new Ai(config, spending);
   const access = new Access(database, events, projects);
-  const auth = createAuth(database.db, config, log);
+  const auth = createAuth(database.db, config, log, async (userId) => {
+    await access.revokeAll(userId);
+    await webhooks.pauseAll(userId);
+  });
   const generate = new Generate({ ai, assets, config, jobs, projects, spending, storage });
   const speech = new Speech({ ai, assets, config, generate, jobs, spending, storage });
   const runs = new Runs({ database, events, jobs, spending, log });

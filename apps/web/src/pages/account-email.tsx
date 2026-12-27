@@ -42,7 +42,8 @@ export function NewPasswordPage() {
     return (
       <Page title="Password changed">
         <p role="status" className="text-text-2">
-          You are signed out everywhere. Sign in with your new password.
+          You are signed out everywhere. Your API keys stopped working too. Make new ones in
+          Settings.
         </p>
         <ToApp>Sign in</ToApp>
       </Page>
@@ -82,22 +83,59 @@ export function NewPasswordPage() {
 }
 
 export function ConfirmEmailPage() {
-  const session = auth.useSession();
-  const user = session.data?.user;
-  const expired = new URLSearchParams(window.location.search).has("error");
-  if (session.isPending) return null;
-  if (!expired || user?.emailVerified) {
+  const user = auth.useSession().data?.user;
+  const token = new URLSearchParams(window.location.search).get("token");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [state, setState] = useState<"ask" | "press" | "expired" | "done">(token ? "press" : "ask");
+
+  const confirm = async () => {
+    setBusy(true);
+    setError(null);
+    const refused = await refusal(
+      auth.$fetch("/confirm-email", { method: "POST", body: { token } }),
+    );
+    setBusy(false);
+    if (!refused) setState("done");
+    else if (refused.status === 401) setState("expired");
+    else setError(explain(refused).text);
+  };
+
+  if (state === "done" || (state === "ask" && user?.emailVerified)) {
     return (
       <Page title="Your email is confirmed">
         <ToApp>Continue to Picassio</ToApp>
       </Page>
     );
   }
+  if (state === "press") {
+    return (
+      <Page title="Confirm your email">
+        <p className="text-text-2">
+          Only confirm if you made this Picassio account yourself. If not, close this page.
+        </p>
+        {error && (
+          <p role="alert" className="text-danger">
+            {error}
+          </p>
+        )}
+        <Button look="primary" size="lg" busy={busy} onClick={confirm}>
+          Confirm email address
+        </Button>
+      </Page>
+    );
+  }
   return (
-    <Page title="This link has expired">
+    <Page title={state === "expired" ? "This link has expired" : "Confirm your email"}>
       <AskForLink
+        // Anew once we know who is signed in.
+        key={user?.email}
         known={user?.email}
-        hint="A link works for one hour. Get a new one."
+        hint={
+          state === "expired"
+            ? "A link works for one hour. Get a new one."
+            : "Open the link in the email we sent you, or get a new one."
+        }
         ask={(email) => auth.sendVerificationEmail({ email })}
       />
       <ToApp>Continue to Picassio</ToApp>

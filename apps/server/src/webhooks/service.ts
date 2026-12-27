@@ -111,6 +111,11 @@ export class Webhooks {
       .orderBy(desc(webhooks.createdAt));
   }
 
+  /** While paused, nothing new is queued. */
+  async pauseAll(ownerId: string) {
+    await this.db.update(webhooks).set({ paused: true }).where(eq(webhooks.ownerId, ownerId));
+  }
+
   async remove(webhookId: string, ownerId: string) {
     const [row] = await this.db.delete(webhooks).where(owned(webhookId, ownerId)).returning();
     if (!row) throw notFound("Webhook");
@@ -147,7 +152,8 @@ export class Webhooks {
     tx?: Tx,
   ): Promise<void> {
     for (const webhook of await this.list(ownerId, tx)) {
-      if (webhook.events.includes(event)) await this.queue(webhook, event, eventId, data, tx);
+      if (webhook.events.includes(event) && !webhook.paused)
+        await this.queue(webhook, event, eventId, data, tx);
     }
   }
 

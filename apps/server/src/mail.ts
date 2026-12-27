@@ -7,12 +7,12 @@ const TEXTS = {
     subject: "Choose a new password",
     before: "Someone asked for a new password for your Picassio account. Choose one here:",
     after:
-      "The link works once, for one hour. If this was not you, ignore this email. Your password stays the same.",
+      "The link works once, for one hour. Your API keys will stop working too. Make new ones in Settings. If this was not you, ignore this email. Your password stays the same.",
   },
   confirm: {
     subject: "Confirm your email address",
     before: "Confirm that this is the email address of your Picassio account:",
-    after: "The link works for one hour. If you do not have an account, ignore this email.",
+    after: "The link works for one hour. If you did not make an account, ignore this email.",
   },
 };
 

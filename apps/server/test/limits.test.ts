@@ -381,7 +381,7 @@ test("a failed query is logged without what people wrote, also when signing up",
   log.error({ err: Object.assign(new Error("circle"), { around }) }, "x");
 
   const console_ = (["log", "warn", "error"] as const).map((m) => vi.spyOn(console, m));
-  const auth = createAuth(database.db, config, log);
+  const auth = createAuth(database.db, config, log, async () => {});
   const answer = await auth.handler(
     new Request("http://localhost:5173/api/auth/sign-up/email", {
       method: "POST",

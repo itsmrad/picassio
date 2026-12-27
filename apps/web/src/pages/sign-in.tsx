@@ -43,7 +43,11 @@ function SignInForm({ again }: { again?: string }) {
   const [email, setEmail] = useState(again ?? "");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<{ field: "email" | "password"; text: string } | null>(null);
+  const [error, setError] = useState<{ field: "email" | "password"; text: string } | null>(() => {
+    // Signing in with Google comes back here when it was refused.
+    const code = new URLSearchParams(window.location.search).get("error");
+    return code === "account_not_linked" ? explain({ code, status: 401 }) : null;
+  });
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();

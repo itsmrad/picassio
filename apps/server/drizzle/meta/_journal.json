@@ -64,6 +64,13 @@
       "when": 1798410153045,
       "tag": "0008_chats",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1798411850764,
+      "tag": "0009_webhook_pause",
+      "breakpoints": true
     }
   ]
 }
