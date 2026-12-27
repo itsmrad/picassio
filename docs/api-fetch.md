@@ -36,12 +36,12 @@ console.log({ project: project.name, revision });
 { project: 'My first video', revision: 4 }
 ```
 
-For the whole job with `fetch`, upload included, run
-[quickstart.ts](../apps/server/src/reference/quickstart.ts):
+For the whole job with `fetch`, from upload to the finished file, run
+[quickstart.ts](../apps/server/src/reference/quickstart.ts). Its key needs the `export` scope:
 
 ```
 $ node quickstart.ts holiday.mp4
-{ project: 'prj_jifw9i2mgc5h', revision: 1 }
+Saved my-first-video.mp4
 ```
 
 Next: [live events](events.md), [webhooks](webhooks.md), [limits and errors](limits-and-errors.md).

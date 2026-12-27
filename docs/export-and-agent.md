@@ -20,7 +20,7 @@ curl -s -L -o out.mp4 $API/assets/$(jq -r .result.assetId job.json)/download -H 
 ```
 
 `format` is `mp4`, `webm`, `gif`, `mp3`, `wav`, or `png`. `resolution` is the shorter side in pixels;
-without it you get the project's size. A GIF can be up to 60 seconds. Instead of asking again and
+without it you get the project's size. A `png` is one picture, taken at `startMs`. A GIF can be up to 60 seconds. Instead of asking again and
 again, you can use the `export.finished` [webhook](webhooks.md).
 
 ## Ask the agent for an edit
