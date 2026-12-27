@@ -2,7 +2,7 @@ import type { Readable } from "node:stream";
 import { findSound, type ProjectDoc, ProjectDoc as ProjectDocSchema } from "@picassio/core";
 import { downloadZip } from "client-zip";
 import { z } from "zod";
-import type { Asset } from "../assets/service.ts";
+import { type Asset, soundAssetId } from "../assets/service.ts";
 import { AppError } from "../errors.ts";
 import { captionFile } from "../media/captions.ts";
 import type { Services } from "../services.ts";
@@ -12,20 +12,27 @@ import { otioFile } from "./otio.ts";
 import type { Project } from "./service.ts";
 import { leftOut } from "./timeline.ts";
 
+const MAX_MEDIA = 10_000;
+
 /** A project outside Picassio. `media` says what each asset holds, because ids mean nothing there. */
 export const ProjectFile = z
   .object({
     name: z.string().trim().min(1).max(200),
     doc: ProjectDocSchema,
-    media: z.record(
-      z.string(),
-      z.object({
-        file: z.string().max(300).describe("Where it is in the zip."),
-        sha256: z.string().regex(/^[0-9a-f]{64}$/),
-        sizeBytes: z.number().int().min(0),
-        sound: z.string().max(64).optional().describe("For a sound that comes with Picassio."),
-      }),
-    ),
+    media: z
+      .record(
+        z.string(),
+        z.object({
+          file: z.string().max(300).describe("Where it is in the zip."),
+          sha256: z.string().regex(/^[0-9a-f]{64}$/),
+          sizeBytes: z.number().int().min(0),
+          sound: z.string().max(64).optional().describe("For a sound that comes with Picassio."),
+        }),
+      )
+      .refine(
+        (media) => Object.keys(media).length <= MAX_MEDIA,
+        `A project file can list up to ${MAX_MEDIA} media files.`,
+      ),
   })
   .transform(storable);
 export type ProjectFile = z.infer<typeof ProjectFile>;
@@ -143,7 +150,9 @@ export function fileName({ name, mime }: Pick<Asset, "name" | "mime">, taken: Se
       .slice(0, 50)
       .join("")
       .replace(/[\p{Cc}\p{Cs}\\/:*?"<>|]/gu, "_")
-      .replace(/^[. ]+|[. ]+$/g, "") || "file";
+      .replace(/^[. ]+|[. ]+$/g, "")
+      // Windows keeps these names for devices, whatever follows the dot.
+      .replace(/^(con|prn|aux|nul|conin\$|conout\$|(com|lpt)[\d¹²³]) *(\.|$)/i, "_$&") || "file";
   for (let n = 1; ; n++) {
     const file = `media/${stem}${n > 1 ? ` (${n})` : ""}${ending ? `.${ending}` : ""}`;
     // Some systems see no difference between A and a.
@@ -183,21 +192,34 @@ export async function importProject(
       `Upload these files, wait until they are ready, and try again: ${missing.slice(0, 10).join(", ")}${more}.`,
     );
   }
+  const sounds = new Set<string>();
   for (const id of wanted.filter(isSound)) {
-    ids.set(id, (await assets.addSound(ownerId, media[id]!.sound!)).id);
+    const sound = media[id]!.sound!;
+    sounds.add(sound);
+    ids.set(id, soundAssetId(ownerId, sound));
   }
-  return projects.createFrom(ownerId, name, withMedia(doc, ids));
+  return projects.createFrom(ownerId, name, withMedia(doc, ids), async () => {
+    for (const sound of sounds) await assets.addSound(ownerId, sound);
+  });
 }
 
-/** Points everything in the project, also inside graphics, at other assets. */
+/** Points clips, and the images inside graphics, at other assets. */
 function withMedia(doc: ProjectDoc, ids: ReadonlyMap<string, string>): ProjectDoc {
-  const { assets, ...rest } = doc;
-  const renamed = JSON.parse(JSON.stringify(rest), (_, value) =>
-    typeof value === "string" ? (ids.get(value) ?? value) : value,
-  );
-  const refs = Object.entries(assets).map(([key, ref]) => {
-    const id = ids.get(key) ?? key;
+  const other = (id: string) => ids.get(id) ?? id;
+  const inGraphic = (graphic: Record<string, unknown>) =>
+    JSON.parse(JSON.stringify(graphic), (key, value) =>
+      key === "image" && typeof value === "string" ? other(value) : value,
+    );
+  const assets = Object.entries(doc.assets).map(([key, ref]) => {
+    const id = other(key);
     return [id, { ...ref, id }];
   });
-  return { ...renamed, assets: Object.fromEntries(refs) };
+  const tracks = doc.tracks.map((track) => ({
+    ...track,
+    clips: track.clips.map((clip) => {
+      if ("assetId" in clip) return { ...clip, assetId: other(clip.assetId) };
+      return clip.type === "graphic" ? { ...clip, graphic: inGraphic(clip.graphic) } : clip;
+    }),
+  }));
+  return { ...doc, assets: Object.fromEntries(assets), tracks };
 }

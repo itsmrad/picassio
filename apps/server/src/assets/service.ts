@@ -26,6 +26,10 @@ export async function hashOf(content: Readable): Promise<string> {
 
 export type Asset = typeof assets.$inferSelect;
 
+/** A library sound has one asset for each project it was added in, or for none. */
+export const soundAssetId = (ownerId: string, soundId: string, projectId: string | null = null) =>
+  `ast_${createHash("sha256").update(`${ownerId}/${projectId}/${soundId}`).digest("hex").slice(0, 24)}`;
+
 /** Formats we accept. FFmpeg would open far more, including playlists that point elsewhere. */
 const TYPES: Record<string, AssetKind> = {
   "video/mp4": "video",
@@ -199,11 +203,10 @@ export class Assets {
     const sound = findSound(soundId);
     if (!sound) throw notFound("Sound");
     const { name, group, durationMs } = sound;
-    const key = createHash("sha256").update(`${ownerId}/${projectId}/${soundId}`).digest("hex");
     const [asset] = await this.db
       .insert(assets)
       .values({
-        ...{ id: `ast_${key.slice(0, 24)}`, ownerId, projectId, name, durationMs },
+        ...{ id: soundAssetId(ownerId, soundId, projectId), ownerId, projectId, name, durationMs },
         ...{ kind: "audio", status: "ready", source: "stock", mime: SOUND_MIME, hasAudio: true },
         files: soundFiles(sound),
         tags: [group],
@@ -413,6 +416,9 @@ export class Assets {
       // Media that was not removed comes first.
       .orderBy(sql`${assets.deletedAt} desc nulls first`, assets.createdAt);
     for (const asset of rows) {
+      const { sha256, files } = asset;
+      // One lost file must not stop the search for others.
+      if (!sha256 && !(files.original && (await this.storage.size(files.original)))) continue;
       const hash = await this.contentHash(asset);
       if (hashes.has(hash)) found.set(hash, [...(found.get(hash) ?? []), asset]);
     }

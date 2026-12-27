@@ -2,9 +2,10 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Readable } from "node:stream";
-import type { ProjectDoc } from "@picassio/core";
+import { Clip, type ProjectDoc } from "@picassio/core";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
+import { PER_MINUTE } from "../src/access/limits.ts";
 import { Assets } from "../src/assets/service.ts";
 import { assets as assetTable } from "../src/db/schema.ts";
 import { registerMediaJobs } from "../src/media/index.ts";
@@ -31,6 +32,8 @@ const FILES = [
 ];
 
 beforeAll(async () => {
+  // More downloads are made here in a minute than a person may.
+  PER_MINUTE.export = 1000;
   server = await testServer();
   ana = await server.signUp("ana");
   dir = mkdtempSync(join(server.services.config.DATA_DIR, "made-"));
@@ -61,7 +64,8 @@ async function save(person: Person, name: string, doc: ProjectDoc) {
   const ops = [{ type: "doc.restore", doc }];
   const saved = await person("POST", `/api/projects/${id}/commits`, { label: "All", ops });
   expect(saved.status).toBe(200);
-  return { id: id as string, doc: saved.body.doc as ProjectDoc };
+  const { doc: kept } = (await person("GET", `/api/projects/${id}`)).body;
+  return { id: id as string, doc: kept as ProjectDoc };
 }
 
 /** Downloads the zip and unpacks it with the system's own tool, which checks every sum. */
@@ -146,6 +150,104 @@ test("finds older media that has no saved sum, and never the media of someone el
   expect((await dan("POST", "/api/projects/import", file)).status).toBe(422);
   const mine = (await cas("GET", "/api/projects")).body[0].id;
   expect((await dan("GET", `/api/projects/${mine}/package`)).status).toBe(404);
+});
+
+test("renames media only where the project names media", async () => {
+  const fay = await server.signUp("fay");
+  const { name, mime } = FILES[1]!;
+  const mine = await upload(fay, join(dir, name), name, mime);
+  const asset = await server.services.assets.get(mine, fay.userId);
+  const file = { file: "media/x.png", sha256: asset.sha256, sizeBytes: asset.sizeBytes };
+  const { doc } = (await fay("POST", "/api/projects", { name: "x" })).body as { doc: ProjectDoc };
+  const at = { startMs: 0, durationMs: 1000 };
+  // Another program may give media any id, also one that means something else in a project.
+  for (const id of ["main", "visual", "contain", "c1", "image", "photo", "1", "x"]) {
+    const from = (id: string) => {
+      const made = structuredClone(doc);
+      made.assets = { [id]: { ...Assets.ref(asset), id } };
+      made.tracks[0]!.id = "main";
+      const main = [
+        { type: "image", id: "c1", assetId: id, ...at },
+        {
+          ...{ type: "graphic", id: "c2", startMs: 1000, durationMs: 1000 },
+          graphic: { template: "photo", content: { image: id, caption: "x" } },
+        },
+      ];
+      made.tracks[0]!.clips = main.map((clip) => Clip.parse(clip));
+      return made;
+    };
+    const back = await fay("POST", "/api/projects/import", {
+      ...{ name: "x", doc: from(id), media: { [id]: file } },
+    });
+    expect([id, back.status, back.body.doc]).toEqual([id, 201, from(mine)]);
+    const ops = [{ type: "clip.remove", clipIds: ["c1"] }];
+    const edit = await fay("POST", `/api/projects/${back.body.id}/commits`, { label: "Cut", ops });
+    expect([id, edit.status]).toEqual([id, 200]);
+  }
+});
+
+test("a refused import leaves nothing, and a lost file stops only what needs it", async () => {
+  const gus = await server.signUp("gus");
+  const { assets, database, storage } = server.services;
+  const { name, mime } = FILES[1]!;
+  const lost = await upload(gus, join(dir, name), name, mime);
+  const kept = await upload(gus, join(dir, name), name, mime);
+  const asset = await assets.get(lost, gus.userId);
+  await database.db
+    .update(assetTable)
+    .set({ sha256: null })
+    .where(eq(assetTable.ownerId, gus.userId));
+  await storage.remove([asset.files.original!]);
+
+  const { doc } = (await gus("POST", "/api/projects", { name: "x" })).body as { doc: ProjectDoc };
+  const file = { sha256: asset.sha256, sizeBytes: asset.sizeBytes, file: "media/x.png" };
+  const ref = { ...Assets.ref(asset), id: "a" };
+  const send = (doc: ProjectDoc, media: object) =>
+    gus("POST", "/api/projects/import", { name: "x", doc, media });
+  const found = await send({ ...doc, assets: { a: ref } }, { a: file });
+  expect([found.status, Object.keys(found.body.doc.assets)]).toEqual([201, [kept]]);
+
+  const before = (await gus("GET", "/api/projects")).body.length;
+  const pop = { file: "media/pop.webm", sha256: "0".repeat(64), sizeBytes: 1, sound: "pop" };
+  const sound = { ...ref, id: "s", kind: "audio" as const, durationMs: 100, hasAudio: true };
+  const twice = structuredClone({ ...doc, assets: { s: sound } });
+  twice.tracks[1]!.id = twice.tracks[0]!.id;
+  expect((await send(twice, { s: pop })).status).toBe(422);
+  const long = "a".repeat(65);
+  const unnamed = await send({ ...doc, assets: { s: sound, [long]: ref } }, { s: pop });
+  expect([unnamed.status, unnamed.body.error.code]).toEqual([400, "invalid"]);
+  const many = Object.fromEntries(Array.from({ length: 10_001 }, (_, i) => [`m${i}`, file]));
+  const tooMany = await send(doc, many);
+  expect([tooMany.status, tooMany.body.error.message]).toEqual([
+    400,
+    expect.stringContaining("up to 10000 media files"),
+  ]);
+  expect((await gus("GET", "/api/projects")).body.length).toBe(before);
+  const left = await database.db
+    .select()
+    .from(assetTable)
+    .where(eq(assetTable.ownerId, gus.userId));
+  expect(left.map(({ id }) => id).sort()).toEqual([lost, kept].sort());
+});
+
+test("downloads count as exports", async () => {
+  const hal = await server.signUp("hal");
+  const { id } = (await hal("POST", "/api/projects", { name: "x" })).body;
+  const usual = PER_MINUTE.export;
+  PER_MINUTE.export = 2;
+  try {
+    const statuses = [];
+    for (let i = 0; i < 3; i++) {
+      const headers = { cookie: hal.cookie };
+      const answer = await server.app.request(`/api/projects/${id}/package`, { headers });
+      await answer.arrayBuffer();
+      statuses.push(answer.status);
+    }
+    expect(statuses).toEqual([200, 200, 429]);
+    expect((await hal("GET", `/api/projects/${id}`)).status).toBe(200);
+  } finally {
+    PER_MINUTE.export = usual;
+  }
 });
 
 test("refuses a file that is not a project, or breaks the rules of one", async () => {

@@ -2,7 +2,14 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type AssetRef, clipEnd, emptyProject, type ProjectDoc, Track } from "@picassio/core";
+import {
+  type AssetRef,
+  type Clip,
+  clipEnd,
+  emptyProject,
+  type ProjectDoc,
+  Track,
+} from "@picassio/core";
 import { expect, test } from "vitest";
 import { fcpxmlFile } from "../src/projects/fcpxml.ts";
 import { otioFile } from "../src/projects/otio.ts";
@@ -43,12 +50,21 @@ const expected = (doc: ProjectDoc, track: Track) =>
       start: frames(clip.startMs, doc),
       end: frames(clipEnd(clip), doc),
       speed: "speed" in clip ? clip.speed : 1,
-      from: "inMs" in clip ? frames(clip.inMs, doc) : 0,
       asset: "assetId" in clip ? clip.assetId : null,
       text: clip.type === "text" ? clip.text : null,
       clip,
     }))
     .filter(({ start, end }) => end > start);
+
+/** A clip starts at its frame of the file, or just before when it would end after the file does. */
+function checkSource(doc: ProjectDoc, clip: Clip, from: number, length: number, speed: number) {
+  if (!("inMs" in clip)) return expect(from).toBe(0);
+  const inFile = (ms: number) => ((ms / clip.speed) * speed * doc.canvas.fps) / 1000;
+  const last = Math.ceil(inFile(doc.assets[clip.assetId]!.durationMs!));
+  expect(from + length * speed).toBeLessThan(last + Math.max(speed - 1, 0) + 0.001);
+  expect(from).toBeLessThanOrEqual(Math.round(inFile(clip.inMs)));
+  expect(from).toBeGreaterThan(inFile(clip.inMs) - speed - 1.001);
+}
 
 const assetAt = (url: string) => [...MEDIA].find(([, file]) => file.url === url)?.[0] ?? null;
 
@@ -105,10 +121,11 @@ test("random projects read back from the OTIO file with every cut, trim, speed, 
       expect(written.enabled).toBe(!track.hidden);
       const read = readTrack(written);
       const wanted = expected(doc, track);
-      expect(read.map(({ fade, enabled, gainDb, ...rest }) => rest)).toEqual(
+      expect(read.map(({ fade, enabled, gainDb, from, ...rest }) => rest)).toEqual(
         wanted.map(({ clip, ...rest }) => rest),
       );
-      wanted.forEach(({ clip, start, end }, n) => {
+      wanted.forEach(({ clip, start, end, speed }, n) => {
+        checkSource(doc, clip, read[n]!.from, end - start, speed);
         const transition = "transitionIn" in clip ? clip.transitionIn : null;
         const { fade } = read[n]!;
         expect(fade?.name).toBe(transition?.type);
@@ -122,7 +139,11 @@ test("random projects read back from the OTIO file with every cut, trim, speed, 
     sounds.forEach((track, i) => {
       const written = tracks.children[visual.length + i];
       expect(written.enabled).toBe(!track.muted);
-      expect(readTrack(written).map(({ text, fade, ...rest }) => rest)).toEqual(
+      const read = readTrack(written);
+      heard(track).forEach(({ clip, start, end, speed }, n) => {
+        checkSource(doc, clip, read[n]!.from, end - start, speed);
+      });
+      expect(read.map(({ text, fade, from, ...rest }) => rest)).toEqual(
         heard(track).map(({ clip, text, ...rest }) => ({
           ...rest,
           enabled: !("muted" in clip && clip.muted),
@@ -158,6 +179,7 @@ test("random projects read back from the FCPXML file", () => {
       expect(Number(lane) < 0).toBe(track.kind === "audio");
       let at = 0;
       const found = [];
+      const starts: number[] = [];
       for (const [, kind, words] of content!.matchAll(
         /<(gap|title|video|asset-clip|transition) ([^>]*)>/g,
       )) {
@@ -173,14 +195,16 @@ test("random projects read back from the FCPXML file", () => {
         at = start + length;
         if (kind === "gap") continue;
         const from = kind === "asset-clip" ? Math.round(number(word.start!)) : 0;
-        found.push([kind, Math.round(start), Math.round(at), from]);
+        found.push([kind, Math.round(start), Math.round(at)]);
+        starts.push(from);
       }
       const names = { video: "asset-clip", audio: "asset-clip", image: "video", text: "title" };
       expect(found).toEqual(
-        expected(doc, track).flatMap(({ clip, start, end, speed }) => {
+        expected(doc, track).flatMap(({ clip, start, end }) => {
           if (clip.type === "graphic" || clip.type === "caption") return [];
-          const from = "inMs" in clip ? Math.round(((clip.inMs / speed) * fps) / 1000) : 0;
-          return [[names[clip.type], start, end, from]];
+          // The start is written in the time that the speed gives.
+          checkSource(doc, clip, starts.shift()!, end - start, 1);
+          return [[names[clip.type], start, end]];
         }),
       );
     });
@@ -229,6 +253,9 @@ test("file names stay in the folder, keep a fitting ending, and never clash", ()
     named("..\\x:y\n.mp4"),
     named("Take 2.5", "audio/webm"),
     named("...", "image/png"),
+    named("CON.mp4"),
+    named("lpt1.old.mov", "video/quicktime"),
+    named("Console.mp4"),
     named("👋🏽".repeat(200)).length < 220,
   ]).toEqual([
     "media/a.mp4",
@@ -237,6 +264,9 @@ test("file names stay in the folder, keep a fitting ending, and never clash", ()
     "media/_x_y_.mp4",
     "media/Take 2.5.webm",
     "media/file.png",
+    "media/_CON.mp4",
+    "media/_lpt1.old.mov",
+    "media/Console.mp4",
     true,
   ]);
 });
@@ -253,11 +283,12 @@ test.skipIf(!process.env.OTIO_PYTHON)("the official library reads both files", (
   const filmed = new Map([...MEDIA].filter(([id]) => id !== "ast_photo"));
   for (const seed of SEEDS) {
     const doc = randomProject(seed, ASSETS);
-    const wanted = doc.tracks
-      .filter((t) => t.kind === "visual" && t.role !== "captions")
-      .map((track) => expected(doc, track).map(({ start, end, from }) => [start, end, from]));
+    const otio = otioFile("Trip", doc, MEDIA);
+    const wanted = JSON.parse(otio)
+      .tracks.children.filter((track: Json) => track.kind === "Video")
+      .map((track: Json) => readTrack(track).map(({ start, end, from }) => [start, end, from]));
     const file = join(dir, "files", String(seed));
-    writeFileSync(`${file}.otio`, otioFile("Trip", doc, MEDIA));
+    writeFileSync(`${file}.otio`, otio);
     writeFileSync(`${file}.fcpxml`, fcpxmlFile("Trip", doc, MEDIA));
     // The reader fails on pictures that stand directly on a track, which the format allows.
     const films = randomProject(

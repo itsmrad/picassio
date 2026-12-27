@@ -13,6 +13,7 @@ import {
   picturesOf,
   pieces,
   soundsOf,
+  startFrame,
   toFrames,
 } from "./timeline.ts";
 
@@ -89,11 +90,17 @@ export function fcpxmlFile(name: string, doc: ProjectDoc, media: MediaFiles): st
     const seen = clip.type === "video" && !track.hidden;
     const { inMs, speed } = clip;
     const lengthMs = asset.durationMs ?? 0;
+    // After a change of speed, the start counts in the time that the change gives.
+    const from = startFrame(
+      inMs / speed,
+      (asset.durationMs ?? Number.POSITIVE_INFINITY) / speed,
+      frames,
+      fps,
+    );
     return tag(
       "asset-clip",
       {
-        // After a change of speed, the start counts in the time that the change gives.
-        ...{ ...named, start: time(toFrames(inMs / speed, fps)) },
+        ...{ ...named, start: time(from) },
         ...{ enabled: heard || seen ? undefined : 0 },
         ...(asset.kind === "video" && !(heard && seen) && { srcEnable: heard ? "audio" : "video" }),
       },

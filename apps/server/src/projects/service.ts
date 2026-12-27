@@ -12,6 +12,7 @@ import {
   revertEffects,
 } from "@picassio/core";
 import { and, asc, desc, eq, gt, inArray, isNull, lt, max, ne, or, sql } from "drizzle-orm";
+import { prettifyError } from "zod";
 import { currentKeyId } from "../access/current.ts";
 import type { Database, Db, Tx } from "../db/client.ts";
 import { PAGE } from "../db/page.ts";
@@ -96,16 +97,25 @@ export class Projects {
 
   /**
    * Makes a project from a document that came from outside. Every part is added as an operation, so
-   * it is checked like an edit.
+   * it is checked like an edit. `whenValid` runs before it is saved, and not for a refused one.
    */
-  async createFrom(ownerId: string, name: string, doc: ProjectDoc): Promise<Project> {
+  async createFrom(
+    ownerId: string,
+    name: string,
+    doc: ProjectDoc,
+    whenValid: () => Promise<void>,
+  ): Promise<Project> {
     const checked = explain(() =>
       applyOps({ ...doc, tracks: [], markers: [] }, [
         ...doc.tracks.map((track) => ({ type: "track.add" as const, track })),
         { type: "markers.set", markers: doc.markers },
       ]),
     );
-    return this.insert(ownerId, name, checked);
+    // Every later read checks this too, so a project that fails could never be opened again.
+    const result = ProjectDoc.safeParse(checked);
+    if (!result.success) throw new AppError(400, "invalid", prettifyError(result.error));
+    await whenValid();
+    return this.insert(ownerId, name, result.data);
   }
 
   private async insert(ownerId: string, name: string, doc: ProjectDoc) {

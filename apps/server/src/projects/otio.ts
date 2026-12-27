@@ -1,5 +1,6 @@
 import { type Clip, isSourced, type ProjectDoc, type Track } from "@picassio/core";
 import {
+  fileFrames,
   gainOf,
   isAudible,
   type MediaFiles,
@@ -7,6 +8,7 @@ import {
   picturesOf,
   pieces,
   soundsOf,
+  startFrame,
   toFrames,
 } from "./timeline.ts";
 
@@ -35,7 +37,8 @@ export function otioFile(name: string, doc: ProjectDoc, media: MediaFiles): stri
     if (!file) return { ...base, OTIO_SCHEMA: "MissingReference.1" };
     return {
       ...{ ...base, OTIO_SCHEMA: "ExternalReference.1", target_url: file.url, name: asset.name },
-      available_range: asset.durationMs === null ? null : range(0, toFrames(asset.durationMs, fps)),
+      available_range:
+        asset.durationMs === null ? null : range(0, fileFrames(asset.durationMs, fps)),
     };
   };
 
@@ -61,6 +64,14 @@ export function otioFile(name: string, doc: ProjectDoc, media: MediaFiles): stri
     if (!clip || (sound && clip.type !== "audio" && !isAudible(doc, clip))) {
       return [{ ...item("Gap.1", ""), source_range: range(0, frames) }];
     }
+    const from = isSourced(clip)
+      ? startFrame(
+          clip.inMs,
+          doc.assets[clip.assetId]?.durationMs ?? Number.POSITIVE_INFINITY,
+          frames * clip.speed,
+          fps,
+        )
+      : 0;
     const muted = sound && "muted" in clip && clip.muted;
     const transition = !sound && fade > 0 && "transitionIn" in clip ? clip.transitionIn : null;
     return [
@@ -78,7 +89,7 @@ export function otioFile(name: string, doc: ProjectDoc, media: MediaFiles): stri
       {
         ...item("Clip.2", clip.name || nameOf(doc, clip), !muted),
         effects: effects(track, clip, sound),
-        source_range: range(isSourced(clip) ? toFrames(clip.inMs, fps) : 0, frames),
+        source_range: range(from, frames),
         media_references: { DEFAULT_MEDIA: reference(clip) },
         active_media_reference_key: "DEFAULT_MEDIA",
       },

@@ -27,6 +27,13 @@ export interface Piece {
 
 export const toFrames = (ms: number, fps: number) => Math.round((ms * fps) / 1000);
 
+/** The length of a file, with its last frame even when only a part of that is there. */
+export const fileFrames = (ms: number, fps: number) => Math.ceil((ms * fps) / 1000);
+
+/** The frame of the file where a clip starts: earlier when rounding would run past the file's end. */
+export const startFrame = (inMs: number, fileMs: number, frames: number, fps: number) =>
+  Math.max(0, Math.min(toFrames(inMs, fps), Math.floor(fileFrames(fileMs, fps) - frames)));
+
 /** A track as pieces and gaps. A clip shorter than half a frame can have no length, and is left out. */
 export function pieces(track: Track, fps: number): Piece[] {
   const found: Piece[] = [];

@@ -60,7 +60,7 @@ export function randomProject(seed: number, assets: AssetRef[]): ProjectDoc {
     if (kind === "text")
       return Clip.parse({ type: "text", ...place, ...looks(), text: one(TEXTS) });
     if (kind === "graphic") {
-      const graphic = { template: "photo", picture: one(assets).id };
+      const graphic = { template: "photo", content: { image: one(assets).id } };
       return Clip.parse({ type: "graphic", ...place, ...looks(), graphic });
     }
     const asset = one(usable);
