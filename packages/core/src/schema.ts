@@ -219,6 +219,11 @@ export const GraphicClip = z.object({
   ...clipBase,
   ...visual,
   graphic: z.record(z.string(), z.unknown()),
+  /**
+   * How long the whole animation lasts, once a trim or split has cut its end off. null while the
+   * clip shows all of it: then a new `durationMs` makes the animation itself longer or shorter.
+   */
+  lengthMs: durationMs.nullable().default(null),
 });
 
 export const Clip = z.discriminatedUnion("type", [

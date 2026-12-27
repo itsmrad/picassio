@@ -13,7 +13,15 @@ import {
   Track,
   TrackRole,
 } from "./schema.ts";
-import { clipEnd, findClip, isFree, isSourced, isVisual, maxDurationMs } from "./timeline.ts";
+import {
+  clipEnd,
+  findClip,
+  graphicLengthMs,
+  isFree,
+  isSourced,
+  isVisual,
+  maxDurationMs,
+} from "./timeline.ts";
 
 /**
  * Every change to a project is one of these operations. They refer to things by id, so an operation
@@ -165,17 +173,21 @@ export function applyOps(doc: ProjectDoc, ops: readonly Op[]): ProjectDoc {
 }
 
 const SMALL = 3;
-const size = (ops: readonly Op[]) =>
-  ops.reduce(
-    (sum, op) =>
-      sum +
-      (op.type === "clip.move"
-        ? op.moves.length
-        : op.type === "clip.remove"
-          ? op.clipIds.length
-          : 1),
-    0,
-  );
+const size = (ops: readonly Op[]) => ops.reduce((sum, op) => sum + clipsIn(op), 0);
+function clipsIn(op: Op): number {
+  switch (op.type) {
+    case "clip.move":
+      return op.moves.length;
+    case "clip.remove":
+      return op.clipIds.length;
+    case "captions.set":
+      return op.clips.length;
+    case "track.add":
+      return op.track.clips.length;
+    default:
+      return 1;
+  }
+}
 
 function applyAll(doc: ProjectDoc, ops: readonly Op[]) {
   for (const op of ops) {
@@ -347,6 +359,8 @@ function assertFits(doc: ProjectDoc, track: Track, clip: Clip) {
   }
 }
 
+const byStart = (a: Clip, b: Clip) => a.startMs - b.startMs;
+
 function assertNoOverlap(track: Track) {
   // Most edits leave the order alone, and looking is much cheaper than sorting.
   let end = Number.NEGATIVE_INFINITY;
@@ -356,7 +370,7 @@ function assertNoOverlap(track: Track) {
     end = clip.startMs + clip.durationMs;
   }
   if (fits) return;
-  track.clips.sort((a, b) => a.startMs - b.startMs);
+  track.clips.sort(byStart);
   for (let i = 1; i < track.clips.length; i++) {
     const before = track.clips[i - 1]!;
     const after = track.clips[i]!;
@@ -369,8 +383,14 @@ function assertNoOverlap(track: Track) {
   }
 }
 
+/** A piece of a graphic goes on showing its part of the whole animation, however long it gets. */
+function keepLength(clip: Clip) {
+  if (clip.type === "graphic") clip.lengthMs = graphicLengthMs(clip);
+}
+
 /** Drops `cutMs` off the front of a clip without moving it; the caller sets its new start. */
 function advance(clip: Clip, cutMs: number) {
+  if (cutMs > 0) keepLength(clip);
   clip.durationMs -= cutMs;
   if (isSourced(clip)) clip.inMs = Math.max(0, Math.round(clip.inMs + cutMs * clip.speed));
   if (clip.type === "caption") {
@@ -381,6 +401,7 @@ function advance(clip: Clip, cutMs: number) {
 }
 
 function shorten(clip: Clip, durationMs: number) {
+  if (durationMs < clip.durationMs) keepLength(clip);
   clip.durationMs = durationMs;
   if (clip.type === "caption") clip.words = cutWords(clip.words, 0, durationMs);
 }
@@ -698,7 +719,9 @@ function apply(doc: ProjectDoc, op: Op): void {
           carve(others.get(track)!, clip.startMs, clipEnd(clip), names);
         }
         for (const [track, rest] of others) {
-          track.clips = [...rest, ...track.clips.filter((c) => carried.has(c))];
+          const next = [...rest, ...track.clips.filter((c) => carried.has(c))].sort(byStart);
+          const same = next.length === track.clips.length;
+          if (!same || next.some((clip, i) => clip !== track.clips[i])) track.clips = next;
         }
       }
       for (const track of touched) assertNoOverlap(track);
@@ -879,6 +902,8 @@ function apply(doc: ProjectDoc, op: Op): void {
     }
     case "doc.restore": {
       Object.assign(doc, copy(op.doc));
+      // Cuts look for clips in order, and a project saved elsewhere may not be.
+      for (const track of doc.tracks) track.clips.sort(byStart);
       return;
     }
   }

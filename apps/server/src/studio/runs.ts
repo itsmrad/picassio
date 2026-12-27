@@ -14,6 +14,7 @@ import {
 import type { Logger } from "pino";
 import type { SpendContext, Spending } from "../ai/spending.ts";
 import type { Database, Tx } from "../db/client.ts";
+import { olderThan, PAGE } from "../db/page.ts";
 import { jobs as jobRows, projects, runs, runTasks } from "../db/schema.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { Events } from "../events.ts";
@@ -75,6 +76,7 @@ const SAVE_TRIES = 6;
 const MAX_RESULT_BYTES = 1_000_000;
 
 export class Runs {
+  private readonly finishListeners: ((run: Run, tx: Tx) => Promise<void>)[] = [];
   private readonly handlers = new Map<string, { handler: TaskHandler; heavy: boolean }>();
   private readonly deps: {
     database: Database;
@@ -95,6 +97,11 @@ export class Runs {
 
   private get db() {
     return this.deps.database.db;
+  }
+
+  /** Called when a run succeeds or fails, in the transaction that ends it. */
+  onFinish(listener: (run: Run, tx: Tx) => Promise<void>) {
+    this.finishListeners.push(listener);
   }
 
   handle(kind: string, handler: TaskHandler, { heavy = false } = {}) {
@@ -210,7 +217,8 @@ export class Runs {
     return task;
   }
 
-  list(ownerId: string, projectId: string) {
+  /** Newest first. */
+  list(ownerId: string, projectId: string, before?: string) {
     return this.db
       .select({
         id: runs.id,
@@ -221,9 +229,15 @@ export class Runs {
         finishedAt: runs.finishedAt,
       })
       .from(runs)
-      .where(and(eq(runs.ownerId, ownerId), eq(runs.projectId, projectId)))
-      .orderBy(desc(runs.createdAt))
-      .limit(100);
+      .where(
+        and(
+          eq(runs.ownerId, ownerId),
+          eq(runs.projectId, projectId),
+          olderThan(runs, ownerId, before),
+        ),
+      )
+      .orderBy(desc(runs.createdAt), desc(runs.id))
+      .limit(PAGE.runs);
   }
 
   /** Stops the work and keeps finished results, so `resume` can continue later. */
@@ -361,6 +375,9 @@ export class Runs {
       .where(eq(runs.id, runId))
       .returning();
     await this.announce(tx, after!, before);
+    const { status } = after!;
+    if (status !== run.status && (status === "succeeded" || status === "failed"))
+      for (const listener of this.finishListeners) await listener(after!, tx);
   }
 
   /** Starts every task that is ready, up to the run's limit, or ends the run. */

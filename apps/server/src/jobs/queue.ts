@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { newId } from "@picassio/core";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, lt, sql } from "drizzle-orm";
 import type { Logger } from "pino";
 import { actAs, currentKeyId } from "../access/current.ts";
 import type { Database, Db, Tx } from "../db/client.ts";
-import { jobs } from "../db/schema.ts";
+import { olderThan, PAGE } from "../db/page.ts";
+import { jobs, workers } from "../db/schema.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { Events } from "../events.ts";
 
@@ -41,6 +42,7 @@ export class PermanentError extends Error {
 }
 
 const LEASE_MS = 30_000;
+const ALIVE_MS = 20_000;
 const POLL_MS = 1000;
 const MAX_WAITING_JOBS = 16;
 const CHANNEL = "picassio_jobs";
@@ -50,9 +52,11 @@ export class Jobs {
   private readonly events: Events;
   private readonly log: Logger;
   private readonly handlers = new Map<string, HandlerOptions & { run: JobHandler }>();
+  private readonly finishListeners: ((job: Job) => Promise<void>)[] = [];
   private readonly running = new Map<string, AbortController>();
   private readonly workerId = randomUUID();
   private closing = false;
+  private alive: NodeJS.Timeout | undefined;
   private readonly idle = new Set<() => void>();
   /** Counts wake-ups, so that one arriving while a lane looks for work is not lost. */
   private wakes = 0;
@@ -69,6 +73,11 @@ export class Jobs {
 
   handle(type: string, run: JobHandler, options: HandlerOptions = {}) {
     this.handlers.set(type, { run, ...options });
+  }
+
+  /** Called in the worker once a job has ended for good. */
+  onFinish(listener: (job: Job) => Promise<void>) {
+    this.finishListeners.push(listener);
   }
 
   /** Inside a transaction, the job exists only if the transaction commits. */
@@ -99,7 +108,7 @@ export class Jobs {
     return job;
   }
 
-  list(ownerId: string, projectId: string, type?: string) {
+  list(ownerId: string, projectId: string, type?: string, before?: string) {
     return this.db
       .select()
       .from(jobs)
@@ -108,10 +117,11 @@ export class Jobs {
           eq(jobs.ownerId, ownerId),
           eq(jobs.projectId, projectId),
           type ? eq(jobs.type, type) : undefined,
+          olderThan(jobs, ownerId, before),
         ),
       )
-      .orderBy(desc(jobs.createdAt))
-      .limit(100);
+      .orderBy(desc(jobs.createdAt), desc(jobs.id))
+      .limit(PAGE.jobs);
   }
 
   async cancel(jobId: string, ownerId: string): Promise<Job> {
@@ -176,16 +186,32 @@ export class Jobs {
       if (message.startsWith("cancel:")) this.running.get(message.slice(7))?.abort("cancelled");
       else this.wakeAll();
     });
+    await this.sayAlive();
+    this.alive = setInterval(
+      () => this.sayAlive().catch((err) => this.log.warn({ err }, "could not say alive")),
+      ALIVE_MS,
+    );
     void this.lane(false, concurrency);
     void this.lane(true, MAX_WAITING_JOBS);
   }
 
+  private async sayAlive() {
+    const seenAt = new Date();
+    await this.db
+      .insert(workers)
+      .values({ id: this.workerId, seenAt })
+      .onConflictDoUpdate({ target: workers.id, set: { seenAt } });
+    await this.db.delete(workers).where(lt(workers.seenAt, new Date(Date.now() - 3600_000)));
+  }
+
   async stop() {
+    clearInterval(this.alive);
     this.closing = true;
     this.wakeAll();
     for (const controller of this.running.values()) controller.abort("shutdown");
     const deadline = Date.now() + 10_000;
     while (this.running.size && Date.now() < deadline) await sleep(50);
+    if (this.alive) await this.db.delete(workers).where(eq(workers.id, this.workerId));
   }
 
   /** Takes jobs of one sort and runs up to `limit` of them at a time. */
@@ -359,6 +385,12 @@ export class Jobs {
     if (!row) return;
     if (row.status === "failed" || row.status === "cancelled") await this.stopped(row);
     await this.announce(row);
+    if (!final) return;
+    // shortcut: a worker that dies right here never calls these, write them in the same
+    // transaction when a missed webhook matters.
+    for (const listener of this.finishListeners) {
+      await listener(row).catch((err) => this.log.error({ err, job: row.id }, "after a job"));
+    }
   }
 
   private async stopped(job: Job) {
