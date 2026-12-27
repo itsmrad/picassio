@@ -8,7 +8,7 @@ import { valid } from "./valid.ts";
 
 export const smartRoutes = (services: Services) =>
   new Hono<AppEnv>()
-    .get("/", requireScope("read", "filtered"), (c) =>
+    .get("/", requireScope("read", { query: "projectId" }), (c) =>
       c.json(
         Object.entries(SMART_EDITS).map(([name, { title, description, note, input }]) => ({
           name,
