@@ -31,7 +31,8 @@ export interface CommitInput {
   clientId?: string;
   /**
    * Revision the author was looking at. When given, the commit is refused if anyone outside its
-   * group has since changed the same fields, so that an agent never edits what it has not seen.
+   * group has since changed the same fields, or moved, added, or removed a clip, so that an agent
+   * never edits what it has not seen.
    */
   baseRevision?: number;
 }
@@ -240,6 +241,7 @@ export class Projects {
     if (clash.length) {
       throw changedMeanwhile(clash);
     }
+    if (newer.some((r) => r.effects.some(movesTime))) throw changedMeanwhile();
   }
 
   /**
@@ -537,6 +539,11 @@ export class Projects {
 
 /** An API key acts for a program, not for a person at the keyboard. */
 const author = (): RevisionAuthor => (currentKeyId() ? "agent" : "user");
+
+/** After this, a time that somebody has in mind may point at another moment of the video. */
+const movesTime = ({ target, before, after }: Effect) =>
+  target.startsWith("clip:") &&
+  (!before || !after || ["startMs", "durationMs", "inMs", "speed"].some((f) => f in after));
 
 const changedMeanwhile = (fields: string[] = []) =>
   new AppError(

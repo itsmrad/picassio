@@ -98,6 +98,11 @@ export class EditSession {
     if (this.outdated) throw changedMeanwhile();
   }
 
+  /** Someone else's change came before ours, so times the model has in mind may be wrong now. */
+  private noticeOthers(base: number) {
+    if (this.revision > base + 1) this.outdated = true;
+  }
+
   /** Tools may be called at the same time, but each must see what the one before it did. */
   inTurn<T>(work: () => Promise<T>): Promise<T> {
     const result = this.queue.then(work);
@@ -208,7 +213,9 @@ export class EditSession {
       throw error;
     }
     if (this.revision === base) return "Nothing changed: it was already like that.";
-    return this.lengthChange(before, label);
+    this.noticeOthers(base);
+    const change = this.lengthChange(before, label);
+    return this.outdated ? `${change} ${OTHERS_CHANGED}` : change;
   }
 
   private tryOut(ops: Op[]) {
@@ -235,7 +242,20 @@ export class EditSession {
     this.undoable ??= await projects.undoable(projectId, ownerId);
     const revision = (await this.ownEdits()).at(-1)?.revision ?? this.undoable.shift();
     if (!revision) throw new AppError(409, "nothing_to_undo", "There is nothing to undo.");
-    await projects.undo(projectId, ownerId, { revision, by: groupId });
+    const base = this.revision;
+    try {
+      this.revision = (await projects.undo(projectId, ownerId, { revision, by: groupId })).revision;
+    } catch (error) {
+      if (!(error instanceof AppError) || error.code !== "nothing_to_undo") throw error;
+      // The next one on the list is an older change, which nobody asked to undo.
+      this.undoable = [];
+      throw new AppError(
+        409,
+        "already_undone",
+        "The user has already undone this change. Do not undo anything else. Tell them.",
+      );
+    }
+    this.noticeOthers(base);
     await this.reload();
   }
 
@@ -271,9 +291,12 @@ export class EditSession {
   }
 }
 
+const OTHERS_CHANGED =
+  "The user or another answer also changed the project just now. Call read_project before the next edit, because times may have moved.";
+
 const changedMeanwhile = () =>
   new AppError(
     409,
     "changed_meanwhile",
-    "The user or another answer changed the same part just now, so this edit was not made. Call read_project, then plan the edits again with the new times.",
+    "The user or another answer changed the project just now, so this edit was not made. Call read_project, then plan the edits again with the new times.",
   );

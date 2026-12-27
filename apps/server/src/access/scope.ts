@@ -10,7 +10,7 @@ import type { Scope } from "./service.ts";
 /** Where a request names the project it is about, or an asset, job, or run inside it. */
 export type Names = { param: string } | { query: string } | { body: string };
 
-type Needed = Scope | ((c: Context<AppEnv>) => Promise<Scope>);
+type Needed = Scope | ((c: Context<AppEnv>) => Promise<Scope[]>);
 const scoped = new WeakMap<object, Needed>();
 /** The scope a route's handler was given, for the check below, the API reference, and tests. */
 export const scopeNeeded = (handler: object) => scoped.get(handler);
@@ -46,7 +46,7 @@ export function requireScope(scope: Needed, names?: Names | "filtered"): Middlew
       // An id elsewhere in the body, such as an asset placed by an edit, must not reach out either.
       await access.requireInProject(grant, access.idsIn(await jsonBody(c)), { alsoUsed: true });
     }
-    if (typeof scope !== "string") need(await scope(c));
+    if (typeof scope !== "string") for (const each of await scope(c)) need(each);
     await next();
   });
   scoped.set(check, scope);

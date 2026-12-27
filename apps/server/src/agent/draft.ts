@@ -31,19 +31,44 @@ export function orRefuse<T>(edit: () => T): T {
   }
 }
 
-/** Builds an edit out of several operations, where later ones depend on what earlier ones did. */
+/** One call must not keep the server busy for long. An hour with captions needs about 5000. */
+const MAX_OPS = 10_000;
+
+/**
+ * Builds an edit out of several operations, where later ones depend on what earlier ones did.
+ * Operations wait until somebody looks at the result, because each round of applying them goes
+ * through the whole project.
+ */
 export class Draft {
-  doc: ProjectDoc;
-  readonly ops: Op[] = [];
+  private made: ProjectDoc;
+  private readonly applied: Op[] = [];
+  private waiting: Op[] = [];
 
   constructor(doc: ProjectDoc) {
-    this.doc = doc;
+    this.made = doc;
   }
 
   do(...inputs: OpInput[]) {
-    const ops = orRefuse(() => inputs.map((input) => OpSchema.parse(input)));
-    this.doc = orRefuse(() => applyOps(this.doc, ops));
-    this.ops.push(...ops);
+    if (this.applied.length + this.waiting.length + inputs.length > MAX_OPS) {
+      throw new AppError(422, "too_much", "That is too much for one call. Do it in smaller parts.");
+    }
+    this.waiting.push(...orRefuse(() => inputs.map((input) => OpSchema.parse(input))));
+  }
+
+  /** The project with everything done so far. An impossible operation is refused here. */
+  get doc(): ProjectDoc {
+    const ops = this.waiting;
+    if (ops.length) {
+      this.waiting = [];
+      this.made = orRefuse(() => applyOps(this.made, ops));
+      this.applied.push(...ops);
+    }
+    return this.made;
+  }
+
+  get ops(): Op[] {
+    void this.doc;
+    return this.applied;
   }
 
   /** Cuts out time from every track. Takes the last range first, so the others stay in place. */
@@ -78,6 +103,7 @@ export class Draft {
       if (!clip || (only && !only(clip))) continue;
       try {
         this.do({ type: "clip.split", clipId: clip.id, atMs, newClipId: newId("clip") });
+        void this.doc;
       } catch (error) {
         // A caption cannot be cut inside a word. It stays whole, with the part it starts in.
         if (!(error instanceof AppError) || clip.type !== "caption") throw error;

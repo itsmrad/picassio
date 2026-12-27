@@ -8,6 +8,7 @@ import { secureHeaders } from "hono/secure-headers";
 import { CLIENT_ADDRESS, clientAddress } from "./access/address.ts";
 import { isUpload, requireScope, signIn, usesKey } from "./access/scope.ts";
 import type { Scope } from "./access/service.ts";
+import { TURN_JOB } from "./agent/chats.ts";
 import { AppError } from "./errors.ts";
 import { apiKeyRoutes } from "./routes/api-keys.ts";
 import { assetRoutes } from "./routes/assets.ts";
@@ -63,10 +64,11 @@ export function createApp(services: Services) {
   app.route("/s", sharePages(database.db, storage));
 
   /** Cancelling or repeating a job takes the scope that starting it took. */
-  const jobScope = async (c: Context<AppEnv>): Promise<Scope> => {
+  const jobScope = async (c: Context<AppEnv>): Promise<Scope[]> => {
     const { type } = await jobs.get(c.req.param("id")!, c.get("userId"));
-    if (type.startsWith("asset.")) return "edit";
-    return type.startsWith("export") ? "export" : "generate";
+    if (type === TURN_JOB) return ["edit", "generate"];
+    if (type.startsWith("asset.")) return ["edit"];
+    return [type.startsWith("export") ? "export" : "generate"];
   };
 
   const fromOurPages = csrf({ origin: new URL(config.APP_URL).origin });

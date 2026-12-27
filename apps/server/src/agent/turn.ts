@@ -1,13 +1,4 @@
-import {
-  APICallError,
-  InvalidToolInputError,
-  isStepCount,
-  type ModelMessage,
-  NoSuchToolError,
-  streamText,
-  type ToolSet,
-  tool,
-} from "ai";
+import { APICallError, isStepCount, type ModelMessage, streamText, type ToolSet, tool } from "ai";
 import type { ChatPart } from "../db/schema.ts";
 import { AppError } from "../errors.ts";
 import { type JobContext, PermanentError } from "../jobs/queue.ts";
@@ -223,8 +214,12 @@ const markLast = (messages: ModelMessage[]): ModelMessage[] =>
 /** What went wrong, in words for the person in the chat. */
 function explain(error: unknown): { code: string; message: string } {
   if (error instanceof AppError) return error;
-  if (InvalidToolInputError.isInstance(error) || NoSuchToolError.isInstance(error)) {
-    return { code: "bad_call", message: error.message.slice(0, 600) };
+  // The SDK tells the model what was wrong with a call, and gives us only that text.
+  if (typeof error === "string") {
+    return {
+      code: "bad_call",
+      message: "This step was asked for in a way that does not work, so it changed nothing.",
+    };
   }
   const cause = causeOf(error);
   if (!APICallError.isInstance(cause)) {

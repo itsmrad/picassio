@@ -180,7 +180,12 @@ test("the next answer knows what was said and done before, and sees the project 
 
 test("a tool that fails tells the model why, and the answer goes on", async () => {
   const { ask, answered, seconds } = await newChat();
-  claude.will([cut(5, 50)], [{ tool: "cut", input: { nonsense: 1 } }], [cut(5, 10)], ["Done."]);
+  claude.will(
+    [cut(5, 50)],
+    [{ tool: "cut", input: { ranges: "nonsense" } }],
+    [cut(5, 10)],
+    ["Done."],
+  );
   await ask("Cut the second half");
   const answer = await answered();
   expect(answer.parts.map((p: { status?: string }) => p.status)).toEqual([
@@ -190,6 +195,8 @@ test("a tool that fails tells the model why, and the answer goes on", async () =
     undefined,
   ]);
   expect(answer.parts[0].summary).toContain("10s long");
+  expect(answer.parts[1].summary).toMatch(/^This step was asked for in a way/);
+  expect(claude.lastRequest()).toContain("nonsense");
   expect(await seconds()).toBe(5);
 });
 
@@ -509,6 +516,63 @@ test("after a clash, nothing planned on the old project is done", async () => {
   expect(await seconds()).toBe(7);
 });
 
+test("a change by the user is noticed even when the first edit has nothing to do with it", async () => {
+  const { project, ask, answered, seconds, quieter } = await newChat();
+  const name = { tool: "markers", input: { markers: [{ at: 1, name: "Start" }] } };
+  claude.will(
+    { blocks: [name, cut(5, 6)], before: quieter },
+    [readIt],
+    [cut(5, 6)],
+    ["One second is gone."],
+  );
+  await ask("Name the start and cut the sixth second");
+  const { parts } = await answered();
+  expect(parts.map((p: { status?: string }) => p.status)).toEqual([
+    "done",
+    "failed",
+    "done",
+    "done",
+    undefined,
+  ]);
+  expect(JSON.stringify(claude.requests[1])).toContain("Call read_project before the next edit");
+  expect(await seconds()).toBe(9);
+  const history = await server.services.projects.history(project.id, ana.userId);
+  expect(history.filter((r) => r.label.startsWith("Cut"))).toHaveLength(1);
+});
+
+test("a proposal is refused when the user has cut the video since", async () => {
+  const { project, ask, answered, seconds, url } = await newChat();
+  claude.will([{ tool: "captions", input: { action: "create" } }], ["I suggest captions."]);
+  await ask("Add captions", { mode: "propose" });
+  const { id } = await answered();
+  await server.services.projects.commit({
+    projectId: project.id,
+    ownerId: ana.userId,
+    author: "user",
+    label: "Cut",
+    ops: [{ type: "range.delete", startMs: 0, endMs: 1000 }],
+  });
+  const accepted = await ana("POST", url(id, "proposal"), { accept: true });
+  expect(accepted.body.error.code).toBe("outdated");
+  expect(await seconds()).toBe(9);
+});
+
+test("a change the user has just undone is not followed by an older one", async () => {
+  const { project, ask, answered, seconds, gain, quieter } = await newChat();
+  await quieter();
+  claude.will([cut(0, 3)], ["Cut."]);
+  await ask("Trim it");
+  await answered();
+  const byHand = () => ana("POST", `/api/projects/${project.id}/undo`, {});
+  claude.will({ blocks: [undoIt, undoIt], before: byHand }, [undoIt], ["It was undone already."]);
+  await ask("Undo that");
+  const { parts } = await answered();
+  expect(parts[0]).toMatchObject({ status: "failed" });
+  expect(parts[0].summary).toContain("already undone");
+  expect(await seconds()).toBe(10);
+  expect(await gain()).toBe(-9);
+});
+
 test("a long history is cut off before it gets expensive", async () => {
   const { chat, ask, answered } = await newChat();
   const { db } = server.services.database;
@@ -608,6 +672,13 @@ test("an API key needs both scopes to ask for edits, and stays in its project", 
   const full = await key(["read", "edit", "generate"]);
   expect(await full("POST", send, { text: "Hi" })).toBe(201);
   await mine.answered();
+  const { jobId } = await mine.last();
+  for (const action of ["cancel", "retry"]) {
+    const path = `/api/jobs/${jobId}/${action}`;
+    expect(await (await key(["read", "generate"]))("POST", path)).toBe(403);
+    expect(await (await key(["read", "edit"]))("POST", path)).toBe(403);
+    expect(await full("POST", path)).toBe(409);
+  }
   expect(await full("GET", `/api/chats/${mine.chat.id}`)).toBe(200);
   expect(await full("GET", `/api/chats/${other.chat.id}`)).toBe(404);
   expect(await full("POST", `/api/chats/${other.chat.id}/messages`, { text: "Hi" })).toBe(404);
