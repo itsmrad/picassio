@@ -51,9 +51,9 @@ export class Models {
     const { file, url, sha256 } = FILES[name];
     const path = join(this.dir, file);
     if ((await stat(path).catch(() => null)) && (await hash(path)) === sha256) return path;
-    await mkdir(this.dir, { recursive: true });
     const partial = `${path}.${process.pid}.partial`;
     try {
+      await mkdir(this.dir, { recursive: true });
       const response = await fetch(url, { signal: AbortSignal.timeout(600_000) });
       if (!response.ok || !response.body) throw new Error(`${url} answered ${response.status}`);
       const out = await open(partial, "w");

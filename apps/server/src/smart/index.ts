@@ -154,7 +154,7 @@ export function registerSmartJobs(services: Services) {
         author: "user",
         baseRevision,
       });
-      return { summary, changed: true, revision };
+      return { summary, changed: revision !== baseRevision, revision };
     });
   }
 }

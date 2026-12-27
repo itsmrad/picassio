@@ -162,11 +162,31 @@ describe("reframe", () => {
     expect(middle(crop(added[0]))).toBeGreaterThan(0.65);
   });
 
+  it("starts from the whole picture when a split screen is reframed again", () => {
+    const look = lookOf(6000, () => [{ x: 0.15, talk: 1 }, { x: 0.85 }]);
+    const split = reframe(project(6000), look, { people: "split" });
+    expect(split.tracks.some((t) => t.name === "Second person")).toBe(true);
+    const square = reframe(split, look, { aspect: "1:1" });
+    expect(square.tracks.some((t) => t.name === "Second person")).toBe(false);
+    expect(square.tracks[0]!.clips).toEqual(
+      reframe(project(6000), look, { aspect: "1:1" }).tracks[0]!.clips,
+    );
+    const again = reframe(split, look, { people: "split" });
+    expect(again.tracks.filter((t) => t.name === "Second person")).toHaveLength(1);
+    expect(again.tracks[0]!.clips).toEqual(split.tracks[0]!.clips);
+  });
+
   it("keeps a title card whole", () => {
     const look = lookOf(3000, () => []);
     for (const sight of look.sights) sight.plain = true;
-    const clip = reframe(project(3000), look).tracks[0]!.clips[0]!;
-    expect(clip.type === "video" && clip.transform.scale).toBeCloseTo(0.316, 2);
+    const scale = (doc: ProjectDoc) => {
+      const clip = reframe(doc, look).tracks[0]!.clips[0]!;
+      return clip.type === "video" && clip.transform.scale;
+    };
+    expect(scale(project(3000))).toBeCloseTo(0.316, 2);
+    // Half as wide, so it fits at twice the size.
+    const crop = { left: 0.25, right: 0.25, top: 0, bottom: 0 };
+    expect(scale(project(3000, { transform: { crop } }))).toBeCloseTo(0.633, 2);
   });
 
   it("goes back to the whole picture in the original shape", () => {

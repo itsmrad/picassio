@@ -1,4 +1,5 @@
 import {
+  applyOps,
   type Canvas,
   type Clip,
   type ClipOf,
@@ -14,6 +15,8 @@ import type { Look } from "./look.ts";
 export const ASPECTS = { "9:16": 9 / 16, "4:5": 4 / 5, "1:1": 1, "4:3": 4 / 3, "16:9": 16 / 9 };
 export type Aspect = keyof typeof ASPECTS;
 type PictureClip = ClipOf<"video"> | ClipOf<"image">;
+
+const SECOND_PERSON = "Second person";
 
 /** A clip has at most 200 keyframes per property, so busier ones are cut into pieces. */
 const MOVES_PER_CLIP = 190;
@@ -54,12 +57,15 @@ export const sourceRange = (clip: PictureClip) =>
  * seen in each asset; one that is missing is shown from its middle.
  */
 export function reframeOps(
-  doc: ProjectDoc,
+  original: ProjectDoc,
   looks: Map<string, Look>,
   options: { aspect: Aspect; people: "speaker" | "split" },
 ): Op[] {
+  const undoing = undoSplit(original);
+  const doc = applyOps(original, undoing);
   const frame = canvasFor(doc.canvas, options.aspect);
   const ops: Op[] = [
+    ...undoing,
     { type: "project.update", canvas: { width: frame.width, height: frame.height } },
     ...resizeText(doc, frame),
   ];
@@ -113,7 +119,7 @@ export function reframeOps(
         id: newId("trk"),
         kind: "visual",
         role: "overlay",
-        name: "Second person",
+        name: SECOND_PERSON,
         muted: false,
         hidden: false,
         locked: false,
@@ -123,6 +129,36 @@ export function reframeOps(
       },
     });
   }
+  return ops;
+}
+
+/**
+ * Takes an earlier split screen apart, so its tight crops are not mistaken for the person's own.
+ * shortcut: a crop made before the split is lost, store it on the clip if people miss it.
+ */
+function undoSplit(doc: ProjectDoc): Op[] {
+  const track = doc.tracks.find((t) => t.name === SECOND_PERSON && !t.locked);
+  const main = doc.tracks.find((t) => t.role === "main");
+  if (!track || !main || main.locked) return [];
+  const whole = { crop: { left: 0, right: 0, top: 0, bottom: 0 } };
+  const ops: Op[] = [];
+  const halves = new Set<string>();
+  for (const clip of main.clips) {
+    if (clip.type !== "video") continue;
+    const other = track.clips.filter(
+      (c) =>
+        c.type === "video" &&
+        c.assetId === clip.assetId &&
+        c.startMs < clipEnd(clip) &&
+        clipEnd(c) > clip.startMs,
+    );
+    if (other.length) ops.push(update(clip.id, whole));
+    for (const { id } of other) halves.add(id);
+  }
+  if (!halves.size) return [];
+  // Anything else someone put on this track stays.
+  if (halves.size === track.clips.length) ops.push({ type: "track.remove", trackId: track.id });
+  else ops.push({ type: "clip.remove", clipIds: [...halves], ripple: "none" });
   return ops;
 }
 
@@ -268,7 +304,7 @@ function inside(look: Look, crop: PictureClip["transform"]["crop"]): Look {
   return {
     cuts: look.cuts,
     sights: look.sights.map((s) => ({
-      atMs: s.atMs,
+      ...s,
       faces: s.faces.map(move).filter(visible),
       things: s.things.map(move).filter(visible),
     })),
