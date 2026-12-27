@@ -130,8 +130,8 @@ function designFont(name: string, weight: number): FontFile {
   return files[0] ?? FONTS[0]!;
 }
 
-/** Anything past plain Western letters. Many designs lack these, and Inter has them. */
-const BEYOND_BASIC = /[\u0100-\u02ff\u0370-\u052f\u1e00-\u2bff]/u;
+/** Signs, and anything past plain Western letters. Many designs lack these, and Inter has them. */
+const BEYOND_BASIC = /[\u00a0-\u00bf\u00d7\u00f7\u0100-\u02ff\u0370-\u052f\u1e00-\u2bff]/u;
 
 /** Files needed to draw this text in this font, in the order they are tried. */
 export function fontsFor(text: string, name: string, weight: number): FontFile[] {
