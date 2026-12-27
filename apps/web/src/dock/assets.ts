@@ -52,6 +52,27 @@ export const applyAssetEvent = (queries: QueryClient, event: ServerEvent) =>
 export const fileUrl = (assetId: string, file: PreviewFile) =>
   `/api/assets/${assetId}/files/${file}`;
 
+/** What `useAssets` knows about the files of a project. */
+export interface Known {
+  data?: Asset[];
+  isPending: boolean;
+}
+
+/**
+ * The first of these files that can be asked for now. An asset can be used before all its previews
+ * are made: the list then says when each one arrives. Assets that are not in it are from elsewhere,
+ * and complete.
+ */
+export function madeFile(
+  { data, isPending }: Known,
+  assetId: string,
+  wanted: PreviewFile[],
+): PreviewFile | undefined {
+  if (isPending) return undefined;
+  const listed = data?.find((asset) => asset.id === assetId);
+  return listed ? wanted.find((name) => listed.files.includes(name)) : wanted[0];
+}
+
 export const refOf = (asset: Asset): AssetRef => {
   const { id, kind, name, durationMs, width, height, hasAudio } = asset;
   return { id, kind, name, durationMs, width, height, hasAudio };
