@@ -160,6 +160,12 @@ export class Stage {
     return EASE[ease === "inOut" || ease === "soft" ? ease : "out"](this.progress(atMs, lengthMs));
   }
 
+  /** Counting towards a figure, from 0 to 1. It is done well before the clip ends. */
+  count(atMs: number, lengthMs = 900): number {
+    const length = Math.min(lengthMs, Math.max(1, (this.durationMs - atMs) / 2));
+    return EASE.out(clamp01((this.realMs - atMs) / length));
+  }
+
   after(ms: number): number {
     return ms * this.theme.motion.tempo;
   }

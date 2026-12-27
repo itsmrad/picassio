@@ -20,15 +20,46 @@ export function decimalsIn(value: number): number {
   return Math.min(2, (String(value).split(".")[1] ?? "").length);
 }
 
-/** One way of writing for all the values of a chart, so they line up and never flicker. */
+const formats = new Map<string, Intl.NumberFormat>();
+
+/** Writes with a number of decimals, or of digits in all when `short`, as in 1.44B. */
+function format(value: number, digits: number, short = false, padded = !short): string {
+  const key = `${digits} ${short} ${padded}`;
+  let made = formats.get(key);
+  if (!made) {
+    const least = padded ? digits : undefined;
+    made = new Intl.NumberFormat("en-US", {
+      // No "-0" on the way up to zero.
+      signDisplay: "negative",
+      ...(short
+        ? {
+            notation: "compact",
+            maximumSignificantDigits: digits,
+            minimumSignificantDigits: least,
+          }
+        : { maximumFractionDigits: digits, minimumFractionDigits: least }),
+    });
+    formats.set(key, made);
+  }
+  return made.format(value);
+}
+
+/**
+ * One way of writing for all the values that are seen together, so they line up and never flicker.
+ * Values that differ never read the same.
+ */
 export function writer(unit: Unit, values: number[]): (value: number) => string {
-  const decimals = unit.decimals ?? Math.max(0, ...values.map(decimalsIn));
-  const format = new Intl.NumberFormat("en-US", {
-    minimumFractionDigits: decimals,
-    maximumFractionDigits: decimals,
-    notation: Math.max(...values.map(Math.abs)) >= 1e7 ? "compact" : "standard",
-  });
-  return (value) => `${unit.prefix ?? ""}${format.format(value)}${unit.suffix ?? ""}`;
+  const short = unit.decimals === undefined && Math.max(...values.map(Math.abs)) >= 1e7;
+  const exact = new Set(values);
+  let digits = short ? 3 : (unit.decimals ?? Math.max(0, ...values.map(decimalsIn)));
+  while (digits < 15 && new Set(values.map((v) => format(v, digits, short))).size < exact.size)
+    digits++;
+  return (value) => {
+    // While a short figure counts, its zeros stay, or it would jump from side to side.
+    const written = format(value, digits, short, !short || !exact.has(value));
+    const minus = written.startsWith("-") ? "-" : "";
+    return `${minus}${unit.prefix ?? ""}${written.slice(minus.length)}${unit.suffix ?? ""}`;
+  };
 }
 
 /** Round steps that cover a range with about `count` lines. */

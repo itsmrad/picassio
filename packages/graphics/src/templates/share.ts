@@ -2,23 +2,34 @@ import { z } from "zod";
 import { backdrop } from "../art.ts";
 import { mix } from "../color.ts";
 import { chartFrame, partColors, writer } from "../data.ts";
-import { clamp01, EASE } from "../ease.ts";
 import { fillBox } from "../shapes.ts";
 import { type Box, type Stage, split } from "../stage.ts";
 import { cue, figure, readingMs, template, words } from "../template.ts";
 import { text } from "../text.ts";
 
-const Content = z.strictObject({
-  title: words(60).describe("the finding, as a sentence"),
-  parts: z
-    .array(z.strictObject({ label: words(24), value: figure.positive(), cue }))
-    .min(2)
-    .max(5)
-    .describe("most important first"),
-  prefix: z.string().max(4).optional(),
-  suffix: z.string().max(8).optional(),
-  source: words(60).optional(),
-});
+const isPercent = (c: { suffix?: string }) => /^\s*(%|per ?cent|pct)/i.test(c.suffix ?? "");
+const sumOf = (c: { parts: { value: number }[] }) =>
+  c.parts.reduce((sum, part) => sum + part.value, 0);
+/** Percentages are parts of 100, even when some of it is left over. */
+const wholeOf = (c: Content) => Math.max(isPercent(c) ? 100 : 0, sumOf(c));
+
+const Content = z
+  .strictObject({
+    title: words(60).describe("the finding, as a sentence"),
+    parts: z
+      .array(z.strictObject({ label: words(24), value: figure.positive(), cue }))
+      .min(2)
+      .max(5)
+      .describe("most important first"),
+    prefix: z.string().max(4).optional(),
+    suffix: z.string().max(8).optional(),
+    source: words(60).optional(),
+  })
+  // Rounded shares may add up to a little more than 100.
+  .refine((c) => !isPercent(c) || sumOf(c) <= 101, {
+    path: ["parts"],
+    error: "add up to more than 100 percent. Correct the values, or use the bars template",
+  });
 type Content = z.infer<typeof Content>;
 
 export const share = template({
@@ -60,7 +71,7 @@ function ring(s: Stage, c: Content, room: Box, write: (n: number) => string) {
   const { ctx, u, colors } = s;
   const count = c.parts.length;
   const fills = partColors(s, count);
-  const total = c.parts.reduce((sum, part) => sum + part.value, 0);
+  const total = wholeOf(c);
   const wide = s.shape === "wide";
   const [chart, names] = wide
     ? split(room, "columns", [1, 1.15], 90 * u)
@@ -82,7 +93,7 @@ function ring(s: Stage, c: Content, room: Box, write: (n: number) => string) {
   let from = -Math.PI / 2;
   c.parts.forEach((part, i) => {
     const sweep = (part.value / total) * Math.PI * 2;
-    const p = EASE.inOut(s.progress(s.beat(i, count, 500), 780));
+    const p = s.count(s.beat(i, count, 500));
     const focus = s.attention(i, count, 500);
     if (p > 0) {
       ctx.lineWidth = thick * (0.82 + 0.3 * (i === now ? focus : 0));
@@ -96,13 +107,15 @@ function ring(s: Stage, c: Content, room: Box, write: (n: number) => string) {
   });
   const inner = (radius - thick * 0.7) * 1.35;
   const start = back ? last + 1400 : s.beat(now, count, 500);
+  // It counts once. When the ring comes back to a part, its figure is simply there.
+  const counted = back ? 1 : s.count(start);
   if (s.t >= start)
     text(
       s,
-      write(c.parts[now]!.value * EASE.out(clamp01((s.realMs - start) / 800))),
+      write(c.parts[now]!.value * counted),
       { x: cx - inner / 2, y: cy - inner / 2, w: inner, h: inner },
       { role: "hero", max: 170, min: 30, maxLines: 1, align: "center", valign: "middle" },
-      { at: start, enter: "none", prop: true },
+      { at: start, enter: "none", prop: counted < 1 },
     );
   const lanes = split(
     names!,
@@ -141,11 +154,12 @@ function block(s: Stage, c: Content, room: Box, write: (n: number) => string) {
   const { ctx, u, colors } = s;
   const count = c.parts.length;
   const fills = partColors(s, count);
-  const total = c.parts.reduce((sum, part) => sum + part.value, 0);
+  const total = wholeOf(c);
   const wide = s.shape === "wide";
   const long = wide ? room.w : room.h;
   const gap = 8 * u;
-  let at = wide ? room.x : room.y;
+  const origin = wide ? room.x : room.y;
+  let at = origin;
   const size = wide ? room.h * 0.56 : room.w * 0.46;
   const parts = c.parts.map((part) => {
     const length = (long - gap * (count - 1)) * (part.value / total);
@@ -153,11 +167,18 @@ function block(s: Stage, c: Content, room: Box, write: (n: number) => string) {
     at += length + gap;
     return { from, length };
   });
+  // What the parts leave over.
+  if (origin + long - at > gap) {
+    const shown = long * s.grow(0, 700);
+    const all = wide
+      ? { x: room.x, y: room.y, w: shown, h: size }
+      : { x: room.x, y: room.y, w: size, h: shown };
+    fillBox(ctx, all, mix(colors.bg, colors.muted, 0.25), Math.min(s.theme.shape.radius, 18) * u);
+  }
   // Labels keep their distance from each other even when the parts are thin.
   const need = wide ? room.w / count : room.h / count;
   const places = parts.map((part, i) => ({ i, at: part.from }));
   const least = Math.min(need, wide ? 250 * u : 122 * u);
-  const origin = wide ? room.x : room.y;
   for (let k = 1; k < count; k++)
     places[k]!.at = Math.max(places[k]!.at, places[k - 1]!.at + least);
   let limit = origin + long;
@@ -167,7 +188,7 @@ function block(s: Stage, c: Content, room: Box, write: (n: number) => string) {
   }
   c.parts.forEach((part, i) => {
     const start = s.beat(i, count, 500);
-    const p = s.grow(start, 620);
+    const p = s.count(start);
     if (p <= 0) return;
     const { from, length } = parts[i]!;
     const fill = fills[i]!;
@@ -185,7 +206,7 @@ function block(s: Stage, c: Content, room: Box, write: (n: number) => string) {
     const [figure, label] = split(words, "rows", [1.15, 1], 4 * u);
     text(
       s,
-      write(part.value * EASE.out(clamp01((s.realMs - start) / 800))),
+      write(part.value * p),
       figure!,
       {
         role: "title",

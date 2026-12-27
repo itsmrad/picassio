@@ -2,7 +2,6 @@ import { z } from "zod";
 import { backdrop } from "../art.ts";
 import { mix } from "../color.ts";
 import { chartFrame, writer } from "../data.ts";
-import { clamp01, EASE } from "../ease.ts";
 import { fillBox } from "../shapes.ts";
 import { type Box, type Stage, split } from "../stage.ts";
 import { cue, figure, readingMs, template, words } from "../template.ts";
@@ -79,8 +78,8 @@ function look(s: Stage, c: Content, i: number) {
     at,
     lead,
     flare,
-    grown: s.arrive(at, 760),
-    counted: EASE.out(clamp01((s.realMs - at) / 900)),
+    // The bar and its figure grow as one, so neither ever says something else than the other.
+    grown: s.count(at),
     fill: lead ? colors.accent : mix(colors.muted, colors.bg, 0.3),
   };
 }
@@ -100,7 +99,7 @@ function columns(s: Stage, c: Content, room: Box, write: (n: number) => string, 
   const radius = Math.min(s.theme.shape.radius, 20) * u;
   c.bars.forEach((bar, i) => {
     const cell = cells[i]!;
-    const { at, grown, counted, fill, flare } = look(s, c, i);
+    const { at, grown, fill, flare } = look(s, c, i);
     if (s.t < at) return;
     const width = Math.min(cell.w, 300 * u);
     const full = (room.h - foot - top) * (bar.value / most);
@@ -115,7 +114,7 @@ function columns(s: Stage, c: Content, room: Box, write: (n: number) => string, 
     ctx.restore();
     text(
       s,
-      write(bar.value * counted),
+      write(bar.value * grown),
       { x: cell.x - 8 * u, y: base - height - top, w: cell.w + 16 * u, h: top - 10 * u },
       {
         role: "heading",
@@ -162,7 +161,7 @@ function rows(s: Stage, c: Content, room: Box, write: (n: number) => string, mos
   const radius = Math.min(s.theme.shape.radius, 20) * u;
   c.bars.forEach((bar, i) => {
     const lane = lanes[i]!;
-    const { at, grown, counted, fill, flare } = look(s, c, i);
+    const { at, grown, fill, flare } = look(s, c, i);
     if (s.t < at) return;
     const above = wide ? 0 : Math.min(48 * u, lane.h * 0.42);
     const thick = Math.min(lane.h - above, 110 * u);
@@ -192,7 +191,7 @@ function rows(s: Stage, c: Content, room: Box, write: (n: number) => string, mos
     );
     text(
       s,
-      write(bar.value * counted),
+      write(bar.value * grown),
       {
         x: x + Math.min(width, room.w - names - figures) + 20 * u,
         y,

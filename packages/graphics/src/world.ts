@@ -1,17 +1,20 @@
 import { feature, mesh } from "topojson-client";
 import type { GeometryCollection, Topology } from "topojson-specification";
 import land from "world-atlas/countries-110m.json" with { type: "json" };
+import india from "./borders-india.json" with { type: "json" };
 import { nearest } from "./icons.ts";
 import { type Point, simplify } from "./shapes.ts";
 import type { Box } from "./stage.ts";
 import { cut } from "./template.ts";
 
 /**
- * Country outlines from Natural Earth, which draws borders as they are controlled in practice.
+ * Country outlines from Natural Earth. "international" draws borders as they are controlled in
+ * practice, "india" as the government of India draws them: see scripts/make-borders.ts.
  * shortcut: small islands and city states are missing at this scale, use the 50m file for them.
  */
 
-const FULL: Record<string, string> = {
+/** Whole names for the short ones on the map. */
+export const FULL: Record<string, string> = {
   "W. Sahara": "Western Sahara",
   "United States of America": "United States",
   "Dem. Rep. Congo": "DR Congo",
@@ -109,17 +112,7 @@ function unrolled(ring: number[][]): Point[] {
   return past ? points.map((p) => ({ x: p.x + 2 * Math.PI, y: p.y })) : points;
 }
 
-const moved = <S extends { rings: Point[][]; box: Box; centre: Point }>(
-  shape: S,
-  x: number,
-): S => ({
-  ...shape,
-  rings: shape.rings.map((ring) => ring.map((p) => ({ x: p.x + x, y: p.y }))),
-  box: { ...shape.box, x: shape.box.x + x },
-  centre: { ...shape.centre, x: shape.centre.x + x },
-});
-
-type Atlas = Topology<{ countries: GeometryCollection<{ name: string }> }>;
+export type Atlas = Topology<{ countries: GeometryCollection<{ name: string }> }>;
 
 export interface World {
   countries: Country[];
@@ -129,22 +122,25 @@ export interface World {
 
 /** Simplified outlines, from the finest to the coarsest, each with its error in degrees. */
 const LEVELS = [0, 0.1, 0.2, 0.4];
-const worlds = new Map<number, World>();
+const ATLASES = { international: land, india };
+export type Borders = keyof typeof ATLASES;
+const worlds = new Map<string, World>();
 
 /** The map in just enough detail for a scale in pixels per unit. Borders shared by two countries stay shared. */
-export function worldAt(scale: number, slack = 2.5): World {
+export function worldAt(scale: number, view: Borders = "international", slack = 2.5): World {
   const level =
     LEVELS.findLast((degrees) => ((degrees * Math.PI) / 180) * scale <= slack) ?? LEVELS[0]!;
-  let world = worlds.get(level);
+  const key = `${view} ${level}`;
+  let world = worlds.get(key);
   if (!world) {
-    const atlas = coarser(land as unknown as Atlas, level);
+    const atlas = coarser(ATLASES[view] as unknown as Atlas, level);
     world = { countries: read(atlas), borders: bordersOf(atlas) };
-    worlds.set(level, world);
+    worlds.set(key, world);
   }
   return world;
 }
 
-function coarser(atlas: Atlas, degrees: number): Atlas {
+export function coarser(atlas: Atlas, degrees: number): Atlas {
   if (!degrees || !atlas.transform) return atlas;
   const tolerance = degrees / atlas.transform.scale[0];
   const arcs = atlas.arcs.map((arc) => {
@@ -176,12 +172,9 @@ function read(topology: Atlas): Country[] {
           : geometry?.type === "MultiPolygon"
             ? geometry.coordinates
             : [];
-      const shapes = pieces.flatMap((piece) => {
+      const shapes = pieces.map((piece) => {
         const rings = piece.map(unrolled);
-        const shape = { rings, box: around(rings[0]!), ...measure(rings[0]!) };
-        // Land that crosses the date line is shown at both ends of the map.
-        const over = shape.box.x + shape.box.w > Math.PI + 0.01;
-        return over ? [shape, moved(shape, -2 * Math.PI)] : [shape];
+        return { rings, box: around(rings[0]!), ...measure(rings[0]!) };
       });
       if (!shapes.length || properties.name === "Antarctica") return [];
       const main = shapes.reduce((a, b) => (b.size > a.size ? b : a));
@@ -201,7 +194,7 @@ function read(topology: Atlas): Country[] {
   );
 }
 
-export const countries = (): Country[] => worldAt(Number.MAX_VALUE).countries;
+export const countries = (view?: Borders): Country[] => worldAt(Number.MAX_VALUE, view).countries;
 
 const names = land.objects.countries.geometries
   .map(({ properties: { name } }) => FULL[name] ?? name)
@@ -212,8 +205,8 @@ export const COUNTRY_NAMES = [...new Set([...names, ...Object.keys(ALIASES)])] a
   ...string[],
 ];
 
-export const countryCalled = (name: string): Country | undefined =>
-  countries().find((country) => country.name === (ALIASES[name] ?? name));
+export const countryCalled = (name: string, view?: Borders): Country | undefined =>
+  countries(view).find((country) => country.name === (ALIASES[name] ?? name));
 
 export const noSuchCountry = (name: string) =>
   `there is no country called "${cut(name)}" on this map. Close to it: ${nearest(cut(name), COUNTRY_NAMES).join(", ")}. For a small one, leave country out and give \`at\``;
