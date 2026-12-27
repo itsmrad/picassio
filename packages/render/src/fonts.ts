@@ -1,4 +1,4 @@
-import type { ProjectDoc } from "@picassio/core";
+import type { Clip, ProjectDoc } from "@picassio/core";
 import { graphicFonts } from "@picassio/graphics/theme";
 import { captionStyleOf } from "./captions.ts";
 import { clearTextCaches } from "./text-cache.ts";
@@ -124,6 +124,11 @@ export const FONTS: readonly FontFile[] = [
     new URL("../fonts/noto-sans-thai.woff2", import.meta.url),
   ),
   script(
+    "Noto Sans Symbols",
+    /[\u2669-\u266f]/u,
+    new URL("../fonts/noto-sans-symbols.woff2", import.meta.url),
+  ),
+  script(
     "Noto Color Emoji",
     /\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20e3/u,
     new URL("../fonts/noto-color-emoji.woff2", import.meta.url),
@@ -142,11 +147,55 @@ function designFont(name: string, weight: number): FontFile {
   return files[0] ?? FONTS[0]!;
 }
 
+/** Anything past plain Western letters. Many designs lack these, and Inter has them. */
+const BEYOND_BASIC = /[\u0100-\u02ff\u0370-\u052f\u1e00-\u2bff]/u;
+
 /** Files needed to draw this text in this font, in the order they are tried. */
-export const fontsFor = (text: string, name: string, weight: number): FontFile[] => [
-  designFont(name, weight),
-  ...FONTS.filter((f) => f.script?.test(text)),
-];
+export function fontsFor(text: string, name: string, weight: number): FontFile[] {
+  const fonts = [designFont(name, weight), ...FONTS.filter((f) => f.script?.test(text))];
+  if (BEYOND_BASIC.test(text)) fonts.splice(1, 0, FONTS[0]!);
+  return [...new Set(fonts)];
+}
+
+/** Characters none of the fonts has: everything except what the font files were cut down to. */
+const MISSING =
+  // biome-ignore lint/suspicious/noMisleadingCharacterClass: marks are meant to be tested by themselves
+  /[^\p{Cc}\u0020-\u024f\u0259\u02bb-\u02dc\u0370-\u052f\u0590-\u06ff\u0750-\u077f\u08a0-\u08ff\u0900-\u0d7f\u0e00-\u0e7f\u1e80-\u1e85\u1e9e\u1ea0-\u1ef9\u2000-\u2079\u20a0-\u20c0\u20e3\u2113\u2116\u2122\u2190-\u2199\u2212\u2318\u2460-\u2468\u221a\u221e\u2248\u2260-\u2265\u25a0-\u25cf\u2605\u2606\u2661\u2669-\u266f\u2713\u2717\ufb01\ufb02\ufb1d-\ufdff\ufe00-\ufe0f\ufe70-\ufeff\p{Script=Inherited}\p{Extended_Pictographic}\p{Regional_Indicator}\p{Emoji_Component}]/gu;
+
+/** The text without characters we have no font for, so no empty boxes are drawn. */
+export const drawableText = (text: string) => text.replace(MISSING, "");
+
+export interface MissingFont {
+  clipId: string;
+  /** For a message such as "There is no font for Japanese yet". */
+  language: string;
+  characters: string;
+}
+
+/** Text that no font can draw. The preview and the export both leave it out, so tell people. */
+export function missingFonts(doc: ProjectDoc): MissingFont[] {
+  return doc.tracks.flatMap((track) =>
+    track.clips.flatMap((clip) => {
+      const found = textOf(clip).match(MISSING);
+      if (!found) return [];
+      const characters = [...new Set(found)].join("");
+      return [{ clipId: clip.id, language: languageOf(characters), characters }];
+    }),
+  );
+}
+
+function textOf(clip: Clip): string {
+  if (clip.type === "text") return clip.text;
+  if (clip.type === "caption") return clip.words.map((w) => w.text).join(" ");
+  return clip.type === "graphic" ? JSON.stringify(clip.graphic) : "";
+}
+
+function languageOf(text: string): string {
+  if (/\p{Script=Hangul}/u.test(text)) return "Korean";
+  if (/[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(text)) return "Japanese";
+  if (/\p{Script=Han}/u.test(text)) return "Chinese";
+  return "these characters";
+}
 
 /** Value for `ctx.font`, with a font for every script in the text. */
 export const cssFont = (text: string, name: string, weight: number, size: number) =>
@@ -162,14 +211,14 @@ export function fontsUsed(doc: ProjectDoc): FontFile[] {
   };
   for (const track of doc.tracks) {
     for (const clip of track.clips) {
+      const text = textOf(clip);
       if (clip.type === "text") {
-        add(clip.text, clip.style.font, clip.style.weight);
+        add(text, clip.style.font, clip.style.weight);
       } else if (clip.type === "caption") {
         const { font, weight } = captionStyleOf(track).text;
-        add(clip.words.map((w) => w.text).join(" "), font, weight);
+        add(text, font, weight);
       } else if (clip.type === "graphic") {
-        const fields = JSON.stringify(clip.graphic);
-        for (const name of graphicFonts(clip.graphic)) add(fields, name, 400);
+        for (const name of graphicFonts(clip.graphic)) add(text, name, 400);
       }
     }
   }
