@@ -18,6 +18,10 @@ export interface JobContext {
   progress(fraction: number, message?: string): void;
 }
 export type JobHandler = (ctx: JobContext) => Promise<Record<string, unknown> | undefined>;
+export interface HandlerOptions {
+  /** Runs when a job fails for good or is cancelled, even if its handler never started. */
+  stopped?: (job: Job) => Promise<void>;
+}
 
 export interface EnqueueInput {
   type: string;
@@ -43,11 +47,11 @@ export class Jobs {
   private readonly database: Database;
   private readonly events: Events;
   private readonly log: Logger;
-  private readonly handlers = new Map<string, JobHandler>();
+  private readonly handlers = new Map<string, HandlerOptions & { run: JobHandler }>();
   private readonly finishListeners: ((job: Job) => Promise<void>)[] = [];
   private readonly running = new Map<string, AbortController>();
   private readonly workerId = randomUUID();
-  private stopped = false;
+  private closing = false;
   private alive: NodeJS.Timeout | undefined;
   private readonly idle = new Set<() => void>();
 
@@ -61,8 +65,8 @@ export class Jobs {
     return this.database.db;
   }
 
-  handle(type: string, handler: JobHandler) {
-    this.handlers.set(type, handler);
+  handle(type: string, run: JobHandler, options: HandlerOptions = {}) {
+    this.handlers.set(type, { run, ...options });
   }
 
   /** Called in the worker once a job has ended for good. */
@@ -125,6 +129,7 @@ export class Jobs {
       .where(and(eq(jobs.id, jobId), sql`${jobs.status} in ('queued', 'running')`))
       .returning();
     if (!job) throw new AppError(409, "finished", "This job has already finished.");
+    if (job.status === "cancelled") await this.stopped(job);
     await this.announce(job);
     await this.database.notify(CHANNEL, `cancel:${jobId}`);
     return job;
@@ -189,7 +194,7 @@ export class Jobs {
 
   async stop() {
     clearInterval(this.alive);
-    this.stopped = true;
+    this.closing = true;
     this.wakeAll();
     for (const controller of this.running.values()) controller.abort("shutdown");
     const deadline = Date.now() + 10_000;
@@ -198,7 +203,7 @@ export class Jobs {
   }
 
   private async loop() {
-    while (!this.stopped) {
+    while (!this.closing) {
       try {
         const job = await this.claim();
         if (job) await this.run(job);
@@ -305,7 +310,7 @@ export class Jobs {
     const started = Date.now();
     try {
       const result = await actAs(job.keyId, () =>
-        this.handlers.get(job.type)!({
+        this.handlers.get(job.type)!.run({
           job,
           signal: controller.signal,
           progress: (progress, message) => {
@@ -353,12 +358,21 @@ export class Jobs {
       .where(and(eq(jobs.id, job.id), eq(jobs.workerId, this.workerId), eq(jobs.status, "running")))
       .returning();
     if (!row) return;
+    if (row.status === "failed" || row.status === "cancelled") await this.stopped(row);
     await this.announce(row);
     if (!final) return;
     // shortcut: a worker that dies right here never calls these, write them in the same
     // transaction when a missed webhook matters.
     for (const listener of this.finishListeners) {
       await listener(row).catch((err) => this.log.error({ err, job: row.id }, "after a job"));
+    }
+  }
+
+  private async stopped(job: Job) {
+    try {
+      await this.handlers.get(job.type)?.stopped?.(job);
+    } catch (error) {
+      this.log.error({ err: error, job: job.id }, "could not clean up after job");
     }
   }
 }
