@@ -116,7 +116,8 @@ function Sample({
       <canvas
         ref={ref}
         aria-hidden
-        className="block w-full"
+        // White letters are read on video, so also here, whatever the theme.
+        className="block w-full bg-[#2b2b2b]"
         style={{ aspectRatio: `${FRAME.width} / ${FRAME.height}` }}
       />
       <span className="block px-2 pb-1 text-sm text-text-2">{labelOf(look)}</span>

@@ -61,19 +61,22 @@ test("words cut the video, captions are corrected and restyled, and subtitles do
   // Split by hand, then choose a look: only another number of words groups captions again.
   const lines = async () => (await cues()).clips.map((c) => c.words.map((w) => w.text).join(" "));
   await page.getByRole("option", { name: "brew" }).click();
-  await page.getByRole("button", { name: "Split" }).click();
+  await page.getByRole("button", { name: "Split", exact: true }).click();
   await expect.poll(lines).toEqual(["today we", "brew coffee.", "Water"]);
+  await expect(page.getByRole("option", { selected: true })).toHaveText("brew ");
   await page.getByText("Style", { exact: true }).click();
   await page.getByRole("button", { name: "Karaoke" }).click();
   await expect.poll(async () => (await cues()).style.highlight).toBe("karaoke");
   expect(await lines()).toEqual(["today we", "brew coffee.", "Water"]);
   await page.getByText("Words", { exact: true }).click();
   await page.getByRole("option", { name: "brew" }).click();
-  await page.getByRole("button", { name: "Join" }).click();
+  await page.getByRole("button", { name: "Join", exact: true }).click();
   await expect.poll(lines).toEqual(["today we brew coffee.", "Water"]);
 
-  // Someone else cuts the first word away: the chosen word stays chosen, whatever its number is now.
-  await page.getByRole("option", { name: "Water" }).click();
+  // Someone else cuts the first word away: a correction goes on, whatever the word's number is now.
+  await page.getByRole("option", { name: "coffee." }).dblclick();
+  const correction = page.getByRole("textbox", { name: "Correct word" });
+  await correction.fill("te");
   const [first] = (await cues()).clips;
   const [cut, next] = first!.words;
   await project.edit({
@@ -82,9 +85,11 @@ test("words cut the video, captions are corrected and restyled, and subtitles do
     endMs: first!.startMs + next!.startMs,
   });
   await expect(page.getByRole("option", { name: "today" })).toBeHidden();
-  await expect(page.getByRole("option", { selected: true })).toHaveText("Water ");
-  await page.keyboard.press("ArrowLeft");
-  await expect(page.getByRole("option", { selected: true })).toHaveText("coffee. ");
+  await expect(correction).toHaveValue("te");
+  await page.keyboard.type("a.");
+  await page.keyboard.press("Enter");
+  await expect.poll(lines).toEqual(["we brew tea.", "Water"]);
+  await expect(page.getByRole("option", { selected: true })).toHaveText("tea. ");
 
   // Locked captions would stay behind, so nothing is cut.
   const { id: trackId } = (await project.doc()).tracks.find((t) => t.role === "captions")!;
