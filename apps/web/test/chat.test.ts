@@ -205,6 +205,24 @@ test("an answer that ended while offline is shown after the reconnect", async ()
   expect(chat.getState().messages.at(-1)).toMatchObject({ status: "done", parts: [text("Done.")] });
 });
 
+test("a chat started before the list of chats arrives stays in the list", async () => {
+  memoryStorage();
+  const server = fakeServer();
+  const { chats } = server.remote;
+  let asked = 0;
+  let arrive = () => {};
+  server.remote.chats = async () => {
+    const now = [...(await chats())];
+    if (!asked++) await new Promise<void>((done) => (arrive = done));
+    return now;
+  };
+  const chat = createChat(server.remote, "prj_1");
+  await chat.getState().send(ask("one"));
+  arrive();
+  await settled();
+  expect(chat.getState().chats).toMatchObject([{ id: "cht_1" }]);
+});
+
 test("a refused message is not lost, and says why", async () => {
   memoryStorage();
   const server = fakeServer();
