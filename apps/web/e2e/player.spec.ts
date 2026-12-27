@@ -172,13 +172,24 @@ test("a file that will never have a preview says why", async ({ project }) => {
   const { page, assets, open } = project;
   const url = `/api/assets/${assets.counter.id}`;
   const details = await (await page.request.get(url)).json();
-  const previewError = "The previews took too long to make. You can still use the file.";
   await page.route(`**${url}`, (route) =>
-    route.fulfill({ json: { ...details, files: ["original", "thumb"], previewError } }),
+    route.fulfill({ json: { ...details, files: ["original", "thumb"] } }),
   );
   await page.route(proxyOf(project), (route) => route.fulfill({ status: 404 }));
+  const jobs = `**/api/projects/${details.projectId}/jobs?type=asset.ingest`;
   await open([video(project)]);
-  await expect(notes(project)).toContainText(`"counter.mp4" has no preview. ${previewError}`);
+  await expect(notes(project)).toContainText('"counter.mp4" is still being prepared.');
+  // The real list, with the import as it looks after it has failed.
+  const error = "The previews took too long to make. You can still use the file.";
+  await page.route(jobs, async (route) => {
+    const list = await (await route.fetch()).json();
+    const failed = (job: { assetId: string }) =>
+      job.assetId === assets.counter.id ? { ...job, status: "failed", error } : job;
+    await route.fulfill({ json: list.map(failed) });
+  });
+  await expect(notes(project)).toContainText(`"counter.mp4" has no preview. ${error}`, {
+    timeout: 15_000,
+  });
 });
 
 test("the current frame is a picture at the size of the project, without handles", async ({

@@ -240,8 +240,6 @@ export const assets = pgTable(
     fps: real("fps"),
     hasAudio: boolean("has_audio").notNull().default(false),
     files: jsonb("files").$type<AssetFiles>().notNull().default({}),
-    /** Why there is no proxy and none will come. The file itself still works. */
-    previewError: text("preview_error"),
     transcript: jsonb("transcript").$type<{ language: string; words: TranscriptWord[] }>(),
     /** For generated media: what made it, so it can be repeated or varied. */
     generation: jsonb("generation").$type<Record<string, unknown>>(),

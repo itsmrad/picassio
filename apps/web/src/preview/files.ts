@@ -173,13 +173,25 @@ async function readStill(assetId: string) {
   return { image, width: image.width, height: image.height, opaque };
 }
 
+/** Why making the preview has ended without one. `null` while it may still come. */
+async function whyNoPreview(projectId: string, assetId: string): Promise<string | null> {
+  const query = { type: "asset.ingest" };
+  const jobs = await read(
+    api.projects[":id"].jobs.$get({ param: { id: projectId }, query }),
+  ).catch(() => []);
+  const job = jobs.find((j) => j.assetId === assetId);
+  if (job?.status === "cancelled") return "Making it was cancelled.";
+  return job?.status === "failed" ? (job.error ?? "Upload it again.") : null;
+}
+
 async function problemWith(assetId: string, error: unknown): Promise<string> {
   try {
     const asset = await read(api.assets[":id"].$get({ param: { id: assetId } }));
-    const { name, status, error: reason, kind, files, previewError } = asset;
+    const { name, status, error: reason, kind, files, projectId } = asset;
     if (status === "failed") return `"${name}" cannot be used. ${reason ?? "Upload it again."}`;
-    if (previewError) return `"${name}" has no preview. ${previewError}`;
     if (status !== "ready" || (kind !== "image" && !files.includes("proxy"))) {
+      const stopped = status === "ready" && projectId && (await whyNoPreview(projectId, assetId));
+      if (stopped) return `"${name}" has no preview. ${stopped}`;
       return `"${name}" is still being prepared. It plays here as soon as it is ready.`;
     }
     if (error instanceof UnplayableError) {

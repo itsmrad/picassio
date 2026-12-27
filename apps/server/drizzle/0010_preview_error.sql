@@ -1,1 +1,0 @@
-ALTER TABLE "assets" ADD COLUMN "preview_error" text;
