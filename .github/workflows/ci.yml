@@ -60,5 +60,8 @@ jobs:
           key: ffmpeg-${{ hashFiles('scripts/install-ffmpeg') }}
       - run: test -x ~/.cache/picassio/bin/ffmpeg || scripts/install-ffmpeg
       - run: cd apps/web && npx playwright install --with-deps --only-shell ${{ matrix.browser }}
+      # Firefox plays sound only when there is a sound device. This one goes nowhere.
+      - if: matrix.browser == 'firefox'
+        run: sudo apt-get install -y pulseaudio && pulseaudio --start --exit-idle-time=-1
       - run: npm run e2e
         env: { E2E_BROWSER: "${{ matrix.browser }}" }
