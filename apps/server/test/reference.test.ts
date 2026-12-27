@@ -90,6 +90,8 @@ test("real answers match what the reference says", async () => {
   await matches("GET /assets/:id/upload", `/assets/${asset.id}/upload`);
   await matches("PUT /assets/:id/upload", `/assets/${asset.id}/upload?offset=0`, new Uint8Array(3));
   await matches("POST /assets/:id/upload/finish", `/assets/${asset.id}/upload/finish`);
+  // Only a server that can clean up after a job ends it at once when it is cancelled.
+  server.services.jobs.handle("asset.ingest", async () => undefined);
   const [job] = await matches("GET /projects/:id/jobs", `/projects/${id}/jobs`);
   await matches("GET /jobs/:id", `/jobs/${job.id}`);
   await matches("POST /jobs/:id/cancel", `/jobs/${job.id}/cancel`);
