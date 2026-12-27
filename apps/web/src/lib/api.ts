@@ -31,6 +31,8 @@ export async function read<T>(request: Promise<JsonResponse<T>>): Promise<T> {
     throw new ApiError(0, "offline", "Can't reach the server. Check your connection.");
   }
   if (response.ok) return response.json();
+  // The session ended. Asking for it again shows the way to sign in.
+  if (response.status === 401) auth.$store.notify("$sessionSignal");
   const body = (await response.json().catch(() => null)) as {
     error?: { code?: string; message?: string };
   } | null;
