@@ -332,7 +332,7 @@ test("files that cannot work say so", async () => {
 
   // This kind of file still plays up to where it was cut.
   const half = await make("half.mkv", "V", "-pix_fmt", "yuv420p", "-g", "15");
-  truncateSync(half, statSync(half).size / 2);
+  truncateSync(half, statSync(half).size >> 1);
   const partly = await ingest(half, "video/x-matroska");
   expect(partly.status).toBe("ready");
   expect(partly.error).toMatch(/ends early. Only the first 0:0[12] could be read/);
