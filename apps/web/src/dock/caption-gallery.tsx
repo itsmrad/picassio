@@ -4,13 +4,13 @@ import {
   captionLook,
   CaptionLook as Looks,
   type ProjectDoc,
+  same,
   type Track,
 } from "@picassio/core";
 import { captionStyleOf, loadFonts } from "@picassio/render";
 import { drawCaption } from "@picassio/render/captions";
 import { fontsFor } from "@picassio/render/fonts";
 import { useEffect, useRef, useState } from "react";
-import { same } from "./fields.tsx";
 import { labelOf } from "./graphic-content.ts";
 
 const SAMPLE = CaptionClip.parse({
@@ -69,7 +69,7 @@ function Sample({
   useEffect(() => {
     let frame = 0;
     let gone = false;
-    const wide = captionLook({ canvas: FRAME } as ProjectDoc, look);
+    const wide = captionLook({ canvas: FRAME }, look);
     const style = {
       ...wide,
       y: 0.5,

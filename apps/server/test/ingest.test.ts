@@ -440,6 +440,7 @@ test("previews that take too long are not tried again, and the file still works"
   const asset = await ingest(await make("hard.mp4", "V", "-pix_fmt", "yuv420p"), "video/mp4");
   spy.mockRestore();
   expect(asset).toMatchObject({ status: "ready", error: null });
+  expect(asset.previewError).toMatch(/took too long/);
   const [job] = await database.db
     .select()
     .from(jobTable)

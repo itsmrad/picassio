@@ -1,10 +1,19 @@
 import { createCanvas } from "@napi-rs/canvas";
-import { applyOps, Op, type ProjectDoc, TextStyle } from "@picassio/core";
+import {
+  applyOps,
+  CaptionLook,
+  captionLook,
+  Op,
+  type ProjectDoc,
+  SAFE,
+  TextStyle,
+} from "@picassio/core";
 import { describe, expect, it, vi } from "vitest";
 import { pageAt } from "../src/captions.ts";
 import {
   breakLines,
   type Ctx,
+  clipBox,
   contrast,
   drawFrame,
   fontsUsed,
@@ -483,3 +492,16 @@ describe("a picture that fills the frame", () => {
     expect(draw(crossfade, 1500, { a: plain("#c80000", true), b: unknown }).direct).toBe(0);
   });
 });
+
+it.each(CaptionLook.options)(
+  "keeps two lines of %s captions clear of what phone apps show",
+  (look) => {
+    const canvas = { width: 1080, height: 1920 };
+    const style = captionStyle(captionLook({ canvas }, look));
+    const doc = project({ trk_captions: [caption("Pour the water slowly")] }, canvas, [style]);
+    const [clip] = doc.tracks.find((t) => t.id === "trk_captions")!.clips;
+    const box = clipBox(ctx, doc, clip!, 300)!;
+    expect(box.y + box.height / 2).toBeLessThanOrEqual(SAFE.bottom * canvas.height + 1);
+    expect(box.x + box.width / 2).toBeLessThanOrEqual(SAFE.right * canvas.width + 1);
+  },
+);

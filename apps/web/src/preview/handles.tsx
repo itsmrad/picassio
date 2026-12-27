@@ -1,4 +1,11 @@
-import { type CaptionStyle, findClip, type OpInput, type ProjectDoc } from "@picassio/core";
+import {
+  type CaptionStyle,
+  findClip,
+  isTall,
+  type OpInput,
+  type ProjectDoc,
+  SAFE,
+} from "@picassio/core";
 import { animated, type ClipBox, clipBox } from "@picassio/render";
 import { useRef, useState } from "react";
 import { usePlayback } from "../editor/playback.ts";
@@ -9,10 +16,8 @@ import {
   contains,
   type Guide,
   isPlaced,
-  isVertical,
   type PlacedClip,
   placeOp,
-  SAFE,
   snapAngle,
   snapBox,
   type TextClip,
@@ -42,7 +47,7 @@ export function Handles({ scale, guides }: { scale: number; guides: boolean }) {
   if (playing) return null;
   const showing = clipsAt(doc, ms);
   const chosen = showing.filter(({ clip }) => selection.includes(clip.id));
-  const safe = guides && isVertical(doc.canvas);
+  const safe = guides && isTall(doc.canvas);
   const edited = editing ? showing.find(({ clip }) => clip.id === editing)?.clip : null;
 
   const pointer = (e: { clientX: number; clientY: number }) => {
@@ -226,8 +231,8 @@ const SafeArea = () => (
     style={{
       left: `${SAFE.left * 100}%`,
       top: `${SAFE.top * 100}%`,
-      right: `${SAFE.right * 100}%`,
-      bottom: `${SAFE.bottom * 100}%`,
+      right: `${(1 - SAFE.right) * 100}%`,
+      bottom: `${(1 - SAFE.bottom) * 100}%`,
     }}
   />
 );
@@ -298,7 +303,7 @@ function placeDrag(start: Start, ids: string[], part: Part | undefined): Drag {
       const moved = { ...box, x: box.x + dx, y: box.y + dy };
       const snap = alt
         ? { dx: 0, dy: 0, guides: [] }
-        : snapBox(moved, canvas, reach, isVertical(canvas));
+        : snapBox(moved, canvas, reach, isTall(canvas));
       return {
         guides: snap.guides,
         ops: clips.map((clip) => {
@@ -322,7 +327,7 @@ function captionDrag({ doc, box }: Start, trackId: string): Drag {
     label: "Move captions",
     change({ y, from, reach, alt }) {
       const moved = { ...box, y: box.y + y - from.y };
-      const snap = alt ? { dy: 0, guides: [] } : snapBox(moved, canvas, reach, isVertical(canvas));
+      const snap = alt ? { dy: 0, guides: [] } : snapBox(moved, canvas, reach, isTall(canvas));
       const place = Math.min(1, Math.max(0, (moved.y + snap.dy) / canvas.height));
       const style = { ...track.captionStyle, y: place } as CaptionStyle;
       return {

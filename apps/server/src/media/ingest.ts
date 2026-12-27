@@ -58,6 +58,7 @@ export async function ingest(services: Services, { job, signal: jobSignal, progr
       height: info.video?.height ?? null,
       fps: info.kind === "video" ? info.video!.fps : null,
       hasAudio: info.audio !== null,
+      previewError: null,
     });
 
     let files: AssetFiles = asset.files;
@@ -144,12 +145,16 @@ export async function ingestStopped({ assets }: Services, job: Job) {
   // When this machine was the problem, the upload waits a while for another try. See `sweep`.
   const canRetry = !cancelled && !asset?.deletedAt && job.attempts >= job.maxAttempts;
   if (!canRetry) await rm(upload, { force: true });
-  // An asset that already works stays usable without its previews.
-  if (asset && asset.status !== "ready") {
+  if (!asset) return;
+  if (asset.status !== "ready") {
     const error = cancelled
       ? "The import was cancelled. Upload the file again to use it."
       : job.error;
     await assets.update(assetId, { status: "failed", error });
+  } else if (asset.kind !== "image" && !asset.files.proxy) {
+    // An asset that already works stays usable without its previews.
+    const previewError = cancelled ? "Making it was cancelled." : job.error;
+    await assets.update(assetId, { previewError });
   }
 }
 

@@ -14,11 +14,13 @@ export function shownProject(project: Project) {
 
 export function shownAsset(asset: typeof assets.$inferSelect) {
   const { id, projectId, kind, name, status, error, source, mime, sizeBytes, durationMs } = asset;
-  const { width, height, fps, hasAudio, files, transcript, tags, createdAt, generation } = asset;
+  const { width, height, fps, hasAudio, files, previewError } = asset;
+  const { transcript, tags, createdAt, generation } = asset;
   return {
     ...{ id, projectId, kind, name, status, error, source, mime, sizeBytes, durationMs },
     ...{ width, height, fps, hasAudio, tags, createdAt },
     files: Object.keys(files) as (keyof typeof files)[],
+    previewError,
     hasTranscript: transcript !== null,
     /** How it was made, so it can be made again or varied. */
     generation: generation && {

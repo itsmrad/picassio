@@ -82,6 +82,9 @@ const Asset = z.strictObject({
   files: z
     .array(z.enum(["original", "proxy", "thumb", "strip", "peaks"]))
     .describe("What can be read now, with Read a file made from the media."),
+  previewError: nullableText.describe(
+    "Why this file has no proxy and will not get one. It can still be used and exported.",
+  ),
   hasTranscript: z.boolean(),
   generation: z
     .strictObject({ request: z.record(z.string(), z.unknown()), costUsd: z.number() })

@@ -1,4 +1,4 @@
-import { projectDurationMs } from "@picassio/core";
+import { isTall, projectDurationMs } from "@picassio/core";
 import { Maximize, Minimize, Pause, Play, Repeat, SkipBack, SkipForward } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { playback, usePlayback } from "../editor/playback.ts";
@@ -14,7 +14,6 @@ import { Handles } from "./handles.tsx";
 import { shortcuts, toggleFullScreen, toggleLoop } from "./keys.ts";
 import { options, startAfresh, useOptions, useStatus } from "./options.ts";
 import { frameAt, Player } from "./player.ts";
-import { isVertical } from "./stage.ts";
 
 const MARGIN = 16;
 const SPEEDS = [0.5, 1, 1.5, 2];
@@ -102,7 +101,7 @@ export function Preview() {
         </div>
         <Notes />
       </div>
-      <Transport vertical={isVertical(project)} full={full} />
+      <Transport vertical={isTall(project)} full={full} />
     </div>
   );
 }

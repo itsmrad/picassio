@@ -203,6 +203,41 @@ test("a title can be dragged, resized, turned, and typed on the picture", async 
   await expect.poll(async () => (await title()).transform.x).toBeCloseTo(0.5 + 10 / 1920, 4);
 });
 
+test("a graphic can be dragged on the picture, and one undo brings it back", async ({
+  project,
+}) => {
+  const { page, open, saved } = project;
+  await open([
+    {
+      type: "clip.add",
+      trackId: "trk_overlay",
+      clip: {
+        type: "graphic",
+        id: "g",
+        startMs: 0,
+        durationMs: 4000,
+        graphic: { template: "title", theme: "riso", content: { title: "Slow pour" } },
+        transform: { x: 0.4, y: 0.4, scale: 0.5 },
+      },
+    },
+  ]);
+  const place = async () => {
+    const clip = (await saved()).tracks.flatMap((t) => t.clips).find((c) => c.id === "g")!;
+    return "transform" in clip && [clip.transform.x, clip.transform.y];
+  };
+  const picture = (await page.getByTestId("picture").boundingBox())!;
+  const [x, y] = [picture.x + 0.4 * picture.width, picture.y + 0.4 * picture.height];
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 0.17 * picture.width, y + 0.21 * picture.height, { steps: 6 });
+  await page.mouse.up();
+  await expect
+    .poll(async () => ((await place()) as number[]).map((n) => Math.round(n * 100)))
+    .toEqual([57, 61]);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(place).toEqual([0.4, 0.4]);
+});
+
 test("an edit while playing is seen and heard at once", { tag: "@realtime" }, async ({
   project,
 }) => {
