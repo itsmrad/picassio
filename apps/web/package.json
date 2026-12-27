@@ -5,24 +5,31 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build"
+    "build": "vite build",
+    "e2e": "playwright test"
   },
   "dependencies": {
     "@fontsource-variable/hanken-grotesk": "^6.0.1",
     "@picassio/core": "workspace:*",
+    "@picassio/graphics": "workspace:*",
+    "@picassio/render": "workspace:*",
     "@tanstack/react-query": "^5.108.11",
     "better-auth": "^1.7.32",
     "hono": "^5.0.6",
+    "idb-keyval": "^6.3.0",
     "lucide-react": "^1.96.0",
     "radix-ui": "^1.10.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-resizable-panels": "^4.28.1",
     "wouter": "^3.13.0",
+    "zod": "^4.6.0",
     "zustand": "^5.1.1"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.10.2",
     "@picassio/server": "workspace:*",
+    "@playwright/test": "1.66.0",
     "@tailwindcss/vite": "^4.3.5",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",

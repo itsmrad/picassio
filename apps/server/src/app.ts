@@ -1,33 +1,75 @@
-import { sql } from "drizzle-orm";
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { compress } from "hono/compress";
 import { csrf } from "hono/csrf";
 import { HTTPException } from "hono/http-exception";
 import { requestId } from "hono/request-id";
 import { secureHeaders } from "hono/secure-headers";
-import { AppError } from "./errors.ts";
+import { CLIENT_ADDRESS, clientAddress } from "./access/address.ts";
+import { Limits, limitAddress, limitCaller } from "./access/limits.ts";
+import { isUpload, requireScope, signIn, usesKey } from "./access/scope.ts";
+import type { Scope } from "./access/service.ts";
+import { TURN_JOB } from "./agent/chats.ts";
+import { MAX_PART_BYTES } from "./assets/service.ts";
+import { AppError, notFound } from "./errors.ts";
+import { createHealth } from "./health.ts";
+import { referencePage } from "./reference/page.ts";
+import { describeApi } from "./reference/spec.ts";
+import { apiKeyRoutes } from "./routes/api-keys.ts";
 import { assetRoutes } from "./routes/assets.ts";
+import { chatRoutes } from "./routes/chats.ts";
 import type { AppEnv } from "./routes/context.ts";
 import { eventRoutes } from "./routes/events.ts";
+import { exportRoutes } from "./routes/exports.ts";
+import { generateRoutes } from "./routes/generate.ts";
 import { liveRoutes } from "./routes/live.ts";
 import { projectRoutes } from "./routes/projects.ts";
+import { runRoutes } from "./routes/runs.ts";
+import { setupRoutes } from "./routes/setup.ts";
 import { shareRoutes } from "./routes/shares.ts";
 import { smartRoutes } from "./routes/smart.ts";
+import { soundRoutes } from "./routes/sounds.ts";
+import { webhookRoutes } from "./routes/webhooks.ts";
 import type { Services } from "./services.ts";
 import { sharePages } from "./share/pages.ts";
+import { shownJob } from "./shown.ts";
+
+const bodyUpTo = (maxSize: number) =>
+  bodyLimit({
+    maxSize,
+    onError: () => {
+      const size = maxSize < 1024 ** 2 ? `${maxSize / 1024} KB` : `${maxSize / 1024 ** 2} MB`;
+      throw new AppError(413, "too_large", `Send up to ${size} in one request.`);
+    },
+  });
+const partBody = bodyUpTo(MAX_PART_BYTES);
+/** Everything but uploads is JSON. A project of two hours is about 2 MB. */
+const jsonBody = bodyUpTo(10 * 1024 ** 2);
+/** Whoever has the id of a public link can watch, so logs do not hold it. */
+const loggedPath = (path: string) => path.replace(/^(\/s|\/api\/shares)\/[^/]+/, "$1/[link]");
 
 export function createApp(services: Services) {
   const { config, log, auth, jobs, database, storage } = services;
 
-  const app = new Hono<AppEnv>();
+  // Programs use /api/v1. Today that is the same routes; a breaking change would get its own.
+  const getPath = (request: Request) =>
+    new URL(request.url).pathname.replace(/^\/api\/v1\//, "/api/");
+  const app = new Hono<AppEnv>({ getPath });
   app.use(requestId());
   app.use(secureHeaders());
+  // Only JSON: media is compressed already, and an event must not wait for the next one.
+  app.use(compress({ contentTypeFilter: (type) => type.startsWith("application/json") }));
   app.use(async (c, next) => {
     const started = Date.now();
     c.set("log", log.child({ req: c.get("requestId") }));
     await next();
     c.get("log").info(
-      { method: c.req.method, path: c.req.path, status: c.res.status, ms: Date.now() - started },
+      {
+        method: c.req.method,
+        path: loggedPath(c.req.path),
+        status: c.res.status,
+        ms: Date.now() - started,
+      },
       "request",
     );
   });
@@ -35,7 +77,10 @@ export function createApp(services: Services) {
     if (error instanceof AppError) {
       return c.json({ error: { code: error.code, message: error.message } }, error.status);
     }
-    if (error instanceof HTTPException) return error.getResponse();
+    if (error instanceof HTTPException) {
+      const message = error.message || "This request was refused.";
+      return c.json({ error: { code: "invalid", message } }, error.status);
+    }
     c.get("log").error({ err: error }, "unhandled error");
     return c.json(
       {
@@ -45,41 +90,97 @@ export function createApp(services: Services) {
     );
   });
 
-  app.get("/api/health", async (c) => {
-    await database.db.execute(sql`select 1`);
-    return c.json({ ok: true });
+  const limits = new Limits();
+  const addressOf = clientAddress(config.TRUSTED_PROXY);
+  /** The process answers. For restarts. */
+  app.get("/api/health", (c) => c.json({ ok: true }));
+  /** Everything it needs answers too. For sending it visitors. */
+  const health = createHealth(services);
+  app.get("/api/ready", async (c) => {
+    const state = await health();
+    return c.json(state, state.ok ? 200 : 503);
   });
-  app.on(["GET", "POST"], "/api/auth/*", (c) => auth.handler(c.req.raw));
+  app.use(limitAddress(limits, addressOf));
+  app.on(["GET", "POST"], "/api/auth/*", bodyUpTo(64 * 1024), async (c) => {
+    c.req.raw.headers.set(CLIENT_ADDRESS, addressOf(c));
+    const response = await auth.handler(c.req.raw);
+    const wait = response.headers.get("x-retry-after");
+    if (wait) response.headers.set("retry-after", wait);
+    return response;
+  });
+
+  let reference: { spec: string; page: string } | undefined;
+  const describe = () => {
+    if (reference) return reference;
+    const spec = describeApi(app.routes, new URL(config.APP_URL).origin);
+    reference = { spec: JSON.stringify(spec), page: String(referencePage(spec)) };
+    return reference;
+  };
+  app.get("/api/openapi.json", (c) =>
+    c.body(describe().spec, 200, { "content-type": "application/json" }),
+  );
+  app.get("/docs/api", (c) => c.html(describe().page));
 
   app.route("/s", sharePages(database.db, storage));
 
+  /** Cancelling or repeating a job takes the scope that starting it took. */
+  const jobScope = async (c: Context<AppEnv>): Promise<Scope[]> => {
+    // From the address, because the limits ask before the route has read its parameters.
+    const { type } = await jobs.get(c.req.path.split("/")[3]!, c.get("userId"));
+    if (type === TURN_JOB) return ["edit", "generate"];
+    if (/^(asset|smart)\./.test(type)) return ["edit"];
+    return [type.startsWith("export") ? "export" : "generate"];
+  };
+
+  const fromOurPages = csrf({ origin: new URL(config.APP_URL).origin });
+  const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"];
+  const noRoute = (c: Context) => {
+    const allowed = METHODS.filter((method) =>
+      app.router.match(method, c.req.path)[0].some(([[, route]]) => route.method === method),
+    );
+    if (!allowed.length || allowed.includes(c.req.method)) return notFound("This address");
+    c.header("allow", allowed.join(", "));
+    return new AppError(405, "wrong_method", `Use ${allowed.join(" or ")} for this address.`);
+  };
+  app.notFound((c) => {
+    if (c.req.path.startsWith("/api/")) throw noRoute(c);
+    return c.text("This page was not found.", 404);
+  });
+
   const api = new Hono<AppEnv>()
-    .use(csrf({ origin: new URL(config.APP_URL).origin }))
-    .use(async (c, next) => {
-      const session = await auth.api.getSession({ headers: c.req.raw.headers });
-      if (!session) throw new AppError(401, "signed_out", "Please sign in.");
-      c.set("userId", session.user.id);
-      await next();
+    .use((c, next) => {
+      if (!c.req.url.includes("%00")) return next();
+      throw new AppError(400, "invalid", "The address has a character that is not allowed.");
     })
-    // Uploads have their own limit; everything else is small JSON.
-    .use(async (c, next) =>
-      c.req.path.endsWith("/upload") ? next() : bodyLimit({ maxSize: 10 * 1024 * 1024 })(c, next),
-    )
+    .use((c, next) => (usesKey(c) ? next() : fromOurPages(c, next)))
+    .use(signIn(services, noRoute))
+    .use(limitCaller(limits))
+    // After sign-in, because a body without a stated length is read into memory to measure it.
+    .use((c, next) => (isUpload(c) ? partBody : jsonBody)(c, next))
     .route("/projects", projectRoutes(services))
+    .route("/projects", exportRoutes(services))
     .route("/assets", assetRoutes(services))
+    .route("/chats", chatRoutes(services))
+    .route("/generate", generateRoutes(services))
+    .route("/sounds", soundRoutes(services))
     .route("/events", eventRoutes(services))
     .route("/live", liveRoutes(services))
+    .route("/runs", runRoutes(services))
     .route("/shares", shareRoutes(services))
     .route("/smart", smartRoutes(services))
-    .get("/jobs/:id", async (c) => c.json(await jobs.get(c.req.param("id"), c.get("userId"))))
-    .post("/jobs/:id/cancel", async (c) =>
-      c.json(await jobs.cancel(c.req.param("id"), c.get("userId"))),
+    .route("/api-keys", apiKeyRoutes(services))
+    .route("/webhooks", webhookRoutes(services))
+    .get("/jobs/:id", requireScope("read", { param: "id" }), async (c) =>
+      c.json(shownJob(await jobs.get(c.req.param("id"), c.get("userId")))),
     )
-    .post("/jobs/:id/retry", async (c) =>
-      c.json(await jobs.retry(c.req.param("id"), c.get("userId"))),
+    .post("/jobs/:id/cancel", requireScope(jobScope, { param: "id" }), async (c) =>
+      c.json(shownJob(await jobs.cancel(c.req.param("id"), c.get("userId")))),
+    )
+    .post("/jobs/:id/retry", requireScope(jobScope, { param: "id" }), async (c) =>
+      c.json(shownJob(await jobs.retry(c.req.param("id"), c.get("userId")))),
     );
 
-  return app.route("/api", api);
+  return app.route("/api/setup", setupRoutes(services)).route("/api", api);
 }
 
 /** Gives the web app a typed client: `hc<AppType>("/")`. */

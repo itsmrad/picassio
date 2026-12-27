@@ -1,8 +1,9 @@
 import { createAnthropic } from "@ai-sdk/anthropic";
-import { type LanguageModelMiddleware, wrapLanguageModel } from "ai";
+import { APICallError, type LanguageModelMiddleware, wrapLanguageModel } from "ai";
 import type { Config } from "../env.ts";
 import { AppError } from "../errors.ts";
 import { LANGUAGE_MODELS, type LanguageModelInfo, type Tokens, tokenCost } from "./catalog.ts";
+import { PROVIDERS, type ProviderId } from "./providers.ts";
 import type { Reservation, SpendContext, Spending } from "./spending.ts";
 
 type Middleware = Required<LanguageModelMiddleware>;
@@ -30,20 +31,28 @@ export class Ai {
 
   /** The key to use for a provider: the user's own if they saved one, else this server's. */
   async keyFor(
-    _ownerId: string,
-    provider: string,
+    ownerId: string,
+    provider: ProviderId,
   ): Promise<{ key: string; paidBy: "user" | "platform" }> {
-    const key = provider === "anthropic" ? this.config.ANTHROPIC_API_KEY : undefined;
-    if (!key) {
-      throw new AppError(422, "no_key", `Add a key for ${provider} in Settings to use this model.`);
-    }
-    return { key, paidBy: "platform" };
+    const found = await this.findKey(ownerId, provider);
+    if (found) return found;
+    const { label } = PROVIDERS[provider];
+    throw new AppError(422, "no_key", `Add a key for ${label} in Settings to use this model.`);
+  }
+
+  async hasKey(ownerId: string, provider: ProviderId): Promise<boolean> {
+    return (await this.findKey(ownerId, provider)) !== null;
+  }
+
+  private async findKey(_ownerId: string, provider: ProviderId) {
+    const key = this.config[PROVIDERS[provider].envKey];
+    return key ? { key, paidBy: "platform" as const } : null;
   }
 
   /** A model for the AI SDK's `generateText` and `streamText`. */
   async model(context: SpendContext, modelId: string) {
     const info = this.info(modelId);
-    const [provider, name] = modelId.split("/") as [string, string];
+    const [provider, name] = modelId.split("/") as [ProviderId, string];
     const { key, paidBy } = await this.keyFor(context.ownerId, provider);
     const reserve = (params: CallOptions) =>
       this.spending.reserve(context, {
@@ -65,12 +74,43 @@ export class Ai {
   }
 }
 
+const NEVER_CONNECTED = /^(ECONNREFUSED|ENOTFOUND|EAI_AGAIN|UND_ERR_CONNECT_TIMEOUT)$/;
+
+/**
+ * False when the provider refused the call or never got it. A gateway that stopped waiting (504)
+ * did not refuse: the provider behind it may have done the work.
+ */
+export function mayBeCharged(error: unknown): boolean {
+  for (let e = error, depth = 0; e instanceof Error && depth < 5; e = e.cause, depth++) {
+    if (APICallError.isInstance(e) && (e.statusCode ?? 0) >= 300) return e.statusCode === 504;
+    if ("code" in e && NEVER_CONNECTED.test(String(e.code))) return false;
+  }
+  return true;
+}
+
 function metered(
   info: LanguageModelInfo,
   reserve: (params: CallOptions) => Promise<Reservation>,
 ): LanguageModelMiddleware {
+  /** Makes the call with money set aside. If it fails, that is given back or counted in full. */
+  const send = async <T>(params: CallOptions, call: () => PromiseLike<T>) => {
+    params.abortSignal?.throwIfAborted();
+    const reservation = await reserve(params);
+    let sent = false;
+    try {
+      await reservation.sent();
+      sent = true;
+      return { reservation, result: await call() };
+    } catch (error) {
+      const close = sent && mayBeCharged(error) ? reservation.writeOff() : reservation.release();
+      // If this cannot be written down, the money stays set aside and goes on counting.
+      await close.catch(() => {});
+      throw error;
+    }
+  };
+  // The same here, and the caller still gets the answer that was paid for.
   const settle = (reservation: Reservation, tokens: Tokens) =>
-    reservation.settle(tokenCost(info, tokens), { ...tokens });
+    reservation.settle(tokenCost(info, tokens), { ...tokens }).catch(() => {});
   return {
     specificationVersion: "v4",
     transformParams: async ({ params }) => ({
@@ -78,44 +118,24 @@ function metered(
       maxOutputTokens: params.maxOutputTokens ?? DEFAULT_MAX_OUTPUT,
     }),
     wrapGenerate: async ({ doGenerate, params }) => {
-      const reservation = await reserve(params);
-      try {
-        const result = await doGenerate();
-        await settle(reservation, readUsage(result.usage));
-        return result;
-      } catch (error) {
-        await reservation.release();
-        throw error;
-      }
+      const { reservation, result } = await send(params, doGenerate);
+      await settle(reservation, readUsage(result.usage));
+      return result;
     },
     wrapStream: async ({ doStream, params }) => {
-      const reservation = await reserve(params);
-      let result: Awaited<ReturnType<typeof doStream>>;
-      try {
-        result = await doStream();
-      } catch (error) {
-        await reservation.release();
-        throw error;
-      }
+      const { reservation, result } = await send(params, doStream);
       let usage: Usage | undefined;
-      let characters = 0;
-      // A stopped stream never reports its usage, but what was written so far is still charged.
-      const finish = () =>
-        settle(
-          reservation,
-          usage
-            ? readUsage(usage)
-            : {
-                input: estimateTokens(params),
-                cacheRead: 0,
-                cacheWrite: 0,
-                output: Math.ceil(characters / 3),
-              },
-        );
+      let input: Omit<Tokens, "output"> | undefined;
+      const finish = async () => {
+        if (usage?.outputTokens.total !== undefined) return settle(reservation, readUsage(usage));
+        // Cut off or stopped. What it wrote is not known, because thinking can be hidden.
+        const output = params.maxOutputTokens ?? DEFAULT_MAX_OUTPUT;
+        await reservation.writeOff(input && tokenCost(info, { ...input, output })).catch(() => {});
+      };
       const meter: Transformer<StreamPart, StreamPart> & { cancel: () => Promise<void> } = {
         transform(part, controller) {
           if (part.type === "finish") usage = part.usage;
-          if ("delta" in part) characters += part.delta.length;
+          input ??= readFirstUsage(part);
           controller.enqueue(part);
         },
         flush: finish,
@@ -130,6 +150,18 @@ type StreamPart =
     ? T
     : never;
 
+/** What the prompt cost, which this provider says before it answers. */
+function readFirstUsage(part: StreamPart): Omit<Tokens, "output"> | undefined {
+  if (part.type !== "custom" || part.kind !== "anthropic.message_start") return;
+  const usage = part.providerMetadata?.anthropic?.usage as Record<string, number> | undefined;
+  if (typeof usage?.input_tokens !== "number") return;
+  return {
+    input: usage.input_tokens,
+    cacheRead: usage.cache_read_input_tokens ?? 0,
+    cacheWrite: usage.cache_creation_input_tokens ?? 0,
+  };
+}
+
 const readUsage = ({ inputTokens, outputTokens }: Usage): Tokens => ({
   input: inputTokens.noCache ?? inputTokens.total ?? 0,
   cacheRead: inputTokens.cacheRead ?? 0,
@@ -137,7 +169,10 @@ const readUsage = ({ inputTokens, outputTokens }: Usage): Tokens => ({
   output: outputTokens.total ?? 0,
 });
 
-/** Errs on the high side: about three characters to a token, and 2000 tokens to an image. */
+/**
+ * Errs on the high side: three bytes to a token, and 2000 tokens to an image. Bytes, because a
+ * character of Hindi or Japanese is three of them and often a whole token.
+ */
 export function estimateTokens({ prompt, tools }: Pick<CallOptions, "prompt" | "tools">): number {
   let files = 0;
   const text = JSON.stringify([prompt, tools], (_, value) => {
@@ -147,5 +182,5 @@ export function estimateTokens({ prompt, tools }: Pick<CallOptions, "prompt" | "
     }
     return value;
   });
-  return Math.ceil(text.length / 3) + files * 2000 + 500;
+  return Math.ceil(Buffer.byteLength(text) / 3) + files * 2000 + 500;
 }

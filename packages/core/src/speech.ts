@@ -1,14 +1,14 @@
 import type { ProjectDoc } from "./schema.ts";
-import { clipEnd, isSourced } from "./timeline.ts";
+import { clipEnd, isSourced, mergeRanges } from "./timeline.ts";
 
-/** A word that was heard, timed in its file. */
+/** Deterministic work on what is said in a project. Models choose; this does the measuring. */
+
+/** A word of a transcript, timed in the source file. */
 export interface TranscriptWord {
   text: string;
   startMs: number;
   endMs: number;
 }
-
-/** Deterministic work on what is said in a project. Models choose; this does the measuring. */
 
 /** Words per asset id, timed in the source file. */
 export type Transcripts = Map<string, TranscriptWord[]>;
@@ -17,6 +17,9 @@ export type Range = [startMs: number, endMs: number];
 /** A word at its place on the timeline. */
 export interface SpokenWord extends TranscriptWord {
   clipId: string;
+  clipEndMs: number;
+  /** A key word of a caption. */
+  emphasis?: boolean;
 }
 
 /** What is heard, in order. Clips that are muted, and music, say nothing. */
@@ -37,6 +40,7 @@ export function spokenWords(doc: ProjectDoc, transcripts: Transcripts): SpokenWo
           startMs: Math.max(clip.startMs, startMs),
           endMs: Math.min(clipEnd(clip), endMs),
           clipId: clip.id,
+          clipEndMs: clipEnd(clip),
         });
       }
     }
@@ -52,16 +56,6 @@ export function speechRanges(doc: ProjectDoc, words: SpokenWord[]): Range[] {
       t.clips.filter((c) => talking.has(c.id)).map((c): Range => [c.startMs, clipEnd(c)]),
     ),
   );
-}
-
-export function mergeRanges(ranges: Range[]): Range[] {
-  const merged: Range[] = [];
-  for (const [start, end] of ranges.filter(([a, b]) => b > a).sort((a, b) => a[0] - b[0])) {
-    const last = merged.at(-1);
-    if (last && start <= last[1]) last[1] = Math.max(last[1], end);
-    else merged.push([start, end]);
-  }
-  return merged;
 }
 
 export const totalMs = (ranges: Range[]) => ranges.reduce((sum, [a, b]) => sum + b - a, 0);

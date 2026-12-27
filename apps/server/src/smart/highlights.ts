@@ -17,7 +17,8 @@ import {
 import { generateText, Output } from "ai";
 import { z } from "zod";
 import { type Asset, Assets } from "../assets/service.ts";
-import { PermanentError } from "../jobs/queue.ts";
+import { AppError } from "../errors.ts";
+import { type Job, PermanentError } from "../jobs/queue.ts";
 import type { Project } from "../projects/service.ts";
 import type { Services } from "../services.ts";
 
@@ -103,7 +104,7 @@ export async function findHighlights(
 
 /** One line per sentence, or per pause when the transcript has no punctuation. */
 export function sentences(words: TranscriptWord[]): Phrase[] {
-  const spoken = words.map((word) => ({ ...word, clipId: "" }));
+  const spoken = words.map((word) => ({ ...word, clipId: "", clipEndMs: Infinity }));
   const ends = words.filter((word) => /[.?!।]$/.test(word.text)).length;
   return phrases(spoken, ends > words.length / 50 ? 4000 : 500);
 }
@@ -210,7 +211,7 @@ export async function makeHighlightProject(
   services: Services,
   asset: Asset,
   cut: Cut,
-  options: { ownerId: string; reframe: (doc: ProjectDoc) => Promise<Op[]>; signal: AbortSignal },
+  options: { job: Job; reframe: (doc: ProjectDoc) => Promise<Op[]>; signal: AbortSignal },
 ): Promise<Project> {
   const clip = {
     type: "video",
@@ -238,12 +239,17 @@ export async function makeHighlightProject(
     },
   );
   options.signal.throwIfAborted();
-  // Made last, so that a job that stops halfway leaves no half-finished project behind.
-  const project = await services.projects.create(options.ownerId, cut.title);
-  await services.projects.commit({
-    projectId: project.id,
-    ownerId: options.ownerId,
-    ops,
+  // Made last, so that a job that stops halfway leaves nothing behind, and named after the job, so
+  // that running it again goes on with the same project.
+  const { projects } = services;
+  const { id: commitId, ownerId } = options.job;
+  const projectId = commitId.replace("tsk_", "prj_");
+  const project = await projects.get(projectId, ownerId).catch((error) => {
+    if (!(error instanceof AppError)) throw error;
+    return projects.create(ownerId, cut.title, {}, projectId);
+  });
+  await projects.commit({
+    ...{ projectId, ownerId, ops, commitId },
     label: "Clip from a longer video",
     author: "user",
   });

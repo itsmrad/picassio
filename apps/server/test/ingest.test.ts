@@ -294,6 +294,24 @@ test("odd but valid files", async () => {
   // A piece cut from the middle of a recording keeps its old times.
   const piece = await make("piece.mkv", "V", "-output_ts_offset", "20", "-pix_fmt", "yuv420p");
   near((await ingest(piece, "video/x-matroska")).durationMs, 3000, 60);
+  // Some programs state the length without the time before the first picture.
+  for (const late of ["20", "2"]) {
+    const args = ["V", "-output_ts_offset", late, "-pix_fmt", "yuv420p"];
+    const other = await make(`other${late}.mkv`, ...args);
+    const bytes = readFileSync(other);
+    bytes.writeDoubleBE(3000, bytes.indexOf(Buffer.from("448988", "hex")) + 3);
+    writeFileSync(other, bytes);
+    near((await ingest(other, "video/x-matroska")).durationMs, 3000, 70);
+  }
+
+  // Colours stored in a way that FFmpeg cannot convert.
+  const rare = await make(
+    "rare.mp4",
+    ...["V", "-pix_fmt", "yuv420p", "-c:v", "libx264", "-bsf:v"],
+    "h264_metadata=matrix_coefficients=8",
+  );
+  expect((await server.services.ffmpeg.probe(rare)).video!.assumeMatrix).toBe("smpte170m");
+  expect(Object.keys((await ingest(rare, "video/mp4")).files)).toContain("strip");
 
   const thin = await make("thin.png", "V", "-vf", "scale=3000:2", "-frames:v", "1");
   expect(await ingest(thin, "image/png", "image")).toMatchObject({ status: "ready", height: 2 });
@@ -428,6 +446,31 @@ test("previews that take too long are not tried again, and the file still works"
     .where(sql`${jobTable.payload}->>'assetId' = ${asset.id}`);
   expect(job).toMatchObject({ status: "failed", attempts: 1 });
   expect(job!.error).toMatch(/took too long/);
+}, 60_000);
+
+test("sound with a hole of hours is left out of a video, and refused by itself", async () => {
+  // Sound that stops for five hours, and sound that begins after five hours.
+  const pause = ["-f", "lavfi", "-i", "sine=d=2:r=48000,asetpts='PTS+gte(T,1)*18000/TB'"];
+  const videos = [
+    await make("pause.mkv", "V", ...pause),
+    await make("begin.mkv", "V", "-itsoffset", "18000", "A"),
+  ];
+  for (const path of videos) {
+    const asset = await ingest(path, "video/x-matroska");
+    expect(asset).toMatchObject({ status: "ready", hasAudio: false });
+    expect(asset.error).toMatch(/sound was left out/);
+    expect(asset.files.strip).toBeDefined();
+    near(asset.durationMs, 3000, 70);
+  }
+  const alone = await ingest(await make("pause.mka", ...pause), "audio/x-matroska", "audio");
+  expect(alone.status).toBe("failed");
+  expect(alone.error).toMatch(/stops for more than 20 minutes/);
+}, 60_000);
+
+test("a full disk does not blame the file", async () => {
+  const picture = ["-f", "lavfi", "-i", "testsrc2=d=1", "-f", "mjpeg", "/dev/full"];
+  const full = server.services.ffmpeg.run(picture);
+  await expect(full).rejects.toMatchObject({ reason: "disk-full" });
 }, 60_000);
 
 test("a machine without FFmpeg does not blame the file", async () => {

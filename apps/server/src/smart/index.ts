@@ -1,4 +1,4 @@
-import type { AssetRef, Op } from "@picassio/core";
+import { type AssetRef, findClip, isSourced, type Op, type ProjectDoc } from "@picassio/core";
 import { z } from "zod";
 import { type Asset, Assets } from "../assets/service.ts";
 import { AppError } from "../errors.ts";
@@ -7,8 +7,15 @@ import type { Project } from "../projects/service.ts";
 import type { Services } from "../services.ts";
 import { Cut, findHighlights, makeHighlightProject } from "./highlights.ts";
 import { lookAt } from "./look.ts";
-import { ASPECTS, type Aspect, clipsToReframe, reframeOps, sourceRange } from "./reframe.ts";
-import { cleanVoice, cleanVoiceOps, clipsToClean, originalVoiceOps } from "./voice.ts";
+import { ASPECTS, type Aspect, clipsToReframe, sourceRange } from "./reframe.ts";
+import {
+  CLEAN_FILE,
+  cleanFileJob,
+  cleanFileStopped,
+  cleanVoice,
+  clipsToClean,
+  useCopies,
+} from "./voice.ts";
 
 /** What an edit is given to work with. */
 export interface SmartContext {
@@ -27,7 +34,11 @@ export interface SmartEdit<Input extends z.ZodType = z.ZodType> {
   title: string;
   /** For the chat agent, which picks an edit by what it does. */
   description: string;
+  /** Something a person has to know first. Shown next to the button. */
+  note?: string;
   input: Input;
+  /** The edit mostly waits for other jobs, so many can run at once. */
+  waits?: boolean;
   plan: (services: Services, context: SmartContext, input: z.output<Input>) => Promise<SmartResult>;
 }
 const edit = <Input extends z.ZodType>(value: SmartEdit<Input>) => value;
@@ -51,6 +62,8 @@ const reframe = edit({
     }
     const total = [...ranges.values()].flat().length;
     const looks = new Map();
+    // The first time, this includes downloading the models.
+    if (total) progress(0, "Getting ready");
     let done = 0;
     for (const asset of await services.assets.getMany([...ranges.keys()], ownerId)) {
       const seen = [];
@@ -75,7 +88,7 @@ const reframe = edit({
       });
     }
     return {
-      ops: reframeOps(doc, looks, input),
+      ops: await services.smartThread.run("planReframe", { doc, looks, options: input }, signal),
       summary: total
         ? `Reframed ${total === 1 ? "1 clip" : `${total} clips`} to ${input.aspect}.`
         : `Changed the shape to ${input.aspect}.`,
@@ -93,7 +106,9 @@ function unique<T>(items: T[], time: (item: T) => number): T[] {
 const cleanVoiceEdit = edit({
   title: "Clean voice",
   description:
-    "Removes background noise and hum from speech and evens out its loudness. Music and sound effects in the same recording are removed too. The original sound stays, muted, and can be brought back with on: false.",
+    "Lowers background noise and hum in speech and evens out its loudness. Music and sound effects in the same recording are removed too. Each clip plays a cleaned copy of its file. on: false goes back to the original.",
+  note: "Removes music too. People who talk at the same time can get quieter.",
+  waits: true,
   input: z.object({
     on: z.boolean().default(true).describe("false brings the original sound back"),
     clipIds: z.array(z.string()).max(5000).optional().describe("Leave out for every voice"),
@@ -102,15 +117,23 @@ const cleanVoiceEdit = edit({
     const { assets } = services;
     if (!on) {
       const used = await assets.getMany(Object.keys(doc.assets), ownerId);
-      const from = new Map(used.map((a) => [a.id, a.source === "edited" && a.generation?.from]));
-      const originals = new Map<string, AssetRef>();
-      const ids = [...from.values()].filter((id) => typeof id === "string");
-      for (const original of await assets.getMany(ids, ownerId)) {
-        for (const [id, origin] of from) {
-          if (origin === original.id) originals.set(id, Assets.ref(original));
-        }
+      const cleaned = used.filter((asset) => asset.source === "edited" && asset.generation?.from);
+      const from = cleaned.map((asset) => asset.generation!.from as string);
+      const originals = new Map((await assets.getMany(from, ownerId)).map((a) => [a.id, a]));
+      const copies = new Map<string, AssetRef>();
+      for (const asset of cleaned) {
+        const original = originals.get(asset.generation!.from as string);
+        if (original && !original.deletedAt) copies.set(asset.id, Assets.ref(original));
       }
-      const ops = originalVoiceOps(doc, originals, clipIds);
+      const clips = doc.tracks
+        .filter((track) => !track.locked)
+        .flatMap((track) => track.clips.filter(isSourced))
+        .filter((clip) => cleaned.some((asset) => asset.id === clip.assetId))
+        .filter((clip) => !clipIds?.length || clipIds.includes(clip.id));
+      const ops = useCopies(doc, clips, copies);
+      if (clips.length && !ops.length) {
+        throw new PermanentError("The original file was deleted, so its sound cannot come back.");
+      }
       return { ops, summary: ops.length ? "Brought back the original sound." : "Nothing to undo." };
     }
 
@@ -134,7 +157,7 @@ const cleanVoiceEdit = edit({
     if (!cleaned.size && problem) throw problem;
     const count = clips.filter((clip) => cleaned.has(clip.assetId)).length;
     return {
-      ops: cleanVoiceOps(doc, clips, cleaned),
+      ops: useCopies(doc, clips, cleaned),
       summary: `Cleaned the voice in ${count === 1 ? "1 clip" : `${count} clips`}.`,
     };
   },
@@ -148,7 +171,8 @@ export const SMART_EDITS = { reframe, cleanVoice: cleanVoiceEdit } satisfies Rec
 export type SmartEditName = keyof typeof SMART_EDITS;
 
 const FIND = "highlights.find";
-const MAKE = "highlights.project";
+/** Changes nothing but projects, so it takes the same permission as an edit. */
+const MAKE = "smart.highlight";
 const jobType = (name: string) => `smart.${name}`;
 
 function find(name: string): SmartEdit {
@@ -208,10 +232,14 @@ export async function startHighlights(
   { ai, assets, jobs }: Services,
   { ownerId, assetId }: { ownerId: string; assetId: string },
 ): Promise<Job> {
-  mustBeVideo(await assets.get(assetId, ownerId));
+  const asset = await assets.get(assetId, ownerId);
+  mustBeVideo(asset);
   // Says at once that a key is missing, instead of in a failed job.
   await ai.keyFor(ownerId, "anthropic");
-  return jobs.enqueue({ type: FIND, ownerId, payload: { assetId } });
+  return jobs.enqueue({
+    ...{ type: FIND, ownerId, projectId: asset.projectId },
+    payload: { assetId },
+  });
 }
 
 /** Makes each clip its own project, one job per clip. A job's result is `{ projectId }`. */
@@ -231,43 +259,27 @@ export async function startHighlightProjects(
 }
 
 export function registerSmartJobs(services: Services) {
-  for (const [name, { title }] of Object.entries(SMART_EDITS)) {
-    services.jobs.handle(jobType(name), async ({ job, signal, progress }: JobContext) => {
-      const projectId = job.projectId!;
-      const { revision: baseRevision } = await services.projects.get(projectId, job.ownerId);
-      const { ops, summary } = await planSmartEdit(services, name, {
-        projectId,
-        ownerId: job.ownerId,
-        input: job.payload,
-        signal,
-        progress,
-      });
-      signal.throwIfAborted();
-      if (!ops.length) return { summary, changed: false };
-      const { revision } = await services.projects.commit({
-        projectId,
-        ownerId: job.ownerId,
-        ops,
-        label: title,
-        author: "user",
-        baseRevision,
-      });
-      return { summary, changed: revision !== baseRevision, revision };
-    });
+  const { jobs } = services;
+  for (const name of Object.keys(SMART_EDITS)) {
+    const { waits } = find(name);
+    jobs.handle(jobType(name), (context) => runSmartEdit(services, name, context), { waits });
   }
+  jobs.handle(CLEAN_FILE, (context) => cleanFileJob(services, context), {
+    stopped: (job) => cleanFileStopped(services, job),
+  });
 
-  services.jobs.handle(FIND, async ({ job, signal, progress }) => {
+  jobs.handle(FIND, async ({ job, signal, progress }) => {
     const asset = await services.assets.get(job.payload.assetId as string, job.ownerId);
     progress(0.1, "Reading what is said");
     return { highlights: await findHighlights(services, asset, { ownerId: job.ownerId, signal }) };
   });
 
-  services.jobs.handle(MAKE, async ({ job, signal, progress }) => {
+  jobs.handle(MAKE, async ({ job, signal, progress }) => {
     const { ownerId } = job;
     const { assetId, aspect, clip } = job.payload as { assetId: string; aspect: Aspect; clip: Cut };
     const asset = await services.assets.get(assetId, ownerId);
     const project = await makeHighlightProject(services, asset, clip, {
-      ownerId,
+      job,
       signal,
       reframe: async (doc) => {
         const context = { ownerId, project: { doc }, signal, progress };
@@ -276,4 +288,54 @@ export function registerSmartJobs(services: Services) {
     });
     return { projectId: project.id };
   });
+}
+
+const TRIES = 5;
+
+/** Plans and saves an edit. A person may go on editing meanwhile, so it can take several tries. */
+async function runSmartEdit(
+  services: Services,
+  name: string,
+  { job, signal, progress }: JobContext,
+) {
+  const { projects } = services;
+  const { title, input, plan } = find(name);
+  const ownerId = job.ownerId;
+  const projectId = job.projectId!;
+  // A worker that stopped right after saving leaves the job unfinished.
+  const saved = await projects.savedAs(projectId, job.id);
+  if (saved) return { summary: `${title}: done.`, changed: true, revision: saved };
+  let first: { doc: ProjectDoc; ops: Op[] } | undefined;
+  for (let i = 0; i < TRIES; i++) {
+    const project = await projects.get(projectId, ownerId);
+    const context = { ownerId, project, signal, progress };
+    const { ops, summary } = await plan(services, context, input.parse(job.payload));
+    signal.throwIfAborted();
+    first ??= { doc: project.doc, ops };
+    const { some, all } = removedSince(first, project.doc);
+    if (all) throw new PermanentError("The clip was removed while this was running.");
+    const left = some
+      ? ` Left out ${some === 1 ? "1 clip that was" : `${some} clips that were`} removed meanwhile.`
+      : "";
+    if (!ops.length) return { summary: summary + left, changed: false };
+    try {
+      const { revision } = await projects.commit({
+        ...{ projectId, ownerId, ops, label: title, author: "user", commitId: job.id },
+        onlyAtRevision: project.revision,
+      });
+      return { summary: summary + left, changed: revision !== project.revision, revision };
+    } catch (error) {
+      // What was found in the files is stored, so planning again is quick.
+      if (!(error instanceof AppError) || error.code !== "changed_meanwhile") throw error;
+    }
+  }
+  throw new PermanentError("The project kept changing. Try again when you have stopped editing.");
+}
+
+/** Clips the first plan was going to change that are not in the project any more. */
+function removedSince(first: { doc: ProjectDoc; ops: Op[] }, now: ProjectDoc) {
+  const planned = new Set(first.ops.flatMap((op) => (op.type === "clip.update" ? op.clipId : [])));
+  const clips = [...planned].filter((id) => findClip(first.doc, id));
+  const some = clips.filter((id) => !findClip(now, id)).length;
+  return { some, all: some > 0 && some === clips.length };
 }

@@ -1,6 +1,6 @@
-import { OpError } from "./ops.ts";
+import { assertOnRightTrack, OpError } from "./ops.ts";
 import type { Clip, ProjectDoc, Track } from "./schema.ts";
-import { clipEnd } from "./timeline.ts";
+import { clipEnd, isSourced, maxDurationMs } from "./timeline.ts";
 
 /**
  * What a change did, as before and after values per object ("clip:x", "track:y"). Stored with every
@@ -15,6 +15,9 @@ export interface Effect {
   after: Fields | null;
 }
 type Fields = Record<string, unknown>;
+
+/** What a clip shows, and when. These only make sense together. */
+const TIMING = ["startMs", "durationMs", "inMs", "speed"];
 
 function* objects(doc: ProjectDoc): Generator<[string, Fields]> {
   yield ["canvas", doc.canvas];
@@ -56,46 +59,92 @@ export function diffDocs(before: ProjectDoc, after: ProjectDoc): Effect[] {
 
 /** Moves a document from the state before the effects to the state after them. */
 export const applyEffects = (doc: ProjectDoc, effects: readonly Effect[]): ProjectDoc =>
-  rebuild(doc, effects, false).doc;
+  rebuild(doc, effects).doc;
 
 /**
  * Reverses effects. A field somebody changed since keeps its newer value and is counted in `kept`.
- * Throws OpError when what remains would not be a valid timeline.
+ * Throws OpError when a clip was timed anew since, or what remains would not be a valid timeline.
+ *
+ * To reverse several changes, newest first, pass the same `held` each time. It remembers what was
+ * kept, so that an older change does not take it back.
  */
-export function revertEffects(doc: ProjectDoc, effects: readonly Effect[]) {
+export function revertEffects(
+  doc: ProjectDoc,
+  effects: readonly Effect[],
+  held = new Set<string>(),
+) {
   const reversed = effects.map(({ target, before, after }) => ({
     target,
     before: after,
     after: before,
   }));
-  return rebuild(doc, reversed, true);
+  return rebuild(doc, reversed, held);
 }
 
-function rebuild(doc: ProjectDoc, effects: readonly Effect[], careful: boolean) {
+/** With `held`, newer values stay, and their names ("clip:x" or "clip:x.startMs") are added to it. */
+function rebuild(doc: ProjectDoc, effects: readonly Effect[], held?: Set<string>) {
   const state = new Map(objects(doc));
-  let kept = 0;
+  const heldBefore = held?.size ?? 0;
   for (const { target, before, after } of effects) {
+    if (held?.has(target)) continue;
     const current = state.get(target);
     if (after === null) {
-      if (careful && current && before && !matches(current, before)) kept++;
+      const touched = [...(held ?? [])].some((name) => name.startsWith(`${target}.`));
+      if (held && current && before && (touched || !matches(current, before))) held.add(target);
       else state.delete(target);
     } else if (before === null) {
-      if (careful && current) kept++;
+      if (held && current) held.add(target);
       else state.set(target, after);
     } else if (!current) {
-      kept++;
+      held?.add(target);
     } else {
+      const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
+      // Half of the old timing and half of the new one would show another part of the file.
+      const retimed = TIMING.some((key) => keys.has(key) && !same(current[key], before[key]));
+      if (held && target.startsWith("clip:") && retimed) {
+        throw new OpError("out_of_source", `Later edits to clip "${current.id}" are in the way.`);
+      }
       const next = { ...current };
       // Both sides, because a field that was missing on one is lost when stored as JSON.
-      for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
-        if (careful && !same(current[key], before[key])) kept++;
+      for (const key of keys) {
+        const name = `${target}.${key}`;
+        if (held && (held.has(name) || !same(current[key], before[key]))) held.add(name);
         else if (after[key] === undefined) delete next[key];
         else next[key] = after[key];
       }
       state.set(target, next);
     }
   }
-  return { doc: assemble(doc, state), kept };
+  if (!held) return { doc: assemble(doc, state), kept: 0 };
+  const kept = held.size - heldBefore + keepWhatIsUsed(doc, state);
+  const next = assemble(doc, state);
+  assertInSource(next, new Set(effects.map((e) => e.target)));
+  return { doc: next, kept };
+}
+
+/** Puts back media and tracks that a clip somebody kept still needs. Returns how many. */
+function keepWhatIsUsed(doc: ProjectDoc, state: Map<string, Fields>): number {
+  let count = 0;
+  const all = new Map(objects(doc));
+  for (const [target, fields] of [...state]) {
+    if (!target.startsWith("clip:")) continue;
+    for (const needed of [`track:${fields.trackId}`, `asset:${fields.assetId}`]) {
+      if (state.has(needed) || !all.has(needed)) continue;
+      state.set(needed, all.get(needed)!);
+      count++;
+    }
+  }
+  return count;
+}
+
+/** A clip that took its start from before and its length from a later edit may need missing media. */
+function assertInSource(doc: ProjectDoc, targets: Set<string>) {
+  for (const clip of doc.tracks.flatMap((t) => t.clips)) {
+    if (!isSourced(clip) || !targets.has(`clip:${clip.id}`)) continue;
+    if (clip.durationMs > maxDurationMs(clip, doc.assets[clip.assetId]) + 100) {
+      throw new OpError("out_of_source", `Later edits to clip "${clip.id}" are in the way.`);
+    }
+  }
 }
 
 function assemble(doc: ProjectDoc, state: Map<string, Fields>): ProjectDoc {
@@ -116,6 +165,7 @@ function assemble(doc: ProjectDoc, state: Map<string, Fields>): ProjectDoc {
     if ("assetId" in clip && !assets[clip.assetId]) {
       throw new OpError("invalid", `Clip "${clip.id}" would lose its media.`);
     }
+    assertOnRightTrack(track, clip as Clip);
     track.clips.push(clip as Clip);
   }
   for (const track of tracks.values()) {

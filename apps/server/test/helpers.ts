@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApp } from "../src/app.ts";
@@ -8,13 +8,27 @@ import { createServices } from "../src/services.ts";
 
 const ORIGIN = "http://localhost:5173";
 
+/** A run that is killed leaves its folder, and on some machines /tmp is in memory. */
+for (const name of readdirSync(tmpdir())) {
+  if (!/^picassio-(test|e2e|browser)-/.test(name)) continue;
+  const folder = join(tmpdir(), name);
+  try {
+    if (Date.now() - statSync(folder).mtimeMs > 2 * 3600_000) rmSync(folder, { recursive: true });
+  } catch {
+    // Another run was faster, or it belongs to someone else.
+  }
+}
+
 /** A complete server on an in-memory database. Set TEST_DATABASE_URL to use a real, empty one. */
-export async function testServer() {
+export async function testServer(settings: Record<string, string> = {}) {
   const url = process.env.TEST_DATABASE_URL;
   const config = loadConfig({
     NODE_ENV: "test",
     LOG_LEVEL: "silent",
     DATA_DIR: mkdtempSync(join(tmpdir(), "picassio-test-")),
+    FFMPEG_PATH: process.env.FFMPEG_PATH,
+    FFPROBE_PATH: process.env.FFPROBE_PATH,
+    ...settings,
   });
   const services = await createServices(config, { database: await openDatabase({ url }) });
   const app = createApp(services);
@@ -66,14 +80,14 @@ export async function testServer() {
     signUp,
     anonymous: request(""),
     close: async () => {
-      await services.jobs.stop();
+      await Promise.all([services.jobs.stop(), services.webhooks.stop()]);
       await services.database.close();
       rmSync(config.DATA_DIR, { recursive: true, force: true });
     },
   };
 }
 
-export async function until<T>(check: () => Promise<T | false | null | undefined>, ms = 5000) {
+export async function until<T>(check: () => Promise<T | false | null | undefined>, ms = 10_000) {
   const deadline = Date.now() + ms;
   while (Date.now() < deadline) {
     const value = await check();
@@ -82,3 +96,9 @@ export async function until<T>(check: () => Promise<T | false | null | undefined
   }
   throw new Error("Timed out waiting.");
 }
+
+const buzz = [1, 2, 3, 4, 5, 6, 8, 10, 13, 17, 21]
+  .map((n) => `sin(${n}*(2*PI*130*t+6*sin(2*PI*0.7*t)))/${n}`)
+  .join("+");
+/** For FFmpeg's `aevalsrc`: a buzz at a changing pitch, in syllables, which passes for a voice. */
+export const VOICE = `0.12*(${buzz})*max(0,sin(2*PI*2*t))`;

@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
@@ -10,12 +11,14 @@ import { registerSmartJobs } from "./smart/index.ts";
 
 const config = loadConfig();
 const services = await createServices(config);
-const { log, jobs, events, database } = services;
+const { log, jobs, runs, events, assets, webhooks, database } = services;
 
 if (config.ROLE !== "web") {
   registerMediaJobs(services);
   registerSmartJobs(services);
   await jobs.start(config.WORKER_CONCURRENCY);
+  runs.start();
+  await webhooks.start();
   log.info({ concurrency: config.WORKER_CONCURRENCY }, "worker started");
 }
 
@@ -25,24 +28,40 @@ if (config.ROLE !== "worker") {
   const web = fileURLToPath(new URL("../../web/dist", import.meta.url));
   if (existsSync(web)) {
     app.use("/*", serveStatic({ root: web }));
-    app.get("/*", serveStatic({ root: web, path: "index.html" }));
+    const page = serveStatic({ root: web, path: "index.html" });
+    app.get("/*", (c, next) => (c.req.path.startsWith("/api/") ? next() : page(c, next)));
   }
   server = serve({ fetch: app.fetch, port: config.PORT }, (info) =>
     log.info({ port: info.port }, "listening"),
   );
-  setInterval(
-    () => events.prune().catch((err) => log.warn({ err }, "prune failed")),
-    3600_000,
-  ).unref();
+  setInterval(() => {
+    for (const clean of [
+      events.prune(),
+      assets.removeAbandoned(),
+      assets.removeUnusedCopies(),
+      assets.purge(),
+    ]) {
+      clean.catch((err) => log.warn({ err }, "cleaning up failed"));
+    }
+  }, 3600_000).unref();
 }
 
+/** Docker waits 10 seconds before it kills a container. */
+const ANSWER_WITHIN_MS = 8000;
 let stopping = false;
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.on(signal, async () => {
     if (stopping) return;
     stopping = true;
-    server?.close();
-    await jobs.stop();
+    // Takes no new requests, and lets those that are under way finish.
+    const answered = new Promise((resolve) => (server ? server.close(resolve) : resolve(null)));
+    events.stop();
+    runs.stop();
+    await Promise.all([
+      Promise.race([answered, sleep(ANSWER_WITHIN_MS)]),
+      jobs.stop(),
+      webhooks.stop(),
+    ]);
     await database.close();
     process.exit(0);
   });

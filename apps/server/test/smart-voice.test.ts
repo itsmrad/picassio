@@ -4,16 +4,17 @@ import { join } from "node:path";
 import { applyOps, emptyProject, type Op, Op as OpSchema, type ProjectDoc } from "@picassio/core";
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "../src/env.ts";
-import { Ffmpeg } from "../src/media/ffmpeg.ts";
+import { Ffmpeg, FROM_ZERO } from "../src/media/ffmpeg.ts";
 import { Models } from "../src/smart/models.ts";
 import {
   cleanFile,
-  cleanVoiceOps,
   clipsToClean,
   evenOut,
-  originalVoiceOps,
   removeNoise,
+  useCopies,
+  withSound,
 } from "../src/smart/voice.ts";
+import { VOICE } from "./helpers.ts";
 
 const RATE = 48_000;
 const parsed = (ops: Op[]) => ops.map((op) => OpSchema.parse(op));
@@ -33,32 +34,26 @@ function project(): ProjectDoc {
     on("trk_music", { type: "audio", id: "m", assetId: "memo", startMs: 0, durationMs: 9000 }),
   ]);
 }
-const clean = (from: string) => ({
-  ...{ id: `${from}-clean`, kind: "audio" as const, name: "clean", durationMs: 60_000 },
-  ...{ width: null, height: null, hasAudio: true },
-});
 
 describe("clean voice in a project", () => {
-  it("plays the clean sound at the same place, and can be turned off again", () => {
+  it("changes only which file a clip plays, and can be turned off again", () => {
     const doc = project();
     const clips = clipsToClean(doc);
     expect(clips.map((c) => c.id)).toEqual(["a", "b", "v"]);
-    const cleaned = new Map(["talk", "memo"].map((id) => [id, clean(id)]));
-    const next = applyOps(doc, parsed(cleanVoiceOps(doc, clips, cleaned)));
+    const copy = (id: string) => ({ ...doc.assets[id]!, id: `${id}-clean` });
+    const ops = useCopies(doc, clips, new Map(["talk", "memo"].map((id) => [id, copy(id)])));
+    const next = applyOps(doc, parsed(ops));
 
-    const sounds = next.tracks.filter((t) => t.role === "voice").flatMap((t) => t.clips);
-    expect(sounds.filter((c) => c.type === "audio" && c.assetId === "talk-clean")).toMatchObject([
-      { startMs: 4000, inMs: 9000, durationMs: 4000, speed: 2 },
-      { startMs: 0, inMs: 1000, durationMs: 4000, gainDb: -3 },
-    ]);
-    expect(sounds.find((c) => c.id === "v")).toMatchObject({ assetId: "memo-clean" });
-    expect(next.tracks[0]!.clips).toMatchObject([{ muted: true }, { muted: true }, {}]);
-    expect(next.tracks.find((t) => t.role === "music")!.clips).toMatchObject([{ assetId: "memo" }]);
+    const [main, , , voice, music] = doc.tracks;
+    const [a, b, quiet] = main!.clips;
+    const assetId = "talk-clean";
+    expect(next.tracks[0]!.clips).toEqual([{ ...a, assetId }, { ...b, assetId }, quiet]);
+    expect(next.tracks[3]!.clips).toEqual([{ ...voice!.clips[0], assetId: "memo-clean" }]);
+    expect(next.tracks[4]).toEqual(music);
 
     const originals = new Map(["talk", "memo"].map((id) => [`${id}-clean`, doc.assets[id]!]));
-    const back = applyOps(next, parsed(originalVoiceOps(next, originals)));
-    expect(back.tracks[0]).toEqual(doc.tracks[0]);
-    expect(back.tracks.find((t) => t.id === "trk_voice")).toEqual(doc.tracks[3]);
+    const back = applyOps(next, parsed(useCopies(next, clipsToClean(next), originals)));
+    expect(back.tracks).toEqual(doc.tracks);
   });
 });
 
@@ -77,11 +72,6 @@ describe("clean voice on a file", () => {
   const config = loadConfig({ DATA_DIR: mkdtempSync(join(tmpdir(), "picassio-voice-")) });
   const services = { ffmpeg: new Ffmpeg(config), models: new Models(config) };
   const at = (name: string) => join(config.DATA_DIR, name);
-  // A buzz at a changing pitch, in syllables.
-  const buzz = [1, 2, 3, 4, 5, 6, 8, 10, 13, 17, 21]
-    .map((n) => `sin(${n}*(2*PI*130*t+6*sin(2*PI*0.7*t)))/${n}`)
-    .join("+");
-  const voice = `0.12*(${buzz})*max(0,sin(2*PI*2*t))`;
   const pcm = async (path: string) => {
     const raw = ["-f", "s16le", "-ac", "1", "-ar", String(RATE), "pipe:1"];
     const { stdout } = await services.ffmpeg.run(["-i", path, ...raw]);
@@ -89,7 +79,7 @@ describe("clean voice on a file", () => {
   };
 
   it("brings a quiet speaker up to a loud one, but not the pauses", async () => {
-    const speakers = `${voice}*if(lt(t,8),1,if(lt(t,9),0.002,0.18))`;
+    const speakers = `${VOICE}*if(lt(t,8),1,if(lt(t,9),0.002,0.18))`;
     const input = ["-f", "lavfi", "-i", `aevalsrc='${speakers}':s=${RATE}:d=17`];
     await services.ffmpeg.run([...input, at("two.wav")]);
     await evenOut(services.ffmpeg, at("two.wav"), at("even.flac"));
@@ -103,7 +93,7 @@ describe("clean voice on a file", () => {
   it("takes away hiss and hum, and keeps every moment in its place", async () => {
     const length = 15_017;
     const beeps = "0.5*sin(2*PI*1000*t)*lt(mod(t,1),0.05)*gt(t,0.5)";
-    const speech = `${voice}*lt(mod(t,5),3)`;
+    const speech = `${VOICE}*lt(mod(t,5),3)`;
     await services.ffmpeg.run(
       ["-f", "lavfi", "-i", `aevalsrc='${speech}+${beeps}':s=${RATE}:d=${length / 1000}`].concat(
         ["-f", "lavfi", "-i", `anoisesrc=color=pink:r=${RATE}:a=0.02:seed=1:d=${length / 1000}`],
@@ -134,10 +124,73 @@ describe("clean voice on a file", () => {
     }
   }, 60_000);
 
-  it("says so when there is nothing to hear", async () => {
-    await services.ffmpeg.run(["-f", "lavfi", "-i", "anullsrc=r=48000:d=2", at("silence.wav")]);
+  const uneven = ["-vf", "select='not(mod(n,3))+lt(mod(n,20),7)'", "-fps_mode", "vfr"];
+  const h264 = ["-c:v", "libx264", "-preset", "ultrafast", "-bf", "2", "-pix_fmt", "yuv420p"];
+  it.each([
+    ["mp4", "video/mp4", "sound", [...uneven, ...h264, "-c:a", "aac"]],
+    ["mp4", "video/mp4", "picture", [...h264, "-c:a", "aac"]],
+    ["mov", "video/quicktime", "sound", ["-c:v", "prores_ks", "-c:a", "pcm_s16le"]],
+    ["webm", "video/webm", "sound", [...uneven, "-c:v", "libvpx", "-c:a", "libopus"]],
+    ["mkv", "video/x-matroska", "sound", [...uneven, ...h264, "-c:a", "mp3"]],
+    ["mkv", "video/x-matroska", "picture", ["-c:v", "libx264", "-c:a", "flac"]],
+  ])(
+    "swaps the sound of an %s (%s) in which the %s starts late",
+    async (kind, mime, late, how) => {
+      const { ffmpeg } = services;
+      const name = `${late}-${how.length}.${kind}`;
+      const offset = (what: string) => (what === late ? ["-itsoffset", "0.7"] : []);
+      const beeps = "0.5*sin(2*PI*1000*t)*between(mod(t,1),0.3,0.4)";
+      await ffmpeg.run([
+        ...[...offset("picture"), "-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=5"],
+        ...[...offset("sound"), "-f", "lavfi", "-i", `aevalsrc='${beeps}':s=${RATE}:d=5`],
+        ...["-map", "0:v", "-map", "1:a", ...how, at(name)],
+      ]);
+      const before = await ffmpeg.probe(at(name));
+      const sound = ["-map", "0:a", "-af", FROM_ZERO, "-ac", "1", "-ar", String(RATE)];
+      await ffmpeg.run(["-i", at(name), ...sound, at(`${name}.flac`)]);
+      const copy = await withSound(ffmpeg, at(name), at(`${name}.flac`), at(`${name}.copy`));
+      expect(copy).toBe(mime);
+
+      const after = await ffmpeg.probe(at(`${name}.copy`));
+      expect(after.mimes).toContain(mime);
+      expect(after.video).toEqual(before.video);
+      expect(Math.abs(after.durationMs - before.durationMs)).toBeLessThan(40);
+      // Every frame, with its time.
+      const frames = async (path: string) => {
+        const every = ["-map", "0:v", "-fps_mode", "passthrough", "-f", "framemd5", "pipe:1"];
+        return (await ffmpeg.run(["-i", path, ...every])).stdout.toString();
+      };
+      expect(await frames(at(`${name}.copy`))).toBe(await frames(at(name)));
+      const beepAt = async (path: string) => {
+        const { stdout } = await ffmpeg.run(["-i", path, ...sound, "-f", "s16le", "pipe:1"]);
+        const pcm = new Int16Array(stdout.buffer, stdout.byteOffset, stdout.length / 2);
+        return pcm.findIndex((v) => Math.abs(v) > 4000) / RATE;
+      };
+      expect(await beepAt(at(`${name}.copy`))).toBeCloseTo(await beepAt(at(name)), 2);
+    },
+    30_000,
+  );
+
+  it("hears a quiet voice whose two sides cancel each other out", async () => {
+    const quiet = `aevalsrc='0.01*${VOICE}|-0.01*${VOICE}':s=${RATE}:d=6`;
+    await services.ffmpeg.run(["-f", "lavfi", "-i", quiet, at("sides.flac")]);
     const { signal } = new AbortController();
-    const cleaning = cleanFile(services, at("silence.wav"), 2000, at("none.flac"), { signal });
-    await expect(cleaning).rejects.toThrow("No voice was found");
+    await cleanFile(services, at("sides.flac"), 6000, at("heard.flac"), { signal });
+    const { lufs } = await services.ffmpeg.loudness(at("heard.flac"));
+    expect(Math.abs(lufs + 16)).toBeLessThan(2);
   }, 30_000);
+
+  it.each([
+    ["silence", "anullsrc=r=48000:d=2"],
+    ["hiss", "anoisesrc=r=48000:d=8:a=0.05:color=pink"],
+  ])(
+    "says so when there is only %s",
+    async (name, sound) => {
+      await services.ffmpeg.run(["-f", "lavfi", "-i", sound, at(`${name}.wav`)]);
+      const { signal } = new AbortController();
+      const cleaning = cleanFile(services, at(`${name}.wav`), 2000, at("none.flac"), { signal });
+      await expect(cleaning).rejects.toThrow("No voice was found");
+    },
+    30_000,
+  );
 });
