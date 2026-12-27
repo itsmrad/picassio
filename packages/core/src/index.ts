@@ -5,4 +5,5 @@ export * from "./ops.ts";
 export * from "./previews.ts";
 export * from "./schema.ts";
 export * from "./speech.ts";
+export * from "./sounds.ts";
 export * from "./timeline.ts";

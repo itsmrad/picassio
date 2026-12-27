@@ -11,7 +11,16 @@ import { Input } from "../ui/input.tsx";
 import { Select } from "../ui/select.tsx";
 import { Textarea } from "../ui/textarea.tsx";
 import { refOf, useAssets } from "./assets.ts";
-import { fillIn, labelOf, type Order, type Shape, sayProblem } from "./graphic-content.ts";
+import {
+  choiceLabel,
+  fillIn,
+  labelOf,
+  newRow,
+  type Order,
+  onlyField,
+  type Shape,
+  sayProblem,
+} from "./graphic-content.ts";
 import { IconField } from "./icon-field.tsx";
 
 interface Props {
@@ -107,7 +116,7 @@ function ContentField(props: Props & { name: string; optional: boolean }) {
           value={(value as string) ?? null}
           placeholder="Automatic"
           onChange={(next) => onChange(next, true)}
-          options={shape.enum.map((value) => ({ value, label: labelOf(value) }))}
+          options={shape.enum.map((value) => ({ value, label: choiceLabel(value) }))}
         />
       </Field>
     );
@@ -168,15 +177,10 @@ function ListField(props: Props & { name: string; label: string }) {
   const { label, shape, path, onArrange } = props;
   const list = (props.value as unknown[]) ?? [];
   const item = shape.items!;
-  const { cue: _, ...fields } = item.properties ?? {};
-  const only = Object.keys(fields).length === 1 ? Object.keys(fields)[0]! : null;
+  const only = onlyField(item);
   const least = shape.minItems ?? 0;
   const most = shape.maxItems ?? 60;
   const rows = list.map((_, i) => i);
-  const added = () =>
-    only
-      ? { ...(fillIn(item) as object), [only]: `${labelOf(only)} ${list.length + 1}` }
-      : fillIn(item, props.name);
   return (
     <fieldset className="grid gap-2">
       <legend className="mb-1.5 font-medium">{label}</legend>
@@ -227,7 +231,9 @@ function ListField(props: Props & { name: string; label: string }) {
         <Button
           size="sm"
           className="ml-5"
-          onClick={() => onArrange(path, [...rows, { add: added() }])}
+          onClick={() =>
+            onArrange(path, [...rows, { add: newRow(item, props.name, list.length + 1) }])
+          }
         >
           <Plus /> Add
         </Button>

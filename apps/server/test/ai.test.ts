@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { estimateTokens, mayBeCharged } from "../src/ai/ai.ts";
 import { usage } from "../src/db/schema.ts";
-import { testServer } from "./helpers.ts";
+import { testServer, until } from "./helpers.ts";
 
 let server: Awaited<ReturnType<typeof testServer>>;
 let ownerId: string;
@@ -224,7 +224,14 @@ test("a stream without a final count is charged for its prompt and the longest a
         streamText({ ...ask, model, abortSignal: signal, onError: () => {} }).consumeStream(),
     );
     expect(rows).toHaveLength(1);
-    return rows[0]!;
+    // Whoever stops a stream does not wait until it is written down.
+    return until(async () => {
+      const [row] = await server.services.database.db
+        .select()
+        .from(usage)
+        .where(eq(usage.runId, runId));
+      return row!.status !== "sent" && row!;
+    });
   };
   const stop = new AbortController();
   const known = [
