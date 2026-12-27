@@ -97,6 +97,7 @@ const AssetDetails = Asset.extend({
 const Upload = z.strictObject({ asset: Asset, partBytes: z.int() });
 const Received = z.strictObject({ received: z.int().describe("Bytes received so far.") });
 const UploadState = Received.extend({ partBytes: z.int().describe("The largest part to send.") });
+const PartHashes = UploadState.extend({ hashes: z.array(z.string()) });
 const Job = z.strictObject({
   id: z.string(),
   type: z.string(),
@@ -109,6 +110,18 @@ const Job = z.strictObject({
   error: nullableText,
   createdAt: date,
   finishedAt: date.nullable(),
+});
+const Sound = z.strictObject({
+  id: z.string(),
+  kind: z.enum(["music", "effect"]),
+  name: z.string(),
+  group: z.string().describe("The mood of music, or what sort of effect it is."),
+  tempo: z.number().nullable().describe("Beats per minute."),
+  durationMs: z.int(),
+  loop: z
+    .strictObject({ startMs: z.int(), endMs: z.int() })
+    .nullable()
+    .describe("Playing on from endMs at startMs cannot be heard as a cut."),
 });
 const data = z.record(z.string(), z.unknown());
 const RunSummary = z.strictObject({
@@ -258,6 +271,12 @@ export const NOTES: Record<string, Note> = {
     about: "Continue an interrupted upload from here.",
     answer: UploadState,
   },
+  "GET /assets/:id/upload/hashes": {
+    title: "Check the parts that arrived",
+    about:
+      "A SHA-256 for each part of partBytes received so far, to see that you continue with the same file.",
+    answer: PartHashes,
+  },
   "PUT /assets/:id/upload": {
     title: "Send a part",
     about: "The offset must be where the last part ended. Sending a part twice does no harm.",
@@ -277,6 +296,17 @@ export const NOTES: Record<string, Note> = {
     title: "Read a file made from the media",
     about: "file is original, proxy, thumb, strip, or peaks.",
     answers: "file",
+  },
+  "GET /sounds": {
+    title: "List music and effects",
+    about: "They come with Picassio, and you may use them in any video.",
+    answer: z.array(Sound),
+  },
+  "GET /sounds/:id/file": { title: "Listen to a sound", answers: "file" },
+  "POST /sounds/:id": {
+    title: "Add a sound to your media",
+    about: "It is ready at once. Asking again answers with the same media.",
+    answer: Asset,
   },
   "GET /jobs/:id": { title: "Read a job", about: "Slow work is a job.", answer: Job },
   "POST /jobs/:id/cancel": { title: "Cancel a job", answer: Job },
