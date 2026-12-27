@@ -1,0 +1,125 @@
+import { useQuery } from "@tanstack/react-query";
+import type { InferResponseType } from "hono/client";
+import { api, read } from "../lib/api.ts";
+import { listen } from "../lib/events.ts";
+import type { Typing } from "./live.ts";
+import type { Attachment, NewTurn, Part, Turn } from "./types.ts";
+
+/** The only file that knows how the server spells the chat. */
+
+const chat = api.chats[":id"];
+const message = chat.messages[":messageId"];
+export type Loaded = InferResponseType<typeof chat.$get, 200>;
+export type Message = Loaded["messages"][number];
+
+/** What the chat needs from the server. Tests replace it. */
+export interface ChatRemote {
+  chats(): Promise<Array<{ id: string; title: string; updatedAt: string }>>;
+  create(): Promise<{ id: string; title: string; updatedAt: string }>;
+  remove(chatId: string): Promise<unknown>;
+  messages(chatId: string): Promise<Message[]>;
+  /** The question and the start of its answer. */
+  send(chatId: string, input: NewTurn, playheadMs: number): Promise<Message[]>;
+  stop(chatId: string, messageId: string): Promise<Message>;
+  retry(chatId: string, messageId: string, model: string): Promise<Message>;
+  decide(chatId: string, messageId: string, accept: boolean): Promise<Message>;
+  listen(on: {
+    message(message: Message): void;
+    typing(typing: Typing & { chatId: string }): void;
+    /** From here on nothing is missed, but something may have been before. */
+    connect(): void;
+  }): () => void;
+}
+
+export const serverChat = (projectId: string): ChatRemote => ({
+  chats: () => read(api.chats.$get({ query: { projectId } })),
+  create: () => read(api.chats.$post({ json: { projectId } })),
+  remove: (id) => read(chat.$delete({ param: { id } })),
+  messages: async (id) => (await read(chat.$get({ param: { id } }))).messages,
+  async send(id, { text, attachments, mode, model }, playheadMs) {
+    const json = { text, model, mode: toServer[mode], context: toContext(attachments, playheadMs) };
+    const { question, answer } = await read(chat.messages.$post({ param: { id }, json }));
+    return [question, answer];
+  },
+  stop: (id, messageId) => read(message.stop.$post({ param: { id, messageId } })),
+  retry: (id, messageId, model) =>
+    read(message.retry.$post({ param: { id, messageId }, json: { model } })),
+  decide: (id, messageId, accept) =>
+    read(message.proposal.$post({ param: { id, messageId }, json: { accept } })),
+  listen: (on) =>
+    listen(
+      projectId,
+      {
+        "chat.message": (event) => on.message(event as unknown as Message),
+        hello: on.connect,
+        "chat.typing": (event) => on.typing(event as unknown as Typing & { chatId: string }),
+      },
+      on.connect,
+    ),
+});
+
+const toServer = { edit: "apply", propose: "propose" } as const;
+
+function toContext(attachments: Attachment[], playheadMs: number) {
+  const range = attachments.find((a) => a.type === "range");
+  return {
+    playheadMs: Math.round(playheadMs),
+    clipIds: attachments.flatMap((a) => (a.type === "clips" ? a.clipIds : [])),
+    assetIds: attachments.flatMap((a) => (a.type === "file" ? [a.assetId] : [])),
+    ...(range && { range: { startMs: range.startMs, endMs: range.endMs } }),
+  };
+}
+
+type Context = Partial<ReturnType<typeof toContext>> | null;
+function fromContext(context: Context): Attachment[] {
+  if (!context) return [];
+  const { clipIds = [], assetIds = [], range } = context;
+  return [
+    ...(clipIds.length ? [{ type: "clips" as const, clipIds }] : []),
+    ...(range ? [{ type: "range" as const, ...range }] : []),
+    ...assetIds.map((assetId) => ({ type: "file" as const, assetId })),
+  ];
+}
+
+/** Questions and answers as they are shown: together. */
+export function toTurns(messages: Message[]): Turn[] {
+  return messages.flatMap((answer, i) => {
+    const question = messages[i - 1];
+    if (answer.role !== "assistant" || question?.role !== "user") return [];
+    return [
+      {
+        id: answer.id,
+        prompt: question.parts.map((p) => (p.type === "text" ? p.text : "")).join(""),
+        attachments: fromContext(question.context),
+        mode: answer.mode === "propose" ? "propose" : "edit",
+        status: answer.status,
+        parts: answer.parts.map(toPart),
+        error: answer.error,
+        groupId: answer.groupId ?? "",
+        proposal: answer.proposal as Turn["proposal"],
+        costUsd: answer.costUsd,
+        startedAt: answer.createdAt,
+        durationMs: answer.durationMs,
+      } satisfies Turn,
+    ];
+  });
+}
+
+/** Results are written for the model too. A long one, such as a transcript, is not for the chat. */
+function toPart(part: Message["parts"][number]): Part {
+  if (part.type === "text") return part;
+  const { id, status, title, summary } = part;
+  const short = summary && summary.length <= 200 && !summary.includes("\n");
+  return { type: "step", id, status, text: short ? summary : title };
+}
+
+export type Engine = InferResponseType<typeof api.chats.models.$get, 200>["models"][number];
+
+/** Models that can answer. */
+export function useEngines() {
+  const { data } = useQuery({
+    queryKey: ["chat-engines"],
+    queryFn: () => read(api.chats.models.$get()),
+  });
+  return data ?? { default: "", models: [] };
+}

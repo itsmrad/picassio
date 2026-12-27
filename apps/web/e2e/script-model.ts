@@ -1,0 +1,115 @@
+type Block = string | { tool: string; input: unknown };
+interface Message {
+  role: string;
+  content: string | Array<{ type: string; text?: string }>;
+}
+
+/** What the scripted model does, chosen by words in the request. One entry per step. */
+const SCRIPT: Array<{ when: RegExp; status?: number; pauseMs?: number; steps: Block[][] }> = [
+  { when: /broken key/, status: 401, steps: [] },
+  {
+    when: /slowly/,
+    pauseMs: 250,
+    steps: [["One moment. ".repeat(40)]],
+  },
+  {
+    when: /first two seconds/,
+    pauseMs: 20,
+    steps: [
+      ["I will trim the start.", { tool: "cut", input: { ranges: [{ from: 0, to: 2 }] } }],
+      ["The video now starts at **the kitchen**, two seconds later than before."],
+    ],
+  },
+  {
+    when: /polish/,
+    pauseMs: 20,
+    steps: [
+      [{ tool: "read_transcript", input: {} }],
+      [
+        { tool: "cut", input: { ranges: [{ from: 0, to: 0.5 }] } },
+        { tool: "markers", input: { markers: [{ at: 1, name: "Kitchen" }] } },
+        { tool: "change_clips", input: { clips: ["track:main"], volume_change_db: 3 } },
+      ],
+      [
+        "The opening is tighter, and both clips are 3 dB louder.\n\n- The kitchen is marked at 0:01\n- Listen to the join at 0:11.5, the room sounds different there",
+      ],
+    ],
+  },
+];
+const OTHER = { steps: [["Tell me what to change, for example the length or the sound."]] };
+
+const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
+
+export function scriptModel() {
+  const real = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    if (!String(url).startsWith("https://api.anthropic.com/")) return real(url, init);
+    const { messages } = JSON.parse(String(init?.body)) as { messages: Message[] };
+    // The request is the last thing in the last message a person wrote; tool results follow it.
+    const asked = messages.findLastIndex(
+      (m) => m.role === "user" && (typeof m.content === "string" || m.content.some((c) => c.text)),
+    );
+    const content = messages[asked]!.content;
+    const words = typeof content === "string" ? content : (content.at(-1)?.text ?? "");
+    const found = SCRIPT.find((s) => s.when.test(words.split("\n\n").at(-1)!));
+    const script: (typeof SCRIPT)[number] = found ?? { when: /./, ...OTHER };
+    if (script.status) {
+      const error = { type: "error", error: { type: "authentication_error", message: "no" } };
+      return Response.json(error, { status: script.status });
+    }
+    const step = messages.slice(asked).filter((m) => m.role === "assistant").length;
+    const blocks = script.steps[step] ?? ["Done."];
+    return new Response(stream(blocks, script.pauseMs ?? 10, init?.signal ?? undefined), {
+      headers: { "content-type": "text/event-stream" },
+    });
+  };
+}
+
+/** The provider's streaming format, a few characters at a time. */
+function stream(blocks: Block[], pauseMs: number, signal?: AbortSignal) {
+  const encoder = new TextEncoder();
+  const events = async function* () {
+    const usage = { input_tokens: 4000, output_tokens: 1 };
+    const message = { id: "msg_1", type: "message", role: "assistant", model: "scripted" };
+    yield { type: "message_start", message: { ...message, content: [], usage } };
+    for (const [index, block] of blocks.entries()) {
+      const text = typeof block === "string";
+      const id = `toolu_${crypto.randomUUID()}`;
+      yield {
+        type: "content_block_start",
+        index,
+        content_block: text
+          ? { type: "text", text: "" }
+          : { type: "tool_use", id, name: block.tool, input: {} },
+      };
+      for (const piece of (text ? block : JSON.stringify(block.input)).match(/[\s\S]{1,12}/g)!) {
+        await wait(pauseMs);
+        yield {
+          type: "content_block_delta",
+          index,
+          delta: text
+            ? { type: "text_delta", text: piece }
+            : { type: "input_json_delta", partial_json: piece },
+        };
+      }
+      yield { type: "content_block_stop", index };
+    }
+    yield {
+      type: "message_delta",
+      delta: { stop_reason: typeof blocks.at(-1) === "string" ? "end_turn" : "tool_use" },
+      usage: { output_tokens: 300 },
+    };
+    yield { type: "message_stop" };
+  };
+  return new ReadableStream({
+    async start(controller) {
+      for await (const event of events()) {
+        if (signal?.aborted) return controller.error(signal.reason);
+        controller.enqueue(
+          encoder.encode(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`),
+        );
+      }
+      controller.close();
+    },
+  });
+}
