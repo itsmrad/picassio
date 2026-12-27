@@ -29,7 +29,7 @@ export function Dock({ chat }: { chat?: ReactNode }) {
       value={tab}
       onChange={open}
       tabs={[
-        ...(chat ? [{ value: "chat" as const, label: "Chat", content: chat }] : []),
+        ...(chat ? [{ value: "chat" as const, label: "Chat", content: chat, keep: true }] : []),
         { value: "inspect", label: "Inspect", content: <Inspector /> },
         { value: "library", label: "Library", content: <Library /> },
         { value: "captions", label: "Captions", content: <CaptionsPanel /> },

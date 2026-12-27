@@ -5,7 +5,13 @@ import { cx } from "./cx.ts";
 interface Props<T extends string> {
   value: T;
   onChange(value: NoInfer<T>): void;
-  tabs: readonly { value: NoInfer<T>; label: string; content: ReactNode }[];
+  tabs: readonly {
+    value: NoInfer<T>;
+    label: string;
+    content: ReactNode;
+    /** Goes on out of sight, for content that would lose something by closing. */
+    keep?: boolean;
+  }[];
   /** Names the group for screen readers. */
   label: string;
   className?: string;
@@ -37,7 +43,8 @@ export function Tabs<T extends string>({ value, onChange, tabs, label, className
         <Radix.Content
           key={tab.value}
           value={tab.value}
-          className="min-h-0 flex-1 overflow-y-auto outline-none"
+          {...(tab.keep && { forceMount: true })}
+          className="min-h-0 flex-1 overflow-y-auto outline-none data-[state=inactive]:hidden"
         >
           {tab.content}
         </Radix.Content>

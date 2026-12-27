@@ -23,7 +23,9 @@ export function TopBar({ view = [] }: { view?: MenuEntry[] }) {
 
   return (
     <header className="flex min-h-11 shrink-0 flex-wrap items-center gap-1 bg-bg-1 pr-3 pl-2 max-md:gap-0 max-md:px-0">
-      <h1 className="sr-only">{name}</h1>
+      <h1 tabIndex={-1} className="sr-only">
+        {name}
+      </h1>
       <IconButton label="All projects" onClick={() => leave()}>
         <ChevronLeft />
       </IconButton>
