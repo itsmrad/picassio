@@ -1,6 +1,6 @@
 import { createCanvas } from "@napi-rs/canvas";
-import { TextStyle } from "@picassio/core";
-import { describe, expect, it } from "vitest";
+import { type ProjectDoc, TextStyle } from "@picassio/core";
+import { describe, expect, it, vi } from "vitest";
 import { pageAt } from "../src/captions.ts";
 import {
   breakLines,
@@ -8,6 +8,8 @@ import {
   contrast,
   drawFrame,
   fontsUsed,
+  missingFonts,
+  type Picture,
   picturesAt,
   textOn,
 } from "../src/index.ts";
@@ -43,14 +45,14 @@ describe("picturesAt", () => {
 
   it("is exactly what drawFrame asks for", () => {
     for (const timeMs of [0, 1100, 3000]) {
-      const asked: unknown[] = [];
+      const asked = new Map<string, number>();
       drawFrame(ctx, doc, timeMs, {
         picture(clip, sourceMs) {
-          asked.push([clip.assetId, sourceMs]);
+          asked.set(clip.assetId, sourceMs);
           return null;
         },
       });
-      expect(asked).toEqual(at(timeMs));
+      expect(asked).toEqual(new Map(at(timeMs) as Array<[string, number]>));
     }
   });
 
@@ -73,7 +75,6 @@ describe("text", () => {
       "A perfectly ordinary title that needs a few lines to fit",
       "https://example.com/a/very/long/address/without/any/spaces/that/cannot/wrap/at/all/really",
       "यह एक लंबा हिन्दी शीर्षक है जिसे कई पंक्तियों में बाँटना होगा",
-      "這是一個沒有空格的很長的標題需要換行才能放得下",
       "อักษรไทยเขียนติดกันโดยไม่มีช่องว่างระหว่างคำ",
     ];
     for (const sample of samples) {
@@ -97,6 +98,45 @@ describe("text", () => {
     expect(x[0]).toBeGreaterThan(x[2]!);
     expect(x[2]).toBeGreaterThan(x[1]!);
     expect(x[1]).toBeGreaterThan(x[3]!);
+  });
+
+  it("keeps a number inside the Latin phrase it belongs to", () => {
+    const words = ["اشتر", "iPhone", "17", "Pro", "الآن"];
+    const placed = layoutWords(ctx, words, style({ size: 0.05 }), HD).words;
+    const fromLeft = placed.toSorted((a, b) => a.x - b.x).map((w) => w.text);
+    expect(fromLeft).toEqual(["الآن", "iPhone", "17", "Pro", "اشتر"]);
+  });
+
+  it("remembers which word each piece of a broken word came from", () => {
+    const { words } = layoutWords(ctx, ["go", "a".repeat(200), "now"], style(), HD);
+    expect(words.length).toBeGreaterThan(3);
+    expect([...new Set(words.map((w) => w.index))]).toEqual([0, 1, 2]);
+    expect(words.at(-1)).toMatchObject({ text: "now", index: 2 });
+  });
+
+  it("does not let the outline show through letters that are fading", () => {
+    const title = (opacity: number, extra = {}) =>
+      project(
+        {
+          trk_overlay: [
+            text("I", {
+              style: { size: 0.8, weight: 900, stroke: { color: "#000000", width: 0.05 } },
+              transform: { opacity },
+              ...extra,
+            }),
+          ],
+        },
+        { background: "#808080" },
+      );
+    const middle = (doc: ReturnType<typeof title>, timeMs: number) =>
+      pixel(render(doc, timeMs), 480, 270)[0]!;
+    expect(middle(title(1), 1000)).toBe(255);
+    // Halfway between grey and white. With the black outline under it, it would be 160.
+    expect(middle(title(0.5), 1000)).toBeCloseTo(191, -0.5);
+    expect(middle(title(1, { animateIn: "fade" }), 225)).toBeCloseTo(191, -0.5);
+    // "words" fades each word by itself.
+    const partly = middle(title(1, { animateIn: "words" }), 60);
+    expect(partly).toBeGreaterThan(135);
   });
 
   it("picks a text colour that can be read on a box", () => {
@@ -169,6 +209,44 @@ it("animates opacity between keyframes", () => {
   expect(half / full).toBeCloseTo(0.5, 1);
 });
 
+it("tints a small video without colouring what is around it", () => {
+  const doc = project(
+    { trk_main: [video("a", { color: { temperature: 1 }, transform: { scale: 0.5001 } })] },
+    { background: "#ffffff" },
+  );
+  const frame = render(doc, 0);
+  for (let x = 0; x < frame.width; x++) {
+    const [r, g, b] = pixel(frame, x, 270);
+    // Around the video everything is white; a tinted edge would be yellow.
+    if (x < 238 || x > 721) expect([r, g, b], `at ${x}`).toEqual([255, 255, 255]);
+  }
+  const beside = pixel(frame, 239, 270);
+  expect(Math.min(...beside)).toBeGreaterThan(200);
+});
+
+it("uses Inter for letters a design lacks, and names what no font has", () => {
+  const families = (content: string) =>
+    fontsUsed(project({ trk_overlay: [text(content, { style: { font: "Anton" } })] })).map(
+      (f) => f.family,
+    );
+  expect(families("Plain title, 100%")).toEqual(["Anton"]);
+  expect(families("Привет")).toEqual(["Anton", "Inter"]);
+  expect(families("Done \u2713")).toEqual(["Anton", "Inter"]);
+  expect(families("\u266a la la")).toContain("Noto Sans Symbols");
+
+  const doc = project({ trk_overlay: [text("Hello 世界", { id: "t" })] });
+  expect(missingFonts(doc)).toEqual([{ clipId: "t", language: "Chinese", characters: "世界" }]);
+  const languages = ["こんにちは", "안녕"].map(
+    (t) => missingFonts(project({ trk_overlay: [text(t)] }))[0]!.language,
+  );
+  expect(languages).toEqual(["Japanese", "Korean"]);
+  const fine = "Hi, ¿qué? Привет नमस्ते। தமிழ் مرحبا، ไทย שלום 👩‍💻🇮🇳 1️⃣ ♪ ✓ ₹";
+  expect(missingFonts(project({ trk_overlay: [text(fine)] }))).toEqual([]);
+  // Left out rather than drawn as empty boxes.
+  const words = layoutText(ctx, "Hello 世界", TextStyle.parse({}), HD).words.map((w) => w.text);
+  expect(words.join("")).toBe("Hello");
+});
+
 it("lists only the fonts a project needs", () => {
   const doc = project({ trk_captions: [caption("नमस्ते world 🚀")] }, {}, [
     captionStyle({ text: { font: "Poppins", weight: 900 } }),
@@ -178,4 +256,68 @@ it("lists only the fonts a project needs", () => {
     "Noto Sans Devanagari",
     "Noto Color Emoji",
   ]);
+});
+
+it("draws signs a design lacks with another font", () => {
+  const doc = project({ trk_overlay: [text("2 × 3 ± 1 §", { style: { font: "Poppins" } })] });
+  expect(fontsUsed(doc).map((f) => f.family)).toEqual(["Poppins Bold", "Inter"]);
+});
+
+describe("a picture that fills the frame", () => {
+  /** Plain colours. The right half of "b" is see-through. */
+  const plain = (color: string, opaque: boolean): Picture => {
+    const canvas = createCanvas(64, 36);
+    const c = canvas.getContext("2d");
+    c.fillStyle = color;
+    c.fillRect(0, 0, opaque ? 64 : 32, 36);
+    return { image: canvas as unknown as CanvasImageSource, width: 64, height: 36, opaque };
+  };
+  const draw = (doc: ProjectDoc, timeMs: number, pictures: Record<string, Picture>) => {
+    const canvas = createCanvas(320, 180);
+    const target = canvas.getContext("2d");
+    const drawImage = vi.spyOn(target, "drawImage");
+    drawFrame(target as unknown as Ctx, doc, timeMs, {
+      picture: (clip) => pictures[clip.assetId]!,
+    });
+    const images = Object.values(pictures).map((p) => p.image);
+    const direct = drawImage.mock.calls.filter(([i]) => images.includes(i as never)).length;
+    return { left: pixel(canvas, 80, 90), right: pixel(canvas, 315, 5), direct };
+  };
+  const crossfade = project({
+    trk_main: [
+      video("a", { durationMs: 1000 }),
+      video("b", { startMs: 1000, transitionIn: { type: "crossfade", durationMs: 1000 } }),
+    ],
+  });
+  const near = (color: number[], wanted: number[]) =>
+    color.forEach((value, i) => {
+      expect(Math.abs(value - wanted[i]!)).toBeLessThanOrEqual(2);
+    });
+
+  it("crossfades straight onto the frame when it is solid", () => {
+    const pictures = { a: plain("#c80000", true), b: plain("#0000c8", true) };
+    const { left, direct } = draw(crossfade, 1500, pictures);
+    near(left, [100, 0, 100, 255]);
+    expect(direct).toBe(2);
+  });
+
+  it("lets the clip before fade away behind its see-through parts", () => {
+    const pictures = { a: plain("#c80000", true), b: plain("#0000c8", false) };
+    const { left, right, direct } = draw(crossfade, 1500, pictures);
+    near(left, [100, 0, 100, 255]);
+    near(right, [100, 0, 0, 255]);
+    expect(direct).toBe(0);
+  });
+
+  it("does not colour what shows through it", () => {
+    const color = { temperature: 0.8, vignette: 1, grain: 1 };
+    const doc = project({ trk_main: [video("a")], trk_overlay: [video("b", { color })] });
+    const { right } = draw(doc, 0, { a: plain("#14355a", true), b: plain("#0000c8", false) });
+    near(right, [0x14, 0x35, 0x5a, 255]);
+  });
+
+  it("is treated as see-through when nobody said", () => {
+    const { opaque, ...unknown } = plain("#0000c8", true);
+    expect(draw(crossfade, 1500, { a: plain("#c80000", true), b: unknown }).direct).toBe(0);
+  });
 });

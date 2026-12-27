@@ -9,10 +9,25 @@ const UPLOAD_FORMATS =
   "mov,mp4,m4a,matroska,webm,mp3,aac,wav,ogg,flac,gif,image2,jpeg_pipe,jpeg_mpf,png_pipe,webp_pipe,webp_anim";
 /** A tiny file can claim a huge picture. Decoders refuse anything larger than this. */
 const MAX_PIXELS = 120_000_000;
+/** Every decoding thread keeps whole frames in memory, which adds up for 8K. */
+const DECODER_THREADS = "8";
+/** Silence is made in memory: about 25 minutes of stereo. A tiny file can ask for days of it. */
+const MAX_SILENCE_BYTES = 500_000_000;
 const MINUTE = 60_000;
+
+/**
+ * `failed` and `gap` are about the file. The others are about this machine, so trying again can
+ * help.
+ */
+export type FailureReason = "failed" | "gap" | "not-started" | "timed-out" | "killed" | "disk-full";
 
 export class FfmpegError extends Error {
   override name = "FfmpegError";
+  readonly reason: FailureReason;
+  constructor(message: string, reason: FailureReason = "failed") {
+    super(message);
+    this.reason = reason;
+  }
 }
 
 export interface RunOptions {
@@ -25,11 +40,6 @@ export interface RunOptions {
   write?: (stdin: Writable) => Promise<void>;
   /** Reads standard output (`pipe:1`). Without it, output is returned as a buffer. */
   read?: (stdout: Readable) => Promise<void>;
-}
-
-export interface Range {
-  startMs: number;
-  endMs: number;
 }
 
 /**
@@ -50,7 +60,14 @@ export class Ffmpeg {
     const common = ["-hide_banner", "-y", "-loglevel", "level+info", "-nostats"];
     if (!options.write) common.push("-nostdin");
     if (options.onProgress) common.push("-progress", "pipe:3");
-    return start(this.ffmpeg, [...common, ...guardInputs(args)], options);
+    const fillsGaps = args.some((arg) => arg.includes("aresample=async=1"));
+    if (fillsGaps) common.push("-max_alloc", String(MAX_SILENCE_BYTES));
+    const result = await start(this.ffmpeg, [...common, ...guardInputs(args)], options);
+    // FFmpeg goes on without the rest of the sound and calls that a success.
+    if (fillsGaps && result.log.includes("Failed to compensate for timestamp")) {
+      throw new FfmpegError("There is a very long gap in the sound.", "gap");
+    }
+    return result;
   }
 
   async probe(path: string, options: { signal?: AbortSignal } = {}): Promise<MediaInfo> {
@@ -90,87 +107,6 @@ export class Ffmpeg {
       },
     });
     return Math.round(length);
-  }
-
-  /** Writes the sound, or a part of it, to `to`. The extension picks the type: .wav, .flac, .mp3 */
-  async extractAudio(
-    path: string,
-    options: {
-      to: string;
-      rate: number;
-      channels: number;
-      startMs?: number;
-      durationMs?: number;
-      signal?: AbortSignal;
-    },
-  ): Promise<void> {
-    const { to, rate, channels, startMs, durationMs, signal } = options;
-    const range = [
-      ...(startMs ? ["-ss", seconds(startMs)] : []),
-      ...(durationMs ? ["-t", seconds(durationMs)] : []),
-    ];
-    const shape = ["-ac", String(channels), "-ar", String(rate)];
-    await this.run([...range, "-i", path, "-map", "0:a:0", ...shape, "-af", FROM_ZERO, to], {
-      signal,
-      timeoutMs: 30 * MINUTE,
-    });
-  }
-
-  /** Quiet stretches of at least `minMs`. */
-  async detectSilence(
-    path: string,
-    options: { noiseDb?: number; minMs?: number; signal?: AbortSignal } = {},
-  ): Promise<Range[]> {
-    const { noiseDb = -35, minMs = 400, signal } = options;
-    const detect = `silencedetect=noise=${noiseDb}dB:duration=${minMs / 1000}`;
-    const { log } = await this.run(
-      ["-i", path, "-map", "0:a:0", "-af", `${FROM_ZERO},${detect}`, "-f", "null", "-"],
-      { signal, timeoutMs: 30 * MINUTE },
-    );
-    const times = (name: string) =>
-      [...log.matchAll(new RegExp(`silence_${name}: (-?[\\d.]+)`, "g"))].map((m) =>
-        Math.max(0, Math.round(Number(m[1]) * 1000)),
-      );
-    const ends = times("end");
-    return times("start").flatMap((startMs, i) =>
-      ends[i] === undefined ? [] : [{ startMs, endMs: ends[i] }],
-    );
-  }
-
-  /** Times where a new shot begins. Finds hard cuts, not slow fades. */
-  async detectShots(
-    path: string,
-    options: { threshold?: number; signal?: AbortSignal } = {},
-  ): Promise<number[]> {
-    const { threshold = 10, signal } = options;
-    const { log } = await this.run(
-      ["-i", path, "-map", "0:V:0", "-vf", `scale=320:-2,scdet=t=${threshold}`, "-f", "null", "-"],
-      { signal, timeoutMs: 30 * MINUTE },
-    );
-    return [...log.matchAll(/lavfi\.scd\.time: ([\d.]+)/g)].map((m) =>
-      Math.round(Number(m[1]) * 1000),
-    );
-  }
-
-  /** JPEG pictures of the video at these times, for models that look at it. */
-  async sampleFrames(
-    path: string,
-    options: { timesMs: number[]; width?: number; signal?: AbortSignal },
-  ): Promise<Buffer[]> {
-    const { timesMs, width = 768, signal } = options;
-    const frames: Buffer[] = [];
-    for (const time of timesMs) {
-      const { stdout } = await this.run(
-        ["-ss", seconds(time), "-i", path, "-map", "0:V:0", "-frames:v", "1"].concat(
-          ["-vf", `scale='min(${width},iw)':-2,${TO_JPEG}`, "-c:v", "mjpeg", "-q:v", "4"],
-          ["-f", "image2pipe", "pipe:1"],
-        ),
-        { signal, timeoutMs: MINUTE },
-      );
-      if (!stdout.length) throw new FfmpegError(`The video has no picture at ${time} ms.`);
-      frames.push(stdout);
-    }
-    return frames;
   }
 
   /** Loudness of the whole file. `lufs` is -Infinity for silence. */
@@ -213,14 +149,12 @@ export function guardInputs(args: string[]): string[] {
     if (arg !== "-i") return [arg];
     const formats = ours ? [] : ["-format_whitelist", UPLOAD_FORMATS];
     ours = false;
-    return [
-      "-protocol_whitelist",
-      "file,pipe",
-      "-max_pixels",
-      String(MAX_PIXELS),
+    return ["-protocol_whitelist", "file,pipe", "-max_pixels", String(MAX_PIXELS)].concat([
+      "-threads",
+      DECODER_THREADS,
       ...formats,
       "-i",
-    ];
+    ]);
   });
 }
 
@@ -228,13 +162,16 @@ async function start(program: string, args: string[], options: RunOptions) {
   const { signal, timeoutMs = 10 * MINUTE, onProgress, write, read } = options;
   signal?.throwIfAborted();
   const child = spawn(program, args, {
-    env: {},
+    env: { PATH: process.env.PATH },
     stdio: ["pipe", "pipe", "pipe", "pipe"],
-    timeout: timeoutMs,
-    killSignal: "SIGKILL",
   });
   const kill = () => child.kill("SIGKILL");
   signal?.addEventListener("abort", kill);
+  let late = false;
+  const timer = setTimeout(() => {
+    late = true;
+    kill();
+  }, timeoutMs);
   // Below the web server, which has to answer while media is processed.
   if (child.pid) ignoreErrors(() => setPriority(child.pid!, 10));
 
@@ -252,12 +189,17 @@ async function start(program: string, args: string[], options: RunOptions) {
   const stdout: Buffer[] = [];
   const closed = new Promise<void>((resolve, reject) => {
     child.on("error", (error) =>
-      reject(new FfmpegError(`Could not start ${program}: ${error.message}`)),
+      reject(new FfmpegError(`Could not start ${program}: ${error.message}`, "not-started")),
     );
     child.on("close", (code, killedBy) => {
       if (code === 0) resolve();
-      else if (killedBy) reject(new FfmpegError(`FFmpeg was stopped after ${timeoutMs / 1000} s.`));
-      else reject(new FfmpegError(lastErrors(log) || `FFmpeg ended with code ${code}.`));
+      else if (late) {
+        reject(new FfmpegError(`FFmpeg was stopped after ${timeoutMs / 1000} s.`, "timed-out"));
+      } else if (killedBy) reject(new FfmpegError(`FFmpeg was killed by ${killedBy}.`, "killed"));
+      else {
+        const reason = log.includes("No space left on device") ? "disk-full" : "failed";
+        reject(new FfmpegError(lastErrors(log) || `FFmpeg ended with code ${code}.`, reason));
+      }
     });
   });
   try {
@@ -274,6 +216,7 @@ async function start(program: string, args: string[], options: RunOptions) {
     signal?.throwIfAborted();
     throw error;
   } finally {
+    clearTimeout(timer);
     signal?.removeEventListener("abort", kill);
   }
   return { stdout: Buffer.concat(stdout), log };

@@ -22,7 +22,8 @@ export function testMedia(
         paint(canvas, clip.assetId);
         made.set(clip.assetId, canvas);
       }
-      return { image: canvas, width: canvas.width, height: canvas.height };
+      const { width, height } = canvas;
+      return { image: canvas, width, height, opaque: clip.assetId !== "logo" };
     },
   };
 }
@@ -174,6 +175,8 @@ export const SCENES: Array<{ name: string; doc: ProjectDoc; timeMs: number }> = 
       ["hindi", "क्या आप हिन्दी में वीडियो बनाते हैं", "Poppins"],
       ["tamil", "தமிழ் நிகழ்ச்சி எப்படி இருக்கிறது நண்பர்களே", "Inter"],
       ["arabic", "مرحبا بكم في Studio 2026 الجديد", "Anton"],
+      ["latin-in-arabic", "اشتر iPhone 17 Pro الآن", "Poppins"],
+      ["borrowed-letters", "Привет Ωμέγα ✓ ♪ ★", "Anton"],
       ["emoji", "Ship it 🚀 today 👩‍💻 😀🔥", "Bebas Neue"],
     ] as const
   ).map(([name, words, font]) => ({
@@ -221,6 +224,19 @@ export const SCENES: Array<{ name: string; doc: ProjectDoc; timeMs: number }> = 
         text("Make videos people\nactually finish", {
           style: { font: "Fraunces", size: 0.11, weight: 700, shadow: true, italic: true },
           transform: { y: 0.45 },
+        }),
+      ],
+    }),
+  },
+  {
+    name: "fading-words",
+    timeMs: 260,
+    doc: project({
+      trk_main: [video("a")],
+      trk_overlay: [
+        text("Words arrive one by one", {
+          style: { size: 0.12, stroke: { color: "#000000", width: 0.08 }, shadow: true },
+          animateIn: "words",
         }),
       ],
     }),
@@ -292,3 +308,7 @@ export const SCENES: Array<{ name: string; doc: ProjectDoc; timeMs: number }> = 
     }),
   },
 ];
+
+/** The time of the frame that is `i` frames into the second around a scene's moment. */
+export const around = (timeMs: number, i: number) =>
+  Math.max(0, timeMs - 400) + ((i % 30) * 1000) / 30;
