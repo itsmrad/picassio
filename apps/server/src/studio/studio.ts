@@ -39,11 +39,11 @@ import {
 import { estimateRun } from "./estimate.ts";
 import { chooseSetup, type Setup } from "./mode.ts";
 import {
-  countWords,
   Plan,
   type Scene,
   SceneDraft,
   type StudioRequest,
+  spokenWords,
   WORDS_PER_MINUTE,
 } from "./plan.ts";
 import { type Finding, review } from "./reviewer.ts";
@@ -324,7 +324,7 @@ export class Studio {
     const scene = sceneOf(plan, ctx.task.input.scene as string);
     const { narration } = scene;
     if (request.voice === "none") {
-      const durationMs = Math.round((countWords(narration) / WORDS_PER_MINUTE) * 60_000);
+      const durationMs = Math.round((spokenWords(narration) / WORDS_PER_MINUTE) * 60_000);
       return { output: { asset: null, words: spread(narration, durationMs), durationMs } };
     }
     const { asset: made, words: heard } = await this.deps.speech.say(ctx.spend("voice"), {

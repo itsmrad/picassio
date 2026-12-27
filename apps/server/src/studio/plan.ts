@@ -137,7 +137,8 @@ export const Plan = z.object({
 });
 export type Plan = z.infer<typeof Plan>;
 
-export const WORDS_PER_MINUTE = 150;
+/** Words as they are spoken, see `spokenWords`. Measured in two films with 40 figures each. */
+export const WORDS_PER_MINUTE = 160;
 /** The picture is there a moment before the narrator speaks, and stays a moment longer. */
 export const HEAD_MS = 100;
 export const TAIL_MS = 250;
@@ -160,8 +161,21 @@ const segmenter = new Intl.Segmenter(undefined, { granularity: "word" });
 const wordsIn = (text: string) =>
   [...segmenter.segment(text.toLowerCase())].filter((s) => s.isWordLike).map((s) => s.segment);
 export const countWords = (text: string) => wordsIn(text).length;
+
+/** Counts a figure as a narrator says it: "$17,300" takes as long as five words. */
+export function spokenWords(text: string): number {
+  let extra = 0;
+  for (const [, before, digits, after] of text.matchAll(
+    /(\p{Sc}?)(\d[\d.,]*\d|\d)(\s?[%\p{Sc}])?/gu,
+  )) {
+    const said = digits!.replace(/[^1-9]/g, "").length || 1;
+    const thousand = /\d[.,]\d{3}/.test(digits!) ? 1 : 0;
+    extra += said + thousand + (before || after ? 1 : 0) - 1;
+  }
+  return countWords(text) + extra;
+}
 const totalWords = (scenes: Pick<SceneDraft, "narration">[]) =>
-  scenes.reduce((sum, s) => sum + countWords(s.narration), 0);
+  scenes.reduce((sum, s) => sum + spokenWords(s.narration), 0);
 /** Compares whole words, so that "AI" is not found in "said". */
 const says = (text: string, phrase: string) =>
   ` ${wordsIn(text).join(" ")} `.includes(` ${wordsIn(phrase).join(" ")} `);
@@ -208,7 +222,7 @@ export function checkScenes(
   const total = totalWords(scenes);
   if (Math.abs(total - options.words) > options.words * 0.12) {
     problems.push(
-      `The narration has ${total} words in total. Write between ${Math.round(options.words * 0.92)} and ${Math.round(options.words * 1.08)}.`,
+      `The narration has ${total} words in total, with figures counted as they are spoken. Write between ${Math.round(options.words * 0.92)} and ${Math.round(options.words * 1.08)}.`,
     );
   }
   if (scenes.length > mostScenes(options.words))
@@ -227,6 +241,11 @@ export function checkScenes(
   if (canDraw.length && drawn.length < wanted)
     problems.push(
       `Only ${drawn.length} scenes show a thing or a place. Give at least ${wanted} of them ${canDraw.map((t) => `"${t}"`).join(" or ")} first, where the motif or something else moves, grows, or falls.`,
+    );
+  const shows = (s: SceneDraft) => canDraw.includes(s.templates[0]!);
+  if (scenes.length >= DRAWN_FROM && shows(scenes[0]!) && !scenes.slice(-2).some(shows))
+    problems.push(
+      `The first scene shows a thing in a place, and the end does not come back to it. Give one of the last two scenes ${canDraw.map((t) => `"${t}"`).join(" or ")} first.`,
     );
   const seen = new Map<string, number>();
   for (const [index, scene] of scenes.entries()) {

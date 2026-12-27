@@ -124,6 +124,16 @@ interface Sides {
   parts?: { label?: string }[];
 }
 
+/** A journey shows its figures only when every stop has one. */
+export function hiddenFigures(template: string, content: unknown): string[] {
+  const { stops = [] } = content as { stops?: { label: string; value?: number }[] };
+  const bare = stops.filter((s) => s.value === undefined);
+  if (template !== "travel" || !bare.length || bare.length === stops.length) return [];
+  return [
+    `no figure is shown, because ${bare.map((s) => `"${s.label}"`).join(" and ")} has none. Give every stop its "value", or leave that stop out and say it in the title`,
+  ];
+}
+
 /** What makes a picture say too little: nothing to compare, names without meaning, or the same words again. */
 export function thinProblems(template: string, content: unknown): string[] {
   const { left, right, rows, bars = [], parts = [] } = content as Sides;

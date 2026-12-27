@@ -13,6 +13,7 @@ import { z } from "zod";
 import { ask, type Question } from "./ask.ts";
 import {
   chartProblems,
+  hiddenFigures,
   inventedFigures,
   misspelledNames,
   plain,
@@ -23,6 +24,7 @@ import {
 import { fillEarly, longestEmptyMs } from "./pace.ts";
 import { DRAWN, mostOfOne, type Plan, type Scene } from "./plan.ts";
 import { appErrorIn } from "./runs.ts";
+import { tidy } from "./tidy.ts";
 
 /** When things are said in a scene, from the start of its clip. */
 export interface Timing {
@@ -67,13 +69,14 @@ const RULES = `You make the pictures for a narrated video. The script is finishe
 - The parts of a "share" add up to the whole, so the whole is never one of them. The notes of a "trend" belong to its first line.
 - In a "compare", every row tells the viewer something that the two names at the top do not. Leave out a row that has nothing true to say about one side.
 - A label says what a figure is, for someone who has not heard the narrator: "Growth on $17,300", and never "$17,300" as the name of a bar worth $1,200. The title says what is measured.
+- An item with a "value" shows that figure by itself. Its label never says it again: "Paid in", and never "Paid in: $12,000".
 - A list of phrases needs punctuation to be read as phrases: "Let go."
 - Everything listed under "Must be on screen" must be there.
 - "cue" is 1 to 6 words copied from the narration of that same scene, letter for letter. Items appear in the order of their cues, so the cues must follow the order of the narration. Use the words with which the narrator reaches the item.
 - Two scenes never share a heading. When a scene "continues" the one before, keep its template, its heading, and its items, and add to them.
 - Leave "image" out: there are no photos.
 - When the bible has a "motif", show it wherever the scene allows, as it is at that point of the story.
-- People and things that return look as the bible says.
+- People and things that return look as the bible says. They move the same way in every scene: a hill that goes down once goes down each time.
 
 Answer with one JSON object and nothing else.`;
 
@@ -294,7 +297,11 @@ function checkScene(
     template: answer.template,
     variant: answer.variant ?? inside ?? USUAL[answer.template],
     theme,
-    content: given,
+    content: tidy(
+      given,
+      plan.bible.cast.map((c) => c.name),
+      language,
+    ),
     captions,
     seed: plan.scenes.indexOf(scene),
   });
@@ -338,6 +345,7 @@ function checkScene(
       : []),
     ...(readable ? figures : []),
     ...names.filter((n) => n.sure).map(wrongName),
+    ...hiddenFigures(spec.template, content),
   ];
   const small = [
     ...(readable ? [] : figures),

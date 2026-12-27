@@ -20,6 +20,7 @@ import {
   doubtsAbout,
   SceneDraft,
   StudioRequest,
+  spokenWords,
   wordsFor,
 } from "../src/studio/plan.ts";
 import { testServer } from "./helpers.ts";
@@ -133,7 +134,7 @@ test("a longer script has scenes that show things, and no template too often", (
   const templates = new Set([...menu.templateIds, "travel"]);
   const options = { words: 400, templates, avoid: [], media: "none" as const };
   expect(checkScenes(scenes(16), options).join()).toContain('at least 2 of them "travel"');
-  const drawn = scenes(16).map((s, i) => (i % 8 ? s : { ...s, templates: ["travel"] }));
+  const drawn = scenes(16).map((s, i) => (i % 7 ? s : { ...s, templates: ["travel"] }));
   expect(checkScenes(drawn, options)).toEqual([]);
   // A menu without such a template asks for none.
   expect(checkScenes(scenes(16), { ...options, templates: menu.templateIds })).toEqual([]);
@@ -336,6 +337,27 @@ test("a useless repair does not lose the script, and a long headline is cut", as
   expect(tries[1]![0]).toContain("changes");
   expect(plan.scenes).toHaveLength(3);
   expect(plan.scenes[0]!.headline).toBe("The river bends because its outer bank wears away much…");
+});
+
+test("figures count as they are spoken", () => {
+  const counted: [string, number][] = [
+    ["She has paid in $12,000.", 4 + 4],
+    ["about $17,300", 1 + 5],
+    ["7% of $107", 2 + 1 + 3],
+    ["In 10 years", 3],
+    ["No figures here", 3],
+  ];
+  for (const [text, words] of counted) expect(spokenWords(text), text).toBe(words);
+});
+
+test("a video that opens on a picture comes back to it", () => {
+  const templates = new Set([...menu.templateIds, "travel"]);
+  const options = { words: 400, templates, avoid: [], media: "none" as const };
+  const drawnAt = (at: number[]) =>
+    scenes(16).map((s, i) => (at.includes(i) ? { ...s, templates: ["travel"] } : s));
+  expect(checkScenes(drawnAt([0, 8]), options).join()).toContain("does not come back to it");
+  expect(checkScenes(drawnAt([0, 14]), options)).toEqual([]);
+  expect(checkScenes(drawnAt([4, 8]), options)).toEqual([]);
 });
 
 test("words are counted and compared whole, in every language", () => {

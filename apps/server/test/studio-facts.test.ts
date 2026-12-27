@@ -1,12 +1,14 @@
 import { expect, test } from "vitest";
 import {
   chartProblems,
+  hiddenFigures,
   inventedFigures,
   misspelledNames,
   shows,
   thinProblems,
 } from "../src/studio/facts.ts";
 import { figuresIn } from "../src/studio/numbers.ts";
+import { labelWithoutValue, tidy } from "../src/studio/tidy.ts";
 
 /** One big figure, as the "number" template takes it. */
 const big = (value: number, suffix = "", prefix = "", label = "In all") => ({
@@ -210,4 +212,49 @@ test("a picture says something new, in words that can be understood", () => {
   expect(thinProblems("compare", balls)).toHaveLength(2);
   const labels = [{ label: "$17,300" }, { label: "1990" }, { label: "Growth on $262,000" }];
   expect(thinProblems("bars", { bars: labels })).toEqual([expect.stringContaining('"$17,300"')]);
+});
+
+test("a label does not say its own figure again", () => {
+  const cases: [string, number, string][] = [
+    ["Paid in: $12,000", 12000, "Paid in"],
+    ["40 years: about", 262000, "40 years"],
+    ["30 years: about $122,000", 122000, "30 years"],
+    ["$5,300 of growth", 5300, "Growth"],
+    ["Fees (2%)", 2, "Fees"],
+    // Figures that say something else stay.
+    ["Year 1", 1, "Year 1"],
+    ["First 10 years", 17300, "First 10 years"],
+    ["On $17,300", 1200, "On $17,300"],
+    ["Paid in", 12000, "Paid in"],
+  ];
+  for (const [label, value, left] of cases)
+    expect(labelWithoutValue(label, value, "en"), label).toBe(left);
+  // Nothing would be left, so the label stays and is not empty.
+  const { levels } = tidy({ levels: [{ label: "About $17,300", value: 17300 }] }, [], "en");
+  expect(levels).toEqual([{ label: "About $17,300", value: 17300 }]);
+});
+
+test("two people keep their sides, whoever speaks first", () => {
+  const maya = { name: "Maya, 65", look: "maya" };
+  const leo = { name: "Leo, 65", look: "leo" };
+  const lines = [{ by: 0, text: "It added up." }, { by: 1, text: "Long hill." }, { text: "Yes." }];
+  const right = {
+    people: [maya, leo],
+    lines: [
+      { by: 1, text: "It added up." },
+      { by: 0, text: "Long hill." },
+      { by: 1, text: "Yes." },
+    ],
+  };
+  expect(tidy({ people: [leo, maya], lines }, ["Maya Rao", "Leo"], "en")).toEqual(right);
+  expect(tidy(right, ["Maya Rao", "Leo"], "en")).toEqual(right);
+  const strangers = { people: [leo, maya], lines };
+  expect(tidy(strangers, ["Ada"], "en")).toEqual(strangers);
+});
+
+test("a journey gives every stop a figure, or none", () => {
+  const stops = [{ label: "10 years", value: 17300 }, { label: "Paid in: $48,000" }];
+  expect(hiddenFigures("travel", { stops })[0]).toContain('"Paid in: $48,000" has none');
+  expect(hiddenFigures("travel", { stops: [stops[0]] })).toEqual([]);
+  expect(hiddenFigures("travel", { stops: [stops[1]] })).toEqual([]);
 });
