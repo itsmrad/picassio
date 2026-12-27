@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { backdrop } from "../art.ts";
 import { follow } from "../camera.ts";
-import { mix } from "../color.ts";
+import { mix, readable } from "../color.ts";
 import { lerp } from "../ease.ts";
 import { badge, Icon } from "../icons.ts";
 import { arcPoints, circle, curvePoints, line, type Point, trim } from "../shapes.ts";
@@ -57,7 +57,8 @@ function mark(
   fill: string,
 ) {
   const step = c.steps[i]!;
-  if (step.icon) return badge(s, step.icon, at, radius, { from, fill });
+  const color = fill === s.pale ? readable(s.colors.muted, [fill]) : s.textOn(fill);
+  if (step.icon) return badge(s, step.icon, at, radius, { from, fill, color });
   const r = radius * s.arrive(from, 420);
   s.ctx.fillStyle = fill;
   circle(s.ctx, at.x, at.y, r);
@@ -73,7 +74,7 @@ function mark(
       maxLines: 1,
       align: "center",
       valign: "middle",
-      color: s.textOn(fill),
+      color,
       on: fill,
     },
     { at: from + s.after(120), enter: "fade" },
@@ -152,6 +153,8 @@ function flow(s: Stage, c: Content) {
     const at = beats[i]!;
     const stop = stops[i]!;
     const lane = lanes[i]!;
+    const place = Math.min(at, s.place(i));
+    if (s.t >= place) mark(s, c, i, stop, radius * 0.9, place, s.pale);
     if (s.t < at) return;
     const focus = s.attention(i, count, 700);
     const size = radius * (0.9 + 0.2 * focus);
@@ -207,6 +210,11 @@ function cycle(s: Stage, c: Content) {
   const now = Math.max(0, s.current(count));
   const gap = Math.min((radius * 1.35) / ring, turn / 3);
   for (let i = 0; i < count; i++) {
+    line(s, arcPoints(cx, cy, ring, angle(i) + gap, angle(i + 1) - gap), {
+      color: s.pale,
+      width: 11 * u,
+      progress: s.grow(s.place(i), 500),
+    });
     const next = i + 1 < count ? s.beat(i + 1, count) : s.beat(count - 1, count) + 700;
     line(s, arcPoints(cx, cy, ring, angle(i) + gap, angle(i + 1) - gap), {
       color: colors.accent,
@@ -217,9 +225,11 @@ function cycle(s: Stage, c: Content) {
   }
   c.steps.forEach((_, i) => {
     const at = s.beat(i, count);
+    const here = { x: cx + Math.cos(angle(i)) * ring, y: cy + Math.sin(angle(i)) * ring };
+    const place = Math.min(at, s.place(i));
+    if (s.t >= place) mark(s, c, i, here, radius * 0.86, place, s.pale);
     if (s.t < at) return;
     const focus = s.attention(i, count);
-    const here = { x: cx + Math.cos(angle(i)) * ring, y: cy + Math.sin(angle(i)) * ring };
     mark(
       s,
       c,
