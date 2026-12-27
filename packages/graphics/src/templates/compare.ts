@@ -1,11 +1,12 @@
 import { z } from "zod";
 import { backdrop, leave } from "../art.ts";
 import { mix } from "../color.ts";
+import { sameSize } from "../data.ts";
 import { badge, Icon } from "../icons.ts";
-import { fillBox, line, panel } from "../shapes.ts";
-import { inset, type Stage, split } from "../stage.ts";
+import { fillBox, panel } from "../shapes.ts";
+import { type Box, inset, type Stage, split } from "../stage.ts";
 import { cue, readingMs, template, words } from "../template.ts";
-import { text } from "../text.ts";
+import { layout, type TextOptions, text } from "../text.ts";
 
 const Side = z.strictObject({ name: words(20), icon: Icon.optional() });
 const Content = z.strictObject({
@@ -25,7 +26,7 @@ export const compare = template({
   useFor: "Two things against each other, point by point.",
   variants: {
     clash: "two halves of the frame slam together",
-    table: "a calm table with ruled lines",
+    table: "a calm grid, one tile for each answer",
   },
   content: Content,
   example: {
@@ -41,22 +42,103 @@ export const compare = template({
   minMs: 2600,
   idealMs: (c) => Math.max(4000, readingMs(c)),
   items: (c) => c.rows,
+  thin: thinRows,
   draw(s, c) {
     if (s.variant === "table") table(s, c);
     else clash(s, c);
   },
 });
 
+const wordsIn = (text: string): string[] => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+
+/** An answer has to say more than the name above it: "Giant" under "Giant ball" does not. */
+function thinRows(c: Content): string[] {
+  const problems = c.rows.flatMap((row, i) =>
+    (["left", "right"] as const)
+      .filter((side) => {
+        const name = wordsIn(c[side].name);
+        const answer = wordsIn(row[side]);
+        return answer.length > 0 && answer.every((word) => name.includes(word));
+      })
+      .map(
+        (side) =>
+          `content.rows.${i}.${side}: "${row[side]}" only repeats the name "${c[side].name}". Give a figure or a fact, or leave this row out`,
+      ),
+  );
+  const [only, second] = c.rows;
+  if (only && !second && !/\p{N}/u.test(only.left + only.right))
+    problems.push(
+      "content.rows: one row without a figure is not a comparison. Add a second row, or use another template",
+    );
+  return problems;
+}
+
 /** When the better side is shown: after the last row has been read. */
 const verdictAt = (s: Stage, c: Content) =>
-  Math.min(s.durationMs - 700, s.beat(c.rows.length - 1, c.rows.length, 900) + 1000);
+  Math.min(s.durationMs - 700, s.moment(c.rows.length - 1, c.rows.length, 900) + 1000);
+
+const sidesOf = (c: Content) => [c.left, c.right] as const;
+const NAME: TextOptions = { role: "title", min: 40, valign: "middle", maxLines: 2 };
+
+/** The name of a side, with its icon beside it, or above it where there is no room beside. */
+function heading(s: Stage, side: Content["left"], room: Box, size: number, at: number) {
+  const { u } = s;
+  const cx = room.x + room.w / 2;
+  if (!side.icon) {
+    text(s, side.name, room, { ...NAME, max: size, align: "center" }, { at, enter: "mask" });
+    return;
+  }
+  const { box, radius, beside } = nameRoom(s, room);
+  const name = layout(s, side.name, box, { ...NAME, max: size, align: beside ? "left" : "center" });
+  const gap = 26 * u;
+  const left = cx - (radius * 2 + gap + name.box.w) / 2;
+  const centre = beside
+    ? { x: left + radius, y: room.y + room.h / 2 }
+    : { x: cx, y: room.y + radius };
+  badge(s, side.icon, beside && s.rtl ? { ...centre, x: cx * 2 - centre.x } : centre, radius, {
+    from: at - s.after(40),
+  });
+  const x = s.rtl ? left : left + radius * 2 + gap;
+  text(
+    s,
+    side.name,
+    beside ? { ...box, x, w: name.box.w * 1.03 } : box,
+    { ...NAME, max: size, align: beside ? "left" : "center" },
+    { at, enter: "mask" },
+  );
+}
+
+function nameRoom(s: Stage, room: Box) {
+  const { u } = s;
+  const beside = s.shape === "wide";
+  const radius = Math.min(room.h * (beside ? 0.42 : 0.29), 84 * u);
+  const box = beside
+    ? { ...room, w: room.w - radius * 2 - 26 * u }
+    : { ...room, y: room.y + radius * 2 + 14 * u, h: room.h - radius * 2 - 14 * u };
+  return { beside, radius, box };
+}
+
+/** One size for both names. */
+const nameSize = (s: Stage, c: Content, rooms: Box[], max: number) =>
+  sameSize(
+    s,
+    sidesOf(c).map((side, k) => [side.name, side.icon ? nameRoom(s, rooms[k]!).box : rooms[k]!]),
+    { ...NAME, max },
+  );
+
+const VALUE: TextOptions = {
+  role: "heading",
+  min: 34,
+  align: "center",
+  valign: "middle",
+  maxLines: 2,
+};
 
 function clash(s: Stage, c: Content) {
   const { u, ctx, safe } = s;
   const grounds =
     s.ground === "accent" ? (["accent", "base"] as const) : (["base", "accent"] as const);
   const sides = [s.on(s.overlay ? "base" : grounds[0]), s.on(grounds[1])];
-  const p = s.arrive(0, 520);
   const count = c.rows.length;
   const wide = s.shape === "wide";
   const verdict = c.winner ? s.grow(verdictAt(s, c), 500) : 0;
@@ -65,7 +147,7 @@ function clash(s: Stage, c: Content) {
   const lean = Math.abs(win) * s.w * 0.05;
   const middle = s.w / 2 + win * verdict * lean;
   if (!s.overlay) fillBox(ctx, { x: 0, y: 0, w: s.w, h: s.h }, sides[0]!.colors.bg);
-  const settle = Math.min(1, p);
+  const settle = Math.min(1, s.arrive(0, 520));
   fillBox(ctx, { x: -s.w * (1 - settle), y: 0, w: middle, h: s.h }, sides[0]!.colors.bg);
   fillBox(
     ctx,
@@ -74,71 +156,81 @@ function clash(s: Stage, c: Content) {
   );
   leave(s);
 
-  const top = safe.h * s.pick(0.33, 0.27, 0.3);
+  const top = safe.h * s.pick(0.24, 0.27, 0.28);
   const bodies = split(
     { ...safe, y: safe.y + top, h: safe.h - top },
     "rows",
     c.rows.map(() => 1),
   );
   const gap = 34 * u;
-  ([c.left, c.right] as const).forEach((side, k) => {
+  const edge = Math.max(safe.x, s.w - safe.x - safe.w);
+  const halfWidth = s.w / 2 - lean - edge - gap;
+  const halves = [edge, s.w / 2 + lean + gap].map((x) => ({
+    x,
+    y: safe.y,
+    w: halfWidth,
+    h: top - 28 * u,
+  }));
+
+  // One label for both sides, across the seam. It is there before its answers are.
+  const names: TextOptions = {
+    role: "label",
+    max: 58,
+    maxLines: 1,
+    align: "center",
+    valign: "middle",
+  };
+  const row = bodies[0]!.h;
+  const chipHeight = Math.min((wide ? 100 : 84) * u, row * (wide ? 0.5 : 0.34));
+  const chipWidth = Math.min(safe.w * 0.62, 440 * u);
+  const chipText = { x: 0, y: 0, w: chipWidth - 32 * u, h: chipHeight };
+  names.max = sameSize(
+    s,
+    c.rows.map(({ label }) => [label, chipText]),
+    names,
+  );
+
+  const cell = (k: number, i: number): Box => {
+    const { x, w } = halves[k]!;
+    const { y, h } = bodies[i]!;
+    const taken = chipWidth / 2 - gap + 24 * u;
+    return wide
+      ? { x: x + (k ? taken : 0), y, w: w - taken, h }
+      : { x, y: y + 14 * u + chipHeight, w, h: h - chipHeight - 18 * u };
+  };
+  const nameMax = nameSize(s, c, halves, s.pick(96, 76, 72));
+  const valueMax = sameSize(
+    s,
+    c.rows.flatMap(({ left, right }, i): [string, Box][] =>
+      [left, right].map((value, k) => [value, inset(cell(k, i), 0, 10 * u)]),
+    ),
+    { ...VALUE, max: s.pick(170, 130, 120) },
+  );
+  sidesOf(c).forEach((side, k) => {
     const stage = sides[k]!;
     const { colors } = stage;
-    const half =
-      k === 0
-        ? { x: safe.x, y: safe.y, w: s.w / 2 - lean - safe.x - gap, h: top }
-        : {
-            x: s.w / 2 + lean + gap,
-            y: safe.y,
-            w: safe.x + safe.w - s.w / 2 - lean - gap,
-            h: top,
-          };
+    // A rule above each row, out to the edge of the frame.
+    c.rows.forEach((_, i) => {
+      const w = (k ? s.w - middle : middle) * s.grow(260 + i * 90, 600);
+      const x = k ? middle : middle - w;
+      fillBox(ctx, { x, y: bodies[i]!.y, w, h: 3 * u }, mix(colors.bg, colors.ink, 0.2));
+    });
     // Each side keeps to the middle of the half it has now.
     ctx.save();
     ctx.translate((middle - s.w / 2 + (k ? -lean : lean)) / 2, 0);
-    const cx = half.x + half.w / 2;
-    const radius = Math.min(top * 0.27, 84 * u);
-    if (side.icon)
-      badge(stage, side.icon, { x: cx, y: half.y + radius }, radius, {
-        from: s.after(300 + k * 120),
-      });
-    const words = side.icon
-      ? { ...half, y: half.y + radius * 2 + 14 * u, h: top - radius * 2 - 54 * u }
-      : { ...half, h: top - 20 * u };
-    text(
-      stage,
-      side.name,
-      words,
-      {
-        role: "title",
-        max: s.pick(96, 72, 76),
-        min: 40,
-        align: "center",
-        valign: "middle",
-        maxLines: 2,
-      },
-      { at: s.after(340 + k * 120), enter: "mask" },
-    );
+    heading(stage, side, halves[k]!, nameMax, s.after(340 + k * 120));
     c.rows.forEach((row, i) => {
-      const at = s.beat(i, count, 900);
+      const at = s.moment(i, count, 900);
       if (s.t < at) return;
-      const box = bodies[i]!;
-      const label = Math.min(58 * u, box.h * 0.34);
       const lost = win && win > 0 === (k === 1) ? verdict : 0;
       const focus = s.attention(i, count, 900);
       text(
         stage,
         k === 0 ? row.left : row.right,
-        wide
-          ? { x: half.x + (k ? 190 * u : 0), y: box.y, w: half.w - 190 * u, h: box.h - 14 * u }
-          : { x: half.x, y: box.y + label + 8 * u, w: half.w, h: box.h - label - 18 * u },
+        cell(k, i),
         {
-          role: "heading",
-          max: s.pick(104, 64, 64),
-          min: 34,
-          align: "center",
-          valign: "middle",
-          maxLines: 2,
+          ...VALUE,
+          max: valueMax,
           color: mix(mix(colors.muted, colors.ink, focus), colors.muted, lost),
         },
         { at: at + s.after(100 + k * 140), enter: k ? "slide" : "mask" },
@@ -146,31 +238,21 @@ function clash(s: Stage, c: Content) {
     });
     ctx.restore();
   });
-  // One label for both sides, across the seam.
   const chip = s.on("alt");
   ctx.translate(middle - s.w / 2, 0);
-  c.rows.forEach((row, i) => {
-    const at = s.beat(i, count, 900);
+  c.rows.forEach(({ label }, i) => {
+    const at = s.after(420 + i * 110);
     const grown = s.grow(at, 380);
     if (grown <= 0) return;
     const box = bodies[i]!;
-    const h = Math.min((wide ? 76 : 58) * u, box.h * (wide ? 0.5 : 0.34));
-    const y = wide ? box.y + (box.h - 14 * u - h) / 2 : box.y;
-    const w = Math.min(safe.w * 0.62, 400 * u);
-    const area = { x: s.w / 2 - (w / 2) * grown, y, w: w * grown, h };
+    const y = wide ? box.y + (box.h - chipHeight) / 2 : box.y + 14 * u;
+    const area = { x: (s.w - chipWidth * grown) / 2, y, w: chipWidth * grown, h: chipHeight };
     fillBox(ctx, area, chip.colors.bg, Math.min(s.theme.shape.radius, 28) * u);
     text(
       chip,
-      row.label,
-      { x: s.w / 2 - w / 2 + 14 * u, y, w: w - 28 * u, h },
-      {
-        role: "label",
-        max: 50,
-        maxLines: 1,
-        align: "center",
-        valign: "middle",
-        on: chip.colors.bg,
-      },
+      label,
+      { ...chipText, x: (s.w - chipText.w) / 2, y },
+      { ...names, on: chip.colors.bg },
       { at: at + s.after(130), enter: "fade" },
     );
   });
@@ -181,87 +263,81 @@ function table(s: Stage, c: Content) {
   const { u, colors, safe } = s;
   const count = c.rows.length;
   const wide = s.shape === "wide";
-  const [head, body] = split(safe, "rows", [s.pick(0.3, 0.2, 0.26), 1], 14 * u);
-  const columns = (box: typeof safe) =>
-    wide ? split(box, "columns", [0.8, 1, 1], 40 * u) : split(box, "columns", [1, 1], 30 * u);
-  const verdict = c.winner ? s.grow(verdictAt(s, c), 500) : 0;
-  const cells = columns(head!).slice(wide ? 1 : 0);
-  if (verdict > 0) {
-    const cell = cells[c.winner === "left" ? 0 : 1]!;
-    const area = inset({ ...cell, h: safe.h }, -14 * u, 0);
-    panel(s, { ...area, h: area.h * verdict }, colors.surface);
-  }
-  ([c.left, c.right] as const).forEach((side, k) => {
-    const cell = cells[k]!;
-    const at = s.after(60 + k * 140);
-    const radius = Math.min(cell.h * 0.24, 62 * u);
-    if (side.icon)
-      badge(s, side.icon, { x: cell.x + radius, y: cell.y + radius + 10 * u }, radius, {
-        from: at,
-      });
-    const used = side.icon ? radius * 2 + 20 * u : 0;
-    text(
-      s,
-      side.name,
-      { ...cell, y: cell.y + used, h: cell.h - used - 10 * u },
-      { role: "title", max: s.pick(92, 76, 74), min: 40, maxLines: 2, valign: "bottom" },
-      { at: at + 120, enter: "mask" },
-    );
-  });
+  const gap = 20 * u;
+  const [head, body] = split(safe, "rows", [s.pick(0.22, 0.24, 0.3), 1], s.pick(20, 40, 28) * u);
   const rows = split(
     body!,
     "rows",
     c.rows.map(() => 1),
+    gap,
   );
+  const names: TextOptions = {
+    role: "label",
+    max: wide ? 68 : 56,
+    min: 30,
+    maxLines: wide ? 2 : 1,
+    valign: "middle",
+    weight: 600,
+  };
+  // Beside the answers in a wide frame, above them in a narrow one.
+  const above = wide ? 0 : Math.min(74 * u, rows[0]!.h * 0.36);
+  const nameBox = (row: Box) => (wide ? { ...row, w: safe.w * 0.27 } : { ...row, h: above });
+  names.max = sameSize(
+    s,
+    c.rows.map(({ label }, i) => [label, nameBox(rows[i]!)]),
+    names,
+  );
+  const beside = wide
+    ? Math.max(...c.rows.map(({ label }, i) => layout(s, label, nameBox(rows[i]!), names).box.w)) +
+      44 * u
+    : 0;
+  const columns = (row: Box) =>
+    split(s.along({ ...row, x: row.x + beside, w: row.w - beside }, safe), "columns", [1, 1], gap);
+  const tile = (row: Box, k: number) => {
+    const box = columns(row)[k]!;
+    return { ...box, y: box.y + above, h: box.h - above };
+  };
+  const heads = columns(head!);
+  const nameMax = nameSize(s, c, heads, s.pick(96, 76, 72));
+  const valueMax = sameSize(
+    s,
+    c.rows.flatMap(({ left, right }, i): [string, Box][] =>
+      [left, right].map((value, k) => [value, inset(tile(rows[i]!, k), 26 * u, 14 * u)]),
+    ),
+    { ...VALUE, max: s.pick(150, 116, 104) },
+  );
+  sidesOf(c).forEach((side, k) => {
+    heading(s, side, heads[k]!, nameMax, s.after(120 + k * 140));
+  });
   c.rows.forEach((row, i) => {
-    const at = s.beat(i, count, 900);
-    if (s.t < at) return;
-    const box = rows[i]!;
-    const focus = s.attention(i, count, 900);
-    line(
-      s,
-      [
-        { x: box.x, y: box.y + 4 * u },
-        { x: box.x + box.w, y: box.y + 4 * u },
-      ],
-      {
-        color: mix(colors.muted, colors.accent, focus),
-        width: 5 * u,
-        progress: s.grow(at, 520),
-        cap: "butt",
-      },
-    );
-    const inside = { ...box, y: box.y + 14 * u, h: box.h - 18 * u };
-    const labelHeight = wide ? 0 : Math.min(46 * u, inside.h * 0.32);
-    const parts = columns({ ...inside, y: inside.y + labelHeight, h: inside.h - labelHeight });
+    const at = s.moment(i, count, 900);
+    const focus = s.t < at ? 0 : s.attention(i, count, 900);
     text(
       s,
       row.label,
-      wide ? parts[0]! : { ...inside, h: labelHeight },
-      {
-        role: "label",
-        max: wide ? 46 : 36,
-        maxLines: wide ? 2 : 1,
-        valign: "middle",
-        color: colors.muted,
-      },
-      { at: at + 60, enter: "fade" },
+      s.along(nameBox(rows[i]!), safe),
+      { ...names, color: mix(colors.muted, colors.ink, focus) },
+      { at: s.after(200 + i * 90), enter: "fade" },
     );
     [row.left, row.right].forEach((value, k) => {
-      const won = c.winner === (k ? "right" : "left") ? verdict : 0;
+      const box = tile(rows[i]!, k);
+      const won =
+        c.winner === (k ? "right" : "left") ? s.grow(verdictAt(s, c) + s.after(i * 90), 380) : 0;
+      const fill = mix(colors.surface, colors.accent, won);
+      const shown = s.grow(120 + i * 90 + k * 60, 420);
+      if (shown > 0) panel(s, { ...box, h: box.h * shown }, fill);
+      if (s.t < at) return;
       text(
         s,
         value,
-        parts[wide ? k + 1 : k]!,
+        inset(box, 26 * u, 14 * u),
         {
-          role: "heading",
-          max: s.pick(88, 66, 62),
-          min: 34,
-          maxLines: 2,
-          valign: "middle",
-          color: mix(mix(colors.muted, colors.ink, focus), colors.accentText, won),
+          ...VALUE,
+          max: valueMax,
+          on: fill,
+          color: mix(mix(colors.muted, colors.ink, focus), colors.onAccent, won),
         },
-        { at: at + s.after(120 + k * 120), enter: "mask" },
+        { at: at + s.after(60 + k * 120), enter: "mask" },
       );
     });
   });

@@ -1,6 +1,6 @@
 import { mix } from "./color.ts";
 import type { Box, Stage } from "./stage.ts";
-import { text } from "./text.ts";
+import { layout, type TextOptions, text } from "./text.ts";
 
 /** How a value is written. */
 export interface Unit {
@@ -74,6 +74,10 @@ export function ticks(low: number, high: number, count = 3): number[] {
     Number(((first + i) * step).toPrecision(12)),
   );
 }
+
+/** The largest size at which every text fits its own box, so that texts of one kind look alike. */
+export const sameSize = (s: Stage, texts: [string, Box][], options: TextOptions): number =>
+  Math.min(...texts.map(([value, box]) => layout(s, value, box, options).size)) / s.u;
 
 /** Colours for the parts of a whole: the accent leads and the rest step back. */
 export function partColors(s: Stage, count: number): string[] {

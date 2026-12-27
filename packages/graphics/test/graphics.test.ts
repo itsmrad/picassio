@@ -245,6 +245,100 @@ test("both sides of a comparison keep their words on their own side", () => {
   }
 });
 
+describe("a comparison that says nothing", () => {
+  const judged = (rows: { label: string; left: string; right: string }[]) => {
+    const content = { left: { name: "Small ball" }, right: { name: "Giant ball" }, rows };
+    const parsed = parseGraphic({ template: "compare", theme: "storybook", content });
+    // Clips that people already have must still draw.
+    if (!parsed.ok) throw new Error(parsed.problems.join());
+    return lintGraphic(parsed.spec, { width: 1920, height: 1080 }).join("\n");
+  };
+
+  test("is noticed when an answer repeats its name", () => {
+    const size = { label: "Ball size", left: "Small", right: "Giant" };
+    const weight = { label: "Weight", left: "2 kg", right: "900 kg" };
+    expect(judged([size, weight])).toMatch(
+      /rows.0.left: "Small" only repeats the name "Small ball"/,
+    );
+    expect(judged([weight])).toBe("");
+  });
+
+  test("is noticed when its one row has no figure", () => {
+    expect(judged([{ label: "Speed", left: "Slow", right: "Fast" }])).toMatch(/one row without/);
+  });
+});
+
+describe("while an item waits for its word", () => {
+  const beats = [5000, 7000];
+  const size = [1920, 1080] as const;
+  const seen = (template: string, variant: string, content: object, localMs: number) =>
+    textsIn(
+      context(...size).ctx,
+      { template, variant, theme: "signal", content: { ...content }, beats },
+      { localMs, durationMs: 9000, width: size[0], height: size[1], captions: true },
+    );
+
+  const bars = {
+    title: "Two hills",
+    bars: [
+      { label: "Leo", value: 122 },
+      { label: "Maya", value: 262 },
+    ],
+  };
+  const compare = {
+    left: { name: "Year 1" },
+    right: { name: "Year 2" },
+    rows: [
+      { label: "Start", left: "$100", right: "$107" },
+      { label: "Growth", left: "$7", right: "$7.49" },
+    ],
+  };
+  test.each([
+    ["bars", "rows", bars, ["Leo", "Maya"], ["122", "262"]],
+    ["bars", "columns", bars, ["Leo", "Maya"], ["122", "262"]],
+    ["compare", "clash", compare, ["Start", "Growth"], ["$100", "$107", "$7", "$7.49"]],
+    ["compare", "table", compare, ["Start", "Growth"], ["$100", "$107", "$7", "$7.49"]],
+  ])(
+    "%s/%s shows its place, and its figure on the word",
+    (id, variant, content, names, figures) => {
+      const texts = (ms: number) => seen(id, variant, content, ms).map((r) => r.text);
+      expect(texts(1500)).toEqual(expect.arrayContaining(names));
+      for (const text of texts(4000)) expect(figures).not.toContain(text);
+      expect(texts(4000).filter((text) => /^\$?\d/.test(text))).toEqual([]);
+      expect(texts(8500)).toEqual(expect.arrayContaining(figures));
+      // Two items reach down to the captions.
+      const lowest = Math.max(...seen(id, variant, content, 8500).map(({ ink }) => ink.y + ink.h));
+      expect(lowest).toBeGreaterThan(size[1] * 0.62);
+    },
+  );
+
+  test("a number is not shown as zero, and an old value is", () => {
+    const content = { value: 9.4, label: "to cross the street" };
+    const texts = (more: object, localMs: number) =>
+      textsIn(
+        context(...size).ctx,
+        {
+          template: "number",
+          variant: "figure",
+          theme: "bench",
+          content: { ...content, ...more },
+          beats: [5000],
+        },
+        { localMs, durationMs: 9000, width: size[0], height: size[1] },
+      ).map((r) => r.text);
+    expect(texts({}, 2000)).toEqual(["to cross the street"]);
+    expect(texts({ from: 7 }, 2000)).toContain("7.0");
+    expect(texts({}, 6000)).toContain("9.4");
+  });
+});
+
+test("a cue is never counted as words that are missing", () => {
+  const content = { value: 9, label: "seconds", context: "to cross", source: "City", cue: "nine" };
+  const spec: GraphicSpec = { template: "number", theme: "bench", content, beats: [5000] };
+  const size = { width: 1920, height: 1080, durationMs: 9000 };
+  expect(lintGraphic(spec, size)).toEqual([]);
+});
+
 test("a long word gets smaller before it is cut, and lint tells when it is cut", () => {
   const item = (text: string): GraphicSpec => ({
     template: "process",
