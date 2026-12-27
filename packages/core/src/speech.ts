@@ -18,6 +18,8 @@ export type Range = [startMs: number, endMs: number];
 export interface SpokenWord extends TranscriptWord {
   clipId: string;
   clipEndMs: number;
+  /** A key word of a caption. */
+  emphasis?: boolean;
 }
 
 /** What is heard, in order. Clips that are muted, and music, say nothing. */

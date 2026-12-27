@@ -19,6 +19,7 @@ import { assetRoutes } from "./routes/assets.ts";
 import { chatRoutes } from "./routes/chats.ts";
 import type { AppEnv } from "./routes/context.ts";
 import { eventRoutes } from "./routes/events.ts";
+import { generateRoutes } from "./routes/generate.ts";
 import { liveRoutes } from "./routes/live.ts";
 import { projectRoutes } from "./routes/projects.ts";
 import { runRoutes } from "./routes/runs.ts";
@@ -153,6 +154,7 @@ export function createApp(services: Services) {
     .route("/projects", projectRoutes(services))
     .route("/assets", assetRoutes(services))
     .route("/chats", chatRoutes(services))
+    .route("/generate", generateRoutes(services))
     .route("/sounds", soundRoutes(services))
     .route("/events", eventRoutes(services))
     .route("/live", liveRoutes(services))
