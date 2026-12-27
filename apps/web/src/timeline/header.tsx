@@ -2,12 +2,14 @@ import type { OpInput, Track, TrackRole } from "@picassio/core";
 import { Eye, EyeOff, Lock, LockOpen, Plus, Volume2, VolumeX } from "lucide-react";
 import { memo } from "react";
 import { useEditorStore } from "../editor/store.ts";
+import { options, useOptions } from "../preview/options.ts";
 import { Field } from "../ui/field.tsx";
 import { IconButton } from "../ui/icon-button.tsx";
 import { Input } from "../ui/input.tsx";
 import { Menu } from "../ui/menu.tsx";
 import { Popover } from "../ui/popover.tsx";
 import { Slider } from "../ui/slider.tsx";
+import { Switch } from "../ui/switch.tsx";
 import { newTrack } from "./edit.ts";
 
 type Patch = Extract<OpInput, { type: "track.update" }>["patch"];
@@ -97,6 +99,7 @@ function TrackSettings(props: { track: Track; change(label: string, patch: Patch
   const { track, change } = props;
   const editor = useEditorStore();
   const { doc, commit, preview } = editor.getState();
+  const solo = useOptions((s) => s.solo);
   const volume = (gainDb: number): OpInput[] => [
     { type: "track.update", trackId: track.id, patch: { gainDb } },
   ];
@@ -137,6 +140,12 @@ function TrackSettings(props: { track: Track; change(label: string, patch: Patch
             value={Math.max(-40, track.gainDb)}
             onDrag={(db) => preview(db === null ? null : volume(db))}
             onChange={(db) => commit("Change track volume", volume(db))}
+          />
+          <Switch
+            label="Hear only this track"
+            className="mt-1 w-full"
+            checked={solo === track.id}
+            onChange={(on) => options.setState({ solo: on ? track.id : null })}
           />
         </div>
       )}

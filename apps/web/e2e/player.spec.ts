@@ -1,0 +1,259 @@
+import { writeFile } from "node:fs/promises";
+import { createCanvas, loadImage } from "@napi-rs/canvas";
+import type { OpInput } from "@picassio/core";
+import { type Ctx, drawFrame, picturesAt } from "@picassio/render";
+import { registerFonts } from "@picassio/render/node";
+import { FPS, frameOf } from "./media.ts";
+import { expect, type TestProject, test } from "./project.ts";
+import { levels, listenIn, readNumber, record } from "./watch.ts";
+
+const video = ({ assets }: TestProject, clip: object = {}): OpInput => ({
+  type: "clip.add",
+  trackId: "trk_main",
+  clip: {
+    type: "video",
+    id: "v",
+    assetId: assets.counter.id,
+    startMs: 0,
+    durationMs: 8000,
+    ...clip,
+  },
+});
+const proxyOf = (project: TestProject) => `**/api/assets/${project.assets.counter.id}/files/proxy`;
+const notes = ({ page }: TestProject) =>
+  page.getByRole("region", { name: "Preview" }).getByRole("status");
+
+test("the frame at the playhead is the one the export draws", async ({ project }, info) => {
+  const { page, assets, open, saved } = project;
+  await open([
+    video(project, {
+      inMs: 3000,
+      transform: { scale: 0.8, rotation: 6, crop: { left: 0.1 }, radius: 0.05 },
+      color: { saturation: 0.3, temperature: 0.2 },
+    }),
+    {
+      type: "clip.add",
+      trackId: "trk_overlay",
+      clip: { type: "text", id: "t", text: "धीमी कॉफ़ी", startMs: 0, durationMs: 4000 },
+    },
+    {
+      type: "clip.add",
+      trackId: "trk_captions",
+      clip: {
+        type: "caption",
+        id: "c",
+        startMs: 0,
+        durationMs: 3000,
+        words: [
+          { text: "Pour", startMs: 0, endMs: 900 },
+          { text: "slowly", startMs: 900, endMs: 3000 },
+        ],
+      },
+    },
+  ]);
+  const frame = 45;
+  for (let i = 0; i < frame; i++) await page.keyboard.press("ArrowRight");
+  // At full size the picture on the screen has as many pixels as the export.
+  await page.keyboard.press("z");
+  const picture = page.locator("canvas[data-testid=picture]");
+  await expect(picture).toHaveJSProperty("width", 1920);
+  await expect.poll(async () => (await readNumber(page)).frame).toBe(frame);
+  const shown = await picture.evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL());
+
+  registerFonts();
+  const doc = await saved();
+  const ms = (frame * 1000) / FPS;
+  const [wanted] = picturesAt(doc, ms);
+  const number = Math.floor(((wanted!.sourceMs + 1) * FPS) / 1000);
+  const proxy = info.outputPath("proxy.mp4");
+  const file = await page.request.get(`/api/assets/${assets.counter.id}/files/proxy`);
+  await writeFile(proxy, await file.body());
+  const image = await loadImage(await frameOf(proxy, number));
+  const canvas = createCanvas(1920, 1080);
+  drawFrame(canvas.getContext("2d") as unknown as Ctx, doc, ms, {
+    picture: ({ assetId }) =>
+      assetId === assets.counter.id
+        ? { image: image as never, width: image.width, height: image.height, opaque: true }
+        : null,
+  });
+
+  const web = createCanvas(1920, 1080);
+  web.getContext("2d").drawImage(await loadImage(shown), 0, 0);
+  await info.attach("node", { body: canvas.toBuffer("image/png"), contentType: "image/png" });
+  await info.attach("browser", { body: web.toBuffer("image/png"), contentType: "image/png" });
+  const [a, b] = [canvas, web].map((c) => c.getContext("2d").getImageData(0, 0, 1920, 1080).data);
+  let sum = 0;
+  let off = 0;
+  for (let i = 0; i < a!.length; i++) {
+    const difference = Math.abs(a![i]! - b![i]!);
+    sum += difference;
+    if (difference > 32) off++;
+  }
+  console.log(
+    `average difference ${((sum / a!.length) * (4 / 3)).toFixed(2)} of 255, ${((off / a!.length) * 100).toFixed(2)}% clearly off`,
+  );
+  expect(sum / a!.length).toBeLessThan(2);
+  expect(off / a!.length).toBeLessThan(0.01);
+});
+
+test("music that repeats goes on without a dip", { tag: "@realtime" }, async ({ project }) => {
+  const { page, assets, open } = project;
+  await listenIn(page);
+  // Its loudness swells every three seconds, so three seconds later it sounds the same.
+  const part = (id: string, startMs: number): OpInput => ({
+    type: "clip.add",
+    trackId: "trk_music",
+    clip: { type: "audio", id, assetId: assets.tone.id, startMs, durationMs: 3000, inMs: 3000 },
+  });
+  await open([part("a", 0), part("b", 3000)]);
+  await page.keyboard.press("Space");
+  await page.waitForTimeout(4500);
+  const heard = await levels(page);
+  const start = heard.find((l) => l.peak > 0.2)!.at;
+  const around = heard.filter((l) => Math.abs(l.at - start - 3) < 0.2);
+  expect(around.length).toBeGreaterThan(30);
+  for (const { at, peak } of around) {
+    // How loud the file itself is here, see `makeSound`.
+    const tone = 0.35 + 0.3 * Math.sin((2 * Math.PI * (at - start)) / 3);
+    expect(Math.abs(peak - tone), `${(at - start).toFixed(3)} s in`).toBeLessThan(0.02);
+  }
+});
+
+test("one track can be heard alone", { tag: "@realtime" }, async ({ project }) => {
+  const { page, open } = project;
+  await listenIn(page);
+  await open([video(project)]);
+  await page.getByRole("button", { name: "Music", exact: true }).click();
+  await page.getByRole("switch", { name: "Hear only this track" }).click();
+  await page.keyboard.press("Escape");
+  await expect(page.getByText("Only Music is heard")).toBeVisible();
+  await page.keyboard.press("Space");
+  await expect.poll(async () => (await readNumber(page)).frame).toBeGreaterThan(2);
+  expect((await record(page, 2000)).beeps).toEqual([]);
+  await page.getByRole("button", { name: "Hear all" }).click();
+  expect((await record(page, 2500)).beeps.length).toBeGreaterThanOrEqual(2);
+});
+
+test("a file that does not load is named, and shows once it does", async ({ project }) => {
+  const { page, open } = project;
+  await page.route(proxyOf(project), (route) => route.fulfill({ status: 404 }));
+  await open([video(project, { inMs: 1000 })]);
+  await expect(notes(project)).toContainText('"counter.mp4" did not load. Trying again.');
+  await page.unroute(proxyOf(project));
+  await expect.poll(async () => (await readNumber(page)).number, { timeout: 15_000 }).toBe(FPS);
+  await expect(notes(project)).toBeEmpty();
+});
+
+test("a deleted file and one the browser cannot play say so", async ({ project }) => {
+  const { page, assets, open } = project;
+  await page.addInitScript(() => {
+    delete (window as { VideoDecoder?: unknown }).VideoDecoder;
+  });
+  await page.route(proxyOf(project), (route) =>
+    route.fulfill({ body: "not a video", contentType: "video/mp4" }),
+  );
+  await open([video(project)]);
+  await expect(notes(project)).toContainText('This browser cannot play "counter.mp4".');
+  await page.route(`**/api/assets/${assets.counter.id}`, (route) =>
+    route.fulfill({ status: 404, json: { error: { code: "not_found", message: "Gone" } } }),
+  );
+  await expect(notes(project)).toContainText("was deleted", { timeout: 15_000 });
+});
+
+test("a file that is broken in the middle says so on the picture", async ({ project }) => {
+  const { page, open } = project;
+  await page.addInitScript(() => {
+    const { decode } = VideoDecoder.prototype;
+    VideoDecoder.prototype.decode = function (chunk) {
+      if (chunk.timestamp > 2_500_000) throw new DOMException("Broken", "EncodingError");
+      decode.call(this, chunk);
+    };
+  });
+  await open([video(project)]);
+  await expect.poll(async () => (await notes(project).allTextContents()).join("")).toBe("");
+  await page.keyboard.press("Space");
+  const problem = 'This part of "counter.mp4" cannot be played.';
+  await expect(notes(project)).toContainText(problem, { timeout: 10_000 });
+  await page.keyboard.press("Space");
+  await page.keyboard.press("Home");
+  await page.keyboard.press("Shift+ArrowRight");
+  await expect(notes(project)).toBeEmpty();
+});
+
+test("the picture zooms to the pointer, and fits again", async ({ project }) => {
+  const { page, open } = project;
+  await open([video(project)]);
+  const picture = page.getByTestId("picture");
+  const fit = (await picture.boundingBox())!;
+  await page.keyboard.press("z");
+  await expect.poll(async () => (await picture.boundingBox())!.width).toBe(1920);
+  await page.keyboard.press("z");
+  await expect.poll(async () => (await picture.boundingBox())!.width).toBeCloseTo(fit.width, 0);
+
+  const [x, y] = [fit.x + fit.width * 0.25, fit.y + fit.height * 0.25];
+  await page.mouse.move(x, y);
+  await page.keyboard.down("Control");
+  for (let i = 0; i < 8; i++) await page.mouse.wheel(0, -50);
+  await page.keyboard.up("Control");
+  await expect
+    .poll(async () => (await picture.boundingBox())!.width)
+    .toBeGreaterThan(fit.width * 4);
+  const large = (await picture.boundingBox())!;
+  expect((x - large.x) / large.width).toBeCloseTo(0.25, 1);
+  expect((y - large.y) / large.height).toBeCloseTo(0.25, 1);
+});
+
+test("a project with many files keeps only a few open", { tag: "@realtime" }, async ({
+  project,
+}) => {
+  const { page, assets, open } = project;
+  await page.addInitScript(() => {
+    const counts = { open: 0, most: 0 };
+    Object.assign(window, { decoders: counts });
+    window.VideoDecoder = class extends VideoDecoder {
+      constructor(init: VideoDecoderInit) {
+        super(init);
+        counts.most = Math.max(counts.most, ++counts.open);
+      }
+      override close() {
+        if (this.state !== "closed") counts.open--;
+        super.close();
+      }
+    };
+  });
+  // Forty files with names of their own, all with the same content.
+  await page.route(/\/api\/assets\/copy-\d+\/files\//, (route) =>
+    route.continue({
+      url: route
+        .request()
+        .url()
+        .replace(/copy-\d+/, assets.counter.id),
+    }),
+  );
+  const copies = Array.from({ length: 40 }, (_, i) => `copy-${i}`);
+  await open([
+    ...copies.map((id): OpInput => ({ type: "asset.add", asset: { ...assets.counter, id } })),
+    ...copies.map((assetId, i) =>
+      video(project, { id: `v${i}`, assetId, startMs: i * 500, durationMs: 500, inMs: i * 100 }),
+    ),
+  ]);
+  for (let i = 0; i < 40; i++) {
+    await page.keyboard.press("ArrowDown");
+    if (i % 8 === 0)
+      await expect.poll(async () => (await readNumber(page)).frame).toBe((i + 1) * 15);
+  }
+  await page.keyboard.press("Home");
+  await page.keyboard.press("Space");
+  await expect.poll(async () => (await readNumber(page)).frame).toBeGreaterThan(5);
+  const { seen } = await record(page, 5000);
+  for (const { frame, number } of seen) {
+    expect(number).toBe(Math.floor(frame / 15) * 3 + (frame % 15));
+  }
+  await page.keyboard.press("Space");
+  await page.waitForTimeout(500);
+  const decoders = await page.evaluate(
+    () => (window as unknown as { decoders: { open: number; most: number } }).decoders,
+  );
+  expect(decoders.open).toBe(0);
+  expect(decoders.most).toBeLessThanOrEqual(12);
+});
