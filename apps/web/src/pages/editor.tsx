@@ -259,7 +259,7 @@ const NarrowLayout = () => (
       <Region name="Timeline" className="h-72 shrink-0 bg-bg-1 max-sm:hidden">
         <Timeline />
       </Region>
-      <Region name="Side panel" className="flex-1 bg-bg-1 sm:h-96 sm:flex-none sm:shrink-0">
+      <Region name="Side panel" className="flex-1 bg-bg-1 sm:min-h-96 sm:shrink-0">
         <Dock chat={<ChatPanel />} />
       </Region>
     </main>

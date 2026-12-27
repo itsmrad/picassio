@@ -197,10 +197,10 @@ function Transport(props: { vertical: boolean; full: boolean }) {
     <div
       role="toolbar"
       aria-label="Playback"
-      className="@container grid h-10 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-2 bg-bg-1 px-3"
+      className="@container grid h-10 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-2 bg-bg-1 px-3 max-md:h-11 max-md:gap-0 max-md:pr-0"
     >
       <Clock />
-      <div className="flex items-center gap-1">
+      <div className="flex items-center gap-1 max-md:gap-0">
         <IconButton label="Previous cut" shortcut="up" onClick={() => jumpToCut(editor, -1)}>
           <SkipBack />
         </IconButton>
@@ -211,7 +211,7 @@ function Transport(props: { vertical: boolean; full: boolean }) {
           <SkipForward />
         </IconButton>
       </div>
-      <div className="flex items-center justify-end gap-1">
+      <div className="flex items-center justify-end gap-1 max-md:gap-0">
         <Menu
           side="top"
           align="end"
@@ -221,7 +221,12 @@ function Transport(props: { vertical: boolean; full: boolean }) {
             onSelect: () => setSpeed(s),
           }))}
         >
-          <Button look="quiet" size="sm" className="px-1.5!" aria-label={`Speed: ${speed}×`}>
+          <Button
+            look="quiet"
+            size="sm"
+            className="px-1.5! max-md:min-w-11"
+            aria-label={`Speed: ${speed}×`}
+          >
             {speed}×
           </Button>
         </Menu>
@@ -247,7 +252,7 @@ function Transport(props: { vertical: boolean; full: boolean }) {
             <Button
               look="quiet"
               size="sm"
-              className="px-1.5!"
+              className="px-1.5! max-md:min-w-11"
               aria-label={`Size of the picture: ${size}`}
             >
               {size}
