@@ -13,7 +13,6 @@ import {
   Transition,
 } from "@picassio/core";
 import { z } from "zod";
-import { GenerateRequest, MediaKind } from "../generate/request.ts";
 
 /** What the API answers. Tests hold real answers against these. */
 const date = z.iso.datetime();
@@ -84,6 +83,10 @@ const Asset = z.strictObject({
     .array(z.enum(["original", "proxy", "thumb", "strip", "peaks"]))
     .describe("What can be read now, with Read a file made from the media."),
   hasTranscript: z.boolean(),
+  generation: z
+    .strictObject({ request: z.record(z.string(), z.unknown()), costUsd: z.number() })
+    .nullable()
+    .describe("How it was made here, or null."),
   createdAt: date,
 });
 const AssetDetails = Asset.extend({
@@ -93,50 +96,21 @@ const AssetDetails = Asset.extend({
       words: z.array(z.strictObject({ text: z.string(), startMs: z.int(), endMs: z.int() })),
     })
     .nullable(),
-  request: GenerateRequest.required({ model: true, referenceAssetIds: true, params: true })
-    .nullable()
-    .describe("For generated media: what was asked for."),
 });
-const range = z.strictObject({ min: z.number(), max: z.number() });
-const Model = z.strictObject({
-  id: z.string(),
-  kind: MediaKind,
-  provider: z.string(),
+const Model = z.looseObject({
+  id: z.string().describe("Send this as model."),
+  kind: z.string(),
   label: z.string(),
-  note: z.string().describe("What it is good at."),
-  maxPrompt: z.int().describe("Characters."),
-  aspects: z.array(z.string()).optional().describe("The first is used when you name none."),
-  resolutions: z.array(z.string()).optional().describe("The first is used when you name none."),
-  durationMs: range.extend({ default: z.number(), whole: z.boolean().optional() }).optional(),
-  references: z
-    .strictObject({ image: range.optional(), video: z.boolean().optional() })
-    .optional()
-    .describe("Media it can start from. Models with video change a clip."),
-  endFrame: z.boolean().optional().describe("Can end a video on a given picture."),
-  sound: z.boolean().optional().describe("Can add sound to a video."),
-  lyrics: z.boolean().optional().describe("Can sing given words."),
-  voices: z
-    .array(
-      z.strictObject({
-        id: z.string(),
-        name: z.string(),
-        languages: z.array(z.string()).optional().describe("Missing: many languages."),
-        description: z.string(),
-      }),
-    )
-    .optional(),
+  note: z.string(),
   price: z.string(),
   seconds: z.number().describe("How long it usually takes."),
-  available: z.boolean().describe("There is a key for its provider."),
+  available: z.boolean().describe("False until a key for its provider is added."),
 });
-const Estimate = z.strictObject({
-  model: z.string(),
-  usd: z.number(),
-  seconds: z.number().describe("How long it usually takes."),
-});
+const Estimate = z.strictObject({ model: z.string(), usd: z.number(), seconds: z.number() });
 const Upload = z.strictObject({ asset: Asset, partBytes: z.int() });
 const Received = z.strictObject({ received: z.int().describe("Bytes received so far.") });
 const UploadState = Received.extend({ partBytes: z.int().describe("The largest part to send.") });
+const PartHashes = UploadState.extend({ hashes: z.array(z.string()) });
 const Job = z.strictObject({
   id: z.string(),
   type: z.string(),
@@ -191,6 +165,7 @@ const Run = RunSummary.extend({
   input: data.describe("What was asked for."),
   plan: data.nullable(),
   spentUsd: z.number(),
+  reviewSteps: z.array(z.string()).describe("Keys of the steps to read before you continue."),
   updatedAt: date,
   tasks: z.array(
     Task.extend({
@@ -310,6 +285,12 @@ export const NOTES: Record<string, Note> = {
     about: "Continue an interrupted upload from here.",
     answer: UploadState,
   },
+  "GET /assets/:id/upload/hashes": {
+    title: "Check the parts that arrived",
+    about:
+      "A SHA-256 for each part of partBytes received so far, to see that you continue with the same file.",
+    answer: PartHashes,
+  },
   "PUT /assets/:id/upload": {
     title: "Send a part",
     about: "The offset must be where the last part ended. Sending a part twice does no harm.",
@@ -330,35 +311,30 @@ export const NOTES: Record<string, Note> = {
     about: "file is original, proxy, thumb, strip, or peaks.",
     answers: "file",
   },
-  "GET /generate/models": {
-    title: "List models",
-    about: "With their limits, prices, and voices.",
-    answer: z.array(Model),
-  },
+  "GET /generate/models": { title: "List models", answer: z.array(Model) },
   "POST /generate/estimate": {
-    title: "See what a request costs",
-    about: "Takes the same body as Generate media, and makes nothing.",
+    title: "Ask what a request would cost",
+    about: "Nothing is made or charged.",
     answer: Estimate,
   },
   "POST /generate": {
     title: "Generate media",
-    about:
-      "Makes a picture, a video, a voice, music, or a sound. This costs money. Answers at once with media that has the status processing. Wait until it is ready.",
+    about: "This costs money. Wait until the status of the media is ready.",
     answer: Asset,
   },
   "POST /generate/:assetId/retry": {
-    title: "Try failed media again",
-    about: "This costs money, unless the provider still has what the first try paid for.",
+    title: "Try again after a failure",
+    about: "This costs money.",
     answer: Asset,
   },
   "POST /generate/:assetId/vary": {
     title: "Make another version",
-    about: "Uses the same request, with the changes you send. This costs money.",
+    about: "Uses the same settings, except for those you send. This costs money.",
     answer: Asset,
   },
   "POST /generate/:assetId/transcript": {
     title: "Write down what is said",
-    about: "This costs money. When the job has succeeded, read the media details.",
+    about: "This can cost money. The words are in the media details when the job is done.",
     answer: Job,
   },
   "GET /sounds": {

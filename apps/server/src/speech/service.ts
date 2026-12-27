@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import type { Ai } from "../ai/ai.ts";
 import { wasFree } from "../ai/http.ts";
 import type { ProviderId } from "../ai/providers.ts";
@@ -129,17 +129,20 @@ export class Speech {
   private async listen(job: Job, asset: Asset, sound: Recording, progress: JobContext["progress"]) {
     const { language, runId } = job.payload as unknown as TranscribeWork;
     const { ai, assets, spending } = this.deps;
-    const { ownerId } = job;
+    const { ownerId, id: jobId, workerId } = job;
     const { provider, listener } = await this.chooseListener(ownerId, language);
     const { key, paidBy } = await ai.keyFor(ownerId, provider);
     const seconds = sound.samples / sound.rate;
     const units = { seconds };
     const costUsd = (listener.usdPerMinute * seconds) / 60;
     const reservation = await spending.reserve(
-      { ownerId, projectId: asset.projectId, runId, purpose: "transcript", jobId: job.id },
+      { ownerId, projectId: asset.projectId, runId, purpose: "transcript", jobId, workerId },
       { provider, model: listener.model, paidBy, maxUsd: costUsd },
     );
-    await this.remember(job, true);
+    if (!(await this.remember(job, true))) {
+      await reservation.release();
+      throw new PermanentError("Another worker has taken over.");
+    }
     progress(0.3, "Listening");
     let transcript: Transcript;
     try {
@@ -159,13 +162,23 @@ export class Speech {
     return { assetId: asset.id, language: transcript.language, words: transcript.words.length };
   }
 
-  /** Written down before the sound leaves, so that a later try knows about it. */
-  private async remember(job: Job, sent: boolean) {
-    job.payload = { ...job.payload, sent };
-    await this.deps.database.db
+  /**
+   * Written down before the sound leaves, so that a later try knows about it. Says false, and writes
+   * nothing, when this run has lost the job to a later one.
+   */
+  private async remember(job: Job, sent: boolean): Promise<boolean> {
+    const held = and(
+      eq(jobTable.id, job.id),
+      eq(jobTable.workerId, job.workerId!),
+      eq(jobTable.status, "running"),
+    );
+    const rows = await this.deps.database.db
       .update(jobTable)
-      .set({ payload: job.payload })
-      .where(eq(jobTable.id, job.id));
+      .set({ payload: { ...job.payload, sent } })
+      .where(held)
+      .returning();
+    if (rows.length) job.payload = { ...job.payload, sent };
+    return rows.length > 0;
   }
 
   /** ElevenLabs, except for Indian languages, which Sarvam knows better. */

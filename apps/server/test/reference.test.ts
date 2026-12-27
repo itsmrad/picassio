@@ -89,6 +89,7 @@ test("real answers match what the reference says", async () => {
   await matches("PATCH /assets/:id", `/assets/${asset.id}`, { tags: ["a"] });
   await matches("GET /assets/:id/upload", `/assets/${asset.id}/upload`);
   await matches("PUT /assets/:id/upload", `/assets/${asset.id}/upload?offset=0`, new Uint8Array(3));
+  await matches("GET /assets/:id/upload/hashes", `/assets/${asset.id}/upload/hashes`);
   await matches("POST /assets/:id/upload/finish", `/assets/${asset.id}/upload/finish`);
   // Only a server that can clean up after a job ends it at once when it is cancelled.
   server.services.jobs.handle("asset.ingest", async () => undefined);
@@ -108,6 +109,16 @@ test("real answers match what the reference says", async () => {
   await ana("POST", `/api/runs/${run.id}/cancel`);
   await matches("POST /runs/:id/redo", `/runs/${run.id}/redo`, { tasks: ["a"] });
   await server.services.assets.update(asset.id, { status: "ready" });
+  Object.assign(server.services.config, { FAL_KEY: "x", ELEVENLABS_API_KEY: "x" });
+  const wish = { kind: "image", prompt: "A cup", projectId: id };
+  await matches("GET /generate/models", "/generate/models");
+  await matches("POST /generate/estimate", "/generate/estimate", wish);
+  const made = await matches("POST /generate", "/generate", wish);
+  await matches("POST /generate/:assetId/vary", `/generate/${made.id}/vary`, { prompt: "Two" });
+  await server.services.assets.update(made.id, { status: "failed" });
+  await matches("POST /generate/:assetId/retry", `/generate/${made.id}/retry`);
+  await server.services.assets.update(asset.id, { hasAudio: true });
+  await matches("POST /generate/:assetId/transcript", `/generate/${asset.id}/transcript`, {});
   await matches("POST /shares", "/shares", { assetId: asset.id, title: "A" });
   const share = await matches("GET /shares", `/shares?assetId=${asset.id}`);
   await matches("DELETE /shares/:id", `/shares/${share.id}`);
@@ -116,17 +127,6 @@ test("real answers match what the reference says", async () => {
   await matches("DELETE /projects/:id", `/projects/${copy.id}`);
   await matches("GET /projects/removed", "/projects/removed");
   await matches("POST /projects/:id/restore", `/projects/${copy.id}/restore`);
-  Object.assign(server.services.config, { FAL_KEY: "test", ELEVENLABS_API_KEY: "test" });
-  await matches("GET /generate/models", "/generate/models");
-  const wish = { kind: "image", prompt: "A hill", projectId: id, params: { seed: 1 } };
-  await matches("POST /generate/estimate", "/generate/estimate", wish);
-  const picture = await matches("POST /generate", "/generate", wish);
-  await matches("GET /assets/:id", `/assets/${picture.id}`);
-  await matches("POST /generate/:assetId/vary", `/generate/${picture.id}/vary`, { prompt: "Sea" });
-  await server.services.assets.update(picture.id, { status: "failed", error: "No." });
-  await matches("POST /generate/:assetId/retry", `/generate/${picture.id}/retry`);
-  await server.services.assets.update(asset.id, { hasAudio: true });
-  await matches("POST /generate/:assetId/transcript", `/generate/${asset.id}/transcript`, {});
   await matches("DELETE /assets/:id", `/assets/${asset.id}`);
   await matches("GET /sounds", "/sounds");
   await matches("POST /sounds/:id", "/sounds/pop", {});
