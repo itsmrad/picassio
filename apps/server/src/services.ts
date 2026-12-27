@@ -21,6 +21,7 @@ import { Speech } from "./speech/service.ts";
 import { Stock } from "./stock/service.ts";
 import { openStorage, type Storage } from "./storage.ts";
 import { Runs } from "./studio/runs.ts";
+import { Styles } from "./style/service.ts";
 import { Webhooks } from "./webhooks/service.ts";
 
 /** Everything the routes and job handlers share. Built once per process. */
@@ -46,6 +47,7 @@ export interface Services {
   stock: Stock;
   chats: Chats;
   runs: Runs;
+  styles: Styles;
 }
 
 export async function createServices(
@@ -97,6 +99,9 @@ export async function createServices(
   });
   const stock = new Stock({ ai, assets, config, jobs });
   const runs = new Runs({ database, events, jobs, spending, log });
+  const styles = new Styles({ config, database, events, jobs, assets, storage, ffmpeg, ai, log });
+  // Styles belong to a person, not to a project, so a key for one project cannot name them.
+  for (const kind of ["sty", "exm"]) access.kinds.set(kind, async () => []);
   const webhooks = new Webhooks(database, events, log, jobs, runs, config);
   const parts = {
     config,
@@ -119,6 +124,7 @@ export async function createServices(
     speech,
     stock,
     runs,
+    styles,
   };
   const services: Services = { ...parts, chats: new Chats(parts) };
   jobs.handle(TURN_JOB, (context) => runTurn(services, context));

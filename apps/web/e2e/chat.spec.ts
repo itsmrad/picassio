@@ -1,0 +1,280 @@
+import { expect, type Page, test } from "@playwright/test";
+
+let projectId: string;
+test.beforeEach(async ({ page, baseURL }) => {
+  const headers = { origin: baseURL! };
+  await page.request.post("/api/auth/sign-up/email", {
+    headers,
+    data: {
+      name: "Ana",
+      email: `ana-${crypto.randomUUID()}@example.com`,
+      password: "correct horse battery",
+    },
+  });
+  projectId = (await (await page.request.post("/test/project", { headers })).json()).id;
+  await page.goto(`/project/${projectId}`);
+});
+
+const message = (page: Page) => page.getByRole("textbox", { name: "Message" });
+const say = async (page: Page, text: string) => {
+  await message(page).fill(text);
+  await message(page).press("Enter");
+};
+const turn = (page: Page, status: string) => page.locator(`article[data-status=${status}]`);
+/** How long the saved video is, in seconds. */
+const seconds = async (page: Page) => {
+  const { doc } = await (await page.request.get(`/api/projects/${projectId}`)).json();
+  const clips = doc.tracks.flatMap((t: { clips: object[] }) => t.clips);
+  return (
+    Math.max(
+      ...clips.map((c: { startMs: number; durationMs: number }) => c.startMs + c.durationMs),
+    ) / 1000
+  );
+};
+
+test("a request edits the project, and one click undoes the whole turn", async ({ page }) => {
+  await say(page, "Please polish the opening");
+  const done = turn(page, "done");
+  await expect(done.getByText("The opening is tighter")).toBeVisible();
+  await expect(done.getByRole("heading", { name: "3 changes" })).toBeVisible();
+  expect(await seconds(page)).toBe(23.5);
+
+  await done.getByRole("button", { name: "Undo this turn" }).click();
+  await expect(done.getByRole("heading", { name: "3 changes, undone" })).toBeVisible();
+  expect(await seconds(page)).toBe(24);
+});
+
+test("a reload in the middle of an answer picks it up where it is", async ({ page }) => {
+  await say(page, "Explain it slowly");
+  await expect(turn(page, "running").getByText("One moment.")).toBeVisible();
+  await page.reload();
+  const running = turn(page, "running");
+  await expect(running.getByText("One moment.")).toBeVisible();
+  const length = async () => (await running.innerText()).length;
+  const before = await length();
+  await expect.poll(length).toBeGreaterThan(before + 20);
+  await expect(running.getByText("Explain it slowly")).toHaveCount(1);
+});
+
+test("stop ends the answer, and what waited is sent when asked", async ({ page }) => {
+  await say(page, "Explain it slowly");
+  await expect(turn(page, "running")).toBeVisible();
+  await say(page, "Remove the first two seconds");
+  await expect(page.getByRole("region", { name: "Next" })).toContainText("first two seconds");
+  await page.getByRole("button", { name: "Stop" }).click();
+  await expect(turn(page, "stopped").getByText("Stopped.")).toBeVisible();
+  expect(await seconds(page)).toBe(24);
+
+  await page.getByRole("button", { name: "Send now" }).click();
+  await expect(turn(page, "done").getByText("The video now starts at")).toBeVisible();
+  expect(await seconds(page)).toBe(22);
+});
+
+test("a suggestion changes nothing until it is applied", async ({ page }) => {
+  await page.getByRole("button", { name: /^How to work/ }).click();
+  await page.getByRole("menuitemradio", { name: /Suggest/ }).click();
+  await page.getByRole("button", { name: /^Attach/ }).click();
+  await page.getByRole("button", { name: "Intro.mp4", exact: true }).click();
+  await say(page, "Remove the first two seconds");
+  await expect(page.getByRole("heading", { name: "1 change suggested" })).toBeVisible();
+  await expect(page.getByRole("article").getByText("Intro.mp4")).toBeVisible();
+  expect(await seconds(page)).toBe(24);
+  await page.getByRole("button", { name: "Apply" }).click();
+  await expect(page.getByRole("button", { name: "Undo this turn" })).toBeVisible();
+  expect(await seconds(page)).toBe(22);
+});
+
+test("a message sent again undoes what it did first", async ({ page }) => {
+  await say(page, "Remove the first two seconds");
+  await expect(page.getByRole("button", { name: "Undo this turn" })).toBeVisible();
+  await page.getByRole("button", { name: "Edit and send again" }).click();
+  await page.getByRole("textbox", { name: "Edit your message" }).fill("Please polish the opening");
+  await page.getByRole("button", { name: "Send again" }).click();
+  await expect(page.getByText("The opening is tighter")).toBeVisible();
+  expect(await seconds(page)).toBe(23.5);
+});
+
+test("a refused key says so, with the way to Settings next to it", async ({ page }) => {
+  await say(page, "Use the broken key");
+  const failed = turn(page, "failed");
+  await expect(failed.getByText("did not accept the key")).toBeVisible();
+  await expect(failed.getByRole("button", { name: "Open Settings" })).toBeVisible();
+  await expect(failed.getByRole("button", { name: "Try again" })).toBeVisible();
+});
+
+const SEND = "**/api/chats/*/messages";
+const refuse = {
+  status: 402,
+  json: { error: { code: "limit", message: "Your limit is used up." } },
+};
+const asked = async (page: Page) => {
+  const [chat] = await (await page.request.get(`/api/chats?projectId=${projectId}`)).json();
+  const { messages } = await (await page.request.get(`/api/chats/${chat.id}`)).json();
+  return messages
+    .filter((m: { role: string }) => m.role === "user")
+    .map((m: { parts: { text: string }[] }) => m.parts[0]!.text);
+};
+
+test("two tabs keep each other's waiting messages, and send each once", async ({
+  page,
+  context,
+}) => {
+  await say(page, "Answer briefly");
+  await expect(turn(page, "running")).toBeVisible();
+  const other = await context.newPage();
+  await other.goto(`/project/${projectId}`);
+  await expect(turn(other, "running")).toBeVisible();
+  await say(page, "This is from the first tab");
+  await say(other, "This is from the second tab");
+  for (const tab of [page, other]) await expect(turn(tab, "done")).toHaveCount(3);
+  await expect(page.getByRole("region", { name: "Next" })).toHaveCount(0);
+  expect(await asked(page)).toEqual([
+    "Answer briefly",
+    "This is from the first tab",
+    "This is from the second tab",
+  ]);
+});
+
+test("a message is sent once when the reply to it is lost", async ({ page }) => {
+  await say(page, "Answer briefly");
+  await expect(turn(page, "done")).toHaveCount(1);
+  let lost = 0;
+  await page.route(SEND, async (route) => {
+    await route.fetch();
+    lost++;
+    await route.abort();
+  });
+  await say(page, "Remove the first two seconds");
+  // The chat shows it, so it is no longer in the box.
+  await expect(turn(page, "done")).toHaveCount(2);
+  await expect(message(page)).toHaveValue("");
+  expect(lost).toBe(1);
+  await page.unroute(SEND);
+  await message(page).press("Enter");
+  expect(await asked(page)).toEqual(["Answer briefly", "Remove the first two seconds"]);
+  expect(await seconds(page)).toBe(22);
+});
+
+/** The server gets what is sent, and the page hears nothing back. */
+const cutOff = async (page: Page) => {
+  await page.route("**/api/events*", (route) => route.abort());
+  await page.reload();
+  await expect(turn(page, "done")).toHaveCount(1);
+  await page.route(SEND, async (route) => {
+    await route.fetch();
+    await route.abort();
+  });
+};
+
+test("after a cut connection and a reload, the same words are not sent twice", async ({ page }) => {
+  await say(page, "Answer briefly");
+  await expect(turn(page, "done")).toHaveCount(1);
+  await cutOff(page);
+  await say(page, "Remove the first two seconds");
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(message(page)).toHaveValue("Remove the first two seconds");
+  await page.unrouteAll();
+  await page.reload();
+  await expect(turn(page, "done")).toHaveCount(2);
+  await expect(message(page)).toHaveValue("");
+  await message(page).press("Enter");
+  expect(await asked(page)).toEqual(["Answer briefly", "Remove the first two seconds"]);
+});
+
+test("sending again closes its box when the message turns out to be sent", async ({ page }) => {
+  await say(page, "Answer briefly");
+  await expect(turn(page, "done")).toHaveCount(1);
+  await cutOff(page);
+  await page.getByRole("button", { name: "Edit and send again" }).click();
+  const field = page.getByRole("textbox", { name: "Edit your message" });
+  await field.fill("Remove the first two seconds");
+  await page.getByRole("button", { name: "Send again" }).click();
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(field).toHaveValue("Remove the first two seconds");
+  // The page tries the connection again by itself.
+  await page.unrouteAll();
+  await expect(turn(page, "done")).toHaveCount(2);
+  await expect(field).toHaveCount(0);
+  expect(await asked(page)).toEqual(["Answer briefly", "Remove the first two seconds"]);
+});
+
+test("a refused first message stays in the box, also after a reload", async ({ page }) => {
+  await page.route(SEND, (route) => route.fulfill(refuse));
+  await say(page, "Please polish the opening");
+  await expect(page.getByRole("alert")).toContainText("Your limit is used up.");
+  await expect(message(page)).toHaveValue("Please polish the opening");
+  await page.reload();
+  await expect(message(page)).toHaveValue("Please polish the opening");
+});
+
+test("words written while a message is on its way are kept", async ({ page }) => {
+  await page.route(SEND, async (route) => {
+    await new Promise((done) => setTimeout(done, 700));
+    await route.continue();
+  });
+  await say(page, "Answer briefly");
+  await message(page).pressSequentially(" and louder");
+  await expect(turn(page, "done")).toHaveCount(1);
+  await expect(message(page)).toHaveValue("and louder");
+});
+
+test("sending again stops when the edits cannot be undone or the message is refused", async ({
+  page,
+}) => {
+  await say(page, "Remove the first two seconds");
+  await expect(page.getByRole("button", { name: "Undo this turn" })).toBeVisible();
+  const field = page.getByRole("textbox", { name: "Edit your message" });
+  const again = page.getByRole("button", { name: "Send again" });
+  await page.getByRole("button", { name: "Edit and send again" }).click();
+  await field.fill("Please polish the opening");
+
+  const undo = `**/api/projects/${projectId}/undo`;
+  const inTheWay = { code: "undo_blocked", message: "Later edits are in the way." };
+  await page.route(undo, (route) => route.fulfill({ status: 409, json: { error: inTheWay } }));
+  await again.click();
+  const why = "Later edits are in the way. Undo those first.";
+  await expect(page.getByText(why, { exact: true })).toBeVisible();
+  await expect(field).toHaveValue("Please polish the opening");
+  expect(await asked(page)).toHaveLength(1);
+  await page.unroute(undo);
+
+  await page.route(SEND, (route) => route.fulfill(refuse));
+  await again.click();
+  await expect(page.getByRole("alert")).toContainText("Your limit is used up.");
+  await expect(field).toHaveValue("Please polish the opening");
+  await page.unroute(SEND);
+
+  await again.click();
+  await expect(page.getByText("The opening is tighter")).toBeVisible();
+  await expect(field).toHaveCount(0);
+  expect(await seconds(page)).toBe(23.5);
+});
+
+test("Ctrl+. stops the answer from the message box", async ({ page }) => {
+  await say(page, "Explain it slowly");
+  await expect(turn(page, "running")).toBeVisible();
+  await message(page).press("ControlOrMeta+.");
+  await expect(turn(page, "stopped")).toBeVisible();
+});
+
+test("a chat is deleted only after a question", async ({ page }) => {
+  await say(page, "Answer briefly");
+  await expect(turn(page, "done")).toHaveCount(1);
+  const remove = async () => {
+    await page.getByRole("button", { name: "Past chats" }).click();
+    await page.getByRole("menuitem", { name: "Delete this chat" }).click();
+  };
+  await remove();
+  await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+  await expect(turn(page, "done")).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Past chats" })).toBeFocused();
+  await remove();
+  await page.getByRole("button", { name: "Delete chat" }).click();
+  await expect(turn(page, "done")).toHaveCount(0);
+});
+
+test("after undo the focus is on what says the result", async ({ page }) => {
+  await say(page, "Remove the first two seconds");
+  await page.getByRole("button", { name: "Undo this turn" }).press("Enter");
+  await expect(page.getByRole("heading", { name: "1 change, undone" })).toBeFocused();
+});

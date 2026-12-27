@@ -156,17 +156,19 @@ export class Speech {
       const { language, words } = transcript;
       return { assetId: asset.id, language, words: words.length };
     };
-    if (!provider) {
+    if (provider === null) {
       if (!this.local) throw new AppError(422, "no_key", "Add a key for ElevenLabs in Settings.");
       const say = (message: string) => progress(0.3, message);
       // Free, so there is nothing to set aside or to count.
       return done(await this.local.listen("", sound, { signal, say }));
     }
-    const listener = LISTENERS[provider]!;
+    const changed = () =>
+      new AppError(409, "key_changed", "The key for transcripts changed. Start it again.");
+    const listener = LISTENERS[provider];
+    // A job from before the provider was written down with it.
+    if (!listener) throw changed();
     const { key, paidBy } = await ai.keyFor(ownerId, provider);
-    if (paidBy !== work.paidBy) {
-      throw new AppError(409, "key_changed", "The key for transcripts changed. Start it again.");
-    }
+    if (paidBy !== work.paidBy) throw changed();
     const seconds = sound.samples / sound.rate;
     const units = { seconds };
     const costUsd = (listener.usdPerMinute * seconds) / 60;

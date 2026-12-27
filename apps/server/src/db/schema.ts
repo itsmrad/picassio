@@ -15,6 +15,8 @@ import {
   uniqueIndex,
 } from "drizzle-orm/pg-core";
 import type { Scope } from "../access/service.ts";
+import type { Analysis } from "../style/analyse.ts";
+import type { Measures, StyleValues } from "../style/fields.ts";
 import type { WebhookEvent } from "../webhooks/service.ts";
 
 const time = (name: string) => timestamp(name, { withTimezone: true });
@@ -204,7 +206,8 @@ export const webhooks = pgTable(
 // Media ---------------------------------------------------------------------------------------
 
 export type AssetStatus = "uploading" | "processing" | "ready" | "failed";
-export type AssetSource = "upload" | "generated" | "stock" | "export";
+/** `reference`: a video to learn a style from. It never appears in the library or in a project. */
+export type AssetSource = "upload" | "generated" | "stock" | "export" | "reference";
 /** Files derived from the original. Values are storage keys. */
 export interface AssetFiles {
   original?: string;
@@ -255,6 +258,55 @@ export const assets = pgTable(
   (t) => [
     index("assets_owner").on(t.ownerId, t.createdAt),
     index("assets_project").on(t.projectId, t.createdAt),
+  ],
+);
+
+// Styles --------------------------------------------------------------------------------------
+
+export const styles = pgTable(
+  "styles",
+  {
+    id: text("id").primaryKey(),
+    ownerId,
+    name: text("name").notNull(),
+    /** Combined from the examples. Made again whenever they change. */
+    measured: jsonb("measured").$type<Measures>().notNull().default({}),
+    /** Set or locked by the user. These always win over `measured`. */
+    chosen: jsonb("chosen").$type<StyleValues>().notNull().default({}),
+    createdAt,
+    updatedAt,
+  },
+  (t) => [index("styles_owner").on(t.ownerId, t.updatedAt)],
+);
+
+export type ExampleStatus = "waiting" | "analysing" | "ready" | "failed";
+
+/** A video a style was learned from. The video itself is deleted unless the user keeps it. */
+export const styleExamples = pgTable(
+  "style_examples",
+  {
+    id: text("id").primaryKey(),
+    ownerId,
+    styleId: text("style_id")
+      .notNull()
+      .references(() => styles.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    sourceUrl: text("source_url"),
+    /** The uploaded file, until it is deleted. */
+    assetId: text("asset_id").references(() => assets.id, { onDelete: "set null" }),
+    keep: boolean("keep").notNull(),
+    status: text("status").$type<ExampleStatus>().notNull(),
+    error: text("error"),
+    jobId: text("job_id"),
+    /** SHA-256 of the file, so the same video is measured only once. */
+    fileHash: text("file_hash"),
+    analysis: jsonb("analysis").$type<Analysis>(),
+    createdAt,
+  },
+  (t) => [
+    index("style_examples_style").on(t.styleId, t.createdAt),
+    index("style_examples_file").on(t.ownerId, t.fileHash),
+    index("style_examples_asset").on(t.assetId),
   ],
 );
 
