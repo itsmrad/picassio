@@ -1,7 +1,9 @@
 import { newId } from "@picassio/core";
-import { and, eq, or, type SQL, sql } from "drizzle-orm";
+import { and, eq, gte, type SQL, sql } from "drizzle-orm";
+import { currentKeyId } from "../access/current.ts";
+import { startOfMonth } from "../access/service.ts";
 import type { Database, Tx } from "../db/client.ts";
-import { usage } from "../db/schema.ts";
+import { apiKeys, usage } from "../db/schema.ts";
 import { AppError } from "../errors.ts";
 
 /** Who a call is for, and what it may cost. Passed to everything that spends money. */
@@ -22,8 +24,6 @@ export interface Reservation {
 }
 
 const LOCK = 727002;
-/** Longer than any call takes. A crash leaves money set aside that no one will settle. */
-const RESERVATION_HOURS = 2;
 
 export class Spending {
   private readonly database: Database;
@@ -42,6 +42,7 @@ export class Spending {
     const id = newId("tsk");
     const started = Date.now();
     const { db } = this.database;
+    const keyId = currentKeyId();
     await db.transaction(async (tx) => {
       // One at a time, or two calls could each see room for only one of them.
       await tx.execute(sql`select pg_advisory_xact_lock(${LOCK})`);
@@ -58,6 +59,7 @@ export class Spending {
           );
         }
       }
+      if (keyId) await checkKey(tx, keyId, call.maxUsd);
       if (context.runId && context.runLimitUsd !== undefined) {
         const spent = await total(tx, eq(usage.runId, context.runId));
         if (spent + call.maxUsd > context.runLimitUsd) {
@@ -73,6 +75,7 @@ export class Spending {
         ownerId: context.ownerId,
         projectId: context.projectId ?? null,
         runId: context.runId,
+        keyId,
         purpose: context.purpose,
         provider: call.provider,
         model: call.model,
@@ -99,19 +102,33 @@ export class Spending {
   }
 }
 
-/** Spent, or set aside for a call that may still be running. */
+/** Checked here too, so that no route or job can spend for a key that may not. */
+async function checkKey(tx: Tx, keyId: string, maxUsd: number) {
+  const [key] = await tx.select().from(apiKeys).where(eq(apiKeys.id, keyId));
+  if (!key || key.revokedAt) {
+    throw new AppError(403, "invalid_key", "The API key behind this work was revoked.");
+  }
+  if (key.expiresAt && key.expiresAt <= new Date()) {
+    throw new AppError(403, "expired_key", "The API key behind this work has expired.");
+  }
+  if (!key.scopes.includes("generate")) {
+    throw new AppError(403, "missing_scope", 'This API key needs the "generate" scope.');
+  }
+  if (key.monthlyLimitUsd === null) return;
+  const spent = await total(tx, and(eq(usage.keyId, keyId), gte(usage.createdAt, startOfMonth())));
+  if (spent + maxUsd > key.monthlyLimitUsd) {
+    throw new AppError(
+      402,
+      "key_limit",
+      `This API key has reached its limit of $${key.monthlyLimitUsd.toFixed(2)} a month.`,
+    );
+  }
+}
+
 async function total(db: Database["db"] | Tx, where: SQL | undefined): Promise<number> {
   const [row] = await db
     .select({ sum: sql<number>`coalesce(sum(${usage.costUsd}), 0)`.mapWith(Number) })
     .from(usage)
-    .where(
-      and(
-        where,
-        or(
-          eq(usage.status, "spent"),
-          sql`${usage.createdAt} > now() - ${RESERVATION_HOURS} * interval '1 hour'`,
-        ),
-      ),
-    );
+    .where(where);
   return row!.sum;
 }
