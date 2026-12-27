@@ -79,10 +79,11 @@ export function drawBlock(
     if (!look.box) return;
     ctx.fillStyle = look.box;
     ctx.beginPath();
-    const height = Math.min(layout.lineHeight, size * 1.25);
+    const height = Math.min(layout.lineHeight, size * (layout.tall ? 1.5 : 1.25));
     ctx.roundRect(
       word.x - size * 0.16,
-      word.top + (layout.lineHeight - height) / 2,
+      // Tall scripts hang lower than they rise.
+      word.top + (layout.lineHeight - height) / 2 + (layout.tall ? size * 0.08 : 0),
       word.width + size * 0.32,
       height,
       size * 0.18,

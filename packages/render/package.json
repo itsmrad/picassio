@@ -10,5 +10,9 @@
   "dependencies": {
     "@napi-rs/canvas": "^1.2.1",
     "@picassio/core": "workspace:*"
+  },
+  "devDependencies": {
+    "playwright": "1.66.0",
+    "vite": "8.4.6"
   }
 }

@@ -24,6 +24,8 @@ export interface Layout {
   font: string;
   letterSpacing: string;
   rtl: boolean;
+  /** Letters reach far above and below the line. */
+  tall: boolean;
 }
 
 type Token = { text: string; width: number; spaceBefore: boolean };
@@ -33,6 +35,9 @@ const JOINED = /[\p{Script=Arabic}\p{Script=Devanagari}\p{Script=Bengali}\p{Scri
 /** Scripts written without spaces between words. */
 const UNSPACED =
   /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+/** Scripts with marks far above and below the line. */
+const TALL =
+  /[\p{Script=Devanagari}\p{Script=Tamil}\p{Script=Telugu}\p{Script=Kannada}\p{Script=Malayalam}\p{Script=Bengali}\p{Script=Gujarati}\p{Script=Gurmukhi}\p{Script=Oriya}\p{Script=Thai}\p{Script=Arabic}]/u;
 const RTL = /[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Script=Thaana}]/u;
 const FIRST_LETTER = /\p{L}/u;
 
@@ -69,14 +74,16 @@ export function layoutWords(
   words: readonly string[],
   style: TextStyle,
   canvas: CanvasSize,
+  /** Added to every space, as a multiple of the font size. */
+  gap = 0,
 ): Layout {
-  const key = `w ${canvas.width} ${canvas.height} ${JSON.stringify(style)} ${words.join("\n")}`;
+  const key = `w ${gap} ${canvas.width} ${canvas.height} ${JSON.stringify(style)} ${words.join("\n")}`;
   return layouts(key, () => {
     const spaced = words.map((text, i) => ({
       text,
       spaceBefore: i > 0 && !(UNSPACED.test(text) && UNSPACED.test(words[i - 1]!)),
     }));
-    return place(ctx, [spaced], style, canvas);
+    return place(ctx, [spaced], style, canvas, gap);
   });
 }
 
@@ -97,6 +104,7 @@ function place(
   paragraphs: Array<Array<{ text: string; spaceBefore: boolean }>>,
   style: TextStyle,
   canvas: CanvasSize,
+  gap = 0,
 ): Layout {
   const shown = paragraphs.map((words) =>
     words.map((w) => (style.uppercase ? { ...w, text: w.text.toUpperCase() } : w)),
@@ -123,7 +131,7 @@ function place(
     size *= Math.max(0.5, (maxWidth / widest) * 0.995);
     setSize(size);
   }
-  const space = measure(" ");
+  const space = measure(" ") + gap * size;
   const capHeight = ctx.measureText("H").actualBoundingBoxAscent;
 
   const lines: Array<{ tokens: Token[]; rtl: boolean }> = [];
@@ -135,15 +143,18 @@ function place(
     });
     for (const line of balancedLines(tokens, maxWidth, space)) lines.push({ tokens: line, rtl });
   }
+  const tall = TALL.test(joined);
+  const lineHeight = size * style.lineHeight * (tall ? 1.25 : 1);
   const layout: Layout = {
     words: [],
     width: Math.max(0, ...lines.map((l) => lineWidth(l.tokens, space))),
-    height: lines.length * size * style.lineHeight,
-    lineHeight: size * style.lineHeight,
+    height: lines.length * lineHeight,
+    lineHeight,
     size,
     font: ctx.font,
     letterSpacing: ctx.letterSpacing,
     rtl: isRtl(joined),
+    tall,
   };
   lines.forEach(({ tokens, rtl }, row) => {
     const top = row * layout.lineHeight - layout.height / 2;

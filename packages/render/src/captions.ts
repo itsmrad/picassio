@@ -26,6 +26,8 @@ export function drawCaption(
     words.map((w) => w.text),
     style.text,
     canvas,
+    // Leave room for the box, or for the word growing.
+    style.highlight === "box" || style.highlight === "pop" ? 0.18 : 0,
   );
   // A word that had to be broken over lines has more pieces than there are spoken words.
   const spoken = layout.words.length === words.length ? words : null;
@@ -88,9 +90,12 @@ function lookOf(
       return {
         box: lit,
         scale: mix(0.92, 1, ease("back", arrival)),
-        ...(readable(style.text.color, lit)
-          ? { outline: false }
-          : { outline: false, color: luminance(lit) > 0.35 ? "#000000" : "#ffffff" }),
+        outline: false,
+        color: readable(style.text.color, lit)
+          ? style.text.color
+          : luminance(lit) > 0.35
+            ? "#000000"
+            : "#ffffff",
       };
     case "karaoke":
       if (word.emphasis || !started) return base;
