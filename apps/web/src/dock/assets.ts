@@ -40,6 +40,15 @@ export function applyAsset(queries: QueryClient, asset: Asset) {
   }
 }
 
+/**
+ * Shows work that was just started. Its events can come before this answer and say more, such as
+ * that it failed, so what is known already stays.
+ */
+export function applyStarted(queries: QueryClient, asset: Asset) {
+  const lists = queries.getQueriesData<Asset[]>({ queryKey: ["assets"] });
+  if (!lists.some(([, list]) => list?.some((a) => a.id === asset.id))) applyAsset(queries, asset);
+}
+
 export const applyAssetEvent = (queries: QueryClient, event: ServerEvent) =>
   applyAsset(queries, event as unknown as Asset);
 

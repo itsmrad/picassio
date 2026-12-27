@@ -40,7 +40,13 @@ differs, the content is read again. So nothing may write to `projects.doc` witho
 `drawFrame(ctx, doc, timeMs, media)` in `packages/render` is the only code that draws a project.
 The browser calls it for the preview and the worker calls it for the export, so both show the same
 picture. It must depend only on its arguments: no clock, no random numbers, no network.
-`clipGain(doc, clip, timeMs)` does the same for sound.
+For sound, both take the volume of a clip from `clipGain`. What is heard is decided twice, by the
+same rules: `soundRuns(doc)` for the preview, and `apps/server/src/media/mix.ts` for the export.
+
+`Player` in `apps/web/src/preview` draws the preview. While it plays, the clock of the sound card
+decides the time and the picture follows; while it stands still, it draws exactly the frame asked for.
+It reads the small `proxy` files, keeps a few open, and closes the rest. `currentFrame()` gives the
+picture at the playhead as a PNG.
 
 ## Sound library
 
@@ -92,6 +98,20 @@ An export is a job that works on the project as it was when asked. Pictures are 
 up to 20 seconds, in parallel threads, with `drawFrame`. Sound is mixed once for the whole length. The
 parts are then joined without encoding them again. Finished parts stay on disk, so a second try goes on
 from them. The result is an asset with the source `export`.
+
+## Styles
+
+`apps/server/src/style` learns how a video is edited. `fields.ts` is the one table of everything a
+style is made of. The analyser (`analyse.ts`, `measure/`) fills in those fields with plain code, and
+each value has a confidence and the moments that show it. One vision-model call per video adds what
+code cannot see. `combine.ts` makes one style out of several examples. What the user sets always wins
+over what was measured.
+
+An example is an upload marked `reference`, or a YouTube or Instagram link. References never appear in
+the library, and are deleted once measured unless the user keeps them. Links are fetched by yt-dlp, a
+separate program (`YTDLP_PATH`), whose only way out is a proxy that connects to those two sites on
+public addresses. Both sites refuse many data centres; an upload always works. `gate.ts` decides
+whether an example may be learned from.
 
 ## Events
 
