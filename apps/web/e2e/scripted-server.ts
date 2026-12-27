@@ -11,9 +11,11 @@ import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { AssetRef, Op } from "@picassio/core";
 import { createApp } from "@picassio/server/app";
+import { Hono } from "hono";
 import { Assets } from "../../server/src/assets/service.ts";
 import { loadConfig } from "../../server/src/env.ts";
 import { createServices } from "../../server/src/services.ts";
+import { scriptedStudio } from "../../server/test/scripted-studio.ts";
 import { scriptModel } from "./script-model.ts";
 
 const port = Number(process.env.PORT);
@@ -35,6 +37,7 @@ if (!liveKey) scriptModel();
 await services.jobs.start(2);
 
 const app = createApp(services);
+const studio = scriptedStudio(services);
 /** Two talking clips, as if they were uploaded and transcribed. */
 app.post("/test/project", async (c) => {
   const session = await services.auth.api.getSession({ headers: c.req.raw.headers });
@@ -87,7 +90,9 @@ app.post("/test/project", async (c) => {
 const dist = fileURLToPath(new URL("../dist", import.meta.url));
 app.use("/*", serveStatic({ root: dist }));
 app.get("/*", serveStatic({ root: dist, path: "index.html" }));
-const server = serve({ fetch: app.fetch, port }, () => console.log(`listening on ${port}`));
+/** The studio's routes first. What it does not know goes to the real server. */
+const whole = new Hono().route("/api/runs", studio).all("/*", (c) => app.fetch(c.req.raw));
+const server = serve({ fetch: whole.fetch, port }, () => console.log(`listening on ${port}`));
 
 process.on("SIGTERM", async () => {
   server.close();

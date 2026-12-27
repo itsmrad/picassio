@@ -4,7 +4,8 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./app": "./src/app.ts"
+    "./app": "./src/app.ts",
+    "./plan": "./src/studio/plan.ts"
   },
   "scripts": {
     "dev": "tsx watch --clear-screen=false --env-file-if-exists=../../.env.local src/main.ts",
