@@ -3,9 +3,10 @@ import { texture, veil } from "./art.ts";
 import { beatsFromCues, MIN_GAP_MS, type SpokenWord } from "./cues.ts";
 import { hash } from "./ease.ts";
 import { ICON_NAMES } from "./icons.ts";
-import { judge, measuringCanvas, type Sample } from "./lint.ts";
+import { emptyUntil, judge, measuringCanvas, type Sample } from "./lint.ts";
 import { EXIT_MS, type Picture, type Speech, Stage, type TextRecord } from "./stage.ts";
 import { cut, type GraphicTemplate } from "./template.ts";
+import { bars } from "./templates/bars.ts";
 import { causes } from "./templates/causes.ts";
 import { chapter } from "./templates/chapter.ts";
 import { compare } from "./templates/compare.ts";
@@ -13,11 +14,15 @@ import { end } from "./templates/end.ts";
 import { hook } from "./templates/hook.ts";
 import { list } from "./templates/list.ts";
 import { lowerThird } from "./templates/lower-third.ts";
+import { map } from "./templates/map.ts";
 import { number } from "./templates/number.ts";
 import { process } from "./templates/process.ts";
 import { quote } from "./templates/quote.ts";
+import { rank } from "./templates/rank.ts";
+import { share } from "./templates/share.ts";
 import { timeline } from "./templates/timeline.ts";
 import { title } from "./templates/title.ts";
+import { trend } from "./templates/trend.ts";
 import { type Ground, paletteFor, resolveTheme, THEMES, Theme, type ThemeRef } from "./theme.ts";
 
 export { beatsFromCues, type SpokenWord } from "./cues.ts";
@@ -32,6 +37,11 @@ export const TEMPLATES: Record<string, GraphicTemplate> = Object.fromEntries(
     title,
     chapter,
     number,
+    bars,
+    trend,
+    share,
+    rank,
+    map,
     list,
     process,
     causes,
@@ -312,6 +322,13 @@ export function lintGraphic(
     if (stage) safe = stage.safe;
     samples.push({ atMs, records });
   }
+  const opening = { atMs: Math.min(1000, durationMs / 2), records: [] as TextRecord[] };
+  drawInto(ctx, spec, { ...size, localMs: opening.atMs, durationMs }, opening.records);
+  const late = emptyUntil(opening, samples, template.items?.(spec.content) ?? []);
+  if (late)
+    problems.push(
+      `beats: the frame is mostly empty until about ${(late / 1000).toFixed(1)} s. The first item must be there within a second`,
+    );
   return [...problems, ...judge(samples, spec.content, { ...size, durationMs, safe })];
 }
 
@@ -356,7 +373,7 @@ function shorthand(schema: JsonSchema): string {
   if (schema.anyOf) return schema.anyOf.map(shorthand).join(" or ") + note;
   if (schema.type === "object") {
     const fields = Object.entries(schema.properties ?? {}).map(([name, field]) =>
-      name === "cue" || name === "icon"
+      ["cue", "icon", "country"].includes(name)
         ? `${name}?`
         : `${name}${schema.required?.includes(name) ? "" : "?"}: ${shorthand(field)}`,
     );

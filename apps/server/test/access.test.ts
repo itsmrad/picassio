@@ -1,3 +1,4 @@
+import { SOUNDS } from "@picassio/core";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { actAs, currentKeyId } from "../src/access/current.ts";
 import { scopeNeeded } from "../src/access/scope.ts";
@@ -216,6 +217,9 @@ test("a key for one project cannot reach another through any route", async () =>
     } else if (name === "GET /api/generate/models") {
       // The same list for everybody.
       expect(answer.status).toBe(200);
+    } else if (name === "GET /api/sounds") {
+      // The same list for everyone. It holds nothing of any project.
+      expect(answer.body).toEqual(SOUNDS);
     } else expect([name, [403, 404].includes(answer.status)]).toEqual([name, true]);
   }
   expect((await ana("GET", `/api/projects/${project}`)).body.revision).toBe(0);
