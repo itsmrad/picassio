@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { createWriteStream } from "node:fs";
+import { createReadStream, createWriteStream } from "node:fs";
 import { mkdir, open, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { Readable } from "node:stream";
@@ -106,10 +106,14 @@ export class Assets {
   }
 
   async get(assetId: string, ownerId: string): Promise<Asset> {
-    const [asset] = await this.db
-      .select()
-      .from(assets)
-      .where(and(eq(assets.id, assetId), eq(assets.ownerId, ownerId), isNull(assets.deletedAt)));
+    const asset = await this.getKept(assetId, ownerId);
+    if (asset.deletedAt) throw notFound("Asset");
+    return asset;
+  }
+
+  /** Also finds a deleted asset: clips that were made with it still play. */
+  async getKept(assetId: string, ownerId: string): Promise<Asset> {
+    const [asset] = await this.getMany([assetId], ownerId);
     if (!asset) throw notFound("Asset");
     return asset;
   }
@@ -206,6 +210,21 @@ export class Assets {
       (s) => s.size,
       () => 0,
     );
+  }
+
+  /** A fingerprint of each part received, to tell whether a file chosen again is the same one. */
+  async receivedHashes(asset: Asset) {
+    const have = await this.received(asset);
+    const hashes: string[] = [];
+    for (let start = 0; start < have; start += MAX_PART_BYTES) {
+      const end = Math.min(have, start + MAX_PART_BYTES) - 1;
+      const hash = createHash("sha256");
+      for await (const chunk of createReadStream(this.uploadPath(asset.id), { start, end })) {
+        hash.update(chunk);
+      }
+      hashes.push(hash.digest("hex"));
+    }
+    return { received: have, hashes };
   }
 
   /** Appends one part. `offset` must be where the last one ended, so a repeated part is harmless. */
