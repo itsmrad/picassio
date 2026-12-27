@@ -8,6 +8,8 @@ import { cue, figure, readingMs, template, words } from "../template.ts";
 import { text } from "../text.ts";
 
 const isPercent = (c: { suffix?: string }) => /^\s*(%|per ?cent|pct)/i.test(c.suffix ?? "");
+/** Counted as a part, a total makes every real part look too small. */
+const isTotal = (label: string) => /\b(total|sum|overall|altogether)\b/i.test(label);
 const sumOf = (c: { parts: { value: number }[] }) =>
   c.parts.reduce((sum, part) => sum + part.value, 0);
 /** Percentages are parts of 100, even when some of it is left over. */
@@ -17,10 +19,19 @@ const Content = z
   .strictObject({
     title: words(60).describe("the finding, as a sentence"),
     parts: z
-      .array(z.strictObject({ label: words(24), value: figure.positive(), cue }))
+      .array(
+        z.strictObject({
+          label: words(24).refine((label) => !isTotal(label), {
+            error:
+              "is the total, not a part of it. Give only the parts, such as what was paid in and what it earned",
+          }),
+          value: figure.positive(),
+          cue,
+        }),
+      )
       .min(2)
       .max(5)
-      .describe("most important first"),
+      .describe("most important first, never the total"),
     prefix: z.string().max(4).optional(),
     suffix: z.string().max(8).optional(),
     source: words(60).optional(),

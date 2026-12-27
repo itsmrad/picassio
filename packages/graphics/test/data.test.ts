@@ -95,6 +95,14 @@ test("percentages are parts of 100", () => {
   expect(parse("%", 33.4, 33.4, 33.4).ok).toBe(true);
   expect(parse(" km", 80, 40).ok).toBe(true);
 
+  const paid = [
+    { label: "Paid in", value: 12_000 },
+    { label: "Total", value: 17_300 },
+  ];
+  expect(
+    parseGraphic({ template: "share", theme: "riso", content: { title: "A", parts: paid } }),
+  ).toMatchObject({ problems: [expect.stringMatching(/parts.1.label: is the total, not a part/)] });
+
   // Straight up from the bottom of a ring that is 45% full, there is nothing.
   const { ctx } = context(480, 270);
   const content = { title: "A", parts: parts(33, 12), suffix: "%" };
@@ -112,6 +120,23 @@ test("percentages are parts of 100", () => {
   });
   const end = Math.max(...arcs.slice(1).map((args) => args[4]!));
   expect(end).toBeCloseTo(-Math.PI / 2 + 0.45 * Math.PI * 2, 1);
+});
+
+test("the figure in a ring counts up once and never falls back", () => {
+  const chart = { ...spec("share", "ring", { title: "A", parts: parts(70, 30), suffix: "%" }) };
+  for (const beats of [undefined, [3000, 5000]]) {
+    const inside = Array.from({ length: 90 }, (_, i) => {
+      const { ctx } = context(480, 270);
+      const options = { localMs: i * 100, durationMs: 9000, width: 480, height: 270 };
+      const texts = textsIn(ctx, { ...chart, beats }, options);
+      return Number.parseFloat(texts.find((r) => r.role === "hero")?.text ?? "0");
+    });
+    const settled = inside.indexOf(70);
+    expect(settled).toBeGreaterThan(0);
+    // Later it shows the second part, and then the first again: whole figures only.
+    const second = inside.findIndex((n, i) => i > settled && n === 30);
+    expect(new Set(inside.slice(second))).toEqual(new Set([30, 70]));
+  }
 });
 
 describe("line chart", () => {
