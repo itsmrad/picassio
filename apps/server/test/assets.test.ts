@@ -1,10 +1,15 @@
 import { createHash } from "node:crypto";
-import { writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { join } from "node:path";
+import { Readable } from "node:stream";
+import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
+import { jobs, assets as rows } from "../src/db/schema.ts";
 import { parseRange } from "../src/routes/send-file.ts";
 import { S3Storage } from "../src/storage.ts";
-import { testServer } from "./helpers.ts";
+import { testServer, until } from "./helpers.ts";
 
 let server: Awaited<ReturnType<typeof testServer>>;
 let ana: Awaited<ReturnType<typeof server.signUp>>;
@@ -37,6 +42,132 @@ test("uploads in parts, and continues after an interruption", async () => {
   const done = await ana("POST", `/api/assets/${id}/upload/finish`);
   expect(done.body.status).toBe("processing");
   expect((await put(0, "01234")).status).toBe(409);
+});
+
+test("a repeated first part does not destroy the parts after it", async () => {
+  const { assets } = server.services;
+  const { id } = (await start({ sizeBytes: 15 })).body.asset;
+  const asset = await assets.get(id, ana.userId);
+  const part = (value: string) => Readable.from([Buffer.from(value)]);
+  const gate = () => {
+    let open = () => {};
+    const wait = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    return { open, wait };
+  };
+  // This one looked at the file while it was still empty, and writes to it much later.
+  const [late, rest] = [gate(), gate()];
+  vi.spyOn(assets, "received").mockImplementationOnce(async () => {
+    await late.wait;
+    return 0;
+  });
+  const repeated = assets.appendPart(asset, 0, part("01234"));
+  await assets.appendPart(asset, 0, part("01234"));
+  const slow = async function* () {
+    yield Buffer.from("56789");
+    await rest.wait;
+    yield Buffer.from("abcde");
+  };
+  const second = assets.appendPart(asset, 5, Readable.from(slow()));
+  await until(async () => (await assets.received(asset)) === 10);
+  late.open();
+  await repeated;
+  rest.open();
+  await second;
+  expect(readFileSync(assets.uploadPath(id), "utf8")).toBe("0123456789abcde");
+});
+
+test("finishing twice at once starts the work once", async () => {
+  const { id } = (await start()).body.asset;
+  await ana("PUT", `/api/assets/${id}/upload?offset=0`, bytes("0123456789"));
+  const finish = () => ana("POST", `/api/assets/${id}/upload/finish`);
+  const answers = await Promise.all([finish(), finish(), finish()]);
+  expect(answers.map((a) => a.body.status)).toEqual(Array(3).fill("processing"));
+  const { db } = server.services.database;
+  const made = await db.select().from(jobs).where(sql`${jobs.payload}->>'assetId' = ${id}`);
+  expect(made).toHaveLength(1);
+});
+
+test("an upload whose work could not be started can be finished again", async () => {
+  const { jobs: queue, database } = server.services;
+  const { id } = (await start()).body.asset;
+  await ana("PUT", `/api/assets/${id}/upload?offset=0`, bytes("0123456789"));
+  vi.spyOn(queue, "enqueue").mockRejectedValueOnce(new Error("The database is away."));
+  const finish = () => ana("POST", `/api/assets/${id}/upload/finish`);
+  expect((await finish()).status).toBe(500);
+  expect((await ana("GET", `/api/assets/${id}`)).body.status).toBe("uploading");
+  expect((await finish()).body.status).toBe("processing");
+  const made = await database.db
+    .select()
+    .from(jobs)
+    .where(sql`${jobs.payload}->>'assetId' = ${id}`);
+  expect(made).toHaveLength(1);
+});
+
+test("clears away uploads nobody finished", async () => {
+  const { assets, database } = server.services;
+  const [old, fresh] = [(await start()).body.asset, (await start()).body.asset];
+  for (const { id } of [old, fresh]) {
+    await ana("PUT", `/api/assets/${id}/upload?offset=0`, bytes("01234"));
+  }
+  const createdAt = new Date(Date.now() - 7 * 24 * 3600_000);
+  await database.db.update(rows).set({ createdAt }).where(eq(rows.id, old.id));
+  await assets.removeAbandoned();
+  expect(existsSync(assets.uploadPath(old.id))).toBe(false);
+  expect(existsSync(assets.uploadPath(fresh.id))).toBe(true);
+  expect((await ana("GET", `/api/assets/${old.id}`)).status).toBe(404);
+});
+
+test("does not clear away an upload that is finished at that moment", async () => {
+  const { assets, database } = server.services;
+  const { id } = (await start()).body.asset;
+  await ana("PUT", `/api/assets/${id}/upload?offset=0`, bytes("0123456789"));
+  const createdAt = new Date(Date.now() - 7 * 24 * 3600_000);
+  await database.db.update(rows).set({ createdAt }).where(eq(rows.id, id));
+  // Finished after the cleaning found it, and before it was removed.
+  const remove = assets.remove.bind(assets);
+  const finish = () => ana("POST", `/api/assets/${id}/upload/finish`);
+  vi.spyOn(assets, "remove").mockImplementationOnce(async (...args) => {
+    await finish();
+    return remove(...args);
+  });
+  const [, finished] = await Promise.all([assets.removeAbandoned(), finish()]);
+  const there = existsSync(assets.uploadPath(id));
+  expect(there).toBe(finished.status === 200);
+  const shown = (await ana("GET", `/api/assets/${id}`)).status;
+  expect(shown).toBe(there ? 200 : 404);
+  vi.restoreAllMocks();
+});
+
+test("refuses an empty change", async () => {
+  const { id } = (await start()).body.asset;
+  expect((await ana("PATCH", `/api/assets/${id}`, {})).status).toBe(400);
+});
+
+test("a download that is given up frees its connection to a store that does not answer", async () => {
+  let open = 0;
+  const store = createServer((request, response) => {
+    open++;
+    response.on("close", () => open--);
+    if (request.url?.includes("begun")) {
+      response.writeHead(200, { "content-length": 1000 });
+      response.write("x");
+    }
+  });
+  await new Promise<void>((resolve) => store.listen(0, resolve));
+  vi.stubEnv("AWS_ENDPOINT_URL_S3", `http://localhost:${(store.address() as AddressInfo).port}`);
+  vi.stubEnv("AWS_ACCESS_KEY_ID", "test");
+  vi.stubEnv("AWS_SECRET_ACCESS_KEY", "test");
+  vi.stubEnv("AWS_REGION", "test");
+  const files = new S3Storage("bucket");
+  const downloads = ["silent", "begun"].map((key) => files.read(key));
+  for (const download of downloads) download.resume();
+  await until(async () => open === 2);
+  for (const download of downloads) download.destroy();
+  await until(async () => open === 0);
+  vi.unstubAllEnvs();
+  store.close();
 });
 
 test("refuses other file types, oversized files, and other people's assets", async () => {
