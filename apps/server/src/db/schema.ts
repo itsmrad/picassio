@@ -129,6 +129,8 @@ export const revisions = pgTable(
     groupId: text("group_id"),
     /** Browser tab that made the change, so it can skip its own echo. */
     clientId: text("client_id"),
+    /** Chosen by the browser, so that an edit sent again after a lost answer is saved once. */
+    commitId: text("commit_id"),
     /** What was asked for. Kept for display; `effects` is what happened. */
     ops: jsonb("ops").$type<Op[]>().notNull(),
     effects: jsonb("effects").$type<Effect[]>().notNull(),
@@ -138,7 +140,10 @@ export const revisions = pgTable(
     targets: jsonb("targets").$type<number[]>(),
     createdAt,
   },
-  (t) => [primaryKey({ columns: [t.projectId, t.revision] })],
+  (t) => [
+    primaryKey({ columns: [t.projectId, t.revision] }),
+    uniqueIndex("revisions_commit").on(t.projectId, t.commitId),
+  ],
 );
 
 /** Full copies of a project at a point in time: named by the user, or taken before agent turns. */

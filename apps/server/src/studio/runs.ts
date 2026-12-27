@@ -18,7 +18,7 @@ import { olderThan, PAGE } from "../db/page.ts";
 import { jobs as jobRows, projects, runs, runTasks } from "../db/schema.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { Events } from "../events.ts";
-import { type JobContext, type Jobs, PermanentError } from "../jobs/queue.ts";
+import { type Job, type JobContext, type Jobs, PermanentError } from "../jobs/queue.ts";
 
 /**
  * Runs a graph of tasks on the job queue. The queue retries a task, moves it when a worker dies,
@@ -90,7 +90,7 @@ export class Runs {
   constructor(deps: Runs["deps"]) {
     this.deps = deps;
     const work = (ctx: JobContext) => this.work(ctx);
-    const stopped = (job: { id: string }) => this.settle(job.id);
+    const stopped = (job: Job) => this.settle(job);
     deps.jobs.handle(WAITING, work, { waits: true, stopped });
     deps.jobs.handle(HEAVY, work, { stopped });
   }
@@ -112,13 +112,13 @@ export class Runs {
   start() {
     const sweep = async () => {
       const lost = await this.db
-        .select({ id: jobRows.id })
+        .select({ id: jobRows.id, status: jobRows.status, error: jobRows.error })
         .from(runTasks)
         .innerJoin(jobRows, eq(jobRows.id, runTasks.jobId))
         .where(
           and(eq(runTasks.status, "started"), inArray(jobRows.status, ["failed", "cancelled"])),
         );
-      for (const { id } of lost) await this.settle(id);
+      for (const job of lost) await this.settle(job);
       await this.deps.spending.closeJobs();
     };
     void sweep().catch(this.warn);
@@ -218,7 +218,7 @@ export class Runs {
   }
 
   /** Newest first. */
-  list(ownerId: string, projectId: string, before?: string) {
+  async list(ownerId: string, projectId: string, before?: string) {
     return this.db
       .select({
         id: runs.id,
@@ -233,7 +233,7 @@ export class Runs {
         and(
           eq(runs.ownerId, ownerId),
           eq(runs.projectId, projectId),
-          olderThan(runs, ownerId, before),
+          await olderThan(this.db, runs, ownerId, before),
         ),
       )
       .orderBy(desc(runs.createdAt), desc(runs.id))
@@ -578,13 +578,12 @@ export class Runs {
   }
 
   /** Records that a task's job failed for good, or that someone cancelled just that job. */
-  private async settle(jobId: string) {
-    await this.deps.spending.closeJobs(jobId);
-    const lost = await this.current(jobId);
-    const [job] = await this.db.select().from(jobRows).where(eq(jobRows.id, jobId));
-    if (!lost || !job) return;
+  private async settle(job: Pick<Job, "id" | "status" | "error">) {
+    await this.deps.spending.closeJobs(job.id);
+    const lost = await this.current(job.id);
+    if (!lost) return;
     await this.change(lost.runId, async (tx) => {
-      const task = await this.current(jobId, tx);
+      const task = await this.current(job.id, tx);
       if (!task) return {};
       const error =
         job.status === "cancelled" ? "It was stopped." : (job.error ?? "Unknown error.");

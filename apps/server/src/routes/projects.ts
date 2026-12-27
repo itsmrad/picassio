@@ -6,7 +6,7 @@ import type { Services } from "../services.ts";
 import { shownJob, shownProject } from "../shown.ts";
 import { storable } from "../text.ts";
 import type { AppEnv } from "./context.ts";
-import { before, valid } from "./valid.ts";
+import { before, MAX_REVISION, valid } from "./valid.ts";
 
 const name = z.string().trim().min(1).max(200);
 const clientId = z.string().max(64).optional();
@@ -64,6 +64,8 @@ export const projectRoutes = ({ projects, jobs }: Services) =>
             ops: z.array(Op).min(1).max(2000),
             label: z.string().min(1).max(200),
             clientId,
+            /** Stays the same when an edit is sent again, so that it is saved once. */
+            commitId: z.string().min(1).max(64).optional(),
             /** Refuses the edit if a person has changed the same things since this revision. */
             baseRevision: z.number().int().min(0).optional(),
           })
@@ -82,7 +84,7 @@ export const projectRoutes = ({ projects, jobs }: Services) =>
     .get(
       "/:id/changes",
       requireScope("read", { param: "id" }),
-      valid("query", z.object({ after: z.coerce.number().int().min(0) })),
+      valid("query", z.object({ after: z.coerce.number().int().min(0).max(MAX_REVISION) })),
       async (c) =>
         c.json(
           await projects.changesSince(
@@ -95,7 +97,15 @@ export const projectRoutes = ({ projects, jobs }: Services) =>
     .post(
       "/:id/undo",
       requireScope("edit", { param: "id" }),
-      valid("json", z.object({ clientId, groupId: z.string().max(64).optional() })),
+      valid(
+        "json",
+        z.object({
+          clientId,
+          groupId: z.string().max(64).optional(),
+          /** Passes over edits that cannot be undone because later ones are in the way. */
+          skip: z.boolean().optional(),
+        }),
+      ),
       async (c) =>
         c.json(await projects.undo(c.req.param("id"), c.get("userId"), c.req.valid("json"))),
     )
@@ -117,6 +127,8 @@ export const projectRoutes = ({ projects, jobs }: Services) =>
           before: z.coerce
             .number()
             .int()
+            .min(1)
+            .max(MAX_REVISION)
             .optional()
             .describe("The revision of the last entry you have. The next ones follow."),
         }),

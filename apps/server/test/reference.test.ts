@@ -90,6 +90,8 @@ test("real answers match what the reference says", async () => {
   await matches("GET /assets/:id/upload", `/assets/${asset.id}/upload`);
   await matches("PUT /assets/:id/upload", `/assets/${asset.id}/upload?offset=0`, new Uint8Array(3));
   await matches("POST /assets/:id/upload/finish", `/assets/${asset.id}/upload/finish`);
+  // Only a server that can clean up after a job ends it at once when it is cancelled.
+  server.services.jobs.handle("asset.ingest", async () => undefined);
   const [job] = await matches("GET /projects/:id/jobs", `/projects/${id}/jobs`);
   await matches("GET /jobs/:id", `/jobs/${job.id}`);
   await matches("POST /jobs/:id/cancel", `/jobs/${job.id}/cancel`);
@@ -167,6 +169,7 @@ test("long lists continue from the last one, also when many share a moment", asy
   };
   await db.insert(revisions).values(each(501, (i) => ({ ...edit, revision: i + 1 })));
   await db.update(projects).set({ revision: 501 }).where(eq(projects.id, projectId));
+  const { id } = (await ana("POST", "/api/projects", { name: "Other" })).body;
   const all = async (path: string, next: (last: { id: string; revision: number }) => string) => {
     const seen = new Set<string | number>();
     for (let more = "", pages = 0; pages < 4; pages++) {
@@ -188,8 +191,17 @@ test("long lists continue from the last one, also when many share a moment", asy
     `/api/projects/${projectId}/changes?after=${first.at(-1).revision}`,
   );
   expect([first.length, rest.body.length]).toEqual([500, 1]);
-  // Someone else's id is not a place to continue from.
-  expect((await ana("GET", "/api/assets?before=ast_long1")).body).toEqual([]);
+  // Someone else's id is not a place to continue from, and neither is a revision that cannot be.
+  const history = `/api/projects/${projectId}/history?before=`;
+  const refused = [
+    await ana("GET", "/api/assets?before=ast_long1"),
+    await ana("GET", `/api/projects/${id}/jobs?before=tsk_long1`),
+    await ana("GET", `/api/runs?projectId=${id}&before=run_long1`),
+    await bea("GET", history),
+    await bea("GET", `${history}99999999999999`),
+    await bea("GET", `/api/projects/${projectId}/changes?after=99999999999999`),
+  ];
+  expect(refused.map((r) => r.status)).toEqual(refused.map(() => 400));
 });
 
 test("a wrong address, a wrong method, and a body that is too large say so", async () => {

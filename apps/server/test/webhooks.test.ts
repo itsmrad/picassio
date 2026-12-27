@@ -177,10 +177,17 @@ test("a server that never answers holds up nobody else, and one test waits at a 
       .from(jobRows)
       .where(and(eq(jobRows.type, "webhook.send"), isNull(jobRows.finishedAt)));
     expect(waiting.length).toBe(6);
-    await until(async () => received.filter((r) => r.path === "/silent").length >= 4);
+    await until(async () => received.filter((r) => r.path === "/silent").length >= 2);
     const bob = await server.signUp("bob");
     const other = await jobs.enqueue({ type: "export.test", ownerId: bob.userId, payload: {} });
     await until(async () => (await jobs.get(other.id, bob.userId)).status === "succeeded", 3000);
+    // Neither do they hold up what is sent to bob's own server.
+    const prompt = await bob("POST", "/api/webhooks", {
+      ...{ url: `${address}/bob`, events: ["export.finished"] },
+    });
+    await bob("POST", `/api/webhooks/${prompt.body.id}/test`);
+    await until(async () => received.some((r) => r.path === "/bob"), 3000);
+    expect(received.filter((r) => r.path === "/silent").length).toBe(2);
 
     // Once a test has ended, there can be another.
     const [first] = hooks;
@@ -212,7 +219,7 @@ test("a paused address gets only tests, and a failed message can be sent again",
     expect(await list()).toEqual([]);
     failures = 1;
     await ana("POST", `/api/webhooks/${id}/test`);
-    // The silent servers of the test before can hold every place for 10 seconds.
+    // The silent servers of the test before can hold both places for 10 seconds.
     await until(async () => (await list())[0]?.status === "failed", 15_000);
     const [failed] = await list();
     expect(failed).toMatchObject({ event: "test", error: "Your server answered 500." });
