@@ -19,6 +19,7 @@
     "@electric-sql/pglite": "^0.6.4",
     "@fal-ai/client": "^1.11.0",
     "@hono/node-server": "^2.2.0",
+    "@napi-rs/canvas": "^1.2.1",
     "@neon/functions": "0.12.1",
     "@neon/realtime": "0.3.1",
     "@napi-rs/canvas": "^1.2.1",
