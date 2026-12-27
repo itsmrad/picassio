@@ -11,6 +11,9 @@ const SHAPES = [
 /** Music added this close to the end starts at the beginning instead. */
 const NEAR_END_MS = 1000;
 
+/** Sound is never cut shorter than this. A sliver could not be heard, seen, or grabbed. */
+const LEAST_SOUND_MS = 1000;
+
 const picturesEnd = (doc: ProjectDoc) =>
   Math.max(
     0,
@@ -68,14 +71,19 @@ function endWithPicture(doc: ProjectDoc, ops: OpInput[], added: AddClip, askedMs
   const roomMs = picturesEnd(doc) - clip.startMs;
   const moved = role === "music" && clip.startMs === 0 && askedMs > 0;
   // Cutting a voice would lose words.
-  if (role === "voice" || roomMs <= 0 || clip.durationMs <= roomMs) {
+  const durationMs = Math.max(roomMs, LEAST_SOUND_MS);
+  if (role === "voice" || roomMs <= 0 || clip.durationMs <= durationMs) {
     const notice = moved ? "Music starts at 0:00, because the playhead was at the end." : null;
     return { ops, notice };
   }
-  const shorter = { ...added, clip: { ...clip, durationMs: roomMs } };
+  const shorter = { ...added, clip: { ...clip, durationMs } };
   const what = role === "music" ? "Music" : "Sound";
+  const how =
+    durationMs > roomMs
+      ? "was cut to 1 second, because your video ends here"
+      : `${moved ? "starts at 0:00 and ends" : "was cut to end"} with your video`;
   return {
     ops: ops.map((op) => (op === added ? shorter : op)),
-    notice: `${what} ${moved ? "starts at 0:00 and ends" : "was cut to end"} with your video. Drag its end to make it longer.`,
+    notice: `${what} ${how}. Drag its end to make it longer.`,
   };
 }

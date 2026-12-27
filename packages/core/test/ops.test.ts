@@ -471,6 +471,26 @@ describe("other operations", () => {
     expect(revertEffects(chosen, diffDocs(doc, chosen)).doc.canvas).toEqual(doc.canvas);
   });
 
+  it("never lets an automatic shape replace a chosen one", () => {
+    const fits: OpInput = {
+      type: "project.update",
+      canvas: { width: 1080, height: 1920, auto: true, background: "#ffffff" },
+    };
+    const chosen = run(emptyProject({ auto: true }), {
+      type: "project.update",
+      canvas: { width: 1080, height: 1080 },
+    });
+    for (const doc of [chosen, emptyProject()]) {
+      expect(run(doc, fits).canvas).toEqual({ ...doc.canvas, background: "#ffffff" });
+    }
+    const undecided = emptyProject({ auto: true });
+    const fitted = run(undecided, fits);
+    expect(fitted.canvas).toMatchObject({ width: 1080, height: 1920, auto: true });
+    const undone = revertEffects(fitted, diffDocs(undecided, fitted)).doc;
+    expect(undone.canvas).toEqual(undecided.canvas);
+    expect(revertEffects(undone, diffDocs(fitted, undone)).doc.canvas).toEqual(fitted.canvas);
+  });
+
   it("applies all operations or none", () => {
     const doc = base();
     const before = JSON.stringify(doc);

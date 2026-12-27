@@ -93,7 +93,28 @@ test("a project made without a size says that nobody chose its shape", async () 
     (await ana("POST", "/api/projects", { name: "Trip", canvas })).body.doc.canvas;
   expect((await canvasOf()).auto).toBe(true);
   expect((await canvasOf({ fps: 60 })).auto).toBe(true);
+  expect((await canvasOf({ auto: false })).auto).toBe(false);
   expect((await canvasOf({ width: 1080, height: 1920 })).auto).toBeUndefined();
+});
+
+test("a shape chosen in another window stays when a first video arrives late", async () => {
+  const id = await newProject();
+  const canvas = async () => (await ana("GET", `/api/projects/${id}`)).body.doc.canvas;
+  const fit = {
+    type: "project.update",
+    canvas: { width: 1080, height: 1920, auto: true },
+  } as const;
+  await commit(id, [fit]);
+  const fitted = await canvas();
+  expect(fitted).toMatchObject({ width: 1080, height: 1920, auto: true });
+  await ana("POST", `/api/projects/${id}/undo`, {});
+  expect(await canvas()).toMatchObject({ width: 1920, height: 1080, auto: true });
+  await ana("POST", `/api/projects/${id}/redo`, {});
+  expect(await canvas()).toEqual(fitted);
+
+  await commit(id, [{ type: "project.update", canvas: { width: 1080, height: 1080 } }]);
+  await commit(id, [fit, text("clp_a", 0)]);
+  expect(await canvas()).toMatchObject({ width: 1080, height: 1080, auto: false });
 });
 
 test("refuses an invalid edit and changes nothing", async () => {

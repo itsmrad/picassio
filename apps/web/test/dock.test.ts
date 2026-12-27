@@ -110,6 +110,11 @@ test("sound ends with the picture, and music added at the end starts at the begi
   const whole = addFitted(doc, song, 10_000);
   expect(spans(whole.doc, "music")).toEqual([[0, 10_000]]);
   expect(whole.notice).toMatch(/^Music starts at 0:00 and ends with your video/);
+  // Dropped by hand just before the end, where music added with a button would start at 0.
+  const placed = placeAsset(doc, song, 9933, "music");
+  const least = fitIn(doc, song, placed.ops);
+  expect(spans(run(doc, least.ops), "music")).toEqual([[9933, 10_933]]);
+  expect(least.notice).toMatch(/^Music was cut to 1 second/);
   const short = addFitted(doc, { ...song, durationMs: 9000 }, 10_000, "music");
   expect(spans(short.doc, "music")).toEqual([[0, 9000]]);
   expect(short.notice).toMatch(/^Music starts at 0:00/);
