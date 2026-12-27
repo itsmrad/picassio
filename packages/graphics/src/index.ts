@@ -163,6 +163,12 @@ function push(s: Stage) {
   s.ctx.translate(-s.w / 2, -s.h / 2);
 }
 
+const groundOf = (spec: GraphicSpec): Ground =>
+  spec.ground ?? (spec.template === "lowerThird" ? "none" : "base");
+
+/** Whether a graphic hides everything under it, at every moment. */
+export const isOpaque = (spec: GraphicSpec): boolean => groundOf(spec) !== "none";
+
 function drawInto(
   ctx: CanvasRenderingContext2D,
   spec: GraphicSpec,
@@ -172,7 +178,7 @@ function drawInto(
   const template = TEMPLATES[spec.template];
   if (!template) return;
   const theme = resolveTheme(spec.theme);
-  const ground = spec.ground ?? (template.id === "lowerThird" ? "none" : "base");
+  const ground = groundOf(spec);
   const stage = new Stage({
     ctx,
     theme,
