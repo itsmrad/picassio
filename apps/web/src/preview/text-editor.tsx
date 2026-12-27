@@ -78,6 +78,7 @@ export function TextEditor({ box, canvas, scale, onDone, ...props }: Props) {
         textTransform: style.uppercase ? "uppercase" : "none",
         textAlign: style.align,
         color: style.color,
+        backgroundColor: style.background?.color,
       }}
     />
   );

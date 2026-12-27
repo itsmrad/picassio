@@ -16,6 +16,8 @@ export interface Picture {
   image: CanvasImageSource;
   width: number;
   height: number;
+  /** Nothing shows through it, which lets the renderer take a faster way. */
+  opaque?: boolean;
 }
 
 export interface SourceFile {
@@ -23,8 +25,8 @@ export interface SourceFile {
   held(ms: number): Picture | null;
   /** Reads the picture at a moment, after which `held` has it. */
   load(ms: number): Promise<void>;
-  /** Pictures one after another, for playing. */
-  stream(ms: number): Stream;
+  /** Pictures one after another, for playing. `speed` is file time for each moment of real time. */
+  stream(ms: number, speed: number): Stream;
   /** Sound from a moment on, in pieces. */
   sound(ms: number): AsyncGenerator<{ atMs: number; buffer: AudioBuffer }>;
   close(): void;
@@ -66,6 +68,8 @@ const pictureOf = (sample: VideoSample): Picture => ({
   image: sample.toCanvasImageSource(),
   width: sample.displayWidth,
   height: sample.displayHeight,
+  // Preview files are H.264, which has no transparency.
+  opaque: true,
 });
 
 interface Held {

@@ -74,7 +74,7 @@ export const readNumber = (page: Page) =>
 export const record = (page: Page, ms: number): Promise<Recording> =>
   page.evaluate(
     ([ms, bits]) => {
-      const { heard, audio } = window as unknown as { heard: number[]; audio?: AudioContext };
+      const { heard, audio } = window as unknown as { heard?: number[]; audio?: AudioContext };
       const canvas = document.querySelector<HTMLCanvasElement>("[data-testid=picture]")!;
       const context = canvas.getContext("2d")!;
       const seen: Seen[] = [];
@@ -106,7 +106,7 @@ export const record = (page: Page, ms: number): Promise<Recording> =>
           if (at < until) return requestAnimationFrame(look);
           offsets.sort((a, b) => a - b);
           const offset = offsets[offsets.length >> 1] ?? 0;
-          resolve({ seen, beeps: heard.map((s) => s * 1000 + offset) });
+          resolve({ seen, beeps: (heard ?? []).map((s) => s * 1000 + offset) });
         };
         requestAnimationFrame(look);
       });

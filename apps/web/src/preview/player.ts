@@ -1,10 +1,4 @@
-import {
-  type Clip,
-  clipEnd,
-  type ProjectDoc,
-  projectDurationMs,
-  sourceTimeMs,
-} from "@picassio/core";
+import { type Clip, type ProjectDoc, projectDurationMs, sourceTimeMs } from "@picassio/core";
 import { drawFrame, type FrameMedia, fontsUsed, loadFonts, picturesAt } from "@picassio/render";
 import { playback } from "../editor/playback.ts";
 import type { Editor } from "../editor/store.ts";
@@ -81,8 +75,10 @@ class Files {
 async function readImage(assetId: string): Promise<Picture> {
   const response = await fetch(`/api/assets/${assetId}/files/original`);
   if (!response.ok) throw new Error(`No picture for ${assetId}`);
-  const image = await createImageBitmap(await response.blob());
-  return { image, width: image.width, height: image.height };
+  const blob = await response.blob();
+  const image = await createImageBitmap(blob);
+  const opaque = blob.type === "image/jpeg";
+  return { image, width: image.width, height: image.height, opaque };
 }
 
 /** One uninterrupted piece of playing: from a start, to the end or to where a loop starts again. */
@@ -135,7 +131,8 @@ class Round {
       this.files.ready(clip.assetId).catch(() => {});
       return null;
     }
-    stream = file.stream(Math.max(0, sourceMs));
+    const speed = clip.type === "video" ? clip.speed * this.timing.rate : 1;
+    stream = file.stream(Math.max(0, sourceMs), speed);
     this.streams.set(clip.id, stream);
     return stream;
   }
@@ -336,6 +333,9 @@ export class Player {
       if (timeMs === this.ownMs && !Number.isInteger(timeMs)) {
         this.setTime(Math.round((frameAt(timeMs, fps) * 1000) / fps));
       }
+      const { turn } = this;
+      // After the last sound has faded. A device that is not used costs battery.
+      setTimeout(() => turn === this.turn && void this.audio?.suspend().catch(() => {}), 200);
       this.redraw();
       return;
     }
@@ -391,7 +391,11 @@ export class Player {
 
   /** Without a working sound device the normal clock takes over, and there is no sound. */
   private async openAudio(): Promise<AudioContext | null> {
-    this.audio ??= new AudioContext({ sampleRate: 48_000, latencyHint: "interactive" });
+    if (!this.audio) {
+      this.audio = new AudioContext({ sampleRate: 48_000, latencyHint: "interactive" });
+      // Headphones were unplugged, or a call came in: start again on the clock that runs now.
+      this.audio.onstatechange = () => this.round && this.follow();
+    }
     if (this.audio.state !== "running") {
       await Promise.race([this.audio.resume().catch(() => {}), sleep(500)]);
     }
@@ -512,11 +516,5 @@ export class Player {
     void this.audio?.close();
   }
 }
-
-/** Length on the timeline that is worth looping. */
-export const rangeOf = (clips: Clip[]) => ({
-  startMs: Math.min(...clips.map((c) => c.startMs)),
-  endMs: Math.max(...clips.map(clipEnd)),
-});
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));

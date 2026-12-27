@@ -2,6 +2,7 @@ import { projectDurationMs } from "@picassio/core";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { playback } from "../editor/playback.ts";
 import { useEditor, useEditorStore } from "../editor/store.ts";
+import { useOptions } from "../preview/options.ts";
 import { ContextMenu } from "../ui/context-menu.tsx";
 import { useShortcut } from "../ui/shortcuts.ts";
 import { clipMenu } from "./clip-menu.ts";
@@ -117,6 +118,7 @@ export function Timeline() {
                 style={{ left: HEADER_PX, width: viewWidth, height: RULER_PX }}
               >
                 <Ruler />
+                <LoopRange />
               </div>
               {/* Starts a little to the left, so the playhead is whole at the very beginning. */}
               <div
@@ -295,6 +297,24 @@ function useFollow(scroller: React.RefObject<HTMLDivElement | null>) {
       moved();
     };
   }, [scroller]);
+}
+
+/** The part that plays again and again. */
+function LoopRange() {
+  const range = useOptions((s) => s.range);
+  const pxPerMs = useView((s) => s.pxPerMs);
+  const scrollLeft = useView((s) => s.scrollLeft);
+  if (!range) return null;
+  return (
+    <div
+      data-testid="loop-range"
+      className="pointer-events-none absolute bottom-0 h-1 bg-mark"
+      style={{
+        left: range.startMs * pxPerMs - scrollLeft,
+        width: (range.endMs - range.startMs) * pxPerMs,
+      }}
+    />
+  );
 }
 
 /** Half the width of the playhead's handle. */

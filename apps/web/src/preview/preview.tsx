@@ -9,7 +9,7 @@ import {
   SkipForward,
   Smartphone,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { playback, usePlayback } from "../editor/playback.ts";
 import { useEditor, useEditorStore } from "../editor/store.ts";
 import { jumpToCut } from "../timeline/commands.ts";
@@ -18,6 +18,7 @@ import { IconButton } from "../ui/icon-button.tsx";
 import { useShortcut } from "../ui/shortcuts.ts";
 import { Spinner } from "../ui/spinner.tsx";
 import { Handles } from "./handles.tsx";
+import { shortcuts, toggleFullScreen, toggleLoop } from "./keys.ts";
 import { options, useOptions, useStatus } from "./options.ts";
 import { frameAt, Player } from "./player.ts";
 import { isVertical } from "./stage.ts";
@@ -34,6 +35,7 @@ export function Preview() {
   const space = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const player = useRef<Player | null>(null);
+  const keys = useMemo(() => shortcuts(editor), [editor]);
   const [room, setRoom] = useState({ width: 0, height: 0 });
   const [full, setFull] = useState(false);
 
@@ -70,12 +72,11 @@ export function Preview() {
     player.current!.resize(Math.round(width * dense), Math.round(height * dense));
   }, [width, height, project.width, room.width]);
 
-  const toggleFull = () =>
-    void (full ? document.exitFullscreen() : root.current!.requestFullscreen());
-  useShortcut("f", "Full screen", toggleFull, { group: "Preview" });
-
   return (
-    <div ref={root} className="flex h-full flex-col bg-bg-0">
+    <div ref={root} data-preview className="flex h-full flex-col bg-bg-0">
+      {keys.map(([combo, label, run]) => (
+        <Shortcut key={combo} combo={combo} label={label} run={run} />
+      ))}
       <div ref={space} className="relative min-h-0 flex-1 overflow-hidden">
         <div
           className="-translate-x-1/2 -translate-y-1/2 absolute top-1/2 left-1/2"
@@ -101,12 +102,17 @@ export function Preview() {
           )}
         </div>
       </div>
-      <Transport vertical={isVertical(project)} full={full} onFull={toggleFull} />
+      <Transport vertical={isVertical(project)} full={full} />
     </div>
   );
 }
 
-function Transport(props: { vertical: boolean; full: boolean; onFull(): void }) {
+function Shortcut(props: { combo: string; label: string; run(): void }) {
+  useShortcut(props.combo, props.label, props.run, { group: "Preview" });
+  return null;
+}
+
+function Transport(props: { vertical: boolean; full: boolean }) {
   const editor = useEditorStore();
   const playing = usePlayback((s) => s.playing);
   const { loop, guides } = useOptions((s) => s);
@@ -130,7 +136,7 @@ function Transport(props: { vertical: boolean; full: boolean; onFull(): void }) 
         </IconButton>
       </div>
       <div className="flex items-center justify-end gap-1">
-        <IconButton label="Loop" pressed={loop} onClick={() => options.setState({ loop: !loop })}>
+        <IconButton label="Loop" shortcut="shift+l" pressed={loop} onClick={toggleLoop}>
           <Repeat />
         </IconButton>
         {props.vertical && (
@@ -145,7 +151,7 @@ function Transport(props: { vertical: boolean; full: boolean; onFull(): void }) 
         <IconButton
           label={props.full ? "Leave full screen" : "Full screen"}
           shortcut="f"
-          onClick={props.onFull}
+          onClick={toggleFullScreen}
         >
           {props.full ? <Minimize /> : <Maximize />}
         </IconButton>

@@ -5,8 +5,8 @@ import type { Picture, SourceFile, Stream } from "./media.ts";
  * show the picture before for a moment, and a picture may be one frame off while playing.
  */
 
-/** Further off than this is visible, so jump. Closer than this, jumping would be worse. */
-const DRIFT_MS = 80;
+/** Further off than this, jump. Closer, play a little faster or slower until it fits again. */
+const JUMP_MS = 300;
 
 function element(url: string, ms: number) {
   const video = document.createElement("video");
@@ -21,7 +21,7 @@ function element(url: string, ms: number) {
 
 const pictureOf = (video: HTMLVideoElement): Picture | null =>
   video.readyState >= 2 && video.videoWidth
-    ? { image: video, width: video.videoWidth, height: video.videoHeight }
+    ? { image: video, width: video.videoWidth, height: video.videoHeight, opaque: true }
     : null;
 
 /** Resolves once the element shows the place it was sent to. */
@@ -63,7 +63,7 @@ export class ElementFile implements SourceFile {
     this.stillMs = ms;
   }
 
-  stream = (ms: number): Stream => new ElementStream(this.url, ms);
+  stream = (ms: number, speed: number): Stream => new ElementStream(this.url, ms, speed);
 
   async *sound(ms: number) {
     // shortcut: unpacks the whole file into memory, read it in parts if long files must play in old browsers.
@@ -90,24 +90,22 @@ export class ElementFile implements SourceFile {
 
 class ElementStream implements Stream {
   private readonly video: HTMLVideoElement;
-  private last: { ms: number; at: number } | null = null;
+  private readonly speed: number;
 
-  constructor(url: string, ms: number) {
+  constructor(url: string, ms: number, speed: number) {
     this.video = element(url, ms);
+    this.speed = speed;
   }
 
   at(ms: number) {
-    const { video, last } = this;
-    const now = performance.now();
-    if (last && now > last.at) {
-      const speed = (ms - last.ms) / (now - last.at);
-      if (video.paused && speed > 0) void video.play().catch(() => {});
-      const rate = Math.min(16, Math.max(0.1, Math.round(speed * 20) / 20));
-      if (Math.abs(video.playbackRate - rate) > 0.1) video.playbackRate = rate;
-      const off = Math.abs(video.currentTime * 1000 - ms);
-      if (off > DRIFT_MS * Math.max(1, rate) && !video.seeking) video.currentTime = ms / 1000;
+    const { video, speed } = this;
+    if (video.paused) void video.play().catch(() => {});
+    if (!video.seeking && video.readyState >= 1) {
+      const behind = ms - video.currentTime * 1000;
+      if (Math.abs(behind) > JUMP_MS * speed) video.currentTime = ms / 1000;
+      const catchUp = 1 + Math.min(0.3, Math.max(-0.3, behind / 300));
+      video.playbackRate = Math.min(16, Math.max(0.0625, speed * catchUp));
     }
-    if (!last || now - last.at > 200) this.last = { ms, at: now };
     return { picture: pictureOf(video), late: video.seeking };
   }
 
