@@ -46,8 +46,17 @@ export function applyStarted(queries: QueryClient, asset: Asset) {
   if (!lists.some(([, list]) => list?.some((a) => a.id === asset.id))) applyAsset(queries, asset);
 }
 
-export const applyAssetEvent = (queries: QueryClient, event: ServerEvent) =>
-  applyAsset(queries, event as unknown as Asset);
+export function applyAssetEvent(queries: QueryClient, event: ServerEvent) {
+  const asset = event as unknown as Asset;
+  applyAsset(queries, asset);
+  // The timeline stops asking for a strip or sound shape that takes minutes to make.
+  for (const file of asset.files) {
+    const queryKey = ["asset-file", asset.id, file];
+    if (queries.getQueryState(queryKey)?.status === "error") {
+      void queries.invalidateQueries({ queryKey });
+    }
+  }
+}
 
 export const fileUrl = (assetId: string, file: PreviewFile) =>
   `/api/assets/${assetId}/files/${file}`;
