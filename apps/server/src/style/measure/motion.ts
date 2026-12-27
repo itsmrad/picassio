@@ -44,7 +44,12 @@ export function readMotion(scan: Scan, from: number, to: number): ShotMotion {
   );
   const drifts = Math.abs(drift) > 0.7 && Math.abs(growth) > 0.012;
   const kind = drifts ? "zoom" : travel > 0.025 ? "pan" : jitter > 0.0022 ? "shaky" : "still";
-  return { kind, drift: drifts ? drift : 0, punches, followed: good / moves.length };
+  // Moving this fast, the camera travels through the scene, and a quicker moment is no punch-in.
+  const travels = Math.abs(drift) > 5;
+  return {
+    ...{ kind, drift: drifts ? drift : 0, punches: travels ? [] : punches },
+    followed: good / moves.length,
+  };
 }
 
 /** Jumps in scale of 5% or more that take at most half a second. */

@@ -127,7 +127,7 @@ function findShapes(rgb: Uint8Array, kinds: Uint8Array, { width, height }: Size)
       }
     }
   }
-  const shapes = new Map<number, Shape & { inner: number; sides: number }>();
+  const shapes = new Map<number, Shape & { inner: number; sides: number; purest: number }>();
   for (let y = 0, i = 0; y < height; y++) {
     for (let x = 0; x < width; x++, i++) {
       if (!labels[i]) continue;
@@ -137,7 +137,7 @@ function findShapes(rgb: Uint8Array, kinds: Uint8Array, { width, height }: Size)
         const dark = kinds[i] === DARK;
         s = {
           ...{ x0: x, x1: x, y0: y, y1: y, area: 0, edge: 0, contrast: 0 },
-          ...{ color: [0, 0, 0], dark, inner: 0, sides: 0 },
+          ...{ color: [0, 0, 0], dark, inner: 0, sides: 0, purest: i },
         };
         shapes.set(root, s);
       }
@@ -145,6 +145,7 @@ function findShapes(rgb: Uint8Array, kinds: Uint8Array, { width, height }: Size)
       if (x > s.x1) s.x1 = x;
       s.y1 = y;
       s.area++;
+      if (purity(rgb, kinds, i) > purity(rgb, kinds, s.purest)) s.purest = i;
       const inside =
         x > 0 &&
         y > 0 &&
@@ -170,16 +171,20 @@ function findShapes(rgb: Uint8Array, kinds: Uint8Array, { width, height }: Size)
     }
   }
   return [...shapes.values()].map((s) => {
-    // Pixels on the rim are mixed with the background, so the colour comes from the inside.
-    const color = s.inner ? s.color.map((c) => c / s.inner) : middleColor(rgb, s, width);
+    // Pixels on the rim are mixed with the background, so the colour comes from the inside. Thin
+    // letters have no inside, only one pixel that is mixed the least.
+    const thin = rgb.subarray(s.purest * 3, s.purest * 3 + 3);
+    const color = s.inner ? s.color.map((c) => c / s.inner) : [...thin];
     return { ...s, contrast: s.contrast / Math.max(1, s.sides), color: color as Rgb };
   });
 }
 
-const middleColor = (rgb: Uint8Array, s: Shape, width: number) => {
-  const at = (Math.round((s.y0 + s.y1) / 2) * width + Math.round((s.x0 + s.x1) / 2)) * 3;
-  return [rgb[at]!, rgb[at + 1]!, rgb[at + 2]!];
-};
+/** How far a pixel is from being mixed with something else: brightest, darkest, or strongest. */
+function purity(rgb: Uint8Array, kinds: Uint8Array, i: number): number {
+  const [r, g, b] = [rgb[i * 3]!, rgb[i * 3 + 1]!, rgb[i * 3 + 2]!];
+  if (kinds[i] === STRONG) return Math.max(r, g, b) - Math.min(r, g, b);
+  return kinds[i] === DARK ? -(r + g + b) : r + g + b;
+}
 
 const heightOf = (s: { y0: number; y1: number }) => s.y1 - s.y0 + 1;
 const widthOf = (s: { x0: number; x1: number }) => s.x1 - s.x0 + 1;
@@ -283,13 +288,28 @@ function describeBlock(lines: Line[], rgb: Uint8Array, size: Size): TextBlock {
         x1: wx1 / width,
         color: averageColor(group),
         height: quantile(group.map(heightOf), 0.85) / height,
-        box: near.even ? near.color : null,
+        box: near.alike > 0.86 ? near.color : null,
       };
     }),
   );
-  const near = around(rgb, size, x0, y0, x1, y1, letter * 0.2);
+  // Each line can have a box of its own. Boxes are often see-through, so they are not quite even.
+  // One odd shape in a line must not stretch the rectangle past the edge of the box.
+  const near = lines.map((l) => {
+    const top = quantile(
+      l.shapes.map((s) => s.y0),
+      0.15,
+    );
+    const bottom = quantile(
+      l.shapes.map((s) => s.y1),
+      0.85,
+    );
+    return around(rgb, size, l.x0, top, l.x1, bottom, Math.max(1.5, letter * 0.13));
+  });
+  const box = near[0]!.color;
   const beyond = around(rgb, size, x0, y0, x1, y1, letter * 1.6);
-  const boxed = near.even && (!beyond.even || colorDistance(near.color, beyond.color) > 45);
+  const boxed =
+    near.every((n) => n.alike > 0.7 && colorDistance(n.color, box) < 45) &&
+    (beyond.alike < 0.6 || colorDistance(box, beyond.color) > 45);
   // With an outline, the colour touching the letters is gone a little further out.
   const dark = darkness(rgb, size, shapes);
   const outlined = !boxed && dark.near > 0.5 && dark.far < dark.near * 0.7;
@@ -305,7 +325,7 @@ function describeBlock(lines: Line[], rgb: Uint8Array, size: Size): TextBlock {
       shapes.length >= 4 &&
       shapes.filter((s) => heightOf(s) > letter * 0.86).length / shapes.length > 0.85,
     outline: outlined ? [0, 0, 0] : null,
-    box: boxed ? near.color : null,
+    box: boxed ? box : null,
   };
 }
 
@@ -335,7 +355,7 @@ function averageColor(shapes: Shape[]): Rgb {
 
 export const colorDistance = (a: Rgb, b: Rgb) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 
-/** Colour along a rectangle `gap` pixels outside the given one, and whether it is all one colour. */
+/** Colour along a rectangle `gap` pixels outside the given one, and how much of it is that colour. */
 function around(
   rgb: Uint8Array,
   { width, height }: Size,
@@ -344,7 +364,7 @@ function around(
   x1: number,
   y1: number,
   gap: number,
-): { color: Rgb; even: boolean } {
+): { color: Rgb; alike: number } {
   const [left, right] = [x0 - gap, x1 + gap].map((x) => Math.round(clamp(x, 0, width - 1)));
   const [top, bottom] = [y0 - gap, y1 + gap].map((y) => Math.round(clamp(y, 0, height - 1)));
   const samples: Rgb[] = [];
@@ -363,8 +383,8 @@ function around(
     take(right!, y);
   }
   const color = [0, 1, 2].map((c) => median(samples.map((s) => s[c]!))) as Rgb;
-  const alike = samples.filter((s) => colorDistance(s, color) < 28).length;
-  return { color, even: alike / samples.length > 0.86 };
+  const alike = samples.filter((s) => colorDistance(s, color) < 36).length;
+  return { color, alike: alike / samples.length };
 }
 
 /** How often there is a dark pixel right next to the letters, and some way out. */

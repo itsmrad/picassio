@@ -1,7 +1,7 @@
 import type { CutKind } from "../fields.ts";
 import { mean, median, quantile } from "./numbers.ts";
 import { register } from "./register.ts";
-import type { Scan } from "./scan.ts";
+import type { Scan, Size } from "./scan.ts";
 import { TEXT_FPS } from "./scan.ts";
 
 /** Finds where one shot ends and the next begins, and what the change looks like. */
@@ -139,31 +139,59 @@ function findGradual(scan: Scan, change: Float64Array, hard: Cut[]): Cut[] {
   for (let e = 0; e + 1 < edges.length; e++) {
     const [from, to] = [edges[e]!, edges[e + 1]!];
     let t = from;
+    /** End of the last change found, so that none is found twice. */
+    let done = from;
     while (t + window < to) {
       const apart = difference(thumbs[t]!, thumbs[t + window]!, null).by;
       if (apart < 9) {
         t += 2;
         continue;
       }
-      const span = widen(change, t, t + window, from, to, fps);
-      const kind = classify(scan, span.start, span.end);
+      const span = widen(change, t, t + window, done, to, fps);
+      const kind = settles(thumbs, span, done, to) && classify(scan, span.start, span.end);
       if (!kind) {
         t += 2;
         continue;
       }
       const middle = Math.round((span.start + span.end) / 2);
+      const durationMs = Math.round(((span.end - span.start) * 1000) / fps);
+      // Blending over two or three frames looks like a cut.
+      const cut = kind === "crossfade" && durationMs < 180;
       found.push({
         frame: middle,
         atMs: Math.round(scan.startMs + (middle * 1000) / fps),
-        kind,
-        durationMs: Math.round(((span.end - span.start) * 1000) / fps),
+        kind: cut ? "cut" : kind,
+        durationMs: cut ? 0 : durationMs,
         punch: null,
         jump: false,
       });
-      t = span.end + 1;
+      done = span.end + 1;
+      t = done;
     }
   }
   return found;
+}
+
+/**
+ * Whether the picture is calmer before and after a change than during it. When a camera runs
+ * through a scene, everything changes all the time, and nothing there is a transition.
+ */
+function settles(
+  thumbs: Uint8Array[],
+  { start, end }: { start: number; end: number },
+  from: number,
+  to: number,
+) {
+  const length = end - start;
+  const [before, after] = [Math.max(from, start - length), Math.min(to - 1, end + length)];
+  const during = difference(thumbs[start]!, thumbs[end]!, null).by;
+  return [
+    [before, start],
+    [end, after],
+  ].every(([a, b]) => {
+    const part = (b! - a!) / length;
+    return part < 0.25 || difference(thumbs[a!]!, thumbs[b!]!, null).by < during * 0.45 * part + 2;
+  });
 }
 
 /** Stretches a window to where the picture starts and stops changing. */
@@ -221,7 +249,8 @@ function classify(scan: Scan, start: number, end: number): CutKind | null {
     eitherOr.every((m, i) => i === 0 || m.part >= eitherOr[i - 1]!.part - 0.05) &&
     eitherOr[0]!.part < 0.5 &&
     eitherOr.at(-1)!.part > 0.5 &&
-    mean(eitherOr.map((m) => m.left)) < 0.28 * whole
+    mean(eitherOr.map((m) => m.left)) < 0.28 * whole &&
+    hasOneEdge(a, b, steps, thumbSize)
   ) {
     return "wipe";
   }
@@ -267,6 +296,47 @@ function pickOne(a: Uint8Array, b: Uint8Array, m: Uint8Array) {
   return { part: second / (a.length / 3), left: left / (a.length / 3) };
 }
 
+/** Whether the new picture arrives behind one edge: straight across, slanted, or as a circle. */
+function hasOneEdge(a: Uint8Array, b: Uint8Array, steps: Uint8Array[], { width, height }: Size) {
+  const cells = Array.from({ length: width * height }, (_, i) => {
+    const [x, y] = [(i % width) / width - 0.5, Math.floor(i / width) / height - 0.5];
+    let differs = 0;
+    for (let c = i * 3; c < i * 3 + 3; c++) differs += Math.abs(a[c]! - b[c]!);
+    return { i: i * 3, x, y, differs };
+  }).filter((cell) => cell.differs > 24);
+  if (cells.length < (width * height) / 5) return false;
+  const total = cells.reduce((t, c) => t + c.differs, 0);
+  const orders: Array<(c: { x: number; y: number }) => number> = [
+    (c) => c.x,
+    (c) => c.y,
+    (c) => c.x + c.y,
+    (c) => c.x - c.y,
+    (c) => Math.hypot(c.x, c.y),
+  ];
+  return orders.some((order) => {
+    const sorted = [...cells].sort((p, q) => order(p) - order(q));
+    return [sorted, sorted.toReversed()].some((sweep) =>
+      steps.every((m) => {
+        const isNew = sweep.map(({ i }) => {
+          let nearer = 0;
+          for (let c = i; c < i + 3; c++) {
+            nearer += Math.abs(m[c]! - a[c]!) - Math.abs(m[c]! - b[c]!);
+          }
+          return nearer > 0;
+        });
+        // The edge that explains this step best, and what it leaves on the wrong side.
+        let wrong = isNew.reduce((t, n, k) => t + (n ? sweep[k]!.differs : 0), 0);
+        let least = wrong;
+        for (const [k, n] of isNew.entries()) {
+          wrong += n ? -sweep[k]!.differs : sweep[k]!.differs;
+          least = Math.min(least, wrong);
+        }
+        return least < total * 0.1;
+      }),
+    );
+  });
+}
+
 const SLIDES = [
   ["slideLeft", -1, 0],
   ["slideRight", 1, 0],
@@ -287,6 +357,7 @@ function findSlide(
     const travel = sx ? width : height;
     for (const pushes of [true, false]) {
       const errors: number[] = [];
+      const places: number[] = [];
       let last = 0;
       for (const m of steps) {
         let least = Number.POSITIVE_INFINITY;
@@ -296,8 +367,11 @@ function findSlide(
           if (error < least) [least, at] = [error, moved];
         }
         errors.push(at < last ? 255 : least);
+        places.push(at / travel);
         last = at;
       }
+      // A camera turning sideways also moves the picture, but never all of it.
+      if (places[0]! > 0.45 || places.at(-1)! < 0.55) continue;
       const error = mean(errors);
       if (!best || error < best.error) best = { kind, error };
     }

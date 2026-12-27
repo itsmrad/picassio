@@ -265,10 +265,13 @@ function isSlowZoom({ transform }: Shot): boolean {
   );
 }
 
+/** Percent per second. Faster than this, a zoom no longer reads as slow. */
+const FASTEST_ZOOM = 5;
+
 function setSlowZooms(edit: Edit) {
   const share = edit.style["zoom.driftShare"];
   if (share === undefined) return;
-  const speed = edit.style["zoom.drift"] ?? 2;
+  const speed = clamp(edit.style["zoom.drift"] ?? 2, -FASTEST_ZOOM, FASTEST_ZOOM);
   let due = 0.5;
   for (const track of edit.tracks("main")) {
     for (const clip of track.clips) {
