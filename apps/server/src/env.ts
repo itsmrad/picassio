@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { z } from "zod";
 
 /** What `scripts/install-ffmpeg` installed, or else whatever this system has. */
-const installed = (program: string) => {
+export const installed = (program: string) => {
   const path = join(homedir(), ".cache/picassio/bin", program);
   return existsSync(path) ? path : program;
 };

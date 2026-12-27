@@ -1,11 +1,12 @@
 import { spawn } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { installed } from "../../src/env.ts";
 
 /** Draws and plays short videos whose style is known exactly, to check the analyser against. */
 
-export const FFMPEG = process.env.FFMPEG_PATH ?? "ffmpeg";
-export const FFPROBE = process.env.FFPROBE_PATH ?? "ffprobe";
+export const FFMPEG = process.env.FFMPEG_PATH || installed("ffmpeg");
+export const FFPROBE = process.env.FFPROBE_PATH || installed("ffprobe");
 
 type Rgb = [number, number, number];
 interface Picture {
