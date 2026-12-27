@@ -23,6 +23,10 @@ compose up --detach --no-build --wait
 curl --fail-with-body --silent --show-error "$APP_URL/api/ready"
 curl --fail --silent --show-error "$APP_URL/" | grep --quiet '<div id="root"'
 
+# Runs under the same limits as the worker, such as a /tmp that programs cannot run from.
+compose exec -T worker yt-dlp --version
+compose exec -T worker test -s /opt/yt-dlp/_internal/THIRD_PARTY_LICENSES.txt
+
 compose exec -T worker ffmpeg -v error -f lavfi -i testsrc2=duration=5:size=640x360 \
   -f lavfi -i sine=duration=5 -shortest -movflags frag_keyframe+empty_moov -f mp4 - >"$work/test.mp4"
 
