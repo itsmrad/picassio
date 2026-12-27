@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import type { ZodType } from "zod";
-import { assets, jobs, projects, revisions } from "../src/db/schema.ts";
+import { assets, jobs, projects, revisions, runs } from "../src/db/schema.ts";
 import { NOTES, Problem } from "../src/reference/notes.ts";
 import type { Operation, Spec } from "../src/reference/spec.ts";
 import { testServer } from "./helpers.ts";
@@ -94,6 +94,17 @@ test("real answers match what the reference says", async () => {
   await matches("GET /jobs/:id", `/jobs/${job.id}`);
   await matches("POST /jobs/:id/cancel", `/jobs/${job.id}/cancel`);
   await matches("POST /jobs/:id/retry", `/jobs/${job.id}/retry`);
+  const run = await server.services.runs.create({
+    ...{ ownerId: ana.userId, projectId: id, input: { brief: "x" }, budgetUsd: 1, maxParallel: 1 },
+    ...{ idempotencyKey: "secret", tasks: [{ key: "a", kind: "none", title: "A" }] },
+  });
+  await matches("GET /runs", `/runs?projectId=${id}`);
+  await matches("GET /runs/:id", `/runs/${run.id}`);
+  await matches("GET /runs/:id/tasks/:key", `/runs/${run.id}/tasks/a`);
+  await matches("POST /runs/:id/cancel", `/runs/${run.id}/cancel`);
+  await matches("POST /runs/:id/resume", `/runs/${run.id}/resume`, { budgetUsd: 2 });
+  await ana("POST", `/api/runs/${run.id}/cancel`);
+  await matches("POST /runs/:id/redo", `/runs/${run.id}/redo`, { tasks: ["a"] });
   await server.services.assets.update(asset.id, { status: "ready" });
   await matches("POST /shares", "/shares", { assetId: asset.id, title: "A" });
   const share = await matches("GET /shares", `/shares?assetId=${asset.id}`);
@@ -140,6 +151,12 @@ test("long lists continue from the last one, also when many share a moment", asy
       createdAt: moment,
     })),
   );
+  await db.insert(runs).values(
+    each(101, (i) => ({
+      ...{ id: `run_long${i}`, ownerId, projectId, input: {}, budgetUsd: 1, maxParallel: 1 },
+      createdAt: moment,
+    })),
+  );
   const edit = {
     projectId,
     kind: "edit" as const,
@@ -162,6 +179,7 @@ test("long lists continue from the last one, also when many share a moment", asy
   };
   expect(await all(`/assets?projectId=${projectId}`, (last) => `before=${last.id}`)).toBe(501);
   expect(await all(`/projects/${projectId}/jobs`, (last) => `before=${last.id}`)).toBe(101);
+  expect(await all(`/runs?projectId=${projectId}`, (last) => `before=${last.id}`)).toBe(101);
   expect(await all(`/projects/${projectId}/history`, (l) => `before=${l.revision}`)).toBe(501);
   // `after` comes last, so it replaces the first one.
   const first = (await bea("GET", `/api/projects/${projectId}/changes?after=0`)).body;

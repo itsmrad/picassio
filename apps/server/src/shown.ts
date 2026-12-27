@@ -1,5 +1,6 @@
 import type { assets, jobs } from "./db/schema.ts";
 import type { Project } from "./projects/service.ts";
+import type { Runs, RunTask } from "./studio/runs.ts";
 
 /**
  * What people and programs see of each row. The rest, such as file paths and storage keys, stays on
@@ -29,5 +30,23 @@ export function shownJob(job: typeof jobs.$inferSelect) {
     assetId: typeof assetId === "string" ? assetId : null,
     createdAt: job.createdAt,
     finishedAt: job.finishedAt,
+  };
+}
+
+export function shownRun(run: Awaited<ReturnType<Runs["get"]>>) {
+  const { id, projectId, status, message, input, plan, budgetUsd, spentUsd, tasks } = run;
+  const { createdAt, updatedAt, finishedAt } = run;
+  return {
+    ...{ id, projectId, status, message, input, plan, budgetUsd, spentUsd, tasks },
+    ...{ createdAt, updatedAt, finishedAt },
+  };
+}
+
+export function shownTask(task: RunTask) {
+  const { key, kind, title, needs, status, input, output, error, jobId } = task;
+  const { startedAt, finishedAt } = task;
+  return {
+    ...{ key, kind, title, needs, status, input, output, error, jobId },
+    ...{ startedAt, finishedAt },
   };
 }

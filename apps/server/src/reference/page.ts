@@ -8,7 +8,7 @@ const example = (file: string, server = "") =>
   readFileSync(new URL(file, import.meta.url), "utf8").replace("http://localhost:8787", server);
 
 const SCOPES = [
-  ["read", "See projects, media, and jobs."],
+  ["read", "See projects, media, jobs, and runs."],
   ["edit", "Change projects and upload media."],
   ["generate", "Use AI models. This can spend money."],
   ["export", "Export finished videos and make public links."],
@@ -107,7 +107,7 @@ export function referencePage(spec: Spec) {
           <h2 id="lists">Long lists</h2>
           <p>
             Lists start with the newest. Media comes ${PAGE.assets} at a time, jobs
-            ${PAGE.jobs}, and history ${PAGE.history}. If
+            ${PAGE.jobs}, runs ${PAGE.runs}, and history ${PAGE.history}. If
             you get that many, ask again with <code>before</code>, set to the id of the last one, or
             for history its revision. Changes start with the oldest, ${PAGE.changes} at a time: send the last
             revision you got as <code>after</code>.
