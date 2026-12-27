@@ -62,16 +62,17 @@ export function pixels(canvas: Canvas, short: number): { width: number; height: 
   return { width: even(canvas.width), height: even(canvas.height) };
 }
 
-// shortcut: typical bits for each pixel of filmed video. Drawings come out smaller and grain comes
-// out larger. Use the sizes of earlier exports when people ask for a closer number.
+// shortcut: a little more than the bits for each pixel measured on filmed video. Drawings come out
+// much smaller and strong grain larger. Use the sizes of earlier exports when people ask for a
+// closer number.
 const PIXEL_BITS: Partial<Record<Format, Record<Quality, number>>> = {
-  mp4: { small: 0.05, standard: 0.12, high: 0.22 },
-  webm: { small: 0.03, standard: 0.06, high: 0.11 },
-  gif: { small: 1.5, standard: 1.5, high: 1.5 },
+  mp4: { small: 0.015, standard: 0.05, high: 0.09 },
+  webm: { small: 0.01, standard: 0.015, high: 0.025 },
+  gif: { small: 1.8, standard: 1.8, high: 1.8 },
 };
 const SOUND_BITS: Record<Quality, number> = { small: 128e3, standard: 192e3, high: 320e3 };
 
-/** About how large the file will be, in bytes. null when there is no telling. */
+/** The size a file usually stays under, in bytes. Close for sound. null when there is no telling. */
 export function likelyBytes(
   { format, quality = "standard" }: Pick<ExportSettings, "format" | "quality">,
   size: { width: number; height: number },
@@ -87,7 +88,8 @@ export function likelyBytes(
 
 export function fileSize(bytes: number): string {
   if (bytes < 1e6) return `${Math.max(1, Math.round(bytes / 1e3))} KB`;
-  if (bytes < 1e9) return `${Math.round(bytes / 1e5) / 10} MB`.replace(/(\d{2,})\.\d/, "$1");
+  if (bytes < 9.95e6) return `${Math.round(bytes / 1e5) / 10} MB`;
+  if (bytes < 1e9) return `${Math.round(bytes / 1e6)} MB`;
   return `${(bytes / 1e9).toFixed(1)} GB`;
 }
 
