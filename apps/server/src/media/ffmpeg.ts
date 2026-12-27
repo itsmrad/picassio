@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { setPriority } from "node:os";
 import type { Readable, Writable } from "node:stream";
+import { finished } from "node:stream/promises";
 import type { Config } from "../env.ts";
 import { type MediaInfo, readProbe } from "./info.ts";
 
@@ -27,6 +28,12 @@ export interface RunOptions {
   read?: (stdout: Readable) => Promise<void>;
 }
 
+export interface Output {
+  /** The next `bytes` bytes, fewer at the end, then null. */
+  read(bytes: number): Promise<Buffer | null>;
+  close(): Promise<void>;
+}
+
 export interface Range {
   startMs: number;
   endMs: number;
@@ -51,6 +58,39 @@ export class Ffmpeg {
     if (!options.write) common.push("-nostdin");
     if (options.onProgress) common.push("-progress", "pipe:3");
     return start(this.ffmpeg, [...common, ...guardInputs(args)], options);
+  }
+
+  /**
+   * Starts FFmpeg and hands out its output (`pipe:1`) in pieces of the size asked for. FFmpeg waits
+   * while nobody reads. Always `close` it.
+   */
+  open(args: string[], signal: AbortSignal): Output {
+    const closing = new AbortController();
+    let stdout: Readable | undefined;
+    const done = this.run(args, {
+      signal: AbortSignal.any([signal, closing.signal]),
+      timeoutMs: 24 * 60 * MINUTE,
+      read: async (stream) => {
+        stdout = stream;
+        await finished(stream);
+      },
+    });
+    done.catch(() => {});
+    return {
+      read: async (bytes) => {
+        while (stdout && !stdout.readableEnded && !stdout.destroyed) {
+          const piece: Buffer | null = stdout.read(bytes);
+          if (piece) return piece;
+          await change(stdout);
+        }
+        await done;
+        return null;
+      },
+      close: async () => {
+        closing.abort();
+        await done.catch(() => {});
+      },
+    };
   }
 
   async probe(path: string, options: { signal?: AbortSignal } = {}): Promise<MediaInfo> {
@@ -175,23 +215,36 @@ export class Ffmpeg {
 
   /** Loudness of the whole file. `lufs` is -Infinity for silence. */
   async loudness(path: string, options: { signal?: AbortSignal } = {}) {
-    const { log } = await this.run(
-      ["-i", path, "-map", "0:a:0", "-af", "ebur128=peak=true:framelog=quiet", "-f", "null", "-"],
-      { ...options, timeoutMs: 30 * MINUTE },
-    );
-    const summary = log.slice(log.lastIndexOf("Summary:"));
-    const value = (pattern: RegExp) => {
-      const text = summary.match(pattern)?.[1];
-      return !text || text.includes("inf") ? Number.NEGATIVE_INFINITY : Number(text);
-    };
-    const lufs = value(/I:\s+(\S+) LUFS/);
-    return {
-      // The meter reports silence as its lowest reading.
-      lufs: lufs <= -70 ? Number.NEGATIVE_INFINITY : lufs,
-      truePeakDb: value(/Peak:\s+(\S+) dBFS/),
-      rangeLu: value(/LRA:\s+(\S+) LU/),
-    };
+    const { log } = await this.run(["-i", path, "-map", "0:a:0", "-af", METER, "-f", "null", "-"], {
+      ...options,
+      timeoutMs: 30 * MINUTE,
+    });
+    return readMeter(log);
   }
+}
+
+/** Measures sound that passes through it. `readMeter` finds the result in the log. */
+export const METER = "ebur128=peak=true:framelog=quiet";
+
+export interface Loudness {
+  lufs: number;
+  truePeakDb: number;
+  rangeLu: number;
+}
+
+export function readMeter(log: string): Loudness {
+  const summary = log.slice(log.lastIndexOf("Summary:"));
+  const value = (pattern: RegExp) => {
+    const text = summary.match(pattern)?.[1];
+    return !text || text.includes("inf") ? Number.NEGATIVE_INFINITY : Number(text);
+  };
+  const lufs = value(/I:\s+(\S+) LUFS/);
+  return {
+    // The meter reports silence as its lowest reading.
+    lufs: lufs <= -70 ? Number.NEGATIVE_INFINITY : lufs,
+    truePeakDb: value(/Peak:\s+(\S+) dBFS/),
+    rangeLu: value(/LRA:\s+(\S+) LU/),
+  };
 }
 
 /** Sound that starts late, or has holes, gets silence there, so that it stays with the picture. */
@@ -234,6 +287,10 @@ async function start(program: string, args: string[], options: RunOptions) {
     killSignal: "SIGKILL",
   });
   const kill = () => child.kill("SIGKILL");
+  // Unread output would keep the pipe open after the process is gone.
+  child.on("exit", (_code, killedBy) => {
+    if (killedBy) child.stdout.destroy();
+  });
   signal?.addEventListener("abort", kill);
   // Below the web server, which has to answer while media is processed.
   if (child.pid) ignoreErrors(() => setPriority(child.pid!, 10));
@@ -278,6 +335,17 @@ async function start(program: string, args: string[], options: RunOptions) {
   }
   return { stdout: Buffer.concat(stdout), log };
 }
+
+/** Resolves when a stream has more to read, or has ended. */
+const change = (stream: Readable) =>
+  new Promise<void>((resolve) => {
+    const events = ["readable", "end", "close"];
+    const settle = () => {
+      for (const event of events) stream.off(event, settle);
+      resolve();
+    };
+    for (const event of events) stream.on(event, settle);
+  });
 
 function ignoreErrors(action: () => void) {
   try {

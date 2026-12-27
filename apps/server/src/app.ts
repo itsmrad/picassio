@@ -9,6 +9,7 @@ import { AppError } from "./errors.ts";
 import { assetRoutes } from "./routes/assets.ts";
 import type { AppEnv } from "./routes/context.ts";
 import { eventRoutes } from "./routes/events.ts";
+import { exportRoutes } from "./routes/exports.ts";
 import { liveRoutes } from "./routes/live.ts";
 import { projectRoutes } from "./routes/projects.ts";
 import { shareRoutes } from "./routes/shares.ts";
@@ -65,6 +66,7 @@ export function createApp(services: Services) {
       c.req.path.endsWith("/upload") ? next() : bodyLimit({ maxSize: 10 * 1024 * 1024 })(c, next),
     )
     .route("/projects", projectRoutes(services))
+    .route("/projects", exportRoutes(services))
     .route("/assets", assetRoutes(services))
     .route("/events", eventRoutes(services))
     .route("/live", liveRoutes(services))

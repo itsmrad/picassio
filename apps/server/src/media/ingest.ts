@@ -59,7 +59,7 @@ export async function ingest(services: Services, { job, signal: jobSignal, progr
     };
 
     const usable = Promise.all([
-      add("original", path, mime),
+      asset.files.original ? undefined : add("original", path, mime),
       makeThumb(ffmpeg, path, info, join(work, "thumb.jpg"), signal).then((thumb) =>
         thumb ? add("thumb", thumb, "image/jpeg") : undefined,
       ),
@@ -98,10 +98,11 @@ export async function ingest(services: Services, { job, signal: jobSignal, progr
     if (jobSignal.aborted && jobSignal.reason !== "cancelled") throw error;
     const final =
       jobSignal.aborted || error instanceof PermanentError || job.attempts >= job.maxAttempts;
-    if (final) {
+    // A file that already works stays usable without its previews.
+    if (final && asset.status !== "ready") {
       await assets.update(assetId, { status: "failed", error: explain(error, jobSignal) });
-      await rm(upload, { force: true });
     }
+    if (final) await rm(upload, { force: true });
     throw error;
   } finally {
     await rm(work, { recursive: true, force: true });

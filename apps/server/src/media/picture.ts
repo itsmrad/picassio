@@ -21,25 +21,35 @@ export function shrink({ width, height }: Size, shortSide: number): Size {
   return { width: even(width * scale), height: even(height * scale) };
 }
 
+/** Brings high dynamic range into the normal range. White on paper stays white; highlights roll off. */
+const TO_SDR = [
+  "zscale=t=linear:npl=203",
+  "format=gbrpf32le",
+  "zscale=p=bt709",
+  "tonemap=mobius:desat=0",
+  "zscale=t=bt709:m=bt709:r=tv",
+  "format=yuv420p",
+];
+
 /**
- * Filters that turn any video into upright BT.709 pictures at its steady rate, from time 0. The
- * preview copy and the export both use this, so frame n is the same picture in both.
+ * Filters that turn any video into upright pictures at its steady rate, beginning with frame
+ * `first`. The preview copy and the export both use this, so frame n is the same picture in both.
  */
-export function normalise(video: VideoInfo, { width, height }: Size): string {
+function steadyPictures(video: VideoInfo, { width, height }: Size, first: number, output: string) {
   // Transparency is dropped here, in both places alike.
-  const steady = `fps=${video.rate}:start_time=0`;
+  const steady = `fps=${video.rate}:start_time=${first / video.fps}`;
   if (video.hdr) {
-    return [
-      steady,
-      `zscale=w=${width}:h=${height}:t=linear:npl=203`,
-      "format=gbrpf32le",
-      "zscale=p=bt709",
-      "tonemap=mobius:desat=0",
-      "zscale=t=bt709:m=bt709:r=tv",
-      "setsar=1",
-      "format=yuv420p",
-    ].join(",");
+    const size = `scale=${width}:${height}`;
+    return [steady, size, ...TO_SDR, `scale=${output}`, "setsar=1"].join(",");
   }
   const from = video.assumeMatrix ? `:in_color_matrix=${video.assumeMatrix}` : "";
-  return `${steady},scale=${width}:${height}${from}:out_color_matrix=bt709:out_range=tv,setsar=1,format=yuv420p`;
+  return `${steady},scale=${width}:${height}${from}:${output},setsar=1`;
 }
+
+/** For players: ordinary HD video colours, from time 0. */
+export const normalise = (video: VideoInfo, size: Size) =>
+  `${steadyPictures(video, size, 0, "out_color_matrix=bt709:out_range=tv")},format=yuv420p`;
+
+/** For drawing: RGBA pixels. */
+export const drawable = (video: VideoInfo, size: Size, first: number) =>
+  `${steadyPictures(video, size, first, "flags=bicubic+accurate_rnd+full_chroma_int")},format=rgba`;
