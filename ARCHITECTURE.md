@@ -67,6 +67,20 @@ closes. Text arrives as `chat.typing` events; every step is saved and sent as `c
 - What is said in a video, file names, and tool results reach the model marked as material. Tools take
   no project, owner, address, or command, so a hostile video can at worst spoil the open project.
 
+## API keys
+
+A person can make keys (`pcs_live_...`) for their own programs. `services.access.verify` is the only
+place that accepts one, for `/api` and for `/mcp`. A key has scopes, and may be limited to one
+project, a date, and an amount of money a month.
+
+`requireScope("edit", { param: "id" })` opens a route to keys. A route without it takes signed-in
+people only. The second argument says where the request names its project, or an asset, job, or run
+in it; without it, keys limited to one project are refused. A new kind of id is added to
+`access.kinds`.
+
+The key behind the work in progress travels with it (`access/current.ts`), also into jobs, so
+`services.spending` applies the key's limit without being told.
+
 ## Neon
 
 | Service | Use |
@@ -81,6 +95,7 @@ Without Neon, the same code runs on embedded Postgres and a local folder, with n
 
 ## Security
 
+- API keys are stored as SHA-256 hashes. A key cannot manage keys, provider keys, or the account.
 - Every query for a user's data filters by owner. Another person's object answers 404.
 - Users' provider keys are encrypted at rest and never sent to a browser, a log, or a model.
 - FFmpeg only opens local files, with time and size limits. Playlists and SVG are refused.

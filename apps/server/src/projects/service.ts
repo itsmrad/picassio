@@ -7,11 +7,12 @@ import {
   newId,
   type Op,
   OpError,
-  type ProjectDoc,
+  ProjectDoc,
   projectDurationMs,
   revertEffects,
 } from "@picassio/core";
 import { and, asc, desc, eq, gt, inArray, isNull } from "drizzle-orm";
+import { currentKeyId } from "../access/current.ts";
 import type { Database, Tx } from "../db/client.ts";
 import { projects, type RevisionAuthor, revisions, versions } from "../db/schema.ts";
 import { AppError, notFound } from "../errors.ts";
@@ -105,7 +106,7 @@ export class Projects {
         and(eq(projects.id, projectId), eq(projects.ownerId, ownerId), isNull(projects.deletedAt)),
       );
     if (!row) throw notFound("Project");
-    return row;
+    return upToDate(row);
   }
 
   async rename(projectId: string, ownerId: string, name: string) {
@@ -153,7 +154,7 @@ export class Projects {
       )
       .for("update");
     if (!row) throw notFound("Project");
-    return row;
+    return upToDate(row);
   }
 
   private async write(
@@ -329,7 +330,7 @@ export class Projects {
     await this.mark(tx, project.id, change.targets, change.kind === "undo");
     const written = await this.write(tx, project, doc, {
       kind: change.kind,
-      author: "user",
+      author: author(),
       label: change.label,
       clientId: change.clientId,
       ops: [],
@@ -455,15 +456,21 @@ export class Projects {
     return this.commit({
       projectId,
       ownerId,
-      ops: [{ type: "doc.restore", doc: version.doc }],
+      ops: [{ type: "doc.restore", doc: ProjectDoc.parse(version.doc) }],
       label: `Restore "${version.name}"`,
-      author: "user",
+      author: author(),
       clientId,
     });
   }
 }
 
+/** An API key acts for a program, not for a person at the keyboard. */
+const author = (): RevisionAuthor => (currentKeyId() ? "agent" : "user");
+
 /** Turns a refused edit into a response the editor and agents can act on. */
+/** Fields added to the project format since this one was saved get their defaults. */
+const upToDate = (row: Project): Project => ({ ...row, doc: ProjectDoc.parse(row.doc) });
+
 function explain<T>(edit: () => T): T {
   try {
     return edit();

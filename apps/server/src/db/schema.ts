@@ -14,6 +14,7 @@ import {
   timestamp,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
+import type { Scope } from "../access/service.ts";
 
 const time = (name: string) => timestamp(name, { withTimezone: true });
 const createdAt = time("created_at").notNull().defaultNow();
@@ -154,6 +155,28 @@ export const versions = pgTable(
     createdAt,
   },
   (t) => [index("versions_project").on(t.projectId, t.createdAt)],
+);
+
+/** Lets a person's own programs use their account. The key itself is never stored. */
+export const apiKeys = pgTable(
+  "api_keys",
+  {
+    id: text("id").primaryKey(),
+    ownerId,
+    name: text("name").notNull(),
+    /** SHA-256. A plain hash is enough, because keys are 32 random bytes. */
+    hash: text("hash").notNull().unique(),
+    last4: text("last4").notNull(),
+    scopes: jsonb("scopes").$type<Scope[]>().notNull(),
+    /** Deleting the project deletes the key, which must never widen to all projects. */
+    projectId: text("project_id").references(() => projects.id, { onDelete: "cascade" }),
+    monthlyLimitUsd: numeric("monthly_limit_usd", { precision: 14, scale: 2, mode: "number" }),
+    expiresAt: time("expires_at"),
+    lastUsedAt: time("last_used_at"),
+    revokedAt: time("revoked_at"),
+    createdAt,
+  },
+  (t) => [index("api_keys_owner").on(t.ownerId, t.createdAt)],
 );
 
 // Media ---------------------------------------------------------------------------------------
@@ -328,6 +351,8 @@ export const jobs = pgTable(
     type: text("type").notNull(),
     ownerId,
     projectId: text("project_id").references(() => projects.id, { onDelete: "cascade" }),
+    /** API key that asked for it. Its limits apply while the job runs. */
+    keyId: text("key_id"),
     payload: jsonb("payload").$type<Record<string, unknown>>().notNull(),
     status: text("status").$type<JobStatus>().notNull().default("queued"),
     /** Higher runs first. */
@@ -368,6 +393,8 @@ export const usage = pgTable(
     projectId: text("project_id").references(() => projects.id, { onDelete: "set null" }),
     /** Creative run, agent turn, or other unit with its own budget. */
     runId: text("run_id"),
+    /** API key that spent it. */
+    keyId: text("key_id"),
     provider: text("provider").notNull(),
     model: text("model").notNull(),
     /** What it was for, such as "chat" or "scene". */
@@ -384,6 +411,7 @@ export const usage = pgTable(
   (t) => [
     index("usage_owner").on(t.ownerId, t.createdAt),
     index("usage_run").on(t.runId),
+    index("usage_key").on(t.keyId, t.createdAt),
     index("usage_platform").on(t.provider).where(sql`${t.paidBy} = 'platform'`),
   ],
 );
