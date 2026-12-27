@@ -1,7 +1,10 @@
 import {
   applyOps,
   type Clip,
+  captionCues,
+  captionWords,
   clipEnd,
+  findCleanUp,
   findClip,
   frameMs,
   type Keyframe,
@@ -9,12 +12,13 @@ import {
   type Op,
   type ProjectDoc,
   projectDurationMs,
+  type SpokenWord,
   snapToFrame,
+  spokenWords,
   type Track,
+  type Transcripts,
   TransitionType,
 } from "@picassio/core";
-import { captionCues, captionWords } from "../agent/captions.ts";
-import { findCleanUp, type SpokenWord, spokenWords, type Transcripts } from "../agent/speech.ts";
 import type { CutKind, StyleValues } from "./fields.ts";
 import { gradeFor, type PictureLook } from "./grade.ts";
 import { captionStyleFor, lettering, themeFor } from "./make.ts";

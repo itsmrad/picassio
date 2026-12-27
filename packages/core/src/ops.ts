@@ -100,7 +100,7 @@ export const Op = z.discriminatedUnion("type", [
     moves: z
       .array(z.object({ clipId: id, trackId: id, startMs: at }))
       .min(1)
-      .max(1000),
+      .max(5000),
     overwrite: Overwrite,
   }),
   z.object({
@@ -331,6 +331,15 @@ function assertUniqueIds(items: readonly { id: string }[], what: string) {
 function assertNewClipId(doc: ProjectDoc, clipId: string) {
   if (findClip(doc, clipId))
     throw new OpError("duplicate_id", `Clip id "${clipId}" already exists.`);
+}
+
+/** Collects the ids in use once, because looking through the project for each clip is slow. */
+function assertNewClipIds(doc: ProjectDoc, clips: readonly Clip[]) {
+  const taken = new Set(doc.tracks.flatMap((track) => track.clips.map((clip) => clip.id)));
+  for (const { id } of clips) {
+    if (taken.has(id)) throw new OpError("duplicate_id", `Clip id "${id}" already exists.`);
+    taken.add(id);
+  }
 }
 
 /** Which clips a track takes. */
@@ -637,10 +646,8 @@ function apply(doc: ProjectDoc, op: Op): void {
       }
       const track = copy(op.track);
       assertUniqueIds(track.clips, "Clip");
-      for (const clip of track.clips) {
-        assertNewClipId(doc, clip.id);
-        assertFits(doc, track, clip);
-      }
+      assertNewClipIds(doc, track.clips);
+      for (const clip of track.clips) assertFits(doc, track, clip);
       assertNoOverlap(track);
       doc.tracks.splice(op.index ?? doc.tracks.length, 0, track);
       return;
@@ -782,9 +789,15 @@ function apply(doc: ProjectDoc, op: Op): void {
           );
         }
         if (op.ripple === "all" && cut > 0) {
+          // The clip still follows the same neighbour, so its opening stays.
+          const transitionIn = "transitionIn" in clip ? clip.transitionIn : null;
+          const fadeInMs = isSourced(clip) ? clip.fadeInMs : 0;
           // Elsewhere music only gets shorter, but here its beginning is what has to go.
           if (track.role === "music" && isSourced(clip)) clip.inMs += Math.round(cut * clip.speed);
           deleteRange(doc, start, op.toMs);
+          const trimmed = findClip(doc, op.clipId)?.clip;
+          if (trimmed && "transitionIn" in trimmed) trimmed.transitionIn = transitionIn;
+          if (trimmed && isSourced(trimmed)) trimmed.fadeInMs = fadeInMs;
           return;
         }
         if (op.ripple !== "none" && cut < 0) {
@@ -911,8 +924,8 @@ function apply(doc: ProjectDoc, op: Op): void {
         throw new OpError("wrong_track", `Track "${track.name}" is not a captions track.`);
       }
       track.clips = [];
+      assertNewClipIds(doc, op.clips);
       for (const clip of op.clips) {
-        assertNewClipId(doc, clip.id);
         assertFits(doc, track, clip);
         track.clips.push(copy(clip));
       }

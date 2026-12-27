@@ -3,10 +3,13 @@ FROM node:24-bookworm-slim AS base
 ENV ONNXRUNTIME_NODE_INSTALL=skip
 WORKDIR /app
 
-FROM base AS ffmpeg
-RUN apt-get update && apt-get install --yes --no-install-recommends ca-certificates curl xz-utils
+FROM base AS programs
+RUN apt-get update && \
+  apt-get install --yes --no-install-recommends ca-certificates curl unzip xz-utils
 COPY scripts/install-ffmpeg /install-ffmpeg
 RUN /install-ffmpeg /ffmpeg
+COPY scripts/install-ytdlp /install-ytdlp
+RUN /install-ytdlp /opt/yt-dlp
 
 FROM base AS source
 RUN npm install --global bun@1.4.4
@@ -23,7 +26,9 @@ RUN --mount=type=cache,target=/root/.bun/install/cache \
 FROM base
 ENV NODE_ENV=production DATA_DIR=/data \
   FFMPEG_PATH=/usr/local/bin/ffmpeg FFPROBE_PATH=/usr/local/bin/ffprobe
-COPY --from=ffmpeg /ffmpeg /usr/local/bin
+COPY --from=programs /ffmpeg /usr/local/bin
+COPY --from=programs /opt/yt-dlp /opt/yt-dlp
+RUN ln -s /opt/yt-dlp/yt-dlp /usr/local/bin/yt-dlp
 COPY --from=server /app /app
 COPY --from=web /app/apps/web/dist /app/apps/web/dist
 RUN mkdir /data && chown node:node /data

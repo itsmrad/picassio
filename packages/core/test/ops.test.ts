@@ -161,6 +161,22 @@ describe("trim and split", () => {
     expect(projectDurationMs(doc)).toBe(16_000);
   });
 
+  it("keeps how a clip begins when its start is trimmed", () => {
+    const transitionIn = { type: "crossfade" as const, durationMs: 500 };
+    for (const ripple of ["none", "track", "all"] as const) {
+      const doc = run(
+        base(),
+        { type: "clip.update", clipId: "b", patch: { transitionIn, fadeInMs: 400 } },
+        { type: "clip.trim", clipId: "b", edge: "start", toMs: 12_000, ripple },
+      );
+      expect(findClip(doc, "b")!.clip).toMatchObject({
+        durationMs: 8000,
+        transitionIn,
+        fadeInMs: 400,
+      });
+    }
+  });
+
   it("ripples a start trim on one track without moving the clip", () => {
     const doc = run(base(), {
       type: "clip.trim",
@@ -222,6 +238,32 @@ describe("other operations", () => {
       ["t", 2000, 3000],
       ["a_2", 3000, 10_000],
     ]);
+  });
+
+  it("cuts a long clip around several that land on it at once", () => {
+    const title = (id: string, startMs: number): OpInput => ({
+      type: "clip.add",
+      trackId: "trk_overlay",
+      clip: { type: "text", id, text: id, startMs, durationMs: 1000 },
+    });
+    const doc = run(base(), title("x", 0), title("y", 2000), {
+      type: "clip.move",
+      moves: [
+        { clipId: "y", trackId: "trk_main", startMs: 6000 },
+        { clipId: "x", trackId: "trk_main", startMs: 2000 },
+      ],
+      overwrite: true,
+    });
+    expect(spans(doc, "trk_overlay")).toEqual([]);
+    expect(spans(doc, "trk_main")).toEqual([
+      ["a", 0, 2000],
+      ["x", 2000, 3000],
+      ["a_3", 3000, 6000],
+      ["y", 6000, 7000],
+      ["a_2", 7000, 10_000],
+      ["b", 10_000, 20_000],
+    ]);
+    expect(findClip(doc, "a_2")!.clip).toMatchObject({ inMs: 7000 });
   });
 
   it("gives every cut piece its own id, however often a clip is cut", () => {
@@ -391,6 +433,31 @@ describe("other operations", () => {
     expect(code(() => run(base(), { type: "track.add", track: { ...track, clips } }))).toBe(
       "duplicate_id",
     );
+  });
+
+  it("lets new captions reuse the ids they replace, but no other id in the project", () => {
+    const set = (...ids: string[]) =>
+      run(base(), {
+        type: "captions.set",
+        trackId: "trk_captions",
+        clips: ids.map((id, i) => ({
+          type: "caption",
+          id,
+          startMs: i * 1000,
+          durationMs: 1000,
+          words: [{ text: "word", startMs: 0, endMs: 900 }],
+        })),
+      });
+    expect(spans(set("cap", "new"), "trk_captions")).toEqual([
+      ["cap", 0, 1000],
+      ["new", 1000, 2000],
+    ]);
+    expect(code(() => set("new", "a"))).toBe("duplicate_id");
+    expect(code(() => set("new", "new"))).toBe("duplicate_id");
+    const text = { type: "text" as const, id: "a", text: "Hi", startMs: 0, durationMs: 1000 };
+    const extra = { id: "extra", kind: "visual" as const, role: "overlay" as const, name: "Extra" };
+    const add: OpInput = { type: "track.add", track: { ...extra, clips: [text] } };
+    expect(code(() => run(base(), add))).toBe("duplicate_id");
   });
 
   it("applies all operations or none", () => {
@@ -605,6 +672,20 @@ describe("invariants", () => {
       }
     }
     expect(accepted).toBeGreaterThan(500);
+  });
+});
+
+it("undo is refused when it would show another part of a clip that was cut by hand since", () => {
+  const before = base();
+  const after = run(before, { type: "range.delete", startMs: 0, endMs: 1000 });
+  const effects = diffDocs(before, after);
+  const [clip] = track(after, "trk_main").clips;
+  const split = run(after, { type: "clip.split", clipId: clip!.id, atMs: 500, newClipId: "new" });
+  expect(() => revertEffects(split, effects)).toThrow("are in the way");
+  const louder = run(after, { type: "clip.update", clipId: clip!.id, patch: { gainDb: 3 } });
+  expect(track(revertEffects(louder, effects).doc, "trk_main").clips[0]).toMatchObject({
+    ...track(before, "trk_main").clips[0],
+    gainDb: 3,
   });
 });
 

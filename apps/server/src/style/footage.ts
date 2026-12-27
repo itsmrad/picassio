@@ -1,4 +1,4 @@
-import type { TranscriptWord } from "../db/schema.ts";
+import type { TranscriptWord } from "@picassio/core";
 import type { Ffmpeg } from "../media/ffmpeg.ts";
 import type { PictureLook } from "./grade.ts";
 import { readColor } from "./measure/color.ts";

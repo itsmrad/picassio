@@ -1,7 +1,12 @@
 import { join } from "node:path";
-import { type Clip, emptyProject, type ProjectDoc, Track } from "@picassio/core";
-import { spokenWords } from "../../src/agent/speech.ts";
-import type { TranscriptWord } from "../../src/db/schema.ts";
+import {
+  type Clip,
+  emptyProject,
+  type ProjectDoc,
+  spokenWords,
+  Track,
+  type TranscriptWord,
+} from "@picassio/core";
 import { Ffmpeg } from "../../src/media/ffmpeg.ts";
 import { type Analysis, analyse } from "../../src/style/analyse.ts";
 import { planStyle, type StyleContext } from "../../src/style/apply.ts";

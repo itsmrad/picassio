@@ -7,8 +7,7 @@
  */
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { emptyProject } from "@picassio/core";
-import type { TranscriptWord } from "../src/db/schema.ts";
+import { emptyProject, type TranscriptWord } from "@picassio/core";
 import { analyse } from "../src/style/analyse.ts";
 import { distance } from "../src/style/distance.ts";
 import type { StyleValues } from "../src/style/fields.ts";

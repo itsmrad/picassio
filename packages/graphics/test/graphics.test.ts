@@ -125,6 +125,17 @@ describe("lintGraphic", () => {
     );
   });
 
+  test("notices code that is too small to read", () => {
+    const lines = (length: number) => ({ lines: ["x".repeat(length), "", "y"] });
+    const judged = (length: number) =>
+      lintGraphic(spec({ template: "code", content: lines(length) }), {
+        width: 1080,
+        height: 1920,
+      });
+    expect(judged(64).join()).toMatch(/lines.0: too long to read at this size/);
+    expect(judged(30)).toEqual([]);
+  });
+
   test("names the field that is too long", () => {
     const content = {
       heading: "Points",

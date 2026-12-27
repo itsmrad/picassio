@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
+import type { Transcripts } from "@picassio/core";
 import { and, eq } from "drizzle-orm";
-import type { Transcripts } from "../agent/speech.ts";
 import type { Asset, Assets } from "../assets/service.ts";
 import type { Database } from "../db/client.ts";
 import { styleUses } from "../db/schema.ts";

@@ -1,13 +1,8 @@
-import {
-  CaptionClip,
-  CaptionStyle,
-  type ClipOf,
-  clipEnd,
-  newId,
-  type ProjectDoc,
-} from "@picassio/core";
 import { z } from "zod";
+import { newId } from "./ids.ts";
+import { CaptionClip, CaptionStyle, type ClipOf, type ProjectDoc } from "./schema.ts";
 import type { SpokenWord } from "./speech.ts";
+import { clipEnd } from "./timeline.ts";
 
 /** Groups words into cues that never run over a pause, a sentence end, or a cut. */
 export function captionCues(words: SpokenWord[], wordsPerCue: number): ClipOf<"caption">[] {
@@ -43,12 +38,13 @@ export function captionCues(words: SpokenWord[], wordsPerCue: number): ClipOf<"c
         text: w.text.slice(0, 80),
         startMs: Math.max(0, w.startMs - startMs),
         endMs: Math.max(1, w.endMs - startMs),
+        ...(w.emphasis && { emphasis: true }),
       })),
     });
   });
 }
 
-/** Caption clips back to timed words, for regrouping without losing corrected spelling. */
+/** Caption clips back to timed words, for regrouping without losing corrected spelling or key words. */
 export const captionWords = (doc: ProjectDoc, trackId: string): SpokenWord[] =>
   (doc.tracks.find((t) => t.id === trackId)?.clips ?? []).flatMap((clip) =>
     clip.type === "caption"
@@ -58,6 +54,7 @@ export const captionWords = (doc: ProjectDoc, trackId: string): SpokenWord[] =>
           endMs: clip.startMs + w.endMs,
           clipId: clip.id,
           clipEndMs: clipEnd(clip),
+          ...(w.emphasis && { emphasis: true }),
         }))
       : [],
   );

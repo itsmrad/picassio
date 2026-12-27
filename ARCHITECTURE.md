@@ -23,8 +23,9 @@ Nothing else writes to a document.
 
 Each commit is a revision that stores what was asked (`ops`) and what happened (`effects`, the
 values before and after). Undo reverses effects field by field, so undoing an agent's turn keeps
-what you changed by hand afterwards. Commits with the same `groupId` are undone together. An agent
-passes the `baseRevision` it read; if you have since changed the same fields, its commit is refused.
+what you changed by hand afterwards. If a clip it would move or trim was itself moved or trimmed
+since, the undo is refused. Commits with the same `groupId` are undone together. An agent passes the `baseRevision` it read; if you or another agent have since changed the same fields, or
+moved, added, or removed any clip, its commit is refused.
 
 The browser applies operations at once and sends them. Each edit has a `commitId`, so one sent again
 after a lost answer is saved once. The server is the judge: if it refuses, the browser goes back to
@@ -49,6 +50,8 @@ the video needs.
 Slow work is a row in `jobs`. `Jobs.handle(type, handler)` registers a handler; a worker takes a
 row with `for update skip locked`, holds it with a lease, and renews the lease while it runs. If the
 worker dies, another takes over when the lease ends. Handlers must therefore be safe to run twice.
+A handler registered with `waits: true` mostly waits for an outside service; those run many at a time
+and do not take a place from renders. `stopped` cleans up after a job that failed or was cancelled.
 
 A handler that mostly waits for a provider says `waits`, and up to 16 of those run at a time. The rest
 use this machine, so `WORKER_CONCURRENCY` limits them.
@@ -78,6 +81,11 @@ is `ready` once the original and a thumbnail are stored. `proxy`, `strip`, and `
 one is announced with an `asset` event. Their layout is in `packages/core/src/previews.ts`. Every video
 is played at one steady frame rate (`asset.fps`), so frame n is the same picture in the preview copy
 and in the export.
+
+An export is a job that works on the project as it was when asked. Pictures are rendered in parts of
+up to 20 seconds, in parallel threads, with `drawFrame`. Sound is mixed once for the whole length. The
+parts are then joined without encoding them again. Finished parts stay on disk, so a second try goes on
+from them. The result is an asset with the source `export`.
 
 ## Styles
 
@@ -117,6 +125,25 @@ limit. Nothing may call a paid provider without it. Call `reservation.sent()` ri
 goes out: when a job dies or is cancelled, money that was not sent is free again, and the rest is
 counted in full as `unknown`, so spending is never shown too low.
 
+## The chat agent
+
+`apps/server/src/agent`. A message starts a `chat.turn` job, so the answer goes on when the browser
+closes. Text arrives as `chat.typing` events; every step is saved and sent as `chat.message`.
+
+- Tools are few and do the arithmetic themselves ("keep these sentences", "make it 30 seconds"). Each
+  answers with what changed, or what to do instead. `EditSession` turns them into commits.
+- One answer is one `groupId`, so it is one undo, with an automatic version before its first edit.
+  To propose instead, the same tools build on a draft, and the edits wait for a yes.
+- When somebody else changes the project during an answer, further edits are refused until the agent
+  has read it again, even if the change had nothing to do with the edit before.
+- `undo` means what was newest when the message was sent. It is recorded with the answer, so it is
+  never done twice, and trying the answer again reverses it first.
+- An answer stops at 16 steps or $0.50, and one person has at most three written at once. If a worker
+  dies, the next one is told what is already done.
+- What is said in a video, names, and tool results reach the model marked as material. Outside the
+  marked part it sees only short ids. Tools take no project, owner, address, or command, so a hostile
+  video can at worst spoil the open project.
+
 ## API keys
 
 A person can make keys (`pcs_live_...`) for their own programs. `services.access.verify` is the only
@@ -130,6 +157,14 @@ in it; without it, keys limited to one project are refused. A new kind of id is 
 
 The key behind the work in progress travels with it (`access/current.ts`), also into jobs, so
 `services.spending` applies the key's limit without being told.
+
+`services.generate` makes pictures, video, voices, music, and sounds. `generate/catalog.ts` lists the
+models with their limits and prices. The asset exists at once as "processing"; `assets.generation`
+keeps the request, so it can be repeated or varied. Once a provider has taken a request, that is
+written down before anything else happens, so a second worker asks for the result instead of paying
+again. Money goes back only when the provider cannot have charged.
+
+`services.speech` says a text aloud and writes down what is said, both with the time of every word.
 
 `/api/v1` is the public address of the same routes. `/api/openapi.json` and the page at `/docs/api`
 are built from the schemas that check the requests. Words for them are in `reference/notes.ts`.
