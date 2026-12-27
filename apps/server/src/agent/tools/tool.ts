@@ -2,8 +2,10 @@ import type { z } from "zod";
 import type { EditSession } from "../session.ts";
 
 export interface ToolResult {
-  /** One or two sentences on what changed, or what was asked for. Read by the model and by people. */
+  /** What changed, or what was asked for. Written for the model. */
   text: string;
+  /** One line for people. Without it, they see the names of the edits that were made. */
+  said?: string;
   images?: { mime: string; data: Buffer; caption: string }[];
 }
 

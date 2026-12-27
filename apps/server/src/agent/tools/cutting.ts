@@ -13,7 +13,7 @@ import {
   rangeOfWords,
   totalMs,
 } from "../speech.ts";
-import { sec, span, Time } from "../time.ts";
+import { clock, sec, span, Time } from "../time.ts";
 import { defineTool } from "./tool.ts";
 
 const TimeRange = z.object({ from: Time, to: Time });
@@ -106,7 +106,7 @@ export const cut = defineTool({
     }
     const label = words.length
       ? `Cut "${words[0]!.slice(0, 40)}"${words.length > 1 ? " and more" : ""}`
-      : `Cut ${span(...remove[0]!)}${remove.length > 1 ? " and more" : ""}`;
+      : `Cut ${clock(remove[0]![0])} to ${clock(remove[0]![1])}${remove.length > 1 ? " and more" : ""}`;
     return { text: await removeRanges(session, remove, label) };
   },
 });
@@ -171,6 +171,7 @@ export const cleanUpSpeech = defineTool({
       if (cuts.length > 80) list.push(`... and ${cuts.length - 80} more`);
       return {
         text: `Found ${describeCuts(cuts)}, ${sec(saved)}s in all. Not cut yet.\n${list.join("\n")}`,
+        said: `Found ${describeCuts(cuts)}`,
       };
     }
     const skip = new Set(input.except);

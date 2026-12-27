@@ -1,16 +1,19 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import { LANGUAGE_MODELS } from "../ai/catalog.ts";
+import { LANGUAGE_MODELS, tokenCost } from "../ai/catalog.ts";
 import type { Services } from "../services.ts";
 import type { AppEnv } from "./context.ts";
 import { valid } from "./valid.ts";
 
 /** Measured in docs/benchmarks/editing-agent.md. */
 const DEFAULT_MODEL = "anthropic/claude-haiku-5-5";
+/** What an ordinary request used in that measurement. */
+const TYPICAL = { input: 0, cacheRead: 14_000, cacheWrite: 2000, output: 500 };
 const model = z.string().max(100);
 const at = z.number().int().min(0).max(86_400_000);
 const Context = z.object({
   clipIds: z.array(z.string().max(64)).max(500).optional(),
+  assetIds: z.array(z.string().max(64)).max(50).optional(),
   range: z.object({ startMs: at, endMs: at }).optional(),
   playheadMs: at.optional(),
 });
@@ -21,7 +24,12 @@ export const chatRoutes = ({ chats }: Services) =>
     .get("/models", (c) =>
       c.json({
         default: DEFAULT_MODEL,
-        models: LANGUAGE_MODELS.map(({ id, label, tier }) => ({ id, label, tier })),
+        models: LANGUAGE_MODELS.map((m) => ({
+          id: m.id,
+          label: m.label,
+          tier: m.tier,
+          typicalUsd: tokenCost(m, TYPICAL),
+        })),
       }),
     )
     .get("/", valid("query", z.object({ projectId: z.string() })), async (c) =>

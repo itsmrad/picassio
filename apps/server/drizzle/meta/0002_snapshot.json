@@ -1,5 +1,5 @@
 {
-  "id": "aeb43a09-0f18-4742-966e-1f2b46d0d729",
+  "id": "030f71d7-9689-4953-906c-50553f262508",
   "prevId": "63c82df5-f717-441e-8263-62971290eb29",
   "version": "7",
   "dialect": "postgresql",
@@ -379,6 +379,12 @@
         },
         "error": {
           "name": "error",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "error_code": {
+          "name": "error_code",
           "type": "text",
           "primaryKey": false,
           "notNull": false

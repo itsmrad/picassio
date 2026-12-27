@@ -11,7 +11,7 @@ import { AppError } from "../errors.ts";
 import type { Services } from "../services.ts";
 import { clipRefs, Refs } from "./refs.ts";
 import { type SpokenWord, spokenWords, type Transcripts } from "./speech.ts";
-import { sec, type Time, toMs } from "./time.ts";
+import { clock, sec, type Time, toMs } from "./time.ts";
 
 export interface SessionOptions {
   ownerId: string;
@@ -41,6 +41,8 @@ export class EditSession {
   /** Edits waiting for review. Only filled when proposing. */
   proposed: Op[] = [];
   proposedLabels: string[] = [];
+  /** Every edit so far, in words for people. */
+  readonly made: string[] = [];
   private transcripts: Transcripts = new Map();
   private edited = false;
   private queue: Promise<unknown> = Promise.resolve();
@@ -155,7 +157,7 @@ export class EditSession {
       this.doc = draft;
       this.proposed.push(...ops);
       this.proposedLabels.push(label);
-      return this.lengthChange(before);
+      return this.lengthChange(before, label);
     }
     if (!this.edited) {
       // Refuse a bad edit before saving a version for it.
@@ -190,7 +192,7 @@ export class EditSession {
       throw error;
     }
     if (this.revision === base) return "Nothing changed: it was already like that.";
-    return this.lengthChange(before);
+    return this.lengthChange(before, label);
   }
 
   private tryOut(ops: Op[]) {
@@ -202,8 +204,9 @@ export class EditSession {
     }
   }
 
-  private lengthChange(before: number) {
+  private lengthChange(before: number, label: string) {
     const now = this.durationMs;
+    this.made.push(now === before ? label : `${label}, now ${clock(now)} long`);
     return now === before
       ? `Length is still ${sec(now)}s.`
       : `Length was ${sec(before)}s, now ${sec(now)}s.`;

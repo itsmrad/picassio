@@ -83,9 +83,9 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
       await answer.finish({ status: "stopped", ...(await cost()) });
       throw error;
     }
-    const said = explain(error);
-    services.log.warn({ err: error, job: job.id }, "chat turn failed");
-    await answer.finish({ status: "failed", error: said, ...(await cost()) });
+    const { code, message: said } = explain(error);
+    services.log.warn({ ...forLog(error), job: job.id }, "chat turn failed");
+    await answer.finish({ status: "failed", error: said, errorCode: code, ...(await cost()) });
     throw new PermanentError(said);
   }
 }
@@ -137,10 +137,10 @@ async function converse(
         await answer.toolStarted(part.toolCallId, part.toolName, titles.get(part.toolName));
         break;
       case "tool-result":
-        await answer.toolEnded(part.toolCallId, "done", (part.output as ToolResult).text);
+        await answer.toolEnded(part.toolCallId, "done", part.output as ToolResult);
         break;
       case "tool-error":
-        await answer.toolEnded(part.toolCallId, "failed", explain(part.error));
+        await answer.toolEnded(part.toolCallId, "failed", { text: explain(part.error).message });
         break;
       case "finish-step":
         steps++;
@@ -148,7 +148,7 @@ async function converse(
         break;
       case "abort":
         signal.throwIfAborted();
-        throw new Error("The model took too long to answer.");
+        throw new AppError(503, "too_slow", "The model took too long to answer. Try again.");
       case "error":
         throw part.error;
     }
@@ -169,12 +169,19 @@ function asSdkTool({ description, input, run }: AgentTool, session: EditSession)
       session.inTurn(async () => {
         abortSignal?.throwIfAborted();
         try {
-          return await run(session, args, abortSignal);
+          const before = session.made.length;
+          const result = await run(session, args, abortSignal);
+          const made = session.made.slice(before).join("; ");
+          return { ...result, said: result.said ?? (made || undefined) };
         } catch (error) {
           // Errors meant for people are useful to a model too. Others stay in our log.
           if (error instanceof AppError || abortSignal?.aborted) throw error;
-          session.services.log.error({ err: error }, "agent tool failed");
-          throw new Error("This tool failed on our side. Try another way, or tell the user.");
+          session.services.log.error(forLog(error), "agent tool failed");
+          throw new AppError(
+            503,
+            "tool_failed",
+            "This tool failed on our side. Try another way, or tell the user.",
+          );
         }
       }),
     toModelOutput: ({ output }) => {
@@ -208,25 +215,50 @@ const markLast = (messages: ModelMessage[]): ModelMessage[] =>
   });
 
 /** What went wrong, in words for the person in the chat. */
-function explain(error: unknown): string {
-  if (error instanceof AppError) return error.message;
+function explain(error: unknown): { code: string; message: string } {
+  if (error instanceof AppError) return error;
   if (InvalidToolInputError.isInstance(error) || NoSuchToolError.isInstance(error)) {
-    return error.message.slice(0, 600);
+    return { code: "bad_call", message: error.message.slice(0, 600) };
   }
-  const cause = error instanceof Error && "lastError" in error ? error.lastError : error;
-  if (APICallError.isInstance(cause)) {
-    if (cause.statusCode === 401 || cause.statusCode === 403) {
-      return "The model's provider refused the key. Check it in Settings.";
-    }
-    if (cause.statusCode === 429 || cause.statusCode === 529) {
-      return "The model is very busy right now. Try again in a minute.";
-    }
-    return "The model could not answer. Try again, or pick another model.";
+  const cause = causeOf(error);
+  if (!APICallError.isInstance(cause)) {
+    return { code: "internal", message: "Something went wrong while answering. Try again." };
   }
-  if (error instanceof Error && /took too long|failed on our side/.test(error.message)) {
-    return error.message;
+  switch (cause.statusCode) {
+    case 401:
+    case 403:
+      return {
+        code: "bad_key",
+        message: "The model's provider refused the key. Check it in Settings.",
+      };
+    case 429:
+    case 529:
+      return {
+        code: "busy_provider",
+        message: "The model is very busy right now. Try again in a minute.",
+      };
+    default:
+      return {
+        code: "provider_error",
+        message: "The model could not answer. Try again, or pick another model.",
+      };
   }
-  return "Something went wrong while answering. Try again.";
+}
+
+/** After several tries, the error says only that, and holds the real one. */
+const causeOf = (error: unknown) =>
+  error instanceof Error && "lastError" in error ? error.lastError : error;
+
+/** Errors carry whole requests and database rows, so only what cannot hold a user's words is kept. */
+function forLog(error: unknown) {
+  const cause = causeOf(error);
+  if (!(cause instanceof Error)) return { name: typeof cause };
+  return {
+    name: cause.name,
+    ...(APICallError.isInstance(cause) && { status: cause.statusCode }),
+    ...(cause instanceof AppError && { code: cause.code }),
+    at: cause.stack?.match(/^\s+at .*$/gm)?.slice(0, 8),
+  };
 }
 
 /** The answer as it grows: saved at every step, and typed out live in between. */
@@ -254,7 +286,7 @@ class Answer {
   }
 
   async start() {
-    await this.save({ status: "running", error: null });
+    await this.save({ status: "running", error: null, errorCode: null });
   }
 
   newText() {
@@ -310,10 +342,10 @@ class Answer {
     await this.save();
   }
 
-  async toolEnded(id: string, status: "done" | "failed", summary: string) {
+  async toolEnded(id: string, status: "done" | "failed", { text, said }: ToolResult) {
     const part = this.parts.find((p) => p.type === "tool" && p.id === id);
     if (part?.type !== "tool") return;
-    Object.assign(part, { status, summary: summary.slice(0, 4000) });
+    Object.assign(part, { status, summary: text.slice(0, 4000), ...(said && { said }) });
     await this.save();
   }
 

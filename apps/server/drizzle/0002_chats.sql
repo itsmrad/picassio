@@ -6,6 +6,7 @@ CREATE TABLE "chat_messages" (
 	"parts" jsonb DEFAULT '[]'::jsonb NOT NULL,
 	"status" text DEFAULT 'done' NOT NULL,
 	"error" text,
+	"error_code" text,
 	"context" jsonb,
 	"model" text,
 	"mode" text,
