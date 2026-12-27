@@ -12,10 +12,15 @@ const UPLOAD_FORMATS =
 const MAX_PIXELS = 120_000_000;
 /** Every decoding thread keeps whole frames in memory, which adds up for 8K. */
 const DECODER_THREADS = "8";
+/** Silence is made in memory: about 25 minutes of stereo. A tiny file can ask for days of it. */
+const MAX_SILENCE_BYTES = 500_000_000;
 const MINUTE = 60_000;
 
-/** `failed` is about the file. The others are about this machine, so trying again can help. */
-export type FailureReason = "failed" | "not-started" | "timed-out" | "killed";
+/**
+ * `failed` and `gap` are about the file. The others are about this machine, so trying again can
+ * help.
+ */
+export type FailureReason = "failed" | "gap" | "not-started" | "timed-out" | "killed" | "disk-full";
 
 export class FfmpegError extends Error {
   override name = "FfmpegError";
@@ -62,7 +67,14 @@ export class Ffmpeg {
     const common = ["-hide_banner", "-y", "-loglevel", "level+info", "-nostats"];
     if (!options.write) common.push("-nostdin");
     if (options.onProgress) common.push("-progress", "pipe:3");
-    return start(this.ffmpeg, [...common, ...guardInputs(args)], options);
+    const fillsGaps = args.some((arg) => arg.includes("aresample=async=1"));
+    if (fillsGaps) common.push("-max_alloc", String(MAX_SILENCE_BYTES));
+    const result = await start(this.ffmpeg, [...common, ...guardInputs(args)], options);
+    // FFmpeg goes on without the rest of the sound and calls that a success.
+    if (fillsGaps && result.log.includes("Failed to compensate for timestamp")) {
+      throw new FfmpegError("There is a very long gap in the sound.", "gap");
+    }
+    return result;
   }
 
   /**
@@ -244,7 +256,10 @@ async function start(program: string, args: string[], options: RunOptions) {
       else if (late) {
         reject(new FfmpegError(`FFmpeg was stopped after ${timeoutMs / 1000} s.`, "timed-out"));
       } else if (killedBy) reject(new FfmpegError(`FFmpeg was killed by ${killedBy}.`, "killed"));
-      else reject(new FfmpegError(lastErrors(log) || `FFmpeg ended with code ${code}.`));
+      else {
+        const reason = log.includes("No space left on device") ? "disk-full" : "failed";
+        reject(new FfmpegError(lastErrors(log) || `FFmpeg ended with code ${code}.`, reason));
+      }
     });
   });
   try {

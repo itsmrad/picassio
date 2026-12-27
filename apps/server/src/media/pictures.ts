@@ -11,7 +11,7 @@ import {
 import { type Ctx, drawFrame, picturesAt } from "@picassio/render";
 import { type Ffmpeg, FfmpegError, type Output } from "./ffmpeg.ts";
 import type { SourceFile } from "./mix.ts";
-import { drawable, type Size, steady } from "./picture.ts";
+import { decoder, drawable, type Size, steady } from "./picture.ts";
 
 type PictureClip = ClipOf<"video"> | ClipOf<"image">;
 
@@ -19,11 +19,14 @@ type PictureClip = ClipOf<"video"> | ClipOf<"image">;
 class Picture {
   readonly pixels: Buffer;
   readonly size: Size;
+  /** Lets the renderer skip the work that see-through pictures need. */
+  readonly opaque: boolean;
   private canvas: CanvasImageSource | undefined;
 
-  constructor(pixels: Buffer, size: Size) {
+  constructor(pixels: Buffer, size: Size, opaque: boolean) {
     this.pixels = pixels;
     this.size = size;
+    this.opaque = opaque;
   }
 
   get image(): CanvasImageSource {
@@ -44,6 +47,7 @@ class FrameReader {
   current: Picture | null = null;
   private readonly output: Output;
   private readonly size: Size;
+  private readonly opaque: boolean;
   private readonly isKept: (n: number) => boolean;
   private next: number;
   private ended = false;
@@ -61,6 +65,7 @@ class FrameReader {
     const offset = at.position - first;
     const { step } = at;
     this.size = size;
+    this.opaque = !video.transparent;
     this.next = first;
     // A fast clip skips frames. FFmpeg drops them by the same sum.
     this.isKept = (n) =>
@@ -75,6 +80,7 @@ class FrameReader {
         "-ss",
         (first / video.fps).toFixed(6),
       ].concat(
+        decoder(video),
         [
           "-i",
           path,
@@ -95,7 +101,7 @@ class FrameReader {
       if (this.isKept(this.next)) {
         const bytes = this.size.width * this.size.height * 4;
         const pixels = await this.output.read(bytes);
-        if (pixels?.length === bytes) this.current = new Picture(pixels, this.size);
+        if (pixels?.length === bytes) this.current = new Picture(pixels, this.size, this.opaque);
         else this.ended = true;
       }
       this.next++;
@@ -146,7 +152,10 @@ export class FrameRenderer {
     drawFrame(this.ctx, doc, timeMs, {
       picture: (clip) => {
         const picture = byClip.get(clip.id);
-        return picture ? { image: picture.image, ...picture.size } : null;
+        if (!picture) return null;
+        const { image, size, opaque } = picture;
+        const drawn = { image, ...size, opaque };
+        return drawn;
       },
     });
     return this.canvas.data();
@@ -172,7 +181,8 @@ export class FrameRenderer {
   /** True when drawing would only copy the picture, pixel for pixel. */
   private isUntouched(clip: PictureClip, picture: Picture, timeMs: number): boolean {
     const { doc, size } = this.project;
-    if (clip.type !== "video" || picture.size.width !== size.width) return false;
+    if (clip.type !== "video" || !picture.opaque) return false;
+    if (picture.size.width !== size.width) return false;
     if (picture.size.height !== size.height) return false;
     if (clip.transitionIn && timeMs < clip.startMs + clip.transitionIn.durationMs) return false;
     const seen = doc.tracks.filter((t) => t.kind === "visual" && !t.hidden && clipAt(t, timeMs));
@@ -233,7 +243,7 @@ export class FrameRenderer {
       ]);
       picture = this.project.ffmpeg
         .run(args, { signal: this.project.signal })
-        .then(({ stdout }) => new Picture(stdout, { width, height }));
+        .then(({ stdout }) => new Picture(stdout, { width, height }, !info.video!.transparent));
       this.images.set(key, picture);
     }
     return picture;

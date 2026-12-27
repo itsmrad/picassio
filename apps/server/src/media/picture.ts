@@ -31,17 +31,25 @@ const TO_SDR = [
   "zscale=t=bt709:m=bt709:r=tv",
 ];
 
+/** Goes before `-i`. FFmpeg's own decoders for these two leave the transparency out. */
+export const decoder = ({ transparent, codec }: VideoInfo) =>
+  transparent && ["vp8", "vp9"].includes(codec)
+    ? ["-c:v", codec === "vp8" ? "libvpx" : "libvpx-vp9"]
+    : [];
+
 /** Filters that turn a decoded frame into an upright one of this size. */
 function upright(video: VideoInfo, { width, height }: Size, output: string) {
-  // Transparency is dropped here, for the preview copy and the export alike.
   if (video.hdr) {
     const { transfer, primaries, matrix, range } = video.hdr;
     const labels = `color_trc=${transfer}:color_primaries=${primaries}:colorspace=${matrix}:range=${range}`;
     const sdr = [...TO_SDR, "format=yuv420p", `scale=${output}`, "setsar=1"];
     return [`setparams=${labels}`, `scale=${width}:${height}`, ...sdr].join(",");
   }
-  const from = video.assumeMatrix ? `:in_color_matrix=${video.assumeMatrix}` : "";
-  return `scale=${width}:${height}${from}:${output},setsar=1`;
+  const from = video.assumeMatrix ? `setparams=colorspace=${video.assumeMatrix},` : "";
+  if (!video.transparent) return `${from}scale=${width}:${height}:${output},setsar=1`;
+  // The hidden colour of see-through pixels must not leak into the edges when the size changes.
+  const resize = `premultiply=inplace=1,scale=${width}:${height},unpremultiply=inplace=1`;
+  return `${from}scale,format=gbrap,${resize},scale=${output},setsar=1`;
 }
 
 /**
@@ -53,10 +61,14 @@ function upright(video: VideoInfo, { width, height }: Size, output: string) {
 export const steady = (video: VideoInfo, first = 0) =>
   `fps=${video.rate}:start_time=${first / video.fps}`;
 
-/** For players and thumbnails: ordinary HD video colours. */
+/** For players: ordinary HD video colours. */
 export const normalise = (video: VideoInfo, size: Size) =>
-  `${upright(video, size, "out_color_matrix=bt709:out_range=tv")},format=yuv420p`;
+  `${upright(video, size, "out_color_matrix=bt709:out_range=tv")},format=${video.transparent ? "yuva420p" : "yuv420p"}`;
 
 /** For drawing: RGBA pixels. */
 export const drawable = (video: VideoInfo, size: Size) =>
   `${upright(video, size, "flags=bicubic+accurate_rnd+full_chroma_int")},format=rgba`;
+
+/** Transparent pictures are shown on white where a file has no transparency. */
+export const ON_WHITE =
+  "format=rgba,split[a][b];[a]drawbox=color=white:t=fill:replace=1[white];[white][b]overlay=format=auto";

@@ -1,6 +1,7 @@
 import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 import { z } from "zod";
+import { requireScope } from "../access/scope.ts";
 import { AppError } from "../errors.ts";
 import { captionFile } from "../media/captions.ts";
 import { requestExport } from "../media/export.ts";
@@ -14,15 +15,20 @@ const optionalMs = z.coerce.number().int().min(0).optional();
 /** Part of `/projects`. Cancel and retry are the ones of `/jobs/:id`. */
 export const exportRoutes = (services: Services) =>
   new Hono<AppEnv>()
-    .post("/:id/exports", zValidator("json", ExportSettings), async (c) => {
-      const job = await requestExport(services, {
-        projectId: c.req.param("id"),
-        ownerId: c.get("userId"),
-        settings: c.req.valid("json"),
-      });
-      return c.json(job, 201);
-    })
-    .get("/:id/exports", async (c) => {
+    .post(
+      "/:id/exports",
+      requireScope("export", { param: "id" }),
+      zValidator("json", ExportSettings),
+      async (c) => {
+        const job = await requestExport(services, {
+          projectId: c.req.param("id"),
+          ownerId: c.get("userId"),
+          settings: c.req.valid("json"),
+        });
+        return c.json(job, 201);
+      },
+    )
+    .get("/:id/exports", requireScope("read", { param: "id" }), async (c) => {
       const { projects, jobs } = services;
       await projects.get(c.req.param("id"), c.get("userId"));
       const rows = await jobs.list(c.get("userId"), c.req.param("id"), "export");
@@ -38,6 +44,7 @@ export const exportRoutes = (services: Services) =>
     })
     .get(
       "/:id/captions/:format",
+      requireScope("export", { param: "id" }),
       zValidator("param", z.object({ id: z.string(), format: z.enum(["srt", "vtt"]) })),
       zValidator("query", z.object({ startMs: optionalMs, endMs: optionalMs })),
       async (c) => {

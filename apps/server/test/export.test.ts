@@ -88,7 +88,7 @@ async function exported(projectId: string, settings: Record<string, unknown>) {
     const now = (await ana("GET", `/api/jobs/${asked.body.id}`)).body;
     return now.finishedAt && now;
   }, 60_000);
-  expect(job.error).toBeNull();
+  expect(job.status, job.error).toBe("succeeded");
   const asset = (await ana("GET", `/api/assets/${job.result.assetId}`)).body;
   const path = join(server.services.config.DATA_DIR, "files", asset.files.original);
   return { asset, path, info: await server.services.ffmpeg.probe(path) };
@@ -200,6 +200,72 @@ test("drawn frames are the same frames, at another size, rate, and format", asyn
   // Twice the frame rate: a fast clip shows every frame, a slow one shows each four times.
   expect(part.info.video?.fps).toBe(60);
   expect(await frameNumbers(part.path)).toEqual([...count(660, 60), ...count(165, 60, 0.25)]);
+}, 60_000);
+
+test("see-through videos stay see-through, from import to export", async () => {
+  const { ffmpeg, assets, config } = server.services;
+  // Red on the right. The left is see-through, with green hidden in it.
+  const half = "color=red:s=320x180:r=30:d=1,format=rgba,geq=r='255*gt(X,159)':g='255*lt(X,160)'";
+  const source = ["-f", "lavfi", "-i", `${half}:b=0:a='255*gt(X,159)'`];
+  const colours = async (path: string, before: string[] = []) => {
+    const at = [
+      "scale=out_range=pc,format=rgba,crop=2:2:x=iw/4:y=ih/2",
+      "crop=2:2:x=iw*3/4:y=ih/2",
+    ];
+    const split = `[0:v]split[a][b];[a]${at[0]}[c];[b]format=rgba,${at[1]}[d];[c][d]hstack`;
+    const { stdout } = await ffmpeg.run([
+      ...[...before, "-i", path, "-filter_complex", split, "-frames:v", "1"],
+      ...["-f", "rawvideo", "-pix_fmt", "rgba", "pipe:1"],
+    ]);
+    return [[...stdout.subarray(0, 4)], [...stdout.subarray(8, 12)]];
+  };
+  const near = (found: number[][], wanted: number[][]) => {
+    const off = found.flat().map((value, i) => Math.abs(value - wanted.flat()[i]!));
+    expect(Math.max(...off), JSON.stringify(found)).toBeLessThan(12);
+  };
+  const [red, blue, white] = [
+    [255, 0, 0, 255],
+    [0, 0, 255, 255],
+    [255, 255, 255, 255],
+  ];
+  const webm = [
+    "-pix_fmt",
+    "yuva420p",
+    "-auto-alt-ref",
+    "0",
+    "-b:v",
+    "1M",
+    "-deadline",
+    "realtime",
+  ];
+  const files = await Promise.all([
+    importFile("vp9.webm", "video/webm", [...source, "-c:v", "libvpx-vp9", ...webm]),
+    importFile("vp8.webm", "video/webm", [...source, "-c:v", "libvpx", ...webm]),
+    importFile("sting.mov", "video/quicktime", [...source, "-c:v", "qtrle", "-pix_fmt", "argb"]),
+  ]);
+  for (const assetId of files) {
+    const asset = await until(async () => {
+      const now = await assets.get(assetId, ana.userId);
+      return now.files.strip ? now : null;
+    }, 30_000);
+    const stored = (name: "proxy" | "thumb" | "strip") =>
+      join(config.DATA_DIR, "files", asset.files[name]!);
+    expect((await ffmpeg.probe(stored("proxy"))).mimes).toContain("video/webm");
+    const [hidden] = await colours(stored("proxy"), ["-c:v", "libvpx-vp9"]);
+    expect(hidden![3]).toBeLessThan(5);
+    near(await colours(stored("thumb")), [white!, red!]);
+
+    // Once at its own size, where nothing else would need drawing, and once made larger.
+    for (const [width, height] of [
+      [320, 180],
+      [640, 360],
+    ]) {
+      const clip = { type: "video" as const, assetId, startMs: 0, durationMs: 500 };
+      const canvas = { width, height, background: "#0000ff" };
+      const id = await project([{ role: "main", clips: [clip] }], canvas);
+      near(await colours((await exported(id, { format: "mp4" })).path), [blue!, red!]);
+    }
+  }
 }, 60_000);
 
 test("sound files: volume, fades, ducking, and loudness", async () => {
