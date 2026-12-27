@@ -37,6 +37,15 @@ export function readDrawing(still: Still): Drawing {
   };
 }
 
+/** Fine noise in one picture, 0 to 1. */
+export function grainIn({ rgb, size: { width, height } }: Still): number {
+  const grey = new Float32Array(width * height);
+  for (let i = 0; i < grey.length; i++) {
+    grey[i] = luma(rgb[i * 3]!, rgb[i * 3 + 1]!, rgb[i * 3 + 2]!);
+  }
+  return grain(grey, width, height);
+}
+
 function letteringMask({ rgb, size }: Still): Uint8Array {
   const { width, height } = size;
   const mask = new Uint8Array(width * height);

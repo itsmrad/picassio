@@ -19,6 +19,8 @@ type Grade = Omit<ColorAdjust, "blur">;
 const STRENGTH = 0.8;
 /** Measured change for a full step of the renderer's own effect. */
 const TINT = 0.4;
+/** More than this turns skin and white walls green or orange. */
+const MOST_TINT = 0.35;
 const VIGNETTE = 0.68;
 const GRAIN = 0.9;
 
@@ -46,7 +48,7 @@ export function gradeFor(look: PictureLook, style: StyleValues): Grade {
     brightness: round(gain - 1),
     contrast: round(stretch - 1),
     saturation: round(strength - 1),
-    temperature: round(clamp(tint, -0.6, 0.6)),
+    temperature: round(clamp(tint, -MOST_TINT, MOST_TINT)),
     // Corners are often dark because of what is in them, so only a clear difference counts.
     vignette: missing("vignette") > 0.15 ? round(clamp(missing("vignette") / VIGNETTE, 0, 0.7)) : 0,
     grain: missing("grain") > 0.1 ? round(clamp(missing("grain") / GRAIN, 0, 0.6)) : 0,

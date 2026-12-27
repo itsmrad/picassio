@@ -40,8 +40,8 @@ export interface StyleContext {
   looks?: Map<string, PictureLook>;
   /** Usual level of each asset in dB. Without it, the music's level is left alone. */
   levels?: Map<string, number>;
-  /** Beats of the music on the timeline, for styles that cut on them. */
-  beats?: number[];
+  /** Beats in each piece of music, timed in its file, for styles that cut on them. */
+  beats?: Map<string, number[]>;
   parts?: readonly Part[];
 }
 
@@ -111,8 +111,10 @@ class Edit {
 
 /** Pauses longer than the style's longest become as long as its usual one. */
 function cutPauses(edit: Edit) {
-  const usual = edit.style["voice.pauseMs"];
-  const longest = edit.style["voice.longPauseMs"];
+  // Speech that never stops leaves no pauses to measure.
+  const nonstop = (edit.style["voice.share"] ?? 0) > 0.85;
+  const usual = edit.style["voice.pauseMs"] ?? (nonstop ? 120 : undefined);
+  const longest = edit.style["voice.longPauseMs"] ?? (nonstop ? 300 : undefined);
   if (usual === undefined && longest === undefined) return;
   const { words } = edit;
   if (!words.length) {
@@ -170,14 +172,14 @@ function rejoin(edit: Edit) {
  * take gets a rhythm. Splits go between words, after sentences when one ends nearby, or on beats.
  */
 function setShots(edit: Edit) {
-  const { style, context } = edit;
+  const { style } = edit;
   const usual = style["pace.shotMs"];
   if (!usual) return;
   const reframes = (style["zoom.punchesPerMin"] ?? 0) >= 1 || (style["cuts.jump"] ?? 0) >= 0.15;
   const closer = clamp(style["zoom.punchScale"] ?? 1.18, 1.08, 1.5);
   const totalMs = projectDurationMs(edit.doc);
   const { words } = edit;
-  const onBeat = (style["pace.onBeat"] ?? 0) > 0.4 && context.beats?.length;
+  const beats = (style["pace.onBeat"] ?? 0) > 0.4 ? beatsOf(edit) : [];
   let tooLong = 0;
 
   for (const track of edit.tracks("main")) {
@@ -193,9 +195,7 @@ function setShots(edit: Edit) {
         const atMs = (before.endMs + word.startMs) / 2;
         return inside(atMs) ? [{ atMs, bonus: /[.?!।,]$/.test(before.text) ? 0.2 : 0 }] : [];
       });
-      const places = onBeat
-        ? context.beats!.filter(inside).map((atMs) => ({ atMs, bonus: 0 }))
-        : gaps;
+      const places = beats.length ? beats.filter(inside).map((atMs) => ({ atMs, bonus: 0 })) : gaps;
       const times: number[] = [];
       let from = clip.startMs;
       for (let n = 0; n < 1000; n++) {
@@ -226,6 +226,20 @@ function setShots(edit: Edit) {
     );
   }
 }
+
+/** Beats of the music as they fall on the timeline. */
+const beatsOf = ({ doc, context }: Edit): number[] =>
+  doc.tracks
+    .filter((t) => t.role === "music" && !t.muted)
+    .flatMap((t) =>
+      t.clips.flatMap((clip) =>
+        clip.type === "audio"
+          ? (context.beats?.get(clip.assetId) ?? [])
+              .map((ms) => clip.startMs + (ms - clip.inMs) / clip.speed)
+              .filter((ms) => ms >= clip.startMs && ms < clipEnd(clip))
+          : [],
+      ),
+    );
 
 const seconds = (ms: number) => {
   const s = round(ms / 1000, 1);
@@ -348,7 +362,13 @@ function setCaptions(edit: Edit) {
   if (on === undefined) return;
   let track = edit.tracks("captions")[0];
   if (!on) {
-    if (track && !track.hidden) hide(edit, track, true);
+    if (!track) return;
+    if (!track.hidden) hide(edit, track, true);
+    // Hidden captions still tell the renderer when to lower the music.
+    if (!track.clips.length && edit.words.length) {
+      const clips = captionCues(edit.words, 5);
+      edit.do({ type: "captions.set", trackId: track.id, clips });
+    }
     return;
   }
   if (!track) {
@@ -440,19 +460,22 @@ function setMusic(edit: Edit) {
 const tempo = (style: StyleValues) =>
   style["music.bpm"] ? ` at about ${Math.round(style["music.bpm"])} beats a minute` : "";
 
-/** Level in dB of the clips on these tracks. */
+/** Level in dB of the clips on these tracks. Clips in which somebody speaks count first. */
 function usualLevel(
   edit: Edit,
   roles: Track["role"][],
   levels = new Map<string, number>(),
   only?: Track,
 ): number | null {
+  const said = new Set(edit.words.map((w) => w.clipId));
   for (const role of roles) {
+    const speaks = role !== "music" && said.size > 0;
     const found = edit.doc.tracks
       .filter((t) => t.role === role && !t.muted && (!only || t.id === only.id))
       .flatMap((t) =>
         t.clips.flatMap((clip) => {
           if ((clip.type !== "audio" && clip.type !== "video") || clip.muted) return [];
+          if (speaks && !said.has(clip.id)) return [];
           const level = levels.get(clip.assetId);
           // The music track's own gain is what gets set, so it does not count.
           return level === undefined ? [] : [level + clip.gainDb + (only ? 0 : t.gainDb)];

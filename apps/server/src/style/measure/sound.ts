@@ -101,6 +101,15 @@ function levels(samples: Float32Array): Float64Array {
   return out;
 }
 
+/** Median level of the speech, or of everything when nobody speaks. */
+export function usualLevel(samples: Float32Array, words: TranscriptWord[] | null): number | null {
+  const curve = levels(samples);
+  const ranges = words ? joinWords(words) : [];
+  const spoken = ranges.flatMap(([a, b]) => [...curve.subarray(a / STEP_MS, b / STEP_MS)]);
+  const heard = spoken.length ? spoken : [...curve].filter((db) => db > -60);
+  return heard.length ? median(heard) : null;
+}
+
 // Speech --------------------------------------------------------------------------------------
 
 const joinWords = (words: TranscriptWord[]): Range[] =>
@@ -312,6 +321,31 @@ export function findTempo(onsets: Float32Array): { bpm: number; strength: number
 }
 
 /** Finds the beat in the seconds around a moment, so a slightly wrong tempo does not add up. */
+/** Times of the beats in a piece of music, or none without a clear beat. */
+export function findBeats(samples: Float32Array): number[] {
+  const onsets = onsetCurve(samples);
+  const tempo = findTempo(onsets);
+  if (!tempo || tempo.strength < 0.12) return [];
+  const period = ((60 / tempo.bpm) * RATE) / HOP;
+  const beats: number[] = [];
+  // Each beat is looked for near where the last one says it should be, so small errors do not grow.
+  let at = Math.max(0, strongest(onsets, 0, period));
+  while (at < onsets.length) {
+    beats.push(Math.round((at * HOP * 1000) / RATE));
+    const next = at + period;
+    const slack = period * 0.08;
+    const heard = strongest(onsets, next - slack, next + slack);
+    at = next + (heard - next) * 0.3;
+  }
+  return beats;
+}
+
+function strongest(onsets: Float32Array, from: number, to: number): number {
+  let best = Math.round(from);
+  for (let i = best; i <= to; i++) if ((onsets[i] ?? 0) > (onsets[best] ?? 0)) best = i;
+  return best;
+}
+
 function offBeat(onsets: Float32Array, frame: number, bpm: number): number {
   const perSecond = RATE / HOP;
   const period = (60 / bpm) * perSecond;
