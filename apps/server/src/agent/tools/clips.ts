@@ -3,6 +3,7 @@ import {
   clipEnd,
   isSourced,
   isVisual,
+  type Keyframe,
   mergeRanges,
   newId,
   type Range,
@@ -50,7 +51,14 @@ export const changeClips = defineTool({
     volume_db: db.optional().describe("Exact volume; 0 is as recorded"),
     volume_change_db: z.number().min(-60).max(60).optional().describe("Louder or quieter by this"),
     mute: z.boolean().optional(),
-    fade_in: z.number().min(0).max(30).optional().describe("Seconds. Fades the sound"),
+    fade_in: z
+      .number()
+      .min(0)
+      .max(30)
+      .optional()
+      .describe(
+        "Seconds. Fades picture and sound up from black; for music, the sound. With several clips, only the first fades in and only the last fades out",
+      ),
     fade_out: z.number().min(0).max(30).optional(),
     fill: z
       .boolean()
@@ -84,8 +92,13 @@ export const changeClips = defineTool({
     const draft = new Draft(session.doc);
     const notes: string[] = [];
 
-    for (const { clip } of picked) {
-      const change = appearance(clip, input);
+    for (const { clip, track } of picked) {
+      const same = picked.filter((p) => p.track.id === track.id).map((p) => p.clip.startMs);
+      const change = appearance(clip, {
+        ...input,
+        fade_in: clip.startMs === Math.min(...same) ? input.fade_in : undefined,
+        fade_out: clip.startMs === Math.max(...same) ? input.fade_out : undefined,
+      });
       if (Object.keys(change).length) {
         draft.do({ type: "clip.update", clipId: clip.id, patch: change });
       }
@@ -167,22 +180,55 @@ function appearance(clip: Clip, input: Changes): Record<string, unknown> {
   for (const key of ["x", "y", "scale", "rotation", "opacity"] as const) {
     if (input[key] !== undefined) transform[key] = input[key];
   }
+  const keyframes: Partial<Record<"scale" | "opacity", Keyframe[]>> = {};
+  if ((input.fade_in ?? input.fade_out) !== undefined) {
+    keyframes.opacity = fadeFrames(clip, input);
+  }
   if (input.slow_zoom) {
     const base = input.scale ?? clip.transform.scale;
     const [from, to] = input.slow_zoom === "in" ? [base, base * 1.15] : [base * 1.15, base];
-    transform.keyframes = {
-      scale:
-        input.slow_zoom === "none"
-          ? []
-          : [
-              { atMs: clip.offsetMs, value: from, ease: "linear" },
-              { atMs: clip.offsetMs + clip.durationMs, value: to, ease: "linear" },
-            ],
-    };
+    keyframes.scale =
+      input.slow_zoom === "none"
+        ? []
+        : [
+            { atMs: clip.offsetMs, value: from, ease: "linear" },
+            { atMs: clip.offsetMs + clip.durationMs, value: to, ease: "linear" },
+          ];
   }
+  if (Object.keys(keyframes).length) transform.keyframes = keyframes;
   if (Object.keys(transform).length) change.transform = transform;
   if (input.color) change.color = input.color;
   return change;
+}
+
+/** Opacity over a clip with the asked fades. A side that was not asked for keeps what it had. */
+function fadeFrames(
+  clip: Exclude<Clip, { type: "audio" | "caption" }>,
+  { fade_in, fade_out, opacity }: Changes,
+): Keyframe[] {
+  const full = opacity ?? clip.transform.opacity;
+  const start = clip.offsetMs;
+  const end = start + clip.durationMs;
+  const middle = start + clip.durationMs / 2;
+  const had = clip.transform.keyframes.opacity ?? [];
+  const length = (seconds: number) => Math.min(Math.round(seconds * 1000), clip.durationMs / 2);
+  const inTo = Math.round(start + length(fade_in ?? 0));
+  const outFrom = Math.round(end - length(fade_out ?? 0));
+  const frame = (atMs: number, value: number): Keyframe => ({ atMs, value, ease: "linear" });
+
+  // A fade that is as long as half the clip meets the other one in the middle.
+  let before = had.filter((k) => k.atMs <= middle);
+  let after = had.filter((k) => k.atMs >= middle);
+  // After a trim, a fade can reach past the middle. Without its other end, the clip stays black.
+  if (before.at(-1)?.value === 0) before = had.slice(0, before.length + 1);
+  if (after[0]?.value === 0) after = had.slice(Math.max(0, had.length - after.length - 1));
+
+  if (fade_in !== undefined) before = fade_in ? [frame(start, 0), frame(inTo, full)] : [];
+  else if (fade_out) before = before.filter((k) => k.atMs <= outFrom);
+  if (fade_out !== undefined) after = fade_out ? [frame(outFrom, full), frame(end, 0)] : [];
+  else if (fade_in) after = after.filter((k) => k.atMs >= inTo);
+  const known = new Set(before.map((k) => k.atMs));
+  return [...before, ...after.filter((k) => !known.has(k.atMs))].sort((a, b) => a.atMs - b.atMs);
 }
 
 function setSpeed(session: EditSession, draft: Draft, clips: Clip[], speed: number) {
