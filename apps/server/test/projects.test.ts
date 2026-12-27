@@ -153,3 +153,39 @@ test("removes, restores, and duplicates projects", async () => {
   await ana("POST", `/api/projects/${id}/restore`);
   expect((await ana("GET", `/api/projects/${id}`)).status).toBe(200);
 });
+
+test("the list shows the first picture of each project", async () => {
+  const id = await newProject();
+  const cover = async () =>
+    (await ana("GET", "/api/projects")).body.find((p: { id: string }) => p.id === id).coverAssetId;
+  const picture = (name: string, startMs: number) => [
+    {
+      type: "asset.add",
+      asset: {
+        id: name,
+        kind: "image",
+        name,
+        durationMs: null,
+        width: 10,
+        height: 10,
+        hasAudio: false,
+      },
+    },
+    {
+      type: "clip.add",
+      trackId: "trk_overlay",
+      clip: { id: `clp_${name}`, type: "image", assetId: name, startMs, durationMs: 1000 },
+    },
+  ];
+  await commit(id, [text("clp_title", 0)]);
+  expect(await cover()).toBeNull();
+  await commit(id, picture("ast_late", 5000));
+  await commit(id, picture("ast_early", 2000));
+  expect(await cover()).toBe("ast_early");
+  await commit(id, [{ type: "clip.remove", clipIds: ["clp_ast_early"] }]);
+  expect(await cover()).toBe("ast_late");
+});
+
+test("says what the server offers before signing in", async () => {
+  expect((await server.anonymous("GET", "/api/setup")).body).toEqual({ google: false });
+});

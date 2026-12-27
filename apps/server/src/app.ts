@@ -11,6 +11,7 @@ import type { AppEnv } from "./routes/context.ts";
 import { eventRoutes } from "./routes/events.ts";
 import { liveRoutes } from "./routes/live.ts";
 import { projectRoutes } from "./routes/projects.ts";
+import { setupRoutes } from "./routes/setup.ts";
 import { shareRoutes } from "./routes/shares.ts";
 import type { Services } from "./services.ts";
 import { sharePages } from "./share/pages.ts";
@@ -77,7 +78,7 @@ export function createApp(services: Services) {
       c.json(await jobs.retry(c.req.param("id"), c.get("userId"))),
     );
 
-  return app.route("/api", api);
+  return app.route("/api/setup", setupRoutes(services)).route("/api", api);
 }
 
 /** Gives the web app a typed client: `hc<AppType>("/")`. */

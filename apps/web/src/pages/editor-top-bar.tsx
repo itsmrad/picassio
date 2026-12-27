@@ -5,17 +5,13 @@ import { useLocation } from "wouter";
 import { useEditor } from "../editor/store.ts";
 import { ExportButton } from "../export/export-button.tsx";
 import { api, read } from "../lib/api.ts";
-import { setTheme, type Theme, useTheme } from "../lib/theme.ts";
+import { setTheme, THEMES, useTheme } from "../lib/theme.ts";
 import { IconButton } from "../ui/icon-button.tsx";
 import { Menu, type MenuEntry } from "../ui/menu.tsx";
 import { useShortcut } from "../ui/shortcuts.ts";
 import { toast } from "../ui/toast.tsx";
-
-const THEMES: { value: Theme; label: string }[] = [
-  { value: "dark", label: "Dark" },
-  { value: "light", label: "Light" },
-  { value: "system", label: "Same as my computer" },
-];
+import { History } from "./editor-history.tsx";
+import { Share } from "./editor-share.tsx";
 
 export function TopBar({ view = [] }: { view?: MenuEntry[] }) {
   const [, go] = useLocation();
@@ -75,7 +71,9 @@ export function TopBar({ view = [] }: { view?: MenuEntry[] }) {
       <IconButton label="Redo" shortcut="mod+shift+z" onClick={() => redo()}>
         <Redo2 />
       </IconButton>
+      <History />
       <span className="flex-1" />
+      <Share />
       <ExportButton />
     </header>
   );

@@ -1,5 +1,6 @@
+import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
-import { auth } from "../lib/api.ts";
+import { api, auth, read } from "../lib/api.ts";
 import { Button } from "../ui/button.tsx";
 import { Field } from "../ui/field.tsx";
 import { Input } from "../ui/input.tsx";
@@ -13,6 +14,8 @@ export function SignInPage() {
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ field: "email" | "password"; text: string } | null>(null);
+
+  const setup = useQuery({ queryKey: ["setup"], queryFn: () => read(api.setup.$get()) });
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -65,6 +68,16 @@ export function SignInPage() {
         <Button type="submit" look="primary" size="lg" busy={busy}>
           {isNew ? "Create account" : "Sign in"}
         </Button>
+        {setup.data?.google && (
+          <Button
+            size="lg"
+            onClick={() =>
+              auth.signIn.social({ provider: "google", callbackURL: window.location.href })
+            }
+          >
+            Continue with Google
+          </Button>
+        )}
         <p className="text-text-2">
           {isNew ? "Already have an account?" : "New here?"}{" "}
           <button

@@ -94,8 +94,12 @@ function Workspace() {
   const wide = useWide();
   useNotices();
   useLeaveWarning();
+  const name = useEditor((s) => s.name);
   return (
-    <div className="flex h-full flex-col gap-px">{wide ? <WideLayout /> : <NarrowLayout />}</div>
+    <main className="flex h-full flex-col gap-px">
+      <h1 className="sr-only">{name}</h1>
+      {wide ? <WideLayout /> : <NarrowLayout />}
+    </main>
   );
 }
 
