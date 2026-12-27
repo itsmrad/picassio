@@ -35,6 +35,7 @@ const ProjectSummary = z.strictObject({
   updatedAt: date,
 });
 const Project = ProjectSummary.omit({ canvas: true }).extend({
+  ownerId: z.string().describe("The account it belongs to."),
   revision: z.int(),
   doc: ProjectDoc,
 });
