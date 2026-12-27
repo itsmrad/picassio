@@ -81,7 +81,11 @@ function look() {
     .map(row);
   const found = findActions().map((list) => list.map(row));
   return {
-    first: [...actions, ...found.flatMap((list) => list.slice(0, FIRST))],
+    // What sits in a menu inside a menu, such as each speed, is only found by typing.
+    first: [
+      ...actions.filter((row) => !row.action.short),
+      ...found.flatMap((list) => list.slice(0, FIRST)),
+    ],
     search: createSearch([...actions, ...found.flat()]),
   };
 }

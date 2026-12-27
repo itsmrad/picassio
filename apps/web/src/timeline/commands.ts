@@ -36,13 +36,21 @@ const plural = (n: number, one: string) => (n === 1 ? one : `${n} clips`);
 export const playheadFrame = (doc: ProjectDoc) =>
   snapToFrame(playback.getState().timeMs, doc.canvas);
 
+type Found = { clip: Clip; track: Track };
+/** Every action asks for these when a menu opens, so the last answer is kept. */
+let last: { doc?: ProjectDoc; selection?: string[]; clips: Found[] } = { clips: [] };
+
 /** The selected clips, in the order of the timeline. */
-export function chosen(editor: Editor) {
+export function chosen(editor: Editor): Found[] {
   const { doc, selection } = editor.getState();
-  const ids = new Set(selection);
-  return doc.tracks.flatMap((track) =>
-    track.clips.filter((c) => ids.has(c.id)).map((clip) => ({ clip, track })),
-  );
+  if (last.doc !== doc || last.selection !== selection) {
+    const ids = new Set(selection);
+    const clips = doc.tracks.flatMap((track) =>
+      track.clips.filter((c) => ids.has(c.id)).map((clip) => ({ clip, track })),
+    );
+    last = { doc, selection, clips };
+  }
+  return last.clips;
 }
 
 const splitOps = ({ doc, selection }: EditorState) =>

@@ -179,7 +179,8 @@ export function Library() {
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
         {shown?.length ? (
-          <ul className="grid grid-cols-2 gap-x-2 gap-y-3">
+          // Cards out of sight cost nothing. With hundreds of them, everything else was slower.
+          <ul className="grid grid-cols-2 gap-x-2 gap-y-3 *:[contain-intrinsic-height:auto_110px] *:[content-visibility:auto] *:[overflow-clip-margin:4px]">
             {shown.map((asset) => (
               <AssetCard key={asset.id} asset={asset} uses={used.get(asset.id) ?? 0} />
             ))}

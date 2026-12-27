@@ -13,7 +13,7 @@ export interface Action {
   blocked?(): string | false | null;
   /** For things that are on or off, or one of several. */
   checked?(): boolean;
-  /** Its name inside a menu that already says the rest. */
+  /** Its name inside a menu that already says the rest. Ctrl+K then shows it only when searched. */
   short?: string;
   /** Shown at the right in Ctrl+K, such as a time. */
   detail?: string;

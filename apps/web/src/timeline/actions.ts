@@ -135,9 +135,6 @@ export function timelineActions(editor: Editor) {
         const muted = clips.length > 0 && clips.every((c) => isSourced(c.clip) && c.clip.muted);
         return muted ? "Unmute clip" : "Mute clip";
       },
-      get short() {
-        return this.label.replace(" clip", "");
-      },
       keys: ["shift+m"],
       blocked: withSound,
     } as Action,
