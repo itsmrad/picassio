@@ -19,8 +19,11 @@ type Wanted = ReturnType<typeof picturesAt>[number];
 
 /** Clips are opened this long before they show, so that a cut does not wait. */
 const OPEN_AHEAD_MS = 1500;
-/** A new round of a loop is prepared this long before the old one ends. */
-const LOOP_AHEAD_S = 1;
+/**
+ * A new round of a loop is prepared this long before the old one ends. Longer than a second, because
+ * a tab in the background looks only once a second.
+ */
+const LOOP_AHEAD_S = 1.5;
 /** From drawing a picture until it is on the screen. */
 const SCREEN_MS = 1000 / 60;
 /** Do not wait longer than this for slow files. Play, and let them come in later. */
@@ -44,6 +47,7 @@ class Round {
   readonly mixer: Mixer | null;
   private readonly files: Files;
   private readonly streams = new Map<string, Stream>();
+  private closed = false;
 
   constructor(context: AudioContext | null, files: Files, timing: Timing, endMs: number) {
     this.timing = timing;
@@ -81,6 +85,7 @@ class Round {
   private streamOf(clip: PictureClip, sourceMs: number): Stream | null {
     let stream = this.streams.get(clip.id);
     if (stream) return stream;
+    if (this.closed) return null;
     const file = this.files.media.get(clip.assetId);
     if (!file) {
       this.files.media.ready(clip.assetId).catch(() => {});
@@ -109,6 +114,7 @@ class Round {
   }
 
   close() {
+    this.closed = true;
     this.mixer?.stop();
     for (const stream of this.streams.values()) stream.close();
     this.streams.clear();
@@ -141,6 +147,8 @@ export class Player {
   /** The audio clock minus the page's clock, in seconds. */
   private audioAhead = Number.NEGATIVE_INFINITY;
   private resting = 0;
+  /** Waits for its first picture and sound. */
+  private opening: Round | null = null;
   private round: Round | null = null;
   private nextRound: Round | null = null;
   /** Goes up with every start and stop, so a start that was still waiting gives up. */
@@ -354,8 +362,10 @@ export class Player {
     this.turn++;
     cancelAnimationFrame(this.animation);
     clearInterval(this.timer);
+    this.opening?.close();
     this.round?.close();
     this.nextRound?.close();
+    this.opening = null;
     this.round = null;
     this.nextRound = null;
     status.setState({ waiting: false });
@@ -381,15 +391,19 @@ export class Player {
     const audio = await this.openAudio();
     if (turn !== this.turn) return;
     const round = new Round(audio, this.files, { startMs, startAt: null, rate }, endMs);
+    this.opening = round;
     round.prepare(doc, startMs);
     round.mixer?.update(this.heard, startMs, endMs);
     const slow = setTimeout(() => status.setState({ waiting: true }), 300);
     await Promise.race([round.ready(doc), sleep(PATIENCE_MS)]);
     clearTimeout(slow);
-    if (turn !== this.turn) return round.close();
+    if (turn !== this.turn) return;
     status.setState({ waiting: false });
     round.timing.startAt = this.now() + 0.05;
+    this.opening = null;
     this.round = round;
+    // The sound device may have started, or stopped, while the files were opened.
+    if (this.changeClock()) return;
     this.sound();
     this.timer = window.setInterval(() => this.sound(), 250);
     this.animation = requestAnimationFrame(this.tick);
@@ -399,17 +413,23 @@ export class Player {
   private async openAudio(): Promise<AudioContext | null> {
     if (!this.audio) {
       this.audio = new AudioContext({ sampleRate: 48_000, latencyHint: "interactive" });
-      // Headphones were unplugged, or a call came in: start again on the clock that runs now.
-      // The event may also come late, when the round already plays on the right clock.
-      this.audio.onstatechange = () => {
-        const { round, audio } = this;
-        if (round && (round.mixer !== null) !== (audio!.state === "running")) this.follow();
-      };
+      this.audio.onstatechange = () => this.changeClock();
     }
     if (this.audio.state !== "running") {
       await Promise.race([this.audio.resume().catch(() => {}), sleep(500)]);
     }
     return this.audio.state === "running" ? this.audio : null;
+  }
+
+  /**
+   * Headphones were unplugged, or a call came in: starts again on the clock that runs now. Does
+   * nothing when the round already plays on the right clock.
+   */
+  private changeClock(): boolean {
+    const { round, audio } = this;
+    if (!round || (round.mixer !== null) === (audio?.state === "running")) return false;
+    this.follow();
+    return true;
   }
 
   /** Seconds on the clock that sound is planned on. */
@@ -438,16 +458,20 @@ export class Player {
   private timeOf = ({ timing }: Round, at: number) =>
     timing.startMs + Math.max(0, at - timing.startAt!) * 1000 * timing.rate;
 
+  /** Goes to the next round of a loop when that is what is heard. */
+  private moveOn(heard: number) {
+    if (!this.nextRound || heard < this.nextRound.timing.startAt!) return;
+    this.round!.close();
+    this.round = this.nextRound;
+    this.nextRound = null;
+    this.shownFrame = -1;
+  }
+
   private tick = (pageMs: number) => {
     this.animation = requestAnimationFrame(this.tick);
     const { doc } = this;
     const heard = this.heardAt(pageMs + SCREEN_MS);
-    if (this.nextRound && heard >= this.nextRound.timing.startAt!) {
-      this.round!.close();
-      this.round = this.nextRound;
-      this.nextRound = null;
-      this.shownFrame = -1;
-    }
+    this.moveOn(heard);
     const round = this.round!;
     const { fps } = doc.canvas;
     const ms = this.timeOf(round, heard);
@@ -478,8 +502,9 @@ export class Player {
 
   /** Keeps sound planned ahead. Runs on a timer, because a hidden tab draws nothing but still plays. */
   private sound() {
+    if (!this.round) return;
+    this.moveOn(this.heardAt(performance.now()));
     const { round, doc, heard } = this;
-    if (!round) return;
     const now = this.now();
     round.mixer?.update(heard, this.timeOf(round, now), round.endMs);
     this.nextRound?.mixer?.update(heard, this.nextRound.timing.startMs, this.nextRound.endMs);
@@ -494,9 +519,13 @@ export class Player {
     if (this.nextRound || endAt - now > LOOP_AHEAD_S) return;
     const { again, endMs } = this.limits(-1);
     const mixing = round.mixer ? this.audio : null;
-    this.nextRound = new Round(mixing, this.files, { startMs: again, startAt: endAt, rate }, endMs);
-    this.nextRound.prepare(doc, again);
-    this.nextRound.mixer?.update(heard, again, endMs);
+    // This may come too late for the start. Then it joins where the loop would be by now.
+    const late = now < endAt ? 0 : now + 0.05 - endAt;
+    const from = again + ((late * 1000 * rate) % (endMs - again));
+    const timing = { startMs: from, startAt: endAt + late, rate };
+    this.nextRound = new Round(mixing, this.files, timing, endMs);
+    this.nextRound.prepare(doc, from);
+    this.nextRound.mixer?.update(heard, from, endMs);
   }
 
   private setTime(timeMs: number) {

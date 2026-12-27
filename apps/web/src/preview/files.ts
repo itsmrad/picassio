@@ -98,16 +98,34 @@ export class Files {
       this.problems.set(assetId, await problemWith(assetId, error));
       onProblem();
     };
+    /** Files with a part that could not be read. */
+    const faulty = new Set<string>();
+    const onFault = async (assetId: string, error: unknown) => {
+      if (!error) {
+        if (faulty.delete(assetId)) this.problems.delete(assetId);
+        return;
+      }
+      if (faulty.has(assetId)) return;
+      faulty.add(assetId);
+      console.warn("A part of a file could not be read", error);
+      const problem = await problemWith(assetId, new PartError());
+      if (!faulty.has(assetId)) return;
+      this.problems.set(assetId, problem);
+      onProblem();
+    };
     const open =
       <T>(read: (assetId: string) => Promise<T>) =>
       async (assetId: string) => {
         const value = await read(assetId);
+        faulty.delete(assetId);
         this.problems.delete(assetId);
         return value;
       };
     this.media = new Shelf<SourceFile>(
       {
-        open: open((id) => openFile(`/api/assets/${id}/files/proxy`)),
+        open: open((id) =>
+          openFile(`/api/assets/${id}/files/proxy`, (error) => void onFault(id, error)),
+        ),
         size: () => 1,
         most: MOST_FILES,
         close: (file) => file.close(),
@@ -132,6 +150,9 @@ export class Files {
     this.stills.close();
   }
 }
+
+/** A file opened, but a part of it cannot be read. */
+class PartError extends Error {}
 
 async function readStill(assetId: string) {
   const response = await fetch(`/api/assets/${assetId}/files/original`);
@@ -163,6 +184,9 @@ async function problemWith(assetId: string, error: unknown): Promise<string> {
     }
     if (error instanceof UnplayableError) {
       return `This browser cannot play "${name}". Update it, or try another browser.`;
+    }
+    if (error instanceof PartError) {
+      return `This part of "${name}" cannot be played. Try again, or upload the file again.`;
     }
     return `"${name}" did not load. Trying again.`;
   } catch (e) {

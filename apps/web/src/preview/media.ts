@@ -54,7 +54,10 @@ const seconds = (ms: number) => (ms + 1) / 1000;
 /** About 45 seconds of preview video. The browser keeps the rest on disk. */
 const CACHE_BYTES = 8 << 20;
 
-export async function openFile(url: string): Promise<SourceFile> {
+/** Told why a part of a file could not be read, and `null` once reading works again. */
+export type OnFault = (error: unknown) => void;
+
+export async function openFile(url: string, onFault: OnFault): Promise<SourceFile> {
   if ("VideoDecoder" in globalThis && "AudioDecoder" in globalThis) {
     const input = new Input({
       source: new UrlSource(url, {
@@ -69,10 +72,12 @@ export async function openFile(url: string): Promise<SourceFile> {
     ]);
     const plays = async (track: InputVideoTrack | InputAudioTrack | null) =>
       !track || (await track.canDecode());
-    if ((await plays(video)) && (await plays(audio))) return new DecodedFile(input, video, audio);
+    if ((await plays(video)) && (await plays(audio))) {
+      return new DecodedFile(input, video, audio, onFault);
+    }
     input.dispose();
   }
-  return openInElement(url);
+  return openInElement(url, onFault);
 }
 
 const pictureOf = (sample: VideoSample): Picture => ({
@@ -95,12 +100,19 @@ class DecodedFile implements SourceFile {
   private readonly input: Input;
   private readonly video: VideoSampleSink | null;
   private readonly audio: AudioBufferSink | null;
+  private readonly onFault: OnFault;
   private pictures: Held[] = [];
   private closed = false;
   private readers = 0;
 
-  constructor(input: Input, video: InputVideoTrack | null, audio: InputAudioTrack | null) {
+  constructor(
+    input: Input,
+    video: InputVideoTrack | null,
+    audio: InputAudioTrack | null,
+    onFault: OnFault,
+  ) {
     this.input = input;
+    this.onFault = (error) => this.closed || onFault(error);
     this.video = video && new VideoSampleSink(video);
     this.audio = audio && new AudioBufferSink(audio);
   }
@@ -130,16 +142,21 @@ class DecodedFile implements SourceFile {
   }
 
   private async read(at: number): Promise<VideoSample | null> {
-    const sample = await this.video!.getSample(at);
-    if (sample) return sample;
-    for await (const first of this.video!.samples()) return first;
-    return null;
+    try {
+      let sample = await this.video!.getSample(at);
+      if (!sample) for await (sample of this.video!.samples()) break;
+      this.onFault(null);
+      return sample;
+    } catch (error) {
+      this.onFault(error);
+      throw error;
+    }
   }
 
   stream = (ms: number): Stream => {
     if (!this.video) return { at: nothing, ready: async () => {}, close() {} };
     this.readers++;
-    return new DecodedStream(this.video, ms, () => this.readers--);
+    return new DecodedStream(this.video, ms, this.onFault, () => this.readers--);
   };
 
   async *sound(ms: number) {
@@ -147,8 +164,12 @@ class DecodedFile implements SourceFile {
     this.readers++;
     try {
       for await (const { buffer, timestamp } of this.audio.buffers(ms / 1000)) {
+        if (!this.video) this.onFault(null);
         yield { atMs: timestamp * 1000, buffer };
       }
+    } catch (error) {
+      this.onFault(error);
+      throw error;
     } finally {
       this.readers--;
     }
@@ -178,11 +199,14 @@ const AHEAD = 4;
 /** When playing gets this far behind, skip ahead instead of catching up. */
 const JUMP = 1;
 
-class DecodedStream implements Stream {
-  private readonly sink: VideoSampleSink;
+export class DecodedStream implements Stream {
+  private readonly sink: Pick<VideoSampleSink, "samples">;
   private current: VideoSample | null = null;
+  /** `current` is still from before the last jump. */
+  private old = true;
   private next: VideoSample[] = [];
   private from = 0;
+  private asked = 0;
   private ended = false;
   private closed = false;
   /** Goes up on every jump, so that reading from an older place knows to stop. */
@@ -190,10 +214,17 @@ class DecodedStream implements Stream {
   private taken = signal();
   private arrived = signal();
 
+  private readonly onFault: OnFault;
   private readonly onClose: () => void;
 
-  constructor(sink: VideoSampleSink, ms: number, onClose: () => void) {
+  constructor(
+    sink: Pick<VideoSampleSink, "samples">,
+    ms: number,
+    onFault: OnFault,
+    onClose: () => void,
+  ) {
     this.sink = sink;
+    this.onFault = onFault;
     this.onClose = onClose;
     void this.read(seconds(ms));
   }
@@ -202,12 +233,14 @@ class DecodedStream implements Stream {
     const reading = ++this.reading;
     this.from = from;
     this.ended = false;
+    this.old = true;
     for (const sample of this.next) sample.close();
     this.next = [];
     try {
       for await (const sample of this.sink.samples(from)) {
         if (reading !== this.reading) return sample.close();
         // The first picture usually began a little before the place asked for.
+        if (this.from === from) this.onFault(null);
         this.from = Math.min(this.from, sample.timestamp);
         this.next.push(sample);
         this.tell("arrived");
@@ -215,7 +248,7 @@ class DecodedStream implements Stream {
         if (reading !== this.reading) return;
       }
     } catch (error) {
-      if (reading === this.reading && !this.closed) console.warn("A video stopped playing", error);
+      if (reading === this.reading && !this.closed) this.onFault(error);
     }
     if (reading !== this.reading) return;
     this.ended = true;
@@ -231,17 +264,21 @@ class DecodedStream implements Stream {
     const at = seconds(ms);
     const newest = this.next.at(-1) ?? this.current;
     const behind = newest && !this.ended && at - newest.timestamp > JUMP;
-    if (at < this.from || (behind && this.from + JUMP < at)) void this.read(at);
+    // An edit during playback can ask for something earlier, such as when a clip is slowed down.
+    const back = this.asked - at > (this.current?.duration ?? 0);
+    if (at < this.from || back || (behind && this.from + JUMP < at)) void this.read(at);
+    this.asked = at;
     let took = false;
-    while (this.next[0] && (this.next[0].timestamp <= at || !this.current)) {
+    while (this.next[0] && (this.next[0].timestamp <= at || this.old)) {
       this.current?.close();
       this.current = this.next.shift()!;
+      this.old = false;
       took = true;
     }
     if (took) this.tell("taken");
     const { current } = this;
     if (!current) return { picture: null, late: !this.ended };
-    const covers = at < current.timestamp + current.duration;
+    const covers = !this.old && at < current.timestamp + current.duration;
     const late = !covers && !this.ended && this.next.length === 0;
     return { picture: pictureOf(current), late };
   }

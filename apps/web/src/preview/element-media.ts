@@ -1,4 +1,10 @@
-import { type Picture, type SourceFile, type Stream, UnplayableError } from "./media.ts";
+import {
+  type OnFault,
+  type Picture,
+  type SourceFile,
+  type Stream,
+  UnplayableError,
+} from "./media.ts";
 
 /**
  * For browsers that cannot hand us single frames: video elements that play by themselves. Cuts may
@@ -43,38 +49,47 @@ function release(video: HTMLVideoElement) {
   video.load();
 }
 
-export async function openInElement(url: string): Promise<SourceFile> {
+export async function openInElement(url: string, onFault: OnFault): Promise<SourceFile> {
   const video = element(url, 0);
   await settled(video);
   const { error } = video;
   release(video);
   if (error) throw new UnplayableError(error.message);
-  return new ElementFile(url);
+  return new ElementFile(url, onFault);
 }
 
 class ElementFile implements SourceFile {
   private readonly url: string;
+  private readonly onFault: OnFault;
   private still: HTMLVideoElement | null = null;
   private stillMs = -1;
   /** Playing and listening have elements and copies of their own. */
   readonly busy = false;
 
-  constructor(url: string) {
+  constructor(url: string, onFault: OnFault) {
     this.url = url;
+    this.onFault = onFault;
   }
 
   held = (ms: number) => (this.still && this.stillMs === ms ? pictureOf(this.still) : null);
 
   async load(ms: number) {
     if (this.stillMs === ms) return;
+    if (this.still?.error) this.close();
     this.still ??= element(this.url, ms);
     this.stillMs = -1;
     this.still.currentTime = (ms + 2) / 1000;
     await settled(this.still);
+    this.onFault(this.still.error);
+    if (this.still.error) throw this.still.error;
     this.stillMs = ms;
   }
 
-  stream = (ms: number, speed: number): Stream => new ElementStream(this.url, ms, speed);
+  stream = (ms: number, speed: number): Stream => {
+    const stream = new ElementStream(this.url, ms, speed);
+    stream.video.addEventListener("error", () => this.onFault(stream.video.error));
+    return stream;
+  };
 
   async *sound(ms: number) {
     // shortcut: unpacks the whole file into memory, read it in parts if long files must play in old browsers.
@@ -96,11 +111,12 @@ class ElementFile implements SourceFile {
 
   close() {
     if (this.still) release(this.still);
+    this.still = null;
   }
 }
 
 class ElementStream implements Stream {
-  private readonly video: HTMLVideoElement;
+  readonly video: HTMLVideoElement;
   private readonly speed: number;
 
   constructor(url: string, ms: number, speed: number) {

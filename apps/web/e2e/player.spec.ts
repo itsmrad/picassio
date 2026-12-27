@@ -239,6 +239,26 @@ test("a deleted file and one the browser cannot play say so", async ({ project }
   await expect(notes(project)).toContainText("was deleted", { timeout: 15_000 });
 });
 
+test("a file that is broken in the middle says so on the picture", async ({ project }) => {
+  const { page, open } = project;
+  await page.addInitScript(() => {
+    const { decode } = VideoDecoder.prototype;
+    VideoDecoder.prototype.decode = function (chunk) {
+      if (chunk.timestamp > 2_500_000) throw new DOMException("Broken", "EncodingError");
+      decode.call(this, chunk);
+    };
+  });
+  await open([video(project)]);
+  await expect.poll(async () => (await notes(project).allTextContents()).join("")).toBe("");
+  await page.keyboard.press("Space");
+  const problem = 'This part of "counter.mp4" cannot be played.';
+  await expect(notes(project)).toContainText(problem, { timeout: 10_000 });
+  await page.keyboard.press("Space");
+  await page.keyboard.press("Home");
+  await page.keyboard.press("Shift+ArrowRight");
+  await expect(notes(project)).toBeEmpty();
+});
+
 test("the picture zooms to the pointer, and fits again", async ({ project }) => {
   const { page, open } = project;
   await open([video(project)]);

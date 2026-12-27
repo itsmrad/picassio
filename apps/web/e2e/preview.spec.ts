@@ -238,6 +238,190 @@ test("a graphic can be dragged on the picture, and one undo brings it back", asy
   await expect.poll(place).toEqual([0.4, 0.4]);
 });
 
+test("arrow keys move everything that is selected", async ({ project }) => {
+  const { page, open, saved } = project;
+  const title = (id: string, y: number): OpInput => ({
+    type: "clip.add",
+    trackId: id === "a" ? "trk_overlay" : "trk_more",
+    clip: { type: "text", id, text: id, startMs: 0, durationMs: 4000, transform: { x: 0.5, y } },
+  });
+  await open([
+    {
+      type: "track.add",
+      track: { id: "trk_more", kind: "visual", role: "overlay", name: "More", clips: [] },
+    },
+    title("a", 0.3),
+    title("b", 0.6),
+  ]);
+  const picture = (await page.getByTestId("picture").boundingBox())!;
+  const at = (y: number) =>
+    [picture.x + picture.width / 2, picture.y + y * picture.height] as const;
+  await page.mouse.click(...at(0.3));
+  await page.keyboard.down("Shift");
+  await page.mouse.click(...at(0.6));
+  await page.keyboard.up("Shift");
+  await expect(page.getByTestId("stage-frame")).toHaveCount(2);
+  await page.getByTestId("stage-frame").first().focus();
+  await page.keyboard.press("Shift+ArrowRight");
+  const places = async () => {
+    const clips = (await saved()).tracks.flatMap((t) => t.clips);
+    return clips.map((c) => "transform" in c && Math.round(c.transform.x * 1920));
+  };
+  await expect.poll(places).toEqual([970, 970]);
+});
+
+test("on a phone the corners of a small title leave it free to drag", async ({ project }) => {
+  const { page, open, saved } = project;
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open([
+    {
+      type: "clip.add",
+      trackId: "trk_overlay",
+      clip: {
+        type: "text",
+        id: "t",
+        text: "Hi",
+        style: { size: 0.05 },
+        startMs: 0,
+        durationMs: 4000,
+        transform: { x: 0.5, y: 0.5 },
+      },
+    },
+  ]);
+  const picture = (await page.getByTestId("picture").boundingBox())!;
+  const [x, y] = [picture.x + picture.width / 2, picture.y + picture.height / 2];
+  await page.mouse.click(x, y);
+  const frame = (await page.getByTestId("stage-frame").boundingBox())!;
+  for (const part of await page.locator("[data-part]").all()) {
+    const box = (await part.boundingBox())!;
+    const [across, down] = [
+      Math.min(box.x + box.width, frame.x + frame.width) - Math.max(box.x, frame.x),
+      Math.min(box.y + box.height, frame.y + frame.height) - Math.max(box.y, frame.y),
+    ];
+    expect(Math.min(across, down)).toBeLessThanOrEqual(1);
+  }
+  await page.mouse.move(frame.x + 3, frame.y + 3);
+  await page.mouse.down();
+  await page.mouse.move(frame.x + 63, frame.y + 3, { steps: 5 });
+  await page.mouse.up();
+  await expect
+    .poll(async () => {
+      const clip = (await saved()).tracks.flatMap((t) => t.clips)[0]!;
+      return "transform" in clip && [clip.transform.x > 0.6, clip.transform.scale];
+    })
+    .toEqual([true, 1]);
+});
+
+test("a drag ends when playing starts, and a deleted clip says so", async ({ project }) => {
+  const { page, open, saved, elsewhere } = project;
+  await open([
+    ...onMain(project, pieces(8)),
+    {
+      type: "clip.add",
+      trackId: "trk_overlay",
+      clip: { type: "text", id: "t", text: "Title", startMs: 0, durationMs: 8000 },
+    },
+  ]);
+  const place = async () => {
+    const clip = (await saved()).tracks.flatMap((t) => t.clips).find((c) => c.id === "t")!;
+    return "transform" in clip && [clip.transform.x, clip.transform.y];
+  };
+  const before = await place();
+  const picture = (await page.getByTestId("picture").boundingBox())!;
+  const [x, y] = [
+    picture.x + picture.width * (before as number[])[0]!,
+    picture.y + picture.height * (before as number[])[1]!,
+  ];
+  const pull = async () => {
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x - 80, y - 60, { steps: 5 });
+    await expect(page.getByTestId("stage-frame")).not.toHaveCount(0);
+  };
+  await pull();
+  await page.keyboard.press("Space");
+  await expect(page.getByTestId("stage-frame")).toHaveCount(0);
+  await page.mouse.move(x - 160, y - 90, { steps: 3 });
+  await page.mouse.up();
+  await page.keyboard.press("Space");
+  await expect(page.getByTestId("stage-frame")).toHaveCount(1);
+  await page.mouse.click(picture.x + 5, picture.y + 5);
+  // A click is enough for the arrow keys to move the clip, and nothing of the drag was kept.
+  await page.mouse.click(x, y);
+  await expect(page.getByTestId("stage-frame")).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await expect
+    .poll(async () => ((await place()) as number[])[0])
+    .toBeCloseTo((before as number[])[0]! + 1 / 1920, 6);
+  expect(((await place()) as number[])[1]).toBeCloseTo((before as number[])[1]!, 6);
+
+  await pull();
+  await elsewhere([{ type: "clip.remove", clipIds: ["t"] }]);
+  await expect(page.getByTestId("stage-frame")).toHaveCount(0);
+  await page.mouse.up();
+  await expect(page.getByText("This clip or track was just deleted.").first()).toBeVisible();
+});
+
+test("a loop goes on in a tab that is not looked at", { tag: "@realtime" }, async ({ project }) => {
+  const { page, open } = project;
+  await listenIn(page);
+  // What a browser does in the background: no frames, and timers once a second.
+  await page.addInitScript(() => {
+    const { requestAnimationFrame: frame, setInterval: every } = window;
+    const page = window as unknown as { away: boolean };
+    page.away = false;
+    window.requestAnimationFrame = (run) => (page.away ? 0 : frame(run));
+    window.setInterval = ((run: () => void, ms: number) =>
+      every(run, Math.max(1000, ms))) as typeof setInterval;
+  });
+  await open(onMain(project, [{ startMs: 0, durationMs: 2000, inMs: 5000 }]));
+  await page.getByRole("button", { name: "Loop" }).click();
+  await page.keyboard.press("Space");
+  await expect.poll(async () => (await readNumber(page)).frame).toBeGreaterThan(2);
+  await page.evaluate(() => Object.assign(window, { away: true, heard: [] }));
+  await page.waitForTimeout(9000);
+  const beeps = await page.evaluate(() => (window as unknown as { heard: number[] }).heard);
+  expect(beeps.length).toBeGreaterThanOrEqual(8);
+  const gaps = beeps.slice(1).map((at, i) => at - beeps[i]!);
+  for (const gap of gaps) expect(Math.abs(gap - 1)).toBeLessThan(0.005);
+});
+
+test("sound comes in when the device was slower than the files", { tag: "@realtime" }, async ({
+  project,
+}) => {
+  const { page, assets, open } = project;
+  await listenIn(page);
+  await page.addInitScript(() => {
+    const real = Object.getOwnPropertyDescriptor(BaseAudioContext.prototype, "state")!;
+    let ready = false;
+    Object.defineProperty(BaseAudioContext.prototype, "state", {
+      get() {
+        return ready ? real.get!.call(this) : "suspended";
+      },
+    });
+    const { resume } = AudioContext.prototype;
+    AudioContext.prototype.resume = async function () {
+      await resume.call(this);
+      if (ready) return;
+      await new Promise((done) => setTimeout(done, 700));
+      ready = true;
+      this.dispatchEvent(new Event("statechange"));
+    };
+  });
+  let slow = true;
+  await page.route(`**/api/assets/${assets.counter.id}/files/proxy`, async (route) => {
+    if (slow) await new Promise((done) => setTimeout(done, 1500));
+    await route.continue();
+  });
+  await open(onMain(project, pieces(8)));
+  await page.keyboard.press("Space");
+  await expect.poll(async () => (await readNumber(page)).frame).toBeGreaterThan(2);
+  slow = false;
+  await page.waitForTimeout(3500);
+  const beeps = await page.evaluate(() => (window as unknown as { heard: number[] }).heard);
+  expect(beeps.length).toBeGreaterThanOrEqual(3);
+});
+
 test("an edit while playing is seen and heard at once", { tag: "@realtime" }, async ({
   project,
 }) => {

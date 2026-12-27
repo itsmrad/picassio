@@ -82,6 +82,12 @@ const FADE = Float32Array.from(
   (_, i) => 0.5 - 0.5 * Math.cos((Math.PI * i) / HOP),
 );
 
+/**
+ * How much earlier in the file to begin when a sound is slowed down. Slices repeat then, and the
+ * first copy comes too soon. Measured with short bursts of noise.
+ */
+export const earlierMs = (speed: number) => 21 * Math.max(0, 1 - speed);
+
 /** Plays `speed` times as fast without changing the pitch. */
 export class Stretched implements Samples {
   private readonly source: Samples;

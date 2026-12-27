@@ -7,6 +7,7 @@ import { createApp } from "./app.ts";
 import { loadConfig } from "./env.ts";
 import { registerMediaJobs } from "./media/index.ts";
 import { createServices } from "./services.ts";
+import { registerSmartJobs } from "./smart/index.ts";
 
 const config = loadConfig();
 const services = await createServices(config);
@@ -14,6 +15,8 @@ const { log, jobs, runs, events, assets, webhooks, database } = services;
 
 if (config.ROLE !== "web") {
   registerMediaJobs(services);
+  services.styles.registerJobs();
+  registerSmartJobs(services);
   await jobs.start(config.WORKER_CONCURRENCY);
   runs.start();
   await webhooks.start();

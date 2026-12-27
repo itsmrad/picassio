@@ -1,0 +1,156 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Download, Link } from "lucide-react";
+import { useEditor } from "../editor/store.ts";
+import { api, read } from "../lib/api.ts";
+import { Button } from "../ui/button.tsx";
+import { Input } from "../ui/input.tsx";
+import { Progress } from "../ui/progress.tsx";
+import { toast } from "../ui/toast.tsx";
+import { describe, isMoving } from "./settings.ts";
+import { download, type Export, isActive, useExports, useIsDeleted } from "./use-exports.ts";
+
+const when = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+
+const attempt = async (task: () => Promise<unknown>) => {
+  try {
+    await task();
+  } catch (error) {
+    toast((error as Error).message, { kind: "error" });
+  }
+};
+
+export function ExportList({ projectId }: { projectId: string }) {
+  const { data: exports, error, refetch } = useExports(projectId);
+  if (error)
+    return (
+      <p className="mt-4 text-sm text-text-2">
+        Your exports did not load. {error.message}{" "}
+        <Button size="sm" onClick={() => refetch()}>
+          Try again
+        </Button>
+      </p>
+    );
+  if (!exports?.length) return null;
+  return (
+    <section aria-label="Exports" className="mt-4 border-line border-t pt-3">
+      <h3 className="mb-2 font-semibold text-sm">Exports</h3>
+      <ul className="flex flex-col gap-3">
+        {exports.map((item) => (
+          <Item key={item.id} item={item} />
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function Item({ item }: { item: Export }) {
+  const { id, settings, status, progress, message, error, assetId } = item;
+  const name = describe(settings);
+  const param = { id };
+  const projectId = useEditor((s) => s.projectId);
+  const deleted = useIsDeleted(projectId, assetId);
+  const file = status === "succeeded" && !deleted ? assetId : null;
+  return (
+    <li className="flex flex-col gap-1.5">
+      <div className="flex min-h-6 items-center gap-2">
+        <p className="min-w-0 flex-1 truncate">
+          {name}
+          <span className="ml-2 text-sm text-text-3">{when.format(new Date(item.createdAt))}</span>
+        </p>
+        {isActive(item) && (
+          <Button
+            size="sm"
+            look="quiet"
+            onClick={() => attempt(() => read(api.jobs[":id"].cancel.$post({ param })))}
+          >
+            Cancel
+          </Button>
+        )}
+        {(status === "failed" || status === "cancelled") && (
+          <Button
+            size="sm"
+            onClick={() => attempt(() => read(api.jobs[":id"].retry.$post({ param })))}
+          >
+            Try again
+          </Button>
+        )}
+        {file && (
+          <Button size="sm" onClick={() => download(file)}>
+            <Download /> Download
+          </Button>
+        )}
+      </div>
+      {isActive(item) && (
+        <>
+          <Progress value={progress} label={`Exporting ${name}`} />
+          <p className="text-sm text-text-2">
+            {message ?? "Waiting to start"}, {Math.round(progress * 100)}%
+          </p>
+        </>
+      )}
+      {status === "failed" && <p className="text-danger text-sm">{error}</p>}
+      {status === "cancelled" && <p className="text-sm text-text-3">Cancelled</p>}
+      {deleted && <p className="text-sm text-text-3">Deleted</p>}
+      {file && isMoving(settings.format) && <Share assetId={file} />}
+    </li>
+  );
+}
+
+/** A page anyone with the link can watch, until the person stops sharing. */
+function Share({ assetId }: { assetId: string }) {
+  const queries = useQueryClient();
+  const title = useEditor((s) => s.name);
+  const queryKey = ["share", assetId];
+  const { data: share, isPending } = useQuery({
+    queryKey,
+    queryFn: () => read(api.shares.$get({ query: { assetId } })),
+  });
+  const copy = async (url: string) => {
+    try {
+      await navigator.clipboard.writeText(url);
+      toast("Link copied. Anyone who has it can watch.");
+    } catch {
+      toast("The link could not be copied. Select it and copy it yourself.", { kind: "error" });
+    }
+  };
+  if (isPending) return null;
+  if (!share)
+    return (
+      <Button
+        size="sm"
+        className="self-start"
+        onClick={() =>
+          attempt(async () => {
+            const made = await read(api.shares.$post({ json: { assetId, title } }));
+            queries.setQueryData(queryKey, made);
+            await copy(made.url);
+          })
+        }
+      >
+        <Link /> Create a public link
+      </Button>
+    );
+  return (
+    <div className="flex gap-2">
+      <Input
+        readOnly
+        aria-label="Public link"
+        className="min-w-0 flex-1 text-sm"
+        value={share.url}
+        onFocus={(event) => event.target.select()}
+      />
+      <Button onClick={() => copy(share.url)}>Copy</Button>
+      <Button
+        look="quiet"
+        onClick={() =>
+          attempt(async () => {
+            await read(api.shares[":id"].$delete({ param: { id: share.id } }));
+            queries.setQueryData(queryKey, null);
+          })
+        }
+      >
+        Stop sharing
+      </Button>
+    </div>
+  );
+}
