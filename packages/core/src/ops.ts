@@ -317,7 +317,10 @@ function carve(doc: ProjectDoc, track: Track, from: number, to: number, keep: Se
       right.startMs = to;
       if (isUsable(right)) track.clips.push(right);
     }
-    if (clip.startMs < from) shorten(clip, from - clip.startMs);
+    if (clip.startMs < from) {
+      if (end > to) cutBack(clip, from - clip.startMs);
+      else shorten(clip, from - clip.startMs);
+    }
     if (clip.startMs >= from || !isUsable(clip)) track.clips.splice(track.clips.indexOf(clip), 1);
   }
 }
@@ -327,6 +330,13 @@ function cutFront(clip: Clip, cutMs: number) {
   advance(clip, cutMs);
   if (clip.type !== "caption" && isVisual(clip)) clip.transitionIn = null;
   if (isSourced(clip)) clip.fadeInMs = 0;
+}
+
+/** `shorten` for a piece whose other part goes on after it, and keeps the ending. */
+function cutBack(clip: Clip, durationMs: number) {
+  shorten(clip, durationMs);
+  if (isSourced(clip)) clip.fadeOutMs = 0;
+  if (clip.type === "text") clip.animateOut = "none";
 }
 
 /** Removes a span of time from every unlocked track and closes the gap. */
@@ -350,7 +360,8 @@ function deleteRange(doc: ProjectDoc, from: number, to: number) {
       } else {
         const right = end > to ? copy(clip) : null;
         if (clip.startMs < from) {
-          shorten(clip, from - clip.startMs);
+          if (right) cutBack(clip, from - clip.startMs);
+          else shorten(clip, from - clip.startMs);
           if (isUsable(clip)) kept.push(clip);
           if (right) right.id = pieceId(doc, clip.id);
         }
@@ -596,8 +607,7 @@ function apply(doc: ProjectDoc, op: Op): void {
       right.id = op.newClipId;
       cutFront(right, op.atMs - clip.startMs);
       right.startMs = op.atMs;
-      shorten(clip, op.atMs - clip.startMs);
-      if (isSourced(clip)) clip.fadeOutMs = 0;
+      cutBack(clip, op.atMs - clip.startMs);
       if (!isUsable(clip) || !isUsable(right)) {
         throw new OpError("invalid", "A caption can only be split between two of its words.");
       }

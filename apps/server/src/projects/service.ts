@@ -7,7 +7,7 @@ import {
   newId,
   type Op,
   OpError,
-  type ProjectDoc,
+  ProjectDoc,
   projectDurationMs,
   revertEffects,
 } from "@picassio/core";
@@ -105,7 +105,7 @@ export class Projects {
         and(eq(projects.id, projectId), eq(projects.ownerId, ownerId), isNull(projects.deletedAt)),
       );
     if (!row) throw notFound("Project");
-    return row;
+    return upToDate(row);
   }
 
   async rename(projectId: string, ownerId: string, name: string) {
@@ -153,7 +153,7 @@ export class Projects {
       )
       .for("update");
     if (!row) throw notFound("Project");
-    return row;
+    return upToDate(row);
   }
 
   private async write(
@@ -455,7 +455,7 @@ export class Projects {
     return this.commit({
       projectId,
       ownerId,
-      ops: [{ type: "doc.restore", doc: version.doc }],
+      ops: [{ type: "doc.restore", doc: ProjectDoc.parse(version.doc) }],
       label: `Restore "${version.name}"`,
       author: "user",
       clientId,
@@ -464,6 +464,9 @@ export class Projects {
 }
 
 /** Turns a refused edit into a response the editor and agents can act on. */
+/** Fields added to the project format since this one was saved get their defaults. */
+const upToDate = (row: Project): Project => ({ ...row, doc: ProjectDoc.parse(row.doc) });
+
 function explain<T>(edit: () => T): T {
   try {
     return edit();
