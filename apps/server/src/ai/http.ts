@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import { AppError } from "../errors.ts";
 import { PROVIDERS, type ProviderId } from "./providers.ts";
 
@@ -58,7 +59,9 @@ export function providerError(provider: ProviderId, status: number, body: string
   if (status >= 400 && status < 500) {
     return new ProviderError("invalid", `${label} could not use this request. ${detail(body)}`);
   }
-  return new ProviderError("unavailable", `${label} has a problem right now. Try again later.`);
+  const message = `${label} has a problem right now. Try again later.`;
+  // 504: something in between stopped waiting, but the provider may go on with the work.
+  return new ProviderError("unavailable", message, status === 504);
 }
 
 const planError = (label: string) =>
@@ -117,8 +120,10 @@ export async function callProvider(
     const busy = error.reason === "rate_limit" || response.status === 503;
     const wait = retryAfter(response) ?? 1000 * 2 ** attempt;
     if (!busy || attempt >= 4 || wait > LONGEST_WAIT_MS) throw error;
-    await new Promise((resolve) => setTimeout(resolve, wait));
-    signal?.throwIfAborted();
+    // Stopped while waiting: this error says that nothing was taken, and so nothing charged.
+    await sleep(wait, undefined, { signal: signal ?? undefined }).catch(() => {
+      throw error;
+    });
   }
 }
 

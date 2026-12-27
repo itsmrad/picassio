@@ -120,8 +120,13 @@ export function falRequest(request: FinalRequest, links: Links): [endpoint: stri
 export const falMaker: Maker = {
   async make({ key, request, seconds, references, sent, save, signal, progress }) {
     const headers = { authorization: `Key ${key}`, "content-type": "application/json" };
-    const get = async <T>(url: string) =>
-      (await callProvider("fal", url, { headers, signal })).json() as Promise<T>;
+    const get = async <T>(url: string): Promise<T> => {
+      try {
+        return (await (await callProvider("fal", url, { headers, signal })).json()) as T;
+      } catch (error) {
+        throw afterSending(error);
+      }
+    };
 
     let ticket = sent as Ticket | null;
     if (!ticket) {
@@ -129,6 +134,8 @@ export const falMaker: Maker = {
       const links = await upload(key, await references());
       const [endpoint, input] = falRequest(request, links);
       signal.throwIfAborted();
+      // If the server stops before the answer is saved, fal may still have the request.
+      await save({ at: new Date().toISOString() });
       const response = await callProvider("fal", `https://queue.fal.run/${endpoint}`, {
         method: "POST",
         headers: {
@@ -180,6 +187,19 @@ export const falMaker: Maker = {
     return { mime: MIMES[request.kind]!, source: findFile(await get<Input>(ticket.response)) };
   },
 };
+
+/**
+ * fal has the request, and charges for it unless fal itself turned it down. When fal cannot be
+ * reached, a plain error makes the queue come back later for the same request.
+ */
+export function afterSending(error: unknown): unknown {
+  if (!(error instanceof ProviderError)) return error;
+  const { reason, message } = error;
+  if (reason === "invalid" || reason === "refused") return error;
+  if (reason === "unavailable" || reason === "rate_limit")
+    return new Error(message, { cause: error });
+  return new ProviderError(reason, message, true);
+}
 
 const waitingIn = (ahead?: number) => (ahead ? `Waiting, ${ahead} ahead` : "Waiting to start");
 
