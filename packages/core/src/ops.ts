@@ -91,7 +91,7 @@ export const Op = z.discriminatedUnion("type", [
     moves: z
       .array(z.object({ clipId: id, trackId: id, startMs: at }))
       .min(1)
-      .max(1000),
+      .max(5000),
     overwrite: Overwrite,
   }),
   z.object({

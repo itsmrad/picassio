@@ -22,12 +22,15 @@
     "zustand": "^5.1.1"
   },
   "devDependencies": {
+    "@hono/node-server": "^2.2.0",
     "@picassio/server": "workspace:*",
+    "@playwright/test": "1.66.0",
     "@tailwindcss/vite": "^4.3.5",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.4.0",
     "tailwindcss": "^4.3.5",
+    "tsx": "^4.23.16",
     "vite": "^8.4.6"
   }
 }

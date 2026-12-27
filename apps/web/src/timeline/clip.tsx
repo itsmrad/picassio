@@ -1,0 +1,194 @@
+import { type AssetRef, type Clip, isSourced, type Track } from "@picassio/core";
+import { VolumeX } from "lucide-react";
+import { memo } from "react";
+import { Filmstrip, type Span, Still, Waveform } from "./clip-picture.tsx";
+import { gainToY } from "./drag.ts";
+import { HEADER_PX, spoken, useView } from "./view.ts";
+
+const LABEL_PX = 16;
+const COLORLESS_PX = 24;
+
+const clipKind = (clip: Clip, track: Track) =>
+  clip.type === "video" || clip.type === "image"
+    ? clip.type
+    : clip.type === "audio"
+      ? track.role === "music" || track.role === "sfx"
+        ? track.role
+        : "voice"
+      : "text";
+
+const KIND_NAMES = {
+  video: "Video",
+  image: "Image",
+  text: "Text",
+  voice: "Voice",
+  music: "Music",
+  sfx: "Effect",
+};
+
+export function clipName(clip: Clip, assets: Record<string, AssetRef>): string {
+  if (clip.type === "caption") return clip.words.map((w) => w.text).join(" ");
+  if (clip.name) return clip.name;
+  if (clip.type === "text") return clip.text.replace(/\s+/g, " ");
+  if (clip.type === "graphic") return "Graphic";
+  return assets[clip.assetId]?.name ?? "File missing";
+}
+
+export interface ClipViewProps {
+  clip: Clip;
+  track: Track;
+  asset: AssetRef | undefined;
+  name: string;
+  fps: number;
+  pxPerMs: number;
+  height: number;
+  selected: boolean;
+  /** Part of the timeline near the screen, in pixels. */
+  from: number;
+  to: number;
+}
+
+export const ClipView = memo(function ClipView(props: ClipViewProps) {
+  const { clip, track, asset, name, fps, pxPerMs, selected, from, to } = props;
+  const lifted = useView((s) => (s.lifted?.id === clip.id ? s.lifted.startMs : null));
+  const left = (lifted ?? clip.startMs) * pxPerMs;
+  const width = Math.max(2, clip.durationMs * pxPerMs - 1);
+  const kind = clipKind(clip, track);
+  const inner = props.height - 2;
+  const span: Span = { left: Math.max(1, from - left), width: 0 };
+  span.width = Math.min(width - 1, to - left) - span.left;
+  const roomy = width >= COLORLESS_PX;
+  const pictured = clip.type === "video" || clip.type === "image";
+  const missing = "assetId" in clip && !asset;
+  const sounds = isSourced(clip) && (clip.type === "audio" || !!asset?.hasAudio);
+  const off = track.hidden || (sounds && (track.muted || clip.muted) && clip.type === "audio");
+  const handle = Math.min(8, width / 4);
+
+  return (
+    // biome-ignore lint/a11y/useSemanticElements: a grid cell that is positioned by time
+    <div
+      role="gridcell"
+      tabIndex={-1}
+      data-clip={clip.id}
+      aria-selected={selected}
+      aria-label={`${name}. ${KIND_NAMES[kind]}, ${track.name}. Starts at ${spoken(clip.startMs, fps)}, ${spoken(clip.durationMs, fps)} long.`}
+      title={roomy ? undefined : name}
+      data-lifted={lifted !== null || undefined}
+      className="clip group/clip absolute top-px bottom-px select-none overflow-clip rounded-clip text-xs text-on-clip focus-visible:z-10"
+      style={
+        {
+          left,
+          width,
+          background: `var(--clip-${kind})`,
+          "--edge": missing ? "var(--danger)" : `var(--clip-${kind}-edge)`,
+          opacity: off ? 0.45 : undefined,
+        } as React.CSSProperties
+      }
+    >
+      {roomy && span.width > 0 && (
+        <>
+          {clip.type === "video" && asset && (
+            <Filmstrip
+              clip={clip}
+              sourceMs={asset.durationMs ?? clip.durationMs}
+              ratio={(asset.width || 16) / (asset.height || 9)}
+              span={span}
+              height={inner - LABEL_PX - 1}
+              pxPerMs={pxPerMs}
+            />
+          )}
+          {clip.type === "image" && asset && (
+            <Still assetId={clip.assetId} span={span} height={inner - LABEL_PX - 1} />
+          )}
+          {clip.type === "audio" && asset && (
+            <Waveform
+              clip={clip}
+              sourceMs={asset.durationMs ?? clip.durationMs}
+              span={span}
+              height={inner - 4}
+              pxPerMs={pxPerMs}
+              color={`--clip-${kind}-edge`}
+            />
+          )}
+          {"transitionIn" in clip && clip.transitionIn && (
+            <i
+              className="pointer-events-none absolute inset-y-0 left-0 bg-gradient-to-r from-black/70 to-transparent"
+              style={{ width: clip.transitionIn.durationMs * pxPerMs }}
+            />
+          )}
+          {isSourced(clip) && sounds && <Fades clip={clip} width={width} pxPerMs={pxPerMs} />}
+          <div
+            className={`pointer-events-none sticky flex max-w-full items-center gap-1.5 px-1.5 font-medium ${pictured ? "h-4" : clip.type === "audio" ? "h-4" : "h-full"} ${selected ? "pl-3" : ""}`}
+            style={{ left: HEADER_PX, width: "fit-content" }}
+          >
+            <span
+              className={`truncate ${clip.type === "audio" ? "rounded-br-clip px-1" : ""}`}
+              style={clip.type === "audio" ? { background: `var(--clip-${kind})` } : undefined}
+            >
+              {name}
+            </span>
+            {isSourced(clip) && clip.speed !== 1 && (
+              <span className="opacity-80">{clip.speed}x</span>
+            )}
+            {sounds && clip.muted && <VolumeX className="size-3 shrink-0" aria-label="Muted" />}
+          </div>
+        </>
+      )}
+      <i className="clip-edge pointer-events-none absolute inset-0 rounded-clip" />
+      {!track.locked && (
+        <>
+          <i data-part="trim-start" className="clip-handle left-0" style={{ width: handle }} />
+          <i data-part="trim-end" className="clip-handle right-0" style={{ width: handle }} />
+        </>
+      )}
+      {sounds && isSourced(clip) && !track.locked && width > 48 && (
+        <SoundHandles clip={clip} width={width} pxPerMs={pxPerMs} />
+      )}
+    </div>
+  );
+});
+
+function Fades(props: {
+  clip: Extract<Clip, { type: "audio" | "video" }>;
+  width: number;
+  pxPerMs: number;
+}) {
+  const { clip, width, pxPerMs } = props;
+  if (!clip.fadeInMs && !clip.fadeOutMs) return null;
+  const up = clip.fadeInMs * pxPerMs;
+  const down = width - clip.fadeOutMs * pxPerMs;
+  return (
+    <svg
+      aria-hidden
+      className="pointer-events-none absolute inset-0 h-full w-full fill-black/55"
+      viewBox={`0 0 ${width} 100`}
+      preserveAspectRatio="none"
+    >
+      <path d={`M0 0H${up}L0 100ZM${width} 0H${down}L${width} 100Z`} />
+    </svg>
+  );
+}
+
+function SoundHandles(props: {
+  clip: Extract<Clip, { type: "audio" | "video" }>;
+  width: number;
+  pxPerMs: number;
+}) {
+  const { clip, width, pxPerMs } = props;
+  const inset = (ms: number) => Math.min(width / 2 - 12, Math.max(12, ms * pxPerMs));
+  return (
+    <div className="opacity-0 group-hover/clip:opacity-100 group-aria-selected/clip:opacity-100">
+      <i
+        data-part="gain"
+        className="absolute inset-x-2 h-[7px] -translate-y-1/2 cursor-ns-resize before:absolute before:inset-x-0 before:top-[3px] before:h-px before:bg-on-clip/80"
+        style={{ top: `${gainToY(clip.gainDb) * 100}%` }}
+      />
+      <i data-part="fade-in" className="fade-handle" style={{ left: inset(clip.fadeInMs) - 5 }} />
+      <i
+        data-part="fade-out"
+        className="fade-handle"
+        style={{ right: inset(clip.fadeOutMs) - 5 }}
+      />
+    </div>
+  );
+}
