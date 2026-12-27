@@ -6,7 +6,7 @@
     "useIgnoreFile": true
   },
   "files": {
-    "includes": ["**", "!docs/research/mock", "!**/*.md"]
+    "includes": ["**", "!docs/images", "!**/*.md"]
   },
   "formatter": {
     "indentStyle": "space",

@@ -1,6 +1,6 @@
 # Working on Picassio
 
-Read `ARCHITECTURE.md` first. Research with sources is in `docs/research/`.
+Read `ARCHITECTURE.md` first.
 
 - `npm run build`, `npm run check`, and `npm test` must pass before a pull request.
 - `bun install` installs. `bun.lock` is the only lock file.
@@ -13,4 +13,6 @@ Read `ARCHITECTURE.md` first. Research with sources is in `docs/research/`.
 - Code reads like plain English. Comment only what the code cannot show. Mark a shortcut with
   `shortcut: <its limit>, <when to replace it>`.
 - Text people see is short, plain, and says what to do next.
+- Name no other product, company, or project we looked at for ideas: not in code, documents, commits, pull requests, or the app.
+  Exceptions: providers and programs a user connects, packages we install, and licence notices that copied code or fonts require.
 - Commits carry no AI attribution.

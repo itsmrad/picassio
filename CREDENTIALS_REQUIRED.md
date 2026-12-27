@@ -1,6 +1,6 @@
 # Picassio: credentials to provision
 
-Checked 27 Dec 2026. Prices in USD, before tax. Env var names are proposed (the repo has no code yet).
+Checked 27 Dec 2026. Prices in USD, before tax.
 
 ## Start here
 

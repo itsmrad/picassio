@@ -15,7 +15,7 @@ export interface LanguageModelInfo {
   price: TokenPrice;
 }
 
-// Prices checked 2026-12-27, see docs/research/providers.md.
+// Prices checked 2026-12-27.
 export const LANGUAGE_MODELS: LanguageModelInfo[] = [
   {
     id: "anthropic/claude-opus-5-6",
