@@ -9,6 +9,7 @@ import {
   type Track,
   type Transform,
 } from "@picassio/core";
+import { drawGraphic, imagesIn, readGraphic } from "@picassio/graphics";
 import { animated } from "./animate.ts";
 import { captionStyleOf, drawCaption } from "./captions.ts";
 import { type Ctx, drawBlurred, onLayer, type Source, stamp } from "./layers.ts";
@@ -66,7 +67,14 @@ export function picturesAt(
 ): Array<{ clip: PictureClip; sourceMs: number }> {
   return showingAt(doc, timeMs)
     .flatMap(({ clip, transition }) => (transition?.from ? [transition.from, clip] : [clip]))
-    .filter((clip): clip is PictureClip => clip.type === "video" || clip.type === "image")
+    .flatMap((clip): PictureClip[] => {
+      if (clip.type === "video" || clip.type === "image") return [clip];
+      const spec = clip.type === "graphic" && readGraphic(clip.graphic);
+      if (!spec) return [];
+      return imagesIn(spec)
+        .filter((id) => doc.assets[id])
+        .map((id) => imageOf(clip as ClipOf<"graphic">, id));
+    })
     .map((clip) => ({ clip, sourceMs: pictureTimeMs(doc, clip, timeMs) }));
 }
 
@@ -155,7 +163,7 @@ function drawClip(ctx: Ctx, clip: SeenClip, track: Track, frame: Frame) {
     target.save();
     moveTo(target, transform, localMs, canvas);
     if (clip.type === "text") drawTextClip(target, clip, canvas, scale, localMs);
-    else drawGraphicClip(target, clip, canvas);
+    else drawGraphicClip(target, clip, localMs, frame);
     target.restore();
   };
   const recoloured = Object.values(clip.color).some((v) => v !== 0);
@@ -231,18 +239,26 @@ function drawBackdrop(
   ctx.restore();
 }
 
-/** shortcut: a labelled box, call the graphics module once it is on main. */
-function drawGraphicClip(
-  ctx: Ctx,
-  clip: ClipOf<"graphic">,
-  canvas: { width: number; height: number },
-) {
-  const height = canvas.height * 0.2;
-  ctx.fillStyle = "#2b2b33";
-  ctx.fillRect(-canvas.width / 4, -height / 2, canvas.width / 2, height);
-  ctx.fillStyle = "#ffffff";
-  ctx.font = `600 ${height * 0.25}px "Inter"`;
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  ctx.fillText(clip.name || "Graphic", 0, 0, canvas.width / 2);
+/** The graphic itself. It is drawn from its top left corner, at the size of the canvas. */
+function drawGraphicClip(ctx: Ctx, clip: ClipOf<"graphic">, localMs: number, frame: Frame) {
+  const spec = readGraphic(clip.graphic);
+  if (!spec) return;
+  const { width, height } = frame.doc.canvas;
+  ctx.translate(-width / 2, -height / 2);
+  drawGraphic(ctx as CanvasRenderingContext2D, spec, {
+    localMs,
+    durationMs: clip.offsetMs + clip.durationMs,
+    width,
+    height,
+    image(id) {
+      const picture = frame.doc.assets[id] && frame.media.picture(imageOf(clip, id), 0);
+      return picture ? { source: picture.image, ...picture } : null;
+    },
+  });
 }
+
+/** An image inside a graphic, as the clip that media loaders know. */
+const imageOf = (clip: ClipOf<"graphic">, assetId: string): ClipOf<"image"> => {
+  const { graphic: _, ...shared } = clip;
+  return { ...shared, id: `${clip.id}/${assetId}`, type: "image", assetId };
+};
