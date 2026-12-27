@@ -93,7 +93,7 @@ export function Preview() {
               />
               {!full && <Handles scale={scale} guides={guides} />}
               {empty && (
-                <p className="pointer-events-none absolute inset-0 grid place-items-center p-4 text-center text-sm text-white/70">
+                <p className="pointer-events-none absolute inset-0 grid place-items-center p-4 text-center text-[#fff]/70 text-sm mix-blend-difference">
                   Add media to the timeline to see it here.
                 </p>
               )}
