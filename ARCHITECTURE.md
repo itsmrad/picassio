@@ -23,8 +23,8 @@ Nothing else writes to a document.
 
 Each commit is a revision that stores what was asked (`ops`) and what happened (`effects`, the
 values before and after). Undo reverses effects field by field, so undoing an agent's turn keeps
-what you changed by hand afterwards. Commits with the same `groupId` are undone together. An agent
-passes the `baseRevision` it read; if you or another agent have since changed the same fields, or
+what you changed by hand afterwards. If a clip it would move or trim was itself moved or trimmed
+since, the undo is refused. Commits with the same `groupId` are undone together. An agent passes the `baseRevision` it read; if you or another agent have since changed the same fields, or
 moved, added, or removed any clip, its commit is refused.
 
 The browser applies operations at once and sends them. Each edit has a `commitId`, so one sent again
@@ -50,6 +50,8 @@ the video needs.
 Slow work is a row in `jobs`. `Jobs.handle(type, handler)` registers a handler; a worker takes a
 row with `for update skip locked`, holds it with a lease, and renews the lease while it runs. If the
 worker dies, another takes over when the lease ends. Handlers must therefore be safe to run twice.
+A handler registered with `waits: true` mostly waits for an outside service; those run many at a time
+and do not take a place from renders. `stopped` cleans up after a job that failed or was cancelled.
 
 A handler that mostly waits for a provider says `waits`, and up to 16 of those run at a time. The rest
 use this machine, so `WORKER_CONCURRENCY` limits them.
@@ -93,6 +95,10 @@ the library, and are deleted once measured unless the user keeps them. Links are
 separate program (`YTDLP_PATH`), whose only way out is a proxy that connects to those two sites on
 public addresses. Both sites refuse many data centres; an upload always works. `gate.ts` decides
 whether an example may be learned from.
+An export is a job that works on the project as it was when asked. Pictures are rendered in parts of
+up to 20 seconds, in parallel threads, with `drawFrame`. Sound is mixed once for the whole length. The
+parts are then joined without encoding them again. Finished parts stay on disk, so a second try goes on
+from them. The result is an asset with the source `export`.
 
 ## Events
 
@@ -119,7 +125,6 @@ closes. Text arrives as `chat.typing` events; every step is saved and sent as `c
   To propose instead, the same tools build on a draft, and the edits wait for a yes.
 - When somebody else changes the project during an answer, further edits are refused until the agent
   has read it again, even if the change had nothing to do with the edit before.
-- One call makes at most 200 cuts, the last ones first, and says how many are left.
 - `undo` means what was newest when the message was sent. It is recorded with the answer, so it is
   never done twice, and trying the answer again reverses it first.
 - An answer stops at 16 steps or $0.50, and one person has at most three written at once. If a worker
@@ -141,6 +146,14 @@ in it; without it, keys limited to one project are refused. A new kind of id is 
 
 The key behind the work in progress travels with it (`access/current.ts`), also into jobs, so
 `services.spending` applies the key's limit without being told.
+
+`services.generate` makes pictures, video, voices, music, and sounds. `generate/catalog.ts` lists the
+models with their limits and prices. The asset exists at once as "processing"; `assets.generation`
+keeps the request, so it can be repeated or varied. Once a provider has taken a request, that is
+written down before anything else happens, so a second worker asks for the result instead of paying
+again. Money goes back only when the provider cannot have charged.
+
+`services.speech` says a text aloud and writes down what is said, both with the time of every word.
 
 `/api/v1` is the public address of the same routes. `/api/openapi.json` and the page at `/docs/api`
 are built from the schemas that check the requests. Words for them are in `reference/notes.ts`.

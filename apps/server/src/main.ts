@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
@@ -39,14 +40,22 @@ if (config.ROLE !== "worker") {
   }, 3600_000).unref();
 }
 
+/** Docker waits 10 seconds before it kills a container. */
+const ANSWER_WITHIN_MS = 8000;
 let stopping = false;
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.on(signal, async () => {
     if (stopping) return;
     stopping = true;
-    server?.close();
+    // Takes no new requests, and lets those that are under way finish.
+    const answered = new Promise((resolve) => (server ? server.close(resolve) : resolve(null)));
+    events.stop();
     runs.stop();
-    await Promise.all([jobs.stop(), webhooks.stop()]);
+    await Promise.all([
+      Promise.race([answered, sleep(ANSWER_WITHIN_MS)]),
+      jobs.stop(),
+      webhooks.stop(),
+    ]);
     await database.close();
     process.exit(0);
   });

@@ -99,7 +99,7 @@ export class Assets {
           filter.projectId ? eq(assets.projectId, filter.projectId) : undefined,
           filter.kind ? eq(assets.kind, filter.kind) : undefined,
           pattern ? ilike(assets.name, pattern) : undefined,
-          olderThan(assets, ownerId, filter.before),
+          await olderThan(this.db, assets, ownerId, filter.before),
         ),
       )
       .orderBy(desc(assets.createdAt), desc(assets.id))
@@ -135,6 +135,18 @@ export class Assets {
     return row!.total;
   }
 
+  /** Refuses a file that would go over the person's storage limit. */
+  async checkRoom(ownerId: string, sizeBytes: number, tx: Db | Tx = this.db) {
+    const allowed = this.config.STORAGE_LIMIT_GB * 1024 ** 3;
+    if (allowed && (await this.usedBytes(ownerId, tx)) + sizeBytes > allowed) {
+      throw new AppError(
+        413,
+        "storage_full",
+        `This file does not fit in your ${this.config.STORAGE_LIMIT_GB} GB. Remove media you do not need. Its space is free again after ${KEEP_REMOVED_DAYS} days.`,
+      );
+    }
+  }
+
   uploadPath = (assetId: string) => join(this.config.DATA_DIR, "uploads", assetId);
 
   async startUpload(
@@ -167,16 +179,9 @@ export class Assets {
 
   /** Refuses a file for which the person has no space left. */
   async createIfItFits(values: Omit<typeof assets.$inferInsert, "id"> & { sizeBytes: number }) {
-    const allowed = this.config.STORAGE_LIMIT_GB * 1024 ** 3;
     return this.db.transaction(async (tx) => {
       await lockOwner(tx, values.ownerId);
-      if (allowed && (await this.usedBytes(values.ownerId, tx)) + values.sizeBytes > allowed) {
-        throw new AppError(
-          413,
-          "storage_full",
-          `This file does not fit in your ${this.config.STORAGE_LIMIT_GB} GB. Remove media you do not need. Its space is free again after ${KEEP_REMOVED_DAYS} days.`,
-        );
-      }
+      await this.checkRoom(values.ownerId, values.sizeBytes, tx);
       return this.create(values, tx);
     });
   }

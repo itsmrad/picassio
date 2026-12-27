@@ -1,6 +1,15 @@
-import type { CaptionStyle, ClipOf, Track } from "@picassio/core";
+import {
+  type CaptionStyle,
+  type ClipOf,
+  captionCues,
+  captionWords,
+  isTall,
+  SAFE,
+  type Track,
+} from "@picassio/core";
 import { captionStyleOf } from "@picassio/render";
-import { useEditorStore } from "../editor/store.ts";
+import { useEditor, useEditorStore } from "../editor/store.ts";
+import { Button } from "../ui/button.tsx";
 import { Textarea } from "../ui/textarea.tsx";
 import { cueProblem, rewordCue } from "./clip-edits.ts";
 import {
@@ -40,7 +49,8 @@ export function CaptionSections({ clips, track }: { clips: CaptionClip[]; track:
 }
 
 export function CaptionLook({ track }: { track: Track }) {
-  const { preview, commit } = useEdits();
+  const canvas = useEditor((s) => s.doc.canvas);
+  const { preview, commit, saved } = useEdits();
   const style = captionStyleOf(track);
   const ops = (patch: Partial<CaptionStyle>) => [
     {
@@ -68,6 +78,27 @@ export function CaptionLook({ track }: { track: Track }) {
         />
       )}
       <SliderRow
+        label="Words shown"
+        value={style.wordsPerCue}
+        min={1}
+        max={12}
+        onShow={(wordsPerCue) => show(wordsPerCue === null ? null : { wordsPerCue })}
+        onSave={(wordsPerCue) => {
+          const doc = saved();
+          const before = doc.tracks.find((t) => t.id === track.id);
+          // Grouping again would undo captions that were split or joined by hand.
+          if (!before || captionStyleOf(before).wordsPerCue === wordsPerCue) return;
+          commit("Change words at once", [
+            ...ops({ wordsPerCue }),
+            {
+              type: "captions.set",
+              trackId: track.id,
+              clips: captionCues(captionWords(doc, track.id), wordsPerCue),
+            },
+          ]);
+        }}
+      />
+      <SliderRow
         label="Distance from bottom"
         value={Math.round((1 - style.y) * 100)}
         min={0}
@@ -77,6 +108,19 @@ export function CaptionLook({ track }: { track: Track }) {
         onShow={(v) => show(v === null ? null : { y: 1 - v / 100 })}
         onSave={(v) => save("Move captions", { y: 1 - v / 100 })}
       />
+      {isTall(canvas) && (style.y > SAFE.bottom || style.y < SAFE.top) && (
+        <div className="flex items-center gap-2 text-sm text-warn">
+          <p className="flex-1">Phone apps put buttons and text over this part of the picture.</p>
+          <Button
+            size="sm"
+            onClick={() =>
+              save("Move captions", { y: style.y < SAFE.top ? SAFE.top : SAFE.bottom - 0.03 })
+            }
+          >
+            Move
+          </Button>
+        </div>
+      )}
       <StyleFields
         styles={[style.text]}
         onShow={(patch) => show(patch && { text: { ...style.text, ...patch(style.text) } })}

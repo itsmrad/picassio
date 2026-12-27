@@ -3,6 +3,7 @@ import { z } from "zod";
 import { requireScope } from "../access/scope.ts";
 import { LANGUAGE_MODELS, tokenCost } from "../ai/catalog.ts";
 import type { Services } from "../services.ts";
+import { storable } from "../text.ts";
 import type { AppEnv } from "./context.ts";
 import { valid } from "./valid.ts";
 
@@ -63,18 +64,20 @@ export const chatRoutes = ({ chats }: Services) =>
       requireScope(["edit", "generate"], inChat),
       valid(
         "json",
-        z.object({
-          text: z.string().trim().min(1).max(8000),
-          model: model.default(DEFAULT_MODEL),
-          /** "propose" shows the edits for review instead of making them. */
-          mode: z.enum(["apply", "propose"]).default("apply"),
-          context: Context.optional(),
-          id: z
-            .string()
-            .regex(/^[A-Za-z0-9_-]{16,64}$/)
-            .optional()
-            .describe("Made by you. The same id sent again is answered with the first message."),
-        }),
+        z
+          .object({
+            text: z.string().trim().min(1).max(8000),
+            model: model.default(DEFAULT_MODEL),
+            /** "propose" shows the edits for review instead of making them. */
+            mode: z.enum(["apply", "propose"]).default("apply"),
+            context: Context.optional(),
+            id: z
+              .string()
+              .regex(/^[A-Za-z0-9_-]{16,64}$/)
+              .optional()
+              .describe("Made by you. The same id sent again is answered with the first message."),
+          })
+          .transform(storable),
       ),
       async (c) => {
         const { isNew, ...sent } = await chats.send(

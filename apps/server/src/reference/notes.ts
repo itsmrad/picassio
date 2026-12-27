@@ -13,6 +13,7 @@ import {
   Transition,
 } from "@picassio/core";
 import { z } from "zod";
+import { ExportSettings } from "../media/export-settings.ts";
 import { FIELD_KEYS, FIELDS } from "../style/fields.ts";
 
 /** What the API answers. Tests hold real answers against these. */
@@ -86,6 +87,10 @@ const Asset = z.strictObject({
     .array(z.enum(["original", "proxy", "thumb", "strip", "peaks"]))
     .describe("What can be read now, with Read a file made from the media."),
   hasTranscript: z.boolean(),
+  generation: z
+    .strictObject({ request: z.record(z.string(), z.unknown()), costUsd: z.number() })
+    .nullable()
+    .describe("How it was made here, or null."),
   createdAt: date,
 });
 const AssetDetails = Asset.extend({
@@ -96,6 +101,16 @@ const AssetDetails = Asset.extend({
     })
     .nullable(),
 });
+const Model = z.looseObject({
+  id: z.string().describe("Send this as model."),
+  kind: z.string(),
+  label: z.string(),
+  note: z.string(),
+  price: z.string(),
+  seconds: z.number().describe("How long it usually takes."),
+  available: z.boolean().describe("False until a key for its provider is added."),
+});
+const Estimate = z.strictObject({ model: z.string(), usd: z.number(), seconds: z.number() });
 const Upload = z.strictObject({ asset: Asset, partBytes: z.int() });
 const Received = z.strictObject({ received: z.int().describe("Bytes received so far.") });
 const UploadState = Received.extend({ partBytes: z.int().describe("The largest part to send.") });
@@ -112,6 +127,13 @@ const Job = z.strictObject({
   error: nullableText,
   createdAt: date,
   finishedAt: date.nullable(),
+});
+const Export = Job.pick({
+  ...{ id: true, status: true, progress: true, message: true, error: true },
+  ...{ createdAt: true, finishedAt: true },
+}).extend({
+  settings: ExportSettings,
+  assetId: nullableText.describe("The finished file, as media."),
 });
 const Sound = z.strictObject({
   id: z.string(),
@@ -298,6 +320,7 @@ export const ANSWERS = {
   Version,
   Asset,
   Job,
+  Export,
   RunSummary,
   Run,
   Share,
@@ -365,6 +388,18 @@ export const NOTES: Record<string, Note> = {
     answer: Commit,
   },
   "GET /projects/:id/jobs": { title: "List a project's jobs", answer: z.array(Job) },
+  "POST /projects/:id/exports": {
+    title: "Export a project",
+    about:
+      "Makes a file from the project as it is now. When the job has succeeded, result.assetId is the finished file.",
+    answer: Job,
+  },
+  "GET /projects/:id/exports": { title: "List a project's exports", answer: z.array(Export) },
+  "GET /projects/:id/captions/:format": {
+    title: "Download captions",
+    about: "format is srt or vtt.",
+    answers: "file",
+  },
   "GET /assets": { title: "List media", answer: z.array(Asset) },
   "POST /assets": {
     title: "Start an upload",
@@ -406,6 +441,32 @@ export const NOTES: Record<string, Note> = {
     title: "Read a file made from the media",
     about: "file is original, proxy, thumb, strip, or peaks.",
     answers: "file",
+  },
+  "GET /generate/models": { title: "List models", answer: z.array(Model) },
+  "POST /generate/estimate": {
+    title: "Ask what a request would cost",
+    about: "Nothing is made or charged.",
+    answer: Estimate,
+  },
+  "POST /generate": {
+    title: "Generate media",
+    about: "This costs money. Wait until the status of the media is ready.",
+    answer: Asset,
+  },
+  "POST /generate/:assetId/retry": {
+    title: "Try again after a failure",
+    about: "This costs money.",
+    answer: Asset,
+  },
+  "POST /generate/:assetId/vary": {
+    title: "Make another version",
+    about: "Uses the same settings, except for those you send. This costs money.",
+    answer: Asset,
+  },
+  "POST /generate/:assetId/transcript": {
+    title: "Write down what is said",
+    about: "This can cost money. The words are in the media details when the job is done.",
+    answer: Job,
   },
   "GET /sounds": {
     title: "List music and effects",
