@@ -1,64 +1,163 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import { createAnthropic } from "@ai-sdk/anthropic";
-import { type LanguageModelMiddleware, wrapLanguageModel } from "ai";
+import { createGoogleGenerativeAI } from "@ai-sdk/google";
+import { createOpenAI } from "@ai-sdk/openai";
+import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
+import { APICallError, type LanguageModelMiddleware, wrapLanguageModel } from "ai";
+import { eq } from "drizzle-orm";
+import type { Database } from "../db/client.ts";
+import { aiSettings } from "../db/schema.ts";
 import type { Config } from "../env.ts";
 import { AppError } from "../errors.ts";
 import { LANGUAGE_MODELS, type LanguageModelInfo, type Tokens, tokenCost } from "./catalog.ts";
+import { callProvider, providerError, waitBeforeRetry } from "./http.ts";
+import { type FoundKey, ProviderKeys } from "./keys.ts";
 import { PROVIDERS, type ProviderId } from "./providers.ts";
 import type { Reservation, SpendContext, Spending } from "./spending.ts";
 
+type LanguageModel = ReturnType<typeof wrapLanguageModel>;
 type Middleware = Required<LanguageModelMiddleware>;
 type CallOptions = Parameters<Middleware["wrapGenerate"]>[0]["params"];
 type Usage = Awaited<ReturnType<Middleware["wrapGenerate"]>>["usage"];
 
 /** Bounds what one call can cost when the caller does not say. */
 const DEFAULT_MAX_OUTPUT = 16_000;
+/** Problems that another model may not have. A refused or wrong request would fail there too. */
+const WORTH_ANOTHER_MODEL = [
+  "no_key",
+  "platform_limit",
+  "bad_key",
+  "no_credit",
+  "plan",
+  "rate_limit",
+  "unavailable",
+];
+const OPENROUTER = "https://openrouter.ai/api/v1";
 
 /** Language models for the rest of the app. Every call is priced, limited, and recorded. */
 export class Ai {
-  private readonly config: Config;
+  readonly keys: ProviderKeys;
+  private readonly database: Database;
   private readonly spending: Spending;
+  private openrouter?: { at: number; models: LanguageModelInfo[] };
 
-  constructor(config: Config, spending: Spending) {
-    this.config = config;
+  constructor(database: Database, config: Config, spending: Spending) {
+    this.database = database;
+    this.keys = new ProviderKeys(database, config);
     this.spending = spending;
   }
 
+  /** A model from our own list. For models from OpenRouter or a user's own service: `describe`. */
   info(modelId: string): LanguageModelInfo {
-    const info = LANGUAGE_MODELS.find((m) => m.id === modelId);
-    if (!info) throw new AppError(422, "unknown_model", `There is no model called ${modelId}.`);
-    return info;
+    return LANGUAGE_MODELS.find((m) => m.id === modelId) ?? unknownModel(modelId);
+  }
+
+  async describe(ownerId: string, modelId: string): Promise<LanguageModelInfo> {
+    const known = LANGUAGE_MODELS.find((m) => m.id === modelId);
+    if (known) return known;
+    const { provider } = split(modelId);
+    const more = provider === "openrouter" ? await this.openrouterModels() : [];
+    const own = provider === "custom" ? customModels(await this.keys.find(ownerId, "custom")) : [];
+    return [...more, ...own].find((m) => m.id === modelId) ?? unknownModel(modelId);
+  }
+
+  /** Every language model, and whether this person can use it now. */
+  async models(ownerId: string): Promise<(LanguageModelInfo & { available: boolean })[]> {
+    const providers = await this.keys.list(ownerId);
+    const available = new Set(providers.filter((p) => p.saved || p.shared).map((p) => p.id));
+    // Their list is long and theirs to change, so it is only fetched for people who use it.
+    const more = available.has("openrouter") ? await this.openrouterModels().catch(() => []) : [];
+    const own = available.has("custom")
+      ? customModels(await this.keys.find(ownerId, "custom"))
+      : [];
+    return [...LANGUAGE_MODELS, ...own, ...more].map((model) => ({
+      ...model,
+      available: available.has(split(model.id).provider),
+    }));
   }
 
   /** The key to use for a provider: the user's own if they saved one, else this server's. */
-  async keyFor(
-    ownerId: string,
-    provider: ProviderId,
-  ): Promise<{ key: string; paidBy: "user" | "platform" }> {
-    const found = await this.findKey(ownerId, provider);
+  async keyFor(ownerId: string, provider: ProviderId): Promise<FoundKey> {
+    const found = await this.keys.find(ownerId, provider);
     if (found) return found;
     const { label } = PROVIDERS[provider];
     throw new AppError(422, "no_key", `Add a key for ${label} in Settings to use this model.`);
   }
 
   async hasKey(ownerId: string, provider: ProviderId): Promise<boolean> {
-    return (await this.findKey(ownerId, provider)) !== null;
+    return (await this.keys.find(ownerId, provider)) !== null;
   }
 
-  private async findKey(_ownerId: string, provider: ProviderId) {
-    const key = this.config[PROVIDERS[provider].envKey];
-    return key ? { key, paidBy: "platform" as const } : null;
+  async fallbacks(ownerId: string): Promise<string[]> {
+    const [row] = await this.database.db
+      .select()
+      .from(aiSettings)
+      .where(eq(aiSettings.ownerId, ownerId));
+    return row?.fallbacks ?? [];
   }
 
-  /** A model for the AI SDK's `generateText` and `streamText`. */
+  /** Models to try, in this order, when the chosen one cannot answer. */
+  async setFallbacks(ownerId: string, fallbacks: string[]) {
+    await Promise.all(fallbacks.map((id) => this.describe(ownerId, id)));
+    await this.database.db
+      .insert(aiSettings)
+      .values({ ownerId, fallbacks })
+      .onConflictDoUpdate({ target: aiSettings.ownerId, set: { fallbacks } });
+  }
+
+  /**
+   * A model for the AI SDK's `generateText` and `streamText`. If it cannot answer, the user's
+   * fallback models are tried, but never once it has started to answer.
+   */
   async model(context: SpendContext, modelId: string) {
-    const info = this.info(modelId);
-    const [provider, name] = modelId.split("/") as [ProviderId, string];
-    const { key, paidBy } = await this.keyFor(context.ownerId, provider);
+    const others = (await this.fallbacks(context.ownerId)).filter((id) => id !== modelId);
+    const queue = [modelId, ...others];
+    const next = async (): Promise<LanguageModel> => {
+      for (let problem: unknown; ; ) {
+        const id = queue.shift();
+        if (!id) throw problem;
+        try {
+          return await this.single(context, id);
+        } catch (error) {
+          problem ??= error;
+          if (!queue.length || !canFallBack(error)) throw problem;
+        }
+      }
+    };
+    const first = await next();
+    if (!queue.length) return first;
+    const attempt = async <T>(call: (model: LanguageModel) => PromiseLike<T>): Promise<T> => {
+      const left = [...queue];
+      let model = first;
+      for (;;) {
+        try {
+          return await call(model);
+        } catch (error) {
+          if (!left.length || !canFallBack(error)) throw error;
+          const id = left.shift()!;
+          model = await this.single(context, id).catch(() => model);
+        }
+      }
+    };
+    return wrapLanguageModel({
+      model: first,
+      middleware: {
+        specificationVersion: "v4",
+        wrapGenerate: ({ params }) => attempt((model) => model.doGenerate(params)),
+        wrapStream: ({ params }) => attempt((model) => model.doStream(params)),
+      },
+    });
+  }
+
+  private async single(context: SpendContext, modelId: string) {
+    const info = await this.describe(context.ownerId, modelId);
+    const { provider, name } = split(modelId);
+    const found = await this.keyFor(context.ownerId, provider);
     const reserve = (params: CallOptions) =>
       this.spending.reserve(context, {
         provider,
         model: name,
-        paidBy,
+        paidBy: found.paidBy,
         maxUsd: tokenCost(info, {
           input: 0,
           cacheRead: 0,
@@ -68,14 +167,140 @@ export class Ai {
         }),
       });
     return wrapLanguageModel({
-      model: createAnthropic({ apiKey: key })(name),
-      middleware: metered(info, reserve),
+      model: this.connect(provider, name, found),
+      middleware: metered(info, provider, reserve),
     });
+  }
+
+  private connect(provider: ProviderId, name: string, { key, baseUrl }: FoundKey) {
+    switch (provider) {
+      case "anthropic":
+        return createAnthropic({ apiKey: key })(name);
+      case "openai":
+        return createOpenAI({ apiKey: key })(name);
+      case "google":
+        return createGoogleGenerativeAI({ apiKey: key })(name);
+      case "openrouter":
+        return openAiLike({ name: provider, baseURL: OPENROUTER, apiKey: key })(name);
+      case "custom":
+        return openAiLike({
+          name: provider,
+          baseURL: baseUrl!,
+          apiKey: key,
+          fetch: this.keys.customFetch,
+        })(name);
+      default:
+        return unknownModel(`${provider}/${name}`);
+    }
+  }
+
+  /** OpenRouter's own list, with its prices. Kept for an hour. */
+  private async openrouterModels(): Promise<LanguageModelInfo[]> {
+    if (this.openrouter && Date.now() - this.openrouter.at < 3600_000) {
+      return this.openrouter.models;
+    }
+    const response = await callProvider("openrouter", `${OPENROUTER}/models`, {
+      timeoutMs: 15_000,
+    });
+    const { data } = (await response.json()) as { data: OpenRouterModel[] };
+    const models = data
+      // The app works through tools, so a model without them is no use here.
+      .filter((m) => m.supported_parameters?.includes("tools") && Number(m.pricing.prompt) >= 0)
+      .map((m): LanguageModelInfo => {
+        const perMillion = (price?: string) => Number(price ?? m.pricing.prompt) * 1e6;
+        return {
+          id: `openrouter/${m.id}`,
+          label: m.name,
+          tier: "balanced",
+          contextTokens: m.context_length,
+          price: {
+            input: perMillion(),
+            cacheRead: perMillion(m.pricing.input_cache_read),
+            cacheWrite: perMillion(m.pricing.input_cache_write),
+            output: perMillion(m.pricing.completion),
+          },
+        };
+      });
+    this.openrouter = { at: Date.now(), models };
+    return models;
+  }
+}
+
+interface OpenRouterModel {
+  id: string;
+  name: string;
+  context_length: number;
+  supported_parameters?: string[];
+  /** Dollars for one token, as text. */
+  pricing: {
+    prompt: string;
+    completion: string;
+    input_cache_read?: string;
+    input_cache_write?: string;
+  };
+}
+
+const openAiLike = (settings: Parameters<typeof createOpenAICompatible>[0]) =>
+  createOpenAICompatible({ includeUsage: true, supportsStructuredOutputs: true, ...settings });
+
+function customModels(found: FoundKey | null): LanguageModelInfo[] {
+  return (found?.models ?? []).map(
+    ({ name, contextTokens = 32_000, inputUsd = 0, outputUsd = 0 }) => ({
+      id: `custom/${name}`,
+      label: name,
+      tier: "balanced",
+      contextTokens,
+      price: { input: inputUsd, cacheRead: inputUsd, cacheWrite: inputUsd, output: outputUsd },
+    }),
+  );
+}
+
+/** Model names can contain slashes; provider names cannot. */
+function split(modelId: string): { provider: ProviderId; name: string } {
+  const slash = modelId.indexOf("/");
+  const provider = modelId.slice(0, slash);
+  if (!Object.hasOwn(PROVIDERS, provider)) return unknownModel(modelId);
+  return { provider: provider as ProviderId, name: modelId.slice(slash + 1) };
+}
+
+function unknownModel(modelId: string): never {
+  throw new AppError(422, "unknown_model", `There is no model called ${modelId}.`);
+}
+
+const canFallBack = (error: unknown) =>
+  error instanceof AppError && WORTH_ANOTHER_MODEL.includes(error.code);
+
+/** Turns the AI SDK's error into one a person can act on. Leaves a stopped call alone. */
+function explain(provider: ProviderId, error: unknown): unknown {
+  if (!APICallError.isInstance(error)) return error;
+  if (error.cause instanceof AppError) return error.cause;
+  return providerError(provider, error.statusCode ?? 502, error.responseBody ?? "");
+}
+
+/** Repeats a call while the provider says it is busy. */
+async function patiently<T>(
+  provider: ProviderId,
+  { abortSignal }: CallOptions,
+  call: () => PromiseLike<T>,
+): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await call();
+    } catch (error) {
+      const problem = explain(provider, error);
+      const busy = APICallError.isInstance(error) && (problem as AppError).code !== "no_credit";
+      const wait = busy
+        ? waitBeforeRetry(error.statusCode ?? 0, new Headers(error.responseHeaders), attempt)
+        : null;
+      if (wait === null) throw problem;
+      await sleep(wait, undefined, { signal: abortSignal });
+    }
   }
 }
 
 function metered(
   info: LanguageModelInfo,
+  provider: ProviderId,
   reserve: (params: CallOptions) => Promise<Reservation>,
 ): LanguageModelMiddleware {
   const settle = (reservation: Reservation, tokens: Tokens) =>
@@ -89,7 +314,7 @@ function metered(
     wrapGenerate: async ({ doGenerate, params }) => {
       const reservation = await reserve(params);
       try {
-        const result = await doGenerate();
+        const result = await patiently(provider, params, doGenerate);
         await settle(reservation, readUsage(result.usage));
         return result;
       } catch (error) {
@@ -101,7 +326,7 @@ function metered(
       const reservation = await reserve(params);
       let result: Awaited<ReturnType<typeof doStream>>;
       try {
-        result = await doStream();
+        result = await patiently(provider, params, doStream);
       } catch (error) {
         await reservation.release();
         throw error;
@@ -125,7 +350,9 @@ function metered(
         transform(part, controller) {
           if (part.type === "finish") usage = part.usage;
           if ("delta" in part) characters += part.delta.length;
-          controller.enqueue(part);
+          controller.enqueue(
+            part.type === "error" ? { ...part, error: explain(provider, part.error) } : part,
+          );
         },
         flush: finish,
         cancel: finish,

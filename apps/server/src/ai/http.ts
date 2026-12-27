@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import { AppError } from "../errors.ts";
 import { PROVIDERS, type ProviderId } from "./providers.ts";
 
@@ -80,27 +81,36 @@ function detail(body: string): string {
 
 const NEVER_SENT = /ECONNREFUSED|ENOTFOUND|EAI_AGAIN|UND_ERR_CONNECT_TIMEOUT/;
 const LONGEST_WAIT_MS = 30_000;
+const MOST_TRIES = 4;
 
 /**
- * Calls a provider. Waits and repeats when it says it is busy, which means it did not take the
- * request. Never repeats a request it may have taken, because that could be paid for twice.
+ * How long to wait before asking again, or null to give up. A provider that says it is busy did
+ * not take the request, so asking again cannot be paid for twice.
  */
+export function waitBeforeRetry(status: number, headers: Headers, attempt: number): number | null {
+  if (![429, 503, 529].includes(status) || attempt >= MOST_TRIES) return null;
+  const wait = retryAfter(headers) ?? 1000 * 2 ** attempt;
+  return wait <= LONGEST_WAIT_MS ? wait : null;
+}
+
+/** Calls a provider, and waits when it is busy. Never repeats a request it may have taken. */
 export async function callProvider(
   provider: ProviderId,
   url: string,
-  init: RequestInit & { timeoutMs?: number },
+  init: RequestInit & { timeoutMs?: number; fetch?: typeof fetch },
 ): Promise<Response> {
-  const { timeoutMs = 60_000, signal, ...rest } = init;
+  const { timeoutMs = 60_000, signal, fetch: send = fetch, ...rest } = init;
   for (let attempt = 1; ; attempt++) {
     const timeout = AbortSignal.timeout(timeoutMs);
     let response: Response;
     try {
-      response = await fetch(url, {
+      response = await send(url, {
         ...rest,
         signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       });
     } catch (error) {
       signal?.throwIfAborted();
+      if (error instanceof AppError) throw error;
       const cause = (error as { cause?: { code?: string } }).cause?.code ?? "";
       const { label } = PROVIDERS[provider];
       throw new ProviderError(
@@ -111,15 +121,16 @@ export async function callProvider(
     }
     if (response.ok) return response;
     const error = providerError(provider, response.status, await response.text());
-    const busy = error.reason === "rate_limit" || response.status === 503;
-    const wait = retryAfter(response) ?? 1000 * 2 ** attempt;
-    if (!busy || attempt >= 4 || wait > LONGEST_WAIT_MS) throw error;
-    await new Promise((resolve) => setTimeout(resolve, wait));
-    signal?.throwIfAborted();
+    const wait =
+      error.reason === "no_credit"
+        ? null
+        : waitBeforeRetry(response.status, response.headers, attempt);
+    if (wait === null) throw error;
+    await sleep(wait, undefined, { signal: signal ?? undefined });
   }
 }
 
-function retryAfter({ headers }: Response): number | undefined {
+function retryAfter(headers: Headers): number | undefined {
   const ms = Number(headers.get("retry-after-ms"));
   if (ms) return ms;
   const value = headers.get("retry-after");

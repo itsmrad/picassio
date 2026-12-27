@@ -39,6 +39,50 @@ export const LANGUAGE_MODELS: LanguageModelInfo[] = [
     contextTokens: 100_000,
     price: { input: 0.1, cacheRead: 0.01, cacheWrite: 0.125, output: 0.5 },
   },
+  {
+    id: "openai/gpt-6.3-astra",
+    label: "GPT-6.3 Astra",
+    tier: "strong",
+    // Longer prompts cost twice as much, so we stay below that point.
+    contextTokens: 272_000,
+    price: { input: 8, cacheRead: 0.4, cacheWrite: 10, output: 40 },
+  },
+  {
+    id: "openai/gpt-6.2-sol",
+    label: "GPT-6.2 Sol",
+    tier: "balanced",
+    contextTokens: 272_000,
+    price: { input: 2, cacheRead: 0.1, cacheWrite: 2.5, output: 10 },
+  },
+  {
+    id: "openai/gpt-6-luna",
+    label: "GPT-6 Luna",
+    tier: "fast",
+    contextTokens: 272_000,
+    price: { input: 0.1, cacheRead: 0.01, cacheWrite: 0.125, output: 0.5 },
+  },
+  {
+    id: "google/gemini-4-carbon",
+    label: "Gemini 4 Carbon",
+    tier: "strong",
+    contextTokens: 1_000_000,
+    price: { input: 4, cacheRead: 0.2, cacheWrite: 4, output: 20 },
+  },
+  {
+    id: "google/gemini-helium",
+    label: "Gemini Helium",
+    tier: "balanced",
+    contextTokens: 1_000_000,
+    price: { input: 1.5, cacheRead: 0.075, cacheWrite: 1.5, output: 7.5 },
+  },
+  {
+    id: "google/gemini-3.8-flash",
+    label: "Gemini 3.8 Flash",
+    tier: "fast",
+    // The price from 2027-01-01. It is half of this until then.
+    contextTokens: 1_000_000,
+    price: { input: 1.5, cacheRead: 0.15, cacheWrite: 1.5, output: 7.5 },
+  },
 ];
 
 export interface Tokens {

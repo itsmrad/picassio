@@ -33,7 +33,7 @@ const agent = new Agent({ connect: { lookup: publicLookup } });
 
 export function checkPublicUrl(address: string): URL {
   const url = URL.parse(address);
-  if (!url || url.protocol !== "https:" || url.username || url.password) throw refused();
+  if (url?.protocol !== "https:" || url.username || url.password) throw refused();
   const host = url.hostname.replace(/^\[|\]$/g, "");
   if (ipaddr.isValid(host) && !isPublicAddress(host)) throw refused();
   return url;

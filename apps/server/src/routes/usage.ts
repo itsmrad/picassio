@@ -1,0 +1,16 @@
+import { Hono } from "hono";
+import { z } from "zod";
+import { usageReport } from "../ai/usage.ts";
+import type { Services } from "../services.ts";
+import type { AppEnv } from "./context.ts";
+import { valid } from "./valid.ts";
+
+const Filter = z.object({
+  days: z.coerce.number().int().min(1).max(366).default(30),
+  projectId: z.string().optional(),
+});
+
+export const usageRoutes = ({ database }: Services) =>
+  new Hono<AppEnv>().get("/", valid("query", Filter), async (c) =>
+    c.json(await usageReport(database, c.get("userId"), c.req.valid("query"))),
+  );

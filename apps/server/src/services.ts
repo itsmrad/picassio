@@ -52,7 +52,7 @@ export async function createServices(
   const projects = new Projects(database, events);
   const assets = new Assets({ database, events, jobs, storage, config });
   const spending = new Spending(database, config);
-  const ai = new Ai(config, spending);
+  const ai = new Ai(database, config, spending);
   const auth = createAuth(database.db, config);
   const generate = new Generate({ ai, assets, config, jobs, projects, spending, storage });
   const speech = new Speech({ ai, assets, config, generate, jobs, spending, storage });

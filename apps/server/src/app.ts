@@ -12,7 +12,9 @@ import { eventRoutes } from "./routes/events.ts";
 import { generateRoutes } from "./routes/generate.ts";
 import { liveRoutes } from "./routes/live.ts";
 import { projectRoutes } from "./routes/projects.ts";
+import { providerRoutes } from "./routes/providers.ts";
 import { shareRoutes } from "./routes/shares.ts";
+import { usageRoutes } from "./routes/usage.ts";
 import type { Services } from "./services.ts";
 import { sharePages } from "./share/pages.ts";
 
@@ -68,6 +70,8 @@ export function createApp(services: Services) {
     .route("/projects", projectRoutes(services))
     .route("/assets", assetRoutes(services))
     .route("/generate", generateRoutes(services))
+    .route("/providers", providerRoutes(services))
+    .route("/usage", usageRoutes(services))
     .route("/events", eventRoutes(services))
     .route("/live", liveRoutes(services))
     .route("/shares", shareRoutes(services))

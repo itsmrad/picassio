@@ -332,7 +332,10 @@ export interface CustomModel {
 }
 
 export const aiSettings = pgTable("ai_settings", {
-  ownerId: ownerId.primaryKey(),
+  // Its own column: `primaryKey()` on the shared one would change every table that uses it.
+  ownerId: text("owner_id")
+    .primaryKey()
+    .references(() => user.id, { onDelete: "cascade" }),
   /** Language models to try, in this order, when the chosen one cannot answer. */
   fallbacks: jsonb("fallbacks").$type<string[]>().notNull().default([]),
 });

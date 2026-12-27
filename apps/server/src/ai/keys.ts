@@ -132,7 +132,11 @@ export class ProviderKeys {
     try {
       return open(row.sealedKey, this.config.ENCRYPTION_KEY, [row.ownerId, row.provider]);
     } catch {
-      throw new AppError(422, "unreadable_key", "Your saved key can no longer be read. Add it again.");
+      throw new AppError(
+        422,
+        "unreadable_key",
+        "Your saved key can no longer be read. Add it again.",
+      );
     }
   }
 
