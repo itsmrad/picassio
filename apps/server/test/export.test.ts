@@ -3,7 +3,6 @@ import { mkdtempSync, readdirSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { Clip, type ClipInput, newId, type Op, type ProjectDoc, Track } from "@picassio/core";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
-import { PER_MINUTE } from "../src/access/limits.ts";
 import { forgetSnapshots } from "../src/media/export.ts";
 import { FfmpegError } from "../src/media/ffmpeg.ts";
 import { registerMediaJobs } from "../src/media/index.ts";
@@ -34,7 +33,6 @@ const numbered = (fps: string, seconds: number) => [
 ];
 
 beforeAll(async () => {
-  PER_MINUTE.export = 1000;
   server = await testServer();
   ana = await server.signUp("ana");
   dir = mkdtempSync(join(server.services.config.DATA_DIR, "made-"));
