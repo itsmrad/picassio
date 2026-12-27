@@ -1,6 +1,8 @@
 import { join } from "node:path";
 import type { Logger } from "pino";
 import { Access } from "./access/service.ts";
+import { Chats, TURN_JOB } from "./agent/chats.ts";
+import { runTurn } from "./agent/turn.ts";
 import { Ai } from "./ai/ai.ts";
 import { Spending } from "./ai/spending.ts";
 import { Assets } from "./assets/service.ts";
@@ -36,6 +38,7 @@ export interface Services {
   ai: Ai;
   generate: Generate;
   speech: Speech;
+  chats: Chats;
   runs: Runs;
 }
 
@@ -76,7 +79,7 @@ export async function createServices(
   const speech = new Speech({ ai, assets, database, ffmpeg, generate, jobs, spending, storage });
   const runs = new Runs({ database, events, jobs, spending, log });
   const webhooks = new Webhooks(database, events, log, jobs, runs, config);
-  return {
+  const parts = {
     config,
     log,
     database,
@@ -95,4 +98,7 @@ export async function createServices(
     speech,
     runs,
   };
+  const services: Services = { ...parts, chats: new Chats(parts) };
+  jobs.handle(TURN_JOB, (context) => runTurn(services, context));
+  return services;
 }

@@ -331,14 +331,19 @@ test("a worker that stood still while another took its job does not send it agai
   const { pass, takeOver, goOn } = standstill();
   const spy = stallBeforeSending(pass);
   try {
+    const done = answers[`GET ${ticket.status_url}`]!;
+    answers[`GET ${ticket.status_url}`] = () => json({ status: "IN_PROGRESS" });
     const { body } = await generate({ kind: "image", prompt: "x" });
     await takeOver("generate");
-    const asset = await settled(body.id);
-    expect(asset.status).toBe("ready");
+    // The second worker has sent it and still waits for fal when the first one wakes.
+    await until(async () => posts().length === 1);
     await goOn();
     expect(posts()).toHaveLength(1);
+    answers[`GET ${ticket.status_url}`] = done;
+    const asset = await settled(body.id);
+    expect(asset.status).toBe("ready");
+    expect(posts()).toHaveLength(1);
     expect(await booked(asset)).toMatchObject({ status: "spent", costUsd: 0.006 });
-    expect((await settled(body.id)).status).toBe("ready");
   } finally {
     spy.mockRestore();
   }
