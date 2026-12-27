@@ -101,6 +101,7 @@ export const signIn = (
       const session = await auth.api.getSession({ headers: c.req.raw.headers });
       if (!session) throw new AppError(401, "signed_out", "Please sign in.");
       c.set("userId", session.user.id);
+      c.set("asker", { userId: session.user.id, sessionId: session.session.id });
       return next();
     }
     const grant = await access.verify(header!);
@@ -110,6 +111,7 @@ export const signIn = (
       throw new AppError(403, "not_for_keys", "API keys cannot do this. Sign in to the website.");
     }
     c.set("userId", grant.userId);
+    c.set("asker", grant);
     c.set("grant", grant);
     await actAs(grant.keyId, next);
   });

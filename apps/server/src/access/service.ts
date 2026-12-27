@@ -2,11 +2,12 @@ import { createHash, randomBytes } from "node:crypto";
 import { newId } from "@picassio/core";
 import { and, desc, eq, gte, inArray, isNull, lt, or, type SQL, sql } from "drizzle-orm";
 import { z } from "zod";
-import type { Database } from "../db/client.ts";
+import { type Database, lockOwner } from "../db/client.ts";
 import { apiKeys, assets, jobs, runs, usage } from "../db/schema.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { Events } from "../events.ts";
 import type { Projects } from "../projects/service.ts";
+import { type Asker, lockAsker } from "./asker.ts";
 
 /** `generate` may spend money. `export` renders and shares finished videos. */
 export const Scope = z.enum(["read", "edit", "generate", "export"]);
@@ -59,27 +60,31 @@ export class Access {
   }
 
   /** The answer holds the key itself. It is not stored, so this is the only time it can be seen. */
-  async create(userId: string, input: z.infer<typeof NewKey>) {
+  async create(asker: Asker, input: z.infer<typeof NewKey>) {
+    const { userId } = asker;
     if (input.projectId) await this.projects.get(input.projectId, userId);
     const expiresAt = input.expiresAt ? new Date(input.expiresAt) : null;
     if (expiresAt && expiresAt <= new Date()) {
       throw new AppError(400, "invalid", "Choose an expiry date in the future.");
     }
     const key = PREFIX + randomBytes(32).toString("base64url");
-    const [row] = await this.db
-      .insert(apiKeys)
-      .values({
-        id: newId("key"),
-        ownerId: userId,
-        name: input.name,
-        hash: hash(key),
-        last4: key.slice(-4),
-        scopes: [...new Set(input.scopes)],
-        projectId: input.projectId ?? null,
-        monthlyLimitUsd: input.monthlyLimitUsd ?? null,
-        expiresAt,
-      })
-      .returning();
+    const [row] = await this.db.transaction(async (tx) => {
+      await lockAsker(tx, asker);
+      return tx
+        .insert(apiKeys)
+        .values({
+          id: newId("key"),
+          ownerId: userId,
+          name: input.name,
+          hash: hash(key),
+          last4: key.slice(-4),
+          scopes: [...new Set(input.scopes)],
+          projectId: input.projectId ?? null,
+          monthlyLimitUsd: input.monthlyLimitUsd ?? null,
+          expiresAt,
+        })
+        .returning();
+    });
     return { ...shown(row!), spentUsd: 0, key };
   }
 
@@ -107,11 +112,15 @@ export class Access {
   }
 
   private async end(userId: string, which?: SQL) {
-    const rows = await this.db
-      .update(apiKeys)
-      .set({ revokedAt: new Date() })
-      .where(and(eq(apiKeys.ownerId, userId), isNull(apiKeys.revokedAt), which))
-      .returning({ id: apiKeys.id });
+    const rows = await this.db.transaction(async (tx) => {
+      // Waits for a key that is being made, see `lockAsker`.
+      await lockOwner(tx, userId);
+      return tx
+        .update(apiKeys)
+        .set({ revokedAt: new Date() })
+        .where(and(eq(apiKeys.ownerId, userId), isNull(apiKeys.revokedAt), which))
+        .returning({ id: apiKeys.id });
+    });
     for (const { id } of rows) {
       await this.events.publish({
         ownerId: userId,

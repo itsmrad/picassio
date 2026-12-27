@@ -45,6 +45,10 @@ export function NewPasswordPage() {
           You are signed out everywhere. Your API keys stopped working too. Make new ones in
           Settings.
         </p>
+        <p className="text-text-2">
+          Links you shared still work. To end one, open its project, choose Export, then Stop
+          sharing.
+        </p>
         <ToApp>Sign in</ToApp>
       </Page>
     );

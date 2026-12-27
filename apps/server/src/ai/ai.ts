@@ -13,6 +13,7 @@ import {
   wrapLanguageModel,
 } from "ai";
 import { eq } from "drizzle-orm";
+import { type Asker, lockAsker } from "../access/asker.ts";
 import type { Database } from "../db/client.ts";
 import { aiSettings } from "../db/schema.ts";
 import type { Config } from "../env.ts";
@@ -137,12 +138,16 @@ export class Ai {
   }
 
   /** Models to try, in this order, when the chosen one cannot answer. */
-  async setFallbacks(ownerId: string, fallbacks: string[]) {
+  async setFallbacks(asker: Asker, fallbacks: string[]) {
+    const ownerId = asker.userId;
     await Promise.all(fallbacks.map((id) => this.describe(ownerId, id)));
-    await this.database.db
-      .insert(aiSettings)
-      .values({ ownerId, fallbacks })
-      .onConflictDoUpdate({ target: aiSettings.ownerId, set: { fallbacks } });
+    await this.database.db.transaction(async (tx) => {
+      await lockAsker(tx, asker);
+      await tx
+        .insert(aiSettings)
+        .values({ ownerId, fallbacks })
+        .onConflictDoUpdate({ target: aiSettings.ownerId, set: { fallbacks } });
+    });
   }
 
   /**
