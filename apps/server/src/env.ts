@@ -15,6 +15,10 @@ const Env = z.object({
   /** Direct connection. Neon's pooled address cannot run LISTEN. Defaults to DATABASE_URL. */
   DATABASE_URL_UNPOOLED: z.string().optional(),
   DATA_DIR: z.string().default("./data"),
+  /** Free AI models that run on this machine are kept here. Empty: in DATA_DIR. */
+  MODELS_DIR: z.string().optional(),
+  /** Free English transcripts for people without a key. Needs about 1.5 GB of memory while it runs. */
+  LOCAL_SPEECH: z.stringbool().default(true),
   /** Empty: files are kept in DATA_DIR. Otherwise AWS_* must point at an S3-compatible service. */
   S3_BUCKET: z.string().optional(),
   /** Neon Realtime. Without it, the editor hears about jobs only through /api/events. */
@@ -36,6 +40,12 @@ const Env = z.object({
   OPENAI_API_KEY: z.string().optional(),
   GEMINI_API_KEY: z.string().optional(),
   OPENROUTER_API_KEY: z.string().optional(),
+  /** Free stock photos and clips. */
+  PEXELS_API_KEY: z.string().optional(),
+  PIXABAY_API_KEY: z.string().optional(),
+  /** Openverse answers only a few searches a day without these. They are free. */
+  OPENVERSE_CLIENT_ID: z.string().optional(),
+  OPENVERSE_CLIENT_SECRET: z.string().optional(),
   /** Lets users connect models on this machine or network. Only for a server you use alone. */
   ALLOW_LOCAL_MODELS: z.stringbool().default(false),
   /** Most this server's own keys may ever spend, per provider. Users' own keys are not limited. */
@@ -52,18 +62,23 @@ const Env = z.object({
   LOG_LEVEL: z.string().default("info"),
 });
 
-export type Config = z.infer<typeof Env> & { AUTH_SECRET: string; ENCRYPTION_KEY: string };
+export type Config = z.infer<typeof Env> & {
+  AUTH_SECRET: string;
+  ENCRYPTION_KEY: string;
+  MODELS_DIR: string;
+};
 
 export function loadConfig(source: NodeJS.ProcessEnv = process.env): Config {
   // An empty value in .env means "not set".
   const set = Object.fromEntries(Object.entries(source).filter(([, v]) => v !== ""));
   const env = Env.parse(set);
   env.DATA_DIR = resolve(env.DATA_DIR);
+  env.MODELS_DIR = resolve(env.MODELS_DIR ?? `${env.DATA_DIR}/models`);
   if (env.AUTH_SECRET && env.ENCRYPTION_KEY) return env as Config;
   if (env.NODE_ENV === "production") {
     throw new Error("AUTH_SECRET and ENCRYPTION_KEY must be set in production.");
   }
-  return { ...env, ...devSecrets(env.DATA_DIR), ...pick(env) };
+  return { ...env, ...devSecrets(env.DATA_DIR), ...pick(env) } as Config;
 }
 
 const pick = (env: z.infer<typeof Env>) => ({

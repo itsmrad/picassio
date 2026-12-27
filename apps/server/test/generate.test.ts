@@ -6,6 +6,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vit
 import { assets as assetTable, usage } from "../src/db/schema.ts";
 import { ffmpeg } from "../src/ffmpeg.ts";
 import { PATIENCE } from "../src/generate/fal.ts";
+import type { Listener } from "../src/speech/types.ts";
+import { localWhisper } from "../src/speech/whisper.ts";
 import { testServer, until } from "./helpers.ts";
 
 let server: Awaited<ReturnType<typeof testServer>>;
@@ -758,6 +760,70 @@ test.skipIf(!hasFfmpeg)(
   },
   30_000,
 );
+
+test("without a key, English is written down here for free, and other languages are not", async () => {
+  const { assets, config, database, jobs, speech, storage } = server.services;
+  const { local } = speech;
+  const { ELEVENLABS_API_KEY, SARVAM_API_KEY } = config;
+  Object.assign(config, { ELEVENLABS_API_KEY: undefined, SARVAM_API_KEY: undefined });
+  const heard: Parameters<Listener["listen"]>[] = [];
+  const words = [{ text: "Hello", startMs: 0, endMs: 400 }];
+  speech.local = {
+    model: "stand-in",
+    usdPerMinute: 0,
+    listen: async (...given) => {
+      heard.push(given);
+      return { language: "en", words };
+    },
+  };
+  try {
+    const sound = join(config.DATA_DIR, "free.wav");
+    await ffmpeg(FFMPEG, ["-f", "lavfi", "-i", "sine=duration=1", sound]);
+    await storage.putFile("test/free", sound, "audio/wav");
+    const { id } = await assets.create({
+      ownerId: ana.userId,
+      kind: "audio",
+      name: "Tone",
+      status: "ready",
+      source: "upload",
+      mime: "audio/wav",
+      durationMs: 1000,
+      files: { original: "test/free" },
+    });
+    const ask = (body: object) => ana("POST", `/api/generate/${id}/transcript`, body);
+    const hindi = await ask({ language: "hi" });
+    expect(hindi.status).toBe(422);
+    expect(hindi.body.error.message).toBe(
+      "Free transcripts are only for English. Add a key for Sarvam or ElevenLabs in Settings for this language.",
+    );
+    await database.db.delete(usage);
+    const { body } = await ask({});
+    await until(async () => (await jobs.get(body.id, ana.userId)).status === "succeeded");
+    expect((await assets.get(id, ana.userId)).transcript).toEqual({ language: "en", words });
+    expect(heard[0]![1].samples).toBe(16_000);
+    expect(await database.db.select().from(usage)).toHaveLength(0);
+
+    speech.local = null;
+    expect((await ask({ language: "en" })).body.error.message).toBe(
+      "Add a key for ElevenLabs in Settings for this language.",
+    );
+  } finally {
+    speech.local = local;
+    Object.assign(config, { ELEVENLABS_API_KEY, SARVAM_API_KEY });
+  }
+});
+
+test("the free speech model is fetched when first needed, and says how large it is", async () => {
+  const folder = join(server.services.config.DATA_DIR, "models-test");
+  const said: string[] = [];
+  const sound = { path: "", samples: 16_000, rate: 16_000 };
+  const listen = () =>
+    localWhisper(folder).listen("", sound, { say: (message) => said.push(message) });
+  await expect(listen()).rejects.toThrow("could not be downloaded. Try again.");
+  expect(said).toEqual(["Downloading the free speech model (210 MB, only once)"]);
+  // Always the same version, whatever happens to its page.
+  expect(calls[0]!.url).toMatch(/\/resolve\/[0-9a-f]{40}\/config\.json$/);
+});
 
 test.skipIf(!hasFfmpeg)(
   "a transcript that may have been made is counted, and never made twice",

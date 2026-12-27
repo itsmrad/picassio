@@ -16,6 +16,7 @@ export async function testServer(options: { log?: Logger } = {}) {
     NODE_ENV: "test",
     LOG_LEVEL: "silent",
     DATA_DIR: mkdtempSync(join(tmpdir(), "picassio-test-")),
+    MODELS_DIR: process.env.MODELS_DIR,
     FFMPEG_PATH: process.env.FFMPEG_PATH,
     FFPROBE_PATH: process.env.FFPROBE_PATH,
   });

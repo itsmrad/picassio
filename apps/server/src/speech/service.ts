@@ -19,6 +19,7 @@ import { elevenlabsListener } from "./elevenlabs.ts";
 import { openRecording, type Recording } from "./pcm.ts";
 import { SARVAM_LANGUAGES, sarvamListener } from "./sarvam.ts";
 import type { Listener, Transcript } from "./types.ts";
+import { localWhisper } from "./whisper.ts";
 
 const LISTENERS: Partial<Record<ProviderId, Listener>> = {
   elevenlabs: elevenlabsListener,
@@ -46,8 +47,13 @@ export class Speech {
     storage: Storage;
   };
 
+  /** Used when there is no key for a provider. */
+  local: Listener | null;
+
   constructor(deps: Speech["deps"]) {
     this.deps = deps;
+    const { LOCAL_SPEECH, MODELS_DIR } = deps.config;
+    this.local = LOCAL_SPEECH ? localWhisper(MODELS_DIR) : null;
     deps.jobs.handle("asset.transcribe", (job) => this.runJob(job), {
       waits: true,
       stopped: (job) => this.jobStopped(job),
@@ -110,7 +116,7 @@ export class Speech {
       const format = ["-vn", "-ac", "1", "-ar", String(RATE), "-f", "s16le", plain];
       await ffmpeg(config.FFMPEG_PATH, ["-i", file, ...format], { signal });
       const sound = await openRecording(plain, RATE);
-      return await this.listen(job, asset, sound, progress);
+      return await this.listen(job, asset, sound, { signal, progress });
     } catch (error) {
       if (error instanceof AppError) throw new PermanentError(error.message, { cause: error });
       throw error;
@@ -127,11 +133,26 @@ export class Speech {
     await this.remember(job, null);
   }
 
-  private async listen(job: Job, asset: Asset, sound: Recording, progress: JobContext["progress"]) {
+  private async listen(
+    job: Job,
+    asset: Asset,
+    sound: Recording,
+    { signal, progress }: Pick<JobContext, "signal" | "progress">,
+  ) {
     const { language, runId } = job.payload as unknown as TranscribeWork;
     const { ai, assets, spending } = this.deps;
     const { ownerId } = job;
     const { provider, listener } = await this.chooseListener(ownerId, language);
+    const done = async (transcript: Transcript) => {
+      await assets.update(asset.id, { transcript });
+      const { language, words } = transcript;
+      return { assetId: asset.id, language, words: words.length };
+    };
+    // Free, so there is nothing to set aside or to count.
+    if (!provider) {
+      const say = (message: string) => progress(0.3, message);
+      return done(await listener.listen("", sound, { signal, say }));
+    }
     const { key, paidBy } = await ai.keyFor(ownerId, provider);
     const seconds = sound.samples / sound.rate;
     const units = { seconds };
@@ -155,8 +176,7 @@ export class Speech {
       throw new PermanentError("The transcript did not arrive. Try again.", { cause: error });
     }
     await reservation.settle(costUsd, units);
-    await assets.update(asset.id, { transcript });
-    return { assetId: asset.id, language: transcript.language, words: transcript.words.length };
+    return done(transcript);
   }
 
   /** Written down before the sound leaves, so that a later try knows about it. */
@@ -168,8 +188,14 @@ export class Speech {
       .where(eq(jobTable.id, job.id));
   }
 
-  /** ElevenLabs, except for Indian languages, which Sarvam knows better. */
-  private async chooseListener(ownerId: string, language?: string) {
+  /**
+   * ElevenLabs, except for Indian languages, which Sarvam knows better. Without a key for either,
+   * English is written down on this machine.
+   */
+  private async chooseListener(
+    ownerId: string,
+    language?: string,
+  ): Promise<{ provider: ProviderId | null; listener: Listener }> {
     const indian = language && language !== "en" && SARVAM_LANGUAGES.includes(language);
     const order: ProviderId[] = indian ? ["sarvam", "elevenlabs"] : ["elevenlabs", "sarvam"];
     for (const provider of order) {
@@ -178,10 +204,10 @@ export class Speech {
         return { provider, listener: LISTENERS[provider]! };
       }
     }
-    throw new AppError(
-      422,
-      "no_key",
-      "Add a key for ElevenLabs or Sarvam in Settings to make transcripts.",
-    );
+    if (this.local && (language ?? "en") === "en") return { provider: null, listener: this.local };
+    const why = this.local ? "Free transcripts are only for English. " : "";
+    const which = indian ? "Sarvam or ElevenLabs" : "ElevenLabs";
+    const what = language ? "this language" : "transcripts";
+    throw new AppError(422, "no_key", `${why}Add a key for ${which} in Settings for ${what}.`);
   }
 }

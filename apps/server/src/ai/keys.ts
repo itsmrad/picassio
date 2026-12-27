@@ -175,6 +175,14 @@ export class ProviderKeys {
         );
       case "sarvam":
         return checkSarvam(key);
+      case "pexels":
+        await get("https://api.pexels.com/v1/curated?per_page=1", { authorization: key });
+        return {};
+      case "pixabay": {
+        const url = `https://pixabay.com/api/?per_page=3&key=${encodeURIComponent(key)}`;
+        await callProvider(provider, url, { key, timeoutMs: 15_000 });
+        return {};
+      }
       case "custom": {
         const response = await callProvider(provider, `${baseUrl}/models`, {
           headers: bearer,

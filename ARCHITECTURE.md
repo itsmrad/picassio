@@ -67,6 +67,13 @@ written down before anything else happens, so a second worker asks for the resul
 again. Money goes back only when the provider cannot have charged.
 
 `services.speech` says a text aloud and writes down what is said, both with the time of every word.
+Without a key for a provider, English is written down on this machine. The model for that (Whisper
+base, Apache 2.0) is downloaded to `MODELS_DIR` when somebody first needs it, about 210 MB, and always
+the same version. It gets most Hindi words wrong, so other languages ask for a provider's key.
+
+`services.stock` finds free pictures, clips, and sounds from Pexels, Pixabay, and Openverse. Only what
+may be changed and sold is shown. A chosen file is looked up again at its source, so its author and
+licence in `assets.attribution` are never what a browser claims. Show both wherever results are listed.
 
 ## Neon
 

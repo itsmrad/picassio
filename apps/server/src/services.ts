@@ -11,6 +11,7 @@ import { Generate } from "./generate/service.ts";
 import { Jobs } from "./jobs/queue.ts";
 import { Projects } from "./projects/service.ts";
 import { Speech } from "./speech/service.ts";
+import { Stock } from "./stock/service.ts";
 import { openStorage, type Storage } from "./storage.ts";
 
 /** Everything the routes and job handlers share. Built once per process. */
@@ -28,6 +29,7 @@ export interface Services {
   ai: Ai;
   generate: Generate;
   speech: Speech;
+  stock: Stock;
 }
 
 export async function createServices(
@@ -67,6 +69,7 @@ export async function createServices(
     storage,
   });
   const speech = new Speech({ ai, assets, config, database, generate, jobs, spending, storage });
+  const stock = new Stock({ ai, assets, config, jobs });
   return {
     config,
     log,
@@ -81,5 +84,6 @@ export async function createServices(
     ai,
     generate,
     speech,
+    stock,
   };
 }

@@ -22,9 +22,15 @@ export interface Spoken extends Transcript {
 export interface Voicer {
   speak(key: string, input: SpeakInput): Promise<Spoken>;
 }
+export interface ListenOptions {
+  language?: string;
+  signal?: AbortSignal;
+  /** Tells the person what is going on, when it is not simply listening. */
+  say?: (message: string) => void;
+}
 export interface Listener {
   /** Dollars for a minute of sound. */
   usdPerMinute: number;
   model: string;
-  listen(key: string, sound: Recording, options: { language?: string }): Promise<Transcript>;
+  listen(key: string, sound: Recording, options: ListenOptions): Promise<Transcript>;
 }
