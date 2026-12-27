@@ -315,8 +315,9 @@ async function renderFile({ signal: jobSignal, progress }: JobContext, input: Re
 }
 
 function split({ from, to, fps }: ExportPlan, work: string): Part[] {
-  // Short videos get smaller parts, so that every thread has something to do.
-  const seconds = Math.ceil((to - from) / fps / renderThreads());
+  // Short videos get smaller parts, so that every thread has something to do. One thread
+  // gets two, so that a second try has a finished part to go on from.
+  const seconds = Math.ceil((to - from) / fps / Math.max(2, renderThreads()));
   const length = Math.min(PART_SECONDS, Math.max(2, seconds)) * fps;
   const parts: Part[] = [];
   for (let start = from; start < to; start += length) {
