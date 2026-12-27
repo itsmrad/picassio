@@ -26,8 +26,9 @@ values before and after). Undo reverses effects field by field, so undoing an ag
 what you changed by hand afterwards. Commits with the same `groupId` are undone together. An agent
 passes the `baseRevision` it read; if you have since changed the same fields, its commit is refused.
 
-The browser applies operations at once and sends them. The server is the judge: if it refuses, the
-browser goes back to the server's document.
+The browser applies operations at once and sends them. Each edit has a `commitId`, so one sent again
+after a lost answer is saved once. The server is the judge: if it refuses, the browser goes back to
+the server's document.
 
 ## Drawing
 
@@ -44,6 +45,35 @@ worker dies, another takes over when the lease ends. Handlers must therefore be 
 A handler registered with `waits: true` mostly waits for an outside service; those run many at a time
 and do not take a place from renders. `stopped` cleans up after a job that failed or was cancelled.
 
+A handler that mostly waits for a provider says `waits`, and up to 16 of those run at a time. The rest
+use this machine, so `WORKER_CONCURRENCY` limits them.
+
+## Runs
+
+A run (`apps/server/src/studio/runs.ts`) is a graph of tasks that together make a video. Each started
+task is one job, so retries and crash recovery come from the queue. `Runs.change` is the only way a
+run changes: it locks the run's row, makes the edit, starts what is ready, and publishes a `run` event.
+
+- A task's result is saved with the task. A finished task may add more tasks.
+- `runs.plan` holds the script and scenes. A run can stop at `review` so the person can edit it.
+- Pass `ctx.spend(purpose)` to every paid call. At the budget the run becomes `paused`, not failed.
+  A task that is refused money while others hold theirs starts again when it is alone.
+- `resume` continues after a review, a pause, a failure, or a cancellation. `redo` repeats chosen
+  tasks and what used their results, and keeps everything else.
+- A handler can run twice if its worker dies, so it must not change a project or pay twice for the
+  same media without checking first.
+
+## Media files
+
+`services.ffmpeg` is the only code that starts FFmpeg: no shell, local files and pipes only, a time
+limit, and no secrets in its environment. `scripts/install-ffmpeg` installs the version we test with.
+
+An uploaded file is judged by its content, so its kind and type can change after the upload. The asset
+is `ready` once the original and a thumbnail are stored. `proxy`, `strip`, and `peaks` follow, and each
+one is announced with an `asset` event. Their layout is in `packages/core/src/previews.ts`. Every video
+is played at one steady frame rate (`asset.fps`), so frame n is the same picture in the preview copy
+and in the export.
+
 ## Events
 
 `Events.publish` stores an event and tells every server process with Postgres `notify`. Browsers read
@@ -54,7 +84,23 @@ live query through Neon Realtime.
 
 `services.ai.model(context, "provider/model")` returns a model for the AI SDK. `services.spending`
 sets money aside before every paid call, in every module, and refuses a call that could pass a
-limit. Nothing may call a paid provider without it.
+limit. Nothing may call a paid provider without it. Call `reservation.sent()` right before the request
+goes out: when a job dies or is cancelled, money that was not sent is free again, and the rest is
+counted in full as `unknown`, so spending is never shown too low.
+
+## API keys
+
+A person can make keys (`pcs_live_...`) for their own programs. `services.access.verify` is the only
+place that accepts one, for `/api` and for `/mcp`. A key has scopes, and may be limited to one
+project, a date, and an amount of money a month.
+
+`requireScope("edit", { param: "id" })` opens a route to keys. A route without it takes signed-in
+people only. The second argument says where the request names its project, or an asset, job, or run
+in it; without it, keys limited to one project are refused. A new kind of id is added to
+`access.kinds`.
+
+The key behind the work in progress travels with it (`access/current.ts`), also into jobs, so
+`services.spending` applies the key's limit without being told.
 
 `services.generate` makes pictures, video, voices, music, and sounds. `generate/catalog.ts` lists the
 models with their limits and prices. The asset exists at once as "processing"; `assets.generation`
@@ -78,6 +124,7 @@ Without Neon, the same code runs on embedded Postgres and a local folder, with n
 
 ## Security
 
+- API keys are stored as SHA-256 hashes. A key cannot manage keys, provider keys, or the account.
 - Every query for a user's data filters by owner. Another person's object answers 404.
 - Users' provider keys are encrypted at rest and never sent to a browser, a log, or a model.
 - FFmpeg only opens local files, with time and size limits. Playlists and SVG are refused.

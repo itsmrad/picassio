@@ -17,7 +17,12 @@ export interface Database {
   db: Db;
   /** Sends a short message to every process connected to this database. */
   notify(channel: string, payload: string): Promise<void>;
-  listen(channel: string, onMessage: (payload: string) => void): Promise<void>;
+  /** Messages sent while the connection was down are lost. `onReconnect` is the time to catch up. */
+  listen(
+    channel: string,
+    onMessage: (payload: string) => void,
+    onReconnect?: () => void,
+  ): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -67,39 +72,60 @@ async function openServer(url: string, directUrl: string): Promise<Database> {
     await direct.end();
   }
 
-  const handlers = new Map<string, Set<(payload: string) => void>>();
+  interface Handler {
+    onMessage(payload: string): void;
+    onReconnect?(): void;
+  }
+  const handlers = new Map<string, Set<Handler>>();
   let listener: pg.Client | null = null;
   let closed = false;
   const connect = async () => {
     const client = new pg.Client({ connectionString: directUrl, keepAlive: true });
     client.on("notification", (m) => {
-      for (const handle of handlers.get(m.channel) ?? []) handle(m.payload ?? "");
+      for (const handler of handlers.get(m.channel) ?? []) handler.onMessage(m.payload ?? "");
     });
     client.on("error", () => {});
     client.on("end", () => {
+      // A failed attempt also ends. Its caller tries again, so only a working connection counts here.
+      if (listener !== client) return;
       listener = null;
       if (!closed) reconnect();
     });
-    await client.connect();
+    try {
+      await client.connect();
+      for (const channel of handlers.keys()) await client.query(`listen "${channel}"`);
+    } catch (error) {
+      void client.end().catch(() => {});
+      throw error;
+    }
     listener = client;
-    for (const channel of handlers.keys()) await client.query(`listen "${channel}"`);
   };
 
-  const reconnect = () => setTimeout(() => connect().catch(reconnect), 1000).unref();
+  const reconnect = () => {
+    setTimeout(async () => {
+      if (closed) return;
+      try {
+        await connect();
+      } catch {
+        return reconnect();
+      }
+      for (const known of handlers.values()) for (const h of known) h.onReconnect?.();
+    }, 1000).unref();
+  };
 
   return {
     db: db as unknown as Db,
     notify: async (channel, payload) => {
       await pool.query("select pg_notify($1, $2)", [channel, payload]);
     },
-    listen: async (channel, onMessage) => {
+    listen: async (channel, onMessage, onReconnect) => {
       if (!/^[a-z_]+$/.test(channel)) throw new Error(`Bad channel name: ${channel}`);
       const known = handlers.get(channel);
       if (known) {
-        known.add(onMessage);
+        known.add({ onMessage, onReconnect });
         return;
       }
-      handlers.set(channel, new Set([onMessage]));
+      handlers.set(channel, new Set([{ onMessage, onReconnect }]));
       if (listener) await listener.query(`listen "${channel}"`);
       else await connect();
     },

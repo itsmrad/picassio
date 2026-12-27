@@ -1,0 +1,641 @@
+import { setTimeout } from "node:timers/promises";
+import { newId } from "@picassio/core";
+import {
+  and,
+  asc,
+  DrizzleQueryError,
+  desc,
+  eq,
+  getTableColumns,
+  inArray,
+  isNull,
+  like,
+} from "drizzle-orm";
+import type { Logger } from "pino";
+import type { SpendContext, Spending } from "../ai/spending.ts";
+import type { Database, Tx } from "../db/client.ts";
+import { jobs as jobRows, projects, runs, runTasks } from "../db/schema.ts";
+import { AppError, notFound } from "../errors.ts";
+import type { Events } from "../events.ts";
+import { type Job, type JobContext, type Jobs, PermanentError } from "../jobs/queue.ts";
+
+/**
+ * Runs a graph of tasks on the job queue. The queue retries a task, moves it when a worker dies,
+ * and limits how many run on a machine. This class decides what may start next, keeps each result,
+ * and stops at the budget. Every change locks the run's row first, so two workers finishing at once
+ * cannot start the same task twice.
+ */
+
+export type Run = typeof runs.$inferSelect;
+export type RunTask = typeof runTasks.$inferSelect;
+type Data = Record<string, unknown>;
+/** A task without what it was given and what it made, which can be large. */
+type TaskState = Omit<RunTask, "input" | "output">;
+
+export interface NewTask {
+  key: string;
+  kind: string;
+  /** Shown to the person: "Scene 7". */
+  title: string;
+  needs?: string[];
+  input?: Data;
+}
+
+export interface TaskResult {
+  output?: Data;
+  /** Tasks to add. They may need each other, or tasks already in the run. */
+  spawn?: NewTask[];
+  /** Replaces the run's plan. */
+  plan?: Data;
+  /** Stops the run here until the person continues it. The text tells them what to do. */
+  review?: string;
+}
+
+export interface TaskContext {
+  run: Run;
+  task: RunTask;
+  signal: AbortSignal;
+  progress: JobContext["progress"];
+  /** Pass to every paid call, so that it counts towards this run's budget. */
+  spend(purpose: string): SpendContext;
+  /** Saved results of finished tasks whose key starts with `prefix`, in order. */
+  outputs<T>(prefix: string): Promise<Array<{ key: string; output: T }>>;
+}
+export type TaskHandler = (ctx: TaskContext) => Promise<TaskResult | undefined>;
+
+/** Most tasks wait for a provider. Heavy ones use this machine, so fewer run at once. */
+const WAITING = "run.task";
+const HEAVY = "run.heavy";
+const MAX_ATTEMPTS = 4;
+const SWEEP_MS = 15_000;
+/** Far above what a long video needs. They stop a run that keeps adding work to itself. */
+const MAX_TASKS = 1500;
+const MAX_DEPTH = 10;
+const SAVE_TRIES = 6;
+const MAX_RESULT_BYTES = 1_000_000;
+
+export class Runs {
+  private readonly handlers = new Map<string, { handler: TaskHandler; heavy: boolean }>();
+  private readonly deps: {
+    database: Database;
+    events: Events;
+    jobs: Jobs;
+    spending: Spending;
+    log: Logger;
+  };
+  private sweeper?: NodeJS.Timeout;
+
+  constructor(deps: Runs["deps"]) {
+    this.deps = deps;
+    const work = (ctx: JobContext) => this.work(ctx);
+    const stopped = (job: Job) => this.settle(job);
+    deps.jobs.handle(WAITING, work, { waits: true, stopped });
+    deps.jobs.handle(HEAVY, work, { stopped });
+  }
+
+  private get db() {
+    return this.deps.database.db;
+  }
+
+  handle(kind: string, handler: TaskHandler, { heavy = false } = {}) {
+    this.handlers.set(kind, { handler, heavy });
+  }
+
+  /** Regularly looks for jobs that ended while the process that should notice was dying. */
+  start() {
+    const sweep = async () => {
+      const lost = await this.db
+        .select({ id: jobRows.id, status: jobRows.status, error: jobRows.error })
+        .from(runTasks)
+        .innerJoin(jobRows, eq(jobRows.id, runTasks.jobId))
+        .where(
+          and(eq(runTasks.status, "started"), inArray(jobRows.status, ["failed", "cancelled"])),
+        );
+      for (const job of lost) await this.settle(job);
+      await this.deps.spending.closeJobs();
+    };
+    void sweep().catch(this.warn);
+    this.sweeper = setInterval(() => sweep().catch(this.warn), SWEEP_MS).unref();
+  }
+
+  stop() {
+    clearInterval(this.sweeper);
+  }
+
+  private readonly warn = (err: unknown) => this.deps.log.warn({ err }, "could not update a run");
+
+  async create(input: {
+    ownerId: string;
+    projectId: string;
+    input: Data;
+    budgetUsd: number;
+    maxParallel: number;
+    tasks: NewTask[];
+    idempotencyKey?: string;
+  }): Promise<Run> {
+    const { tasks, ...row } = input;
+    if (row.maxParallel < 1)
+      throw new AppError(422, "invalid", "At least one step must be allowed to run at a time.");
+    // All or nothing: a run without started tasks would wait forever.
+    const [run] = await this.db.transaction(async (tx) => {
+      const { id, ownerId, deletedAt } = projects;
+      const [project] = await tx
+        .select({ id })
+        .from(projects)
+        .where(and(eq(id, row.projectId), eq(ownerId, row.ownerId), isNull(deletedAt)));
+      if (!project) throw notFound("Project");
+      const made = await tx
+        .insert(runs)
+        .values({ id: newId("run"), ...row })
+        .onConflictDoNothing()
+        .returning();
+      if (made[0]) {
+        await this.add(tx, made[0].id, [], tasks);
+        await this.changeIn(tx, made[0].id, async () => ({}));
+      }
+      return made;
+    });
+    if (run) return run;
+    const [existing] = await this.db
+      .select()
+      .from(runs)
+      .where(and(eq(runs.ownerId, row.ownerId), eq(runs.idempotencyKey, row.idempotencyKey!)));
+    return existing!;
+  }
+
+  private async owned(runId: string, ownerId: string): Promise<Run> {
+    const [run] = await this.db
+      .select()
+      .from(runs)
+      .where(and(eq(runs.id, runId), eq(runs.ownerId, ownerId)));
+    if (!run) throw notFound("Run");
+    return run;
+  }
+
+  /** Everything a page needs to show a run. Results are left out: see `task`. */
+  async get(runId: string, ownerId: string) {
+    const run = await this.owned(runId, ownerId);
+    const [tasks, spentUsd] = await Promise.all([
+      this.db
+        .select({
+          key: runTasks.key,
+          kind: runTasks.kind,
+          title: runTasks.title,
+          needs: runTasks.needs,
+          status: runTasks.status,
+          error: runTasks.error,
+          jobId: runTasks.jobId,
+          progress: jobRows.progress,
+          message: jobRows.message,
+          attempts: jobRows.attempts,
+          startedAt: runTasks.startedAt,
+          finishedAt: runTasks.finishedAt,
+        })
+        .from(runTasks)
+        .leftJoin(jobRows, eq(jobRows.id, runTasks.jobId))
+        .where(eq(runTasks.runId, runId))
+        .orderBy(asc(runTasks.position)),
+      this.deps.spending.runTotal(runId),
+    ]);
+    return { ...run, spentUsd, tasks };
+  }
+
+  async task(runId: string, ownerId: string, key: string): Promise<RunTask> {
+    await this.owned(runId, ownerId);
+    const [task] = await this.db
+      .select()
+      .from(runTasks)
+      .where(and(eq(runTasks.runId, runId), eq(runTasks.key, key)));
+    if (!task) throw notFound("Task");
+    return task;
+  }
+
+  list(ownerId: string, projectId: string) {
+    return this.db
+      .select({
+        id: runs.id,
+        status: runs.status,
+        message: runs.message,
+        budgetUsd: runs.budgetUsd,
+        createdAt: runs.createdAt,
+        finishedAt: runs.finishedAt,
+      })
+      .from(runs)
+      .where(and(eq(runs.ownerId, ownerId), eq(runs.projectId, projectId)))
+      .orderBy(desc(runs.createdAt))
+      .limit(100);
+  }
+
+  /** Stops the work and keeps finished results, so `resume` can continue later. */
+  async cancel(runId: string, ownerId: string) {
+    await this.owned(runId, ownerId);
+    const stopped: string[] = [];
+    await this.change(runId, async (tx, run, tasks) => {
+      if (["succeeded", "failed", "cancelled"].includes(run.status))
+        throw new AppError(409, "finished", "This run has already finished.");
+      stopped.push(...tasks.flatMap((t) => (t.status === "started" ? [t.jobId!] : [])));
+      await tx
+        .update(runTasks)
+        .set({ status: "pending", jobId: null })
+        .where(and(eq(runTasks.runId, runId), eq(runTasks.status, "started")));
+      return { patch: { status: "cancelled", message: "Stopped. Finished steps are kept." } };
+    });
+    // A job that ended a moment ago cannot be cancelled, and need not be.
+    await Promise.allSettled(stopped.map((id) => this.deps.jobs.cancel(id, ownerId)));
+    return this.get(runId, ownerId);
+  }
+
+  /** Continues after a review, a spending limit, a failure, or a cancellation. */
+  async resume(runId: string, ownerId: string, options: { budgetUsd?: number } = {}) {
+    await this.owned(runId, ownerId);
+    await this.change(runId, async (tx, run) => {
+      if (run.status === "active") throw new AppError(409, "active", "This run is already going.");
+      if (run.status === "succeeded")
+        throw new AppError(409, "finished", "This run has already finished.");
+      await this.checkBudget(tx, run, options.budgetUsd);
+      await tx
+        .update(runTasks)
+        .set({ status: "pending", jobId: null, error: null })
+        .where(and(eq(runTasks.runId, runId), inArray(runTasks.status, ["failed", "refused"])));
+      return { patch: { ...REOPENED, ...options } };
+    });
+    return this.get(runId, ownerId);
+  }
+
+  /**
+   * Does chosen tasks again, and whatever used their results. Everything else keeps its result.
+   * Tasks that a chosen task added are removed: it will add them again.
+   */
+  async redo(runId: string, ownerId: string, options: { tasks: string[]; budgetUsd?: number }) {
+    await this.owned(runId, ownerId);
+    const { budgetUsd } = options;
+    await this.change(runId, async (tx, run, tasks) => {
+      // A run that waits for its person can still have steps in progress.
+      if (run.status === "active" || tasks.some((t) => t.status === "started"))
+        throw new AppError(409, "active", "Wait for the steps in progress, or stop the run first.");
+      await this.checkBudget(tx, run, budgetUsd);
+      for (const key of options.tasks)
+        if (!tasks.some((t) => t.key === key)) throw notFound(`Task ${key}`);
+      const { again, gone } = affected(tasks, options.tasks);
+      const unfinished = tasks.filter((t) => t.status === "failed" || t.status === "refused");
+      const reset = [...again, ...unfinished.map((t) => t.key)];
+      const among = (keys: string[]) => and(eq(runTasks.runId, runId), inArray(runTasks.key, keys));
+      await tx
+        .update(runTasks)
+        .set({ status: "pending", jobId: null, error: null, finishedAt: null })
+        .where(among(reset));
+      if (gone.length) await tx.delete(runTasks).where(among(gone));
+      return { patch: { ...REOPENED, ...(budgetUsd && { budgetUsd }) } };
+    });
+    return this.get(runId, ownerId);
+  }
+
+  private async checkBudget(tx: Tx, run: Run, budgetUsd = run.budgetUsd) {
+    const spent = await this.deps.spending.runTotal(run.id, tx);
+    if (budgetUsd > spent) return;
+    throw new AppError(
+      422,
+      "budget_too_low",
+      `This run has used $${spent.toFixed(2)}. Set a budget above that to continue.`,
+    );
+  }
+
+  // ---------------------------------------------------------------------------------------------
+
+  private tasksOf(tx: Tx, runId: string): Promise<TaskState[]> {
+    const { input, output, ...state } = getTableColumns(runTasks);
+    return tx
+      .select(state)
+      .from(runTasks)
+      .where(eq(runTasks.runId, runId))
+      .orderBy(asc(runTasks.position));
+  }
+
+  private async add(tx: Tx, runId: string, existing: TaskState[], add: NewTask[], by?: string) {
+    if (!add.length) return;
+    const known = new Set(existing.map((t) => t.key));
+    for (const { key } of add) {
+      if (known.has(key)) throw new PermanentError(`There are two steps called ${key}.`);
+      known.add(key);
+    }
+    for (const { key, needs = [] } of add)
+      for (const need of needs)
+        if (!known.has(need)) throw new PermanentError(`${key} needs ${need}, which is missing.`);
+    if (known.size > MAX_TASKS)
+      throw new PermanentError(`A run can have at most ${MAX_TASKS} steps.`);
+    if (by && depthOf(existing, by) >= MAX_DEPTH)
+      throw new PermanentError("Steps keep adding more steps, so the run was stopped.");
+    const from = Math.max(-1, ...existing.map((t) => t.position)) + 1;
+    await tx.insert(runTasks).values(
+      add.map((task, i) => ({
+        runId,
+        needs: [],
+        input: {},
+        ...task,
+        position: from + i,
+        spawnedBy: by ?? null,
+      })),
+    );
+  }
+
+  /**
+   * The only way a run changes. Locks it, makes the edit, starts what can start, and tells
+   * browsers.
+   */
+  private async change(
+    runId: string,
+    edit: (tx: Tx, run: Run, tasks: TaskState[]) => Promise<{ patch?: Partial<Run> }>,
+  ) {
+    await this.db.transaction((tx) => this.changeIn(tx, runId, edit));
+  }
+
+  private async changeIn(tx: Tx, runId: string, edit: Parameters<Runs["change"]>[1]) {
+    const [run] = await tx.select().from(runs).where(eq(runs.id, runId)).for("update");
+    if (!run) return;
+    const before = await this.tasksOf(tx, runId);
+    const { patch } = await edit(tx, run, before);
+    const next = await this.advance(tx, { ...run, ...patch });
+    const [after] = await tx
+      .update(runs)
+      .set({ ...patch, ...next, updatedAt: new Date() })
+      .where(eq(runs.id, runId))
+      .returning();
+    await this.announce(tx, after!, before);
+  }
+
+  /** Starts every task that is ready, up to the run's limit, or ends the run. */
+  private async advance(tx: Tx, run: Run): Promise<Partial<Run>> {
+    if (run.status !== "active") return {};
+    const tasks = await this.tasksOf(tx, run.id);
+    const started = tasks.filter((t) => t.status === "started").length;
+    const failed = tasks.find((t) => t.status === "failed");
+    if (failed) {
+      if (started) return {};
+      return {
+        status: "failed",
+        message: `${failed.title} did not work: ${failed.error}`,
+        finishedAt: new Date(),
+      };
+    }
+    const done = new Set(tasks.filter((t) => t.status === "succeeded").map((t) => t.key));
+    if (done.size === tasks.length)
+      return { status: "succeeded", message: null, finishedAt: new Date() };
+    const room = Math.max(0, run.maxParallel - started);
+    let ready = tasks
+      .filter((t) => t.status === "pending" && t.needs.every((key) => done.has(key)))
+      .slice(0, room);
+    // One at a time, because each repeats the calls it made before it was refused.
+    if (!started && !ready.length) ready = tasks.filter((t) => t.status === "refused").slice(0, 1);
+    if (!started && !ready.length) {
+      const stuck = tasks.filter((t) => t.status === "pending").map((t) => t.title);
+      return {
+        status: "failed",
+        message: `These steps wait for something that will never finish: ${stuck.slice(0, 5).join(", ")}.`,
+        finishedAt: new Date(),
+      };
+    }
+    for (const task of ready) {
+      const job = await this.deps.jobs.enqueue(
+        {
+          type: this.handlers.get(task.kind)?.heavy ? HEAVY : WAITING,
+          ownerId: run.ownerId,
+          projectId: run.projectId,
+          payload: { runId: run.id, key: task.key, title: task.title },
+          maxAttempts: MAX_ATTEMPTS,
+        },
+        tx,
+      );
+      await tx
+        .update(runTasks)
+        .set({ status: "started", jobId: job.id, startedAt: new Date() })
+        .where(and(eq(runTasks.runId, run.id), eq(runTasks.key, task.key)));
+    }
+    return {};
+  }
+
+  private async announce(tx: Tx, run: Run, before: TaskState[]) {
+    const old = new Map(before.map((t) => [t.key, t]));
+    const tasks = await this.tasksOf(tx, run.id);
+    await this.deps.events.publish(
+      {
+        ownerId: run.ownerId,
+        projectId: run.projectId,
+        type: "run",
+        data: {
+          id: run.id,
+          status: run.status,
+          message: run.message,
+          budgetUsd: run.budgetUsd,
+          spentUsd: await this.deps.spending.runTotal(run.id, tx),
+          total: tasks.length,
+          done: tasks.filter((t) => t.status === "succeeded").length,
+          changed: tasks
+            .filter((t) => old.get(t.key)?.status !== t.status)
+            .map(({ key, kind, title, status, error, jobId }) => ({
+              key,
+              kind,
+              title,
+              status,
+              error,
+              jobId,
+            })),
+        },
+      },
+      tx,
+    );
+  }
+
+  /** The task a job is for, unless the task was finished, cancelled, or given to another job. */
+  private async current(jobId: string, db: Database["db"] | Tx = this.db) {
+    const [task] = await db
+      .select()
+      .from(runTasks)
+      .where(and(eq(runTasks.jobId, jobId), eq(runTasks.status, "started")));
+    return task;
+  }
+
+  private async work({ job, signal, progress }: JobContext): Promise<Data | undefined> {
+    const task = await this.current(job.id);
+    if (!task) return;
+    // The worker that had this job before may have died in the middle of a call.
+    if (job.attempts > 1) await this.deps.spending.closeJobs(job.id);
+    const [run] = await this.db.select().from(runs).where(eq(runs.id, task.runId));
+    const handler = this.handlers.get(task.kind)?.handler;
+    if (!handler) throw new PermanentError(`Nothing here can do "${task.kind}".`);
+    let result: TaskResult | undefined;
+    try {
+      result = await handler({
+        run: run!,
+        task,
+        signal,
+        progress,
+        spend: (purpose) => ({
+          ownerId: run!.ownerId,
+          projectId: run!.projectId,
+          purpose,
+          runId: run!.id,
+          jobId: job.id,
+        }),
+        outputs: <T>(prefix: string) => this.outputs<T>(run!.id, prefix),
+      });
+    } catch (error) {
+      const known = appErrorIn(error);
+      if (known?.status === 402) {
+        await this.outOfMoney(job.id, task.runId, known);
+        return { waitingForBudget: true };
+      }
+      if (known && known.status < 429) throw new PermanentError(known.message);
+      throw withoutSql(error);
+    }
+    await this.save(signal, () => this.complete(job.id, task.runId, clean(result ?? {})));
+    return {};
+  }
+
+  /** Keeps trying while the database cannot be reached, because the work behind it was paid for. */
+  private async save(signal: AbortSignal, store: () => Promise<void>) {
+    for (let tries = 1; ; tries++) {
+      try {
+        return await store();
+      } catch (error) {
+        if (error instanceof AppError || error instanceof PermanentError) throw error;
+        // Class 22 is bad data, 23 a broken rule, 42 a mistake in our own query.
+        if (/^(22|23|42)/.test(databaseCode(error) ?? ""))
+          throw new PermanentError("The result of this step could not be saved.", { cause: error });
+        if (tries >= SAVE_TRIES) throw withoutSql(error);
+        this.warn(error);
+        await setTimeout(250 * 2 ** tries, undefined, { signal });
+      }
+    }
+  }
+
+  private async outputs<T>(runId: string, prefix: string) {
+    const rows = await this.db
+      .select({ key: runTasks.key, output: runTasks.output })
+      .from(runTasks)
+      .where(
+        and(
+          eq(runTasks.runId, runId),
+          like(runTasks.key, `${prefix.replace(/[\\%_]/g, "\\$&")}%`),
+          eq(runTasks.status, "succeeded"),
+        ),
+      )
+      .orderBy(asc(runTasks.position));
+    return rows.map((r) => ({ key: r.key, output: r.output as T }));
+  }
+
+  private complete(jobId: string, runId: string, result: TaskResult) {
+    return this.change(runId, async (tx, _run, tasks) => {
+      const task = await this.current(jobId, tx);
+      if (!task) return {};
+      await this.add(tx, runId, tasks, result.spawn ?? [], task.key);
+      await tx
+        .update(runTasks)
+        .set({ status: "succeeded", output: result.output ?? {}, finishedAt: new Date() })
+        .where(and(eq(runTasks.runId, runId), eq(runTasks.key, task.key)));
+      return {
+        patch: {
+          ...(result.plan && { plan: result.plan }),
+          ...(result.review && { status: "review" as const, message: result.review }),
+        },
+      };
+    });
+  }
+
+  /**
+   * Calls in progress set aside the most they could cost. So while others are running, a refused
+   * task waits until they have given money back, and only one that runs alone pauses the run.
+   */
+  private outOfMoney(jobId: string, runId: string, error: AppError) {
+    return this.change(runId, async (tx, run, tasks) => {
+      const task = await this.current(jobId, tx);
+      if (!task) return {};
+      await tx
+        .update(runTasks)
+        .set({ status: "refused", jobId: null })
+        .where(and(eq(runTasks.runId, runId), eq(runTasks.key, task.key)));
+      const others = tasks.some((t) => t.status === "started" && t.key !== task.key);
+      // A run that waits for its person keeps waiting: they have not read the plan yet.
+      if (others || run.status !== "active") return {};
+      return { patch: { status: "paused", message: error.message } };
+    });
+  }
+
+  /** Records that a task's job failed for good, or that someone cancelled just that job. */
+  private async settle(job: Pick<Job, "id" | "status" | "error">) {
+    await this.deps.spending.closeJobs(job.id);
+    const lost = await this.current(job.id);
+    if (!lost) return;
+    await this.change(lost.runId, async (tx) => {
+      const task = await this.current(job.id, tx);
+      if (!task) return {};
+      const error =
+        job.status === "cancelled" ? "It was stopped." : (job.error ?? "Unknown error.");
+      await tx
+        .update(runTasks)
+        .set({ status: "failed", error, finishedAt: new Date() })
+        .where(and(eq(runTasks.runId, task.runId), eq(runTasks.key, task.key)));
+      return {};
+    });
+  }
+}
+
+/** How many tasks had to add tasks before this one existed. */
+function depthOf(tasks: TaskState[], key: string): number {
+  const parents = new Map(tasks.map((t) => [t.key, t.spawnedBy]));
+  let depth = 0;
+  for (let at = parents.get(key); at; at = parents.get(at)) depth++;
+  return depth;
+}
+
+/** Leaves out characters that the database cannot store, and refuses results that are too large. */
+function clean(result: TaskResult): TaskResult {
+  const text = JSON.stringify(result);
+  if (Buffer.byteLength(text) > MAX_RESULT_BYTES)
+    throw new PermanentError("The result of this step is too large to keep.");
+  return JSON.parse(text, (_, value) =>
+    typeof value === "string" ? value.replace(/\0|\p{Surrogate}/gu, "") : value,
+  );
+}
+
+/** The code that Postgres gave an error, such as 23505. */
+function databaseCode(error: unknown): string | undefined {
+  for (let e = error, depth = 0; e instanceof Error && depth < 5; e = e.cause, depth++)
+    if ("code" in e && typeof e.code === "string") return e.code;
+  return undefined;
+}
+
+/** Errors from the database quote the query, which tells a person nothing. */
+const withoutSql = (error: unknown) =>
+  error instanceof DrizzleQueryError
+    ? new Error("The database could not be reached.", { cause: error })
+    : error;
+
+const REOPENED = { status: "active", message: null, finishedAt: null } as const;
+
+/** Tasks to do again when `keys` change, and tasks to remove because their parent adds them again. */
+export function affected(
+  tasks: Pick<RunTask, "key" | "needs" | "spawnedBy">[],
+  keys: string[],
+): { again: string[]; gone: string[] } {
+  const again = new Set(keys);
+  const gone = new Set<string>();
+  for (let grew = true; grew; ) {
+    const size = again.size + gone.size;
+    for (const task of tasks) {
+      const parent = task.spawnedBy;
+      if (parent && (again.has(parent) || gone.has(parent))) gone.add(task.key);
+      else if (task.needs.some((key) => again.has(key) || gone.has(key))) again.add(task.key);
+    }
+    grew = again.size + gone.size > size;
+  }
+  return { again: [...again].filter((key) => !gone.has(key)), gone: [...gone] };
+}
+
+/** The AI SDK wraps errors thrown while a request is being prepared. */
+function appErrorIn(error: unknown): AppError | undefined {
+  for (let e = error, depth = 0; e instanceof Error && depth < 5; depth++) {
+    if (e instanceof AppError) return e;
+    e = "lastError" in e ? e.lastError : e.cause;
+  }
+  return undefined;
+}

@@ -1,10 +1,8 @@
-import { spawnSync } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { assets as assetTable, usage } from "../src/db/schema.ts";
-import { ffmpeg } from "../src/ffmpeg.ts";
 import { PATIENCE } from "../src/generate/fal.ts";
 import { testServer, until } from "./helpers.ts";
 
@@ -249,7 +247,7 @@ test.each([
   const maybe = await settled((await generate({ kind, prompt: "Hello" })).body.id);
   expect(maybe.status).toBe("failed");
   expect(posts()).toHaveLength(1);
-  expect((await booked(maybe))!.status).toBe("spent");
+  expect((await booked(maybe))!.status).toBe("unknown");
 
   calls = [];
   answers[url] = neverSent;
@@ -305,7 +303,7 @@ test("when looking for a result has to stop, it is counted, and retry finds it w
   answers[`GET ${ticket.status_url}`] = () => json({ status: "IN_PROGRESS" });
   const late = await settled((await generate({ kind: "image", prompt: "x" })).body.id);
   expect(late.error).toContain("taking very long");
-  expect(await booked(late)).toMatchObject({ status: "spent", units: { unknown: 1 } });
+  expect(await booked(late)).toMatchObject({ status: "unknown" });
 
   // A key that stopped working says nothing about the request either.
   answers[`GET ${ticket.status_url}`] = () => json({ detail: "bad key" }, 401);
@@ -443,7 +441,7 @@ test("a Sarvam voice that fails after its sound was made is counted", async () =
   answers["POST https://api.sarvam.ai/speech-to-text"] = () => json({ error: "bad" }, 500);
   const half = await settled((await generate(request)).body.id);
   expect(half.status).toBe("failed");
-  expect((await booked(half))!.status).toBe("spent");
+  expect((await booked(half))!.status).toBe("unknown");
 
   answers["POST https://api.sarvam.ai/text-to-speech"] = () => json({ error: "bad" }, 500);
   const none = await settled((await generate(request)).body.id);
@@ -476,7 +474,7 @@ test("cancelling something that has just started is counted", async () => {
   const [job] = (await ana("GET", `/api/projects/${project.body.id}/jobs`)).body;
   await until(async () => calls.some((c) => c.url === ticket.status_url));
   await ana("POST", `/api/jobs/${job.id}/cancel`);
-  expect((await booked(await settled(body.id)))!.status).toBe("spent");
+  expect((await booked(await settled(body.id)))!.status).toBe("unknown");
 });
 
 test("say returns the asset with the time of every word", async () => {
@@ -516,6 +514,24 @@ test("refuses what a model cannot do, with its limits", async () => {
   expect(calls).toHaveLength(0);
 });
 
+test("money for something that a job started is not given back when that job ends", async () => {
+  const { generate: service, spending } = server.services;
+  let answer = () => {};
+  const open = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  answers[`GET ${ticket.status_url}`] = async () => {
+    await open;
+    return json({ status: "COMPLETED" });
+  };
+  const context = { ownerId: ana.userId, purpose: "scene", jobId: "tsk_ended" };
+  const asset = await service.start(context, { kind: "image", prompt: "x" });
+  await spending.closeJobs("tsk_ended");
+  answer();
+  expect((await settled(asset.id)).status).toBe("ready");
+  expect(await booked(asset as never)).toMatchObject({ status: "spent", jobId: null });
+});
+
 test("other people cannot use, repeat, or vary an asset", async () => {
   const { body } = await generate({ kind: "image", prompt: "mine" });
   await settled(body.id);
@@ -541,134 +557,133 @@ test("the price is known before anything is made, and matches the list", async (
   expect(calls).toHaveLength(0);
 });
 
-const FFMPEG = process.env.FFMPEG_PATH ?? "ffmpeg";
-const hasFfmpeg = spawnSync(FFMPEG, ["-version"]).status === 0;
-test.skipIf(!hasFfmpeg)(
-  "sends the chosen part of a clip, in a size and format the model takes",
-  async () => {
-    const { assets, config, storage } = server.services;
-    const clip = join(config.DATA_DIR, "clip.mkv");
-    const source = ["-f", "lavfi", "-i", "testsrc=size=640x360:rate=25:duration=6"];
-    await ffmpeg(FFMPEG, [...source, "-c:v", "libx264", clip]);
-    await storage.putFile("test/clip", clip, "video/x-matroska");
-    const { id } = await assets.create({
-      ownerId: ana.userId,
-      kind: "video",
-      name: "Clip",
-      status: "ready",
-      source: "upload",
-      mime: "video/x-matroska",
-      durationMs: 6000,
-      files: { original: "test/clip" },
-    });
-    answers = {
-      "POST https://rest.fal.ai/storage/upload/initiate": () =>
-        json({ upload_url: "https://up.fal.media/1", file_url: "https://v3.fal.media/clip.mp4" }),
-      "PUT https://up.fal.media/1": () => new Response("{}"),
-      [`POST ${FAL}/fal-ai/wan/v2.7/edit-video`]: () => json(ticket),
-      [`GET ${ticket.status_url}`]: () => json({ status: "COMPLETED" }),
-      [`GET ${ticket.response_url}`]: () => json({ video: { url: "https://v3.fal.media/o.mp4" } }),
-      "GET https://v3.fal.media/o.mp4": () =>
-        new Response("video", { headers: { "content-type": "video/mp4" } }),
-    };
-    const request = {
-      kind: "video",
-      prompt: "make it snow",
-      referenceAssetIds: [id],
-      durationMs: 2000,
-      params: { startMs: 3000 },
-    };
-    const { body } = await generate(request);
-    const asset = await settled(body.id);
-    expect(asset.error).toBeNull();
-    const sent = JSON.parse(calls.find((c) => c.url.includes("wan"))!.body);
-    expect(sent).toMatchObject({ video_url: "https://v3.fal.media/clip.mp4", duration: 2 });
-    const file = calls.find((c) => c.method === "PUT")!.file!;
-    const sentClip = join(config.DATA_DIR, "sent.mp4");
-    await writeFile(sentClip, new Uint8Array(await file.arrayBuffer()));
-    const frames = await ffmpeg(FFMPEG, [
-      "-i",
-      sentClip,
-      "-pix_fmt",
-      "gray",
-      "-f",
-      "rawvideo",
-      "-",
-    ]);
-    expect(frames.length).toBe(1280 * 720 * 25 * 2);
-    expect((await booked(asset))!.costUsd).toBeCloseTo(0.2);
+test("sends the chosen part of a clip, in a size and format the model takes", async () => {
+  const { assets, config, ffmpeg, storage } = server.services;
+  const clip = join(config.DATA_DIR, "clip.mkv");
+  const source = ["-f", "lavfi", "-i", "testsrc=size=640x360:rate=25:duration=6"];
+  await ffmpeg.run([...source, "-c:v", "libx264", clip]);
+  await storage.putFile("test/clip", clip, "video/x-matroska");
+  const { id } = await assets.create({
+    ownerId: ana.userId,
+    kind: "video",
+    name: "Clip",
+    status: "ready",
+    source: "upload",
+    mime: "video/x-matroska",
+    durationMs: 6000,
+    files: { original: "test/clip" },
+  });
+  answers = {
+    "POST https://rest.fal.ai/storage/upload/initiate": () =>
+      json({ upload_url: "https://up.fal.media/1", file_url: "https://v3.fal.media/clip.mp4" }),
+    "PUT https://up.fal.media/1": () => new Response("{}"),
+    [`POST ${FAL}/fal-ai/wan/v2.7/edit-video`]: () => json(ticket),
+    [`GET ${ticket.status_url}`]: () => json({ status: "COMPLETED" }),
+    [`GET ${ticket.response_url}`]: () => json({ video: { url: "https://v3.fal.media/o.mp4" } }),
+    "GET https://v3.fal.media/o.mp4": () =>
+      new Response("video", { headers: { "content-type": "video/mp4" } }),
+  };
+  const request = {
+    kind: "video",
+    prompt: "make it snow",
+    referenceAssetIds: [id],
+    durationMs: 2000,
+    params: { startMs: 3000 },
+  };
+  const { body } = await generate(request);
+  const asset = await settled(body.id);
+  expect(asset.error).toBeNull();
+  const sent = JSON.parse(calls.find((c) => c.url.includes("wan"))!.body);
+  expect(sent).toMatchObject({ video_url: "https://v3.fal.media/clip.mp4", duration: 2 });
+  const file = calls.find((c) => c.method === "PUT")!.file!;
+  const sentClip = join(config.DATA_DIR, "sent.mp4");
+  await writeFile(sentClip, new Uint8Array(await file.arrayBuffer()));
+  const { stdout: frames } = await ffmpeg.run([
+    "-i",
+    sentClip,
+    "-pix_fmt",
+    "gray",
+    "-f",
+    "rawvideo",
+    "-",
+  ]);
+  expect(frames.length).toBe(1280 * 720 * 25 * 2);
+  expect((await booked(asset))!.costUsd).toBeCloseTo(0.2);
 
-    const late = { ...request, params: { startMs: 5000 } };
-    expect((await generate(late)).body.error.message).toBe("Only 1 s of video is left there.");
-  },
-  30_000,
-);
+  const late = { ...request, params: { startMs: 5000 } };
+  expect((await generate(late)).body.error.message).toBe("Only 1 s of video is left there.");
+}, 30_000);
 
-test.skipIf(!hasFfmpeg)(
-  "a transcript that may have been made is counted, and never made twice",
-  async () => {
-    const { assets, config, database, jobs, storage } = server.services;
-    const { db } = database;
-    const sound = join(config.DATA_DIR, "tone.wav");
-    await ffmpeg(FFMPEG, ["-f", "lavfi", "-i", "sine=duration=2", sound]);
-    await storage.putFile("test/tone", sound, "audio/wav");
-    const { id } = await assets.create({
-      ownerId: ana.userId,
-      kind: "audio",
-      name: "Tone",
-      status: "ready",
-      source: "upload",
-      mime: "audio/wav",
-      durationMs: 2000,
-      files: { original: "test/tone" },
-    });
-    const url = "POST https://api.elevenlabs.io/v1/speech-to-text";
-    const transcript = async () => {
-      calls = [];
-      await db.delete(usage);
-      const { body } = await ana("POST", `/api/generate/${id}/transcript`, {});
-      return body.id as string;
-    };
-    const end = (jobId: string) =>
-      until(async () => {
-        const job = await jobs.get(jobId, ana.userId);
-        return ["succeeded", "failed"].includes(job.status) && job;
-      }, 20_000);
-    const books = () => db.select().from(usage);
-
-    // Cut off before, or in the middle of, the answer.
-    for (const cut of [cutOff, () => new Response('{"words": [')]) {
-      answers[url] = cut;
-      expect((await end(await transcript())).status).toBe("failed");
-      expect(calls).toHaveLength(1);
-      expect(await books()).toMatchObject([{ status: "spent", units: { unknown: 1 } }]);
-    }
-    // Turned down: free.
-    answers[url] = () => json({ detail: "bad file" }, 422);
-    const failed = await end(await transcript());
-    expect(await books()).toEqual([]);
-
-    // As if the worker had died while listening.
-    const { spending } = server.services;
-    const context = { ownerId: ana.userId, purpose: "transcript" };
-    const call = { provider: "elevenlabs", model: "m", paidBy: "platform", maxUsd: 0.01 } as const;
-    const { id: usageId } = await spending.reserve(context, call);
+test("a transcript that may have been made is counted, and never made twice", async () => {
+  const { assets, config, database, ffmpeg, jobs, storage } = server.services;
+  const { db } = database;
+  const sound = join(config.DATA_DIR, "tone.wav");
+  await ffmpeg.run(["-f", "lavfi", "-i", "sine=duration=2", sound]);
+  await storage.putFile("test/tone", sound, "audio/wav");
+  const { id } = await assets.create({
+    ownerId: ana.userId,
+    kind: "audio",
+    name: "Tone",
+    status: "ready",
+    source: "upload",
+    mime: "audio/wav",
+    durationMs: 2000,
+    files: { original: "test/tone" },
+  });
+  const url = "POST https://api.elevenlabs.io/v1/speech-to-text";
+  const transcript = async () => {
     calls = [];
-    const sent = { usageId, costUsd: 0.01, units: { seconds: 2 } };
-    const payload = { assetId: id, sent };
-    const job = await jobs.enqueue({ type: "asset.transcribe", ownerId: ana.userId, payload });
-    expect((await end(job.id)).error).toContain("server stopped");
-    expect(calls).toHaveLength(0);
-    expect(await books()).toMatchObject([{ status: "spent", units: { unknown: 1 } }]);
+    await db.delete(usage);
+    const { body } = await ana("POST", `/api/generate/${id}/transcript`, {});
+    return body.id as string;
+  };
+  const end = (jobId: string) =>
+    until(async () => {
+      const job = await jobs.get(jobId, ana.userId);
+      return ["succeeded", "failed"].includes(job.status) && job;
+    }, 20_000);
+  const books = () => db.select().from(usage);
 
-    // Trying again starts afresh.
-    answers[url] = () =>
-      json({ language_code: "eng", words: [{ text: "Hi", start: 0, end: 0.5, type: "word" }] });
-    for (const again of [job.id, failed.id]) {
-      await jobs.retry(again, ana.userId);
-      expect((await end(again)).status).toBe("succeeded");
-    }
-    expect((await assets.get(id, ana.userId)).transcript!.words).toHaveLength(1);
-  },
-  30_000,
-);
+  // Cut off before, or in the middle of, the answer.
+  for (const cut of [cutOff, () => new Response('{"words": [')]) {
+    answers[url] = cut;
+    expect((await end(await transcript())).status).toBe("failed");
+    expect(calls).toHaveLength(1);
+    expect(await books()).toMatchObject([{ status: "unknown" }]);
+  }
+  // Turned down: free.
+  answers[url] = () => json({ detail: "bad file" }, 422);
+  const failed = await end(await transcript());
+  expect(await books()).toEqual([]);
+
+  // As if the worker had died while listening.
+  calls = [];
+  const job = await db.transaction(async (tx) => {
+    const payload = { assetId: id, sent: true };
+    const made = await jobs.enqueue({ type: "asset.transcribe", ownerId: ana.userId, payload }, tx);
+    await tx.insert(usage).values({
+      id: "tsk_cut",
+      ownerId: ana.userId,
+      jobId: made.id,
+      purpose: "transcript",
+      provider: "elevenlabs",
+      model: "scribe_v2",
+      paidBy: "platform",
+      status: "sent",
+      costUsd: 0.01,
+    });
+    return made;
+  });
+  expect((await end(job.id)).error).toContain("server stopped");
+  expect(calls).toHaveLength(0);
+  expect(await books()).toMatchObject([{ status: "unknown" }]);
+
+  // Trying again starts afresh.
+  answers[url] = () =>
+    json({ language_code: "eng", words: [{ text: "Hi", start: 0, end: 0.5, type: "word" }] });
+  for (const again of [job.id, failed.id]) {
+    await jobs.retry(again, ana.userId);
+    expect((await end(again)).status).toBe("succeeded");
+  }
+  expect((await assets.get(id, ana.userId)).transcript!.words).toHaveLength(1);
+}, 30_000);
