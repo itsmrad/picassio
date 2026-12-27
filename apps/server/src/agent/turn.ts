@@ -11,6 +11,7 @@ import { AppError } from "../errors.ts";
 import { type JobContext, PermanentError } from "../jobs/queue.ts";
 import type { Services } from "../services.ts";
 import type { Chat, ChatMessage } from "./chats.ts";
+import { causeOf, forLog } from "./errors.ts";
 import { INSTRUCTIONS, turnMessages } from "./prompt.ts";
 import { EditSession } from "./session.ts";
 import { type AgentTool, agentTools, type ToolResult } from "./tools/index.ts";
@@ -249,21 +250,6 @@ function explain(error: unknown): { code: string; message: string } {
     };
   }
   return { code: "internal", message: "Something went wrong while answering. Try again." };
-}
-
-/** After several tries, the error says only that, and holds the real one. */
-const causeOf = (error: unknown) =>
-  error instanceof Error && "lastError" in error ? error.lastError : error;
-
-/** Errors carry whole requests and database rows, so only what cannot hold a user's words is kept. */
-function forLog(error: unknown) {
-  const cause = causeOf(error);
-  if (!(cause instanceof Error)) return { name: typeof cause };
-  return {
-    name: cause.name,
-    ...(cause instanceof AppError && { code: cause.code }),
-    at: cause.stack?.match(/^\s+at .*$/gm)?.slice(0, 8),
-  };
 }
 
 /** The answer as it grows: saved at every step, and typed out live in between. */
