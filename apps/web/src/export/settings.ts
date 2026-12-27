@@ -88,7 +88,8 @@ export function likelyBytes(
 
 export function fileSize(bytes: number): string {
   if (bytes < 1e6) return `${Math.max(1, Math.round(bytes / 1e3))} KB`;
-  if (bytes < 1e9) return `${Math.round(bytes / 1e5) / 10} MB`.replace(/(\d{2,})\.\d/, "$1");
+  if (bytes < 9.95e6) return `${Math.round(bytes / 1e5) / 10} MB`;
+  if (bytes < 1e9) return `${Math.round(bytes / 1e6)} MB`;
   return `${(bytes / 1e9).toFixed(1)} GB`;
 }
 

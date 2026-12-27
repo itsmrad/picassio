@@ -32,7 +32,7 @@ test("the likely size grows with quality and length, and is exact for WAV", () =
 });
 
 test("file sizes are short to read", () => {
-  expect([10, 877_400, 5_340_000, 11_200_000, 2.5e9].map(fileSize)).toEqual([
+  expect([10, 877_400, 5_340_000, 10_700_000, 2.5e9].map(fileSize)).toEqual([
     "1 KB",
     "877 KB",
     "5.3 MB",
