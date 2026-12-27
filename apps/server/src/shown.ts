@@ -1,6 +1,6 @@
 import type { assets, jobs } from "./db/schema.ts";
 import type { GenerateRequest } from "./generate/request.ts";
-import type { Project } from "./projects/service.ts";
+import type { CommitResult, Project } from "./projects/service.ts";
 import type { Runs, RunTask } from "./studio/runs.ts";
 
 /**
@@ -11,6 +11,11 @@ export function shownProject(project: Project) {
   const { id, ownerId, name, revision, doc, durationMs, coverAssetId } = project;
   const { createdAt, updatedAt } = project;
   return { id, ownerId, name, revision, doc, durationMs, coverAssetId, createdAt, updatedAt };
+}
+
+/** Without the document: whoever sent the edit has it, and it can be large. */
+export function shownCommit({ revision, effects, kept }: CommitResult) {
+  return { revision, effects, kept };
 }
 
 export function shownAsset(asset: typeof assets.$inferSelect) {
