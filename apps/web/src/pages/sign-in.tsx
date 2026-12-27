@@ -1,4 +1,4 @@
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { useUnsaved } from "../editor/unsaved.ts";
 import { auth } from "../lib/api.ts";
 import { Button } from "../ui/button.tsx";
@@ -45,6 +45,12 @@ function SignInForm({ again }: { again?: string }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ field: "email" | "password"; text: string } | null>(null);
 
+  // The button that was pressed is off while it works, so the focus would be lost.
+  const form = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    if (error) form.current?.querySelector<HTMLElement>(`[name=${error.field}]`)?.focus();
+  }, [error]);
+
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (!/^\S+@\S+\.\S+$/.test(email)) {
@@ -70,7 +76,7 @@ function SignInForm({ again }: { again?: string }) {
   };
 
   return (
-    <form onSubmit={submit} noValidate className="grid w-full max-w-80 gap-4">
+    <form ref={form} onSubmit={submit} noValidate className="grid w-full max-w-80 gap-4">
       {!again && (
         <h1 className="mb-2 font-semibold text-xl">
           {isNew ? "Create your account" : "Sign in to Picassio"}

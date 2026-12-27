@@ -15,6 +15,7 @@ import { Button } from "../ui/button.tsx";
 import { cx } from "../ui/cx.ts";
 import { EmptyState } from "../ui/empty-state.tsx";
 import { useShortcut } from "../ui/shortcuts.ts";
+import { startHere } from "../ui/start-here.ts";
 import { toast } from "../ui/toast.tsx";
 import { TopBar } from "./editor-top-bar.tsx";
 
@@ -97,10 +98,18 @@ function Workspace() {
   const wide = useWide();
   useNotices();
   useRetryAfterSignIn();
+  useShortcut("f6", "Next panel", () => focusRegion(1), { group: "View" });
+  useShortcut("shift+f6", "Previous panel", () => focusRegion(-1), { group: "View" });
   const name = useEditor((s) => s.name);
+  const told = useEditor((s) => s.told);
   return (
     <main className="flex h-full flex-col gap-px">
-      <h1 className="sr-only">{name}</h1>
+      <h1 {...startHere} className="sr-only">
+        {name}
+      </h1>
+      <p aria-live="polite" data-told className="sr-only">
+        <span key={told.count}>{told.text}</span>
+      </p>
       {wide ? <WideLayout /> : <NarrowLayout />}
     </main>
   );
@@ -160,8 +169,6 @@ function WideLayout() {
   useShortcut("mod+j", "Show or hide chat", toggle("chat"), { group: "View" });
   useShortcut("mod+i", "Show or hide the side panel", toggle("dock"), { group: "View" });
   useShortcut("shift+t", "Show or hide the timeline", toggle("timeline"), { group: "View" });
-  useShortcut("f6", "Next panel", () => focusRegion(1), { group: "View" });
-  useShortcut("shift+f6", "Previous panel", () => focusRegion(-1), { group: "View" });
   const reset = () => {
     const now = sizes();
     chat.current?.resize(now.chat);
@@ -248,16 +255,27 @@ function WideLayout() {
   );
 }
 
-/** On a phone: watch, and ask for changes in chat. */
+/**
+ * On a phone: watch, and ask for changes in chat. A wider window is most often a computer zoomed in
+ * to 200%, so it has every panel, one below the other.
+ */
 const NarrowLayout = () => (
   <>
     <TopBar />
-    <Region name="Preview" className="h-[45%] shrink-0 bg-bg-0">
-      <Preview />
-    </Region>
-    <Region name="Chat" className="flex-1 bg-bg-1">
-      <ChatPanel />
-    </Region>
+    <div className="flex min-h-0 flex-1 flex-col gap-px sm:overflow-y-auto">
+      <Region name="Preview" className="h-[47%] shrink-0 bg-bg-0 sm:h-60">
+        <Preview />
+      </Region>
+      <Region name="Timeline" className="h-72 shrink-0 bg-bg-1 max-sm:hidden">
+        <Timeline />
+      </Region>
+      <Region name="Side panel" className="h-96 shrink-0 bg-bg-1 max-sm:hidden">
+        <Dock />
+      </Region>
+      <Region name="Chat" className="flex-1 bg-bg-1 sm:h-96 sm:flex-none sm:shrink-0">
+        <ChatPanel />
+      </Region>
+    </div>
   </>
 );
 

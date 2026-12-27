@@ -80,39 +80,49 @@ function ReadyCard({ asset, uses }: { asset: Asset; uses: number }) {
 
   return (
     <li className="group relative min-w-0">
-      {/* biome-ignore lint/a11y/useSemanticElements: it holds other buttons, which a button may not */}
-      <div
-        role="button"
-        tabIndex={0}
-        aria-label={`Add ${asset.name} to the timeline`}
-        title={asset.name}
-        draggable
-        className="rounded-clip"
-        onDragStart={(event) => {
-          event.dataTransfer.setData(ASSET_DRAG_TYPE, JSON.stringify({ assetId: asset.id }));
-          event.dataTransfer.effectAllowed = "copy";
-        }}
-        onDoubleClick={() => add(asset)}
-        onKeyDown={(event) => {
-          if (event.key !== "Enter" || event.target !== event.currentTarget) return;
-          event.preventDefault();
-          add(asset);
-        }}
-      >
-        <Frame>
-          {audio ? <SoundPicture asset={asset} /> : <Picture asset={asset} />}
-          <span className="absolute right-1 bottom-1 opacity-0 focus-within:opacity-100 group-hover:opacity-100">
-            <IconButton
-              size="sm"
-              className="bg-bg-1"
-              label="Add to timeline"
-              onClick={() => add(asset)}
-            >
-              <Plus />
-            </IconButton>
-          </span>
-        </Frame>
-      </div>
+      <Frame>
+        {/* biome-ignore lint/a11y/useSemanticElements: it can be dragged, which a button cannot everywhere */}
+        <div
+          role="button"
+          tabIndex={0}
+          aria-label={`Add ${asset.name} to the timeline`}
+          title={asset.name}
+          draggable
+          className="peer h-full outline-none"
+          onDragStart={(event) => {
+            event.dataTransfer.setData(ASSET_DRAG_TYPE, JSON.stringify({ assetId: asset.id }));
+            event.dataTransfer.effectAllowed = "copy";
+          }}
+          onDoubleClick={() => add(asset)}
+          onKeyDown={(event) => {
+            if (event.key !== "Enter" && event.key !== " ") return;
+            event.preventDefault();
+            add(asset);
+          }}
+        >
+          {audio ? (
+            <div className="h-full px-2 py-3 text-text-3">
+              <Waveform asset={asset} />
+            </div>
+          ) : (
+            <Picture asset={asset} />
+          )}
+        </div>
+        {audio && <Listen asset={asset} />}
+        <span className="absolute right-1 bottom-1 opacity-0 group-hover:opacity-100">
+          {/* For a pointer. The picture does the same for keys and screen readers. */}
+          <IconButton
+            size="sm"
+            tabIndex={-1}
+            aria-hidden
+            className="bg-bg-1"
+            label="Add to timeline"
+            onClick={() => add(asset)}
+          >
+            <Plus />
+          </IconButton>
+        </span>
+      </Frame>
       <Caption
         name={asset.name}
         detail={
@@ -177,7 +187,9 @@ function ReadyCard({ asset, uses }: { asset: Asset; uses: number }) {
 }
 
 const Frame = ({ children }: { children: ReactNode }) => (
-  <div className="relative aspect-video overflow-hidden rounded-clip bg-bg-0">{children}</div>
+  <div className="relative aspect-video overflow-hidden rounded-clip bg-bg-0 outline-focus outline-offset-1 has-[>[role=button]:focus-visible]:outline-2">
+    {children}
+  </div>
 );
 
 const Caption = ({
@@ -250,7 +262,7 @@ function Picture({ asset }: { asset: Asset }) {
 /** Only one sound plays at a time. */
 let playing: HTMLAudioElement | null = null;
 
-function SoundPicture({ asset }: { asset: Asset }) {
+function Listen({ asset }: { asset: Asset }) {
   const player = useRef<HTMLAudioElement>(null);
   const [on, setOn] = useState(false);
   useEffect(() => () => player.current?.pause(), []);
@@ -263,8 +275,7 @@ function SoundPicture({ asset }: { asset: Asset }) {
     void audio.play();
   };
   return (
-    <div className="h-full px-2 py-3 text-text-3">
-      <Waveform asset={asset} />
+    <>
       {/* biome-ignore lint/a11y/useMediaCaption: a sound from the person's own library */}
       <audio
         ref={player}
@@ -283,7 +294,7 @@ function SoundPicture({ asset }: { asset: Asset }) {
           {on ? <Pause /> : <Play />}
         </IconButton>
       </span>
-    </div>
+    </>
   );
 }
 

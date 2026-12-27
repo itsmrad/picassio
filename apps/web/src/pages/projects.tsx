@@ -3,6 +3,7 @@ import { Link, useLocation } from "wouter";
 import { api, read } from "../lib/api.ts";
 import { Button } from "../ui/button.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
+import { startHere } from "../ui/start-here.ts";
 import { toast } from "../ui/toast.tsx";
 
 export function ProjectsPage() {
@@ -25,7 +26,9 @@ export function ProjectsPage() {
   return (
     <main className="mx-auto max-w-160 p-6">
       <header className="mb-4 flex items-center justify-between">
-        <h1 className="font-semibold text-xl">Projects</h1>
+        <h1 {...startHere} className="font-semibold text-xl outline-none">
+          Projects
+        </h1>
         <Button look="primary" busy={create.isPending} onClick={() => create.mutate()}>
           New project
         </Button>

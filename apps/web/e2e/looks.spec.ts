@@ -1,10 +1,13 @@
 import { AxeBuilder } from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { newProject, signUp } from "./helpers.ts";
+import { test as editorTest } from "./project.ts";
 
-/** Names, roles, contrast, and nothing wider than the screen. */
+/** Names, roles, contrast, room to press, and nothing wider than the screen. */
 async function check(page: Page) {
-  const { violations } = await new AxeBuilder({ page }).analyze();
+  const { violations } = await new AxeBuilder({ page })
+    .options({ rules: { "target-size": { enabled: true } } })
+    .analyze();
   expect(
     violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(", ")}`),
     page.url(),
@@ -33,6 +36,72 @@ for (const theme of ["dark", "light"]) {
         await expect(page.getByRole("status")).toBeHidden();
         await check(page);
       }
+    });
+  }
+}
+
+for (const theme of ["dark", "light"]) {
+  // The second is a window of 1280 by 900 pixels at 200% zoom.
+  for (const [width, height] of [
+    [1440, 900],
+    [640, 450],
+  ] as const) {
+    editorTest(`a full editor is readable in ${theme} at ${width} pixels`, async ({ project }) => {
+      const { page, assets, open } = project;
+      const video = { type: "video", assetId: assets.counter.id, durationMs: 4000 } as const;
+      const fade = { type: "crossfade", durationMs: 500 } as const;
+      await page.setViewportSize({ width, height });
+      await page.addInitScript((name) => localStorage.setItem("picassio.theme", name), theme);
+      await open([
+        {
+          type: "track.add",
+          track: { id: "music", kind: "audio", role: "music", name: "Music", muted: true },
+        },
+        { type: "clip.add", trackId: "trk_main", clip: { id: "a", startMs: 0, ...video } },
+        {
+          type: "clip.add",
+          trackId: "trk_main",
+          clip: { id: "b", startMs: 4000, ...video, muted: true, speed: 2, transitionIn: fade },
+        },
+        {
+          type: "clip.add",
+          trackId: "trk_overlay",
+          clip: { id: "title", type: "text", text: "Title", startMs: 1000, durationMs: 3000 },
+        },
+        {
+          type: "clip.add",
+          trackId: "music",
+          clip: {
+            id: "song",
+            type: "audio",
+            assetId: assets.tone.id,
+            startMs: 0,
+            durationMs: 8000,
+          },
+        },
+        { type: "markers.set", markers: [{ id: "one", atMs: 0, name: "Opening" }] },
+      ]);
+      const card = page.getByRole("button", { name: "Add tone.m4a to the timeline" });
+      await card.scrollIntoViewIfNeeded();
+      await expect(card).toBeVisible();
+      await check(page);
+
+      const clip = project.clip("b");
+      await clip.focus();
+      await page.keyboard.press("Space");
+      await expect(clip).toHaveAttribute("aria-selected", "true");
+      await check(page);
+      await page.keyboard.press("Shift+F10");
+      await expect(page.getByRole("menuitem", { name: "Duplicate" })).toBeVisible();
+      await check(page);
+      await page.keyboard.press("Escape");
+      await page.getByRole("button", { name: "Music", exact: true }).click();
+      await expect(page.getByRole("dialog", { name: "Music settings" })).toBeVisible();
+      await check(page);
+      await page.keyboard.press("Escape");
+      await page.keyboard.press("?");
+      await expect(page.getByRole("dialog", { name: "Keyboard shortcuts" })).toBeVisible();
+      await check(page);
     });
   }
 }
