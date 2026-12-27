@@ -435,6 +435,31 @@ describe("other operations", () => {
     );
   });
 
+  it("lets new captions reuse the ids they replace, but no other id in the project", () => {
+    const set = (...ids: string[]) =>
+      run(base(), {
+        type: "captions.set",
+        trackId: "trk_captions",
+        clips: ids.map((id, i) => ({
+          type: "caption",
+          id,
+          startMs: i * 1000,
+          durationMs: 1000,
+          words: [{ text: "word", startMs: 0, endMs: 900 }],
+        })),
+      });
+    expect(spans(set("cap", "new"), "trk_captions")).toEqual([
+      ["cap", 0, 1000],
+      ["new", 1000, 2000],
+    ]);
+    expect(code(() => set("new", "a"))).toBe("duplicate_id");
+    expect(code(() => set("new", "new"))).toBe("duplicate_id");
+    const text = { type: "text" as const, id: "a", text: "Hi", startMs: 0, durationMs: 1000 };
+    const extra = { id: "extra", kind: "visual" as const, role: "overlay" as const, name: "Extra" };
+    const add: OpInput = { type: "track.add", track: { ...extra, clips: [text] } };
+    expect(code(() => run(base(), add))).toBe("duplicate_id");
+  });
+
   it("applies all operations or none", () => {
     const doc = base();
     const before = JSON.stringify(doc);
