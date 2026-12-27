@@ -473,3 +473,25 @@ it("undo removes a field that was not there before, also after storing as JSON",
   const stored = JSON.parse(JSON.stringify(diffDocs(before, after)));
   expect(revertEffects(after, stored)).toEqual({ doc: before, kept: 0 });
 });
+
+it("plays a split title's exit once, at the end of the second piece", () => {
+  const doc = run(
+    base(),
+    {
+      type: "clip.add",
+      trackId: "trk_overlay",
+      clip: {
+        type: "text",
+        id: "t",
+        text: "Hi",
+        startMs: 0,
+        durationMs: 4000,
+        animateIn: "pop",
+        animateOut: "fade",
+      },
+    },
+    { type: "clip.split", clipId: "t", atMs: 2000, newClipId: "t2" },
+  );
+  expect(findClip(doc, "t")!.clip).toMatchObject({ animateOut: "none" });
+  expect(findClip(doc, "t2")!.clip).toMatchObject({ animateOut: "fade", offsetMs: 2000 });
+});
