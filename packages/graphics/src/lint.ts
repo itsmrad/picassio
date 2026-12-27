@@ -34,8 +34,7 @@ export function measuringCanvas(): CanvasRenderingContext2D {
 
 /** Finds which field of the content a drawn text came from. */
 function pathOf(content: unknown, text: string, path = "content"): string | null {
-  if (typeof content === "string")
-    return content.replaceAll("*", "").replace(/\s+/g, " ").trim() === text ? path : null;
+  if (typeof content === "string") return plain(content) === text ? path : null;
   if (content && typeof content === "object")
     for (const [key, value] of Object.entries(content)) {
       const found = pathOf(value, text, `${path}.${key}`);
@@ -56,6 +55,29 @@ const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 export interface Sample {
   atMs: number;
   records: TextRecord[];
+}
+
+const plain = (text: string) => text.replaceAll("*", "").replace(/\s+/g, " ").trim();
+const textsOf = (value: unknown): string[] =>
+  typeof value === "string"
+    ? [plain(value)]
+    : value && typeof value === "object"
+      ? Object.values(value).flatMap(textsOf)
+      : [];
+
+/**
+ * When a clip that opens with nothing but its heading shows its first item, or null when it opens well.
+ * Without items, any text will do.
+ */
+export function emptyUntil(opening: Sample, later: Sample[], items: unknown[]): number | null {
+  const wanted = new Set(textsOf(items));
+  const shows = ({ records }: Sample) => {
+    const seen = new Set(records.filter((r) => r.opacity > 0.5).map((r) => r.text));
+    // The scales of a chart are something to look at too.
+    return seen.size > 3 || [...seen].some((text) => !wanted.size || wanted.has(text));
+  };
+  if (shows(opening)) return null;
+  return later.find((sample) => sample.atMs > opening.atMs && shows(sample))?.atMs ?? null;
 }
 
 /** Reads what each sampled frame drew and says, in plain words, what a viewer would trip over. */
