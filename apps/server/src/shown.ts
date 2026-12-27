@@ -1,4 +1,4 @@
-import type { assets, jobs } from "./db/schema.ts";
+import type { assets, jobs, usage } from "./db/schema.ts";
 import type { GenerateRequest } from "./generate/request.ts";
 import type { CommitResult, Project } from "./projects/service.ts";
 import type { Runs, RunTask } from "./studio/runs.ts";
@@ -63,6 +63,14 @@ export function shownTask(task: RunTask) {
   return {
     ...{ key, kind, title, needs, status, input, output, error, jobId },
     ...{ startedAt, finishedAt },
+  };
+}
+
+export function shownUsage(call: typeof usage.$inferSelect) {
+  const { id, projectId, runId, purpose, provider, model, paidBy, status, costUsd, units } = call;
+  return {
+    ...{ id, projectId, runId, purpose, provider, model, paidBy, status, costUsd, units },
+    createdAt: call.createdAt,
   };
 }
 
