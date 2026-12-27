@@ -128,7 +128,10 @@ test("a refused prompt costs nothing and says what to do", async () => {
 test("every provider error becomes one a person can act on, and never shows the key", async () => {
   const cases: [Response, string][] = [
     [json({ detail: "invalid key credentials" }, 401), "did not accept the key"],
-    [json({ detail: "User is locked. Reason: Exhausted balance." }, 403), "out of credit"],
+    [
+      json({ detail: "User is locked. Reason: Exhausted balance." }, 403),
+      "Your fal balance is empty. Add credit at fal, then try again.",
+    ],
     [json({ detail: [{ msg: "prompt is too short" }] }, 422), "prompt is too short"],
     [json({ detail: "boom" }, 500), "has a problem right now"],
   ];
@@ -139,6 +142,45 @@ test("every provider error becomes one a person can act on, and never shows the 
     expect(JSON.stringify(asset)).not.toContain("fal-secret");
     expect(await booked(asset)).toBeUndefined();
   }
+});
+
+test("an empty balance or a missing plan is asked once, costs nothing, and is not our error", async () => {
+  const music = "POST https://api.elevenlabs.io/v1/music";
+  answers = {
+    [`POST ${FAL}/fal-ai/flux/schnell`]: () =>
+      json({ detail: "User is locked. Reason: Exhausted balance." }, 403),
+    [music]: () =>
+      json({ detail: { status: "paid_plan_required", message: "Upgrade to use the API" } }, 402),
+  };
+  const context = { ownerId: ana.userId, purpose: "test" };
+  const cases = [
+    ["image", 402, "Your fal balance is empty. Add credit at fal, then try again."],
+    ["music", 422, "ElevenLabs music needs a paid plan."],
+  ] as const;
+  for (const [kind, status, message] of cases) {
+    calls = [];
+    const asset = await settled((await generate({ kind, prompt: "x" })).body.id);
+    expect(asset).toMatchObject({ status: "failed", error: message });
+    expect(calls).toHaveLength(1);
+    expect(await booked(asset)).toBeUndefined();
+    await expect(
+      server.services.generate.makeNow(context, { kind, prompt: "x" }),
+    ).rejects.toMatchObject({ status, message });
+  }
+});
+
+test("without fal, voices and sounds still have a model, and pictures say what is missing", async () => {
+  const { config } = server.services;
+  const { FAL_KEY } = config;
+  config.FAL_KEY = undefined;
+  const model = async (kind: string) =>
+    (await ana("POST", "/api/generate/estimate", { kind, prompt: "x" })).body.model;
+  expect(await model("voice")).toMatch(/^elevenlabs/);
+  expect(await model("sfx")).toMatch(/^elevenlabs/);
+  const { status, body } = await generate({ kind: "image", prompt: "x" });
+  config.FAL_KEY = FAL_KEY;
+  expect(status).toBe(422);
+  expect(body.error).toMatchObject({ code: "no_key", message: expect.stringContaining("fal") });
 });
 
 test("waits as long as a busy provider asks, then goes on", async () => {

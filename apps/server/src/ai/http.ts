@@ -40,7 +40,10 @@ export function providerError(provider: ProviderId, status: number, body: string
   if (status === 402 || NO_CREDIT.test(body)) {
     return PLAN.test(body)
       ? planError(label)
-      : new ProviderError("no_credit", `Your ${label} account is out of credit. Add some there.`);
+      : new ProviderError(
+          "no_credit",
+          `Your ${label} balance is empty. Add credit at ${label}, then try again.`,
+        );
   }
   if (status === 401 || status === 403 || BAD_KEY.test(body)) {
     if (PLAN.test(body)) return planError(label);

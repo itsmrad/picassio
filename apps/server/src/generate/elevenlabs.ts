@@ -1,4 +1,4 @@
-import { callProvider } from "../ai/http.ts";
+import { callProvider, ProviderError } from "../ai/http.ts";
 import type { Maker } from "./maker.ts";
 
 export const elevenlabsMaker: Maker = {
@@ -24,7 +24,10 @@ export const elevenlabsMaker: Maker = {
         body: JSON.stringify(body),
         timeoutMs: 600_000,
       },
-    );
+    ).catch((error) => {
+      if (kind !== "music" || error.reason !== "plan") throw error;
+      throw new ProviderError("plan", "ElevenLabs music needs a paid plan.");
+    });
     return { mime: "audio/mpeg", source: new Uint8Array(await response.arrayBuffer()) };
   },
 };
