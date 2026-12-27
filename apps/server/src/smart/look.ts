@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Readable } from "node:stream";
 import type { Asset } from "../assets/service.ts";
+import { CUT_SCORES, readCuts } from "../media/cuts.ts";
 import { seconds } from "../media/ffmpeg.ts";
 import type { Services } from "../services.ts";
 import { type Box, type Face, findFaces, findThings, type Picture, type Thing } from "./detect.ts";
@@ -29,7 +30,9 @@ const EVERY_MS = 1000 / SIGHTS_PER_SECOND;
 const THINGS_EVERY = SIGHTS_PER_SECOND / 2;
 const PART_MS = 60_000;
 /** Raise this when the results of `lookAt` change, so that stored ones are made again. */
-const VERSION = 2;
+const VERSION = 3;
+/** Read before and after each part, because a cut only shows next to its neighbours. */
+const AROUND_MS = 1000;
 
 /**
  * Finds faces and other subjects in part of a video. Works in stored parts of a minute, so asking
@@ -41,7 +44,7 @@ export async function lookAt(
   range: { startMs: number; endMs: number },
   options: { signal: AbortSignal; progress?: (fraction: number) => void },
 ): Promise<Look> {
-  const { storage, config } = services;
+  const { storage, config, smartThread } = services;
   const first = Math.floor(range.startMs / PART_MS);
   const last = Math.max(first, Math.ceil(range.endMs / PART_MS) - 1);
   // A copy with a cleaned voice has the same picture.
@@ -70,7 +73,8 @@ export async function lookAt(
             throw new Error("This video is still being prepared. Try again in a moment.");
           await storage.getFile(source, video, options.signal);
         }
-        const part = await examine(services, video, n * PART_MS, PART_MS, options.signal);
+        const input = { path: video, startMs: n * PART_MS, durationMs: PART_MS };
+        const part = await smartThread.run("examine", input, options.signal);
         await writeFile(file, JSON.stringify(part));
         await storage.putFile(key, file, "application/json");
         parts.push(part);
@@ -83,7 +87,7 @@ export async function lookAt(
   return { sights: parts.flatMap((p) => p.sights), cuts: parts.flatMap((p) => p.cuts) };
 }
 
-/** Looks at one stretch of a video file. */
+/** Looks at one stretch of a video file. Slow: call it through `smartThread`. */
 export async function examine(
   { ffmpeg, models }: Pick<Services, "ffmpeg" | "models">,
   path: string,
@@ -97,13 +101,18 @@ export async function examine(
   const width = 2 * Math.round((video.width * size) / 2);
   const height = 2 * Math.round((video.height * size) / 2);
   const sights: Sight[] = [];
-  let before: Seen[] = [];
+  let last: Seen[] = [];
+  const before = Math.min(AROUND_MS, startMs);
+  const length = before + durationMs + AROUND_MS;
   const { log } = await ffmpeg.run(
-    ["-ss", seconds(startMs), "-t", seconds(durationMs), "-i", path, "-filter_complex"].concat([
-      `[0:${video.index}]split[a][b];[a]scale=320:-2,scdet=t=3,nullsink;` +
-        `[b]fps=${SIGHTS_PER_SECOND}:start_time=0,scale=${width}:${height}[out]`,
-      ...["-map", "[out]", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"],
-    ]),
+    ["-ss", seconds(startMs - before), "-t", seconds(length), "-i", path, "-filter_complex"].concat(
+      [
+        `[0:${video.index}]split[a][b];[a]${CUT_SCORES},nullsink;` +
+          `[b]fps=${SIGHTS_PER_SECOND}:start_time=0,` +
+          `trim=${seconds(before)}:${seconds(before + durationMs)},setpts=PTS-STARTPTS,scale=${width}:${height}[out]`,
+        ...["-map", "[out]", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"],
+      ],
+    ),
     {
       signal,
       timeoutMs: 600_000,
@@ -116,7 +125,7 @@ export async function examine(
           const n = sights.length;
           sights.push({
             atMs: Math.round(startMs + n * EVERY_MS),
-            faces: now.map((seen) => ({ ...tidy(seen.face), talk: talking(seen, before) })),
+            faces: now.map((seen) => ({ ...tidy(seen.face), talk: talking(seen, last) })),
             things:
               faces.length || n % THINGS_EVERY
                 ? []
@@ -127,20 +136,16 @@ export async function examine(
                   })),
             ...(!faces.length && isPlain(picture) && { plain: true }),
           });
-          before = now;
+          last = now;
         }
       },
     },
   );
-  const cuts = [...log.matchAll(/lavfi\.scd\.time: ([\d.]+)/g)].map((m) =>
-    Math.round(startMs + Number(m[1]) * 1000),
-  );
-  return { sights, cuts: withoutFlicker(cuts) };
+  const cuts = readCuts(log)
+    .map((cut) => startMs - before + cut)
+    .filter((cut) => cut >= startMs && cut < startMs + durationMs);
+  return { sights, cuts };
 }
-
-/** Drawn animation and flashing lights change the whole picture many times a second. */
-const withoutFlicker = (cuts: number[]) =>
-  cuts.filter((cut) => cuts.filter((other) => Math.abs(other - cut) <= 1000).length <= 3);
 
 /** True when nearly the whole picture has about the same brightness. */
 function isPlain({ data }: Picture): boolean {

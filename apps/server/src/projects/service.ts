@@ -12,6 +12,7 @@ import {
   revertEffects,
 } from "@picassio/core";
 import { and, asc, desc, eq, gt, inArray, isNull } from "drizzle-orm";
+import { currentKeyId } from "../access/current.ts";
 import type { Database, Tx } from "../db/client.ts";
 import { projects, type RevisionAuthor, revisions, versions } from "../db/schema.ts";
 import { AppError, notFound } from "../errors.ts";
@@ -33,6 +34,8 @@ export interface CommitInput {
    * changed the same fields, so that an agent never overwrites newer work by hand.
    */
   baseRevision?: number;
+  /** Commit only while the project is still at this revision, for work planned from all of it. */
+  onlyAtRevision?: number;
 }
 
 export interface CommitResult {
@@ -193,6 +196,9 @@ export class Projects {
   async commit(input: CommitInput): Promise<CommitResult> {
     return this.db.transaction(async (tx) => {
       const project = await this.lock(tx, input.projectId, input.ownerId);
+      if (input.onlyAtRevision !== undefined && input.onlyAtRevision !== project.revision) {
+        throw new AppError(409, "changed_meanwhile", "The project changed in the meantime.");
+      }
       const doc = explain(() => applyOps(project.doc, input.ops));
       const effects = diffDocs(project.doc, doc);
       if (effects.length === 0) return { revision: project.revision, doc: project.doc };
@@ -209,6 +215,16 @@ export class Projects {
         effects,
       });
     });
+  }
+
+  /** The revision that a group of edits, such as one job, has already saved. */
+  async savedBy(groupId: string, projectId: string): Promise<number | undefined> {
+    const [row] = await this.db
+      .select({ revision: revisions.revision })
+      .from(revisions)
+      .where(and(eq(revisions.projectId, projectId), eq(revisions.groupId, groupId)))
+      .limit(1);
+    return row?.revision;
   }
 
   private async refuseClash(tx: Tx, projectId: string, base: number, effects: Effect[]) {
@@ -329,7 +345,7 @@ export class Projects {
     await this.mark(tx, project.id, change.targets, change.kind === "undo");
     const written = await this.write(tx, project, doc, {
       kind: change.kind,
-      author: "user",
+      author: author(),
       label: change.label,
       clientId: change.clientId,
       ops: [],
@@ -441,16 +457,19 @@ export class Projects {
       ownerId,
       ops: [{ type: "doc.restore", doc: ProjectDoc.parse(version.doc) }],
       label: `Restore "${version.name}"`,
-      author: "user",
+      author: author(),
       clientId,
     });
   }
 }
 
-/** Turns a refused edit into a response the editor and agents can act on. */
+/** An API key acts for a program, not for a person at the keyboard. */
+const author = (): RevisionAuthor => (currentKeyId() ? "agent" : "user");
+
 /** Fields added to the project format since this one was saved get their defaults. */
 const upToDate = (row: Project): Project => ({ ...row, doc: ProjectDoc.parse(row.doc) });
 
+/** Turns a refused edit into a response the editor and agents can act on. */
 function explain<T>(edit: () => T): T {
   try {
     return edit();

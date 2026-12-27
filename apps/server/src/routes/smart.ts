@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { z } from "zod";
+import { requireScope } from "../access/scope.ts";
 import type { Services } from "../services.ts";
 import { SMART_EDITS, startSmartEdit } from "../smart/index.ts";
 import type { AppEnv } from "./context.ts";
@@ -7,7 +8,7 @@ import { valid } from "./valid.ts";
 
 export const smartRoutes = (services: Services) =>
   new Hono<AppEnv>()
-    .get("/", (c) =>
+    .get("/", requireScope("read", "filtered"), (c) =>
       c.json(
         Object.entries(SMART_EDITS).map(([name, { title, description, note, input }]) => ({
           name,
@@ -20,6 +21,7 @@ export const smartRoutes = (services: Services) =>
     )
     .post(
       "/:name",
+      requireScope("edit", { body: "projectId" }),
       valid(
         "json",
         z.object({

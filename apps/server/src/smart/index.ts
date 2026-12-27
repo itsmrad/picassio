@@ -1,4 +1,4 @@
-import { type AssetRef, isSourced, type Op } from "@picassio/core";
+import { type AssetRef, findClip, isSourced, type Op, type ProjectDoc } from "@picassio/core";
 import { z } from "zod";
 import { Assets } from "../assets/service.ts";
 import { AppError } from "../errors.ts";
@@ -6,7 +6,7 @@ import { type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
 import type { Project } from "../projects/service.ts";
 import type { Services } from "../services.ts";
 import { lookAt } from "./look.ts";
-import { ASPECTS, type Aspect, clipsToReframe, reframeOps, sourceRange } from "./reframe.ts";
+import { ASPECTS, type Aspect, clipsToReframe, sourceRange } from "./reframe.ts";
 import { cleanVoice, clipsToClean, useCopies } from "./voice.ts";
 
 /** What an edit is given to work with. */
@@ -76,7 +76,7 @@ const reframe = edit({
       });
     }
     return {
-      ops: reframeOps(doc, looks, input),
+      ops: await services.smartThread.run("planReframe", { doc, looks, options: input }, signal),
       summary: total
         ? `Reframed ${total === 1 ? "1 clip" : `${total} clips`} to ${input.aspect}.`
         : `Changed the shape to ${input.aspect}.`,
@@ -199,28 +199,57 @@ export async function startSmartEdit(
 }
 
 export function registerSmartJobs(services: Services) {
-  for (const [name, { title }] of Object.entries(SMART_EDITS)) {
-    services.jobs.handle(jobType(name), async ({ job, signal, progress }: JobContext) => {
-      const projectId = job.projectId!;
-      const { revision: baseRevision } = await services.projects.get(projectId, job.ownerId);
-      const { ops, summary } = await planSmartEdit(services, name, {
-        projectId,
-        ownerId: job.ownerId,
-        input: job.payload,
-        signal,
-        progress,
-      });
-      signal.throwIfAborted();
-      if (!ops.length) return { summary, changed: false };
-      const { revision } = await services.projects.commit({
-        projectId,
-        ownerId: job.ownerId,
-        ops,
-        label: title,
-        author: "user",
-        baseRevision,
-      });
-      return { summary, changed: revision !== baseRevision, revision };
-    });
+  for (const name of Object.keys(SMART_EDITS)) {
+    services.jobs.handle(jobType(name), (context) => runSmartEdit(services, name, context));
   }
+}
+
+const TRIES = 5;
+
+/** Plans and saves an edit. A person may go on editing meanwhile, so it can take several tries. */
+async function runSmartEdit(
+  services: Services,
+  name: string,
+  { job, signal, progress }: JobContext,
+) {
+  const { projects } = services;
+  const { title, input, plan } = find(name);
+  const ownerId = job.ownerId;
+  const projectId = job.projectId!;
+  let first: { doc: ProjectDoc; ops: Op[] } | undefined;
+  for (let i = 0; i < TRIES; i++) {
+    // A worker that stopped right after saving leaves the job unfinished.
+    const saved = await projects.savedBy(job.id, projectId);
+    if (saved) return { summary: `${title}: done.`, changed: true, revision: saved };
+    const project = await projects.get(projectId, ownerId);
+    const context = { ownerId, project, signal, progress };
+    const { ops, summary } = await plan(services, context, input.parse(job.payload));
+    signal.throwIfAborted();
+    first ??= { doc: project.doc, ops };
+    const { some, all } = removedSince(first, project.doc);
+    if (all) throw new PermanentError("The clip was removed while this was running.");
+    const left = some
+      ? ` Left out ${some === 1 ? "1 clip that was" : `${some} clips that were`} removed meanwhile.`
+      : "";
+    if (!ops.length) return { summary: summary + left, changed: false };
+    try {
+      const { revision } = await projects.commit({
+        ...{ projectId, ownerId, ops, label: title, author: "user", groupId: job.id },
+        onlyAtRevision: project.revision,
+      });
+      return { summary: summary + left, changed: revision !== project.revision, revision };
+    } catch (error) {
+      // What was found in the files is stored, so planning again is quick.
+      if (!(error instanceof AppError) || error.code !== "changed_meanwhile") throw error;
+    }
+  }
+  throw new PermanentError("The project kept changing. Try again when you have stopped editing.");
+}
+
+/** Clips the first plan was going to change that are not in the project any more. */
+function removedSince(first: { doc: ProjectDoc; ops: Op[] }, now: ProjectDoc) {
+  const planned = new Set(first.ops.flatMap((op) => (op.type === "clip.update" ? op.clipId : [])));
+  const clips = [...planned].filter((id) => findClip(first.doc, id));
+  const some = clips.filter((id) => !findClip(now, id)).length;
+  return { some, all: some > 0 && some === clips.length };
 }

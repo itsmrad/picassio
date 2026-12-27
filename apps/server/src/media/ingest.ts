@@ -23,6 +23,9 @@ const PROXY_SIZE = 720;
 const DAMAGED = "This file is damaged or incomplete. Save or export it again, then upload it.";
 const TOO_LARGE = "This picture is over 120 megapixels. Make it smaller, then upload it.";
 const TOO_SLOW = "The previews took too long to make. You can still use the file.";
+const GAP =
+  "The sound in this file stops for a very long time. Cut the file there, then upload the parts.";
+const DISK_FULL = "The server has run out of disk space. Please try again later.";
 const UNREADABLE = "This is not a video, picture, or sound file we can read.";
 
 /**
@@ -79,7 +82,7 @@ export async function ingest(
       ),
     ]).then(async () => {
       ready = true;
-      await assets.update(assetId, { files, status: "ready", error: null });
+      await assets.update(assetId, { files, status: "ready" });
     });
     const peaks = info.audio
       ? makePeaks(ffmpeg, path, info, join(work, "peaks"), signal).then((file) =>
@@ -96,6 +99,9 @@ export async function ingest(
         info.durationMs = durationMs;
         const error = `This file ends early. Only the first ${clock(durationMs)} could be read.`;
         await assets.update(assetId, { durationMs, error });
+      } else if (durationMs > info.durationMs * 1.1) {
+        info.durationMs = durationMs;
+        await assets.update(assetId, { durationMs });
       }
       await add("proxy", file, info.kind === "video" ? "video/mp4" : "audio/mp4");
       if (info.kind !== "video") return;
@@ -106,6 +112,11 @@ export async function ingest(
       );
     });
     usable.catch((error) => failure.abort(error));
+    const stopAtGap = (error: unknown) => {
+      if (error instanceof FfmpegError && error.reason === "gap") failure.abort(error);
+    };
+    peaks?.catch(stopAtGap);
+    proxy.catch(stopAtGap);
     // Everything has to stop before the work folder is removed.
     const results = await Promise.allSettled([usable, peaks, proxy]);
     failure.signal.throwIfAborted();
@@ -114,9 +125,16 @@ export async function ingest(
     await rm(upload, { force: true });
     return { assetId };
   } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOSPC") throw new Error(DISK_FULL);
     if (!(error instanceof FfmpegError)) throw error;
     services.log.warn({ err: error, asset: assetId }, "import failed in FFmpeg");
     if (error.reason === "failed") throw new PermanentError(DAMAGED);
+    if (error.reason === "disk-full") throw new Error(DISK_FULL);
+    if (error.reason === "gap") {
+      // Seen only while making previews, when the picture may already be in use.
+      await assets.update(assetId, { status: "failed", error: GAP });
+      throw new PermanentError(GAP);
+    }
     // Previews that ran into their limit once would do so again.
     if (error.reason === "timed-out" && ready) throw new PermanentError(TOO_SLOW);
     throw new Error("We could not process this file. Please try again.");

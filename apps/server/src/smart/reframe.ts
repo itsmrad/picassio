@@ -74,23 +74,31 @@ export function reframeOps(
     const asset = doc.assets[clip.assetId];
     if (!asset?.width || !asset.height) continue;
     const { crop } = clip.transform;
-    const source = {
+    const upright = {
       width: asset.width * (1 - crop.left - crop.right),
       height: asset.height * (1 - crop.top - crop.bottom),
+    };
+    const turns = quarterTurns(clip);
+    const source = turns % 2 ? { width: upright.height, height: upright.width } : upright;
+    /** `fit` measures the picture before it is turned, so a turned one needs another scale. */
+    const scaleFor = (fit: "cover" | "contain") => {
+      const size = ({ width, height }: Size) =>
+        Math[fit === "cover" ? "max" : "min"](frame.width / width, frame.height / height);
+      return size(source) / size(upright);
     };
     const look = inside(looks.get(clip.assetId) ?? { sights: [], cuts: [] }, crop);
     // Filling a wide frame with a tall picture would leave only a slice of it.
     if (windowSize(source, frame).h < 0.5) {
-      const middle = still({ x: 0.5, y: 0.5, zoom: 1 });
+      const middle = still({ x: 0.5, y: 0.5, zoom: scaleFor("contain") });
       ops.push(update(clip.id, { ...middle, fit: "contain", backdrop: "blur" }));
       continue;
     }
     const range = sourceRange(clip);
     const pairs =
-      options.people === "split" && clip.type === "video"
+      options.people === "split" && clip.type === "video" && !turns
         ? findPairs(look, range, source, frame).filter((p) => p.endMs - p.startMs >= 1000)
         : [];
-    const moves = planCamera(look, range, source, frame);
+    const moves = planCamera(asShown(look, clip), range, source, frame);
     for (const piece of cutUp(clip, moves, pairs, ops)) {
       if (piece.pair) {
         const [first, second] = piece.pair.people;
@@ -108,7 +116,7 @@ export function reframeOps(
             ...half(second, "bottom", source, frame, crop),
           } as PictureClip["transform"],
         });
-      } else ops.push(update(piece.id, place(clip, piece.moves, source, frame)));
+      } else ops.push(update(piece.id, place(clip, piece.moves, source, frame, scaleFor("cover"))));
     }
   }
   if (beside.length) {
@@ -233,9 +241,8 @@ function still(at: { x: number; y: number; zoom: number }) {
 }
 
 /** Where the clip has to sit so that each view is what the frame shows. */
-function place(clip: PictureClip, moves: Move[], source: Size, frame: Size) {
+function place(clip: PictureClip, moves: Move[], source: Size, frame: Size, scale: number) {
   const window = windowSize(source, frame);
-  const [across, down] = [clip.transform.flipX ? -1 : 1, clip.transform.flipY ? -1 : 1];
   const spots = moves.map((move) => ({
     atMs: Math.max(
       0,
@@ -243,12 +250,12 @@ function place(clip: PictureClip, moves: Move[], source: Size, frame: Size) {
       Math.round(clip.offsetMs + toTimeline(clip, move.atMs) - clip.startMs - (move.jump ? 1 : 0)),
     ),
     ease: move.jump ? ("hold" as const) : ("linear" as const),
-    x: 0.5 + (across * (0.5 - move.x) * move.zoom) / window.w,
-    y: 0.5 + (down * (0.5 - move.y) * move.zoom) / window.h,
-    zoom: move.zoom,
+    x: 0.5 + ((0.5 - move.x) * move.zoom) / window.w,
+    y: 0.5 + ((0.5 - move.y) * move.zoom) / window.h,
+    zoom: move.zoom * scale,
   }));
-  const first = spots[0] ?? { x: 0.5, y: 0.5, zoom: 1 };
-  const whole = spots.some((spot) => spot.zoom < 0.99);
+  const first = spots[0] ?? { x: 0.5, y: 0.5, zoom: scale };
+  const whole = moves.some((move) => move.zoom < 0.99);
   const placed = { ...still(first), fit: "cover", backdrop: whole ? "blur" : "none" };
   if (spots.length < 2) return placed;
   const keyframes = (key: "x" | "y" | "zoom") =>
@@ -311,6 +318,32 @@ function inside(look: Look, crop: PictureClip["transform"]["crop"]): Look {
       ...s,
       faces: s.faces.map(move).filter(visible),
       things: s.things.map(move).filter(visible),
+    })),
+  };
+}
+
+/** How often a clip is turned by 90 degrees to the right: 0 to 3. Smaller angles do not count. */
+const quarterTurns = ({ transform }: PictureClip) =>
+  ((Math.round(transform.rotation / 90) % 4) + 4) % 4;
+
+/** What was seen, at the place where it is after the clip is mirrored and turned. */
+function asShown(look: Look, clip: PictureClip): Look {
+  const { flipX, flipY } = clip.transform;
+  const turns = quarterTurns(clip);
+  if (!flipX && !flipY && !turns) return look;
+  const move = <T extends { x: number; y: number; w: number; h: number }>(box: T): T => {
+    let { x, y, w, h } = box;
+    if (flipX) x = 1 - x;
+    if (flipY) y = 1 - y;
+    for (let i = 0; i < turns; i++) [x, y, w, h] = [1 - y, x, h, w];
+    return { ...box, x, y, w, h };
+  };
+  return {
+    cuts: look.cuts,
+    sights: look.sights.map((sight) => ({
+      ...sight,
+      faces: sight.faces.map(move),
+      things: sight.things.map(move),
     })),
   };
 }
