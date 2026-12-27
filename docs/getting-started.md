@@ -1,0 +1,58 @@
+# Getting started
+
+This page takes you from a fresh copy of Picassio to your first video on the timeline.
+
+## 1. Install
+
+You need:
+
+- [Node](https://nodejs.org) 24 or newer
+- [bun](https://bun.sh), to install packages
+- [FFmpeg](https://ffmpeg.org) 7 or newer (both `ffmpeg` and `ffprobe`)
+
+```sh
+bun install
+```
+
+On Linux, `scripts/install-ffmpeg` installs the FFmpeg version we test with. On macOS and Windows,
+install FFmpeg yourself. If it is not on your `PATH`, set `FFMPEG_PATH` and `FFPROBE_PATH` in a file
+named `.env.local`.
+
+## 2. Start
+
+```sh
+npm run dev
+```
+
+Open http://localhost:5173. No database, cloud account, or key is needed. Your work is kept in
+`apps/server/data`.
+
+## 3. Make your account
+
+Choose **New here?**, then enter your email and a password of 10 characters or more. The account
+lives on your own computer. Picassio sends no email, so **there is no password reset yet**.
+
+## 4. Make a project
+
+Choose **New project**. A new project is a tall video (1080 × 1920), the shape of a phone screen.
+Click the name at the top to change it.
+
+## 5. Add your media
+
+In the **Library** on the right, choose **Upload**, or drop files onto the page, or paste them.
+Wait until the picture of each file appears.
+
+## 6. Build the video
+
+Drag a file from the Library to the timeline at the bottom, or double-click it. Press **Space** to
+play. Press **?** to see all keyboard shortcuts.
+
+Picassio saves every change by itself. The top bar says **Saved**. To go back one step, press
+**Ctrl+Z** (**⌘Z** on a Mac).
+
+## What is not in the app yet
+
+The editor cannot yet export a finished video file, and it has no chat and no screen for titles,
+captions, or keys. You can add [titles and captions](captions-and-text.md) with the API.
+
+Next: [editing on the timeline](timeline.md).

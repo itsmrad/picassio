@@ -1,0 +1,53 @@
+# API keys and spending limits
+
+An **API key** lets your own program work with your projects. It starts with `pcs_live_`.
+
+There is no screen for keys yet. Make them with the API while signed in. First
+[sign in from the command line](api.md#1-make-a-key), which saves `cookies.txt`.
+
+## Make a key
+
+```sh
+curl -s -b cookies.txt $PICASSIO/api/api-keys \
+  -H 'Origin: http://localhost:5173' -H 'Content-Type: application/json' \
+  -d '{"name":"My script","scopes":["read","edit","export"],"monthlyLimitUsd":5}'
+```
+
+`Origin` must be your server's `APP_URL`. The answer holds the key **once**. Copy it now; it cannot
+be shown again.
+
+| Field | Meaning |
+|---|---|
+| `scopes` | `read` look, `edit` change projects and upload, `generate` may spend money, `export` share videos |
+| `projectId` | Optional. The key works in this project only |
+| `expiresAt` | Optional. Such as `2027-06-01T00:00:00Z` |
+| `monthlyLimitUsd` | Optional. The most the key may spend in a calendar month (UTC) |
+
+A key can never see or make keys, manage webhooks, or change your account.
+
+## See and remove keys
+
+```sh
+curl -s -b cookies.txt $PICASSIO/api/api-keys | jq -c '.[] | {name, last4, scopes, monthlyLimitUsd, spentUsd}'
+curl -s -b cookies.txt -X DELETE $PICASSIO/api/api-keys/KEY_ID -H 'Origin: http://localhost:5173'
+```
+
+```
+{"name":"My script","last4":"3rxw","scopes":["read","edit","export"],"monthlyLimitUsd":5,"spentUsd":0}
+{"ok":true}
+```
+
+A removed key stops working at once.
+
+## Spending limits
+
+Every paid AI call first sets money aside, and is refused if it could pass a limit:
+
+- the key's `monthlyLimitUsd`,
+- the budget of a run (a video made in steps),
+- `PLATFORM_LIMIT_USD` (5 by default): the most the server's own provider key may ever spend.
+
+If a call is cut off and nobody knows whether it was charged, Picassio counts it in full.
+
+**The app and the API cannot start paid AI work yet**, so today nothing you do on these pages costs
+money. You cannot yet add your own provider key.
