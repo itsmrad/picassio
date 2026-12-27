@@ -1,4 +1,4 @@
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApp } from "../src/app.ts";
@@ -69,6 +69,7 @@ export async function testServer(settings: Record<string, string> = {}) {
     close: async () => {
       await services.jobs.stop();
       await services.database.close();
+      rmSync(config.DATA_DIR, { recursive: true, force: true });
     },
   };
 }
