@@ -1,5 +1,5 @@
 import { Slider as Radix } from "radix-ui";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { cx } from "./cx.ts";
 
 interface Props {
@@ -9,8 +9,8 @@ interface Props {
   step?: number;
   /** Once, when the person lets go or presses a key. Save here. */
   onChange(value: number): void;
-  /** Every step of a drag. Show it, do not save it. */
-  onDrag?(value: number): void;
+  /** Every step of a drag; null when it ends, before `onChange`. Show it, do not save it. */
+  onDrag?(value: number | null): void;
   label: string;
   /** What a screen reader says, such as "80 percent". */
   valueText?: string;
@@ -21,6 +21,14 @@ interface Props {
 export function Slider(props: Props) {
   const { value, min = 0, max = 100, step = 1, onChange, onDrag, label, disabled } = props;
   const [dragged, setDragged] = useState<number | null>(null);
+  const dragging = useRef(false);
+  // Not left to `onValueCommit`, which stays silent when the drag ends where it began.
+  const endDrag = () => {
+    if (!dragging.current) return;
+    dragging.current = false;
+    setDragged(null);
+    onDrag?.(null);
+  };
   return (
     <Radix.Root
       value={[dragged ?? value]}
@@ -28,14 +36,18 @@ export function Slider(props: Props) {
       max={max}
       step={step}
       disabled={disabled}
+      onPointerDown={() => {
+        dragging.current = !disabled;
+      }}
       onValueChange={([next]) => {
+        // A key press is not a drag: `onValueCommit` has already had its value.
+        if (!dragging.current) return;
         setDragged(next!);
         onDrag?.(next!);
       }}
-      onValueCommit={([next]) => {
-        setDragged(null);
-        onChange(next!);
-      }}
+      onPointerUp={endDrag}
+      onPointerCancel={endDrag}
+      onValueCommit={([next]) => onChange(next!)}
       className={cx(
         "relative flex h-6 w-full touch-none select-none items-center data-disabled:opacity-45",
         props.className,

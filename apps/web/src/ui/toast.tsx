@@ -45,7 +45,7 @@ export function Toasts() {
           onOpenChange={(open) => !open && close(message.id)}
           type={message.kind === "error" ? "foreground" : "background"}
           duration={message.action || message.kind === "error" ? 10_000 : 4000}
-          className={cx(floating, "flex min-h-9 items-center gap-2 py-1 pr-1 pl-3")}
+          className={cx(floating, "bg-bg-2 flex min-h-9 items-center gap-2 py-1 pr-1 pl-3")}
         >
           <Radix.Description
             className={cx("flex-1 py-1", message.kind === "error" && "text-danger")}
@@ -56,7 +56,7 @@ export function Toasts() {
             <Radix.Action
               altText={message.action.label}
               onClick={message.action.run}
-              className="h-7 rounded-control px-2 font-semibold hover:bg-bg-3"
+              className="h-7 rounded-control px-2 font-semibold hover:bg-bg-3 max-md:h-11"
             >
               {message.action.label}
             </Radix.Action>

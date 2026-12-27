@@ -1,0 +1,111 @@
+import { expect, type Page, test } from "@playwright/test";
+import { addTitle, newProject, PASSWORD, savedTitles, signUp } from "./helpers.ts";
+
+const cutOff = (page: Page) => page.route("**/api/**", (route) => route.abort());
+const reconnect = (page: Page) => page.unroute("**/api/**");
+/** Coming back to the tab makes the page ask whether the session is still good. */
+const returnToTab = async (page: Page) => {
+  const asked = page.waitForEvent("requestfinished", isSession).catch(() => null);
+  const failed = page.waitForEvent("requestfailed", isSession).catch(() => null);
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await Promise.race([asked, failed]);
+};
+const isSession = (request: { url(): string }) => request.url().includes("get-session");
+const warning = "Your last changes are not saved yet";
+
+test("edits made without a connection survive a return to the tab, and are saved", async ({
+  page,
+}) => {
+  await signUp(page);
+  await newProject(page);
+  await cutOff(page);
+  await addTitle(page, "Kept");
+  await expect(page.getByText("Not saved. No connection")).toBeVisible();
+  await returnToTab(page);
+  await expect(page.getByLabel("Project name")).toBeVisible();
+  await expect(page.getByText("Can't reach the server", { exact: true })).toBeHidden();
+  await reconnect(page);
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible({ timeout: 15_000 });
+  expect(await savedTitles(page)).toEqual(["Kept"]);
+});
+
+test("the browser's Back button warns before it drops edits", async ({ page }) => {
+  await signUp(page);
+  await newProject(page);
+  await cutOff(page);
+  await addTitle(page, "Kept");
+  await expect(page.getByText("Not saved. No connection")).toBeVisible();
+  const url = page.url();
+  await page.evaluate(() => history.back());
+  await expect(page.getByText(warning).first()).toBeVisible();
+  expect(page.url()).toBe(url);
+  await expect(page.getByLabel("Project name")).toBeVisible();
+  await page.getByRole("button", { name: "Leave" }).click();
+  await expect(page.getByRole("heading", { name: "Projects" })).toBeVisible();
+});
+
+test("a session that ends asks to sign in again, and keeps the edits", async ({ page }) => {
+  await signUp(page);
+  await newProject(page);
+  await page.context().clearCookies();
+  await addTitle(page, "Kept");
+  const dialog = page.getByRole("dialog", { name: "Sign in again" });
+  await dialog.getByLabel("Password").fill(PASSWORD);
+  await dialog.getByRole("button", { name: "Sign in" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible({ timeout: 15_000 });
+  expect(await savedTitles(page)).toEqual(["Kept"]);
+});
+
+test("the next account in the same tab does not see the last one's projects", async ({ page }) => {
+  await signUp(page);
+  await newProject(page);
+  await page.getByRole("button", { name: "All projects" }).click();
+  await expect(page.getByRole("link", { name: "Untitled project" })).toBeVisible();
+  await page.context().clearCookies();
+  await returnToTab(page);
+  await page.getByRole("button", { name: "Create an account" }).click();
+  await page.route("**/api/projects", (route) => route.abort());
+  await page.getByLabel("Email").fill(`e2e-${crypto.randomUUID()}@example.com`);
+  await page.getByLabel("Password").fill(PASSWORD);
+  await page.getByRole("button", { name: "Create account" }).click();
+  await expect(page.getByText("Your projects did not load")).toBeVisible();
+  await expect(page.getByText("Untitled project")).toBeHidden();
+  await page.unroute("**/api/projects");
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByText("No projects yet")).toBeVisible();
+});
+
+test("signing in says what went wrong, and keeps what was typed", async ({ page }) => {
+  await page.goto("/");
+  await page.getByLabel("Email").fill("someone@example.com");
+  await page.getByLabel("Password").fill("x".repeat(129));
+  await returnToTab(page);
+  await expect(page.getByLabel("Email")).toHaveValue("someone@example.com");
+  const button = page.getByRole("button", { name: "Sign in" });
+  await button.click();
+  await expect(page.getByText("Use at most 128 characters.")).toBeVisible();
+  await page.getByLabel("Password").fill(PASSWORD);
+  await page.route("**/sign-in/email", (route) => route.abort());
+  await button.click();
+  await expect(page.getByText("Can't reach the server. Check your connection")).toBeVisible();
+  await expect(button).toBeEnabled();
+});
+
+test("a new project is in the list after the browser's Back button", async ({ page }) => {
+  await signUp(page);
+  await expect(page.getByText("No projects yet")).toBeVisible();
+  await newProject(page);
+  await page.goBack();
+  await expect(page.getByRole("link", { name: "Untitled project" })).toBeVisible();
+});
+
+test("an editor that did not load opens on the second try", async ({ page }) => {
+  await signUp(page);
+  await page.route("**/assets/editor-*.js", (route) => route.abort());
+  await page.getByRole("button", { name: "New project" }).click();
+  await expect(page.getByText("This part did not load")).toBeVisible();
+  await page.unroute("**/assets/editor-*.js");
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByLabel("Project name")).toHaveValue("Untitled project");
+});

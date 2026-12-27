@@ -1,15 +1,36 @@
 import { type FormEvent, useState } from "react";
 import { auth } from "../lib/api.ts";
 import { Button } from "../ui/button.tsx";
+import { Dialog } from "../ui/dialog.tsx";
 import { Field } from "../ui/field.tsx";
 import { Input } from "../ui/input.tsx";
 
 const MIN_PASSWORD = 10;
+const MAX_PASSWORD = 128;
 
 /** Shown at any address while signed out, so that signing in continues where the link led. */
-export function SignInPage() {
+export const SignInPage = () => (
+  <main className="grid h-full place-items-center overflow-y-auto bg-bg-1 p-4">
+    <SignInForm />
+  </main>
+);
+
+/** Over an editor whose session ended while it held unsaved edits. */
+export const SignInAgain = ({ email }: { email: string }) => (
+  <Dialog
+    open
+    width={352}
+    title="Sign in again"
+    description="You were signed out. Your last changes are still here, and are saved once you sign in."
+  >
+    <SignInForm again={email} />
+  </Dialog>
+);
+
+/** `again`: the email of the account that must come back. */
+function SignInForm({ again }: { again?: string }) {
   const [isNew, setNew] = useState(false);
-  const [email, setEmail] = useState("");
+  const [email, setEmail] = useState(again ?? "");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ field: "email" | "password"; text: string } | null>(null);
@@ -22,54 +43,64 @@ export function SignInPage() {
     if (isNew && password.length < MIN_PASSWORD) {
       return setError({ field: "password", text: `Use at least ${MIN_PASSWORD} characters.` });
     }
+    if (password.length > MAX_PASSWORD) {
+      return setError({ field: "password", text: `Use at most ${MAX_PASSWORD} characters.` });
+    }
     setBusy(true);
     setError(null);
-    const { error: refused } = isNew
-      ? await auth.signUp.email({ email, password, name: email.split("@")[0]! })
-      : await auth.signIn.email({ email, password });
+    try {
+      const { error: refused } = isNew
+        ? await auth.signUp.email({ email, password, name: email.split("@")[0]! })
+        : await auth.signIn.email({ email, password });
+      if (refused) setError(explain(refused));
+    } catch {
+      setError(explain({ status: 0 }));
+    }
     setBusy(false);
-    if (refused) setError(explain(refused));
   };
 
   return (
-    <main className="grid h-full place-items-center overflow-y-auto bg-bg-1 p-4">
-      <form onSubmit={submit} noValidate className="grid w-full max-w-80 gap-4">
+    <form onSubmit={submit} noValidate className="grid w-full max-w-80 gap-4">
+      {!again && (
         <h1 className="mb-2 font-semibold text-xl">
           {isNew ? "Create your account" : "Sign in to Picassio"}
         </h1>
-        <Field label="Email" error={error?.field === "email" ? error.text : null}>
-          <Input
-            size="lg"
-            type="email"
-            name="email"
-            autoComplete="email"
-            autoFocus
-            value={email}
-            onChange={(event) => setEmail(event.target.value)}
-          />
-        </Field>
-        <Field
-          label="Password"
-          hint={isNew ? `At least ${MIN_PASSWORD} characters.` : undefined}
-          error={error?.field === "password" ? error.text : null}
-        >
-          <Input
-            size="lg"
-            type="password"
-            name="password"
-            autoComplete={isNew ? "new-password" : "current-password"}
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-          />
-        </Field>
-        <Button type="submit" look="primary" size="lg" busy={busy}>
-          {isNew ? "Create account" : "Sign in"}
-        </Button>
+      )}
+      <Field label="Email" error={error?.field === "email" ? error.text : null}>
+        <Input
+          size="lg"
+          type="email"
+          name="email"
+          autoComplete="email"
+          autoFocus={!again}
+          value={email}
+          onChange={(event) => setEmail(event.target.value)}
+        />
+      </Field>
+      <Field
+        label="Password"
+        hint={isNew ? `At least ${MIN_PASSWORD} characters.` : undefined}
+        error={error?.field === "password" ? error.text : null}
+      >
+        <Input
+          size="lg"
+          type="password"
+          name="password"
+          autoComplete={isNew ? "new-password" : "current-password"}
+          autoFocus={!!again}
+          value={password}
+          onChange={(event) => setPassword(event.target.value)}
+        />
+      </Field>
+      <Button type="submit" look="primary" size="lg" busy={busy}>
+        {isNew ? "Create account" : "Sign in"}
+      </Button>
+      {!again && (
         <p className="text-text-2">
           {isNew ? "Already have an account?" : "New here?"}{" "}
           <button
             type="button"
-            className="font-medium text-text-1 underline underline-offset-3"
+            className="font-medium text-text-1 underline underline-offset-3 max-md:py-3"
             onClick={() => {
               setNew(!isNew);
               setError(null);
@@ -78,12 +109,13 @@ export function SignInPage() {
             {isNew ? "Sign in" : "Create an account"}
           </button>
         </p>
-      </form>
-    </main>
+      )}
+    </form>
   );
 }
 
-function explain({ code, status }: { code?: string; status: number }) {
+/** What to tell someone whose sign-in was refused. Status 0: no answer came. */
+export function explain({ code, status }: { code?: string; status: number }) {
   if (code === "USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL" || code === "USER_ALREADY_EXISTS") {
     return { field: "email", text: "This email already has an account. Sign in instead." } as const;
   }
@@ -93,8 +125,8 @@ function explain({ code, status }: { code?: string; status: number }) {
   if (status === 429) {
     return { field: "password", text: "Too many tries. Wait a minute, then try again." } as const;
   }
-  return {
-    field: "password",
-    text: "That did not work. Check your connection and try again.",
-  } as const;
+  const text = status
+    ? "Something went wrong on our side. Try again in a moment."
+    : "Can't reach the server. Check your connection, then try again.";
+  return { field: "password", text } as const;
 }

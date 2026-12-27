@@ -26,7 +26,8 @@ export interface Remote {
   changes(after: number): Promise<Change[]>;
 }
 
-export type SyncStatus = "saved" | "saving" | "offline";
+/** "offline" and "signed-out" mean that edits wait here, and are lost if the page closes. */
+export type SyncStatus = "saved" | "saving" | "offline" | "signed-out";
 interface Handlers {
   onDoc(doc: ProjectDoc, revision: number): void;
   onStatus(status: SyncStatus): void;
@@ -139,7 +140,7 @@ export class ProjectSync {
     return next;
   }
 
-  /** Waits out a lost connection or a restarting server. Other errors are final. */
+  /** Waits out a lost connection, a restarting server, or an ended session. Other errors are final. */
   private async retrying<T>(request: () => Promise<T>): Promise<T> {
     for (let wait = 500; ; wait = Math.min(wait * 2, 10_000)) {
       try {
@@ -147,9 +148,10 @@ export class ProjectSync {
         return result;
       } catch (error) {
         const status = (error as { status?: number }).status;
-        const temporary = status === 0 || status === 429 || (status ?? 0) >= 500;
+        const signedOut = status === 401;
+        const temporary = signedOut || status === 0 || status === 429 || (status ?? 0) >= 500;
         if (!temporary || this.closed) throw error;
-        this.handlers.onStatus("offline");
+        if (this.waiting.length) this.handlers.onStatus(signedOut ? "signed-out" : "offline");
         await new Promise((resolve) => setTimeout(resolve, wait));
       }
     }
