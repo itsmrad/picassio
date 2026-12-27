@@ -271,6 +271,16 @@ test("a shared video is public until its owner stops sharing it", async () => {
   expect((await server.anonymous("GET", `${path}/video`)).body).toBe("0123456789");
 
   expect(page.body).toContain("<video");
+  const allowed = (answer: { headers: Headers }) => answer.headers.get("content-security-policy")!;
+  expect(allowed(page)).toContain("script-src 'self';");
+  // The video itself comes from the store, by a redirect that the page must allow.
+  vi.spyOn(storage, "signedUrl").mockResolvedValue("https://store.example/uploads/s?sig=1");
+  expect(allowed(await server.anonymous("GET", path))).toMatch(
+    /media-src [^;]* https:\/\/store\.example;/,
+  );
+  vi.restoreAllMocks();
+  expect(allowed(await server.anonymous("GET", "/docs/api"))).toContain("script-src 'self'");
+  expect(allowed(await ana("GET", `/api/assets/${id}/files/original`))).toContain("sandbox");
   await assets.update(id, { mime: "image/gif" });
   const animation = (await server.anonymous("GET", path)).body;
   expect(animation).toMatch(new RegExp(`<img src="[^"]*${path}/video"`));

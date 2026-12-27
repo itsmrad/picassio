@@ -2,6 +2,7 @@ import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import type { Logger } from "pino";
 import { CLIENT_ADDRESS } from "./access/address.ts";
+import { slowGuessing } from "./access/guessing.ts";
 import type { Db } from "./db/client.ts";
 import * as schema from "./db/schema.ts";
 import type { Config } from "./env.ts";
@@ -20,6 +21,7 @@ export function createAuth(db: Db, config: Config, log: Logger) {
     // No cookie cache: it would keep a session that was signed out working for minutes.
     session: { expiresIn: 30 * 24 * 3600 },
     rateLimit: { enabled: config.NODE_ENV === "production", window: 60, max: 100 },
+    plugins: [slowGuessing()],
     // app.ts sets this header itself, so a caller cannot choose their own address.
     advanced: { ipAddress: { ipAddressHeaders: [CLIENT_ADDRESS] } },
     telemetry: { enabled: false },

@@ -5,10 +5,10 @@ import {
   type APIRequestContext,
   type APIResponse,
   type BrowserContextOptions,
-  test as base,
   expect,
   type Page,
 } from "@playwright/test";
+import { test as base } from "./base.ts";
 import { PASSWORD } from "./helpers.ts";
 import { makeImage, makeSound, makeVideo } from "./media.ts";
 

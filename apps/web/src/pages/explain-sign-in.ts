@@ -6,6 +6,11 @@ export function explain({ code, status }: { code?: string; status: number }) {
   if (code === "INVALID_EMAIL_OR_PASSWORD") {
     return { field: "password", text: "Email or password is wrong." } as const;
   }
+  if (code === "TOO_MANY_GUESSES") {
+    const text =
+      "Too many tries for this account. Wait 15 minutes, or use a browser you have signed in with before.";
+    return { field: "password", text } as const;
+  }
   if (status === 429) {
     return { field: "password", text: "Too many tries. Wait a minute, then try again." } as const;
   }

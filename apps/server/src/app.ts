@@ -1,7 +1,9 @@
+import { existsSync, readFileSync } from "node:fs";
 import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { compress } from "hono/compress";
 import { csrf } from "hono/csrf";
+import { createMiddleware } from "hono/factory";
 import { HTTPException } from "hono/http-exception";
 import { requestId } from "hono/request-id";
 import { secureHeaders } from "hono/secure-headers";
@@ -13,6 +15,7 @@ import { TURN_JOB } from "./agent/chats.ts";
 import { MAX_PART_BYTES } from "./assets/service.ts";
 import { AppError, notFound } from "./errors.ts";
 import { createHealth } from "./health.ts";
+import { inlineScripts, pagePolicy } from "./page-policy.ts";
 import { referencePage } from "./reference/page.ts";
 import { describeApi } from "./reference/spec.ts";
 import { apiKeyRoutes } from "./routes/api-keys.ts";
@@ -59,6 +62,17 @@ export function createApp(services: Services) {
   const app = new Hono<AppEnv>({ getPath });
   app.use(requestId());
   app.use(secureHeaders());
+  const web = new URL("../../web/dist/index.html", import.meta.url);
+  const policy = pagePolicy({
+    inline: existsSync(web) ? inlineScripts(readFileSync(web, "utf8")) : [],
+  });
+  app.use(async (c, next) => {
+    await next();
+    const page = c.res.headers.get("content-type")?.startsWith("text/html");
+    if (page && !c.res.headers.has("content-security-policy")) {
+      c.header("content-security-policy", policy);
+    }
+  });
   // Only JSON: media is compressed already, and an event must not wait for the next one.
   app.use(compress({ contentTypeFilter: (type) => type.startsWith("application/json") }));
   app.use(async (c, next) => {
@@ -135,7 +149,16 @@ export function createApp(services: Services) {
     return [type.startsWith("export") ? "export" : "generate"];
   };
 
-  const fromOurPages = csrf({ origin: new URL(config.APP_URL).origin });
+  const ourOrigin = new URL(config.APP_URL).origin;
+  /** This one looks only at requests that a page can send without being asked first, such as forms. */
+  const noForeignForm = csrf({ origin: ourOrigin });
+  const fromOurPages = createMiddleware<AppEnv>((c, next) => {
+    const origin = c.req.header("origin");
+    if (origin && origin !== ourOrigin && !["GET", "HEAD"].includes(c.req.method)) {
+      throw new AppError(403, "foreign_page", "This request came from another website.");
+    }
+    return noForeignForm(c, next);
+  });
   const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"];
   const noRoute = (c: Context) => {
     const allowed = METHODS.filter((method) =>

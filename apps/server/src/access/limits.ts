@@ -16,19 +16,25 @@ export class Limits {
   private sweepAt = 0;
 
   /** Counts one request. Returns the seconds to wait, or 0 if it may go on. */
-  take(name: string, perMinute: number): number {
+  take(name: string, most: number, windowMs = 60_000): number {
     const now = Date.now();
     if (now >= this.sweepAt) {
       for (const [old, { endsAt }] of this.counts) if (endsAt <= now) this.counts.delete(old);
       this.sweepAt = now + 60_000;
     }
-    let minute = this.counts.get(name);
-    if (!minute || minute.endsAt <= now) {
-      minute = { count: 0, endsAt: now + 60_000 };
-      this.counts.set(name, minute);
+    let window = this.counts.get(name);
+    if (!window || window.endsAt <= now) {
+      window = { count: 0, endsAt: now + windowMs };
+      this.counts.set(name, window);
     }
-    minute.count++;
-    return minute.count > perMinute ? Math.ceil((minute.endsAt - now) / 1000) : 0;
+    window.count++;
+    return window.count > most ? Math.ceil((window.endsAt - now) / 1000) : 0;
+  }
+
+  /** Takes back one that turned out not to count. */
+  giveBack(name: string) {
+    const window = this.counts.get(name);
+    if (window) window.count--;
   }
 }
 

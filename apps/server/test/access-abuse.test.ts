@@ -262,3 +262,109 @@ test("a made-up forwarded address does not dodge the sign-in limit", async () =>
   // Behind a proxy we were told about, those are eight different people.
   expect(await tries({ TRUSTED_PROXY: "127.0.0.0/8" })).toBe(0);
 }, 60_000);
+
+/** A browser with its own cookies. Tests have no address limit, so each request may be a new address. */
+function browser(app: Server["app"] = server.app) {
+  const cookies = new Map<string, string>();
+  const post = async (path: string, body: object) => {
+    const response = await app.request(`/api/auth/${path}`, {
+      method: "POST",
+      headers: {
+        ...{ "content-type": "application/json", origin: "http://localhost:5173" },
+        cookie: [...cookies].map(([name, value]) => `${name}=${value}`).join("; "),
+      },
+      body: JSON.stringify(body),
+    });
+    for (const line of response.headers.getSetCookie()) {
+      const [, name, value] = /^([^=]+)=([^;]*)/.exec(line)!;
+      cookies.set(name!, value!);
+    }
+    const wait = response.headers.get("retry-after");
+    return { status: response.status, text: await response.text(), wait };
+  };
+  return { post, cookies };
+}
+const password = "correct horse battery";
+
+test("guessing one account's password is slowed from everywhere, but not for its owner", async () => {
+  const email = `guessed-${crypto.randomUUID()}@example.com`;
+  const owner = browser();
+  await owner.post("sign-up/email", { name: "O", email, password });
+  await owner.post("sign-out", {});
+  expect([...owner.cookies.keys()].join()).not.toContain("guessed");
+
+  const guess = (address: string, i: number) =>
+    browser().post("sign-in/email", { email: address, password: `wrong password ${i}` });
+  // All at once, so that none can slip past the count.
+  const statuses = async (address: string) => {
+    const answers = await Promise.all(Array.from({ length: 14 }, (_, i) => guess(address, i)));
+    return answers.map(({ status }) => status).sort();
+  };
+  const slowed = [...Array(10).fill(401), ...Array(4).fill(429)];
+  expect(await statuses(email)).toEqual(slowed);
+  const missing = `nobody-${crypto.randomUUID()}@example.com`;
+  expect(await statuses(missing), "an account that does not exist").toEqual(slowed);
+
+  const [real, unreal] = [await guess(email.toUpperCase(), 0), await guess(missing, 0)];
+  expect([real.status, real.text]).toEqual([429, unreal.text]);
+  expect(Number(real.wait)).toBeGreaterThan(800);
+  expect(Number(real.wait)).toBeLessThanOrEqual(900);
+
+  // Even the right password waits in a new browser, or the answer would confirm a guess.
+  expect((await browser().post("sign-in/email", { email, password })).status).toBe(429);
+  expect((await owner.post("sign-in/email", { email, password })).status).toBe(200);
+
+  // Someone else's cookie, or a made-up one, opens nothing.
+  const other = browser();
+  await other.post("sign-up/email", { name: "X", email: `x-${email}`, password });
+  const known = [...owner.cookies.keys()].find((name) => name.includes("known"))!;
+  other.cookies.set(known, [...other.cookies].find(([name]) => name.includes("known"))![1]);
+  expect((await other.post("sign-in/email", { email, password })).status).toBe(429);
+
+  vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 15 * 60_000 });
+  try {
+    expect((await browser().post("sign-in/email", { email, password })).status).toBe(200);
+  } finally {
+    vi.useRealTimers();
+  }
+}, 60_000);
+
+test("a browser that is known can guess no more often, and signing in is not counted", async () => {
+  const email = `known-${crypto.randomUUID()}@example.com`;
+  const owner = browser();
+  await owner.post("sign-up/email", { name: "O", email, password });
+  const enter = async (word: string) =>
+    (await owner.post("sign-in/email", { email, password: word })).status;
+  for (let i = 0; i < 12; i++) expect(await enter(password)).toBe(200);
+  for (let i = 0; i < 10; i++) expect(await enter("wrong password")).toBe(401);
+  expect(await enter("wrong password")).toBe(429);
+}, 60_000);
+
+test("the cookies of a session do nothing after signing out", async () => {
+  const person = browser();
+  const email = `out-${crypto.randomUUID()}@example.com`;
+  await person.post("sign-up/email", { name: "O", email, password });
+  const cookie = [...person.cookies].map(([name, value]) => `${name}=${value}`).join("; ");
+  const ask = async (method: string, path: string, body?: object) => {
+    const headers = { cookie, origin: "http://localhost:5173", "content-type": "application/json" };
+    const init = { method, headers, ...(body && { body: JSON.stringify(body) }) };
+    return (await server.app.request(path, init)).status;
+  };
+  expect(await ask("GET", "/api/projects")).toBe(200);
+  const { listeners } = server.services.events as unknown as { listeners: Map<unknown, unknown> };
+  const before = listeners.size;
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  try {
+    const stream = await server.app.request("/api/events", { headers: { cookie } });
+    const text = stream.text();
+    await vi.waitUntil(() => listeners.size > before);
+    expect((await person.post("sign-out", {})).status).toBe(200);
+    expect(await ask("GET", "/api/projects")).toBe(401);
+    expect(await ask("POST", "/api/api-keys", { name: "k", scopes: ["read"] })).toBe(401);
+    await vi.advanceTimersByTimeAsync(31_000);
+    await text;
+    expect(listeners.size).toBe(before);
+  } finally {
+    vi.useRealTimers();
+  }
+});
