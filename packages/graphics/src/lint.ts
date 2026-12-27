@@ -48,6 +48,8 @@ const overlap = (a: Box, b: Box) =>
   Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) *
   Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
 
+/** A figure on a chart is taken in at a glance, and may be counting up. */
+const isFigure = (text: string) => /^[^\p{L}\d]{0,4}\d[\d.,]*\s?\S{0,8}$/u.test(text);
 const countWords = (text: string) => text.split(/\s+/).filter(Boolean).length;
 const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 
@@ -76,7 +78,7 @@ export function judge(
     for (const r of visible) {
       const path = pathOf(content, r.text);
       const name = path ?? `content: "${r.text}"`;
-      if (!r.prop && r.role !== "caption" && !/^\d{1,2}$/.test(r.text) && !seen.has(r.text))
+      if (!r.prop && r.role !== "caption" && !isFigure(r.text) && !seen.has(r.text))
         seen.set(r.text, atMs - between / 2);
       if (r.size < r.minSize * 0.985 && !r.prop) {
         const fits = Math.max(1, Math.floor(r.text.length * (r.size / r.minSize) ** 1.6));
@@ -122,7 +124,9 @@ export function judge(
           );
       }
     });
-    const words = visible.filter((r) => !r.prop).reduce((sum, r) => sum + countWords(r.text), 0);
+    const words = visible
+      .filter((r) => !r.prop && !isFigure(r.text))
+      .reduce((sum, r) => sum + countWords(r.text), 0);
     const limit = frame.width > frame.height ? 46 : 38;
     if (words > limit)
       report(
