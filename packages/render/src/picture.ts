@@ -17,8 +17,8 @@ export type Box = {
   height: number;
   /** Corner radius as a fraction of the shorter side. */
   radius: number;
-  /** False when the picture may have see-through parts. */
-  opaque: boolean;
+  /** False when the picture may have see-through parts, or leaves part of the canvas free. */
+  fillsCanvas: boolean;
 };
 
 /** Draws a picture with its colour adjustments. `scale` is device pixels per project pixel. */
@@ -78,7 +78,7 @@ export function drawPicture(
           fill(layer, "multiply", tint, width, height);
         }
       };
-      if (box.opaque && box.radius === 0) {
+      if (box.fillsCanvas) {
         blend();
       } else if (temperature || (tones && !filters)) {
         borrowCanvas(ctx, ctx.canvas, (shape, shapeCanvas) => {

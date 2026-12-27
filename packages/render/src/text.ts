@@ -1,6 +1,6 @@
 import type { ClipOf, TextAnimation, TextStyle } from "@picassio/core";
 import { clamp01, ease } from "./animate.ts";
-import { type Ctx, newCanvas } from "./layers.ts";
+import { type Ctx, newCanvas, onLayer, stamp } from "./layers.ts";
 import { type Layout, layoutText, type PlacedWord } from "./layout.ts";
 import { characters } from "./lines.ts";
 import { textCache } from "./text-cache.ts";
@@ -31,14 +31,9 @@ export function drawBlock(
   lookOf: (index: number) => WordLook = () => ({}),
 ) {
   const { size } = layout;
+  if (layout.width === 0) return;
   ctx.save();
-  ctx.font = layout.font;
-  ctx.letterSpacing = layout.letterSpacing;
-  ctx.textRendering = "geometricPrecision";
-  ctx.textAlign = "left";
-  ctx.textBaseline = "alphabetic";
-  ctx.direction = layout.rtl ? "rtl" : "ltr";
-  ctx.lineJoin = "round";
+  setFont(ctx, layout);
 
   if (style.background) {
     const padding = style.background.padding * size;
@@ -54,15 +49,51 @@ export function drawBlock(
     ctx.fill();
   }
 
-  const looks = layout.words.map((_, i) => lookOf(i));
+  const words = layout.words
+    .map((word, i) => ({ word, look: lookOf(i) }))
+    .filter(({ look }) => look.alpha !== 0 && look.shown !== 0);
+  const solid = words.filter(({ look }) => (look.alpha ?? 1) === 1);
+  drawWords(ctx, solid, layout, style, scale);
+  for (const fading of words) {
+    if (solid.includes(fading)) continue;
+    drawFaded(ctx, fading.look.alpha!, (target) => {
+      target.save();
+      setFont(target, layout);
+      drawWords(target, [fading], layout, style, scale);
+      target.restore();
+    });
+  }
+  ctx.restore();
+}
+
+/** Draws at full strength on a layer first, so nothing shows through half-visible letters. */
+function drawFaded(ctx: Ctx, alpha: number, draw: (target: Ctx) => void) {
+  if (alpha >= 1) draw(ctx);
+  else onLayer(ctx, draw, (layer) => stamp(ctx, layer, alpha));
+}
+
+function setFont(ctx: Ctx, layout: Layout) {
+  ctx.font = layout.font;
+  ctx.letterSpacing = layout.letterSpacing;
+  ctx.textRendering = "geometricPrecision";
+  ctx.textAlign = "left";
+  ctx.textBaseline = "alphabetic";
+  ctx.direction = layout.rtl ? "rtl" : "ltr";
+  ctx.lineJoin = "round";
+}
+
+function drawWords(
+  ctx: Ctx,
+  words: Array<{ word: PlacedWord; look: WordLook }>,
+  layout: Layout,
+  style: TextStyle,
+  scale: number,
+) {
+  const { size } = layout;
   const each = (paint: (word: PlacedWord, look: WordLook) => void) => {
-    layout.words.forEach((word, i) => {
-      const look = looks[i]!;
-      const alpha = look.alpha ?? 1;
-      if (alpha <= 0 || look.shown === 0) return;
+    for (const { word, look } of words) {
       const wordScale = look.scale ?? 1;
       ctx.save();
-      ctx.globalAlpha *= alpha;
       const middle = word.top + layout.lineHeight / 2;
       ctx.translate(word.x + word.width / 2, middle + (look.rise ?? 0));
       ctx.scale(wordScale, wordScale);
@@ -71,7 +102,7 @@ export function drawBlock(
       ctx.translate(-word.x - word.width / 2, -middle);
       paint(word, look);
       ctx.restore();
-    });
+    }
   };
 
   // Whole passes, so one word's outline never covers its neighbour.
@@ -114,7 +145,6 @@ export function drawBlock(
       ctx.fillText(text, x, word.y);
     }
   });
-  ctx.restore();
 
   function startX(word: PlacedWord, look: WordLook) {
     if (look.shown === undefined || !layout.rtl) return word.x;
@@ -125,7 +155,9 @@ export function drawBlock(
 const shownText = (word: PlacedWord, look: WordLook) =>
   look.shown === undefined ? word.text : characters(word.text).slice(0, look.shown).join("");
 
-const shadows = textCache<OffscreenCanvas>(400);
+/** About 64 MB. */
+const SHADOW_PIXELS = 16_000_000;
+const shadows = textCache<OffscreenCanvas>(SHADOW_PIXELS, (canvas) => canvas.width * canvas.height);
 
 /** The shadow is blurred once per word and then reused, because blurring every frame is slow. */
 function drawShadow(
@@ -149,12 +181,7 @@ function drawShadow(
     const canvas = newCanvas(ctx, width * scale, height * scale);
     const c = canvas.getContext("2d")!;
     c.scale(scale, scale);
-    c.font = font;
-    c.letterSpacing = letterSpacing;
-    c.textRendering = "geometricPrecision";
-    c.textAlign = "left";
-    c.direction = layout.rtl ? "rtl" : "ltr";
-    c.lineJoin = "round";
+    setFont(c, layout);
     c.shadowColor = "rgba(0,0,0,0.6)";
     c.shadowBlur = size * 0.22 * scale;
     // Only the shadow lands on the canvas; the letters themselves are drawn off its left edge.
@@ -207,21 +234,13 @@ export function drawTextClip(
   }
   const { block } = now;
   if (block.alpha <= 0) return;
-  ctx.save();
-  ctx.translate(block.x * canvas.width, block.y * layout.size);
-  ctx.scale(block.scale, block.scale);
-  ctx.globalAlpha *= block.alpha;
-  drawBlock(ctx, layout, clip.style, scale, now.word);
-  ctx.restore();
-}
-
-/** True while a text is partly see-through as a whole, so its layers must be flattened first. */
-export function textIsFading(clip: ClipOf<"text">, localMs: number): boolean {
-  const totalMs = clip.offsetMs + clip.durationMs;
-  return (
-    (clip.animateIn !== "none" && localMs < ANIMATION_MS) ||
-    (clip.animateOut !== "none" && totalMs - localMs < ANIMATION_MS)
-  );
+  drawFaded(ctx, block.alpha, (target) => {
+    target.save();
+    target.translate(block.x * canvas.width, block.y * layout.size);
+    target.scale(block.scale, block.scale);
+    drawBlock(target, layout, clip.style, scale, now.word);
+    target.restore();
+  });
 }
 
 type Moment = {
