@@ -71,11 +71,11 @@ function drawing(shapes: Source[], names: Named, under: [string, Loop[]][] = [])
 const person = (file: string) =>
   shapesIn(readFileSync(`${folder}/${file}.js`, "utf8").replaceAll('"use strict"', ""));
 
-/** A silhouette in skin colour, with clothes on top. */
-function dressed(file: string, names: Named, extra?: [string, string]) {
+/** A silhouette in skin colour, with clothes on top. Where it has gaps, the skin is named instead. */
+function dressed(file: string, names: Named, extra?: [string, string], silhouette = "skin") {
   const shapes = person(file);
   const skin = shapes.filter((s) => s.fill === "backgroundColor").flatMap((s) => s.loops);
-  const under: [string, Loop[]][] = [["skin", skin]];
+  const under: [string, Loop[]][] = [[silhouette, skin]];
   if (extra) under.push([extra[0], loopsOf(extra[1])]);
   return drawing(shapes, names, under);
 }
@@ -88,6 +88,7 @@ const poses = {
     light: [23, 24],
   }),
   jacket: dressed("pose/standing/BlazerPantsWB", { top: [1, 2, 6, 7], light: [3], shoe: [17, 18] }),
+  rest: dressed("pose/standing/RestingWB", { top: [1, 2, 6], shoe: [12, 15] }),
   arms: dressed(
     "pose/standing/CrossedArmsWB",
     { top: [1, 6], shoe: [7], light: [8, 9] },
@@ -101,12 +102,18 @@ const poses = {
   }),
   point: dressed("pose/standing/PointingFingerWB", { top: [1], light: [5, 6, 7] }),
   walk: dressed("pose/standing/WalkingWB", { top: [3, 6], shoe: [8, 13], light: [9, 14] }),
-  wheelchair: dressed("pose/sitting/Wheelchair", {
-    top: [1, 2, 11],
-    cloth: [10, 12, 13],
-    shoe: [40, 43],
-    light: [7, 16, 18, 20, 23, 24, 25, 34, 37, 39, 44, 45, 46],
-  }),
+  wheelchair: dressed(
+    "pose/sitting/Wheelchair",
+    {
+      skin: [3, 6, 36, 41],
+      top: [1, 2, 11],
+      cloth: [10, 12, 13],
+      shoe: [40, 43],
+      light: [7, 16, 18, 20, 23, 25, 29, 34, 37, 39, 44, 45, 46],
+    },
+    ["skin", "M385 430L368 495L392 590L510 625L620 600L590 525L545 440Z"],
+    "edge",
+  ),
 };
 
 const at = (file: string, names: Named, x = 0, y = 0) => {

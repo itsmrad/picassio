@@ -1,8 +1,18 @@
 import { z } from "zod";
 import { backdrop } from "../art.ts";
-import { contrast, mix, readable } from "../color.ts";
+import { contrast, readable } from "../color.ts";
 import { clamp01, EASE, lerp } from "../ease.ts";
-import { CAST, faceAt, MOODS, type Mood, NAMES, person, talking } from "../people.ts";
+import {
+  CAST,
+  faceAt,
+  MOODS,
+  type Mood,
+  NAMES,
+  person,
+  talking,
+  talkingPose,
+  topOf,
+} from "../people.ts";
 import { distance, type Land, landOf, PLACES, prop, room, weather } from "../scenery.ts";
 import { circle, type Point, panel, trace } from "../shapes.ts";
 import type { Box, Stage } from "../stage.ts";
@@ -82,12 +92,14 @@ function draw(s: Stage, c: Content) {
   let lean = 0;
   for (let i = 0; i <= now; i++)
     lean = lerp(lean, target(i), EASE.inOut(clamp01((s.realMs - start(i)) / 900)));
+  const seated = c.people.some((one) => CAST[one.look].idle === "wheelchair");
+  const sway = w * (seated ? 0.02 : 0.05);
   const push = 1 + 0.05 * EASE.soft(clamp01(s.realMs / s.durationMs));
-  const near = (depth: number) => {
-    ctx.translate(w / 2 - lean * w * 0.05 * depth, h * 0.6);
-    ctx.scale(lerp(1, push, depth), lerp(1, push, depth));
-    ctx.translate(-w / 2, -h * 0.6);
-  };
+  /** Where the camera shows a point of the people. */
+  const seen = (at: Point, lean: number, push: number): Point => ({
+    x: w / 2 - lean * sway + (at.x - w / 2) * push,
+    y: h * 0.6 + (at.y - h * 0.6) * push,
+  });
 
   if (inside) room(s, land, w / 2 - lean * w * 0.025);
   else {
@@ -103,41 +115,55 @@ function draw(s: Stage, c: Content) {
   // Seen from the waist or the knees up, so that the faces are large.
   const size = Math.min(h * s.pick(1.42, 0.86, 1.02), w * s.pick(1, 1.3, 1.02));
   const feet = h + size * s.pick(0.42, 0.17, 0.45);
-  const tops = clothes(s, land);
-  const places = c.people.map((one, i) => ({
-    x: w * (sideOf(i) ? s.pick(0.79, 0.76, 0.77) : s.pick(two ? 0.21 : 0.25, 0.24, 0.23)),
-    // Someone who sits comes a little higher into view.
-    y: feet - (CAST[one.look].idle === "wheelchair" ? size * 0.08 : 0),
-    pose: CAST[one.look].idle,
-    flip: sideOf(i),
-  }));
+  // A wheelchair is wide, and has to fit beside the other one.
+  const seat = s.pick(1, 0.72, 0.88);
+  const places = c.people.map((one, i) => {
+    const pose = CAST[one.look].idle;
+    const sits = pose === "wheelchair";
+    const side = sits
+      ? s.pick(0.29, 0.345, 0.33)
+      : s.pick(two ? 0.21 : 0.25, two && seated ? 0.225 : 0.24, 0.23);
+    return {
+      x: w * (sideOf(i) ? 1 - side : side),
+      // Someone who sits is lower, but not by so much that the face leaves the others.
+      y: sits ? feet - size * 0.92 + size * seat * 0.836 : feet,
+      size: sits ? size * seat : size,
+      pose,
+      flip: sideOf(i),
+    };
+  });
   c.people.forEach((one, i) => {
     const right = sideOf(i);
-    const active = i === by && s.t >= start(now);
-    const since = s.realMs - start(now);
+    // The first bubble may come before its words are heard. Nobody talks until then.
+    const said = Math.max(start(now), s.moment(now, count + 1, 350));
+    const active = i === by && s.t >= said;
+    const since = s.realMs - said;
     const until = now < count - 1 ? start(now + 1) - 150 : s.durationMs;
-    const long = Math.min(until, start(now) + 700 + line.text.length * 62);
-    const voice = active && s.variant === "talk" ? talking(s, start(now) + 120, long) : undefined;
+    const voice =
+      active && s.variant === "talk" ? talking(s, said + 120, until, line.text) : undefined;
     const mine = c.lines.findLast((l, k) => k <= now && (l.by ?? 0) === i);
-    const mood: Mood = mine?.mood ?? (s.variant === "think" ? "doubtful" : "happy");
-    const { x, y, pose: idle } = places[i]!;
-    const hands = (now + i) % 2 ? "point" : "explain";
+    const calm = s.variant === "think" ? "doubtful" : GRAVE.has(line.mood) ? "sad" : "happy";
+    const mood: Mood = mine ? (mine.mood ?? calm) : calm;
+    const { x, y, size, pose: idle } = places[i]!;
     const speaking = active && s.variant === "talk" && since > 90;
-    const pose = idle !== "wheelchair" && speaking ? hands : idle;
+    const pose = speaking ? talkingPose(one.look, now + i) : idle;
     // A small hop hides the change of pose.
     const hop = active ? Math.sin(clamp01(since / 260) * Math.PI) * 0.012 * size : 0;
     const arrive = EASE.out(clamp01((s.realMs - i * 90) / 700));
     const out = (1 - arrive) * w * 0.3 * (right ? 1 : -1);
     ctx.save();
-    near(1);
+    const middle = seen({ x: 0, y: 0 }, lean, push);
+    ctx.translate(middle.x, middle.y);
+    ctx.scale(push, push);
     person(
       s,
       land,
       {
         name: one.look,
         pose,
+        from: idle,
         mood,
-        top: tops[i]!,
+        top: topOf(s, one.look),
         flip: right,
         talk: voice,
         lean: active ? 0.7 * EASE.soft(clamp01(since / 400)) : 0,
@@ -149,18 +175,21 @@ function draw(s: Stage, c: Content) {
     ctx.restore();
   });
   if (!inside) weather(s, land, 0);
-  const faces = places.map((at) => faceAt(at, at.x, at.y, size));
-  bubble(s, c, land, now, start(now), { faces, size });
+  // A bubble gets its place where the camera comes to rest, and only its tail follows the face.
+  const facesFrom = (lean: number, push: number) =>
+    places.map((at) => {
+      const { hair, mouth } = faceAt(at, at.x, at.y, at.size);
+      return { hair: seen(hair, lean, push), mouth: seen(mouth, lean, push) };
+    });
+  const faces = facesFrom(target(now), 1.025);
+  const live = facesFrom(lean, push)[by]!;
+  bubble(s, c, land, now, start(now), { faces, live, size });
 }
 
-/** Clothes that stand apart from each other and from what is behind them. */
-function clothes(s: Stage, land: Land): string[] {
-  const { accent } = s.colors;
-  const other = [land.leaf, s.colors.accent2, mix(accent, land.light, 0.6)].find(
-    (c) => contrast(c, accent) > 1.35 && contrast(c, land.dark) > 1.6,
-  );
-  return [accent, other ?? mix(accent, land.light, 0.6)];
-}
+/** Lines at which nobody smiles. */
+const GRAVE = new Set<Mood | undefined>(["sad", "angry", "worried", "tired"]);
+
+type Face = ReturnType<typeof faceAt>;
 
 function bubble(
   s: Stage,
@@ -168,7 +197,7 @@ function bubble(
   land: Land,
   now: number,
   at: number,
-  cast: { faces: ReturnType<typeof faceAt>[]; size: number },
+  cast: { faces: Face[]; live: Face; size: number },
 ) {
   const p = s.arrive(at, 420);
   if (p <= 0) return;
@@ -228,7 +257,10 @@ function bubble(
     : { x: box.x + box.w * (right ? 0.75 : 0.25), y: box.y + box.h };
   const tip = wide
     ? { x: root.x + side * 72 * u, y: level + 26 * u }
-    : { x: face.hair.x, y: root.y + 62 * u };
+    : {
+        x: cast.live.hair.x,
+        y: Math.max(root.y + 30 * u, cast.live.hair.y - 14 * u - puffy * 0.4),
+      };
   ctx.save();
   // It grows out of the mouth of the speaker.
   ctx.translate(tip.x, tip.y);
