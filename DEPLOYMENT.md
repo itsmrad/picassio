@@ -113,7 +113,7 @@ turn on versions or copies for the bucket.
 | Memory of a worker with two imports at once | 1.3 GB at most, file cache included |
 | Memory of a web server or worker with nothing to do | 105 MB each |
 | Following a speaker to change the shape of a video | 60 seconds of video in 20 seconds, on a busy machine |
-| Drawing animated graphics at 1080p | 4.2 ms of processor time a frame |
+| Drawing a 1080p frame with a title and captions | 13 ms |
 
 - **Processor first.** One worker with two imports kept about five cores busy. On a machine that was
   already full, three workers were no faster than one. Add workers when cores are free, or on
