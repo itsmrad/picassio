@@ -44,4 +44,15 @@ test("music is heard before it is added, then plays under the whole video", asyn
   // An added sound is ordinary media from now on.
   await page.getByRole("radio", { name: "Your media" }).click();
   await expect(page.getByRole("button", { name: /^Add Easy stroll/ })).toBeVisible();
+
+  // What was looked for is still there after a look somewhere else.
+  const search = page.getByRole("searchbox", { name: "Search media" });
+  await search.fill("pop");
+  await page.getByRole("radio", { name: "Music" }).click();
+  await page.getByRole("tab", { name: "Inspect" }).click();
+  await page.getByRole("tab", { name: "Library" }).click();
+  await expect(page.getByRole("radio", { name: "Music" })).toBeChecked();
+  await page.getByRole("radio", { name: "Your media" }).click();
+  await expect(search).toHaveValue("pop");
+  await expect(page.getByRole("button", { name: /^Add Easy stroll/ })).toBeHidden();
 });

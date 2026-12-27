@@ -15,7 +15,7 @@ interface Props {
 export function Checkbox({ checked, onChange, label, disabled, className }: Props) {
   const id = useId();
   return (
-    <span className={cx("flex min-h-6 max-md:min-h-11 items-center gap-2", className)}>
+    <span className={cx("flex min-h-6 items-center gap-2 max-md:min-h-11", className)}>
       <Radix.Root
         id={id}
         checked={checked === "mixed" ? "indeterminate" : checked}
@@ -27,7 +27,10 @@ export function Checkbox({ checked, onChange, label, disabled, className }: Prop
           {checked === "mixed" ? <Minus className="size-3" /> : <Check className="size-3" />}
         </Radix.Indicator>
       </Radix.Root>
-      <label htmlFor={id} className={disabled ? "opacity-45" : undefined}>
+      <label
+        htmlFor={id}
+        className={cx("max-md:flex max-md:min-h-11 max-md:items-center", disabled && "opacity-45")}
+      >
         {label}
       </label>
     </span>

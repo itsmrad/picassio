@@ -330,7 +330,7 @@ function Problem({ asset, upload }: { asset: Asset; upload?: Upload }) {
             Try again
           </Button>
         )}
-        <Button size="sm" look="quiet" onClick={remove}>
+        <Button size="sm" look="quiet" className="first:-ml-2" onClick={remove}>
           Remove
         </Button>
       </div>
