@@ -6,6 +6,7 @@ import {
   sourceTimeMs,
 } from "@picassio/core";
 import { drawFrame, type FrameMedia, fontsUsed, loadFonts, picturesAt } from "@picassio/render";
+import type { Known } from "../dock/assets.ts";
 import { playback } from "../editor/playback.ts";
 import type { Editor } from "../editor/store.ts";
 import { view } from "../timeline/view.ts";
@@ -72,7 +73,7 @@ class Round {
       }
     }
     for (const { clip, sourceMs } of showing.values()) {
-      if (clip.type === "image") this.files.stills.ready(clip.assetId).catch(() => {});
+      if (clip.type === "image") this.files.stills.ready(clip.assetId)?.catch(() => {});
       else this.streamOf(clip, sourceMs);
     }
     for (const [id, stream] of this.streams) {
@@ -88,7 +89,7 @@ class Round {
     if (this.closed) return null;
     const file = this.files.media.get(clip.assetId);
     if (!file) {
-      this.files.media.ready(clip.assetId).catch(() => {});
+      this.files.media.ready(clip.assetId)?.catch(() => {});
       return null;
     }
     const speed = clip.type === "video" ? clip.speed * this.timing.rate : 1;
@@ -246,6 +247,13 @@ export class Player {
     this.redraw();
   }
 
+  /** Call with every change to the files of the project. What is made by now is opened. */
+  know(assets: Known) {
+    this.files.known = assets;
+    this.sound();
+    this.redraw();
+  }
+
   // Standing still --------------------------------------------------------------------------------
 
   /** Draws the current moment again, now if everything for it is in memory. */
@@ -295,7 +303,11 @@ export class Player {
     if (projectDurationMs(doc) === 0) return null;
     const { ms } = this.frameOn(playback.getState().timeMs);
     await loadFonts(fontsUsed(doc));
-    await Promise.all(picturesAt(doc, ms).map((w) => this.loadStill(w)));
+    const pictures = picturesAt(doc, ms);
+    await Promise.all(pictures.map((w) => this.loadStill(w)));
+    if (pictures.some((w) => !this.stillOf(w.clip, w.sourceMs))) {
+      throw new Error("A file for this picture is not here yet");
+    }
     const canvas = new OffscreenCanvas(doc.canvas.width, doc.canvas.height);
     drawFrame(canvas.getContext("2d")!, doc, ms, { picture: this.stillOf });
     return canvas.convertToBlob({ type: "image/png" });
@@ -303,7 +315,7 @@ export class Player {
 
   private async loadStill({ clip, sourceMs }: Wanted) {
     if (clip.type === "image") return this.files.stills.ready(clip.assetId);
-    await (await this.files.media.ready(clip.assetId)).load(sourceMs);
+    await (await this.files.media.ready(clip.assetId))?.load(sourceMs);
   }
 
   /** A file is not there yet. It may still be on its way from an upload. */
@@ -322,14 +334,12 @@ export class Player {
 
   /** What to tell people when something at this moment cannot be shown or heard. */
   private problemAt(doc: ProjectDoc, ms: number): string | null {
-    const { problems } = this.files;
-    if (problems.size === 0) return null;
     const used = [
       ...picturesAt(doc, ms).map((w) => w.clip),
       ...doc.tracks.flatMap((t) => (t.muted ? [] : (clipAt(t, ms) ?? []))),
     ];
     for (const clip of used) {
-      const problem = "assetId" in clip && problems.get(clip.assetId);
+      const problem = "assetId" in clip && this.files.problemOf(clip.assetId);
       if (problem) return problem;
     }
     return null;

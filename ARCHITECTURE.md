@@ -91,7 +91,7 @@ and in the export.
 An export is a job that works on the project as it was when asked. Pictures are rendered in parts of
 up to 20 seconds, in parallel threads, with `drawFrame`. Sound is mixed once for the whole length. The
 parts are then joined without encoding them again. Finished parts stay on disk, so a second try goes on
-from them. The result is an asset with the source `export`.
+from them. Exports of one person run one after the other. The result is an asset with the source `export`.
 
 ## Styles
 
@@ -187,6 +187,10 @@ in it; without it, keys limited to one project are refused. A new kind of id is 
 
 The key behind the work in progress travels with it (`access/current.ts`), also into jobs, so
 `services.spending` applies the key's limit without being told.
+
+A person's own key (`ai/keys.ts`) comes before this server's, and a broken one never falls back to it.
+If a model cannot answer, the person's fallback models are tried, but never once it has begun to.
+Addresses that people type go through `public-fetch.ts`, which reaches only the public internet.
 
 `services.generate` makes pictures, video, voices, music, and sounds. `generate/catalog.ts` lists the
 models with their limits and prices. The asset exists at once as "processing"; `assets.generation`

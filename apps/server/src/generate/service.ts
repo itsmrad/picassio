@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { createWriteStream } from "node:fs";
 import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -39,6 +40,8 @@ export interface Generation {
   costUsd: number;
   usageId: string;
   paidBy: "user" | "platform";
+  /** Tells which key sent it, and nothing about the key. Only that key can ask for the result. */
+  sentWith?: string;
   /** Set just before the request leaves, so from then on the provider may charge. */
   sent: Record<string, string> | null;
   /** The one job, or call to `makeNow`, that may work on this now. */
@@ -121,16 +124,21 @@ export class Generate {
     if (asset.status !== "failed") return null;
     const old = generationOf(asset);
     const { provider } = findModel(old.request.model);
-    const { paidBy } = await ai.keyFor(ownerId, provider);
+    const { key } = await ai.keyFor(ownerId, provider);
     const { sent } = old;
     // fal may have finished it after all: look there again before paying for another.
     const reuse =
       !!sent?.status &&
-      paidBy === old.paidBy &&
+      this.markOf(key) === old.sentWith &&
       Date.now() - Date.parse(sent.at!) < TICKET_LASTS_MS;
+    // Checked again, because a voice or a picture may not be theirs to use any more.
     const generation = reuse
       ? { ...old, tryId }
-      : await this.setAside({ ...old.context, ownerId }, old.request, tryId);
+      : await this.setAside(
+          { ...old.context, ownerId },
+          (await this.check(old.request, ownerId)).request,
+          tryId,
+        );
     let claimed: Asset | null = null;
     try {
       claimed = await database.db.transaction(async (tx) => {
@@ -225,6 +233,11 @@ export class Generate {
     }
   }
 
+  private markOf(key: string): string {
+    const { ENCRYPTION_KEY } = this.deps.config;
+    return createHmac("sha256", ENCRYPTION_KEY).update(key).digest("hex").slice(0, 16);
+  }
+
   private enqueue(asset: Asset, tx: Tx) {
     return this.deps.jobs.enqueue(
       {
@@ -241,6 +254,10 @@ export class Generate {
   private async runJob({ job, signal, progress }: JobContext) {
     const { assetId, tryId } = job.payload as { assetId: string; tryId: string };
     let asset: Asset | null = await this.deps.assets.get(assetId, job.ownerId);
+    // The server stopped right after this try had failed.
+    if (asset.status === "failed" && job.attempts > 1) {
+      throw new PermanentError(asset.error ?? "This failed. Try again.");
+    }
     // The person pressed retry on the job itself.
     if (asset.status === "failed") asset = await this.claim(asset, tryId, false);
     // Another try has taken over, or this one had already finished.
@@ -268,10 +285,15 @@ export class Generate {
     if (paidBy !== generation.paidBy) {
       throw new AppError(409, "key_changed", "The key for this model changed. Try again.");
     }
+    if (!generation.sent) generation.sentWith = this.markOf(key);
     const reservation = spending.resume(generation.usageId);
     const save = async (sent: Generation["sent"]) => {
       if (sent && !generation.sent) await reservation.sent();
-      if (!sent) await reservation.release();
+      if (!sent) {
+        await reservation.release();
+        // Counted after an earlier try, when nobody knew. Now it is known to be free.
+        await reservation.settle(0, unitsOf(request));
+      }
       generation.sent = sent;
       const sameTry = sql`${assetTable.generation}->>'tryId' = ${generation.tryId}`;
       const rows = await database.db
@@ -295,26 +317,25 @@ export class Generate {
         progress,
       };
       const path = assets.uploadPath(asset.id);
-      let made: Made;
-      let mime: string | undefined;
-      try {
-        made = await runMaker(making, model);
-        await reservation.settle(costUsd, unitsOf(request));
-        if (signal.reason === "cancelled") signal.throwIfAborted();
-        progress(0.92, "Saving");
-        await mkdir(dirname(path), { recursive: true });
-        mime = await this.saveFile(made.source, path, signal);
-      } catch (error) {
-        const useless =
-          error instanceof ProviderError &&
-          error.maybeCharged &&
-          (error.reason === "refused" || error.reason === "invalid");
-        // Paid for, but looking at the same result again would not help.
-        if (useless) await reservation.settle(costUsd, unitsOf(request));
+      const settle = () => reservation.settle(costUsd, unitsOf(request));
+      const made = await runMaker(making, model).catch(async (error) => {
         // Without having sent it, this may be a worker that lost the job, and another has sent it.
-        if (generation.sent && (useless || wasFree(error))) await save(null);
+        if (wasFree(error)) {
+          if (generation.sent) await save(null);
+        }
+        // Paid for, but looking at the same refused result again would not help.
+        else if ((error as ProviderError).reason === "refused") {
+          await settle();
+          await save({});
+        }
         throw error;
-      }
+      });
+      await settle();
+      if (signal.reason === "cancelled") signal.throwIfAborted();
+      // From here on it is paid for, so no error may lose the request that leads to the file.
+      progress(0.92, "Saving");
+      await mkdir(dirname(path), { recursive: true });
+      const mime = await this.saveFile(made.source, path, signal);
       await assets.update(asset.id, {
         mime: mime ?? made.mime,
         sizeBytes: (await stat(path)).size,
@@ -340,11 +361,8 @@ export class Generate {
         return await this.download(source, path, signal);
       } catch (error) {
         signal.throwIfAborted();
-        const away =
-          !(error instanceof AppError) || (error as ProviderError).reason === "unavailable";
-        if (!away) throw error;
-        // It is paid for and still there, so the job comes back for it, and so does "try again".
-        if (attempt === 4) throw new Error("The finished file could not be fetched. Try again.");
+        // Otherwise the job comes back for it later, and so does "try again".
+        if (error instanceof AppError || attempt === 4) throw error;
         await sleep(PATIENCE.firstWaitMs * 2 ** (attempt - 1), undefined, { signal });
       }
     }
