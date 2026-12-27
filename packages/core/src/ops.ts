@@ -13,7 +13,15 @@ import {
   Track,
   TrackRole,
 } from "./schema.ts";
-import { clipEnd, findClip, isFree, isSourced, isVisual, maxDurationMs } from "./timeline.ts";
+import {
+  clipEnd,
+  findClip,
+  graphicLengthMs,
+  isFree,
+  isSourced,
+  isVisual,
+  maxDurationMs,
+} from "./timeline.ts";
 
 /**
  * Every change to a project is one of these operations. They refer to things by id, so an operation
@@ -273,6 +281,8 @@ function advance(clip: Clip, cutMs: number) {
 }
 
 function shorten(clip: Clip, durationMs: number) {
+  if (clip.type === "graphic" && durationMs < clip.durationMs)
+    clip.lengthMs = graphicLengthMs(clip);
   clip.durationMs = durationMs;
   if (clip.type === "caption") clip.words = cutWords(clip.words, 0, durationMs);
 }

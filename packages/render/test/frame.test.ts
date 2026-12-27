@@ -1,5 +1,5 @@
 import { createCanvas } from "@napi-rs/canvas";
-import { TextStyle } from "@picassio/core";
+import { applyOps, Op, type ProjectDoc, TextStyle } from "@picassio/core";
 import { describe, expect, it } from "vitest";
 import { pageAt } from "../src/captions.ts";
 import {
@@ -268,4 +268,43 @@ it("lists only the fonts a project needs", () => {
     "Noto Sans Devanagari",
     "Noto Color Emoji",
   ]);
+});
+
+describe("graphics", () => {
+  const clip = {
+    type: "graphic",
+    id: "g",
+    startMs: 0,
+    durationMs: 6000,
+    graphic: {
+      template: "list",
+      theme: "riso",
+      content: { heading: "Pets", items: [{ text: "Cat" }, { text: "Dog" }, { text: "Fish" }] },
+    },
+  } as const;
+  const frame = (doc: ProjectDoc, timeMs: number) => Buffer.from(render(doc, timeMs, 480).data());
+
+  it("look the same before and after a split and a trim", () => {
+    const whole = project({ trk_overlay: [clip] });
+    const cut = applyOps(
+      whole,
+      [
+        { type: "clip.split", clipId: "g", atMs: 3000, newClipId: "h" },
+        { type: "clip.trim", clipId: "h", edge: "end", toMs: 5000 },
+      ].map((op) => Op.parse(op)),
+    );
+    for (const timeMs of [1500, 2966, 3000, 4500])
+      expect(frame(cut, timeMs).equals(frame(whole, timeMs)), `${timeMs}`).toBe(true);
+  });
+
+  it("make room for captions, all through the clip", () => {
+    const words = caption("hello there", { startMs: 5000, durationMs: 900 });
+    const without = project({ trk_overlay: [clip] });
+    const withCaptions = project({ trk_overlay: [clip], trk_captions: [words] });
+    const asked = project({
+      trk_overlay: [{ ...clip, graphic: { ...clip.graphic, captions: true } }],
+    });
+    expect(frame(withCaptions, 4000).equals(frame(without, 4000))).toBe(false);
+    expect(frame(withCaptions, 4000).equals(frame(asked, 4000))).toBe(true);
+  });
 });
