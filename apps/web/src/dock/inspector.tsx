@@ -1,10 +1,9 @@
 import { type Clip, type ClipType, findClip, type Track } from "@picassio/core";
-import { useState } from "react";
 import { useEditor } from "../editor/store.ts";
 import { Input } from "../ui/input.tsx";
 import { CaptionSections } from "./caption-sections.tsx";
 import { isAnimated } from "./clip-edits.ts";
-import { shared, useClipEdit } from "./fields.tsx";
+import { shared, useClipEdit, useTyping } from "./fields.tsx";
 import { FrameSections } from "./frame-sections.tsx";
 import { ProjectSettings } from "./project-settings.tsx";
 import { SoundSection } from "./sound-section.tsx";
@@ -24,12 +23,22 @@ const KIND: Record<ClipType, string> = {
 const all = <C extends Clip>(clips: Clip[], is: (clip: Clip) => clip is C): C[] | null =>
   clips.every(is) ? (clips as C[]) : null;
 
+/** A new selection starts at the top of the panel. */
+const toTop = (panel: HTMLElement | null) =>
+  panel?.closest('[role="tabpanel"]')?.scrollTo({ top: 0 });
+
 /** Controls for what is selected. Only sections that fit every selected clip are shown. */
 export function Inspector() {
   const doc = useEditor((s) => s.doc);
   const selection = useEditor((s) => s.selection);
   const found = selection.flatMap((id) => findClip(doc, id) ?? []);
-  if (!found.length) return <ProjectSettings />;
+  if (!found.length) {
+    return (
+      <div ref={toTop}>
+        <ProjectSettings />
+      </div>
+    );
+  }
 
   const clips = found.map((f) => f.clip);
   const key = selection.join();
@@ -42,7 +51,7 @@ export function Inspector() {
   const locked = found.find((f) => f.track.locked)?.track;
 
   return (
-    <div key={key} className="pb-4">
+    <div key={key} ref={toTop} className="pb-4">
       <Heading clips={clips} track={shared(found, (f) => f.track)} />
       {locked && (
         <p className="px-4 pb-3 text-sm text-warn">
@@ -87,12 +96,10 @@ function Heading({ clips, track }: { clips: Clip[]; track: Track | null }) {
 /** Looks like a title until it is edited. */
 function NameField({ clip }: { clip: Clip }) {
   const { save } = useClipEdit([clip]);
-  const [typed, setTyped] = useState<string | null>(null);
-  const finish = () => {
-    const name = typed?.trim();
-    setTyped(null);
-    if (name !== undefined && name !== clip.name) save("Rename clip", () => ({ name }));
-  };
+  const { typed, setTyped, end } = useTyping((next) => {
+    const name = next.trim();
+    if (name !== clip.name) save("Rename clip", () => ({ name }));
+  });
   return (
     <Input
       aria-label="Clip name"
@@ -101,7 +108,7 @@ function NameField({ clip }: { clip: Clip }) {
       maxLength={200}
       value={typed ?? clip.name}
       onChange={(event) => setTyped(event.target.value)}
-      onBlur={finish}
+      onBlur={end}
       onKeyDown={(event) => {
         if (event.key === "Enter") event.currentTarget.blur();
         if (event.key === "Escape") setTyped(null);

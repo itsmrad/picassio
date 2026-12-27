@@ -5,11 +5,19 @@ import {
   type Clip,
   type ClipOf,
   clipEnd,
+  findClip,
+  frameMs,
+  isFree,
+  isSourced,
   type Keyframe,
+  maxDurationMs,
   Op,
+  OpError,
   type OpInput,
   type ProjectDoc,
   type SourcedClip,
+  snapToFrame,
+  type Track,
   type Transform,
 } from "@picassio/core";
 
@@ -81,58 +89,113 @@ export const clearKeyframes = (props: AnimatableProp[], current: Record<string, 
   },
 });
 
-const fits = (doc: ProjectDoc, ops: OpInput[]) => {
-  try {
-    applyOps(
-      doc,
-      ops.map((op) => Op.parse(op)),
-    );
-    return true;
-  } catch {
-    return false;
-  }
-};
+/**
+ * How far an edit on this track moves what follows. Clips on other tracks belong to the main clips and
+ * go with them, except when a separate voice leads: a shorter picture must never cut the voice.
+ *
+ * shortcut: a copy of the timeline's rule; use the timeline's when it is on main.
+ */
+export function reach(doc: ProjectDoc, track: Track): "track" | "all" {
+  if (track.role !== "main") return "track";
+  const ownSound = new Set(track.clips.map((c) => (isSourced(c) ? c.assetId : "")));
+  const separateVoice = doc.tracks.some(
+    (t) => t.role === "voice" && t.clips.some((c) => isSourced(c) && !ownSound.has(c.assetId)),
+  );
+  return separateVoice ? "track" : "all";
+}
+
+/** Changes the end of a clip. On the main track what follows it moves along. */
+export function lengthOps(doc: ProjectDoc, clipId: string, durationMs: number): OpInput[] {
+  const found = findClip(doc, clipId);
+  if (!found) return [];
+  const { clip, track } = found;
+  const toMs = clip.startMs + durationMs;
+  const ripple = track.role === "main" ? reach(doc, track) : "none";
+  return [{ type: "clip.trim", clipId, edge: "end", toMs, ripple }];
+}
+
+/** Where a clip can start and how long it can be, given its file and its neighbours. */
+export function timingLimits(doc: ProjectDoc, clipId: string) {
+  const { clip, track } = findClip(doc, clipId)!;
+  const index = track.clips.indexOf(clip);
+  const before = track.clips[index - 1];
+  const nextMs = track.clips[index + 1]?.startMs ?? DAY_MS;
+  const file = maxDurationMs(clip, "assetId" in clip ? doc.assets[clip.assetId] : undefined);
+  const room = track.role === "main" ? DAY_MS : nextMs;
+  return {
+    firstStartMs: before ? clipEnd(before) : 0,
+    lastStartMs: nextMs - clip.durationMs,
+    longestMs: Math.min(file, room - clip.startMs),
+  };
+}
+const DAY_MS = 86_400_000;
 
 /**
- * Plays the same part of the source faster or slower, so the clip gets shorter or longer. On the
- * main track the clips after it follow. Elsewhere they only move when they would be in the way.
+ * Plays the same part of the source faster or slower, so the clip gets shorter or longer and its
+ * keyframes stay on the same pictures. On the main track what follows moves along. Elsewhere clips
+ * only move when they would be in the way.
  */
 export function speedOps(doc: ProjectDoc, clips: SourcedClip[], speed: number): OpInput[] {
   const ops: OpInput[] = [];
   let now = doc;
   for (const { id } of [...clips].sort((a, b) => a.startMs - b.startMs)) {
-    const track = now.tracks.find((t) => t.clips.some((c) => c.id === id))!;
-    const clip = track.clips.find((c) => c.id === id) as SourcedClip;
-    const durationMs = Math.max(1, Math.round((clip.durationMs * clip.speed) / speed));
-    const change = durationMs - clip.durationMs;
-    const update: OpInput = { type: "clip.update", clipId: id, patch: { speed, durationMs } };
-    const after = track.clips.filter((c) => c.startMs >= clipEnd(clip));
-    const follow: OpInput[] = after.length
-      ? [
-          {
-            type: "clip.move",
-            moves: after.map((c) => ({
-              clipId: c.id,
-              trackId: track.id,
-              startMs: c.startMs + change,
-            })),
-          },
-        ]
-      : [];
-    const step =
-      track.role !== "main" && fits(now, [update])
-        ? [update]
-        : change > 0
-          ? [...follow, update]
-          : [update, ...follow];
+    const found = findClip(now, id);
+    // An earlier clip on the main track may have cut this one away.
+    if (!found || !isSourced(found.clip) || found.clip.speed === speed) continue;
+    const { clip, track } = found;
+    const frame = Math.ceil(frameMs(now.canvas));
+    const stretch = clip.speed / speed;
+    const durationMs = Math.max(frame, snapToFrame(clip.durationMs * stretch, now.canvas));
+    const room =
+      durationMs <= clip.durationMs || isFree(track, clip.startMs, durationMs, new Set([id]));
+    const ripple = track.role === "main" ? reach(now, track) : room ? "none" : "track";
+    const toMs = clip.startMs + durationMs;
+    const change: OpInput = {
+      type: "clip.update",
+      clipId: id,
+      patch: { speed, ...(isAnimated(clip) && stretched(clip, stretch)) },
+    };
+    const resize: OpInput = { type: "clip.trim", clipId: id, edge: "end", toMs, ripple };
+    // Slower first shows less of the source, faster first needs less time: either way it fits.
+    const step = durationMs > clip.durationMs ? [change, resize] : [resize, change];
     ops.push(...step);
-    if (!fits(now, step)) return ops;
-    now = applyOps(
-      now,
-      step.map((op) => Op.parse(op)),
-    );
+    try {
+      now = applyOps(
+        now,
+        step.map((op) => Op.parse(op)),
+      );
+    } catch (error) {
+      // Not possible: saving it says why.
+      if (error instanceof OpError) return ops;
+      throw error;
+    }
   }
   return ops;
+}
+
+function stretched(clip: AnimatedClip, by: number) {
+  const keyframes = Object.fromEntries(
+    Object.entries(clip.transform.keyframes).map(([prop, keys]) => [
+      prop,
+      keys.map((k) => ({ ...k, atMs: Math.round(k.atMs * by) })),
+    ]),
+  );
+  return { offsetMs: Math.round(clip.offsetMs * by), transform: { keyframes } };
+}
+
+const MOST_WORDS = 60;
+const MOST_LETTERS = 80;
+
+/** What to say when these words do not fit in one caption. */
+export function cueProblem(text: string): string | null {
+  const words = text.trim().split(/\s+/);
+  if (words.length > MOST_WORDS) {
+    return `One caption can hold ${MOST_WORDS} words. This has ${words.length}, so shorten it.`;
+  }
+  const long = words.find((word) => word.length > MOST_LETTERS);
+  return long
+    ? `"${long.slice(0, 20)}..." is too long for one word. Add a space, or use at most ${MOST_LETTERS} letters.`
+    : null;
 }
 
 /**
@@ -141,7 +204,7 @@ export function speedOps(doc: ProjectDoc, clips: SourcedClip[], speed: number): 
  */
 export function rewordCue(clip: ClipOf<"caption">, text: string): CaptionWord[] {
   const old = clip.words;
-  const next = text.trim().split(/\s+/).slice(0, 60);
+  const next = text.trim().split(/\s+/);
   let head = 0;
   while (head < old.length && head < next.length && old[head]!.text === next[head]) head++;
   let tail = 0;
