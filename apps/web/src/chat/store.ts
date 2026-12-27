@@ -147,7 +147,7 @@ export function createChat(remote: ChatRemote, projectId: string) {
     /** The server has it, whether or not its reply came through. */
     const arrived = () => {
       const { messages, queue } = get();
-      const has = (id: string) => messages.some((m) => m.id === id);
+      const has = (id: string) => messages.some((m) => m.sentId === id);
       if (unsent && has(unsent.id)) {
         if (unsent.fromDraft) clearDraft(unsent, unsent.chatId);
         unsent = null;

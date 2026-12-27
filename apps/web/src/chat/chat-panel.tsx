@@ -285,43 +285,43 @@ function PastChats({ chat }: { chat: ChatStore }) {
   const [removing, setRemoving] = useState<Chat | null>(null);
   return (
     <>
-    <DropdownMenu.Root>
-      <DropdownMenu.Trigger asChild>
-        <IconButton label="Past chats" disabled={!chats.length}>
-          <History aria-hidden />
-        </IconButton>
-      </DropdownMenu.Trigger>
-      <DropdownMenu.Portal>
-        <DropdownMenu.Content align="end" sideOffset={4} className={`${menuSurface} w-72`}>
-          {chats.map((c) => (
-            <DropdownMenu.Item
-              key={c.id}
-              className={`${menuRow} flex justify-between gap-2 ${c.id === chatId ? "font-semibold" : ""}`}
-              onSelect={() => void open(c.id)}
-            >
-              <span className="truncate">{c.title || "New chat"}</span>
-              <time className="flex-none text-sm font-normal text-text-2" dateTime={c.updatedAt}>
-                {new Date(c.updatedAt).toLocaleDateString(undefined, {
-                  day: "numeric",
-                  month: "short",
-                })}
-              </time>
-            </DropdownMenu.Item>
-          ))}
-          {chatId && (
-            <>
-              <DropdownMenu.Separator className="my-1 h-px bg-line" />
+      <DropdownMenu.Root>
+        <DropdownMenu.Trigger asChild>
+          <IconButton label="Past chats" disabled={!chats.length}>
+            <History aria-hidden />
+          </IconButton>
+        </DropdownMenu.Trigger>
+        <DropdownMenu.Portal>
+          <DropdownMenu.Content align="end" sideOffset={4} className={`${menuSurface} w-72`}>
+            {chats.map((c) => (
               <DropdownMenu.Item
-                className={`${menuRow} flex items-center gap-2`}
-                onSelect={() => setRemoving(chats.find((c) => c.id === chatId) ?? null)}
+                key={c.id}
+                className={`${menuRow} flex justify-between gap-2 ${c.id === chatId ? "font-semibold" : ""}`}
+                onSelect={() => void open(c.id)}
               >
-                <Trash2 size={14} aria-hidden /> Delete this chat
+                <span className="truncate">{c.title || "New chat"}</span>
+                <time className="flex-none text-sm font-normal text-text-2" dateTime={c.updatedAt}>
+                  {new Date(c.updatedAt).toLocaleDateString(undefined, {
+                    day: "numeric",
+                    month: "short",
+                  })}
+                </time>
               </DropdownMenu.Item>
-            </>
-          )}
-        </DropdownMenu.Content>
-      </DropdownMenu.Portal>
-    </DropdownMenu.Root>
+            ))}
+            {chatId && (
+              <>
+                <DropdownMenu.Separator className="my-1 h-px bg-line" />
+                <DropdownMenu.Item
+                  className={`${menuRow} flex items-center gap-2`}
+                  onSelect={() => setRemoving(chats.find((c) => c.id === chatId) ?? null)}
+                >
+                  <Trash2 size={14} aria-hidden /> Delete this chat
+                </DropdownMenu.Item>
+              </>
+            )}
+          </DropdownMenu.Content>
+        </DropdownMenu.Portal>
+      </DropdownMenu.Root>
       <Dialog
         open={removing !== null}
         onClose={() => setRemoving(null)}

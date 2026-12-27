@@ -246,9 +246,9 @@ export class EditSession {
     try {
       this.revision = (await projects.undo(projectId, ownerId, { revision, by: groupId })).revision;
     } catch (error) {
-      if (!(error instanceof AppError) || error.code !== "nothing_to_undo") throw error;
       // The next one on the list is an older change, which nobody asked to undo.
       this.undoable = [];
+      if (!(error instanceof AppError) || error.code !== "nothing_to_undo") throw error;
       throw new AppError(
         409,
         "already_undone",

@@ -29,6 +29,26 @@ test("edits made without a connection survive a return to the tab, and are saved
   expect(await savedTitles(page)).toEqual(["Kept"]);
 });
 
+test("an edit whose answer is lost on the way is sent again, and saved once", async ({ page }) => {
+  await signUp(page);
+  await newProject(page);
+  const sent: string[] = [];
+  await page.route("**/commits", async (route) => {
+    sent.push(route.request().postDataJSON().commitId);
+    if (sent.length > 1) return route.continue();
+    expect((await route.fetch()).ok()).toBe(true);
+    await route.abort();
+  });
+  await addTitle(page, "Kept");
+  await expect(page.getByText("Not saved. No connection")).toBeVisible();
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  expect(sent).toEqual([expect.stringMatching(/./), sent[0]]);
+  expect(await savedTitles(page)).toEqual(["Kept"]);
+  const id = page.url().split("/").pop();
+  const { revision } = await (await page.request.get(`/api/projects/${id}`)).json();
+  expect(revision).toBe(1);
+});
+
 test("the browser's Back button warns before it drops edits", async ({ page }) => {
   await signUp(page);
   await newProject(page);

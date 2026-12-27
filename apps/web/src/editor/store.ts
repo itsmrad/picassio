@@ -44,6 +44,8 @@ export function createEditor(
   return createStore<EditorState>()((set, get) => {
     let settled = project.doc;
     let dragging = false;
+    /** Set when an undo was refused, so that the next one passes over that edit. */
+    let skip = false;
     const sync = new ProjectSync(project, remote, {
       onDoc(doc, revision) {
         settled = doc;
@@ -81,6 +83,7 @@ export function createEditor(
       notice: null,
       commit(label, ops) {
         dragging = false;
+        skip = false;
         try {
           sync.commit(settled, label, ops);
           return true;
@@ -111,7 +114,17 @@ export function createEditor(
           throw error;
         }
       },
-      undo: (groupId) => step(() => sync.undo(groupId)),
+      undo: (groupId) =>
+        step(async () => {
+          try {
+            return await sync.undo(groupId, !groupId && skip);
+          } catch (error) {
+            const { code, message } = error as { code?: string; message: string };
+            if (groupId || code !== "undo_blocked") throw error;
+            skip = true;
+            throw new Error(`${message} Undo again to skip it.`);
+          }
+        }),
       redo: () => step(sync.redo),
       select: (ids, mode = "replace") =>
         set((s) => {

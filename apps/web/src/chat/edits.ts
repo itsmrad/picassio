@@ -12,7 +12,7 @@ export function useEdits(): Map<string, Edit[]> {
   const revision = useEditor((s) => s.revision);
   const history = useQuery({
     queryKey: ["history", projectId, revision],
-    queryFn: () => read(api.projects[":id"].history.$get({ param: { id: projectId } })),
+    queryFn: () => read(api.projects[":id"].history.$get({ param: { id: projectId }, query: {} })),
     placeholderData: (before) => before,
     gcTime: 0,
   });

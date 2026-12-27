@@ -185,6 +185,7 @@ const ChatMessage = z.strictObject({
   error: nullableText,
   errorCode: nullableText,
   context: data.nullable().describe("What was selected when the question was asked."),
+  sentId: nullableText.describe("The id you sent the question with."),
   model: nullableText,
   mode: z.enum(["apply", "propose"]).nullable(),
   jobId: nullableText,
@@ -279,7 +280,7 @@ export const NOTES: Record<string, Note> = {
   "POST /projects/:id/commits": {
     title: "Edit a project",
     about:
-      "Applies all operations, or none. Send the revision you read as baseRevision to be refused with 409 when someone has changed the same thing, or moved, added, or removed a clip, since.",
+      "Applies all operations, or none. Send the revision you read as baseRevision to be refused with 409 when someone has changed the same thing, or moved, added, or removed a clip, since. Send a commitId of your own, and the same one again if no answer came: the edit is then saved once.",
     answer: Commit,
   },
   "GET /projects/:id/changes": {
@@ -288,7 +289,8 @@ export const NOTES: Record<string, Note> = {
   },
   "POST /projects/:id/undo": {
     title: "Undo",
-    about: "Reverses the last edit, or the group of edits you name.",
+    about:
+      "Reverses the last edit, or the group of edits you name. Answers 409 undo_blocked when later edits are in the way. Send skip to pass over those.",
     answer: Commit,
   },
   "POST /projects/:id/redo": { title: "Redo", answer: Commit },
@@ -378,7 +380,7 @@ export const NOTES: Record<string, Note> = {
   "POST /chats/:id/messages": {
     title: "Ask for an edit",
     about:
-      "The answer is written in the background and costs money. Read the chat until its status is done, or listen to events. With mode propose the edits wait for a yes.",
+      "The answer is written in the background and costs money. Read the chat until its status is done, or listen to events. With mode propose the edits wait for a yes. Send an id of your own, and the same one again if no answer came: the question is then asked once.",
     answer: z.strictObject({ question: ChatMessage, answer: ChatMessage }),
   },
   "POST /chats/:id/messages/:messageId/stop": {

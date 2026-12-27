@@ -170,7 +170,11 @@ test("empty ids and parts of a cent are refused, not failed on or rounded", asyn
 test("a made-up forwarded address does not dodge the sign-in limit", async () => {
   const tries = async (options: Record<string, string>) => {
     const guarded = await testServer({
-      ...{ NODE_ENV: "production", AUTH_SECRET: "x".repeat(32), ENCRYPTION_KEY: "y".repeat(44) },
+      ...{
+        NODE_ENV: "production",
+        AUTH_SECRET: "x".repeat(32),
+        ENCRYPTION_KEY: `${"y".repeat(43)}=`,
+      },
       ...options,
     });
     const http = serve({ fetch: guarded.app.fetch, port: 0, hostname: "127.0.0.1" });

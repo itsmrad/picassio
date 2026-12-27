@@ -111,8 +111,9 @@ function outsideMaterial(request: (typeof claude.requests)[number]) {
 
 /** The server is told to stop in the middle of an answer, and another worker takes it over. */
 async function shutDown(jobId: string) {
-  const { running } = server.services.jobs as unknown as { running: Map<string, AbortController> };
-  (await until(async () => running.get(jobId))).abort("shutdown");
+  const { running } = server.services.jobs as unknown as { running: Map<AbortController, string> };
+  const find = async () => [...running].find(([, id]) => id === jobId)?.[0];
+  (await until(find)).abort("shutdown");
 }
 const cut = (from: number, to: number) => ({
   tool: "cut",
@@ -281,6 +282,53 @@ test("another worker continues an interrupted answer without repeating its edits
   await runTurn(services, context);
   expect(claude.requests).toHaveLength(0);
   expect(chat.id).toBe(done.chatId);
+});
+
+test("a question sent again with its id is asked and paid for once", async () => {
+  const { chat, ask, answered, seconds } = await newChat();
+  const id = "sent_0123456789abcdef";
+  const count = async () => (await ana("GET", `/api/chats/${chat.id}`)).body.messages.length;
+  claude.will([cut(0, 3)], ["Trimmed."]);
+  // The reply was lost, so the browser sends it again, here even at the same moment.
+  const both = await Promise.all([ask("Trim it", { id }), ask(" Trim it ", { id })]);
+  expect(both.map((r) => r.status).sort()).toEqual([200, 201]);
+  const [one, two] = both.map((r) => r.body);
+  expect(one.question).toEqual(two.question);
+  expect(one.question.sentId).toBe(id);
+  expect(one.answer.id).toBe(two.answer.id);
+  expect(one.answer.jobId).toMatch(/^tsk_/);
+  expect(two.answer.jobId).toBe(one.answer.jobId);
+  const done = await answered();
+
+  const later = await ask("Trim it", { id });
+  expect(later.status).toBe(200);
+  expect(later.body.answer).toEqual(done);
+  expect(await count()).toBe(2);
+  expect(await seconds()).toBe(7);
+  expect(claude.requests).toHaveLength(2);
+
+  expect(await ask("Trim it more", { id })).toMatchObject({
+    status: 409,
+    body: { error: { code: "id_reused" } },
+  });
+  const other = await newChat();
+  expect((await other.ask("Trim it", { id })).status).toBe(409);
+  expect((await ask("Trim it", { id: "short" })).status).toBe(400);
+  expect(await count()).toBe(2);
+});
+
+test("two people can use the same message id", async () => {
+  const id = "sent_same_for_two_people";
+  const { ask, answered } = await newChat();
+  claude.will(["Hello."]);
+  expect((await ask("Hi", { id })).status).toBe(201);
+  await answered();
+  const ben = await server.signUp("ben-same-id");
+  const project = (await ben("POST", "/api/projects", { name: "Ben" })).body;
+  const chat = (await ben("POST", "/api/chats", { projectId: project.id })).body;
+  claude.will(["Hello."]);
+  const sent = await ben("POST", `/api/chats/${chat.id}/messages`, { text: "Hi", id });
+  expect(sent.status).toBe(201);
 });
 
 test("an answer whose worker is gone for good does not block the chat", async () => {
@@ -571,6 +619,33 @@ test("a change the user has just undone is not followed by an older one", async 
   expect(parts[0].summary).toContain("already undone");
   expect(await seconds()).toBe(10);
   expect(await gain()).toBe(-9);
+});
+
+test("an undo that later edits are in the way of does not undo an older change", async () => {
+  const { project, asset, ask, answered, doc, quieter } = await newChat();
+  const byHand = (op: OpInput) =>
+    server.services.projects.commit({
+      projectId: project.id,
+      ownerId: ana.userId,
+      author: "user",
+      label: "By hand",
+      ops: [Op.parse(op)],
+    });
+  await quieter();
+  await byHand({ type: "clip.remove", clipIds: ["clip_aaa111"] });
+  const clip = { type: "video" as const, id: "clip_new", assetId: asset.id, startMs: 0 };
+  const inItsPlace = () =>
+    byHand({ type: "clip.add", trackId: "trk_main", clip: { ...clip, durationMs: 5000 } });
+  claude.will({ blocks: [undoIt], before: inItsPlace }, [undoIt], ["Your new clip is there."]);
+  await ask("Undo that");
+  const { parts } = await answered();
+  expect(parts[0]).toMatchObject({ status: "failed" });
+  expect(parts[0].summary).toContain("Later edits are in the way");
+  expect(parts[1]).toMatchObject({ status: "failed" });
+  expect((await doc()).tracks.flatMap((t) => t.clips.map((c) => c.id))).toEqual(["clip_new"]);
+  const { projects } = server.services;
+  const changes = await projects.changesSince(project.id, ana.userId, 0);
+  expect(changes.filter((c) => c.kind === "undo")).toEqual([]);
 });
 
 test("a long history is cut off before it gets expensive", async () => {

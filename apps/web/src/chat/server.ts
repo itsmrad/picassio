@@ -37,7 +37,13 @@ export const serverChat = (projectId: string): ChatRemote => ({
   remove: (id) => read(chat.$delete({ param: { id } })),
   messages: async (id) => (await read(chat.$get({ param: { id } }))).messages,
   async send(id, { id: messageId, text, attachments, mode, model }, playheadMs) {
-    const json = { id: messageId, text, model, mode: toServer[mode], context: toContext(attachments, playheadMs) };
+    const json = {
+      id: messageId,
+      text,
+      model,
+      mode: toServer[mode],
+      context: toContext(attachments, playheadMs),
+    };
     const { question, answer } = await read(chat.messages.$post({ param: { id }, json }));
     return [question, answer];
   },
@@ -98,19 +104,19 @@ export function toTurns(messages: Message[]): Turn[] {
 }
 
 const toTurn = (question: Message, answer: Message): Turn => ({
-        id: answer.id,
-        prompt: question.parts.map((p) => (p.type === "text" ? p.text : "")).join(""),
-        attachments: fromContext(question.context),
-        mode: answer.mode === "propose" ? "propose" : "edit",
-        status: answer.status,
-        parts: answer.parts.map(toPart),
-        error: answer.error,
-        errorCode: answer.errorCode,
-        groupId: answer.groupId ?? "",
-        proposal: answer.proposal as Turn["proposal"],
-        costUsd: answer.costUsd,
-        startedAt: answer.createdAt,
-        durationMs: answer.durationMs,
+  id: answer.id,
+  prompt: question.parts.map((p) => (p.type === "text" ? p.text : "")).join(""),
+  attachments: fromContext(question.context),
+  mode: answer.mode === "propose" ? "propose" : "edit",
+  status: answer.status,
+  parts: answer.parts.map(toPart),
+  error: answer.error,
+  errorCode: answer.errorCode,
+  groupId: answer.groupId ?? "",
+  proposal: answer.proposal as Turn["proposal"],
+  costUsd: answer.costUsd,
+  startedAt: answer.createdAt,
+  durationMs: answer.durationMs,
 });
 
 function toPart(part: Message["parts"][number]): Part {
