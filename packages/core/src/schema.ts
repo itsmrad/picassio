@@ -39,7 +39,11 @@ export const Transform = z.object({
   /** Degrees clockwise. */
   rotation: z.number().min(-3600).max(3600).default(0),
   opacity: unit.default(1),
+  flipX: z.boolean().default(false),
+  flipY: z.boolean().default(false),
   fit: z.enum(["cover", "contain"]).default("contain"),
+  /** What shows behind a picture that does not fill the canvas: a blurred copy of it, or nothing. */
+  backdrop: z.enum(["none", "blur"]).default("none"),
   /** Fractions trimmed off each side of the source. */
   crop: z
     .object({
@@ -130,8 +134,8 @@ export type TextAnimation = z.infer<typeof TextAnimation>;
 
 export const CaptionStyle = z.object({
   text: TextStyle.prefault({ size: 0.045, weight: 800, stroke: { color: "#000000", width: 0.08 } }),
-  /** How the word being spoken stands out. */
-  highlight: z.enum(["none", "color", "box", "pop", "karaoke"]).default("color"),
+  /** How the word being spoken stands out. With "reveal", words appear as they are spoken. */
+  highlight: z.enum(["none", "color", "box", "pop", "karaoke", "reveal"]).default("color"),
   highlightColor: Color.default("#ffd84d"),
   /** Vertical centre as a fraction of canvas height. */
   y: unit.default(0.8),
@@ -144,6 +148,8 @@ export const CaptionWord = z.object({
   /** Relative to the start of the clip. */
   startMs: ms,
   endMs: ms,
+  /** A key word: always drawn in the highlight colour. */
+  emphasis: z.boolean().optional(),
 });
 export type CaptionWord = z.infer<typeof CaptionWord>;
 
