@@ -3,6 +3,7 @@ import type { AddressInfo } from "node:net";
 import { and, eq, isNull, like } from "drizzle-orm";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { jobs as jobRows } from "../src/db/schema.ts";
+import { AppError } from "../src/errors.ts";
 import { isFromPicassio } from "../src/reference/verify-webhook.ts";
 import { testServer, until } from "./helpers.ts";
 
@@ -84,6 +85,47 @@ test("a finished export reaches the person's server, signed, after a failure too
     await until(async () => (await ana("GET", "/api/webhooks")).body[0].lastSentAt);
     const [listed] = (await ana("GET", "/api/webhooks")).body;
     expect(listed.secret).toBeUndefined();
+    await ana("DELETE", `/api/webhooks/${id}`);
+  });
+});
+
+test("a finished run is told once, also when it fails, and a stopped one is not", async () => {
+  await withPrivateAllowed(async () => {
+    const { id } = (
+      await ana("POST", "/api/webhooks", { url: `${address}/run`, events: ["run.finished"] })
+    ).body;
+    const projectId = (await ana("POST", "/api/projects", { name: "p" })).body.id;
+    const { runs } = server.services;
+    runs.handle("works", async () => undefined);
+    runs.handle("fails", async () => {
+      throw new AppError(422, "bad", "The brief is empty.");
+    });
+    const start = (kind: string) =>
+      runs.create({
+        ...{ ownerId: ana.userId, projectId, input: {}, budgetUsd: 1, maxParallel: 1 },
+        tasks: [{ key: "a", kind, title: "Script" }],
+      });
+    const [good, bad] = [await start("works"), await start("fails")];
+    const told = () =>
+      received.filter((r) => r.path === "/run").map((r) => JSON.parse(r.body).data);
+    await until(async () => told().length === 2);
+    expect(told().find((d) => d.runId === good.id)).toEqual({
+      ...{ runId: good.id, projectId, status: "succeeded", message: null },
+    });
+    expect(told().find((d) => d.runId === bad.id)).toMatchObject({
+      ...{ status: "failed", message: "Script did not work: The brief is empty." },
+    });
+    await runs.redo(bad.id, ana.userId, { tasks: ["a"] });
+    await until(async () => told().length === 3);
+    runs.handle(
+      "waits",
+      ({ signal }) => new Promise((_, no) => signal.addEventListener("abort", no)),
+    );
+    const stopped = await start("waits");
+    await runs.cancel(stopped.id, ana.userId);
+    // Messages are written down in the same step that ends a run, so one would be here by now.
+    const { db } = server.services.database;
+    expect(await db.$count(jobRows, like(jobRows.idempotencyKey, `${id}:%`))).toBe(3);
     await ana("DELETE", `/api/webhooks/${id}`);
   });
 });

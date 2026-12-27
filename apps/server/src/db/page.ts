@@ -1,12 +1,12 @@
 import { and, eq, type SQL, sql } from "drizzle-orm";
-import type { assets, jobs } from "./schema.ts";
+import type { assets, jobs, runs } from "./schema.ts";
 
 /** Most rows in one answer. */
-export const PAGE = { assets: 500, jobs: 100, history: 200, changes: 500 };
+export const PAGE = { assets: 500, jobs: 100, runs: 100, history: 200, changes: 500 };
 
 /** Rows that come after `before` in a list that starts with the newest. */
 export function olderThan(
-  table: typeof assets | typeof jobs,
+  table: typeof assets | typeof jobs | typeof runs,
   ownerId: string,
   before: string | undefined,
 ): SQL | undefined {

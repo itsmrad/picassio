@@ -11,10 +11,15 @@ const WEBHOOK_BODY = `{
   "type": "export.finished",
   "createdAt": "2027-01-31T09:30:00.000Z",
   "data": { "jobId": "tsk_...", "projectId": "prj_...", "status": "succeeded", "result": {...}, "error": null }
+}
+{
+  "type": "run.finished",
+  "createdAt": "2027-01-31T09:30:00.000Z",
+  "data": { "runId": "run_...", "projectId": "prj_...", "status": "failed", "message": "Scene 7 did not work: ..." }
 }`;
 const WEBHOOK_TEST = `{ "type": "test", "createdAt": "2027-01-31T09:30:00.000Z", "data": { "message": "It works." } }`;
 const SCOPES = [
-  ["read", "See projects, media, and jobs."],
+  ["read", "See projects, media, jobs, and runs."],
   ["edit", "Change projects and upload media."],
   ["generate", "Use AI models. This can spend money."],
   ["export", "Export finished videos and make public links."],
@@ -114,9 +119,9 @@ export function referencePage(spec: Spec) {
           <h2 id="webhooks">Webhooks</h2>
           <p>
             Picassio can send a POST to your own https address when an export or a creative run has
-            finished or failed. A cancelled export sends nothing. A signed-in person adds the
-            address, with <code>POST /api/webhooks</code>; an API key cannot. The answer holds the
-            secret, which is shown only then.
+            finished or failed. One that you cancel sends nothing, and so does a run that waits for
+            you. A signed-in person adds the address, with <code>POST /api/webhooks</code>; an API key
+            cannot. The answer holds the secret, which is shown only then.
           </p>
           <pre tabindex="0"><code>${WEBHOOK_BODY}</code></pre>
           <p>
@@ -132,7 +137,7 @@ export function referencePage(spec: Spec) {
           <h2 id="lists">Long lists</h2>
           <p>
             Lists start with the newest. Media comes ${PAGE.assets} at a time, jobs
-            ${PAGE.jobs}, and history ${PAGE.history}. If
+            ${PAGE.jobs}, runs ${PAGE.runs}, and history ${PAGE.history}. If
             you get that many, ask again with <code>before</code>, set to the id of the last one, or
             for history its revision. Changes start with the oldest, ${PAGE.changes} at a time: send the last
             revision you got as <code>after</code>.
