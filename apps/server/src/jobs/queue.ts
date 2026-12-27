@@ -112,18 +112,22 @@ export class Jobs {
 
   async cancel(jobId: string, ownerId: string): Promise<Job> {
     await this.get(jobId, ownerId);
+    // A job nobody has started ends right here. Taken first, so that no worker starts it meanwhile.
+    const [waiting] = await this.db
+      .update(jobs)
+      .set({ cancelRequested: true, status: "running", ...this.lease() })
+      .where(and(eq(jobs.id, jobId), eq(jobs.status, "queued")))
+      .returning();
+    if (waiting) {
+      await this.finish(waiting, { status: "cancelled" });
+      return this.get(jobId, ownerId);
+    }
     const [job] = await this.db
       .update(jobs)
-      .set({
-        cancelRequested: true,
-        // A job nobody has started can end right here.
-        status: sql`case when ${jobs.status} = 'queued' then 'cancelled' else ${jobs.status} end`,
-        finishedAt: sql`case when ${jobs.status} = 'queued' then now() else ${jobs.finishedAt} end`,
-      })
-      .where(and(eq(jobs.id, jobId), sql`${jobs.status} in ('queued', 'running')`))
+      .set({ cancelRequested: true })
+      .where(and(eq(jobs.id, jobId), eq(jobs.status, "running")))
       .returning();
     if (!job) throw new AppError(409, "finished", "This job has already finished.");
-    if (job.status === "cancelled") await this.stopped(job);
     await this.announce(job);
     await this.database.notify(CHANNEL, `cancel:${jobId}`);
     return job;
@@ -339,14 +343,27 @@ export class Jobs {
 
   private async finish(job: Job, change: Partial<Job>) {
     const final = change.status !== "queued";
+    const mine = and(
+      eq(jobs.id, job.id),
+      eq(jobs.workerId, this.workerId),
+      eq(jobs.status, "running"),
+    );
+    if (change.status === "failed" || change.status === "cancelled") {
+      // Clean up before anyone can see that it ended, or a quick retry would start in the middle.
+      const [held] = await this.db.update(jobs).set(this.lease()).where(mine).returning();
+      if (!held) return;
+      await this.stopped({ ...held, ...change });
+    }
     const [row] = await this.db
       .update(jobs)
       .set({ ...change, ...(final && { finishedAt: new Date(), leaseUntil: null }) })
-      .where(and(eq(jobs.id, job.id), eq(jobs.workerId, this.workerId), eq(jobs.status, "running")))
+      .where(mine)
       .returning();
-    if (!row) return;
-    if (row.status === "failed" || row.status === "cancelled") await this.stopped(row);
-    await this.announce(row);
+    if (row) await this.announce(row);
+  }
+
+  private lease() {
+    return { workerId: this.workerId, leaseUntil: new Date(Date.now() + LEASE_MS) };
   }
 
   private async stopped(job: Job) {

@@ -40,6 +40,8 @@ interface Generation {
   paidBy: "user" | "platform";
   /** Set just before the request leaves, so from then on the provider may charge. */
   sent: Record<string, string> | null;
+  /** The price is known and booked, whatever happens to the file after that. */
+  settled?: boolean;
   /** The one job, or call to `makeNow`, that may work on this now. */
   tryId: string;
 }
@@ -127,9 +129,14 @@ export class Generate {
       !!sent?.status &&
       paidBy === old.paidBy &&
       Date.now() - Date.parse(sent.at!) < TICKET_LASTS_MS;
+    // Checked again, because a voice or a picture may not be theirs to use any more.
     const generation = reuse
       ? { ...old, tryId }
-      : await this.setAside({ ...old.context, ownerId }, old.request, tryId);
+      : await this.setAside(
+          { ...old.context, ownerId },
+          (await this.check(old.request, ownerId)).request,
+          tryId,
+        );
     const [claimed] = await database.db
       .update(assetTable)
       .set({ status: "processing", error: null, generation: { ...generation } })
@@ -213,6 +220,10 @@ export class Generate {
   private async runJob({ job, signal, progress }: JobContext) {
     const { assetId, tryId } = job.payload as { assetId: string; tryId: string };
     let asset: Asset | null = await this.deps.assets.get(assetId, job.ownerId);
+    // The server stopped right after this try had failed.
+    if (asset.status === "failed" && job.attempts > 1) {
+      throw new PermanentError(asset.error ?? "This failed. Try again.");
+    }
     // The person pressed retry on the job itself.
     if (asset.status === "failed") asset = await this.claim(asset, tryId);
     // Another try has taken over, or this one had already finished.
@@ -259,25 +270,23 @@ export class Generate {
       };
       const reservation = spending.resume(generation.usageId);
       const path = assets.uploadPath(asset.id);
-      let made: Made;
-      let mime: string | undefined;
-      try {
-        made = await runMaker(making, model);
+      const settle = async (sent: Generation["sent"]) => {
         await reservation.settle(costUsd, unitsOf(request));
-        if (signal.reason === "cancelled") signal.throwIfAborted();
-        progress(0.92, "Saving");
-        await mkdir(dirname(path), { recursive: true });
-        mime = await this.saveFile(made.source, path, signal);
-      } catch (error) {
-        const useless =
-          error instanceof ProviderError &&
-          error.maybeCharged &&
-          (error.reason === "refused" || error.reason === "invalid");
-        // Paid for, but looking at the same result again would not help.
-        if (useless) await reservation.settle(costUsd, unitsOf(request));
-        if (useless || wasFree(error)) await save(null);
+        generation.settled = true;
+        await save(sent);
+      };
+      const made = await runMaker(making, model).catch(async (error) => {
+        if (wasFree(error)) await save(null);
+        // Paid for, but looking at the same refused result again would not help.
+        else if ((error as ProviderError).reason === "refused") await settle({});
         throw error;
-      }
+      });
+      await settle(generation.sent);
+      if (signal.reason === "cancelled") signal.throwIfAborted();
+      // From here on it is paid for, so no error may lose the request that leads to the file.
+      progress(0.92, "Saving");
+      await mkdir(dirname(path), { recursive: true });
+      const mime = await this.saveFile(made.source, path, signal);
       await assets.update(asset.id, {
         mime: mime ?? made.mime,
         sizeBytes: (await stat(path)).size,
@@ -303,11 +312,8 @@ export class Generate {
         return await this.download(source, path, signal);
       } catch (error) {
         signal.throwIfAborted();
-        const away =
-          !(error instanceof AppError) || (error as ProviderError).reason === "unavailable";
-        if (!away) throw error;
-        // It is paid for and still there, so the job comes back for it, and so does "try again".
-        if (attempt === 4) throw new Error("The finished file could not be fetched. Try again.");
+        // Otherwise the job comes back for it later, and so does "try again".
+        if (error instanceof AppError || attempt === 4) throw error;
         await sleep(PATIENCE.firstWaitMs * 2 ** (attempt - 1), undefined, { signal });
       }
     }
@@ -345,10 +351,13 @@ export class Generate {
     const { assets, spending } = this.deps;
     const [asset] = await assets.getMany([id], ownerId);
     if (asset?.status !== "processing" || generationOf(asset).tryId !== tryId) return;
-    const { usageId, sent, costUsd, request } = generationOf(asset);
+    const { usageId, sent, settled, costUsd, request } = generationOf(asset);
     const reservation = spending.resume(usageId);
-    if (sent) await countUnknown(reservation, costUsd, unitsOf(request));
-    else await reservation.release();
+    if (!sent) {
+      await reservation.release();
+      // Counted after an earlier try, when nobody knew. Now it is known to be free.
+      await reservation.settle(0, unitsOf(request));
+    } else if (!settled) await countUnknown(reservation, costUsd, unitsOf(request));
     await assets.update(id, { status: "failed", error });
   }
 

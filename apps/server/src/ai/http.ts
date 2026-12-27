@@ -11,11 +11,14 @@ export class ProviderError extends AppError {
   readonly reason: Reason;
   /** True when the call was cut off, so the provider may have done the work and charged for it. */
   readonly maybeCharged: boolean;
-  constructor(reason: Reason, message: string, maybeCharged = false) {
+  /** What the provider answered with, if it did. */
+  readonly answered: number | undefined;
+  constructor(reason: Reason, message: string, maybeCharged = false, answered?: number) {
     super(STATUS[reason], reason, message);
     this.name = "ProviderError";
     this.reason = reason;
     this.maybeCharged = maybeCharged;
+    this.answered = answered;
   }
 }
 
@@ -32,8 +35,10 @@ const STATUS: Record<Reason, AppError["status"]> = {
 const NO_CREDIT =
   /insufficient.{0,3}(quota|credit|fund|balance)|quota_exceeded|credit.balance|exhausted balance|spend_limit|spend_budget|no credits|payment_required/i;
 const PLAN = /paid_plan|missing_permission|limited_access|feature_not_available|subscription/i;
+/** In a code, such as "PROHIBITED_CONTENT", one word is enough. In a sentence it could be about anything. */
+const REFUSED_CODE = /content_policy|content_filter|moderation|safety|nsfw|prohibited/i;
 const REFUSED =
-  /content_policy|content.filter|moderation|safety|nsfw|prohibited|terms.of.(use|service)/i;
+  /content.(policy|filter|moderation)|moderation (system|filter|policy)|nsfw|safety (system|filter|check|policy|setting|reason)|prohibited (content|use)|violat\w+ .{0,40}(polic|terms|guideline)/i;
 const BAD_KEY = /invalid_api_key|API_KEY_INVALID|authentication|authorization_error/i;
 
 /**
@@ -46,7 +51,9 @@ export function providerError(
   answer: string,
   key: string,
 ): ProviderError {
-  const body = key.length < 8 ? answer : answer.replaceAll(key, "[key]");
+  const said = errorTexts(key.length < 8 ? answer : answer.replaceAll(key, "[key]"));
+  const body = said.join("\n");
+  const refused = said.some((text) => (/\s/.test(text) ? REFUSED : REFUSED_CODE).test(text));
   const { label } = PROVIDERS[provider];
   if (status === 402 || NO_CREDIT.test(body)) {
     return PLAN.test(body)
@@ -57,7 +64,7 @@ export function providerError(
         );
   }
   // Some answer 403 to refused content. That is not a problem with the key.
-  if (status === 403 && REFUSED.test(body)) return refusal(label);
+  if (status === 403 && refused) return refusal(label);
   if (status === 401 || status === 403 || BAD_KEY.test(body)) {
     if (PLAN.test(body)) return planError(label);
     return new ProviderError("bad_key", `${label} did not accept the key. Check it in Settings.`);
@@ -65,13 +72,15 @@ export function providerError(
   if (status === 429) {
     return new ProviderError("rate_limit", `${label} is busy. Try again in a minute.`);
   }
-  if (REFUSED.test(body)) return refusal(label);
+  if (refused) return refusal(label, status);
   if (status >= 400 && status < 500) {
-    return new ProviderError("invalid", `${label} could not use this request. ${detail(body)}`);
+    const why = said.find((text) => /\s/.test(text)) ?? "";
+    const message = `${label} could not use this request. ${why.slice(0, 300)}`;
+    return new ProviderError("invalid", message, false, status);
   }
   const message = `${label} has a problem right now. Try again later.`;
-  // 504: something in between stopped waiting, but the provider may go on with the work.
-  return new ProviderError("unavailable", message, status === 504);
+  // Something in between may have answered, while the provider goes on with the work.
+  return new ProviderError("unavailable", message, [502, 503, 504].includes(status), status);
 }
 
 /** True when a failed call cannot have been charged. An unknown error may have been. */
@@ -88,26 +97,44 @@ export const countUnknown = (
   units: Record<string, number>,
 ) => reservation.settle(costUsd, { ...units, unknown: 1 });
 
-const refusal = (label: string) =>
-  new ProviderError("refused", `${label} refused this content. Change the prompt.`);
+const refusal = (label: string, status?: number) =>
+  new ProviderError("refused", `${label} refused this content. Change the prompt.`, false, status);
 const planError = (label: string) =>
   new ProviderError("plan", `Your ${label} plan or key does not include this.`);
 
-/** The sentence inside an error body. Providers put it in different places. */
-function detail(body: string): string {
-  const find = (value: unknown): string | undefined => {
-    if (typeof value === "string") return value;
-    if (Array.isArray(value)) return find(value[0]);
-    if (value && typeof value === "object") {
-      const o = value as Record<string, unknown>;
-      return find(o.message ?? o.msg ?? o.detail ?? o.error);
+const ERROR_FIELDS = [
+  "message",
+  "msg",
+  "detail",
+  "error",
+  "errors",
+  "code",
+  "type",
+  "error_type",
+  "status",
+  "reason",
+];
+
+/**
+ * The codes and sentences inside an error, sentences first. Providers put them in different
+ * places. Leaves out everything else, because many send the person's own prompt back.
+ */
+function errorTexts(answer: string): string[] {
+  const found: string[] = [];
+  const look = (value: unknown) => {
+    if (typeof value === "string") found.push(value);
+    else if (Array.isArray(value)) value.forEach(look);
+    else if (value && typeof value === "object") {
+      for (const field of ERROR_FIELDS) look((value as Record<string, unknown>)[field]);
     }
   };
   try {
-    return (find(JSON.parse(body)) ?? "").slice(0, 300);
+    look(JSON.parse(answer));
   } catch {
-    return "";
+    // Not a web page from something in between.
+    if (!answer.trimStart().startsWith("<")) found.push(answer.slice(0, 300));
   }
+  return found;
 }
 
 const NEVER_SENT = /ECONNREFUSED|ENOTFOUND|EAI_AGAIN|UND_ERR_CONNECT_TIMEOUT/;

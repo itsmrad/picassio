@@ -6,7 +6,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vit
 import { open, seal } from "../src/ai/seal.ts";
 import { providerKeys, usage } from "../src/db/schema.ts";
 import { isPublicAddress, publicFetch, publicFetchVia } from "../src/public-fetch.ts";
-import { testServer } from "./helpers.ts";
+import { testServer, until } from "./helpers.ts";
 
 const KEY = "sk-ant-test-0123456789-WXYZ";
 const CLAUDE = "anthropic/claude-haiku-5-5";
@@ -361,4 +361,17 @@ test("voices a person made themselves need their own ElevenLabs key", async () =
   expect((await save(ana, { key: "eleven-0123456789-ANA1" }, "elevenlabs")).status).toBe(200);
   expect((await generate.estimate(request, ana.userId)).usd).toBeGreaterThan(0);
   await expect(generate.estimate(request, bob.userId)).rejects.toMatchObject(refused);
+
+  // It fails, and then the person removes their key: retry must not use the voice on ours.
+  const cut = "https://api.elevenlabs.io/v1/text-to-speech/myOwnVoice/with-timestamps";
+  answers[cut] = () => json({ detail: "no" }, 422);
+  await server.services.jobs.start(1);
+  const { body } = await ana("POST", "/api/generate", request);
+  await until(async () => (await ana("GET", `/api/assets/${body.id}`)).body.status === "failed");
+  await ana("DELETE", "/api/providers/elevenlabs/key");
+  calls = [];
+  const again = await ana("POST", `/api/generate/${body.id}/retry`);
+  expect(again.status).toBe(422);
+  expect(again.body.error.message).toContain("no voice called myOwnVoice");
+  expect(calls).toHaveLength(0);
 });
