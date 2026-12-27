@@ -362,6 +362,27 @@ describe("graphics", () => {
     expect(frame(longer, 8000).equals(frame(longer, 8999))).toBe(false);
   });
 
+  it("keep a name bar until the clip ends, or for a clip that comes in over it", () => {
+    const content = { name: "Mira", role: "Engineer" };
+    const bar = { ...clip, graphic: { template: "lowerThird", theme: "riso", content } };
+    const empty = sample(project({}), 0).data();
+    const drawn = (doc: ProjectDoc, timeMs: number) => !sample(doc, timeMs).data().equals(empty);
+    const longer = applyOps(
+      project({ trk_main: [bar as never] }),
+      [
+        { type: "clip.split", clipId: "g", atMs: 3000, newClipId: "h" },
+        { type: "clip.trim", clipId: "h", edge: "end", toMs: 9000 },
+      ].map((op) => Op.parse(op)),
+    );
+    expect([5900, 7500, 8600].map((timeMs) => drawn(longer, timeMs))).toEqual([true, true, true]);
+    const slide = { type: "slideLeft", durationMs: 1000 };
+    const next = { ...bar, id: "h", startMs: 6000, transitionIn: slide };
+    const before = (clips: object[]) => sample(project({ trk_main: clips as never }), 5990).data();
+    const still = sample(project({ trk_main: [bar as never] }), 5000).data();
+    expect(before([bar, next]).equals(still)).toBe(true);
+    expect(before([bar]).equals(still)).toBe(false);
+  });
+
   it("fade in as one picture", () => {
     const fading = {
       ...clip,
