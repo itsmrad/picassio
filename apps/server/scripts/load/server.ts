@@ -217,19 +217,19 @@ export async function listen(
   return { stop: () => stop.abort(), closed };
 }
 
-export async function makeProject(person: Person) {
+export async function makeProject(person: Person, clips = CLIPS) {
   const { id } = await person.json("POST", "/api/projects", { name: "Load" });
-  await person.json("POST", `/api/projects/${id}/commits`, { label: "Fill", ops: makeOps() });
+  await person.json("POST", `/api/projects/${id}/commits`, { label: "Fill", ops: makeOps(clips) });
   return id as string;
 }
 
-/** 300 clips on the three picture tracks every project has: pictures, words, and captions. */
-export function makeOps() {
+/** Clips on the three picture tracks every project has: pictures, words, and captions. */
+export function makeOps(count = CLIPS) {
   const asset = {
     ...{ id: "ast_load0", kind: "video", name: "Load.mp4", durationMs: 600_000 },
     ...{ width: 1920, height: 1080, hasAudio: true },
   };
-  const clips = Array.from({ length: CLIPS }, (_, i) => {
+  const clips = Array.from({ length: count }, (_, i) => {
     const at = { id: `clp_${i}`, startMs: Math.floor(i / 3) * 2000, durationMs: 2000 };
     const words = ["this", "is", "a", "caption"].map((text, w) => ({
       ...{ text, startMs: w * 400, endMs: w * 400 + 380 },
@@ -246,8 +246,8 @@ export function makeOps() {
 const CLIPS = 300;
 
 /** Moves or fades a random picture or title. Sent again with the same body, it is saved once. */
-export function randomEdit() {
-  const index = Math.floor(Math.random() * (CLIPS / 3)) * 3 + Math.round(Math.random());
+export function randomEdit(clips = CLIPS) {
+  const index = Math.floor(Math.random() * (clips / 3)) * 3 + Math.round(Math.random());
   const transform = { x: Math.random(), y: Math.random(), opacity: Math.random() };
   return {
     label: "Move clip",
@@ -290,8 +290,9 @@ export async function heapOf(child: ChildProcess): Promise<number> {
 }
 
 export function percentile(values: number[], part: number) {
+  if (!values.length) return "none";
   const sorted = values.toSorted((a, b) => a - b);
-  return Math.round(sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * part))] ?? 0);
+  return Math.round(sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * part))]!);
 }
 
 export const machineLoad = () => loadavg()[0]!.toFixed(0);

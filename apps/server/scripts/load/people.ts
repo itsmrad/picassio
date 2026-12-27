@@ -46,9 +46,11 @@ try {
     for (const person of await Promise.all(some)) people.push({ person, projectId: "" });
   }
   await fill(lab, people);
-  const statements = await lab.sql.query("select 1 from pg_extension where extname = $1", [
-    "pg_stat_statements",
-  ]);
+  // Only where Postgres was started with it.
+  const counted = await lab.sql.query("create extension pg_stat_statements").then(
+    () => lab.sql.query("select pg_stat_statements_reset()").then(() => true),
+    () => false,
+  );
 
   console.log(`\nMachine load before: ${machineLoad()}. Times in ms.\n`);
   heading([
@@ -57,7 +59,7 @@ try {
     ...["Web CPU", "Worker CPU", "Database CPU", "Web MB", "Worker MB", "Connections", "Load"],
   ]);
   for (const count of steps) {
-    if (statements.rowCount) await lab.sql.query("select pg_stat_statements_reset()");
+    if (counted) await lab.sql.query("select pg_stat_statements_reset()");
     const result = await play(people.slice(0, count));
     const of = (action: Action) =>
       percentile(
@@ -77,7 +79,7 @@ try {
     ]);
     if (result.lateMs > 50) console.log(`This script itself was up to ${result.lateMs} ms late.`);
   }
-  if (statements.rowCount) {
+  if (counted) {
     const { rows } = await lab.sql.query(
       `select calls, round(mean_exec_time::numeric, 2) mean, round(max_exec_time::numeric) max,
               round(total_exec_time) total, left(regexp_replace(query, '\\s+', ' ', 'g'), 110) query

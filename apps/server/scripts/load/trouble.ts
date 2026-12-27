@@ -63,12 +63,15 @@ const count = (list: string[]) =>
   [...new Set(list)].map((one) => `${list.filter((o) => o === one).length} × ${one}`).join(", ");
 
 const scenes = {
-  /** A day of editing in minutes. Memory that is still held after cleaning up must not grow. */
+  /**
+   * A day of editing in minutes. Memory that is still held after cleaning up must not grow.
+   * Small projects, because what could leak is there for each edit, not for each clip.
+   */
   async leak(lab: Lab, edits = "100000") {
     const [web, worker] = [await lab.start("web"), await lab.start("worker")];
     const people = await Promise.all(Array.from({ length: 16 }, (_, i) => signUp(i)));
     const crowd = await Promise.all(
-      people.map(async (person) => ({ person, projectId: await makeProject(person) })),
+      people.map(async (person) => ({ person, projectId: await makeProject(person, 30) })),
     );
     for (const { person, projectId } of crowd) await listen(person, projectId, () => {});
     const total = Number(edits);
@@ -96,7 +99,7 @@ const scenes = {
     await Promise.all(
       crowd.map(async ({ person, projectId }) => {
         while (done < total) {
-          await person.json("POST", `/api/projects/${projectId}/commits`, randomEdit());
+          await person.json("POST", `/api/projects/${projectId}/commits`, randomEdit(30));
           done++;
           if (done >= shown + total / 10) {
             shown += total / 10;
@@ -119,7 +122,7 @@ const scenes = {
     let away = 0;
     let back = 0;
     let firstSaved = 0;
-    const projects = await Promise.all(people.map(makeProject));
+    const projects = await Promise.all(people.map((person) => makeProject(person)));
     const streams = await Promise.all(
       people.map((person, i) =>
         listen(person, projects[i]!, (type) => {
