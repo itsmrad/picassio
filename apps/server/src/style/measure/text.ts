@@ -73,7 +73,7 @@ export function readText(rgb: Uint8Array, size: Size): TextBlock[] {
   // The dark edge around light letters can itself look like dark letters. Keep the light ones.
   const light = lines.filter((l) => !l.shapes[0]!.dark);
   const kept = lines.filter((l) => !l.shapes[0]!.dark || !light.some((o) => overlap(l, o) > 0.3));
-  return stack(kept).map((block) => describeBlock(block, rgb, kinds, size));
+  return stack(kept).map((block) => describeBlock(block, rgb, size));
 }
 
 function classify(rgb: Uint8Array, { width, height }: Size): Uint8Array {
@@ -264,7 +264,7 @@ function stack(lines: Line[]): Line[][] {
   return blocks;
 }
 
-function describeBlock(lines: Line[], rgb: Uint8Array, kinds: Uint8Array, size: Size): TextBlock {
+function describeBlock(lines: Line[], rgb: Uint8Array, size: Size): TextBlock {
   const { width, height } = size;
   const letter = median(lines.map((l) => l.letter));
   const shapes = lines.flatMap((l) => l.shapes);
@@ -291,8 +291,8 @@ function describeBlock(lines: Line[], rgb: Uint8Array, kinds: Uint8Array, size: 
   const beyond = around(rgb, size, x0, y0, x1, y1, letter * 1.6);
   const boxed = near.even && (!beyond.even || colorDistance(near.color, beyond.color) > 45);
   // With an outline, the colour touching the letters is gone a little further out.
-  const touching = edgeKinds(kinds, size, shapes);
-  const outlined = !boxed && touching.dark > 0.55 && touching.furtherDark < touching.dark * 0.7;
+  const dark = darkness(rgb, size, shapes);
+  const outlined = !boxed && dark.near > 0.5 && dark.far < dark.near * 0.7;
   return {
     x0: x0 / width,
     x1: x1 / width,
@@ -367,31 +367,31 @@ function around(
   return { color, even: alike / samples.length > 0.86 };
 }
 
-/** How dark the pixels right next to the letters are, and the pixels some way out. */
-function edgeKinds(kinds: Uint8Array, { width, height }: Size, shapes: Shape[]) {
-  let [dark, all, furtherDark, further] = [0, 0, 0, 0];
-  const kindAt = (x: number, y: number) =>
-    x < 0 || y < 0 || x >= width || y >= height ? -1 : kinds[y * width + x]!;
+/** How often there is a dark pixel right next to the letters, and some way out. */
+function darkness(rgb: Uint8Array, { width, height }: Size, shapes: Shape[]) {
+  let [columns, near, far] = [0, 0, 0];
+  const isDark = (x: number, y: number) => {
+    const at = (y * width + x) * 3;
+    return y >= 0 && y < height && Math.max(rgb[at]!, rgb[at + 1]!, rgb[at + 2]!) < 95;
+  };
   for (const s of shapes) {
-    if (s.dark) return { dark: 0, furtherDark: 0 };
+    if (s.dark) return { near: 0, far: 0 };
+    const reach = Math.max(2, Math.round(heightOf(s) * 0.12));
     const out = Math.round(heightOf(s) * 0.55) + 1;
     for (let x = s.x0; x <= s.x1; x += 2) {
-      for (const [near, far] of [
-        [s.y0 - 2, s.y0 - out],
-        [s.y1 + 2, s.y1 + out],
-      ]) {
-        const n = kindAt(x, near!);
-        const f = kindAt(x, far!);
-        if (n >= 0) {
-          all++;
-          if (n === DARK) dark++;
+      for (const [edge, away] of [
+        [s.y0, -1],
+        [s.y1, 1],
+      ] as const) {
+        columns++;
+        for (let d = 1; d <= reach; d++) {
+          if (!isDark(x, edge + d * away)) continue;
+          near++;
+          break;
         }
-        if (f >= 0) {
-          further++;
-          if (f === DARK) furtherDark++;
-        }
+        if (isDark(x, edge + out * away)) far++;
       }
     }
   }
-  return { dark: all ? dark / all : 0, furtherDark: further ? furtherDark / further : 0 };
+  return { near: near / columns, far: far / columns };
 }

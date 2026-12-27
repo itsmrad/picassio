@@ -80,7 +80,8 @@ export function readEasing(progress: number[]): Easing | null {
   const middle = at(0.5);
   if (middle > 0.62) return "out";
   if (middle < 0.38) return "in";
-  return at(0.25) < 0.2 ? "inOut" : "linear";
+  const [edge, center] = [at(0.2) - at(0), at(0.6) - at(0.4)];
+  return edge < center * 0.75 ? "inOut" : "linear";
 }
 
 /**

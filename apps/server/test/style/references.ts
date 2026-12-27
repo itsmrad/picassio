@@ -368,6 +368,7 @@ export const FAST: Plan = {
   fps: 30,
   look: "photo",
   tint: { warmth: 0.45, saturation: 1 },
+  grain: 6,
   shots: Array.from({ length: 12 }, (_, i) => ({
     seconds: 1,
     scene: Math.floor(i / 4),
