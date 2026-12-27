@@ -902,17 +902,19 @@ test("a transcript that may have been made is counted, and never made twice", as
     }, 20_000);
   const books = () => db.select().from(usage);
 
-  // Asked for on a person's own key, which is gone by the time it starts.
+  // Asked for on a person's own key, which is gone by the time it starts, or by an older version.
   calls = [];
-  const { id: moved } = await jobs.enqueue({
-    type: "asset.transcribe",
-    ownerId: ana.userId,
-    payload: { assetId: id, provider: "elevenlabs", paidBy: "user" },
-  });
-  expect(await end(moved)).toMatchObject({
-    status: "failed",
-    error: "The key for transcripts changed. Start it again.",
-  });
+  for (const chosen of [{ provider: "elevenlabs", paidBy: "user" }, {}]) {
+    const { id: moved } = await jobs.enqueue({
+      type: "asset.transcribe",
+      ownerId: ana.userId,
+      payload: { assetId: id, ...chosen },
+    });
+    expect(await end(moved)).toMatchObject({
+      status: "failed",
+      error: "The key for transcripts changed. Start it again.",
+    });
+  }
   expect(calls).toHaveLength(0);
 
   // Cut off before, or in the middle of, the answer.
