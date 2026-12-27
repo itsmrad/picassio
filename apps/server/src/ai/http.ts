@@ -42,17 +42,33 @@ const REFUSED =
 const BAD_KEY =
   /invalid_api_key|API_KEY_INVALID|invalid or missing api key|authentication|authorization_error/i;
 
-/**
- * Turns a provider's own error into one a person can act on. Some providers repeat the key in
- * their error, so it is taken out first.
- */
+/** Some providers repeat the key in their error, also written in another way. */
+function withoutKey(text: string, key: string): string {
+  if (key.length < 8) return text;
+  return text
+    .replaceAll("\\/", "/")
+    .replaceAll(key, "[key]")
+    .replaceAll(encodeURIComponent(key), "[key]");
+}
+
+/** Turns a provider's own error into one a person can act on, without the key. */
 export function providerError(
   provider: ProviderId,
   status: number,
   answer: string,
   key: string,
 ): ProviderError {
-  const said = errorTexts(key.length < 8 ? answer : answer.replaceAll(key, "[key]"));
+  // It had begun to answer, so it may have done all of the work.
+  if (status < 400) {
+    const { label } = PROVIDERS[provider];
+    return new ProviderError(
+      "unavailable",
+      `${label} stopped in the middle. Try again.`,
+      true,
+      status,
+    );
+  }
+  const said = errorTexts(answer, key);
   const body = said.join("\n");
   const refused = said.some((text) => (/\s/.test(text) ? REFUSED : REFUSED_CODE).test(text));
   const { label } = PROVIDERS[provider];
@@ -120,10 +136,10 @@ const ERROR_FIELDS = [
  * The codes and sentences inside an error, sentences first. Providers put them in different
  * places. Leaves out everything else, because many send the person's own prompt back.
  */
-function errorTexts(answer: string): string[] {
+function errorTexts(answer: string, key: string): string[] {
   const found: string[] = [];
   const look = (value: unknown) => {
-    if (typeof value === "string") found.push(value);
+    if (typeof value === "string") found.push(withoutKey(value, key));
     else if (Array.isArray(value)) value.forEach(look);
     else if (value && typeof value === "object") {
       for (const field of ERROR_FIELDS) look((value as Record<string, unknown>)[field]);
@@ -133,12 +149,13 @@ function errorTexts(answer: string): string[] {
     look(JSON.parse(answer));
   } catch {
     // Not a web page from something in between.
-    if (!answer.trimStart().startsWith("<")) found.push(answer.slice(0, 300));
+    if (!answer.trimStart().startsWith("<")) found.push(withoutKey(answer, key).slice(0, 300));
   }
   return found;
 }
 
 const NEVER_SENT = /ECONNREFUSED|ENOTFOUND|EAI_AGAIN|UND_ERR_CONNECT_TIMEOUT/;
+const LONGEST_TEXT = 1024 * 1024;
 const LONGEST_WAIT_MS = 30_000;
 const MOST_TRIES = 4;
 
@@ -163,6 +180,22 @@ export function waitBeforeRetry(
   if (!busy || attempt >= MOST_TRIES) return null;
   const wait = retryAfter(headers) ?? 1000 * 2 ** attempt;
   return wait <= LONGEST_WAIT_MS ? wait : null;
+}
+
+/** The same answer, but it ends after so many bytes. A huge one would stop the whole server. */
+export function cutShort(response: Response, longest = LONGEST_TEXT): Response {
+  let room = longest;
+  const body = response.body?.pipeThrough(
+    new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        controller.enqueue(chunk.subarray(0, room));
+        room -= chunk.length;
+        if (room <= 0) controller.terminate();
+      },
+    }),
+  );
+  const { status, headers } = response;
+  return new Response(body ?? null, { status, headers });
 }
 
 /** Calls a provider, and waits when it is busy. Never repeats a request it may have taken. */
@@ -192,7 +225,7 @@ export async function callProvider(
     const error = providerError(
       provider,
       response.status,
-      await response.text(),
+      await cutShort(response).text(),
       key ?? keyIn(new Headers(rest.headers)),
     );
     const wait =

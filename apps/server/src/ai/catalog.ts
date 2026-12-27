@@ -1,5 +1,5 @@
 /** Dollars per million tokens. */
-interface TokenPrice {
+export interface TokenPrice {
   input: number;
   cacheRead: number;
   cacheWrite: number;
@@ -11,8 +11,11 @@ export interface LanguageModelInfo {
   label: string;
   /** `strong` plans and judges. `fast` does small, well-described tasks. */
   tier: "strong" | "balanced" | "fast";
+  /** The most it is given at once. A longer prompt is refused. */
   contextTokens: number;
   price: TokenPrice;
+  /** The whole call costs this once the prompt has `from` tokens. Shortest first. */
+  longPrice?: { from: number; price: TokenPrice }[];
 }
 
 // Prices checked 2026-12-27.
@@ -38,6 +41,10 @@ export const LANGUAGE_MODELS: LanguageModelInfo[] = [
     // Longer prompts cost more, so we stay below that point.
     contextTokens: 100_000,
     price: { input: 0.1, cacheRead: 0.01, cacheWrite: 0.125, output: 0.5 },
+    // Our count of tokens is a guess, so a prompt can still turn out to be longer.
+    longPrice: [
+      { from: 100_000, price: { input: 0.5, cacheRead: 0.05, cacheWrite: 0.625, output: 2.5 } },
+    ],
   },
   {
     id: "openai/gpt-6.3-astra",
@@ -46,6 +53,9 @@ export const LANGUAGE_MODELS: LanguageModelInfo[] = [
     // Longer prompts cost twice as much, so we stay below that point.
     contextTokens: 272_000,
     price: { input: 8, cacheRead: 0.4, cacheWrite: 10, output: 40 },
+    longPrice: [
+      { from: 272_000, price: { input: 16, cacheRead: 0.8, cacheWrite: 20, output: 60 } },
+    ],
   },
   {
     id: "openai/gpt-6.2-sol",
@@ -53,6 +63,7 @@ export const LANGUAGE_MODELS: LanguageModelInfo[] = [
     tier: "balanced",
     contextTokens: 272_000,
     price: { input: 2, cacheRead: 0.1, cacheWrite: 2.5, output: 10 },
+    longPrice: [{ from: 272_000, price: { input: 4, cacheRead: 0.2, cacheWrite: 5, output: 15 } }],
   },
   {
     id: "openai/gpt-6-luna",
@@ -60,6 +71,9 @@ export const LANGUAGE_MODELS: LanguageModelInfo[] = [
     tier: "fast",
     contextTokens: 272_000,
     price: { input: 0.1, cacheRead: 0.01, cacheWrite: 0.125, output: 0.5 },
+    longPrice: [
+      { from: 272_000, price: { input: 0.2, cacheRead: 0.02, cacheWrite: 0.25, output: 0.75 } },
+    ],
   },
   {
     id: "google/gemini-4-carbon",
@@ -92,9 +106,14 @@ export interface Tokens {
   output: number;
 }
 
-export const tokenCost = ({ price }: LanguageModelInfo, tokens: Tokens) =>
-  (tokens.input * price.input +
-    tokens.cacheRead * price.cacheRead +
-    tokens.cacheWrite * price.cacheWrite +
-    tokens.output * price.output) /
-  1e6;
+export function tokenCost(model: LanguageModelInfo, tokens: Tokens): number {
+  const prompt = tokens.input + tokens.cacheRead + tokens.cacheWrite;
+  const price = model.longPrice?.findLast(({ from }) => prompt >= from)?.price ?? model.price;
+  return (
+    (tokens.input * price.input +
+      tokens.cacheRead * price.cacheRead +
+      tokens.cacheWrite * price.cacheWrite +
+      tokens.output * price.output) /
+    1e6
+  );
+}

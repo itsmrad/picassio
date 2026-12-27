@@ -20,6 +20,8 @@ export type JobHandler = (ctx: JobContext) => Promise<Record<string, unknown> | 
 export interface HandlerOptions {
   /** The handler mostly waits for an outside service, so many can run at once. */
   waits?: boolean;
+  /** It takes most of the machine, so these run one at a time, beside the other jobs. */
+  alone?: boolean;
   /** Runs when a job fails for good or is cancelled, even if its handler never started. */
   stopped?: (job: Job) => Promise<void>;
 }
@@ -172,8 +174,9 @@ export class Jobs {
       if (message.startsWith("cancel:")) this.running.get(message.slice(7))?.abort("cancelled");
       else this.wakeAll();
     });
-    void this.lane(false, concurrency);
-    void this.lane(true, MAX_WAITING_JOBS);
+    void this.lane((handler) => !handler.waits && !handler.alone, concurrency);
+    void this.lane((handler) => !!handler.waits, MAX_WAITING_JOBS);
+    void this.lane((handler) => !!handler.alone, 1);
   }
 
   async stop() {
@@ -185,11 +188,11 @@ export class Jobs {
   }
 
   /** Takes jobs of one sort and runs up to `limit` of them at a time. */
-  private async lane(waits: boolean, limit: number) {
+  private async lane(takes: (handler: HandlerOptions) => boolean, limit: number) {
     let active = 0;
     while (!this.closing) {
       try {
-        const job = active < limit ? await this.claim(waits) : null;
+        const job = active < limit ? await this.claim(takes) : null;
         if (!job) {
           await this.pause();
           continue;
@@ -226,8 +229,8 @@ export class Jobs {
   }
 
   /** Takes the next job that is due, or one whose worker stopped renewing its lease. */
-  private async claim(waits: boolean): Promise<Job | null> {
-    const types = [...this.handlers].filter(([, h]) => !!h.waits === waits).map(([t]) => t);
+  private async claim(takes: (handler: HandlerOptions) => boolean): Promise<Job | null> {
+    const types = [...this.handlers].filter(([, h]) => takes(h)).map(([t]) => t);
     if (!types.length) return null;
     const list = sql.join(
       types.map((t) => sql`${t}`),

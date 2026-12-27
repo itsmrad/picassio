@@ -68,12 +68,15 @@ again. Money goes back only when the provider cannot have charged.
 
 `services.speech` says a text aloud and writes down what is said, both with the time of every word.
 Without a key for a provider, English is written down on this machine. The model for that (Whisper
-base, Apache 2.0) is downloaded to `MODELS_DIR` when somebody first needs it, about 210 MB, and always
-the same version. It gets most Hindi words wrong, so other languages ask for a provider's key.
+base, Apache 2.0) is downloaded to `MODELS_DIR` when somebody first needs it, about 210 MB, and every
+file must have the checksum in `speech/whisper.ts`. It runs in its own process, one transcript at a time,
+and that process ends after a minute without work. It writes made-up English for other languages, so
+English has to be chosen, and other languages ask for a provider's key.
 
 `services.stock` finds free pictures, clips, and sounds from Pexels, Pixabay, and Openverse. Only what
-may be changed and sold is shown. A chosen file is looked up again at its source, so its author and
-licence in `assets.attribution` are never what a browser claims. Show both wherever results are listed.
+may be changed and sold is shown. Title, author, and licence in `assets.attribution` come from the
+source and never from a browser. Show them wherever results are listed. One person gets so many
+searches a day with a key that everybody shares.
 
 ## Neon
 

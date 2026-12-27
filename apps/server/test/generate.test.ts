@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { readFile, writeFile } from "node:fs/promises";
+import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
@@ -559,6 +559,20 @@ test("the person's own words in an error are not taken for the reason", async ()
   }
 });
 
+test("with another key, retry asks for a new one: only the old key can see the old request", async () => {
+  const { config } = server.services;
+  PATIENCE.longestMs = 0;
+  answers[`GET ${ticket.status_url}`] = () => json({ status: "IN_PROGRESS" });
+  const late = await settled((await generate({ kind: "image", prompt: "x" })).body.id);
+  expect(JSON.stringify(late)).not.toContain("fal-secret");
+  answers = falPicture();
+  config.FAL_KEY = "fal-another";
+  await ana("POST", `/api/generate/${late.id}/retry`);
+  expect((await settled(late.id)).status).toBe("ready");
+  config.FAL_KEY = "fal-secret";
+  expect(posts()).toHaveLength(2);
+});
+
 test("only 429 makes us send a request again", async () => {
   answers[`POST ${FAL}/fal-ai/flux/schnell`] = () => json({ detail: "busy" }, 503);
   const asset = await settled((await generate({ kind: "image", prompt: "x" })).body.id);
@@ -698,6 +712,11 @@ test("the price is known before anything is made, and matches the list", async (
   expect(calls).toHaveLength(0);
 });
 
+const brokenAfter = (text: string) =>
+  new ReadableStream({
+    start: (to) => to.enqueue(new TextEncoder().encode(text)),
+    pull: (to) => to.error(new Error("cut")),
+  });
 const FFMPEG = process.env.FFMPEG_PATH ?? "ffmpeg";
 const hasFfmpeg = spawnSync(FFMPEG, ["-version"]).status === 0;
 test.skipIf(!hasFfmpeg)(
@@ -761,68 +780,92 @@ test.skipIf(!hasFfmpeg)(
   30_000,
 );
 
-test("without a key, English is written down here for free, and other languages are not", async () => {
-  const { assets, config, database, jobs, speech, storage } = server.services;
-  const { local } = speech;
-  const { ELEVENLABS_API_KEY, SARVAM_API_KEY } = config;
-  Object.assign(config, { ELEVENLABS_API_KEY: undefined, SARVAM_API_KEY: undefined });
-  const heard: Parameters<Listener["listen"]>[] = [];
-  const words = [{ text: "Hello", startMs: 0, endMs: 400 }];
-  speech.local = {
-    model: "stand-in",
-    usdPerMinute: 0,
-    listen: async (...given) => {
-      heard.push(given);
-      return { language: "en", words };
-    },
-  };
-  try {
-    const sound = join(config.DATA_DIR, "free.wav");
-    await ffmpeg(FFMPEG, ["-f", "lavfi", "-i", "sine=duration=1", sound]);
-    await storage.putFile("test/free", sound, "audio/wav");
-    const { id } = await assets.create({
-      ownerId: ana.userId,
-      kind: "audio",
-      name: "Tone",
-      status: "ready",
-      source: "upload",
-      mime: "audio/wav",
-      durationMs: 1000,
-      files: { original: "test/free" },
-    });
-    const ask = (body: object) => ana("POST", `/api/generate/${id}/transcript`, body);
-    const hindi = await ask({ language: "hi" });
-    expect(hindi.status).toBe(422);
-    expect(hindi.body.error.message).toBe(
-      "Free transcripts are only for English. Add a key for Sarvam or ElevenLabs in Settings for this language.",
-    );
-    await database.db.delete(usage);
-    const { body } = await ask({});
-    await until(async () => (await jobs.get(body.id, ana.userId)).status === "succeeded");
-    expect((await assets.get(id, ana.userId)).transcript).toEqual({ language: "en", words });
-    expect(heard[0]![1].samples).toBe(16_000);
-    expect(await database.db.select().from(usage)).toHaveLength(0);
+test.skipIf(!hasFfmpeg)(
+  "without a key, English is written down here for free, and other languages are not",
+  async () => {
+    const { assets, config, database, jobs, speech, storage } = server.services;
+    const { local } = speech;
+    const { ELEVENLABS_API_KEY, SARVAM_API_KEY } = config;
+    Object.assign(config, { ELEVENLABS_API_KEY: undefined, SARVAM_API_KEY: undefined });
+    const heard: Parameters<Listener["listen"]>[] = [];
+    const words = [{ text: "Hello", startMs: 0, endMs: 400 }];
+    speech.local = {
+      model: "stand-in",
+      usdPerMinute: 0,
+      listen: async (...given) => {
+        heard.push(given);
+        return { language: "en", words };
+      },
+    };
+    try {
+      const sound = join(config.DATA_DIR, "free.wav");
+      await ffmpeg(FFMPEG, ["-f", "lavfi", "-i", "sine=duration=1", sound]);
+      await storage.putFile("test/free", sound, "audio/wav");
+      const { id } = await assets.create({
+        ownerId: ana.userId,
+        kind: "audio",
+        name: "Tone",
+        status: "ready",
+        source: "upload",
+        mime: "audio/wav",
+        durationMs: 1000,
+        files: { original: "test/free" },
+      });
+      const ask = (body: object) => ana("POST", `/api/generate/${id}/transcript`, body);
+      const hindi = await ask({ language: "hi" });
+      expect(hindi.status).toBe(422);
+      expect(hindi.body.error.message).toBe(
+        "Free transcripts are only for English. Add a key for Sarvam or ElevenLabs in Settings for this language.",
+      );
+      await database.db.delete(usage);
+      // Other languages would come out as made-up English, so it is not guessed.
+      expect((await ask({})).body.error.code).toBe("choose_language");
+      const { body } = await ask({ language: "en" });
+      await until(async () => (await jobs.get(body.id, ana.userId)).status === "succeeded");
+      expect((await assets.get(id, ana.userId)).transcript).toEqual({ language: "en", words });
+      expect(heard[0]![1].samples).toBe(16_000);
+      expect(await database.db.select().from(usage)).toHaveLength(0);
 
-    speech.local = null;
-    expect((await ask({ language: "en" })).body.error.message).toBe(
-      "Add a key for ElevenLabs in Settings for this language.",
-    );
-  } finally {
-    speech.local = local;
-    Object.assign(config, { ELEVENLABS_API_KEY, SARVAM_API_KEY });
-  }
-});
+      speech.local = null;
+      expect((await ask({ language: "en" })).body.error.message).toBe(
+        "Add a key for ElevenLabs in Settings for this language.",
+      );
+    } finally {
+      speech.local = local;
+      Object.assign(config, { ELEVENLABS_API_KEY, SARVAM_API_KEY });
+    }
+  },
+);
 
-test("the free speech model is fetched when first needed, and says how large it is", async () => {
+test("the free speech model is fetched when first needed, and only the right one is kept", async () => {
   const folder = join(server.services.config.DATA_DIR, "models-test");
   const said: string[] = [];
   const sound = { path: "", samples: 16_000, rate: 16_000 };
-  const listen = () =>
-    localWhisper(folder).listen("", sound, { say: (message) => said.push(message) });
+  const listen = (signal?: AbortSignal) =>
+    localWhisper(folder).listen("", sound, { signal, say: (message) => said.push(message) });
   await expect(listen()).rejects.toThrow("could not be downloaded. Try again.");
   expect(said).toEqual(["Downloading the free speech model (210 MB, only once)"]);
   // Always the same version, whatever happens to its page.
-  expect(calls[0]!.url).toMatch(/\/resolve\/[0-9a-f]{40}\/config\.json$/);
+  const { url } = calls[0]!;
+  expect(url).toMatch(/\/resolve\/[0-9a-f]{40}\/config\.json$/);
+
+  // The sign-in page of a public Wi-Fi, shorter and longer than the real file.
+  for (const page of ["<html>Sign in</html>", "<html>".repeat(1000)]) {
+    answers[`GET ${url}`] = () => new Response(page);
+    await expect(listen()).rejects.toThrow(/Something else arrived|too large/);
+  }
+  answers[`GET ${url}`] = () => new Response(brokenAfter("{"));
+  await expect(listen()).rejects.toThrow("The download was cut off. Try again.");
+  expect(await readdir(join(folder, "whisper-base-608c49e"))).toEqual([]);
+
+  // Cancelled while it downloads.
+  const stop = new AbortController();
+  answers[`GET ${url}`] = () => {
+    setTimeout(() => stop.abort(), 20);
+    return new Response(new ReadableStream());
+  };
+  await expect(listen(stop.signal)).rejects.toThrow();
+  expect(await readdir(join(folder, "whisper-base-608c49e"))).toEqual([]);
 });
 
 test.skipIf(!hasFfmpeg)(
@@ -857,6 +900,20 @@ test.skipIf(!hasFfmpeg)(
       }, 20_000);
     const books = () => db.select().from(usage);
 
+    // Asked for on a person's own key, which is gone by the time it starts.
+    calls = [];
+    const work = { assetId: id, provider: "elevenlabs", paidBy: "user" };
+    const { id: moved } = await jobs.enqueue({
+      type: "asset.transcribe",
+      ownerId: ana.userId,
+      payload: work,
+    });
+    expect(await end(moved)).toMatchObject({
+      status: "failed",
+      error: "The key for transcripts changed. Start it again.",
+    });
+    expect(calls).toHaveLength(0);
+
     // Cut off before, or in the middle of, the answer.
     for (const cut of [cutOff, () => new Response('{"words": [')]) {
       answers[url] = cut;
@@ -876,7 +933,7 @@ test.skipIf(!hasFfmpeg)(
     const { id: usageId } = await spending.reserve(context, call);
     calls = [];
     const sent = { usageId, costUsd: 0.01, units: { seconds: 2 } };
-    const payload = { assetId: id, sent };
+    const payload = { assetId: id, provider: "elevenlabs", paidBy: "platform", sent };
     const job = await jobs.enqueue({ type: "asset.transcribe", ownerId: ana.userId, payload });
     expect((await end(job.id)).error).toContain("server stopped");
     expect(calls).toHaveLength(0);

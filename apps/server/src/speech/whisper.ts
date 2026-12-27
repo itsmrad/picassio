@@ -1,121 +1,193 @@
-import { randomUUID } from "node:crypto";
-import { createWriteStream, existsSync } from "node:fs";
+import { type ChildProcess, fork } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { createReadStream } from "node:fs";
 import { mkdir, rename, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import type { ReadableStream } from "node:stream/web";
-import type { AutomaticSpeechRecognitionPipeline } from "@huggingface/transformers";
+import { fileURLToPath } from "node:url";
 import type { TranscriptWord } from "../db/schema.ts";
+import { saveTo } from "../download.ts";
 import { AppError } from "../errors.ts";
-import { findParts, lengthMs, type Recording, readPart } from "./pcm.ts";
-import type { Listener, ListenOptions, Transcript } from "./types.ts";
+import { findParts, lengthMs, readPart } from "./pcm.ts";
+import type { Listener } from "./types.ts";
 
 const MODEL = "onnx-community/whisper-base_timestamped";
-/** Fixed, so that nobody can change what we run by changing the model's page. */
+/** Fixed, together with every file, so that nobody can change what we run. */
 const REVISION = "608c49e61301901684bc36cac8f74b95ff6b5a8e";
 const FILES = [
-  "config.json",
-  "generation_config.json",
-  "preprocessor_config.json",
-  "tokenizer.json",
-  "tokenizer_config.json",
-  "onnx/encoder_model.onnx",
-  "onnx/decoder_model_merged_q4.onnx",
+  {
+    path: "config.json",
+    size: 2243,
+    sha256: "f4d0608f7d918166da7edb3e188de5ef1bfe70d9802e785d271fd88111e9cf4b",
+  },
+  {
+    path: "generation_config.json",
+    size: 3832,
+    sha256: "61070cf8de25b1e9256e8e102ded49d8d24a8369ed36ef84fdf21549e68125a0",
+  },
+  {
+    path: "preprocessor_config.json",
+    size: 339,
+    sha256: "a6a76d28c93edb273669eb9e0b0636a2bddbb1272c3261e47b7ca6dfdbac1b8d",
+  },
+  {
+    path: "tokenizer.json",
+    size: 2_480_466,
+    sha256: "27fc476bfe7f17299480be2273fc0608e4d5a99aba2ab5dec5374b4482d1a566",
+  },
+  {
+    path: "tokenizer_config.json",
+    size: 282_682,
+    sha256: "2e036e4dbacfdeb7242c7d4ec4149f4a16e86026048f94d1637e3a8ee9c6a573",
+  },
+  {
+    path: "onnx/encoder_model.onnx",
+    size: 82_451_730,
+    sha256: "7fcea817bb2be4d86729b521e5a7fcbec28fa743edfed67e882b33ff15852540",
+  },
+  {
+    path: "onnx/decoder_model_merged_q4.onnx",
+    size: 123_738_327,
+    sha256: "fc1902ce2e42c69b2346d8e2a98898c60c01da1e6a64ae90f41d22350ac7db13",
+  },
 ];
 const SIZE = "210 MB";
-const THREADS = 4;
+const DOWNLOAD_MS = 900_000;
 /** The model hears 30 seconds at a time. */
 const LONGEST_SECONDS = 28;
+/**
+ * This model marks every word a little late. Measured in December 2026 on 60 voices with known
+ * times: before, 17% of the words started within 0.1 s of the right moment, and with this 69%.
+ */
+const LATE_MS = 120;
+/** The model stays in memory this long, for the next transcript. */
+const IDLE_MS = 60_000;
+const CHILD = fileURLToPath(new URL("./whisper-child.ts", import.meta.url));
+
+type Chunk = { text: string; timestamp: [number, number | null] };
 
 /**
  * Whisper on this machine: free, needs no key, and the sound stays here. For English only, because
  * this small model gets most Hindi words wrong. The model may be used freely (Apache 2.0).
+ * Give it one recording at a time.
  */
 export function localWhisper(folder: string): Listener {
-  let engine: Promise<AutomaticSpeechRecognitionPipeline> | undefined;
-  let last: Promise<unknown> = Promise.resolve();
+  let child: ChildProcess | undefined;
+  let idle: NodeJS.Timeout | undefined;
 
-  const listen = async (sound: Recording, { signal, say }: ListenOptions): Promise<Transcript> => {
-    engine ??= load(folder, say).catch((error) => {
-      // So that the next try downloads it again.
-      engine = undefined;
-      throw error;
+  const start = async (signal: AbortSignal, say?: (message: string) => void) => {
+    const name = `whisper-base-${REVISION.slice(0, 7)}`;
+    await fetchModel(join(folder, name), signal, say);
+    // It gets none of our settings, which hold keys, and Node reads TypeScript by itself.
+    const started = fork(CHILD, [folder, name], {
+      env: {},
+      execArgv: [],
+      serialization: "advanced",
     });
-    const hear = await engine;
-    say?.("Listening in English");
-    const words: TranscriptWord[] = [];
-    for (const { start, end } of await findParts(sound, LONGEST_SECONDS)) {
-      signal?.throwIfAborted();
-      const part = await readPart(sound, start, end);
-      // Whisper invents words for silence.
-      if (part.samples.every((s) => Math.abs(s) < 100)) continue;
-      const samples = Float32Array.from(part.samples, (s) => s / 32_768);
-      const { chunks = [] } = await hear(samples, {
-        return_timestamps: "word",
-        language: "en",
-        task: "transcribe",
-      });
-      const offset = (start / sound.rate) * 1000;
-      const longest = lengthMs(part);
-      for (const { text, timestamp } of chunks) {
-        const [from, to] = timestamp;
-        words.push({
-          text: text.trim(),
-          startMs: Math.round(offset + from * 1000),
-          endMs: Math.round(offset + Math.min(longest, (to ?? longest / 1000) * 1000)),
-        });
-      }
-    }
-    return { language: "en", words: words.filter((w) => w.text) };
+    const gone = () => {
+      if (child === started) child = undefined;
+    };
+    // Without a listener for "error", one failed start would stop the whole server.
+    started.once("exit", gone).on("error", gone);
+    return started;
+  };
+  const stop = () => {
+    child?.kill("SIGKILL");
+    child = undefined;
   };
 
   return {
     model: "whisper-base",
     usdPerMinute: 0,
-    // One at a time: it uses a gigabyte of memory and four cores.
-    listen(_key, sound, options) {
-      const mine = last.then(() => listen(sound, options));
-      last = mine.catch(() => {});
-      return mine;
+    async listen(_key, sound, { signal = new AbortController().signal, say }) {
+      clearTimeout(idle);
+      const words: TranscriptWord[] = [];
+      try {
+        child ??= await start(signal, say);
+        const engine = child;
+        say?.("Listening in English");
+        for (const { start, end } of await findParts(sound, LONGEST_SECONDS)) {
+          const part = await readPart(sound, start, end);
+          // Whisper invents words for silence.
+          if (part.samples.every((s) => Math.abs(s) < 100)) continue;
+          const samples = Float32Array.from(part.samples, (s) => s / 32_768);
+          const offset = (start / sound.rate) * 1000;
+          const longest = lengthMs(part);
+          for (const { text, timestamp } of await hear(engine, samples, signal)) {
+            const [from, to] = timestamp;
+            const at = (seconds: number | null) =>
+              Math.round(
+                offset + Math.max(0, Math.min(longest, (seconds ?? longest) * 1000) - LATE_MS),
+              );
+            words.push({ text: text.trim(), startMs: at(from), endMs: at(to) });
+          }
+        }
+      } catch (error) {
+        stop();
+        throw error;
+      }
+      idle = setTimeout(stop, IDLE_MS).unref();
+      return { language: "en", words: words.filter((w) => w.text) };
     },
   };
 }
 
-/** Loads the model. It is downloaded when somebody first needs it. */
-async function load(
-  folder: string,
-  say?: (message: string) => void,
-): Promise<AutomaticSpeechRecognitionPipeline> {
-  const name = `whisper-base-${REVISION.slice(0, 7)}`;
-  const missing = FILES.filter((file) => !existsSync(join(folder, name, file)));
-  if (missing.length) say?.(`Downloading the free speech model (${SIZE}, only once)`);
-  for (const file of missing) await download(file, join(folder, name, file));
-  // Only when needed: it is large, and most servers use a provider.
-  const { env, pipeline: loadPipeline } = await import("@huggingface/transformers");
-  env.localModelPath = folder;
-  // Otherwise it asks the internet for the newest settings on every start.
-  env.allowRemoteModels = false;
-  return loadPipeline("automatic-speech-recognition", name, {
-    device: "cpu",
-    dtype: { encoder_model: "fp32", decoder_model_merged: "q4" },
-    session_options: { intraOpNumThreads: THREADS },
-  });
+async function hear(child: ChildProcess, samples: Float32Array, stop: AbortSignal) {
+  const done = new AbortController();
+  const signal = AbortSignal.any([stop, done.signal]);
+  try {
+    const answer = once(child, "message", { signal });
+    const died = once(child, "exit", { signal }).then(() => {
+      throw new Error("exit");
+    });
+    child.send(samples);
+    const [chunks] = await Promise.race([answer, died]);
+    return chunks as Chunk[];
+  } catch (cause) {
+    stop.throwIfAborted();
+    throw new Error("The speech model stopped. Try again.", { cause });
+  } finally {
+    done.abort();
+  }
 }
 
-async function download(file: string, path: string) {
-  const url = `https://huggingface.co/${MODEL}/resolve/${REVISION}/${file}`;
-  const response = await fetch(url, { signal: AbortSignal.timeout(900_000) }).catch(() => null);
-  if (!response?.ok || !response.body) {
-    throw new AppError(502, "unavailable", "The speech model could not be downloaded. Try again.");
+/** Downloads what is not there yet, or not what we expect. */
+async function fetchModel(folder: string, signal: AbortSignal, say?: (message: string) => void) {
+  for (const file of FILES) {
+    const path = join(folder, file.path);
+    if ((await sha256(path).catch(() => null)) === file.sha256) continue;
+    say?.(`Downloading the free speech model (${SIZE}, only once)`);
+    const url = `https://huggingface.co/${MODEL}/resolve/${REVISION}/${file.path}`;
+    const both = AbortSignal.any([signal, AbortSignal.timeout(DOWNLOAD_MS)]);
+    const response = await fetch(url, { signal: both }).catch(() => null);
+    signal.throwIfAborted();
+    if (!response?.ok) {
+      throw new AppError(
+        502,
+        "unavailable",
+        "The speech model could not be downloaded. Try again.",
+      );
+    }
+    await mkdir(dirname(path), { recursive: true });
+    // Moved into place only when it is complete and right.
+    const part = `${path}.${randomUUID()}`;
+    try {
+      await saveTo(part, response, { most: file.size, signal: both });
+      if ((await sha256(part)) !== file.sha256) {
+        const message =
+          "Something else arrived instead of the speech model. Check this server's internet connection, then try again.";
+        throw new AppError(502, "wrong_file", message);
+      }
+      await rename(part, path);
+    } finally {
+      await rm(part, { force: true });
+    }
   }
-  await mkdir(dirname(path), { recursive: true });
-  // Moved into place only when complete, so half a file is never used.
-  const part = `${path}.${randomUUID()}`;
-  try {
-    await pipeline(Readable.fromWeb(response.body as ReadableStream), createWriteStream(part));
-    await rename(part, path);
-  } finally {
-    await rm(part, { force: true });
-  }
+}
+
+async function sha256(path: string): Promise<string> {
+  const hash = createHash("sha256");
+  await pipeline(createReadStream(path), hash);
+  return hash.digest("hex");
 }

@@ -4,7 +4,7 @@ import { type CustomModel, providerKeys } from "../db/schema.ts";
 import type { Config } from "../env.ts";
 import { AppError, notFound } from "../errors.ts";
 import { checkPublicUrl, publicFetch } from "../public-fetch.ts";
-import { callProvider, ProviderError } from "./http.ts";
+import { callProvider, cutShort, ProviderError } from "./http.ts";
 import { PROVIDER_IDS, PROVIDERS, type ProviderId } from "./providers.ts";
 import { open, seal } from "./seal.ts";
 
@@ -46,6 +46,12 @@ export class ProviderKeys {
     const { envKey } = PROVIDERS[provider];
     const key = envKey && this.config[envKey];
     return key ? { key, paidBy: "platform" } : null;
+  }
+
+  /** Whether there is a key, without opening it: a broken one is reported when it is used. */
+  async has(ownerId: string, provider: ProviderId): Promise<boolean> {
+    const { envKey } = PROVIDERS[provider];
+    return !!(await this.row(ownerId, provider)) || !!(envKey && this.config[envKey]);
   }
 
   /** Every provider, and what this person has set up. */
@@ -117,7 +123,11 @@ export class ProviderKeys {
 
   /** `fetch` for a service at an address the user typed. */
   get customFetch(): typeof fetch {
-    return this.config.ALLOW_LOCAL_MODELS ? fetch : publicFetch;
+    const get = this.config.ALLOW_LOCAL_MODELS ? fetch : publicFetch;
+    return async (input, init) => {
+      const response = await get(input, init);
+      return cutShort(response, response.ok ? 50e6 : undefined);
+    };
   }
 
   private async row(ownerId: string, provider: ProviderId): Promise<Row | undefined> {
@@ -135,7 +145,7 @@ export class ProviderKeys {
       throw new AppError(
         422,
         "unreadable_key",
-        "Your saved key can no longer be read. Add it again.",
+        `Your saved key for ${PROVIDERS[row.provider as ProviderId].label} can no longer be read. Add it again.`,
       );
     }
   }
@@ -189,10 +199,19 @@ export class ProviderKeys {
           timeoutMs: 15_000,
           fetch: this.customFetch,
         });
-        const { data } = (await response.json()) as { data?: { id: string }[] };
+        const { data } = (await readList(response)) as { data?: { id: string }[] };
         return { models: data?.map((model) => model.id).slice(0, 200) };
       }
     }
+  }
+}
+
+/** The list of models of somebody's own service, which can send anything. */
+async function readList(response: Response): Promise<unknown> {
+  try {
+    return await cutShort(response).json();
+  } catch {
+    throw new AppError(422, "no_list", "This address did not answer with a list of models.");
   }
 }
 

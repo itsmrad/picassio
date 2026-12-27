@@ -34,6 +34,17 @@ beforeAll(async () => {
         signal.addEventListener("abort", () => reject(new Error("stopped")));
       }),
   );
+  let together = 0;
+  jobs.handle(
+    "heavy",
+    async (ctx) => {
+      count(ctx);
+      together++;
+      await new Promise((done) => setTimeout(done, 50));
+      return { together: together-- };
+    },
+    { alone: true },
+  );
   await jobs.start(3);
 });
 afterAll(() => server.close());
@@ -55,6 +66,19 @@ test("runs jobs once each, with their result", async () => {
     expect((await reach(job.id, "succeeded")).result).toEqual({ value });
     expect(attempts[job.id]).toBe(1);
   }
+});
+
+test("heavy jobs run one at a time, and hold up nothing else", async () => {
+  const heavy = await Promise.all(Array.from({ length: 4 }, () => enqueue("heavy")));
+  await reach((await enqueue("ok")).id, "succeeded");
+  // One that still waits in line can be cancelled, and never starts.
+  const last = heavy.at(-1)!;
+  await ana("POST", `/api/jobs/${last.id}/cancel`);
+  for (const job of heavy.slice(0, -1)) {
+    expect((await reach(job.id, "succeeded")).result).toEqual({ together: 1 });
+  }
+  expect((await status(last.id)).status).toBe("cancelled");
+  expect(attempts[last.id]).toBeUndefined();
 });
 
 test("a repeated idempotency key returns the first job", async () => {

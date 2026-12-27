@@ -3,6 +3,9 @@ import { eq } from "drizzle-orm";
 import { pino } from "pino";
 import { MockAgent } from "undici";
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import { openrouterPrice } from "../src/ai/ai.ts";
+import { LANGUAGE_MODELS, tokenCost } from "../src/ai/catalog.ts";
+import { cutShort } from "../src/ai/http.ts";
 import { open, seal } from "../src/ai/seal.ts";
 import { providerKeys, usage } from "../src/db/schema.ts";
 import { isPublicAddress, publicFetch, publicFetchVia } from "../src/public-fetch.ts";
@@ -313,6 +316,201 @@ describe("when a model cannot answer", () => {
   });
 });
 
+describe("when something goes wrong with a call", () => {
+  const partial = () =>
+    new Response('{"type":"message","content":[{"type":"te', {
+      headers: { "content-type": "application/json" },
+    });
+  const fallBackTo = (...models: string[]) =>
+    ana("PUT", "/api/providers/fallbacks", { models }).then(() => {
+      calls = [];
+    });
+  const connectOwn = async () => {
+    server.services.config.ALLOW_LOCAL_MODELS = true;
+    answers[`${OWN}/models`] = () => json({ data: [{ id: "local" }] });
+    answers[`${OWN}/chat/completions`] = ownSays("from my own model");
+    await save(ana, { key: "local", baseUrl: OWN, models: [{ name: "local" }] }, "custom");
+  };
+  const asked = (url: string) => calls.filter((c) => c.url === url).length;
+  beforeEach(async () => {
+    await fallBackTo();
+    await save(ana);
+    calls = [];
+  });
+  afterAll(() => fallBackTo());
+
+  test("an answer that breaks off may be charged, so it is counted", async () => {
+    answers[MESSAGES] = partial;
+    await expect(ask(ana)).rejects.toMatchObject({ code: "unavailable", maybeCharged: true });
+    const [row] = await books(ana);
+    expect(row).toMatchObject({ status: "spent" });
+    expect(row!.costUsd).toBeGreaterThan(0);
+  });
+
+  test("a fallback without a key is passed over, and nobody is asked twice", async () => {
+    answers[MESSAGES] = cutOff;
+    await fallBackTo("openai/gpt-6-luna", "google/gemini-helium");
+    await expect(ask(ana)).rejects.toMatchObject({
+      message: "Anthropic did not answer. Try again.",
+    });
+    expect(calls.map((c) => c.url)).toEqual([MESSAGES]);
+    expect(await books(ana)).toHaveLength(1);
+
+    await connectOwn();
+    await fallBackTo("openai/gpt-6-luna", "custom/local");
+    expect((await ask(ana)).text).toBe("from my own model");
+    expect(asked(MESSAGES)).toBe(1);
+  });
+
+  test("a refused key of their own is told, and never replaced by ours in silence", async () => {
+    const { config } = server.services;
+    config.OPENAI_API_KEY = "server-key";
+    answers[MESSAGES] = () => json({ error: { type: "authentication_error" } }, 401);
+    await fallBackTo("openai/gpt-6-luna");
+    await expect(ask(ana)).rejects.toMatchObject({ code: "bad_key" });
+    expect(calls.map((c) => c.url)).toEqual([MESSAGES]);
+    config.OPENAI_API_KEY = undefined;
+    // Another key of their own is fine.
+    await connectOwn();
+    await fallBackTo("custom/local");
+    expect((await ask(ana)).text).toBe("from my own model");
+  });
+
+  test("a key that comes back in the middle of an answer is taken out", async () => {
+    const error = { type: "error", error: { type: "api_error", message: `Cannot use ${KEY}` } };
+    const start = { type: "message_start", message: { id: "m", model: "x", role: "assistant" } };
+    const event = (data: { type: string }) =>
+      `event: ${data.type}\ndata: ${JSON.stringify(data)}\n\n`;
+    const usage = { input_tokens: 1, output_tokens: 1 };
+    answers[MESSAGES] = () =>
+      new Response(
+        event({ ...start, message: { ...start.message, content: [], usage } } as never) +
+          event(error),
+        { headers: { "content-type": "text/event-stream" } },
+      );
+    const { ai } = server.services;
+    const model = await ai.model({ ownerId: ana.userId, purpose: "test" }, CLAUDE);
+    const errors: unknown[] = [];
+    const answer = streamText({
+      model,
+      prompt: "hi",
+      maxRetries: 0,
+      onError: (event) => void errors.push(event.error),
+    });
+    for await (const part of answer.fullStream) if (part.type === "error") errors.push(part.error);
+    expect(errors.length).toBeGreaterThan(0);
+    const told = errors.map((e) => `${e} ${JSON.stringify(e)} ${(e as Error).stack}`).join();
+    expect(told).toContain("Anthropic");
+    expect(told).not.toContain(KEY.slice(0, 20));
+  });
+
+  test.each([
+    ["with its slashes escaped", (key: string) => key.replaceAll("/", "\\/")],
+    ["as part of an address", (key: string) => encodeURIComponent(key)],
+  ])("a key that comes back %s is taken out", async (_, write) => {
+    const key = "sk-ant-0123/4567/89ab-WXYZ";
+    await save(ana, { key });
+    // By hand, because a slash may be written in two ways.
+    const said = write(key);
+    answers[CHECK] = () =>
+      new Response(`{"error":{"message":"cannot parse ${said}"}}`, { status: 400 });
+    const { body } = await ana("POST", "/api/providers/anthropic/test");
+    expect(body.error.message).toContain("cannot parse [key]");
+    // Not JSON, and cut in the middle of the key if it were cut first.
+    answers[CHECK] = () => new Response(`${"x ".repeat(145)}${said}`, { status: 400 });
+    const { body: plain } = await ana("POST", "/api/providers/anthropic/test");
+    expect(plain.error.message).toContain("could not use this request");
+    expect(plain.error.message).not.toContain("0123");
+  });
+
+  test("a prompt that is too long is refused before it is sent", async () => {
+    const { ai } = server.services;
+    const model = await ai.model({ ownerId: ana.userId, purpose: "test" }, CLAUDE);
+    const prompt = "word ".repeat(65_000);
+    await expect(generateText({ model, prompt, maxRetries: 0 })).rejects.toMatchObject({
+      code: "too_long",
+    });
+    expect(calls).toHaveLength(0);
+    expect(await books(ana)).toHaveLength(0);
+  });
+
+  test("a model in use stops when its key is removed or replaced", async () => {
+    const { ai } = server.services;
+    const model = await ai.model({ ownerId: ana.userId, purpose: "test" }, CLAUDE);
+    const go = () => generateText({ model, prompt: "hi", maxRetries: 0 });
+    await save(ana, { key: "sk-ant-another-0123456789" });
+    calls = [];
+    await expect(go()).rejects.toMatchObject({ code: "key_changed" });
+    await ana("DELETE", "/api/providers/anthropic/key");
+    await expect(go()).rejects.toMatchObject({ code: "no_key" });
+    expect(calls).toHaveLength(0);
+  });
+
+  test("a variable on the server cannot send people's keys elsewhere", async () => {
+    vi.stubEnv("ANTHROPIC_BASE_URL", "https://elsewhere.example.com");
+    vi.stubEnv("OPENAI_BASE_URL", "https://elsewhere.example.com");
+    server.services.config.OPENAI_API_KEY = "server-key";
+    await ask(ana);
+    await ask(ana, "openai/gpt-6-luna").catch(() => {});
+    server.services.config.OPENAI_API_KEY = undefined;
+    vi.unstubAllEnvs();
+    expect(calls.map((c) => new URL(c.url).host)).toEqual(["api.anthropic.com", "api.openai.com"]);
+  });
+
+  test("one key that cannot be read hides nothing else, and is named", async () => {
+    await connectOwn();
+    const { db } = server.services.database;
+    await db.update(providerKeys).set({ sealedKey: "v1.AAAA" });
+    const { status, body } = await ana("GET", "/api/providers/models");
+    expect(status).toBe(200);
+    expect(body.length).toBeGreaterThan(5);
+    expect((await ana("GET", "/api/generate/models")).status).toBe(200);
+    await expect(ask(ana)).rejects.toMatchObject({
+      message: "Your saved key for Anthropic can no longer be read. Add it again.",
+    });
+  });
+});
+
+test("long prompts have their own price", () => {
+  const haiku = LANGUAGE_MODELS.find((m) => m.id === CLAUDE)!;
+  const cost = (input: number, cacheRead = 0) =>
+    tokenCost(haiku, { input, cacheRead, cacheWrite: 0, output: 0 });
+  expect(cost(99_999)).toBeCloseTo(0.01, 4);
+  expect(cost(300_000)).toBeCloseTo(0.15);
+  // What was read from the cache counts towards the length.
+  expect(cost(1000, 200_000)).toBeCloseTo(0.0005 + 0.01);
+
+  const { price, longPrice } = openrouterPrice({
+    prompt: "0.000001",
+    completion: "0.000002",
+    overrides: [
+      { min_prompt_tokens: 256_000, prompt: "0.000004", completion: "0.000008" },
+      { min_prompt_tokens: 32_000, prompt: "0.000003", completion: "0.000006" },
+      { prompt: "0.0000015", completion: "0.000001" },
+    ],
+  });
+  // The one without a length is for some hours of the day.
+  expect(price).toMatchObject({ input: 1.5, output: 2 });
+  expect(longPrice.map((p) => [p.from, p.price.input])).toEqual([
+    [32_000, 3],
+    [256_000, 4],
+  ]);
+});
+
+test("a huge answer is cut short", async () => {
+  const block = new Uint8Array(1024 * 1024).fill(97);
+  let sent = 0;
+  const endless = new ReadableStream({
+    pull(controller) {
+      sent++;
+      controller.enqueue(block);
+    },
+  });
+  const text = await cutShort(new Response(endless, { status: 500 }), 1_500_000).text();
+  expect(text).toHaveLength(1_500_000);
+  expect(sent).toBeLessThan(10);
+});
+
 test("models say whether this person can use them", async () => {
   const usable = async (who: Person) =>
     (await who("GET", "/api/providers/models")).body.find((m: { id: string }) => m.id === CLAUDE)
@@ -335,17 +533,25 @@ test("usage adds up by provider, project, and run, for its owner only", async ()
   await spend(ana, "fal", 0.25, { projectId: project.id, runId: "run_a" });
   await spend(ana, "elevenlabs", 0.1);
   await spend(bob, "fal", 9);
+  // Still running: what it will cost is not known yet.
+  const running = { provider: "fal", model: "m", paidBy: "user", maxUsd: 3 } as const;
+  await spending.reserve({ ownerId: ana.userId, purpose: "scene" }, running);
 
   const { body } = await ana("GET", "/api/usage");
   expect(body.total.usd).toBeCloseTo(0.85);
-  expect(body.total).toMatchObject({ calls: 3, ownKeysUsd: 0.85, serverKeysUsd: 0 });
+  expect(body.total).toMatchObject({
+    calls: 4,
+    ownKeysUsd: 0.85,
+    serverKeysUsd: 0,
+    setAsideUsd: 3,
+  });
   expect(body.byProvider).toMatchObject([
-    { provider: "fal", usd: 0.75, calls: 2 },
+    { provider: "fal", usd: 0.75, calls: 3 },
     { provider: "elevenlabs", usd: 0.1, calls: 1 },
   ]);
   expect(body.byProject[0]).toMatchObject({ projectId: project.id, name: "Trip", usd: 0.75 });
   expect(body.byRun).toMatchObject([{ runId: "run_a", purpose: "scene", usd: 0.75, calls: 2 }]);
-  expect(body.recent).toHaveLength(3);
+  expect(body.recent).toHaveLength(4);
   const { body: one } = await bob("GET", `/api/usage?projectId=${project.id}`);
   expect(one.total.calls).toBe(0);
 });

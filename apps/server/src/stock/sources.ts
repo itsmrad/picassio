@@ -275,7 +275,9 @@ function openverseItem(item: OpenverseItem, kind: AssetKind): StockFile | undefi
   const license = FREE[item.license];
   const sourceUrl = link(item.foreign_landing_url);
   const fileUrl = link(item.url);
-  if (!license || !sourceUrl || !fileUrl) return undefined;
+  // We only download over https, and "by" is of no use without a name to give.
+  if (!license || !sourceUrl || !fileUrl?.startsWith("https:")) return undefined;
+  if (item.license === "by" && !item.creator) return undefined;
   const type = item.filetype ?? fileUrl.split(".").at(-1)!;
   const version = item.license === "pdm" || !item.license_version ? "" : ` ${item.license_version}`;
   return {

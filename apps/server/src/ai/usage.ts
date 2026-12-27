@@ -13,15 +13,26 @@ export async function usageReport(
     gte(usage.createdAt, new Date(Date.now() - filter.days * 86_400_000)),
     filter.projectId ? eq(usage.projectId, filter.projectId) : undefined,
   );
-  const usd = sql<number>`coalesce(sum(${usage.costUsd}), 0)`.mapWith(Number);
+  // Money for calls that are still running is set aside, and only part of it may be spent.
+  const setAside = sql`${usage.status} in ('reserved', 'sent')`;
+  const usd =
+    sql<number>`coalesce(sum(${usage.costUsd}) filter (where not ${setAside}), 0)`.mapWith(Number);
+  const setAsideUsd =
+    sql<number>`coalesce(sum(${usage.costUsd}) filter (where ${setAside}), 0)`.mapWith(Number);
   const calls = sql<number>`count(*)`.mapWith(Number);
   const mine = (paidBy: string): SQL<number> =>
-    sql<number>`coalesce(sum(${usage.costUsd}) filter (where ${usage.paidBy} = ${paidBy}), 0)`.mapWith(
+    sql<number>`coalesce(sum(${usage.costUsd}) filter (where ${usage.paidBy} = ${paidBy} and not ${setAside}), 0)`.mapWith(
       Number,
     );
   const [[total], byProvider, byProject, byRun, recent] = await Promise.all([
     db
-      .select({ usd, calls, ownKeysUsd: mine("user"), serverKeysUsd: mine("platform") })
+      .select({
+        usd,
+        setAsideUsd,
+        calls,
+        ownKeysUsd: mine("user"),
+        serverKeysUsd: mine("platform"),
+      })
       .from(usage)
       .where(where),
     db

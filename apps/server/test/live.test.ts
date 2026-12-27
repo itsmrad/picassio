@@ -217,5 +217,14 @@ describe.runIf(LIVE_AI)("Free", { timeout: 300_000 }, () => {
       expect(word.endMs).toBeGreaterThanOrEqual(word.startMs);
       if (i) expect(word.startMs).toBeGreaterThanOrEqual(words[i - 1]!.startMs);
     }
+
+    // Cancelled in the middle, it stops at once, and the next one works again.
+    const sound = await openRecording(plain, 16_000);
+    const stop = new AbortController();
+    const started = Date.now();
+    setTimeout(() => stop.abort(), 100);
+    await expect(speech.local!.listen("", sound, { signal: stop.signal })).rejects.toThrow();
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect((await speech.local!.listen("", sound, {})).words).toEqual(words);
   });
 });

@@ -3,19 +3,44 @@ import { createAnthropic } from "@ai-sdk/anthropic";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { createOpenAI } from "@ai-sdk/openai";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
-import { APICallError, type LanguageModelMiddleware, wrapLanguageModel } from "ai";
+import {
+  APICallError,
+  EmptyResponseBodyError,
+  InvalidResponseDataError,
+  JSONParseError,
+  type LanguageModelMiddleware,
+  TypeValidationError,
+  wrapLanguageModel,
+} from "ai";
 import { eq } from "drizzle-orm";
 import type { Database } from "../db/client.ts";
 import { aiSettings } from "../db/schema.ts";
 import type { Config } from "../env.ts";
 import { AppError } from "../errors.ts";
-import { LANGUAGE_MODELS, type LanguageModelInfo, type Tokens, tokenCost } from "./catalog.ts";
-import { callProvider, noAnswer, providerError, waitBeforeRetry, wasFree } from "./http.ts";
+import {
+  LANGUAGE_MODELS,
+  type LanguageModelInfo,
+  type TokenPrice,
+  type Tokens,
+  tokenCost,
+} from "./catalog.ts";
+import {
+  callProvider,
+  cutShort,
+  noAnswer,
+  providerError,
+  waitBeforeRetry,
+  wasFree,
+} from "./http.ts";
 import { type FoundKey, ProviderKeys } from "./keys.ts";
 import { PROVIDERS, type ProviderId } from "./providers.ts";
 import type { Reservation, SpendContext, Spending } from "./spending.ts";
 
 type LanguageModel = ReturnType<typeof wrapLanguageModel>;
+interface Connected {
+  model: LanguageModel;
+  paidBy: FoundKey["paidBy"];
+}
 type Middleware = Required<LanguageModelMiddleware>;
 type CallOptions = Parameters<Middleware["wrapGenerate"]>[0]["params"];
 type Usage = Awaited<ReturnType<Middleware["wrapGenerate"]>>["usage"];
@@ -31,6 +56,12 @@ const WORTH_ANOTHER_MODEL = [
   "plan",
   "rate_limit",
   "unavailable",
+];
+const UNREADABLE = [
+  EmptyResponseBodyError,
+  InvalidResponseDataError,
+  JSONParseError,
+  TypeValidationError,
 ];
 const OPENROUTER = "https://openrouter.ai/api/v1";
 
@@ -67,9 +98,8 @@ export class Ai {
     const available = new Set(providers.filter((p) => p.saved || p.shared).map((p) => p.id));
     // Their list is long and theirs to change, so it is only fetched for people who use it.
     const more = available.has("openrouter") ? await this.openrouterModels().catch(() => []) : [];
-    const own = available.has("custom")
-      ? customModels(await this.keys.find(ownerId, "custom"))
-      : [];
+    // A key that cannot be read any more is reported when it is used, and must not hide the rest.
+    const own = await this.keys.find(ownerId, "custom").then(customModels, () => []);
     return [...LANGUAGE_MODELS, ...own, ...more].map((model) => ({
       ...model,
       available: available.has(split(model.id).provider),
@@ -85,7 +115,7 @@ export class Ai {
   }
 
   async hasKey(ownerId: string, provider: ProviderId): Promise<boolean> {
-    return (await this.keys.find(ownerId, provider)) !== null;
+    return this.keys.has(ownerId, provider);
   }
 
   async fallbacks(ownerId: string): Promise<string[]> {
@@ -112,7 +142,7 @@ export class Ai {
   async model(context: SpendContext, modelId: string) {
     const others = (await this.fallbacks(context.ownerId)).filter((id) => id !== modelId);
     const queue = [modelId, ...others];
-    const next = async (): Promise<LanguageModel> => {
+    const next = async (): Promise<Connected> => {
       for (let problem: unknown; ; ) {
         const id = queue.shift();
         if (!id) throw problem;
@@ -125,22 +155,31 @@ export class Ai {
       }
     };
     const first = await next();
-    if (!queue.length) return first;
+    if (!queue.length) return first.model;
     const attempt = async <T>(call: (model: LanguageModel) => PromiseLike<T>): Promise<T> => {
       const left = [...queue];
-      let model = first;
-      for (;;) {
+      let now: Connected | undefined = first;
+      let problem: unknown;
+      let ownKeysOnly = false;
+      while (now) {
         try {
-          return await call(model);
+          return await call(now.model);
         } catch (error) {
-          if (!left.length || !canFallBack(error)) throw error;
-          const id = left.shift()!;
-          model = await this.single(context, id).catch(() => model);
+          if (!canFallBack(error)) throw error;
+          problem ??= error;
+          // Their own key was refused. They must hear that, and not go on with ours unknowingly.
+          ownKeysOnly ||= (error as AppError).code === "bad_key" && now.paidBy === "user";
+          now = undefined;
+          while (left.length && !now) {
+            const other = await this.single(context, left.shift()!).catch(() => undefined);
+            if (!ownKeysOnly || other?.paidBy === "user") now = other;
+          }
         }
       }
+      throw problem;
     };
     return wrapLanguageModel({
-      model: first,
+      model: first.model,
       middleware: {
         specificationVersion: "v4",
         wrapGenerate: ({ params }) => attempt((model) => model.doGenerate(params)),
@@ -149,12 +188,20 @@ export class Ai {
     });
   }
 
-  private async single(context: SpendContext, modelId: string) {
+  private async single(context: SpendContext, modelId: string): Promise<Connected> {
     const info = await this.describe(context.ownerId, modelId);
     const { provider, name } = split(modelId);
     const found = await this.keyFor(context.ownerId, provider);
-    const reserve = (params: CallOptions) =>
-      this.spending.reserve(context, {
+    const reserve = async (params: CallOptions) => {
+      const now = await this.keyFor(context.ownerId, provider);
+      if (now.key !== found.key || now.baseUrl !== found.baseUrl) {
+        throw new AppError(409, "key_changed", "The key for this model changed. Try again.");
+      }
+      if (estimateTokens(params) > info.contextTokens) {
+        const message = `This is too long for ${info.label}. Make it shorter, or choose another model.`;
+        throw new AppError(422, "too_long", message);
+      }
+      return this.spending.reserve(context, {
         provider,
         model: name,
         paidBy: found.paidBy,
@@ -166,18 +213,21 @@ export class Ai {
           output: params.maxOutputTokens ?? DEFAULT_MAX_OUTPUT,
         }),
       });
-    return wrapLanguageModel({
+    };
+    const model = wrapLanguageModel({
       model: this.connect(provider, name, found),
       middleware: metered(info, provider, found.key, reserve),
     });
+    return { model, paidBy: found.paidBy };
   }
 
+  /** Addresses are written out, or a variable such as OPENAI_BASE_URL could send keys elsewhere. */
   private connect(provider: ProviderId, name: string, { key, baseUrl }: FoundKey) {
     switch (provider) {
       case "anthropic":
-        return createAnthropic({ apiKey: key })(name);
+        return createAnthropic({ apiKey: key, baseURL: "https://api.anthropic.com/v1" })(name);
       case "openai":
-        return createOpenAI({ apiKey: key })(name);
+        return createOpenAI({ apiKey: key, baseURL: "https://api.openai.com/v1" })(name);
       case "google":
         return createGoogleGenerativeAI({ apiKey: key })(name);
       case "openrouter":
@@ -202,23 +252,18 @@ export class Ai {
     const response = await callProvider("openrouter", `${OPENROUTER}/models`, {
       timeoutMs: 15_000,
     });
-    const { data } = (await response.json()) as { data: OpenRouterModel[] };
+    // Already 1 MB in December 2026.
+    const { data } = (await cutShort(response, 10e6).json()) as { data: OpenRouterModel[] };
     const models = data
       // The app works through tools, so a model without them is no use here.
       .filter((m) => m.supported_parameters?.includes("tools") && Number(m.pricing.prompt) >= 0)
       .map((m): LanguageModelInfo => {
-        const perMillion = (price?: string) => Number(price ?? m.pricing.prompt) * 1e6;
         return {
           id: `openrouter/${m.id}`,
           label: m.name,
           tier: "balanced",
           contextTokens: m.context_length,
-          price: {
-            input: perMillion(),
-            cacheRead: perMillion(m.pricing.input_cache_read),
-            cacheWrite: perMillion(m.pricing.input_cache_write),
-            output: perMillion(m.pricing.completion),
-          },
+          ...openrouterPrice(m.pricing),
         };
       });
     this.openrouter = { at: Date.now(), models };
@@ -231,12 +276,39 @@ interface OpenRouterModel {
   name: string;
   context_length: number;
   supported_parameters?: string[];
-  /** Dollars for one token, as text. */
-  pricing: {
-    prompt: string;
-    completion: string;
-    input_cache_read?: string;
-    input_cache_write?: string;
+  pricing: OpenRouterPrice & { overrides?: OpenRouterPrice[] };
+}
+/** Dollars for one token, as text. */
+interface OpenRouterPrice {
+  prompt: string;
+  completion: string;
+  input_cache_read?: string;
+  input_cache_write?: string;
+  /** In an override: for prompts of at least this length. Without it, for some hours of the day. */
+  min_prompt_tokens?: number;
+}
+
+export function openrouterPrice({ overrides = [], ...usual }: OpenRouterModel["pricing"]) {
+  const perMillion = (price: OpenRouterPrice): TokenPrice => ({
+    input: Number(price.prompt) * 1e6,
+    cacheRead: Number(price.input_cache_read ?? price.prompt) * 1e6,
+    cacheWrite: Number(price.input_cache_write ?? price.prompt) * 1e6,
+    output: Number(price.completion) * 1e6,
+  });
+  const dearest = (a: TokenPrice, b: TokenPrice): TokenPrice => ({
+    input: Math.max(a.input, b.input),
+    cacheRead: Math.max(a.cacheRead, b.cacheRead),
+    cacheWrite: Math.max(a.cacheWrite, b.cacheWrite),
+    output: Math.max(a.output, b.output),
+  });
+  const byHour = overrides.filter((o) => !o.min_prompt_tokens).map(perMillion);
+  const byLength = overrides.filter((o) => o.min_prompt_tokens);
+  return {
+    // shortcut: the dearest hour counts all day. Read the hours when somebody misses the discount.
+    price: byHour.reduce(dearest, perMillion(usual)),
+    longPrice: byLength
+      .map((o) => ({ from: o.min_prompt_tokens!, price: perMillion(o) }))
+      .sort((a, b) => a.from - b.from),
   };
 }
 
@@ -272,10 +344,22 @@ const canFallBack = (error: unknown) =>
 
 /** Turns the AI SDK's error into one a person can act on. Leaves a stopped call alone. */
 function explain(provider: ProviderId, key: string, error: unknown): unknown {
-  if (!APICallError.isInstance(error)) return error;
+  if (!APICallError.isInstance(error)) {
+    // An answer that made no sense may be charged, and the SDK's error repeats all of it.
+    const unreadable = UNREADABLE.some((kind) => kind.isInstance(error));
+    return unreadable ? providerError(provider, 200, "", key) : error;
+  }
   if (error.cause instanceof AppError) return error.cause;
   if (!error.statusCode) return noAnswer(provider, error.cause);
   return providerError(provider, error.statusCode, error.responseBody ?? "", key);
+}
+
+/** An error in the middle of an answer. It can be anything the provider sent, even the key. */
+function explainPart(provider: ProviderId, key: string, error: unknown): unknown {
+  const known = explain(provider, key, error);
+  if (known instanceof AppError || (known as Error | null)?.name === "AbortError") return known;
+  const said = known instanceof Error ? known.message : JSON.stringify(known ?? "");
+  return providerError(provider, 500, said, key);
 }
 
 /** Repeats a call while the provider says it is busy. */
@@ -349,7 +433,9 @@ function metered(
           if (part.type === "finish") usage = part.usage;
           if ("delta" in part) characters += part.delta.length;
           controller.enqueue(
-            part.type === "error" ? { ...part, error: explain(provider, key, part.error) } : part,
+            part.type === "error"
+              ? { ...part, error: explainPart(provider, key, part.error) }
+              : part,
           );
         },
         flush: finish,
