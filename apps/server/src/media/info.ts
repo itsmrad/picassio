@@ -1,0 +1,181 @@
+import type { AssetKind } from "@picassio/core";
+
+export interface VideoInfo {
+  /** Index among all streams, for `-map 0:<index>`. */
+  index: number;
+  codec: string;
+  /** Size as people see it: rotation and pixel shape applied. */
+  width: number;
+  height: number;
+  /** Steady rate we play it at, as FFmpeg writes it: "30000/1001". See `steadyRate`. */
+  rate: string;
+  fps: number;
+  /** Set when the colours need to be brought into the normal range. */
+  hdr: boolean;
+  /** Colour matrix to assume, because the file does not say. */
+  assumeMatrix: "bt709" | "bt601" | null;
+}
+
+export interface MediaInfo {
+  /** null when there is nothing to see or hear. */
+  kind: AssetKind | null;
+  /** FFmpeg's name for the container, such as "mov,mp4,m4a,3gp,3g2,mj2". */
+  format: string;
+  /** From the file itself, so it can be trusted when serving the file. */
+  mimes: string[];
+  /** 0 when unknown, and for images. */
+  durationMs: number;
+  video: VideoInfo | null;
+  audio: { index: number; codec: string; channels: number; sampleRate: number } | null;
+  /** Stream index of a cover picture inside a sound file. */
+  cover: number | null;
+}
+
+interface Stream {
+  index: number;
+  codec_type?: string;
+  codec_name?: string;
+  width?: number;
+  height?: number;
+  sample_aspect_ratio?: string;
+  r_frame_rate?: string;
+  avg_frame_rate?: string;
+  color_transfer?: string;
+  color_space?: string;
+  channels?: number;
+  sample_rate?: string;
+  duration?: string;
+  disposition?: { attached_pic?: number };
+  side_data_list?: { rotation?: number }[];
+}
+interface Probe {
+  streams?: Stream[];
+  format?: { format_name?: string; duration?: string; tags?: Record<string, string> };
+}
+interface Frame {
+  side_data_list?: { rotation?: number }[];
+}
+
+/** `frames`: the first two frames, for formats that hold pictures. */
+export function readProbe(probe: Probe, frames: Frame[]): MediaInfo {
+  const streams = probe.streams ?? [];
+  const format = probe.format?.format_name ?? "";
+  const cover = streams.find((s) => s.disposition?.attached_pic === 1);
+  const picture = streams.find((s) => s.codec_type === "video" && s !== cover && s.width);
+  const sound = streams.find((s) => s.codec_type === "audio" && s.codec_name && s.channels);
+
+  const still = picture && isStill(format, probe.format?.tags?.major_brand, frames.length);
+  const kind = picture ? (still ? "image" : "video") : sound ? "audio" : null;
+  const rotation = [...(picture?.side_data_list ?? []), ...(frames[0]?.side_data_list ?? [])].find(
+    (d) => d.rotation !== undefined,
+  )?.rotation;
+  const stated = Number(probe.format?.duration ?? picture?.duration ?? 0);
+
+  return {
+    kind,
+    format,
+    mimes: kind ? mimesFor(kind, format, probe.format?.tags?.major_brand, picture, sound) : [],
+    durationMs: still || !Number.isFinite(stated) ? 0 : Math.round(stated * 1000),
+    video: picture ? readVideo(picture, rotation ?? 0) : null,
+    audio: sound
+      ? {
+          index: sound.index,
+          codec: sound.codec_name!,
+          channels: sound.channels!,
+          sampleRate: Number(sound.sample_rate),
+        }
+      : null,
+    cover: cover?.index ?? null,
+  };
+}
+
+function readVideo(stream: Stream, rotation: number): VideoInfo {
+  const [sarW = 1, sarH = 1] = (stream.sample_aspect_ratio ?? "").split(":").map(Number);
+  const width = Math.round(stream.width! * (sarW && sarH ? sarW / sarH : 1));
+  const height = stream.height!;
+  const turned = Math.abs(Math.round(rotation / 90)) % 2 === 1;
+  const rate = steadyRate(stream.r_frame_rate, stream.avg_frame_rate);
+  const known = stream.color_space && !["unknown", "reserved"].includes(stream.color_space);
+  return {
+    index: stream.index,
+    codec: stream.codec_name ?? "unknown",
+    width: turned ? height : width,
+    height: turned ? width : height,
+    rate,
+    fps: toNumber(rate),
+    hdr: ["smpte2084", "arib-std-b67"].includes(stream.color_transfer ?? ""),
+    // Players assume the same: old colours for small pictures, new ones for HD.
+    assumeMatrix: known ? null : Math.min(width, height) >= 720 ? "bt709" : "bt601",
+  };
+}
+
+const toNumber = (rate = "") => {
+  const [a = 0, b = 1] = rate.split("/").map(Number);
+  return a && b ? a / b : 0;
+};
+
+/**
+ * Phones and screen recorders vary their frame rate. Everything here plays a file at one steady rate
+ * instead, so that the preview and the export pick the same frame for the same moment.
+ */
+export function steadyRate(declared?: string, average?: string): string {
+  const exact = toNumber(declared);
+  const mean = toNumber(average);
+  if (exact >= 1 && exact <= 60 && exact >= mean * 0.99) return declared!;
+  if (!mean) return "30/1";
+  return `${[24, 25, 30, 50, 60].find((fps) => fps >= mean * 0.98) ?? 60}/1`;
+}
+
+const isAvif = (brand?: string) => brand === "avif" || brand === "avis";
+
+function isStill(format: string, brand: string | undefined, frames: number) {
+  if (format === "gif") return frames < 2;
+  // shortcut: a moving WebP or PNG shows its first picture only, until somebody needs them to move.
+  return format.startsWith("image2") || /_pipe$|^webp_anim$/.test(format) || isAvif(brand);
+}
+
+const IMAGE_MIMES: Record<string, string> = {
+  mjpeg: "image/jpeg",
+  png: "image/png",
+  webp: "image/webp",
+  webp_anim: "image/webp",
+  gif: "image/gif",
+  av1: "image/avif",
+};
+
+/** Types this content may be served as. Empty: a combination we do not accept. */
+function mimesFor(
+  kind: AssetKind,
+  format: string,
+  brand: string | undefined,
+  picture: Stream | undefined,
+  sound: Stream | undefined,
+): string[] {
+  if (kind === "image") return [IMAGE_MIMES[picture?.codec_name ?? ""] ?? []].flat();
+  if (kind === "video") {
+    if (format === "gif") return ["image/gif"];
+    if (format.includes("mp4")) {
+      return brand?.startsWith("qt")
+        ? ["video/quicktime", "video/mp4"]
+        : ["video/mp4", "video/quicktime"];
+    }
+    const web =
+      ["vp8", "vp9", "av1"].includes(picture?.codec_name ?? "") &&
+      (!sound || ["opus", "vorbis"].includes(sound.codec_name ?? ""));
+    if (format.includes("matroska")) {
+      return web ? ["video/webm", "video/x-matroska"] : ["video/x-matroska"];
+    }
+    return [];
+  }
+  if (format.includes("mp4")) return ["audio/mp4", "audio/x-m4a"];
+  if (format.includes("matroska")) return ["audio/webm"];
+  return (
+    {
+      mp3: ["audio/mpeg"],
+      aac: ["audio/aac"],
+      wav: ["audio/wav", "audio/x-wav"],
+      ogg: ["audio/ogg"],
+      flac: ["audio/flac"],
+    }[format] ?? []
+  );
+}

@@ -206,9 +206,9 @@ export interface AssetFiles {
   /** Small H.264 or AAC copy with frequent keyframes, for smooth scrubbing. */
   proxy?: string;
   thumb?: string;
-  /** Row of evenly spaced frames for the timeline. */
+  /** Row of evenly spaced frames for the timeline, see `stripLayout`. */
   strip?: string;
-  /** Waveform: one byte per bucket, see media/peaks. */
+  /** Waveform: one byte per bucket, see `PEAKS_PER_SECOND`. */
   peaks?: string;
 }
 export interface TranscriptWord {
