@@ -474,3 +474,26 @@ it("undo removes a field that was not there before, also after storing as JSON",
   const stored = JSON.parse(JSON.stringify(diffDocs(before, after)));
   expect(revertEffects(after, stored)).toEqual({ doc: before, kept: 0 });
 });
+
+describe("a title cut in two plays its exit once, at the end of the second piece", () => {
+  const title: OpInput = {
+    type: "clip.add",
+    trackId: "trk_overlay",
+    clip: { type: "text", id: "t", text: "Hi", startMs: 0, durationMs: 4000, animateOut: "fade" },
+  };
+  const cover: OpInput = {
+    type: "clip.add",
+    trackId: "trk_overlay",
+    clip: { type: "text", id: "over", text: "New", startMs: 1000, durationMs: 1000 },
+    overwrite: true,
+  };
+  it.each<[string, OpInput]>([
+    ["split", { type: "clip.split", clipId: "t", atMs: 2000, newClipId: "t_2" }],
+    ["range delete", { type: "range.delete", startMs: 1000, endMs: 2000 }],
+    ["overwrite", cover],
+  ])("%s", (_, op) => {
+    const doc = run(base(), title, op);
+    expect(findClip(doc, "t")!.clip).toMatchObject({ animateOut: "none" });
+    expect(findClip(doc, "t_2")!.clip).toMatchObject({ animateOut: "fade", offsetMs: 2000 });
+  });
+});
