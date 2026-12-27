@@ -161,6 +161,12 @@ export class Stage {
     return EASE[ease === "inOut" || ease === "soft" ? ease : "out"](this.progress(atMs, lengthMs));
   }
 
+  /** Counting towards a figure, from 0 to 1. It is done well before the clip ends. */
+  count(atMs: number, lengthMs = 900): number {
+    const length = Math.min(lengthMs, Math.max(1, (this.durationMs - atMs) / 2));
+    return EASE.out(clamp01((this.realMs - atMs) / length));
+  }
+
   /** Progress from 0 to 1 of an exit that starts `beforeMs` before the words leave. */
   leaving(beforeMs: number, lengthMs: number): number {
     return clamp01((this.after(beforeMs) - this.leavesInMs) / this.after(lengthMs));
