@@ -73,17 +73,18 @@ test("words cut the video, captions are corrected and restyled, and subtitles do
   await expect.poll(lines).toEqual(["today we brew coffee.", "Water"]);
 
   // Someone else cuts the first word away: the chosen word stays chosen, whatever its number is now.
-  await page.getByRole("option", { name: "coffee." }).click();
+  await page.getByRole("option", { name: "Water" }).click();
   const [first] = (await cues()).clips;
+  const [cut, next] = first!.words;
   await project.edit({
-    type: "clip.update",
-    clipId: first!.id,
-    patch: { words: first!.words.slice(1) },
+    type: "range.delete",
+    startMs: first!.startMs + cut!.startMs,
+    endMs: first!.startMs + next!.startMs,
   });
   await expect(page.getByRole("option", { name: "today" })).toBeHidden();
-  await expect(page.getByRole("option", { selected: true })).toHaveText("coffee. ");
+  await expect(page.getByRole("option", { selected: true })).toHaveText("Water ");
   await page.keyboard.press("ArrowLeft");
-  await expect(page.getByRole("option", { selected: true })).toHaveText("brew ");
+  await expect(page.getByRole("option", { selected: true })).toHaveText("coffee. ");
 
   await page.getByText("Style", { exact: true }).click();
   await page.getByRole("button", { name: "Pop" }).click();
