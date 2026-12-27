@@ -1,12 +1,12 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { TranscriptWord } from "@picassio/core";
 import type { Ai } from "../ai/ai.ts";
 import type { ProviderError } from "../ai/http.ts";
 import type { ProviderId } from "../ai/providers.ts";
 import type { SpendContext, Spending } from "../ai/spending.ts";
 import type { Asset, Assets } from "../assets/service.ts";
-import type { TranscriptWord } from "../db/schema.ts";
 import type { Config } from "../env.ts";
 import { AppError } from "../errors.ts";
 import { ffmpeg } from "../ffmpeg.ts";

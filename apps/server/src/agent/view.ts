@@ -1,6 +1,13 @@
-import { type Clip, clipEnd, isSourced, isVisual, type Track } from "@picassio/core";
+import {
+  type Clip,
+  clipEnd,
+  isSourced,
+  isVisual,
+  type Phrase,
+  phrases,
+  type Track,
+} from "@picassio/core";
 import type { EditSession } from "./session.ts";
-import { type Phrase, phrases } from "./speech.ts";
 import { sec, span } from "./time.ts";
 
 /** A project as short text. Only what differs from normal is mentioned, to keep it cheap to read. */

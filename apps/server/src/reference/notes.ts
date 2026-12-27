@@ -13,6 +13,7 @@ import {
   Transition,
 } from "@picassio/core";
 import { z } from "zod";
+import { ExportSettings } from "../media/export-settings.ts";
 
 /** What the API answers. Tests hold real answers against these. */
 const date = z.iso.datetime();
@@ -134,6 +135,13 @@ const Job = z.strictObject({
   error: nullableText,
   createdAt: date,
   finishedAt: date.nullable(),
+});
+const Export = Job.pick({
+  ...{ id: true, status: true, progress: true, message: true, error: true },
+  ...{ createdAt: true, finishedAt: true },
+}).extend({
+  settings: ExportSettings,
+  assetId: nullableText.describe("The finished file, as media."),
 });
 const Sound = z.strictObject({
   id: z.string(),
@@ -277,6 +285,7 @@ export const ANSWERS = {
   Version,
   Asset,
   Job,
+  Export,
   RunSummary,
   Run,
   Share,
@@ -342,6 +351,18 @@ export const NOTES: Record<string, Note> = {
     answer: Commit,
   },
   "GET /projects/:id/jobs": { title: "List a project's jobs", answer: z.array(Job) },
+  "POST /projects/:id/exports": {
+    title: "Export a project",
+    about:
+      "Makes a file from the project as it is now. When the job has succeeded, result.assetId is the finished file.",
+    answer: Job,
+  },
+  "GET /projects/:id/exports": { title: "List a project's exports", answer: z.array(Export) },
+  "GET /projects/:id/captions/:format": {
+    title: "Download captions",
+    about: "format is srt or vtt.",
+    answers: "file",
+  },
   "GET /assets": { title: "List media", answer: z.array(Asset) },
   "POST /assets": {
     title: "Start an upload",

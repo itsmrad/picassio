@@ -1,18 +1,19 @@
-import { type Clip, isSourced } from "@picassio/core";
+import {
+  type Clip,
+  type Cut,
+  findCleanUp,
+  findWords,
+  isSourced,
+  mergeRanges,
+  type Range,
+  rangeOfWords,
+  totalMs,
+} from "@picassio/core";
 import { z } from "zod";
 import { AppError } from "../../errors.ts";
 import { Draft } from "../draft.ts";
 import { retime } from "../retime.ts";
 import type { EditSession } from "../session.ts";
-import {
-  type Cut,
-  findCleanUp,
-  findWords,
-  mergeRanges,
-  type Range,
-  rangeOfWords,
-  totalMs,
-} from "../speech.ts";
 import { clock, sec, span, Time } from "../time.ts";
 import { defineTool } from "./tool.ts";
 
