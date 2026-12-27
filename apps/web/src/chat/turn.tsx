@@ -18,7 +18,8 @@ export interface TurnActions {
   /** False when it could not be undone. */
   undo(turn: Turn): Promise<boolean>;
   decide(turn: Turn, accept: boolean): void;
-  openSettings(): void;
+  /** Where the key is that the message is about. */
+  openSettings(message: string): void;
 }
 interface Props {
   turn: Turn;
@@ -329,7 +330,9 @@ function Ending({ turn, edits, last, actions }: Props) {
   }
   if (turn.status === "done") return <Line text={spent} />;
   const failed = turn.status === "failed";
-  const settings = ["no_key", "bad_key", "platform_limit"].includes(turn.errorCode ?? "");
+  const settings = ["no_key", "bad_key", "unreadable_key", "platform_limit"].includes(
+    turn.errorCode ?? "",
+  );
   return (
     <>
       <p role="status" className="grid grid-cols-[16px_1fr] gap-2 text-sm">
@@ -346,7 +349,7 @@ function Ending({ turn, edits, last, actions }: Props) {
       </p>
       <Line text={spent}>
         {settings && (
-          <Button size="sm" look="primary" onClick={actions.openSettings}>
+          <Button size="sm" look="primary" onClick={() => actions.openSettings(turn.error ?? "")}>
             Open Settings
           </Button>
         )}

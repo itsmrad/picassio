@@ -9,6 +9,7 @@ import { createEditor, type Editor, EditorContext, useEditor } from "../editor/s
 import { ApiError, api, auth, read } from "../lib/api.ts";
 import { listen } from "../lib/events.ts";
 import { Preview } from "../preview/preview.tsx";
+import { openKeys, saysSettings } from "../settings/key-link.tsx";
 import { Timeline } from "../timeline/timeline.tsx";
 import { Boundary } from "../ui/boundary.tsx";
 import { Button } from "../ui/button.tsx";
@@ -335,7 +336,12 @@ function useNotices() {
   const dismiss = useEditor((s) => s.dismiss);
   useEffect(() => {
     if (!notice) return;
-    toast(notice.text, { kind: notice.kind });
+    toast(notice.text, {
+      kind: notice.kind,
+      ...(saysSettings(notice.text) && {
+        action: { label: "Open Settings", run: () => openKeys(notice.text) },
+      }),
+    });
     dismiss();
   }, [notice, dismiss]);
 }

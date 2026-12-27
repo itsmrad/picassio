@@ -149,7 +149,7 @@ export class ProviderKeys {
       throw new AppError(
         422,
         "unreadable_key",
-        `Your saved key for ${PROVIDERS[row.provider as ProviderId].label} can no longer be read. Add it again.`,
+        `Your saved key for ${PROVIDERS[row.provider as ProviderId].label} can no longer be read. Add it again in Settings.`,
       );
     }
   }

@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { playback } from "../editor/playback.ts";
 import { useEditor } from "../editor/store.ts";
 import { api, read } from "../lib/api.ts";
+import { KeyMessage, providerName } from "../settings/key-link.tsx";
 import { Button } from "../ui/button.tsx";
 import { Checkbox } from "../ui/checkbox.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
@@ -19,7 +20,6 @@ import {
   loops,
   type MediaModel,
   modelOf,
-  providerName,
   requestOf,
   takesFiles,
   useDraft,
@@ -44,6 +44,8 @@ export function Generate() {
   const projectId = useEditor((s) => s.projectId);
   const models = useQuery({
     queryKey: ["media-models"],
+    // The person may be back from adding a key in another tab.
+    refetchOnWindowFocus: "always",
     queryFn: () => read(api.generate.models.$get({ query: {} })),
   });
   if (models.error)
@@ -330,7 +332,9 @@ function Start({
   if (!model.available)
     return (
       <p className="rounded-control bg-bg-2 p-3 text-sm text-text-2">
-        Add a key for {providerName(model.provider)} in Settings to use {model.label}.
+        <KeyMessage>
+          {`Add a key for ${providerName(model.provider)} in Settings to use ${model.label}.`}
+        </KeyMessage>
       </p>
     );
 
@@ -380,7 +384,7 @@ function Start({
       </Button>
       {wrong ? (
         <p role="alert" className="text-danger text-sm">
-          {wrong}
+          <KeyMessage>{wrong}</KeyMessage>
         </p>
       ) : (
         <p className="text-center text-sm text-text-3">

@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Ellipsis, Plus } from "lucide-react";
 import { useEditorStore } from "../editor/store.ts";
 import { api, read } from "../lib/api.ts";
+import { KeyMessage } from "../settings/key-link.tsx";
 import { Button } from "../ui/button.tsx";
 import { Menu } from "../ui/menu.tsx";
 import { Progress } from "../ui/progress.tsx";
@@ -155,7 +156,11 @@ function Made({ asset, job, models }: { asset: Asset; job?: Job; models: MediaMo
           </Menu>
         </div>
         <p className="mt-0.5 text-text-3 text-xs">{details.join(" · ")}</p>
-        {failed && <p className="mt-1 text-danger text-sm">{asset.error}</p>}
+        {failed && (
+          <p className="mt-1 text-danger text-sm">
+            <KeyMessage>{asset.error ?? "This did not work. Try again."}</KeyMessage>
+          </p>
+        )}
         {!ready && !failed && (
           <div className="mt-1.5">
             <Progress value={job?.progress ?? 0} label={`Making ${asset.name}`} />

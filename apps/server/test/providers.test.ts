@@ -469,7 +469,7 @@ describe("when something goes wrong with a call", () => {
     expect(body.length).toBeGreaterThan(5);
     expect((await ana("GET", "/api/generate/models")).status).toBe(200);
     await expect(ask(ana)).rejects.toMatchObject({
-      message: "Your saved key for Anthropic can no longer be read. Add it again.",
+      message: "Your saved key for Anthropic can no longer be read. Add it again in Settings.",
     });
   });
 });

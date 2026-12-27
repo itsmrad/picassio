@@ -29,10 +29,11 @@ for (const theme of ["dark", "light"]) {
       await check(page);
       await newProject(page);
       await check(page);
-      for (const path of ["/", "/bin", "/settings", "/settings/appearance"]) {
+      const settings = ["", "/appearance", "/your-keys#custom", "/spending"];
+      for (const path of ["/", "/bin", ...settings.map((s) => `/settings${s}`)]) {
         await page.goto(path);
         await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-        await expect(page.getByRole("status")).toBeHidden();
+        await expect(page.getByRole("status").filter({ hasText: /^Loading/ })).toBeHidden();
         await check(page);
       }
     });

@@ -1,10 +1,10 @@
 import { CircleAlert, History, Plus, Trash2, X } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useLocation } from "wouter";
 import { useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 import { useEditor, useEditorStore } from "../editor/store.ts";
+import { openKeys } from "../settings/key-link.tsx";
 import { Button } from "../ui/button.tsx";
 import { Dialog } from "../ui/dialog.tsx";
 import { IconButton } from "../ui/icon-button.tsx";
@@ -53,7 +53,6 @@ function Conversation({ chat }: { chat: ChatStore }) {
   const turns = useMemo(() => toTurns(messages), [messages]);
   const edits = useEdits();
   const editor = useEditorStore();
-  const [, navigate] = useLocation();
   const engines = useEngines();
   const [chosen, setModel] = useKept("picassio.chat.model", "");
   const [mode, setMode] = useKept<Mode>("picassio.chat.mode", "edit");
@@ -78,9 +77,9 @@ function Conversation({ chat }: { chat: ChatStore }) {
         const { attachments, mode } = turn;
         return send({ text, attachments, mode, model }, onArrived);
       },
-      openSettings: () => navigate("/settings"),
+      openSettings: openKeys,
     };
-  }, [chat, editor, navigate]);
+  }, [chat, editor]);
   const stopAnswer = () => {
     const turn = turns.find(isActive);
     if (turn) void stop(turn);
