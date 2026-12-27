@@ -6,8 +6,8 @@ interface Props {
   value: string | null;
   /** Once, when a colour is chosen. Save here. */
   onChange(value: string): void;
-  /** Every step while choosing. Show it, do not save it. */
-  onDrag?(value: string): void;
+  /** Every step while choosing; null when it ends without a change. Show it, do not save it. */
+  onDrag?(value: string | null): void;
   label: string;
   disabled?: boolean;
   id?: string;
@@ -60,8 +60,11 @@ export function ColorField({ value, onChange, onDrag, label, disabled, id, class
         disabled={disabled}
         value={shown?.slice(0, 7) ?? "#000000"}
         onChange={(event) => {
-          setPicked(event.target.value + opacity);
-          onDrag?.(event.target.value + opacity);
+          // Back at the start: the browser will not say "change", so choosing ends here.
+          const same = event.target.value === (value?.slice(0, 7).toLowerCase() ?? "#000000");
+          const next = same ? null : event.target.value + opacity;
+          setPicked(next);
+          onDrag?.(next);
         }}
         className="size-4 shrink-0 appearance-none overflow-hidden rounded-clip border border-line-control bg-transparent p-0 [&::-moz-color-swatch]:border-0 [&::-webkit-color-swatch-wrapper]:p-0 [&::-webkit-color-swatch]:border-0"
       />
