@@ -20,17 +20,19 @@ test("files become a project in the shape of the first picture", async ({ page }
   const chooser = page.waitForEvent("filechooser");
   await page.getByRole("menuitem", { name: "From my files" }).click();
   const tone = media("tone.wav", "sine=440:d=1");
-  const wide = media("beach.mp4", "testsrc2=s=1280x720:d=1");
+  const wide = media("harbour.mp4", "testsrc2=s=1280x720:d=1");
   await (await chooser).setFiles([tone, wide]);
 
-  await expect(page.getByLabel("Project name")).toHaveValue(/beach$/);
-  await expect(page.getByRole("button", { name: /^Add .*beach.mp4 to the timeline/ })).toBeVisible({
+  await expect(page.getByLabel("Project name")).toHaveValue(/harbour$/);
+  await expect(
+    page.getByRole("button", { name: /^Add .*harbour.mp4 to the timeline/ }),
+  ).toBeVisible({
     timeout: 20_000,
   });
   await expect(page.getByRole("button", { name: /^Add .*tone.wav to the timeline/ })).toBeVisible();
 
   // On the timeline, it gives the project its shape and its picture in the list.
-  await page.getByRole("button", { name: /^Add .*beach.mp4 to the timeline/ }).dblclick();
+  await page.getByRole("button", { name: /^Add .*harbour.mp4 to the timeline/ }).dblclick();
   const project = `/api/projects/${page.url().split("/").pop()}`;
   await expect
     .poll(async () => (await (await page.request.get(project)).json()).doc.canvas)
