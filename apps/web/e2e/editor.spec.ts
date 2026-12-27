@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import { addTitle, newProject, renameTo, savedTitles, signUp } from "./helpers.ts";
+import { addTitle, newProject, renameTo, signUp } from "./helpers.ts";
 
 const widthOf = (page: Page, panel: string) =>
   page.getByRole("region", { name: panel, exact: true }).evaluate((e) => e.clientWidth);
@@ -46,11 +46,38 @@ test("a change in one window reaches the other", async ({ page }) => {
   await expect(other.getByLabel("Project name")).toHaveValue("Coffee");
 });
 
-test("the sample opens with something to play", async ({ page }) => {
+test("the sample opens, and history and versions bring earlier states back", async ({ page }) => {
   await signUp(page);
   await page.getByRole("button", { name: "Open the sample" }).click();
   await expect(page.getByLabel("Project name")).toHaveValue("Your first video");
-  expect(await savedTitles(page)).toHaveLength(4);
+  const clips = () =>
+    page.evaluate(async () => {
+      const id = location.pathname.split("/").pop();
+      const { doc } = await (await fetch(`/api/projects/${id}`)).json();
+      return doc.tracks.flatMap((t: { clips: unknown[] }) => t.clips).length;
+    });
+  expect(await clips()).toBe(4);
+
+  await page.getByRole("button", { name: "History" }).click();
+  await expect(page.getByText("Add the sample")).toBeVisible();
+  await page.getByRole("tab", { name: "Versions" }).click();
+  await page.getByLabel("Version name").fill("As it was");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Restore As it was" })).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect.poll(clips).toBe(0);
+  await page.getByRole("button", { name: "History" }).click();
+  await page.getByRole("button", { name: "Restore As it was" }).click();
+  await expect.poll(clips).toBe(4);
+});
+
+test("sharing explains what is missing", async ({ page }) => {
+  await signUp(page);
+  await newProject(page);
+  await page.getByRole("button", { name: "Share" }).click();
+  await expect(page.getByText("Export the video first")).toBeVisible();
 });
 
 test("on a phone the offline warning can be read, and buttons fit a finger", async ({ page }) => {
