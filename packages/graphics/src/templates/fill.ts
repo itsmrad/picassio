@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { backdrop } from "../art.ts";
+import { asOne, backdrop } from "../art.ts";
 import { alpha, contrast, isDark, mix, readable } from "../color.ts";
 import { figureAt, type Stop, writer } from "../data.ts";
 import { clamp01, lerp } from "../ease.ts";
@@ -14,7 +14,7 @@ const Content = z
     of: z.enum(["water", "coins"]).describe("what is in the jar"),
     title: words(48).optional(),
     levels: z
-      .array(z.strictObject({ label: words(22), value: figure.min(0), cue }))
+      .array(z.strictObject({ label: words(16), value: figure.min(0), cue }))
       .min(2)
       .max(5)
       .describe("how much is in it, one after another. A smaller value drains it"),
@@ -51,7 +51,14 @@ export const fill = template({
     prefix: "$",
   },
   minMs: 4000,
-  idealMs: (c) => Math.max(5000, 1900 * c.levels.length + readingMs(c) * 0.3),
+  // The last name shows late, so a long one needs time of its own.
+  idealMs: (c) =>
+    Math.max(
+      5000,
+      1900 * c.levels.length + readingMs(c) * 0.3,
+      readingMs(c),
+      1300 + 1000 * c.levels.at(-1)!.label.split(/\s+/).length,
+    ),
   items: (c) => c.levels,
   ground: "alt",
   draw,
@@ -61,6 +68,10 @@ const MOVE_MS = 900;
 
 function draw(s: Stage, c: Content) {
   backdrop(s, "plain");
+  asOne(s, (whole) => scene(whole, c));
+}
+
+function scene(s: Stage, c: Content) {
   const { ctx, w, h, u, safe, colors } = s;
   const land = landOf(s, "meadow");
   const count = c.levels.length;
@@ -96,7 +107,7 @@ function draw(s: Stage, c: Content) {
   ctx.fillRect(0, table + 26 * u, w, h);
 
   const jarH = Math.min(s.pick(760, 860, 560) * u, table - safe.y - s.pick(110, 520, 210) * u);
-  const jarW = Math.min(jarH * 0.8, safe.w * s.pick(0.34, 0.62, 0.56));
+  const jarW = Math.min(jarH * 0.8, safe.w * s.pick(0.32, 0.58, 0.56));
   const jar = s.along({
     x: s.pick(w * 0.5, safe.x + 60 * u, safe.x + 60 * u),
     y: table - jarH,
@@ -161,7 +172,9 @@ function draw(s: Stage, c: Content) {
 
 function water(s: Stage, inner: Box, y: number, rate: number, color: string) {
   const { ctx, u } = s;
-  const high = (8 + Math.min(26, Math.abs(rate) * 900)) * u;
+  // Shallow water has no waves, and an empty jar shows none at all.
+  const calm = clamp01((inner.y + inner.h - y) / (50 * u));
+  const high = (8 + Math.min(26, Math.abs(rate) * 900)) * u * calm;
   for (const [shade, shift, lift] of [
     [mix(color, "#ffffff", 0.35), 1.7, 10],
     [color, 0, 0],
@@ -170,7 +183,7 @@ function water(s: Stage, inner: Box, y: number, rate: number, color: string) {
     ctx.moveTo(inner.x, inner.y + inner.h);
     for (let i = 0; i <= 24; i++) {
       const wave = Math.sin(i * 0.55 + s.realMs / 260 + shift) * high;
-      ctx.lineTo(inner.x + (inner.w * i) / 24, y - lift * u + wave * 0.6);
+      ctx.lineTo(inner.x + (inner.w * i) / 24, y - lift * u * calm + wave * 0.6);
     }
     ctx.lineTo(inner.x + inner.w, inner.y + inner.h);
     ctx.fillStyle = shade;

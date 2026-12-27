@@ -104,7 +104,7 @@ function flow(s: Stage, c: Content) {
     const at = wide
       ? { x: lane.x + lane.w / 2, y: body.y + body.h * (0.5 + side * 0.08) }
       : { x: lane.x + radius * 1.4 + side * radius * 0.3, y: lane.y + lane.h / 2 };
-    return s.rtl ? { ...at, x: s.w - at.x } : at;
+    return { ...at, x: s.along({ ...at, w: 0, h: 0 }).x };
   });
   const beats = c.steps.map((_, i) => s.beat(i, count, 700));
   const zoom = 1.32;

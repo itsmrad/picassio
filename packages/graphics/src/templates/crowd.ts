@@ -1,10 +1,10 @@
 import { z } from "zod";
-import { backdrop } from "../art.ts";
+import { asOne, backdrop } from "../art.ts";
 import { mix, readable } from "../color.ts";
 import { clamp01, EASE, lerp } from "../ease.ts";
 import { bystander, CAST, MOODS, NAMES, standing } from "../people.ts";
 import { distance, landOf, PLACES, prop, weather } from "../scenery.ts";
-import type { Stage } from "../stage.ts";
+import { EXIT_MS, type Stage } from "../stage.ts";
 import { readingMs, template, words } from "../template.ts";
 import { layout, text } from "../text.ts";
 
@@ -19,8 +19,25 @@ const Content = z
     mood: z.enum(MOODS).optional().describe("how the counted people feel"),
     place: z.enum(PLACES).optional(),
   })
-  .refine((c) => c.count <= c.of, { error: "`count` must not be more than `of`", path: ["count"] });
+  .refine((c) => c.count <= c.of, { error: "`count` must not be more than `of`", path: ["count"] })
+  .refine(
+    (c) => {
+      const told = sharesIn(c.headline);
+      return !told.length || told.some(([n, all]) => n * c.of === c.count * all);
+    },
+    { error: "`count` and `of` must be the figure that the headline tells", path: ["count"] },
+  );
 type Content = z.infer<typeof Content>;
+
+/** Every "3 in 10", "3 of 10", and "3 out of 10". A year, as in "up 5 in 2023", is not a share. */
+const sharesIn = (headline: string) =>
+  [
+    ...headline
+      .replaceAll("*", "")
+      .matchAll(/(?<![\d.,])(\d+)\s+(?:in|of|out of)\s+(\d+)(?![\d.,]*\d)/gi),
+  ]
+    .map(([, n, all]) => [Number(n), Number(all)] as const)
+    .filter(([n, all]) => n <= all && all <= 100);
 
 export const crowd = template({
   id: "crowd",
@@ -40,14 +57,22 @@ export const crowd = template({
     note: "One broken fridge is a crisis",
   },
   minMs: 3000,
-  idealMs: (c) => Math.max(4500, readingMs(c)),
+  // Each one who leaves takes time, and the last has the longest way.
+  idealMs: (c) => Math.max(4500, 3500 + 200 * c.count, readingMs(c)),
   suits: () => ["step"],
   ground: "alt",
   draw,
 });
 
+/** How fast someone walks who has all the time in the world, in pixels of a 1080 px short side. */
+const STROLL = 0.42;
+
 function draw(s: Stage, c: Content) {
   backdrop(s, "plain");
+  asOne(s, (whole) => scene(whole, c));
+}
+
+function scene(s: Stage, c: Content) {
   const { ctx, w, h, u, safe, colors } = s;
   const land = landOf(s, c.place ?? "meadow");
   const horizon = h * s.pick(0.66, 0.58, 0.6);
@@ -60,8 +85,9 @@ function draw(s: Stage, c: Content) {
   ctx.fillRect(0, horizon + 40 * u, w, h);
   for (let i = 0; i < 10; i++) prop(s, land, i, w * (i * 0.12 - 0.04), horizon + 56 * u, 170 * u);
 
-  const from = s.after(900);
-  const pace = Math.min(260, (s.durationMs * 0.3) / c.count);
+  const leaving = s.variant === "leave";
+  const from = Math.min(s.after(900), s.durationMs * 0.25);
+  const pace = Math.min(260, (s.durationMs * (leaving ? 0.2 : 0.3)) / c.count);
   const ink = readable(colors.ink, [land.sky]);
   const wide = s.pick(safe.w * 0.7, safe.w, safe.w);
   const area = { x: safe.x, y: safe.y, w: wide, h: s.pick(220, 330, 230) * u };
@@ -91,7 +117,6 @@ function draw(s: Stage, c: Content) {
   );
   const step = Math.min(room / front, size * 0.42);
   const quiet = EASE.inOut(clamp01((s.realMs - from) / 700));
-  const leaving = s.variant === "leave";
   // The cast starts somewhere else in every scene.
   const shift = s.seed * 5;
 
@@ -102,11 +127,21 @@ function draw(s: Stage, c: Content) {
   const at = ctx.getTransform();
   // A little sharper than needed, so that the slow push of the camera never asks for a new one.
   const ratio = Math.ceil(Math.hypot(at.a, at.b) * 10 + 0.5) / 10;
+  const placeOf = (i: number) =>
+    ((i % front) - ((i < front ? front : c.of - front) - 1) / 2) * step;
+  const outside = w / 2 + size * 0.42;
+  // All walk at one speed, so nobody overtakes: fast enough for each to be gone before the clip leaves.
+  const gone = s.durationMs - EXIT_MS - 150;
+  const speed = Math.max(
+    STROLL * u,
+    ...Array.from(
+      { length: leaving ? c.count : 0 },
+      (_, turn) => (outside - placeOf(c.of - 1 - turn)) / Math.max(1, gone - from - turn * pace),
+    ),
+  );
   for (const i of order) {
     const back = Math.floor(i / front);
-    const inRow = back ? c.of - front : front;
-    const k = i % front;
-    const place = (k - (inRow - 1) / 2) * step;
+    const place = placeOf(i);
     // Those who leave stand on the side they walk to.
     const counted = leaving ? c.of - 1 - i < c.count : i < c.count;
     const turn = leaving ? c.of - 1 - i : i;
@@ -114,14 +149,14 @@ function draw(s: Stage, c: Content) {
     const go = counted ? clamp01(since / 420) : 0;
     const name = NAMES[(i + shift) % NAMES.length]!;
     const arrive = EASE.back(clamp01((s.realMs - i * 45) / 520));
-    const away = leaving && counted ? Math.max(0, since) * 0.42 * u : 0;
+    const away = leaving && counted ? Math.max(0, since) * speed : 0;
     const x = w / 2 + (s.rtl ? -1 : 1) * place + (s.rtl ? -1 : 1) * away;
     const y = floor - back * size * 0.3 + (leaving ? 0 : EASE.out(go) * 26 * u);
-    const hop =
-      Math.sin(go * Math.PI) * 34 * u + (away ? Math.abs(Math.sin(since / 130)) * 9 * u : 0);
-    if (x < -size * 0.4 || x > w + size * 0.4) continue;
+    if (Math.abs(x - w / 2) >= outside - 1e-6) continue;
     const idle = CAST[name].idle;
     const walks = away > 0 && idle !== "wheelchair";
+    const hop =
+      Math.sin(go * Math.PI) * 34 * u + (walks ? Math.abs(Math.sin(away / (55 * u))) * 9 * u : 0);
     const grown = lerp(0.3, 1, arrive) * (1 + (leaving ? 0 : 0.05 * EASE.out(go)));
     standing(s, land.dark, x, y, size);
     const show = (faded: number) =>
