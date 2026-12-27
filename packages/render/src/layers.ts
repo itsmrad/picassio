@@ -62,11 +62,12 @@ export function scaleOf(ctx: Ctx): number {
 }
 
 /**
- * Smoothing for a picture drawn at `ratio` times its size. The better kind reads a stack of smaller
- * copies, which only helps, and only pays for itself, when a picture shrinks a lot.
+ * Smoothing for a picture drawn at `ratio` times its size. The better kind starts to read a smaller
+ * copy just under 0.72. Above that both look the same, but the better kind takes twice as long, and
+ * switching lower would make a slow zoom jump in sharpness.
  */
 export const smoothingFor = (ratio: number): ImageSmoothingQuality =>
-  ratio < 0.6 ? "medium" : "low";
+  ratio < 0.72 ? "medium" : "low";
 
 export type Source = {
   image: CanvasImageSource;

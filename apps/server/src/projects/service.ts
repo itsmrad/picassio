@@ -447,10 +447,10 @@ export class Projects {
   }
 }
 
-/** Turns a refused edit into a response the editor and agents can act on. */
 /** Fields added to the project format since this one was saved get their defaults. */
 const upToDate = (row: Project): Project => ({ ...row, doc: ProjectDoc.parse(row.doc) });
 
+/** Turns a refused edit into a response the editor and agents can act on. */
 function explain<T>(edit: () => T): T {
   try {
     return edit();

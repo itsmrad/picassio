@@ -22,7 +22,8 @@ export function testMedia(
         paint(canvas, clip.assetId);
         made.set(clip.assetId, canvas);
       }
-      return { image: canvas, width: canvas.width, height: canvas.height };
+      const { width, height } = canvas;
+      return { image: canvas, width, height, opaque: clip.assetId !== "logo" };
     },
   };
 }

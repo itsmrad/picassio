@@ -210,15 +210,18 @@ function saturate(ctx: Ctx, amount: number) {
 
 const GRAIN_SIZE = 256;
 let specks: OffscreenCanvas | undefined;
-let grainCanvas: OffscreenCanvas | undefined;
+const grainTiles: OffscreenCanvas[] = [];
 
-/** The specks, enlarged to `size` canvas pixels. */
+/** The specks, enlarged to `size` canvas pixels. A preview and its thumbnails take turns. */
 function grainTile(like: Ctx, size: number): OffscreenCanvas {
-  if (grainCanvas?.width === size) return grainCanvas;
+  const made = grainTiles.find((tile) => tile.width === size);
+  if (made) return made;
   specks ??= makeSpecks(like);
-  grainCanvas = newCanvas(like, size, size);
-  grainCanvas.getContext("2d")!.drawImage(specks, 0, 0, size, size);
-  return grainCanvas;
+  const tile = newCanvas(like, size, size);
+  tile.getContext("2d")!.drawImage(specks, 0, 0, size, size);
+  grainTiles.push(tile);
+  if (grainTiles.length > 3) grainTiles.shift();
+  return tile;
 }
 
 /** Black and white specks from a fixed seed. */
