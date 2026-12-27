@@ -4,6 +4,7 @@ import { useEditorStore } from "../editor/store.ts";
 import { Menu } from "../ui/menu.tsx";
 import { ClipView, clipName } from "./clip.tsx";
 import { transitionMenu } from "./clip-menu.ts";
+import { useView } from "./view.ts";
 
 const TINY_PX = 3;
 const RUN_PX = 6;
@@ -28,9 +29,13 @@ interface Run {
   selected: boolean;
 }
 
-/** Clips too narrow to see one by one become a few blocks, so a long project stays light. */
+/**
+ * Clips too narrow to see one by one become a few blocks, so a long project stays light. The
+ * focused clip is always among those shown, in its place, wherever it is.
+ */
 function sortOut(
   clips: Clip[],
+  focused: string | null,
   fromMs: number,
   toMs: number,
   pxPerMs: number,
@@ -38,9 +43,11 @@ function sortOut(
 ) {
   const shown: Clip[] = [];
   const runs: Run[] = [];
+  const kept = focused ? clips.find((c) => c.id === focused) : undefined;
+  if (kept && clipEnd(kept) <= fromMs) shown.push(kept);
   for (let i = firstAfter(clips, fromMs); i < clips.length && clips[i]!.startMs < toMs; i++) {
     const clip = clips[i]!;
-    if (clip.durationMs * pxPerMs >= TINY_PX) {
+    if (clip === kept || clip.durationMs * pxPerMs >= TINY_PX) {
       shown.push(clip);
       continue;
     }
@@ -54,6 +61,7 @@ function sortOut(
     if (joins) run.endMs = clipEnd(clip);
     else runs.push({ id: clip.id, startMs: clip.startMs, endMs: clipEnd(clip), selected: chosen });
   }
+  if (kept && kept.startMs >= toMs) shown.push(kept);
   return { shown, runs };
 }
 
@@ -68,7 +76,9 @@ export const Lane = memo(function Lane(props: {
   selected: Set<string>;
 }) {
   const { track, assets, height, fps, pxPerMs, fromMs, toMs, selected } = props;
-  const { shown, runs } = sortOut(track.clips, fromMs, toMs, pxPerMs, selected);
+  const zooming = useView((s) => s.zooming);
+  const focused = useView((s) => s.focused);
+  const { shown, runs } = sortOut(track.clips, focused, fromMs, toMs, pxPerMs, selected);
   return (
     <>
       {runs.map((run) => (
@@ -102,6 +112,7 @@ export const Lane = memo(function Lane(props: {
       {track.kind === "visual" &&
         track.role !== "captions" &&
         !track.locked &&
+        !zooming &&
         shown.map((clip, i) => {
           const before = shown[i - 1];
           const cut = before && clipEnd(before) === clip.startMs;

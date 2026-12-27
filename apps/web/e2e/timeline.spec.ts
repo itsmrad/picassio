@@ -451,3 +451,124 @@ test("arrow keys reach clips that are too far away or too narrow to be drawn", a
     await expect(project.clip(id)).toBeInViewport();
   }
 });
+
+test("pictures stretch during a zoom and are drawn again when it stops", async ({ project }) => {
+  const { page, open } = project;
+  await open(three(project));
+  const canvas = project.clip("b").locator("canvas").first();
+  await canvas.waitFor();
+  const sizes = () =>
+    canvas.evaluate((c: HTMLCanvasElement) => ({
+      drawn: c.width / Math.min(devicePixelRatio, 2),
+      shown: c.getBoundingClientRect().width,
+    }));
+  const before = await sizes();
+  expect(Math.abs(before.drawn - before.shown)).toBeLessThan(2);
+
+  const b = (await project.clip("b").boundingBox())!;
+  await page.mouse.move(b.x + b.width / 2, b.y + 20);
+  // Every step looks at the picture two frames later, well before the zoom counts as over.
+  await page.evaluate(() => {
+    const seen: number[] = [];
+    Object.assign(window, { seen });
+    const clip = document.querySelector('[data-clip="b"] canvas') as HTMLCanvasElement;
+    addEventListener("wheel", () =>
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => seen.push(clip.getBoundingClientRect().width / clip.width)),
+      ),
+    );
+  });
+  await page.keyboard.down("Control");
+  for (let i = 0; i < 4; i++) await page.mouse.wheel(0, -60);
+  await page.keyboard.up("Control");
+  await expect
+    .poll(() => page.evaluate(() => Math.max(...(window as never as { seen: number[] }).seen)))
+    .toBeGreaterThan((before.shown / before.drawn) * 1.1);
+  await expect
+    .poll(async () => {
+      const { drawn, shown } = await sizes();
+      return Math.abs(drawn - shown);
+    })
+    .toBeLessThan(2);
+  expect((await sizes()).shown).toBeGreaterThan(before.shown * 1.1);
+});
+
+test("a press right after a zoom grabs what is under the pointer", async ({ project }) => {
+  const { page, open, saved } = project;
+  await open(three(project));
+  const find = async (id: string) =>
+    (await saved()).tracks.flatMap((t) => t.clips).find((c) => c.id === id)!;
+  /** Zooms in on a point, and drags from there after a while that is shorter than a zoom lasts. */
+  const zoomAndDrag = async (
+    x: number,
+    y: number,
+    by: { x?: number; y?: number },
+    wait: number,
+  ) => {
+    await page.mouse.move(x, y);
+    await page.keyboard.down("Control");
+    await page.mouse.wheel(0, -40);
+    await page.keyboard.up("Control");
+    await page.waitForTimeout(wait);
+    await page.mouse.down();
+    for (let i = 1; i <= 6; i++)
+      await page.mouse.move(x + ((by.x ?? 0) * i) / 6, y + ((by.y ?? 0) * i) / 6);
+    await page.mouse.up();
+  };
+
+  let lengthMs = 2000;
+  for (const wait of [0, 40]) {
+    const title = (await project.clip("title").boundingBox())!;
+    await zoomAndDrag(title.x + title.width - 2, title.y + 20, { x: -60 }, wait);
+    await expect.poll(async () => (await find("title")).durationMs).toBeLessThan(lengthMs);
+    const { startMs, durationMs } = await find("title");
+    expect(startMs).toBe(1000);
+    lengthMs = durationMs;
+  }
+
+  // An edge on a cut, in the middle, where the transition button is.
+  const a = (await project.clip("a").boundingBox())!;
+  await zoomAndDrag(a.x + a.width - 2, a.y + a.height / 2, { x: -60 }, 40);
+  await expect.poll(async () => (await find("a")).durationMs).toBeLessThan(4000);
+  expect(await project.places()).toHaveLength(3);
+  expect((await project.places())[0]).toMatch(/^a 0-/);
+
+  const b = (await project.clip("b").boundingBox())!;
+  const line = (await project.clip("b").locator("[data-part=gain]").boundingBox())!;
+  await zoomAndDrag(b.x + b.width / 2, line.y + line.height / 2, { y: 10 }, 40);
+  await expect
+    .poll(async () => (await find("b")) as { gainDb?: number })
+    .not.toMatchObject({
+      gainDb: 0,
+    });
+});
+
+test("the focused clip keeps focus while it is out of sight", async ({ project }) => {
+  const { page, open } = project;
+  await open(
+    Array.from({ length: 8 }, (_, i) => ({
+      type: "clip.add",
+      trackId: "trk_main",
+      clip: {
+        type: "video",
+        id: `v${i}`,
+        assetId: project.assets.counter.id,
+        startMs: i * 4000,
+        durationMs: 4000,
+      },
+    })),
+  );
+  await page.getByRole("grid", { name: "Tracks" }).focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(project.clip("v1")).toBeFocused();
+  await page.keyboard.press("End");
+  for (let i = 0; i < 6; i++) await page.keyboard.press("=");
+  await expect(project.clip("v1")).not.toBeInViewport();
+  await expect(project.clip("v1")).toBeFocused();
+  // Once the zoom is over too, and on to a clip that was not drawn.
+  await page.waitForTimeout(300);
+  await expect(project.clip("v1")).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await expect(project.clip("v2")).toBeFocused();
+  await expect(project.clip("v2")).toBeInViewport();
+});

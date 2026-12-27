@@ -5,6 +5,10 @@ import { subscribeWithSelector } from "zustand/middleware";
 /** How the timeline is being looked at, and what is being dragged on it. Nothing here is saved. */
 export interface ViewState {
   pxPerMs: number;
+  /** Pictures are stretched while this lasts, and drawn again when it ends. */
+  zooming: boolean;
+  /** The clip with keyboard focus. It is always drawn, because focus is lost with what it is on. */
+  focused: string | null;
   scrollLeft: number;
   /** How many tracks are out of sight below. */
   moreBelow: number;
@@ -32,6 +36,8 @@ export const view = createStore<ViewState>()(
   subscribeWithSelector(
     (): ViewState => ({
       pxPerMs: 0.05,
+      zooming: false,
+      focused: null,
       scrollLeft: 0,
       moreBelow: 0,
       width: 1000,
@@ -100,6 +106,9 @@ export function zoomRange(doc: ProjectDoc, width: number) {
 export const contentWidth = (durationMs: number, pxPerMs: number, width: number) =>
   Math.max(width, durationMs * pxPerMs + width / 2);
 
+const STILL_MS = 150;
+let still: ReturnType<typeof setTimeout> | undefined;
+
 /** Zooms so that the time at `anchorPx` from the left edge of the lanes stays under it. */
 export function zoomTo(doc: ProjectDoc, pxPerMs: number, anchorPx?: number, playheadMs = 0) {
   const now = view.getState();
@@ -109,8 +118,12 @@ export function zoomTo(doc: ProjectDoc, pxPerMs: number, anchorPx?: number, play
   const onScreen = playheadPx >= 0 && playheadPx <= now.width;
   const at = anchorPx ?? (onScreen ? playheadPx : now.width / 2);
   const time = (now.scrollLeft + at) / now.pxPerMs;
-  view.setState({ pxPerMs: next, scrollLeft: Math.max(0, time * next - at) });
+  view.setState({ pxPerMs: next, scrollLeft: Math.max(0, time * next - at), zooming: true });
+  clearTimeout(still);
+  still = setTimeout(endZoom, STILL_MS);
 }
+
+export const endZoom = () => view.setState({ zooming: false });
 
 export function zoomToFit(doc: ProjectDoc) {
   view.setState({ pxPerMs: zoomRange(doc, view.getState().width).fit, scrollLeft: 0 });
