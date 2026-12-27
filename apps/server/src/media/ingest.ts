@@ -15,11 +15,11 @@ import { BT709, normalise, shrink } from "./picture.ts";
 const MINUTE = 60_000;
 const MAX_DURATION_MS = 24 * 60 * MINUTE;
 const MAX_VIDEO_PIXELS = 8192 * 4352;
-const MAX_IMAGE_PIXELS = 120_000_000;
 const THUMB_SIZE = 480;
 const PROXY_SIZE = 720;
 
 const DAMAGED = "This file is damaged or incomplete. Save or export it again, then upload it.";
+const TOO_LARGE = "This picture is over 120 megapixels. Make it smaller, then upload it.";
 const UNREADABLE = "This is not a video, picture, or sound file we can read.";
 
 /**
@@ -136,6 +136,7 @@ type Accepted = MediaInfo & { kind: AssetKind };
 async function inspect(ffmpeg: Ffmpeg, path: string, signal: AbortSignal): Promise<Accepted> {
   const info = await ffmpeg.probe(path, { signal }).catch((error) => {
     if (!(error instanceof FfmpegError)) throw error;
+    if (error.message.includes("Invalid image size")) throw new PermanentError(TOO_LARGE);
     const cutShort = /moov atom|EBML|truncat/i.test(error.message);
     throw new PermanentError(cutShort ? DAMAGED : UNREADABLE);
   });
@@ -143,11 +144,6 @@ async function inspect(ffmpeg: Ffmpeg, path: string, signal: AbortSignal): Promi
   const pixels = info.video ? info.video.width * info.video.height : 0;
   if (info.kind === "video" && pixels > MAX_VIDEO_PIXELS) {
     throw new PermanentError("This video is larger than 8K. Make it smaller, then upload it.");
-  }
-  if (info.kind === "image" && pixels > MAX_IMAGE_PIXELS) {
-    throw new PermanentError(
-      "This picture is over 120 megapixels. Make it smaller, then upload it.",
-    );
   }
   if (info.durationMs > MAX_DURATION_MS) {
     throw new PermanentError("Files can be up to 24 hours long. Cut it into parts first.");
