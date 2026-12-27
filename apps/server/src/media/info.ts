@@ -12,8 +12,8 @@ export interface VideoInfo {
   fps: number;
   /** FFmpeg names of the colours, when they need to be brought into the normal range. */
   hdr: { transfer: string; primaries: string; matrix: string; range: string } | null;
-  /** Colour matrix to assume, because the file does not say. */
-  assumeMatrix: "bt709" | "bt601" | null;
+  /** Colour matrix to assume, because the file does not say, or names one FFmpeg cannot convert. */
+  assumeMatrix: "bt709" | "smpte170m" | null;
 }
 
 export interface MediaInfo {
@@ -78,7 +78,8 @@ export function readProbe(probe: Probe, frames: Frame[]): MediaInfo {
   const rotation = [...(picture?.side_data_list ?? []), ...(frames[0]?.side_data_list ?? [])].find(
     (d) => d.rotation !== undefined,
   )?.rotation;
-  // Matroska counts from 0, even when the first picture comes later. We play from the first picture.
+  // We play from the first picture or sound. When that comes late, most Matroska files count the
+  // time before it. Some do not: `probe` and `ingest` put those right.
   const skipped = format.startsWith("matroska") ? Number(probe.format?.start_time ?? 0) : 0;
   const stated = Number(probe.format?.duration ?? picture?.duration ?? 0) - Math.max(0, skipped);
 
@@ -86,7 +87,7 @@ export function readProbe(probe: Probe, frames: Frame[]): MediaInfo {
     kind,
     format,
     mimes: kind ? mimesFor(kind, format, probe.format?.tags?.major_brand, picture, sound) : [],
-    durationMs: still || !Number.isFinite(stated) ? 0 : Math.round(stated * 1000),
+    durationMs: still || !(stated > 0) ? 0 : Math.round(stated * 1000),
     video: picture ? readVideo(picture, rotation ?? 0) : null,
     audio: sound
       ? {
@@ -100,6 +101,8 @@ export function readProbe(probe: Probe, frames: Frame[]): MediaInfo {
   };
 }
 
+const MATRICES = ["bt709", "fcc", "bt470bg", "smpte170m", "smpte240m", "bt2020nc", "gbr"];
+
 function readVideo(stream: Stream, rotation: number): VideoInfo {
   const [sarW = 1, sarH = 1] = (stream.sample_aspect_ratio ?? "").split(":").map(Number);
   const width = Math.round(stream.width! * (sarW && sarH ? sarW / sarH : 1));
@@ -109,6 +112,7 @@ function readVideo(stream: Stream, rotation: number): VideoInfo {
   const label = (value?: string) =>
     value && !["unknown", "reserved"].includes(value) ? value : null;
   const transfer = stream.color_transfer ?? "";
+  const matrix = MATRICES.find((name) => name === stream.color_space);
   return {
     index: stream.index,
     codec: stream.codec_name ?? "unknown",
@@ -121,16 +125,12 @@ function readVideo(stream: Stream, rotation: number): VideoInfo {
       ? {
           transfer,
           primaries: label(stream.color_primaries) ?? "bt2020",
-          matrix: label(stream.color_space) ?? "bt2020nc",
+          matrix: matrix ?? "bt2020nc",
           range: label(stream.color_range) ?? "tv",
         }
       : null,
     // Players assume the same: old colours for small pictures, new ones for HD.
-    assumeMatrix: label(stream.color_space)
-      ? null
-      : Math.min(width, height) >= 720
-        ? "bt709"
-        : "bt601",
+    assumeMatrix: matrix ? null : Math.min(width, height) >= 720 ? "bt709" : "smpte170m",
   };
 }
 

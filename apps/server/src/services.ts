@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { type Logger, pino } from "pino";
+import { Access } from "./access/service.ts";
 import { Ai } from "./ai/ai.ts";
 import { Spending } from "./ai/spending.ts";
 import { Assets } from "./assets/service.ts";
@@ -24,6 +25,7 @@ export interface Services {
   assets: Assets;
   ffmpeg: Ffmpeg;
   auth: Auth;
+  access: Access;
   spending: Spending;
   ai: Ai;
 }
@@ -52,6 +54,7 @@ export async function createServices(
   const ffmpeg = new Ffmpeg(config);
   const spending = new Spending(database, config);
   const ai = new Ai(config, spending);
+  const access = new Access(database, events, projects);
   const auth = createAuth(database.db, config);
   return {
     config,
@@ -64,6 +67,7 @@ export async function createServices(
     assets,
     ffmpeg,
     auth,
+    access,
     spending,
     ai,
   };
