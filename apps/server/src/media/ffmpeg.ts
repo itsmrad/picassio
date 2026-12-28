@@ -33,7 +33,8 @@ const MINUTE = 60_000;
  * `failed` and `gap` are about the file. The others are about this machine, so trying again can
  * help.
  */
-export type FailureReason = "failed" | "gap" | "not-started" | "timed-out" | "killed" | "disk-full";
+export type FailureReason =
+  "failed" | "gap" | "not-started" | "timed-out" | "killed" | "disk-full" | "no-memory";
 
 export class FfmpegError extends Error {
   override name = "FfmpegError";
@@ -179,15 +180,17 @@ export class Ffmpeg {
       timeoutMs: 10 * MINUTE,
       read: async (stdout) => {
         for await (const line of createInterface({ input: stdout })) {
-          // "#tb 0: 1/1000", then for each packet its track, two times, and more.
+          // "#tb 0: 1/1000", then for each packet its track, two times, its length, and more.
           const [, track, a, b] = line.match(/^#tb (\d+): (\d+)\/(\d+)/) ?? [];
           if (track) units.set(track, (1000 * Number(a)) / Number(b));
           if (line.startsWith("#")) continue;
-          const [index = "", , shownAt] = line.split(",").map((part) => part.trim());
-          const ms = Number(shownAt) * (units.get(index) ?? Number.NaN);
-          if (!Number.isFinite(ms)) continue;
-          first = Math.min(first, ms);
-          last = Math.max(last, ms);
+          const [index = "", , shownAt, lasts] = line.split(",").map((part) => part.trim());
+          const unit = units.get(index) ?? Number.NaN;
+          const start = Number(shownAt) * unit;
+          const end = start + Number(lasts) * unit;
+          if (!Number.isFinite(end)) continue;
+          first = Math.min(first, start);
+          last = Math.max(last, end);
         }
       },
     });
@@ -329,7 +332,11 @@ async function start(program: string, args: string[], options: RunOptions) {
         reject(new FfmpegError(`Could not start ${program}.`, "not-started"));
       else if (killedBy) reject(new FfmpegError(`FFmpeg was killed by ${killedBy}.`, "killed"));
       else {
-        const reason = log.includes("No space left on device") ? "disk-full" : "failed";
+        const reason = log.includes("No space left on device")
+          ? "disk-full"
+          : log.includes("Cannot allocate memory")
+            ? "no-memory"
+            : "failed";
         reject(new FfmpegError(lastErrors(log) || `FFmpeg ended with code ${code}.`, reason));
       }
     });

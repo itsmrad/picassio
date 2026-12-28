@@ -147,9 +147,9 @@ behind these choices.
 ## Media files
 
 `services.ffmpeg` is the only code that starts FFmpeg: no shell, local files and pipes only, a time
-limit, and no secrets in its environment. When it reads an upload on Linux, it gets at most half of the
-memory. `scripts/install-ffmpeg` installs the version we test with. `hostile-files.test.ts` uploads files
-made to do harm: add one there when you accept a new kind of file.
+limit, and no secrets in its environment. When it reads an upload on Linux, each program gets at most
+half of the memory. `scripts/install-ffmpeg` installs the version we test with. `hostile-files.test.ts`
+uploads files made to do harm: add one there when you accept a new kind of file.
 
 An uploaded file is judged by its content, so its kind and type can change after the upload. The asset
 is `ready` once the original and a thumbnail are stored. `proxy`, `strip`, and `peaks` follow, and each

@@ -27,6 +27,8 @@ const DAMAGED = "This file is damaged or incomplete. Save or export it again, th
 const TOO_MANY_TRACKS =
   "This file has more than 200 tracks. Export it again with only its picture and sound.";
 const TOO_LARGE = "This picture is over 120 megapixels. Make it smaller, then upload it.";
+const NO_MEMORY =
+  "This file needs more memory than this server has. Make it smaller, then upload it.";
 const TOO_SLOW = "The previews took too long to make. You can still use the file.";
 const NO_PREVIEWS =
   "We could not make a copy that plays here. Save the file as an MP4, then upload that.";
@@ -163,6 +165,7 @@ export async function ingest(
     if (!(error instanceof FfmpegError)) throw error;
     services.log.warn({ err: error, asset: assetId }, "import failed in FFmpeg");
     if (error.reason === "failed") throw new PermanentError(ready ? NO_PREVIEWS : DAMAGED);
+    if (error.reason === "no-memory") throw new PermanentError(ready ? NO_PREVIEWS : NO_MEMORY);
     if (error.reason === "disk-full") throw new Error(DISK_FULL);
     if (error.reason === "gap") {
       // Seen only while making previews, when the picture may already be in use.

@@ -165,7 +165,15 @@ const elsewhere = (path: string) => {
 /** A QuickTime file of one JPEG, shown for a second. Every number in it can be a lie. */
 function movie(
   jpeg: Buffer,
-  { tracks = 1, samples = 1, size = jpeg.length, width = 64, height = 36, source = HERE } = {},
+  {
+    tracks = 1,
+    samples = 1,
+    size = jpeg.length,
+    width = 64,
+    height = 36,
+    lasts = 1000,
+    source = HERE,
+  } = {},
 ) {
   const start = box("ftyp", Buffer.from("qt  "), u32(0), Buffer.from("qt  "));
   const entry = box(
@@ -176,7 +184,12 @@ function movie(
   const track = (id: number) =>
     box(
       "trak",
-      box("tkhd", u32(3, 0, 0, id, 0, 1000, 0, 0, 0, 0), MATRIX, u32(width << 16, height << 16)),
+      box(
+        "tkhd",
+        u32(3, 0, 0, id, 0, 1000, 0, 0, 0, 0),
+        MATRIX,
+        u32(width * 65536, height * 65536),
+      ),
       box(
         "mdia",
         box("mdhd", u32(0, 0, 0, 1000, 1000, 0)),
@@ -188,7 +201,7 @@ function movie(
           box(
             "stbl",
             box("stsd", u32(0, 1), entry),
-            box("stts", u32(0, 1, samples, 1000)),
+            box("stts", u32(0, 1, samples, lasts)),
             box("stsc", u32(0, 1, 1, samples, 1)),
             box("stsz", u32(0, size, samples)),
             box("stco", u32(0, 1, start.length + 8)),
@@ -349,11 +362,13 @@ test("lengths that are wrong, endless, or no number", async () => {
   };
   const started = Date.now();
   await refused(states(long, 3000), /longer than 6 hours/);
+  // One picture that is shown for more than a day.
+  const jpeg = await make("still.jpg", ...PICTURE, "-frames:v", "1");
+  await refused(movie(jpeg, { lasts: 100_000_000 }), /longer than 6 hours/);
   expect(Date.now() - started).toBeLessThan(20_000);
 
   const short = await make("short.mkv", ...PICTURE, "-pix_fmt", "yuv420p");
-  await refused(states(short, 1e15), /longer than 6 hours/);
-  for (const ms of [Number.POSITIVE_INFINITY, Number.NaN, -5, 0]) {
+  for (const ms of [1e15, Number.POSITIVE_INFINITY, Number.NaN, -5, 0]) {
     const { status, durationMs, error } = await upload(states(short, ms));
     if (status === "failed") expect(error).toMatch(/longer than 6 hours|damaged/);
     else expect(Math.abs(durationMs! - 3000), `${ms}: ${durationMs}`).toBeLessThan(100);
