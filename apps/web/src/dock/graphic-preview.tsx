@@ -11,8 +11,6 @@ export const settledMs = (durationMs: number) => Math.max(durationMs * 0.6, dura
 const pictures = new Map<string, Promise<HTMLImageElement | null>>();
 
 function loadPicture(assetId: string) {
-  // What templates hold until a picture is chosen. There is no such file.
-  if (assetId === "example") return null;
   let picture = pictures.get(assetId);
   if (!picture) {
     const image = new Image();
