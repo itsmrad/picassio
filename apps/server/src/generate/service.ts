@@ -10,7 +10,7 @@ import { newId } from "@picassio/core";
 import { and, eq, sql } from "drizzle-orm";
 import type { Ai } from "../ai/ai.ts";
 import { ProviderError, wasFree } from "../ai/http.ts";
-import type { SpendContext, Spending } from "../ai/spending.ts";
+import { checkJob, type SpendContext, type Spending } from "../ai/spending.ts";
 import type { Asset, Assets } from "../assets/service.ts";
 import type { Database, Tx } from "../db/client.ts";
 import { assets as assetTable } from "../db/schema.ts";
@@ -307,6 +307,9 @@ export class Generate {
     const generation = await this.setAside(context, request, newId("tsk"));
     try {
       return await database.db.transaction(async (tx) => {
+        // Again, in the step that makes the asset. Whoever takes over after a stop looks for it, and
+        // orders another when it is not there yet.
+        if (context.jobId) await checkJob(tx, context.jobId, context.workerId);
         const asset = await assets.create(
           {
             id,

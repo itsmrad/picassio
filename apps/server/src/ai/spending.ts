@@ -195,7 +195,7 @@ const onServerKey = (provider: string) =>
   and(eq(usage.provider, provider), eq(usage.paidBy, "platform"));
 
 /** A step may miss that it was stopped, and its run may already have started another in its place. */
-async function checkJob(tx: Tx, jobId: string, workerId?: string | null) {
+export async function checkJob(tx: Tx, jobId: string, workerId?: string | null) {
   const [job] = await tx.select().from(jobs).where(eq(jobs.id, jobId)).for("share");
   const lost = workerId && job?.workerId !== workerId;
   if (job?.status !== "running" || job.cancelRequested || lost)
