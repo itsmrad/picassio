@@ -21,10 +21,13 @@ interface Reply {
 export function fakeClaude() {
   const replies: Reply[] = [];
   const requests: Request[] = [];
+  /** The key that came with each request. */
+  const keys: (string | null)[] = [];
   const real = globalThis.fetch;
   vi.stubGlobal("fetch", async (url: string | URL | globalThis.Request, init?: RequestInit) => {
     if (!String(url).startsWith("https://api.anthropic.com/")) return real(url, init);
     requests.push(JSON.parse(String(init?.body)));
+    keys.push(new Headers(init?.headers).get("x-api-key"));
     const reply = replies.shift() ?? { blocks: ["No reply was prepared."] };
     await reply.before?.();
     if (reply.status) {
@@ -37,9 +40,11 @@ export function fakeClaude() {
   });
   return {
     requests,
+    keys,
     will: (...next: (Reply | Block[])[]) => {
       replies.length = 0;
       requests.length = 0;
+      keys.length = 0;
       replies.push(...next.map((r) => (Array.isArray(r) ? { blocks: r } : r)));
     },
     /** Everything the model was sent in its last request, as text. */
@@ -47,7 +52,7 @@ export function fakeClaude() {
   };
 }
 
-function stream({ blocks, hang, outputTokens = 50 }: Reply, signal?: AbortSignal) {
+export function stream({ blocks, hang, outputTokens = 50 }: Reply, signal?: AbortSignal) {
   const encoder = new TextEncoder();
   return new ReadableStream({
     async start(controller) {

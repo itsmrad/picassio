@@ -9,7 +9,7 @@ import {
 } from "@picassio/core";
 import { captionStyleOf, loadFonts } from "@picassio/render";
 import { drawCaption } from "@picassio/render/captions";
-import { fontsFor } from "@picassio/render/fonts";
+import { fontNeeds } from "@picassio/render/fonts";
 import { useEffect, useRef, useState } from "react";
 import { labelOf } from "../lib/format.ts";
 
@@ -76,7 +76,7 @@ function Sample({
       text: { ...wide.text, size: wide.text.size * LARGER, maxWidth: 0.96 },
     };
     const text = SAMPLE.words.map((w) => w.text).join(" ");
-    loadFonts(fontsFor(text, style.text.font, style.text.weight))
+    loadFonts(fontNeeds(text, style.text.font, style.text.weight))
       .catch(() => {})
       .then(() => {
         const target = ref.current;

@@ -1,5 +1,5 @@
 import { createServer, type ViteDevServer } from "vite";
-import { expect, type Page, test } from "./base.ts";
+import { expect, type Locator, type Page, test } from "./base.ts";
 
 let vite: ViteDevServer;
 test.beforeAll(async () => {
@@ -129,4 +129,50 @@ test("fields can be seen in a popover, and a wrong field shows the focus", async
   await page.getByLabel("Wrong").focus();
   expect(await look("Wrong", "outlineWidth")).toBe("2px");
   expect(await look("Wrong", "outlineColor")).not.toBe(before);
+});
+
+test.describe("with a finger", () => {
+  test.skip(
+    ({ browserName }) => browserName !== "chromium",
+    "Only Chromium can be sent real swipes",
+  );
+  test.use({ hasTouch: true });
+
+  test("a swipe that starts on a control scrolls and changes nothing", async ({ page }) => {
+    await page.getByRole("main").evaluate((main) => {
+      main.style.height = "3000px";
+    });
+    const browser = await page.context().newCDPSession(page);
+    const swipe = async (control: Locator, { x = 0, y = 0 }) => {
+      const box = (await control.boundingBox())!;
+      const from = { x: box.x + box.width * 0.8, y: box.y + box.height / 2 };
+      const touch = (type: string, touchPoints: { x: number; y: number }[]) =>
+        browser.send("Input.dispatchTouchEvent", { type: type as "touchStart", touchPoints });
+      await touch("touchStart", [from]);
+      for (let i = 1; i <= 8; i++)
+        await touch("touchMove", [{ x: from.x + (x * i) / 8, y: from.y + (y * i) / 8 }]);
+      // A finger that lets go while it moves leaves the page gliding, which would take the next touch.
+      await page.waitForTimeout(100);
+      await touch("touchEnd", []);
+    };
+    const scrolled = () => page.evaluate(() => window.scrollY);
+    const volume = page.getByRole("slider", { name: "Volume" });
+    const size = page.getByRole("spinbutton", { name: "Size" });
+
+    for (const control of [volume, size]) {
+      await page.evaluate(() => window.scrollTo(0, 0));
+      // Fingers do not move in a straight line.
+      await swipe(control, { x: -12, y: -90 });
+      await expect.poll(scrolled).toBeGreaterThan(20);
+    }
+    await expect(calls(page)).not.toHaveText(/volume \d|size \d/);
+    await expect(volume).toHaveAttribute("aria-valuenow", "50");
+    await expect(size).toHaveValue("50");
+
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await swipe(volume, { x: -60 });
+    await expect(calls(page)).toHaveText(/volume \d+$/);
+    await swipe(size, { x: -30 });
+    await expect(calls(page)).toHaveText(/size 40$/);
+  });
 });

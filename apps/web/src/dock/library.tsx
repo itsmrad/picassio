@@ -3,6 +3,7 @@ import {
   clipEnd,
   findClip,
   type ProjectDoc,
+  SOUNDS,
   type Sound,
   type TrackRole,
 } from "@picassio/core";
@@ -13,16 +14,18 @@ import { create } from "zustand";
 import { playback } from "../editor/playback.ts";
 import { useEditor, useEditorStore } from "../editor/store.ts";
 import { listen } from "../lib/events.ts";
+import { readAgain } from "../lib/queries.ts";
 import { Button } from "../ui/button.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
 import { Input } from "../ui/input.tsx";
 import { Segmented } from "../ui/segmented.tsx";
 import { type Option, Select } from "../ui/select.tsx";
+import { useFinder } from "../ui/shortcuts.ts";
 import { AssetCard } from "./asset-card.tsx";
 import { type Asset, applyAssetEvent, refOf, useAssets } from "./assets.ts";
-import { fitIn, musicStart } from "./fit.ts";
+import { fitIn, musicStart, takeShape } from "./fit.ts";
 import { placeAsset, roleOf } from "./place.ts";
-import { Sounds } from "./sounds.tsx";
+import { Sounds, useAddSound } from "./sounds.tsx";
 import { ACCEPT, addFiles, resumeUploads, sayProblems } from "./uploads.ts";
 
 type Scope = "project" | "all";
@@ -37,6 +40,10 @@ const KINDS: Option<Kind>[] = [
   { value: "image", label: "Pictures" },
   { value: "audio", label: "Sound" },
 ];
+
+/** Adds files to the open project, and says which could not be used. */
+export const upload = async (projectId: string, files: File[]) =>
+  sayProblems(await addFiles(files, projectId));
 
 type Source = "media" | Sound["kind"];
 const SOURCES: Option<Source>[] = [
@@ -60,8 +67,31 @@ const show = (part: Partial<Shown>) => useShown.setState(part);
 export function useLibrary(projectId: string) {
   const queries = useQueryClient();
   const editor = useEditorStore();
-  const { data } = useAssets(projectId);
+  const { data, error } = useAssets(projectId);
   const resumed = useRef(false);
+  const add = useAddToTimeline();
+  const addSound = useAddSound();
+  useFinder(() =>
+    SOUNDS.map((sound) => ({
+      label: `${sound.kind === "music" ? "Music" : "Effect"}: ${sound.name}`,
+      group: "Add a sound",
+      run: () => void addSound(sound),
+    })),
+  );
+  useFinder(
+    () =>
+      (data ?? (error ? [] : undefined))?.map((asset) => ({
+        label: asset.name,
+        group: "Add to the timeline",
+        run: () => add(asset),
+        blocked: () =>
+          asset.status === "failed"
+            ? "This file could not be used. Upload it again."
+            : asset.status !== "ready" && "Wait until it is uploaded and prepared.",
+      })),
+    data,
+    error,
+  );
   const before = useRef<Asset[]>([]);
   const used = useEditor((s) => Object.keys(s.doc.assets).join());
   const saved = useEditor((s) => s.status === "saved");
@@ -71,7 +101,7 @@ export function useLibrary(projectId: string) {
   useEffect(() => {
     if (!saved || listed.current === used) return;
     listed.current = used;
-    void queries.invalidateQueries({ queryKey: ["assets", projectId] });
+    void readAgain(queries, ["assets", projectId]);
   }, [saved, used, queries, projectId]);
 
   // Another project starts afresh.
@@ -82,7 +112,7 @@ export function useLibrary(projectId: string) {
       listen(
         projectId,
         { asset: (event) => applyAssetEvent(queries, event) },
-        () => void queries.invalidateQueries({ queryKey: ["assets"] }),
+        () => void readAgain(queries, ["assets"]),
       ),
     [projectId, queries],
   );
@@ -103,15 +133,26 @@ export function useLibrary(projectId: string) {
       editor.getState().tell(arrived.map((a) => `${a.name} is ready.`).join(" "));
   }, [data, editor]);
 
+  // The first picture gives an empty project its shape. Once, so that it can be undone.
+  const shaped = useRef(false);
+  useEffect(() => {
+    const first = data?.findLast((a) => a.status === "ready" && a.width);
+    if (!first || shaped.current) return;
+    shaped.current = true;
+    const { doc, commit, say } = editor.getState();
+    const { ops, notice } = takeShape(doc, first);
+    if (ops.length && commit("Match the first file", ops) && notice) say(notice);
+  }, [data, editor]);
+
   // Files dropped or pasted anywhere that no other panel wants.
   useEffect(() => {
-    const upload = async (files: FileList | undefined, event: Event) => {
+    const take = (files: FileList | undefined, event: Event) => {
       if (!files?.length || event.defaultPrevented) return;
       event.preventDefault();
-      sayProblems(await addFiles([...files], projectId));
+      void upload(projectId, [...files]);
     };
-    const onPaste = (event: ClipboardEvent) => upload(event.clipboardData?.files, event);
-    const onDrop = (event: DragEvent) => upload(event.dataTransfer?.files, event);
+    const onPaste = (event: ClipboardEvent) => take(event.clipboardData?.files, event);
+    const onDrop = (event: DragEvent) => take(event.dataTransfer?.files, event);
     const onDragOver = (event: DragEvent) => {
       if (event.dataTransfer?.types.includes("Files")) event.preventDefault();
     };
@@ -164,7 +205,7 @@ const matches = (asset: Asset, search: string) =>
     .split(/\s+/)
     .every((word) => [asset.name, ...asset.tags].some((t) => t.toLowerCase().includes(word)));
 
-export function Library() {
+export function Library({ onUpload }: { onUpload(): void }) {
   const source = useShown((s) => s.source);
   return (
     <div className="flex h-full flex-col">
@@ -178,17 +219,20 @@ export function Library() {
         />
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto">
-        {source === "media" ? <YourMedia /> : <Sounds key={source} kind={source} />}
+        {source === "media" ? (
+          <YourMedia onUpload={onUpload} />
+        ) : (
+          <Sounds key={source} kind={source} />
+        )}
       </div>
     </div>
   );
 }
 
-function YourMedia() {
+function YourMedia({ onUpload }: { onUpload(): void }) {
   const projectId = useEditor((s) => s.projectId);
   const doc = useEditor((s) => s.doc);
   const { scope, kind, search } = useShown();
-  const picker = useRef<HTMLInputElement>(null);
   const uploadButton = useRef<HTMLButtonElement>(null);
   const { data: assets, error, refetch } = useAssets(scope === "all" ? null : projectId);
   const used = useMemo(() => uses(doc), [doc]);
@@ -209,13 +253,9 @@ function YourMedia() {
             value={search}
             onChange={(e) => show({ search: e.target.value })}
           />
-          <Button ref={uploadButton} onClick={() => picker.current?.click()}>
+          <Button ref={uploadButton} onClick={onUpload}>
             <UploadIcon /> Upload
           </Button>
-          <FilePicker
-            ref={picker}
-            onFiles={async (files) => sayProblems(await addFiles(files, projectId))}
-          />
         </div>
         <div className="flex gap-2">
           <Select
@@ -238,7 +278,8 @@ function YourMedia() {
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
         {shown?.length ? (
-          <ul className="grid grid-cols-2 gap-x-2 gap-y-3">
+          // Cards out of sight cost nothing. With hundreds of them, everything else was slower.
+          <ul className="grid grid-cols-2 gap-x-2 gap-y-3 *:[contain-intrinsic-height:auto_110px] *:[content-visibility:auto] *:[overflow-clip-margin:4px]">
             {shown.map((asset) => (
               <AssetCard key={asset.id} asset={asset} uses={used.get(asset.id) ?? 0} />
             ))}
@@ -266,7 +307,7 @@ function YourMedia() {
                 onClick={() => {
                   // This button goes away when the first file arrives.
                   uploadButton.current?.focus();
-                  picker.current?.click();
+                  onUpload();
                 }}
               >
                 Upload files

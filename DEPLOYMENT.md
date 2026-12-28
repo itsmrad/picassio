@@ -53,12 +53,15 @@ Anyone who can open the page can sign up.
 
 To confirm addresses and reset forgotten passwords, set `SMTP_URL` and `MAIL_FROM` to those of any mail
 server. People can work without confirming their address. Without a mail server nobody can reset a
-password, and the page says so. If an email could not be sent, the log says `email was not sent`.
+password, and the page says so. Begin `SMTP_URL` with `smtps://`, or add `?requireTLS=true` to it.
+Otherwise emails with reset links may travel unencrypted. If an email could not be sent, the log says `email was not sent`.
 
 ### Update
 
-Back up first. Then `git pull` and `docker compose up --build --detach --wait`. The database is brought
-up to date at the start. To go back to an older version, restore the backup too.
+Back up first. Then `git pull`, `docker compose build`, and `docker compose up --detach --wait`. The
+database is brought up to date at the start. Do not use `up --build` here: it can leave the old version
+running. To go back to an older version, build it again and restore the backup:
+[how](docs/updating.md#go-back).
 
 ## Is it running?
 
@@ -72,7 +75,7 @@ passwords.
 ## More workers
 
 On the same machine: `docker compose up --detach --scale worker=3`. Each worker does
-`WORKER_CONCURRENCY` jobs at a time, 2 unless you change it. If a worker dies, another one takes over
+`WORKER_CONCURRENCY` jobs at a time, 3 unless you change it. If a worker dies, another one takes over
 its jobs.
 
 On another machine, run the same image with `ROLE=worker` and the same `DATABASE_URL`, `ENCRYPTION_KEY`,

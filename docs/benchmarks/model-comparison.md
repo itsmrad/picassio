@@ -26,6 +26,29 @@ brief, and a weaker thread.
 - The middle model is the quickest and costs a third to a half of the strong one. It won one of six
   verdicts. That makes it a choice for drafts, not the default.
 
+### Can the same script cost less?
+
+Tried on 2026-12-28 with the strong model and the code of that day, one script for each line. Thinking is
+part of the answer and is paid for like it.
+
+| Script for | Thinking | Tokens written | of them thinking | Cost | Time |
+| --- | --- | --: | --: | --: | --: |
+| 60 seconds | medium | 4,895 | 1,918 | $0.110 | 42 s |
+| 60 seconds | low | 4,835 | 1,957 | $0.098 | 41 s |
+| 3 minutes | medium | 9,935 | 4,585 | $0.211 | 82 s |
+| 3 minutes | low | 9,329 | 4,180 | $0.188 | 76 s |
+| 5 minutes | low | 17,173 | 8,485 | $0.346 | 138 s |
+
+The app keeps things as they were, because nothing here won:
+
+- **Less thinking** wrote 1 and 6% fewer tokens. One run each cannot tell that from chance. The rest of
+  the difference in dollars, about $0.01 each, is that the later runs read the rules from the cache.
+- **A shorter answer.** The answers are already compact. Leaving out fields that have their usual value would
+  save about 6% of the text, which is 3% of the cost.
+- **Fewer repairs.** All five scripts were right at the first try, so there was nothing to save.
+
+Not tried yet: writing the chapters of a long video side by side, and a middle model for the chapters only.
+
 ## Filling in the scenes
 
 How many scenes were right at the first try, over all of round 2:

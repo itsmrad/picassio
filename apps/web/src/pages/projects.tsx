@@ -1,16 +1,19 @@
 import { Ellipsis, Film } from "lucide-react";
-import { useRef, useState } from "react";
+import { lazy, Suspense, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Link } from "wouter";
 import { ACCEPT } from "../dock/uploads.ts";
+import { projectDownloads } from "../export/project-downloads.ts";
 import { ago, length } from "../lib/format.ts";
 import { inkOn, onBlack } from "../lib/ink.ts";
+import { Boundary } from "../ui/boundary.tsx";
 import { Button } from "../ui/button.tsx";
 import { ContextMenu } from "../ui/context-menu.tsx";
 import { Dialog } from "../ui/dialog.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
 import { Input } from "../ui/input.tsx";
-import { Menu, type MenuEntry } from "../ui/menu.tsx";
+import { Menu, type MenuEntry, menuItem } from "../ui/menu.tsx";
+import { useActions } from "../ui/shortcuts.ts";
 import { DropToStart } from "./drop-to-start.tsx";
 import { Page } from "./page.tsx";
 import {
@@ -22,6 +25,10 @@ import {
   useProjects,
 } from "./use-projects.ts";
 
+const OpenProjectDialog = lazy(async () => ({
+  default: (await import("./open-project-dialog.tsx")).OpenProjectDialog,
+}));
+
 /** With fewer projects than this, looking is quicker than searching. */
 const SEARCH_FROM = 8;
 
@@ -29,6 +36,8 @@ export function ProjectsPage() {
   const projects = useProjects();
   const create = useCreateProject();
   const picker = useRef<HTMLInputElement>(null);
+  const projectPicker = useRef<HTMLInputElement>(null);
+  const [opening, setOpening] = useState<File[] | null>(null);
   const [search, setSearch] = useState("");
   const all = projects.data ?? [];
   const words = search.trim().toLowerCase();
@@ -37,19 +46,44 @@ export function ProjectsPage() {
   const startFrom = (files: File[]) => {
     if (files.length && !create.isPending) create.mutate({ ...MATCH_FIRST, files });
   };
+  const dropped = (files: File[]) => {
+    if (opening) return;
+    if (files.some((file) => /\.(zip|json)$/i.test(file.name))) setOpening(files);
+    else startFrom(files);
+  };
+  const shapes = [MATCH_FIRST, ...FORMATS];
+  const formats = shapes.map((format) => ({
+    label: `New project: ${format.label}`,
+    group: "Projects",
+    run: () => create.mutate(format),
+  }));
+  const fromFiles = {
+    label: "New project: From my files",
+    group: "Projects",
+    run: () => picker.current?.click(),
+  };
+  const fromProjectFile = {
+    label: "New project: Open a project file",
+    group: "Projects",
+    run: () => projectPicker.current?.click(),
+  };
+  useActions([...formats, fromFiles, fromProjectFile]);
   const newProject = (
     <Menu
       align="end"
       items={[
-        ...[MATCH_FIRST, ...FORMATS].map((format) => ({
-          label: format.label,
-          onSelect: () => create.mutate(format),
-        })),
+        ...formats.map((action, i) => ({ ...menuItem(action), label: shapes[i]!.label })),
         "separator",
-        { label: "From my files", onSelect: () => picker.current?.click() },
+        { ...menuItem(fromFiles), label: "From my files" },
+        { ...menuItem(fromProjectFile), label: "Open a project file" },
       ]}
     >
-      <Button look={projects.data?.length === 0 ? "secondary" : "primary"} busy={create.isPending}>
+      <Button
+        look={projects.data?.length === 0 ? "secondary" : "primary"}
+        busy={create.isPending}
+        // A menu opens before the click that `busy` stops.
+        disabled={create.isPending}
+      >
         New project
       </Button>
     </Menu>
@@ -57,7 +91,30 @@ export function ProjectsPage() {
 
   return (
     <Page wide>
-      <DropToStart onFiles={startFrom} />
+      <input
+        ref={projectPicker}
+        type="file"
+        multiple
+        accept=".zip,.json,video/*,audio/*,image/*"
+        aria-label="Project file"
+        className="hidden"
+        onChange={({ target }) => {
+          if (target.files?.length) setOpening([...target.files]);
+          target.value = "";
+        }}
+      />
+      {opening && (
+        <Boundary>
+          <Suspense>
+            <OpenProjectDialog
+              files={opening}
+              onChooseAgain={() => projectPicker.current?.click()}
+              onClose={() => setOpening(null)}
+            />
+          </Suspense>
+        </Boundary>
+      )}
+      <DropToStart onFiles={dropped} />
       <input
         ref={picker}
         type="file"
@@ -70,7 +127,7 @@ export function ProjectsPage() {
           target.value = "";
         }}
       />
-      <div className="mb-4 flex flex-wrap items-center gap-2 max-md:-mt-2">
+      <div className="mb-4 flex flex-wrap items-center gap-2 touch:-mt-2">
         <h1 tabIndex={-1} className="flex-1 font-semibold text-xl">
           Projects
         </h1>
@@ -86,7 +143,7 @@ export function ProjectsPage() {
         )}
         <Link
           href="/bin"
-          className="inline-flex h-7 items-center max-md:h-11 rounded-control px-3 font-medium text-text-2 hover:bg-bg-3 hover:text-text-1"
+          className="inline-flex h-7 items-center touch:h-11 rounded-control px-3 font-medium text-text-2 hover:bg-bg-3 hover:text-text-1"
         >
           Bin
         </Link>
@@ -155,6 +212,8 @@ function ProjectCell({ project }: { project: ProjectItem }) {
     { label: "Rename", movesFocus: true, onSelect: () => setRenaming(true) },
     { label: "Duplicate", onSelect: () => void actions.duplicate(project.id) },
     "separator",
+    ...projectDownloads(project),
+    "separator",
     { label: "Move to bin", danger: true, onSelect: () => setRemoving(true) },
   ];
   const href = `/project/${project.id}`;
@@ -197,7 +256,7 @@ function ProjectCell({ project }: { project: ProjectItem }) {
                 ref={options}
                 type="button"
                 aria-label={`Options for ${project.name}`}
-                className="-mr-1.5 grid size-7 shrink-0 place-items-center rounded-control text-text-2 hover:bg-bg-3 hover:text-text-1 data-[state=open]:bg-bg-3 max-md:size-11"
+                className="-mr-1.5 grid size-7 shrink-0 place-items-center rounded-control text-text-2 hover:bg-bg-3 hover:text-text-1 data-[state=open]:bg-bg-3 touch:size-11"
               >
                 <Ellipsis aria-hidden className="size-4" />
               </button>

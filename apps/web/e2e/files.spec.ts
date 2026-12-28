@@ -31,12 +31,19 @@ test("files become a project in the shape of the first picture", async ({ page }
   });
   await expect(page.getByRole("button", { name: /^Add .*tone.wav to the timeline/ })).toBeVisible();
 
-  // On the timeline, it gives the project its shape and its picture in the list.
-  await page.getByRole("button", { name: /^Add .*harbour.mp4 to the timeline/ }).dblclick();
+  // It gives the empty project its shape. That can be undone, and holds again for the first clip.
   const project = `/api/projects/${page.url().split("/").pop()}`;
-  await expect
-    .poll(async () => (await (await page.request.get(project)).json()).doc.canvas)
-    .toMatchObject({ width: 1920, height: 1080 });
+  const shape = async () => {
+    const { canvas } = (await (await page.request.get(project)).json()).doc;
+    return [canvas.width, canvas.height];
+  };
+  await expect.poll(shape).toEqual([1920, 1080]);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect.poll(shape).toEqual([1080, 1920]);
+
+  // On the timeline, it is also the picture in the list.
+  await page.getByRole("button", { name: /^Add .*harbour.mp4 to the timeline/ }).dblclick();
+  await expect.poll(shape).toEqual([1920, 1080]);
   await expect(page.getByText("Saved", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "All projects" }).click();
   const picture = page.locator("li img");
@@ -61,6 +68,14 @@ test("dropping files starts a project, unless none of them can be used", async (
   ]);
   await expect(page.getByLabel("Project name")).toHaveValue("Holiday");
   await expect(page.getByText("We can't read a.txt.").first()).toBeVisible();
+});
+
+test("a dropped project file is opened, not used as media", async ({ page }) => {
+  await signUp(page);
+  await drag(page, "drop", [["Holiday.json", "not a project"]]);
+  const dialog = page.getByRole("dialog", { name: "Open a project file" });
+  await expect(dialog.getByRole("alert")).toContainText("We can't read Holiday.json.");
+  expect(await (await page.request.get("/api/projects")).json()).toEqual([]);
 });
 
 test("files that are still on their way do not take someone back from another page", async ({

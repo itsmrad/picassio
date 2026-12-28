@@ -9,6 +9,7 @@ import { cx } from "../ui/cx.ts";
 import { EmptyState } from "../ui/empty-state.tsx";
 import { Input } from "../ui/input.tsx";
 import { Popover } from "../ui/popover.tsx";
+import { useActions } from "../ui/shortcuts.ts";
 import { Tabs } from "../ui/tabs.tsx";
 import { toast } from "../ui/toast.tsx";
 import { historyRows } from "./history-rows.ts";
@@ -17,6 +18,14 @@ import { historyRows } from "./history-rows.ts";
 export function History() {
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<"changes" | "versions">("changes");
+  const show = (next: typeof tab) => {
+    setTab(next);
+    setOpen(true);
+  };
+  useActions([
+    { label: "Show changes", group: "History", run: () => show("changes") },
+    { label: "Show versions", group: "History", run: () => show("versions") },
+  ]);
   return (
     <Popover
       label="History"
@@ -57,6 +66,7 @@ function Changes() {
   if (history.error)
     return (
       <EmptyState
+        isError
         title="The history did not load"
         hint={history.error.message}
         action={<Button onClick={() => history.refetch()}>Try again</Button>}
@@ -84,7 +94,11 @@ function Changes() {
             </p>
           </div>
           {row.groupId && !row.undone && (
-            <Button size="sm" onClick={() => void undo(row.groupId!)}>
+            <Button
+              size="sm"
+              aria-label={`Undo ${row.count === 1 ? "this" : "these"}: ${row.label}`}
+              onClick={() => void undo(row.groupId!)}
+            >
               Undo {row.count === 1 ? "this" : "these"}
             </Button>
           )}
@@ -151,8 +165,13 @@ function Versions() {
           Save
         </Button>
       </form>
+      {/* Not a toast, which would take the Escape that closes this panel. */}
+      <p role="status" className="sr-only">
+        {save.isSuccess && `Saved "${save.variables.name}".`}
+      </p>
       {versions.error && (
         <EmptyState
+          isError
           title="The versions did not load"
           hint={versions.error.message}
           action={<Button onClick={() => versions.refetch()}>Try again</Button>}

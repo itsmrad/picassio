@@ -25,6 +25,8 @@ export interface Made {
   mime: string;
   source: Uint8Array | { url: string; mime?: string };
   transcript?: Transcript;
+  /** What it really cost, when the provider says so. */
+  costUsd?: number;
 }
 export interface Maker {
   make(making: Making): Promise<Made>;

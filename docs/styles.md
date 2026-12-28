@@ -1,0 +1,71 @@
+# Copy a style from videos
+
+Show Picassio videos you like. It measures how they are edited and keeps that as a **style**.
+
+## Make a style
+
+1. Choose **Styles** at the top of the start page, then **Copy a style**. Or start from a ready-made one:
+   **Fast and loud**, **Calm explainer**, or **Story**.
+2. Add up to 10 videos: **Upload videos**, drop them onto the page, or paste a YouTube or Instagram link.
+   A linked video can be up to 30 minutes and an uploaded one up to an hour. Sometimes a site does not
+   let a server fetch a video: then download it yourself and upload the file.
+3. Wait while each video is watched. More videos give surer values.
+
+Each value says how sure Picassio is, and often shows the pictures it was read from. You can change a
+value, or lock it so that new videos do not change it.
+
+## Edit a project in a style
+
+There is no button for this in the app yet. Use the [API](api.md) with a key that may read and edit.
+`$API`, `$AUTH`, and `$PROJECT` are as on that page. Take the style's id from the list:
+
+```sh
+curl -s $API/styles -H "$AUTH" | jq -r '.[] | "\(.id)  \(.name)"'
+STYLE=the-id
+JOB=$(curl -s $API/styles/$STYLE/apply -H "$AUTH" -H 'Content-Type: application/json' \
+  -d "{\"projectId\":\"$PROJECT\"}" | jq -r .id)
+while curl -s $API/jobs/$JOB -H "$AUTH" > job.json; jq -e '.status == "queued" or .status == "running"' job.json >/dev/null; do sleep 1; done
+jq '.result | {parts: [.parts[] | {name, result, done, why}], notes}' job.json
+```
+
+It can change pauses, shots and zooms, transitions, colours, captions, titles, and the music's level. To
+change only some, add for example `"parts":["color","captions"]`. For pauses and captions, make a transcript
+first. All of it is one edit, so one undo takes it back.
+
+**What to expect.** Most videos come a little closer to the style, and some do not. In
+[our tests](benchmarks/style.md) with nine videos, five came clearly closer and four hardly changed.
+Colours, transitions, and the music's level follow a style best. Its rhythm needs enough different shots:
+Picassio does not invent footage, and says when there is too little.
+
+For each part you read what happened. **closer** goes by the project's settings. **changed** says what was
+done, such as "12 cuts added", without a promise that it is closer. **left** was not touched, and says why.
+What you set by hand stays, and a note counts it: colours, zooms, transitions, muted or hidden tracks, the
+look of captions, titles, and graphics, and the music's level. Only a graphic's built-in theme is replaced
+the first time, because every graphic starts with one. Captions that a style hid, or music it muted, go off
+again with the next style that has none, also when you turned them on in between. Choose only the other parts
+to keep them.
+
+## What it learns
+
+- Captions and text: place, size, colours, animation
+- Colours and picture: the shape, palette, warmth, grain
+- Pace and cuts, and movement such as zooms
+- How much is speech, how fast, and the pauses; music and loudness
+- How the video opens, how its story goes, and how its drawings look
+
+## What it does not learn
+
+It describes how a video is made, not who or what is in it. It is asked never to name a person, channel,
+or brand. It does not copy the videos' pictures, words, or music into your work.
+
+## What it costs, and what leaves your server
+
+Most measuring happens on your server and is free. To describe the look, one sheet of small pictures
+from each video goes to an AI model at Anthropic. This **costs money**: up to $0.10 a video, counting
+every try. It needs a [key for Anthropic](keys-and-limits.md#keys-for-ai-providers). Without one, the
+layout and story are left out.
+
+## Whose videos you may use
+
+Use only videos that you made or may use. A link that works does not give you that right. Picassio
+deletes its copy of a video after measuring it. Videos already in your Library stay.

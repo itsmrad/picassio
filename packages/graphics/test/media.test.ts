@@ -154,14 +154,27 @@ describe("code", () => {
     const lines = ["$ git status", "On branch main", "", "$ npm test", "12 tests passed"];
     const graphic = spec("code", "terminal", { lines });
     const { letters } = watch(graphic, at(5500, 6000, WIDE));
-    expect(letters.map(({ text }) => text)).toEqual([
-      "$ ",
-      "git status",
-      "On branch main",
-      "$ ",
-      "npm test",
-      "12 tests passed",
-    ]);
+    expect(letters.map(({ text }) => text).join("")).toBe(lines.join(""));
+  });
+
+  test("every letter stands in its column, whatever the font would join", () => {
+    const line = 'if (first !== last) it.filter((a) => a->flow <- "affine");';
+    const { letters } = watch(spec("code", "editor", { lines: [line] }), at(5500, 6000, WIDE));
+    const [{ x: left, width: column }] = letters as [(typeof letters)[0]];
+    let place = 0;
+    for (const { text, x } of letters) {
+      expect(x, line.slice(0, place + 1)).toBeCloseTo(left + place * column, 3);
+      place += text.length;
+    }
+    expect(place).toBe(line.length);
+  });
+
+  test("letters that belong together stay together", () => {
+    // No single letter exists for x with this accent, so the two reach the canvas as they are.
+    const lines = ["// नमस्ते दुनिया", "// x\u0302", "// متى 12 ينضج"];
+    const { letters } = watch(spec("code", "editor", { lines }), at(5500, 6000, WIDE));
+    const drawn = letters.map(({ text }) => text);
+    expect(drawn).toEqual(expect.arrayContaining(["नमस्ते", "दुनिया", "x\u0302", lines[2]]));
   });
 
   test("a note waits for its word, and until then the code is typed", () => {

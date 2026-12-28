@@ -49,9 +49,10 @@ function useAssetActions(asset: Asset) {
 
 export function AssetCard({ asset, uses }: { asset: Asset; uses: number }) {
   const upload = useUploads((s) => s.uploads[asset.id]);
+  // First, because it can have been uploaded elsewhere after it stopped here.
+  if (asset.status === "ready") return <ReadyCard asset={asset} uses={uses} />;
   if (asset.status === "failed" || upload?.state === "failed" || upload?.state === "lost")
     return <Problem asset={asset} upload={upload} />;
-  if (asset.status === "ready") return <ReadyCard asset={asset} uses={uses} />;
   return <ArrivingCard asset={asset} upload={upload} />;
 }
 
@@ -91,7 +92,7 @@ function ReadyCard({ asset, uses }: { asset: Asset; uses: number }) {
           {audio ? <Waves asset={asset} /> : <Picture asset={asset} />}
         </div>
         {audio && <ListenTo asset={asset} />}
-        <span className="absolute right-1 bottom-1 opacity-0 group-hover:opacity-100">
+        <span className="absolute right-1 bottom-1 opacity-0 group-hover:opacity-100 touch:opacity-100">
           {/* For a pointer. The picture does the same for keys and screen readers. */}
           <IconButton
             size="sm"
@@ -138,7 +139,7 @@ function ReadyCard({ asset, uses }: { asset: Asset; uses: number }) {
           <button
             type="button"
             aria-label={`More for ${asset.name}`}
-            className="grid size-6 shrink-0 place-items-center rounded-control text-text-2 hover:bg-bg-3 hover:text-text-1"
+            className="grid size-6 touch:size-11 shrink-0 place-items-center rounded-control text-text-2 hover:bg-bg-3 hover:text-text-1"
           >
             <Ellipsis className="size-3.5" />
           </button>

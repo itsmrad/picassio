@@ -2,6 +2,8 @@ import { type Figure, figuresIn, overlap, sameUnit } from "./numbers.ts";
 
 /** Checks that what stands on screen agrees with the script. Works on plain text, in code. */
 
+type Fields = Record<string, unknown>;
+
 /** Counting this far is not a claim. */
 const HARMLESS = 12;
 
@@ -45,20 +47,27 @@ function drawnFigures(content: unknown): Figure[] {
 
 const isShare = ({ units }: Figure) => units.includes("%");
 
-/** Finds what is shown among the figures that were said. */
-function wasSaid(shown: Figure, said: Figure[]): boolean {
+/** Shows the parts of a whole next to each other. */
+const PARTS = ["share", "bars"];
+
+/** Which of the figures `shown` in a picture nobody said. */
+function unsaid(template: string, shown: Figure[], said: Figure[]): Figure[] {
   const everywhere = said.flatMap((f) => f.units);
-  return said.some((f) => {
-    // When 40% is said, the other 60% may be shown.
-    const rest =
-      isShare(f) && !shown.units.some((u) => u !== "%") ? f.values.map((n) => 100 - n) : [];
-    const sizes = [...f.values, ...rest];
-    const agrees =
-      overlap(shown.values, sizes) ||
-      // The heading can say "in millions".
-      (shown.values.length === 1 && overlap(shown.values, f.bare));
-    return agrees && sameUnit(shown.units, f.units, everywhere);
-  });
+  // When 40% is said, the other 60% may stand beside it, but not alone.
+  const rests = said
+    .filter(isShare)
+    .filter((f) => PARTS.includes(template) || shown.some((s) => overlap(s.values, f.values)))
+    .flatMap((f) => f.values.map((n) => 100 - n));
+  const wasSaid = (one: Figure) =>
+    (overlap(one.values, rests) && !one.units.some((unit) => unit !== "%")) ||
+    said.some(
+      (f) =>
+        (overlap(one.values, f.values) ||
+          // The heading can say "in millions".
+          (one.values.length === 1 && overlap(one.values, f.bare))) &&
+        sameUnit(one.units, f.units, everywhere),
+    );
+  return shown.filter((one) => !wasSaid(one));
 }
 
 /**
@@ -79,7 +88,7 @@ export function chartProblems(
   };
   if (template !== "number") {
     // Many charts start from nothing, and nobody says so.
-    const made = drawnFigures(content).filter((f) => f.values[0] !== 0 && !wasSaid(f, spoken));
+    const made = unsaid(template, drawnFigures(content), spoken).filter((f) => f.values[0] !== 0);
     if (made.length)
       problems.push(
         `its chart needs ${[...new Set(made.map((f) => f.text))].slice(0, 4).join(", ")}, which nobody gave. A chart may hold only figures from the narration or the brief. Use a template without figures`,
@@ -109,43 +118,93 @@ function theWhole(parts: { label: string; value: number }[], spoken: Figure[]) {
   return parts.find((p) => near(p.value, sum - p.value))?.label;
 }
 
-interface Sides {
-  left?: { name?: string };
-  right?: { name?: string };
-  rows?: { left?: string; right?: string }[];
+interface Named {
   bars?: { label?: string }[];
   parts?: { label?: string }[];
 }
 
-/** What makes a picture say too little: nothing to compare, names without meaning, or the same words again. */
-export function thinProblems(template: string, content: unknown): string[] {
-  const { left, right, rows, bars = [], parts = [] } = content as Sides;
+/** Whether two figures count different things, as far as the text says. */
+const differ = (a: Figure, b: Figure) =>
+  a.units.length > 0 && b.units.length > 0 && !a.units.some((unit) => b.units.includes(unit));
+
+/**
+ * Nobody hears one figure and reads another. It is wrong only when there is no doubt: the narrator gives
+ * figures of the same kind in this scene, such as amounts of money, and the big one is none of them. In
+ * other languages the words for figures cannot be read, so there it is never sure.
+ */
+export function otherFigure(
+  template: string,
+  content: Fields,
+  { narration, mustShow }: { narration: string; mustShow: string[] },
+  language = "en",
+): string[] {
+  if (template !== "number" || !language.startsWith("en")) return [];
+  const { from: _, ...now } = content;
+  const [big] = drawnFigures(now);
+  if (!big?.units.length) return [];
+  const numbersOf = (f: Figure) => [...f.values, ...f.bare];
+  const said = figuresIn(narration, language);
+  const wanted = [...said, ...mustShow.flatMap((text) => figuresIn(text, language))];
+  if (wanted.some((f) => overlap(numbersOf(f), numbersOf(big)))) return [];
+  const same = said.filter((f) => f.units.length && !differ(f, big));
+  if (!same.length) return [];
+  return [
+    `it shows ${big.text} while the narrator says ${same.map((f) => f.text.trim()).join(" and ")}. Show the figure that is said in this scene`,
+  ];
+}
+
+/** Whether the narrator says this value, with its unit when both have one. */
+export function isSaid(
+  value: number,
+  { prefix, suffix }: { prefix?: string; suffix?: string },
+  narration: string,
+  language: string,
+): boolean {
+  const [shown] = drawnFigures({ value, prefix, suffix });
+  return figuresIn(narration, language).some(
+    (f) => overlap(f.values, shown!.values) && !differ(f, shown!),
+  );
+}
+
+/**
+ * The one big figure of a "number" lands as it is said, whatever words the model chose for its cue. When
+ * the same figure is said twice, or counts something else, the cue of the model is the better guess.
+ */
+export function cueOnFigure(
+  template: string,
+  content: Fields,
+  narration: string,
+  language: string,
+): Fields {
+  if (template !== "number") return content;
+  const { from: _, ...now } = content;
+  const [big] = drawnFigures(now);
+  if (!big) return content;
+  const alike = figuresIn(narration, language).filter((f) => overlap(f.values, big.values));
+  const [said] = alike;
+  if (!said || alike.length > 1 || differ(said, big)) return content;
+  const parts = ` ${plain(narration)} `.split(` ${plain(said.text)} `);
+  return parts.length === 2 ? { ...content, cue: said.text } : content;
+}
+
+/** A journey shows its figures only when every stop has one. */
+export function hiddenFigures(template: string, content: unknown): string[] {
+  const { stops = [] } = content as { stops?: { label: string; value?: number }[] };
+  const bare = stops.filter((s) => s.value === undefined);
+  if (template !== "travel" || !bare.length || bare.length === stops.length) return [];
+  return [
+    `no figure is shown, because ${bare.map((s) => `"${s.label}"`).join(" and ")} has none. Give every stop its "value", or leave that stop out and say it in the title`,
+  ];
+}
+
+/** What makes a picture say too little: names without meaning, or the same words again. */
+export function thinProblems(content: unknown): string[] {
+  const { bars = [], parts = [] } = content as Named;
   const problems: string[] = [];
-  if (template === "compare")
-    for (const row of rows ?? [])
-      for (const [cell = "", name = ""] of [
-        [row.left, left?.name],
-        [row.right, right?.name],
-      ]) {
-        const known = plain(name).split(" ");
-        if (
-          cell &&
-          plain(cell)
-            .split(" ")
-            .every((word) => known.includes(word))
-        )
-          problems.push(
-            `"${cell}" under "${name}" says nothing new. Give this row other answers, or leave it out`,
-          );
-      }
   // A year can be the name of a bar, and an amount cannot.
   for (const { label = "" } of [...bars, ...parts])
     if (/[\p{Sc}%,]/u.test(label) && !/\p{L}/u.test(label))
       problems.push(`nobody can tell what "${label}" is the name of. Say it in words`);
-  if (template === "compare" && rows?.length === 1)
-    problems.push(
-      "one row is not much of a comparison. Give at least two, or use another template",
-    );
   const texts = textsOf(content).map(({ text }) => plain(text));
   // Two people can both pay "$100 a month".
   const long = (text: string) => text.length >= 10 && !/\d/.test(text);
@@ -169,9 +228,8 @@ export function inventedFigures(
   const written = texts.flatMap((text) => figuresIn(text, language));
   const harmless = ({ values, units }: Figure) =>
     values.some((n) => Number.isInteger(n) && n <= HARMLESS) && !units.includes("%");
-  const wrong = [...written, ...drawnFigures(content)].filter(
-    (f) => !harmless(f) && !wasSaid(f, said),
-  );
+  const shown = [...written, ...drawnFigures(content)];
+  const wrong = unsaid(template, shown, said).filter((f) => !harmless(f));
   if (template === "number") {
     const { from: _, ...now } = content as { from?: number };
     const everywhere = said.flatMap((f) => f.units);
@@ -195,6 +253,13 @@ function namesIn(text: string) {
   const inside = text.matchAll(/(\p{L}[\p{L}\p{M}'’]*),? +(?=(\p{Lu}[\p{L}\p{M}'’]*))/gu);
   return [...inside].map(([, before, name]) => ({ name: name!, before: before!.toLowerCase() }));
 }
+
+/** They stand before any word, so they prove nothing about it. */
+const COMMON = new Set(
+  "the a an in of on at to by for from with and or as is was this that his her its their our my your".split(
+    " ",
+  ),
+);
 
 /** From this length on, a word that is one letter off is hardly ever another word. */
 const LONG_NAME = 7;
@@ -220,8 +285,9 @@ export function misspelledNames(
         const ending = plain.startsWith(other.slice(0, -1)) || other.startsWith(plain.slice(0, -1));
         return !ending && plain[0] === other[0] && oneLetterApart(plain, other);
       });
-      const beside = near.find(({ before }) => before === words[i - 1]?.toLowerCase());
-      const right = (beside ?? near[0])?.name;
+      const previous = words[i - 1]?.toLowerCase() ?? "";
+      const beside = !COMMON.has(previous) && near.find(({ before }) => before === previous);
+      const right = (beside || near[0])?.name;
       if (right)
         found.set(word, { wrong: word, right, sure: !!beside || word.length >= LONG_NAME });
     }

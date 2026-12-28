@@ -27,6 +27,7 @@ const NOTES: Record<Engine["tier"], string> = {
   strong: "For long or difficult edits.",
   balanced: "Good for most edits.",
   fast: "For quick, simple edits.",
+  own: "Runs on this computer, with your own subscription.",
 };
 
 /** Nobody has tried these with this app, so only say who runs them. */
@@ -34,9 +35,11 @@ const ELSEWHERE: Record<string, string> = {
   custom: "From your own service.",
   openrouter: "Through OpenRouter.",
 };
-const noteOn = ({ id, tier }: Engine) => ELSEWHERE[id.split("/")[0]!] ?? NOTES[tier];
+const noteOn = ({ id, tier, unavailable }: Engine) =>
+  unavailable ?? ELSEWHERE[id.split("/")[0]!] ?? NOTES[tier];
 
-function usualCost(usd: number | null) {
+function usualCost({ tier, typicalUsd: usd }: Engine) {
+  if (tier === "own") return "your plan";
   if (usd === null) return "price not known";
   return usd < 0.001 ? dollars(usd) : `about ${dollars(usd)}`;
 }
@@ -85,7 +88,7 @@ export function Composer(props: Props) {
                 <button
                   type="button"
                   aria-label={`Leave out ${name}`}
-                  className="grid size-6 flex-none place-items-center rounded-control hover:text-text-1"
+                  className="grid size-6 touch:size-11 flex-none place-items-center rounded-control hover:text-text-1"
                   onClick={() =>
                     a.type === "clips"
                       ? setIgnored(selection)
@@ -104,7 +107,7 @@ export function Composer(props: Props) {
         aria-label="Message"
         placeholder={busy ? "Add another request, it starts next" : "Describe a change"}
         rows={2}
-        className="field-sizing-content block max-h-40 w-full resize-none bg-transparent px-0.5 outline-none placeholder:text-text-3"
+        className="field-sizing-content block max-h-40 touch:min-h-11 touch:text-lg w-full resize-none bg-transparent px-0.5 outline-none placeholder:text-text-3"
         value={text}
         onChange={(e) => write({ text: e.target.value })}
         onKeyDown={(e) => {
@@ -140,7 +143,9 @@ export function Composer(props: Props) {
             value: e.id,
             label: e.label,
             note: noteOn(e),
-            aside: usualCost(e.typicalUsd),
+            // Without a key it can be picked, because the answer then leads to that key in Settings.
+            disabled: e.tier === "own" && e.unavailable !== null,
+            aside: usualCost(e),
           }))}
         />
         <span className="flex-1" />
@@ -150,7 +155,7 @@ export function Composer(props: Props) {
           look="primary"
           aria-label={busy ? "Send, starts next" : "Send"}
           disabled={!text.trim() || !!problem || sending}
-          className="w-7 px-0"
+          className="w-7 px-0 touch:w-11"
         >
           <ArrowUp aria-hidden />
         </Button>

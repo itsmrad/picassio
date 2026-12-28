@@ -8,11 +8,13 @@ import { ingest, ingestStopped } from "./ingest.ts";
 export function registerMediaJobs(services: Services) {
   const { jobs, config, log } = services;
   jobs.handle("asset.ingest", (context) => ingest(services, context), {
+    // A long film takes many minutes, and other people's files wait in the same queue.
+    perPerson: 2,
     stopped: (job) => ingestStopped(services, job),
   });
   jobs.handle("export", (context) => runExport(services, context), {
     // Each uses many cores, and imports wait in the same queue.
-    perPerson: 1,
+    ...{ perPerson: 1, long: true },
     stopped: (job) => exportStopped(services, job),
   });
   const tidy = () => {

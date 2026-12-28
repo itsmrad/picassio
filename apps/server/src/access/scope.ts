@@ -4,7 +4,7 @@ import { matchedRoutes } from "hono/route";
 import { AppError } from "../errors.ts";
 import type { AppEnv } from "../routes/context.ts";
 import type { Services } from "../services.ts";
-import { actAs } from "./current.ts";
+import { actAs, askedBy } from "./current.ts";
 import type { Scope } from "./service.ts";
 
 /** Where a request names the project it is about, or an asset, job, or run inside it. */
@@ -87,7 +87,7 @@ function answering(c: Context) {
  */
 export async function startsWork(c: Context<AppEnv>): Promise<Scope[]> {
   const { method, path } = c.req;
-  if (method === "GET" && !path.endsWith("/package")) return [];
+  if (method === "GET" && !/\/package(\/|$)/.test(path)) return [];
   if (method === "DELETE" || path.endsWith("/cancel")) return [];
   const scope = answering(c)?.scope;
   return typeof scope === "function" ? scope(c) : [scope ?? []].flat();
@@ -106,8 +106,9 @@ export const signIn = (
       const session = await auth.api.getSession({ headers: c.req.raw.headers });
       if (!session) throw new AppError(401, "signed_out", "Please sign in.");
       c.set("userId", session.user.id);
-      c.set("asker", { userId: session.user.id, sessionId: session.session.id });
-      return next();
+      const asker = { userId: session.user.id, sessionId: session.session.id };
+      c.set("asker", asker);
+      return askedBy(asker, next);
     }
     const grant = await access.verify(header!);
     const route = answering(c);
@@ -118,7 +119,7 @@ export const signIn = (
     c.set("userId", grant.userId);
     c.set("asker", grant);
     c.set("grant", grant);
-    await actAs(grant.keyId, next);
+    await askedBy(grant, () => actAs(grant.keyId, next));
   });
 
 /** Browsers never send this header by themselves, so such a request cannot be forged by a page. */

@@ -34,7 +34,8 @@ Open http://localhost:5173. No database, cloud account, or key is needed. Your w
 ## 3. Make your account
 
 Choose **Create an account**, then enter your email and a password of 10 characters or more. The account
-lives on your own computer. Picassio sends no email, so **there is no password reset yet**.
+lives on your own computer. Forgot the password? See
+[troubleshooting](troubleshooting.md#you-forgot-your-password).
 
 ## 4. Make a project
 
@@ -45,6 +46,13 @@ projects yet, **Open the sample** makes one with something in it.
 In the list of projects, the menu of a project can **Rename**, **Duplicate**, or **Move to bin**.
 A project stays in the **Bin** for 7 days, and you can **Restore** it from there. To change your
 password, open **Account**, then **Settings**.
+
+To take a project out, open its menu in the list, or **Download project** in the export window.
+**Download with media (zip)** holds the project (`project.json`), your original files, the timeline
+for other editors (`.otio` and `.fcpxml`), captions (`captions.srt`, if there are any), and
+`notes.txt`, which says what the timeline files leave out. **Download project file** is the project
+alone. To open either one again, choose **New project**, then **Open a project file**; media that your
+account does not have must be in the zip, or chosen together with the file.
 
 ## 5. Add your media
 
@@ -59,8 +67,12 @@ play. Press **?** to see all keyboard shortcuts.
 Picassio saves every change by itself. The top bar says **Saved**. To go back one step, press
 **Ctrl+Z** (**⌘Z** on a Mac).
 
-## What is not in the app yet
+To edit your video like videos you like, see [copy a style from videos](styles.md). To let Claude Code
+or Codex do the work, see [connect your own program](connect.md).
 
-**Settings** has no place for keys yet.
+## Settings
+
+Open **Account**, then **Settings**, to add your [own provider keys](keys-and-limits.md#keys-for-ai-providers)
+for AI, or keys for your programs.
 
 Next: [your first video](first-video.md), up to the downloaded file, and [editing on the timeline](timeline.md). Then [captions and text](captions-and-text.md).

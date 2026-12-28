@@ -187,6 +187,191 @@ const scenes = {
     console.log(`Still running: web ${web.exitCode === null}, worker ${worker.exitCode === null}.`);
   },
 
+  /**
+   * Three web processes and one worker on one database. Everyone has their project open in two tabs
+   * at two processes and edits in both, listens at a third, and sends a picture whose parts go to
+   * all of them. In the middle one process is killed, and it starts again 10 seconds later.
+   */
+  async several(lab: Lab, size = "50") {
+    const starting = performance.now();
+    const [, killed] = await Promise.all([
+      ...[0, 1, 2].map((nth) => lab.start("web", nth)),
+      lab.start("worker"),
+    ]);
+    console.log(`All four started together in ${seconds(starting)} s.`);
+    const crowd: { person: Person; projectId: string }[] = [];
+    while (crowd.length < Number(size)) {
+      const some = Array.from(
+        { length: Math.min(10, Number(size) - crowd.length) },
+        async (_, i) => {
+          const person = await signUp(crowd.length + i);
+          return { person, projectId: await makeProject(person) };
+        },
+      );
+      crowd.push(...(await Promise.all(some)));
+    }
+
+    type Edit = ReturnType<typeof randomEdit>;
+    const made = new Map<string, Edit>();
+    /** When it was made, how long until it was saved, and until the third process told of it. */
+    const saves: { due: number; ms: number }[] = [];
+    const news: { due: number; ms: number }[] = [];
+    const dueOf = new Map<string, number>();
+    const told = new Set<string>();
+    const readyTold = new Set<string>();
+    const pictures: string[] = [];
+    const answers: string[] = [];
+    let dropped = 0;
+    let over = false;
+    const picture = makePicture();
+
+    /** Goes on to the next process when one gives no answer, as something that spreads the load does. */
+    const spread = (person: Person, first: number, everyTime = false) => {
+      let nth = first;
+      const call: Person["call"] = async (...request) => {
+        if (everyTime) nth++;
+        try {
+          return await person.through(nth % 3).call(...request);
+        } catch (error) {
+          if (!(error instanceof Refused)) nth++;
+          throw error;
+        }
+      };
+      const json: Person["json"] = async (...request) => (await call(...request)).json();
+      return { call, json };
+    };
+
+    const streams = await Promise.all(
+      crowd.map(({ person, projectId }, i) =>
+        listen(
+          spread(person, i + 2),
+          projectId,
+          (type, data) => {
+            const event = JSON.parse(data);
+            if (type === "asset" && event.status === "ready") readyTold.add(event.id);
+            const due = dueOf.get(event.label);
+            if (type !== "project.revision" || !due || told.has(event.label)) return;
+            told.add(event.label);
+            news.push({ due, ms: performance.now() - due });
+          },
+          () => dropped++,
+        ),
+      ),
+    );
+
+    const begin = performance.now();
+    const tab = async (person: Person, projectId: string, first: number) => {
+      const line = spread(person, first);
+      const start = begin + Math.random() * 1000;
+      for (let n = 0; ; n++) {
+        const due = start + n * 1000;
+        await sleep(Math.max(0, due - performance.now()));
+        if (over) return;
+        const edit = randomEdit();
+        edit.label = edit.commitId;
+        dueOf.set(edit.commitId, due);
+        const path = `/api/projects/${projectId}/commits`;
+        await insist(() => line.json("POST", path, edit), answers);
+        saves.push({ due, ms: performance.now() - due });
+        made.set(edit.commitId, edit);
+      }
+    };
+    const work = crowd.flatMap(({ person, projectId }, i) => [
+      tab(person, projectId, i),
+      tab(person, projectId, i + 1),
+      sleep(Math.random() * 25_000).then(async () => {
+        const line = spread(person, i, true);
+        pictures.push(await insist(() => upload(line, picture, "Dot.png", "image/png"), answers));
+      }),
+    ]);
+
+    await sleep(15_000);
+    killed!.kill("SIGKILL");
+    const at = performance.now();
+    await sleep(10_000);
+    await lab.start("web", 1);
+    const back = performance.now();
+    await sleep(15_000);
+    over = true;
+    await Promise.all(work);
+    // Someone whose stream ended waits 3 seconds before connecting again, maybe twice.
+    await sleep(8000);
+
+    heading(["When", "Edits", "Edit p50", "Edit p95", "Slowest", "News p95", "Slowest news"]);
+    for (const [when, from, to] of [
+      ["Before", 0, at - 1000],
+      ["Killed", at - 1000, back],
+      ["Back again", back, Number.POSITIVE_INFINITY],
+    ] as const) {
+      const within = (list: typeof saves) =>
+        list.filter(({ due }) => due >= from && due < to).map(({ ms }) => ms);
+      const [save, tell] = [within(saves), within(news)];
+      row([
+        ...[when, save.length, percentile(save, 0.5), percentile(save, 0.95), percentile(save, 1)],
+        ...[percentile(tell, 0.95), percentile(tell, 1)],
+      ]);
+    }
+    console.log(
+      `\nAttempts without success: ${count(answers) || "none"}. Streams that dropped: ${dropped}.`,
+    );
+
+    const { rows: saved } = await lab.sql.query<{ project_id: string; commit_id: string }>(
+      "select project_id, commit_id from revisions where label = commit_id order by project_id, revision",
+    );
+    const ids = new Set(saved.map((one) => one.commit_id));
+    const missing = [...made.keys()].filter((id) => !ids.has(id)).length;
+    const untold = saved.filter((one) => !told.has(one.commit_id)).length;
+    console.log(
+      `Edits made ${made.size}, saved ${saved.length}, saved once ${ids.size}, lost ${missing}, never told ${untold}.`,
+    );
+
+    // The last edit of each clip must be what every process shows, also the one that came back.
+    let wrong = 0;
+    let different = 0;
+    for (const { person, projectId } of crowd) {
+      const path = `/api/projects/${projectId}`;
+      const [first, ...others] = await Promise.all(
+        [0, 1, 2].map((nth) => person.through(nth).json("GET", path)),
+      );
+      const text = JSON.stringify([first.revision, first.doc]);
+      different += others.filter((o) => JSON.stringify([o.revision, o.doc]) !== text).length;
+      const last = new Map<string, object>();
+      for (const one of saved) {
+        if (one.project_id !== projectId) continue;
+        const { clipId, patch } = made.get(one.commit_id)!.ops[0]!;
+        last.set(clipId, patch.transform);
+      }
+      type Clip = { id: string; transform: Record<string, unknown> };
+      const clips = first.doc.tracks.flatMap((track: { clips: Clip[] }) => track.clips) as Clip[];
+      for (const { id, transform } of clips) {
+        const wanted = Object.entries(last.get(id) ?? {});
+        if (wanted.some(([key, value]) => transform[key] !== value)) wrong++;
+      }
+    }
+    console.log(
+      `Projects ${crowd.length}, shown differently by a process ${different}, clips without their last edit ${wrong}.`,
+    );
+
+    const { rows: jobs } = await lab.sql.query(
+      "select status, attempts, count(*)::int n from jobs group by 1, 2 order by 1, 2",
+    );
+    const states = await Promise.all(
+      pictures.map(async (id) => {
+        const { rows } = await lab.sql.query("select status from assets where id = $1", [id]);
+        return `${rows[0].status}${readyTold.has(id) ? "" : ", never told"}`;
+      }),
+    );
+    console.log(`Pictures: ${count(states)}.`);
+    console.log(
+      `Jobs: ${jobs.map((j) => `${j.n} ${j.status} at attempt ${j.attempts}`).join(", ")}.`,
+    );
+    const { rows: open } = await lab.sql.query(
+      "select count(*)::int n from pg_stat_activity where datname = current_database() and pid <> pg_backend_pid()",
+    );
+    console.log(`Database connections: ${open[0].n}.`);
+    for (const stop of streams) stop();
+  },
+
   /** The worker is killed while it imports a video, and another one starts. */
   async killed(lab: Lab) {
     // Before the server starts, because this script answers nothing meanwhile.

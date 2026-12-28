@@ -58,6 +58,8 @@ export interface CommitInput {
   baseRevision?: number;
   /** Commit only while the project is still at this revision, for work planned from all of it. */
   onlyAtRevision?: number;
+  /** Something else to save: either both are saved or neither. Skipped for a repeated attempt. */
+  together?: (tx: Tx) => Promise<unknown>;
 }
 
 export interface CommitResult {
@@ -107,11 +109,16 @@ export class Projects {
       .orderBy(desc(projects.updatedAt));
   }
 
-  async create(ownerId: string, name: string, canvas: Partial<Canvas> = {}): Promise<Project> {
+  async create(
+    ownerId: string,
+    name: string,
+    canvas: Partial<Canvas> = {},
+    id?: string,
+  ): Promise<Project> {
     const chosen = canvas.width || canvas.height;
     const doc = emptyProject(chosen ? canvas : { auto: true, ...canvas });
     Canvas.parse(doc.canvas);
-    return this.insert(ownerId, name, doc);
+    return this.insert(ownerId, name, doc, id);
   }
 
   /**
@@ -137,11 +144,11 @@ export class Projects {
     return this.insert(ownerId, name, result.data);
   }
 
-  private async insert(ownerId: string, name: string, doc: ProjectDoc) {
+  private async insert(ownerId: string, name: string, doc: ProjectDoc, id = newId("prj")) {
     const [row] = await this.db
       .insert(projects)
       .values({
-        id: newId("prj"),
+        id,
         ownerId,
         name,
         doc,
@@ -303,11 +310,13 @@ export class Projects {
       if (effects.length === 0) {
         // What it was about is not there any more.
         if (isStale) throw changedMeanwhile();
+        await input.together?.(tx);
         return unchanged(project);
       }
       if (isStale) {
         await this.refuseClash(tx, project.id, input, effects);
       }
+      await input.together?.(tx);
       return this.write(tx, project, doc, {
         kind: "edit",
         author: input.author,

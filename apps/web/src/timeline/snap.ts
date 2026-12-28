@@ -38,6 +38,8 @@ export function createSnapper(
   const points = new Set([0, ...doc.markers.map((m) => m.atMs)]);
   if (playheadMs !== null) points.add(Math.round(playheadMs));
   for (const track of doc.tracks) {
+    // One starts every second or two, so anything else would stick to them and miss the cuts.
+    if (track.role === "captions" && !track.clips.some((c) => dragged.has(c.id))) continue;
     for (const clip of track.clips) {
       if (dragged.has(clip.id)) continue;
       points.add(clip.startMs);
