@@ -245,8 +245,11 @@ export class Things {
         const isHeld = stateAt(one, d.at).by === d.who;
         if (!isHeld && !isFourLegged(cast[d.who]) && !isLarge(one.prop))
           this.push(one, { t: d.at + d.for * 0.17, by: d.who });
-        if (d.do === "drink") break;
         const whole = stateAt(one, d.at).left;
+        if (d.do === "drink") {
+          this.push(one, { ...stateAt(one, last), t: last, soft: 0, left: 0 });
+          break;
+        }
         for (const [i, t] of contacts.entries()) {
           const state = stateAt(one, t);
           const left = whole * (1 - (i + 1) / contacts.length);
@@ -387,6 +390,7 @@ export class Things {
         (way[1] / long) * grip,
         (way[2] / long) * grip,
       ]);
+      if (pours?.near) at.splice(0, 3, ...add(at, beside([0, 0, 0], yaw, pours.near)));
       if (tool)
         return {
           ...{ ...all, yaw, tip: 0 },

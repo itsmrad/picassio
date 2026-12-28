@@ -2,7 +2,7 @@ import { faceOf } from "./animals.ts";
 import { goesAlong, goesUp, type Spot, spotFor } from "./deeds/aims.ts";
 import { climbed } from "./deeds/body.ts";
 import { eyesOn, handDeeds } from "./deeds/moves.ts";
-import { isHandDeed } from "./deeds/table.ts";
+import { contactsOf, isHandDeed } from "./deeds/table.ts";
 import { type HeldNow, Things } from "./deeds/things.ts";
 import { NONE, STRONG_BODIES, STRONG_FACES } from "./feelings.ts";
 import { lipsAt, soundedAt } from "./mouth.ts";
@@ -334,6 +334,16 @@ export class Acting {
         up = mix(up, top[1], k);
         x = mix(x, top[0], over);
         z = mix(z, top[2], over);
+      }
+      if (deed.do === "take" && typeof deed.to === "string" && this.shot.cast[deed.to]) {
+        // Away with it, out of reach.
+        const c = contactsOf(deed)[0]!;
+        const k = clamp((t - c - 0.08) / 0.45);
+        const back = 1.25 * ease(k) * this.shot.cast[id]!.size;
+        x -= Math.sin(yaw) * back;
+        z -= Math.cos(yaw) * back;
+        walked -= back;
+        if (k > 0 && k < 1) pace = 0.3;
       }
       if (deed.do === "trip") {
         // Two steps, and then the length of a body.

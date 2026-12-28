@@ -125,7 +125,12 @@ function doing(acting: Acting, pose: Pose, id: string, d: PlannedDeed, t: number
       if (whom) {
         const point = meeting(acting, d, c);
         pose.lean -= 0.1 * wind;
-        return touch(pose, figure, there(t, d, c), { right: point });
+        touch(pose, figure, there(t, d, c, 0.05), { right: point });
+        if (d.do !== "take" || isAnimal) return;
+        // One pull, and it is on their own chest.
+        const own = ease((t - c - 0.05) / 0.25);
+        pose.lean -= 0.24 * during(t, c, 0.5, 0.12);
+        return arms(pose, own, [0.5, -0.3, 0.8], [-0.35, -0.3, 0.85]);
       }
       const held = acting.things.held(id, d.do === "put-down" ? c - 0.01 : c + 0.01);
       if (!held) return;
@@ -350,6 +355,16 @@ function beingDone(acting: Acting, pose: Pose, id: string, d: PlannedDeed, t: nu
     const on = ease((t - c + 0.15) / 0.35) * (1 - ease((t - d.at - d.for + 0.3) / 0.3));
     return embrace(pose, on, -1);
   }
+  if (d.do === "take" && figure.kind === "person") {
+    // Empty hands, and how can that be?
+    const on = ease((t - c - 0.05) / 0.2) * (1 - ease((t - c - 0.9) / 0.5));
+    arms(pose, on, [-0.7, -0.35, 0.6], [0.7, -0.35, 0.6]);
+    pose.lean += 0.16 * on;
+    pose.face.open = mix(pose.face.open, 1, on);
+    pose.face.lift = mix(pose.face.lift, 0.8, on);
+    pose.face.talk = Math.max(pose.face.talk, 0.6 * on);
+    return;
+  }
   const from = acting.stand(d.who, c);
   const caught = d.do === "throw" && acting.of(id).some((e) => e.do === "catch");
   const isHit = ["hit", "kick", "push"].includes(d.do) || (d.do === "throw" && !caught);
@@ -500,7 +515,12 @@ function eating(
   const lift = up * (isDrink ? 1 : 0.8 + 0.2 * near);
   const face = faceOf(figure);
   const isBig = figure.kind === "person" && figure.look === "big-head";
-  const mouth: Way = [0.16, face.y - (isBig ? 0.25 : 0.2), isBig ? 0.85 : 0.72];
+  // A cup is between the hand and the lips.
+  const mouth: Way = [
+    isDrink ? 0.2 : 0.16,
+    face.y - (isBig ? 0.25 : 0.2) - (isDrink ? 0.1 : 0),
+    isBig ? 0.85 : 0.72,
+  ];
   const own = seenBy(
     shoulderOf(figure, pose, 1),
     pose.yaw,

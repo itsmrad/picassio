@@ -64,7 +64,7 @@ const CLASSIC = {
   leg: 0.98,
 };
 const BIG = { hips: 0.78, wide: 0.66, shoulder: 1.58, arm: 0.8, ahead: 0.04, sits: 0, leg: 0.72 };
-const bonesOf = (figure: Figure) =>
+export const bonesOf = (figure: Figure) =>
   figure.kind === "person" && figure.look === "big-head" ? BIG : CLASSIC;
 
 /** What a pose bends at the hips, and what it leans as a whole. */
