@@ -367,7 +367,7 @@ export class Studio {
     if (request.voice !== "none") {
       const script = plan.scenes.map((scene) => spokenText(plan, scene)).join("\n\n");
       try {
-        await this.deps.generate.checkScript(spend("voice"), request.voice, script);
+        await this.deps.generate.checkScript(spend("voice"), request.voice ?? {}, script);
       } catch (error) {
         if (!(error instanceof AppError && error.code === "real_person")) throw error;
         return { review: `${error.message} Change the script, then continue.`, unfinished: true };
