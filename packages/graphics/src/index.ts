@@ -38,7 +38,7 @@ import { travel } from "./templates/travel.ts";
 import { trend } from "./templates/trend.ts";
 import { type Ground, paletteFor, resolveTheme, THEMES, Theme, type ThemeRef } from "./theme.ts";
 
-export { contrast, readable } from "./color.ts";
+export { contrast, luminance, readable } from "./color.ts";
 export { beatsFromCues, type SpokenWord } from "./cues.ts";
 export { ICON_NAMES } from "./icons.ts";
 export type { Picture, Speech, TextRecord } from "./stage.ts";
@@ -296,7 +296,9 @@ function drawInto(
     colors: paletteFor(theme, ground),
     localMs: options.localMs,
     durationMs: options.durationMs,
-    leavesAtMs: options.leavesAtMs ?? options.durationMs,
+    leavesAtMs: template.stays
+      ? Number.POSITIVE_INFINITY
+      : (options.leavesAtMs ?? options.durationMs),
     width: options.width,
     height: options.height,
     seed: spec.seed ?? hash(JSON.stringify(spec.content)) % 1000,

@@ -13,7 +13,7 @@ import {
 import { parseGraphic } from "@picassio/graphics";
 import { z } from "zod";
 import { madeUp, worn } from "../../ad/claims.ts";
-import { type Feel, themeOf } from "../../ad/colors.ts";
+import { type Feel, nightOf, themeOf } from "../../ad/colors.ts";
 import { type AdPicture, type AdShot, planAd } from "../../ad/plan.ts";
 import { type Asset, Assets } from "../../assets/service.ts";
 import { AppError } from "../../errors.ts";
@@ -63,7 +63,7 @@ export const productAd = defineTool({
               "Box around the one product to show: its middle (x, y) and size (w, h), as parts of the whole picture. 0,0 is top left",
             ),
           detail: Spot.optional().describe(
-            "A spot worth a close look: the tip of a flame, the rim of a hot cup, a label, a button on a screen. Be exact",
+            "A spot worth a close look: the middle of a flame, the rim of a hot cup, a label, a button on a screen. Be exact",
           ),
           alive: z
             .enum(["flame", "steam", "tap"])
@@ -79,7 +79,7 @@ export const productAd = defineTool({
         "First the one in which something goes on: lit, poured, worn, held, or the trouble it ends. It opens and closes the ad, filling the frame",
       ),
     hook: Text(40).describe(
-      "Stands on the first picture and says what the picture does not. Speaks to the buyer about their life or wish, never the product's name. 3 to 6 words. *Stars* colour the word that matters",
+      "Stands on the first picture and says what the picture does not: a moment in the buyer's day that this product fits, such as Power cut? Light this. Not a mood that fits any product, and never the product's name. 3 to 6 words. *Stars* colour the word that matters",
     ),
     promise: Text(40).describe("The one thing they get. 2 to 6 words"),
     points: z
@@ -182,13 +182,10 @@ export const productAd = defineTool({
       ...{ price: input.price, priceTitle: input.price_title },
       ...{ name: input.name, note: input.note, action: input.action },
     };
-    const { shots, left } = planAd(
-      words,
-      pictures,
-      beats,
-      lengthMs,
-      isSwapped(session.options.projectId),
-    );
+    const { shots, left } = planAd(words, pictures, beats, lengthMs, {
+      swapped: isSwapped(session.options.projectId),
+      night: nightOf(theme),
+    });
 
     const draft = new Draft(doc);
     const old = doc.tracks.filter((t) => !t.locked).flatMap((t) => t.clips.map((c) => c.id));
@@ -224,7 +221,7 @@ export const productAd = defineTool({
         `Made an ad of ${sec(lengthMs)}s with ${quoted(music.name)}, cut on its beat: ${lines.join(", ")}. ${change}${guess}`,
         left.length > 0 && `No time was left for: ${left.map((t) => quoted(t)).join(", ")}.`,
         seen.length
-          ? "This is how it looks. Is each product whole, large, and free of words, and does what moves sit on its spot? If a box or spot was wrong, call again with a better one."
+          ? "This is how it looks. Is each product whole, large, and free of words, and does what moves sit on its spot? If a box or spot was wrong, call again with a better one. When you answer, ask for the one picture or fact that would help this ad most, such as hands at work, or a scent."
           : "Look at the shots with look before you say it is ready.",
       ]
         .filter(Boolean)

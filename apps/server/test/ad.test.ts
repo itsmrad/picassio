@@ -126,7 +126,7 @@ test("worn phrases are named", () => {
 
 test("the second order of the layouts opens and goes on differently, with the same words", () => {
   const [one, two] = [false, true].map(
-    (swapped) => planAd(words, three, every(500), 20_000, swapped).shots,
+    (swapped) => planAd(words, three, every(500), 20_000, { swapped }).shots,
   );
   expect(two!.map((s) => s.content.title)).toEqual(one!.map((s) => s.content.title));
   expect(two![0]!.content.views).not.toEqual(one![0]!.content.views);
@@ -141,7 +141,9 @@ test("an ad opens on a picture that fills the frame and in which something moves
       [phone, "tap"],
       [flame, "lighting"],
     ] as const) {
-      const [hook, ...rest] = planAd(words, [first, ...three], every(500), 20_000, swapped).shots;
+      const [hook, ...rest] = planAd(words, [first, ...three], every(500), 20_000, {
+        swapped,
+      }).shots;
       expect(hook!.variant).toBe("full");
       expect(hook!.content.alive).toBe(alive);
       expect(hook!.beats[1]).toBeLessThanOrEqual(1500);

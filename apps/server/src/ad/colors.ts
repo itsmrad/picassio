@@ -1,4 +1,4 @@
-import { readable } from "@picassio/graphics";
+import { luminance, readable } from "@picassio/graphics";
 
 /** The look of an ad, taken from the pictures of what is sold. */
 export type Feel = "warm" | "bold" | "clean";
@@ -45,6 +45,10 @@ export function themeOf(pixels: Uint8Array, feel: Feel, accent?: string) {
     motion: { tempo: 0.75, ease: "back" as const, enter: ["mask" as const] },
   };
 }
+
+/** The dark one of the two grounds of a theme made here. */
+export const nightOf = ({ colors }: ReturnType<typeof themeOf>) =>
+  luminance(colors.base.bg) < luminance(colors.alt.bg) ? ("base" as const) : ("alt" as const);
 
 /** The strongest colour, the strongest one that is clearly another, and whether the pictures are light. */
 export function coloursIn(pixels: Uint8Array) {

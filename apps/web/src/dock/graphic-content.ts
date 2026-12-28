@@ -43,6 +43,8 @@ const FIELD_NAMES: Record<string, string> = {
   by: "Who says it",
   x: "From the left (0 to 1)",
   y: "From the top (0 to 1)",
+  w: "Width (0 to 1)",
+  h: "Height (0 to 1)",
   of: "Out of",
   "fill.of": "Filled with",
   "code.from": "First line",

@@ -81,7 +81,7 @@ export function button(
       fill: colors.onAccent,
       color: colors.accent,
     });
-  text(s, label, words, options, { at: at + s.after(200), enter: "fade" });
+  text(s, label, words, options, { at: at + s.after(60), enter: "fade" });
   ctx.restore();
 }
 

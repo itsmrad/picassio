@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { backdrop } from "../art.ts";
-import { alpha, mix } from "../color.ts";
+import { alpha, isDark, mix } from "../color.ts";
 import { clamp01, EASE, lerp } from "../ease.ts";
 import { type Crop, circle, coverImage, cropOf, fillBox, roundRect, spotIn } from "../shapes.ts";
 import type { Box, Picture, Stage } from "../stage.ts";
@@ -64,6 +64,7 @@ export const product = template({
     note: "One bowl at a time",
   },
   minMs: 900,
+  stays: true,
   idealMs: (c) => Math.max(2600, readingMs(c)),
   items: (c) => c.views.map(() => ({})),
   draw(s, c) {
@@ -99,8 +100,10 @@ function framing(c: Content, picture: Picture, box: Box, see: Content["views"][n
     (0.82 * box.h) / (thing.h * picture.height * scale),
   );
   const near = Math.max(1, Math.min(closest, fits));
+  // Words need room beside the detail.
+  const nearer = near * (hasWords(c) ? 1.5 : 1.9);
   if (see === "detail")
-    return { zoom: Math.max(near, Math.min(closest, near * 1.9)), at: c.detail ?? thing };
+    return { zoom: Math.max(near, Math.min(closest, nearer)), at: c.detail ?? thing };
   return { zoom: see === "whole" ? 1 : near, at: thing };
 }
 
@@ -150,7 +153,7 @@ function goOn(
   const at = spotIn(picture, box, crop, spot);
   const { scale } = cropOf(picture, box, crop);
   if (what === "steam") steam(s, at, Math.min(picture.width, picture.height) * scale);
-  else if (what === "tap") tap(s, at);
+  else if (what === "tap") tap(s, at, picture.width * scale * 0.055);
   else flame(s, picture, box, crop, at, scale, what === "lighting");
 }
 
@@ -227,23 +230,23 @@ function steam(s: Stage, at: { x: number; y: number }, size: number) {
 }
 
 /** A fingertip comes in, presses, and a ring runs out from it, again and again. */
-function tap(s: Stage, at: { x: number; y: number }) {
-  const { ctx, u, colors } = s;
+function tap(s: Stage, at: { x: number; y: number }, finger: number) {
+  const { ctx, colors } = s;
   const ms = s.realMs % 1500;
   const down = ms < 350 ? EASE.out(ms / 350) : 1 - EASE.out(clamp01((ms - 520) / 500));
   const ring = clamp01((ms - 330) / 700);
   if (ring > 0 && ring < 1) {
     ctx.strokeStyle = alpha(colors.accent, 1 - ring);
-    ctx.lineWidth = 14 * u * (1 - ring * 0.6);
-    circle(ctx, at.x, at.y, (90 + 210 * EASE.out(ring)) * u);
+    ctx.lineWidth = finger * 0.14 * (1 - ring * 0.6);
+    circle(ctx, at.x, at.y, finger * (0.9 + 2 * EASE.out(ring)));
     ctx.stroke();
   }
   if (down <= 0) return;
   ctx.fillStyle = `rgba(20,20,24,${0.42 * down})`;
-  circle(ctx, at.x, at.y, lerp(150, 96, down) * u);
+  circle(ctx, at.x, at.y, finger * lerp(1.5, 1, down));
   ctx.fill();
   ctx.strokeStyle = `rgba(255,255,255,${0.9 * down})`;
-  ctx.lineWidth = 6 * u;
+  ctx.lineWidth = finger * 0.06;
   ctx.stroke();
 }
 
@@ -421,12 +424,17 @@ function poster(s: Stage, c: Content) {
 
 function full(s: Stage, c: Content) {
   const { safe, w, h } = s;
-  filmed(s, c, { x: 0, y: 0, w, h }, hasWords(c) ? 0.3 : 0.5);
+  filmed(s, c, { x: 0, y: 0, w, h }, c.price ? 0.18 : hasWords(c) ? 0.25 : 0.5);
   if (!hasWords(c)) return;
   // Left of the buttons and above the texts that phone apps lay over the foot of a tall video.
   const room =
     s.shape === "tall"
-      ? { x: safe.x, y: h * 0.4, w: w * 0.822 - safe.x, h: h * 0.28 }
+      ? {
+          x: safe.x,
+          y: h * (c.price ? 0.3 : 0.4),
+          w: w * 0.822 - safe.x,
+          h: h * (c.price ? 0.38 : 0.28),
+        }
       : { ...safe, y: safe.y + safe.h * 0.55, h: safe.h * 0.45 };
   // The small words of a screen would show through a shade.
   const isScreen = c.alive === "tap";
@@ -448,8 +456,12 @@ function shade(s: Stage, room: Box) {
     [Math.min(1, foot + 0.14), 0.5],
   ] as const;
   for (const [at, part] of stops) band.addColorStop(at, alpha(colors.bg, part));
+  ctx.save();
+  // A dark ground darkens the photo and keeps its colours. A plain layer would turn them muddy.
+  if (isDark(colors.bg)) ctx.globalCompositeOperation = "multiply";
   ctx.fillStyle = band;
   ctx.fillRect(0, 0, w, h);
+  ctx.restore();
 }
 
 /** A large soft shape that stands behind the product and drifts. */

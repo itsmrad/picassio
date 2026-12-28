@@ -1,7 +1,7 @@
 import { clamp01 } from "@picassio/render/animate";
 import { contrast, luminance, mixColors, withAlpha } from "@picassio/render/color";
 
-export { contrast, mixColors as mix, textOn } from "@picassio/render/color";
+export { contrast, luminance, mixColors as mix, textOn } from "@picassio/render/color";
 
 export const alpha = (color: string, opacity: number) => withAlpha(color, clamp01(opacity));
 

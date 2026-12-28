@@ -16,7 +16,7 @@ const NUMBER = /\d+(?:\.\d+)?/g;
 
 /** What every machine writes. A buyer scrolls on. */
 const WORN =
-  /\b(introducing|elevate|unleash|unlock|discover|indulge|game-?changer|next level|look no further|say goodbye|transform your|the perfect|like never before)\b/gi;
+  /\b(introducing|elevate|unleash|unlock|discover|indulge|game-?changer|next level|look no further|say goodbye|transform your|the perfect|like never before|treat yourself|set the mood|made with love|crafted with care)\b/gi;
 
 export const worn = (words: string[]) => [
   ...new Set([...words.join("\n").matchAll(WORN)].map(([w]) => w.toLowerCase())),

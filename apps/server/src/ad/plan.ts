@@ -35,7 +35,7 @@ export interface AdShot {
 }
 
 /** Share of the ad that each part takes, and the least it needs in milliseconds. */
-const SHARE = { hook: 1.15, promise: 1.1, point: 0.75, run: 0.3, price: 1, end: 1.35 };
+const SHARE = { hook: 0.6, promise: 1.1, point: 1, run: 0.3, price: 0.7, end: 1.2 };
 const LEAST_MS = { hook: 2000, promise: 1800, point: 1500, run: 350, price: 2000, end: 2600 };
 const RUN = 3;
 
@@ -43,14 +43,14 @@ const RUN = 3;
  * The shots of an ad: a close first look, one promise, true points, quick cuts, the price, and what to
  * do next. `beats` are the times of the music's beats. Every cut falls on one. Points that do not fit
  * are left out, and named in `left`. `swapped` is a second order of the layouts, so that two ads of one
- * seller do not look the same.
+ * seller do not look the same. `night` is the dark ground of the theme, for words on a whole picture.
  */
 export function planAd(
   words: AdWords,
   pictures: AdPicture[],
   beats: number[],
   lengthMs: number,
-  swapped = false,
+  { swapped = false, night = "base" }: { swapped?: boolean; night?: "base" | "alt" } = {},
 ) {
   // What is sold, and for how much, is clear within the first seconds.
   const offer = [words.name, words.price].filter(Boolean).join(", ");
@@ -95,6 +95,8 @@ export function planAd(
     const durationMs = (starts[i + 1] ?? lengthMs) - startMs;
     const picture = choose[i]!;
     const { variant, ground, views } = lookOf(part, i % 2 === 1, swapped);
+    // The first picture fills the frame, and words stand on it: never words on a plain ground.
+    const shape = picture.isScreen && part !== "hook" ? "phone" : variant;
     // A second view needs time to be seen, and lands on a beat too.
     // The first ad picture has little time to win a viewer.
     const half = durationMs * 0.45;
@@ -106,10 +108,8 @@ export function planAd(
       part,
       startMs,
       durationMs,
-      // The first picture fills the frame, and words stand on it: never words on a plain ground.
-      variant: picture.isScreen && part !== "hook" ? "phone" : variant,
-      // On a bright screen the words need a dark ground.
-      ground: picture.isScreen && part === "hook" ? "alt" : ground,
+      variant: shape,
+      ground: shape === "full" ? night : ground,
       beats: two ? [0, middle] : [0],
       content: {
         image: picture.id,
@@ -149,7 +149,7 @@ function lookOf(part: AdShot["part"], odd: boolean, swapped: boolean): Looks {
     case "run":
       return { variant: "poster", ground: "base", views: [odd ? "detail" : "product"] };
     case "price":
-      return { variant: "window", ground: "accent", views: ["product"] };
+      return { variant: "full", ground: "accent", views: ["product"] };
     case "end":
       return { variant: "window", ground: "alt", views: ["product"] };
   }
