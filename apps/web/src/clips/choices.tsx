@@ -2,6 +2,7 @@ import type { CaptionLook } from "@picassio/core";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation } from "wouter";
+import { isBeingFetched } from "../dock/assets.ts";
 import { CaptionGallery } from "../dock/caption-gallery.tsx";
 import { clock } from "../dock/clock.ts";
 import { aboutHowLong, dollars } from "../dock/draft.ts";
@@ -261,8 +262,10 @@ function Arriving({ video }: { video: LongVideo }) {
   if (!upload)
     return (
       <p role="status" className="mt-3 text-sm text-text-2">
-        {status === "uploading" ? "Getting the video" : "Preparing the video"}. You can choose
-        everything below in the meantime.
+        {status === "uploading" || isBeingFetched(video)
+          ? "Getting the video"
+          : "Preparing the video"}
+        . You can choose everything below in the meantime.
       </p>
     );
   const sent = upload.sentBytes / upload.totalBytes;

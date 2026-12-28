@@ -13,7 +13,7 @@ const scripted = `http://localhost:${process.env.SCRIPTED_PORT}`;
  * These need a language model, so they use a second server whose model follows a script. It sends no
  * email either, so the page shows the link of an invitation.
  */
-const needsModel = /(chat|clips|moments|people|runs|styles)\.spec/;
+const needsModel = /(chat|clips|links|moments|people|runs|styles)\.spec/;
 
 /** E2E_BROWSER picks another browser: webkit or firefox. */
 const browserName = (process.env.E2E_BROWSER ||

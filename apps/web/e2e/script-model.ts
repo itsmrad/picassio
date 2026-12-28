@@ -40,6 +40,21 @@ const SCRIPT: Array<{ when: RegExp; status?: number; pauseMs?: number; steps: Bl
     ],
   },
   {
+    when: /youtube\.com/,
+    steps: [
+      [
+        "Your video is on its way.",
+        {
+          tool: "video_from_link",
+          input: { link: "https://www.youtube.com/watch?v=dQw4w9WgXcQ" },
+        },
+      ],
+      [{ tool: "progress", input: { files: ["YouTube video"] } }],
+      [{ tool: "add_media", input: { file: "Talk from a link", how: "end" } }],
+      ["The video from your link now plays at the end, from 0:24."],
+    ],
+  },
+  {
     when: /polish/,
     pauseMs: 20,
     steps: [
