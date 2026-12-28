@@ -100,7 +100,7 @@ test("a way that hangs on itself ends, and the shot is named", () => {
     { does: [{ who: "tom", do: "turn", to: "apple", at: 1 }] },
   ];
   const { problems, acting } = garden(own as never, [apple(1)]);
-  expect(problems.join("\n")).toContain('shot s1: tom faces "apple", which is in their own hand');
-  expect(problems.join("\n")).toContain('shot s2: tom does turn to "apple", which is in their own');
+  expect(problems).toHaveLength(1);
+  expect(problems[0]).toContain('shot s2: tom does turn to "apple", which is in their own');
   for (const one of acting) expect(one.pose("tom", 2).yaw).toBeTypeOf("number");
 });

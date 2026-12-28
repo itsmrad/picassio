@@ -58,6 +58,8 @@ export function digsFrom(acting: Acting, t: number, before: Ground[] = []): Grou
         one = { at: hole, size, heap, deep: 0, high: 0, closed: 0 };
         all.push(one);
       }
+      // Where one was closed, a new one begins at the top.
+      if (one.closed > 0.5) one.deep = 0;
       one.deep += (1 - one.deep) * (0.12 + 0.88 * workDone(contacts, t));
       one.high += (1 - one.high) * workDone(contacts, t - (isAnimal ? 0.3 : 0.55));
       one.closed = 0;
@@ -67,7 +69,8 @@ export function digsFrom(acting: Acting, t: number, before: Ground[] = []): Grou
         one = { at: hole, size, heap, deep: 1, high: 1, closed: 0 };
         all.push(one);
       }
-      const done = workDone(contacts.slice(1), t);
+      const push = contacts[1]! - contacts[0]!;
+      const done = workDone(contacts.slice(1), t, Math.min(0.2, push * 0.9));
       one.closed = done;
       one.high *= 1 - 0.85 * done;
     }

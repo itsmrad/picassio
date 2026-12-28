@@ -2,7 +2,7 @@ import { isFourLegged } from "./animals.ts";
 import { cutOnWords, heardDuring, notSaid, type Said, sayAt, tell, type Voices } from "./clock.ts";
 import { varied } from "./cuts.ts";
 import { carryOn } from "./deeds/after.ts";
-import { contactsOf, isHandDeed, secondsOf } from "./deeds/table.ts";
+import { contactsOf, inTime, isHandDeed, secondsOf } from "./deeds/table.ts";
 import type { Before } from "./deeds/things.ts";
 import { type PlannedEffect, planEffects } from "./effects/times.ts";
 import { onContacts } from "./foley/contacts.ts";
@@ -19,7 +19,7 @@ export type { Said, SaidWord, Voice, Voices } from "./clock.ts";
 export { FPS } from "./shapes.ts";
 export { plainWord, type Span, spokenText, wordsIn } from "./words.ts";
 /** Raise it when the same scene looks different, so that kept shots are filmed again. */
-export const LOOK_VERSION = 2;
+export const LOOK_VERSION = 3;
 
 export interface PlannedLine extends Line {
   seconds: number;
@@ -149,6 +149,7 @@ export function planFilm(film: Film, voices: Voices = {}): { plan: FilmPlan; pro
   const noises: PlannedSound["noises"] = [];
   const ids = new Set<string>();
   const say = (what: string) => problems.push(what);
+  const sayOnce = (what: string) => problems.includes(what) || say(what);
   const starts = narration.length ? cutOnWords(film.shots.map(withLength), narration, say) : [];
   function withLength(shot: Shot) {
     const ends = shot.says.map((l) => l.at + sayAt(l, 0, voices, lengthOf(l.text), pace).seconds);
@@ -226,6 +227,21 @@ export function planFilm(film: Film, voices: Voices = {}): { plan: FilmPlan; pro
       const at = typeof deed.to === "string" && !people[deed.to] && spotOf(deed.to, place, shot);
       if (at && TOWARDS.includes(deed.do)) deed.to = [at[0], EYES, at[1]];
       else if (at && ["walk", "run"].includes(deed.do)) deed.to = at;
+    }
+    for (const deed of does) {
+      if (deed.at >= seconds) continue;
+      const { long, least } = inTime(deed, seconds, isFourLegged(film.cast[deed.who]));
+      if (long !== undefined) {
+        deed.for = long;
+        continue;
+      }
+      const needed = Math.ceil((deed.at + least) * 10 - 0.001) / 10;
+      const more = narration.length
+        ? "Let it begin earlier, or give the shot more words."
+        : `Make the shot at least ${needed}s long, or let it begin earlier.`;
+      say(
+        `${where}: ${deed.who} does ${deed.do} at ${round(deed.at)}s and needs ${round(least)}s, but the shot ends at ${round(seconds)}s. ${more}`,
+      );
     }
     const known = new Set([...Object.keys(people), ...place.props.flatMap((p) => p.id ?? [])]);
     const target = (what: string, name: unknown) => {
@@ -322,7 +338,7 @@ export function planFilm(film: Film, voices: Voices = {}): { plan: FilmPlan; pro
         `score, part ${part.shot}: ${names(wrong)} cannot be played. Chords look like Dm, Bb, or A7, notes like D5 or F#4, and - is a rest.`,
       );
   }
-  const heard = onContacts(noises, shots);
+  const heard = onContacts(noises, shots, sayOnce);
   // The picture trembles at the moment that is heard.
   for (const shot of shots) {
     const at = heard.filter((n) => n.hit).map((n) => Math.round((n.from - shot.from / FPS) * 1000));
@@ -331,7 +347,7 @@ export function planFilm(film: Film, voices: Voices = {}): { plan: FilmPlan; pro
   return {
     plan: {
       shape: film.shape,
-      shots: varied(shots, film.shape),
+      shots: varied(shots, film.shape, sayOnce),
       seconds,
       sound: { lines: all.map(({ said }) => said), noises: heard },
       ...(film.score && { score: film.score }),

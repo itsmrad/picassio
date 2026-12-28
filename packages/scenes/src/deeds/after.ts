@@ -2,6 +2,7 @@ import { Acting } from "../act.ts";
 import type { PlannedShot } from "../plan.ts";
 import { PROPS } from "../ready.ts";
 import type { Prop, Standing } from "../schema.ts";
+import { tried } from "../tried.ts";
 import { isHandDeed, thingOf } from "./table.ts";
 import type { Before, Ground } from "./things.ts";
 
@@ -26,7 +27,7 @@ export function carryOn(
   /** Whoever grew or shrank stays so, everywhere. */
   const sizes = new Map<string, number>();
 
-  for (const [i, shot] of shots.entries()) {
+  const goOn = (shot: PlannedShot, i: number) => {
     for (const who of Object.keys(shot.cast)) {
       const times = own[i]?.[who]?.size ?? sizes.get(who) ?? shot.people[who]?.size;
       if (times === undefined) continue;
@@ -67,7 +68,10 @@ export function carryOn(
       // What the shot itself says about their hands is right.
       const { holds } = shot.people[who] ?? {};
       if (holds && holds !== prop.prop) hands.delete(who);
-      else things[id] = { prop, by: who, left };
+      else {
+        things[id] = { prop, by: who, left };
+        looksOn(shot, who, id);
+      }
     }
     shot.place = { ...shot.place, props };
     const holes = grounds.get(shot.placeId) ?? [];
@@ -76,7 +80,7 @@ export function carryOn(
     const changes =
       shot.does.some((d) => isHandDeed(d) || ["move", "tip", "fall", "vanish"].includes(d.do)) ||
       Object.values(things).some(({ by }) => by);
-    if (!changes) continue;
+    if (!changes) return;
     problems.push(...missing(shot));
     const acting = new Acting(shot);
     problems.push(...acting.rushed, ...goesToOwn(shot, acting));
@@ -112,25 +116,36 @@ export function carryOn(
         });
     }
     grounds.set(shot.placeId, acting.things.grounds(end));
-  }
+  };
+  const say = (what: string) => problems.push(what);
+  for (const [i, shot] of shots.entries()) tried(shot, say, () => goOn(shot, i), undefined);
   return problems;
 }
 
+/** Whoever looked at a thing before they took it looks to where it was, and not after their own hand. */
+function looksOn(shot: PlannedShot, who: string, id: string) {
+  const { facing, ...rest } = shot.people[who] ?? {};
+  if (facing !== id) return;
+  const was = shot.place.props.find((prop) => prop.id === id)?.at;
+  const [x, z] = rest.at ?? [0, 0];
+  const turned = was && { facing: (Math.atan2(was[0] - x, was[2] - z) * 180) / Math.PI };
+  shot.people = { ...shot.people, [who]: { ...rest, ...turned } };
+}
+
 /** Whoever turns or goes to what is in their own hand, which goes along with them. */
-function goesToOwn({ id, does, people, cast }: PlannedShot, acting: Acting): string[] {
-  const own = (who: string, to: unknown, t: number) =>
-    !!cast[who] && typeof to === "string" && acting.things.held(who, t)?.id === to;
-  return [
-    ...Object.entries(people)
-      .filter(([who, { facing }]) => own(who, facing, 0))
-      .map(([who, { facing }]) => `${who} faces "${facing}"`),
-    ...does
-      .filter((d) => ["turn", "walk", "run", "sneak"].includes(d.do) && own(d.who, d.to, d.at))
-      .map((d) => `${d.who} does ${d.do} to "${d.to}"`),
-  ].map(
-    (what) =>
-      `shot ${id}: ${what}, which is in their own hand. Use somebody, another thing, or a point.`,
-  );
+function goesToOwn({ id, does, cast }: PlannedShot, acting: Acting): string[] {
+  return does
+    .filter(
+      (d) =>
+        ["turn", "walk", "run", "sneak"].includes(d.do) &&
+        !!cast[d.who] &&
+        typeof d.to === "string" &&
+        acting.things.held(d.who, d.at)?.id === d.to,
+    )
+    .map(
+      (d) =>
+        `shot ${id}: ${d.who} does ${d.do} to "${d.to}", which is in their own hand. Use somebody, another thing, or a point.`,
+    );
 }
 
 /** Deeds that speak of things that are nowhere. */

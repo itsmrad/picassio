@@ -12,6 +12,7 @@ import { seenOf } from "./seen.ts";
 import { SHAPES } from "./shapes.ts";
 import { radians } from "./sums.ts";
 import { checkTold } from "./told.ts";
+import { tried } from "./tried.ts";
 
 /** What is wrong with a film. It is not filmed while it has faults. The rest may be on purpose. */
 export interface Found {
@@ -26,7 +27,8 @@ type Say = (what: string) => void;
  */
 export function checkFilm({ shape, shots, sound, score, hasMusic }: FilmPlan): Found {
   const [faults, found]: string[][] = [[], []];
-  for (const [i, shot] of shots.entries()) {
+  const broken = new Set<PlannedShot>();
+  const checkShot = (shot: PlannedShot, i: number) => {
     const say = (what: string) => found!.push(`shot ${shot.id}: ${what}`);
     const refuse = (what: string) => faults!.push(`shot ${shot.id}: ${what}`);
     const acting = actingOf(shot);
@@ -62,10 +64,17 @@ export function checkFilm({ shape, shots, sound, score, hasMusic }: FilmPlan): F
         `it is ${shot.seconds.toFixed(1)}s long. Cut to another size or another person in between.`,
       );
     const last = shots[i - 1];
-    if (last && last.placeId === shot.placeId && sameView(last, shot, shape))
+    if (last && last.placeId === shot.placeId && !broken.has(last) && sameView(last, shot, shape))
       say(
         `it looks almost like shot ${last.id} before it, so the cut is a jump. Change the size or the angle.`,
       );
+  };
+  for (const [i, shot] of shots.entries()) {
+    const refuse = (what: string) => {
+      faults!.push(what);
+      broken.add(shot);
+    };
+    tried(shot, refuse, () => checkShot(shot, i), undefined);
   }
   found!.push(...checkTold({ shots, sound }));
   if (shots.length > 3) found!.push(...checkPace(shots, sound));
