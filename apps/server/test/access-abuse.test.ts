@@ -200,10 +200,14 @@ test("undo, redo, and restore by a key are written down as an agent's", async ()
   const { key } = await makeKey({ scopes: ["edit"] });
   const louder = { label: "Louder", ops: [{ type: "project.update", masterGainDb: 3 }] };
   const version = (await ana("POST", `/api/projects/${id}/versions`, { name: "v" })).body;
-  await ana("POST", `/api/projects/${id}/commits`, louder);
-  for (const action of ["undo", "redo", `versions/${version.id}/restore`]) {
-    expect((await send(key, "POST", `/api/projects/${id}/${action}`, "{}")).status).toBe(200);
-  }
+  const { revision } = (await ana("POST", `/api/projects/${id}/commits`, louder)).body;
+  const act = async (action: string, body = {}) =>
+    (await send(key, "POST", `/api/projects/${id}/${action}`, JSON.stringify(body))).status;
+  // A program takes back what a person did only when it names that edit.
+  expect(await act("undo")).toBe(409);
+  expect(await act("undo", { revision })).toBe(200);
+  expect(await act("redo")).toBe(200);
+  expect(await act(`versions/${version.id}/restore`)).toBe(200);
   const history = (await ana("GET", `/api/projects/${id}/history`)).body;
   const authors = history.map((r: { author: string }) => r.author);
   expect(authors).toEqual(["agent", "agent", "agent", "user"]);
