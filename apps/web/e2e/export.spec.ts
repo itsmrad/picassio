@@ -217,7 +217,8 @@ test("what a person needs to publish: text with its price first, chapters, and a
   const own = (await model.textContent())!;
   await model.click();
   await page
-    .getByRole("option", { name: /Add a key for OpenAI in Settings\./ })
+    .getByRole("option")
+    .filter({ hasText: "Add a key for OpenAI in Settings." })
     .first()
     .click();
   await expect(kit.getByText(/^Add a key for OpenAI in Settings/)).toBeVisible();
