@@ -49,6 +49,9 @@ const NEAR = 0.4;
 const TOO_SMALL_TO_SEE = ["blink", "stare"];
 /** Arms go up for one cheer and one fright. */
 const MOST_RAISED = 2;
+/** Until when the first deed has begun, and what stops nobody who scrolls. */
+const AT_ONCE = 0.2;
+const IS_NO_OPENING = [...ONLY_FACE, "wave", "nod", "walk", "point"];
 /** The part of the shots in which nobody has to do anything. */
 const MOST_IDLE = 0.6;
 
@@ -80,6 +83,10 @@ export function checkPace(plan: FilmPlan, way: WayName): string[] {
     `A shot lasts ${tenth(is.shot)}s on average, and this way needs ${short}s to ${long}s. Join shots: ${Math.floor(plan.seconds / short)} or fewer.`,
   );
   const [first] = plan.shots;
+  say(
+    !first!.does.some((deed) => deed.at <= AT_ONCE && !IS_NO_OPENING.includes(deed.do)),
+    `shot ${first!.id}: the film opens on somebody who only stands, looks, or greets. The strange thing itself has to happen in the first picture, at 0, to a person: somebody shrinks while they pay.`,
+  );
   say(
     first!.seconds > range.opening,
     `shot ${first!.id}: the opening lasts ${tenth(first!.seconds)}s. Cut after ${range.opening}s at the latest.`,
