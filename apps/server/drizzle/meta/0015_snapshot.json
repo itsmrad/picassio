@@ -1,5 +1,5 @@
 {
-  "id": "90e29ff7-41bd-4fd9-bcaa-ef5e2df9d229",
+  "id": "65efa9af-85a8-4951-a6ea-0663a9985816",
   "prevId": "e1faa0a6-3152-4f06-9657-4f3681bb4674",
   "version": "7",
   "dialect": "postgresql",
@@ -812,6 +812,18 @@
           "primaryKey": false,
           "notNull": true
         },
+        "share_id": {
+          "name": "share_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "at_ms": {
           "name": "at_ms",
           "type": "integer",
@@ -860,6 +872,21 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "comments_share": {
+          "name": "comments_share",
+          "columns": [
+            {
+              "expression": "share_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
@@ -868,6 +895,15 @@
           "tableFrom": "comments",
           "tableTo": "projects",
           "columnsFrom": ["project_id"],
+          "columnsTo": ["id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "comments_share_id_shares_id_fk": {
+          "name": "comments_share_id_shares_id_fk",
+          "tableFrom": "comments",
+          "tableTo": "shares",
+          "columnsFrom": ["share_id"],
           "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
@@ -1241,12 +1277,6 @@
           "primaryKey": false,
           "notNull": true,
           "default": 0
-        },
-        "doc_revision": {
-          "name": "doc_revision",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
         },
         "duration_ms": {
           "name": "duration_ms",
@@ -1957,6 +1987,13 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
+        },
+        "comments": {
+          "name": "comments",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         },
         "created_at": {
           "name": "created_at",

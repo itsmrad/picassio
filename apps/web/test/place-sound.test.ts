@@ -9,7 +9,7 @@ import {
   type ProjectDoc,
 } from "@picassio/core";
 import { expect, test } from "vitest";
-import { placeSound } from "../src/dock/place-sound.ts";
+import { placeSound, placeTake } from "../src/dock/place-sound.ts";
 
 const music = findSound("easy-stroll")!;
 const pop = findSound("pop")!;
@@ -61,4 +61,23 @@ test("a sound starts at the playhead, on a new track when the others are taken",
   const effect = add(twice, pop, asset("ast_pop", pop.durationMs), 4000);
   const [first] = clipsOf(effect, "sfx").flat();
   expect(first).toMatchObject({ name: "Pop", startMs: 4000, durationMs: pop.durationMs });
+});
+
+test("a voice-over starts exactly where it was spoken, beside one that is there", () => {
+  const speak = (doc: ProjectDoc, id: string, atMs: number) =>
+    applyOps(
+      doc,
+      placeTake(doc, asset(id, 3000), atMs).ops.map((op) => Op.parse(op)),
+    );
+  const twice = speak(speak(video(10_000), "one", 1000), "two", 2000);
+  const starts = clipsOf(speak(twice, "three", 6000), "voice").map((clips) =>
+    clips.map((c) => [c.assetId, c.startMs]),
+  );
+  expect(starts).toEqual([
+    [
+      ["one", 1000],
+      ["three", 6000],
+    ],
+    [["two", 2000]],
+  ]);
 });

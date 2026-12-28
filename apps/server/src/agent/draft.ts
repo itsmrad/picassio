@@ -4,6 +4,7 @@ import {
   clipEnd,
   freeOnTop,
   isFree,
+  MAX_OPS,
   mergeRanges,
   newId,
   type Op,
@@ -36,9 +37,6 @@ export function orRefuse<T>(edit: () => T): T {
     throw error;
   }
 }
-
-/** One call must not keep the server busy for long. An hour with captions needs about 5000. */
-const MAX_OPS = 10_000;
 
 /**
  * Builds an edit out of several operations, where later ones depend on what earlier ones did.
