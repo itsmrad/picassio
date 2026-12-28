@@ -1,0 +1,32 @@
+name: Diag
+on:
+  push: { branches: [diag/slow-tests] }
+jobs:
+  look:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy: { fail-fast: false, matrix: { part: [1, 2, 3] } }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 24 }
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/picassio/bin
+          key: ffmpeg-${{ hashFiles('scripts/install-ffmpeg') }}
+      - run: test -x ~/.cache/picassio/bin/ffmpeg || scripts/install-ffmpeg
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/picassio/models
+          key: models-${{ hashFiles('apps/server/src/smart/models.ts') }}
+      - run: cd apps/server && npx tsx scripts/fetch-models.ts
+      - working-directory: apps/server
+        run: |
+          for i in 1 2 3 4; do
+            for n in a b c; do ROUNDS=/tmp/z-$i$n timeout 150 npx vitest run test/zz-delete.test.ts > /tmp/l-$i$n 2>&1 & done
+            for n in d e; do ROUNDS=/tmp/z-$i$n timeout 150 npx vitest run test/studio-film.test.ts -t "stopped halfway" > /tmp/l-$i$n 2>&1 & done
+            wait
+          done
+          for f in /tmp/l-*; do echo "== $f"; grep -E "Tests |AssertionError|Timed out" $f; z=${f/l-/z-}; grep -E "FILM|TASK|JOB|HUNG" $z | cut -c1-1500; grep whoever $z | awk 'NR<=3||NR%60==0' | cut -c1-600; grep -E " (warn|error) " $z | cut -c8-900 | sort | uniq -c | sort -rn | head -4; done

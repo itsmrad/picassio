@@ -279,6 +279,20 @@ test("a run that is stopped halfway goes on without ordering anything twice", as
   await ana("POST", `/api/runs/${runId}/cancel`);
   await goOn(runId);
   const run = await reach(runId, "succeeded");
+  {
+    const { appendFileSync } = await import("node:fs");
+    const say = (x: string) => appendFileSync(process.env.ROUNDS!, `${x}\n`);
+    const clips = sent.filter((kind) => kind === "mp4").length;
+    say(`FILM pictures ${sent.filter((kind) => kind === "png").length} clips ${clips}`);
+    if (clips !== 4) {
+      for (const task of run.tasks as { key: string }[]) {
+        const { body } = await ana("GET", `/api/runs/${runId}/tasks/${task.key}`);
+        say(`TASK ${JSON.stringify(task).slice(0, 500)} OUT ${JSON.stringify(body.output ?? null).slice(0, 700)} ${body.error ?? ""}`);
+      }
+      const jobs = await server.services.database.db.execute("select type, status, attempts, progress, error, message, created_at, finished_at, payload->>'model' as model, left(result::text, 200) as result from jobs order by created_at");
+      for (const job of (jobs as any).rows ?? jobs) say(`JOB ${JSON.stringify(job)}`);
+    }
+  }
   // Only what had not left yet is ordered once more.
   expect(sent.filter((kind) => kind === "png")).toHaveLength(7);
   expect(sent.filter((kind) => kind === "mp4")).toHaveLength(4);
