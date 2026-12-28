@@ -1,19 +1,17 @@
 import {
   AssetRef,
   type Canvas,
-  captionCues,
-  captionLook,
   clipEnd,
   isTall,
   newId,
   type ProjectDoc,
   SAFE,
-  type SpokenWord,
 } from "@picassio/core";
-import { type FilmPlan, FPS, type PlannedSound, SHAPES } from "@picassio/scenes";
+import { type FilmPlan, FPS, SHAPES } from "@picassio/scenes";
 import { clearOfFaces } from "@picassio/scenes/check";
 import type { Draft } from "../agent/draft.ts";
 import { type Asset, Assets } from "../assets/service.ts";
+import { captionStyle, filmCaptions, isSaidIn } from "./captions.ts";
 
 /** What voices are brought to, in LUFS, and how far below them music stays. */
 const VOICE_LUFS = -15;
@@ -84,7 +82,8 @@ export function arrange(draft: Draft, given: ToPlace): string[] {
   for (const line of lines) {
     const voice = line.voice && files.get(line.voice);
     if (!voice) continue;
-    const durationMs = Math.min(voice.durationMs ?? 0, Math.round(line.seconds * 1000) + 120);
+    const all = Math.floor((voice.durationMs ?? 0) / (line.speed ?? 1));
+    const durationMs = Math.min(all, Math.round(line.seconds * 1000) + 120);
     const track = draft.trackFor("voice", ms(line.from), durationMs);
     draft.do({
       type: "clip.add",
@@ -96,11 +95,12 @@ export function arrange(draft: Draft, given: ToPlace): string[] {
         startMs: ms(line.from),
         durationMs,
         assetId: known(voice),
+        ...(line.speed && { speed: line.speed }),
         gainDb: between(VOICE_LUFS - (loudness[voice.id] ?? VOICE_LUFS), -12, 14),
       },
     });
   }
-  addCaptions(draft, captionWordsOf(lines, files, at), at + length, own);
+  addCaptions(draft, plan, at, own);
 
   const add = (role: "music" | "sfx", file: Asset, startMs: number, gainDb: number) => {
     const durationMs = Math.min(file.durationMs ?? 0, at + length - startMs);
@@ -160,53 +160,18 @@ function removeOld(draft: Draft, mainId: string, replaces: string[]): number {
   return last ? clipEnd(last) : 0;
 }
 
-/** When each word is said: as the voice service told, or shared out over the time by its length. */
-export function captionWordsOf(
-  lines: PlannedSound["lines"],
-  files: Map<string, Asset>,
-  at: number,
-): SpokenWord[] {
-  return lines.flatMap((line) => {
-    const start = at + line.from * 1000;
-    const end = start + line.seconds * 1000;
-    const told = line.voice ? files.get(line.voice)?.transcript?.words : undefined;
-    const own = line.text.trim().split(/\s+/);
-    // Names come out wrong in what a service heard, so only its times are used.
-    const fits = told?.length === own.length;
-    const sizes = own.map((word) => word.length + 2 + (/[.,!?…:;]$/.test(word) ? 3 : 0));
-    const all = sizes.reduce((a, b) => a + b, 0);
-    let before = 0;
-    return own.map((text, i): SpokenWord => {
-      const from = fits ? start + told![i]!.startMs : start + ((end - start) * before) / all;
-      before += sizes[i]!;
-      const to = fits ? start + told![i]!.endMs : start + ((end - start) * before) / all;
-      return {
-        text,
-        startMs: Math.round(from),
-        endMs: Math.round(Math.min(Math.max(to, from + 40), end)),
-        clipEndMs: Math.round(end) + 300,
-        clipId: "",
-      };
-    });
-  });
-}
-
-function addCaptions(draft: Draft, words: SpokenWord[], end: number, own: (id: string) => string) {
-  if (!words.length) return;
-  // All words of a group stand still, and the one that is spoken lights up.
-  const style = { ...captionLook(draft.doc, "bold"), highlight: "color" as const };
-  const clips = captionCues(words, style.wordsPerCue).filter((clip) => clip.startMs < end);
+function addCaptions(draft: Draft, plan: FilmPlan, at: number, own: (id: string) => string) {
+  const { canvas } = draft.doc;
+  const style = captionStyle(canvas);
+  const clips = filmCaptions(plan, style, canvas, at);
+  if (!clips.length) return;
   const from = clips[0]!.startMs;
-  const track = draft.trackFor("captions", from, end - from);
+  const track = draft.trackFor("captions", from, at + Math.round(plan.seconds * 1000) - from);
   if (!track.clips.length)
     draft.do({ type: "track.update", trackId: track.id, patch: { captionStyle: style } });
   for (const clip of clips) {
     own(clip.id);
-    draft.do({
-      type: "clip.add",
-      trackId: track.id,
-      clip: { ...clip, durationMs: Math.min(clip.durationMs, end - clip.startMs) },
-    });
+    draft.do({ type: "clip.add", trackId: track.id, clip });
   }
 }
 
@@ -219,14 +184,14 @@ function addWords(
   ms: (time: number) => number,
   own: () => string,
 ) {
-  const { lines, noises } = plan.sound;
+  const { noises } = plan.sound;
   const shown = noises.filter((n) => n.word);
   const tall = isTall(canvas);
   const size = tall ? 0.075 : 0.14;
   for (const [i, { word, from }] of shown.entries()) {
     const next = shown[i + 1];
     const long = Math.min(SHOWN_MS, next ? Math.max(200, ms(next.from) - ms(from)) : SHOWN_MS);
-    const isSaid = lines.some((l) => from < l.from + l.seconds && from + long / 1000 > l.from);
+    const isSaid = isSaidIn(plan.sound, from, from + long / 1000);
     const usual = tall ? [0.2, 0.26, 0.23][i % 3]! : 0.2;
     // Where the captions are is free while nobody speaks.
     const heights = tall ? [0.17, 0.33, 0.4, 0.47] : [0.12, 0.35, 0.5, 0.62];

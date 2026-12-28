@@ -3,7 +3,7 @@ import { rm } from "node:fs/promises";
 import { cpus } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
 import { findSound } from "@picassio/core";
-import type { FilmInput } from "@picassio/scenes";
+import { type FilmInput, spokenText } from "@picassio/scenes";
 import { kitText } from "@picassio/scenes/kit";
 import { MADE } from "@picassio/scenes/score";
 import { z } from "zod";
@@ -103,6 +103,12 @@ export const scene = defineTool({
     shots: z.array(z.looseObject({})).max(80).optional(),
     order: z.array(z.string()).max(80).optional().describe("All ids to keep, in their order"),
     score: z.looseObject({}).optional().describe("Music that is played for it"),
+    narration: z
+      .array(z.looseObject({}))
+      .max(24)
+      .optional()
+      .describe("All that is told, in order. Shots hang on its words. Send all of it to change it"),
+    pace: z.number().optional().describe("Words a minute of the narration"),
     music: z.string().max(80).optional().describe("A music file instead of a score"),
     start_over: z.boolean().default(false).describe("Forget its shots, cast, and places first"),
   }),
@@ -163,15 +169,17 @@ export const sceneVoices = defineTool({
       const found = await findVoice(session, ask("Hello", "voice"), "list");
       return { text: "list" in found ? found.list : "" };
     }
-    const wanted = film.shots.flatMap((shot) =>
-      (shot.says ?? []).filter((line) => !line.voice && Object.hasOwn(input.voices, line.who)),
+    const wanted = linesOf(film).filter(
+      (line) => !line.voice && Object.hasOwn(input.voices, speakerOf(line)),
     );
     if (!wanted.length) return { text: "Every line of these speakers has a voice already." };
     const requests = [];
     let usd = 0;
     for (const line of wanted) {
-      const request = ask(line.text, `${line.who}: ${line.text.slice(0, 60)}`);
-      const found = await findVoice(session, request, input.voices[line.who]!);
+      const text = spokenText(line.text);
+      const request = ask(text, `${speakerOf(line)}: ${text.slice(0, 60)}`);
+      if (film.pace) request.params = { speed: speedOf(film.pace) };
+      const found = await findVoice(session, request, input.voices[speakerOf(line)]!);
       if ("list" in found) return { text: found.list };
       Object.assign(request, found);
       usd += (await generate.estimate(request, ownerId)).usd;
@@ -394,10 +402,9 @@ function nameFiles(session: EditSession, film: FilmInput): string[] {
       return undefined;
     }
   };
+  for (const line of linesOf(film))
+    if (line.voice) line.voice = idOf(`the voice of "${line.text.slice(0, 30)}"`, line.voice);
   for (const shot of film.shots) {
-    for (const line of shot.says ?? []) {
-      if (line.voice) line.voice = idOf(`shot ${shot.id}, voice`, line.voice);
-    }
     shot.sounds = shot.sounds?.flatMap((noise) => {
       if (isReadySound(noise.sound)) return [noise];
       const sound = idOf(`shot ${shot.id}, sound "${noise.sound}" is not in the kit`, noise.sound);
@@ -424,21 +431,36 @@ async function soundsOf(session: EditSession, film: FilmInput, signal: AbortSign
   return files;
 }
 
+/** Everything that is said: the narration, and what people say in their shots. */
+const linesOf = ({ narration = [], shots }: FilmInput) => [
+  ...narration,
+  ...shots.flatMap((shot) => shot.says ?? []),
+];
+const speakerOf = ({ who = "narrator" }: { who?: string }) => who;
+/** What a voice service is asked for. A usual voice says about 175 words a minute. */
+const speedOf = (pace: number) => Math.round(Math.min(1.2, Math.max(0.8, pace / 175)) * 100) / 100;
+
 const voiceIds = (film: FilmInput) => [
-  ...new Set(film.shots.flatMap((s) => (s.says ?? []).flatMap((line) => line.voice ?? []))),
+  ...new Set(linesOf(film).flatMap((line) => line.voice ?? [])),
 ];
 
 async function voicesOf(session: EditSession, film: FilmInput): Promise<Heard> {
   const ids = voiceIds(film);
   const ready = session.library.filter((a) => ids.includes(a.id) && a.status === "ready");
-  return listen(session, ready, NEVER);
+  const texts = linesOf(film).flatMap((l) => (l.voice ? [[l.voice, l.text] as const] : []));
+  return listen(session, ready, NEVER, Object.fromEntries(texts));
 }
 
-async function listen(session: EditSession, files: Asset[], signal: AbortSignal): Promise<Heard> {
+async function listen(
+  session: EditSession,
+  files: Asset[],
+  signal: AbortSignal,
+  texts?: Record<string, string>,
+): Promise<Heard> {
   if (!files.length) return { voices: {}, loudness: {} };
   const work = await newWork(session.services, "voices", session.options);
   try {
-    return await listenTo(session.services, files, work, signal);
+    return await listenTo(session.services, files, work, signal, texts);
   } finally {
     await rm(work, { recursive: true, force: true });
   }
@@ -468,8 +490,7 @@ async function voicesReady(session: EditSession, { name, film }: Scene, signal: 
   return true;
 }
 function forget(film: FilmInput, ids: string[]) {
-  for (const shot of film.shots)
-    for (const line of shot.says ?? []) if (ids.includes(line.voice ?? "")) delete line.voice;
+  for (const line of linesOf(film)) if (ids.includes(line.voice ?? "")) delete line.voice;
 }
 
 /** What the pictures of a shot depend on, to know whether somebody saw them since the last change. */
@@ -501,8 +522,7 @@ function planText({ plan }: Checked) {
   return `${plan.shots.length} shots, ${plan.seconds.toFixed(1)}s: ${shots}`;
 }
 
-const silentLines = (film: FilmInput) =>
-  film.shots.flatMap((shot) => (shot.says ?? []).filter((line) => !line.voice));
+const silentLines = (film: FilmInput) => linesOf(film).filter((line) => !line.voice);
 
 async function canSpeak({ services, options }: EditSession) {
   const providers = new Set(services.generate.models("voice").map((model) => model.provider));
