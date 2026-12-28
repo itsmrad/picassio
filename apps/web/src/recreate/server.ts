@@ -1,5 +1,5 @@
 import type { Recipe, RecipeChange } from "@picassio/server/recipe";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, read } from "../lib/api.ts";
 import {
   type Analysis,
@@ -114,37 +114,40 @@ export const pictureOf = (styleId: string, exampleId: string, shotId: string) =>
 
 interface Wanted {
   mine: Mine;
-  first: First;
+  /** Makes the shots that move in the video move in the new one too, which costs more. */
+  clips: boolean;
 }
-export interface Price {
-  lowUsd: number;
-  highUsd: number;
-  minutes: number;
-}
-// shortcut: written by hand until the route is in main, then `api` types it.
-const post = <T>(styleId: string, exampleId: string, path: string, json: unknown): Promise<T> =>
-  read<T>(
-    fetch(`/api/styles/${styleId}/examples/${exampleId}/${path}`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(json),
-    }),
-  );
-export const usePrice = (styleId: string, exampleId: string, wanted: Wanted) =>
-  useQuery({
+/** What the server takes: only what was said, and no picture without a yes. */
+const asked = ({ mine, clips }: Wanted) => {
+  const cast = Object.entries(mine.cast).map(([id, { words, pictures, allowed }]) => [
+    id,
+    { words, pictures: allowed ? pictures : [] },
+  ]);
+  return { clips, mine: { ...mine, cast: Object.fromEntries(cast) } };
+};
+
+/** What making it costs. A correction that is still being saved can change that. */
+export function usePrice(styleId: string, exampleId: string, wanted: Wanted, ready: boolean) {
+  const saving = useIsMutating({ mutationKey: ["correct", exampleId] }) > 0;
+  const price = useQuery({
     queryKey: ["recreate-price", exampleId, wanted],
-    queryFn: () => post<Price>(styleId, exampleId, "make/estimate", wanted),
+    enabled: ready && !saving,
+    staleTime: 0,
+    queryFn: () =>
+      read(example.make.estimate.$post({ param: { id: styleId, exampleId }, json: asked(wanted) })),
   });
+  return { ...price, current: !saving && !price.isFetching && !price.error };
+}
+
 export const make = (
   styleId: string,
   exampleId: string,
-  { key, ...json }: Wanted & { budgetUsd: number; key: string },
+  { key, first, budgetUsd, ...wanted }: Wanted & { first: First; budgetUsd: number; key: string },
 ) =>
-  read<{ projectId: string; runId: string }>(
-    fetch(`/api/styles/${styleId}/examples/${exampleId}/make`, {
-      method: "POST",
+  read(
+    example.make.$post(
+      { param: { id: styleId, exampleId }, json: { ...asked(wanted), first, budgetUsd } },
       // Pressing twice, or again after a lost answer, starts one video.
-      headers: { "content-type": "application/json", "idempotency-key": key },
-      body: JSON.stringify(json),
-    }),
+      { headers: { "idempotency-key": key } },
+    ),
   );

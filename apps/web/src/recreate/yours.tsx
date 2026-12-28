@@ -74,7 +74,7 @@ export function Yours({ item, onMine }: StepProps) {
                 <ShotPicture
                   alt={`${name} in the video`}
                   src={picture(person.bestShot ?? recipe.shots[0]!.id)}
-                  className="h-32 w-18"
+                  aspect={recipe.aspect}
                 />
                 <div className="flex min-w-0 flex-1 flex-col gap-2">
                   <h3>

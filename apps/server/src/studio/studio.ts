@@ -188,15 +188,22 @@ export class Studio {
     };
   }
 
-  async makeLike(ownerId: string, styleId: string, exampleId: string, asked: MakeLike) {
-    const { projects } = this.deps;
+  async makeLike(
+    ownerId: string,
+    styleId: string,
+    exampleId: string,
+    asked: MakeLike,
+    idempotencyKey?: string,
+  ) {
+    const { projects, runs } = this.deps;
     const request = await this.like(ownerId, styleId, exampleId, asked);
     const whole = (projectId: string) => StudioRequest.parse({ projectId, ...request });
     // Refused here, it leaves no empty project behind.
     await this.checked(ownerId, whole(""));
-    const project = await projects.create(ownerId, UNTITLED);
-    const run = await this.create(ownerId, whole(project.id));
-    return { projectId: project.id, runId: run.id };
+    const before = idempotencyKey && (await runs.startedWith(ownerId, idempotencyKey));
+    const projectId = before ? before.projectId : (await projects.create(ownerId, UNTITLED)).id;
+    const run = await this.create(ownerId, whole(projectId), idempotencyKey);
+    return { projectId, runId: run.id };
   }
 
   async priceLike(ownerId: string, styleId: string, exampleId: string, asked: MakeLike) {

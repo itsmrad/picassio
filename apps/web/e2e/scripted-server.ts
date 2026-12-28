@@ -53,7 +53,11 @@ const services = await createServices(
   }),
 );
 services.styleUse.registerJobs();
-if (!liveKey) scriptModel();
+if (!liveKey) {
+  // First, because it refuses every address that nobody after it answers for.
+  await import("./stand-in-provider.ts");
+  scriptModel();
+}
 scriptListening();
 registerMediaJobs(services);
 services.styles.registerJobs();

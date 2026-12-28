@@ -27,7 +27,8 @@ export function NotSure({ picture, recipe, part, onRight }: Props) {
         <ShotPicture
           alt={`The video at ${clock(atMs)}`}
           src={picture(shotAt(recipe, atMs).id)}
-          className="size-14"
+          aspect={recipe.aspect}
+          className="h-14"
         />
       )}
       <Button onClick={onRight}>It is right</Button>

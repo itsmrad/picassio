@@ -979,6 +979,7 @@ export const NOTES: Record<string, Note> = {
     answer: z.array(
       Style.pick({ id: true, name: true, preset: true, createdAt: true, updatedAt: true }).extend({
         examples: z.int().describe("How many videos it learned from."),
+        recreates: z.boolean().describe("Whether it has a video to make one like."),
       }),
     ),
   },
@@ -1077,6 +1078,7 @@ export const NOTES: Record<string, Note> = {
   },
   "POST /styles/:id/examples/:exampleId/make": {
     title: "Make a video like this one",
+    once: true,
     about:
       "The example needs a recipe. first says what is made before you look and continue the run: every picture, one whole shot, or everything. This costs money, never more than budgetUsd.",
     answer: z.strictObject({ projectId: z.string(), runId: z.string() }),

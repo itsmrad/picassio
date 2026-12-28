@@ -1,5 +1,5 @@
 import { findClip } from "@picassio/core";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, CircleAlert, RotateCcw } from "lucide-react";
 import { useState } from "react";
 import { useMarkClips } from "../chat/mark.ts";
@@ -18,7 +18,17 @@ import { LimitField } from "./brief-form.tsx";
 import { runTitle, type SceneState, sceneState } from "./live.ts";
 import type { Scene } from "./plan.ts";
 import { ScenePicture } from "./scene-picture.tsx";
-import { type Run, redoScene, resume, runKey, stop, type Task } from "./server.ts";
+import {
+  estimate,
+  madeBy,
+  type Request,
+  type Run,
+  redoScene,
+  resume,
+  runKey,
+  stop,
+  type Task,
+} from "./server.ts";
 
 /** A run as it works: what it costs, each scene, and what to do when it stops. */
 export function RunView({ run, onNew }: { run: Run; onNew(): void }) {
@@ -30,9 +40,17 @@ export function RunView({ run, onNew }: { run: Run; onNew(): void }) {
   const done = tasks.filter((t) => t.status === "succeeded").length;
   const working = tasks.filter((t) => t.status === "started");
   const atLimit = run.pausedBy === "run_limit";
+  // Its limit was for the first part alone, so the rest needs the price of everything.
+  const looks = run.pausedBy === "first_part";
+  const whole = useQuery({
+    queryKey: ["run-price", run.id],
+    enabled: looks,
+    queryFn: () => estimate(run.input.request as Request),
+  });
+  const wholeUsd = whole.data && Math.max(budgetUsd, spentUsd + 0.01, whole.data.highUsd);
   // Another limit or an empty account stopped it, so a higher limit here would not help.
-  const asksLimit = status !== "paused" || atLimit;
-  const nextLimit = limit ?? (atLimit ? Math.ceil(budgetUsd * 1.5) : roomyLimit(run));
+  const asksLimit = status !== "paused" || atLimit || (looks && whole.isError);
+  const nextLimit = limit ?? wholeUsd ?? (atLimit ? Math.ceil(budgetUsd * 1.5) : roomyLimit(run));
 
   const act = async (work: () => Promise<unknown>) => {
     setBusy(true);
@@ -47,7 +65,7 @@ export function RunView({ run, onNew }: { run: Run; onNew(): void }) {
     await readAgain(queries, runKey(run.id));
     setBusy(false);
   };
-  const again = () => act(() => resume(run.id, asksLimit ? { budgetUsd: nextLimit } : {}));
+  const again = () => act(() => resume(run.id, asksLimit || looks ? { budgetUsd: nextLimit } : {}));
 
   return (
     <section aria-label="Video in progress" className="flex min-h-0 flex-1 flex-col">
@@ -72,7 +90,10 @@ export function RunView({ run, onNew }: { run: Run; onNew(): void }) {
             <p role="alert" className="flex gap-2">
               <CircleAlert
                 size={16}
-                className={cx("mt-0.5 flex-none", status !== "succeeded" && "text-danger")}
+                className={cx(
+                  "mt-0.5 flex-none",
+                  status !== "succeeded" && !looks && "text-danger",
+                )}
                 aria-hidden
               />
               <span>
@@ -118,8 +139,17 @@ export function RunView({ run, onNew }: { run: Run; onNew(): void }) {
             {status !== "succeeded" && (
               <>
                 {asksLimit && <LimitField value={nextLimit} onChange={setLimit} />}
-                <Button look="primary" busy={busy} onClick={again}>
-                  {status === "failed" ? "Try again" : "Continue"}
+                <Button
+                  look="primary"
+                  busy={busy}
+                  disabled={looks && whole.isPending}
+                  onClick={again}
+                >
+                  {status === "failed"
+                    ? "Try again"
+                    : looks && wholeUsd
+                      ? `Make the rest, up to ${dollars(wholeUsd - spentUsd)}`
+                      : "Continue"}
                 </Button>
               </>
             )}
@@ -182,6 +212,17 @@ const SAYS: Record<SceneState, string> = {
   failed: "It did not work.",
 };
 
+/** The picture of a shot that is not on the timeline yet, to look at before the rest is made. */
+function FramePicture({ runId, frame }: { runId: string; frame: Task }) {
+  const { data } = useQuery({
+    queryKey: ["run-frame", runId, frame.key, frame.finishedAt],
+    queryFn: () => madeBy(runId, frame.key),
+  });
+  return data ? (
+    <img alt="" src={`/api/assets/${data}/files/thumb`} className="size-full object-cover" />
+  ) : null;
+}
+
 interface RowProps {
   run: Run;
   scene: Scene;
@@ -197,6 +238,7 @@ function SceneRow({ run, scene, number, busy, onRetry, onRedo }: RowProps) {
   // The server gives the clips of a scene these names.
   const picture = `${run.id}_${scene.id}_picture`;
   const clip = findClip(doc, picture)?.clip;
+  const frame = run.tasks.find((t) => t.key === `frame:${scene.id}` && t.status === "succeeded");
   const { width, height } = doc.canvas;
   return (
     <li
@@ -216,6 +258,8 @@ function SceneRow({ run, scene, number, busy, onRetry, onRedo }: RowProps) {
           <ScenePicture doc={doc} timeMs={clip.startMs + clip.durationMs * 0.7} />
         ) : state === "working" ? (
           <Spinner />
+        ) : frame ? (
+          <FramePicture runId={run.id} frame={frame} />
         ) : (
           number
         )}

@@ -2,9 +2,11 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { useLocation } from "wouter";
 import { dollars } from "../chat/words.ts";
+import { useKept } from "../lib/kept.ts";
 import { KeyMessage } from "../settings/key-link.tsx";
 import { Button } from "../ui/button.tsx";
 import { cx } from "../ui/cx.ts";
+import { Switch } from "../ui/switch.tsx";
 import type { First } from "./recipe.ts";
 import type { StepProps } from "./recreate-page.tsx";
 import { make, usePrice } from "./server.ts";
@@ -18,46 +20,51 @@ export function MakeIt({ item }: StepProps) {
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
   const attempt = useRef({ of: "", key: "" });
-  const prices = {
-    pictures: usePrice(styleId, videoId, { mine, first: "pictures" }),
-    shot: usePrice(styleId, videoId, { mine, first: "shot" }),
-    all: usePrice(styleId, videoId, { mine, first: "all" }),
-  };
-  const all = prices.all.data;
+  const [clips, setClips] = useState(false);
+  // shortcut: known only on this device, until the server says which project came from a video.
+  const [made, keepMade] = useKept<string>(`picassio.recreate.${videoId}.project`, "");
+  const saysWhat = mine.sameStory || !!mine.about;
+  const price = usePrice(styleId, videoId, { mine, clips }, saysWhat);
+  const costs = price.data;
   const count = recipe.shots.length;
+  const moving = recipe.shots.filter((shot) => shot.moves).length;
   const shots = count === 1 ? "the only shot" : `each of the ${count} shots`;
-  const ways: { value: First; label: string; hint: string; button: string }[] = [
+  const ways: { value: First; label: string; hint: string; button: string; most?: number }[] = [
     {
       value: "pictures",
       label: "The pictures first",
       hint: `One still picture for ${shots}. You see the characters and the look before anything moves.`,
       button: "Make the pictures",
+      most: costs?.pictures,
     },
     {
       value: "shot",
       label: "One shot first",
-      hint: "The first shot, finished: moving, with its voice and sound.",
+      hint: "The first shot, finished, with its voice and sound.",
       button: "Make one shot",
+      most: costs?.shot,
     },
     {
       value: "all",
       label: "The whole video",
-      hint: all ? `Ready in about ${Math.max(1, Math.round(all.minutes))} min.` : "Every shot.",
+      hint: costs ? `Ready in about ${Math.max(1, Math.round(costs.minutes))} min.` : "Every shot.",
       button: "Make the whole video",
+      most: costs?.all[1],
     },
   ];
   const chosen = ways.find((way) => way.value === first)!;
-  const { data: price, error } = prices[first];
+  const { most } = chosen;
 
   const start = async () => {
-    const budgetUsd = price!.highUsd;
-    const of = JSON.stringify([mine, first, budgetUsd]);
+    const wanted = { mine, clips, first, budgetUsd: most! };
+    const of = JSON.stringify(wanted);
     if (attempt.current.of !== of) attempt.current = { of, key: crypto.randomUUID() };
     setBusy(true);
     setRefused(null);
     try {
       const { key } = attempt.current;
-      const { projectId } = await make(styleId, videoId, { mine, first, budgetUsd, key });
+      const { projectId } = await make(styleId, videoId, { ...wanted, key });
+      keepMade(projectId);
       void queries.invalidateQueries({ queryKey: ["projects"] });
       // Opens the editor at the work, not at an empty library.
       go(`/project/${projectId}`, { state: { brief: true } });
@@ -71,17 +78,34 @@ export function MakeIt({ item }: StepProps) {
     <div className="flex max-w-160 flex-col gap-6">
       <div>
         <h2 className="font-semibold text-lg">
-          {all
-            ? `The whole video: ${dollars(all.lowUsd)} to ${dollars(all.highUsd)}`
+          {costs
+            ? `The whole video: ${dollars(costs.all[0])} to ${dollars(costs.all[1])}`
             : "The price of your video"}
         </h2>
         <p className="text-text-2">
           Begin with a small part. What you make now is kept and used in the whole video.
         </p>
       </div>
-      <fieldset className="flex flex-col gap-2">
+      {moving > 0 && (
+        <div>
+          <Switch
+            label={
+              moving === count
+                ? "Make every shot move"
+                : `Make the ${moving} shots move that do in the video`
+            }
+            checked={clips}
+            disabled={busy}
+            onChange={setClips}
+          />
+          <p className="text-sm text-text-2">
+            It costs more. Without it, the camera moves over still pictures.
+          </p>
+        </div>
+      )}
+      <fieldset disabled={busy} className="flex flex-col gap-2">
         <legend className="sr-only">What to make first</legend>
-        {ways.map(({ value, label, hint }) => (
+        {ways.map(({ value, label, hint, most }) => (
           <label
             key={value}
             className={cx(
@@ -103,19 +127,25 @@ export function MakeIt({ item }: StepProps) {
               <span className="block font-medium">{label}</span>
               <span className="block text-text-2">{hint}</span>
             </span>
-            {prices[value].data && (
-              <span className="shrink-0 font-medium">
-                up to {dollars(prices[value].data.highUsd)}
-              </span>
+            {most !== undefined && (
+              <span className="shrink-0 font-medium">up to {dollars(most)}</span>
             )}
           </label>
         ))}
       </fieldset>
       <div className="flex flex-col items-start gap-2">
-        {error && !price && (
+        {!saysWhat && (
           <p role="alert" className="flex flex-wrap items-center gap-2">
-            <KeyMessage>{`No price yet: ${error.message}`}</KeyMessage>
-            <Button size="sm" onClick={() => prices[first].refetch()}>
+            First say what your video is about, or choose the same story.
+            <Button size="sm" onClick={() => go(`/recreate/${styleId}/yours`)}>
+              Go to Yours
+            </Button>
+          </p>
+        )}
+        {price.error && (
+          <p role="alert" className="flex flex-wrap items-center gap-2">
+            <KeyMessage>{`No price yet: ${price.error.message}`}</KeyMessage>
+            <Button size="sm" onClick={() => price.refetch()}>
               Try again
             </Button>
           </p>
@@ -126,14 +156,25 @@ export function MakeIt({ item }: StepProps) {
           </p>
         )}
         {/* The price is always seen before money is spent. */}
-        <Button look="primary" size="lg" busy={busy} disabled={!price} onClick={() => void start()}>
+        <Button
+          look="primary"
+          size="lg"
+          busy={busy}
+          disabled={!saysWhat || !price.current || most === undefined}
+          onClick={() => void start()}
+        >
           {chosen.button}
-          {price && `, up to ${dollars(price.highUsd)}`}
+          {most !== undefined && `, up to ${dollars(most)}`}
         </Button>
         <p className="text-sm text-text-2">
-          {price && `It stops at ${dollars(price.highUsd)} and asks you. `}It opens as a project,
-          where every shot, voice, sound and caption is its own clip.
+          {most !== undefined && first !== "all" && `It stops at ${dollars(most)} and asks you. `}It
+          opens as a project, where every shot, voice, sound and caption is its own clip.
         </p>
+        {made && (
+          <Button onClick={() => go(`/project/${made}`, { state: { brief: true } })}>
+            Open the project you made from this
+          </Button>
+        )}
       </div>
     </div>
   );

@@ -84,6 +84,12 @@ export const redoScene = async (
   budgetUsd: number,
 ) => asRun(await read(one.scenes.$post({ param: { id }, json: { scenes: [scene], budgetUsd } })));
 
+/** The id of the file that a step made, if it made one. */
+export async function madeBy(id: string, key: string): Promise<string | null> {
+  const { output } = await read(one.tasks[":key"].$get({ param: { id, key } }));
+  return (output as { asset?: { id: string } } | null)?.asset?.id ?? null;
+}
+
 export const stop = async (id: string) => asRun(await read(one.cancel.$post({ param: { id } })));
 /**
  * Approves the script, or continues after a stop, a failure, or a limit. To approve, `version` is

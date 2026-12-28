@@ -370,8 +370,14 @@ test("a video that was read is made anew, once its first part was seen", async (
   expect(price.body.shot).toBeLessThanOrEqual(price.body.all[1]);
   expect(price.body.parts.clips).toBe(0);
   expect(orders).toHaveLength(0);
-  const { status, body } = await ana("POST", at, asked);
+  const projects = async () => (await ana("GET", "/api/projects")).body.length;
+  const before = await projects();
+  const once = { "idempotency-key": "one-video" };
+  const { status, body } = await ana("POST", at, asked, once);
   expect(status, JSON.stringify(body)).toBe(201);
+  // The answer got lost and it is asked again: the same video, and no empty project.
+  expect((await ana("POST", at, asked, once)).body).toEqual(body);
+  expect(await projects()).toBe(before + 1);
   const run = await reach(body.runId, "paused");
   expect(run.pausedBy).toBe("first_part");
   expect(run.message).toContain("the rest costs");

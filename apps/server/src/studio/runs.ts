@@ -209,13 +209,19 @@ export class Runs {
       return made;
     });
     if (run) return run;
-    const [existing] = await this.db
-      .select()
-      .from(runs)
-      .where(and(eq(runs.ownerId, row.ownerId), eq(runs.idempotencyKey, row.idempotencyKey!)));
+    const existing = await this.startedWith(row.ownerId, row.idempotencyKey!);
     if (existing!.projectId !== row.projectId)
       throw new AppError(409, "key_used", "This idempotency key belongs to another project's run.");
     return existing!;
+  }
+
+  /** The run that an earlier request with this key made. */
+  async startedWith(ownerId: string, idempotencyKey: string): Promise<Run | undefined> {
+    const [run] = await this.db
+      .select()
+      .from(runs)
+      .where(and(eq(runs.ownerId, ownerId), eq(runs.idempotencyKey, idempotencyKey)));
+    return run;
   }
 
   /** A run is for the person who started it, because it spends their money. */

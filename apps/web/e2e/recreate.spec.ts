@@ -5,12 +5,6 @@ import { makeImage, makeVideo } from "./media.ts";
 import { check } from "./readable.ts";
 
 const LINK = "https://youtube.com/shorts/abcdefghijk";
-const PRICES = {
-  pictures: { lowUsd: 0.2, highUsd: 0.24, minutes: 2 },
-  shot: { lowUsd: 0.5, highUsd: 0.65, minutes: 3 },
-  all: { lowUsd: 2.1, highUsd: 3.4, minutes: 9 },
-};
-
 /** A style with a video that has been read, or could not be. Answers the address of its page. */
 async function read(page: Page, how: { error?: string } = {}) {
   const made = await page.request.post("/api/styles", { data: { name: "Like a video I found" } });
@@ -19,100 +13,119 @@ async function read(page: Page, how: { error?: string } = {}) {
   return `/recreate/${id}`;
 }
 
-/**
- * Fetching a video and making a new one cost money, so their answers are made up. Everything else
- * is the real server.
- */
-async function standIn(page: Page) {
-  const asked: { body: Record<string, unknown>; key?: string }[] = [];
-  await page.route(/\/api\/styles\/\w+\/examples$/, async (route) => {
-    asked.push({ body: route.request().postDataJSON() });
-    const style = route.request().url().split("/").at(-2);
-    await page.request.post(`/test/read/${style}`, { data: {} });
-    await route.fulfill({ status: 202, json: {} });
-  });
-  await page.route(/\/make\/estimate$/, (route) => {
-    const { first } = route.request().postDataJSON() as { first: keyof typeof PRICES };
-    return route.fulfill({ json: PRICES[first] });
-  });
-  await page.route(/\/make$/, async (route) => {
-    const request = route.request();
-    asked.push({ body: request.postDataJSON(), key: request.headers()["idempotency-key"] });
-    // The first answer gets lost.
-    if (asked.filter(({ key }) => key).length === 1) return route.abort();
-    const project = await page.request.post("/api/projects", { data: { name: "Mine" } });
-    await route.fulfill({ json: { projectId: (await project.json()).id, runId: "run_one" } });
-  });
-  return asked;
-}
+/** The made-up service for pictures and clips is used once there is a key for it. */
+const addKey = async (page: Page) => {
+  const data = { key: "only-for-this-test" };
+  const headers = { origin: new URL(page.url()).origin };
+  expect((await page.request.put("/api/providers/fal/key", { headers, data })).ok()).toBe(true);
+};
 
-test("a link becomes a project of one's own, and the price comes first", async ({ page }) => {
+const heading = (page: Page) => page.getByRole("heading", { name: "Characters", exact: true });
+
+test("a video becomes a project of one's own, first a part and then the rest", async ({ page }) => {
+  test.setTimeout(150_000);
   await signUp(page);
-  const asked = await standIn(page);
+  await addKey(page);
   await page.getByRole("link", { name: "Make a video like this one" }).click();
-  await page.getByLabel("Link to a video").fill(LINK);
-  await expect(
-    page.getByRole("button", { name: /^Look at it, usually \$0\.\d\d to \$0\.\d\d$/ }),
-  ).toBeVisible();
-  await check(page);
-  await page.getByRole("button", { name: "Look at it" }).click();
-  await expect(page.getByRole("heading", { name: "Characters", exact: true })).toBeVisible();
-  expect(asked).toEqual([{ body: { url: LINK, recipe: true } }]);
+  await page.getByLabel("Video file").setInputFiles(await makeVideo("liked.mp4", 8));
+  await page.getByRole("button", { name: /^Look at this video/ }).click();
+  await expect(page.getByRole("progressbar", { name: "Looking at the video" })).toBeVisible();
+  await expect(heading(page)).toBeVisible({ timeout: 60_000 });
   await expect(page.getByRole("heading", { level: 1 })).toContainText("Two blocky toy-like");
-  await expect
-    .poll(() =>
-      page
-        .getByRole("listitem", { name: "Shot 1", exact: true })
-        .locator("img")
-        .evaluate((img: HTMLImageElement) => img.naturalWidth),
-    )
-    .toBeGreaterThan(0);
+  await expect(page.getByText("It might be a story or a joke.")).toBeVisible();
+  const picture = page.getByRole("listitem", { name: "Shot 1", exact: true }).locator("img");
+  await picture.scrollIntoViewIfNeeded();
+  const width = () => picture.evaluate((img: HTMLImageElement) => img.naturalWidth);
+  await expect.poll(width).toBeGreaterThan(0);
+  // The whole of a wide picture shows, not a tall part of it.
+  const box = (await picture.boundingBox())!;
+  expect(box.width / box.height).toBeCloseTo(16 / 9, 1);
   await check(page);
 
-  await page.getByRole("button", { name: "Next: make it yours" }).click();
+  await page.getByRole("link", { name: "Make it" }).click();
+  await expect(page.getByRole("alert")).toContainText("First say what your video is about");
+  await page.getByRole("button", { name: "Go to Yours" }).click();
   await page.getByLabel("What is your video about?").fill("Two bakers argue");
   await page.getByLabel("Who plays Boaster").fill("A tall baker");
-  await check(page);
   await page.getByRole("button", { name: "Next: see the price" }).click();
-  await expect(page.getByRole("heading", { name: "$2.10 to $3.40" })).toBeVisible();
+  const whole = page.getByRole("heading", { name: /^The whole video: \$[\d.]+ to \$[\d.]+$/ });
+  const still = await whole.innerText();
+  await page.getByRole("switch", { name: /move/ }).click();
+  await expect(whole).toBeVisible();
+  await expect(whole).not.toHaveText(still);
   await check(page);
 
-  await page.getByRole("radio", { name: "One shot first" }).check();
-  const start = page.getByRole("button", { name: "Make one shot, up to $0.65" });
+  const asked: { body: unknown; key?: string }[] = [];
+  await page.route("**/make", async (route) => {
+    const { postDataJSON, headers } = route.request();
+    asked.push({
+      body: postDataJSON.call(route.request()),
+      key: headers.call(route.request())["idempotency-key"],
+    });
+    const response = await route.fetch();
+    // The first answer gets lost, after the server has begun.
+    await (asked.length === 1 ? route.abort() : route.fulfill({ response }));
+  });
+  const start = page.getByRole("button", { name: /^Make the pictures, up to \$[\d.]+$/ });
   await start.click();
   await expect(page.getByRole("alert")).toBeVisible();
   await start.click();
   await expect(page).toHaveURL(/\/project\/\w+/);
-  await expect(page.getByRole("heading", { name: "A whole video" })).toBeVisible();
-  const [lost, made] = asked.slice(1);
-  expect(lost!.body).toMatchObject({
-    ...{ first: "shot", budgetUsd: 0.65 },
+  expect(asked[1]).toEqual(asked[0]);
+  expect(asked[0]!.body).toMatchObject({
+    ...{ first: "pictures", clips: true },
     mine: { about: "Two bakers argue", cast: { boaster: { words: "A tall baker" } } },
   });
-  // The same key, so that the server makes and charges for only one.
-  expect(made).toEqual(lost);
+  // Asked twice, and still one project and one payment.
+  const projects = await (await page.request.get("/api/projects")).json();
+  expect(projects).toHaveLength(1);
+
+  const work = page.getByRole("region", { name: "Video in progress" });
+  await expect(work.getByRole("heading", { name: "Two bakers" })).toBeVisible();
+  await expect(work.getByRole("status")).toContainText("The first part is ready", {
+    timeout: 60_000,
+  });
+  const rest = work.getByRole("button", { name: /^Make the rest, up to \$[\d.]+$/ });
+  // The pictures to look at are there before anything is on the timeline.
+  const first = work.getByRole("listitem", { name: "Scene 1", exact: true }).locator("img");
+  await expect
+    .poll(() => first.evaluate((img: HTMLImageElement) => img.naturalWidth))
+    .toBeGreaterThan(0);
+  await check(page);
+  await rest.click();
+  // Its limit now holds the rest, so it does not stop at the price of the pictures.
+  await expect(work.getByRole("status")).toContainText("Your video is ready", { timeout: 60_000 });
 
   await page.goto("/recreate");
-  await expect(page.getByRole("link", { name: /^Two blocky toy-like/ })).toBeVisible();
+  await page.getByRole("link", { name: /^Two blocky toy-like/ }).click();
+  await page.getByRole("link", { name: "Make it" }).click();
+  await page.getByRole("button", { name: "Open the project you made from this" }).click();
+  await expect(page).toHaveURL(new RegExp(`/project/${projects[0].id}`));
+});
+
+test("a refused link leaves nothing behind", async ({ page }) => {
+  await signUp(page);
+  await page.goto("/recreate");
+  await page.getByLabel("Link to a video").fill("https://example.com/video");
+  await page.getByRole("button", { name: /^Look at it, usually \$0\.\d\d to \$0\.\d\d$/ }).click();
+  await expect(page.getByRole("alert")).toBeVisible();
+  expect(await (await page.request.get("/api/styles")).json()).toEqual([]);
 });
 
 test("a file says its price before it is sent", async ({ page }) => {
   await signUp(page);
-  const asked = await standIn(page);
   await page.goto("/recreate");
   let sent = false;
   page.on("request", (request) => {
     sent ||= request.method() !== "GET" && request.url().includes("/api/assets");
   });
-  await page.getByLabel("Video file").setInputFiles(await makeVideo("liked.mp4", 2));
-  const look = page.getByRole("button", { name: /^Look at this video, (about|usually) \$0\.\d\d/ });
-  await expect(look).toBeFocused();
+  await page.getByLabel("Video file").setInputFiles(await makeVideo("liked.mp4", 8));
+  await expect(
+    page.getByRole("button", { name: /^Look at this video, (about|usually) \$0\.\d\d/ }),
+  ).toBeFocused();
   await expect(page.getByText("Never more than $0.80.")).toBeVisible();
   await check(page);
   expect(sent).toBe(false);
-  await look.click();
-  await expect(page.getByRole("heading", { name: "Characters", exact: true })).toBeVisible();
-  expect(asked).toEqual([{ body: { assetId: expect.any(String), recipe: true } }]);
 });
 
 test("a guess says why, and correcting it ends the doubt, also after a reload", async ({
@@ -158,15 +171,23 @@ test("own pictures need a yes, and what was typed is there after a reload", asyn
 
 test("the whole path works with the keyboard alone", async ({ page }) => {
   await signUp(page);
-  await standIn(page);
+  await addKey(page);
   const { keyboard } = page;
+  // Reading the video is tested above. Here it has been read at once.
+  await page.route(/\/api\/styles\/\w+\/examples$/, async (route) => {
+    expect(route.request().postDataJSON()).toEqual({ url: LINK, recipe: true });
+    const style = route.request().url().split("/").at(-2);
+    await page.request.post(`/test/read/${style}`, { data: {} });
+    await route.fulfill({ status: 202, json: {} });
+  });
   await tabTo(page, page.getByRole("link", { name: "Make a video like this one" }));
   await keyboard.press("Enter");
   await expect(page.getByLabel("Link to a video")).toBeVisible();
   await tabTo(page, page.getByLabel("Link to a video"));
   await keyboard.type(LINK);
+  await expect(page.getByRole("button", { name: "Look at it" })).toBeEnabled();
   await keyboard.press("Enter");
-  await expect(page.getByRole("heading", { name: "Characters", exact: true })).toBeVisible();
+  await expect(heading(page)).toBeVisible();
   await tabTo(page, page.getByRole("button", { name: "Next: make it yours" }));
   await keyboard.press("Enter");
   // The focus went to the top of the step, so its first field comes next.
@@ -175,17 +196,15 @@ test("the whole path works with the keyboard alone", async ({ page }) => {
   await keyboard.type("Two bakers argue");
   await tabTo(page, page.getByRole("button", { name: "Next: see the price" }));
   await keyboard.press("Enter");
-  await expect(page.getByRole("heading", { name: "$2.10 to $3.40" })).toBeVisible();
   await tabTo(page, page.getByRole("radio", { name: "The pictures first" }));
   await keyboard.press("ArrowDown");
   await expect(page.getByRole("radio", { name: "One shot first" })).toBeChecked();
-  const start = page.getByRole("button", { name: "Make one shot, up to $0.65" });
-  await tabTo(page, start);
-  await keyboard.press("Enter");
-  await expect(page.getByRole("alert")).toBeVisible();
+  const start = page.getByRole("button", { name: /^Make one shot, up to/ });
+  await expect(start).toBeEnabled();
   await tabTo(page, start);
   await keyboard.press("Enter");
   await expect(page).toHaveURL(/\/project\/\w+/);
+  await expect(page.getByRole("region", { name: "Video in progress" })).toBeVisible();
 });
 
 test("a video that could not be read says why and can be tried again", async ({ page }) => {

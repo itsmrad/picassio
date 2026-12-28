@@ -80,7 +80,11 @@ export function Understood({ item, onCorrect }: StepProps) {
                   cast.map((c) => (c === person ? { ...c, ...what } : c)),
                 );
               return (
-                <Pictured key={person.id} picture={person.bestShot && picture(person.bestShot)}>
+                <Pictured
+                  aspect={recipe.aspect}
+                  key={person.id}
+                  picture={person.bestShot && picture(person.bestShot)}
+                >
                   <h3 className="px-2 font-medium">{name}</h3>
                   <SavedText
                     long
@@ -118,7 +122,11 @@ export function Understood({ item, onCorrect }: StepProps) {
         <Part title="Places" doubt={doubt("places")}>
           <ul className="grid gap-x-8 gap-y-5 lg:grid-cols-2">
             {places.map((place) => (
-              <Pictured key={place.id} picture={place.bestShot && picture(place.bestShot)}>
+              <Pictured
+                aspect={recipe.aspect}
+                key={place.id}
+                picture={place.bestShot && picture(place.bestShot)}
+              >
                 <h3 className="px-2 font-medium">{nameOf(place.id)}</h3>
                 <SavedText
                   long
@@ -242,7 +250,12 @@ export function Understood({ item, onCorrect }: StepProps) {
                 shots.map((s) => (s === shot ? { ...s, ...what } : s)),
               );
             return (
-              <Pictured key={shot.id} label={`Shot ${i + 1}`} picture={picture(shot.id)}>
+              <Pictured
+                aspect={recipe.aspect}
+                key={shot.id}
+                label={`Shot ${i + 1}`}
+                picture={picture(shot.id)}
+              >
                 <p className="px-2 text-sm text-text-2">
                   <span className="font-medium text-text-1">{i + 1}</span>, {clock(shot.startMs)} to{" "}
                   {clock(shot.endMs)}
@@ -312,10 +325,15 @@ const Line = ({ name, children }: { name: string; children: ReactNode }) => (
   </div>
 );
 
-function Pictured(props: { picture?: string; label?: string; children: ReactNode }) {
+function Pictured(props: {
+  aspect: string;
+  picture?: string;
+  label?: string;
+  children: ReactNode;
+}) {
   return (
     <li aria-label={props.label} className="flex gap-3">
-      <ShotPicture src={props.picture} className="h-32 w-18" />
+      <ShotPicture src={props.picture} aspect={props.aspect} />
       <div className="flex min-w-0 flex-1 flex-col gap-1">{props.children}</div>
     </li>
   );
