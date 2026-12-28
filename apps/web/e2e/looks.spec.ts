@@ -36,6 +36,12 @@ for (const theme of ["dark", "light"]) {
       await page.goto("/");
       await expect(page.getByLabel("Email")).toBeVisible();
       await check(page);
+      for (const path of ["/forgot-password", "/new-password?token=any", "/confirm-email"]) {
+        await page.goto(path);
+        await expect(page.locator("input")).toBeVisible();
+        await check(page);
+      }
+      await page.goto("/");
       await signUp(page);
       await check(page);
       await newProject(page);
@@ -62,6 +68,73 @@ for (const theme of ["dark", "light"]) {
 }
 
 for (const theme of ["dark", "light"]) {
+  editorTest(`history and export are readable in ${theme}`, async ({ project }) => {
+    editorTest.setTimeout(90_000);
+    const { page, open } = project;
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.addInitScript((name) => localStorage.setItem("picassio.theme", name), theme);
+    await open([
+      {
+        type: "clip.add",
+        trackId: "trk_overlay",
+        clip: { id: "title", type: "text", text: "Title", startMs: 0, durationMs: 1000 },
+      },
+    ]);
+    await page.getByRole("button", { name: "History" }).click();
+    const history = page.getByRole("dialog", { name: "History" });
+    await expect(history.getByRole("listitem").first()).toBeVisible();
+    await check(page);
+    await history.getByRole("tab", { name: "Versions" }).click();
+    await history.getByLabel("Version name").fill("First");
+    await page.keyboard.press("Enter");
+    await expect(history.getByRole("button", { name: "Restore First" })).toBeVisible();
+    await check(page);
+    await page.keyboard.press("Escape");
+
+    await page.getByRole("button", { name: "Export", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Export" });
+    await dialog.getByRole("radio", { name: "Only a part" }).click();
+    await check(page);
+    await dialog.getByRole("button", { name: "Export", exact: true }).click();
+    await expect(dialog.getByRole("button", { name: /^Download MP4/ })).toBeVisible({
+      timeout: 60_000,
+    });
+    await check(page);
+  });
+
+  test(`settings with something in them are readable in ${theme}`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.addInitScript((name) => localStorage.setItem("picassio.theme", name), theme);
+    await signUp(page);
+    const button = (name: string) => page.getByRole("button", { name });
+    await page.goto("/settings/api-keys");
+    await button("Create a key").click();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("alert")).toBeVisible();
+    await check(page);
+    await page.getByLabel("Name").fill("Script");
+    await page.keyboard.press("Enter");
+    await expect(button("Done")).toBeVisible();
+    await check(page);
+    await button("Done").click();
+    await expect(button("Revoke Script")).toBeVisible();
+    await check(page);
+
+    await page.goto("/settings/connect");
+    await button("Connect Codex").click();
+    await expect(button("Done")).toBeVisible();
+    await check(page);
+
+    await page.goto("/settings/webhooks");
+    await button("Add a webhook").click();
+    await page.getByLabel("Address").fill("http://localhost:9/news");
+    await page.keyboard.press("Enter");
+    await button("Done").click();
+    await button("Send a test").click();
+    await expect(page.getByRole("list", { name: "Last messages" })).toBeVisible();
+    await check(page);
+  });
+
   editorTest(`a full editor is readable in ${theme}`, async ({ project }) => {
     const { page, assets, open } = project;
     const video = { type: "video", assetId: assets.counter.id, durationMs: 4000 } as const;
