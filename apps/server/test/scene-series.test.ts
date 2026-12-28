@@ -92,7 +92,7 @@ test("a scene in an episode is for the people of the project that its series is 
 
   await ok(ana("DELETE", `/api/projects/${projectId}/members/${ed.userId}`));
   expect(await names(ed)).toEqual([]);
-  await db().delete(projects).where(eq(projects.id, projectId));
+  await db().delete(projects).where(eq(projects.id, episodeId));
   expect(await db().$count(scenes, eq(scenes.projectId, episodeId))).toBe(0);
 });
 
