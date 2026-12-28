@@ -56,6 +56,7 @@ const Revision = z.strictObject({
   mine: z
     .boolean()
     .describe("Whether it is an edit of yours. Undo and redo go only through these."),
+  person: nullableText.describe("The name of whoever made it, or whose agent did."),
   createdAt: date,
 });
 const effects = z
@@ -74,7 +75,13 @@ const Commit = z.strictObject({
   ),
   kept: z.int().optional().describe("Undo and redo: fields left alone because they changed later."),
 });
-const Change = Revision.omit({ createdAt: true, groupId: true, undone: true, mine: true }).extend({
+const Change = Revision.omit({
+  createdAt: true,
+  groupId: true,
+  undone: true,
+  mine: true,
+  person: true,
+}).extend({
   clientId: nullableText.describe("What the program that made the edit called itself."),
   effects,
 });
@@ -87,6 +94,7 @@ const Version = z.strictObject({
 });
 const Asset = z.strictObject({
   id: z.string(),
+  ownerId: z.string().describe("Whoever added it. Only they can try again what failed."),
   projectId: nullableText,
   kind: z.enum(["video", "image", "audio"]),
   name: z.string(),

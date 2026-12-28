@@ -299,7 +299,7 @@ test("says so when another window removes the clip someone works on", async () =
   await remove("b", "window:other");
   expect(editor.getState().notice, "nobody was working on that one").toBeNull();
   await remove("a", "window:other");
-  expect(editor.getState().notice?.text).toBe("That clip was removed in another window.");
+  expect(editor.getState().notice?.text).toBe("That clip was just removed.");
   expect(editor.getState().selection).toEqual([]);
   dismiss();
   select(["c"]);
@@ -322,6 +322,7 @@ test("whoever may only view is told so, and nothing is changed or sent", async (
   expect(editor.getState().preview([text("a", 0)])).toBe(false);
   expect(editor.getState().commit("Add title", [text("a", 0)])).toBe(false);
   expect(await editor.getState().undo()).toBe(false);
+  expect(await editor.getState().redo()).toBe(false);
   expect(editor.getState().notice?.text).toContain("You can only view this");
   expect(editor.getState().doc).toBe(before);
   expect(editor.getState().status).toBe("saved");

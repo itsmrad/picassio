@@ -8,13 +8,17 @@ interface Props {
   /** Built when the menu opens, so that it can depend on what was clicked. */
   items(): MenuEntry[];
   onOpenChange?(open: boolean): void;
+  /** Leaves the browser's own menu. */
+  disabled?: boolean;
 }
 
-export function ContextMenu({ children, items, onOpenChange }: Props) {
+export function ContextMenu({ children, items, onOpenChange, disabled }: Props) {
   const { later, onCloseAutoFocus } = useAfterClose();
   return (
     <Radix.Root modal={false} onOpenChange={onOpenChange}>
-      <Radix.Trigger asChild>{children}</Radix.Trigger>
+      <Radix.Trigger asChild disabled={disabled}>
+        {children}
+      </Radix.Trigger>
       <Radix.Portal>
         <Radix.Content
           collisionPadding={8}

@@ -659,6 +659,8 @@ test("undo and redo take back one's own edits, and leave those of others", async
     (await person("GET", `/api/projects/${id}/history`)).body.map((r: { mine: boolean }) => r.mine);
   expect(await mine(ana)).toEqual([false, true]);
   expect(await mine(vic)).toEqual([false, false]);
+  const { body: history } = await vic("GET", `/api/projects/${id}/history`);
+  expect(history.map((r: { person: string }) => r.person)).toEqual(["ed", "ana"]);
   const { projects } = server.services;
   expect(await projects.undoable(id, ana.userId)).toEqual([1]);
   expect(await projects.undoable(id, ed.userId)).toEqual([2]);

@@ -24,10 +24,11 @@ export function shownCommit({ revision, effects, kept }: CommitResult) {
 }
 
 export function shownAsset(asset: typeof assets.$inferSelect) {
-  const { id, projectId, kind, name, status, error, source, mime, sizeBytes, durationMs } = asset;
+  const { id, ownerId, projectId, kind, name, status, error, source, mime, sizeBytes, durationMs } =
+    asset;
   const { width, height, fps, hasAudio, files, transcript, tags, createdAt, generation } = asset;
   return {
-    ...{ id, projectId, kind, name, status, error, source, mime, sizeBytes, durationMs },
+    ...{ id, ownerId, projectId, kind, name, status, error, source, mime, sizeBytes, durationMs },
     ...{ width, height, fps, hasAudio, tags, createdAt },
     files: Object.keys(files) as (keyof typeof files)[],
     hasTranscript: transcript !== null,

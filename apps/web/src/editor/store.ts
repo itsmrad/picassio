@@ -86,10 +86,7 @@ export function createEditor(
       onRemoved(clipIds) {
         // Whoever has a clip selected was working on it.
         const mine = get().selection.filter((id) => clipIds.includes(id)).length;
-        if (mine)
-          get().say(
-            `${mine > 1 ? "Those clips were" : "That clip was"} removed in another window.`,
-          );
+        if (mine) get().say(`${mine > 1 ? "Those clips were" : "That clip was"} just removed.`);
       },
     });
 

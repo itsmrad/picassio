@@ -70,6 +70,8 @@ export default function EditorPage({ projectId }: { projectId: string }) {
         "project.access": (event) => event.id === projectId && void checkAccess(),
       },
       () => void catchUp(),
+      // The computer may have slept while the person was removed.
+      () => void checkAccess(),
     );
     setEditor(opened);
     return () => {

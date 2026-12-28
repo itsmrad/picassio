@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Ellipsis, Plus } from "lucide-react";
 import { useEditorStore } from "../editor/store.ts";
-import { api, read } from "../lib/api.ts";
+import { api, auth, read } from "../lib/api.ts";
 import { KeyMessage } from "../settings/key-link.tsx";
 import { Button } from "../ui/button.tsx";
 import { Menu } from "../ui/menu.tsx";
@@ -65,6 +65,8 @@ function Made({ asset, job, models }: { asset: Asset; job?: Job; models: MediaMo
     }
   };
   const show = (started: unknown) => applyStarted(queries, started as Asset);
+  // Trying again uses the money of whoever made it.
+  const isMine = auth.useSession().data?.user.id === asset.ownerId;
   const again = () =>
     attempt(async () =>
       show(await read(api.generate[":assetId"].retry.$post({ param: { assetId: asset.id } }))),
@@ -173,7 +175,7 @@ function Made({ asset, job, models }: { asset: Asset; job?: Job; models: MediaMo
               <Plus /> Add to timeline
             </Button>
           )}
-          {failed && (
+          {failed && isMine && (
             <Button size="sm" onClick={again}>
               Try again
             </Button>

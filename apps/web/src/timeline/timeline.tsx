@@ -74,8 +74,15 @@ export function Timeline() {
   const width = contentWidth(duration, pxPerMs, viewWidth);
   const drop = useDrop(scroller);
   const { fps } = doc.canvas;
-  useActions(useMemo(() => Object.values(timelineActions(editor)).flat(), [editor]));
-  useActions(useMemo(() => smartActions(editor), [editor]));
+  const isViewer = useEditor((s) => s.role === "viewer");
+  useActions(
+    useMemo(() => {
+      const actions = timelineActions(editor);
+      if (isViewer) return [actions.zoomIn, actions.zoomOut, actions.fit];
+      return Object.values(actions).flat();
+    }, [editor, isViewer]),
+  );
+  useActions(useMemo(() => (isViewer ? [] : smartActions(editor)), [editor, isViewer]));
   useFinder(
     () =>
       doc.markers.map(({ name, atMs }) => ({
@@ -86,7 +93,10 @@ export function Timeline() {
       })),
     doc.markers,
   );
-  useFinder(() => rows.flatMap((track) => Object.values(trackActions(editor, track))), doc.tracks);
+  useFinder(
+    () => (isViewer ? [] : rows.flatMap((track) => Object.values(trackActions(editor, track)))),
+    doc.tracks,
+  );
 
   useSize(scroller, rows.length);
   useZoomAndScroll(scroller);
@@ -140,6 +150,7 @@ export function Timeline() {
     <div className="relative flex h-full min-h-0 flex-col bg-bg-1">
       <Toolbar />
       <ContextMenu
+        disabled={isViewer}
         items={() => clipMenu(editor, clickedTrack.current)}
         onOpenChange={(open) => !open && menuCloses()}
       >
