@@ -295,6 +295,7 @@ export class Acting {
   private facing(id: string, own: Standing, x: number, z: number, t: number): number {
     const { facing = 0 } = own;
     if (typeof facing === "number") return radians(facing);
+    if (Array.isArray(facing)) return Math.atan2(facing[0] - x, facing[1] - z);
     if (facing === "away") return Math.PI;
     if (facing === id) return 0;
     // Two people who face each other: where they stand is enough to know.

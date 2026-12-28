@@ -252,6 +252,21 @@ test("somebody can face, walk to, or look at the thing that they hold", () => {
   }
 });
 
+test("a place on the floor is enough to face it, to see it, and to put a word there", () => {
+  const { plan: film, problems } = plan({
+    shots: [
+      shot({
+        people: { ivy: { at: [1, 1], facing: [3, 1] } },
+        camera: { on: [1, 1], size: "full" },
+        effects: [{ show: "word", text: "HM", to: [1, 1] }],
+      }),
+    ],
+  });
+  expect(problems).toEqual([]);
+  expect(new Acting(film.shots[0]!).stand("ivy", 0).yaw).toBeCloseTo(Math.PI / 2);
+  expect(film.shots[0]!.camera.on).toEqual([1, 1.8, 1]);
+});
+
 test("an arm before a face is a fault, unless they cover it on purpose", () => {
   const faultsOf = (deed: "point" | "cover-face") =>
     checkFilm(
