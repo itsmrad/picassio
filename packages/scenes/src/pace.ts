@@ -197,7 +197,7 @@ function sentencesOf({
   const known = line.words?.length === all ? line.words : undefined;
   const timeOf = (word: number) => known?.[word]?.from ?? from + word * each;
   let said = 0;
-  return (text.match(/[^.!?…]+[.!?…]*["”']?/g) ?? [text]).flatMap((one) => {
+  return (text.match(/[^.!?…।]+[.!?…।]*["”']?/g) ?? [text]).flatMap((one) => {
     const count = countWords(one);
     if (!count) return [];
     const start = timeOf(said);

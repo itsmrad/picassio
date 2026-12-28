@@ -30,7 +30,7 @@ export function kitText(): string {
     [...Map.groupBy(Object.entries(all), ([, one]) => one.about)]
       .map(([is, same]) => `${list(same.map(([name]) => name))}: ${is}`)
       .join("\n");
-  return `A scene has cast, places, and shots. Lengths are in blocks: a grown person is 3 high. x goes right, y up, z towards the viewer. The back wall of a room is at z -3. Times are seconds from the start of the shot.
+  return `A scene has cast (at most 16), places, and shots (at most 12 of the cast in each). Lengths are in blocks: a grown person is 3 high. x goes right, y up, z towards the viewer. The back wall of a room is at z -3. Times are seconds from the start of the shot.
 
 CAST, by a short name such as ivy
 {"kind":"person","size":1.05,"skin":"#8d5a3b","hair":"curls","hairColour":"#2a1d18","outfit":"apron","top":"#2f8f83","trim":"#f2c14e","extras":["glasses"]}
