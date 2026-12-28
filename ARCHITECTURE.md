@@ -220,6 +220,8 @@ A project has one owner. Others join it by an invitation, as an editor or a view
   owner gets 403 `owner_only` for the owner's things. A project in the bin is there only for its owner.
 - Removing a person cancels their jobs and runs in the project and closes their pages. What they added
   goes to the owner. A write holds the member's row, so a request held open cannot outlast the removal.
+- The page hides what a viewer cannot do (`useEditor((s) => s.role)`), and the editor's store refuses
+  their edits before they are sent. The server decides all the same.
 
 ## AI and money
 

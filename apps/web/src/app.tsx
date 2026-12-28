@@ -20,6 +20,9 @@ const EditorPage = lazy(loadEditor);
 const SettingsPage = lazy(async () => ({
   default: (await import("./pages/settings.tsx")).SettingsPage,
 }));
+const JoinPage = lazy(async () => ({
+  default: (await import("./people/join-page.tsx")).JoinPage,
+}));
 const StylesPage = lazy(async () => ({
   default: (await import("./styles-ui/styles-page.tsx")).StylesPage,
 }));
@@ -94,6 +97,7 @@ function SignedIn() {
           {({ section }) => <SettingsPage section={section} />}
         </Route>
         <Route path="/project/:id">{({ id }) => <EditorPage key={id} projectId={id} />}</Route>
+        <Route path="/join" component={JoinPage} />
         <Route path="/styles" component={StylesPage} />
         <Route path="/styles/:id">{({ id }) => <StylePage key={id} id={id} />}</Route>
         <Route>

@@ -33,6 +33,10 @@ export default function EditorPage({ projectId }: { projectId: string }) {
   const [, go] = useLocation();
   const queries = useQueryClient();
   const [editor, setEditor] = useState<Editor | null>(null);
+  /** The person was taken out of the project, or it went to the bin, while it was open. */
+  const [ended, setEnded] = useState(false);
+  const me = auth.useSession().data?.user.id;
+  const [userId] = useState(me ?? "");
   const project = useQuery({
     queryKey: ["project", projectId],
     queryFn: () => read(api.projects[":id"].$get({ param: { id: projectId } })),
@@ -42,17 +46,28 @@ export default function EditorPage({ projectId }: { projectId: string }) {
   });
 
   useEffect(() => {
-    if (!project.data) return;
-    const opened = createEditor(project.data);
+    if (!project.data || ended) return;
+    const { role } = project.data;
+    const opened = createEditor({ ...project.data, userId });
     startDock(!project.data.doc.tracks.some((track) => track.clips.length));
     playback.getState().pause();
     playback.getState().seek(0);
     const { catchUp, setName } = opened.getState();
+    const checkAccess = async () => {
+      try {
+        const now = await read(api.projects[":id"].$get({ param: { id: projectId } }));
+        // Opens it again, with what they may do from now on.
+        if (now.role !== role) queries.setQueryData(["project", projectId], now);
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 404) setEnded(true);
+      }
+    };
     const stop = listen(
       projectId,
       {
         "project.revision": (event) => void catchUp(event.revision as number),
         "project.renamed": (event) => setName(event.name as string),
+        "project.access": (event) => event.id === projectId && void checkAccess(),
       },
       () => void catchUp(),
     );
@@ -65,7 +80,18 @@ export default function EditorPage({ projectId }: { projectId: string }) {
       void refresh();
       void opened.getState().close().then(refresh);
     };
-  }, [project.data, projectId, queries]);
+  }, [project.data, projectId, queries, ended, userId]);
+
+  if (ended) {
+    return (
+      <EmptyState
+        className="h-full bg-bg-1"
+        title="You can't open this project any more"
+        hint="Its owner took you out of it or moved it to the bin. Ask them if you need it."
+        action={<Button onClick={() => go("/")}>All projects</Button>}
+      />
+    );
+  }
 
   if (project.error) {
     const missing = project.error instanceof ApiError && project.error.status === 404;
@@ -73,7 +99,9 @@ export default function EditorPage({ projectId }: { projectId: string }) {
       <EmptyState
         className="h-full bg-bg-1"
         title={missing ? "This project does not exist" : "The project did not open"}
-        hint={missing ? "It may be in the bin." : project.error.message}
+        hint={
+          missing ? "It may be in the bin, or its owner took you out of it." : project.error.message
+        }
         action={
           <>
             {!missing && <Button onClick={() => project.refetch()}>Try again</Button>}
@@ -129,12 +157,13 @@ function Workspace() {
   useRetryAfterSignIn();
   useDroppedFiles();
   const told = useEditor((s) => s.told);
+  const isViewer = useEditor((s) => s.role === "viewer");
   return (
     <div className="flex h-full flex-col gap-px">
       <p aria-live="polite" data-told className="sr-only">
         <span key={told.count}>{told.text}</span>
       </p>
-      {wide ? <WideLayout /> : <NarrowLayout />}
+      {isViewer ? <ViewerLayout /> : wide ? <WideLayout /> : <NarrowLayout />}
     </div>
   );
 }
@@ -311,6 +340,21 @@ const NarrowLayout = () => (
       </Region>
       <Region name="Side panel" className="flex-1 bg-bg-1 sm:min-h-96 sm:shrink-0">
         <Dock chat={<ChatPanel />} onShow={focusDock} />
+      </Region>
+    </main>
+  </>
+);
+
+/** For people who may only look: the picture and the timeline, without what makes or changes things. */
+const ViewerLayout = () => (
+  <>
+    <TopBar />
+    <main className="flex min-h-0 flex-1 flex-col gap-px">
+      <Region name="Preview" className="min-h-0 flex-1 bg-bg-0">
+        <Preview />
+      </Region>
+      <Region name="Timeline" className="h-2/5 shrink-0 bg-bg-1">
+        <Timeline />
       </Region>
     </main>
   </>

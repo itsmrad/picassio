@@ -107,6 +107,7 @@ export function useProjectActions() {
   const restore = (id: string) =>
     act(() => read(api.projects[":id"].restore.$post({ param: { id } })));
   return {
+    refresh: () => queries.invalidateQueries({ queryKey: LIST }),
     restore,
     rename: ({ id, name: old }: ProjectItem, name: string) =>
       act(

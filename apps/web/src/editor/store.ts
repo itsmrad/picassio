@@ -2,10 +2,13 @@ import { applyOps, Op, OpError, type OpInput, type ProjectDoc } from "@picassio/
 import { createContext, useContext } from "react";
 import { createStore, useStore } from "zustand";
 import { ApiError, api, auth, read } from "../lib/api.ts";
+import { type Role, VIEW_ONLY } from "../people/roles.ts";
 import { ProjectSync, type Remote, type SyncStatus } from "./sync.ts";
 
 export interface EditorState {
   projectId: string;
+  /** Whoever only views gets an answer from every edit, and nothing changes. */
+  role: Role;
   name: string;
   /** What to draw: saved edits, edits on their way, and any drag in progress. */
   doc: ProjectDoc;
@@ -50,7 +53,15 @@ const GONE = "This clip or track was just deleted.";
 const isGone = (error: Error) => (error as { code?: string }).code === "not_found";
 
 export function createEditor(
-  project: { id: string; ownerId: string; name: string; doc: ProjectDoc; revision: number },
+  project: {
+    id: string;
+    /** Who is editing. */
+    userId: string;
+    role?: Role;
+    name: string;
+    doc: ProjectDoc;
+    revision: number;
+  },
   remote: Remote = serverRemote(project),
 ) {
   return createStore<EditorState>()((set, get) => {
@@ -82,7 +93,14 @@ export function createEditor(
       },
     });
 
+    const { role = "owner" } = project;
+    const refuseViewer = () => {
+      if (role === "viewer") get().say(VIEW_ONLY);
+      return role === "viewer";
+    };
+
     const step = async (done: string, run: () => Promise<{ kept?: number }>) => {
+      if (refuseViewer()) return false;
       try {
         const { kept } = await run();
         if (kept) get().say("Undone. Parts you changed later were kept.");
@@ -96,6 +114,7 @@ export function createEditor(
 
     return {
       projectId: project.id,
+      role,
       name: project.name,
       doc: project.doc,
       settled: project.doc,
@@ -108,6 +127,7 @@ export function createEditor(
       commit(label, ops) {
         dragging = false;
         skip = false;
+        if (refuseViewer()) return false;
         try {
           sync.commit(get().settled, label, ops);
           get().tell(label);
@@ -121,6 +141,8 @@ export function createEditor(
         }
       },
       preview(ops) {
+        // Said once, by the `commit` at the end of the drag.
+        if (role === "viewer") return false;
         dragging = ops !== null;
         if (!ops) {
           set((s) => ({ doc: s.settled }));
@@ -184,7 +206,7 @@ export function useEditorStore(): Editor {
 export const useEditor = <T>(select: (state: EditorState) => T): T =>
   useStore(useEditorStore(), select);
 
-function serverRemote({ id, ownerId }: { id: string; ownerId: string }): Remote {
+function serverRemote({ id, userId }: { id: string; userId: string }): Remote {
   const project = api.projects[":id"];
   const param = { id };
   return {
@@ -197,8 +219,8 @@ function serverRemote({ id, ownerId }: { id: string; ownerId: string }): Remote 
         // Another tab may have signed in as someone else, who cannot see this project.
         const session = await auth.getSession().catch(() => ({ data: null, error: true }));
         if (session.error) throw new ApiError(0, "offline", error.message);
-        // The owner may have come back since the refusal, so only a second one counts.
-        if (session.data?.user.id === ownerId) return send();
+        // They may have come back since the refusal, so only a second one counts.
+        if (session.data?.user.id === userId) return send();
         auth.$store.notify("$sessionSignal");
         throw new ApiError(401, "signed_out", "Sign in again to save this.");
       }

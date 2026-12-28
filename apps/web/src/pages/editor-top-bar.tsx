@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronLeft, Redo2, Undo2 } from "lucide-react";
+import { ChevronDown, ChevronLeft, Redo2, Undo2, Users } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { usePossibleSteps } from "../editor/history.ts";
@@ -6,6 +6,7 @@ import { useEditor } from "../editor/store.ts";
 import { ExportButton } from "../export/export-button.tsx";
 import { api, read } from "../lib/api.ts";
 import { themeActions, useTheme } from "../lib/theme.ts";
+import { People } from "../people/people.tsx";
 import { settingsActions } from "../settings/names.ts";
 import { findAction } from "../ui/command-menu.tsx";
 import { cx } from "../ui/cx.ts";
@@ -22,10 +23,12 @@ export function TopBar({ view = [] }: { view?: Action[] }) {
   const name = useEditor((s) => s.name);
   const undo = useEditor((s) => s.undo);
   const redo = useEditor((s) => s.redo);
+  const isViewer = useEditor((s) => s.role === "viewer");
   // The menu shows which theme is on.
   useTheme((s) => s.theme);
   const projects = { label: "All projects", group: "Editor", run: () => leave() };
-  const possible = usePossibleSteps();
+  const found = usePossibleSteps();
+  const possible = isViewer ? { undo: false, redo: false } : found;
   const back = {
     label: "Undo",
     group: "Editor",
@@ -41,11 +44,11 @@ export function TopBar({ view = [] }: { view?: Action[] }) {
     blocked: () => !possible.redo && "Nothing to redo",
   };
   const settings = { label: "Settings", group: "Editor", run: () => leave("/settings") };
-  useActions([back, again, projects, settings, ...settingsActions(leave)]);
-  useProjectFinder(
-    leave,
-    useEditor((s) => s.projectId),
-  );
+  const projectId = useEditor((s) => s.projectId);
+  const [showsPeople, setShowsPeople] = useState(false);
+  const people = { label: "People", group: "Editor", run: () => setShowsPeople(true) };
+  useActions([back, again, projects, people, settings, ...settingsActions(leave)]);
+  useProjectFinder(leave, projectId);
 
   return (
     <header className="flex min-h-11 shrink-0 flex-wrap items-center gap-1 bg-bg-1 pr-4 pl-2 max-md:gap-0 max-md:px-0">
@@ -59,6 +62,7 @@ export function TopBar({ view = [] }: { view?: Action[] }) {
       <Menu
         items={[
           menuItem(findAction),
+          menuItem(people),
           ...view.map(menuItem),
           "separator",
           { label: "Theme", items: themeActions.map(menuItem) },
@@ -73,17 +77,34 @@ export function TopBar({ view = [] }: { view?: Action[] }) {
           <ChevronDown aria-hidden className="size-3" />
         </button>
       </Menu>
-      <SaveState />
-      <span aria-hidden className="mx-2 h-4 w-px bg-bg-3 max-md:hidden" />
-      <IconButton {...asButton(back)} off={back.blocked() || undefined}>
-        <Undo2 />
-      </IconButton>
-      <IconButton {...asButton(again)} off={again.blocked() || undefined}>
-        <Redo2 />
-      </IconButton>
-      <History />
+      {isViewer ? (
+        <span className="mr-2 ml-1 text-sm text-text-2">View only</span>
+      ) : (
+        <>
+          <SaveState />
+          <span aria-hidden className="mx-2 h-4 w-px bg-bg-3 max-md:hidden" />
+          <IconButton {...asButton(back)} off={back.blocked() || undefined}>
+            <Undo2 />
+          </IconButton>
+          <IconButton {...asButton(again)} off={again.blocked() || undefined}>
+            <Redo2 />
+          </IconButton>
+          <History />
+        </>
+      )}
       <span className="flex-1 max-md:hidden" />
-      <ExportButton />
+      {/* On a phone it is in the menu beside the name. */}
+      <IconButton {...asButton(people)} className="max-md:hidden">
+        <Users />
+      </IconButton>
+      {showsPeople && (
+        <People
+          project={{ id: projectId, name }}
+          onClose={() => setShowsPeople(false)}
+          onLeft={() => leave()}
+        />
+      )}
+      {!isViewer && <ExportButton />}
     </header>
   );
 }
@@ -120,9 +141,14 @@ function ProjectName() {
   const id = useEditor((s) => s.projectId);
   const name = useEditor((s) => s.name);
   const setName = useEditor((s) => s.setName);
+  const isViewer = useEditor((s) => s.role === "viewer");
   const [typed, setTyped] = useState<string | null>(null);
   const field = useRef<HTMLInputElement>(null);
-  useActions([{ label: "Rename the project", group: "Editor", run: () => field.current?.focus() }]);
+  useActions(
+    isViewer
+      ? []
+      : [{ label: "Rename the project", group: "Editor", run: () => field.current?.focus() }],
+  );
   useEffect(() => {
     document.title = `${name} - Picassio`;
     return () => {
@@ -147,8 +173,9 @@ function ProjectName() {
       ref={field}
       aria-label="Project name"
       maxLength={200}
+      readOnly={isViewer}
       value={typed ?? name}
-      onFocus={(event) => event.target.select()}
+      onFocus={(event) => !isViewer && event.target.select()}
       onChange={(event) => setTyped(event.target.value)}
       onBlur={finish}
       onKeyDown={(event) => {
