@@ -220,6 +220,7 @@ const ROUTES: Record<string, { needs: "read" | "edit" | "own"; body?: unknown }>
     needs: "read",
     body: { projectId: "PROJECT", model: "anthropic/claude-haiku-5-5" },
   },
+  "POST /live/jobs": { needs: "read", body: { projectId: "PROJECT" } },
   "POST /styles/:id/apply": { needs: "edit", body: { projectId: "PROJECT" } },
   "POST /shares": { needs: "own", body: { assetId: "ASSET", title: "Film" } },
   "DELETE /shares/:id": { needs: "own" },
@@ -1132,6 +1133,7 @@ test("an event about a project never names its content to people outside", async
   const rows = await server.services.database.db
     .select()
     .from(eventRows)
-    .where(and(eq(eventRows.ownerId, vic.userId), eq(eventRows.type, "project.access")));
+    .where(and(eq(eventRows.ownerId, vic.userId), eq(eventRows.type, "project.access")))
+    .orderBy(eventRows.id);
   expect(rows.at(-1)!.data).toEqual({ id });
 });
