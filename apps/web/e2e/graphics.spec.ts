@@ -138,7 +138,7 @@ test("a graphic of a newer version is named on its clip and before an export", a
   ).toHaveAccessibleDescription(/can't be shown/);
 
   // Only what is in the export counts.
-  const later = { ...added!, id: newId("clp"), startMs: 20_000 };
+  const later = { ...added!, id: newId("clip"), startMs: 20_000 };
   await project.edit({ type: "clip.add", trackId: "trk_overlay", clip: later });
   await dialog.getByText("Only a part").click();
   await dialog.getByRole("spinbutton", { name: "From" }).fill("15");
