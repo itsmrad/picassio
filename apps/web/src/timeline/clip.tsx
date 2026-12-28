@@ -1,4 +1,5 @@
 import { type AssetRef, type Clip, isSourced, type Track } from "@picassio/core";
+import { readGraphic } from "@picassio/graphics";
 import { VolumeX } from "lucide-react";
 import { memo } from "react";
 import { Filmstrip, type Span, Still, Waveform } from "./clip-picture.tsx";
@@ -63,7 +64,8 @@ export const ClipView = memo(function ClipView(props: ClipViewProps) {
   span.width = Math.min(width - 1, to - left) - span.left;
   const roomy = width >= COLORLESS_PX;
   const pictured = clip.type === "video" || clip.type === "image";
-  const missing = "assetId" in clip && !asset;
+  const lost = clip.type === "graphic" && !readGraphic(clip.graphic) ? "Can't be shown" : "";
+  const missing = lost || ("assetId" in clip && !asset);
   const sounds = isSourced(clip) && (clip.type === "audio" || !!asset?.hasAudio);
   const off = track.hidden || (sounds && (track.muted || clip.muted) && clip.type === "audio");
   const grabbable = still && !track.locked && width >= HANDLES_MIN_PX;
@@ -71,7 +73,7 @@ export const ClipView = memo(function ClipView(props: ClipViewProps) {
   const soundHeight = track.role === "main" && sounds && !clip.muted ? SOUND_PX : 0;
   const speed = isSourced(clip) && clip.speed !== 1 ? `${clip.speed}x` : "";
   const silent = sounds && clip.muted ? "Muted" : "";
-  const title = [name, speed, silent].filter(Boolean).join(" ");
+  const title = [name, speed, silent, lost].filter(Boolean).join(" ");
 
   return (
     // biome-ignore lint/a11y/useSemanticElements: a grid cell that is positioned by time
@@ -153,6 +155,7 @@ export const ClipView = memo(function ClipView(props: ClipViewProps) {
               {name}
             </span>
             {speed && <span className="opacity-80"> {speed}</span>}
+            {lost && <span className="truncate opacity-80">{lost}</span>}
             {silent && <VolumeX className="size-3 shrink-0" aria-label={silent} />}
           </div>
         </>
