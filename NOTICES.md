@@ -23,3 +23,5 @@ Parts of Picassio made by others, where the licence asks us to say more than the
 - **Rules for system calls** in `deploy/seccomp.json`: those of Docker, from the Moby project, Apache 2.0, with
   three calls added at the end. Source: https://github.com/moby/profiles
 - **Fonts**: their licences are in `packages/render/fonts/licenses/`.
+- **Recorded sounds** of the scenes, in `apps/server/foley/`: CC0 or public domain. Where each is from and who
+  recorded it is in `apps/server/foley/SOURCES.md`.

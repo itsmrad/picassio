@@ -13,6 +13,7 @@ import type { Asset } from "../src/assets/service.ts";
 import { Ffmpeg, type Loudness } from "../src/media/ffmpeg.ts";
 import { finishSound, mixSound, type SourceFile } from "../src/media/mix.ts";
 import { arrange } from "../src/scenes/place.ts";
+import { bedsIn, recordedTakes } from "../src/scenes/recordings.ts";
 import { levels, loudnessOf } from "../src/scenes/voices.ts";
 
 export const PARTS = ["voice", "music", "contacts", "rooms"] as const;
@@ -61,8 +62,8 @@ export async function mixScene(ffmpeg: Ffmpeg, input: FilmInput, out: string, sp
     return take(name, path);
   };
   const music = await played("music", playScore(plan));
-  const contacts = await played("contacts", playFoley(plan));
-  const rooms = await played("rooms", playRooms(plan));
+  const contacts = await played("contacts", playFoley(plan, await recordedTakes(ffmpeg)));
+  const rooms = await played("rooms", playRooms(plan, await bedsIn(ffmpeg, plan)));
 
   const draft = new Draft(emptyProject());
   const durationMs = Math.round(plan.seconds * 1000);

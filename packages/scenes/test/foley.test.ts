@@ -1,9 +1,12 @@
 import { expect, test } from "vitest";
 import { Acting } from "../src/act.ts";
+import { bedsOf } from "../src/foley/beds.ts";
 import { contactsOf, stuffOf } from "../src/foley/contacts.ts";
 import { STUFFS, type Stuff } from "../src/foley/make.ts";
-import { airOf, playRooms } from "../src/foley/rooms.ts";
+import { Recorded } from "../src/foley/recorded.ts";
+import { airOf, playRooms, soundsOf } from "../src/foley/rooms.ts";
 import { KINDS, make, type SoundName, soundOfWord } from "../src/foley/sounds.ts";
+import { TAKES } from "../src/foley/takes.ts";
 import { heardIn, playFoley } from "../src/foley/track.ts";
 import { Film, type FilmInput, Prop, planFilm } from "../src/index.ts";
 import { PLACES } from "../src/ready.ts";
@@ -185,4 +188,53 @@ test("a word that is drawn sounds like what it says", () => {
   expect(words.map(soundOfWord)).toEqual([
     ...["clatter", "boom", "splash", "pop", "ding", undefined, undefined],
   ]);
+});
+
+test("no recorded take is heard again before two others, and a large thing sounds lower", () => {
+  const ends = Object.values(TAKES).flatMap((takes) => takes.map(([from, count]) => from + count));
+  // Each take holds its own number, so that one can tell which was played.
+  const wave = new Float32Array(Math.max(...ends) + 2);
+  for (const [n, [from, count]] of TAKES["step wood"]!.entries())
+    wave.fill((n + 1) / 10, from, from + count + 1);
+  const recorded = new Recorded(wave);
+  const told = { stuff: "wood" as Stuff, size: 1, seconds: 0.4 };
+  const random = seeded("walk");
+  const played = Array.from({ length: 40 }, () => recorded.play("step", random, told)![9]!);
+  for (const [i, one] of played.entries())
+    expect(played.slice(Math.max(0, i - 2), i)).not.toContain(one);
+  expect(new Set(played).size).toBe(5);
+  const long = (size: number) => recorded.play("step", () => 0.5, { ...told, size })!.length;
+  expect(long(2)).toBeGreaterThan(long(0.5));
+  // What was not recorded is drawn.
+  expect(recorded.play("swish", random, told)).toBeUndefined();
+});
+
+test("each place has its own recording, and nobody murmurs where nobody is", () => {
+  const shotIn = (from: string, more: ShotInput = {}, crowd?: number) =>
+    planFilm(
+      Film.parse({
+        title: "Test",
+        cast: { ivy: { kind: "person" } },
+        places: { here: { from, crowd, people: { ivy: { at: [0, 2.8] } } } },
+        shots: [{ id: "s", place: "here", seconds: 3, ...more }],
+      }),
+    ).plan.shots[0]!;
+  const beds = (...of: Parameters<typeof shotIn>) => Object.keys(bedsOf(shotIn(...of)));
+  const places = ["square", "street", "bus-stop", "park", "playground", "beach", "classroom"];
+  places.push("bakery", "shop", "kitchen", "bedroom", "office", "hospital", "stage");
+  for (const place of places) expect(beds(place), place).toContain(place);
+  expect(beds("forest-edge")).toEqual(["forest"]);
+  for (const place of ["classroom", "bakery", "shop", "stage", "playground", "square"]) {
+    expect(beds(place, {}, 0), place).not.toContain(place);
+    expect(beds(place, { mood: "scary" }), place).not.toContain(place);
+  }
+  expect(beds("park", { mood: "moonlight" })).toEqual(["night"]);
+  expect(beds("park", { weather: "rain" })).toContain("rain");
+  // What was not recorded, such as a cave, is still drawn.
+  for (const from of Object.keys(PLACES)) {
+    const { drawn, beds } = soundsOf(shotIn(from));
+    expect(Object.keys({ ...drawn, ...beds }).length, from).toBeGreaterThan(0);
+  }
+  // A recording takes the place of what was drawn, and is not laid over it.
+  expect(soundsOf(shotIn("hut", { weather: "rain" })).drawn).toEqual({});
 });
