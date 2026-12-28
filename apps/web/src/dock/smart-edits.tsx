@@ -5,12 +5,13 @@ import { api, read } from "../lib/api.ts";
 import { Button, type ButtonProps } from "../ui/button.tsx";
 import { Progress } from "../ui/progress.tsx";
 import { Select } from "../ui/select.tsx";
+import { useAssets } from "./assets.ts";
 import { Section } from "./fields.tsx";
 import { openTab, useDock } from "./open.ts";
-import { SMART, type SmartName } from "./smart.ts";
+import { hasVoice, SMART, type SmartName } from "./smart.ts";
 import { type Found, speaks } from "./transcript.ts";
 import type { Job } from "./use-generated.ts";
-import { isActive, reframes } from "./use-smart-jobs.ts";
+import { isActive, type ServerEdit, smartJobs } from "./use-smart-jobs.ts";
 import { useTranscripts } from "./use-transcripts.ts";
 
 const SHAPES = [
@@ -39,85 +40,111 @@ type People = (typeof PEOPLE)[number]["value"];
 export function SmartEdits({ found, locked }: { found: Found[]; locked: boolean }) {
   const doc = useEditor((s) => s.doc);
   const projectId = useEditor((s) => s.projectId);
-  const { data: jobs } = useQuery(reframes(projectId));
-  const active = jobs?.find(isActive);
-  const reframe = !!active || SMART.reframe.fits(doc, found);
+  const { data: reframes } = useQuery(smartJobs(projectId, "reframe"));
+  const { data: cleanings } = useQuery(smartJobs(projectId, "cleanVoice"));
+  const reframing = reframes?.find(isActive);
+  const cleaning = cleanings?.find(isActive);
+  const reframe = !!reframing || SMART.reframe.fits(doc, found);
+  const cleanVoice = !!cleaning || SMART.cleanVoice.fits(doc, found);
   const cut = SMART.cut.fits(doc, found);
   const wanted = useDock((s) => s.wanted);
-  const absent = wanted && !{ reframe, cut }[wanted];
+  const absent = wanted && !{ reframe, cleanVoice, cut }[wanted];
   useEffect(() => {
     if (absent) useDock.setState({ wanted: null });
   }, [absent]);
-  if (!reframe && !cut) return null;
+  if (!reframe && !cleanVoice && !cut) return null;
   return (
     <Section title="Smart edits">
       <div className="flex flex-col gap-3">
-        {reframe && <Reframe job={active ?? jobs?.[0]} locked={locked} />}
+        {reframe && <Reframe job={reframing ?? reframes?.[0]} locked={locked} />}
+        {cleanVoice && (
+          <CleanVoice found={found} job={cleaning ?? cleanings?.[0]} locked={locked} />
+        )}
         {cut && <CutPauses found={found} locked={locked} />}
       </div>
     </Section>
   );
 }
 
-function Reframe({ job, locked }: { job?: Job; locked: boolean }) {
+/** Starts and cancels an edit that runs on the server. */
+function useServerEdit(name: ServerEdit) {
   const editor = useEditorStore();
   const queries = useQueryClient();
   const projectId = useEditor((s) => s.projectId);
-  const { width, height } = useEditor((s) => s.doc.canvas);
-  const [shape, setShape] = useState<Shape>(width < height ? "16:9" : "9:16");
-  const [people, setPeople] = useState<People>("speaker");
   const [asking, setAsking] = useState(false);
-
   const ask = async (request: () => Promise<Job>) => {
     setAsking(true);
+    let now: Job | undefined;
     try {
-      const now = await request();
-      queries.setQueryData(reframes(projectId).queryKey, (known = []) => {
-        const others = known.filter((j) => j.id !== now.id);
+      const job = await request();
+      now = job;
+      queries.setQueryData(smartJobs(projectId, name).queryKey, (known = []) => {
+        const others = known.filter((j) => j.id !== job.id);
         // An event may have told more already.
-        const newer = known.find((j) => j.id === now.id && j.finishedAt);
-        return [newer ?? now, ...others];
+        const newer = known.find((j) => j.id === job.id && j.finishedAt);
+        return [newer ?? job, ...others];
       });
     } catch (error) {
       editor.getState().say((error as Error).message, "error");
     }
     setAsking(false);
     // A button that waits loses the focus.
-    if (document.activeElement === document.body) useDock.setState({ wanted: "reframe" });
+    if (document.activeElement === document.body) useDock.setState({ wanted: name });
+    return now;
   };
-  const start = () =>
-    ask(() =>
-      read(
-        api.smart[":name"].$post({
-          param: { name: "reframe" },
-          json: { projectId, input: { aspect: shape, people } },
-        }),
-      ),
-    );
+  return {
+    asking,
+    start: (input: Record<string, unknown>) =>
+      ask(() => read(api.smart[":name"].$post({ param: { name }, json: { projectId, input } }))),
+    cancel: (id: string) => ask(() => read(api.jobs[":id"].cancel.$post({ param: { id } }))),
+  };
+}
 
-  if (job && isActive(job)) {
-    const cancel = () => ask(() => read(api.jobs[":id"].cancel.$post({ param: { id: job.id } })));
-    return (
-      <Edit
-        name="reframe"
-        line={`${job.message ?? "Waiting to start"}. You can go on editing.`}
-        action={
-          <EditButton name="reframe" aria-label="Cancel Reframe" busy={asking} onClick={cancel}>
-            Cancel
-          </EditButton>
-        }
-      >
-        <Progress value={job.progress} label="Reframe" />
-      </Edit>
-    );
-  }
+function Working({ name, job }: { name: ServerEdit; job: Job }) {
+  const { asking, cancel } = useServerEdit(name);
+  const { title } = SMART[name];
+  const now = job.message
+    ? `${job.message}, ${Math.round(job.progress * 100)}%`
+    : "Waiting to start";
+  return (
+    <Edit
+      name={name}
+      line={`${now}. You can go on editing.`}
+      action={
+        <EditButton
+          name={name}
+          aria-label={`Cancel ${title}`}
+          busy={asking}
+          onClick={() => cancel(job.id)}
+        >
+          Cancel
+        </EditButton>
+      }
+    >
+      <Progress value={job.progress} label={title} />
+    </Edit>
+  );
+}
+
+function Reframe({ job, locked }: { job?: Job; locked: boolean }) {
+  const { asking, start } = useServerEdit("reframe");
+  const { width, height } = useEditor((s) => s.doc.canvas);
+  const [shape, setShape] = useState<Shape>(width < height ? "16:9" : "9:16");
+  const [people, setPeople] = useState<People>("speaker");
+
+  if (job && isActive(job)) return <Working name="reframe" job={job} />;
   return (
     <Edit
       name="reframe"
       line="Changes the shape of the whole video."
       problem={job?.status === "failed" && job.error}
       action={
-        <EditButton name="reframe" disabled={locked} busy={asking} onClick={start}>
+        <EditButton
+          name="reframe"
+          disabled={locked}
+          busy={asking}
+          onClick={() => start({ aspect: shape, people })}
+        >
           Reframe
         </EditButton>
       }
@@ -141,6 +168,51 @@ function Reframe({ job, locked }: { job?: Job; locked: boolean }) {
         />
       </div>
     </Edit>
+  );
+}
+
+function CleanVoice({ found, job, locked }: { found: Found[]; job?: Job; locked: boolean }) {
+  const doc = useEditor((s) => s.doc);
+  const projectId = useEditor((s) => s.projectId);
+  const selected = useEditor((s) => s.selection).join();
+  const { data: files } = useAssets(projectId);
+  const { asking, start } = useServerEdit("cleanVoice");
+  /** What was asked for here, so that a problem is not shown at other clips. */
+  const [asked, setAsked] = useState<{ job?: string; selected: string }>();
+
+  if (job && isActive(job)) return <Working name="cleanVoice" job={job} />;
+  const clips = found.flatMap((f) =>
+    hasVoice(doc, f) && "assetId" in f.clip ? [{ id: f.clip.id, assetId: f.clip.assetId }] : [],
+  );
+  // A cleaned clip plays a copy of its file.
+  const isClean = (clip: { assetId: string }) =>
+    files?.find((file) => file.id === clip.assetId)?.source === "edited";
+  const on = !clips.every(isClean);
+  const failed =
+    job?.status === "failed" && asked?.job === job.id && asked.selected === selected && job.error;
+  return (
+    <Edit
+      name="cleanVoice"
+      line={
+        on
+          ? "Lowers noise and evens out loudness. Removes music too. People who talk at the same time can get quieter."
+          : "The voice is cleaned. Your file has not changed."
+      }
+      problem={failed}
+      action={
+        <EditButton
+          name="cleanVoice"
+          disabled={locked}
+          busy={asking || !files}
+          onClick={async () => {
+            const clipIds = clips.map((clip) => clip.id);
+            setAsked({ job: (await start({ on, clipIds }))?.id, selected });
+          }}
+        >
+          {on ? "Clean" : "Use original"}
+        </EditButton>
+      }
+    />
   );
 }
 
