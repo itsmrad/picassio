@@ -12,7 +12,7 @@ import { openTab, useDock } from "./open.ts";
 import { hasVoice, SMART, type SmartName } from "./smart.ts";
 import { type Found, speaks } from "./transcript.ts";
 import type { Job } from "./use-generated.ts";
-import { isActive, type ServerEdit, smartJobs } from "./use-smart-jobs.ts";
+import { isActive, resultOf, type ServerEdit, smartJobs } from "./use-smart-jobs.ts";
 import { useTranscripts } from "./use-transcripts.ts";
 
 const SHAPES = [
@@ -134,19 +134,22 @@ function Reframe({ job, locked }: { job?: Job; locked: boolean }) {
   const { width, height } = useEditor((s) => s.doc.canvas);
   const [shape, setShape] = useState<Shape>(width < height ? "16:9" : "9:16");
   const [people, setPeople] = useState<People>("speaker");
+  /** The one asked for here. How an older one went is old news. */
+  const [asked, setAsked] = useState<string>();
 
   if (job && isActive(job)) return <Working name="reframe" job={job} />;
+  const note = job?.status === "succeeded" && job.id === asked && resultOf(job).note;
   return (
     <Edit
       name="reframe"
-      line="Changes the shape of the whole video."
+      line={note || "Changes the shape of the whole video."}
       problem={job?.status === "failed" && job.error}
       action={
         <EditButton
           name="reframe"
           disabled={locked}
           busy={asking}
-          onClick={() => start({ aspect: shape, people })}
+          onClick={async () => setAsked((await start({ aspect: shape, people }))?.id)}
         >
           Reframe
         </EditButton>

@@ -45,6 +45,7 @@ test("reframe shows its progress, can be cancelled, and is one step to undo", as
     expect.poll(canvas, { timeout: 60_000 }).toEqual([1080, 1080]),
   ]);
   await expect(reframe.getByRole("combobox", { name: "New shape" })).toBeVisible();
+  await expect(reframe.getByText(/^We found nobody in this clip/)).toBeVisible();
   await page.keyboard.press("ControlOrMeta+z");
   await expect.poll(canvas).toEqual([1920, 1080]);
 
