@@ -101,3 +101,6 @@ export function siteOf(href = "") {
   const url = URL.canParse(href, location.href) ? new URL(href, location.href) : null;
   return url?.host || href;
 }
+
+/** A link of ours, which the assistant is given to pass on. */
+export const isSettings = (href = "") => href.startsWith("/settings/");

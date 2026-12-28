@@ -20,6 +20,7 @@ import {
 import { z } from "zod";
 import { contained } from "../agent/view.ts";
 import { tokenCost } from "../ai/catalog.ts";
+import type { SpendLimit } from "../ai/spending.ts";
 import { type Asset, Assets } from "../assets/service.ts";
 import { AppError } from "../errors.ts";
 import { type Job, PermanentError } from "../jobs/queue.ts";
@@ -224,7 +225,7 @@ export async function findHighlights(
     signal: AbortSignal;
     wishes: Wishes;
     /** Whose budget it counts towards. */
-    run?: { runId?: string; runLimitUsd?: number };
+    run?: SpendLimit;
   },
 ): Promise<Highlight[]> {
   const durationMs = asset.durationMs!;
