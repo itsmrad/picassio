@@ -594,11 +594,10 @@ export class Studio {
   }
 
   private async assemble(ctx: TaskContext): Promise<TaskResult> {
-    const { plan, pieces, drawn, pictures, look, project } = await this.gather(ctx);
+    const { plan, pieces, drawn, pictures, look } = await this.gather(ctx);
     const music = await this.music(ctx, plan.bible.music);
     const { run } = ctx;
-    if (project.name === UNTITLED)
-      await this.deps.projects.rename(run.projectId, run.ownerId, plan.title);
+    await this.deps.projects.rename(run.projectId, run.ownerId, plan.title, UNTITLED);
     const revision = await this.commitOnce(
       ctx,
       () => run.id,

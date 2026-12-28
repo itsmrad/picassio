@@ -183,8 +183,14 @@ test("a graphic goes over the video, its parts appear as they are said, and it c
   expect(await use("graphic_templates", { clip: ref })).toContain('"theme":"riso"');
   await use("graphic", { clip: ref, theme: "signal" });
   expect(graphics()[0]!.graphic).toMatchObject({ theme: "signal", beats: first!.graphic.beats });
+  // One that starts inside its animation starts at its beginning when it is timed again.
+  const patch = { offsetMs: 800 };
+  await session.edit("Cut", [{ type: "clip.update", clipId: first!.id, patch }]);
+  await use("graphic", { clip: ref, theme: "signal" });
+  expect(graphics()[0]!.offsetMs).toBe(800);
   await use("graphic", { clip: ref, content: { ...content, heading: "Rice" } });
   expect(graphics()).toHaveLength(1);
+  expect(graphics()[0]).toMatchObject({ offsetMs: 0, graphic: { beats: first!.graphic.beats } });
   expect(graphics()[0]!.graphic).toMatchObject({ theme: "signal", content: { heading: "Rice" } });
 });
 

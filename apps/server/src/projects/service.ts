@@ -193,9 +193,16 @@ export class Projects {
     return project;
   }
 
-  async rename(projectId: string, ownerId: string, name: string) {
+  /** With `only`, nothing changes when it has another name by now. */
+  async rename(projectId: string, ownerId: string, name: string, only?: string) {
     await this.get(projectId, ownerId);
-    await this.db.update(projects).set({ name }).where(eq(projects.id, projectId));
+    const now = only === undefined ? undefined : eq(projects.name, only);
+    const rows = await this.db
+      .update(projects)
+      .set({ name })
+      .where(and(eq(projects.id, projectId), now))
+      .returning({ id: projects.id });
+    if (!rows.length) return;
     await this.events.publish({ ownerId, projectId, type: "project.renamed", data: { name } });
   }
 

@@ -132,7 +132,7 @@ export const graphic = defineTool({
       draft.do({
         type: "clip.update",
         clipId,
-        patch: { ...clip, ...(retimed && { lengthMs: null }) },
+        patch: { ...clip, ...(retimed && { offsetMs: 0, lengthMs: null }) },
       });
     } else {
       if (insert) draft.splitAt(startMs);
