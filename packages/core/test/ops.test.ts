@@ -124,6 +124,31 @@ describe("range.delete", () => {
     expect(spans(doc, "trk_music")).toEqual([["m", 0, 18_000]]);
   });
 
+  it("keeps a title whole, and as long as before while there is room", () => {
+    const title = (id: string, startMs: number, durationMs: number): OpInput => ({
+      type: "clip.add",
+      trackId: "trk_overlay",
+      clip: { type: "text", id, text: id, startMs, durationMs },
+    });
+    const after = (cut: [number, number], ...titles: OpInput[]) =>
+      spans(
+        run(base(), ...titles, { type: "range.delete", startMs: cut[0], endMs: cut[1] }),
+        "trk_overlay",
+      );
+    const pause: [number, number] = [3000, 5000];
+    expect(after(pause, title("t", 2000, 3500))).toEqual([["t", 2000, 5500]]);
+    // The next title, and the end of the video, are in the way.
+    expect(after(pause, title("t", 2000, 3500), title("u", 6000, 1000))).toEqual([
+      ["t", 2000, 4000],
+      ["u", 4000, 5000],
+    ]);
+    expect(after([18_000, 19_500], title("t", 17_000, 3000))).toEqual([["t", 17_000, 18_500]]);
+    // A long one stays in step with its scene.
+    expect(after(pause, title("t", 1000, 9000))).toEqual([["t", 1000, 8000]]);
+    // Cut at an edge, it belongs partly to what is gone.
+    expect(after(pause, title("t", 4000, 3000))).toEqual([["t", 3000, 5000]]);
+  });
+
   it("leaves locked tracks alone", () => {
     const locked = run(base(), {
       type: "track.update",
