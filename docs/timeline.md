@@ -69,3 +69,11 @@ the later clips move left. Turn it off to leave an empty space.
 
 Each track has buttons to mute, hide, and lock it. Click the track name to rename it, change its
 volume, move it up or down, or delete it.
+
+## One-click edits
+
+Select a clip and open **Inspect**: **Smart edits** lists what fits it, and the clip's right-click menu
+has the same list. **Reframe** turns the **whole video** into a new shape, following the speaker or
+stacking two people; it is offered for videos and pictures on the main track. **Cut pauses and filler
+words** needs a transcript ([Captions](captions-and-text.md)): press **Choose parts**, untick what you
+want to keep, then cut. Both are free, and one undo takes either back.
