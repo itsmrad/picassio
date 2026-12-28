@@ -119,7 +119,7 @@ function SignedIn() {
         </Route>
         <Route path="/project/:id">{({ id }) => <EditorPage key={id} projectId={id} />}</Route>
         <Route path="/styles" component={StylesPage} />
-        <Route path="/styles/:id">{({ id }) => <StylePage key={id} id={id} />}</Route>
+        <Route path="/styles/:id">{({ id }) => <StylePage id={id} />}</Route>
         <Route>
           <Redirect to="/" replace />
         </Route>

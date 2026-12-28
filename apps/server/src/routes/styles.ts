@@ -4,7 +4,7 @@ import { requireScope } from "../access/scope.ts";
 import type { Services } from "../services.ts";
 import { shownExample, shownJob, shownStyle } from "../shown.ts";
 import { FIELD_KEYS, FIELDS } from "../style/fields.ts";
-import { PARTS } from "../style/parts.ts";
+import { PARTS, partsOf } from "../style/parts.ts";
 import { PRESETS } from "../style/presets.ts";
 import type { AppEnv } from "./context.ts";
 import { valid } from "./valid.ts";
@@ -17,13 +17,14 @@ export const FIELD_LIST = FIELD_KEYS.map((key) => {
   return { key, label: FIELDS[key].label, accepts };
 });
 
+const PRESET_LIST = PRESETS.map((p) => ({ ...p, parts: partsOf(p.values, {}) }));
 const PresetId = z.enum(PRESETS.map((p) => p.id));
 
 export const styleRoutes = ({ styles, styleUse }: Services) =>
   new Hono<AppEnv>()
     .get("/", requireScope("read"), async (c) => c.json(await styles.list(c.get("userId"))))
     .get("/fields", requireScope("read"), (c) => c.json(FIELD_LIST))
-    .get("/presets", requireScope("read"), (c) => c.json(PRESETS))
+    .get("/presets", requireScope("read"), (c) => c.json(PRESET_LIST))
     .post(
       "/",
       requireScope("edit"),
