@@ -402,9 +402,8 @@ test("the finished parts of a copy play while the rest is made", async ({ projec
   const { asked, made } = await beforeCopy(project);
   const { id } = assets.counter;
   await page.route(/files\/original/, (route) => route.fulfill({ body: "not a video" }));
-  let percent = 42;
   await page.route(/\/jobs\?type=asset\.ingest/, (route) =>
-    route.fulfill({ json: [{ assetId: id, status: "running", progress: percent / 100 }] }),
+    route.fulfill({ json: [{ assetId: id, status: "running", progress: 0.42 }] }),
   );
   // Only the first four seconds are there at first.
   let isWhole = false;
@@ -431,7 +430,6 @@ test("the finished parts of a copy play while the rest is made", async ({ projec
   await expect(notes(project)).toBeEmpty();
 
   isWhole = true;
-  percent = 90;
   for (let i = 0; i < 12; i++) await page.keyboard.press("Shift+ArrowRight");
   await expect.poll(async () => (await readNumber(page)).number, { timeout: 15_000 }).toBe(150);
   await expect(notes(project)).toBeEmpty();
