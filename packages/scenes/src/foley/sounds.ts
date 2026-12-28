@@ -319,8 +319,8 @@ export const KINDS = {
     ...{ long: ({ seconds }) => clamp(seconds, 0.3, 1.2), db: -18 },
     make(m, { seconds }) {
       const long = clamp(seconds, 0.3, 1.2);
-      m.tone(0, 170, 0.7, 2 / long, 620, long * 0.9);
-      m.tone(0, 342, 0.25, 2 / long, 1240, long * 0.9);
+      m.tone(0, m.near(170), 0.7, 2 / long, 620, long * 0.9);
+      m.tone(0, m.near(342, 0.01), 0.25, 2 / long, 1240, long * 0.9);
     },
   },
   tap: {

@@ -1,5 +1,6 @@
 import { Acting } from "../act.ts";
 import type { PlannedDeed, PlannedShot, PlannedSound } from "../plan.ts";
+import type { Pose } from "../pose.ts";
 import { PROPS } from "../ready.ts";
 import type { GROUNDS, Place, Prop } from "../schema.ts";
 import { clamp, seeded } from "../sums.ts";
@@ -75,24 +76,35 @@ function under(place: Place, x: number, z: number): Stuff {
   return rug ? "cloth" : floorOf(place);
 }
 
+/** How far both arms point inwards when the palms touch, by the shoulders and arms in classic.ts. */
+const MEET = 1.35;
+
 /** How finely the movements are read, in seconds. A tenth of a frame. */
 const FINE = 1 / 240;
 
-/** When each foot lands: the moment at which the drawn legs are farthest apart. */
-export function stepsOf(acting: Acting, id: string, from: number, to: number): number[] {
+/** The moments at which this is at a top of at least `least`. */
+function topsOf(of: (t: number) => number, from: number, to: number, least: number): number[] {
   const found: number[] = [];
+  let [last, now] = [0, of(from)];
+  for (let t = from; t < to; t += FINE) {
+    const next = of(t + FINE);
+    if (now > least && now > last && now >= next && t - (found.at(-1) ?? -1) > 0.08) found.push(t);
+    [last, now] = [now, next];
+  }
+  return found;
+}
+
+/** When each foot lands: the moment at which the drawn legs are farthest apart. */
+function stepsOf(acting: Acting, id: string, from: number, to: number): number[] {
   const apart = (t: number) => {
     const { legL, legR, pace } = acting.pose(id, t);
     return pace > 0.08 ? Math.abs(legL - legR) : 0;
   };
-  let [last, now] = [0, apart(from)];
-  for (let t = from; t < to; t += FINE) {
-    const next = apart(t + FINE);
-    // At the end of the way the other foot is put beside the first.
-    if (now > 0 && !next && found.length && t - found.at(-1)! > 0.12) found.push(t);
-    if (now > 0.25 && now >= last && now > next && t - (found.at(-1) ?? -1) > 0.08) found.push(t);
-    [last, now] = [now, next];
-  }
+  const found = topsOf(apart, from, to, 0.25);
+  // At the end of the way the other foot is put beside the first.
+  const last = found.at(-1);
+  for (let t = last ?? to; t < to; t += FINE)
+    if (!apart(t)) return t - last! > 0.12 ? [...found, t] : found;
   return found;
 }
 
@@ -159,9 +171,7 @@ export function contactsOf(shot: PlannedShot): Contact[] {
     ofFigure(
       deed,
       {
-        size,
-        floor,
-        touched,
+        ...{ acting, size, floor, touched },
         seat: () => {
           const seat = nearest(x, z, 1.4, (p) => /chair|stool|bed|sofa|bench|crate/.test(p.prop));
           return seat ? stuffOf(seat) : floor;
@@ -173,32 +183,43 @@ export function contactsOf(shot: PlannedShot): Contact[] {
   return found.sort((a, b) => a.at - b.at);
 }
 
+interface Body {
+  acting: Acting;
+  size: number;
+  floor: Stuff;
+  /** What the hand is on, and what they sit on. */
+  touched: () => Stuff;
+  seat: () => Stuff;
+}
+
 /** How far into the deed it happens. The numbers are those of the movements in act.ts. */
 function ofFigure(
   deed: PlannedDeed,
-  {
-    size,
-    floor,
-    touched,
-    seat,
-  }: { size: number; floor: Stuff; touched: () => Stuff; seat: () => Stuff },
+  { acting, size, floor, touched, seat }: Body,
   add: (...touches: Touch[]) => void,
 ) {
   const long = deed.for;
   // A deed that knows its own moment of contact says so.
   const told = (deed as { contact?: number }).contact;
   const moment = told ?? 0;
+  const arms = (of: (pose: Pose) => number, least: number) =>
+    topsOf((t) => of(acting.pose(deed.who, t)), deed.at, deed.at + long, least).map(
+      (t) => t - deed.at,
+    );
   switch (deed.do as string) {
-    case "knock":
-      // The fist is farthest at each top of sin(14 t).
+    case "knock": {
+      const fist = arms(({ armR }) => armR[2], 0.95);
+      // Whoever speaks while they knock moves their hands to the words.
+      const times = fist.length ? fist : beats(Math.PI / 28, Math.PI / 7, long);
+      add(...times.map((at): Touch => ({ at, sound: "knock", stuff: touched() })));
+      break;
+    }
+    case "clap":
       add(
-        ...beats(Math.PI / 28, Math.PI / 7, long).map(
-          (at): Touch => ({ at, sound: "knock", stuff: touched() }),
+        ...arms(({ armL, armR }) => Math.min(MEET, armL[0] - armR[0]), MEET - 0.01).map(
+          (at): Touch => ({ at, sound: "clap" }),
         ),
       );
-      break;
-    case "clap":
-      add(...beats(Math.PI / 32, Math.PI / 8, long).map((at): Touch => ({ at, sound: "clap" })));
       break;
     case "dance":
       add(
