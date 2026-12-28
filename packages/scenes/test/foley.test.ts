@@ -7,7 +7,7 @@ import { KINDS, make, type SoundName, soundOfWord } from "../src/foley/sounds.ts
 import { heardIn, playFoley } from "../src/foley/track.ts";
 import { Film, type FilmInput, Prop, planFilm } from "../src/index.ts";
 import { PLACES } from "../src/ready.ts";
-import { RATE, type Sound } from "../src/score.ts";
+import { Desk, RATE, type Sound } from "../src/score.ts";
 import { seeded } from "../src/sums.ts";
 
 /** Within one frame, nobody notices that a sound and a picture are apart. */
@@ -71,6 +71,27 @@ test("a step is heard when the drawn foot lands, on the ground that is there", (
   const across = [{ who: "ivy", do: "walk" as const, to: [0.9, 0.9] as [number, number] }];
   expect(new Set(heard(across).all.map((c) => c.stuff))).toEqual(new Set(["wood", "cloth"]));
   expect(heard([{ who: "rex", do: "walk", to: "ivy" }]).all[0]?.sound).toBe("paws");
+});
+
+test("nothing is heard after the picture that makes it", () => {
+  const { shots, sound, seconds } = film([
+    { seconds: 1, does: [{ who: "door", do: "open", at: 0.1, for: 5 }] },
+    { seconds: 1, does: [{ who: "bed", do: "shake", at: 0.4, for: 180 }] },
+    { seconds: 1, does: [{ who: "ivy", do: "clap", at: 0.4, for: 180 }] },
+  ]);
+  const all = heardIn({ shots, sound });
+  expect(all.map((h) => h.sound)).toEqual(expect.arrayContaining(["creak", "shake", "clap"]));
+  for (const { at, seconds: long, why } of all) {
+    const shot = shots.findLast((one) => one.from / 24 <= at + 1e-6)!;
+    expect(at + long, why).toBeLessThanOrEqual((shot.from + shot.frames) / 24 + 1e-6);
+  }
+  expect(played(playFoley({ shots, sound, seconds }))![0]).toHaveLength(3 * RATE);
+});
+
+test("the server can do something else while a long sound is put together", () => {
+  const steps = [...new Desk(1).finish(() => 1)];
+  // Each is one pass over the sound: six echoes and four that blur them, left and right.
+  expect(steps.length).toBeGreaterThanOrEqual(20);
 });
 
 test("knocks, falls, and jumps are heard at the moment of the movement that makes them", () => {

@@ -279,5 +279,5 @@ export function* playRooms(
     }
     yield;
   }
-  return desk.finish((at) => Math.min(1, at / 0.03, (plan.seconds - at) / 0.4));
+  return yield* desk.finish((at) => Math.min(1, at / 0.03, (plan.seconds - at) / 0.4));
 }
