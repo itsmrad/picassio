@@ -931,7 +931,7 @@ const updateTask = (
 });
 
 /** A lower third needs footage behind it, and the others need photos. */
-const NEED_FILES = ["lowerThird", "photo", "album", "callouts", "beforeAfter"];
+const NEED_FILES = ["lowerThird", "photo", "album", "callouts", "beforeAfter", "product"];
 const CHOICE = Object.values(TEMPLATES).filter((t) => !NEED_FILES.includes(t.id));
 const MENU: Menu = {
   templates: `${CHOICE.map((t) => `- ${t.id}: ${t.useFor}`).join("\n")}
