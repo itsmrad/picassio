@@ -5,6 +5,7 @@ import { findSound } from "@picassio/core";
 import { type FilmInput, type FilmPlan, spokenText, WAY_NAMES } from "@picassio/scenes";
 import { MADE } from "@picassio/scenes/foley/sounds";
 import { kitText } from "@picassio/scenes/kit";
+import { mendCamera } from "@picassio/scenes/mend";
 import { toldIn, usualPace, WAYS, wayText } from "@picassio/scenes/ways";
 import { z } from "zod";
 import type { Asset } from "../../assets/service.ts";
@@ -195,13 +196,22 @@ export async function savedText(
     throw new AppError(422, "too_large", "This scene is too large. Use fewer parts and shots.");
   }
   const { ownerId, projectId } = session.options;
-  const saved = await session.services.scenes.save(ownerId, projectId, name, film, startOver);
+  const { scenes } = session.services;
+  let saved = await scenes.save(ownerId, projectId, name, film, startOver);
   const heard = await voicesOf(session, saved.film);
-  const checked = check(saved.film, heard.voices);
+  let checked = check(saved.film, heard.voices);
+  const mended = mend(saved, checked);
+  await scenes.keepSeen(ownerId, projectId, name, mended.seen);
+  if (mended.told.length) {
+    saved = await scenes.save(ownerId, projectId, name, mended.film);
+    checked = check(saved.film, heard.voices);
+  }
   const isRight = !problems.length && !checked.problems.length && !checked.faults.length;
   return [
     problems.length &&
       `These parts were NOT saved. Send them again, corrected:\n${lines(problems)}`,
+    mended.told.length &&
+      `Two repairs did not help these shots, so the server chose another camera. Keep it:\n${lines(mended.told)}`,
     report(checked),
     planText(checked),
     isRight && `Next: ${next(saved, await canSpeak(session))}`,
@@ -339,9 +349,17 @@ export const sceneLook = defineTool({
         now.map(({ id, look }) => [id, looked(kept.seen[id], look, drawn.dark.get(id))]),
       );
       await scenes.keepSeen(ownerId, projectId, name, seen);
+      // Dark at the last look, changed since, and still dark.
+      const lit = brighter(
+        film,
+        now.flatMap(({ id }) => (found.seen[id]?.dark && drawn.dark.has(id) ? [id] : [])),
+      );
+      if (lit.ids.length) await scenes.save(ownerId, projectId, name, lit.film);
       return {
         text: [
           notCounted(kept.problems),
+          lit.ids.length &&
+            `These shots were still too dark, so the server gave them more light: ${lit.ids.join(", ")}. Look at them again.`,
           `Each shot stands under its words, with the frames before, at, and after what happens. In [ ] is what is said during this shot. Captions and sound words are as the viewer sees them: they must hide no face and nothing that the shot is about.\n${contained(now.map(({ id, heard }) => `${id}: ${heardText(heard)}`).join("\n"))}`,
           !isByCode(film) &&
             all.length > chosen.length &&
@@ -649,6 +667,39 @@ async function keepAnswers(
   await session.services.scenes.keepSeen(ownerId, projectId, name, all.seen);
   return all;
 }
+/** After this many tries at the same shot the server repairs what numbers can: the distance and the angle. */
+const TRIES = 2;
+function mend({ film, seen }: Scene, { plan, faults }: Checked) {
+  const now: SeenShots = {};
+  const told: string[] = [];
+  if (!plan) return { film, seen: now, told };
+  const shots = film.shots.map((shot) => {
+    const old = seen[shot.id];
+    const isWrong = faults.some((one) => one.startsWith(`shot ${shot.id}:`));
+    const wrong = isWrong ? (old?.wrong ?? 0) + 1 : 0;
+    if (wrong !== (old?.wrong ?? 0)) now[shot.id] = { ...(old ?? { look: "" }), wrong };
+    const camera = wrong > TRIES ? mendCamera(plan, shot.id) : undefined;
+    if (!camera) return shot;
+    told.push(`${shot.id}: size ${camera.size}, angle ${Math.round(camera.angle)}`);
+    const { from, to, look, lookTo, over, glimpse, ...rest } = shot.camera ?? {};
+    return { ...shot, camera: { ...rest, ...camera } };
+  });
+  return { film: { ...film, shots }, seen: now, told };
+}
+
+/** As much as the schema lets a shot have. */
+const MOST_LIGHT = 2.5;
+function brighter(film: FilmInput, dark: string[]) {
+  const ids: string[] = [];
+  const shots = film.shots.map((shot) => {
+    const light = shot.brightness ?? 1;
+    if (!dark.includes(shot.id) || light >= MOST_LIGHT) return shot;
+    ids.push(shot.id);
+    return { ...shot, brightness: Math.min(MOST_LIGHT, light * 1.5) };
+  });
+  return { film: { ...film, shots }, ids };
+}
+
 const notCounted = (problems: string[]) =>
   problems.length && `These answers in saw do NOT count:\n${lines(problems)}`;
 
