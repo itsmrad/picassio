@@ -2,7 +2,7 @@ import { z } from "zod";
 import { backdrop } from "../art.ts";
 import { alpha, mix } from "../color.ts";
 import { clamp01, EASE, lerp } from "../ease.ts";
-import { circle, coverImage, fillBox, roundRect } from "../shapes.ts";
+import { type Crop, circle, coverImage, cropOf, fillBox, roundRect, spotIn } from "../shapes.ts";
 import type { Box, Picture, Stage } from "../stage.ts";
 import { photoId, readingMs, Spot, template, words } from "../template.ts";
 import { drawLayout, layout, type TextOptions } from "../text.ts";
@@ -19,6 +19,12 @@ const Content = z
         "the thing for sale in the picture: its middle and its size, as parts of the picture",
       ),
     detail: Spot.optional().describe("a spot of it that is worth a close look"),
+    alive: z
+      .enum(["flame", "lighting", "steam", "tap"])
+      .optional()
+      .describe(
+        "what goes on at the detail: a burning flame, a flame that lights up the dark, rising steam, a finger that taps",
+      ),
     views: z
       .array(z.enum(["whole", "product", "detail"]))
       .min(1)
@@ -121,14 +127,124 @@ function filmed(s: Stage, c: Content, box: Box, middle = 0.5) {
   ctx.clip();
   ctx.translate(box.x + box.w / 2, box.y + box.h / 2);
   ctx.rotate((turn * Math.PI) / 180);
-  coverImage(
-    ctx,
-    picture,
-    { x: -w / 2, y: -h / 2, w, h },
-    { zoom, focusX: at.x + side * (p - 0.5) * 0.05, focusY: at.y + (0.5 - middle) * tall },
-  );
+  const whole = { x: -w / 2, y: -h / 2, w, h };
+  const crop = {
+    ...{ zoom, focusX: at.x + side * (p - 0.5) * 0.05 },
+    focusY: at.y + (0.5 - middle) * tall,
+  };
+  coverImage(ctx, picture, whole, crop);
+  if (c.alive && c.detail) goOn(s, c.alive, picture, whole, crop, c.detail);
   ctx.restore();
-  shine(s, box, p);
+  if (!c.alive) shine(s, box, p);
+}
+
+/** What goes on in the picture: a still photo in which something moves. */
+function goOn(
+  s: Stage,
+  what: NonNullable<Content["alive"]>,
+  picture: Picture,
+  box: Box,
+  crop: Crop,
+  spot: { x: number; y: number },
+) {
+  const at = spotIn(picture, box, crop, spot);
+  const { scale } = cropOf(picture, box, crop);
+  if (what === "steam") steam(s, at, Math.min(picture.width, picture.height) * scale);
+  else if (what === "tap") tap(s, at);
+  else flame(s, picture, box, crop, at, scale, what === "lighting");
+}
+
+/** The flame dances and its light breathes. If it is just lit, the dark around it gives way. */
+function flame(
+  s: Stage,
+  picture: Picture,
+  box: Box,
+  crop: Crop,
+  at: { x: number; y: number },
+  scale: number,
+  justLit: boolean,
+) {
+  const { ctx, realMs: ms } = s;
+  const { x: left, y: top } = cropOf(picture, box, crop);
+  const reach = Math.min(picture.width, picture.height) * 0.16 * scale;
+  const step = Math.max(3, reach / 45);
+  const across = (x: number) => left + (x - box.x) / scale;
+  // Each row is pulled to one side and stays in place at both its ends, so nothing tears.
+  for (let y = at.y - reach; y < at.y + reach; y += step) {
+    const part = (y - at.y + reach) / (reach * 2);
+    const sway = Math.sin(ms / 95 + part * 5) * 0.6 + Math.sin(ms / 61 + part * 9) * 0.4;
+    const pull = sway * Math.sin(Math.PI * part) ** 2 * reach * 0.1;
+    const from = top + (y - box.y) / scale;
+    const rows = (step + 1) / scale;
+    if (from < 0 || from + rows > picture.height) continue;
+    const halves = [
+      [at.x - reach, at.x, at.x - reach, at.x + pull],
+      [at.x, at.x + reach, at.x + pull, at.x + reach],
+    ] as const;
+    if (across(at.x - reach) < 0 || across(at.x + reach) > picture.width) continue;
+    for (const [a, b, toA, toB] of halves)
+      ctx.drawImage(
+        picture.source,
+        ...([across(a), from, across(b) - across(a), rows] as const),
+        ...([toA, y, toB - toA, step + 1] as const),
+      );
+  }
+  const flicker = 0.75 + 0.15 * Math.sin(ms / 83) + 0.1 * Math.sin(ms / 37 + 1);
+  const far = Math.hypot(box.w, box.h);
+  const glow = ctx.createRadialGradient(at.x, at.y, 0, at.x, at.y, reach * 3.2);
+  glow.addColorStop(0, alpha("#ffb14a", 0.42 * flicker));
+  glow.addColorStop(1, alpha("#ffb14a", 0));
+  ctx.save();
+  ctx.globalCompositeOperation = "screen";
+  ctx.fillStyle = glow;
+  ctx.fillRect(box.x, box.y, box.w, box.h);
+  ctx.restore();
+  const lit = justLit ? EASE.out(clamp01(ms / 1100)) : 1;
+  if (lit === 1) return;
+  const wide = reach * lerp(1.1, 7, lit);
+  const dark = ctx.createRadialGradient(at.x, at.y, wide * 0.35, at.x, at.y, Math.max(wide, 1));
+  dark.addColorStop(0, "rgba(10,5,0,0)");
+  dark.addColorStop(1, `rgba(10,5,0,${0.9 * (1 - lit)})`);
+  ctx.fillStyle = dark;
+  ctx.fillRect(at.x - far * 2, at.y - far * 2, far * 4, far * 4);
+}
+
+/** Soft puffs that rise, spread, and vanish. */
+function steam(s: Stage, at: { x: number; y: number }, size: number) {
+  const { ctx } = s;
+  const puffs = 9;
+  for (let i = 0; i < puffs; i++) {
+    const age = (s.realMs / 2600 + i / puffs) % 1;
+    const x = at.x + Math.sin(age * 5 + i * 2.1) * size * 0.05 + (i % 3) * size * 0.03;
+    const y = at.y - age * size * 0.5;
+    const r = size * (0.05 + 0.12 * age);
+    const cloud = ctx.createRadialGradient(x, y, 0, x, y, r);
+    cloud.addColorStop(0, `rgba(255,255,255,${0.34 * Math.sin(Math.PI * age)})`);
+    cloud.addColorStop(1, "rgba(255,255,255,0)");
+    ctx.fillStyle = cloud;
+    ctx.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+}
+
+/** A fingertip comes in, presses, and a ring runs out from it, again and again. */
+function tap(s: Stage, at: { x: number; y: number }) {
+  const { ctx, u, colors } = s;
+  const ms = s.realMs % 1500;
+  const down = ms < 350 ? EASE.out(ms / 350) : 1 - EASE.out(clamp01((ms - 520) / 500));
+  const ring = clamp01((ms - 330) / 700);
+  if (ring > 0 && ring < 1) {
+    ctx.strokeStyle = alpha(colors.accent, 1 - ring);
+    ctx.lineWidth = 14 * u * (1 - ring * 0.6);
+    circle(ctx, at.x, at.y, (90 + 210 * EASE.out(ring)) * u);
+    ctx.stroke();
+  }
+  if (down <= 0) return;
+  ctx.fillStyle = `rgba(20,20,24,${0.42 * down})`;
+  circle(ctx, at.x, at.y, lerp(150, 96, down) * u);
+  ctx.fill();
+  ctx.strokeStyle = `rgba(255,255,255,${0.9 * down})`;
+  ctx.lineWidth = 6 * u;
+  ctx.stroke();
 }
 
 /** A soft band of light that passes over once. */
@@ -168,6 +284,7 @@ function stack(
   room: Box,
   align: "left" | "center",
   valign: "middle" | "bottom",
+  onCard = false,
 ) {
   const { u, colors, ctx } = s;
   const gap = 26 * u;
@@ -223,6 +340,28 @@ function stack(
     ...l,
     box: { ...l.box, y: top },
   });
+  if (onCard) {
+    const wide = Math.max(...[title, price, note].map((l) => l?.box.w ?? 0));
+    const pad = 44 * u;
+    ctx.save();
+    ctx.translate(room.x + wide / 2, y + total / 2);
+    ctx.rotate((-2 * Math.PI) / 180);
+    const size = s.arrive(0, 300);
+    ctx.scale(size, size);
+    const card = {
+      ...{ x: -wide / 2 - pad, y: -total / 2 - pad },
+      ...{ w: wide + pad * 2, h: total + pad * 2 },
+    };
+    const radius = Math.min(s.theme.shape.radius, 40) * u;
+    fillBox(
+      ctx,
+      { ...card, x: card.x + 14 * u, y: card.y + 18 * u },
+      alpha("#000000", 0.2),
+      radius,
+    );
+    fillBox(ctx, card, colors.bg, radius);
+    ctx.restore();
+  }
   if (title) {
     drawLayout(s, at(title, y), { at: 0, by: "word", enter: "mask", stagger: 90, length: 420 });
     y += title.box.h + gap;
@@ -289,8 +428,10 @@ function full(s: Stage, c: Content) {
     s.shape === "tall"
       ? { x: safe.x, y: h * 0.4, w: w * 0.822 - safe.x, h: h * 0.28 }
       : { ...safe, y: safe.y + safe.h * 0.55, h: safe.h * 0.45 };
-  shade(s, room);
-  stack(s, c, room, "left", "bottom");
+  // The small words of a screen would show through a shade.
+  const isScreen = c.alive === "tap";
+  if (!isScreen) shade(s, room);
+  stack(s, c, room, "left", "bottom", isScreen);
 }
 
 /** The ground colour behind words in the middle of a picture, which shows again under them. */
@@ -306,7 +447,7 @@ function shade(s: Stage, room: Box) {
     [foot, 0.8],
     [Math.min(1, foot + 0.14), 0.5],
   ] as const;
-  for (const [at, solid] of stops) band.addColorStop(at, alpha(colors.bg, solid));
+  for (const [at, part] of stops) band.addColorStop(at, alpha(colors.bg, part));
   ctx.fillStyle = band;
   ctx.fillRect(0, 0, w, h);
 }
@@ -381,8 +522,10 @@ function phone(s: Stage, c: Content) {
   const screen = { x: body.x + rim, y: body.y + rim, w: body.w - rim * 2, h: body.h - rim * 2 };
   roundRect(ctx, screen, corner - rim);
   ctx.clip();
-  if (picture) coverImage(ctx, picture, screen);
-  else fillBox(ctx, screen, s.colors.surface);
+  if (picture) {
+    coverImage(ctx, picture, screen);
+    if (c.alive && c.detail) goOn(s, c.alive, picture, screen, {}, c.detail);
+  } else fillBox(ctx, screen, s.colors.surface);
   ctx.restore();
   if (!worded) return;
   const room = tall ? { ...safe, h: area.y - safe.y - 10 * u } : { ...safe, w: w * 0.48 - safe.x };

@@ -63,15 +63,23 @@ export const productAd = defineTool({
               "Box around the one product to show: its middle (x, y) and size (w, h), as parts of the whole picture. 0,0 is top left",
             ),
           detail: Spot.optional().describe(
-            "A spot worth a close look: a flame, a label, a seam, a button on a screen",
+            "A spot worth a close look: the tip of a flame, the rim of a hot cup, a label, a button on a screen. Be exact",
           ),
+          alive: z
+            .enum(["flame", "steam", "tap"])
+            .optional()
+            .describe(
+              "What would move at the detail in real life, and is then made to move: a burning flame, steam from something hot, a finger on a button. Leave out if nothing would",
+            ),
         }),
       )
       .min(1)
       .max(6)
-      .describe("The most tempting one first: it opens and closes the ad"),
+      .describe(
+        "First the one in which something goes on: lit, poured, worn, held, or the trouble it ends. It opens and closes the ad, filling the frame",
+      ),
     hook: Text(40).describe(
-      "On the first picture. Speaks to the buyer about their life or wish, never the product's name. 3 to 6 words. *Stars* colour the word that matters",
+      "Stands on the first picture and says what the picture does not. Speaks to the buyer about their life or wish, never the product's name. 3 to 6 words. *Stars* colour the word that matters",
     ),
     promise: Text(40).describe("The one thing they get. 2 to 6 words"),
     points: z
@@ -151,10 +159,10 @@ export const productAd = defineTool({
       throw new AppError(422, "no_picture", `${quoted(bad.name)} is ${why}.`);
     }
     const pictures = input.pictures.map(
-      ({ product, detail }, i): AdPicture => ({
+      ({ product, detail, alive }, i): AdPicture => ({
         ...{ id: files[i]!.id, width: files[i]!.width!, height: files[i]!.height! },
         product: { ...product, w: Math.max(0.02, product.w), h: Math.max(0.02, product.h) },
-        ...(detail && { detail }),
+        ...(detail && { detail, ...(alive && { alive }) }),
         isScreen: files[i]!.height! / files[i]!.width! >= SCREEN,
       }),
     );
@@ -216,7 +224,7 @@ export const productAd = defineTool({
         `Made an ad of ${sec(lengthMs)}s with ${quoted(music.name)}, cut on its beat: ${lines.join(", ")}. ${change}${guess}`,
         left.length > 0 && `No time was left for: ${left.map((t) => quoted(t)).join(", ")}.`,
         seen.length
-          ? "This is how it looks. Is each product whole, large, and free of words? If a box was wrong, call again with a better one."
+          ? "This is how it looks. Is each product whole, large, and free of words, and does what moves sit on its spot? If a box or spot was wrong, call again with a better one."
           : "Look at the shots with look before you say it is ready.",
       ]
         .filter(Boolean)
@@ -378,8 +386,10 @@ async function addSounds(
 
 /** The shots with words, as they look once everything has landed. */
 async function stills(session: EditSession, shots: AdShot[], signal: AbortSignal) {
-  const shown = shots.filter((s) => s.part !== "run").slice(-6);
-  const times = shown.map((s) => Math.round(s.startMs + s.durationMs * 0.85));
+  const worded = shots.filter((s) => s.part !== "run").slice(-5);
+  // The opening comes twice: a viewer stays or leaves in its first moment.
+  const shown = [shots[0]!, ...worded];
+  const times = [450, ...worded.map((s) => Math.round(s.startMs + s.durationMs * 0.85))];
   const { ownerId, projectId } = session.options;
   const limit = AbortSignal.any([signal, AbortSignal.timeout(LOOK_MS)]);
   try {

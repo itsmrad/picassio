@@ -5,6 +5,8 @@ export interface AdPicture {
   /** The product in it, as parts of the picture: middle and size. */
   product: { x: number; y: number; w: number; h: number };
   detail?: { x: number; y: number };
+  /** What goes on at the detail. */
+  alive?: "flame" | "steam" | "tap";
   isScreen: boolean;
 }
 
@@ -94,20 +96,28 @@ export function planAd(
     const picture = choose[i]!;
     const { variant, ground, views } = lookOf(part, i % 2 === 1, swapped);
     // A second view needs time to be seen, and lands on a beat too.
-    const middle = nearest(beats, startMs + durationMs * 0.45) - startMs;
+    // The first ad picture has little time to win a viewer.
+    const half = durationMs * 0.45;
+    const middle =
+      nearest(beats, startMs + (part === "hook" ? Math.min(half, 1300) : half)) - startMs;
     const two = views.length > 1 && middle > 600 && durationMs - middle > 1000;
     const shown: View[] = two ? views : part === "hook" ? ["product"] : views.slice(0, 1);
     return {
       part,
       startMs,
       durationMs,
-      variant: picture.isScreen ? "phone" : variant,
-      ground,
+      // The first picture fills the frame, and words stand on it: never words on a plain ground.
+      variant: picture.isScreen && part !== "hook" ? "phone" : variant,
+      // On a bright screen the words need a dark ground.
+      ground: picture.isScreen && part === "hook" ? "alt" : ground,
       beats: two ? [0, middle] : [0],
       content: {
         image: picture.id,
         product: picture.product,
         ...(picture.detail && { detail: picture.detail }),
+        ...(picture.alive && {
+          alive: part === "hook" && picture.alive === "flame" ? "lighting" : picture.alive,
+        }),
         views: [...shown],
         closest: closest(picture),
         ...Object.fromEntries(Object.entries(textOf(part, i)).filter(([, value]) => value)),
@@ -124,12 +134,12 @@ function lookOf(part: AdShot["part"], odd: boolean, swapped: boolean): Looks {
   switch (part) {
     case "hook":
       return {
-        ...{ variant: swapped ? "poster" : "full", ground: swapped ? "alt" : "base" },
-        views: ["detail", "product"],
+        ...{ variant: "full", ground: "base" },
+        views: swapped ? ["product", "detail"] : ["detail", "product"],
       };
     case "promise":
       return {
-        ...{ variant: swapped ? "full" : "poster", ground: "base" },
+        ...{ variant: swapped ? "window" : "poster", ground: swapped ? "alt" : "base" },
         views: ["product", "detail"],
       };
     case "point":

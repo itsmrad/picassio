@@ -187,7 +187,7 @@ export interface Crop {
 }
 
 /** The part of a picture that fills a box, in the picture's own pixels. */
-function cropOf(picture: Picture, box: Box, { zoom = 1, focusX = 0.5, focusY = 0.5 }: Crop) {
+export function cropOf(picture: Picture, box: Box, { zoom = 1, focusX = 0.5, focusY = 0.5 }: Crop) {
   const scale = Math.max(box.w / picture.width, box.h / picture.height) * Math.max(1, zoom);
   const w = box.w / scale;
   const h = box.h / scale;

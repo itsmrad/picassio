@@ -75,9 +75,10 @@ test("without a price there is no price, and music without a beat still gives an
   expect(shots.reduce((sum, s) => sum + s.durationMs, 0)).toBe(20_000);
 });
 
-test("a picture of a phone's screen is shown in a phone", () => {
+test("after the opening, a picture of a phone's screen is shown in a phone", () => {
   const { shots } = planAd(words, [picture("s", { isScreen: true }), picture("b")], [], 15_000);
-  for (const { content, variant } of shots) expect(variant === "phone").toBe(content.image === "s");
+  for (const { part, content, variant } of shots)
+    expect(variant === "phone").toBe(content.image === "s" && part !== "hook");
 });
 
 const flat = (...colors: number[][]) =>
@@ -128,6 +129,22 @@ test("the second order of the layouts opens and goes on differently, with the sa
     (swapped) => planAd(words, three, every(500), 20_000, swapped).shots,
   );
   expect(two!.map((s) => s.content.title)).toEqual(one!.map((s) => s.content.title));
-  expect(two![0]!.variant).not.toBe(one![0]!.variant);
+  expect(two![0]!.content.views).not.toEqual(one![0]!.content.views);
   expect(two![1]!.variant).not.toBe(one![1]!.variant);
+});
+
+test("an ad opens on a picture that fills the frame and in which something moves, never on words alone", () => {
+  const phone = picture("s", { width: 1170, height: 2532, isScreen: true, alive: "tap" });
+  const flame = picture("f", { alive: "flame" });
+  for (const swapped of [false, true])
+    for (const [first, alive] of [
+      [phone, "tap"],
+      [flame, "lighting"],
+    ] as const) {
+      const [hook, ...rest] = planAd(words, [first, ...three], every(500), 20_000, swapped).shots;
+      expect(hook!.variant).toBe("full");
+      expect(hook!.content.alive).toBe(alive);
+      expect(hook!.beats[1]).toBeLessThanOrEqual(1500);
+      expect(rest.some((s) => s.content.alive === "lighting")).toBe(false);
+    }
 });
