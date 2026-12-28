@@ -29,8 +29,9 @@ type Ref<T> = { readonly current: T };
 const active = new Set<Ref<Action[]>>();
 type Find = () => Action[] | undefined;
 const finders = new Set<Ref<Find>>();
-/** `version` changes when a finder has something new. */
+/** `version` changes when there is something new to find. */
 export const useCommandMenu = create(() => ({ open: false, version: 0 }));
+const somethingNew = () => useCommandMenu.setState((s) => ({ version: s.version + 1 }));
 
 /** The newest component comes first. An action registered once for each key is listed once. */
 export function listActions(): Action[] {
@@ -73,6 +74,8 @@ export function useActions(actions: Action[], enabled = true) {
   useEffect(() => {
     if (!enabled) return;
     active.add(latest);
+    // A panel may load while the menu is open.
+    somethingNew();
     return () => void active.delete(latest);
   }, [enabled]);
 }
@@ -88,7 +91,7 @@ export function useFinder(find: Find, ...changes: unknown[]) {
     finders.add(latest);
     return () => void finders.delete(latest);
   }, []);
-  useEffect(() => useCommandMenu.setState((s) => ({ version: s.version + 1 })), changes);
+  useEffect(somethingNew, changes);
 }
 
 /**

@@ -170,9 +170,21 @@ test("uploads media whichever panel shows", async ({ page, project }) => {
 
 test("finds the preview, the sounds, the export, and the panels", async ({ page, project }) => {
   await commit(page, project.id, [title("a", 0)]);
+  // The preview loads late, and what it adds appears in the open menu.
+  let answer = () => {};
+  const held = new Promise<void>((go) => {
+    answer = go;
+  });
+  await page.route(/assets\/preview-/, async (route) => {
+    await held;
+    await route.continue();
+  });
   await page.reload();
   await ready(page);
   await find(page, "loop on");
+  await expect(picked(page)).toBeHidden();
+  answer();
+  await expect(picked(page)).toContainText("Loop on or off");
   await page.keyboard.press("Enter");
   await expect(page.getByRole("button", { name: "Loop" })).toHaveAttribute("aria-pressed", "true");
   await find(page, "playback speed 2");

@@ -1,10 +1,9 @@
 import { projectDurationMs } from "@picassio/core";
-import { useQuery } from "@tanstack/react-query";
 import { Paperclip } from "lucide-react";
 import { useState } from "react";
+import { useAssets } from "../dock/assets.ts";
 import { playback } from "../editor/playback.ts";
 import { useEditor } from "../editor/store.ts";
-import { api, read } from "../lib/api.ts";
 import { Button } from "../ui/button.tsx";
 import { IconButton } from "../ui/icon-button.tsx";
 import { Input } from "../ui/input.tsx";
@@ -12,13 +11,7 @@ import { Popover } from "../ui/popover.tsx";
 import type { Attachment } from "./types.ts";
 import { attachmentName, clock, readClock } from "./words.ts";
 
-function useFiles() {
-  const projectId = useEditor((s) => s.projectId);
-  return useQuery({
-    queryKey: ["chat-files", projectId],
-    queryFn: () => read(api.assets.$get({ query: { projectId } })),
-  });
-}
+const useFiles = () => useAssets(useEditor((s) => s.projectId));
 
 export function useAttachmentName() {
   const doc = useEditor((s) => s.doc);
