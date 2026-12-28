@@ -19,8 +19,8 @@ export function clipMenu(editor: Editor, trackId?: string): MenuEntry[] {
       trackId && inGap(doc, trackId)
         ? [{ label: "Close this gap", onSelect: () => closeGap(editor, trackId) }, "separator"]
         : [];
-    const [paste, marker, all] = [can.paste, can.marker, can.selectAll].map(menuItem);
-    return [...gap, paste, marker, all, "separator", menuItem(can.fit)];
+    const items = [can.paste, can.marker, can.comment, can.selectAll].map(menuItem);
+    return [...gap, ...items, "separator", menuItem(can.fit)];
   }
 
   const { clip } = found;

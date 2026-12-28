@@ -79,6 +79,13 @@ const Version = z.strictObject({
   auto: z.boolean().describe("Saved by Picassio. The newest 50 of these are kept."),
   createdAt: date,
 });
+const Comment = z.strictObject({
+  id: z.string(),
+  atMs: z.int().describe("Where on the timeline."),
+  text: z.string(),
+  done: z.boolean(),
+  createdAt: date,
+});
 const Asset = z.strictObject({
   id: z.string(),
   projectId: nullableText,
@@ -468,6 +475,7 @@ export const ANSWERS = {
   Commit,
   Revision,
   Version,
+  Comment,
   Asset,
   Job,
   Export,
@@ -538,6 +546,17 @@ export const NOTES: Record<string, Note> = {
     about: "This is a new edit, so it can be undone.",
     answer: Commit,
   },
+  "GET /projects/:id/comments": {
+    title: "List comments",
+    about: "By their time. They are not part of the project document, so no export has them.",
+    answer: z.array(Comment),
+  },
+  "POST /projects/:id/comments": { title: "Write a comment", answer: Comment },
+  "PATCH /projects/:id/comments/:commentId": {
+    title: "Mark a comment as done or not done",
+    answer: Comment,
+  },
+  "DELETE /projects/:id/comments/:commentId": { title: "Delete a comment", answer: Ok },
   "GET /projects/:id/jobs": { title: "List a project's jobs", answer: z.array(Job) },
   "POST /projects/:id/exports": {
     title: "Export a project",
