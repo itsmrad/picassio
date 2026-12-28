@@ -975,6 +975,16 @@ export const NOTES: Record<string, Note> = {
       unusedUploadGoesAfterMs: z.number(),
     }),
   },
+  "GET /styles/recipe/estimate": {
+    title: "See what a recipe will probably cost",
+    about:
+      "Free. Send durationMs, and shots when you know how many there are. Without durationMs, as for a link, it answers for videos of 10 to 60 seconds, and lengthKnown is false. usd is a guess from real runs for one try, and mostUsd is the limit for all tries.",
+    answer: z.strictObject({
+      usd: z.strictObject({ low: z.number(), high: z.number() }),
+      mostUsd: z.number(),
+      lengthKnown: z.boolean(),
+    }),
+  },
   "GET /styles/:id/examples/:exampleId/shots/:shotId": {
     title: "See one shot of a video",
     about:

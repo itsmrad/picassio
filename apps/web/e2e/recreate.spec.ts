@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "./base.ts";
 import { signUp, tabTo } from "./helpers.ts";
-import { makeImage } from "./media.ts";
+import { makeImage, makeVideo } from "./media.ts";
 import { check } from "./readable.ts";
 
 const LINK = "https://youtube.com/shorts/abcdefghijk";
@@ -51,7 +51,9 @@ test("a link becomes a project of one's own, and the price comes first", async (
   const asked = await standIn(page);
   await page.getByRole("link", { name: "Make a video like this one" }).click();
   await page.getByLabel("Link to a video").fill(LINK);
-  await expect(page.getByRole("button", { name: "Look at it, usually $0.02 to $0.16" })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: /^Look at it, usually \$0\.\d\d to \$0\.\d\d$/ }),
+  ).toBeVisible();
   await check(page);
   await page.getByRole("button", { name: "Look at it" }).click();
   await expect(page.getByRole("heading", { name: "Characters", exact: true })).toBeVisible();
@@ -92,6 +94,25 @@ test("a link becomes a project of one's own, and the price comes first", async (
 
   await page.goto("/recreate");
   await expect(page.getByRole("link", { name: /^Two blocky toy-like/ })).toBeVisible();
+});
+
+test("a file says its price before it is sent", async ({ page }) => {
+  await signUp(page);
+  const asked = await standIn(page);
+  await page.goto("/recreate");
+  let sent = false;
+  page.on("request", (request) => {
+    sent ||= request.method() !== "GET" && request.url().includes("/api/assets");
+  });
+  await page.getByLabel("Video file").setInputFiles(await makeVideo("liked.mp4", 2));
+  const look = page.getByRole("button", { name: /^Look at this video, (about|usually) \$0\.\d\d/ });
+  await expect(look).toBeFocused();
+  await expect(page.getByText("Never more than $0.80.")).toBeVisible();
+  await check(page);
+  expect(sent).toBe(false);
+  await look.click();
+  await expect(page.getByRole("heading", { name: "Characters", exact: true })).toBeVisible();
+  expect(asked).toEqual([{ body: { assetId: expect.any(String), recipe: true } }]);
 });
 
 test("a guess says why, and correcting it ends the doubt, also after a reload", async ({

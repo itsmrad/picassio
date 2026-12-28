@@ -116,9 +116,7 @@ export function RecreateStartPage() {
           <div className="flex flex-col gap-2">
             <span className="truncate">
               {file.file.name}
-              {file.durationMs && (
-                <span className="text-text-2">, {length(file.durationMs)}</span>
-              )}
+              {file.durationMs && <span className="text-text-2">, {length(file.durationMs)}</span>}
             </span>
             <span className="flex flex-wrap gap-2">
               <Button
@@ -163,18 +161,21 @@ export function RecreateStartPage() {
         {limits.data && (
           <p className="text-sm text-text-2">
             Never more than {dollars(limits.data.mostUsd)}. Use a video of up to{" "}
-            {limits.data.longestMs.recipe / 60_000} minutes. Our copy goes once we have looked at it, and one small picture of each shot
-            stays.
+            {limits.data.longestMs.recipe / 60_000} minutes. Our copy goes once we have looked at
+            it, and one small picture of each shot stays.
           </p>
         )}
         {problem && (
           <p role="alert" className="flex items-center gap-2">
             The price did not load. {problem.message}
-            <Button size="sm" onClick={() => {
+            <Button
+              size="sm"
+              onClick={() => {
                 void limits.refetch();
                 void linkPrice.refetch();
                 void filePrice.refetch();
-              }}>
+              }}
+            >
               Try again
             </Button>
           </p>

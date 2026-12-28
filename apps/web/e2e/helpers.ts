@@ -109,11 +109,17 @@ export const savedTitles = async (page: Page): Promise<string[]> => {
   return titlesIn(doc);
 };
 
+/** Safari on a Mac stops only at fields with Tab, and at buttons too with Option held. */
+export const tabKey = (page: Page) =>
+  process.platform === "darwin" && page.context().browser()?.browserType().name() === "webkit"
+    ? "Alt+Tab"
+    : "Tab";
+
 /** Presses Tab until the control has the focus. Every stop on the way must show where it is. */
 export async function tabTo(page: Page, control: Locator, key = "Tab") {
   for (let i = 0; i < 60; i++) {
     if (await control.evaluate((e) => e === document.activeElement).catch(() => false)) return;
-    await page.keyboard.press(key);
+    await page.keyboard.press(key.replace("Tab", tabKey(page)));
     const hidden = await page.evaluate(() => {
       const at = document.activeElement!;
       const shown = (e: Element | null): boolean => {

@@ -18,7 +18,8 @@ import { registerMediaJobs } from "../../server/src/media/index.ts";
 import { createServices } from "../../server/src/services.ts";
 import { shownJob } from "../../server/src/shown.ts";
 import { registerSmartJobs } from "../../server/src/smart/index.ts";
-import { ANIME_SCENE, BLOCKY_JOKE } from "../../server/src/style/recipe-examples.ts";
+import type { Analysis } from "../../server/src/style/analyse.ts";
+import { BLOCKY_JOKE } from "../../server/src/style/recipe-examples.ts";
 import { endListening, startListening } from "../../server/test/listening.ts";
 import { scriptModel } from "./script-model.ts";
 
@@ -124,19 +125,27 @@ app.post("/test/read/:styleId", async (c) => {
   const session = await services.auth.api.getSession({ headers: c.req.raw.headers });
   const ownerId = session!.user.id;
   const { id: styleId } = await services.styles.get(c.req.param("styleId"), ownerId);
-  const { error, drawn } = await c.req.json<{ error?: string; drawn?: boolean }>();
-  const recipe = drawn ? ANIME_SCENE : BLOCKY_JOKE;
+  const { error } = await c.req.json<{ error?: string }>();
+  const recipe = BLOCKY_JOKE;
   const shotPictures = [];
   // The last shot has no picture, as can happen.
   for (const { id: shot, startMs } of recipe.shots.slice(0, -1)) {
     const source = `testsrc2=s=180x320,trim=start=${startMs / 1000}`;
-    const { stdout } = await services.ffmpeg.run(
-      ["-f", "lavfi", "-i", source, "-frames:v", "1", "-f", "mjpeg", "pipe:1"], //
-    );
-    shotPictures.push({ shot, jpeg: stdout.toString("base64") });
+    const { stdout } = await services.ffmpeg.run([
+      "-f",
+      "lavfi",
+      "-i",
+      source,
+      "-frames:v",
+      "1",
+      "-f",
+      "mjpeg",
+      "pipe:1",
+    ]);
+    shotPictures.push({ shot, atMs: startMs, jpeg: stdout.toString("base64") });
   }
   const { durationMs } = recipe;
-  const analysis = {
+  const analysis: Analysis = {
     ...{ version: 1, durationMs, width: 720, height: 1280, fps: 30, shots: [], measures: {} },
     ...{ thumbnails: [], looked: true, notes: [], recipe, shotPictures },
   };

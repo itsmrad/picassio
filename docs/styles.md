@@ -91,8 +91,9 @@ or brand. It does not copy the videos' pictures, words, or music into your work.
 
 Most measuring happens on your server and is free. To describe the look, one sheet of small pictures
 from each video goes to an AI model at Anthropic. This **costs money**: up to $0.10 a video, counting
-every try. A recipe sends several pictures of every shot and the words, and costs up to $0.80. Our two
-test videos, of 8 and 45 seconds, cost $0.03 and $0.06. It needs a [key for Anthropic](keys-and-limits.md#keys-for-ai-providers). Without one, the
+every try. A recipe sends several pictures of every shot and the words, and usually costs $0.03 to $0.25.
+It stops at $0.80, counting every try. `GET /styles/recipe/estimate?durationMs=45000` says what to expect,
+for free. It needs a [key for Anthropic](keys-and-limits.md#keys-for-ai-providers). Without one, the
 layout and story are left out.
 
 ## Whose videos you may use

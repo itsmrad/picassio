@@ -1,6 +1,5 @@
 import type { Recipe, RecipeChange } from "@picassio/server/recipe";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { dollars } from "../chat/words.ts";
 import { api, read } from "../lib/api.ts";
 import {
   type Analysis,
@@ -37,8 +36,8 @@ export const useReadingPrice = (known: { durationMs?: number } = {}) =>
     queryFn: async () => {
       const query = known.durationMs ? { durationMs: String(known.durationMs) } : {};
       const { usd, lengthKnown } = await read(api.styles.recipe.estimate.$get({ query }));
-      const range =
-        usd.low === usd.high ? dollars(usd.high) : `${dollars(usd.low)} to ${dollars(usd.high)}`;
+      const [low, high] = [usd.low, usd.high].map((price) => `$${price.toFixed(2)}`);
+      const range = low === high ? high : `${low} to ${high}`;
       return `${lengthKnown ? "about" : "usually"} ${range}`;
     },
   });

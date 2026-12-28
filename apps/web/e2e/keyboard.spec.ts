@@ -1,6 +1,8 @@
 import type { ProjectDoc } from "@picassio/core";
+
 import { expect, type Page, test } from "@playwright/test";
-import { PASSWORD, tabTo } from "./helpers.ts";
+import { PASSWORD, tabKey, tabTo } from "./helpers.ts";
+
 import { makeImage, makeVideo } from "./media.ts";
 import { test as inProject, media, upload } from "./setup.ts";
 
@@ -39,7 +41,7 @@ test("a video is made with the keyboard alone, from signing up to undo", async (
   await keyboard.press("Enter");
   await tabTo(page, page.getByLabel("Email"), "Shift+Tab");
   await keyboard.type(`e2e-${crypto.randomUUID()}@example.com`);
-  await keyboard.press("Tab");
+  await keyboard.press(tabKey(page));
   await keyboard.type("short");
   await tabTo(page, button("Create account"));
   await keyboard.press("Enter");
@@ -67,7 +69,7 @@ test("a video is made with the keyboard alone, from signing up to undo", async (
   // Rename, and choose a theme in a menu inside a menu.
   await tabTo(page, page.getByLabel("Project name"));
   await keyboard.type("Keys only");
-  await keyboard.press("Tab");
+  await keyboard.press(tabKey(page));
   await expect(page).toHaveTitle("Keys only - Picassio");
   await expect(button("View options")).toBeFocused();
   await keyboard.press("Enter");
@@ -155,8 +157,13 @@ test("a video is made with the keyboard alone, from signing up to undo", async (
   await keyboard.press("?");
   const dialog = page.getByRole("dialog", { name: "Keyboard shortcuts" });
   await expect(dialog.getByText("Open the menu of the clip you are on")).toBeVisible();
-  for (let i = 0; i < 3; i++) await keyboard.press("Tab");
-  await expect(dialog.getByRole("button", { name: "Close" })).toBeFocused();
+  // Firefox also stops at the part that scrolls, so the number of stops differs.
+  for (let i = 0; i < 4; i++) {
+    await keyboard.press(tabKey(page));
+    await expect(dialog.locator(":focus")).toBeVisible();
+  }
+  // Backwards, because in Safari on a Mac the stops do not start over after the last one.
+  await tabTo(page, dialog.getByRole("button", { name: "Close" }), "Shift+Tab");
   await keyboard.press("Enter");
   await expect(button("Delete").first()).toBeFocused();
 
