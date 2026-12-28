@@ -8,7 +8,7 @@ import type { CutKind, FieldValue } from "./fields.ts";
 import { clamp, round } from "./measure/numbers.ts";
 import type { VideoShape } from "./measure/scan.ts";
 import { grid, type Still, takeStills, thumbnails } from "./measure/stills.ts";
-import { Layout, Medium, NARRATOR, Recipe, type RecipeShot } from "./recipe.ts";
+import { Layout, LONGEST_ID, Medium, NARRATOR, Recipe, type RecipeShot } from "./recipe.ts";
 
 /**
  * Reads a video into a recipe. Times, words, cuts, and music come from measuring. A model looks at
@@ -301,8 +301,8 @@ function ids(names: string[]) {
   const known = new Map<string, string>();
   const list = names.map((name, i) => {
     const plain = slug(name) || `number-${i + 1}`;
-    let id = plain;
-    for (let n = 2; taken.has(id); n++) id = `${plain.slice(0, 36)}-${n}`;
+    let id = cutShort(plain, LONGEST_ID);
+    for (let n = 2; taken.has(id); n++) id = `${cutShort(plain, LONGEST_ID - 3)}-${n}`;
     taken.add(id);
     if (!known.has(plain)) known.set(plain, id);
     return id;
@@ -313,8 +313,15 @@ const slug = (name: string) =>
   name
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
-    .slice(0, 40)
     .replace(/^-+|-+$/g, "");
+/** After a whole word where there is one: "boy-with-red" and not "boy-with-red-cap-an". */
+const cutShort = (id: string, max: number) =>
+  id.length <= max
+    ? id
+    : id
+        .slice(0, max + 1)
+        .replace(/-[^-]*$/, "")
+        .slice(0, max);
 
 const CANNOT_HEAR = "Nobody listened to the voices and sounds: they are guessed from the pictures.";
 

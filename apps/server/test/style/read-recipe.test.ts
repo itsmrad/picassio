@@ -93,6 +93,17 @@ describe("reading a recipe", () => {
     expect(recipe.sure.kind.atMs).toBe(2000);
   });
 
+  test("long names get short ids, and stay apart", () => {
+    const names = ["boy-with-a-red-cap-and-a-dog", "boy-with-a-red-cap-and-a-cat"];
+    const recipe = putTogether(facts, {
+      ...seen,
+      cast: names.map((id) => ({ ...seen.cast[0]!, id })),
+      shots: [{ ...seenShot("s01"), cast: [names[1]!] }],
+    });
+    expect(recipe.cast.map((c) => c.id)).toEqual(["boy-with-a-red-cap", "boy-with-a-red-2"]);
+    expect(recipe.shots[0]!.cast).toEqual(["boy-with-a-red-2"]);
+  });
+
   test("a poor answer still gives a recipe, which says what is missing", () => {
     const poor: Seen = {
       ...seen,

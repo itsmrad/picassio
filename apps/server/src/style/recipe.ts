@@ -36,9 +36,12 @@ const line = (max: number) => z.string().trim().min(1).max(max);
 const maybe = (max: number) => z.string().trim().max(max).default("");
 const ms = z.number().int().min(0);
 const share = z.number().min(0).max(1);
+/** Short, because steps of making the video are named after them. */
+export const LONGEST_ID = 20;
 const id = z
   .string()
-  .regex(/^[a-z0-9][a-z0-9-]{0,39}$/)
+  .regex(/^[a-z0-9][a-z0-9-]*$/)
+  .max(LONGEST_ID)
   .refine((name) => name !== NARRATOR, "The narrator is not one of the characters.");
 
 /** All in words that a picture model can use. */
