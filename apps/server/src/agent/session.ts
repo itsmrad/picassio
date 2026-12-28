@@ -12,15 +12,15 @@ import {
   type Transcripts,
   wordsOf,
 } from "@picassio/core";
-import { currentKeyId } from "../access/current.ts";
 import type { Asset } from "../assets/service.ts";
+import type { Looks, OfferItem } from "../db/schema.ts";
 import { AppError } from "../errors.ts";
 import type { Services } from "../services.ts";
 import type { Translated } from "../smart/translate.ts";
 import { orRefuse } from "./draft.ts";
 import { clipRefs, Refs } from "./refs.ts";
 import { clock, sec, type Time, toMs } from "./time.ts";
-import { dollars } from "./tools/waiting.ts";
+import { quoted } from "./view.ts";
 
 export interface SessionOptions {
   ownerId: string;
@@ -35,6 +35,8 @@ export interface SessionOptions {
   isProgram?: boolean;
   /** The price that the user said yes to, as a program from outside tells it. */
   agreedUsd?: number;
+  /** Whose subscription pays for the thinking, such as "Claude Code". */
+  subscription?: string;
   /** Lets it use the owner's files from outside the project too, when it asks for one. */
   ownLibrary?: boolean;
   /** Name of the automatic version saved before the first edit. Without it, none is saved. */
@@ -47,9 +49,21 @@ export interface SessionOptions {
   hasUndone?: boolean;
   /** The groups of earlier tries at the same message. */
   earlierTries?: string[];
+  /** What the user agreed to pay for this work. */
+  budget?: { id: string; limitUsd: number; items: OfferItem[]; createdAt: Date };
+  /** How everything made for the newest plan has to look. */
+  looks?: Looks;
+  /** The groups of the answers before this one. */
+  earlierAnswers?: string[];
+  /** Files that earlier answers looked at, and that the person was shown. */
+  seenBefore?: string[];
+  /** A film is made after a plan, is not complete yet, and the user has not asked for anything else since. */
+  isBuilding?: boolean;
+  /** A plan is on the screen that they have not agreed to yet. */
+  waitsForYes?: boolean;
 }
 
-/** Most that media may cost for one message, besides the answer itself. */
+/** Most that the tools may cost for one message without an agreed plan, besides the answer itself. */
 export const MEDIA_LIMIT_USD = 1;
 /** What is made for an answer is counted apart from the answer, which has a limit of its own. */
 export const mediaRun = (groupId: string) => `${groupId}-media`;
@@ -66,6 +80,18 @@ export class EditSession {
   library: Asset[] = [];
   readonly options: SessionOptions;
   readonly services: Services;
+  /** Nothing is ordered while a plan waits for its yes, or once the money is used. */
+  waitsForYes: boolean;
+  isOverLimit = false;
+  /** Pictures taken out of clips, by clip and time. */
+  readonly moments = new Map<string, string>();
+  /** How long this answer waited for files, and whether it was told to end instead. */
+  waitedMs = 0;
+  isToldToEnd = false;
+  /** Files it asked about, and whether they were still open when it heard of them last. */
+  private readonly followed = new Map<string, boolean>();
+  /** Clips whose pictures it saw. */
+  readonly seen: Set<string>;
   /** Edits waiting for review. Only filled when proposing. */
   proposed: Op[] = [];
   proposedLabels: string[] = [];
@@ -84,6 +110,8 @@ export class EditSession {
     this.services = services;
     this.options = options;
     this.undoable = options.undoable && [...options.undoable];
+    this.waitsForYes = !!options.waitsForYes;
+    this.seen = new Set(options.seenBefore);
   }
 
   static async open(services: Services, options: SessionOptions) {
@@ -166,6 +194,48 @@ export class EditSession {
     await this.queue;
   }
 
+  /** What this message may cost, besides the answer itself: what the user agreed to, or the usual limit. */
+  get limitUsd() {
+    return this.options.budget?.limitUsd ?? MEDIA_LIMIT_USD;
+  }
+  get mediaSpend() {
+    const { budget, groupId } = this.options;
+    const limit = budget ? { budgetId: budget.id } : { runLimitUsd: MEDIA_LIMIT_USD };
+    return { runId: mediaRun(groupId), ...limit };
+  }
+
+  mediaSpent() {
+    const { budget, groupId } = this.options;
+    const { spending } = this.services;
+    return budget ? spending.budgetTotal(budget.id) : spending.runTotal(mediaRun(groupId));
+  }
+
+  /** The chat goes on when files are ready, but only with work that a person agreed to. */
+  get goesOnByItself() {
+    const { budget, propose, actor } = this.options;
+    return !!budget && !propose && !actor && !this.waitsForYes && !this.isOverLimit;
+  }
+
+  follow(assetId: string, isOpen: boolean) {
+    this.followed.set(assetId, isOpen);
+  }
+
+  /** Files that this answer leaves behind: still being made, or ready without it knowing. */
+  async leftOpen(before: string[]) {
+    if (!this.goesOnByItself) return [];
+    await this.reloadFiles();
+    const mine = new Set([
+      ...before,
+      ...this.startedMedia.map((a) => a.id),
+      ...this.followed.keys(),
+    ]);
+    const left = this.library.filter(({ id }) => {
+      const isKnown = this.followed.get(id) === false || !!this.doc.assets[id];
+      return mine.has(id) && !isKnown;
+    });
+    return left.map((a) => a.id);
+  }
+
   /** What was started for this message, also before an interruption. */
   get startedMedia() {
     return this.mediaOf([this.options.groupId]);
@@ -174,6 +244,14 @@ export class EditSession {
   /** What earlier tries at this message made or are still making. It is paid for. */
   get mediaOfEarlierTries() {
     return this.mediaOf(this.options.earlierTries ?? []).filter((a) => a.status !== "failed");
+  }
+
+  /** Made or still being made for this chat, but not on the timeline. It is paid for. */
+  get mediaNotPlaced() {
+    const { groupId, earlierAnswers = [] } = this.options;
+    return this.mediaOf([groupId, ...earlierAnswers]).filter(
+      (a) => a.kind !== "image" && a.status !== "failed" && !this.doc.assets[a.id],
+    );
   }
 
   private mediaOf(groupIds: string[]) {
@@ -199,26 +277,6 @@ export class EditSession {
     const { ownerId, projectId } = this.options;
     const exports = await this.services.jobs.list(ownerId, projectId, "export");
     return exports.filter((job) => groupIds.includes(job.payload.runId as string));
-  }
-
-  /**
-   * Call it before anything that costs money. A program from outside shows no price by itself, so it
-   * first gets only the price, and has to come back with it. `instead` says what to do when it is
-   * too much for one message.
-   */
-  async mayPay(usd: number, instead: string) {
-    if (usd > MEDIA_LIMIT_USD) {
-      const text = `This would cost about ${dollars(usd)}. For one message you may spend ${dollars(MEDIA_LIMIT_USD)}. ${instead}`;
-      throw new AppError(402, "too_expensive", text);
-    }
-    const { actor, agreedUsd = 0 } = this.options;
-    if (!actor || usd <= agreedUsd) return;
-    const keyId = currentKeyId();
-    if (keyId) await this.services.spending.checkKey(keyId, usd);
-    // In whole cents and rounded up, so that the price they agree to is enough.
-    const price = Math.ceil(usd * 100 - 1e-6) / 100;
-    const text = `Nothing was started, because this costs money: about $${price.toFixed(2)}. Tell the user the price and wait for their answer. Only if they say yes, call this again with agreed_usd: ${price}.`;
-    throw new AppError(402, "ask_first", text);
   }
 
   get durationMs() {
@@ -298,6 +356,26 @@ export class EditSession {
     return spokenWords(this.doc, this.transcripts);
   }
 
+  /** Words of a voice that was made for this video, but which no clip of it plays. */
+  unheard(doc = this.doc): string {
+    const clips = doc.tracks
+      .filter((t) => t.role === "voice")
+      .flatMap((t) => t.clips.filter(isSourced));
+    const parts = [...new Set(clips.map((c) => c.assetId))].flatMap((id) => {
+      const { generation } = this.library.find((a) => a.id === id) ?? {};
+      if ((generation?.request as { kind?: string } | undefined)?.kind !== "voice") return [];
+      const played = clips
+        .filter((c) => c.assetId === id)
+        .map((c) => [c.inMs, c.inMs + c.durationMs * c.speed] as const);
+      const missing = (this.transcripts.get(id) ?? []).filter((word) => {
+        const middle = (word.startMs + word.endMs) / 2;
+        return !played.some(([from, to]) => middle >= from && middle < to);
+      });
+      return missing.length ? [missing.map((word) => word.text).join(" ")] : [];
+    });
+    return parts.map((text) => quoted(text, 200)).join(", ");
+  }
+
   /** Like `words`, but says why there are none. */
   needWords(): SpokenWord[] {
     const words = this.words();
@@ -317,7 +395,7 @@ export class EditSession {
   /** Makes one edit, or adds it to the proposal. Returns how the length changed, if it did. */
   async edit(label: string, ops: Op[]): Promise<string> {
     if (!ops.length) return "Nothing changed: it was already like that.";
-    const before = this.durationMs;
+    const before = { durationMs: this.durationMs, unheard: this.unheard() };
     const { projects } = this.services;
     const { projectId, ownerId, groupId, actor } = this.options;
     if (this.options.propose) {
@@ -427,12 +505,16 @@ export class EditSession {
     return kept;
   }
 
-  private lengthChange(before: number, label: string) {
+  private lengthChange(before: { durationMs: number; unheard: string }, label: string) {
     const now = this.durationMs;
-    this.made.push(now === before ? label : `${label}, now ${clock(now)} long`);
-    return now === before
+    const isSame = now === before.durationMs;
+    this.made.push(isSame ? label : `${label}, now ${clock(now)} long`);
+    const length = isSame
       ? `Length is still ${sec(now)}s.`
-      : `Length was ${sec(before)}s, now ${sec(now)}s.`;
+      : `Length was ${sec(before.durationMs)}s, now ${sec(now)}s.`;
+    const unheard = this.unheard();
+    const lost = unheard && unheard !== before.unheard;
+    return lost ? `${length} These words of the voice are not heard now: ${unheard}.` : length;
   }
 
   /** A time on the timeline, refused when it is past the end. */

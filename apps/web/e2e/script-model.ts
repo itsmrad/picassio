@@ -15,6 +15,21 @@ const SCRIPT: Array<{ when: RegExp; status?: number; pauseMs?: number; steps: Bl
     pauseMs: 250,
     steps: [["One moment. ".repeat(40)]],
   },
+  {
+    when: /quieter/,
+    pauseMs: 5,
+    steps: [
+      [{ tool: "read_project", input: {} }],
+      [
+        { tool: "cut", input: { ranges: [{ from: 0, to: 0.5 }] } },
+        { tool: "markers", input: { markers: [{ at: 5.5, name: "The answer" }] } },
+        { tool: "change_clips", input: { clips: ["track:music"], volume_change_db: -6 } },
+      ],
+      [
+        "The video starts half a second sooner, and the music is 6 dB quieter.\n\n- **The answer** is marked at 0:05\n- Your captions moved along with the cut",
+      ],
+    ],
+  },
   { when: /briefly/, pauseMs: 100, steps: [["A short answer. ".repeat(15)]] },
   {
     when: /first two seconds/,
@@ -22,6 +37,21 @@ const SCRIPT: Array<{ when: RegExp; status?: number; pauseMs?: number; steps: Bl
     steps: [
       ["I will trim the start.", { tool: "cut", input: { ranges: [{ from: 0, to: 2 }] } }],
       ["The video now starts at **the kitchen**, two seconds later than before."],
+    ],
+  },
+  {
+    when: /youtube\.com/,
+    steps: [
+      [
+        "Your video is on its way.",
+        {
+          tool: "video_from_link",
+          input: { link: "https://www.youtube.com/watch?v=dQw4w9WgXcQ" },
+        },
+      ],
+      [{ tool: "progress", input: { files: ["YouTube video"] } }],
+      [{ tool: "add_media", input: { file: "Talk from a link", how: "end" } }],
+      ["The video from your link now plays at the end, from 0:24."],
     ],
   },
   {
@@ -40,6 +70,35 @@ const SCRIPT: Array<{ when: RegExp; status?: number; pauseMs?: number; steps: Bl
     ],
   },
 ];
+const MAKE = { kind: "video", prompt: "a toy car", name: "Toy car" };
+SCRIPT.push({
+  when: /toy car/,
+  pauseMs: 20,
+  steps: [
+    [{ tool: "generate_media", input: MAKE }],
+    ["To make this clip, add a key for fal in [Settings](/settings/your-keys#fal)."],
+  ],
+});
+const PLAN = {
+  lines: [
+    { label: "First line", text: "My wheel left without me." },
+    { label: "Story", text: "A toy car looks for its wheel and finds a friend." },
+    { label: "Look", text: "Blocky 3D, warm and bright" },
+    { label: "Length", text: "20 seconds, 6 shots" },
+  ],
+  make: [
+    { kind: "voice", count: 4, seconds: 60 },
+    { kind: "video", count: 6, seconds: 5 },
+  ],
+};
+SCRIPT.push(
+  {
+    when: /whole video/,
+    pauseMs: 10,
+    steps: [[{ tool: "show_plan", input: PLAN }], ["Here is the plan. Press the button to start."]],
+  },
+  { when: /^Yes, make it/, pauseMs: 10, steps: [["I start with the first shot."]] },
+);
 const PUBLISH = {
   titles: ["Our new kitchen", "What we changed", "Counter tops, one year on"],
   description: "A walk through the kitchen.\n\nSee what we changed, and why.",
@@ -72,6 +131,7 @@ export function scriptListening() {
 export function scriptModel() {
   const real = globalThis.fetch;
   globalThis.fetch = async (url, init) => {
+    if (String(url).startsWith("https://api.fal.ai/v1/models/pricing")) return Response.json({});
     if (!String(url).startsWith("https://api.anthropic.com/")) return real(url, init);
     const checked = findsNobody(String(url), init);
     if (checked) return checked;

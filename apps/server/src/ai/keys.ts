@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { type Asker, lockAsker } from "../access/asker.ts";
@@ -25,6 +26,9 @@ export interface KeyInput {
   models?: CustomModel[];
 }
 
+/** Somebody who pays for a better plan waits this long until it is used. */
+const PLAN_LASTS_MS = 5 * 60_000;
+
 /** The keys people saved. A key goes in here and comes out only on its way to its provider. */
 export class ProviderKeys {
   private readonly database: Database;
@@ -48,13 +52,36 @@ export class ProviderKeys {
     }
     const { envKey } = PROVIDERS[provider];
     const key = envKey && this.config[envKey];
-    return key ? { key, paidBy: "platform" } : null;
+    return key ? { key: String(key), paidBy: "platform" } : null;
   }
 
   /** Whether there is a key, without opening it: a broken one is reported when it is used. */
   async has(ownerId: string, provider: ProviderId): Promise<boolean> {
     return !!(await this.row(ownerId, provider)) || this.shared(provider);
   }
+
+  /**
+   * Whether the ElevenLabs account may make music, which its free plan does not. Yes when it does not
+   * say: then the order itself is refused.
+   */
+  async maySing(ownerId: string): Promise<boolean> {
+    // One that cannot be opened is reported when it is used.
+    const { key } = (await this.find(ownerId, "elevenlabs").catch(() => null)) ?? {};
+    if (!key) return true;
+    const mark = createHash("sha256").update(key).digest("hex");
+    const known = this.singers.get(mark);
+    if (known && Date.now() < known.until) return known.may;
+    const url = "https://api.elevenlabs.io/v1/user/subscription";
+    const may = await callProvider("elevenlabs", url, {
+      ...{ key, headers: { "xi-api-key": key }, timeoutMs: 5000 },
+    })
+      .then(async (response) => ((await response.json()) as { tier?: string }).tier !== "free")
+      .catch(() => true);
+    if (this.singers.size > 1000) this.singers.clear();
+    this.singers.set(mark, { may, until: Date.now() + PLAN_LASTS_MS });
+    return may;
+  }
+  private readonly singers = new Map<string, { may: boolean; until: number }>();
 
   /** This server has a key that anyone may use, up to its limit. */
   shared(provider: ProviderId): boolean {

@@ -49,6 +49,12 @@ export const changeClips = defineTool({
       .describe("Seconds to cut off the start. Negative brings back footage"),
     trim_end: z.number().optional().describe("Seconds to cut off the end. Negative brings back"),
     duration: z.number().min(0.05).optional().describe("New length in seconds"),
+    in_place: z
+      .boolean()
+      .optional()
+      .describe(
+        "With speed or duration: the clip keeps its start and its length, or gets the new one, and nothing else moves. For a picture under a voice, which would be cut otherwise",
+      ),
     volume_db: db.optional().describe("Exact volume; 0 is as recorded"),
     volume_change_db: z.number().min(-60).max(60).optional().describe("Louder or quieter by this"),
     mute: z.boolean().optional(),
@@ -117,7 +123,15 @@ export const changeClips = defineTool({
         draft.do({ type: "clip.update", clipId: clip.id, patch: change });
       }
     }
-    if (input.speed !== undefined) {
+    if (input.in_place && (input.trim_start ?? input.trim_end) !== undefined) {
+      throw new AppError(422, "not_both", "in_place goes with speed or duration, not with a trim.");
+    }
+    if (clips.some((clip) => isSlowed(session, clip, input.speed ?? 1))) {
+      const text = `Nothing changed. ${NOT_SLOWER} start earlier in the file.`;
+      throw new AppError(422, "slower", text);
+    }
+    if (input.in_place) inPlace(session, draft, clips, input);
+    else if (input.speed !== undefined) {
       const { speed } = input;
       const moving = clips.filter((c) => isSourced(c) && c.speed !== speed);
       if (!clips.some(isSourced)) {
@@ -125,7 +139,7 @@ export const changeClips = defineTool({
       }
       setSpeed(session, draft, moving, speed);
     }
-    trimClips(draft, picked, input);
+    if (!input.in_place) trimClips(draft, picked, input);
     if (input.remove_color !== undefined && !clips.some(hasPicture)) {
       throw new AppError(
         422,
@@ -153,6 +167,12 @@ export const changeClips = defineTool({
     ].filter(Boolean);
     if (!doing.length && !draft.ops.length) {
       throw new AppError(422, "nothing_given", "Say what to change about the clips.");
+    }
+    // An undo takes back everything since the last message, so this is refused before it is done.
+    const lost = session.unheard(draft.doc);
+    if (lost && lost !== session.unheard() && picked.every((p) => p.track.role !== "voice")) {
+      const text = `Nothing changed, because this would cut words out of the voice under it: ${lost}. Do the same with in_place: true.`;
+      throw new AppError(409, "cuts_voice", text);
     }
     const change = await session.edit(`Change ${doing.join(", ")}`, draft.ops);
     if (clips.length <= 3 && draft.ops.length) {
@@ -256,6 +276,43 @@ function fadeFrames(
   else if (fade_in) after = after.filter((k) => k.atMs >= inTo);
   const known = new Set(before.map((k) => k.atMs));
   return [...before, ...after.filter((k) => !known.has(k.atMs))].sort((a, b) => a.atMs - b.atMs);
+}
+
+const NOT_SLOWER =
+  "Do not slow it down to fill the time: give the rest of the time to a second view or to the next shot, or make the clip again as long as its sentence, or";
+/** In a film that is being made, a slow clip is one that was ordered too short. */
+const isSlowed = ({ library, options }: EditSession, clip: Clip, speed: number) =>
+  !!options.isBuilding &&
+  clip.type === "video" &&
+  speed < 1 &&
+  !!library.find((a) => a.id === clip.assetId)?.generation;
+
+/** Only the clip itself changes, so that the voice, music, and captions stay in step. */
+function inPlace(
+  session: EditSession,
+  draft: Draft,
+  clips: Clip[],
+  { speed, duration }: { speed?: number; duration?: number },
+) {
+  for (const clip of clips) {
+    const durationMs = duration === undefined ? clip.durationMs : Math.round(duration * 1000);
+    if (!isSourced(clip)) {
+      draft.do({ type: "clip.update", clipId: clip.id, patch: { durationMs } });
+      continue;
+    }
+    const pace = speed ?? clip.speed;
+    const file = session.library.find((a) => a.id === clip.assetId)?.durationMs;
+    const left = (file ?? Number.POSITIVE_INFINITY) - clip.inMs;
+    if (durationMs * pace > left + 1) {
+      const slower = Math.max(0.1, Math.floor((left / durationMs) * 100) / 100);
+      const how = isSlowed(session, clip, slower)
+        ? `That is less than ${sec(durationMs)}s. ${NOT_SLOWER}`
+        : `For ${sec(durationMs)}s, use speed ${slower}, or`;
+      const text = `From there, the file has only ${sec(left)}s. ${how} start earlier in the file.`;
+      throw new AppError(422, "too_short", text);
+    }
+    draft.do({ type: "clip.update", clipId: clip.id, patch: { speed: pace, durationMs } });
+  }
 }
 
 function setSpeed(session: EditSession, draft: Draft, clips: Clip[], speed: number) {
@@ -468,7 +525,7 @@ export const transitions = defineTool({
   name: "transitions",
   title: "Adding transitions",
   description:
-    'Set how clips begin: the transition plays over the start of each named clip, coming from the clip before it. "track:main" sets every cut. type none removes it.',
+    'Set how clips begin: the transition plays over the start of each named clip, coming from the clip before it. "track:main" sets every cut. iris, dots, and ink open the next clip through a growing shape: good for one big change of scene, not for every cut. type none removes it.',
   input: z.object({
     clips: Clips,
     type: TransitionType.or(z.literal("none")),

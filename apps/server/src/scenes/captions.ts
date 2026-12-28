@@ -18,8 +18,8 @@ const MOST_LETTERS = 16;
 const REST = 0.25;
 /** Words stay a moment after they are said, so that short ones can be read. */
 const LINGER = 0.3;
-const MARK = /[.,!?…:;।–—]["'”’)]*$/;
-const SENTENCE = /[.!?…।]["'”’)]*$/;
+const MARK = /[.,!?…:;।–—。、！？，]["'”’)」』]*$/;
+const SENTENCE = /[.!?…।。！？]["'”’)」』]*$/;
 /** Words that say little by themselves, and so do not end a group. */
 const LEANS =
   /^(a|an|the|and|or|but|to|of|in|on|at|by|for|from|with|is|was|are|his|her|its|my|your|their|our|no|so|as|if|than|it|he|she|we|they|you|me|him|them|us|i)$/i;
@@ -71,13 +71,13 @@ export function stressed(words: SaidWord[]): SaidWord[] {
   return all;
 }
 
-/** Large, and only the words that count are in colour. */
+/** Large. Each word comes when it is said, and only those that count are in colour. */
 export function captionStyle(canvas: Canvas): CaptionStyle {
   const { text, ...style } = captionLook({ canvas }, "bold");
   return {
     ...style,
     text: isTall(canvas) ? { ...text, size: 0.05 } : text,
-    highlight: "none",
+    highlight: "reveal",
     wordsPerCue: MOST_WORDS,
   };
 }

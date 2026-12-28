@@ -3,6 +3,7 @@ import { and, eq, isNull, not } from "drizzle-orm";
 import { type Context, Hono } from "hono";
 import { z } from "zod";
 import { type Limits, network, tooMany } from "../access/limits.ts";
+import { isThere } from "../access/project.ts";
 import { assets, comments, projects, shares } from "../db/schema.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { AppEnv } from "../routes/context.ts";
@@ -51,9 +52,7 @@ export const linkComments = (
         .from(shares)
         .innerJoin(assets, eq(assets.id, shares.assetId))
         .innerJoin(projects, eq(projects.id, assets.projectId))
-        .where(
-          and(eq(shares.id, id), isNull(assets.deletedAt), isNull(projects.deletedAt), not(hidden)),
-        )
+        .where(and(eq(shares.id, id), isNull(assets.deletedAt), isThere(projects.id), not(hidden)))
         .for("update", { of: shares });
       if (!found) throw notFound("This video");
       if (!found.allowed || !takesComments(found.asset)) {

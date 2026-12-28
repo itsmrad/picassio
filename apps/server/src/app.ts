@@ -39,6 +39,7 @@ import { projectFileRoutes } from "./routes/project-files.ts";
 import { projectRoutes } from "./routes/projects.ts";
 import { providerRoutes } from "./routes/providers.ts";
 import { runRoutes } from "./routes/runs.ts";
+import { projectSeriesRoutes, seriesRoutes } from "./routes/series.ts";
 import { setupRoutes } from "./routes/setup.ts";
 import { sharedStyleRoutes, shareRoutes } from "./routes/shares.ts";
 import { smartRoutes } from "./routes/smart.ts";
@@ -269,6 +270,8 @@ export function createApp(services: Services) {
     .route("/projects", commentRoutes(services))
     .route("/projects", projectFileRoutes(services))
     .route("/projects", peopleRoutes(services))
+    .route("/projects", projectSeriesRoutes(services))
+    .route("/series", seriesRoutes(services))
     .route("/invites", inviteRoutes(services))
     .route("/assets", assetRoutes(services))
     .route("/chats", chatRoutes(services))

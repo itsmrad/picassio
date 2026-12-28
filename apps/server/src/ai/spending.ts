@@ -1,6 +1,7 @@
 import { newId } from "@picassio/core";
 import {
   and,
+  count,
   eq,
   exists,
   gte,
@@ -15,7 +16,7 @@ import {
 import { currentKeyId } from "../access/current.ts";
 import { startOfMonth } from "../access/service.ts";
 import type { Database, Tx } from "../db/client.ts";
-import { apiKeys, jobs, runs, usage, user } from "../db/schema.ts";
+import { apiKeys, budgets, jobs, runs, usage, user } from "../db/schema.ts";
 import { AppError } from "../errors.ts";
 
 /** Who a call is for, and what it may cost. Passed to everything that spends money. */
@@ -28,11 +29,16 @@ export interface SpendContext {
   runId?: string;
   /** The limit for a `runId` that has no saved budget. */
   runLimitUsd?: number;
+  /** What a person agreed to in a chat. It counts instead of `runLimitUsd`. */
+  budgetId?: string;
   /** When this job dies or is cancelled, money still set aside is given back or counted. */
   jobId?: string;
   /** Which run of the job this is. A run that lost the job to a later one is refused. */
   workerId?: string | null;
 }
+
+/** Who sets the limit: a run, a message, or what a person agreed to. Jobs carry it along. */
+export type SpendLimit = Pick<SpendContext, "runId" | "runLimitUsd" | "budgetId">;
 
 export interface Reservation {
   /** Keeps the reservation reachable from another process: see `Spending.resume`. */
@@ -108,31 +114,30 @@ export class Spending {
         const mine = and(eq(usage.ownerId, context.ownerId), eq(usage.provider, call.provider));
         const lately = gte(usage.createdAt, sql`now() - interval '1 day'`);
         if ((await tx.$count(usage, and(mine, lately))) >= call.mostPerDay) {
-          const message = `You can make ${call.mostPerDay} free pictures in 24 hours. Try again later, or choose another model.`;
+          const message = `You can make ${call.mostPerDay} free ${call.provider === "server" ? "pictures" : "voices"} in 24 hours. Try again later, or choose another model.`;
           throw new AppError(429, "daily_limit", message);
         }
       }
       if (keyId) await checkKey(tx, keyId, call.maxUsd);
       const limit = run?.budgetUsd ?? context.runLimitUsd;
-      if (context.runId && limit !== undefined) {
-        const ofRun = eq(usage.runId, context.runId);
-        if (!fits(await total(tx, ofRun), call.maxUsd, limit)) {
-          const unknown = await total(tx, and(ofRun, eq(usage.status, "unknown")));
-          const why = unknown
-            ? ` This counts $${unknown.toFixed(2)} for calls that were cut off and may have been charged.`
-            : "";
-          throw new AppError(
-            402,
-            "run_limit",
-            `Stopped at the budget of $${limit.toFixed(2)}.${why}`,
-          );
-        }
+      if (context.budgetId) {
+        const { budgetId, ownerId } = context;
+        const [agreed] = await tx
+          .select({ limitUsd: budgets.limitUsd })
+          .from(budgets)
+          .where(and(eq(budgets.id, budgetId), eq(budgets.ownerId, ownerId)))
+          .for("share");
+        await checkLimit(tx, eq(usage.budgetId, budgetId), call.maxUsd, agreed?.limitUsd ?? 0);
+      } else if (context.runId && limit !== undefined) {
+        const ofRun = and(eq(usage.runId, context.runId), isNull(usage.budgetId))!;
+        await checkLimit(tx, ofRun, call.maxUsd, limit);
       }
       await tx.insert(usage).values({
         id,
         ownerId: context.ownerId,
         projectId: context.projectId ?? null,
         runId: context.runId,
+        budgetId: context.budgetId,
         jobId: context.jobId,
         keyId,
         purpose: context.purpose,
@@ -233,9 +238,44 @@ export class Spending {
     return { limitUsd, usedShare: Math.floor(used * 10) / 10 };
   }
 
+  budgetTotal(budgetId: string) {
+    return total(this.database.db, eq(usage.budgetId, budgetId));
+  }
+
+  /** Without what is only set aside, or still being worked on. */
+  spentIn(runIds: string[]) {
+    const over = inArray(usage.status, ["spent", "unknown"]);
+    return total(this.database.db, and(inArray(usage.runId, runIds), over)!);
+  }
+
+  /** Whether calls are under way whose real price is not known yet. */
+  async isWaiting(budgetId: string): Promise<boolean> {
+    const open = inArray(usage.status, ["reserved", "sent"]);
+    return (await this.database.db.$count(usage, and(eq(usage.budgetId, budgetId), open))) > 0;
+  }
+
+  /** How many of each kind were ordered from what a person agreed to. */
+  async countOf(budgetId: string): Promise<Record<string, number>> {
+    const rows = await this.database.db
+      .select({ purpose: usage.purpose, count: count() })
+      .from(usage)
+      .where(eq(usage.budgetId, budgetId))
+      .groupBy(usage.purpose);
+    return Object.fromEntries(rows.map((row) => [row.purpose, row.count]));
+  }
+
   async runTotal(runId: string, db: Database["db"] | Tx = this.database.db) {
     return total(db, eq(usage.runId, runId));
   }
+}
+
+async function checkLimit(tx: Tx, which: SQL, maxUsd: number, limitUsd: number) {
+  if (fits(await total(tx, which), maxUsd, limitUsd)) return;
+  const unknown = await total(tx, and(which, eq(usage.status, "unknown")));
+  const why = unknown
+    ? ` This counts $${unknown.toFixed(2)} for calls that were cut off and may have been charged.`
+    : "";
+  throw new AppError(402, "run_limit", `Stopped at the budget of $${limitUsd.toFixed(2)}.${why}`);
 }
 
 /** Written so that a sum that is not a number never fits. */

@@ -4,9 +4,10 @@ import { AppError } from "../../errors.ts";
 import type { Job } from "../../jobs/queue.ts";
 import type { Clip } from "../../smart/clips.ts";
 import { ClipsRequest, estimateClips, newestClips, startClips } from "../../smart/index.ts";
-import { type EditSession, MEDIA_LIMIT_USD, mediaRun } from "../session.ts";
+import { type EditSession, mediaRun } from "../session.ts";
 import { clock } from "../time.ts";
 import { quoted } from "../view.ts";
+import { checkLimit } from "./plan.ts";
 import { defineTool } from "./tool.ts";
 import { dollars, isUnfinished, waitFor } from "./waiting.ts";
 
@@ -40,7 +41,7 @@ export const makeClips = defineTool({
   does: "generate",
   makesProjects: true,
   async run(session, { file, captions, ...wish }, signal) {
-    const { ownerId, groupId } = session.options;
+    const { ownerId } = session.options;
     if (!(await mayMakeProjects(session))) {
       const text =
         "The API key in use may not make projects, which clips need. Tell the user to use a key that may edit in all projects.";
@@ -50,12 +51,9 @@ export const makeClips = defineTool({
     const request = ClipsRequest.parse({ ...wish, captionStyle: captions, assetId: video.id });
     const name = quoted(video.name);
     const { usd } = await estimateClips(session.services, ownerId, request);
-    await session.mayPay(
-      usd,
-      'Tell the user to use "Make clips from a long video" on the projects page.',
-    );
-    const run = { runId: mediaRun(groupId), runLimitUsd: MEDIA_LIMIT_USD };
-    const { id } = await startClips(session.services, ownerId, request, run);
+    const what = `Clips from ${name}`;
+    await checkLimit(session, { kind: "other", count: 1, what, usd, model: "" });
+    const { id } = await startClips(session.services, ownerId, request, session.mediaSpend);
     const job = await waitFor(session, id, signal);
     await session.reloadFiles();
     const price = `It costs about ${dollars(usd)}.`;

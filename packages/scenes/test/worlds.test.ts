@@ -1,12 +1,32 @@
 import { describe, expect, test } from "vitest";
 import { doingAt, dressed } from "../src/crowd.ts";
+import { isInProp, propBounds } from "../src/fit.ts";
 import { Film, planFilm } from "../src/index.ts";
 import { PROPS } from "../src/ready.ts";
-import { Person } from "../src/schema.ts";
+import { Person, type Prop } from "../src/schema.ts";
 import { signsOf, WORLDS } from "../src/worlds/all.ts";
-import { ball, box, inParts } from "../src/worlds/blocks.ts";
+import {
+  ball,
+  box,
+  inParts,
+  type Piece,
+  type Spot,
+  type Way,
+  type World,
+} from "../src/worlds/blocks.ts";
 
 const all = Object.entries(WORLDS);
+/** Everything solid that stands around, each as a thing built of parts, which the sums know. */
+const thingsIn = (world: World, isNight = false): Prop[] => {
+  const { sides = [], loose = [] } = world.around(isNight);
+  return [...sides, ...loose].map(({ pieces, at, turn = 0 }) => ({
+    ...{ prop: "built", at, turn, size: 1 },
+    parts: pieces.filter((p) => p.shape !== "words" && !isHill(p)) as Prop["parts"],
+  }));
+};
+/** Roads end at the foot of hills, and in woods, further out than anybody sees. */
+const isHill = ({ material, size }: Piece) => material === "grass" && size[0] > 9;
+const SEEN = 20;
 const film = (from: string, own: object = {}) =>
   planFilm(
     Film.parse({
@@ -22,6 +42,9 @@ const film = (from: string, own: object = {}) =>
       shots: [{ id: "a", place: "here", seconds: 2, camera: { size: "wide" } }],
     }),
   );
+
+/** Whether a spot belongs to a single thing, such as the chair of somebody who listens in class. */
+const isSeatOf = ({ at }: Spot, [x, , z]: Way) => Math.hypot(at[0] - x, at[1] - z) < 0.3;
 
 describe.each(all)("%s", (name, world) => {
   test("can be told in a story, with a crowd and words of its own", () => {
@@ -41,6 +64,50 @@ describe.each(all)("%s", (name, world) => {
         const [x, , z] = doingAt(spot, name, t).at;
         expect(Math.abs(x) < 2 && z > -1 && z < 3, `${name}: ${spot.at} at ${t} s`).toBe(false);
       }
+  });
+
+  test("cars have a free road", () => {
+    const { passing = [] } = world.around(false);
+    const hit = new Set<string>();
+    for (const { prop, from } of passing) {
+      const { size } = propBounds({ prop });
+      const [, high, wide] = size;
+      for (let x = -SEEN; x <= SEEN; x += 0.5)
+        for (const across of [-0.5, 0, 0.5])
+          for (const y of [0.4, 1, high - 0.2]) {
+            const point: Way = [x, y, from[2] + across * wide];
+            for (const { at, ...it } of thingsIn(world))
+              if (isInProp({ at, ...it }, point, 0.1)) hit.add(`${prop} at z ${from[2]}: ${at}`);
+          }
+      for (const spot of world.spots)
+        for (let t = 0; t < 60; t += 0.5) {
+          const [x, , z] = doingAt(spot, name, t).at;
+          if (Math.abs(z - from[2]) < wide / 2 + 0.5 && Math.abs(x) < SEEN)
+            hit.add(`${prop} at z ${from[2]}: whoever starts at ${spot.at}`);
+        }
+    }
+    expect([...hit]).toEqual([]);
+  });
+
+  test("nobody walks or stands in a thing", () => {
+    const things = [...thingsIn(world), ...film(name).plan.shots[0]!.place.props];
+    const hit = new Set<string>();
+    for (const [i, spot] of world.spots.entries()) {
+      // Who sits is on their seat, and at a table.
+      if (["sit", "read", "eat", "write", "type"].includes(spot.doing)) continue;
+      if (things.some(({ parts, at }) => parts && isSeatOf(spot, at))) continue;
+      for (let t = 0; t < (spot.to ? 60 : 1); t += 0.5) {
+        const [x, up, z] = doingAt(spot, name, t).at;
+        // Who works behind a counter stands close to it.
+        for (const it of things)
+          for (const y of [0.6, 1.2, 2])
+            if (isInProp(it, [x, up + y, z], spot.to ? 0.3 : 0.12))
+              hit.add(
+                `${i} ${spot.doing} from ${spot.at}: ${it.at} at ${x.toFixed(1)}, ${z.toFixed(1)}`,
+              );
+      }
+    }
+    expect([...hit]).toEqual([]);
   });
 
   test("has people for its crowd, and things that exist", () => {

@@ -1,4 +1,5 @@
 import { mkdtempSync, rmSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FilmInput } from "@picassio/scenes";
@@ -97,7 +98,7 @@ test("the voice stands over the music, the music over the place, and the film is
   expect(under).toBeLessThan(13);
   expect(decibels(loud(music!, from, to), loud(rooms!, from, to))).toBeGreaterThan(4);
   const { mix } = made.measured;
-  expect(Math.abs(mix!.lufs + 14)).toBeLessThan(1.5);
+  expect(Math.abs(mix!.lufs + 14)).toBeLessThan(0.5);
   expect(mix!.truePeakDb).toBeLessThan(-1);
 });
 
@@ -110,3 +111,27 @@ test("it is quiet before the big moment, and nowhere dead", async () => {
   for (let t = 0.2; t < made.plan.seconds - 0.6; t += 0.25)
     expect(loud(rooms!, t, t + 0.25), `at ${t}`).toBeGreaterThan(0.0005);
 });
+
+test("a film that is told by one voice is mixed with it, on the times of its words", async () => {
+  // Said late, which only the file with the times knows.
+  await writeFile(
+    join(out, "v1.json"),
+    JSON.stringify([0, 1.2, 1.5, 1.8].map((t) => [t, t + 0.2])),
+  );
+  const { plan, measured } = await mixScene(
+    ffmpeg,
+    {
+      ...FILM,
+      narration: [{ text: "Nell comes too late.", voice: "v1", pause: 0 }],
+      shots: [
+        { id: "walk", place: "lane" },
+        { id: "shop", place: "shop", on: "too late" },
+      ],
+    },
+    join(out, "told"),
+    out,
+  );
+  expect(plan.shots[1]!.from / 24).toBeCloseTo(1.5, 1);
+  expect(measured.voice!.lufs).toBeGreaterThan(-25);
+  expect(Math.abs(measured.mix!.lufs + 14)).toBeLessThan(0.5);
+}, 30_000);

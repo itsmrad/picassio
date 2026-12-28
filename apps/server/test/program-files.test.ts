@@ -327,7 +327,10 @@ test("paid work starts only with a yes to its price, and within the key's limit"
   try {
     server = quiet;
     ana = await quiet.signUp("ana");
-    Object.assign(quiet.services.config, { FAL_KEY: "fal-secret" });
+    Object.assign(quiet.services.config, {
+      FAL_KEY: "fal-secret",
+      ANTHROPIC_API_KEY: "claude-secret",
+    });
     const project = await newProject(ana);
     const made = () => quiet.services.database.db.select().from(assetTable);
     const ask = { project, kind: "image", prompt: "A rice field", name: "Field" };
@@ -345,14 +348,16 @@ test("paid work starts only with a yes to its price, and within the key's limit"
     const { use } = await connect(ana, { monthlyLimitUsd: 5 });
     const price = await use("generate_media", ask);
     expect(price.failed).toBe(true);
-    expect(price.text).toMatch(/Nothing was started.*about \$0\.\d\d\. Tell the user/);
+    expect(price.text).toMatch(
+      /Nothing was started.*about \$0\.\d\d, and never more than \$0\.\d\d\. Tell the user/,
+    );
     const agreed_usd = Number(/agreed_usd: ([\d.]+)\.$/.exec(price.text)![1]);
     const less = await use("generate_media", { ...ask, agreed_usd: agreed_usd - 0.01 });
     expect(less).toMatchObject({ failed: true, text: price.text });
     expect(await made()).toHaveLength(0);
     // A yes to more than one step may cost is no yes.
     const video = { ...ask, kind: "video", seconds: 15, agreed_usd: 1 };
-    expect((await use("generate_media", video)).text).toContain("you may spend $1.00");
+    expect((await use("generate_media", video)).text).toContain("One call may spend $1.00");
     expect((await use("generate_media", { ...ask, agreed_usd: 50 })).failed).toBe(true);
     expect(await made()).toHaveLength(0);
 

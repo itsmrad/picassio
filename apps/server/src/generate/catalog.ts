@@ -1,4 +1,6 @@
 import type { ProviderId } from "../ai/providers.ts";
+import { FREE_VOICES } from "../speech/free-voices.ts";
+import { PHONON } from "../speech/phonon.ts";
 import { USD_PER_RUPEE } from "../speech/rupees.ts";
 import { VOICES, type Voice } from "../speech/voices.ts";
 import { type FinalRequest, keptPictures, type MediaKind } from "./request.ts";
@@ -37,6 +39,10 @@ export interface MediaModel {
   /** Can sing given words. */
   lyrics?: boolean;
   voices?: Voice[];
+  /** The languages that a voice model speaks. Left out: many. */
+  languages?: string[];
+  /** A voice model that acts out directions such as [whispers]. */
+  directions?: boolean;
   /** For people: "$0.05 a second". */
   price: string;
   /** How long it usually takes. */
@@ -127,9 +133,12 @@ const USD_PER_SECOND = 0.0012;
 /** It waits this long for another clip before it stops. */
 const STOP_SECONDS = 30;
 
+/** Machines at the same time: max_containers in deploy/modal/video.py. */
+export const MODAL_AT_ONCE = 3;
+
 /** What it costs when it ran for so many seconds. */
 export const modalCost = (seconds: number) => USD_PER_SECOND * (seconds + STOP_SECONDS);
-/** A minute to start, which only the first of several clips needs, and the work. A little more than we measured. */
+/** A minute to start, which only the first clip on each machine needs, and the work. A little more than we measured. */
 export const modalSeconds = (request: FinalRequest) => 60 + 18 * seconds(request);
 
 /** Prices checked on 2026-12-28. */
@@ -366,7 +375,7 @@ export const MEDIA_MODELS: PricedModel[] = [
     sound: true,
     price: "About $0.20 for 5 seconds, and half for each clip right after it. $30 a month is free",
     seconds: 180,
-    atOnce: 1,
+    atOnce: MODAL_AT_ONCE,
     cost: (r) => modalCost(modalSeconds(r)),
   },
   {
@@ -415,6 +424,7 @@ export const MEDIA_MODELS: PricedModel[] = [
     provider: "elevenlabs",
     label: "Eleven v4",
     note: "The most expressive. Reads directions such as [whispers].",
+    directions: true,
     maxPrompt: 10_000,
     voices: VOICES.elevenlabs,
     price: "$0.08 for 1,000 characters",
@@ -433,6 +443,22 @@ export const MEDIA_MODELS: PricedModel[] = [
     seconds: 10,
     // Two rupees for the voice, and half a rupee a minute to find when each word is said.
     cost: (r) => (2 + 0.49 * 1.5) * USD_PER_RUPEE * thousandCharacters(r),
+  },
+  // Last, so that nobody with a key gets it without choosing it.
+  {
+    id: "server-voice/phonon",
+    kind: "voice",
+    provider: "server-voice",
+    label: "Free voices",
+    note: "Draft voices, spoken on this server in English only. They need no key.",
+    maxPrompt: 10_000,
+    voices: FREE_VOICES,
+    languages: PHONON.languages,
+    directions: PHONON.directions,
+    price: "Free",
+    seconds: 10,
+    atOnce: 1,
+    cost: () => 0,
   },
   // Music and sounds -----------------------------------------------------------------------------
   {

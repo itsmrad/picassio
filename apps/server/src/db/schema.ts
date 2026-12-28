@@ -2,6 +2,7 @@ import type { Effect, Op, ProjectDoc, TranscriptWord } from "@picassio/core";
 import type { FilmInput } from "@picassio/scenes";
 import { sql } from "drizzle-orm";
 import {
+  type AnyPgColumn,
   bigserial,
   boolean,
   check,
@@ -122,6 +123,14 @@ export const projects = pgTable(
     durationMs: integer("duration_ms").notNull().default(0),
     /** Asset whose thumbnail stands for the project. */
     coverAssetId: text("cover_asset_id"),
+    /**
+     * Only for an episode, which is a project of its own inside a series. It has the owner of the
+     * project that the series is in, and that project's people. Never changes.
+     */
+    seriesId: text("series_id").references((): AnyPgColumn => series.id),
+    /** Its place in the story, not when it comes out. Both start at 1, and stay taken in the bin. */
+    season: integer("season"),
+    episodeNo: integer("episode_no"),
     deletedAt: time("deleted_at"),
     createdAt,
     updatedAt,
@@ -129,7 +138,32 @@ export const projects = pgTable(
   (t) => [
     index("projects_owner").on(t.ownerId, t.updatedAt),
     index("projects_removed").on(t.deletedAt).where(sql`${t.deletedAt} is not null`),
+    uniqueIndex("projects_episode").on(t.seriesId, t.season, t.episodeNo),
+    check(
+      "projects_episode_whole",
+      sql`num_nonnulls(${t.seriesId}, ${t.season}, ${t.episodeNo}) in (0, 3)
+        and ${t.season} > 0 and ${t.episodeNo} > 0`,
+    ),
   ],
+);
+
+/**
+ * Episodes that belong together, in one project. An episode is out of reach while the series or its
+ * project is in the bin, although only that row says so: see `goneAt` in access/project.ts.
+ */
+export const series = pgTable(
+  "series",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    deletedAt: time("deleted_at"),
+    createdAt,
+    updatedAt,
+  },
+  (t) => [index("series_project").on(t.projectId, t.createdAt)],
 );
 
 export type RevisionAuthor = "user" | "agent" | "system";
@@ -343,7 +377,10 @@ export const scenes = pgTable(
 
 // Working together ------------------------------------------------------------------------------
 
-/** People who work on somebody else's project. Its owner is `projects.ownerId`, and never here. */
+/**
+ * People who work on somebody else's project. Its owner is `projects.ownerId`, and never here. Nor are
+ * the people of an episode: they are those of the project its series is in.
+ */
 export const projectMembers = pgTable(
   "project_members",
   {
@@ -607,6 +644,10 @@ export interface ChatContext {
   range?: { startMs: number; endMs: number };
   /** Where the playhead was, so that "here" means something. */
   playheadMs?: number;
+  /** Files that the last answer waited for. The chat went on by itself, and no person wrote this. */
+  finished?: string[];
+  /** What the last answer left out of the plan. The chat went on by itself here too. */
+  missing?: string;
 }
 
 export type ChatPart =
@@ -621,7 +662,51 @@ export type ChatPart =
       summary?: string;
       /** What it did, in one line for people. */
       said?: string;
+      /** Why it failed, for people. */
+      why?: string;
+      offer?: ChatOffer;
+      /** A picture or a clip that was made, for the person to see too. */
+      file?: string;
     };
+
+/** One line of what has to be made, and its usual price. */
+export interface OfferItem {
+  /** `other`: work on a file that is there, such as writing down what is said. */
+  kind: "image" | "video" | "voice" | "music" | "sfx" | "other";
+  count: number;
+  what: string;
+  usd: number;
+  model: string;
+}
+/** Put word for word into every request for a picture or a clip, so that all look like one film. */
+export interface Looks {
+  style?: string;
+  who: { name: string; looks: string }[];
+}
+export const PLAN_PARTS = ["voice", "captions", "music", "end card"] as const;
+export type PlanPart = (typeof PLAN_PARTS)[number];
+/** Work that waits for the user's yes to its price. */
+export interface ChatOffer {
+  /** `more`: work that stopped at its limit. */
+  kind: "plan" | "more";
+  lines: { label: string; text: string }[];
+  items: OfferItem[];
+  /** The parts that cost nothing. */
+  free?: string;
+  /** What cannot be made now, and what may go wrong. */
+  notes: string[];
+  looks?: Looks;
+  /** What the finished video must have, besides pictures as long as the voice. */
+  has?: PlanPart[];
+  /** It had all of it once. What the person changes after that is not a fault. */
+  complete?: boolean;
+  usd: number;
+  /** The number on the button. A yes makes it the limit. */
+  upToUsd: number;
+  /** The limit that a yes raises. */
+  budgetId?: string;
+  status: "open" | "agreed" | "declined";
+}
 
 /** Edits that wait for the user's yes. */
 export interface ChatProposal {
@@ -658,6 +743,8 @@ export const chatMessages = pgTable(
     /** All edits of this answer carry this group, so they can be undone together. */
     groupId: text("group_id"),
     proposal: jsonb("proposal").$type<ChatProposal>(),
+    /** Files for a plan that are still being made. When all are finished, the chat goes on by itself. */
+    waitsFor: jsonb("waits_for").$type<string[]>(),
     costUsd: numeric("cost_usd", { precision: 14, scale: 8, mode: "number" }),
     durationMs: integer("duration_ms"),
     createdAt,
@@ -667,7 +754,27 @@ export const chatMessages = pgTable(
     uniqueIndex("chat_messages_sent").on(t.chatId, t.sentId),
     // One answer at a time, whatever the browser does.
     uniqueIndex("chat_messages_busy").on(t.chatId).where(sql`${t.status} in ('queued', 'running')`),
+    index("chat_messages_waiting").on(t.chatId).where(sql`${t.waitsFor} is not null`),
   ],
+);
+
+/**
+ * What a person agreed to pay for one piece of work in a chat, over all its answers. Made and raised
+ * only when they press the button that shows the sum, never by what a model writes.
+ */
+export const budgets = pgTable(
+  "budgets",
+  {
+    id: text("id").primaryKey(),
+    ownerId,
+    chatId: text("chat_id")
+      .notNull()
+      .references(() => chats.id, { onDelete: "cascade" }),
+    limitUsd: numeric("limit_usd", { precision: 14, scale: 8, mode: "number" }).notNull(),
+    items: jsonb("items").$type<OfferItem[]>().notNull().default([]),
+    createdAt,
+  },
+  (t) => [index("budgets_chat").on(t.chatId, t.createdAt), index("budgets_owner").on(t.ownerId)],
 );
 
 // Background work -----------------------------------------------------------------------------
@@ -809,6 +916,8 @@ export const usage = pgTable(
     projectId: text("project_id").references(() => projects.id, { onDelete: "set null" }),
     /** Creative run, agent turn, or other unit with its own budget. */
     runId: text("run_id"),
+    /** The sum a person agreed to in a chat, which counts instead of the limit of one message. */
+    budgetId: text("budget_id"),
     /** The job that made the call. */
     jobId: text("job_id"),
     /** API key that spent it. */
@@ -830,6 +939,7 @@ export const usage = pgTable(
     index("usage_owner").on(t.ownerId, t.createdAt),
     // With the cost, so that adding it up does not read the table.
     index("usage_run").on(t.runId, t.costUsd),
+    index("usage_budget").on(t.budgetId, t.costUsd).where(sql`${t.budgetId} is not null`),
     index("usage_project").on(t.projectId).where(sql`${t.projectId} is not null`),
     index("usage_open").on(t.jobId).where(sql`${t.status} in ('reserved', 'sent')`),
     index("usage_key").on(t.keyId, t.createdAt),

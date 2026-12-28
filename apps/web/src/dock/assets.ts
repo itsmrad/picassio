@@ -22,7 +22,13 @@ export const useAssets = (projectId: string | null) =>
     queryKey: keyOf(projectId),
     queryFn: (): Promise<Asset[]> =>
       read(api.assets.$get({ query: projectId ? { projectId } : {} })),
+    // The news that a file is ready can get lost, and nobody should wait for it for ever.
+    refetchInterval: ({ state }) => !!state.data?.some(isPreparing) && 5000,
   });
+
+/** An upload that has arrived. Unlike what is generated or fetched, it is ready within seconds. */
+export const isPreparing = ({ status, source, sizeBytes }: Asset) =>
+  status === "processing" && source === "upload" && sizeBytes > 0;
 
 /**
  * Waits until an asset is ready or has failed. null when it was removed, or when `signal` says that
@@ -56,6 +62,14 @@ export function whenReady(
     check();
   });
 }
+
+/** Whether a video from a link is still being fetched. It has no size before it is here. */
+export const isBeingFetched = ({
+  status,
+  source,
+  sizeBytes,
+}: Pick<Asset, "status" | "source" | "sizeBytes">) =>
+  status === "processing" && source === "upload" && !sizeBytes;
 
 /** Puts a new or changed asset into every list it belongs to. */
 export function applyAsset(queries: QueryClient, asset: Asset) {

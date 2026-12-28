@@ -61,3 +61,22 @@ On your own computer only, the chat can also answer with Claude Code or Codex, u
 subscription. It is off unless you set `LOCAL_AGENTS=true` in `.env.local` and then start again; check first that your provider's
 terms allow it. It does not work with `NODE_ENV=production` (so not with Docker), or when `APP_URL` is
 not on localhost.
+
+Claude Code uses the sign-in of the computer that runs Picassio. To use your own subscription instead:
+
+1. On any computer with Claude Code, run `claude setup-token` in a terminal and sign in.
+2. In Picassio, open **Settings**, then **Claude Code and Codex**, and choose **Add token**.
+3. Paste what the command printed at the end, and choose **Check and save**. The check asks Claude Code one
+   short question, which uses a little of your subscription.
+4. In the chat, pick **Claude Code** as the model, or one of its models: Opus, Sonnet, or Haiku.
+
+The token is stored encrypted and never shown again. Only Claude Code gets it, and only for your own work.
+**Check** says whether it still works, and **Remove** deletes it here.
+
+Without a key for Anthropic, Claude Code also does the other work that needs a language model: it translates
+captions, picks clips from long videos, writes scripts and the text to publish with, looks at videos you
+want to copy, and checks that no real person is imitated. All of this uses your plan and costs nothing extra.
+Voices, video clips, and transcripts in other languages than English still need a service of their own.
+
+Below the chat, and in Settings, you see how much of your plan is left: for the current 5 hours, and for the
+week. Claude Code says this with every answer, so it costs nothing extra.

@@ -107,7 +107,8 @@ test("scenes follow each other with their voices and captions", () => {
 test("the first frame shows the first item, and the others keep their time", () => {
   const listed = (id: string) => {
     const { graphic, ...rest } = piece(id, 4000);
-    return { ...rest, graphic: { ...graphic, template: "list", beats: [300, 2000] } };
+    const speech = { words: [{ text: "Oxbow", startMs: 300, endMs: 700 }] };
+    return { ...rest, graphic: { ...graphic, template: "list", beats: [300, 2000], speech } };
   };
   const doc = emptyProject();
   const pieces = [listed("s01"), listed("s02")];
@@ -115,6 +116,8 @@ test("the first frame shows the first item, and the others keep their time", () 
   const [first, second] = after.tracks.find((t) => t.role === "main")!.clips;
   expect(first).toMatchObject({ startMs: 0, offsetMs: 800, graphic: { beats: [1100, 2800] } });
   expect(second).toMatchObject({ offsetMs: 0, graphic: { beats: [300, 2000] } });
+  // Words that arrive as they are said move along.
+  expect(first).toMatchObject({ graphic: { speech: { words: [{ startMs: 1100, endMs: 1500 }] } } });
   // It is still so after the scene was made again.
   const { ops } = replaceScenes(after, "run_1", [pieces[0]!], look);
   const again = findClip(applyOps(after, ops), "run_1_s01_picture")!.clip;

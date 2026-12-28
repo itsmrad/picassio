@@ -1,10 +1,20 @@
-import { HEAD_MS, type Plan, spokenWords, TAIL_MS, WORDS_PER_MINUTE } from "@picassio/server/plan";
+import {
+  HEAD_MS,
+  type Plan,
+  spokenWords,
+  TAIL_MS,
+  WORDS_PER_MINUTE,
+  wordsOfAll,
+} from "@picassio/server/plan";
 
 export type Scene = Plan["scenes"][number];
 
-/** How long a scene takes to say. The real voice may differ a little. */
-export const sceneMs = ({ narration }: Pick<Scene, "narration">) =>
-  Math.round((spokenWords(narration) / WORDS_PER_MINUTE) * 60_000) + HEAD_MS + TAIL_MS;
+/** How long a scene takes to say, and a shot at least. The real voice may differ a little. */
+export const sceneMs = ({ narration, shot }: Pick<Scene, "narration" | "shot">) =>
+  Math.max(
+    shot?.leastMs ?? 0,
+    Math.round((spokenWords(narration) / WORDS_PER_MINUTE) * 60_000) + HEAD_MS + TAIL_MS,
+  );
 
 export const planMs = ({ scenes }: Pick<Plan, "scenes">) =>
   scenes.reduce((sum, scene) => sum + sceneMs(scene), 0);
@@ -17,6 +27,21 @@ export const changeScene = (plan: Plan, id: string, change: Partial<Scene>): Pla
   ...plan,
   scenes: plan.scenes.map((s) => (s.id === id ? { ...s, ...change } : s)),
 });
+
+/**
+ * Other words for a scene, or for one of the people who speak in a shot. Nothing changes when somebody
+ * else speaks there by now.
+ */
+export function sayInstead(plan: Plan, id: string, index: number, who: string, words: string) {
+  const shot = plan.scenes.find((s) => s.id === id)?.shot;
+  if (!shot) return changeScene(plan, id, { narration: words });
+  const silent = !shot.says.length && index === 0;
+  if (!silent && shot.says[index]?.who !== who) return plan;
+  const says = (silent ? [{ who, words }] : shot.says.with(index, { who, words })).filter(
+    (s) => s.words,
+  );
+  return changeScene(plan, id, { shot: { ...shot, says }, narration: wordsOfAll(says) });
+}
 
 /** Moves a scene one place. It joins the chapter of the scene it passes, so chapters stay whole. */
 export function moveScene(plan: Plan, id: string, by: 1 | -1): Plan {

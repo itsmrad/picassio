@@ -737,6 +737,9 @@ function mergePatch(target: Record<string, unknown>, patch: Record<string, unkno
 const isPlain = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
+const USUAL_HEIGHT = CaptionStyle.parse({}).y;
+const captionHeight = ({ captionStyle }: Track) => captionStyle?.y ?? USUAL_HEIGHT;
+
 /** Before the first captions of a track: on a phone they must not lie under the buttons of apps. */
 function suitPicture(doc: ProjectDoc, track: Track) {
   if (track.clips.length || (!track.captionStyle && !isTall(doc.canvas))) return;
@@ -795,7 +798,11 @@ function apply(doc: ProjectDoc, op: Op): void {
           `Track "${track.name}" has clips, so it cannot switch to or from captions.`,
         );
       }
+      const height = captionHeight(track);
       Object.assign(track, op.patch);
+      // Whoever moves the captions moves all of them, also those that had a height of their own.
+      if (captionHeight(track) !== height)
+        for (const clip of track.clips) if (clip.type === "caption") delete clip.y;
       return;
     }
     case "track.move": {
