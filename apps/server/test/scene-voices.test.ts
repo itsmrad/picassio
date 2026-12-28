@@ -81,7 +81,7 @@ test("voices are paid from what the person agreed to, also when it is more than 
   const call = { provider: "fal", model: "x", paidBy: "platform", maxUsd: 1.5 } as const;
   await spending.reserve(before, call);
   const { text } = await speak();
-  expect(text).toContain("Making 2 voices for about");
+  expect(text).toContain("Making 2 voices for less than $0.01");
   expect(await voiced()).toBe(2);
   expect(await spending.budgetTotal(budget.id)).toBeGreaterThan(1.5);
 });
