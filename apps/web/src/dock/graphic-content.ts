@@ -45,7 +45,7 @@ const FIELD_NAMES: Record<string, string> = {
   x: "From the left (0 to 1)",
   y: "From the top (0 to 1)",
   of: "Out of",
-  "fill.of": "In the jar",
+  "fill.of": "Filled with",
   "code.from": "First line",
   "code.to": "Last line",
   "trend.x": "Label",
@@ -157,12 +157,23 @@ export function onlyField(item: Shape): string | null {
   return fields.length === 1 ? fields[0]! : null;
 }
 
+/** Lines of a dialogue count its people, so they follow them. The first person takes over the lines of one who is gone. */
+function followPeople(content: Content, order: Order): Content {
+  if (!Array.isArray(content.lines)) return content;
+  const lines = (content.lines as { by?: number }[]).map((line) => ({
+    ...line,
+    by: Math.max(0, order.indexOf(line.by ?? 0)),
+  }));
+  return { ...content, lines };
+}
+
 /**
  * The content with a list in a new order. Some rows need more than the form can know, as a place
  * on a map needs a pin or a country. When a new one is refused, it becomes a copy of the last row.
  */
 export function withOrder(graphic: Content, path: string, order: Order): Content {
-  const content = graphic.content as Content;
+  const before = graphic.content as Content;
+  const content = path === "content.people" ? followPeople(before, order) : before;
   const list = (valueAt(content, path) as unknown[] | undefined) ?? [];
   const next = setAt(content, path, arrange(list, order));
   const last = list.at(-1);

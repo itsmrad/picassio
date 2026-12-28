@@ -86,6 +86,20 @@ test("the people of a dialogue are offered by name", () => {
   expect(peopleIn(startingContent("list"))).toEqual([]);
 });
 
+test("each line of a dialogue stays with who says it when people move", () => {
+  const people = [{ look: "maya" }, { look: "leo" }];
+  const lines = [{ text: "Why?" }, { by: 1, text: "Because." }];
+  const start = graphic("dialogue", { content: { people, lines } });
+  const after = (order: number[]) => {
+    const content = withOrder(start, "content.people", order);
+    expect(parseGraphic({ ...start, content })).toMatchObject({ ok: true });
+    return (content.lines as { by: number }[]).map((line) => line.by);
+  };
+  expect(after([1, 0])).toEqual([1, 0]);
+  expect(after([1])).toEqual([0, 0]);
+  expect(after([0])).toEqual([0, 0]);
+});
+
 test("no field is named by a letter or a number", () => {
   const labels = (id: string, shape = shapeOf(id)): string[] => [
     ...Object.entries(shape.properties ?? {}).flatMap(([name, field]) => [
