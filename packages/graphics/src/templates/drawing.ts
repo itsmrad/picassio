@@ -130,9 +130,18 @@ function scene(source: string) {
   return known;
 }
 
-const moveOf = (value: string | undefined): Move | undefined => {
+/** Other names that people and models use for the ways to come and go. */
+const ALSO: Record<string, string> = {
+  ...{ drop: "down", rise: "up", slide: "left", appear: "fade", show: "fade", zoom: "pop" },
+  ...{ scale: "pop", bounce: "pop", vanish: "fade", hide: "fade", disappear: "fade" },
+};
+const moveOf = (name: "in" | "out", value: string | undefined): Move | undefined => {
   const found = /^\s*([\d.]+)\s*([a-z]*)\s*$/i.exec(value ?? "");
-  return found ? { step: Number(found[1]), how: found[2] || "fade" } : undefined;
+  if (!found) return;
+  const said = found[2]!.toLowerCase() || "fade";
+  const how = name === "out" && said === "drop" ? "fall" : (ALSO[said] ?? said);
+  // What pops in shrinks when it goes.
+  return { step: Number(found[1]), how: name === "out" && how === "pop" ? "shrink" : how };
 };
 
 const union = (boxes: (Box | null)[]): Box | null =>
@@ -189,7 +198,7 @@ function prepare(source: string) {
     if (mark.at.mood && !MOODS.includes(mark.at.mood as Mood))
       wrong(mark, `mood="${cut(mark.at.mood)}": use ${MOODS.join(", ")}`);
     const move = (name: "in" | "out", hows: readonly string[]) => {
-      const found = moveOf(mark.at[name]);
+      const found = moveOf(name, mark.at[name]);
       if (mark.at[name] !== undefined && (!found || !hows.includes(found.how)))
         wrong(
           mark,
@@ -439,7 +448,7 @@ function draw(stage: Stage, c: Content) {
       : behindAt(0);
     const [from, to] = wide
       ? [room.x + room.w * 0.9, room.x + room.w * 1.12]
-      : [room.y + room.h * 0.86, room.y + room.h + 130 * u];
+      : [room.y + room.h * 0.8, room.y + room.h + 30 * u];
     const fade = wide
       ? s.ctx.createLinearGradient(from, 0, to, 0)
       : s.ctx.createLinearGradient(0, from, 0, to);
@@ -485,11 +494,12 @@ function draw(stage: Stage, c: Content) {
       ) ??
         undefined);
     drawLayout(over, block, {
-      at: begin + 40,
+      // The first words stand there from the first frame, which is also the cover of the video.
+      at: i ? begin + 40 : -1500,
       by: "word",
       stagger: 55,
       opacity,
-      ...(wordTimes && { wordTimes }),
+      ...(i && wordTimes && { wordTimes }),
     });
   });
 }

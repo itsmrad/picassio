@@ -83,7 +83,7 @@ export const graphic = defineTool({
       .enum(["over", "insert"])
       .optional()
       .describe(
-        '"over" shows it while the sound goes on. "insert" pushes the rest later. If not given: "insert" at the end of the video, else "over"',
+        '"over" shows it while the sound goes on. "insert" pushes the rest later. If not given: "insert" for a drawing without at and at the end of the video, else "over"',
       ),
     at: Time.optional().describe('When it starts. If not given: 0 for "over", or the end'),
     seconds: z.number().min(0.5).max(120).optional().describe("Leave out for a good length"),
@@ -120,7 +120,11 @@ export const graphic = defineTool({
 
     const isNew = !old;
     const end = session.durationMs;
-    const atEnd = input.at !== undefined && session.at(input.at) >= end;
+    // A drawing fills the frame, so without a time it is the next one and covers nothing.
+    const atEnd =
+      input.at === undefined
+        ? id === "drawing" && parsed.spec.ground !== "none"
+        : session.at(input.at) >= end;
     const insert = isNew && (input.how === "insert" || !end || (!input.how && atEnd));
     const startMs =
       input.at === undefined ? (old?.startMs ?? (insert ? end : 0)) : session.at(input.at);
