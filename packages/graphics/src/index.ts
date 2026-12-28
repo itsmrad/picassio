@@ -325,7 +325,7 @@ function drawInto(
   ctx.clip();
   ctx.save();
   if (!stage.overlay) push(stage);
-  else if (!template.ownPlate) veil(stage);
+  else if (template.ownPlate !== true && template.ownPlate !== stage.variant) veil(stage);
   template.draw(stage, spec.content);
   ctx.restore();
   texture(stage);

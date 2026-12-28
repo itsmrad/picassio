@@ -29,6 +29,8 @@ export function checkFilm({ shape, shots, sound, score, hasMusic }: FilmPlan): F
   for (const [i, shot] of shots.entries()) {
     const say = (what: string) => found!.push(`shot ${shot.id}: ${what}`);
     const refuse = (what: string) => faults!.push(`shot ${shot.id}: ${what}`);
+    // Code places everybody on a course, and whoever runs away from us shows no face.
+    if (shot.course) continue;
     const acting = new Acting(shot);
     checkFaces(shot, acting, shape, refuse, say);
     // What the camera itself finds, unless the faces told it already.
@@ -67,8 +69,11 @@ export function checkFilm({ shape, shots, sound, score, hasMusic }: FilmPlan): F
         `it looks almost like shot ${last.id} before it, so the cut is a jump. Change the size or the angle.`,
       );
   }
-  found!.push(...checkTold({ shots, sound }));
-  if (shots.length > 3) found!.push(...checkPace(shots, sound));
+  // Code chose the shots of a course.
+  if (!shots[0]!.course) {
+    found!.push(...checkTold({ shots, sound }));
+    if (shots.length > 3) found!.push(...checkPace(shots, sound));
+  }
   if (!score && !hasMusic) found!.push("There is no music. Write a score, or put music in it.");
   return { faults: faults!, flaws: found! };
 }
@@ -368,7 +373,7 @@ function checkFaces(
   // While somebody speaks we see them, or the one whom the picture is about.
   const told = new Set<string>();
   for (const { who, at, seconds, unseen } of shot.says) {
-    if (unseen || !shot.cast[who] || at >= shot.seconds || at + seconds <= 0) continue;
+    if (unseen || !shot.cast[who] || at > shot.seconds - 1 / FPS || at + seconds <= 0) continue;
     const middle = (Math.max(0, at) + Math.min(shot.seconds, at + seconds)) / 2;
     const seen = facesAt(shot, acting, shape, middle);
     const speaker = of(seen, who);

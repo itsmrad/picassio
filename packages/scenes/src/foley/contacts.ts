@@ -4,6 +4,7 @@ import { thingOf } from "../deeds/table.ts";
 import type { PlannedDeed, PlannedShot, PlannedSound } from "../plan.ts";
 import type { Pose } from "../pose.ts";
 import { PROPS } from "../ready.ts";
+import { contactsOnCourse } from "../run/contacts.ts";
 import type { GROUNDS, Place, Prop } from "../schema.ts";
 import { clamp, seeded } from "../sums.ts";
 import { WORLDS } from "../worlds/all.ts";
@@ -134,6 +135,7 @@ const beats = (first: number, every: number, long: number, soft = 0.1) =>
 
 /** All contacts of a shot, in order. */
 export function contactsOf(shot: PlannedShot): Contact[] {
+  if (shot.course) return contactsOnCourse(shot);
   const acting = new Acting(shot);
   const { place } = shot;
   const found: Contact[] = [];

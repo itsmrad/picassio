@@ -23,6 +23,7 @@ export interface Change {
   label?: string;
   shape?: string;
   music?: string;
+  card?: Loose;
   score?: Loose;
   narration?: Loose[];
   pace?: number;
@@ -68,7 +69,16 @@ export function changed(old: FilmInput | undefined, change: Change, known: Known
     ...{ cast: merged("cast", Figure), places: merged("places", Place), shots },
   };
   const narration = change.narration && keepVoices(change.narration, base?.narration as Loose[]);
-  for (const key of ["way", "label", "shape", "music", "score", "narration", "pace"] as const) {
+  for (const key of [
+    "way",
+    "label",
+    "shape",
+    "music",
+    "score",
+    "narration",
+    "pace",
+    "card",
+  ] as const) {
     // An empty text takes it away.
     const value = (key === "narration" ? narration : change[key]) ?? base?.[key];
     if (!value) continue;

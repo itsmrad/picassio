@@ -55,7 +55,7 @@ function unlike(last: PlannedShot, shot: PlannedShot, shape: Film["shape"]): Pla
     const acting = new Acting(one);
     return { acting, view: viewAt(acting, 0, shape) };
   };
-  if (camera.from || !isAlike(before, startOf(shot).view)) return shot;
+  if (camera.from || shot.course || !isAlike(before, startOf(shot).view)) return shot;
   const tries: Partial<Camera>[] = [
     ...(camera.over ? [] : SIDES.map((by) => ({ angle: camera.angle + by }))),
     ...OTHER_SIZE[camera.size].map((size) => ({ size })),

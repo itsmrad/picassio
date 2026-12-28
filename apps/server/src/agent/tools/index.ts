@@ -13,6 +13,7 @@ import { filmScene, scene, sceneKit, sceneLook, sceneVoices } from "./scenes.ts"
 import { cleanVoice, reframe } from "./smart.ts";
 import { librarySound } from "./sounds.ts";
 import { studyFile } from "./study.ts";
+import { explainByTwo, storyOverRun } from "./told.ts";
 import type { AgentTool } from "./tool.ts";
 
 /** What helpers can do on this server. The order is fixed, because prompt caches depend on it. */
@@ -44,6 +45,8 @@ export function agentTools(_services: Services): AgentTool[] {
     showPlan,
     sceneKit,
     scene,
+    storyOverRun,
+    explainByTwo,
     sceneVoices,
     sceneLook,
     filmScene,

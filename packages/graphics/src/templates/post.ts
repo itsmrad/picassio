@@ -24,7 +24,10 @@ export const post = template({
   id: "post",
   title: "Social post",
   useFor: "A post, review, or comment someone wrote online. Invented looks, no real site.",
-  variants: { card: "a card that lands and collects likes" },
+  variants: {
+    card: "a card that lands and collects likes",
+    still: "a card alone, there from the first frame, in larger letters",
+  },
   content: Content,
   example: {
     name: "Tomas Vik",
@@ -37,6 +40,7 @@ export const post = template({
   minMs: 2400,
   idealMs: (c) => Math.max(4000, readingMs(c)),
   overlay: true,
+  ownPlate: "still",
   draw,
 });
 
@@ -44,9 +48,10 @@ const short = new Intl.NumberFormat("en-US", { notation: "compact", maximumFract
 
 function draw(s: Stage, c: Content) {
   const { u, safe, ctx } = s;
-  backdrop(s);
   const { colors } = s;
   const pad = 54 * u;
+  const isStill = s.variant === "still";
+  backdrop(s);
   const width = Math.min(safe.w, s.pick(c.image ? 1500 : 1240, 1000, 940) * u);
   const wide = s.shape === "wide";
   const beside = c.image !== undefined && wide;
@@ -61,16 +66,16 @@ function draw(s: Stage, c: Content) {
     safe.h - pad * 2 - head - foot - (pictureHeight ? pictureHeight + 30 * u : 0) - 30 * u;
   const options = {
     role: "body",
-    max: s.pick(76, 70, 60),
+    max: s.pick(76, 70, isStill ? 76 : 60),
     min: 34,
-    weight: 500,
+    weight: isStill ? 700 : 500,
     on: colors.surface,
   } as const;
   const measured = layout(s, c.text, { x: 0, y: 0, w: wordsWidth, h: spare }, options);
   const body = Math.max(measured.box.h, beside ? inner * 0.24 : 0);
   const height =
     pad * 2 + head + 30 * u + body + (pictureHeight ? pictureHeight + 30 * u : 0) + foot;
-  const p = s.arrive(0, 620);
+  const p = isStill ? 1 : s.arrive(0, 620);
   const card = {
     x: safe.x + (safe.w - width) / 2,
     y: safe.y + (safe.h - height) / 2,
@@ -137,12 +142,7 @@ function draw(s: Stage, c: Content) {
     c.text,
     { x, y: top, w: wordsWidth, h: Math.max(body, measured.box.h) + 2 * u },
     options,
-    {
-      at: s.after(380),
-      enter: "fade",
-      by: "word",
-      stagger: 45,
-    },
+    isStill ? quiet : { at: s.after(380), enter: "fade", by: "word", stagger: 45 },
   );
   if (c.image) {
     const area = beside
