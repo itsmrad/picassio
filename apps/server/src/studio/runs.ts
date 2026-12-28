@@ -111,9 +111,9 @@ const MAX_RESULT_BYTES = 1_000_000;
 /** Of 16 places for steps that wait, so that one person's videos do not hold up everyone's. */
 const STEPS_PER_PERSON = 8;
 const RUNS_PER_PERSON = 3;
-/** Stands in `spawnedBy` for steps that change a finished run. The run stays finished without them. */
 /** Why a run waits for its person when no limit was reached. */
 const FIRST_PART = "first_part" as const;
+/** Stands in `spawnedBy` for steps that change a finished run. The run stays finished without them. */
 const LATER = "later";
 
 export class Runs {
