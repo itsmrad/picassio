@@ -1,6 +1,6 @@
 import { join as joinPath } from "node:path";
 import { AssetRef, newId, Op } from "@picassio/core";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { PER_MINUTE } from "../src/access/limits.ts";
 import { requireRight } from "../src/access/project.ts";
@@ -366,6 +366,53 @@ test("members read the files of a project, but knowing an id opens nothing", asy
     .where(eq(assetTable.id, own.id));
   await assets.purge();
   expect((await assets.getMany([own.id], vic.userId)).length).toBe(1);
+});
+
+test("the clean-up keeps a removed file that a project of somebody else still uses", async () => {
+  const { assets, projects, database } = server.services;
+  const { db } = database;
+  const old = new Date(Date.now() - 30 * 24 * 3600_000);
+  const mine = async (person: Person) =>
+    (await person("POST", "/api/projects", { name: "Mine" })).body.id as string;
+  const placed = async (person: Person, id: string, asset: Awaited<ReturnType<typeof makeAsset>>) =>
+    expect((await place(person, id, asset)).status).toBe(200);
+  const shared = await sharedProject();
+
+  const toShared = await makeAsset(ed, null);
+  await placed(ed, shared, toShared);
+  const inVersion = await makeAsset(ed, null);
+  await placed(ed, shared, inVersion);
+  await projects.saveVersion(shared, ana.userId, "With it");
+  await ed("POST", `/api/projects/${shared}/undo`, {});
+  expect((await projects.get(shared, ana.userId)).doc.assets).not.toHaveProperty(inVersion.id);
+  // Taken from there into private projects: by the owner, by a member, and by one it was lent to.
+  const byOwner = await makeAsset(ed, shared);
+  await placed(ana, await mine(ana), byOwner);
+  const byMember = await makeAsset(ana, shared);
+  await placed(vic, await mine(vic), byMember);
+  const lent = await makeAsset(ana, null);
+  await placed(ana, shared, lent);
+  await placed(ed, await mine(ed), lent);
+  await ana("POST", `/api/projects/${shared}/undo`, {});
+  // A cleaned copy of a voice, which nobody removed, and which only an undo can bring back.
+  const how = { how: "clean-voice-1" };
+  const copy = await makeAsset(ed, null, { source: "edited", generation: how } as never);
+  await placed(ed, shared, copy);
+  await ed("POST", `/api/projects/${shared}/undo`, {});
+  const unused = await makeAsset(ed, shared);
+
+  const kept = [toShared, inVersion, byOwner, byMember, lent];
+  const ids = [...kept, unused].map(({ id }) => id);
+  await db.update(assetTable).set({ deletedAt: old }).where(inArray(assetTable.id, ids));
+  await db.update(assetTable).set({ createdAt: old }).where(eq(assetTable.id, copy.id));
+  await assets.removeUnusedCopies();
+  await assets.purge();
+  const left = await db
+    .select({ id: assetTable.id, deletedAt: assetTable.deletedAt })
+    .from(assetTable)
+    .where(inArray(assetTable.id, [...ids, copy.id]));
+  expect(left.map(({ id }) => id).sort()).toEqual([...kept, copy].map(({ id }) => id).sort());
+  expect(left.find(({ id }) => id === copy.id)!.deletedAt).toBeNull();
 });
 
 test("a file that a member named without having it is never shared by its owner later", async () => {
