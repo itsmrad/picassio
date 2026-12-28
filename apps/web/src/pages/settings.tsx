@@ -14,6 +14,7 @@ import { Field } from "../ui/field.tsx";
 import { Input } from "../ui/input.tsx";
 import { Segmented } from "../ui/segmented.tsx";
 import { toast } from "../ui/toast.tsx";
+import { usePageTitle } from "../ui/use-page-title.ts";
 import { Page, signOut } from "./page.tsx";
 
 const SECTIONS: Record<SettingsId, ComponentType> = {
@@ -35,6 +36,7 @@ export function SettingsPage({ section }: { section?: string }) {
       ?.querySelector(`[href="/settings/${chosen?.id}"]`)
       ?.scrollIntoView({ block: "nearest", inline: "center" });
   }, [chosen?.id]);
+  usePageTitle(chosen ? `${chosen.label}, Settings` : "Settings");
   if (!chosen) return <Redirect to="/settings" replace />;
   const Section = SECTIONS[chosen.id];
   return (

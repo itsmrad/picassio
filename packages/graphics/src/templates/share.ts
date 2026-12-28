@@ -97,7 +97,7 @@ function ring(s: Stage, c: Content, room: Box, write: (n: number) => string) {
   const back = s.t > last + 1400;
   const now = back ? 0 : Math.max(0, s.current(count, 500));
   ctx.lineWidth = thick * 0.3;
-  ctx.strokeStyle = mix(colors.bg, colors.muted, 0.25);
+  ctx.strokeStyle = s.pale;
   ctx.beginPath();
   ctx.arc(cx, cy, radius, 0, Math.PI * 2 * s.grow(0, 700));
   ctx.stroke();
@@ -138,10 +138,12 @@ function ring(s: Stage, c: Content, room: Box, write: (n: number) => string) {
   const extra = Math.max(0, lanes[0]!.h - block);
   c.parts.forEach((part, i) => {
     const at = s.beat(i, count, 500);
-    if (s.t < at) return;
+    const place = Math.min(at, s.place(i));
+    if (s.t < place) return;
     const lane = { ...lanes[i]!, y: lanes[i]!.y + extra / 2, h: Math.min(block, lanes[i]!.h) };
-    const focus = s.attention(i, count, 500);
+    const focus = s.attention(i, count, 500) * s.grow(at, 300);
     const chip = 22 * u;
+    fillBox(ctx, { x: lane.x, y: lane.y, w: chip, h: lane.h * s.grow(place, 420) }, s.pale);
     fillBox(ctx, { x: lane.x, y: lane.y, w: chip, h: lane.h * s.grow(at, 420) }, fills[i]!);
     const color = mix(colors.muted, colors.ink, focus);
     text(
@@ -149,8 +151,9 @@ function ring(s: Stage, c: Content, room: Box, write: (n: number) => string) {
       part.label,
       { x: lane.x + chip + 28 * u, y: lane.y, w: lane.w * 0.62 - chip, h: lane.h },
       { role: "body", max: 56, min: 28, weight: 600, maxLines: 2, valign: "middle", color },
-      { at: at + 80 },
+      { at: place + 80 },
     );
+    if (s.t < at) return;
     text(
       s,
       write(part.value),
@@ -178,13 +181,13 @@ function block(s: Stage, c: Content, room: Box, write: (n: number) => string) {
     at += length + gap;
     return { from, length };
   });
-  // What the parts leave over.
-  if (origin + long - at > gap) {
+  // The whole, which the parts fill one by one.
+  {
     const shown = long * s.grow(0, 700);
     const all = wide
       ? { x: room.x, y: room.y, w: shown, h: size }
       : { x: room.x, y: room.y, w: size, h: shown };
-    fillBox(ctx, all, mix(colors.bg, colors.muted, 0.25), Math.min(s.theme.shape.radius, 18) * u);
+    fillBox(ctx, all, s.pale, Math.min(s.theme.shape.radius, 18) * u);
   }
   // Labels keep their distance from each other even when the parts are thin.
   const need = wide ? room.w / count : room.h / count;
@@ -200,21 +203,29 @@ function block(s: Stage, c: Content, room: Box, write: (n: number) => string) {
   c.parts.forEach((part, i) => {
     const start = s.beat(i, count, 500);
     const p = s.count(start);
-    if (p <= 0) return;
     const { from, length } = parts[i]!;
     const fill = fills[i]!;
     const area = wide
       ? { x: from, y: room.y, w: length * p, h: size }
       : { x: room.x, y: from, w: size, h: length * p };
-    fillBox(ctx, area, fill, Math.min(Math.min(s.theme.shape.radius, 18) * u, length / 3));
+    if (p > 0)
+      fillBox(ctx, area, fill, Math.min(Math.min(s.theme.shape.radius, 18) * u, length / 3));
     const place = places[i]!.at;
     const width = (i < count - 1 ? places[i + 1]!.at : origin + long) - place - 20 * u;
     const words = wide
       ? { x: place, y: room.y + size + 26 * u, w: width, h: room.h - size - 26 * u }
       : { x: room.x + size + 36 * u, y: place, w: room.w - size - 36 * u, h: least - 8 * u };
-    const focus = s.attention(i, count, 500);
+    const focus = s.attention(i, count, 500) * s.grow(start, 300);
     const color = mix(colors.muted, colors.ink, focus);
     const [figure, label] = split(words, "rows", [1.15, 1], 4 * u);
+    text(
+      s,
+      part.label,
+      label!,
+      { role: "label", max: 40, min: 24, maxLines: 2, color },
+      { at: Math.min(start + s.after(140), s.place(i)), enter: "fade" },
+    );
+    if (p <= 0) return;
     text(
       s,
       write(part.value * p),
@@ -228,13 +239,6 @@ function block(s: Stage, c: Content, room: Box, write: (n: number) => string) {
         color: mix(color, colors.accentText, i ? 0 : 1),
       },
       { at: start, enter: "none" },
-    );
-    text(
-      s,
-      part.label,
-      label!,
-      { role: "label", max: 40, min: 24, maxLines: 2, color },
-      { at: start + s.after(140), enter: "fade" },
     );
   });
 }

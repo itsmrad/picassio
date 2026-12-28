@@ -40,6 +40,7 @@ test("a video is exported, survives a reload, and can be downloaded and shared",
   await start.click();
   const item = dialog.getByRole("listitem").filter({ hasText: "MP4 video, 720p, 0:01 to 0:03" });
   await expect(item).toBeVisible();
+  await expect(dialog.getByRole("status").filter({ hasText: "Export started" })).toBeAttached();
   await expect(start).toBeFocused();
 
   // On a phone everything stays in one row, also during an export.
@@ -76,6 +77,7 @@ test("a video is exported, survives a reload, and can be downloaded and shared",
   await stranger.close();
   await item.getByRole("button", { name: "Stop sharing" }).click();
   await expect(item.getByRole("button", { name: "Create a public link" })).toBeVisible();
+  await expect(item.getByRole("status")).toContainText("Sharing stopped.");
   expect((await fetch(url)).status).toBe(404);
 
   // Deleted in the library, also while the list is open.

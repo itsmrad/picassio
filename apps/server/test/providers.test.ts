@@ -517,6 +517,38 @@ describe("when something goes wrong with a call", () => {
   });
 });
 
+test("while OpenRouter does not answer, the list of models asks it once a minute", async () => {
+  const { ai, config } = server.services;
+  const url = "https://openrouter.ai/api/v1/models";
+  const pricing = { prompt: "0.000001", completion: "0.000002" };
+  const found = { id: "a/b", name: "B", context_length: 1000, supported_parameters: ["tools"] };
+  const listed = async () =>
+    (await ai.models(ana.userId)).some((model) => model.id === "openrouter/a/b");
+  const asked = () => calls.filter((call) => call.url === url).length;
+  config.OPENROUTER_API_KEY = "test";
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    answers[url] = cutOff;
+    expect(await Promise.all([listed(), listed()])).toEqual([false, false]);
+    answers[url] = () => json({ data: [{ ...found, pricing }] });
+    expect(await listed()).toBe(false);
+    expect(asked()).toBe(1);
+    vi.setSystemTime(Date.now() + 61_000);
+    expect(await listed()).toBe(true);
+    vi.setSystemTime(Date.now() + 50 * 60_000);
+    expect(await listed()).toBe(true);
+    expect(asked()).toBe(2);
+    // After an hour it is asked again. Without an answer the old list stays.
+    answers[url] = cutOff;
+    vi.setSystemTime(Date.now() + 11 * 60_000);
+    expect([await listed(), await listed()]).toEqual([true, true]);
+    expect(asked()).toBe(3);
+  } finally {
+    vi.useRealTimers();
+    config.OPENROUTER_API_KEY = undefined;
+  }
+});
+
 test("long prompts have their own price", () => {
   const haiku = LANGUAGE_MODELS.find((m) => m.id === CLAUDE)!;
   const cost = (input: number, cacheRead = 0) =>
