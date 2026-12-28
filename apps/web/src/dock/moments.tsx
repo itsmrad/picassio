@@ -140,9 +140,12 @@ export function Moments({ video }: { video: Video }) {
   );
 }
 
-/** At the bottom of the dialog, also when what is above them is long. */
+/**
+ * At the bottom of the dialog, also when what is above them is long. Browsers measure `bottom`
+ * from inside the padding of the dialog, so 0 would leave them over the last line.
+ */
 const Buttons = ({ children }: { children: ReactNode }) => (
-  <div className="sticky bottom-0 -mx-4 mt-2 -mb-4 flex justify-end gap-2 bg-bg-1 px-4 py-4">
+  <div className="sticky -bottom-4 -mx-4 mt-2 -mb-4 flex justify-end gap-2 bg-bg-1 px-4 py-4">
     {children}
   </div>
 );

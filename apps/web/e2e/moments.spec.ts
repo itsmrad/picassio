@@ -48,6 +48,10 @@ test("the best moments of a long video are priced, found, played, and made into 
   const find = dialog.getByRole("button", { name: "Find moments under $0.01" });
   await expect(find).toBeEnabled();
   expect(asked).toBe(0);
+  // The buttons stay at the bottom, below the last line and not over it.
+  const { y: top } = (await find.boundingBox())!;
+  const line = (await dialog.getByText(/^Takes /).boundingBox())!;
+  expect(line.y + line.height).toBeLessThanOrEqual(top - 16);
   // A screen reader only says what changes in an element that was there before.
   const status = dialog.getByRole("status");
   await status.evaluate((element) => element.setAttribute("data-first", ""));
