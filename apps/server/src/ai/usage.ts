@@ -23,6 +23,8 @@ export async function usageReport(
   // Cut off, so they count as much as they could have cost.
   const unknown = eq(usage.status, "unknown");
   const calls = sql<number>`count(*)`.mapWith(Number);
+  const unpricedCalls =
+    sql<number>`count(*) filter (where ${usage.units} ->> 'unpriced' = '1')`.mapWith(Number);
   const mine = (paidBy: string): SQL<number> =>
     sql<number>`coalesce(sum(${usage.costUsd}) filter (where ${usage.paidBy} = ${paidBy} and not ${setAside}), 0)`.mapWith(
       Number,
@@ -38,17 +40,18 @@ export async function usageReport(
         unknownUsd:
           sql<number>`coalesce(sum(${usage.costUsd}) filter (where ${unknown}), 0)`.mapWith(Number),
         unknownCalls: sql<number>`count(*) filter (where ${unknown})`.mapWith(Number),
+        unpricedCalls,
       })
       .from(usage)
       .where(where),
     db
-      .select({ provider: usage.provider, usd, calls })
+      .select({ provider: usage.provider, usd, calls, unpricedCalls })
       .from(usage)
       .where(where)
       .groupBy(usage.provider)
       .orderBy(desc(usd)),
     db
-      .select({ projectId: usage.projectId, name: projects.name, usd, calls })
+      .select({ projectId: usage.projectId, name: projects.name, usd, calls, unpricedCalls })
       .from(usage)
       .leftJoin(projects, eq(projects.id, usage.projectId))
       .where(where)

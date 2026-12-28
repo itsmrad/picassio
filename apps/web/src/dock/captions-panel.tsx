@@ -13,6 +13,7 @@ import { AudioLines, Ellipsis } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import { useEditor, useEditorStore } from "../editor/store.ts";
 import { saveFile } from "../export/save-file.ts";
+import { KeyMessage } from "../settings/key-link.tsx";
 import { Button } from "../ui/button.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
 import { Menu } from "../ui/menu.tsx";
@@ -284,8 +285,10 @@ function ToWriteDown({ said }: { said: ReturnType<typeof useTranscripts> }) {
                   <Progress value={job.progress} label={`Listening to ${name}`} />
                 </>
               )}
-              {job?.status === "failed" && (
-                <p className="mt-0.5 text-danger text-sm">{job.error}</p>
+              {job?.status === "failed" && job.error && (
+                <p className="mt-0.5 text-danger text-sm">
+                  <KeyMessage>{job.error}</KeyMessage>
+                </p>
               )}
             </li>
           );
