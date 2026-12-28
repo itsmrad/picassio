@@ -2,7 +2,7 @@ import { lazy, type ReactNode, Suspense, useEffect, useRef } from "react";
 import { useEditor } from "../editor/store.ts";
 import { useActions } from "../ui/shortcuts.ts";
 import { Tabs } from "../ui/tabs.tsx";
-import { FilePicker, Library, recordVoice, upload, useLibrary } from "./library.tsx";
+import { FilePicker, Library, RECORDINGS, record, upload, useLibrary } from "./library.tsx";
 import { openTab, useDock } from "./open.ts";
 import { stop, useRecorder } from "./recorder.ts";
 import { usePlacing } from "./use-generated.ts";
@@ -37,21 +37,20 @@ export function Dock({ chat, onShow }: { chat?: ReactNode; onShow(): void }) {
     pick();
   };
   const isRecording = useRecorder((s) => s.step === "recording");
-  const record = () => {
-    openTab("library");
-    onShow();
-    recordVoice();
-  };
   useActions([
     { label: "Upload media", group: "Library", run: uploadMedia },
-    isRecording
-      ? { label: "Stop recording", group: "Library", run: () => stop() }
-      : {
-          label: "Record your voice",
+    ...(isRecording
+      ? [{ label: "Stop recording", group: "Library", run: () => stop() }]
+      : RECORDINGS.map(({ kind, label }) => ({
+          label: `Record ${label.toLowerCase()}`,
           group: "Library",
-          also: "voice-over microphone",
-          run: record,
-        },
+          also: kind === "voice" ? "voice-over microphone" : "video webcam",
+          run: () => {
+            openTab("library");
+            onShow();
+            record(kind);
+          },
+        }))),
   ]);
   const tab = useDock((s) => (s.tab === "chat" && !chat ? "library" : s.tab));
   // Once the project is open, so that every tab also works when the connection drops later.

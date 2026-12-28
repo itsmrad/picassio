@@ -4,10 +4,10 @@ import { expect, test } from "./setup.ts";
 // A microphone that beeps once a second.
 test.use({
   launchOptions: { args: ["--use-fake-device-for-media-stream"] },
-  permissions: ["microphone"],
+  permissions: ["microphone", "camera"],
 });
 
-const recorder = (page: Page) => page.getByRole("region", { name: "Record your voice" });
+const recorder = (page: Page) => page.getByRole("region", { name: "Recorder" });
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 const frame = async (page: Page) =>
   Number(await page.getByTestId("picture").getAttribute("data-frame"));
@@ -22,8 +22,12 @@ const title = {
   clip: { type: "text", id: "title", text: "Hello", startMs: 0, durationMs: 20_000 },
 } as const;
 
-async function startRecording(page: Page) {
+async function choose(page: Page, what: string) {
   await button(page, "Record").click();
+  await page.getByRole("menuitem", { name: what, exact: true }).click();
+}
+async function startRecording(page: Page, what = "Your voice") {
+  await choose(page, what);
   await button(page, "Start recording").click();
   await expect(recorder(page).getByRole("heading", { name: "Recording" })).toBeVisible();
 }
@@ -38,7 +42,7 @@ test("a voice-over plays the video and lands where it was spoken", async ({ page
       .filter((t) => t.role === "voice")
       .map((t) => t.clips.map((c) => c.startMs));
 
-  await button(page, "Record").click();
+  await choose(page, "Your voice");
   const level = page.getByRole("meter", { name: "Microphone level" });
   await expect
     .poll(async () => Number(await level.getAttribute("aria-valuenow")))
@@ -129,11 +133,74 @@ test("a recording goes on in another panel and in a narrow window", async ({ pag
   await expect(button(page, "Keep")).toBeInViewport();
 });
 
+/** Records for two seconds, keeps it, and returns the file once the server has looked at it. */
+async function recorded(page: Page, projectId: string, what: string) {
+  await startRecording(page, what);
+  await expect(page.getByLabel("What is recorded")).toHaveJSProperty("paused", false);
+  await recordFor(page, "0:02");
+  await shot(page, what);
+  await button(page, "Stop").click();
+  await expect(page.getByLabel("Your recording")).toBeVisible();
+  await shot(page, `${what}, done`);
+  await button(page, "Keep").click();
+  const assets = async () =>
+    (await page.request.get(`/api/assets?projectId=${projectId}`)).json() as Promise<
+      { kind: string; status: string; hasAudio: boolean; name: string; durationMs: number }[]
+    >;
+  await expect.poll(async () => (await assets())[0]?.status, { timeout: 20_000 }).toBe("ready");
+  return (await assets())[0]!;
+}
+
+test("the camera is recorded with its sound, and goes to the library only", async ({
+  page,
+  project,
+}) => {
+  const file = await recorded(page, project.id, "Your camera");
+  expect(file).toMatchObject({ kind: "video", hasAudio: true });
+  expect(file.name).toMatch(/^Camera /);
+  expect(file.durationMs).toBeGreaterThan(1500);
+  expect((await project.doc()).tracks.flatMap((t) => t.clips)).toEqual([]);
+});
+
+/** A browser without a screen has nothing to share, so a drawing stands in for it. */
+const shareDrawing = (page: Page) =>
+  page.evaluate(() => {
+    navigator.mediaDevices.getDisplayMedia = async () => {
+      const canvas = document.createElement("canvas");
+      const context = canvas.getContext("2d")!;
+      let step = 0;
+      setInterval(() => {
+        context.fillStyle = step++ % 2 ? "red" : "blue";
+        context.fillRect(0, 0, 300, 150);
+      }, 50);
+      const stream = canvas.captureStream(30);
+      Object.assign(window, { shared: stream.getVideoTracks()[0] });
+      return stream;
+    };
+  });
+
+test("the screen is recorded with and without the voice", async ({ page, project }) => {
+  await shareDrawing(page);
+  const both = await recorded(page, project.id, "Your screen and voice");
+  expect(both).toMatchObject({ kind: "video", hasAudio: true });
+
+  // Ending the sharing in the browser ends the recording.
+  await startRecording(page, "Your screen");
+  await expect(page.getByRole("meter")).toHaveCount(0);
+  await recordFor(page, "0:01");
+  await page.evaluate(() => {
+    const { shared } = window as unknown as { shared: MediaStreamTrack };
+    shared.stop();
+    shared.dispatchEvent(new Event("ended"));
+  });
+  await expect(button(page, "Keep")).toBeVisible();
+});
+
 test.describe("without permission", () => {
   test.use({ permissions: [] });
   test("says what to do", async ({ page, project }) => {
     expect(project.id).toBeTruthy();
-    await button(page, "Record").click();
+    await choose(page, "Your voice");
     await expect(page.getByText(/^Your browser does not allow the microphone/)).toBeVisible();
     await shot(page, "refused");
     await page.context().grantPermissions(["microphone"]);

@@ -18,6 +18,7 @@ import { readAgain } from "../lib/queries.ts";
 import { Button } from "../ui/button.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
 import { Input } from "../ui/input.tsx";
+import { Menu } from "../ui/menu.tsx";
 import { Segmented } from "../ui/segmented.tsx";
 import { type Option, Select } from "../ui/select.tsx";
 import { useFinder } from "../ui/shortcuts.ts";
@@ -25,7 +26,7 @@ import { AssetCard } from "./asset-card.tsx";
 import { type Asset, applyAssetEvent, refOf, useAssets } from "./assets.ts";
 import { fitIn, musicStart, takeShape } from "./fit.ts";
 import { placeAsset, roleOf } from "./place.ts";
-import { openRecorder, useRecorder } from "./recorder.ts";
+import { openRecorder, type Kind as Recordable, useRecorder } from "./recorder.ts";
 import { Recorder } from "./recorder.tsx";
 import { Sounds, useAddSound } from "./sounds.tsx";
 import { forgetStock, Stock } from "./stock.tsx";
@@ -64,10 +65,16 @@ interface Shown {
 }
 const START: Shown = { source: "media", scope: "project", kind: "any", search: "" };
 /** Shows where to record, whatever the library showed. */
-export function recordVoice() {
+export function record(kind: Recordable) {
   show({ source: "media" });
-  void openRecorder();
+  void openRecorder(kind);
 }
+export const RECORDINGS: { kind: Recordable; label: string }[] = [
+  { kind: "voice", label: "Your voice" },
+  { kind: "camera", label: "Your camera" },
+  { kind: "screen", label: "Your screen" },
+  { kind: "screen and voice", label: "Your screen and voice" },
+];
 /** What the library shows, kept while another tab is open. */
 const useShown = create(() => START);
 const show = (part: Partial<Shown>) => useShown.setState(part);
@@ -284,9 +291,14 @@ function YourMedia({ onUpload }: { onUpload(): void }) {
           <Button ref={uploadButton} onClick={onUpload}>
             <UploadIcon /> Upload
           </Button>
-          <Button ref={recordButton} onClick={recordVoice}>
-            <Mic /> Record
-          </Button>
+          <Menu
+            align="end"
+            items={RECORDINGS.map(({ kind, label }) => ({ label, onSelect: () => record(kind) }))}
+          >
+            <Button ref={recordButton}>
+              <Mic /> Record
+            </Button>
+          </Menu>
         </div>
         <div className="flex gap-2">
           <Select
