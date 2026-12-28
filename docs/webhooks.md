@@ -6,10 +6,12 @@ A webhook is a message Picassio sends to your server. You choose the events:
 |---|---|---|
 | `export.finished` | An [export](export-and-agent.md) has ended | `succeeded`, `failed` |
 | `run.finished` | A [whole video](whole-videos-api.md) has ended | `succeeded`, `failed` |
-| `run.waiting` | A whole video waits for you | `review`: read the script. `paused`: a spending limit was reached |
+| `run.waiting` | A whole video waits for you | `review`: read the script. `paused`: a spending limit was reached, or your balance at a provider is empty |
 
-Nothing is sent for work that you stop. A webhook keeps the events it was made with, so add a new one
-to hear of others.
+Nothing is sent for work that you stop. The exception is making scenes of a finished video again: if you
+stop that, the video stays as it was, and `run.finished` is sent once more.
+
+A webhook keeps the events it was made with, so add a new one to hear of others.
 
 ## 1. Receive and check
 

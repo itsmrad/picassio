@@ -100,7 +100,7 @@ function serverFor(services: Services, limits: Limits, grant: Grant, actor: stri
       capabilities: { tools: { listChanged: false } },
       instructions: grant.projectId
         ? INSTRUCTIONS
-        : `${INSTRUCTIONS}\n\nStart with list_projects or create_project. Every other tool takes the project's id.`,
+        : `${INSTRUCTIONS}\n\nStart with list_projects or create_project. The other tools take the project's id, except list_files.`,
     },
   );
 

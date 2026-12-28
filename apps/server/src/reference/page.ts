@@ -127,9 +127,11 @@ export function referencePage(spec: Spec) {
           <p>
             Picassio can send a POST to your own https address when an export or a creative run has
             finished or failed, and when a run waits for you: its status is review when there is a
-            script to read, and paused at a spending limit. One that you cancel sends nothing. A
-            signed-in person adds the address, with <code>POST /api/webhooks</code>; an API key
-            cannot. The answer holds the secret, which is shown only then.
+            script to read, and paused at a spending limit or when your balance at a provider is
+            empty. One that you cancel sends nothing, unless it was making scenes of a finished
+            video again: that video is finished as it was. A signed-in person adds the address, with
+            <code>POST /api/webhooks</code>; an API key cannot. The answer holds the secret, which
+            is shown only then.
           </p>
           <pre tabindex="0"><code>${WEBHOOK_BODY}</code></pre>
           <p>

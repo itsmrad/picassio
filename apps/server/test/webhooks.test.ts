@@ -145,8 +145,7 @@ test("a run that waits for its person says so, for a script and at a limit", asy
         ...{ ownerId: ana.userId, projectId, input: {}, budgetUsd: 1, maxParallel: 1 },
         tasks: [{ key: "a", kind, title: "Script" }],
       });
-    const told = () =>
-      received.filter((r) => r.path === "/waits").map((r) => JSON.parse(r.body));
+    const told = () => received.filter((r) => r.path === "/waits").map((r) => JSON.parse(r.body));
     const [script, limit] = [await start("writes"), await start("costs")];
     await until(async () => told().length === 2);
     expect(told().map((m) => m.type)).toEqual(["run.waiting", "run.waiting"]);

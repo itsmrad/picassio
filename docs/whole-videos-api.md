@@ -47,7 +47,7 @@ wait_for_run
 |---|---|
 | `active` | Wait |
 | `review` | Read the script, then continue (step 4) |
-| `paused` | A spending limit was reached. `pausedBy` says which. For `run_limit`, continue with a higher `budgetUsd` |
+| `paused` | A spending limit was reached, or your balance at a provider is empty. `pausedBy` says which. For `run_limit`, continue with a higher `budgetUsd`. For `no_credit`, add money at the provider, then continue |
 | `failed` | `message` says why. Continue tries again and keeps finished steps |
 | `cancelled` | Somebody stopped it. Continue goes on from there |
 | `succeeded` | Export it (step 5) |
@@ -70,11 +70,12 @@ jq '.plan | .title = "Why rivers bend"' run.json > plan.json
 curl -s -X PUT $API/runs/$RUN/plan -H "$AUTH" -H 'Content-Type: application/json' -d @plan.json > run.json
 ```
 
-Continue with the version you read. If somebody has changed the script since, you get `409`:
+Continue with the version you read. If somebody has changed the script since, you get `409`. A run that
+stopped before it had a script has no version, and this sends none:
 
 ```sh
 curl -s $API/runs/$RUN/resume -H "$AUTH" -H 'Content-Type: application/json' \
-  -d "{\"version\":$(jq .plan.version run.json)}" | jq '{status}'
+  -d "$(jq -c '{version: .plan.version} | del(..|nulls)' run.json)" | jq '{status}'
 wait_for_run
 ```
 
