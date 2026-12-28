@@ -37,9 +37,10 @@ import {
 } from "../../smart/translate.ts";
 import { Draft } from "../draft.ts";
 import { musicAfterCaptions } from "../level.ts";
-import { type EditSession, MEDIA_LIMIT_USD, mediaRun } from "../session.ts";
+import type { EditSession } from "../session.ts";
 import { sec, Time } from "../time.ts";
 import { quoted } from "../view.ts";
+import { checkLimit } from "./plan.ts";
 import { defineTool, refuseInReview } from "./tool.ts";
 
 export const captions = defineTool({
@@ -168,7 +169,7 @@ async function translate(
 ) {
   refuseInReview(session);
   const { doc, services, options } = session;
-  const { ownerId, projectId, groupId, jobId, isProgram } = options;
+  const { ownerId, projectId, jobId, isProgram } = options;
   const keyId = currentKeyId();
   // A key may ask for edits without being allowed to spend.
   if (keyId && !(await services.access.allows(keyId, "generate"))) {
@@ -179,12 +180,14 @@ async function translate(
   const input = { language, model: TRANSLATE_MODEL, show };
   const { track, cues } = captionsToTranslate(doc);
   refuseIfLocked(track, show);
-  const { mostUsd, seconds } = await estimateTranslation(services, ownerId, doc, input);
-  if (mostUsd > MEDIA_LIMIT_USD || (isProgram && seconds > PROGRAM_SECONDS)) {
+  const { usd, mostUsd, seconds } = await estimateTranslation(services, ownerId, doc, input);
+  if (isProgram && seconds > PROGRAM_SECONDS) {
     const text =
       "These captions are too long to translate here. The user can do it under Captions.";
     throw new AppError(422, "too_long", text);
   }
+  const what = `Captions in ${languageName(language)}`;
+  await checkLimit(session, { kind: "other", count: 1, what, usd, model: input.model }, mostUsd);
   const done = session.translated.get(language) ?? new Translated();
   session.translated.set(language, done);
   await translateSentences(services, sentencesOf(cues), done, input, {
@@ -192,8 +195,7 @@ async function translate(
     progress: () => {},
     spend: {
       ...{ ownerId, projectId, purpose: "captions", jobId },
-      runId: mediaRun(groupId),
-      runLimitUsd: MEDIA_LIMIT_USD,
+      ...session.mediaSpend,
     },
   });
   const { ops, toCheck } = translationOps(doc, done, input);

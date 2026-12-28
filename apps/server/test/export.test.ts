@@ -25,7 +25,7 @@ import {
   renderThreads,
   threadsWhenFree,
 } from "../src/media/render-pool.ts";
-import { testServer, until } from "./helpers.ts";
+import { fillPlaces, testServer, until } from "./helpers.ts";
 
 let server: Awaited<ReturnType<typeof testServer>>;
 let ana: Awaited<ReturnType<typeof server.signUp>>;
@@ -1000,6 +1000,21 @@ test("a cancelled export can run again, until its saved project is swept away", 
     return now.finishedAt && now;
   });
   expect([late.status, late.error]).toEqual(["failed", "This export is too old. Start a new one."]);
+}, 60_000);
+
+test("a file is cut and exported before it has a preview", async () => {
+  const previews = "asset.ingest.previews";
+  const free = await fillPlaces(server, ana.userId, previews, previews);
+  try {
+    const early = await importFile("early.mp4", "video/mp4", numbered("30", 40));
+    const id = await project([cuts(early)], { width: 480, height: 270 });
+    const { path } = await exported(id, { format: "mp4", quality: "high" });
+    expect(await frameNumbers(path)).toEqual(cutFrames);
+    const { files } = await server.services.assets.get(early, ana.userId);
+    expect(files).not.toHaveProperty("proxy");
+  } finally {
+    await free();
+  }
 }, 60_000);
 
 test("an export that was finished when the server stopped is not made again", async () => {
