@@ -366,6 +366,11 @@ because a whole answer can have a thousand. `chat.message` has the whole message
   question has `context.finished` in place of words of a person. It goes on only while money of the
   agreement is left and when at least one file is ready, so each time needs something new that was paid
   for. A stop, a retry, or a password reset ends the wait. What is written meanwhile does not.
+- A plan holds one style and one description of each character and place (`ChatOffer.looks`).
+  `generate_media` puts them word for word before each prompt, also in later answers. A later clip of a
+  character needs a picture to start from, and is looked at before it is placed.
+- What a chat had made but did not place is told to each later answer (`mediaNotPlaced`), so that it is
+  not ordered again. After a stop, the chat says what is still being made.
 - Calls that only wait (`waits`) do not stand in line, because a program gives up on a call after a minute.
 - `transcribe` writes down what is said in a file, because captions and cuts by words need it. What it
   costs counts towards the same limit.

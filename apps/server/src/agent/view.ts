@@ -4,6 +4,7 @@ import {
   isSourced,
   isVisual,
   type Phrase,
+  type ProjectDoc,
   phrases,
   type Track,
 } from "@picassio/core";
@@ -58,6 +59,10 @@ export function projectView(session: EditSession, from = 0, to = Number.POSITIVE
     if (more > 0) names.push(`... ${more} more. Read a time range to see them.`);
     lines.push(`Markers: ${names.join(", ")}`);
   }
+  const dark = withoutPicture(doc).map(([start, end]) => span(start, end));
+  if (dark.length) lines.push(`Somebody speaks, but there is no picture, at: ${dark.join(", ")}`);
+  const unheard = session.unheard();
+  if (unheard) lines.push(`Words of the voice that no clip plays: ${unheard}`);
   const { ducking, masterGainDb } = doc.audio;
   lines.push(
     `Sound: music ${ducking.enabled ? `drops ${-ducking.amountDb}dB under speech` : "does not drop under speech"}${masterGainDb ? `, everything ${signed(masterGainDb)}dB` : ""}`,
@@ -78,6 +83,31 @@ export function projectView(session: EditSession, from = 0, to = Number.POSITIVE
   if (text.length <= MAX_PROJECT) return text;
   const whole = text.slice(0, text.lastIndexOf("\n", MAX_PROJECT));
   return `${whole}\n... This is not all. Read a time range to see the rest.`;
+}
+
+/** Shorter ones are not seen, or are meant. */
+const DARK_MS = 500;
+/** Where a voice speaks over an empty picture. */
+export function withoutPicture({ tracks }: ProjectDoc): [number, number][] {
+  const spans = (roles: string[]) =>
+    tracks
+      .filter((t) => roles.includes(t.role) && !t.hidden && !t.muted)
+      .flatMap((t) => t.clips.map((c): [number, number] => [c.startMs, clipEnd(c)]));
+  const seen = tracks
+    .filter((t) => !t.hidden && ["main", "overlay"].includes(t.role))
+    .flatMap((t) => t.clips.filter((c) => isVisual(c) && c.type !== "text"))
+    .map((c): [number, number] => [c.startMs, clipEnd(c)])
+    .sort((a, b) => a[0] - b[0]);
+  const dark: [number, number][] = [];
+  for (const [from, to] of spans(["voice"]).sort((a, b) => a[0] - b[0])) {
+    let at = Math.max(from, dark.at(-1)?.[1] ?? 0);
+    for (const [start, end] of [...seen, [to, to]] as [number, number][]) {
+      const until = Math.min(start, to);
+      if (until - at > DARK_MS) dark.push([at, until]);
+      at = Math.max(at, end);
+    }
+  }
+  return dark;
 }
 
 function trackLine(session: EditSession, track: Track, count: number) {
@@ -178,7 +208,7 @@ export function mainClipsSince(before: Clip[], session: EditSession): string {
 /** A video can say anything, but not end the part of a text that marks it as material. */
 export const contained = (text: string) =>
   text.replace(
-    /<(?=\s*\/?\s*(project|transcript|subject|your_last_actions|already_done|already_made|already_exported|can_make|plan))/gi,
+    /<(?=\s*\/?\s*(project|transcript|subject|your_last_actions|already_done|already_made|already_exported|finished|not_placed|can_make|plan))/gi,
     "(",
   );
 

@@ -53,14 +53,32 @@ export const showPlan = defineTool({
       .describe(
         "Everything that a service has to make. Empty when drawn or 3D scenes and library sounds are enough",
       ),
+    style: z
+      .string()
+      .trim()
+      .max(400)
+      .optional()
+      .describe("How every picture and clip looks: material, light, colours. One or two sentences"),
     shared: z
-      .array(z.string().min(1).max(60))
+      .array(
+        z.object({
+          name: z.string().trim().min(1).max(60),
+          looks: z
+            .string()
+            .trim()
+            .min(1)
+            .max(400)
+            .describe("All that must stay the same: shape, face, hair, clothes, colours"),
+        }),
+      )
       .max(8)
       .default([])
-      .describe("Each character and place that more than one clip shows, by name"),
+      .describe(
+        "Each character and place that more than one clip shows. This and the style go into every request word for word, also in later answers",
+      ),
   }),
   does: "read",
-  async run(session, { name, lines, make: wanted, shared }) {
+  async run(session, { name, lines, make: wanted, style, shared }) {
     const ready = await whatIsReady(session.services, session.options.ownerId);
     const hasPictures = !ready.image.problem;
     const make = [...wanted];
@@ -85,13 +103,17 @@ export const showPlan = defineTool({
     const { subscription, propose } = session.options;
     const notes = [
       ...missing.map((problem) => `Not possible now. ${problem}`),
-      ...risks(items, shared),
+      ...risks(
+        items,
+        shared.map((who) => who.name),
+      ),
       ...(propose ? ["After your yes I edit the video directly. You can undo it."] : []),
     ];
     const free = subscription
       ? `Script, scenes, captions, and library music: your ${subscription} plan`
       : undefined;
-    const about = { lines, items, free, notes };
+    const looks = style || shared.length ? { style, who: shared } : undefined;
+    const about = { lines, items, free, notes, looks };
     const offer: ChatOffer = { kind: "plan", ...about, usd, upToUsd, status: "open" };
     const price = items.length
       ? `about ${dollars(usd)}, never more than ${dollars(upToUsd)}`
@@ -163,8 +185,10 @@ function risks(items: OfferItem[], shared: string[]) {
   ];
 }
 
-export const planLines = ({ lines, items, free, notes }: ChatOffer) => [
+export const planLines = ({ lines, items, free, notes, looks }: ChatOffer) => [
   ...lines.map(({ label, text }) => `${label}: ${text}`),
+  ...(looks?.style ? [`Style of every picture and clip: ${looks.style}`] : []),
+  ...(looks?.who.map(({ name, looks: how }) => `${name} looks like this: ${how}`) ?? []),
   ...items.map(({ what, usd }) => `To make: ${what}, about ${dollars(usd)}`),
   ...(free ? [free] : []),
   ...notes,

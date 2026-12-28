@@ -7,9 +7,10 @@ import { actAs } from "../src/access/current.ts";
 import type { Scope } from "../src/access/service.ts";
 import { EditSession, mediaRun, type SessionOptions } from "../src/agent/session.ts";
 import { agentTools } from "../src/agent/tools/index.ts";
+import { withoutLetters } from "../src/agent/tools/making.ts";
 import { clipLine, projectView } from "../src/agent/view.ts";
 import { Assets } from "../src/assets/service.ts";
-import { apiKeys, budgets, type ChatOffer, usage } from "../src/db/schema.ts";
+import { apiKeys, assets as assetTable, budgets, type ChatOffer, usage } from "../src/db/schema.ts";
 import { GenerateRequest } from "../src/generate/request.ts";
 import type { Job } from "../src/jobs/queue.ts";
 import { registerMediaJobs } from "../src/media/index.ts";
@@ -360,7 +361,10 @@ test("a plan makes a picture of who and what several clips share", async () => {
   const plan = {
     lines,
     make: [{ kind: "video", count: 3, seconds: 5 }],
-    shared: ["Tim", "the yard"],
+    shared: [
+      { name: "Tim", looks: "a red tin car with one lamp" },
+      { name: "the yard", looks: "wet stones" },
+    ],
   };
   const { offer } = await run("show_plan", plan);
   expect(offer!.items.map((item) => item.what)[0]).toMatch(/^2 pictures, with /);
@@ -391,6 +395,101 @@ test("a plan names the project, if it has no name yet", async () => {
   await projects.rename(projectId, ownerId, UNTITLED);
   await run("show_plan", plan);
   expect(await nameNow()).toBe("The lost wheel");
+});
+
+test("who and what the plan describes looks the same in every clip", {
+  timeout: 60_000,
+}, async () => {
+  const { database, chats, spending } = server.services;
+  const fox = { name: "Fox", looks: "a small orange clay fox with a white chest" };
+  const looks = { style: "Clay, soft evening light.", who: [fox] };
+  const place = await filmProject();
+  const { id: chatId } = await chats.create(ownerId, place.project.id);
+  const budget = { ...{ id: `bdg_${crypto.randomUUID()}`, limitUsd: 5 }, items: [] };
+  const createdAt = new Date();
+  await database.db.insert(budgets).values({ ...budget, createdAt, ownerId, chatId });
+  const { session, use, run } = await filmProject({ looks, budget: { ...budget, createdAt } });
+  const walk = { kind: "video", prompt: "Fox walks up. No text, no subtitles.", name: "Walk" };
+
+  await expect(use("generate_media", walk)).rejects.toThrow("Say in shows which of these");
+  await expect(use("generate_media", { ...walk, shows: ["Bear"] })).rejects.toThrow("It knows Fox");
+  await expect(use("generate_media", { ...walk, shows: ["fox"] })).rejects.toThrow(
+    "Make one picture of each character",
+  );
+  await use("generate_media", { ...walk, shows: ["fox"], from: ["farm.png"] });
+  const [clip] = session.startedMedia;
+  expect((clip!.generation as { request: { prompt: string } }).request.prompt).toBe(
+    `Clay, soft evening light.\nFox: ${fox.looks}\nFox walks up.`,
+  );
+
+  // It is seen before it is placed.
+  const colour = ["-f", "lavfi", "-i", "color=red:s=360x640:d=4:r=30", "-pix_fmt", "yuv420p"];
+  const made = await importFile("walk.mp4", "video/mp4", colour);
+  const { projectId, groupId } = session.options;
+  await server.services.assets.update(made.id, { projectId });
+  const generation = { request: { kind: "video" }, context: { runId: mediaRun(groupId) } };
+  await database.db.update(assetTable).set({ generation }).where(eq(assetTable.id, made.id));
+  await session.reload();
+  const notPlaced = () => session.mediaNotPlaced.map((a) => a.name);
+  expect(notPlaced()).toContain("walk.mp4");
+  const placed = { file: "walk.mp4", how: "end" };
+  await expect(use("add_media", placed)).rejects.toThrow("Look at");
+  const { text, images } = await run("study_file", { file: "walk.mp4" });
+  expect(text).toContain("Look for letters");
+  expect(images).toHaveLength(1);
+  await use("add_media", placed);
+  expect(notPlaced()).not.toContain("walk.mp4");
+  expect(await spending.budgetTotal(budget.id)).toBeGreaterThan(0);
+});
+
+test("words about letters are left out of what a clip model hears", () => {
+  const heard = {
+    "A fox walks. No text, no subtitles.": "A fox walks.",
+    "A fox walks, no text or captions, in the snow.": "A fox walks, in the snow.",
+    "No on-screen text. A fox walks": "A fox walks",
+    "A fox reads a letter without a sound.": "A fox reads a letter without a sound.",
+    "A fox walks without any subtitles, watermark or logos anywhere.": "A fox walks.",
+    "No text.": "No text.",
+  };
+  for (const [told, left] of Object.entries(heard)) expect(withoutLetters(told)).toBe(left);
+});
+
+test("a voice stays whole when the pictures under it change", { timeout: 60_000 }, async () => {
+  const { session, project, use } = await filmProject();
+  const { assets, database } = server.services;
+  const voice = await importFile("story.wav", "audio/wav", ["-f", "lavfi", "-i", "sine=d=8"]);
+  await assets.update(voice.id, {
+    ...{ projectId: project.id, transcript: { language: "en", words: WORDS } },
+  });
+  const generation = { request: { kind: "voice" } };
+  await database.db.update(assetTable).set({ generation }).where(eq(assetTable.id, voice.id));
+  await session.reload();
+  expect(projectView(session)).not.toContain("no picture");
+  await use("add_media", { file: "story.wav", how: "sound", sound: "voice" });
+  expect(projectView(session)).toContain("Somebody speaks, but there is no picture, at: 6-8");
+  expect(session.unheard()).toBe("");
+
+  // Shorter on the main track would close the gap in the voice too.
+  const clip = session.clips.of("clip_film11");
+  await expect(use("change_clips", { clips: [clip], duration: 3 })).rejects.toThrow(
+    /would cut words out of the voice.*in_place/,
+  );
+  expect(session.unheard()).toBe("");
+
+  const kept = await use("change_clips", { clips: [clip], speed: 2, duration: 3, in_place: true });
+  expect(kept).toContain("Length is still 8s.");
+  expect(kept).not.toContain("not heard");
+  const [main] = session.doc.tracks.find((t) => t.role === "main")!.clips;
+  expect(main).toMatchObject({ startMs: 0, durationMs: 3000, speed: 2 });
+  await expect(
+    use("change_clips", { clips: [clip], speed: 2, duration: 4, in_place: true }),
+  ).rejects.toThrow("use speed 1.5, or start earlier");
+
+  // The voice itself can be made shorter, and then the answer says what is lost.
+  const [story] = session.doc.tracks.find((t) => t.role === "voice")!.clips;
+  const short = { clips: [session.clips.of(story!.id)], duration: 2 };
+  expect(await use("change_clips", short)).toMatch(/not heard now: ".*land today"/);
+  expect(projectView(session)).toContain("Words of the voice that no clip plays: ");
 });
 
 test("a new picture is paid for once, waited for, and put on the timeline", async () => {
@@ -833,7 +932,11 @@ test("inside a plan the chat goes on by itself when the files are ready", {
 test("a stop ends the wait for good, and the files are kept", { timeout: 60_000 }, async () => {
   try {
     const { act, answer, messages, settled } = await agreedChat();
-    expect((await act(answer.id, "stop")).body).toMatchObject({ status: "done", waitsFor: null });
+    const { body } = await act(answer.id, "stop");
+    expect(body).toMatchObject({ status: "done", waitsFor: null });
+    expect(body.parts.at(-1).text).toMatch(
+      /^Still being made, for about \$0\.\d\d: "(One|Two)" and "(One|Two)"\. They are kept\. Say "continue"/,
+    );
     falIsSlow = false;
     await settled();
     await aMoment();
@@ -991,7 +1094,12 @@ test("every tool that costs something waits for the yes, and counts towards the 
   await expect(waiting.use("captions", inHindi)).rejects.toThrow("waits for a yes");
 
   const { id: chatId } = await server.services.chats.create(ownerId, waiting.project.id);
-  const budget = { id: `bdg_${crypto.randomUUID()}`, limitUsd: 0, items: [] };
+  const budget = {
+    id: `bdg_${crypto.randomUUID()}`,
+    limitUsd: 0,
+    items: [],
+    createdAt: new Date(),
+  };
   await server.services.database.db.insert(budgets).values({ ...budget, ownerId, chatId });
   const free = await create({ budget });
   await expect(free.use("captions", inHindi)).rejects.toThrow(

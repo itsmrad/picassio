@@ -17,7 +17,7 @@ import { AppError, notFound } from "../errors.ts";
 import type { Services } from "../services.ts";
 import { storable } from "../text.ts";
 import { findProgram } from "./programs.ts";
-import { beingWritten, isBeingMade } from "./tools/waiting.ts";
+import { beingWritten, isBeingMade, stillBeingMade } from "./tools/waiting.ts";
 
 export type Chat = typeof chats.$inferSelect;
 export type ChatMessage = typeof chatMessages.$inferSelect;
@@ -520,8 +520,13 @@ export class Chats {
       .returning();
     if (!stopped) {
       const [ended] = await this.endWait(eq(chatMessages.id, messageId));
-      if (ended) await this.announce(chat, ended);
-      return ended ?? this.message(chatId, messageId, ownerId);
+      if (!ended) return this.message(chatId, messageId, ownerId);
+      const files = await this.services.assets.getMany(message.waitsFor ?? [], ownerId);
+      const text = stillBeingMade(files);
+      if (text)
+        return this.save(chat, ended.id, { parts: [...ended.parts, { type: "text", text }] });
+      await this.announce(chat, ended);
+      return ended;
     }
     await this.announce(chat, stopped);
     return stopped;

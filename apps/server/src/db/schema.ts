@@ -591,6 +591,11 @@ export interface OfferItem {
   usd: number;
   model: string;
 }
+/** Put word for word into every request for a picture or a clip, so that all look like one film. */
+export interface Looks {
+  style?: string;
+  who: { name: string; looks: string }[];
+}
 /** Work that waits for the user's yes to its price. */
 export interface ChatOffer {
   /** `more`: work that stopped at its limit. */
@@ -601,6 +606,7 @@ export interface ChatOffer {
   free?: string;
   /** What cannot be made now, and what may go wrong. */
   notes: string[];
+  looks?: Looks;
   usd: number;
   /** The number on the button. A yes makes it the limit. */
   upToUsd: number;

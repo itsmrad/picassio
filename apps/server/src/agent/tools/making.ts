@@ -3,6 +3,7 @@ import { z } from "zod";
 import { currentKeyId } from "../../access/current.ts";
 import { PROVIDERS } from "../../ai/providers.ts";
 import type { Asset } from "../../assets/service.ts";
+import type { Looks } from "../../db/schema.ts";
 import { AppError } from "../../errors.ts";
 import { noKeyFor, type Ready, whatIsReady } from "../../generate/ready.ts";
 import { GenerateRequest, MediaKind } from "../../generate/request.ts";
@@ -157,6 +158,13 @@ export const generateMedia = defineTool({
       .describe(
         'Files: pictures to change or start from, or one clip to change. "a12@2.5" starts from what clip a12 shows at 2.5 seconds',
       ),
+    shows: z
+      .array(z.string())
+      .max(8)
+      .optional()
+      .describe(
+        "Pictures and clips of a plan: the names from it that can be seen here, [] for none. How they look, and the style, are put before your prompt, so write only what happens, where, and how the camera moves",
+      ),
     voice: z.string().max(100).optional().describe('Its name. "list" says which there are'),
     lyrics: z.string().max(3500).optional().describe("Music: words to sing"),
     model: z
@@ -178,6 +186,10 @@ export const generateMedia = defineTool({
     refuseWhileClosed(session);
     if (ready.problem) throw new AppError(422, "no_key", ready.problem);
     refuseWithoutKey(ready, input.model);
+    const prompt = withLooks(session.options.looks, input);
+    if (input.kind === "video" && input.shows?.length && !input.from.length) {
+      await refuseWithoutPicture(session);
+    }
     // One by one, so that the same moment is taken only once.
     const startsFrom = async (files: string[]) => {
       const ids: string[] = [];
@@ -185,7 +197,7 @@ export const generateMedia = defineTool({
       return ids;
     };
     const request = GenerateRequest.parse({
-      ...{ kind: input.kind, prompt: input.prompt, name: input.name, model: input.model },
+      ...{ kind: input.kind, prompt, name: input.name, model: input.model },
       ...{ projectId, aspect: input.shape },
       durationMs: input.seconds && Math.round(input.seconds * 1000),
       referenceAssetIds: await startsFrom(input.from),
@@ -214,6 +226,63 @@ export const generateMedia = defineTool({
     };
   },
 });
+
+/** Told anew each time, the same man gets another face in each clip. */
+function withLooks(
+  looks: Looks | undefined,
+  { kind, prompt, shows }: { kind: MediaKind; prompt: string; shows?: string[] },
+) {
+  if (kind !== "image" && kind !== "video") return prompt;
+  const names = looks?.who.map(({ name }) => name).join(", ");
+  if (names && !shows) {
+    const text = `Say in shows which of these can be seen: ${names}. Give [] for none of them.`;
+    throw new AppError(422, "who_is_it", text);
+  }
+  const who = (looks ? (shows ?? []) : []).map((name) => {
+    const found = looks!.who.find((w) => w.name.toLowerCase() === name.trim().toLowerCase());
+    if (found) return `${found.name}: ${found.looks}`;
+    const text = `The plan does not say how ${quoted(name)} looks. It knows ${names || "nobody"}. Describe others in the prompt.`;
+    throw new AppError(422, "who_is_it", text);
+  });
+  const whole = [looks?.style, ...who, prompt].filter(Boolean).join("\n");
+  return kind === "video" ? withoutLetters(whole) : whole;
+}
+
+const LETTERS =
+  "(?:text|subtitles?|captions?|letters|lettering|words|writing|typography|watermarks?|logos?)";
+const NO_LETTERS = new RegExp(
+  `[,;]?\\s*\\b(?:(?:and|with|but)\\s+)?(?:no|without|free of)\\s+(?:(?:any|on-?screen|burned-in|visible|other)\\s+)*${LETTERS}\\b(?:\\s*(?:,|,?\\s*(?:or|and|/))\\s*(?:no\\s+)?${LETTERS}\\b)*(?:\\s+(?:anywhere|at all|on[- ]screen|in the (?:picture|frame|image|video|shot)))?`,
+  "gi",
+);
+/** A clip model hears "subtitles" and not the "no" before it, and paints some. */
+export function withoutLetters(prompt: string) {
+  const rest = prompt
+    .replace(NO_LETTERS, "")
+    .replace(/([.!?])(?:\s*[.,;])+/g, "$1")
+    .replace(/^[\s.,;]+/, "")
+    .trim();
+  return rest || prompt;
+}
+
+/** The first clip of a film may start from words, when nothing here can make a picture before it. */
+async function refuseWithoutPicture(session: EditSession) {
+  const { looks, budget, ownerId } = session.options;
+  if (!looks?.who.length || !budget) return;
+  const hasPictures = !(await whatIsReady(session.services, ownerId)).image.problem;
+  const isLater = session.library.some(
+    (a) =>
+      a.kind === "video" &&
+      a.generation &&
+      a.status !== "failed" &&
+      a.createdAt >= budget.createdAt,
+  );
+  if (!hasPictures && !isLater) return;
+  const how = hasPictures
+    ? "Make one picture of each character and place first, and give those that can be seen here"
+    : 'Give a moment of the first clip that shows them, such as "a12@2.5". If that clip is still being made, wait for it';
+  const text = `Without a picture to start from, they would look different here. ${how} in from.`;
+  throw new AppError(422, "needs_picture", text);
+}
 
 /** Only what works now has a price. The rest is one line, so that nobody plans with it. */
 function modelList({ models, problem }: Ready): string {

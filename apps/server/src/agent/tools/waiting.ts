@@ -26,6 +26,16 @@ export async function waitFor(
 
 export const isBeingMade = ({ status }: Asset) => status === "processing" || status === "uploading";
 
+/** For the person who stopped an answer. What is paid for goes on being made. */
+export function stillBeingMade(files: Asset[]) {
+  const open = files.filter(isBeingMade);
+  if (!open.length) return "";
+  const usd = open.reduce((sum, { generation }) => sum + (Number(generation?.costUsd) || 0), 0);
+  const names = new Intl.ListFormat("en").format(open.map(({ name }) => `"${name}"`));
+  const price = usd ? `, for about ${dollars(usd)}` : "";
+  return `Still being made${price}: ${names}. ${open.length > 1 ? "They are" : "It is"} kept. Say "continue", and I use ${open.length > 1 ? "them" : "it"} first.`;
+}
+
 /** Which of these files have words that are still being written down. */
 export async function beingWritten(
   { jobs }: Pick<Services, "jobs">,

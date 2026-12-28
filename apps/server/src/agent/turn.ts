@@ -19,11 +19,14 @@ import { causeOf, forLog } from "./errors.ts";
 import { findProgram, type Program, runProgram } from "./programs.ts";
 import { asOneText, INSTRUCTIONS, PROGRAM_INSTRUCTIONS, turnMessages } from "./prompt.ts";
 import { EditSession, mediaRun } from "./session.ts";
+import { clock } from "./time.ts";
 import { type Call, serveTools } from "./tool-server.ts";
 import { type AgentTool, agentTools, type ToolResult, withRevision } from "./tools/index.ts";
 import { exportOf } from "./tools/making.ts";
 import { clipsPaidIn } from "./tools/many-clips.ts";
 import { LimitReached } from "./tools/plan.ts";
+import { stillBeingMade } from "./tools/waiting.ts";
+import { withoutPicture } from "./view.ts";
 
 const MAX_STEPS = 16;
 /**
@@ -81,6 +84,8 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
       hasUndone: done.some((r) => r.kind === "undo"),
       earlierTries: job.payload.earlierTries as string[] | undefined,
       budget,
+      looks: plan?.status === "declined" ? undefined : plan?.looks,
+      earlierAnswers: older.flatMap((m) => (m.role === "assistant" && m.groupId) || []),
       waitsForYes: plan?.status === "open",
     });
     await answer.start();
@@ -128,6 +133,11 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
     const before = request!.context?.finished ? [] : (history.at(-1)?.waitsFor ?? []);
     const left = job.keyId ? [] : await session.leftOpen(before);
     const waitsFor = left.length ? left : null;
+    if (budget && !waitsFor && !proposal) {
+      const missing = whatIsMissing(session);
+      const next = session.goesOnByItself ? ' Say "continue", and I go on with it.' : "";
+      if (missing) answer.say(`This is not finished: ${missing}.${next}`);
+    }
     await answer.finish({ status: "done", proposal, waitsFor, ...(await cost()) });
     return {};
   } catch (error) {
@@ -142,6 +152,9 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
       await answer.toolEnded(id, "done", result);
     }
     if (signal.aborted) {
+      await session?.reloadFiles();
+      const still = stillBeingMade(session?.mediaNotPlaced ?? []);
+      if (still) answer.say(still);
       await answer.finish({ status: "stopped", ...(await cost()) });
       throw error;
     }
@@ -150,6 +163,18 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
     await answer.finish({ status: "failed", error: said, errorCode: code, ...(await cost()) });
     throw new PermanentError(said);
   }
+}
+
+/** Read from the timeline, and not from what the model says about it. */
+function whatIsMissing(session: EditSession) {
+  const dark = withoutPicture(session.doc).map(([from, to]) => `${clock(from)} to ${clock(to)}`);
+  const unheard = session.unheard();
+  return [
+    dark.length && `there is no picture yet from ${dark.join(", ")}`,
+    unheard && `the voice does not say ${unheard}`,
+  ]
+    .filter(Boolean)
+    .join(", and ");
 }
 
 const textOf = (message: ChatMessage) =>

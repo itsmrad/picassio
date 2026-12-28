@@ -13,13 +13,14 @@ import {
   wordsOf,
 } from "@picassio/core";
 import type { Asset } from "../assets/service.ts";
-import type { OfferItem } from "../db/schema.ts";
+import type { Looks, OfferItem } from "../db/schema.ts";
 import { AppError } from "../errors.ts";
 import type { Services } from "../services.ts";
 import type { Translated } from "../smart/translate.ts";
 import { orRefuse } from "./draft.ts";
 import { clipRefs, Refs } from "./refs.ts";
 import { clock, sec, type Time, toMs } from "./time.ts";
+import { quoted } from "./view.ts";
 
 export interface SessionOptions {
   ownerId: string;
@@ -47,7 +48,11 @@ export interface SessionOptions {
   /** The groups of earlier tries at the same message. */
   earlierTries?: string[];
   /** What the user agreed to pay for this work. */
-  budget?: { id: string; limitUsd: number; items: OfferItem[] };
+  budget?: { id: string; limitUsd: number; items: OfferItem[]; createdAt: Date };
+  /** How everything made for the newest plan has to look. */
+  looks?: Looks;
+  /** The groups of the answers before this one. */
+  earlierAnswers?: string[];
   /** A plan is on the screen that they have not agreed to yet. */
   waitsForYes?: boolean;
 }
@@ -79,6 +84,8 @@ export class EditSession {
   isToldToEnd = false;
   /** Files it asked about, and whether they were still open when it heard of them last. */
   private readonly followed = new Map<string, boolean>();
+  /** Clips whose pictures it saw. */
+  readonly seen = new Set<string>();
   /** Edits waiting for review. Only filled when proposing. */
   proposed: Op[] = [];
   proposedLabels: string[] = [];
@@ -232,6 +239,14 @@ export class EditSession {
     return this.mediaOf(this.options.earlierTries ?? []).filter((a) => a.status !== "failed");
   }
 
+  /** Made or still being made for this chat, but not on the timeline. It is paid for. */
+  get mediaNotPlaced() {
+    const { groupId, earlierAnswers = [] } = this.options;
+    return this.mediaOf([groupId, ...earlierAnswers]).filter(
+      (a) => a.kind !== "image" && a.status !== "failed" && !this.doc.assets[a.id],
+    );
+  }
+
   private mediaOf(groupIds: string[]) {
     const runs = groupIds.map(mediaRun);
     return this.library.filter((a) =>
@@ -334,6 +349,26 @@ export class EditSession {
     return spokenWords(this.doc, this.transcripts);
   }
 
+  /** Words of a voice that was made for this video, but which no clip of it plays. */
+  unheard(doc = this.doc): string {
+    const clips = doc.tracks
+      .filter((t) => t.role === "voice")
+      .flatMap((t) => t.clips.filter(isSourced));
+    const parts = [...new Set(clips.map((c) => c.assetId))].flatMap((id) => {
+      const { generation } = this.library.find((a) => a.id === id) ?? {};
+      if ((generation?.request as { kind?: string } | undefined)?.kind !== "voice") return [];
+      const played = clips
+        .filter((c) => c.assetId === id)
+        .map((c) => [c.inMs, c.inMs + c.durationMs * c.speed] as const);
+      const missing = (this.transcripts.get(id) ?? []).filter((word) => {
+        const middle = (word.startMs + word.endMs) / 2;
+        return !played.some(([from, to]) => middle >= from && middle < to);
+      });
+      return missing.length ? [missing.map((word) => word.text).join(" ")] : [];
+    });
+    return parts.map((text) => quoted(text, 200)).join(", ");
+  }
+
   /** Like `words`, but says why there are none. */
   needWords(): SpokenWord[] {
     const words = this.words();
@@ -353,7 +388,7 @@ export class EditSession {
   /** Makes one edit, or adds it to the proposal. Returns how the length changed, if it did. */
   async edit(label: string, ops: Op[]): Promise<string> {
     if (!ops.length) return "Nothing changed: it was already like that.";
-    const before = this.durationMs;
+    const before = { durationMs: this.durationMs, unheard: this.unheard() };
     const { projects } = this.services;
     const { projectId, ownerId, groupId, actor } = this.options;
     if (this.options.propose) {
@@ -463,12 +498,16 @@ export class EditSession {
     return kept;
   }
 
-  private lengthChange(before: number, label: string) {
+  private lengthChange(before: { durationMs: number; unheard: string }, label: string) {
     const now = this.durationMs;
-    this.made.push(now === before ? label : `${label}, now ${clock(now)} long`);
-    return now === before
+    const isSame = now === before.durationMs;
+    this.made.push(isSame ? label : `${label}, now ${clock(now)} long`);
+    const length = isSame
       ? `Length is still ${sec(now)}s.`
-      : `Length was ${sec(before)}s, now ${sec(now)}s.`;
+      : `Length was ${sec(before.durationMs)}s, now ${sec(now)}s.`;
+    const unheard = this.unheard();
+    const lost = unheard && unheard !== before.unheard;
+    return lost ? `${length} These words of the voice are not heard now: ${unheard}.` : length;
   }
 
   /** A time on the timeline, refused when it is past the end. */
