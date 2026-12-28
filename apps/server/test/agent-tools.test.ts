@@ -1,4 +1,4 @@
-import { AssetRef, Clip, Op, type OpInput, projectDurationMs } from "@picassio/core";
+import { AssetRef, Clip, captionLook, Op, type OpInput, projectDurationMs } from "@picassio/core";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { EditSession } from "../src/agent/session.ts";
 import { agentTools } from "../src/agent/tools/index.ts";
@@ -434,6 +434,25 @@ test("several clips move together, in the order they play", async () => {
   expect(starts()).toEqual([4, 12, 0, 8]);
   await use("arrange", { action: "move", clips: [fourth, second], to_time: "end" });
   expect(starts()).toEqual([0, 8, 4, 12]);
+});
+
+test("captions made again keep the look that was chosen", async () => {
+  const { use, session } = await talkingProject();
+  const style = () => session.doc.tracks.find((t) => t.role === "captions")!.captionStyle;
+  await use("captions", { action: "create", look: "bold", highlight_color: "#00ff00" });
+  const chosen = style();
+  await use("captions", { action: "remove" });
+  await use("captions", { action: "create" });
+  expect(style()).toEqual(chosen);
+});
+
+test("a shape tried before there are captions leaves nothing behind", async () => {
+  const { use, session } = await talkingProject();
+  await use("project_settings", { shape: "9:16" });
+  await use("project_settings", { shape: "16:9" });
+  await use("captions", { action: "create" });
+  const { captionStyle } = session.doc.tracks.find((t) => t.role === "captions")!;
+  expect(captionStyle).toEqual(captionLook(session.doc, "classic"));
 });
 
 test("captions end with the picture they belong to", async () => {

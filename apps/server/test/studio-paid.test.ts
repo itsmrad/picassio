@@ -227,7 +227,7 @@ test("a file is saved together with the job that reads it, or not at all", async
   spy.mockRestore();
   const { output } = (await ana("GET", `/api/runs/${runId}/tasks/voice:s01`)).body;
   const [made] = await db().select().from(assetTable).where(eq(assetTable.id, output.made));
-  expect(made).toMatchObject({ status: "failed", sizeBytes: null });
+  expect(made).toMatchObject({ status: "failed", sizeBytes: 0 });
   await resume(runId);
   await reach(runId, "succeeded");
 }, 30_000);

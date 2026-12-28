@@ -1,10 +1,10 @@
 import {
   type CaptionLook,
-  CaptionStyle,
   type ClipOf,
   captionCues,
   captionLook,
   captionWords,
+  newCaptionStyle,
   type SpokenWord,
   spokenWords,
 } from "@picassio/core";
@@ -22,7 +22,6 @@ import { Select } from "../ui/select.tsx";
 import { CaptionGallery } from "./caption-gallery.tsx";
 import { CaptionLook as LookFields } from "./caption-sections.tsx";
 import { CleanUp } from "./clean-up.tsx";
-import { same } from "./fields.tsx";
 import { MissingLetters } from "./missing-letters.tsx";
 import { readSubtitles, writeSrt } from "./subtitles.ts";
 import {
@@ -87,9 +86,7 @@ export function CaptionsPanel() {
   };
   const addCaptions = () => {
     const { track, ops } = captionTrack(doc);
-    // An untouched style becomes one that suits the shape of the picture.
-    const untouched = same(captionStyleOf(track), CaptionStyle.parse({}));
-    const captionStyle = untouched ? captionLook(doc, "classic") : captionStyleOf(track);
+    const captionStyle = newCaptionStyle(doc, track);
     const clips = captionCues(spoken, captionStyle.wordsPerCue);
     commit("Add captions", [
       ...ops,
