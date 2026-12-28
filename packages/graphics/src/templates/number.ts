@@ -29,11 +29,16 @@ function writerOf(c: Content) {
   const values = c.from === undefined ? [c.value] : [c.from, c.value];
   return writer({ ...c, decimals: c.decimals ?? Math.max(...values.map(decimalsIn)) }, values);
 }
+const countMs = (landsAt: number) => Math.max(500, Math.min(1500, landsAt - 100));
+/** The line that explains comes first. The label needs its figure, so it waits for the count to begin. */
+const labelAt = (s: Stage, c: Content, landsAt: number) =>
+  Math.max(c.context ? s.after(320) : 120, landsAt - countMs(landsAt));
+
 /** Counts up and lands on the value. The room is set by the final figure, so nothing jumps. */
 function countUp(s: Stage, c: Content, room: Box, align: "left" | "center", landsAt: number): Box {
   const show = writerOf(c);
   const start = c.from ?? 0;
-  const length = Math.max(500, Math.min(1500, landsAt - 100));
+  const length = countMs(landsAt);
   const p = clamp01((s.realMs - (landsAt - length)) / length);
   const eased = EASE.out(p);
   const value = p >= 1 ? c.value : lerp(start, c.value, eased);
@@ -171,7 +176,7 @@ export const number = template({
       c.label,
       { ...label!, y: label!.y + 26 * u, h: label!.h - 20 * u },
       { role: "heading", align, maxLines: 2, max: 74, min: 36 },
-      { at: 120, enter: "mask" },
+      { at: labelAt(s, c, landsAt), enter: "mask" },
     );
     if (c.context)
       text(
@@ -179,7 +184,7 @@ export const number = template({
         c.context,
         below!,
         { role: "body", align, maxLines: 3, color: colors.muted },
-        { at: landsAt + s.after(320), enter: "fade" },
+        { at: 120, enter: "fade" },
       );
   },
 });
@@ -205,10 +210,13 @@ function onPlate(s: Stage, c: Content) {
   const big = { ...room, h: 230 * u, y: labelTop - 236 * u };
   plate(s, room.x + room.w + pad, big.y - pad * 0.5, safe.y + safe.h);
   countUp(s, c, big, "left", landsAt);
-  text(s, c.label, { ...room, y: labelTop }, label, { at: 200, enter: "mask" });
+  text(s, c.label, { ...room, y: labelTop }, label, {
+    at: labelAt(s, c, landsAt),
+    enter: "mask",
+  });
   if (c.context)
     text(s, c.context, { ...room, y: contextTop }, context, {
-      at: landsAt + s.after(200),
+      at: 120,
       enter: "fade",
     });
 }
