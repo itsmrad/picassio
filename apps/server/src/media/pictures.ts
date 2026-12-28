@@ -241,7 +241,10 @@ export class FrameRenderer {
     if (!picture) {
       const args = ["-i", path, "-map", `0:${info.video!.index}`, "-frames:v", "1"].concat([
         "-vf",
-        `scale=${width}:${height},format=rgba`,
+        // A graphic can hold a video, whose colours need more care.
+        info.kind === "video"
+          ? drawable(info.video!, { width, height })
+          : `scale=${width}:${height},format=rgba`,
         "-f",
         "rawvideo",
         "pipe:1",
