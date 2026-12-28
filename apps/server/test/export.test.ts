@@ -682,17 +682,13 @@ test("a file that was stored but never became an asset goes, and a finished expo
     `exports/${job.id}/thumb`,
   ]);
 
-  // The server stops in the middle of tidying up. The next round goes on.
-  const remove = storage.remove;
-  let stops = 1;
-  const removing = vi.spyOn(storage, "remove").mockImplementation(async (keys) => {
-    if (keys.includes(stored[0]!) && stops-- > 0) throw new Error("The server stopped here.");
-    await remove(keys);
-  });
+  // Nothing can be deleted at first. Every export gets its try, and the next round goes on.
+  const removing = vi.spyOn(storage, "remove").mockRejectedValue(new Error("It stopped here."));
   const later = new Date(Date.now() + 60_000);
-  await expect(forgetSnapshots(services, later)).rejects.toThrow("stopped here");
-  await forgetSnapshots(services, later);
+  const problems = await forgetSnapshots(services, later).catch((error) => error.errors);
   removing.mockRestore();
+  expect(problems.length).toBeGreaterThan(1);
+  await forgetSnapshots(services, later);
   expect(await Promise.all(stored.map((key) => storage.size(key)))).toEqual([null, null, null]);
   expect(existsSync(path)).toBe(true);
 }, 60_000);
@@ -725,6 +721,11 @@ test("a project saved for an export goes when the server stopped before it made 
   expect(await storage.size(lost)).not.toBeNull();
   const old = new Date(Date.now() - 2 * 24 * 3600_000);
   for (const key of [lost, used]) utimesSync(copyOf(key), old, old);
+  const removing = vi.spyOn(storage, "remove").mockRejectedValue(new Error("It stopped here."));
+  await expect(sweep(services)).rejects.toThrow("could not go yet");
+  removing.mockRestore();
+  // One that cannot go does not keep the others, and is found again.
+  expect([lost, used].map((key) => existsSync(copyOf(key)))).toEqual([true, false]);
   await sweep(services);
   expect(await storage.size(lost)).toBeNull();
   expect(await storage.size(used)).not.toBeNull();

@@ -34,14 +34,20 @@ const KEEP_SNAPSHOTS_MS = 3 * DAY;
 
 /** Deletes uploads and work that nobody has touched for days: given up, or left by a crash. */
 export async function sweep(services: Services) {
+  const problems: unknown[] = [];
   for (const [kind, keepMs] of Object.entries(KEEP_MS)) {
     const folder = join(services.config.DATA_DIR, kind);
     for (const name of await readdir(folder).catch(() => [])) {
       const path = join(folder, name);
       const { mtimeMs } = await stat(path).catch(() => ({ mtimeMs: Date.now() }));
       if (Date.now() - mtimeMs <= keepMs) continue;
-      if (kind === "work") await forgetUnasked(services, name);
-      await rm(path, { recursive: true, force: true });
+      try {
+        if (kind === "work") await forgetUnasked(services, name);
+        await rm(path, { recursive: true, force: true });
+      } catch (error) {
+        problems.push(error);
+      }
     }
   }
+  if (problems.length) throw new AggregateError(problems, "Some old files could not go yet.");
 }

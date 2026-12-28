@@ -12,7 +12,7 @@ import {
 import { imagesIn, readGraphic } from "@picassio/graphics";
 import { and, eq, inArray, lt, or, sql } from "drizzle-orm";
 import type { Asset } from "../assets/service.ts";
-import type { Db, Tx } from "../db/client.ts";
+import { type Db, lockOwner, type Tx } from "../db/client.ts";
 import { assets as assetTable, jobs as jobTable } from "../db/schema.ts";
 import { AppError } from "../errors.ts";
 import { type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
@@ -53,7 +53,7 @@ export async function requestExport(
   services: Services,
   input: { projectId: string; ownerId: string; settings: ExportSettings; runId?: string },
 ) {
-  const { projects, jobs, storage, config } = services;
+  const { projects, jobs, storage, config, assets, database } = services;
   const { projectId, ownerId, settings, runId } = input;
   const project = await projects.get(projectId, ownerId);
   const plan = planExport(project.doc, settings);
@@ -62,23 +62,38 @@ export async function requestExport(
   }
   await sources(services, project.doc, ownerId);
   const bytes = expectedBytes(plan, settings);
-  await services.assets.checkRoom(ownerId, bytes + (await unfinishedBytes(services, ownerId)));
+  const checkRoom = async (tx: Db | Tx) =>
+    assets.checkRoom(ownerId, bytes + (await unfinishedBytes(tx, ownerId)), tx);
+  // Refused before the project is saved, when that is clear already.
+  await checkRoom(database.db);
 
   const snapshot = `exports/${newId("tsk")}.json`;
   const folder = join(config.DATA_DIR, "work");
   // Kept until a job names the saved project, so that `forgetUnasked` can find it after a crash.
   const file = join(folder, snapshot.replace("/", "-"));
   await mkdir(folder, { recursive: true });
-  await writeFile(file, JSON.stringify(project.doc));
-  await storage.putFile(snapshot, file, "application/json");
   const payload: ExportPayload = { settings, revision: project.revision, snapshot, bytes, runId };
-  const job = await jobs.enqueue({ type: "export", ownerId, projectId, payload: { ...payload } });
+  let job: Job;
+  try {
+    await writeFile(file, JSON.stringify(project.doc));
+    await storage.putFile(snapshot, file, "application/json");
+    job = await database.db.transaction(async (tx) => {
+      // Again, because several asked for at once must not all see the same free room.
+      await lockOwner(tx, ownerId);
+      await checkRoom(tx);
+      return jobs.enqueue({ type: "export", ownerId, projectId, payload: { ...payload } }, tx);
+    });
+  } catch (error) {
+    await storage.remove([snapshot]);
+    await rm(file, { force: true });
+    throw error;
+  }
   await rm(file, { force: true });
   return job;
 }
 
 /** The room that this person's other exports will take once they are done. */
-async function unfinishedBytes({ database: { db } }: Services, ownerId: string): Promise<number> {
+async function unfinishedBytes(db: Db | Tx, ownerId: string): Promise<number> {
   const [row] = await db
     .select({ bytes: sql<number>`coalesce(sum((${jobTable.payload}->>'bytes')::float8), 0)` })
     .from(jobTable)
@@ -304,8 +319,9 @@ export async function forgetSnapshots({ database: { db }, storage }: Services, s
       and(inArray(jobTable.status, ["failed", "cancelled"]), lt(jobTable.finishedAt, since)),
     ),
   );
+  const problems: unknown[] = [];
   for (const { id, payload } of await db.select().from(jobTable).where(over)) {
-    await db.transaction(async (tx) => {
+    const forgotten = db.transaction(async (tx) => {
       // Checked again, because someone may have asked for another try just now.
       const [job] = await tx
         .update(jobTable)
@@ -317,7 +333,9 @@ export async function forgetSnapshots({ database: { db }, storage }: Services, s
       // Before the row forgets the name, so that the next round goes on after a crash.
       await storage.remove([(payload as unknown as ExportPayload).snapshot, ...unused]);
     });
+    await forgotten.catch((error) => problems.push(error));
   }
+  if (problems.length) throw new AggregateError(problems, "Some old exports could not go yet.");
 }
 
 /**

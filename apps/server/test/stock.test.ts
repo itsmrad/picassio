@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { basename, dirname } from "node:path";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { MockAgent } from "undici";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { jobs as jobTable } from "../src/db/schema.ts";
@@ -322,7 +322,8 @@ test("a file that is gone, or is a page, fails with a reason", async () => {
 
   // "Try again" on the job works.
   const { jobs, database } = server.services;
-  const [failed] = await database.db.select().from(jobTable).where(eq(jobTable.status, "failed"));
+  const hers = and(eq(jobTable.ownerId, ana.userId), eq(jobTable.status, "failed"));
+  const [failed] = await database.db.select().from(jobTable).where(hers);
   answers[photo.src.original] = () =>
     new Response(PNG, { headers: { "content-type": "image/png" } });
   await jobs.retry(failed!.id, ana.userId);
@@ -386,6 +387,44 @@ test("a second try does not touch a file that is being imported", async () => {
   } finally {
     goOn();
     importsWait();
+  }
+});
+
+test("files that arrive together cannot pass the storage limit together", async () => {
+  const { assets, config, jobs, stock } = server.services;
+  const eve = await server.signUp("eve");
+  const file = Buffer.concat([PNG, Buffer.alloc(60_000 - PNG.length)]);
+  let waiting = 0;
+  let open = () => {};
+  const allHere = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  stock.fetch = async () => {
+    if (++waiting === 6) open();
+    await allHere;
+    return new Response(file, { headers: { "content-type": "image/png" } });
+  };
+  const usual = config.STORAGE_LIMIT_GB;
+  config.STORAGE_LIMIT_GB = 100_000 / 1024 ** 3;
+  try {
+    const ids: string[] = [];
+    for (let i = 0; i < 6; i++) {
+      const { id } = await assets.create({
+        ...{ ownerId: eve.userId, kind: "image", name: `${i}`, mime: "image/png" },
+        ...{ status: "processing", source: "stock" },
+      });
+      const payload = { assetId: id, url: "https://images.pexels.com/a.png" };
+      await jobs.enqueue({ type: "asset.stock", ownerId: eve.userId, payload });
+      ids.push(id);
+    }
+    const all = await until(async () => {
+      const found = await assets.getMany(ids, eve.userId);
+      return found.every(({ status }) => status !== "processing") && found;
+    }, 20_000);
+    expect(all.filter(({ status }) => status === "ready")).toHaveLength(1);
+    expect(await assets.usedBytes(eve.userId)).toBe(file.length);
+  } finally {
+    config.STORAGE_LIMIT_GB = usual;
   }
 });
 

@@ -4,7 +4,7 @@ import type { AssetKind } from "@picassio/core";
 import type { Ai } from "../ai/ai.ts";
 import { PROVIDERS } from "../ai/providers.ts";
 import { ACCEPTED_TYPES, type Asset, type Assets } from "../assets/service.ts";
-import type { Database } from "../db/client.ts";
+import { type Database, lockOwner } from "../db/client.ts";
 import { saveTo } from "../download.ts";
 import type { Config } from "../env.ts";
 import { AppError, notFound } from "../errors.ts";
@@ -167,7 +167,7 @@ export class Stock {
 
   private async runJob({ job, signal, progress }: JobContext) {
     const { assetId, url } = job.payload as { assetId: string; url: string };
-    const { assets, jobs } = this.deps;
+    const { assets, database, jobs } = this.deps;
     // Already on its way: this job was stopped just before it could say so. An import that goes on
     // reads the file, so it must stay as it is. Asked first, because that import may end meanwhile.
     const { ownerId } = job;
@@ -191,8 +191,13 @@ export class Stock {
         );
       }
       const { size } = await stat(path);
-      await assets.checkRoom(job.ownerId, size);
-      await assets.update(assetId, { sizeBytes: size, ...(matches && { mime }) });
+      await database.db.transaction(async (tx) => {
+        // Several files that arrive together must not all see the same free room.
+        await lockOwner(tx, job.ownerId);
+        // An earlier try may have counted this file already.
+        await assets.checkRoom(job.ownerId, size - asset.sizeBytes, tx);
+        await assets.update(assetId, { sizeBytes: size, ...(matches && { mime }) }, tx);
+      });
     } catch (error) {
       await rm(path, { force: true });
       if (error instanceof AppError) {
