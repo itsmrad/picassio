@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdir, mkdtemp, rm, stat } from "node:fs/promises";
+import { mkdir, rm, stat } from "node:fs/promises";
 import { setPriority } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -8,11 +8,12 @@ import { and, eq, isNull, sql } from "drizzle-orm";
 import type { Asset } from "../assets/service.ts";
 import { type Db, lockOwner, type Tx } from "../db/client.ts";
 import { assets as assetTable } from "../db/schema.ts";
-import { AppError } from "../errors.ts";
+import { AppError, PlainError } from "../errors.ts";
 import { type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
 import { type Ffmpeg, FfmpegError, FROM_ZERO, seconds } from "../media/ffmpeg.ts";
 import { DISK_FULL, ingest } from "../media/ingest.ts";
 import type { Services } from "../services.ts";
+import { newWork } from "../work.ts";
 
 /** Raise this when the sound of a cleaned voice changes, so that stored ones are made again. */
 const VERSION = 3;
@@ -134,8 +135,7 @@ export async function cleanFileJob(services: Services, { job, signal, progress }
   if (!asset || asset.deletedAt) throw new PermanentError(FILE_GONE);
   const generation = { from: asset.id, how: HOW };
   const unfinished = { ...generation, job: job.id };
-  await mkdir(join(config.DATA_DIR, "work"), { recursive: true });
-  const work = await mkdtemp(join(config.DATA_DIR, "work", "voice-"));
+  const work = await newWork(config.DATA_DIR, "voice", job.ownerId);
   try {
     const { ownerId, projectId, kind, durationMs, attribution } = asset;
     let path = join(work, "copy");
@@ -187,8 +187,8 @@ function inPlainWords(error: unknown): unknown {
   if (error instanceof AppError) return new PermanentError(error.message);
   const { code } = error as NodeJS.ErrnoException;
   const failed = error instanceof FfmpegError ? error.reason : code;
-  if (failed === "disk-full" || failed === "ENOSPC") return new Error(DISK_FULL);
-  return failed ? new Error(FAILED, { cause: error }) : error;
+  if (failed === "disk-full" || failed === "ENOSPC") return new PlainError(DISK_FULL);
+  return failed ? new PlainError(FAILED, { cause: error }) : error;
 }
 
 /** Deletes a copy that will not be finished. */
@@ -402,7 +402,7 @@ function runDenoiser(program: string, args: string[], signal: AbortSignal): Prom
       if (code === 0) return resolve();
       const full = log.includes("No space left on device");
       const cause = new Error(`The voice cleaner failed (${code}). ${log}`);
-      reject(new Error(full ? DISK_FULL : FAILED, { cause }));
+      reject(new PlainError(full ? DISK_FULL : FAILED, { cause }));
     });
   });
 }

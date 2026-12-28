@@ -1,4 +1,5 @@
-import type { ClipOf, ProjectDoc } from "@picassio/core";
+import { type CaptionLanguage, type ClipOf, type ProjectDoc, translationOn } from "@picassio/core";
+import { joinWords } from "@picassio/render";
 
 /** About two lines, the most that players show well. */
 const MOST_WORDS = 10;
@@ -18,15 +19,22 @@ function cues({ words, startMs, durationMs }: ClipOf<"caption">) {
   }));
 }
 
-/** The project's captions as a subtitle file. Times start at `startMs`. */
+/** The captions that are shown, in one language: the translation asked for, or else the original. */
+function tracksIn(doc: ProjectDoc, language?: CaptionLanguage) {
+  const shown = doc.tracks.filter((t) => !t.hidden && t.clips.some((c) => c.type === "caption"));
+  if (language) return shown.filter((t) => translationOn(t) === language);
+  const original = shown.filter((t) => !translationOn(t));
+  return original.length ? original : shown.slice(0, 1);
+}
+
+/** The project's captions as a subtitle file, in one language. Times start at `startMs`. */
 export function captionFile(
   doc: ProjectDoc,
   format: "srt" | "vtt",
-  range: { startMs?: number; endMs?: number } = {},
+  range: { startMs?: number; endMs?: number; language?: CaptionLanguage } = {},
 ): string {
   const { startMs = 0, endMs = Number.POSITIVE_INFINITY } = range;
-  const shown = doc.tracks
-    .filter((track) => !track.hidden)
+  const shown = tracksIn(doc, range.language)
     .flatMap((track) => track.clips)
     .filter((clip) => clip.type === "caption")
     .flatMap(cues)
@@ -34,9 +42,7 @@ export function captionFile(
       from: Math.max(from, startMs),
       to: Math.min(to, endMs),
       // A blank line would end the subtitle.
-      text: words
-        .map((w) => w.text)
-        .join(" ")
+      text: joinWords(words.map((w) => w.text))
         .replace(/\s+/g, " ")
         .trim(),
     }))

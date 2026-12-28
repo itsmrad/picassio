@@ -1,3 +1,4 @@
+import type { AssetRef } from "@picassio/core";
 import { create } from "zustand";
 import type { SmartName } from "./smart.ts";
 
@@ -21,6 +22,8 @@ interface DockState {
   wanted: SmartName | null;
   /** The clips whose parts to cut are being chosen, as `selection.join()`. */
   cutting: string | null;
+  /** The long video whose best moments are being chosen. */
+  moments: Pick<AssetRef, "id" | "name"> | null;
 }
 const lastTab = () => TABS.find((t) => t === localStorage.getItem(KEY)) ?? "library";
 export const useDock = create<DockState>()(() => ({
@@ -28,16 +31,18 @@ export const useDock = create<DockState>()(() => ({
   typing: null,
   wanted: null,
   cutting: null,
+  moments: null,
 }));
 
-/** A page that starts a video opens the project at this address, to show the work. */
-export const VIDEO_WORK = "#video";
-export const showsVideoWork = () => location.hash === VIDEO_WORK;
+/** The start page opened this project to write what its video is about. */
+export const startsWithBrief = () => history.state?.brief === true;
 
 /** For a project that opens. One without clips starts where they come from. */
 export const startDock = (empty: boolean) =>
-  // On a phone the work is in the chat's tab. A wide window has no such tab and shows the library.
-  useDock.setState({ tab: showsVideoWork() ? "chat" : empty ? "library" : lastTab() });
+  useDock.setState({
+    tab: !empty ? lastTab() : startsWithBrief() ? "chat" : "library",
+    moments: null,
+  });
 
 export function openTab(tab: Tab) {
   localStorage.setItem(KEY, tab);

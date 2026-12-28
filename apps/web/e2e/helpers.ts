@@ -3,8 +3,10 @@ import { expect, type Page, type Request } from "@playwright/test";
 export const PASSWORD = "correct horse battery";
 
 /** Creates an account through the page and ends on the list of projects. */
-export async function signUp(page: Page): Promise<string> {
-  const email = `e2e-${crypto.randomUUID()}@example.com`;
+export async function signUp(
+  page: Page,
+  email = `e2e-${crypto.randomUUID()}@example.com`,
+): Promise<string> {
   await page.goto("/");
   await page.getByRole("button", { name: "Create an account" }).click();
   await page.getByLabel("Email").fill(email);

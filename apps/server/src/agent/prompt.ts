@@ -1,4 +1,4 @@
-import { clipEnd } from "@picassio/core";
+import { clipEnd, framesToDecimals } from "@picassio/core";
 import type { ModelMessage } from "ai";
 import type { ChatContext, chatMessages } from "../db/schema.ts";
 import type { EditSession } from "./session.ts";
@@ -88,6 +88,8 @@ export function turnMessages(
   { alreadyDone, exportedBefore }: { alreadyDone: string[]; exportedBefore: string[] },
 ): ModelMessage[] {
   const messages: ModelMessage[] = [];
+  // People copy times from the preview. Tools read what stands after the dot as parts of a second.
+  const askedIn = (message: Message) => framesToDecimals(textOf(message), session.doc.canvas);
   // What was only read is out of date by now.
   const reads = new Set(
     agentTools(session.services).flatMap((t) => (t.does === "read" ? [t.name] : [])),
@@ -95,7 +97,7 @@ export function turnMessages(
   let edits: string[] = [];
   for (const message of recent(history)) {
     if (message.role === "user") {
-      messages.push({ role: "user", content: editsNote(edits) + shortened(textOf(message)) });
+      messages.push({ role: "user", content: editsNote(edits) + shortened(askedIn(message)) });
       edits = [];
     } else {
       edits = message.parts.flatMap((p) =>
@@ -130,7 +132,7 @@ export function turnMessages(
     session.options.propose
       ? "The user wants to review the edits before they are made. Call the editing tools now, exactly as you would to make the edits: each call is collected, and the user gets a button to accept them. Describing an edit without calling its tool proposes nothing. Afterwards, say what you suggest, not that it is done."
       : "",
-    textOf(request),
+    askedIn(request),
   ];
   messages.push({ role: "user", content: parts.filter(Boolean).join("\n\n") });
   return messages;

@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import type { TranscriptWord } from "@picassio/core";
 import { hashOf } from "../assets/service.ts";
 import { saveTo } from "../download.ts";
-import { AppError } from "../errors.ts";
+import { AppError, PlainError } from "../errors.ts";
 import { findParts, lengthMs, readPart } from "./pcm.ts";
 import { leaveOutQuiet } from "./quiet.ts";
 import type { Listener, ListenOptions } from "./types.ts";
@@ -157,7 +157,7 @@ async function hear(child: ChildProcess, samples: Float32Array, stop: AbortSigna
     return chunks as Chunk[];
   } catch (cause) {
     stop.throwIfAborted();
-    throw new Error("The speech model stopped. Try again.", { cause });
+    throw new PlainError("The speech model stopped. Try again.", { cause });
   } finally {
     done.abort();
   }
