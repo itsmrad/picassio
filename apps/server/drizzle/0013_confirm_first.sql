@@ -1,1 +1,0 @@
-ALTER TABLE "user" ADD COLUMN "confirm_first" boolean DEFAULT false NOT NULL;

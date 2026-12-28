@@ -150,7 +150,7 @@ test("signing up and signing in never tell whether an address had an account", a
   expect(mailbox.links(email)[2]).toBe("http://localhost:5173/forgot-password");
   expect([await signIn(email, PASSWORD), await signIn(email, NEXT)]).toEqual([200, 401]);
   // Nobody can write the mark themselves.
-  const sly = { name: "x", email: `sly-${fresh}`, password: NEXT, confirmFirst: false };
+  const sly = { name: "x", email: `sly-${fresh}`, password: NEXT, scope: "" };
   await post("sign-up/email", sly);
   expect(await signIn(sly.email, NEXT)).toBe(401);
 });
@@ -366,7 +366,7 @@ test("a reset changes the password once, and ends every session and other link",
   await linkFor(email, 1);
   // An account from before there was a mail server can sign in without confirming.
   const { db } = server.services.database;
-  await db.update(users).set({ confirmFirst: false }).where(eq(users.id, userId));
+  await db.update(account).set({ scope: null }).where(eq(account.userId, userId));
   const entered = await post("sign-in/email", { email, password: PASSWORD });
   const cat = server.request(entered.headers.getSetCookie()[0]!.split(";")[0]!);
   await ask(email);

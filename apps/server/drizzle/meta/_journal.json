@@ -92,13 +92,6 @@
       "when": 1798415750415,
       "tag": "0012_asset_content",
       "breakpoints": true
-    },
-    {
-      "idx": 13,
-      "version": "7",
-      "when": 1798416862675,
-      "tag": "0013_confirm_first",
-      "breakpoints": true
     }
   ]
 }

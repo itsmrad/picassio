@@ -10,6 +10,9 @@ import * as schema from "./db/schema.ts";
 import type { Config } from "./env.ts";
 import { createMail } from "./mail.ts";
 
+/** In `account.scope`, which only accounts of other services use otherwise: no sign-in before confirming. */
+const CONFIRM_FIRST = "confirm-first";
+
 /** `endAccess` ends what else can act for a person, after they reset their password. */
 export function createAuth(
   db: Db,
@@ -56,32 +59,34 @@ export function createAuth(
         await endAccess(user.id);
       },
     },
-    user: {
-      additionalFields: {
-        confirmFirst: {
-          type: "boolean",
-          input: false,
-          returned: false,
-          required: false,
-          defaultValue: confirmFirst,
+    databaseHooks: {
+      account: {
+        create: {
+          // Accounts made while no email was sent lack this mark, and need not confirm.
+          before: async (account) => {
+            if (!confirmFirst || account.providerId !== "credential") return;
+            return { data: { ...account, scope: CONFIRM_FIRST } };
+          },
         },
       },
-    },
-    databaseHooks: {
       session: {
         create: {
           // The same answer as for a wrong password. Another one would tell whoever just signed up
           // with the address that it had no account before.
           before: async ({ userId }) => {
             if (!confirmFirst) return;
-            const waiting = await db.$count(
-              schema.user,
-              and(
-                eq(schema.user.id, userId),
-                eq(schema.user.confirmFirst, true),
-                eq(schema.user.emailVerified, false),
-              ),
-            );
+            const [waiting] = await db
+              .select({ id: schema.user.id })
+              .from(schema.user)
+              .innerJoin(schema.account, eq(schema.account.userId, schema.user.id))
+              .where(
+                and(
+                  eq(schema.user.id, userId),
+                  eq(schema.user.emailVerified, false),
+                  eq(schema.account.scope, CONFIRM_FIRST),
+                ),
+              )
+              .limit(1);
             if (waiting) {
               throw APIError.from("UNAUTHORIZED", BASE_ERROR_CODES.INVALID_EMAIL_OR_PASSWORD);
             }
