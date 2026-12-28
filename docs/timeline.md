@@ -85,3 +85,9 @@ words** needs a transcript ([Captions](captions-and-text.md)): press **Choose pa
 want to keep, then cut. **Clean voice** has a **Clean** button for a clip with speech: it lowers noise
 and evens out loudness, and takes music out too. A copy of the file is made, and **Use original** brings
 the first sound back. All three are free, and one undo takes any of them back.
+
+**Find the best moments** is for a video over a minute long. It is also in the video's menu in the
+library. The video needs a transcript. Press **Find moments**, which shows its price first: an AI model
+reads what is said and picks up to 8 parts that work as short clips, each with a reason and its length.
+Play them, tick the ones you want, choose a shape, and press **Make a project**. Each one becomes a new
+project with captions, free of charge. Your long video and the open project stay as they are.

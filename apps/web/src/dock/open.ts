@@ -1,3 +1,4 @@
+import type { AssetRef } from "@picassio/core";
 import { create } from "zustand";
 import type { SmartName } from "./smart.ts";
 
@@ -13,6 +14,8 @@ interface DockState {
   wanted: SmartName | null;
   /** The clips whose parts to cut are being chosen, as `selection.join()`. */
   cutting: string | null;
+  /** The long video whose best moments are being chosen. */
+  moments: Pick<AssetRef, "id" | "name"> | null;
 }
 const lastTab = () => TABS.find((t) => t === localStorage.getItem(KEY)) ?? "library";
 export const useDock = create<DockState>()(() => ({
@@ -20,11 +23,12 @@ export const useDock = create<DockState>()(() => ({
   typing: null,
   wanted: null,
   cutting: null,
+  moments: null,
 }));
 
 /** For a project that opens. One without clips starts where they come from. */
 export const startDock = (empty: boolean) =>
-  useDock.setState({ tab: empty ? "library" : lastTab() });
+  useDock.setState({ tab: empty ? "library" : lastTab(), moments: null });
 
 export function openTab(tab: Tab) {
   localStorage.setItem(KEY, tab);

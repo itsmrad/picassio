@@ -13,11 +13,13 @@ const load = {
   captions: () => import("./captions-panel.tsx"),
   graphics: () => import("./graphics.tsx"),
   generate: () => import("./generate.tsx"),
+  moments: () => import("./moments.tsx"),
 };
 const Inspector = lazy(async () => ({ default: (await load.inspect()).Inspector }));
 const CaptionsPanel = lazy(async () => ({ default: (await load.captions()).CaptionsPanel }));
 const Graphics = lazy(async () => ({ default: (await load.graphics()).Graphics }));
 const Generate = lazy(async () => ({ default: (await load.generate()).Generate }));
+const Moments = lazy(async () => ({ default: (await load.moments()).Moments }));
 
 /**
  * The panel on the right. Selecting a clip never switches tabs, adding something to fill in does.
@@ -37,6 +39,7 @@ export function Dock({ chat, onShow }: { chat?: ReactNode; onShow(): void }) {
   };
   useActions([{ label: "Upload media", group: "Library", run: uploadMedia }]);
   const tab = useDock((s) => (s.tab === "chat" && !chat ? "library" : s.tab));
+  const moments = useDock((s) => s.moments);
   // Once the project is open, so that every tab also works when the connection drops later.
   useEffect(() => {
     for (const panel of Object.values(load)) panel().catch(() => {});
@@ -65,6 +68,11 @@ export function Dock({ chat, onShow }: { chat?: ReactNode; onShow(): void }) {
           { value: "generate", label: "Generate", content: later(<Generate />) },
         ]}
       />
+      {moments && (
+        <Suspense>
+          <Moments key={moments.id} video={moments} />
+        </Suspense>
+      )}
     </>
   );
 }

@@ -15,6 +15,7 @@ import { Assets } from "../../server/src/assets/service.ts";
 import { loadConfig } from "../../server/src/env.ts";
 import { registerMediaJobs } from "../../server/src/media/index.ts";
 import { createServices } from "../../server/src/services.ts";
+import { registerSmartJobs } from "../../server/src/smart/index.ts";
 import { scriptModel } from "./script-model.ts";
 
 const port = Number(process.env.PORT);
@@ -38,6 +39,7 @@ services.styleUse.registerJobs();
 if (!liveKey) scriptModel();
 registerMediaJobs(services);
 services.styles.registerJobs();
+registerSmartJobs(services);
 await services.jobs.start(4);
 services.runs.start();
 
@@ -90,6 +92,11 @@ app.post("/test/project", async (c) => {
     ops: ops.map((op) => Op.parse(op)),
   });
   return c.json({ id: project.id });
+});
+/** Listening to a file takes a paid key or a large model, so a test says what it heard. */
+app.post("/test/transcript/:id", async (c) => {
+  await services.assets.update(c.req.param("id"), { transcript: await c.req.json() });
+  return c.json({});
 });
 const dist = fileURLToPath(new URL("../dist", import.meta.url));
 app.use("/*", serveStatic({ root: dist }));

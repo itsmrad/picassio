@@ -15,6 +15,8 @@ import { type Asset, applyAsset, fileUrl } from "./assets.ts";
 import { clock } from "./clock.ts";
 import { FilePicker, useAddToTimeline } from "./library.tsx";
 import { Listen } from "./listen.tsx";
+import { useDock } from "./open.ts";
+import { isLongTalk, SMART } from "./smart.ts";
 import { cancelUpload, continueWith, retryUpload, type Upload, useUploads } from "./uploads.ts";
 import { Waveform } from "./waveform.tsx";
 
@@ -140,6 +142,10 @@ function ReadyCard({ asset, uses }: { asset: Asset; uses: number }) {
                   { label: "Add as sound effect", onSelect: () => add(asset, "sfx") },
                 ]
               : [{ label: "Add to timeline", onSelect: () => add(asset) }]),
+            isLongTalk(asset) && {
+              label: SMART.moments.title,
+              onSelect: () => useDock.setState({ moments: { id: asset.id, name: asset.name } }),
+            },
             "separator",
             { label: "Rename", onSelect: () => setDialog("rename") },
             { label: "Tags", onSelect: () => setDialog("tags") },

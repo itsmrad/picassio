@@ -11,9 +11,11 @@ type Job = InferResponseType<(typeof api.jobs)[":id"]["$get"], 200>;
 const isActive = (job: Job) => job.status === "queued" || job.status === "running";
 
 /** What is said in the project's files, and the work of writing it down. */
-export function useTranscripts(projectId: string, doc: ProjectDoc) {
+export const useTranscripts = (projectId: string, doc: ProjectDoc) =>
+  useTranscriptsOf(projectId, talkingAssets(doc));
+
+export function useTranscriptsOf(projectId: string, assetIds: string[]) {
   const queries = useQueryClient();
-  const assetIds = talkingAssets(doc);
   const key = assetIds.join();
 
   const answers = useQueries({
@@ -75,6 +77,7 @@ export function useTranscripts(projectId: string, doc: ProjectDoc) {
     transcripts,
     loading: answers.some((a) => a.isPending),
     error: answers.find((a) => a.error)?.error,
+    refetch: () => queries.refetchQueries({ queryKey: ["transcript"] }),
     files: assetIds.map((assetId, i) => ({
       assetId,
       loading: answers[i]!.isPending,
