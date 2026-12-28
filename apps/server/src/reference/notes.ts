@@ -53,6 +53,9 @@ const Revision = z.strictObject({
   label: z.string(),
   groupId: nullableText.describe("Edits with the same one are undone together."),
   undone: z.boolean(),
+  mine: z
+    .boolean()
+    .describe("Whether it is an edit of yours. Undo and redo go only through these."),
   createdAt: date,
 });
 const effects = z
@@ -71,7 +74,7 @@ const Commit = z.strictObject({
   ),
   kept: z.int().optional().describe("Undo and redo: fields left alone because they changed later."),
 });
-const Change = Revision.omit({ createdAt: true, groupId: true, undone: true }).extend({
+const Change = Revision.omit({ createdAt: true, groupId: true, undone: true, mine: true }).extend({
   clientId: nullableText.describe("What the program that made the edit called itself."),
   effects,
 });

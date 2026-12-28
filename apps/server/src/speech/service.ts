@@ -43,10 +43,9 @@ const costOf = (listener: Listener, seconds: number) => (listener.usdPerMinute *
 const RATE = 16_000;
 const LONGEST_MS = 3 * 3600_000;
 
-/** Transcripts of a file that are waiting or being made. */
-const underWay = (assetId: string, ownerId: string) =>
+/** Transcripts of a file that are waiting or being made, for anyone who can use the file. */
+const underWay = (assetId: string) =>
   and(
-    eq(jobTable.ownerId, ownerId),
     inArray(jobTable.type, ["asset.transcribe", "asset.transcribe.local"]),
     inArray(jobTable.status, ["queued", "running"]),
     eq(jobTable.cancelRequested, false),
@@ -111,7 +110,11 @@ export class Speech {
     return database.db.transaction(async (tx) => {
       // Requests for one file wait for each other here.
       await tx.select().from(assetTable).where(eq(assetTable.id, assetId)).for("no key update");
-      const [onItsWay] = await tx.select().from(jobTable).where(underWay(assetId, ownerId));
+      const [onItsWay] = await tx.select().from(jobTable).where(underWay(assetId));
+      if (onItsWay && onItsWay.ownerId !== ownerId) {
+        const text = "Someone else is already writing this down. Wait for it to finish.";
+        throw new AppError(409, "already_running", text);
+      }
       if (onItsWay) {
         const { language } = onItsWay.payload as { language?: string };
         if (!options.language || options.language === language) return onItsWay;
@@ -193,7 +196,7 @@ export class Speech {
     if (payload.sent) throw new PermanentError("The server stopped while listening. Try again.");
     const { db } = this.deps.database;
     const newer = and(
-      underWay(payload.assetId, job.ownerId),
+      underWay(payload.assetId),
       // The database keeps a finer time than `job` does, so by time alone the job would find itself.
       ne(jobTable.id, job.id),
       gt(jobTable.createdAt, job.createdAt),

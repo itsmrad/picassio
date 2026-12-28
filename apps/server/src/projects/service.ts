@@ -305,7 +305,7 @@ export class Projects {
     tx: Tx,
     project: Project,
     doc: ProjectDoc,
-    row: Omit<typeof revisions.$inferInsert, "projectId" | "revision">,
+    row: Omit<typeof revisions.$inferInsert, "projectId" | "revision"> & { userId: string },
   ): Promise<Written> {
     const revision = project.revision + 1;
     await tx.insert(revisions).values({ ...row, projectId: project.id, revision });
@@ -371,6 +371,7 @@ export class Projects {
       await input.together?.(tx);
       return this.write(tx, project, doc, {
         kind: "edit",
+        userId: input.ownerId,
         author: input.author,
         label,
         groupId: input.groupId,
@@ -418,7 +419,7 @@ export class Projects {
   }
 
   /**
-   * Reverses the newest edit that is not undone, together with the rest of its group, or a chosen
+   * Reverses this person's newest edit that is not undone, with the rest of its group, or a chosen
    * group such as one agent turn, or the change that a revision belongs to. Anything changed again
    * since then keeps its newer value. When later edits are in the way, it is refused with
    * `undo_blocked`, or with `skip` the edit before it is undone instead. `by` is the group that
@@ -447,7 +448,7 @@ export class Projects {
         options.groupId ? eq(revisions.groupId, options.groupId) : undefined,
         options.revision ? eq(revisions.revision, options.revision) : undefined,
       );
-      const wanted = [chosen];
+      const wanted = [chosen ?? isBy(ownerId, project)];
       for (;;) {
         const [newest] = await tx
           .select()
@@ -472,6 +473,7 @@ export class Projects {
         if (reversed) {
           return this.saveReversed(tx, project, reversed, {
             kind: "undo",
+            userId: ownerId,
             label: `${by}Undo: ${newest.label.replace(by, "")}`,
             clientId: options.clientId,
             groupId: options.by,
@@ -491,11 +493,11 @@ export class Projects {
   }
 
   /**
-   * What undo could take back, newest first: the last revision of each change. With `actor`, only
+   * What this person could undo, newest first: the last revision of each change. With `actor`, only
    * what that program did, which is known by its name at the start of the label.
    */
   async undoable(projectId: string, ownerId: string, actor?: string): Promise<number[]> {
-    await this.get(projectId, ownerId);
+    const project = await this.get(projectId, ownerId);
     const rows = await this.db
       .select({ revision: max(revisions.revision).mapWith(Number) })
       .from(revisions)
@@ -504,6 +506,7 @@ export class Projects {
           eq(revisions.projectId, projectId),
           eq(revisions.kind, "edit"),
           eq(revisions.undone, false),
+          isBy(ownerId, project),
           actor
             ? and(
                 eq(revisions.author, "agent"),
@@ -546,6 +549,7 @@ export class Projects {
         if (!reversed) throw blocked(label);
         const { doc, revision, updatedAt } = await this.saveReversed(tx, project, reversed, {
           kind: wasUndo ? "redo" : "undo",
+          userId: ownerId,
           label: wasUndo ? label.replace("Undo", "Redo") : `Undo: ${label}`,
           targets,
         });
@@ -555,13 +559,16 @@ export class Projects {
     });
   }
 
-  /** Brings back what the last undo reversed. A new edit after an undo ends the chance to redo. */
+  /**
+   * Brings back what this person's last undo reversed. A new edit of theirs after an undo ends the
+   * chance to redo.
+   */
   async redo(projectId: string, ownerId: string, clientId?: string): Promise<CommitResult> {
     return this.change(projectId, ownerId, async (tx, project) => {
       const rows = await tx
         .select()
         .from(revisions)
-        .where(eq(revisions.projectId, projectId))
+        .where(and(eq(revisions.projectId, projectId), isBy(ownerId, project)))
         .orderBy(desc(revisions.revision))
         .limit(1000);
       let skip = 0;
@@ -583,6 +590,7 @@ export class Projects {
       }
       return this.saveReversed(tx, project, reversed, {
         kind: "redo",
+        userId: ownerId,
         label: last.label.replace("Undo", "Redo"),
         clientId,
         targets: last.targets,
@@ -596,6 +604,7 @@ export class Projects {
     { doc, kept }: { doc: ProjectDoc; kept: number },
     change: {
       kind: "undo" | "redo";
+      userId: string;
       label: string;
       clientId?: string;
       groupId?: string;
@@ -605,6 +614,7 @@ export class Projects {
     await this.mark(tx, project.id, change.targets, change.kind === "undo");
     const written = await this.write(tx, project, doc, {
       kind: change.kind,
+      userId: change.userId,
       author: author(),
       label: change.label,
       clientId: change.clientId,
@@ -658,7 +668,7 @@ export class Projects {
   }
 
   async history(projectId: string, ownerId: string, before?: number) {
-    await this.get(projectId, ownerId);
+    const project = await this.get(projectId, ownerId);
     return this.db
       .select({
         revision: revisions.revision,
@@ -667,6 +677,7 @@ export class Projects {
         label: revisions.label,
         groupId: revisions.groupId,
         undone: revisions.undone,
+        mine: sql<boolean>`${isBy(ownerId, project)}`,
         createdAt: revisions.createdAt,
       })
       .from(revisions)
@@ -750,6 +761,10 @@ export class Projects {
     });
   }
 }
+
+/** Undo and redo are each person's own, or one would take back what another has just done. */
+const isBy = (userId: string, project: Pick<Project, "ownerId">) =>
+  sql`coalesce(${revisions.userId}, ${project.ownerId}) = ${userId}`;
 
 /** Takes back changes, newest first, or returns nothing when later edits are in the way. */
 const blocked = (label: string) =>

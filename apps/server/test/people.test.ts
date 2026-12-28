@@ -642,6 +642,61 @@ test("whoever starts paid work pays, with their own key", async () => {
   expect(used).toEqual([]);
 });
 
+test("undo and redo take back one's own edits, and leave those of others", async () => {
+  const id = await sharedProject();
+  const [first, second] = [await makeAsset(ana, id), await makeAsset(ed, id)];
+  await place(ana, id, first);
+  await place(ed, id, second);
+  const clips = async () => {
+    const { doc } = (await ana("GET", `/api/projects/${id}`)).body;
+    return doc.tracks.flatMap((track: { clips: { assetId: string }[] }) =>
+      track.clips.map((clip) => clip.assetId),
+    );
+  };
+  const step = (person: Person, kind: "undo" | "redo") =>
+    person("POST", `/api/projects/${id}/${kind}`, {});
+  const mine = async (person: Person) =>
+    (await person("GET", `/api/projects/${id}/history`)).body.map((r: { mine: boolean }) => r.mine);
+  expect(await mine(ana)).toEqual([false, true]);
+  expect(await mine(vic)).toEqual([false, false]);
+  const { projects } = server.services;
+  expect(await projects.undoable(id, ana.userId)).toEqual([1]);
+  expect(await projects.undoable(id, ed.userId)).toEqual([2]);
+
+  expect((await step(ana, "undo")).status).toBe(200);
+  expect(await clips()).toEqual([second.id]);
+  expect((await step(ana, "undo")).body.error.code).toBe("nothing_to_undo");
+  expect((await step(ed, "redo")).body.error.code).toBe("nothing_to_redo");
+  expect((await step(ed, "undo")).status).toBe(200);
+  expect(await clips()).toEqual([]);
+  // What Ed did in between does not end Ana's chance to redo.
+  expect((await step(ana, "redo")).status).toBe(200);
+  expect(await clips()).toEqual([first.id]);
+  expect((await step(ed, "redo")).status).toBe(200);
+  expect((await clips()).sort()).toEqual([first.id, second.id].sort());
+
+  // Chosen from the history, another person's edit can go too.
+  await projects.undo(id, ana.userId, { revision: 2 });
+  expect(await clips()).toEqual([first.id]);
+});
+
+test("two people do not pay for the same transcript", async () => {
+  const id = await sharedProject();
+  const { services } = server;
+  const { db } = services.database;
+  await saveKey(services, ed.userId, "elevenlabs", "voice-key-of-ed");
+  const { id: assetId } = await makeAsset(ana, id);
+  await db.insert(jobTable).values({
+    ...{ id: `job-${assetId}`, type: "asset.transcribe", ownerId: ana.userId, projectId: id },
+    ...{ status: "running", leaseUntil: new Date(Date.now() + 60_000), payload: { assetId } },
+  });
+  const again = await ed("POST", `/api/generate/${assetId}/transcript`, { language: "en" });
+  expect([again.status, again.body.error.code]).toEqual([409, "already_running"]);
+  expect(JSON.stringify(again.body)).not.toContain(`job-${assetId}`);
+  const his = and(eq(jobTable.ownerId, ed.userId), eq(jobTable.projectId, id));
+  expect(await db.$count(jobTable, his)).toBe(0);
+});
+
 test("anyone who may edit can end a public link, also one that somebody else made", async () => {
   const id = await sharedProject();
   const { id: assetId } = await makeAsset(ed, id);
