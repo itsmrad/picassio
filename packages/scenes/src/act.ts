@@ -650,7 +650,7 @@ export class Acting {
           const dir: Way = target ? this.seenFrom(pose, id, target) : [0, 0.05, 1];
           if (d.do === "reach") blend(pose, on, [dir[0] + 0.15, dir[1], dir[2]], dir);
           // Not across their own body.
-          else if (dir[0] < -0.35) blend(pose, on, dir, pose.armR);
+          else if (dir[0] < -0.75) blend(pose, on, dir, pose.armR);
           else blend(pose, on, pose.armL, dir);
           break;
         }

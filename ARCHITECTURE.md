@@ -246,9 +246,15 @@ answers with everything that is wrong at once.
   sound begins `on` a word of it. `clock.ts` puts every word on the time of the film. The times come from the
   voice service. Without them `guessTimes` works them out from the pauses, and the line is marked `guessed`.
   `pace` lets a slow voice play up to a quarter faster. A film without a narration is as long as its lines.
+  A way of telling (`ways/`) has a usual speed. `film_scene` refuses a film that is told more slowly than that
+  because of its words or shots, and lets a slow voice pass.
 - `scenes/captions.ts` shows one to three words while they are said, never over a cut, and for each shot at a
-  height where they hide no face (`y` of a caption). `scripts/film-told.ts` films a story file with them, free.
-- `Acting` works out where everybody is and what they do at a moment, and `viewAt` where the camera is. Both
+  height where they hide no face (`y` of a caption). `scenes/finished.ts` lays captions, label, and title over a
+  drawn picture, so that `scene_look` shows what the viewer sees. `Acting.faceNow` knows where a face is, also
+  in a jump, and `effects/room.ts` keeps every written word off it. `scripts/film-told.ts` films a story file with them, free.
+- `Acting` works out where everybody is and what they do at a moment, and `viewAt` where the camera is: low and
+  near, turned until faces are free of bodies, things, and arms. A neighbour whom the edge would cut in half
+  leaves a close picture. Only near a face is the background soft. Both
   are sums without chance: the same moment gives the same picture in every browser. `checkFilm` uses them to
   find mistakes without drawing. A `fault`, such as a hidden face, stops `film_scene`; a `flaw` is only told.
 - `film_scene` also wants every shot seen with `scene_look` since it last changed, and none nearly black.
