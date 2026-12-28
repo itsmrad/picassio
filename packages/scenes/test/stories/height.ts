@@ -59,7 +59,7 @@ export const height = tell(
         },
       },
       square: {
-        ...{ from: "village", mood: "day" },
+        ...{ from: "square", mood: "day" },
         props: [
           { prop: "car", id: "car", at: [-0.4, 0, -2.8] },
           { prop: "cup", id: "cup", at: [1.5, 0, 1.2], size: 3.4 },

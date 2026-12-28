@@ -316,7 +316,7 @@ function nearestFirst({ root, loose }: StageSet) {
 /** Rooms have no sun, so what comes in through the windows is a lamp before the people. */
 function daylight({ room = [8.4, 5, 10], mood }: Place, root: THREE.Object3D): Lamp {
   const spot = new THREE.Object3D();
-  spot.position.set(0, room[1] * 0.62, 3.4);
+  spot.position.set(0, room[1] * 0.8, 6.5);
   root.add(spot);
   const colour = mood === "day" ? "#fff2dc" : MOOD[mood!].key.colour;
   return { spot, colour, power: 7, reach: 15, flame: false, on: 1 };
