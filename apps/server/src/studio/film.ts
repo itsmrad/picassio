@@ -591,6 +591,8 @@ export class Filming {
     });
     const notes = this.notes(plan, new Map(made)).map((note) => `${note} `);
     return {
+      // A clip follows its words, which can take longer than the shot.
+      output: { restUsd: cents(left.high * 1.15) },
       pause: `${notes.join("")}Look at what is made so far. Make a picture again if it is not right. Then continue: the rest usually costs ${left.high < 0.01 ? "less than $0.01" : dollars(left)}.`,
     };
   }
@@ -811,7 +813,9 @@ export class Filming {
     const { output } = await this.deps.orders.optional(ctx, (assetId) =>
       this.deps.generate.makeNow(ctx.spend("video"), input, assetId),
     );
-    return { output: output?.failed ? output : { ...output, from } };
+    if (!output?.failed) return { output: { ...output, from } };
+    // A clip of another picture would bring back what the person did not like.
+    return { output: before?.from === from ? output : { failed: output.failed } };
   }
 
   private async sound(ctx: TaskContext): Promise<TaskResult> {

@@ -102,6 +102,12 @@ export async function madeBy(id: string, key: string): Promise<string | null> {
   return (output as { asset?: { id: string } } | null)?.asset?.id ?? null;
 }
 
+/** The most that the rest costs, once the first part is there. */
+export async function restUsd(id: string): Promise<number | undefined> {
+  const { output } = await read(one.tasks[":key"].$get({ param: { id, key: "look" } }));
+  return (output as { restUsd?: number } | null)?.restUsd;
+}
+
 export const stop = async (id: string) => asRun(await read(one.cancel.$post({ param: { id } })));
 /**
  * Approves the script, or continues after a stop, a failure, or a limit. To approve, `version` is

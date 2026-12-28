@@ -219,7 +219,8 @@ test("one shot is made again, and the others stay", async () => {
   await ana("POST", `/api/runs/${runId}/scenes`, { scenes: [{ id: "s01", says }] });
   await reach(runId, "succeeded");
   expect(orders.map((o) => o.kind)).toEqual(["voice", "voice"]);
-  expect(provider.voices).toEqual(["You first.", "No, you."]);
+  // Both are made at once, so either can be first.
+  expect(provider.voices.toSorted()).toEqual(["No, you.", "You first."]);
   const spoken = clipsOf(await project(projectId), "voice").filter((c) => c.id.includes("s01"));
   expect(spoken).toHaveLength(2);
 }, 60_000);
@@ -433,6 +434,43 @@ test("a picture that cannot be made again stays, with its clip, and a note count
   await reach(runId, "paused");
   expect(orders.map((o) => o.kind)).toEqual(["video"]);
 }, 60_000);
+
+test("a new picture whose clip is refused is in the video, not the clip of the old one", async () => {
+  const { runId, projectId } = await like(BLOCKY_JOKE, { first: "shot" });
+  const { tasks } = await reach(runId, "paused");
+  const key = tasks.find((t: { kind: string }) => t.kind === "frame").key as string;
+  const old = await assetOf(runId, key);
+  const spy = vi.mocked(world.services.generate.makeNow);
+  const real = spy.getMockImplementation()!;
+  spy.mockImplementation(async (...args) => {
+    if (args[1].kind === "video") throw new AppError(422, "refused", "No clip of this.");
+    return real(...args);
+  });
+  await ana("POST", `/api/runs/${runId}/redo`, { tasks: [key], note: "Give him a red hat" });
+  expect((await reach(runId, "paused")).message).toContain("No clip of this.");
+  spy.mockImplementation(real);
+  const picture = await assetOf(runId, key);
+  expect(picture).not.toBe(old);
+  await goOn(runId);
+  await reach(runId, "succeeded");
+  const id = `${runId}_${key.split(":")[1]}_picture`;
+  const shot = clipsOf(await project(projectId), "main").find((c) => c.id === id);
+  expect(shot).toMatchObject({ type: "image", assetId: picture });
+}, 60_000);
+
+test("after a picture was made again, the price of the rest still pays for all of it", async () => {
+  const { runId } = await like(BLOCKY_JOKE);
+  await reach(runId, "paused");
+  await ana("POST", `/api/runs/${runId}/redo`, { tasks: ["frame:s01"], note: "A red hat" });
+  const { spentUsd } = await reach(runId, "paused");
+  const { restUsd } = (await ana("GET", `/api/runs/${runId}/tasks/look`)).body.output;
+  const budgetUsd = spentUsd + restUsd;
+  await ana("POST", `/api/runs/${runId}/resume`, { budgetUsd });
+  const done = await reach(runId, "succeeded");
+  expect(done.spentUsd).toBeGreaterThan(spentUsd);
+  expect(done.spentUsd).toBeLessThanOrEqual(budgetUsd);
+  expect(ordered("video")).toHaveLength(4);
+}, 40_000);
 
 test("after the look, a new picture of a stopped video leaves the other shots alone", async () => {
   const { runId } = await like(BLOCKY_JOKE);

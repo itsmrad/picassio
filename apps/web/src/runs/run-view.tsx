@@ -25,6 +25,7 @@ import {
   type Run,
   redoPicture,
   redoScene,
+  restUsd,
   resume,
   runKey,
   stop,
@@ -44,12 +45,17 @@ export function RunView({ run, onNew }: { run: Run; onNew(): void }) {
   // Its limit was for the first part alone, so the rest needs the price of everything.
   const looks = run.pausedBy === "first_part";
   const whole = useQuery({
-    queryKey: ["run-price", run.id],
+    queryKey: ["run-price", run.id, tasks.find((t) => t.key === "look")?.finishedAt],
     enabled: looks,
-    queryFn: () => estimate(run.input.request as Request),
+    queryFn: async () => {
+      const costs = await estimate(run.input.request as Request);
+      return { ...costs, restUsd: (await restUsd(run.id)) ?? costs.highUsd };
+    },
   });
   const wholeUsd =
-    looks && whole.data ? Math.max(budgetUsd, spentUsd + 0.01, whole.data.highUsd) : undefined;
+    looks && whole.data
+      ? Math.max(budgetUsd, spentUsd + 0.01, spentUsd + whole.data.restUsd)
+      : undefined;
   // Another limit or an empty account stopped it, so a higher limit here would not help.
   const asksLimit = status !== "paused" || atLimit || (looks && whole.isError);
   // The price on the button comes before a limit that was typed while there was none.
@@ -116,7 +122,7 @@ export function RunView({ run, onNew }: { run: Run; onNew(): void }) {
                 number={i + 1}
                 busy={busy}
                 looks={looks}
-                shotUsd={looks ? costOfShot(whole.data) : undefined}
+                shotUsd={looks ? costOfShot(spentUsd, whole.data) : undefined}
                 onRetry={again}
                 onRedo={(note, limitUsd) =>
                   act(() =>
@@ -179,7 +185,7 @@ const roomyLimit = ({ spentUsd, budgetUsd }: Run) =>
   spentUsd > budgetUsd * 0.9 ? Math.ceil(spentUsd * 1.5) : budgetUsd;
 
 /** The most that one picture costs, and one whole shot. Undefined until that is known. */
-function costOfShot(costs?: Awaited<ReturnType<typeof estimate>>) {
+function costOfShot(spentUsd: number, costs?: Awaited<ReturnType<typeof estimate>>) {
   if (!costs || !("firstShotUsd" in costs)) return;
   // The server's type names only what every kind of video has.
   const { parts, shots, firstShotUsd } = costs as unknown as {
@@ -187,7 +193,11 @@ function costOfShot(costs?: Awaited<ReturnType<typeof estimate>>) {
     shots: number;
     firstShotUsd: number;
   };
-  return { picture: (parts.pictures + parts.checks) / shots, whole: firstShotUsd };
+  // Its words can take longer than in the reference, so what it did cost counts too.
+  return {
+    picture: (parts.pictures + parts.checks) / shots,
+    whole: Math.max(firstShotUsd, spentUsd),
+  };
 }
 
 /** Work that is not for one scene. Finished steps fold away. */

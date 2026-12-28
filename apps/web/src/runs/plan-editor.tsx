@@ -213,7 +213,9 @@ function SceneRow({ scene, number, chapter, last, onChange, onSay, onMove, onRem
   const name = `scene ${number}`;
   const { shot } = scene;
   // Whoever spoke here speaks again when their words were taken out and others are typed.
-  const [speaker] = useState(shot?.says[0]?.who ?? NARRATOR);
+  const [speaker, setSpeaker] = useState<string>(NARRATOR);
+  const speaks = shot?.says[0]?.who;
+  if (speaks && speaks !== speaker) setSpeaker(speaks);
   const says = shot?.says.length ? shot.says : [{ who: "", words: scene.narration }];
   return (
     <li aria-label={`Scene ${number}`} data-scene={scene.id} className="flex flex-col gap-1 py-3">
