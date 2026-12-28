@@ -20,6 +20,19 @@ export function draftOf(queries: QueryClient, runId: string, plan: Plan): Draft 
   return draft;
 }
 
+/** For a script that a new brief replaced: nothing leads back to it, so nothing warns about it. */
+export function dropDraft(queries: QueryClient, runId: string) {
+  drafts.get(queries)?.get(runId)?.drop();
+  drafts.get(queries)?.delete(runId);
+}
+
+/** The browser asks before it closes or reloads the page, until the returned function is called. */
+export function askBeforeLeaving() {
+  const ask = (event: BeforeUnloadEvent) => event.preventDefault();
+  window.addEventListener("beforeunload", ask);
+  return () => window.removeEventListener("beforeunload", ask);
+}
+
 /** Saves after every change, one change at a time. */
 function createDraft(queries: QueryClient, runId: string, first: Plan) {
   const store = createStore<{
@@ -31,12 +44,13 @@ function createDraft(queries: QueryClient, runId: string, first: Plan) {
   let version = first.version;
   let saving = Promise.resolve(true);
   const isSaved = () => store.getState().plan === onServer;
-  const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+  let dropped = false;
+  let stopAsking: (() => void) | undefined;
   /** Closing or reloading the page would lose a change that is not on the server. */
-  const guard = () =>
-    isSaved()
-      ? window.removeEventListener("beforeunload", warn)
-      : window.addEventListener("beforeunload", warn);
+  const guard = () => {
+    stopAsking?.();
+    stopAsking = dropped || isSaved() ? undefined : askBeforeLeaving();
+  };
 
   const take = (plan: Plan) => {
     onServer = plan;
@@ -93,6 +107,10 @@ function createDraft(queries: QueryClient, runId: string, first: Plan) {
     /** Takes a newer script, unless the person has a change that is not saved. */
     refresh(plan: Plan) {
       if (isSaved() && plan.version > version) take(plan);
+    },
+    drop() {
+      dropped = true;
+      guard();
     },
   };
 }

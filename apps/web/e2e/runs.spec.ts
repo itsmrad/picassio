@@ -39,6 +39,15 @@ async function fillBrief(page: Page, text: string) {
   await page.getByRole("switch", { name: "A narrator speaks" }).click();
   await expect(page.getByText(/^Usually \$/)).toBeVisible();
 }
+/** Tries to reload, and answers "stay" when the browser asks. */
+async function stay(page: Page) {
+  const asked = page.waitForEvent("dialog");
+  // Not `page.reload()`, which would wait for a page that never comes.
+  await page.evaluate(() => void setTimeout(() => location.reload()));
+  await (await asked).dismiss();
+}
+const asksBeforeLeaving = (page: Page) =>
+  page.evaluate(() => !window.dispatchEvent(new Event("beforeunload", { cancelable: true })));
 const writeScript = async (page: Page) => {
   await button(page, "Write the script").click();
   await expect(page.getByLabel("Title")).toHaveValue("Why rivers bend", { timeout: 15_000 });
@@ -243,13 +252,20 @@ test("a change that was not saved stays, and a video that did not load is not a 
   await expect(page.getByText("Not saved: It broke.")).toBeVisible();
   await expect(page.getByLabel("Title")).toHaveValue("Rivers move");
   // The browser asks before a reload, and staying keeps the change.
-  const asked = page.waitForEvent("dialog");
-  // Not `page.reload()`, which would wait for a page that never comes.
-  await page.evaluate(() => void setTimeout(() => location.reload()));
-  await (await asked).dismiss();
+  await stay(page);
   await expect(page.getByLabel("Title")).toHaveValue("Rivers move");
   await button(page, "Try again").click();
   await expect(page.getByText("Not saved")).toHaveCount(0);
+  expect(await asksBeforeLeaving(page)).toBe(false);
+
+  // Also for text in a field the person is still in.
+  await scene(page, 1).getByLabel("Words").fill("Half a sen");
+  await stay(page);
+  await expect(scene(page, 1).getByLabel("Words")).toHaveValue("Half a sen");
+  const saved = page.waitForResponse((r) => r.url().endsWith("/plan") && r.ok());
+  await scene(page, 1).getByLabel("Words").press("Tab");
+  await saved;
+  await expect.poll(() => asksBeforeLeaving(page)).toBe(false);
 
   const [{ id }] = await (await page.request.get(`/api/runs?projectId=${projectId}`)).json();
   const { plan } = await (await page.request.get(`/api/runs/${id}`)).json();
@@ -270,4 +286,44 @@ test("a change that was not saved stays, and a video that did not load is not a 
   await page.unroute(/\/api\/runs\?/);
   await button(page, "Try again").click();
   await expect(page.getByLabel("Title")).toHaveValue("Written in another window");
+});
+
+test("a new brief ends the warning about the script it replaces", async ({ page }) => {
+  await fillBrief(page, "Why rivers bend");
+  await writeScript(page);
+  const broken = { status: 500, json: { error: { code: "internal", message: "It broke." } } };
+  await page.route("**/plan", (route) => route.fulfill(broken), { times: 1 });
+  await page.getByLabel("Title").fill("Rivers move");
+  await page.getByLabel("Title").press("Tab");
+  await expect(page.getByText("Not saved: It broke.")).toBeVisible();
+  await button(page, "Write a new brief").click();
+  // The old script can still be opened again, so its change still counts.
+  expect(await asksBeforeLeaving(page)).toBe(true);
+  await fillBrief(page, "Why rivers bend");
+  await writeScript(page);
+  expect(await asksBeforeLeaving(page)).toBe(false);
+});
+
+test("on a phone, a field reached by keyboard is never behind the last step", async ({ page }) => {
+  await fillBrief(page, "Why rivers bend");
+  await writeScript(page);
+  await page.setViewportSize({ width: 375, height: 667 });
+  await page.getByRole("button", { name: /Your script is ready/ }).click();
+  await page.getByLabel("Title").focus();
+  const script = page.getByRole("region", { name: "Script" });
+  const seen = new Set<string>();
+  for (let i = 0; i < 40; i++) {
+    await page.keyboard.press("Tab");
+    const now = await script.evaluate((region) => {
+      const field = document.activeElement as HTMLElement;
+      if (!region.contains(field) || field.closest("footer")) return null;
+      const top = region.querySelector("footer")!.getBoundingClientRect().top;
+      const name = field.getAttribute("aria-label") ?? field.textContent ?? "";
+      return { name, hidden: field.getBoundingClientRect().bottom > top + 1 };
+    });
+    if (!now) break;
+    seen.add(now.name);
+    expect(now, now.name).toMatchObject({ hidden: false });
+  }
+  expect([...seen]).toContain("Words of scene 4");
 });
