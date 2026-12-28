@@ -206,7 +206,16 @@ export class Studio {
       const run = await this.create(ownerId, whole(projectId), idempotencyKey);
       return { projectId, runId: run.id };
     };
-    if (before) return start(before.projectId);
+    if (before) {
+      try {
+        await projects.get(before.projectId, ownerId);
+      } catch (problem) {
+        if (!(problem instanceof AppError && problem.status === 404)) throw problem;
+        const gone = "The project you made from this was deleted. Press again to make a new one.";
+        throw new AppError(409, "key_used", gone);
+      }
+      return start(before.projectId);
+    }
     const { id } = await projects.create(ownerId, UNTITLED);
     try {
       return await start(id);

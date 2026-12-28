@@ -578,13 +578,18 @@ export class Filming {
     const { run } = ctx;
     const input = inputOf(run);
     const plan = Plan.parse(run.plan);
-    const price = await this.price(this.planned(plan), input, run.ownerId);
-    const left =
-      input.request.recreate.first === "shot"
-        ? { low: price.all.low - price.shot.low, high: price.all.high - price.shot.low }
-        : price.rest;
-    const clips = await this.newest(ctx, "clip");
-    const made = [...(await this.newest(ctx, "frame"))].map(([id, frame]) => {
+    const [frames, clips] = [await this.newest(ctx, "frame"), await this.newest(ctx, "clip")];
+    const priceOf = (scenes: Scene[]) =>
+      this.price(this.planned({ ...plan, scenes }), input, run.ownerId);
+    const { all, rest } = await priceOf(plan.scenes);
+    let left = rest;
+    if (input.request.recreate.first === "shot") {
+      // The one that was made, which need not be the dearest.
+      const shown = plan.scenes.filter((s) => frames.has(s.id));
+      const paid = shown.length ? (await priceOf(shown)).all : { low: 0, high: 0 };
+      left = { low: all.low - paid.low, high: all.high - paid.high };
+    }
+    const made = [...frames].map(([id, frame]) => {
       const clip = clips.get(id);
       const shown = { asset: frame.asset, failed: frame.failed ?? clip?.failed };
       return [id, shown] as const;

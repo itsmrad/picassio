@@ -215,6 +215,39 @@ test("whatever was chosen, asking again after a lost answer asks for the same vi
   }
 });
 
+test("another choice in another tab does not make the first one ask for a second video", async ({
+  page,
+}) => {
+  await signUp(page);
+  await addKey(page);
+  await page.goto(`${await read(page)}/yours`);
+  await page.getByLabel("What is your video about?").fill("Two bakers argue");
+  await page.getByRole("button", { name: "Next: see the price" }).click();
+  await page.getByRole("switch", { name: "Just make it" }).click();
+  const asked: { body: { first: string }; key?: string }[] = [];
+  // Every answer gets lost.
+  await page.context().route(/\/examples\/\w+\/make$/, async (route) => {
+    const request = route.request();
+    asked.push({ body: request.postDataJSON(), key: request.headers()["idempotency-key"] });
+    await route.abort();
+  });
+  const press = async (tab: Page, name: RegExp) => {
+    const before = asked.length;
+    await tab.getByRole("button", { name }).click();
+    await expect.poll(() => asked.length).toBe(before + 1);
+    await expect(tab.getByRole("alert")).toBeVisible();
+  };
+  await press(page, /^Make the pictures, up to/);
+  const other = await page.context().newPage();
+  await other.goto(page.url());
+  await other.getByRole("radio", { name: "The whole video" }).check();
+  await press(other, /^Make the whole video, up to/);
+  await press(page, /^Make the pictures, up to/);
+  const [mine, theirs, again] = asked;
+  expect(again).toEqual(mine);
+  expect(theirs!.key).not.toBe(mine!.key);
+});
+
 test("an address of no video says so", async ({ page }) => {
   await signUp(page);
   await page.goto("/recreate/none");

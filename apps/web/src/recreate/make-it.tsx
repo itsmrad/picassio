@@ -69,10 +69,12 @@ export function MakeIt({ item }: StepProps) {
     const wanted: Asked = { mine, clips, first, justMakeIt, budgetUsd: most! };
     // The fields of a recipe come in another order after a correction than after a reload.
     const of = hashKey([wanted, recipe]);
-    // A second tab can receive the answer and clear storage while this tab still needs it.
-    const kept = readKept<string>(attemptKey, "") || attempt;
-    const before = kept && (JSON.parse(kept) as { of: string; key: string });
-    const key = before && before.of === of ? before.key : crypto.randomUUID();
+    // Another tab can clear the storage, or ask for something else, while this one needs its key.
+    const before = [readKept<string>(attemptKey, ""), attempt]
+      .filter(Boolean)
+      .map((kept) => JSON.parse(kept) as { of: string; key: string })
+      .find((kept) => kept.of === of);
+    const key = before?.key ?? crypto.randomUUID();
     keepAttempt(JSON.stringify({ of, key }));
     setBusy(true);
     setRefused(null);

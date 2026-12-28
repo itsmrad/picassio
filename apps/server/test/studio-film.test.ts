@@ -472,6 +472,39 @@ test("after a picture was made again, the price of the rest still pays for all o
   expect(ordered("video")).toHaveLength(4);
 }, 40_000);
 
+/** The same joke, with shots of other lengths. */
+function withLengths(...seconds: number[]): Recipe {
+  const recipe = structuredClone(BLOCKY_JOKE);
+  let at = 0;
+  for (const [i, shot] of recipe.shots.entries()) {
+    shot.startMs = at;
+    at += seconds[i]! * 1000;
+    shot.endMs = at;
+  }
+  return { ...recipe, durationMs: at };
+}
+test.each([
+  ["shorter than others, with everybody in it", [4, 7, 5, 4], false],
+  ["shorter than others, with one person in it", [4, 7, 5, 4], true],
+  ["as long as any", [4.2, 3.5, 4.2, 2.1], false],
+])(
+  "after a first shot that is %s, the price of the rest pays for all of it",
+  async (_, seconds, alone) => {
+    const recipe = withLengths(...seconds);
+    if (alone) {
+      recipe.shots[0]!.cast = ["boaster"];
+      recipe.shots[0]!.says = [{ who: "boaster", words: "I can jump over any house." }];
+    }
+    const { runId } = await like(recipe, { first: "shot" });
+    const { spentUsd } = await reach(runId, "paused");
+    const { restUsd } = (await ana("GET", `/api/runs/${runId}/tasks/look`)).body.output;
+    await ana("POST", `/api/runs/${runId}/resume`, { budgetUsd: spentUsd + restUsd });
+    await reach(runId, "succeeded");
+    expect(ordered("video")).toHaveLength(4);
+  },
+  40_000,
+);
+
 test("after the look, a new picture of a stopped video leaves the other shots alone", async () => {
   const { runId } = await like(BLOCKY_JOKE);
   await reach(runId, "paused");
@@ -548,6 +581,13 @@ test("a video that was read is made anew, once its first part was seen", async (
   expect(status, JSON.stringify(body)).toBe(201);
   // The answer got lost and it is asked again: the same video, and no empty project.
   expect((await ana("POST", at, asked, once)).body).toEqual(body);
+  expect(await projects()).toBe(before + 1);
+  // That project is gone, so asking again needs a new key. It must not say for ever that it is gone.
+  const lost = { "idempotency-key": "lost-video" };
+  const { projectId } = (await ana("POST", at, asked, lost)).body;
+  expect((await ana("DELETE", `/api/projects/${projectId}`)).status).toBe(200);
+  const gone = await ana("POST", at, asked, lost);
+  expect([gone.status, gone.body.error.code]).toEqual([409, "key_used"]);
   expect(await projects()).toBe(before + 1);
   // Twice at once: whoever comes second gets the first one's video, and leaves no project.
   const { projects: service } = world.services;
