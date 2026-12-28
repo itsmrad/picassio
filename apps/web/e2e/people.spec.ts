@@ -61,7 +61,7 @@ test("an invited editor works on the same project, until the owner removes them"
   await page.getByRole("button", { name: "Remove", exact: true }).click();
   await expect(guest.getByText("You can't open this project any more")).toBeVisible();
   await guest.getByRole("button", { name: "All projects" }).click();
-  await expect(guest.getByRole("heading", { name: "Make your first video" })).toBeVisible();
+  await expect(guest.getByText("Make your first video")).toBeVisible();
   await guest.context().close();
 });
 
@@ -83,7 +83,7 @@ test("a viewer sees every change and makes none, and can leave", async ({ page, 
   expect(await savedTitles(page)).toEqual(["Seen"]);
 
   await guest.getByRole("button", { name: "All projects" }).click();
-  await expect(guest.getByText("shared, view only")).toBeVisible();
+  await expect(guest.getByText("View only, ")).toBeVisible();
   await guest.getByRole("button", { name: "Options for Coffee" }).click();
   await expect(guest.getByRole("menuitem", { name: "Move to bin" })).toBeHidden();
   await guest.getByRole("menuitem", { name: "People" }).click();

@@ -81,6 +81,8 @@ test("a session that ends asks to sign in again, and keeps the edits", async ({ 
 });
 
 test("another account in another tab does not take the edits away", async ({ page }) => {
+  // The server looks at who is signed in only every 15 seconds.
+  test.slow();
   const email = await signUp(page);
   await newProject(page);
   // Ended on the server too, so that its live updates are refused under the other account.
@@ -102,10 +104,11 @@ test("another account in another tab does not take the edits away", async ({ pag
   await addTitle(page, "Kept");
   const dialog = page.getByRole("dialog", { name: "Sign in again" });
   await expect(dialog.getByLabel("Email")).toHaveValue(email);
-  await refused;
   // Each try waits longer than the one before: after 0, 0.5, 1.5, and 3.5 seconds.
   await page.waitForTimeout(3000);
   expect(saves).toBeLessThanOrEqual(5);
+  await refused;
+  await expect(dialog).toBeVisible();
   await dialog.getByLabel("Password").fill(PASSWORD);
   await dialog.getByRole("button", { name: "Sign in" }).click();
   await expect(dialog).toBeHidden();

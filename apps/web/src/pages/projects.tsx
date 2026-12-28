@@ -255,9 +255,9 @@ function ProjectCell({ project }: { project: ProjectItem }) {
                 </Link>
               )}
               <p className="truncate text-sm text-text-2">
+                {role !== "owner" && (role === "viewer" ? "View only, " : "Shared, ")}
                 {project.durationMs > 0 && `${length(project.durationMs)}, `}
                 {ago(project.updatedAt)}
-                {role !== "owner" && (role === "viewer" ? ", shared, view only" : ", shared")}
               </p>
             </div>
             <Menu align="end" items={items}>
