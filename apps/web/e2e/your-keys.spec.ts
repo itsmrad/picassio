@@ -100,8 +100,9 @@ test("spending shows what was made, by company and project", async ({ page, proj
     const companies = page.getByRole("table", { name: "By company" });
     await expect(companies.getByRole("row", { name: /fal 1 call/ })).toBeVisible({ timeout: 1000 });
   }).toPass();
+  // The picture, and the check that comes before it.
   const projects = page.getByRole("table", { name: "By project" });
-  await expect(projects.getByRole("row", { name: /Test 1 call under \$0\.01/ })).toBeVisible();
+  await expect(projects.getByRole("row", { name: /Test 2 calls under \$0\.01/ })).toBeVisible();
 });
 
 test("captions and the chat lead to the missing key too", async ({ page, project: _, context }) => {

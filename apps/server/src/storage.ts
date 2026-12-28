@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { constants, createReadStream, createWriteStream } from "node:fs";
 import { access, link, mkdir, rename, rm, stat } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
@@ -16,7 +17,8 @@ import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
 /** Where media files live. Keys are opaque and never built from anything a user typed. */
 export interface Storage {
-  putFile(key: string, path: string, mime: string): Promise<void>;
+  /** `finished`: nobody writes to the file again, so a disk can share it instead of copying it. */
+  putFile(key: string, path: string, mime: string, options?: { finished?: boolean }): Promise<void>;
   /** Copies an object to a local file, for FFmpeg. */
   getFile(key: string, path: string, signal?: AbortSignal): Promise<void>;
   /** Address a browser can read directly, or null when the API has to serve the file itself. */
@@ -47,9 +49,21 @@ export class DiskStorage implements Storage {
     return path;
   }
 
-  async putFile(key: string, path: string) {
+  async putFile(key: string, path: string, _mime?: string, { finished = false } = {}) {
     const target = this.path(key);
     await mkdir(dirname(target), { recursive: true });
+    if (finished) {
+      const second = `${target}.${randomUUID()}`;
+      const linked = await link(path, second).then(
+        () => true,
+        () => false,
+      );
+      if (linked) {
+        await rename(second, target);
+        // Still there when both were already the same file.
+        return rm(second, { force: true });
+      }
+    }
     // Written beside the target first, so a reader never sees half a file.
     const partial = `${target}.partial`;
     try {
@@ -192,9 +206,9 @@ function withLibrary(storage: Storage): Storage {
   const library = new DiskStorage(fileURLToPath(new URL("..", import.meta.url)));
   const from = (key: string) => (key.startsWith(LIBRARY) ? library : storage);
   return {
-    async putFile(key, path, mime) {
+    async putFile(key, path, mime, options) {
       if (key.startsWith(LIBRARY)) throw new Error("The sound library cannot be changed.");
-      await storage.putFile(key, path, mime);
+      await storage.putFile(key, path, mime, options);
     },
     getFile: (key, path, signal) => from(key).getFile(key, path, signal),
     signedUrl: (key, options) => from(key).signedUrl(key, options),

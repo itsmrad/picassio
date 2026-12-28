@@ -1,5 +1,5 @@
 import { createReadStream, createWriteStream } from "node:fs";
-import { mkdir, mkdtemp, rm, stat } from "node:fs/promises";
+import { rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { type AssetKind, PEAKS_PER_SECOND, stripLayout } from "@picassio/core";
@@ -7,6 +7,7 @@ import { type Asset, hashOf } from "../assets/service.ts";
 import type { AssetFiles } from "../db/schema.ts";
 import { type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
 import type { Services } from "../services.ts";
+import { newWork } from "../work.ts";
 import { type Ffmpeg, FfmpegError, FROM_ZERO, plainSound, seconds, TO_JPEG } from "./ffmpeg.ts";
 import type { AudioInfo, MediaInfo, VideoInfo } from "./info.ts";
 import { BT709, decoder, normalise, ON_WHITE, shrink, steady } from "./picture.ts";
@@ -18,6 +19,11 @@ const PREVIEW_LIMIT_MS = 120 * MINUTE;
 const MAX_VIDEO_PIXELS = 8192 * 4352;
 const THUMB_SIZE = 480;
 const PROXY_SIZE = 720;
+const SOUND_KBITS = 160;
+/** What a preview copy needs to be readable, even when its original has less. */
+const LEAST_KBITS = 1000;
+/** More would mark the copy as a kind of video that not every browser can play. */
+const MOST_KBITS = 10_000;
 
 const DAMAGED = "This file is damaged or incomplete. Save or export it again, then upload it.";
 const TOO_LARGE = "This picture is over 120 megapixels. Make it smaller, then upload it.";
@@ -36,15 +42,18 @@ const UNREADABLE = "This is not a video, picture, or sound file we can read.";
  */
 export async function ingest(
   services: Services,
-  { job, signal: jobSignal, progress }: Omit<JobContext, "job"> & { job: Pick<Job, "payload"> },
+  {
+    job,
+    signal: jobSignal,
+    progress,
+  }: Omit<JobContext, "job"> & { job: Pick<Job, "payload" | "ownerId" | "projectId"> },
 ) {
-  const { assets, storage, ffmpeg, config } = services;
+  const { assets, storage, ffmpeg } = services;
   const { assetId, path: upload } = job.payload as { assetId: string; path: string };
   // For whoever has it now: the person who added it may have left the project meanwhile.
   const asset = await assets.forCleanUp(assetId);
   if (!asset || asset.deletedAt) throw new PermanentError("This file was deleted.");
-  await mkdir(join(config.DATA_DIR, "work"), { recursive: true });
-  const work = await mkdtemp(join(config.DATA_DIR, "work", "ingest-"));
+  const work = await newWork(services, "ingest", job);
   // Without a usable original there is no point in making previews.
   const failure = new AbortController();
   const signal = AbortSignal.any([jobSignal, failure.signal]);
@@ -68,7 +77,7 @@ export async function ingest(
     let files: AssetFiles = asset.files;
     const add = async (name: keyof AssetFiles, file: string, type: string, ending = "") => {
       const key = `assets/${assetId}/${name}${ending}`;
-      await storage.putFile(key, file, type);
+      await storage.putFile(key, file, type, { finished: true });
       files = { ...files, [name]: key };
       if (ready) await assets.update(assetId, { files });
     };
@@ -301,7 +310,11 @@ async function makeProxy(
 ): Promise<string | null> {
   if (info.kind === "image") return null;
   const video = info.kind === "video" ? info.video : null;
-  const picture = video ? pictureOutput(video) : [];
+  // The copy takes less room than the original, also when that is long and strongly compressed.
+  const original = ((await stat(path)).size * 8) / info.durationMs;
+  const room = Math.floor(original * 0.9) - (info.audio ? SOUND_KBITS : 0);
+  const most = Math.min(MOST_KBITS, Math.max(LEAST_KBITS, room));
+  const picture = video ? pictureOutput(video, most) : [];
   const codec = video?.transparent ? "libopus" : "aac";
   const audio = info.audio
     ? [
@@ -312,7 +325,7 @@ async function makeProxy(
         "-c:a",
         codec,
         "-b:a",
-        "160k",
+        `${SOUND_KBITS}k`,
       ]
     : [];
   await ffmpeg.run(
@@ -326,7 +339,7 @@ async function makeProxy(
   return to;
 }
 
-function pictureOutput(video: VideoInfo) {
+function pictureOutput(video: VideoInfo, mostKbits: number) {
   const size = shrink(video, { short: PROXY_SIZE });
   const interval = String(Math.max(1, Math.round(video.fps / 2)));
   const filters = `${normalise(video, size)},${steady(video)}`;
@@ -339,6 +352,7 @@ function pictureOutput(video: VideoInfo) {
   }
   return picture.concat(
     ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23"],
+    ["-maxrate", `${mostKbits}k`, "-bufsize", `${mostKbits}k`],
     // Without B-frames a browser can show any frame after decoding fewer others.
     ["-bf", "0"],
   );

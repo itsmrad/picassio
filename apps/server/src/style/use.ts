@@ -1,6 +1,6 @@
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
-import type { Transcripts } from "@picassio/core";
+import { type Transcripts, wordsOf } from "@picassio/core";
 import { and, asc, eq } from "drizzle-orm";
 import type { Logger } from "pino";
 import type { Asset, Assets } from "../assets/service.ts";
@@ -12,6 +12,7 @@ import { type JobContext, type Jobs, PermanentError } from "../jobs/queue.ts";
 import type { Ffmpeg } from "../media/ffmpeg.ts";
 import type { Projects } from "../projects/service.ts";
 import type { Storage } from "../storage.ts";
+import { newWork } from "../work.ts";
 import { analyse } from "./analyse.ts";
 import { planStyleInTurns } from "./apply.ts";
 import { readCorrections } from "./corrections.ts";
@@ -91,9 +92,9 @@ export class StyleUse {
       const looksBefore = earlier.find((use) => use.styleId === styleId)?.looks;
       const assets = await this.needs.assets.getMany(Object.keys(project.doc.assets), ownerId);
       for (const { id, transcript } of assets)
-        if (transcript) transcripts.set(id, transcript.words);
+        if (transcript) transcripts.set(id, wordsOf(transcript));
       const missing = assets.filter((a) => watches && a.status === "ready" && !known.has(a.id));
-      await this.withFiles(missing, signal, async (asset, open) => {
+      await this.withFiles(missing, { job, signal }, async (asset, open) => {
         const words = transcripts.get(asset.id) ?? null;
         try {
           const path = await open();
@@ -193,7 +194,7 @@ export class StyleUse {
     const asset = await assets.get(assetId, job.ownerId);
     const words = asset.transcript?.words;
     let result: Awaited<ReturnType<typeof analyse>>;
-    await this.withFiles([asset], signal, async (_, open) => {
+    await this.withFiles([asset], { job, signal }, async (_, open) => {
       const path = await open();
       result = await analyse(path, {
         ...{ ffmpeg, signal, transcribe: words && (async () => words) },
@@ -211,12 +212,12 @@ export class StyleUse {
   /** Hands over each asset's file, a few at a time, and deletes the copies afterwards. */
   private async withFiles(
     assets: Asset[],
-    signal: AbortSignal,
+    { job, signal }: Pick<JobContext, "job" | "signal">,
     use: (asset: Asset, open: () => Promise<string>) => Promise<void>,
   ) {
-    const { config, storage } = this.needs;
-    await mkdir(join(config.DATA_DIR, "work"), { recursive: true });
-    const work = await mkdtemp(join(config.DATA_DIR, "work", "style-"));
+    if (!assets.length) return;
+    const { storage } = this.needs;
+    const work = await newWork(this.needs, "style", job);
     const waiting = [...assets];
     const next = async () => {
       for (let asset = waiting.shift(); asset; asset = waiting.shift()) {

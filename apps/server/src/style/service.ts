@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { mkdir, mkdtemp, rm, stat } from "node:fs/promises";
+import { rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { newId } from "@picassio/core";
@@ -24,6 +24,7 @@ import { type Job, type JobContext, type Jobs, PermanentError } from "../jobs/qu
 import type { Ffmpeg } from "../media/ffmpeg.ts";
 import type { Storage } from "../storage.ts";
 import { storable } from "../text.ts";
+import { newWork } from "../work.ts";
 import { ANALYSER_VERSION, type Analysis, analyse, describe } from "./analyse.ts";
 import { combine } from "./combine.ts";
 import { FIELD_KEYS, FIELDS, type FieldKey, type Measures, type StyleValues } from "./fields.ts";
@@ -396,8 +397,7 @@ export class Styles {
     }
     if (!example || example.status === "ready") return {};
     await this.setExample(exampleId, { status: "analysing", error: null });
-    await mkdir(join(config.DATA_DIR, "work"), { recursive: true });
-    const work = await mkdtemp(join(config.DATA_DIR, "work", "style-"));
+    const work = await newWork({ config, database }, "style", job);
     try {
       // An earlier try learned all of this upload and stopped before it was ready. Its video may be
       // gone. Without the look something is missing, so then the video is needed again.

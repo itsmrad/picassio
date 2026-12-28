@@ -63,6 +63,8 @@ export interface TaskResult {
   plan?: Data;
   /** Stops the run here until the person continues it. The text tells them what to do. */
   review?: string;
+  /** With `review`: this step is not done, and starts again when the person continues. */
+  unfinished?: boolean;
   /** Something the person should know when the run is done. */
   note?: string;
 }
@@ -765,7 +767,11 @@ export class Runs {
       await this.add(tx, runId, tasks, result.spawn ?? [], task.key);
       await tx
         .update(runTasks)
-        .set({ status: "succeeded", output: result.output ?? {}, finishedAt: NOW })
+        .set(
+          result.unfinished
+            ? { status: "pending", jobId: null }
+            : { status: "succeeded", output: result.output ?? {}, finishedAt: NOW },
+        )
         .where(and(eq(runTasks.runId, runId), eq(runTasks.key, task.key)));
       return {
         patch: {

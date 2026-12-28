@@ -1,4 +1,4 @@
-import { and, eq, gt, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
 import {
   account,
   apiKeys,
@@ -20,6 +20,7 @@ import { AppError } from "../errors.ts";
 import { keptSince } from "../keep.ts";
 import { eraseExport } from "../media/export.ts";
 import type { Services } from "../services.ts";
+import { removeWork } from "../work.ts";
 import { type Asker, lockAsker } from "./asker.ts";
 
 /** For people without a password: how long after signing in they can delete their account. */
@@ -226,6 +227,8 @@ export class Accounts {
         and(
           ...[inArray(jobs.projectId, theirs), ne(jobs.ownerId, userId)],
           eq(jobs.type, "asset.ingest"),
+          // One that is running first ends, because its folder would go too.
+          or(ne(jobs.status, "running"), lte(jobs.leaseUntil, sql`now()`)),
         ),
       );
     const here = or(eq(jobs.ownerId, userId), inArray(jobs.projectId, theirs));
@@ -238,6 +241,7 @@ export class Accounts {
     const exported = and(here, eq(jobs.type, "export"));
     for (const job of await this.db.select().from(jobs).where(exported))
       await eraseExport(this.services, job);
+    await removeWork(this.services.config.DATA_DIR, userId);
 
     await this.db.transaction(async (tx) => {
       // From here on nothing can be added. A request that was under way may have done so until now.

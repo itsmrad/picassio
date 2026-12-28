@@ -9,6 +9,7 @@ import {
   spokenWords,
   type Track,
   type Transcripts,
+  wordsOf,
 } from "@picassio/core";
 import type { Asset } from "../assets/service.ts";
 import { AppError } from "../errors.ts";
@@ -101,7 +102,7 @@ export class EditSession {
     const byId = new Map([...added, ...used].map((a) => [a.id, a]));
     this.library = [...byId.values()];
     this.transcripts = new Map(
-      this.library.flatMap((a) => (a.transcript ? [[a.id, a.transcript.words]] : [])),
+      this.library.flatMap((a) => (a.transcript ? [[a.id, wordsOf(a.transcript)]] : [])),
     );
   }
 

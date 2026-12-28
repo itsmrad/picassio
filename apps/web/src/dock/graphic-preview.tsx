@@ -41,7 +41,7 @@ function drawSome() {
   }
 }
 
-/** Many still pictures can appear at once, in the gallery. A few in each frame keep it smooth. */
+/** Many still pictures can appear at once, on a long timeline. A few in each frame keep it smooth. */
 function drawSoon(draw: () => void) {
   if (!waiting.size) requestAnimationFrame(drawSome);
   waiting.add(draw);
@@ -50,6 +50,8 @@ function drawSoon(draw: () => void) {
 interface Props {
   spec: GraphicSpec;
   durationMs: number;
+  /** The moment to show while it does not play. A settled one, if not given. */
+  stillMs?: number;
   canvas: { width: number; height: number };
   /**
    * Plays from the start, over and over. Otherwise, and for people who asked for less motion, one
@@ -59,7 +61,13 @@ interface Props {
 }
 
 /** A small picture of a graphic, drawn by the code that draws the video. */
-export function GraphicPreview({ spec, durationMs, canvas, playing }: Props) {
+export function GraphicPreview({
+  spec,
+  durationMs,
+  stillMs = settledMs(durationMs),
+  canvas,
+  playing,
+}: Props) {
   const ref = useRef<HTMLCanvasElement>(null);
   const { width, height } = canvas;
 
@@ -68,6 +76,7 @@ export function GraphicPreview({ spec, durationMs, canvas, playing }: Props) {
     let frame = 0;
     let gone = false;
     let still = () => {};
+    const shown = new ResizeObserver(() => target.clientWidth && drawSoon(still));
     const start = async () => {
       const text = drawableText(JSON.stringify(spec.content));
       const needs = graphicFonts({ ...spec }).flatMap((name) => fontNeeds(text, name, 400));
@@ -99,8 +108,11 @@ export function GraphicPreview({ spec, durationMs, canvas, playing }: Props) {
       };
       if (!playing || matchMedia("(prefers-reduced-motion: reduce)").matches) {
         still = () => {
+          // In a tab that is not open it has no size yet.
+          if (!target.clientWidth) return shown.observe(target);
+          shown.disconnect();
           fit();
-          draw(settledMs(durationMs));
+          draw(stillMs);
         };
         return drawSoon(still);
       }
@@ -116,9 +128,10 @@ export function GraphicPreview({ spec, durationMs, canvas, playing }: Props) {
     return () => {
       gone = true;
       waiting.delete(still);
+      shown.disconnect();
       cancelAnimationFrame(frame);
     };
-  }, [spec, durationMs, width, height, playing]);
+  }, [spec, durationMs, stillMs, width, height, playing]);
 
   return (
     <canvas

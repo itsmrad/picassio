@@ -1,13 +1,14 @@
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { SOUNDS } from "@picassio/core";
-import { and, eq, getTableName, is, sql } from "drizzle-orm";
+import { and, eq, getTableName, is, isNotNull, sql } from "drizzle-orm";
 import { PgTable } from "drizzle-orm/pg-core";
 import pg from "pg";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { openDatabase } from "../src/db/client.ts";
 import * as schema from "../src/db/schema.ts";
 import { registerMediaJobs } from "../src/media/index.ts";
+import { newWork } from "../src/work.ts";
 import { saveKey, testServer, until } from "./helpers.ts";
 
 type Server = Awaited<ReturnType<typeof testServer>>;
@@ -123,8 +124,11 @@ async function fill(person: Person) {
   const exported = (await person("GET", `/api/jobs/${job.id}`)).body;
   expect(exported.status, exported.error).toBe("succeeded");
   const { url: link } = await made("/api/shares", {
-    ...{ assetId: exported.result.assetId, title: "Watch this" },
+    ...{ assetId: exported.result.assetId, title: "Watch this", comments: true },
   });
+  const said = { name: "Somebody", text: "Nice", atMs: 50 };
+  const path = `${new URL(link).pathname}/comments`;
+  expect((await server.anonymous("POST", path, said)).status).toBe(201);
   // What the server learned about the picture, and what a stopped import and upload leave behind.
   const notes = join(folder, "notes");
   writeFileSync(notes, "anything");
@@ -156,6 +160,8 @@ async function fill(person: Person) {
   await services.storage.putFile(`exports/${failed!.id}/original`, notes, "video/mp4");
   mkdirSync(join(folder, "work", `export-${failed!.id}`), { recursive: true });
   writeFileSync(join(folder, "work", `export-${failed!.id}`, "part.mp4"), "half a video");
+  // The server was killed during an import.
+  writeFileSync(join(await newWork(services, "ingest", { ownerId }), "proxy.mp4"), "half a video");
 
   const key = (await made("/api/api-keys", { name: "k", scopes: ["read"] })).key as string;
   await made("/api/webhooks", { url: "https://example.com/hook", events: ["run.finished"] });
@@ -224,7 +230,7 @@ test("everything of a person goes, and nothing of anybody else", async () => {
   const filled = await everyRow();
   const same = Object.keys(rows).filter((table) => rows[table]!.length === filled[table]!.length);
   expect(same).toEqual([]);
-  for (const place of ["files/assets", "files/exports", "uploads"])
+  for (const place of ["files/assets", "files/exports", "uploads", "work"])
     expect(
       everyFile().filter((file) => file.startsWith(join(folder, place))).length,
     ).toBeGreaterThan(files.filter((file) => file.startsWith(join(folder, place))).length);
@@ -243,6 +249,8 @@ test("everything of a person goes, and nothing of anybody else", async () => {
   const withKey = { headers: { authorization: `Bearer ${hers.key}` } };
   expect((await server.app.request("/api/projects", withKey)).status).toBe(401);
   expect((await server.anonymous("GET", hers.link)).status).toBe(404);
+  // Only what came through the other person's link.
+  expect(await db().$count(schema.comments, isNotNull(schema.comments.shareId))).toBe(1);
   const signIn = { email, password: PASSWORD };
   expect((await server.anonymous("POST", "/api/auth/sign-in/email", signIn)).status).toBe(401);
   await until(() => isGone(ana));
@@ -405,6 +413,78 @@ test("work stops at once, also while the files of another account are being dele
   }
   await until(async () => (await isGone(tom)) && (await isGone(lea)));
   erase.mockRestore();
+});
+
+test("a row for somebody else whose account has just gone does not ask to sign in again", async () => {
+  const sam = await server.signUp("sam");
+  const projectId = (await sam("POST", "/api/projects", { name: "Ours" })).body.id;
+  const add = (userId: string) =>
+    db().insert(schema.projectMembers).values({ projectId, userId, role: "viewer" });
+  const change = vi.spyOn(server.services.people, "change");
+  change.mockImplementationOnce(async () => void (await add("usr_gone")));
+  const path = `/api/projects/${projectId}/people/usr_gone`;
+  const other = await sam("PATCH", path, { role: "viewer" });
+  expect([other.status, other.body.error.code]).toEqual([404, "person_gone"]);
+  // The asker's own account.
+  change.mockImplementationOnce(async () => {
+    await db().delete(schema.user).where(eq(schema.user.id, sam.userId));
+    await db()
+      .insert(schema.projects)
+      .values({
+        ...{ id: "prj_late", ownerId: sam.userId, name: "Late", doc: {} as never },
+      });
+  });
+  const own = await sam("PATCH", path, { role: "viewer" });
+  expect([own.status, own.body.error.code]).toEqual([401, "signed_out"]);
+  change.mockRestore();
+});
+
+test("what a crash leaves of work in a project goes with its owner, whoever started it", async () => {
+  const [amy, bob] = [await server.signUp("amy"), await server.signUp("bob")];
+  const projectId = (await amy("POST", "/api/projects", { name: "Ours" })).body.id;
+  const work = await newWork(server.services, "voice", { ownerId: bob.userId, projectId });
+  writeFileSync(join(work, "sound.wav"), "her voice");
+  expect((await remove(bob)).status).toBe(200);
+  await until(() => isGone(bob));
+  expect(readdirSync(work)).toEqual(["sound.wav"]);
+  expect((await remove(amy)).status).toBe(200);
+  await until(() => isGone(amy));
+  expect(everyFile().filter((file) => file.includes(work))).toEqual([]);
+});
+
+test("a request that ends after the account is gone is refused, and stores nothing", async () => {
+  const liv = await server.signUp("liv");
+  const warned = vi.spyOn(server.services.log, "error");
+  const held = [
+    ["/api/projects", { name: "Late" }],
+    ["/api/styles", { name: "Late" }],
+    ["/api/assets", { name: "late.png", mime: "image/png", sizeBytes: 9 }],
+  ].map(([path, words]) => {
+    const text = JSON.stringify(words);
+    const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+    const headers = {
+      ...{ cookie: liv.cookie, origin: "http://localhost:5173" },
+      ...{ "content-type": "application/json", "content-length": String(text.length) },
+    };
+    const init = { method: "POST", headers, body: readable, duplex: "half" } as RequestInit;
+    const answer = Promise.resolve(server.app.request(path as string, init));
+    const end = async () => {
+      const writer = writable.getWriter();
+      await writer.write(new TextEncoder().encode(text));
+      await writer.close();
+    };
+    return { answer, end };
+  });
+  // Until all three are let in and wait for their words.
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  expect((await remove(liv)).status).toBe(200);
+  await until(() => isGone(liv));
+  for (const { answer, end } of held) {
+    const [{ status }] = await Promise.all([answer, end()]);
+    expect(status).toBe(401);
+  }
+  expect(warned).not.toHaveBeenCalled();
+  warned.mockRestore();
 });
 
 test("only the person can do it, with the password, or a fresh sign-in and the email address", async () => {

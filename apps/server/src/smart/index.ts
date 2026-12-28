@@ -87,6 +87,7 @@ const reframe = edit({
       for (const range of ranges.get(asset.id)!) {
         seen.push(
           await lookAt(services, asset, range, {
+            place: { ownerId, projectId: project.id },
             signal,
             progress: (part) => progress((done + part) / total, "Finding people"),
           }),
