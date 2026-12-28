@@ -6,6 +6,7 @@ import { api, read } from "../lib/api.ts";
 import { Button } from "../ui/button.tsx";
 import { Input } from "../ui/input.tsx";
 import { Progress } from "../ui/progress.tsx";
+import { Switch } from "../ui/switch.tsx";
 import { toast } from "../ui/toast.tsx";
 import { describe, isMoving } from "./settings.ts";
 import { download, type Export, isActive, useExports, useIsDeleted } from "./use-exports.ts";
@@ -96,13 +97,20 @@ function Item({ item }: { item: Export }) {
       {status === "failed" && <p className="text-danger text-sm">{error}</p>}
       {status === "cancelled" && <p className="text-sm text-text-3">Cancelled</p>}
       {deleted && <p className="text-sm text-text-3">Deleted</p>}
-      {file && isMoving(settings.format) && <Share assetId={file} which={which} />}
+      {file && isMoving(settings.format) && (
+        <Share assetId={file} which={which} takesComments={settings.format !== "gif"} />
+      )}
     </li>
   );
 }
 
+interface ShareProps {
+  assetId: string;
+  which: string;
+  takesComments: boolean;
+}
 /** A page anyone with the link can watch, until the person stops sharing. */
-function Share({ assetId, which }: { assetId: string; which: string }) {
+function Share({ assetId, which, takesComments }: ShareProps) {
   const queries = useQueryClient();
   const title = useEditor((s) => s.name);
   const [stopped, setStopped] = useState(false);
@@ -167,6 +175,7 @@ function Share({ assetId, which }: { assetId: string; which: string }) {
             attempt(async () => {
               await read(api.shares[":id"].$delete({ param: { id: share.id } }));
               queries.setQueryData(queryKey, null);
+              void queries.invalidateQueries({ queryKey: ["comments"] });
               setStopped(true);
             })
           }
@@ -174,6 +183,23 @@ function Share({ assetId, which }: { assetId: string; which: string }) {
           Stop sharing
         </Button>
       </div>
+      {takesComments && (
+        <>
+          <Switch
+            label="Viewers can comment"
+            checked={share.comments}
+            onChange={(comments) =>
+              attempt(async () => {
+                const json = { assetId, title: share.title, comments };
+                queries.setQueryData(queryKey, await read(api.shares.$post({ json })));
+              })
+            }
+          />
+          <p className="text-sm text-text-2">
+            Their comments show on the timeline. Stop sharing deletes them.
+          </p>
+        </>
+      )}
       {told}
     </>
   );
