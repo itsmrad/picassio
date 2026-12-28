@@ -650,6 +650,27 @@ test("every theme has room for all signs of a journey down, also in a square wit
   expect(bad).toEqual([]);
 }, 60_000);
 
+test("small art in the corner of a wide title stands inside the frame", () => {
+  const { ctx } = context(480, 270);
+  const content = { title: "Why every river bends" };
+  for (const [theme, look] of [
+    ["herbarium", 3],
+    ["nocturne", 3],
+    ["storybook", 2],
+  ] as const) {
+    const spec = { template: "title", variant: "poster", theme, seed: 1, look, content };
+    drawGraphic(ctx, spec, { localMs: 2400, durationMs: 5000, width: 480, height: 270 });
+    const { bg } = paletteFor(THEMES[theme]!, "base");
+    const ground = [1, 3, 5].map((at) => Number.parseInt(bg.slice(at, at + 2), 16));
+    // Below the words there is only the art.
+    const { data } = ctx.getImageData(0, 200, 480, 70);
+    let seen = 0;
+    for (let p = 0; p < data.length; p += 4)
+      if (ground.reduce((sum, part, k) => sum + Math.abs(data[p + k]! - part), 0) > 40) seen++;
+    expect(seen, theme).toBeGreaterThan(600);
+  }
+});
+
 test("looks that follow each other never have the same background", () => {
   const same: string[] = [];
   for (const theme of Object.keys(THEMES))
