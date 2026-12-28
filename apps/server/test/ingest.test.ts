@@ -13,6 +13,7 @@ import { crc32 } from "node:zlib";
 import { PEAKS_PER_SECOND, stripLayout } from "@picassio/core";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
+import { openDatabase } from "../src/db/client.ts";
 import { jobs as jobTable } from "../src/db/schema.ts";
 import { Ffmpeg, FfmpegError, guardInputs } from "../src/media/ffmpeg.ts";
 import { registerMediaJobs } from "../src/media/index.ts";
@@ -387,8 +388,8 @@ test("measures loudness", async () => {
 }, 60_000);
 
 test("cancelled, deleted, or crashed before it starts: nothing is left waiting", async () => {
-  // Nothing runs jobs on this server until the end.
-  const quiet = await testServer();
+  // Nothing runs jobs on this server until the end. In a shared database the first server would.
+  const quiet = await testServer({}, { database: await openDatabase({}) });
   registerMediaJobs(quiet.services);
   const { assets, jobs, config, database } = quiet.services;
   const { userId } = await quiet.signUp("bo");
@@ -517,7 +518,8 @@ test("a full disk does not blame the file", async () => {
 
 test("a machine without FFmpeg does not blame the file", async () => {
   const broken = new Ffmpeg({ FFMPEG_PATH: "/nowhere/ffmpeg", FFPROBE_PATH: "/nowhere/ffprobe" });
-  const other = await testServer();
+  // The first server has FFmpeg, and would do the job if they shared a database.
+  const other = await testServer({}, { database: await openDatabase({}) });
   registerMediaJobs({ ...other.services, ffmpeg: broken });
   const { assets, jobs, config } = other.services;
   const { userId } = await other.signUp("cy");

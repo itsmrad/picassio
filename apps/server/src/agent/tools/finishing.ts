@@ -9,6 +9,7 @@ import {
   isSourced,
   isTall,
   isVisual,
+  newCaptionStyle,
   newId,
   type OpInput,
   type ProjectDoc,
@@ -57,13 +58,13 @@ export const captions = defineTool({
         return { text: "There are no captions yet. Use create first." };
       }
     }
-    const trackId = track?.id ?? draft.trackFor("captions", 0, 1).id;
-    const now = track?.captionStyle ?? captionLook(doc, "classic");
-    const base = input.look
-      ? captionLook(doc, input.look)
-      : input.action === "create" && !track?.clips.length
-        ? captionLook(doc, "classic")
-        : now;
+    const target = track ?? draft.trackFor("captions", 0, 1);
+    const trackId = target.id;
+    const now =
+      target.captionStyle && target.clips.length
+        ? target.captionStyle
+        : newCaptionStyle(doc, target);
+    const base = input.look ? captionLook(doc, input.look) : now;
     const style = CaptionStyle.parse({
       ...base,
       wordsPerCue: input.words_at_once ?? base.wordsPerCue,
@@ -290,12 +291,13 @@ function reshape(draft: Draft, width: number, height: number, fit: "cover" | "co
   const textScale = Math.min(1.7, Math.max(0.6, shrink));
   for (const track of draft.doc.tracks) {
     if (track.locked) continue;
-    if (track.captionStyle) {
+    // Without captions the style waits: the first ones get what suits the picture by then.
+    if (track.captionStyle && track.clips.length) {
       const style = tall
         ? { ...track.captionStyle, ...tallCaptions(track.captionStyle) }
         : { ...track.captionStyle, y: 0.85 };
       draft.do({ type: "track.update", trackId: track.id, patch: { captionStyle: style } });
-      if (style.wordsPerCue !== track.captionStyle.wordsPerCue && track.clips.length) {
+      if (style.wordsPerCue !== track.captionStyle.wordsPerCue) {
         const clips = captionCues(captionWords(draft.doc, track.id), style.wordsPerCue);
         draft.do({ type: "captions.set", trackId: track.id, clips });
       }

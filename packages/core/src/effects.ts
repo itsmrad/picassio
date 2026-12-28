@@ -1,4 +1,5 @@
 import { assertOnRightTrack, OpError } from "./ops.ts";
+import { same } from "./same.ts";
 import type { Clip, ProjectDoc, Track } from "./schema.ts";
 import { clipEnd, isSourced, maxDurationMs } from "./timeline.ts";
 
@@ -32,7 +33,20 @@ function* objects(doc: ProjectDoc): Generator<[string, Fields]> {
   }
 }
 
-export function diffDocs(before: ProjectDoc, after: ProjectDoc): Effect[] {
+/** An edit keeps the clips it does not touch, so most tracks need no comparing clip by clip. */
+function withoutSame(doc: ProjectDoc, other: ProjectDoc): ProjectDoc {
+  const others = new Map(other.tracks.map((t) => [t.id, new Set(t.clips)]));
+  return {
+    ...doc,
+    tracks: doc.tracks.map((track) => {
+      const same = others.get(track.id);
+      return same ? { ...track, clips: track.clips.filter((clip) => !same.has(clip)) } : track;
+    }),
+  };
+}
+
+export function diffDocs(from: ProjectDoc, to: ProjectDoc): Effect[] {
+  const [before, after] = [withoutSame(from, to), withoutSame(to, from)];
   const old = new Map(objects(before));
   const effects: Effect[] = [];
   for (const [target, now] of objects(after)) {
@@ -195,14 +209,3 @@ function assemble(doc: ProjectDoc, state: Map<string, Fields>): ProjectDoc {
 
 const matches = (current: Fields, expected: Fields) =>
   Object.keys(expected).every((key) => same(current[key], expected[key]));
-
-function same(a: unknown, b: unknown): boolean {
-  if (Object.is(a, b)) return true;
-  if (typeof a !== "object" || typeof b !== "object" || !a || !b) return false;
-  if (Array.isArray(a) !== Array.isArray(b)) return false;
-  const keys = Object.keys(a);
-  return (
-    keys.length === Object.keys(b).length &&
-    keys.every((k) => Object.hasOwn(b, k) && same((a as Fields)[k], (b as Fields)[k]))
-  );
-}
