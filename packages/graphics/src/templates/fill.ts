@@ -106,7 +106,10 @@ function scene(s: Stage, c: Content) {
   ctx.fillStyle = mix(top, land.dark, 0.3);
   ctx.fillRect(0, table + 26 * u, w, h);
 
-  const jarH = Math.min(s.pick(760, 860, 560) * u, table - safe.y - s.pick(110, 520, 210) * u);
+  const jarH = Math.min(
+    s.pick(760, 860, 560) * u,
+    table - safe.y - s.pick(110, 520, s.fitted ? 290 : 210) * u,
+  );
   const jarW = Math.min(jarH * 0.8, safe.w * s.pick(0.32, 0.58, 0.56));
   const jar = s.along({
     x: s.pick(w * 0.5, safe.x + 60 * u, safe.x + 60 * u),
@@ -311,13 +314,17 @@ function marks(
     c,
     c.levels.map((l) => l.value),
   );
-  const gap = 104 * u;
+  const roomy = s.fitted && c.levels.length < 5;
+  const gap = (roomy ? 124 : 104) * u;
   // Labels of close levels move apart.
   const order = c.levels.map((l, i) => ({ i, y: level(l.value) })).sort((a, b) => a.y - b.y);
   order.forEach((mark, k) => {
     if (k) mark.y = Math.max(mark.y, order[k - 1]!.y + gap);
   });
-  const low = Math.min(jar.y + jar.h - 84 * u, s.safe.y + s.safe.h - 56 * u);
+  const low = Math.min(
+    jar.y + jar.h - (roomy ? 104 : 84) * u,
+    s.safe.y + s.safe.h - (roomy ? 74 : 56) * u,
+  );
   for (let k = order.length - 1; k >= 0; k--)
     order[k]!.y = Math.min(order[k]!.y, low - (order.length - 1 - k) * gap);
   for (const { i, y } of order) {
@@ -353,14 +360,14 @@ function marks(
       s,
       write(item.value),
       area,
-      { role: "label", max: s.pick(54, 54, 66), min: 30, weight: 700, ...common },
+      { role: "label", max: roomy ? 66 : s.pick(54, 54, 66), min: 30, weight: 700, ...common },
       motion,
     );
     text(
       s,
       item.label,
-      { ...area, y: y + 8 * u, h: 44 * u },
-      { role: "label", max: 40, min: 24, ...common },
+      { ...area, y: y + (roomy ? 16 : 8) * u, h: (roomy ? 54 : 44) * u },
+      { role: "label", max: roomy ? 46 : 40, min: 24, ...common },
       motion,
     );
   }
@@ -373,7 +380,12 @@ function telling(s: Stage, c: Content, land: Land, value: number, named?: Stop &
   const ink = readable(colors.ink, [wall]);
   let y = safe.y + s.pick(safe.h * 0.12, 0, 0);
   if (c.title) {
-    const area = s.along({ x: safe.x, y, w: width, h: s.pick(190, 120, 80) * u });
+    const area = s.along({
+      x: safe.x,
+      y,
+      w: width,
+      h: s.pick(190, s.fitted ? 160 : 120, s.fitted ? 170 : 80) * u,
+    });
     const options = { role: "heading", max: 76, min: 40, maxLines: 2 } as const;
     const { box } = layout(s, c.title, area, options);
     text(s, c.title, area, { ...options, color: ink, on: wall }, { at: 60 });
@@ -405,8 +417,8 @@ function telling(s: Stage, c: Content, land: Land, value: number, named?: Stop &
   text(
     s,
     named.name,
-    { ...area, y: box.y + box.h + 14 * u, h: 60 * u },
-    { role: "body", max: 48, min: 30, maxLines: 1, color: ink, on: wall },
+    { ...area, y: box.y + box.h + 14 * u, h: (s.fitted ? 74 : 60) * u },
+    { role: "body", max: s.fitted ? 60 : 48, min: 30, maxLines: 1, color: ink, on: wall },
     { at: named.untilMs, enter: "fade" },
   );
 }
