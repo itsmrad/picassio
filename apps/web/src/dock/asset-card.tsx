@@ -1,4 +1,4 @@
-import { stripLayout } from "@picassio/core";
+import { credit, stripLayout } from "@picassio/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AudioLines, Ellipsis, Image, Plus, TriangleAlert, Video, X } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
@@ -79,13 +79,10 @@ function ReadyCard({ asset, uses }: { asset: Asset; uses: number }) {
   const [dialog, setDialog] = useState<"rename" | "tags" | "delete" | null>(null);
   const audio = asset.kind === "audio";
   const close = () => setDialog(null);
-  const copyCredit = async ({ title, author, license, licenseUrl, sourceUrl }: Credit) => {
+  const copyCredit = async (from: Credit) => {
     const { say } = editor.getState();
-    const by = author ? ` by ${author}` : "";
     try {
-      await navigator.clipboard.writeText(
-        [`"${title}"${by}, ${sourceUrl}`, license, licenseUrl].filter(Boolean).join(", "),
-      );
+      await navigator.clipboard.writeText(credit(from));
       say("Credit copied. Paste it where you publish the video.");
     } catch {
       say("The credit could not be copied. Allow this page to use the clipboard.", "error");

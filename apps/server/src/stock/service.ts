@@ -1,6 +1,7 @@
 import { mkdir, open, rm, stat } from "node:fs/promises";
 import { dirname } from "node:path";
-import type { AssetKind } from "@picassio/core";
+import { type Image, loadImage } from "@napi-rs/canvas";
+import type { AssetKind, Canvas } from "@picassio/core";
 import type { Ai } from "../ai/ai.ts";
 import { PROVIDERS } from "../ai/providers.ts";
 import { ACCEPTED_TYPES, type Asset, type Assets } from "../assets/service.ts";
@@ -10,7 +11,10 @@ import type { Config } from "../env.ts";
 import { AppError, notFound, PlainError } from "../errors.ts";
 import { type Job, type JobContext, type Jobs, PermanentError } from "../jobs/queue.ts";
 import { followPublic, publicFetch } from "../public-fetch.ts";
+import { isSamePicture, lookOver, type Seen, suits } from "./rank.ts";
+import { ACROSS } from "./sheet.ts";
 import {
+  ourName,
   type Page,
   STOCK_SOURCES,
   type StockFile,
@@ -25,12 +29,37 @@ const MOST_REMEMBERED = 500;
 const SHARE = { search: 100, file: 100 };
 /** Openverse answers ten searches a day in all when it does not know us. */
 const SHARE_WITHOUT_ACCOUNT = { search: 5, file: 100 };
+/** Commons has no limit for a day, and a script needs some forty searches. */
+const COMMONS_SHARE = { search: 500, file: 200 };
+/** Small copies that are looked at for each shot, to show the best `ACROSS` of them. */
+const LOOKED_AT = 9;
+/** Shots searched for at the same time. */
+const AT_ONCE = 4;
+/** Wikimedia asks for no more than two downloads at a time. */
+const DOWNLOADS = 2;
+const MOST_SMALL_BYTES = 3 * 1024 ** 2;
 /** How the files we offer begin. */
 const BEGINNINGS: Record<AssetKind, RegExp> = {
   image: /^(\xff\xd8\xff|\x89PNG|RIFF....WEBP)/s,
   audio: /^(ID3|\xff[\xe0-\xff]|RIFF....WAVE|OggS|fLaC)/s,
-  video: /^....ftyp/s,
+  video: /^(....ftyp|.E\xdf\xa3)/s,
 };
+
+export interface Wanted {
+  /** What can be seen, in a few words. The first is the best, and the others are wider. */
+  see: string[];
+  kind: "image" | "video";
+}
+export interface Offer extends Seen {
+  item: StockItem;
+  picture: Image;
+}
+/** The best few for one shot. */
+export interface Offers {
+  offers: Offer[];
+  /** Why there are none, when a source did not answer. */
+  problem?: string;
+}
 
 /** Free pictures, clips, and sounds made by others, kept with their author and licence. */
 export class Stock {
@@ -63,8 +92,19 @@ export class Stock {
     input: { query: string; kind: AssetKind; source?: StockSource; page?: number },
   ): Promise<{ source: StockSource; items: StockItem[]; more: boolean }> {
     const { kind, page = 1 } = input;
-    const query = input.query.trim();
     const { source, key, shared } = await this.choose(ownerId, kind, input.source);
+    const found = await this.ask(ownerId, { source, key, shared }, input.query.trim(), kind, page);
+    const items = found.items.map(({ fileUrl, mime, ...item }) => item);
+    return { source, items, more: found.more };
+  }
+
+  private async ask(
+    ownerId: string,
+    { source, key, shared }: { source: StockSource; key: string; shared: boolean },
+    query: string,
+    kind: AssetKind,
+    page: number,
+  ): Promise<Page> {
     const name = JSON.stringify([source, kind, page, query.toLowerCase()]);
     let found = this.remembered.get(name);
     if (!found || found.until < Date.now()) {
@@ -78,8 +118,124 @@ export class Stock {
         this.remembered.delete(this.remembered.keys().next().value!);
       }
     }
-    const items = found.page.items.map(({ fileUrl, mime, ...item }) => item);
-    return { source, items, more: found.page.more };
+    return found.page;
+  }
+
+  /**
+   * The best few pictures or clips for every shot of a script, with small copies to choose from by
+   * eye. No picture is offered for two shots. `taken` holds those that the film has already, as
+   * `source-id`. A shot that was not finished when `signal` ended is undefined.
+   */
+  async forShots(
+    ownerId: string,
+    shots: Wanted[],
+    { frame, taken, signal }: { frame: Canvas; taken: Set<string>; signal: AbortSignal },
+  ): Promise<(Offers | undefined)[]> {
+    const found = Array<Offers | undefined>(shots.length).fill(undefined);
+    let next = 0;
+    const work = async () => {
+      while (next < shots.length && !signal.aborted) {
+        const at = next++;
+        const all = await this.forShot(ownerId, shots[at]!, { frame, taken, signal });
+        if (!signal.aborted) found[at] = all;
+      }
+    };
+    await Promise.all(Array.from({ length: AT_ONCE }, work));
+    // In the order of the script, so that the same question has the same answer.
+    const shown: Offer[] = [];
+    return found.map((all) => {
+      if (!all) return undefined;
+      const offers: Offer[] = [];
+      for (const offer of all.offers) {
+        const isShown = shown.some(
+          (other) =>
+            nameOf(other.item) === nameOf(offer.item) || isSamePicture(other.print, offer.print),
+        );
+        if (isShown || offers.length === ACROSS) continue;
+        offers.push(offer);
+        shown.push(offer);
+      }
+      return { ...all, offers };
+    });
+  }
+
+  private async forShot(
+    ownerId: string,
+    { see, kind }: Wanted,
+    { frame, taken, signal }: { frame: Canvas; taken: Set<string>; signal: AbortSignal },
+  ): Promise<Offers> {
+    const sources = await this.usable(ownerId, kind);
+    const fit = new Map<string, { item: StockItem; score: number }>();
+    let problem: string | undefined;
+    for (const [wider, query] of see.entries()) {
+      if (fit.size >= ACROSS || signal.aborted) break;
+      const pages = await Promise.all(
+        sources.map((from) =>
+          this.ask(ownerId, from, query.trim(), kind, 1).catch((error) => {
+            if (!(error instanceof AppError)) throw error;
+            problem = error.message;
+            return { items: [] };
+          }),
+        ),
+      );
+      for (const { items } of pages) {
+        items.forEach((item, place) => {
+          const score = suits(item, { query, place, frame });
+          const name = nameOf(item);
+          if (score === undefined || !item.thumbUrl || taken.has(name) || fit.has(name)) return;
+          fit.set(name, { item, score: score - wider });
+        });
+      }
+    }
+    const best = [...fit.values()].sort((a, b) => b.score - a.score).slice(0, LOOKED_AT);
+    const offers = await Promise.all(
+      best.map(async ({ item, score }) => {
+        const picture = await this.small(item.thumbUrl!, signal);
+        return picture && { item, picture, score, ...lookOver(picture, frame) };
+      }),
+    );
+    return {
+      offers: offers
+        .filter((offer) => !!offer)
+        .sort((a, b) => b.score + b.clear - (a.score + a.clear)),
+      problem,
+    };
+  }
+
+  /** Every source that this person can search now. */
+  private async usable(ownerId: string, kind: AssetKind) {
+    const { OPENVERSE_CLIENT_ID } = this.deps.config;
+    // A script would use up its few searches at once.
+    const all = STOCK_SOURCES.filter((source) => source !== "openverse" || OPENVERSE_CLIENT_ID);
+    const chosen = await Promise.all(
+      all.map((source) =>
+        this.choose(ownerId, kind, source).catch((error) => {
+          if (error instanceof AppError) return undefined;
+          throw error;
+        }),
+      ),
+    );
+    return chosen.filter((source) => !!source);
+  }
+
+  private readonly lanes = Array<Promise<unknown>>(DOWNLOADS).fill(Promise.resolve());
+  private lane = 0;
+
+  /** A small copy, which its source has made itself. Undefined when it cannot be had. */
+  private small(url: string, signal: AbortSignal): Promise<Image | undefined> {
+    const lane = this.lane++ % DOWNLOADS;
+    const picture = this.lanes[lane]!.then(async () => {
+      if (signal.aborted) return undefined;
+      const response = await followPublic(url, this.fetch, {
+        headers: { "user-agent": ourName(this.deps.config) },
+        signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+      });
+      const isSmall = Number(response.headers.get("content-length") ?? 0) <= MOST_SMALL_BYTES;
+      if (!response.ok || !isSmall) return void (await response.body?.cancel());
+      return loadImage(Buffer.from(await response.arrayBuffer()));
+    }).catch(() => undefined);
+    this.lanes[lane] = picture;
+    return picture;
   }
 
   /** Copies one of them into the person's files. It is there at once, as "processing". */
@@ -137,11 +293,12 @@ export class Stock {
     const name = `${ownerId} ${source} ${what}`;
     const count = (byPerson.get(name) ?? 0) + 1;
     const unknown = source === "openverse" && !config.OPENVERSE_CLIENT_ID;
-    if (count > (unknown ? SHARE_WITHOUT_ACCOUNT : SHARE)[what]) {
-      const own =
-        source === "openverse"
-          ? "add a free Pexels or Pixabay key"
-          : `add your own free ${PROVIDERS[source].label} key`;
+    const share = unknown ? SHARE_WITHOUT_ACCOUNT : source === "commons" ? COMMONS_SHARE : SHARE;
+    if (count > share[what]) {
+      const { provider } = this.sources[source];
+      const own = provider
+        ? `add your own free ${PROVIDERS[provider].label} key`
+        : "add a free Pexels or Pixabay key";
       const message = `You have used your share of this source for today. Try again tomorrow, or ${own} in Settings.`;
       throw new AppError(429, "rate_limit", message);
     }
@@ -215,7 +372,8 @@ export class Stock {
 
   private async download(url: string, path: string, stop: AbortSignal): Promise<string> {
     const signal = AbortSignal.any([stop, AbortSignal.timeout(600_000)]);
-    const response = await followPublic(url, this.fetch, { signal }).catch((cause) => {
+    const headers = { "user-agent": ourName(this.deps.config) };
+    const response = await followPublic(url, this.fetch, { headers, signal }).catch((cause) => {
       if (cause instanceof AppError) throw cause;
       throw new PlainError("The file could not be downloaded. Try again.", { cause });
     });
@@ -239,6 +397,9 @@ export class Stock {
     await this.deps.assets.update(assetId, { status: "failed", error });
   }
 }
+
+/** How a file of a source is named where all sources are together. */
+export const nameOf = ({ source, id }: { source: string; id: string }) => `${source}-${id}`;
 
 async function beginning(path: string): Promise<string> {
   const file = await open(path);

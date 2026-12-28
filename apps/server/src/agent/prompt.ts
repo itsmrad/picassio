@@ -24,6 +24,7 @@ export const HOW_TO_EDIT = `How to work
 - A "line" is a sentence that somebody says, also when the user names it by only some of its words. Cut or move that whole sentence. Do not add a file that shows the same thing.
 - For repeated takes, list them first and leave out any that look intended.
 - A YouTube or Instagram link in a request means that video. Get it with video_from_link, wait for it, and then do what was asked. If it cannot be had, pass on the reason and what to do next.
+- When a film needs pictures of what is said, such as an explainer, facts, or a talk, call find_pictures once for the whole script, look at the sheets, and put the ones you chose in with one place_pictures. Where none shows what is said, draw a graphic.
 - For a look such as "more cinematic", combine a few gentle changes: colour, a slow zoom, transitions, music level.
 - If something needs a file or an ability you do not have, do the rest and say in one sentence what is missing.
 

@@ -24,12 +24,16 @@ const KINDS: Option<AssetKind>[] = [
 ];
 /** Who has what. Only Openverse has sounds. */
 const SOURCES: Record<AssetKind, Source[]> = {
-  image: ["pexels", "pixabay", "openverse"],
-  video: ["pexels", "pixabay"],
+  image: ["pexels", "pixabay", "commons", "openverse"],
+  video: ["pexels", "pixabay", "commons"],
   audio: ["openverse"],
 };
-/** Openverse needs no key, so it is not among the providers. */
-const nameOf = (id: Source) => (id === "openverse" ? "Openverse" : providerName(id));
+/** These need no key, so they are not among the providers. */
+const OPEN: Partial<Record<Source, string>> = {
+  commons: "Wikimedia Commons",
+  openverse: "Openverse",
+};
+const nameOf = (id: Source) => OPEN[id] ?? providerName(id);
 const LAST_PAGE = 20;
 
 /** Without a source, the server asks the first one that this person can use. */
@@ -185,10 +189,10 @@ export function Stock() {
               title="Free to use in any video"
               hint={
                 kind === "video"
-                  ? "Search clips from Pexels and Pixabay."
+                  ? "Search clips from Pexels, Pixabay and Wikimedia Commons."
                   : kind === "audio"
                     ? "Search sounds from Openverse."
-                    : "Search pictures from Pexels, Pixabay and Openverse."
+                    : "Search pictures from Pexels, Pixabay, Wikimedia Commons and Openverse."
               }
             />
           )
