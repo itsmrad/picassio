@@ -2,6 +2,7 @@ import { type ComponentType, type FormEvent, useState } from "react";
 import { Link, Redirect } from "wouter";
 import { auth } from "../lib/api.ts";
 import { setTheme, THEMES, useTheme } from "../lib/theme.ts";
+import { sections } from "../settings/index.ts";
 import { Button } from "../ui/button.tsx";
 import { cx } from "../ui/cx.ts";
 import { Field } from "../ui/field.tsx";
@@ -14,6 +15,7 @@ import { Page, signOut } from "./page.tsx";
 const SECTIONS: { id: string; label: string; Section: ComponentType }[] = [
   { id: "account", label: "Account", Section: Account },
   { id: "appearance", label: "Appearance", Section: Appearance },
+  ...sections,
 ];
 
 export function SettingsPage({ section }: { section?: string }) {
@@ -21,7 +23,9 @@ export function SettingsPage({ section }: { section?: string }) {
   if (!chosen) return <Redirect to="/settings" replace />;
   return (
     <Page>
-      <h1 className="mb-6 font-semibold text-xl">Settings</h1>
+      <h1 tabIndex={-1} className="mb-6 font-semibold text-xl">
+        Settings
+      </h1>
       <div className="flex gap-x-10 gap-y-6 max-md:flex-col">
         <nav
           aria-label="Settings"
@@ -33,7 +37,7 @@ export function SettingsPage({ section }: { section?: string }) {
               href={`/settings/${id}`}
               aria-current={id === chosen.id ? "page" : undefined}
               className={cx(
-                "whitespace-nowrap rounded-control px-3 py-1.5 font-medium text-text-2 hover:text-text-1",
+                "flex items-center whitespace-nowrap rounded-control px-3 py-1.5 max-md:h-11 font-medium text-text-2 hover:text-text-1",
                 "aria-[current=page]:bg-bg-3 aria-[current=page]:text-text-1",
               )}
             >
@@ -60,7 +64,8 @@ function Appearance() {
         value={theme}
         onChange={setTheme}
         options={THEMES}
-        className="max-w-90"
+        // Wider for longer words, so each has the same room around it.
+        className="max-w-90 *:flex-auto"
       />
     </section>
   );

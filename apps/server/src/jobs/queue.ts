@@ -54,6 +54,8 @@ const LEASE_MS = 30_000;
 const ALIVE_MS = 20_000;
 const POLL_MS = 1000;
 const MAX_WAITING_JOBS = 16;
+/** People whose last turn a worker remembers. */
+const MAX_SERVED = 1000;
 const CHANNEL = "picassio_jobs";
 /** By the database's clock, which also decides when a lease has ended or a job is due. */
 const fromNow = (ms: number) => sql`now() + ${ms} * interval '1 millisecond'`;
@@ -258,14 +260,17 @@ export class Jobs {
   /** Takes jobs of one sort and runs up to `limit` of them at a time. */
   private async lane(takes: (handler: HandlerOptions) => boolean, limit: number) {
     let active = 0;
+    /** Whose jobs this lane took, the latest last. */
+    let served: string[] = [];
     while (!this.closing) {
       const seen = this.wakes;
       try {
-        const job = active < limit ? await this.claim(takes) : null;
+        const job = active < limit ? await this.claim(takes, served) : null;
         if (!job) {
           if (seen === this.wakes) await this.pause();
           continue;
         }
+        served = [...served.filter((id) => id !== job.ownerId), job.ownerId].slice(-MAX_SERVED);
         if (this.closing) {
           await this.handBack(job);
           break;
@@ -305,8 +310,15 @@ export class Jobs {
     });
   }
 
-  /** Takes the next job that is due, or one whose worker stopped renewing its lease. */
-  private async claim(takes: (handler: HandlerOptions) => boolean): Promise<Job | null> {
+  /**
+   * Takes the next job that is due, or one whose worker stopped renewing its lease. People
+   * take turns: whoever was served longest ago goes first, so that 500 files of one person hold up
+   * nobody. shortcut: each worker keeps its own turns, share them if there are ever many workers.
+   */
+  private async claim(
+    takes: (handler: HandlerOptions) => boolean,
+    served: string[],
+  ): Promise<Job | null> {
     const types = [...this.handlers].filter(([, h]) => takes(h)).map(([t]) => t);
     if (!types.length) return null;
     const list = sql.join(
@@ -337,7 +349,7 @@ export class Jobs {
           sql`(select id from jobs
                where type in (${list})
                  and ((status = 'queued' and run_at <= now()) or (status = 'running' and lease_until < now()))${sql.join(busy)}
-               order by priority desc, run_at
+               order by priority desc, coalesce(array_position(${sql.param(served)}::text[], owner_id), 0), run_at
                limit 1 for update skip locked)`,
         ),
       )

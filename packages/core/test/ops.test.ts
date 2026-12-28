@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   applyEffects,
   applyOps,
+  type ClipOf,
   clipEnd,
   diffDocs,
   emptyProject,
@@ -144,6 +145,43 @@ describe("trim and split", () => {
     const fast = run(base(), { type: "clip.update", clipId: "b", patch: { speed: 2 } });
     const doc = run(fast, { type: "clip.trim", clipId: "b", edge: "start", toMs: 11_000 });
     expect(findClip(doc, "b")!.clip).toMatchObject({ startMs: 11_000, inMs: 22_000 });
+  });
+
+  it("does not drift when a fast or slow clip is cut many times", () => {
+    for (const speed of [0.5, 1.5]) {
+      let doc = run(base(), { type: "clip.update", clipId: "b", patch: { speed } });
+      for (let i = 1; i < 30; i++) {
+        const clipId = i === 1 ? "b" : `b${i - 1}`;
+        const atMs = 10_000 + i * 333;
+        doc = run(doc, { type: "clip.split", clipId, atMs, newClipId: `b${i}` });
+        const { clip } = findClip(doc, `b${i}`)!;
+        expect((clip as ClipOf<"video">).inMs).toBeCloseTo(20_000 + i * 333 * speed, 2);
+      }
+      // A piece can grow back over all that was cut from it.
+      const last = findClip(doc, "b29")!.clip;
+      doc = run(doc, { type: "clip.remove", clipIds: ["b28"] });
+      const toMs = last.startMs - 333;
+      doc = run(doc, { type: "clip.trim", clipId: "b29", edge: "start", toMs });
+      expect((findClip(doc, "b29")!.clip as ClipOf<"video">).inMs).toBeCloseTo(
+        20_000 + 28 * 333 * speed,
+        2,
+      );
+    }
+  });
+
+  it("never starts a slow clip before its file does", () => {
+    const patch = { speed: 0.1, inMs: 0 };
+    const doc = run(base(), { type: "clip.update", clipId: "b", patch });
+    const { startMs } = findClip(doc, "b")!.clip;
+    // Four milliseconds here are less than half a millisecond of the file.
+    const trim = { type: "clip.trim", clipId: "b", edge: "start", toMs: startMs - 4 } as const;
+    expect(() => run(doc, { ...trim, ripple: "all" })).toThrow("at most 0 ms earlier");
+  });
+
+  it("says where a clip starts in whole milliseconds", () => {
+    const patch = { speed: 2, inMs: 58_234.5 };
+    const update = { type: "clip.update", clipId: "b", patch } as const;
+    expect(() => run(base(), update)).toThrow(/From 5823[45] ms/);
   });
 
   it("ripples a trim across tracks", () => {

@@ -3,8 +3,11 @@
 A share link is a public page with one video. **Anyone who has the link can watch.** No account is
 needed to watch.
 
-You can share any video in your media that is ready. There is no share button yet, so use the
-[API](api.md) with a key that has the `export` scope. `ASSET` is the id of your video, from
+In the app, [export the video](first-video.md#5-export-and-download), then choose **Create a public
+link**.
+
+A program can share any video in your media that is ready, with the [API](api.md) and a key that has
+the `export` scope. `ASSET` is the id of your video, from
 `GET /api/v1/assets`.
 
 ```sh
@@ -37,4 +40,4 @@ Good to know:
 
 - The link starts with your server's `APP_URL`. A `localhost` link works on your computer only. To
   share with others, [run a server](self-hosting.md) they can reach.
-- The page shows your original file, not an edit of it on the timeline.
+- The page shows one file. Edit the video again, and you must export it and share the new file.

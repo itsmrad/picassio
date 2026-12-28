@@ -27,6 +27,10 @@ test("a graphic is added from the gallery and gets its own words", async ({ page
     })
     .toEqual(["signal", "steps", "Three small habits", count + 1, "Water before coffee"]);
 
+  // Room for captions follows the captions of the video, so the clip keeps no answer of its own.
+  const [added] = (await project.doc()).tracks[0]!.clips as ClipOf<"graphic">[];
+  expect(added!.graphic).not.toHaveProperty("captions");
+
   await expect(page.getByText(/can't be shown yet/)).toBeHidden();
   await heading.fill("ひらがな");
   await expect(page.getByRole("alert")).toContainText("letter or number that our fonts can draw");
@@ -79,6 +83,7 @@ test("a place is added to a map", async ({ page, project }) => {
   await page.getByRole("tab", { name: "Graphics" }).click();
   await page.getByRole("button", { name: "Add Map" }).click();
   const places = page.getByRole("group", { name: /^Places \d$/ });
+  await expect(places.first()).toBeVisible();
   const before = await places.count();
   await page.getByRole("button", { name: "Add", exact: true }).click();
   await expect(places).toHaveCount(before + 1);
