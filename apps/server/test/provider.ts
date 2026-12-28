@@ -36,3 +36,14 @@ export function streamed(
   const body = events.map((e) => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join("");
   return new Response(body, { headers: { "content-type": "text/event-stream" } });
 }
+
+/**
+ * Finds no real person in a request, which is asked before anything is made. Null for other calls.
+ * What happens when it does find one is in `people.test.ts`.
+ */
+export function findsNobody(url: string, init?: RequestInit): Response | null {
+  const isCheck =
+    url.startsWith("https://api.anthropic.com/") &&
+    String(init?.body).includes("You protect real people");
+  return isCheck ? streamed('{"realPerson": false, "who": ""}') : null;
+}

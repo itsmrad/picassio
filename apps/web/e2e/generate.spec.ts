@@ -17,7 +17,7 @@ test("things are made for a price shown before, survive a reload, and go on the 
   await page.getByLabel("Put it at the playhead when ready").click();
   await expect(generate).toHaveText(/under \$0\.01/);
   await page.getByRole("radio", { name: "4" }).click();
-  await expect(generate).toHaveText(/\$0\.02/);
+  await expect(generate).toHaveText(/\$0\.03/);
   await page.getByRole("radio", { name: "1", exact: true }).click();
   await generate.click();
   await expect(page.getByText("Added to the timeline at 0:00.").first()).toBeVisible();

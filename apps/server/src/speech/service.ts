@@ -90,10 +90,11 @@ export class Speech {
     context: SpendContext,
     input: { text: string; voice?: string; model?: string; language?: string; name?: string },
     id?: string,
+    checked?: boolean,
   ): Promise<{ asset: Asset; words: TranscriptWord[] }> {
     const { text, language, ...rest } = input;
     const request = { kind: "voice" as const, prompt: text, params: { language }, ...rest };
-    const asset = await this.deps.generate.makeNow(context, request, id);
+    const asset = await this.deps.generate.makeNow(context, request, id, checked);
     return { asset, words: asset.transcript?.words ?? [] };
   }
 
