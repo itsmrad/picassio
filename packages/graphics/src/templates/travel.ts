@@ -203,6 +203,12 @@ function draw(s: Stage, c: Content) {
 
   const reach = thing.tail ?? (thing.rolls ? 1.1 : 2);
   const rest = view(last + BEYOND);
+  // The camera draws back on the way, so signs stand further apart at first than at the end.
+  const moments = Array.from({ length: last * 8 }, (_, k) => {
+    const then = (k + 1) / 8;
+    const seen = view(then);
+    return { ...seen, tail: seen.bx - along(sizeAt, then) * reach };
+  });
   const size = sizeAt(last);
   const ground = height(cx);
   // Down a slope, the back end of something long stands above its middle.
@@ -213,6 +219,11 @@ function draw(s: Stage, c: Content) {
       x: across(i * spacing),
       y: height(i * spacing),
       rest: { x: rest.across(i * spacing), y: rest.height(i * spacing) },
+      before: moments.map(({ across, height, tail }) => ({
+        x: across(i * spacing),
+        y: height(i * spacing),
+        tail,
+      })),
     })),
     tail: bx - r * reach,
     thing: {
@@ -335,6 +346,8 @@ interface Signpost {
   y: number;
   /** Where it stands when the journey is over. */
   rest: Point;
+  /** Where it stands at moments before that, and where the thing ends then. */
+  before: (Point & { tail: number })[];
 }
 
 const VALUE = {
@@ -391,10 +404,28 @@ function signs(
   );
   const { places } = way;
   const width = 330 * u;
-  // The nearest first, which gets the best place. Everything is settled for the end of the journey,
+  const raise = 110 * u;
+  /** How far it has come up. One that the thing still covers at the end comes up earlier, above it. */
+  const risen = ({ rest }: Signpost, x: number, tail: number) =>
+    clamp01((tail - x - Math.min(0, way.thing.x - rest.x - raise - 8 * u)) / raise);
+  // The nearest first, which gets the best place. Everything is settled once for the whole journey,
   // so no board ever moves to another height. One that finds no free place is left out.
   const settle = (scale: number, gap: number, roof: number) => {
     const taken = [way.thing, way.words, ...(way.steam ? [way.steam] : [])];
+    const others: { place: Signpost; box: Box }[] = [];
+    const at = (box: Box, { rest }: Signpost, now: Point) => ({
+      ...box,
+      x: box.x - rest.x + now.x,
+      y: box.y - rest.y + now.y,
+    });
+    const meets = (place: Signpost, box: Box) =>
+      others.some((other) =>
+        place.before.some((now, k) => {
+          const then = other.place.before[k]!;
+          const both = risen(place, now.x, now.tail) && risen(other.place, then.x, then.tail);
+          return both && touch(at(box, place, now), at(other.box, other.place, then), 0);
+        }),
+      );
     return places.toReversed().flatMap((place, k) => {
       const stop = c.stops[places.length - 1 - k]!;
       const value = stop.value === undefined ? "" : write(stop.value);
@@ -408,8 +439,9 @@ function signs(
           const x = Math.max(s.safe.x, place.rest.x - w * side);
           const box = { x, y: place.rest.y - lift - h, w, h };
           const low = box.y + h > s.safe.y + s.safe.h;
-          if (low || taken.some((other) => touch(box, other, gap))) continue;
+          if (low || taken.some((other) => touch(box, other, gap)) || meets(place, box)) continue;
           taken.push(box);
+          others.push({ place, box });
           return { ...place, stop, value, box, scale };
         }
       return [];
@@ -425,11 +457,8 @@ function signs(
         const tried = settle(scale, gap * u, roof);
         if (tried.length > posts.length) posts = tried;
       }
-  const raise = 110 * u;
   const standing = posts.toReversed().flatMap((post) => {
-    // One that the thing still covers at the end comes up earlier, above it.
-    const early = Math.min(0, way.thing.x - post.rest.x - raise - 8 * u);
-    const p = clamp01((way.tail - post.x - early) / raise);
+    const p = risen(post, post.x, way.tail);
     return p > 0 ? [{ ...post, p }] : [];
   });
   const grow = ({ x, y, p }: (typeof standing)[number], drawn: () => void) => {

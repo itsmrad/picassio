@@ -111,8 +111,11 @@ test("starts from a built-in style, edits a project in it, and undoes it in one 
   expect(taught.body.values["captions.color"]).toBe("#33ff66");
 
   await ann("POST", `/api/projects/${projectId}/undo`, {});
-  await ann("POST", `/api/projects/${projectId}/undo`, {});
+  // By its job, so never something else.
+  const undo = () => ann("POST", `/api/projects/${projectId}/undo`, { groupId: started.body.id });
+  expect((await undo()).status).toBe(200);
   expect((await read()).doc).toEqual(before.doc);
+  expect((await undo()).status).toBe(409);
 }, 90_000);
 
 test("an unreadable file does not stop the rest, and a repeated job reports what it did", async () => {

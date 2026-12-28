@@ -102,13 +102,6 @@ export function partColors(s: Stage, count: number): string[] {
   );
 }
 
-/**
- * Where the numbers come from, as it is written under them.
- * shortcut: other languages in Latin letters also get the English word, until a graphic knows its language.
- */
-export const sourceWords = (source: string, beside: string): string =>
-  /[^\p{Script=Latin}\p{Script=Common}\P{L}]/u.test(source + beside) ? source : `Source: ${source}`;
-
 /** The sentence a chart proves, and where its numbers come from. Returns the space left for marks. */
 export function chartFrame(s: Stage, title: string, source: string | undefined): Box {
   const { safe, u, colors } = s;
@@ -124,7 +117,7 @@ export function chartFrame(s: Stage, title: string, source: string | undefined):
   if (source)
     text(
       s,
-      sourceWords(source, title),
+      source,
       { ...safe, y: safe.y + safe.h - 40 * u, h: 40 * u },
       {
         role: "caption",

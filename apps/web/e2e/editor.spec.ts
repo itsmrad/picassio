@@ -97,8 +97,13 @@ test("the sample opens, and history and versions bring earlier states back", asy
   await page.getByRole("button", { name: "Restore As it was" }).click();
   await expect(page.getByText("Undo brings back what you had.").first()).toBeVisible();
   await expect.poll(clips).toBe(4);
-  await page.getByRole("button", { name: "Restore As it was" }).click();
-  await expect(page.getByText("Nothing changed.").first()).toBeVisible();
+  const restore = page.getByRole("button", { name: "Restore As it was" });
+  await restore.press("Enter");
+  await expect(page.getByRole("status").filter({ hasText: "Nothing changed." })).toBeVisible();
+  // The button keeps the keyboard, and no message takes the Escape that closes the panel.
+  await expect(restore).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog", { name: "History" })).toBeHidden();
 });
 
 test("a version name typed while another one is being saved stays", async ({ page }) => {
