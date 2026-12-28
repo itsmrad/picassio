@@ -142,6 +142,28 @@ function subjects(acting: Acting, on: Camera["on"], t: number): Subject[] {
   });
 }
 
+/** Where the usual view of a place comes from, so this side of a talk is the one we are on. */
+const FRONT = radians(20);
+/** Which side of a line that goes along `yaw` we are on: 1 is its left hand, seen from above. */
+const sideOf = (yaw: number) => (Math.sin(yaw - FRONT) > 0 ? -1 : 1);
+
+/**
+ * The line that people look along when they talk, or look to a side. The camera stays on one side
+ * of it, or left and right would swap at a cut.
+ */
+function lineOf({ shot }: Acting, one?: Subject): number | undefined {
+  if (!one?.isPerson || one.isFlat || !one.id) return;
+  const { facing } = shot.people[one.id] ?? {};
+  const isWithSomebody = typeof facing === "string" && !!shot.cast[facing];
+  // shortcut: whoever looks about at us counts as alone, until `only` keeps the name of the one left out.
+  return isWithSomebody || Math.cos(one.yaw) < 0.87 ? one.yaw : undefined;
+}
+/** The same angle from the line, but on our side of it. */
+function onOurSide(line: number | undefined, degrees: number) {
+  if (line === undefined) return degrees;
+  return Math.sin(radians(degrees)) * sideOf(line) < 0 ? -degrees : degrees;
+}
+
 const WITHIN_REACH = 3.4;
 const JUMPS = 1;
 /** Where the hands of those in the picture meet a thing, with a little room around it. */
@@ -196,6 +218,9 @@ const OF_ONE = ["eyes", "close", "medium"];
 /** More of the height than this for one person is much floor. Then the row is seen from its side. */
 const EMPTY_FROM = 1.8;
 
+/** What it costs to swap left and right: nearly as much as a face that cannot be seen. */
+const CROSSED = 0.8;
+
 /** Whose face matters: those who speak or do something in this shot. */
 const acts = ({ does, says }: PlannedShot, id: string) =>
   says.some((l) => l.who === id && !l.unseen) || does.some((d) => d.who === id);
@@ -238,7 +263,7 @@ function clearView(acting: Acting, shape: Film["shape"], camera: Camera): Clear 
       const gone = new Set<string>();
       const row = framed(acting, shot.seconds / 2, shape, camera, { ...SEEN_AS_IT_IS, turn, rise });
       const floor = main.length > 1 && !isOfOne ? Math.max(0, row.persons - EMPTY_FROM) : 0;
-      let cost = Math.abs(turn) / 100 + rise / 40 + floor;
+      let cost = Math.abs(turn) / 100 + rise / 40 + floor + (row.crosses ? CROSSED : 0);
       for (const t of times) {
         const view = frame(acting, t, shape, camera, { turn, rise, gone: [], others });
         const { eye } = view;
@@ -440,10 +465,14 @@ function framed(
   const creeps = c.move === "still" ? Math.min(1, c.much) * Math.min(1, shot.seconds / 3) : 0;
   const side = shot.from % 2 ? 1 : -1;
   const base = one ? one.yaw : 0;
+  const line = lineOf(acting, one);
+  const from = onOurSide(line, c.angle);
+  const crosses =
+    line !== undefined && Math.sin(radians(from + turn)) * Math.sin(radians(from)) < 0;
   const angle =
     base +
     radians(
-      c.angle +
+      from +
         turn +
         swing * c.much * (e - 0.5) * (c.move === "around" ? 1.6 : 1) +
         creeps * side * 2.4 * (k - 0.5),
@@ -506,11 +535,11 @@ function framed(
     const look = eye.map((v, i) => v - back[i]! * made.far * zoom) as Way;
     const off = dot(middle, right) - dot(made.eye, right);
     const aside = Math.abs(off) / (made.far * Math.tan(fov / 2) * aspect);
-    return { eye, look, fov, one, e, persons: (made.far * wide) / tall, aside };
+    return { eye, look, fov, one, e, persons: (made.far * wide) / tall, aside, crosses };
   }
 
   const nearer = one?.hasSmallFace ? SMALL_FACE[c.size] : 1;
-  const [needH, needW, from] = SHOWS[c.size].map((n, i) => (i < 2 ? n * nearer : n)) as Way;
+  const [needH, needW, high] = SHOWS[c.size].map((n, i) => (i < 2 ? n * nearer : n)) as Way;
   const across = list.map((s) => dot(s.face, right));
   const deep = list.map((s) => s.face[0] * Math.sin(angle) + s.face[2] * Math.cos(angle));
   const left = Math.min(...across.map((a, i) => a - list[i]!.half));
@@ -531,12 +560,12 @@ function framed(
   const faceY = Math.max(...list.map((s) => s.face[1]));
   // Faces stand above the middle, so that there is room for words below them.
   // What room is left over goes above and below them alike.
-  const room = (one ? bare : Math.min(bare, tall * needH)) * from;
+  const room = (one ? bare : Math.min(bare, tall * needH)) * high;
   // A hat is whole, except where only the eyes matter.
   const over = person && c.size !== "eyes" ? Math.max(0, top + tall * 0.04 - faceY - room) : 0;
   const more = one ? over : Math.max(0, over - (bare - Math.min(bare, tall * needH)) / 2);
   const needs = bare + more;
-  const drop = (0.5 - from) * (one ? bare : Math.min(bare, tall * needH)) - more / 2;
+  const drop = (0.5 - high) * (one ? bare : Math.min(bare, tall * needH)) - more / 2;
   const far = (needs / wide) * zoom + (one ? 0 : (Math.max(...deep) - Math.min(...deep)) * 0.5);
   const flat = deep.reduce((a, b) => a + b, 0) / deep.length;
   // While it comes closer, the face stays where it is in the picture.
@@ -551,11 +580,11 @@ function framed(
     // The face stays where it is, unless the hands need the room.
     const faces = persons.flatMap((s) => around(s, false));
     const point = one?.face ?? look;
-    const made = fit([...faces, ...hands], view, EDGES, { point, high: 1 - 2 * from, far });
+    const made = fit([...faces, ...hands], view, EDGES, { point, high: 1 - 2 * high, far });
     eye = made.eye;
     look = eye.map((v, i) => v - back[i]! * made.far) as Way;
   }
-  return { eye, look, fov, one, e, persons: needs / tall, aside: 0 };
+  return { eye, look, fov, one, e, persons: needs / tall, aside: 0, crosses };
 }
 
 function frame(acting: Acting, t: number, shape: Film["shape"], c: Camera, clear: Clear): View {
@@ -595,33 +624,60 @@ function frame(acting: Acting, t: number, shape: Film["shape"], c: Camera, clear
   };
 }
 
-/** From behind one who listens, past their head, at the face of the other. */
-function overShoulder(acting: Acting, t: number, near: string, one: Subject, c: Camera) {
+/** Behind one who listens, beside their head, on one of its sides. */
+function behind(acting: Acting, t: number, near: string, face: Way, side: number): Way {
   const from = acting.face(near, t);
   const { size } = acting.shot.cast[near]!;
-  const [dx, dz] = [from[0] - one.face[0], from[2] - one.face[2]];
+  const [dx, dz] = [from[0] - face[0], from[2] - face[2]];
   const long = Math.hypot(dx, dz) || 1;
   const [ux, uz] = [dx / long, dz / long];
-  const views = [1, -1].map((side) => {
-    const beside = side * 1.3 * size;
-    const eye: Way = [
-      from[0] + ux * 2.1 * size + uz * beside,
-      Math.max(from[1] + 0.3 * size, one.face[1]),
-      from[2] + uz * 2.1 * size - ux * beside,
+  const beside = side * 1.3 * size;
+  return [
+    from[0] + ux * 2.1 * size + uz * beside,
+    Math.max(from[1] + 0.3 * size, face[1]),
+    from[2] + uz * 2.1 * size - ux * beside,
+  ];
+}
+
+/**
+ * On which side of two who talk the camera stands: ours, unless something is in the way there. Both
+ * directions and only the start of the shot count, so that it is the same for the answer.
+ */
+function sideOfTwo(acting: Acting, near: string, on: Camera["on"]) {
+  const { place, cast } = acting.shot;
+  const { id: far = "", face: b } = subjects(acting, on, 0)[0]!;
+  const a = acting.face(near, 0);
+  const ours = sideOf(Math.atan2(a[0] - b[0], a[2] - b[2]));
+  const cost = (side: number) => {
+    const views = [
+      { eye: behind(acting, 0, near, b, side), face: b },
+      ...(cast[far] ? [{ eye: behind(acting, 0, far, a, -side), face: a }] : []),
     ];
-    const blocked = acting.shot.place.props.filter(
-      (p) => propBetween(p, eye, one.face) || isInProp(p, eye, 0.2),
-    ).length;
-    return { eye, side, cost: blocked + (isBehindWall(acting.shot.place, eye) ? 1 : 0) };
-  });
-  const { eye, side } = views[0]!.cost <= views[1]!.cost ? views[0]! : views[1]!;
+    return views.reduce(
+      (sum, { eye, face }) =>
+        sum +
+        place.props.filter((p) => propBetween(p, eye, face) || isInProp(p, eye, 0.2)).length +
+        (isBehindWall(place, eye) ? 1 : 0),
+      0,
+    );
+  };
+  return cost(ours) <= cost(-ours) ? ours : -ours;
+}
+
+/** From behind one who listens, past their head, at the face of the other. */
+function overShoulder(acting: Acting, t: number, near: string, one: Subject, c: Camera) {
+  const side = sideOfTwo(acting, near, c.on);
+  const eye = behind(acting, t, near, one.face, side);
+  const from = acting.face(near, t);
+  const [dx, dz] = [from[0] - one.face[0], from[2] - one.face[2]];
+  const long = Math.hypot(dx, dz) || 1;
   const away = Math.hypot(...eye.map((v, i) => v - one.face[i]!));
   const needs = one.high * (c.size === "close" || c.size === "eyes" ? 0.8 : 1.15);
   // The one who listens has the edge of the picture, and the other the rest of it.
-  const aside = side * needs * 0.06;
+  const aside = (side * needs * 0.06) / long;
   return {
     eye,
-    look: [one.face[0] - uz * aside, one.face[1] - needs * 0.14, one.face[2] + ux * aside] as Way,
+    look: [one.face[0] - dz * aside, one.face[1] - needs * 0.14, one.face[2] + dx * aside] as Way,
     fov: clamp(2 * Math.atan(needs / 2 / away), radians(24), radians(62)),
   };
 }
