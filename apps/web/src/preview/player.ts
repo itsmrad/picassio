@@ -7,6 +7,7 @@ import {
 } from "@picassio/core";
 import { drawFrame, type FrameMedia, fontsUsed, loadFonts, picturesAt } from "@picassio/render";
 import type { Known } from "../dock/assets.ts";
+import type { Preparing } from "../dock/preparing.ts";
 import { playback } from "../editor/playback.ts";
 import type { Editor } from "../editor/store.ts";
 import { view } from "../timeline/view.ts";
@@ -254,6 +255,12 @@ export class Player {
   know(assets: Known) {
     this.files.known = assets;
     this.sound();
+    this.redraw();
+  }
+
+  /** Call when the making of previews moves on, so that people see how far it is. */
+  tell(preparing: Preparing) {
+    this.files.preparing = preparing;
     this.redraw();
   }
 

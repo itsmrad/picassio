@@ -479,7 +479,7 @@ test("a browser hears why a file that works has no preview", async () => {
   const { body } = await ana("GET", `/api/projects/${projectId}/jobs?type=asset.ingest`);
   expect(body).toMatchObject([{ ...failed, assetId: asset.id }]);
   await until(async () => heard.some((data) => (data as { status: string }).status === "failed"));
-  expect(heard.at(-1)).toMatchObject(failed);
+  expect(heard.at(-1)).toMatchObject({ ...failed, assetId: asset.id });
   stop();
 }, 60_000);
 

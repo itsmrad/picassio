@@ -9,6 +9,7 @@ import {
   VideoSampleSink,
 } from "mediabunny";
 import { openInElement } from "./element-media.ts";
+import { RATE } from "./samples.ts";
 
 /** Reads pictures and sound out of preview files. Times are milliseconds inside the file. */
 
@@ -57,7 +58,8 @@ const CACHE_BYTES = 8 << 20;
 /** Told why a part of a file could not be read, and `null` once reading works again. */
 export type OnFault = (error: unknown) => void;
 
-export async function openFile(url: string, onFault: OnFault): Promise<SourceFile> {
+/** With `asIs`, a file straight from a person: it opens only when it plays like our own copies. */
+export async function openFile(url: string, onFault: OnFault, asIs = false): Promise<SourceFile> {
   if ("VideoDecoder" in globalThis && "AudioDecoder" in globalThis) {
     const input = new Input({
       source: new UrlSource(url, {
@@ -72,12 +74,34 @@ export async function openFile(url: string, onFault: OnFault): Promise<SourceFil
     ]);
     const plays = async (track: InputVideoTrack | InputAudioTrack | null) =>
       !track || (await track.canDecode());
-    if ((await plays(video)) && (await plays(audio))) {
+    const simple = !asIs || (await isSimple(video, audio));
+    if (simple && (await plays(video)) && (await plays(audio))) {
       return new DecodedFile(input, video, audio, onFault);
     }
     input.dispose();
   }
+  // An element would load all of the sound at once, which is too much for a large original.
+  if (asIs) throw new UnplayableError();
   return openInElement(url, onFault);
+}
+
+/** Full HD in either direction. Larger pictures play too slowly without a copy. */
+const MOST_PIXELS = 1920 * 1088;
+
+/** Whether nothing about a file has to be changed for the preview, as it is when making a copy. */
+async function isSimple(video: InputVideoTrack | null, audio: InputAudioTrack | null) {
+  const pictureAt = video ? await video.getFirstTimestamp() : Number.POSITIVE_INFINITY;
+  const soundAt = audio ? await audio.getFirstTimestamp() : Number.POSITIVE_INFINITY;
+  // A copy begins with the first picture or sound. Sound in an MP4 has a little silence before that.
+  if (Math.min(pictureAt, soundAt) > 0.001 || pictureAt < -0.001 || soundAt < -0.1) return false;
+  if (video) {
+    const pixels = (await video.getCodedWidth()) * (await video.getCodedHeight());
+    if (pixels > MOST_PIXELS || (await video.getRotation()) !== 0) return false;
+    if ((await video.hasHighDynamicRange()) || (await video.canBeTransparent())) return false;
+  }
+  return (
+    !audio || ((await audio.getSampleRate()) === RATE && (await audio.getNumberOfChannels()) <= 2)
+  );
 }
 
 const pictureOf = (sample: VideoSample): Picture => ({

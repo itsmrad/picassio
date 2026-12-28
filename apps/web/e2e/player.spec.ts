@@ -145,32 +145,68 @@ test("a file that does not load is named, and shows once it does", async ({ proj
   await expect(notes(project)).toBeEmpty();
 });
 
-test("a file still being made is not asked for, and shows as soon as it is made", async ({
-  project,
-}) => {
-  const { page, assets, open } = project;
+/** The list as it was before the preview was made, until `made` sends a real event. */
+async function beforeCopy({ page, assets }: TestProject) {
   const { id } = assets.counter;
   const asset = await (await page.request.get(`/api/assets/${id}`)).json();
-  // The list as it was before the preview was made. The event that follows is a real one.
   await page.route(/\/api\/assets\?projectId=/, (route) =>
     route.fulfill({ json: [{ ...asset, files: ["original", "thumb"] }] }),
   );
   const asked: string[] = [];
   page.on("request", (r) => {
-    if (/files\/(proxy|strip|peaks)/.test(r.url())) asked.push(r.url());
+    const [, file] = /files\/(original|proxy|strip|peaks)/.exec(r.url()) ?? [];
+    if (file && r.url().includes(id)) asked.push(file);
   });
+  const made = () =>
+    page.request.patch(`/api/assets/${id}`, {
+      headers: { origin: new URL(page.url()).origin },
+      data: { tags: ["ready"] },
+    });
+  return { asked, made };
+}
+
+test("a video plays from the original until its copy is made", async ({ project }) => {
+  const { page, open } = project;
+  const { asked, made } = await beforeCopy(project);
+  await listenIn(page);
   await open([video(project, { inMs: 1000 })]);
-  await expect(notes(project)).toContainText('"counter.mp4" is getting ready.');
+  await expect.poll(async () => (await readNumber(page)).number).toBe(FPS);
+  await expect(notes(project)).toBeEmpty();
+  await page.keyboard.press("Space");
+  expect((await record(page, 2500)).beeps.length).toBeGreaterThanOrEqual(2);
+  await page.keyboard.press("Space");
+  expect(asked).toContain("original");
+  expect(asked).not.toContain("proxy");
+
+  await made();
+  await page.keyboard.press("Home");
+  for (let i = 0; i < 20; i++) await page.keyboard.press("ArrowRight");
+  await expect.poll(async () => (await readNumber(page)).number).toBe(FPS + 20);
+  await expect.poll(() => asked).toContain("proxy");
+  await page.keyboard.press("ArrowRight");
+  await expect.poll(async () => (await readNumber(page)).number).toBe(FPS + 21);
+});
+
+test("a file that needs a copy says how far that is, and shows once it is made", async ({
+  project,
+}) => {
+  const { page, assets, open } = project;
+  const { asked, made } = await beforeCopy(project);
+  await page.route(/files\/original/, (route) => route.fulfill({ body: "not a video" }));
+  await page.route(/\/jobs\?type=asset\.ingest/, (route) =>
+    route.fulfill({ json: [{ assetId: assets.counter.id, status: "running", progress: 0.42 }] }),
+  );
+  await open([video(project, { inMs: 1000 })]);
+  await expect(notes(project)).toContainText('"counter.mp4" is getting ready, 42% done.');
   await page.keyboard.press("Space");
   await expect.poll(async () => (await readNumber(page)).frame).toBeGreaterThan(5);
   await page.keyboard.press("Space");
   await page.keyboard.press("Home");
-  expect(asked).toEqual([]);
+  expect(asked.filter((file) => file !== "original")).toEqual([]);
+  // Asking again would not help, so it does so once.
+  expect(asked).toHaveLength(1);
 
-  await page.request.patch(`/api/assets/${id}`, {
-    headers: { origin: new URL(page.url()).origin },
-    data: { tags: ["ready"] },
-  });
+  await made();
   await expect.poll(async () => (await readNumber(page)).number, { timeout: 3000 }).toBe(FPS);
   await expect(notes(project)).toBeEmpty();
 });

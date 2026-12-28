@@ -43,6 +43,9 @@ export interface EnqueueInput {
   idempotencyKey?: string;
 }
 
+/** The file that a job works on, when it is about one. */
+const assetOf = ({ payload: { assetId } }: Job) => (typeof assetId === "string" ? { assetId } : {});
+
 /** Throw this from a handler when trying again cannot help. */
 export class PermanentError extends Error {
   override name = "PermanentError";
@@ -200,7 +203,7 @@ export class Jobs {
         ownerId: job.ownerId,
         projectId: job.projectId,
         type: "job",
-        data: { id, type, status, progress, message, error, result },
+        data: { id, type, status, progress, message, error, result, ...assetOf(job) },
       },
       tx,
     );
@@ -368,7 +371,7 @@ export class Jobs {
             ownerId: job.ownerId,
             projectId: job.projectId,
             type: "job",
-            data: { id: job.id, type: job.type, status: "running", ...update },
+            data: { id: job.id, type: job.type, status: "running", ...update, ...assetOf(job) },
           });
         }
       } catch (error) {

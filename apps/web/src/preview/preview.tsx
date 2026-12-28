@@ -2,6 +2,7 @@ import { projectDurationMs } from "@picassio/core";
 import { Maximize, Minimize, Pause, Play, Repeat, SkipBack, SkipForward } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useAssets } from "../dock/assets.ts";
+import { usePreparing } from "../dock/preparing.ts";
 import { playback, usePlayback } from "../editor/playback.ts";
 import { useEditor, useEditorStore } from "../editor/store.ts";
 import { inkOn } from "../lib/ink.ts";
@@ -44,8 +45,11 @@ export function Preview() {
     return () => player.current!.close();
   }, [editor]);
 
-  const { data, isPending } = useAssets(useEditor((s) => s.projectId));
+  const projectId = useEditor((s) => s.projectId);
+  const { data, isPending } = useAssets(projectId);
   useEffect(() => player.current!.know({ data, isPending }), [editor, data, isPending]);
+  const preparing = usePreparing(projectId);
+  useEffect(() => player.current!.tell(preparing), [editor, preparing]);
 
   useEffect(() => {
     const watch = new ResizeObserver(([entry]) => {
