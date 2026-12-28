@@ -167,6 +167,12 @@ describe("pictures with a role", () => {
     expect(h3.cost(faces(3))).toBeCloseTo(0.42752, 6);
     expect(h3.cost(faces(9))).toBeCloseTo(0.6464, 6);
     expect(h3.mostCost!(faces(9))).toBeGreaterThan(h3.cost(faces(9)));
+    // Known shapes give the exact sums of its price list: five square ones, and nine in 5:2.
+    const wide = h3.cost(faces(9), new Map([["a", 2.5]]));
+    expect(h3.cost(faces(5), new Map([["a", 1]]))).toBeCloseTo(0.42048, 6);
+    expect(h3.cost(faces(5), new Map([["a", 4 / 3]]))).toBeCloseTo(0.45568, 6);
+    expect(wide).toBeCloseTo(0.4 + (9 * 2560 - 4096) * 0.00002, 6);
+    expect(h3.mostCost!(faces(9), new Map([["a", 2.5]]))).toBe(wide);
     expect(h3.realCost!(faces(5), { reference_tokens: 5120 })).toBeCloseTo(0.42048, 6);
     expect(h3.realCost!(faces(5), { reference_tokens: null })).toBeUndefined();
   });

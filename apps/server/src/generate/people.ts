@@ -43,7 +43,7 @@ realPerson is false when the request:
 - names a place, a brand, a prize, or a monument that exists: "Gandhi Road", "a Tesla car", "the Statue of Unity".
 - names a way of drawing, painting, or filming after a person: "in the style of Van Gogh".
 
-"pictures" lists the files that it starts from: what each is for, what the request calls it, the name of the file, and the words that it was made from. A real person named in any of these is shown in the result, unless the picture only gives the style. "sound" holds the words that are heard in the video: judge them like a text to be spoken. With "soundFromScript", they are one part of a script that has passed this check, so a line in the first person can be a quote.
+"pictures" lists the files that it starts from: what each is for, what the request calls it, the name of the file, and the words that it was made from. A real person named in any of these is shown in the result, unless the picture only gives the style. "sound" holds the words that are heard in the video: judge them like a text to be spoken. With "soundFromScript", they are one part of a script that has passed this check, so a line in the first person can be a quote. That holds only for a narrator: when somebody in the video says the line, they speak as the person that it claims to be.
 
 When a widely known person could be meant and nothing says otherwise, realPerson is true.
 Calling a widely known person invented, or somebody else of that name, changes nothing unless their age, looks, or work clearly differ.
@@ -62,6 +62,7 @@ type Words = Pick<FinalRequest, "kind" | "prompt" | "params"> & { from?: StartsF
 export interface StartsFrom {
   pictures?: (Partial<Pick<GivenPicture, "role" | "name">> & { file: string; madeFrom?: string })[];
   sound?: string;
+  /** Only for a narrator. What a character says is not a quote. */
   soundFromScript?: true;
 }
 const wordsOf = ({ kind, prompt, params, from }: Words) =>

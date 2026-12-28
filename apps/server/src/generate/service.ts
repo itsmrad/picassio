@@ -123,7 +123,20 @@ export class Generate {
     const { model, request } = await this.check(input, ownerId);
     const from = ownerId ? await this.startsFrom(request, ownerId) : undefined;
     const check = await priceOfCheck(this.deps.ai, { ...request, from }, ownerId);
-    return { model: model.id, usd: model.cost(request), seconds: model.seconds, check };
+    const { usd } = await this.costs(model, request, ownerId);
+    return { model: model.id, usd, seconds: model.seconds, check };
+  }
+
+  /** What a request costs, and the most it can cost, with the shapes of the pictures that are there. */
+  private async costs(model: PricedModel, request: FinalRequest, ownerId?: string) {
+    const ids = keptPictures(request).map((r) => r.assetId);
+    const found = ownerId ? await this.deps.assets.getMany(ids, ownerId, { words: false }) : [];
+    const shapes = new Map<string, number>();
+    for (const { id, width, height } of found) {
+      if (width && height) shapes.set(id, Math.max(width, height) / Math.min(width, height));
+    }
+    const usd = model.cost(request, shapes);
+    return { usd, mostUsd: model.mostCost?.(request, shapes) ?? usd };
   }
 
   /**
@@ -311,10 +324,14 @@ export class Generate {
   ): Promise<Asset> {
     const { request, context } = generationOf(await this.deps.assets.get(assetId, ownerId));
     const { seed, ...params } = request.params;
+    const next = { ...request, ...changes, params: { ...params, ...changes.params } };
+    // The stored shape can come from the picture that was there before.
+    const from = shapeFrom(next);
+    if (from && from !== shapeFrom(request)) next.aspect = changes.aspect;
     return this.start(
       // A new wish of the person, so it is not held to the budget of the run that came first.
       { ownerId, projectId: context.projectId, purpose: request.kind },
-      { ...request, ...changes, params: { ...params, ...changes.params } },
+      next,
       order,
     );
   }
@@ -330,7 +347,7 @@ export class Generate {
     const projectId = input.projectId ?? context.projectId ?? undefined;
     const canvas = projectId && (await this.deps.projects.get(projectId, ownerId)).doc.canvas;
     const { request, model } = await this.check({ ...input, projectId }, ownerId);
-    if (canvas && model.aspects && !input.aspect && !hasShape(request)) {
+    if (canvas && model.aspects && !input.aspect && !shapeFrom(request)) {
       request.aspect = nearestAspect(model.aspects, canvas.width / canvas.height);
     }
     return this.reserve({ ...context, projectId }, request, enqueue, order, checked);
@@ -356,12 +373,12 @@ export class Generate {
       const from = await this.startsFrom(request, ownerId);
       await refuseRealPeople(ai, context, { ...request, from });
     }
-    const costUsd = model.cost(request);
+    const { usd: costUsd, mostUsd } = await this.costs(model, request, ownerId);
     const { id: usageId } = await spending.reserve(context, {
       provider: model.provider,
       model: nameOf(model),
       paidBy,
-      maxUsd: model.mostCost?.(request) ?? costUsd,
+      maxUsd: mostUsd,
     });
     const about = { request, ...(checked && { checked }), context: rest };
     return { ...about, costUsd, usageId, paidBy, sent: null, tryId };
@@ -641,7 +658,7 @@ export class Generate {
     request.resolution = choose(label, "size", input.resolution, model.resolutions);
     // A picture to start from already has a shape, so only a wish for another one counts.
     const shape = choose(label, "shape", input.aspect, model.aspects);
-    request.aspect = hasShape(request) ? input.aspect && shape : shape;
+    request.aspect = shapeFrom(request) ? input.aspect && shape : shape;
     // Next to other files, some models must be told the shape of the first frame.
     const first = cast[roles.findIndex((r) => r.role === "firstFrame")] ?? (sound && given[0]);
     if (first?.width && first.height && model.aspects) {
@@ -712,7 +729,9 @@ export class Generate {
       ...(pictures.length && { pictures }),
       ...(soundAssetId && {
         sound: madeFrom(soundAssetId),
-        soundFromScript: (found.get(soundAssetId)?.generation as Partial<Generation>)?.checked,
+        ...(!references.some((r) => r.role === "character") && {
+          soundFromScript: (found.get(soundAssetId)?.generation as Partial<Generation>)?.checked,
+        }),
       }),
     };
   }
@@ -740,9 +759,13 @@ export class Generate {
       return m.kind === input.kind && !m.old && fits && !problemWithRoles(m, input);
     });
     if (!fitting.length) {
-      // The usual model says what is wrong.
-      const usual = MEDIA_MODELS.find((m) => m.kind === input.kind)!;
-      refuse(problemWithRoles(usual, input) ?? "No model can start from these files together.");
+      // One that takes this many pictures says what else is wrong, or the one that takes the most.
+      const most = (m: MediaModel) => m.references?.roles ?? 0;
+      const kept = keptPictures(input).length;
+      const able = MEDIA_MODELS.filter((m) => m.kind === input.kind && !m.old);
+      const nearest =
+        able.find((m) => most(m) >= kept) ?? able.reduce((a, b) => (most(b) > most(a) ? b : a));
+      refuse(problemWithRoles(nearest, input) ?? "No model can start from these files together.");
     }
     if (!ownerId) return fitting[0]!;
     for (const model of fitting) {
@@ -825,9 +848,11 @@ function filesOf(
   ];
 }
 
-/** Whether a picture already decides the shape of what is made. */
-const hasShape = ({ referenceAssetIds, references = [] }: FinalRequest) =>
-  !!referenceAssetIds.length || references.some((r) => r.role === "base" || isFrame(r));
+/** The picture that decides the shape of what is made, if there is one. */
+const shapeFrom = ({ referenceAssetIds, references = [] }: FinalRequest) =>
+  referenceAssetIds[0] ??
+  references.find((r) => r.role === "base" || r.role === "firstFrame")?.assetId ??
+  references.find((r) => r.role === "lastFrame")?.assetId;
 
 /** Why a model cannot take pictures with these roles, or this sound. */
 function problemWithRoles(

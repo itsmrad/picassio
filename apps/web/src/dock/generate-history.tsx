@@ -15,6 +15,7 @@ import {
   draftFrom,
   type GenerateRequest,
   generationOf,
+  leftOut,
   type MediaModel,
   type Reference,
 } from "./draft.ts";
@@ -113,6 +114,13 @@ function Made({ asset, job, models }: { asset: Asset; job?: Job; models: MediaMo
     change(part);
     document.querySelector("form[aria-label=Generate]")?.scrollIntoView({ block: "start" });
   };
+  const useSettings = () => {
+    fill(draftFrom(request, everything));
+    const missing = leftOut(request);
+    if (!missing) return;
+    const instead = ready ? ' "Make another" keeps everything.' : "";
+    editor.getState().say(`This form cannot use these yet: ${missing}.${instead}`);
+  };
   const self: Reference = { id: asset.id, kind: asset.kind, name: asset.name };
   const startFrom = (kind: GenerateRequest["kind"]) =>
     fill({ kind, prompt: "", references: [self], endFrame: null, startMs: 0 });
@@ -147,7 +155,7 @@ function Made({ asset, job, models }: { asset: Asset; job?: Job; models: MediaMo
           <Menu
             align="end"
             items={[
-              { label: "Use these settings", onSelect: () => fill(draftFrom(request, everything)) },
+              { label: "Use these settings", onSelect: useSettings },
               ...(ready ? [{ label: `Make another, ${dollars(costUsd)}`, onSelect: another }] : []),
               ...(ready && asset.kind === "image"
                 ? [
