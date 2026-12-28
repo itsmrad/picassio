@@ -392,7 +392,8 @@ test("a style is shared with a link, copied by somebody else, and the link ends"
   await dialog.getByRole("button", { name: /^Stop sharing/ }).click();
   await expect(dialog.getByRole("button", { name: /^Create a public link/ })).toBeVisible();
   await copy.click();
-  await expect(theirs.getByText("This style is not available")).toBeVisible();
+  await expect(theirs.getByRole("alert")).toContainText("This style is not available");
+  await expect(theirs.getByRole("heading", { name: "Shared style" })).toBeFocused();
   await theirs.goto(mine);
   await expect(theirs.getByRole("textbox", { name: "Name of this style" })).toBeVisible();
   await visitor.close();

@@ -42,7 +42,9 @@ export function SharedStylePage({ id, signedIn }: { id: string; signedIn: boolea
   if (gone || (error && !data)) {
     return (
       <Page visitor={!signedIn}>
+        <h1 className="sr-only">Shared style</h1>
         <EmptyState
+          isError
           className="py-24"
           title={gone ? "This style is not available" : "The style did not open"}
           hint={gone ? "The link may be wrong, or its owner stopped sharing it." : error?.message}
