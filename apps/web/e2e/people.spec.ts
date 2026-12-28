@@ -9,6 +9,7 @@ import {
   signUp,
   titles,
 } from "./helpers.ts";
+import { media, upload } from "./setup.ts";
 
 const createAccount = async (page: Page, email: string) => {
   await page.getByRole("button", { name: "Create an account" }).click();
@@ -103,6 +104,94 @@ test("a viewer sees every change and makes none, and can leave", async ({ page, 
     .getByText("Leave", { exact: true })
     .click();
   await expect(guest.getByRole("link", { name: "Coffee" })).toBeHidden();
+  await guest.context().close();
+});
+
+test("a viewer moves through the video with the keys, and hears when a file is ready", async ({
+  page,
+  browser,
+}) => {
+  await signUp(page);
+  await newProject(page);
+  await renameTo(page, "Coffee");
+  const { guest, dialog } = await invite(page, browser, "Can view");
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await upload(page, media("film.mp4", "testsrc=s=320x240:r=30:d=2"));
+  const film = page.getByRole("button", { name: /^Add .*film\.mp4 to the timeline$/ });
+  await film.dblclick();
+  const clip = guest.locator("[data-clip]").first();
+  await expect(clip).toBeVisible();
+
+  const playhead = guest.getByRole("slider", { name: "Playhead" });
+  const at = async () => Number(await playhead.getAttribute("aria-valuenow"));
+  await guest.locator("body").press("Home");
+  expect(await at()).toBe(0);
+  await guest.keyboard.press("ArrowRight");
+  await expect.poll(at).toBeGreaterThan(0);
+  await guest.keyboard.press("End");
+  await expect.poll(at).toBeGreaterThan(1900);
+  await guest.keyboard.press("Home");
+  await expect.poll(at).toBe(0);
+  await guest.keyboard.press("Space");
+  await expect.poll(at).toBeGreaterThan(100);
+  await clip.click();
+  await guest.keyboard.press("Delete");
+  await expect(clip).toBeVisible();
+
+  // The list still has the file as it was before its preview was made. Only the news says more.
+  await guest.route("**/api/assets?projectId=*", async (route) => {
+    const response = await route.fetch();
+    const list: { files: string[] }[] = await response.json();
+    const early = { status: "processing", files: ["original", "thumb"] };
+    await route.fulfill({ response, json: list.map((asset) => ({ ...asset, ...early })) });
+  });
+  await guest.reload();
+  await expect(guest.getByText(/is getting ready/).first()).toBeVisible();
+  const projectId = page.url().split("/").pop();
+  const [asset] = await (await page.request.get(`/api/assets?projectId=${projectId}`)).json();
+  const renamed = await page.request.patch(`/api/assets/${asset.id}`, {
+    headers: { origin: new URL(page.url()).origin },
+    data: { name: "ready.mp4" },
+  });
+  expect(renamed.ok()).toBe(true);
+  await expect(guest.getByText(/is getting ready/)).toHaveCount(0);
+  await guest.context().close();
+});
+
+test("a file that somebody else is uploading is left to them, and so is deleting it", async ({
+  page,
+  browser,
+}) => {
+  await signUp(page);
+  await newProject(page);
+  await renameTo(page, "Coffee");
+  await upload(page, media("owners.wav", "sine=440:d=1"));
+  const more = (on: Page) => on.getByRole("button", { name: /^More for .*owners\.wav$/ });
+  await expect(more(page)).toBeVisible();
+  const { guest, dialog } = await invite(page, browser, "Can edit");
+  await dialog.getByRole("button", { name: "Close" }).click();
+
+  await guest.getByRole("tab", { name: "Library" }).click();
+  await more(guest).click();
+  await expect(guest.getByRole("menuitem", { name: "Rename" })).toBeVisible();
+  await expect(guest.getByRole("menuitem", { name: "Delete" })).toHaveCount(0);
+  await guest.keyboard.press("Escape");
+
+  const started = await guest.request.post("/api/assets", {
+    headers: { origin: new URL(guest.url()).origin },
+    data: {
+      name: "guests.mp4",
+      mime: "video/mp4",
+      sizeBytes: 1_000_000,
+      projectId: page.url().split("/").pop(),
+    },
+  });
+  expect(started.ok()).toBe(true);
+  await page.reload();
+  await page.getByRole("tab", { name: "Library" }).click();
+  await expect(page.getByText("Someone else is uploading this")).toBeVisible();
+  await expect(page.getByText(/^Stopped at/)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Cancel upload of guests.mp4" })).toHaveCount(0);
   await guest.context().close();
 });
 

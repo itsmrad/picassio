@@ -15,7 +15,6 @@ export function PhoneBar() {
   const { split, remove, text } = useMemo(() => timelineActions(editor), [editor]);
   const durationMs = useEditor((s) => projectDurationMs(s.doc));
   const canvas = useEditor((s) => s.doc.canvas);
-  const isViewer = useEditor((s) => s.role === "viewer");
   const some = useEditor((s) => s.selection.length > 0);
   const timeMs = usePlayback((s) => s.timeMs);
   const go = (ms: number) => {
@@ -35,24 +34,15 @@ export function PhoneBar() {
         onDrag={(ms) => ms !== null && go(ms)}
         onChange={go}
       />
-      {!isViewer && (
-        <>
-          {" "}
-          <IconButton {...asButton(split)}>
-            <SquareSplitHorizontal />
-          </IconButton>
-          <IconButton
-            {...asButton(remove)}
-            aria-disabled={!some}
-            className="aria-disabled:opacity-45"
-          >
-            <Trash2 />
-          </IconButton>
-          <IconButton {...asButton(text)}>
-            <Type />
-          </IconButton>
-        </>
-      )}
+      <IconButton {...asButton(split)}>
+        <SquareSplitHorizontal />
+      </IconButton>
+      <IconButton {...asButton(remove)} aria-disabled={!some} className="aria-disabled:opacity-45">
+        <Trash2 />
+      </IconButton>
+      <IconButton {...asButton(text)}>
+        <Type />
+      </IconButton>
     </div>
   );
 }

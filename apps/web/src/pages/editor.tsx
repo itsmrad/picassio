@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type CSSProperties, lazy, type ReactNode, Suspense, useEffect, useState } from "react";
 import { Group, Panel, type PanelSize, Separator, usePanelRef } from "react-resizable-panels";
 import { useLocation } from "wouter";
+import { useAssetNews } from "../dock/assets.ts";
 import { Dock } from "../dock/dock.tsx";
 import { forgetDraft } from "../dock/draft.ts";
 import { startDock, startsWithBrief, useDock } from "../dock/open.ts";
@@ -17,7 +18,7 @@ import {
 import { ApiError, api, auth, read } from "../lib/api.ts";
 import { listen } from "../lib/events.ts";
 import { openKeys, saysSettings } from "../settings/key-link.tsx";
-import { useDroppedFiles } from "../timeline/drop.ts";
+import { useDroppedFiles, useNoFiles } from "../timeline/drop.ts";
 import { Timeline } from "../timeline/timeline.tsx";
 import { NOT_PHONE } from "../timeline/view.ts";
 import { Boundary } from "../ui/boundary.tsx";
@@ -188,6 +189,7 @@ function Workspace() {
   useRecordings();
   const told = useEditor((s) => s.told);
   const isViewer = useEditor((s) => s.role === "viewer");
+  useAssetNews(useEditor((s) => s.projectId));
   return (
     <div className="flex h-full flex-col gap-px">
       <p aria-live="polite" data-told className="sr-only">
@@ -387,19 +389,22 @@ function NarrowLayout() {
 }
 
 /** For people who may only look: the picture and the timeline, without what makes or changes things. */
-const ViewerLayout = () => (
-  <>
-    <TopBar />
-    <main className="flex min-h-0 flex-1 flex-col gap-px">
-      <Region name="Preview" className="min-h-0 flex-1 bg-bg-0">
-        <Preview />
-      </Region>
-      <Region name="Timeline" className="h-2/5 shrink-0 bg-bg-1">
-        <Timeline />
-      </Region>
-    </main>
-  </>
-);
+function ViewerLayout() {
+  useNoFiles();
+  return (
+    <>
+      <TopBar />
+      <main className="flex min-h-0 flex-1 flex-col gap-px">
+        <Region name="Preview" className="min-h-0 flex-1 bg-bg-0">
+          <Preview />
+        </Region>
+        <Region name="Timeline" className="h-2/5 shrink-0 bg-bg-1">
+          <Timeline />
+        </Region>
+      </main>
+    </>
+  );
+}
 
 interface RegionProps {
   name: string;

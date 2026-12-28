@@ -13,7 +13,7 @@ import { type RefObject, useEffect, useMemo, useRef } from "react";
 import { create } from "zustand";
 import { playback } from "../editor/playback.ts";
 import { useEditor, useEditorStore } from "../editor/store.ts";
-import { listen } from "../lib/events.ts";
+import { auth } from "../lib/api.ts";
 import { readAgain } from "../lib/queries.ts";
 import { Button } from "../ui/button.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
@@ -23,7 +23,7 @@ import { Segmented } from "../ui/segmented.tsx";
 import { type Option, Select } from "../ui/select.tsx";
 import { useFinder } from "../ui/shortcuts.ts";
 import { AssetCard } from "./asset-card.tsx";
-import { type Asset, applyAssetEvent, isSeeThrough, refOf, useAssets } from "./assets.ts";
+import { type Asset, isSeeThrough, refOf, useAssets } from "./assets.ts";
 import { fitIn, musicStart, takeShape } from "./fit.ts";
 import { placeAsset, placeOnTop, roleOf } from "./place.ts";
 import { openRecorder, type Kind as Recordable, useRecorder } from "./recorder.ts";
@@ -129,21 +129,12 @@ export function useLibrary(projectId: string) {
     [],
   );
 
-  useEffect(
-    () =>
-      listen(
-        projectId,
-        { asset: (event) => applyAssetEvent(queries, event) },
-        () => void readAgain(queries, ["assets"]),
-      ),
-    [projectId, queries],
-  );
-
+  const me = auth.useSession().data?.user.id;
   useEffect(() => {
-    if (!data || resumed.current) return;
+    if (!data || !me || resumed.current) return;
     resumed.current = true;
-    void resumeUploads(data.filter((a) => a.status === "uploading"));
-  }, [data]);
+    void resumeUploads(data.filter((a) => a.status === "uploading" && a.ownerId === me));
+  }, [data, me]);
 
   useEffect(() => {
     const arrived = data?.filter((a) => {

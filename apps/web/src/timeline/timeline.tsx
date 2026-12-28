@@ -9,7 +9,7 @@ import { useEditor, useEditorStore } from "../editor/store.ts";
 import { useOptions } from "../preview/options.ts";
 import { ContextMenu } from "../ui/context-menu.tsx";
 import { useActions, useFinder } from "../ui/shortcuts.ts";
-import { timelineActions, trackActions } from "./actions.ts";
+import { timelineActions, trackActions, watchingActions } from "./actions.ts";
 import { clipMenu } from "./clip-menu.ts";
 import { Comments } from "./comments.tsx";
 import { cancelDrag, rowAt, rowTops, startDrag, timeAt } from "./drag.ts";
@@ -80,11 +80,10 @@ export function Timeline() {
   const { fps } = doc.canvas;
   const isViewer = useEditor((s) => s.role === "viewer");
   useActions(
-    useMemo(() => {
-      const actions = timelineActions(editor);
-      if (isViewer) return [actions.zoomIn, actions.zoomOut, actions.fit];
-      return Object.values(actions).flat();
-    }, [editor, isViewer]),
+    useMemo(
+      () => (isViewer ? watchingActions(editor) : Object.values(timelineActions(editor)).flat()),
+      [editor, isViewer],
+    ),
   );
   useActions(useMemo(() => (isViewer ? [] : smartActions(editor)), [editor, isViewer]));
   useFinder(
@@ -175,7 +174,7 @@ export function Timeline() {
             const scrollLeft = rounded ? exact : whole;
             view.setState({ scrollLeft, moreBelow: countBelow(e.currentTarget, doc) });
           }}
-          {...drop}
+          {...(isViewer ? {} : drop)}
         >
           <div className="relative min-h-full" style={{ width: width + headerWidth }}>
             {/* Behind the tracks, so that a press between or below them is one on an empty place. */}
@@ -232,7 +231,11 @@ export function Timeline() {
               ref={grid}
               role="grid"
               aria-label="Tracks"
-              aria-description="Arrow keys go from clip to clip. Space selects, G moves, T trims, Shift+F10 opens the menu."
+              aria-description={
+                isViewer
+                  ? "Arrow keys go from clip to clip."
+                  : "Arrow keys go from clip to clip. Space selects, G moves, T trims, Shift+F10 opens the menu."
+              }
               aria-multiselectable
               tabIndex={0}
               className={`-outline-offset-2 ${carrying ? "making-room" : ""}`}
