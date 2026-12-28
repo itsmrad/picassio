@@ -271,14 +271,15 @@ export const sound = defineTool({
     const done: string[] = [];
     if ((input.volume_db ?? input.volume_change_db ?? input.mute) !== undefined) {
       if (!input.track) throw new AppError(422, "missing", "Say which track.");
-      const track = session.track(input.track);
-      const asked = input.volume_db ?? track.gainDb + (input.volume_change_db ?? 0);
-      const gainDb = Math.min(24, Math.max(-60, asked));
-      const patch = { gainDb, ...(input.mute !== undefined && { muted: input.mute }) };
-      ops.push({ type: "track.update", trackId: track.id, patch });
-      done.push(
-        `${quoted(track.name)} is ${input.mute ? "muted" : `at ${gainDb}dB`}${track.clips.length ? "" : ", but it has no clips yet"}`,
-      );
+      for (const track of session.tracksCalled(input.track)) {
+        const asked = input.volume_db ?? track.gainDb + (input.volume_change_db ?? 0);
+        const gainDb = Math.min(24, Math.max(-60, asked));
+        const patch = { gainDb, ...(input.mute !== undefined && { muted: input.mute }) };
+        ops.push({ type: "track.update", trackId: track.id, patch });
+        done.push(
+          `${quoted(track.name)} is ${input.mute ? "muted" : `at ${gainDb}dB`}${track.clips.length ? "" : ", but it has no clips yet"}`,
+        );
+      }
     }
     if ((input.lower_music_under_speech ?? input.lower_by_db) !== undefined) {
       const enabled = input.lower_music_under_speech ?? true;
@@ -345,9 +346,17 @@ export const projectSettings = defineTool({
       draft.do({ type: "project.update", canvas });
       done.push(...Object.entries(canvas).map(([k, v]) => `${k} is ${v}`));
     }
+    if (input.name && session.options.propose) {
+      throw new AppError(422, "not_now", "A new name cannot be proposed.");
+    }
+    if (!done.length && !input.name) {
+      throw new AppError(422, "nothing_given", "Say what to change.");
+    }
+    const change = draft.ops.length
+      ? await session.edit(input.shape ? `Make it ${input.shape}` : "Change project", draft.ops)
+      : "";
+    // Last, because an edit can be refused, and the answer then says that nothing was done.
     if (input.name) {
-      if (session.options.propose)
-        throw new AppError(422, "not_now", "A new name cannot be proposed.");
       await session.services.projects.rename(
         session.options.projectId,
         session.options.ownerId,
@@ -358,10 +367,6 @@ export const projectSettings = defineTool({
       );
       session.name = input.name;
     }
-    if (!done.length) throw new AppError(422, "nothing_given", "Say what to change.");
-    const change = draft.ops.length
-      ? await session.edit(input.shape ? `Make it ${input.shape}` : "Change project", draft.ops)
-      : "";
     return { text: `Now ${done.join("; ")}. ${change}`.trim() };
   },
 });

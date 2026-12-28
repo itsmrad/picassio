@@ -140,17 +140,6 @@ export function line(s: Stage, points: Point[], style: LineStyle) {
   ctx.restore();
 }
 
-export function boxPoints(box: Box): Point[] {
-  const { x, y, w, h } = box;
-  return [
-    { x, y },
-    { x: x + w, y },
-    { x: x + w, y: y + h },
-    { x, y: y + h },
-    { x, y },
-  ];
-}
-
 /** A panel in the theme's shape: rounded, square, or outlined by hand. */
 export function panel(s: Stage, box: Box, fill: string, outline?: string) {
   const { ctx, theme, u } = s;

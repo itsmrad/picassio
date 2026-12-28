@@ -4,12 +4,16 @@ import { create } from "zustand";
 import { cx, floating } from "./cx.ts";
 import { IconButton } from "./icon-button.tsx";
 
+interface Action {
+  label: string;
+  run(): void;
+}
 interface Message {
   id: number;
   text: string;
   kind: "info" | "error";
   /** Such as Undo. */
-  action?: { label: string; run(): void };
+  action?: Action | Action[];
   open: boolean;
 }
 
@@ -52,15 +56,16 @@ export function Toasts() {
           >
             {message.text}
           </Radix.Description>
-          {message.action && (
+          {[message.action ?? []].flat().map(({ label, run }) => (
             <Radix.Action
-              altText={message.action.label}
-              onClick={message.action.run}
+              key={label}
+              altText={label}
+              onClick={run}
               className="h-7 rounded-control px-2 font-semibold hover:bg-bg-3 touch:h-11"
             >
-              {message.action.label}
+              {label}
             </Radix.Action>
-          )}
+          ))}
           <Radix.Close asChild>
             <IconButton label="Dismiss" size="sm">
               <X />

@@ -160,7 +160,7 @@ async function converse(
     // Reads everything up to the newest message from the cache in the next step.
     prepareStep: ({ messages: current }) => {
       session.nextStep();
-      return { messages: markLast(current) };
+      return { messages: marked(current, messages.length - 2) };
     },
     onError: () => {},
   });
@@ -332,12 +332,15 @@ function asSdkTool(agentTool: AgentTool, session: EditSession, results: Results)
   });
 }
 
-/** A provider allows only a few cache marks, so there is one, and it moves along. */
-const markLast = (messages: ModelMessage[]): ModelMessage[] =>
+/**
+ * A provider allows only a few cache marks. One moves along with the steps. The other stays after
+ * what was said before, `earlier`, which the next message in the chat starts with too.
+ */
+const marked = (messages: ModelMessage[], earlier: number): ModelMessage[] =>
   messages.map((m, i) => {
     const { providerOptions: _, ...rest } = m;
     return (
-      i === messages.length - 1 ? { ...rest, providerOptions: CACHED } : rest
+      i === messages.length - 1 || i === earlier ? { ...rest, providerOptions: CACHED } : rest
     ) as ModelMessage;
   });
 

@@ -54,6 +54,55 @@ export const look = defineTool({
   },
 });
 
+export const transcribe = defineTool({
+  name: "transcribe",
+  title: "Writing down what is said",
+  description:
+    'Write down what is said in a file that has "no transcript". Captions, cutting by words, and cleaning up speech need that. It can cost the user a few cents, so call it only when the request needs the words, and tell them the price.',
+  input: z.object({
+    file: z.string(),
+    language: z
+      .string()
+      .min(2)
+      .max(10)
+      .optional()
+      .describe('What is spoken, such as "en" or "hi". Leave out if you do not know'),
+  }),
+  does: "generate",
+  async run(session, { file, language }, signal) {
+    const { jobs, speech } = session.services;
+    const { ownerId, groupId, isProgram } = session.options;
+    const id = session.assets.find(file);
+    const asset = session.library.find((a) => a.id === id)!;
+    const name = quoted(asset.name);
+    if (asset.transcript) return { text: `${name} has a transcript already.` };
+    const { usd, seconds } = await speech.estimate(id, ownerId, language);
+    if (usd > MEDIA_LIMIT_USD) {
+      const text = `This would cost about ${dollars(usd)}. For one message you may spend ${dollars(MEDIA_LIMIT_USD)}. Tell the user to transcribe it in the editor.`;
+      throw new AppError(402, "too_expensive", text);
+    }
+    const run = { runId: mediaRun(groupId), runLimitUsd: MEDIA_LIMIT_USD };
+    const { id: jobId } = await speech.transcribe(id, ownerId, { language, ...run });
+    const until = Date.now() + (isProgram ? PATIENCE_MS.program : PATIENCE_MS.chat);
+    let job = await jobs.get(jobId, ownerId);
+    while (Date.now() < until && ["queued", "running"].includes(job.status)) {
+      await sleep(ASK_EVERY_MS, undefined, { signal });
+      job = await jobs.get(jobId, ownerId);
+    }
+    await session.reloadFiles();
+    const price = usd ? `It costs about ${dollars(usd)}.` : "It is free.";
+    if (job.status === "succeeded") {
+      const text = `Wrote down ${job.result?.words} words of ${name}. ${price} Read them with read_transcript once the file is on the timeline.`;
+      return { text, said: `Wrote down what is said in ${name}` };
+    }
+    if (["queued", "running"].includes(job.status)) {
+      const text = `Still writing down what is said in ${name}, which usually takes ${seconds}s. ${price} Call progress with the file to wait.`;
+      return { text, said: `Writing down what is said in ${name}` };
+    }
+    throw new AppError(502, "no_transcript", job.error ?? "The transcript was stopped.");
+  },
+});
+
 export const generateMedia = defineTool({
   name: "generate_media",
   title: "Making something new",
@@ -209,7 +258,7 @@ export const progress = defineTool({
   name: "progress",
   title: "Checking what is being made",
   description:
-    "How files being made and exports stand. Give files to wait until they are ready, for about a minute at most. If they need longer, call it again.",
+    "How files being made and exports stand. Give files to wait until they and their transcripts are ready, for about a minute at most. If they need longer, call it again.",
   input: z.object({ files: z.array(z.string()).max(20).default([]) }),
   does: "read",
   async run(session, input, signal) {
@@ -219,9 +268,20 @@ export const progress = defineTool({
     const patience = options.isProgram ? PATIENCE_MS.program : PATIENCE_MS.chat;
     const until = Date.now() + patience;
     const isBusy = (a: Asset) => a.status === "processing" || a.status === "uploading";
-    while (Date.now() < until && (await services.assets.getMany(ids, ownerId)).some(isBusy)) {
+    const beingWritten = async () => {
+      const type = "asset.transcribe";
+      const work = await Promise.all(
+        ids.map((assetId) => services.jobs.unfinished({ type, ownerId, payload: { assetId } })),
+      );
+      return ids.filter((_, i) => work[i]);
+    };
+    while (
+      Date.now() < until &&
+      ((await services.assets.getMany(ids, ownerId)).some(isBusy) || (await beingWritten()).length)
+    ) {
       await sleep(ASK_EVERY_MS, undefined, { signal });
     }
+    const writing = await beingWritten();
     await session.reloadFiles();
     const files = session.library.filter((a) => ids.includes(a.id) || isBusy(a));
     const exports = (await services.jobs.list(ownerId, projectId, "export")).slice(0, MAX_EXPORTS);
@@ -230,15 +290,28 @@ export const progress = defineTool({
         ? `, download from ${services.config.APP_URL}/api/assets/${id}/download with your key`
         : "";
     const lines = [
-      ...files.map((a) => `File ${session.assets.of(a.id)} ${quoted(a.name)}: ${fileState(a)}`),
+      ...files.map(
+        (a) =>
+          `File ${session.assets.of(a.id)} ${quoted(a.name)}: ${fileState(a, writing.includes(a.id))}`,
+      ),
       ...exports.map((job) => `Export ${exportState(job, link)}`),
     ];
     return { text: lines.join("\n") || "Nothing is being made, and nothing was exported yet." };
   },
 });
 
-const fileState = ({ status, error, durationMs }: Asset) => {
-  if (status === "ready") return `ready${durationMs ? `, ${sec(durationMs)}s long` : ""}`;
+const fileState = (
+  { status, error, durationMs, hasAudio, transcript }: Asset,
+  isBeingWritten: boolean,
+) => {
+  if (status === "ready") {
+    const words = isBeingWritten
+      ? ", what is said is still being written down"
+      : hasAudio && !transcript
+        ? ", no transcript"
+        : "";
+    return `ready${durationMs ? `, ${sec(durationMs)}s long` : ""}${words}`;
+  }
   return status === "failed" ? `failed. ${error ?? ""}` : "still being made";
 };
 
