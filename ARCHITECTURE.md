@@ -44,6 +44,16 @@ decides the time and the picture follows; while it stands still, it draws exactl
 It reads the small `proxy` files, keeps a few open, and closes the rest. `currentFrame()` gives the
 picture at the playhead as a PNG.
 
+## Loading
+
+The build writes a compressed copy beside each text file, and `apps/server/src/web-app.ts` sends it.
+Files in `/assets` have their content in their name and are kept for a year; the page is asked for each
+time. `index.html` asks for the session, and at a project's address for the editor, before the app runs.
+The side panels follow once the project is open, so import a panel in `dock.tsx` as the others are.
+
+`npm run size --workspace @picassio/web` fails when a page is more than a tenth over
+`apps/web/scripts/sizes.json`. Add `-- --write` to agree to a new size.
+
 ## Sound library
 
 `apps/server/library` holds music and effects that need no key, listed in `SOUNDS` in
@@ -128,7 +138,11 @@ and in the export.
 An export is a job that works on the project as it was when asked. Pictures are rendered in parts of
 up to 20 seconds, in parallel threads, with `drawFrame`. Sound is mixed once for the whole length. The
 parts are then joined without encoding them again. Finished parts stay on disk, so a second try goes on
-from them. The result is an asset with the source `export`.
+from them. Exports of one person run one after the other. The result is an asset with the source `export`.
+
+A project can also leave as a zip (`projects/package.ts`): its document, timeline files for other
+editors, captions, and the original media. It is written while it is sent, so it needs no disk. The
+document can be read back into a new project. Media is then found by `assets.sha256`, not by id.
 
 ## Styles
 

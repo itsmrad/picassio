@@ -1,0 +1,1 @@
+ALTER TABLE "assets" ADD COLUMN "sha256" text;
