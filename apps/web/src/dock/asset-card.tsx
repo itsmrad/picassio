@@ -182,6 +182,8 @@ function ReadyCard({ asset, uses }: { asset: Asset; uses: number }) {
           }
         >
           It leaves your library. Clips already on a timeline keep working.
+          {asset.source === "export" &&
+            " If it has a public link, the link stops working, and comments sent through it are deleted in 7 days."}
         </Dialog>
       )}
     </li>

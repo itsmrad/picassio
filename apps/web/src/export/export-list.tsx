@@ -119,10 +119,10 @@ function Share({ assetId, which, takesComments }: ShareProps) {
     queryKey,
     queryFn: () => read(api.shares.$get({ query: { assetId } })),
   });
-  const copy = async (url: string) => {
+  const copy = async (url: string, said = "Link copied. Anyone who has it can watch.") => {
     try {
       await navigator.clipboard.writeText(url);
-      toast("Link copied. Anyone who has it can watch.");
+      toast(said);
     } catch {
       toast("The link could not be copied. Select it and copy it yourself.", { kind: "error" });
     }
@@ -191,12 +191,19 @@ function Share({ assetId, which, takesComments }: ShareProps) {
             onChange={(comments) =>
               attempt(async () => {
                 const json = { assetId, title: share.title, comments };
-                queries.setQueryData(queryKey, await read(api.shares.$post({ json })));
+                const made = await read(api.shares.$post({ json }));
+                queries.setQueryData(queryKey, made);
+                if (comments && made.url !== share.url) {
+                  await copy(
+                    made.url,
+                    "Link copied. Send this one: the old link only plays the video.",
+                  );
+                }
               })
             }
           />
           <p className="text-sm text-text-2">
-            Their comments show on the timeline. Stop sharing deletes them.
+            Their comments show on the timeline. They are deleted when you stop sharing.
           </p>
         </>
       )}

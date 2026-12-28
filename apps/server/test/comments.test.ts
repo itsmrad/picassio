@@ -154,7 +154,7 @@ test("whoever watches can comment only when the owner allows it, until the link 
   const page = new URL(made.url).pathname;
   const seen = async () => (await server.anonymous("GET", page)).body as string;
   expect(await seen()).not.toContain("<form");
-  expect((await visit(`${page}/comments`, words)).status).toBe(404);
+  expect((await visit(`${page}/comments`, words)).status).toBe(409);
 
   expect((await share({ comments: true })).body).toMatchObject({ id: made.id, comments: true });
   // A new title leaves the choice alone.
@@ -176,7 +176,9 @@ test("whoever watches can comment only when the owner allows it, until the link 
   expect(await seen()).not.toContain("Louder");
 
   await share({ comments: false });
-  expect((await visit(`${page}/comments`, words)).status).toBe(404);
+  // The video still plays, so it is not "not found".
+  const refused = await visit(`${page}/comments`, words);
+  expect([refused.status, JSON.parse(refused.body).error.code]).toEqual([409, "no_comments"]);
   expect(await list(projectId)).toHaveLength(3);
   await ana("DELETE", `/api/shares/${made.id}`);
   expect((await visit(`${page}/comments`, words)).status).toBe(404);
@@ -223,9 +225,9 @@ test("comments through a link have tight limits, and only plain words get in", a
 
   // One home has many IPv6 addresses.
   const home = (i: number) => `2001:db8:1:2::${i}`;
-  for (let i = 1; i <= 5; i++) expect((await visit(path, words, home(i))).status).toBe(201);
-  expect((await visit(path, words, home(6))).status).toBe(429);
-  for (let i = 6; i <= 40; i++) expect((await visit(path, words)).status).toBe(201);
+  for (let i = 1; i <= 20; i++) expect((await visit(path, words, home(i))).status).toBe(201);
+  expect((await visit(path, words, home(21))).status).toBe(429);
+  for (let i = 21; i <= 40; i++) expect((await visit(path, words)).status).toBe(201);
   expect((await visit(path, words)).status).toBe(429);
   expect(await list(projectId)).toHaveLength(40);
 

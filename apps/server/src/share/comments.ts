@@ -12,7 +12,7 @@ import { takesComments } from "./comment-form.ts";
 
 /** Anyone with a link can write, so these are tight. A link keeps no more than `EVER`. */
 const TEN_MINUTES = 600_000;
-const PER_ADDRESS = 5;
+const PER_ADDRESS = 20;
 const PER_LINK = 40;
 const EVER = 200;
 
@@ -42,18 +42,20 @@ export const linkComments = (
     await db.transaction(async (tx) => {
       // Locked, so that nothing arrives after the owner has said no or removed the link.
       const [found] = await tx
-        .select({ asset: assets, project: { id: projects.id, ownerId: projects.ownerId } })
+        .select({
+          allowed: shares.comments,
+          asset: assets,
+          project: { id: projects.id, ownerId: projects.ownerId },
+        })
         .from(shares)
         .innerJoin(assets, eq(assets.id, shares.assetId))
         .innerJoin(projects, eq(projects.id, assets.projectId))
-        .where(
-          and(
-            ...[eq(shares.id, id), eq(shares.comments, true)],
-            ...[isNull(assets.deletedAt), isNull(projects.deletedAt)],
-          ),
-        )
+        .where(and(eq(shares.id, id), isNull(assets.deletedAt), isNull(projects.deletedAt)))
         .for("update", { of: shares });
-      if (!found || !takesComments(found.asset)) throw notFound("This video");
+      if (!found) throw notFound("This video");
+      if (!found.allowed || !takesComments(found.asset)) {
+        throw new AppError(409, "no_comments", "This video does not take comments now.");
+      }
       hold(`comment:${id}`, PER_LINK);
       if ((await tx.$count(comments, eq(comments.shareId, id))) >= EVER) {
         throw new AppError(

@@ -44,9 +44,11 @@ other viewers do not see them. With the API, send `"comments": true`.
 
 - It works for videos exported from a project, and not for GIFs.
 - Names are not checked: anyone who has the link can write any name.
-- One address can send 5 comments in ten minutes, and one link keeps up to 200.
+- One address can send 20 comments in ten minutes, and one link keeps up to 200.
 - When you stop sharing, the comments that came through the link are deleted too. Turning the switch off
-  only stops new ones.
+  only stops new ones. When you delete the video, they are deleted 7 days later.
+- The link can change when you turn the switch on, if your server has a `SHARE_URL`. The app copies the
+  new one. Send that one: the old link only plays the video.
 - A comment lands where that moment was when you exported the video.
 
 Good to know:

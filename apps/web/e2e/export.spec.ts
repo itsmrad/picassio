@@ -79,8 +79,17 @@ test("a video is exported, survives a reload, and can be downloaded and shared",
   const send = stranger.getByRole("button", { name: "Send" });
   await expect(send).toHaveCount(0);
   const allow = item.getByRole("switch", { name: "Viewers can comment" });
+  // With a SHARE_URL, the page that takes comments has another address.
+  await page.route("**/api/shares", async (route) => {
+    const response = await route.fetch();
+    const link = await response.json();
+    await route.fulfill({ response, json: { ...link, url: `${link.url}?new` } });
+  });
   await allow.click();
   await expect(allow).toBeChecked();
+  await expect(page.getByText("the old link only plays the video.").first()).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`${url}?new`);
+  await page.unroute("**/api/shares");
   await stranger.reload();
   await stranger.locator("video").evaluate((video: HTMLVideoElement) => {
     video.currentTime = 1;
