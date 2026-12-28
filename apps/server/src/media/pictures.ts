@@ -239,7 +239,10 @@ export class FrameRenderer {
     const key = `${clip.assetId} ${width}`;
     let picture = this.images.get(key);
     if (!picture) {
-      const args = ["-i", path, "-map", `0:${info.video!.index}`, "-frames:v", "1"].concat([
+      const args = [
+        ...(info.kind === "video" ? decoder(info.video!) : []),
+        ...["-i", path, "-map", `0:${info.video!.index}`, "-frames:v", "1"],
+      ].concat([
         "-vf",
         // A graphic can hold a video, whose colours need more care.
         info.kind === "video"
@@ -262,7 +265,8 @@ export class FrameRenderer {
 
   /**
    * The size it is drawn at, because resizing on the canvas is slow. A picture that is zoomed in
-   * past the frame is not made larger than its file.
+   * past the frame is not made larger than its file. Nothing is enlarged past four times the pixels
+   * of the frame: a long thin picture that fills it would take gigabytes.
    */
   private decodeSize({ id, assetId, transform }: PictureClip): Size {
     const { doc, size, files } = this.project;
@@ -275,7 +279,8 @@ export class FrameRenderer {
     const fitted = fit === "cover" || inGraphic ? Math.max(across, down) : Math.min(across, down);
     const largest = Math.max(transform.scale, ...(keyframes.scale ?? []).map((k) => k.value));
     const output = size.width / doc.canvas.width;
-    const scale = Math.min(Math.max(1, fitted * output), fitted * largest * output);
+    const most = Math.max(1, Math.sqrt((4 * size.width * size.height) / (width * height)));
+    const scale = Math.min(Math.max(1, fitted * output), fitted * largest * output, most);
     return {
       width: Math.max(1, Math.round(width * scale)),
       height: Math.max(1, Math.round(height * scale)),
