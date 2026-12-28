@@ -6,7 +6,6 @@ import {
   sourceTimeMs,
 } from "@picassio/core";
 import { drawFrame, type FrameMedia, fontsUsed, loadFonts, picturesAt } from "@picassio/render";
-import type { Known } from "../dock/assets.ts";
 import { playback } from "../editor/playback.ts";
 import type { Editor } from "../editor/store.ts";
 import { view } from "../timeline/view.ts";
@@ -253,7 +252,7 @@ export class Player {
   }
 
   /** Call with every change to the files of the project. What is made by now is opened. */
-  know(assets: Known) {
+  know(assets: Files["known"]) {
     this.files.known = assets;
     this.sound();
     this.redraw();

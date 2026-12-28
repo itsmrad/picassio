@@ -8,6 +8,7 @@ import { playback } from "../editor/playback.ts";
 import { createEditor, type Editor, EditorContext, useEditor } from "../editor/store.ts";
 import { ApiError, api, auth, read } from "../lib/api.ts";
 import { listen } from "../lib/events.ts";
+import { openKeys, saysSettings } from "../settings/key-link.tsx";
 import { useDroppedFiles } from "../timeline/drop.ts";
 import { Timeline } from "../timeline/timeline.tsx";
 import { Boundary } from "../ui/boundary.tsx";
@@ -385,7 +386,12 @@ function useNotices() {
   const dismiss = useEditor((s) => s.dismiss);
   useEffect(() => {
     if (!notice) return;
-    toast(notice.text, { kind: notice.kind });
+    toast(notice.text, {
+      kind: notice.kind,
+      ...(saysSettings(notice.text) && {
+        action: { label: "Open Settings", run: () => openKeys(notice.text) },
+      }),
+    });
     dismiss();
   }, [notice, dismiss]);
 }
