@@ -1,6 +1,7 @@
+import { existsSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { basename, dirname } from "node:path";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { MockAgent } from "undici";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { jobs as jobTable } from "../src/db/schema.ts";
@@ -85,6 +86,14 @@ const rain = {
 };
 const openverse = (results: object[]) => () => json({ page_count: 1, results });
 
+/** Stands in for the media worker, which begins once `before` has ended. */
+const importsWait = (before?: Promise<void>) =>
+  server.services.jobs.handle("asset.ingest", async ({ job }) => {
+    await before;
+    await server.services.assets.update(String(job.payload.assetId), { status: "ready" });
+    return {};
+  });
+
 beforeAll(async () => {
   server = await testServer();
   ana = await server.signUp("ana");
@@ -95,11 +104,7 @@ beforeAll(async () => {
     if (!answer) throw new Error(`Unexpected call: ${url}`);
     return answer();
   });
-  // Stands in for the media worker.
-  server.services.jobs.handle("asset.ingest", async ({ job }) => {
-    await server.services.assets.update(String(job.payload.assetId), { status: "ready" });
-    return {};
-  });
+  importsWait();
   await server.services.jobs.start(1);
 });
 afterAll(async () => {
@@ -321,6 +326,65 @@ test("a file that is gone, or is a page, fails with a reason", async () => {
   await jobs.retry(failed!.id, ana.userId);
   const id = String(failed!.payload.assetId);
   await until(async () => (await ana("GET", `/api/assets/${id}`)).body.status === "ready");
+});
+
+test("a file is never left waiting for a job that was not made", async () => {
+  const { assets, jobs } = server.services;
+  answers[`${PEXELS}/photos/2014422`] = () => json(photo);
+  const before = await assets.list(ana.userId, {});
+  const stops = vi.spyOn(jobs, "enqueue").mockRejectedValueOnce(new Error("It stopped here."));
+  expect((await add("pexels", "image", "2014422")).status).toBe(500);
+  stops.mockRestore();
+  expect(await assets.list(ana.userId, {})).toHaveLength(before.length);
+});
+
+test("a second try does not touch a file that is being imported", async () => {
+  const { assets, database } = server.services;
+  let goOn = () => {};
+  importsWait(
+    new Promise((resolve) => {
+      goOn = resolve;
+    }),
+  );
+  try {
+    answers[`${PEXELS}/photos/2014422`] = () => json(photo);
+    answers[photo.src.original] = () =>
+      new Response(PNG, { headers: { "content-type": "image/png" } });
+    const { id } = (await add("pexels", "image", "2014422")).body;
+    const done = async () => {
+      const [job] = await database.db
+        .select()
+        .from(jobTable)
+        .where(
+          sql`${eq(jobTable.type, "asset.stock")} and ${jobTable.payload}->>'assetId' = ${id}`,
+        );
+      return job!.status === "succeeded" && job;
+    };
+    const job = await until(done);
+    // Its worker died after it had handed the file over, and before it could say so.
+    await database.db
+      .update(jobTable)
+      .set({ status: "running", workerId: "gone", leaseUntil: new Date(0), finishedAt: null })
+      .where(eq(jobTable.id, job.id));
+    calls = [];
+    // Asking again would fail, and take the file away.
+    answers[photo.src.original] = () => new Response("", { status: 404 });
+    expect((await until(done)).attempts).toBe(2);
+    expect(calls).toEqual([]);
+    expect(existsSync(assets.uploadPath(id))).toBe(true);
+    goOn();
+    expect((await settled(id)).status).toBe("ready");
+    const { ownerId } = job;
+    const imports = await database.db.$count(
+      jobTable,
+      sql`${eq(jobTable.ownerId, ownerId)} and ${eq(jobTable.type, "asset.ingest")}
+        and ${jobTable.payload}->>'assetId' = ${id}`,
+    );
+    expect(imports).toBe(1);
+  } finally {
+    goOn();
+    importsWait();
+  }
 });
 
 test("files that arrive together cannot pass the storage limit together", async () => {
