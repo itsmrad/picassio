@@ -17,17 +17,23 @@ messages are in the terminal, or in `docker compose logs`.
 
 ## `"ffmpeg":false`, or "We could not process this file"
 
-Picassio cannot run FFmpeg. Install it (version 7 or newer), or set `FFMPEG_PATH` and `FFPROBE_PATH`
-to the programs, and start again. Then upload the file again.
+Picassio cannot run FFmpeg. Run `scripts/install-ffmpeg` on Linux, or
+[install it yourself](getting-started.md#1-install), and start again. Then upload the file again.
 
 If `ffmpeg` is `true`, the file itself may be damaged. Try playing it in another player.
 
-## `listen EADDRINUSE: address already in use`
+## "Port 8787 is in use", or `listen EADDRINUSE: address already in use`
 
 Another program, often an older Picassio, uses the port. Stop it, or choose another port:
 
 ```sh
 PORT=8800 API_URL=http://localhost:8800 npm run dev
+```
+
+If it is port 5173, the one of the page:
+
+```sh
+WEB_PORT=5180 APP_URL=http://localhost:5180 npm run dev
 ```
 
 With Docker Compose, set `WEB_PORT` and `APP_URL` in `.env`.

@@ -3,6 +3,7 @@ import { createCanvas, loadImage } from "@napi-rs/canvas";
 import type { OpInput } from "@picassio/core";
 import { type Ctx, drawFrame, picturesAt } from "@picassio/render";
 import { registerFonts } from "@picassio/render/node";
+import { createServer } from "vite";
 import { FPS, frameOf } from "./media.ts";
 import { expect, type TestProject, test } from "./project.ts";
 import { levels, listenIn, readNumber, record } from "./watch.ts";
@@ -37,6 +38,29 @@ test("the frame at the playhead is the one the export draws", async ({ project }
       type: "clip.add",
       trackId: "trk_overlay",
       clip: { type: "text", id: "t", text: `धीमी कॉफ़ी ${digits}`, startMs: 0, durationMs: 4000 },
+    },
+    {
+      type: "track.add",
+      track: {
+        id: "trk_graphics",
+        kind: "visual",
+        role: "overlay",
+        name: "Graphics",
+        clips: [
+          {
+            type: "graphic",
+            id: "g",
+            startMs: 0,
+            durationMs: 4000,
+            graphic: {
+              template: "number",
+              theme: "bench",
+              content: { value: 68.5, suffix: "%", label: "of the city lives near a park" },
+            },
+            transform: { x: 0.7, y: 0.6, scale: 0.4 },
+          },
+        ],
+      },
     },
     {
       type: "clip.add",
@@ -143,6 +167,69 @@ test("a file that does not load is named, and shows once it does", async ({ proj
   await page.unroute(proxyOf(project));
   await expect.poll(async () => (await readNumber(page)).number, { timeout: 15_000 }).toBe(FPS);
   await expect(notes(project)).toBeEmpty();
+});
+
+test("a file that will never have a preview says why", async ({ project }) => {
+  const { page, assets, open } = project;
+  const { id } = assets.counter;
+  const asset = await (await page.request.get(`/api/assets/${id}`)).json();
+  await page.route(/\/api\/assets\?projectId=/, (route) =>
+    route.fulfill({ json: [{ ...asset, files: ["original", "thumb"] }] }),
+  );
+  let job = { assetId: id, status: "running", error: null as string | null };
+  await page.route(/\/jobs\?type=asset\.ingest$/, (route) => route.fulfill({ json: [job] }));
+  // Each of these streams ends at once, so the page connects again and hears what is new.
+  const stream = { contentType: "text/event-stream" };
+  await page.route("**/api/events?*", (route) =>
+    route.fulfill({ ...stream, body: "retry: 500\n\n" }),
+  );
+  await open([video(project)]);
+  await expect(notes(project)).toContainText('"counter.mp4" is getting ready.');
+  const error = "The previews took too long to make. You can still use the file.";
+  job = { ...job, status: "failed", error };
+  await expect(notes(project)).toContainText(`"counter.mp4" has no preview. ${error}`);
+});
+
+test("the current frame is a picture at the size of the project, without handles", async ({
+  project,
+  baseURL,
+}) => {
+  const { page, open } = project;
+  await open([video(project, { inMs: 2000, transform: { scale: 0.5 } })]);
+  // The built app has no way in from outside, so this one runs from source.
+  process.env.API_URL = baseURL;
+  const vite = await createServer({
+    cacheDir: "node_modules/.e2e-vite-player",
+    logLevel: "error",
+    server: { port: 0, hmr: false },
+  });
+  try {
+    await vite.listen();
+    await page.goto(new URL(new URL(page.url()).pathname, vite.resolvedUrls!.local[0]).href);
+    await project.clip("v").click();
+    await expect(page.getByTestId("stage-frame")).toBeVisible();
+    await page.keyboard.press("z");
+    await expect(page.locator("canvas[data-testid=picture]")).toHaveJSProperty("width", 1920);
+    await expect.poll(async () => (await notes(project).allTextContents()).join("")).toBe("");
+    const result = await page.evaluate(async () => {
+      const { currentFrame } = await import("/src/preview/player.ts" as string);
+      const image = await createImageBitmap((await currentFrame()) as Blob);
+      const canvas = new OffscreenCanvas(image.width, image.height);
+      const context = canvas.getContext("2d")!;
+      context.drawImage(image, 0, 0);
+      const shown = document.querySelector<HTMLCanvasElement>("canvas[data-testid=picture]")!;
+      const read = (from: { getImageData: CanvasRenderingContext2D["getImageData"] }) =>
+        from.getImageData(0, 0, image.width, image.height).data;
+      const [a, b] = [read(context as never), read(shown.getContext("2d")!)];
+      let off = 0;
+      for (let i = 0; i < a.length; i++) if (Math.abs(a[i]! - b[i]!) > 2) off++;
+      const middle = 4 * (540 * image.width + 960);
+      return { width: image.width, height: image.height, off, lit: a[middle + 3] };
+    });
+    expect(result).toEqual({ width: 1920, height: 1080, off: 0, lit: 255 });
+  } finally {
+    await vite.close();
+  }
 });
 
 test("a file still being made is not asked for, and shows as soon as it is made", {

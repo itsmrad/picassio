@@ -8,20 +8,31 @@ timeline and do it yourself: both change the same project, and every change can 
 
 ## Run it
 
-You need [Node](https://nodejs.org) 24 or newer, [bun](https://bun.sh) to install packages, and on a
-Mac [Homebrew](https://brew.sh), which the second step uses to install FFmpeg.
+You need git, [Node](https://nodejs.org) 24 or newer, and [bun](https://bun.sh), which installs
+packages. On a new Ubuntu, run `sudo apt install git curl unzip xz-utils` first. Open a new terminal
+after installing Node or bun.
 
 ```sh
+git clone https://github.com/itsmrad/picassio.git
+cd picassio
 bun install
 scripts/install-ffmpeg
 npm run dev
 ```
 
-Open http://localhost:5173. Everything is kept in `apps/server/data` on your computer: no database,
-cloud account, or key is needed. Picassio is being built in the open, so check
-[what works today](ROADMAP.md) first.
+On a Mac, `scripts/install-ffmpeg` needs [Homebrew](https://brew.sh). On Windows,
+[install FFmpeg yourself](docs/getting-started.md#1-install).
 
-To add AI, copy `.env.example` to `.env.local` and fill in what you have.
+After a few seconds the terminal shows `Local: http://localhost:5173/`. Open that address, create an
+account, and choose **Open the sample**. Next: [your first video](docs/first-video.md).
+
+- The account and everything you make stay in `apps/server/data` on your computer. No database, cloud
+  account, or key is needed.
+- `.env.local not found` in the terminal is fine: that file is only for keys and settings.
+- To stop, press Ctrl+C in the terminal. To start again, run `npm run dev`.
+- Something else? See [Troubleshooting](docs/troubleshooting.md).
+
+To add AI, copy `.env.example` to `.env.local`, fill in what you have, and start again.
 [Which keys do what](CREDENTIALS_REQUIRED.md).
 
 ## Guides
