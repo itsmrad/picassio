@@ -280,6 +280,10 @@ test("real answers match what the reference says", async () => {
   await matches("POST /shares", "/shares", { assetId: asset.id, title: "A" });
   const share = await matches("GET /shares", `/shares?assetId=${asset.id}`);
   await matches("DELETE /shares/:id", `/shares/${share.id}`);
+  const shared = await matches("POST /styles", "/styles", { name: "S", preset: "vertical-short" });
+  const link = await matches("POST /shares", "/shares", { styleId: shared.id });
+  await matches("GET /shares", `/shares?styleId=${shared.id}`);
+  await matches("POST /shares/:id/copy", `/shares/${link.id}/copy`);
   await matches("PATCH /projects/:id", `/projects/${id}`, { name: "Two" });
   const copy = await matches("POST /projects/:id/duplicate", `/projects/${id}/duplicate`);
   await matches("DELETE /projects/:id", `/projects/${copy.id}`);
