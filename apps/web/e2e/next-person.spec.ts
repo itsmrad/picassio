@@ -43,6 +43,7 @@ test("the next person in the same tab can neither paste nor open what the last o
   await page.keyboard.press("ControlOrMeta+v");
   await expect(page.locator("[data-clip]")).toHaveCount(0);
   await page.keyboard.press("ControlOrMeta+k");
-  await page.keyboard.type("Paste");
+  await expect(page.getByRole("combobox", { name: "Find an action" })).toBeFocused();
+  await page.keyboard.insertText("Paste");
   await expect(page.getByRole("option", { name: /Paste.*Copy a clip first\./ })).toBeVisible();
 });
