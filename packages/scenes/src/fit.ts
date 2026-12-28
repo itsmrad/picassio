@@ -1,4 +1,4 @@
-import type { PlannedDeed } from "./plan.ts";
+import type { PlannedDeed, PlannedShot } from "./plan.ts";
 import type { Way } from "./pose.ts";
 import { PROPS } from "./ready.ts";
 import type { Prop } from "./schema.ts";
@@ -170,6 +170,12 @@ export function isInProp(prop: Prop, point: Way, room: number) {
 
 /** Hands reach their thing in the picture. Looks and ways go far, and need not. */
 export const FAR_DEEDS = ["look", "turn", "walk", "run", "point", "feel", "wave", "stare"];
+
+/** Whether one of them gives the other something, hits them, or holds them. */
+export const areTogether = ({ does }: Pick<PlannedShot, "does">, a: string, b: string) =>
+  does.some(
+    (d) => !FAR_DEEDS.includes(d.do) && [d.who, d.to].includes(a) && [d.who, d.to].includes(b),
+  );
 
 /** Seconds into the shot at which a deed touches its thing. */
 export const contactOf = (deed: PlannedDeed) =>

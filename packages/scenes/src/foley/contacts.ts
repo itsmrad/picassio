@@ -227,9 +227,13 @@ function ofFigure(
     );
   switch (deed.do as string) {
     case "knock": {
-      const fist = arms(({ armR }) => armR[2], 0.95);
+      const wished = beats(Math.PI / 28, Math.PI / 7, long);
+      // An arm that goes down swings forward too, and knocks on nothing.
+      const fist = arms(({ armR }) => armR[2], 0.95).filter((at) =>
+        wished.some((beat) => Math.abs(beat - at) < 0.12),
+      );
       // Whoever speaks while they knock moves their hands to the words.
-      const times = fist.length ? fist : beats(Math.PI / 28, Math.PI / 7, long);
+      const times = fist.length ? fist : wished;
       add(...times.map((at): Touch => ({ at, sound: "knock", stuff: touched() })));
       break;
     }

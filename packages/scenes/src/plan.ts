@@ -13,6 +13,7 @@ import { unreadable } from "./score.ts";
 import { FPS } from "./shapes.ts";
 import { usualPace } from "./ways/index.ts";
 import { findWords } from "./words.ts";
+import { signsOf } from "./worlds/all.ts";
 
 export type { Said, SaidWord, Voice, Voices } from "./clock.ts";
 export { FPS } from "./shapes.ts";
@@ -105,6 +106,12 @@ export function planFilm(film: Film, voices: Voices = {}): { plan: FilmPlan; pro
         `places.${id}: there is no ready place "${own.from}". There are: ${names(Object.keys(PLACES))}.`,
       );
     const place = mergePlace(base, own);
+    const signs = signsOf(own.from);
+    for (const name of Object.keys(place.words ?? {}))
+      if (!signs.includes(name))
+        problems.push(
+          `places.${id}: there are no words "${name}" to change. There are: ${names(signs)}.`,
+        );
     places.set(id, place);
     for (const { prop, parts } of place.props) checkProp(`places.${id}`, prop, !!parts);
     for (const { prop } of place.scatter) checkProp(`places.${id}`, prop, false);

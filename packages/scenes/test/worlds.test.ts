@@ -3,7 +3,7 @@ import { doingAt, dressed } from "../src/crowd.ts";
 import { Film, planFilm } from "../src/index.ts";
 import { PROPS } from "../src/ready.ts";
 import { Person } from "../src/schema.ts";
-import { WORLDS } from "../src/worlds/all.ts";
+import { signsOf, WORLDS } from "../src/worlds/all.ts";
 import { ball, box, inParts } from "../src/worlds/blocks.ts";
 
 const all = Object.entries(WORLDS);
@@ -26,9 +26,13 @@ const film = (from: string, own: object = {}) =>
 describe.each(all)("%s", (name, world) => {
   test("can be told in a story, with a crowd and words of its own", () => {
     expect(film(name).problems).toEqual([]);
-    const { plan, problems } = film(name, { crowd: 0, words: { sign: "HELLO" } });
+    const told = /Words?: ([^.]*)$/.exec(world.about)?.[1]?.split(", ") ?? [];
+    expect(signsOf(name).sort()).toEqual(told.sort());
+    const words = Object.fromEntries(told.map((sign) => [sign, "HELLO"]));
+    const { plan, problems } = film(name, { crowd: 0, words });
     expect(problems).toEqual([]);
-    expect(plan.shots[0]!.place).toMatchObject({ crowd: 0, words: { sign: "HELLO" } });
+    expect(plan.shots[0]!.place).toMatchObject({ crowd: 0, words });
+    expect(film(name, { words: { moon: "HELLO" } }).problems.join()).toContain('no words "moon"');
   });
 
   test("leaves the middle to the story", () => {

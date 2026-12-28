@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import { Film, type FilmInput, planFilm } from "../src/index.ts";
 import { kitText } from "../src/kit.ts";
 import { checkPace, paceOf, tooSlow } from "../src/pace.ts";
-import { WAYS } from "../src/ways/index.ts";
+import { toldIn, WAYS, wayText } from "../src/ways/index.ts";
 import * as stories from "./stories/index.ts";
 
 const { yawn } = stories;
@@ -40,7 +40,7 @@ test("one breath may be longer than the other shots, two may not", () => {
 
 test("finds a late face, people alone, and a new place at every cut", () => {
   const far = changed((shot, i) => ({
-    ...(i < 3 && { camera: { ...shot.camera, size: "wide" } }),
+    ...(i < 3 && { camera: { on: [0, 2, -9] as [number, number, number], size: "wide" as const } }),
     only: shot.only!.slice(0, 1),
     place: i % 2 ? "class" : "hall",
   }));
@@ -103,4 +103,16 @@ test("arms that go up all the time and people who only look are told", () => {
     ).join();
   expect(all("raise-arms")).toContain("Keep that for one real cheer or fright");
   expect(all("look")).toContain("Nobody does anything in 39 of 39 shots");
+});
+
+test("a request that leaves all open gets any of the shapes", () => {
+  const { text, shapes } = WAYS.town;
+  const taken = [0, 0.3, 0.5, 0.7, 0.99].map((by) => wayText("town", by).slice(text.length));
+  expect(taken).toEqual(shapes!.map((shape) => expect.stringContaining(`take ${shape}.`)));
+  expect(wayText("quiet")).toBe(WAYS.quiet.text);
+});
+
+test("what was told is read from the lines and from the narration", () => {
+  const shots = [{ says: [{ text: "Not the cake." }] }, {}];
+  expect(toldIn({ narration: [{ text: "It rained." }], shots })).toBe("It rained. Not the cake.");
 });

@@ -84,6 +84,9 @@ const place = (pose: Pose, lean: number, size: number, own: Way): Way =>
   add(pose.at, turnY(turnX(turnZ(times(own, size * pose.size), pose.tilt), lean), pose.yaw));
 
 /** Where a hand is, or a point `out` beyond it. An animal has its mouth for it. */
+export const shoulderOf = (figure: Figure) =>
+  (figure.kind === "person" ? bonesOf(figure).shoulder : 1.6) * figure.size;
+
 export function handAt(figure: Figure, pose: Pose, side: -1 | 1 = 1, out = 0): Way {
   if (isFourLegged(figure)) return mouthAt(figure, pose);
   if (figure.kind === "built") {

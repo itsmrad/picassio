@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import { Acting } from "../src/act.ts";
 import { isInTheWay, kickAt, posed, viewAt } from "../src/camera.ts";
+import { checkFilm } from "../src/check.ts";
 import { isAlike } from "../src/cuts.ts";
 import { bitsOf } from "../src/effects/bits.ts";
 import { covers, headsAt, roomFor } from "../src/effects/room.ts";
@@ -37,11 +38,14 @@ const one = (shot: Partial<ShotInput>) => film(shot).plan.shots[0]!;
 const times = (shot: PlannedShot, count = 9) =>
   Array.from({ length: count }, (_, i) => (i / (count - 1)) * shot.seconds);
 
-test("the usual view stands above the heads and shows the one it is about and others", () => {
+test("the usual view is low and near, and shows the one it is about and others", () => {
   const shot = one({ camera: { on: "pia" } });
   const acting = new Acting(shot);
   for (const t of times(shot)) {
-    expect(viewAt(acting, t, "9:16").eye[1]).toBeGreaterThan(2.6);
+    const view = viewAt(acting, t, "9:16");
+    expect(view.eye[1]).toBeLessThan(2.6);
+    const [head, foot] = [3 * 0.8, 0].map((y) => project(view, TALL, [0, y, 0.6]).y);
+    expect(foot! - head!).toBeGreaterThan(0.4);
     const heads = headsAt(acting, t, "9:16");
     expect(heads.length).toBeGreaterThan(1);
     const { x, y } = heads.find(({ id }) => id === "pia")!;
@@ -212,4 +216,73 @@ test("bits are the same every time, and land", () => {
   const inAir = (l: number) => bitsOf(earth, l, "a").filter(({ at }) => at[1] > 0).length;
   expect(inAir(0.3)).toBeGreaterThan(3);
   expect(inAir(3)).toBe(0);
+});
+
+test("a neighbour who is cut off leaves a picture of one person, but not one who hugs them", () => {
+  const of = (does: ShotInput["does"]) => {
+    const shot = one({ camera: { on: "pia", size: "close" }, does });
+    return viewAt(new Acting(shot), 1, "9:16").gone;
+  };
+  expect(of([{ who: "wren", do: "point", to: "pia" }])).toContain("wren");
+  expect(of([{ who: "wren", do: "hug", to: "pia" }])).not.toContain("wren");
+});
+
+test("of two who are at work together one face is seen", () => {
+  for (const deed of ["hug", "hit", "give"] as const)
+    for (const facing of [180, 150, -150]) {
+      const { plan } = planFilm(
+        Film.parse({
+          title: "Test",
+          cast: { otto: { kind: "person" }, wren: { kind: "person" } },
+          places: {
+            yard: {
+              people: {
+                otto: { at: [0, 0], facing, holds: "cup" },
+                wren: { at: [0.3, -1.6], facing: 180 },
+              },
+            },
+          },
+          shots: [
+            { id: "a", place: "yard", seconds: 2, does: [{ who: "otto", do: deed, to: "wren" }] },
+          ],
+        }),
+      );
+      const acting = new Acting(plan.shots[0]!);
+      expect(headsAt(acting, 1.2, "9:16").length, `${deed} ${facing}`).toBeGreaterThan(0);
+    }
+});
+
+test("whoever works at a table or with somebody may stand close", () => {
+  const { plan } = planFilm(
+    Film.parse({
+      title: "Test",
+      cast: { otto: { kind: "person" }, wren: { kind: "person" } },
+      places: {
+        yard: {
+          props: [{ prop: "table", id: "table", at: [0, 0, 0] }],
+          people: {
+            otto: { at: [0, 1.1], facing: 180, holds: "cup" },
+            wren: { at: [0.9, 1.3], facing: "otto" },
+          },
+        },
+      },
+      shots: (["give", "hug"] as const)
+        .map((deed) => ({ who: "otto", do: deed, to: "wren" }))
+        .concat(
+          (["pour", "write"] as const).map((deed) => ({
+            who: "otto",
+            do: deed as never,
+            to: "table",
+          })),
+        )
+        .map((deed, i) => ({
+          id: `s${i}`,
+          place: "yard",
+          seconds: 2,
+          does: [deed],
+          only: i > 1 ? ["otto"] : undefined,
+        })),
+    }),
+  );
+  expect(checkFilm(plan).faults.join("\n")).not.toContain("stand");
 });

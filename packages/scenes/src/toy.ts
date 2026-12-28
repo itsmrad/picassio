@@ -105,9 +105,9 @@ const fragment = /* glsl */ `
       for (int i = 0; i < ${FEET}; i++) {
         vec3 d = at - feet[i].xyz;
         float r = feet[i].w;
-        if (r > 0.0 && d.y < 0.4) open *= 1.0 - 0.62 * exp(-dot(d.xz, d.xz) / (r * r)) * clamp(1.0 + d.y * 0.8, 0.0, 1.0);
+        if (r > 0.0 && d.y < 0.4) open *= 1.0 - 0.8 * exp(-dot(d.xz, d.xz) / (r * r)) * clamp(1.0 + d.y * 0.8, 0.0, 1.0);
       }
-    } else open = mix(0.62, 1.0, clamp(at.y * 1.1 + 0.15, 0.0, 1.0));
+    } else open = mix(0.5, 1.0, clamp(at.y * 1.1 + 0.15, 0.0, 1.0));
     float dark = shadow(n);
     vec3 got = sky * open;
     got += sun * max(dot(n, sunWay), 0.0) * mix(1.0, dark, sunShade);

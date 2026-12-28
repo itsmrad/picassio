@@ -1,6 +1,7 @@
 import { faceOf, isFourLegged } from "./animals.ts";
 import { goesAlong, goesUp, type Spot, spotFor } from "./deeds/aims.ts";
 import { climbed } from "./deeds/body.ts";
+import { shoulderOf } from "./deeds/limbs.ts";
 import { arms, eyesOn, handDeeds } from "./deeds/moves.ts";
 import { contactsOf, isHandDeed } from "./deeds/table.ts";
 import { type HeldNow, Things } from "./deeds/things.ts";
@@ -509,7 +510,7 @@ export class Acting {
       pose.lean = mix(pose.lean, -Math.PI / 2, flat);
       pose.at[1] += 0.34 * figure.size * flat;
     }
-    this.gestures(pose, deeds, t);
+    this.gestures(pose, id, deeds, t);
     this.speak(pose, id, t);
     handDeeds(this, pose, id, t);
     if (!flat) this.brace(pose, deeds, t);
@@ -606,7 +607,7 @@ export class Acting {
     return stir;
   }
 
-  private gestures(pose: Pose, deeds: PlannedDeed[], t: number) {
+  private gestures(pose: Pose, id: string, deeds: PlannedDeed[], t: number) {
     for (const d of deeds) {
       const l = t - d.at;
       if (l < 0) break;
@@ -646,8 +647,11 @@ export class Acting {
         case "point":
         case "reach": {
           const target = this.spot(d.to, t);
-          const dir: Way = target ? this.seenFrom(pose, target) : [0, 0.05, 1];
-          blend(pose, on, d.do === "reach" ? [dir[0] + 0.15, dir[1], dir[2]] : pose.armL, dir);
+          const dir: Way = target ? this.seenFrom(pose, id, target) : [0, 0.05, 1];
+          if (d.do === "reach") blend(pose, on, [dir[0] + 0.15, dir[1], dir[2]], dir);
+          // Not across their own body.
+          else if (dir[0] < -0.35) blend(pose, on, dir, pose.armR);
+          else blend(pose, on, pose.armL, dir);
           break;
         }
         case "nod":
@@ -827,8 +831,12 @@ export class Acting {
   }
 
   /** The direction from their shoulders to a point, as their body sees it. */
-  private seenFrom(pose: Pose, [x, y, z]: Way): Way {
-    const [dx, dy, dz] = [x - pose.at[0], y - pose.at[1] - 1.6, z - pose.at[2]];
+  private seenFrom(pose: Pose, id: string, [x, y, z]: Way): Way {
+    const [dx, dy, dz] = [
+      x - pose.at[0],
+      y - pose.at[1] - shoulderOf(this.shot.cast[id]!),
+      z - pose.at[2],
+    ];
     const far = Math.hypot(dx, dy, dz) || 1;
     const [s, c] = [Math.sin(pose.yaw), Math.cos(pose.yaw)];
     return [(dx * c - dz * s) / far, dy / far, (dx * s + dz * c) / far];

@@ -158,8 +158,8 @@ export const height = tell(
           effects: [show("word", "castle", { text: "-60" })],
         }),
         see("square", "mayor nilo", "full", {
-          ...{ on: "mayor", angle: 85 },
-          people: { mayor: { at: [-2, 1.9], facing: "cup", feeling: "sleepy" } },
+          ...{ on: "mayor", angle: 100, height: 16 },
+          people: { mayor: { at: [-2, 2.2], facing: "cup", feeling: "sleepy" } },
           does: [
             act("mayor", "climb", { to: "cup", for: 1 }),
             act("nilo", "look", { to: "mayor" }),
@@ -261,7 +261,7 @@ export const height = tell(
           },
           does: [
             act("nilo", "crouch"),
-            act("nilo", "put-down", { thing: "gift", to: [-0.2, 0, 1.9] }),
+            act("nilo", "put-down", { thing: "gift", to: [-2, 0, 1.9] }),
           ],
         }),
       ],
@@ -273,7 +273,7 @@ export const height = tell(
         see("square", "pia-tiny", "close", {
           ...{ angle: -20, height: "low" },
           people: { "pia-tiny": { feeling: "surprised" } },
-          does: [act("pia-tiny", "turn", { to: "mouse" })],
+          does: [act("pia-tiny", "look", { to: "mouse" })],
         }),
         see("square", "mouse pia-tiny", "full", {
           angle: 0,
@@ -362,7 +362,11 @@ export const height = tell(
             nilo: { at: [-0.8, 1.4], facing: "pia-tiny", feeling: "shocked" },
             "pia-tiny": { at: [0.9, 1.4], facing: "nilo", feeling: "angry" },
           },
-          does: [act("pia-tiny", "stare"), act("nilo", "cover-face")],
+          does: [
+            act("pia-tiny", "stare"),
+            act("nilo", "look", { to: "pia-tiny" }),
+            act("nilo", "shiver", { at: 0.2 }),
+          ],
         }),
       ],
     ],

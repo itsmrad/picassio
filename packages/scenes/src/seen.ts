@@ -1,9 +1,8 @@
 import { Acting } from "./act.ts";
-import { faceOf, isFourLegged } from "./animals.ts";
-import { personBetween, posed, type View, viewAt } from "./camera.ts";
-import { handAt } from "./deeds/limbs.ts";
+import { faceOf } from "./animals.ts";
+import { armsBefore, personBetween, posed, type View, viewAt } from "./camera.ts";
 import { headsAt } from "./effects/room.ts";
-import { contactOf, dot, FAR_DEEDS, nearestOf, project, propBetween } from "./fit.ts";
+import { contactOf, FAR_DEEDS, nearestOf, project, propBetween } from "./fit.ts";
 import type { FilmPlan, PlannedShot } from "./plan.ts";
 import type { Way } from "./pose.ts";
 import type { Film } from "./schema.ts";
@@ -143,36 +142,6 @@ function inTheWay(acting: Acting, without: string[], t: number, view: View, poin
       propBetween(p, view.eye, point),
   );
   return [...people, ...props.map((p) => `the ${p.id ?? p.prop}`)];
-}
-
-/** They put something before their own face on purpose. */
-const COVERS = ["cover-face", "eat", "drink", "hug", "faint", "fall", "trip", "peek", "hide"];
-/** Half as thick as an arm and what it hides of a face, in blocks. */
-const ARM = 0.24;
-
-/** Whose arm is between the lens and the middle of a face. */
-function armsBefore(acting: Acting, t: number, view: View, face: Way) {
-  const { cast, does } = acting.shot;
-  const isMeant = (id: string) =>
-    does.some((d) => d.who === id && COVERS.includes(d.do) && t >= d.at && t <= d.at + d.for);
-  const sight = face.map((v, i) => v - view.eye[i]!) as Way;
-  const long = dot(sight, sight);
-  return Object.entries(cast).flatMap(([id, figure]) => {
-    if (view.gone.includes(id) || figure.kind === "built" || isFourLegged(figure)) return [];
-    const pose = posed(acting, id, t, view.eye);
-    if (pose.hidden || isMeant(id)) return [];
-    const isBefore = ([-1, 1] as const).some((side) =>
-      // From the hand to above the elbow.
-      [0, 0.15, 0.3, 0.45, 0.6].some((back) => {
-        const point = handAt(figure, pose, side, -back);
-        const own = point.map((v, i) => v - view.eye[i]!) as Way;
-        const k = dot(own, sight) / long;
-        const beside = Math.hypot(...own.map((v, i) => v - sight[i]! * k));
-        return k > 0 && k < 0.97 && beside < ARM * figure.size;
-      }),
-    );
-    return isBefore ? [`the arm of ${id}`] : [];
-  });
 }
 
 function faceSeen(acting: Acting, who: string, t: number, view: View, aspect: number) {

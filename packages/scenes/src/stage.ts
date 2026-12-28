@@ -4,12 +4,13 @@ import { posed, viewAt } from "./camera.ts";
 import { buildDeeds } from "./deeds/show.ts";
 import { buildEffects } from "./effects/draw.ts";
 import { type Body, buildFigure } from "./figure.ts";
+import { project } from "./fit.ts";
 import { buildLens } from "./lens.ts";
 import type { FaceBox } from "./light.ts";
 import { MOOD } from "./moods.ts";
 import type { PlannedShot } from "./plan.ts";
 import type { Way } from "./pose.ts";
-import type { Film } from "./schema.ts";
+import type { Camera, Film } from "./schema.ts";
 import { buildSet, buildSky, buildWeather, type Lamp, type StageSet } from "./set.ts";
 import { wander } from "./sums.ts";
 import { FEET, LAMPS, light, SHADOWS } from "./toy.ts";
@@ -18,6 +19,10 @@ import { FEET, LAMPS, light, SHADOWS } from "./toy.ts";
 
 /** What the powers of the moods are measured against. */
 const FULL = { key: 40, rim: 46, lamp: 1.7, sun: 2.4 };
+/** Only near a face is the rest soft. A picture of a place is sharp to its end. */
+const SOFT: Partial<Record<Camera["size"], number>> = { eyes: 0.55, close: 0.45, medium: 0.25 };
+/** In a room by day one large window gives the light, and it comes from one side. */
+const WINDOW = 2.2;
 const SHADE = 1024;
 const WHITE = new THREE.Color("#ffffff");
 const vector = ([x, y, z]: Way) => new THREE.Vector3(x, y, z);
@@ -79,9 +84,20 @@ export function openStage(
       if (it instanceof THREE.Mesh && it.castShadow) it.layers.enable(SHADOWS);
     });
     clearWay(acting, set);
+    scene.userData.isHeadless = headless(acting);
     const effects = buildEffects(acting, shape, width / height);
     scene.add(effects.root);
     return { scene, set, bodies, lamps, drops, mood, acting, deeds, effects };
+  }
+
+  /** Of others who stand close behind small people, the picture would show a body without a head. */
+  function headless(acting: Acting) {
+    // The middle of the shot decides, so that nobody comes or goes.
+    const view = viewAt(acting, acting.shot.seconds / 2, shape);
+    return (x: number, z: number, high: number) => {
+      const top = project(view, width / height, [x, high, z]);
+      return top.away > 0 && top.away < view.focus * 2.5 && top.y < 0.02;
+    };
   }
 
   /** Trees and the like that are ever in the way of the lens are not there, so that none comes or goes. */
@@ -145,7 +161,7 @@ export function openStage(
     scene.background = background;
     lens(scene, camera, {
       focus: view.focus,
-      softness: shot.camera.blur ?? (["wide", "full", "place"].includes(view.size) ? 0.35 : 0.9),
+      softness: shot.camera.blur ?? SOFT[view.size] ?? 0,
       ...{ glow: mood.glow, corners: mood.corners, light: mood.brightness * shot.brightness },
     });
     if (shot.effects) {
@@ -181,14 +197,15 @@ export function openStage(
       light.middle.value.copy(look);
       light.keyAt.value
         .copy(look)
-        .addScaledVector(side, reach * 0.78)
-        .addScaledVector(right, hand * reach * 0.62);
-      light.keyAt.value.y = look.y + reach * 0.62;
+        .addScaledVector(side, reach * 0.76)
+        .addScaledVector(right, hand * reach * 0.65);
+      light.keyAt.value.y = look.y + reach * 0.5;
       // A thing has the light of its room, and people one of their own at night. Neither is ever black.
       const { on } = view;
       const isThing = light.night.value > 0 && typeof on === "string" && !shot.cast[on];
       if (isThing) light.night.value = 0.35;
-      const front = (isThing ? 0.7 : 1) * (mood.key.power / FULL.key);
+      const window = inside && sun.power > 1 ? WINDOW : 1;
+      const front = (isThing ? 0.7 : 1) * window * (mood.key.power / FULL.key);
       tone(light.key, shot.key ?? mood.key.colour, front);
       light.rimWay.value
         .copy(side)

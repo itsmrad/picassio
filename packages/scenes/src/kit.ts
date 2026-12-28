@@ -23,6 +23,9 @@ import {
 } from "./schema.ts";
 import { WAYS } from "./ways/index.ts";
 
+/** Sneaking is still read as walking, so no story leans on it. */
+const { sneak: _, ...TOLD_DEEDS } = DEED_KINDS;
+
 /** What a scene can be made of, for a model that writes one. Kept short, because it is read each time. */
 export function kitText(): string {
   const list = (names: Iterable<string>) => [...names].join(", ");
@@ -37,7 +40,7 @@ CAST, by a short name such as ivy
 size 0.75 is a child. hair: ${list(HAIR)}. beard: ${list(BEARDS)}. hat (with hatColour): ${list(HATS)}. outfit: ${list(OUTFITS)}. extras: ${list(EXTRAS)}. head: ${list(HEADS)}: an animal that walks on two legs and wears clothes. sign: a letter on the chest. Also legs, shoes, eyes: colours. look: classic (a small head with a drawn face, the usual one) or big-head (large eyes that stand out). What you leave out goes with the outfit.
 {"kind":"animal","animal":"wolf","colour":"#5a6270","belly":"#b8bcc4"} animal: ${list(ANIMALS)}.
 {"kind":"built","parts":[{"shape":"sphere","size":[1,1.2,1],"at":[0,0.8,0],"colour":"#e87a1f"}],"face":{"at":[0,0.9,0.5],"eye":0.2,"apart":0.5}} for robots, ghosts, anything else. Give it at least six parts, such as ears, arms, feet, and a belly, or it looks poor. A toy is a small figure: a teddy is a bear of size 0.4, a doll a person of size 0.35. shape: box, cylinder, cone, sphere, ring. material: ${list(MATERIALS)}. The foot is at y 0.
-Give each one a clear outline and colours of their own. Dress the same person the same way in every scene.
+Give each one a clear outline and colours of their own. A thing is a prop, not one of the cast, also when you build it. Dress the same person the same way in every scene.
 
 PLACES, by a short name such as bakery
 {"from":"shop","mood":"day","people":{"ivy":{"at":[1.4,1.2],"facing":"robot","feeling":"happy"}}}
@@ -59,7 +62,7 @@ camera: on (a name, names, or a prop's id; without it everybody), size (${list(S
 does: do is ${list(DEEDS.filter((one) => !(one in DEED_KINDS)))}. walk and run need "to": [x,z] or a name. point, reach, look, turn take "to". feel takes "feeling". Doors: try-handle, open ("times":0.15 is a crack; "colour" is what is seen behind it, such as "#05060a" for darkness, so put nothing there yourself), close. Lamps: light, dark, flicker.
 raise-arms is for one real cheer or fright in a film. Else find the deed that the words tell: who does what, with which thing, to whom?
 With things, and what they change stays so in the next shots of the place. thing is the id of a prop, or a ready prop:
-${about(DEED_KINDS)}
+${about(TOLD_DEEDS)}
 effects: show is ${list(EFFECTS)}. word (text such as -1 or ???, small, beside "to") and sign (text such as 1 HOUR LATER) are written; the others belong to somebody or a point, "to". Dust, earth, and drops of a deed come by themselves.
 says, in a film without narration: [{"who":"ivy","text":"Not the cake.","at":0.6}]. Leave seconds out: the shot gets as long as the voice. With shorter seconds the line runs on over the cuts. unseen: true when they are heard but not there.
 sounds: what people and things do in the picture sounds by itself, at the moment of contact (steps, knocks, claps, doors, handles, falls, lamps), and so does each place. Write only what is not shown, and what needs a word: ${about(MADE).replaceAll("\n", "; ")}; whoosh-soft, whoosh-fast, riser, tick, thud-soft, hit-deep, bell, chime, page-turn, paper; or a file. word is drawn large. hit makes the picture shake and everybody jump, and the music is silent before it: use it for the one or two big moments.

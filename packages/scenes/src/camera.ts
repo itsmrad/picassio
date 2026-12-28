@@ -1,6 +1,8 @@
 import type { Acting } from "./act.ts";
-import { faceOf } from "./animals.ts";
+import { faceOf, isFourLegged } from "./animals.ts";
+import { handAt } from "./deeds/limbs.ts";
 import {
+  areTogether,
   axes,
   contactOf,
   dot,
@@ -52,22 +54,22 @@ const SHOWS: Record<Exclude<Camera["size"], "place">, Way> = {
   eyes: [0.4, 0.5, 0.47],
   close: [0.84, 0.66, 0.37],
   medium: [1.12, 0.84, 0.36],
-  full: [1.5, 0.9, 0.3],
-  wide: [2.7, 2.2, 0.52],
+  full: [1.5, 0.9, 0.33],
+  wide: [1.75, 1.3, 0.4],
 };
 /** The drawn faces are smaller, so the lens comes closer to them. */
 const SMALL_FACE = { eyes: 0.6, close: 0.74, medium: 0.84, full: 1, wide: 1, place: 1 };
 const HEIGHTS = { low: -16, eye: 3, high: 24, top: 68 };
-/** When nobody says otherwise: above the heads where the place matters, and at the eyes nearer by. */
-const USUAL_HEIGHT = { eyes: 3, close: 3, medium: 5, full: 8, wide: 15, place: 22 };
+/** When nobody says otherwise. Low, so that people stand before the place and not on a floor. */
+const USUAL_HEIGHT = { eyes: 3, close: 3, medium: 5, full: 4, wide: 6, place: 9 };
 const USUAL_LENS = { eyes: 50, close: 50, medium: 42, full: 36, wide: 32, place: 28 };
 /** From below somebody looks larger with a wide lens. */
 const HERO_LENS = 30;
 
 /** How high the usual picture is, in persons: with one in it, and at most, to take others in. */
-const PLACE = { least: 1.75, most: 3 };
+const PLACE = { least: 1.45, most: 2.1 };
 /** What may not come nearer to the edge. The captions of a phone lie over the legs. */
-const EDGES = { side: 0.86, top: 0.76, foot: 0.92 };
+const EDGES = { side: 0.92, top: 0.76, foot: 0.92 };
 /** Where the face stands in the usual picture, from the middle up. */
 const FACE_HIGH = 0.3;
 
@@ -143,6 +145,13 @@ function touched(acting: Acting, who: string[]): Way[] {
       const figure = acting.shot.cast[deed.who]!;
       return [[x, up + faceOf(figure).high * figure.size + JUMPS, z]];
     }
+    if (who.includes(deed.who) && deed.do === "grow") {
+      // And so does one that grows.
+      const { x, z, up } = acting.stand(deed.who, deed.at, false);
+      const figure = acting.shot.cast[deed.who]!;
+      const most = Math.max(1, deed.times ?? 1.6);
+      return [[x, up + faceOf(figure).high * figure.size * most * 1.08, z]];
+    }
     if (!who.includes(deed.who) || deed.to === undefined || FAR_DEEDS.includes(deed.do)) return [];
     const at = contactOf(deed);
     const spot = acting.spot(deed.to, at);
@@ -174,6 +183,11 @@ interface Clear {
 const SEEN_AS_IT_IS: Clear = { turn: 0, rise: 0, gone: [], others: [] };
 const cleared = new WeakMap<Acting, Map<Camera, Clear>>();
 
+/** Shots that belong to one person. Of others there is no arm at the edge, unless they are at work together. */
+const OF_ONE = ["eyes", "close", "medium"];
+/** More of the height than this for one person is much floor. Then the row is seen from its side. */
+const EMPTY_FROM = 1.8;
+
 /** Whose face matters: those who speak or do something in this shot. */
 const acts = ({ does, says }: PlannedShot, id: string) =>
   says.some((l) => l.who === id && !l.unseen) || does.some((d) => d.who === id);
@@ -195,7 +209,18 @@ function clearView(acting: Acting, shape: Film["shape"], camera: Camera): Clear 
         : Object.keys(shot.people);
   const whole = typeof on === "object" || on === undefined;
   const speaker = shot.says.find((l) => main.includes(l.who) && !l.unseen)?.who;
-  const times = [0.02, 0.5, 0.98].map((k) => k * shot.seconds);
+  // Most of all when hands touch.
+  const touches = shot.does.flatMap((d) =>
+    areTogether(shot, d.who, `${d.to}`) ? contactOf(d) : [],
+  );
+  const times = [
+    ...[0.02, 0.5, 0.98].map((k) => k * shot.seconds),
+    ...touches.filter((at) => at > 0 && at < shot.seconds),
+  ];
+  const isOfOne = typeof on === "string" && !!shot.cast[on] && OF_ONE.includes(camera.size);
+  const pairs = shot.does.flatMap(({ who, to }) =>
+    typeof to === "string" && shot.cast[to] && areTogether(shot, who, to) ? [[who, to]] : [],
+  );
   let best = { ...SEEN_AS_IT_IS, cost: Number.POSITIVE_INFINITY };
   search: for (const rise of camera.from || camera.over ? [0] : RISES)
     for (const turn of camera.from || camera.over ? [0] : TURNS) {
@@ -203,7 +228,9 @@ function clearView(acting: Acting, shape: Film["shape"], camera: Camera): Clear 
         camera.size === "place" ? company(acting, shape, camera, main, turn, rise) : [];
       const named = [...main, ...others];
       const gone = new Set<string>();
-      let cost = Math.abs(turn) / 100 + rise / 40;
+      const row = framed(acting, shot.seconds / 2, shape, camera, { ...SEEN_AS_IT_IS, turn, rise });
+      const floor = main.length > 1 && !isOfOne ? Math.max(0, row.persons - EMPTY_FROM) : 0;
+      let cost = Math.abs(turn) / 100 + rise / 40 + floor;
       for (const t of times) {
         const view = frame(acting, t, shape, camera, { turn, rise, gone: [], others });
         const { eye } = view;
@@ -216,6 +243,23 @@ function clearView(acting: Acting, shape: Film["shape"], camera: Camera): Clear 
           const wide = (half * size * seen.size) / aspect;
           return seen.away > 0 && seen.away < far * 0.62 && Math.abs(seen.x - 0.5) < 0.45 + wide;
         };
+        const cut = (id: string) => {
+          const { x, z, up } = acting.stand(id, t, false);
+          const { y } = faceOf(shot.cast[id]!);
+          return (
+            Math.abs(project(view, aspect, [x, up + y * shot.cast[id]!.size, z]).x - 0.5) > 0.5
+          );
+        };
+        if (isOfOne)
+          for (const id of Object.keys(shot.people))
+            if (id !== on && id !== camera.over && cut(id) && !areTogether(shot, id, on))
+              gone.add(id);
+        // Of two who are at work together one face is seen.
+        const isFromBehind = (id: string) => {
+          const { x, z, yaw } = acting.stand(id, t);
+          return Math.cos(Math.atan2(eye[0] - x, eye[2] - z) - yaw) < 0.3;
+        };
+        cost += pairs.filter((pair) => pair.every(isFromBehind)).length;
         if (isBehindWall(shot.place, eye)) cost += 1;
         if (shot.place.props.some((p) => isInProp(p, eye, 0.25))) cost += 1.5;
         for (const { face, id, half, isPerson, isFlat } of subjects(acting, on, t)) {
@@ -234,6 +278,7 @@ function clearView(acting: Acting, shape: Film["shape"], camera: Camera): Clear 
           cost += shot.place.props.filter((p) => p.id !== id && propBetween(p, eye, face)).length;
           if (!id || !isPerson || isFlat || !acts(shot, id) || (speaker && id !== speaker))
             continue;
+          cost += armsBefore(acting, t, { eye, gone: [...gone] }, acting.face(id, t)).length;
           // Whoever speaks or does something shows us their face.
           const { x, z, yaw } = acting.stand(id, t);
           const turned = Math.acos(Math.cos(Math.atan2(eye[0] - x, eye[2] - z) - yaw));
@@ -241,7 +286,7 @@ function clearView(acting: Acting, shape: Film["shape"], camera: Camera): Clear 
         }
       }
       if (cost < best.cost - 0.001) best = { turn, rise, gone: [...gone], others, cost };
-      if (cost < 0.99 + rise / 40) break search;
+      if (!floor && cost < 0.99 + rise / 40) break search;
     }
   all.set(camera, best);
   return best;
@@ -468,7 +513,7 @@ function framed(
   const needs = person
     ? Math.max(
         tall * needH,
-        (one ? tall * needW : broad + tall * 0.12 + (needW - 0.5) * tall * 0.5) / aspect,
+        (one ? tall * needW : broad + tall * 0.06 + (needW - 0.5) * tall * 0.25) / aspect,
         list.length > 1 ? (top - low) * Math.min(needH, 1) : 0,
       )
     : Math.max(tall, broad / aspect) *
@@ -722,4 +767,34 @@ export function posed(acting: Acting, id: string, t: number, eye: Way): Pose {
   const [turn, nod, lean] = pose.head;
   // The body gives half of it, so that no neck is wrung.
   return { ...pose, yaw: pose.yaw + more * 0.45, head: [turn + more * 0.55, nod, lean] };
+}
+
+/** They put something before their own face on purpose. */
+const COVERS = ["cover-face", "eat", "drink", "hug", "faint", "fall", "trip", "peek", "hide"];
+/** Half as thick as an arm and what it hides of a face, in blocks. */
+const ARM = 0.24;
+
+/** Whose arm is between the lens and the middle of a face. */
+export function armsBefore(acting: Acting, t: number, view: Pick<View, "eye" | "gone">, face: Way) {
+  const { cast, does } = acting.shot;
+  const isMeant = (id: string) =>
+    does.some((d) => d.who === id && COVERS.includes(d.do) && t >= d.at && t <= d.at + d.for);
+  const sight = face.map((v, i) => v - view.eye[i]!) as Way;
+  const long = dot(sight, sight);
+  return Object.entries(cast).flatMap(([id, figure]) => {
+    if (view.gone.includes(id) || figure.kind === "built" || isFourLegged(figure)) return [];
+    const pose = posed(acting, id, t, view.eye);
+    if (pose.hidden || isMeant(id)) return [];
+    const isBefore = ([-1, 1] as const).some((side) =>
+      // From the hand to above the elbow.
+      [0, 0.15, 0.3, 0.45, 0.6].some((back) => {
+        const point = handAt(figure, pose, side, -back);
+        const own = point.map((v, i) => v - view.eye[i]!) as Way;
+        const k = dot(own, sight) / long;
+        const beside = Math.hypot(...own.map((v, i) => v - sight[i]! * k));
+        return k > 0 && k < 0.97 && beside < ARM * figure.size;
+      }),
+    );
+    return isBefore ? [`the arm of ${id}`] : [];
+  });
 }

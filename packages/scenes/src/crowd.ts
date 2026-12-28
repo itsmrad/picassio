@@ -202,6 +202,8 @@ function isInTheWay(x: number, z: number, eye: THREE.Vector3, look: THREE.Vector
   );
 }
 
+/** Of a grown person, in blocks. */
+const HIGH = 3;
 const [line, near] = [new THREE.Line3(), new THREE.Vector3()];
 /** Whether the stage takes a thing out of the picture, as it does with all that stands before the lens. */
 function stepsAside(
@@ -273,6 +275,7 @@ export function buildCrowd(
         pose.hidden =
           isInTheWay(x, z, eye, look) ||
           (seat && stepsAside(seat, eye, look)) ||
+          scene?.userData.isHeadless?.(x, z, HIGH * (spot.child ? 0.75 : 1)) ||
           others.some((o) => o.visible && Math.hypot(o.position.x - x, o.position.z - z) < ROOM);
         body.show(pose);
         shade.visible = !pose.hidden;

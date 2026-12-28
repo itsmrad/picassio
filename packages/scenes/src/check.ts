@@ -2,7 +2,9 @@ import * as THREE from "three";
 import { Acting } from "./act.ts";
 import { faceOf } from "./animals.ts";
 import { personBetween, propBetween, propBounds, type View, viewAt } from "./camera.ts";
+import { thingOf } from "./deeds/table.ts";
 import { isWith, letteringOf } from "./effects/room.ts";
+import { areTogether } from "./fit.ts";
 import { type FilmPlan, FPS, type PlannedDeed, type PlannedShot } from "./plan.ts";
 import type { Way } from "./pose.ts";
 import { PROPS } from "./ready.ts";
@@ -455,7 +457,7 @@ function checkRoom(shot: PlannedShot, acting: Acting, refuse: Say) {
           `${id} stands in a wall. In this room x goes from ${(-w / 2 + reach).toFixed(1)} to ${(w / 2 - reach).toFixed(1)}, and z from ${(-2.95 + reach).toFixed(1)}.`,
         );
       for (const other of names) {
-        if (other <= id) continue;
+        if (other <= id || areTogether(shot, id, other)) continue;
         const o = at.get(other)!;
         const their = shot.cast[other]!;
         // One may sit on the shoulders of another, or on their bed.
@@ -464,6 +466,8 @@ function checkRoom(shot: PlannedShot, acting: Acting, refuse: Say) {
           once(other, `${id} and ${other} stand in each other. Put 1.6 between them.`);
       }
       let isHeld = up < 0.12 || figure.kind === "built";
+      // Whoever works at a table may lean over its edge.
+      const uses = shot.does.filter((d) => d.who === id).flatMap((d) => [d.to, thingOf(d)]);
       for (const prop of props) {
         const { size, middle } = propBounds(prop);
         const s = prop.size;
@@ -479,7 +483,12 @@ function checkRoom(shot: PlannedShot, acting: Acting, refuse: Say) {
         const top = foot + size[1] * s;
         if (isOver(reach) && top > up - 0.35) isHeld = true;
         if (PROPS[prop.prop]?.soft || prop.prop === "door" || size[1] * s < 0.5) continue;
-        if (up > top - 0.35 || foot > up + high * 0.9 || !isOver(reach * 0.4)) continue;
+        if (
+          up > top - 0.35 ||
+          foot > up + high * 0.9 ||
+          !isOver(prop.id && uses.includes(prop.id) ? -0.2 : reach * 0.4)
+        )
+          continue;
         once(
           prop.id ?? prop.prop,
           `${id} stands inside the ${prop.id ?? prop.prop} at ${prop.at[0]}, ${prop.at[2]}. Move one of them.`,

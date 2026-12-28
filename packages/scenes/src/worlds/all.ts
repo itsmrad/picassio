@@ -26,3 +26,11 @@ export const WORLDS: Record<string, World> = {
   hospital: HOSPITAL,
   stage: THEATRE,
 };
+
+/** The names of the signs that a story can write on in a ready place. */
+export function signsOf(place = ""): string[] {
+  if (!Object.hasOwn(WORLDS, place)) return [];
+  const { sides = [], floor = [], litter = [], loose = [] } = WORLDS[place]!.around(false);
+  const all = [...floor, ...litter, ...[...sides, ...loose].flatMap((one) => one.pieces)];
+  return [...new Set(all.flatMap(({ shape, name }) => (shape === "words" && name ? [name] : [])))];
+}

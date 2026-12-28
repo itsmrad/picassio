@@ -150,7 +150,11 @@ test("refuses a picture that stands still, and an end without a face to read", (
   const reacts = { ...still, does: [{ who: "ivy", do: "feel", feeling: "scared", at: 1 }] };
   expect(faults(first!, reacts, first!)).toBe("");
 
-  const far = shot({ id: "far", camera: { size: "wide" }, does: [{ who: "ivy", do: "wave" }] });
+  const far = shot({
+    id: "far",
+    camera: { on: [0, 2, -9], size: "wide" },
+    does: [{ who: "ivy", do: "wave" }],
+  });
   expect(faults(first!, far)).toContain("shot far: it is the last picture, and no face in it");
 });
 
@@ -224,23 +228,27 @@ test("somebody can look at a person whom the shot leaves out", () => {
 });
 
 test("an arm before a face is a fault, unless they cover it on purpose", () => {
-  const faultsOf = (deed: "raise-arms" | "cover-face") =>
+  const faultsOf = (deed: "point" | "cover-face") =>
     checkFilm(
       plan({
         cast: { ivy: { kind: "person" }, tom: { kind: "person" } },
         places: {
-          here: { ground: "grass", people: { ivy: { at: [0, 0] }, tom: { at: [0.9, 1.1] } } },
+          here: { ground: "grass", people: { ivy: { at: [0, 0] }, tom: { at: [1.4, 1.1] } } },
         },
         shots: [
           {
             ...{ id: "a", place: "here", seconds: 2 },
-            does: [{ who: deed === "cover-face" ? "ivy" : "tom", do: deed, for: 2 }],
-            camera: { on: "ivy", size: "medium", angle: 0, height: "eye" },
+            does: [
+              deed === "point"
+                ? { who: "tom", do: deed, to: [-3, 4.6, 1.1], for: 2 }
+                : { who: "ivy", do: deed, for: 2 },
+            ],
+            camera: { on: "ivy", from: [0, 2.4, 6], look: [0, 2.2, 0] },
           },
         ],
       }).plan,
     ).faults.join();
-  expect(faultsOf("raise-arms")).toContain("the arm of tom hides the face of ivy");
+  expect(faultsOf("point")).toContain("the arm of tom hides the face of ivy");
   expect(faultsOf("cover-face")).not.toContain("arm");
 });
 

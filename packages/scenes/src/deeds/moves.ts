@@ -52,6 +52,8 @@ export function touch(
     standOnPaws(pose, figure, k);
     return;
   }
+  // Who bends still looks ahead, and shows a face.
+  pose.head[1] -= 0.6 * reach.bend * k;
   const kneel = reach.kneel * k;
   if (kneel) {
     pose.legL = mix(pose.legL, reach.kneel, k);
@@ -310,7 +312,7 @@ const sidesOf = (pose: Pose, point: Way, prop: Parameters<typeof sizeOf>[0]) => 
   return { left: left!, right: right! };
 };
 
-/** Where two hands meet: between both, as high as the smaller one's chest. */
+/** Where two hands meet: between both. The smaller one reaches up, so that the other hardly bends. */
 function meeting(acting: Acting, d: PlannedDeed, c: number): Way {
   const { cast } = acting.shot;
   const [a, b] = [d.who, d.to as string];
@@ -325,7 +327,8 @@ function meeting(acting: Acting, d: PlannedDeed, c: number): Way {
     return isFourLegged(figure) ? faceOf(figure).z * figure.size : 0.6 * figure.size;
   };
   const k = clamp(front(a) / (front(a) + front(b)), 0.25, 0.75);
-  const y = Math.min(one.up + high(a), two.up + high(b));
+  const chests = [one.up + high(a), two.up + high(b)];
+  const y = Math.min(Math.max(...chests), Math.min(...chests) * 1.35);
   return [mix(one.x, two.x, k), y, mix(one.z, two.z, k)];
 }
 

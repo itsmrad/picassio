@@ -48,9 +48,6 @@ const MAX_SHOWN = 24_000;
 const MAX_KNOWN = 4000;
 /** Shots in one look. Programs give up on a tool after a minute, and each shot takes most of a second. */
 const MOST_SHOTS = 40;
-/** Of the newest stories, enough of each to see its shape. */
-const MOST_TOLD = 6;
-const MAX_TOLD = 700;
 /** Browsers for looking, on this server at the same time. Each takes several cores for seconds. */
 const MOST_LOOKING = 2;
 /** What one frame in full size costs, in seconds of one core. */
@@ -70,6 +67,9 @@ const saw = z
   );
 const parts = z.record(z.string(), z.looseObject({}).nullable()).optional();
 
+/** Of the newest stories, enough of each to see its shape. */
+const MOST_TOLD = 6;
+const MAX_TOLD = 700;
 export const sceneKit = defineTool({
   name: "scene_kit",
   title: "Looking at what scenes are made of",
