@@ -113,6 +113,8 @@ test("what a person agreed to goes on after the server stops, without a word fro
     await expect(page.getByText("Made.", { exact: true })).toBeVisible({ timeout: 60_000 });
     // What was made for the plan is shown where it was looked at.
     await expect(page.getByRole("img", { name: "Second" })).toBeVisible();
+    // Ordered once, although the answer began again.
+    await expect(page.getByRole("button", { name: "Add Second to the timeline" })).toHaveCount(1);
     await page.close();
   } finally {
     await stop();

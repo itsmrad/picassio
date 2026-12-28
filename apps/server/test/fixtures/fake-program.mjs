@@ -99,7 +99,12 @@ function say(text) {
 }
 
 let revision = Number(/The project is at revision (\d+)/.exec(prompt)[1]);
+/** After an interruption it is told what it did, and not to do that again. */
+const alreadyDone = /<already_done>(.*?)<\/already_done>/s.exec(request)?.[1] ?? "";
 for (const step of plan) {
+  if (step.tool === "generate_media" && alreadyDone.includes(`Started making ${step.input.name}`)) {
+    continue;
+  }
   if (step.waits) await sleep(step.waits);
   if (step.say) say(step.say);
   if (step.used !== undefined) usage(step.used, step.more);
