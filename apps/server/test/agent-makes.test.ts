@@ -226,6 +226,25 @@ test("graphics can begin a project that has no video", async () => {
   expect(session.durationMs).toBeGreaterThan(0);
 });
 
+test("a picture with a clear background goes on top small, any other fills the frame", async () => {
+  const { session, project, use } = await filmProject();
+  const clear = "color=red:s=320x180:d=1,format=rgba,colorchannelmixer=aa=0";
+  const sticker = await importFile("sticker.png", "image/png", [
+    ...["-f", "lavfi", "-i", clear, "-frames:v", "1"],
+  ]);
+  await server.services.assets.update(sticker.id, { projectId: project.id });
+  await session.reloadFiles();
+  const said = await use("add_media", { file: "sticker.png", how: "over", at: 2 });
+  expect(said).toContain("because its background is clear");
+  expect(await use("add_media", { file: "farm.png", how: "over", at: 2 })).not.toContain("clear");
+  const pictures = session.doc.tracks.flatMap((t) => t.clips).filter((c) => c.type === "image");
+  const looks = pictures.map((c) => [c.assetId, c.startMs, c.transform.fit, c.transform.scale]);
+  expect(looks).toEqual([
+    [sticker.id, 2000, "contain", 0.35],
+    [photo.id, 2000, "cover", 1],
+  ]);
+});
+
 test("a graphic shows files by their short name, and refuses what is not a picture", async () => {
   const { session, use, graphics } = await filmProject();
   const content = { ...(TEMPLATES.photo!.example as object), image: "farm.png" };
