@@ -110,17 +110,51 @@ function scene(s: Stage, c: Content) {
   const pace = Math.min(260, (s.durationMs * (leaving ? 0.2 : 0.3)) / c.count);
   const ink = readable(colors.ink, [land.sky]);
   const wide = s.pick(safe.w * 0.7, safe.w, safe.w);
-  const area = { x: safe.x, y: safe.y, w: wide, h: s.pick(220, 330, 230) * u };
+  const area = {
+    x: safe.x,
+    y: safe.y,
+    w: wide,
+    h: (s.fitted ? s.pick(260, 330, 260) : s.pick(220, 330, 230)) * u,
+  };
   const options = { role: "title", max: s.pick(110, 116, 100), min: 50, maxLines: 3 } as const;
   const head = s.along({ ...area });
   const box = layout(s, c.headline, head, options).box;
+  const note = {
+    ...head,
+    y: box.y + box.h + (s.fitted ? 24 : 18) * u,
+    h: (s.fitted ? 130 : 60) * u,
+  };
+  const small = s.fitted
+    ? ({ role: "body", max: 56, maxLines: 2 } as const)
+    : ({ role: "body", max: 46, min: 30, maxLines: 1 } as const);
+  const said =
+    c.note && s.fitted
+      ? note.y + layout(s, c.note, note, small).box.h + 30 * u
+      : box.y + box.h + (c.note ? 90 : 30) * u;
+
+  distance(s, land, {
+    along: s.realMs * 0.008 * u,
+    horizon,
+    // Low enough that a long note never runs over it.
+    sun: {
+      x: w * (s.rtl ? 1 - side : side),
+      y: Math.max(
+        horizon - s.pick(330, 200, 190) * u,
+        s.fitted && s.shape !== "wide" ? said + 90 * u : 0,
+      ),
+    },
+  });
+  ctx.fillStyle = land.ground;
+  ctx.fillRect(0, horizon + 40 * u, w, h);
+  for (let i = 0; i < 10; i++) prop(s, land, i, w * (i * 0.12 - 0.04), horizon + 56 * u, 170 * u);
+
   text(s, c.headline, head, { ...options, color: ink, on: land.sky }, { at: 80 });
   if (c.note)
     text(
       s,
       c.note,
-      { ...head, y: box.y + box.h + 18 * u, h: 60 * u },
-      { role: "body", max: 46, min: 30, maxLines: 1, color: ink, on: land.sky },
+      note,
+      { ...small, color: ink, on: land.sky },
       { at: from + pace * c.count, enter: "fade" },
     );
 
@@ -129,7 +163,6 @@ function scene(s: Stage, c: Content) {
   const front = Math.ceil(c.of / rows);
   const room = safe.w * 0.98;
   const floor = Math.min(h * 0.955, safe.y + safe.h + s.pick(70, 110, 110) * u);
-  const said = box.y + box.h + (c.note ? 90 : 30) * u;
   const size = Math.min(
     h * s.pick(0.56, 0.4, 0.5),
     (room / front) * 3.4,
