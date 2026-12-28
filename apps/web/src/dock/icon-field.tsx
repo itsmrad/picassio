@@ -56,7 +56,7 @@ export function IconField({
         <button
           type="button"
           aria-label={`${label}: ${value ? nameOf(value) : "none"}`}
-          className="flex h-7 w-full items-center gap-2 rounded-control bg-bg-2 px-2 text-left hover:bg-bg-3"
+          className="flex h-7 touch:h-11 w-full items-center gap-2 rounded-control bg-bg-2 px-2 text-left hover:bg-bg-3"
         >
           {value && <Drawing icon={value} />}
           <span className={value ? "flex-1 truncate" : "flex-1 text-text-3"}>
@@ -77,7 +77,7 @@ export function IconField({
           />
           {value && <Button onClick={() => choose(undefined)}>None</Button>}
         </div>
-        <div className="mt-2 grid max-h-60 grid-cols-7 gap-1 overflow-y-auto">
+        <div className="mt-2 grid max-h-60 grid-cols-7 touch:grid-cols-5 gap-1 overflow-y-auto">
           {found.map((name) => (
             <button
               key={name}

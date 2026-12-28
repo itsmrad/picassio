@@ -61,34 +61,38 @@ test("a title has its own font while the large font of another clip is on its wa
   project,
 }) => {
   const { page, open } = project;
-  let arrive = () => {};
-  const held = new Promise<void>((done) => {
-    arrive = done;
-  });
-  await page.route("**/noto-color-emoji-*.woff2", async (route) => {
-    await held;
-    await route.continue();
-  });
   const title = (id: string, text: string, startMs: number): OpInput => ({
     type: "clip.add",
     trackId: "trk_overlay",
     clip: { type: "text", id, text, startMs, durationMs: 1000 },
   });
   await open([title("plain", "My day", 0), title("emoji", "\u{1F600}", 1000)]);
-  const loaded = (family: string) =>
-    page.waitForFunction(
-      (name) => [...document.fonts].some((f) => f.family.includes(name) && f.status === "loaded"),
-      family,
-    );
-  const picture = async () => {
-    await page.waitForTimeout(500);
-    return page.getByTestId("picture").evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL());
-  };
-  await loaded("Inter");
-  const before = await picture();
+  const picture = page.getByTestId("picture");
+  const shown = () => picture.evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL());
+  await page.waitForFunction(() => {
+    const loaded = [...document.fonts].filter((f) => f.status === "loaded").map((f) => f.family);
+    return ["Inter", "Noto Color Emoji"].every((name) => loaded.some((f) => f.includes(name)));
+  });
+  // Away and back, so that this picture was surely drawn with the fonts.
+  await page.keyboard.press("ArrowRight");
+  await expect(picture).toHaveAttribute("data-frame", "1");
+  await page.keyboard.press("ArrowLeft");
+  await expect(picture).toHaveAttribute("data-frame", "0");
+  const wanted = await shown();
+
+  let arrive = () => {};
+  const held = new Promise<void>((done) => {
+    arrive = done;
+  });
+  const asked = page.waitForRequest("**/noto-color-emoji-*.woff2");
+  await page.route("**/noto-color-emoji-*.woff2", async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.reload();
+  await asked;
+  await expect.poll(async () => (await shown()) === wanted).toBe(true);
   arrive();
-  await loaded("Noto Color Emoji");
-  expect(before === (await picture())).toBe(true);
 });
 
 test("picture and sound stay together, across cuts", { tag: "@realtime" }, async ({ project }) => {
@@ -237,6 +241,22 @@ test("a title can be dragged, resized, turned, and typed on the picture", async 
   await expect.poll(async () => (await title()).transform.x).toBeCloseTo(0.5 + 10 / 1920, 4);
 });
 
+test("playing goes on when the window becomes narrow", { tag: "@realtime" }, async ({
+  project,
+}) => {
+  const { page, open } = project;
+  await open(onMain(project, pieces(16)));
+  const frame = () => page.getByTestId("picture").getAttribute("data-frame").then(Number);
+  await page.keyboard.press("Space");
+  await expect.poll(frame).toBeGreaterThan(5);
+  // The other layout has a picture of its own.
+  await page.setViewportSize({ width: 900, height: 900 });
+  await expect(page.getByRole("tab", { name: "Chat" })).toBeVisible();
+  const before = await frame();
+  await expect.poll(frame).toBeGreaterThan(before + 10);
+  await expect(page.getByRole("button", { name: "Pause", exact: true })).toBeVisible();
+});
+
 test("a graphic can be dragged on the picture, and one undo brings it back", async ({
   project,
 }) => {
@@ -353,7 +373,7 @@ test("on a phone the corners of a small title leave it free to drag", async ({ p
   const [x, y] = [picture.x + picture.width / 2, picture.y + picture.height / 2];
   await page.mouse.click(x, y);
   const frame = (await page.getByTestId("stage-frame").boundingBox())!;
-  for (const part of await page.locator("[data-part]").all()) {
+  for (const part of await page.getByTestId("stage-frame").locator("[data-part]").all()) {
     const box = (await part.boundingBox())!;
     const [across, down] = [
       Math.min(box.x + box.width, frame.x + frame.width) - Math.max(box.x, frame.x),

@@ -83,7 +83,9 @@ const Asset = z.strictObject({
   kind: z.enum(["video", "image", "audio"]),
   name: z.string(),
   status: z.enum(["uploading", "processing", "ready", "failed"]),
-  error: nullableText,
+  error: nullableText.describe(
+    "Why it failed. On a file that is ready: what is missing, such as its preview or its sound.",
+  ),
   source: z
     .enum(["upload", "generated", "stock", "export", "edited", "reference"])
     .describe("reference is a video to learn a style from. Projects cannot use it."),
@@ -503,10 +505,16 @@ export const NOTES: Record<string, Note> = {
       "A zip with the project as project.json, its timeline as timeline.otio and timeline.fcpxml, captions.srt, the original media, and notes.txt, which says what the timeline files leave out.",
     answers: "file",
   },
+  "GET /projects/:id/package/:file": {
+    title: "Download a project or its timeline without the media",
+    about:
+      "file is project.json, timeline.otio, or timeline.fcpxml. The timeline files look for their media in a folder named media beside them.",
+    answers: "file",
+  },
   "POST /projects/import": {
     title: "Make a project from a file",
     about:
-      "Send the content of project.json. The media must be in your account, with any name: it is found by its content. Answers 422 missing_media with the names of files to upload first.",
+      "Send the content of project.json. The media must be in your account, with any name: it is found by its content. Answers 422 missing_media with the names of files to upload first, in error.files.",
     answer: Project,
   },
   "GET /projects/:id/captions/:format": {

@@ -140,7 +140,7 @@ function WebhookRow({ webhook }: { webhook: Webhook }) {
         type="button"
         aria-expanded={open}
         onClick={() => setOpen(!open)}
-        className="flex items-center gap-1 justify-self-start rounded-clip font-medium text-sm text-text-2 hover:text-text-1 max-md:min-h-11"
+        className="flex items-center gap-1 justify-self-start rounded-clip font-medium text-sm text-text-2 hover:text-text-1 touch:min-h-11"
       >
         <ChevronRight aria-hidden className={cx("size-3.5", open && "rotate-90")} />
         Last messages
