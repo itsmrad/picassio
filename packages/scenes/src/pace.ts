@@ -41,7 +41,7 @@ export interface Range {
 /** Fewer shots than this are a try, not a film. */
 const FEWEST = 4;
 /** A change may come this much before or after the words it belongs to. */
-const NEAR = 0.2;
+const NEAR = 0.4;
 const TOO_SMALL_TO_SEE = ["blink", "stare"];
 
 /** What is out of range for the way the film is told. Each line says what to change. */

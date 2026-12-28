@@ -23,7 +23,7 @@ import { WAYS } from "./ways/index.ts";
 
 /** shortcut: only while films may lack a narration that shots hang on. Once all have it, keep the text alone. */
 const NARRATED = "narration" in Film.shape;
-const NARRATION = `narration, of the film: [{"who":"narrator","text":"At my school, if you yawn, you turn into furniture."},{"who":"dot","text":"Wide *awake*!"}], one part for each change of speaker, in whole sentences. *This* is stressed. It is spoken over all shots, and a shot then has no says and no seconds, but "on", the exact words it begins with, in their order: "on":"if you yawn". A deed or a sound may have "on" too, to happen on a word of its shot. pause: silence before a part. pace, of the film: words a minute.
+const NARRATION = `narration, of the film: [{"who":"narrator","text":"The bridge is closed. The troll has a cold."},{"who":"ivy","text":"I brought *soup*."}], one part for each change of speaker, in whole sentences. *This* is stressed. It is spoken over all shots, and a shot then has no says and no seconds, but "on", the exact words it begins with, in their order: "on":"The troll". A deed or a sound may have "on" too, to happen on a word of its shot. pause: silence before a part. pace, of the film: words a minute.
 `;
 
 /** What a scene can be made of, for a model that writes one. Kept short, because it is read each time. */
