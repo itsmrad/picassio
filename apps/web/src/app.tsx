@@ -44,6 +44,12 @@ const StylesPage = framed(async () => ({
 const StylePage = framed(async () => ({
   default: (await import("./styles-ui/style-page.tsx")).StylePage,
 }));
+const RecreateStartPage = framed(async () => ({
+  default: (await import("./recreate/start-page.tsx")).RecreateStartPage,
+}));
+const RecreatePage = framed(async () => ({
+  default: (await import("./recreate/recreate-page.tsx")).RecreatePage,
+}));
 // Without its messages the app still works, so a failed download must not take the page away.
 const ApplyNews = lazy(() =>
   import("./styles-ui/apply-news.tsx").then(
@@ -120,6 +126,10 @@ function SignedIn() {
           {({ section }) => <SettingsPage section={section} />}
         </Route>
         <Route path="/project/:id">{({ id }) => <EditorPage key={id} projectId={id} />}</Route>
+        <Route path="/recreate" component={RecreateStartPage} />
+        <Route path="/recreate/:id/:step?">
+          {({ id, step }) => <RecreatePage key={id} id={id} step={step} />}
+        </Route>
         <Route path="/styles" component={StylesPage} />
         <Route path="/styles/:id">{({ id }) => <StylePage id={id} />}</Route>
         <Route>

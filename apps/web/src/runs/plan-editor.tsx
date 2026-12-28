@@ -9,11 +9,10 @@ import { readAgain } from "../lib/queries.ts";
 import { KeyMessage } from "../settings/key-link.tsx";
 import { Button } from "../ui/button.tsx";
 import { IconButton } from "../ui/icon-button.tsx";
-import { Input } from "../ui/input.tsx";
-import { Textarea } from "../ui/textarea.tsx";
+import { SavedText as Text } from "../ui/saved-text.tsx";
 import { toast } from "../ui/toast.tsx";
 import { LimitField } from "./brief-form.tsx";
-import { askBeforeLeaving, draftOf } from "./draft.ts";
+import { draftOf } from "./draft.ts";
 import {
   changeScene,
   moveScene,
@@ -262,41 +261,5 @@ function SceneRow({ scene, number, chapter, last, onChange, onMove, onRemove }: 
         />
       </div>
     </li>
-  );
-}
-
-interface TextProps {
-  label: string;
-  value: string;
-  max: number;
-  long?: boolean;
-  className?: string;
-  onSave(text: string): void;
-}
-/** Starts again when the text changes from outside, for example to a newer script. */
-const Text = (props: TextProps) => <TextField key={props.value} {...props} />;
-
-/** Saves when the person leaves the field. Empty text goes back to what it was. */
-function TextField({ label, value, max, long, className, onSave }: TextProps) {
-  const Control = long ? Textarea : Input;
-  const [typing, setTyping] = useState(false);
-  useEffect(() => (typing ? askBeforeLeaving() : undefined), [typing]);
-  return (
-    <Control
-      aria-label={label}
-      title={label}
-      defaultValue={value}
-      maxLength={max}
-      className={className}
-      onChange={(e: React.ChangeEvent<HTMLInputElement & HTMLTextAreaElement>) =>
-        setTyping(e.target.value.trim() !== value)
-      }
-      onBlur={(e: React.FocusEvent<HTMLInputElement & HTMLTextAreaElement>) => {
-        setTyping(false);
-        const text = e.target.value.trim();
-        if (!text) e.target.value = value;
-        else if (text !== value) onSave(text);
-      }}
-    />
   );
 }
