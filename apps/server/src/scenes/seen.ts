@@ -129,7 +129,8 @@ const contactOf = (deed: PlannedDeed & { contact?: number }) =>
   deed.contact ?? deed.at + deed.for / 2;
 
 /** What the pictures of a shot depend on, to know whether somebody saw them since the last change. */
-export function lookOf(film: FilmInput, id: string, heard: Heard[]): string {
+export function lookOf(film: FilmInput, plan: FilmPlan, i: number, heard: Heard[]): string {
+  const { id, before, place } = plan.shots[i]!;
   const { sounds, says, ...shot } = film.shots.find((one) => one.id === id)!;
   // Of the sounds only the large words are seen.
   const words = sounds?.filter(({ word }) => word).map(({ word, at, on }) => [word, at, on]);
@@ -149,7 +150,8 @@ export function lookOf(film: FilmInput, id: string, heard: Heard[]): string {
     ? []
     : heard.map((h) => [h.who, [h.before, h.here, h.after].filter(Boolean).join(cut)]);
   return createHash("sha256")
-    .update(JSON.stringify([shown, there, told]))
+    // An earlier shot can change this one: who holds what, what is open, and where things stand.
+    .update(JSON.stringify([shown, there, told, plan.shape, before, place.props]))
     .digest("hex")
     .slice(0, 24);
 }
@@ -209,6 +211,17 @@ const words = (text: string) => text.split(/\s+/).map(plain).filter(Boolean);
 function repeats(sees: string, heard: Heard[]) {
   const said = new Set(heard.flatMap((h) => words(`${h.before} ${h.here} ${h.after}`)));
   return words(sees).every((word) => said.has(word));
+}
+
+/** Which shots to look at next: first those that nobody saw, then those without an answer. */
+export function toLookAt(seen: SeenShots, shots: ShotToSee[], asked?: string[]): number[] {
+  const { unseen, unanswered } = standing(seen, shots);
+  const ids = shots.map(({ id }) => id);
+  const open = [...unseen, ...unanswered];
+  const wanted = asked ?? (open.length ? open : ids);
+  return [...new Set([...open, ...ids])]
+    .filter((id) => wanted.includes(id))
+    .map((id) => ids.indexOf(id));
 }
 
 /** What still has to be done about the shots of a film, by their ids. */

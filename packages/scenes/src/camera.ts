@@ -602,8 +602,11 @@ function overShoulder(acting: Acting, t: number, near: string, one: Subject, c: 
   const [dx, dz] = [from[0] - one.face[0], from[2] - one.face[2]];
   const long = Math.hypot(dx, dz) || 1;
   const [ux, uz] = [dx / long, dz / long];
+  // Seen from the lens the listener stands beside the face, also when the two are near to each other.
+  const free = faceOf(acting.shot.cast[near]!).half * size + 0.3;
+  const aside = Math.max(1.3 * size, (free * (2.1 * size + long)) / long);
   const views = [1, -1].map((side) => {
-    const beside = side * 1.3 * size;
+    const beside = side * aside;
     const eye: Way = [
       from[0] + ux * 2.1 * size + uz * beside,
       Math.max(from[1] + 0.3 * size, one.face[1]),
@@ -618,10 +621,10 @@ function overShoulder(acting: Acting, t: number, near: string, one: Subject, c: 
   const away = Math.hypot(...eye.map((v, i) => v - one.face[i]!));
   const needs = one.high * (c.size === "close" || c.size === "eyes" ? 0.8 : 1.15);
   // The one who listens has the edge of the picture, and the other the rest of it.
-  const aside = side * needs * 0.06;
+  const turn = side * needs * 0.06;
   return {
     eye,
-    look: [one.face[0] - uz * aside, one.face[1] - needs * 0.14, one.face[2] + ux * aside] as Way,
+    look: [one.face[0] - uz * turn, one.face[1] - needs * 0.14, one.face[2] + ux * turn] as Way,
     fov: clamp(2 * Math.atan(needs / 2 / away), radians(24), radians(62)),
   };
 }

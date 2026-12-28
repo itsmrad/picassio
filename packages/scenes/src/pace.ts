@@ -61,8 +61,9 @@ export function checkPace(plan: FilmPlan, way: WayName): string[] {
   const say = (wrong: boolean, what: string) => wrong && found.push(what);
   const [slow, fast] = range.wordsAMinute;
   const words = Math.round(is.wordsAMinute);
+  const isSpoken = plan.sound.lines.length > 0;
   say(
-    words < slow,
+    isSpoken && words < slow,
     `It says ${words} words a minute, and this way needs ${slow} to ${fast}. Let the voice speak faster, or write more words for the same shots.`,
   );
   say(
@@ -103,7 +104,7 @@ export function checkPace(plan: FilmPlan, way: WayName): string[] {
       `The first face fills ${percent(face.high)} of the height. Make it ${percent(range.face.high)} or more: one person, with the size medium or close.`,
     );
   say(
-    is.silence.seconds > range.silence,
+    isSpoken && is.silence.seconds > range.silence,
     `Nobody speaks for ${tenth(is.silence.seconds)}s from ${tenth(is.silence.at)}s on. Keep silence under ${range.silence}s: shorten those shots, or say something there.`,
   );
   say(
@@ -137,13 +138,13 @@ export function checkPace(plan: FilmPlan, way: WayName): string[] {
  * write away, are let through.
  */
 export function tooSlow(plan: FilmPlan, way: WayName): string | undefined {
-  if (plan.shots.length < FEWEST) return;
+  // A film without a word is told by its pictures.
+  if (plan.shots.length < FEWEST || !plan.sound.lines.length) return;
   const [slow] = WAYS[way].pace.wordsAMinute;
   const words = paceOf(plan).wordsAMinute;
   const { lines } = plan.sound;
   const speaking = lines.reduce((sum, line) => sum + line.seconds, 0);
   const isSlowVoice =
-    lines.length > 0 &&
     lines.every((line) => line.voice) &&
     (words * plan.seconds) / speaking < slow;
   if (words >= slow || isSlowVoice) return;
@@ -245,8 +246,17 @@ function sentencesOf({
   });
 }
 
+const NO_SPACES =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+const segmenter = new Intl.Segmenter(undefined, { granularity: "word" });
+/** Some languages write no spaces between their words. */
 const countWords = (text: string) =>
-  text.split(/\s+/).filter((word) => /[\p{L}\p{N}]/u.test(word)).length;
+  text
+    .split(/\s+/)
+    .filter((word) => /[\p{L}\p{N}]/u.test(word))
+    .reduce((sum, word) => sum + (NO_SPACES.test(word) ? wordsIn(word) : 1), 0);
+const wordsIn = (text: string) =>
+  [...segmenter.segment(text)].filter(({ isWordLike }) => isWordLike).length;
 const share = (all: boolean[]) => all.filter(Boolean).length / all.length;
 const tenth = (n: number) => n.toFixed(1);
 const percent = (n: number) => `${Math.round(n * 100)}%`;
