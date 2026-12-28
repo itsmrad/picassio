@@ -1,10 +1,11 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "./setup.ts";
 
-// A microphone that beeps once a second.
+// A microphone that beeps once a second. The browser of the tests cannot ask, so it always allows.
 test.use({
-  launchOptions: { args: ["--use-fake-device-for-media-stream"] },
-  permissions: ["microphone"],
+  launchOptions: {
+    args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"],
+  },
 });
 
 const recorder = (page: Page) => page.getByRole("region", { name: "Record your voice" });
@@ -129,17 +130,21 @@ test("a recording goes on in another panel and in a narrow window", async ({ pag
   await expect(button(page, "Keep")).toBeInViewport();
 });
 
-test.describe("without permission", () => {
-  test.use({ permissions: [] });
-  test("says what to do", async ({ page, project }) => {
-    expect(project.id).toBeTruthy();
-    await button(page, "Record").click();
-    await expect(page.getByText(/^Your browser does not allow the microphone/)).toBeVisible();
-    await shot(page, "refused");
-    await page.context().grantPermissions(["microphone"]);
-    await button(page, "Try again").click();
-    await expect(button(page, "Start recording")).toBeVisible();
-    await button(page, "Cancel").click();
-    await expect(button(page, "Record")).toBeFocused();
+test("says what to do when the microphone is not allowed", async ({ page, project }) => {
+  expect(project.id).toBeTruthy();
+  await page.evaluate(() => {
+    const { mediaDevices } = navigator;
+    mediaDevices.getUserMedia = async () => {
+      // Only the first time.
+      Reflect.deleteProperty(mediaDevices, "getUserMedia");
+      throw new DOMException("Permission denied", "NotAllowedError");
+    };
   });
+  await button(page, "Record").click();
+  await expect(page.getByText(/^Your browser does not allow the microphone/)).toBeVisible();
+  await shot(page, "refused");
+  await button(page, "Try again").click();
+  await expect(button(page, "Start recording")).toBeVisible();
+  await button(page, "Cancel").click();
+  await expect(button(page, "Record")).toBeFocused();
 });
