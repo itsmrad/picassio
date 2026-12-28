@@ -591,21 +591,24 @@ describe("looking for clips", () => {
     expect((await make([{ ...clip, startMs: 64_999, endMs: 70_000 }])).status).toBe(400);
   });
 
-  it("says when the transcript is still being made", async () => {
-    const { asset, find } = await talk();
-    const { assets, database } = server.services;
-    await assets.update(asset.id, { transcript: null });
-    const [row] = await database.db
-      .insert(jobs)
-      .values({
-        ...{ id: "tsk_listening", type: "asset.transcribe", ownerId: ana.userId },
-        ...{ status: "running", payload: { assetId: asset.id } },
-      })
-      .returning();
-    expect((await find()).error.message).toContain("still being transcribed");
-    await database.db.delete(jobs).where(eq(jobs.id, row!.id));
-    expect((await find()).error.message).toContain("Transcribe this video first");
-  });
+  it.each(["asset.transcribe", "asset.transcribe.local"])(
+    "says when the transcript is still being made (%s)",
+    async (type) => {
+      const { asset, find } = await talk();
+      const { assets, database } = server.services;
+      await assets.update(asset.id, { transcript: null });
+      const [row] = await database.db
+        .insert(jobs)
+        .values({
+          ...{ id: "tsk_listening", type, ownerId: ana.userId },
+          ...{ status: "running", payload: { assetId: asset.id } },
+        })
+        .returning();
+      expect((await find()).error.message).toContain("still being transcribed");
+      await database.db.delete(jobs).where(eq(jobs.id, row!.id));
+      expect((await find()).error.message).toContain("Transcribe this video first");
+    },
+  );
 });
 
 it("refuses other people's projects, unknown edits, and wrong options", async () => {

@@ -85,7 +85,8 @@ and do not take a place from renders. `stopped` cleans up after a job that faile
 Of jobs with the same priority, first comes that of whoever was served longest ago.
 
 A handler that mostly waits for a provider says `waits`, and up to 16 of those run at a time. The rest
-use this machine, so `WORKER_CONCURRENCY` limits them.
+use this machine, so `WORKER_CONCURRENCY` limits them. `perPerson` limits how many jobs of one type a
+person runs at once. A handler with it must never wait for another job of its own type.
 
 ## Runs
 
@@ -172,6 +173,18 @@ the library, and are deleted once measured unless the user keeps them. Links are
 separate program (`YTDLP_PATH`), whose only way out is a proxy that connects to those two sites on
 public addresses. Both sites refuse many data centres; an upload always works. `gate.ts` decides
 whether an example may be learned from.
+
+A style can also start from a built-in one (`presets.ts`). `planStyle` (`apply.ts`) turns a project
+and a style into `Op`s for the parts asked for: pauses, shots, transitions, colours, captions, titles,
+and music. It needs to know the footage first: the words in the transcript, and what `footage.ts`
+measures. `parts.ts` reads each part back from the project: a part that did not come closer to the
+style is undone, and a part the videos do not show clearly is left alone, each with the reason.
+`use.ts` does this in a job and commits one edit, so one undo takes it back. `styleForRun`
+gives the same style to a run that makes a video from nothing.
+
+After a style is applied, `readCorrections` finds what the person changed by hand, as values the style
+could take. `distance` says how far apart two styles are, from 0 to 1. `docs/benchmarks/style.md` shows
+how close edited footage comes to its reference.
 
 ## Events
 
@@ -272,6 +285,19 @@ written down before anything else happens, so a second worker asks for the resul
 again. Money goes back only when the provider cannot have charged.
 
 `services.speech` says a text aloud and writes down what is said, both with the time of every word.
+Without a key for a provider, English is written down on this machine. The model for that (Whisper
+base, Apache 2.0) is downloaded to `MODELS_DIR` when somebody first needs it, about 210 MB, and every
+file must have the checksum in `speech/whisper.ts`. It runs in its own process, one transcript at a time,
+and that process ends after a minute without work. It writes made-up English for other languages, so
+English has to be chosen, and other languages ask for a provider's key.
+
+`speech.estimate` tells the price of a transcript before it starts, and `speech.sample` plays a voice
+before anything is paid for.
+
+`services.stock` finds free pictures, clips, and sounds from Pexels, Pixabay, and Openverse. Only what
+may be changed and sold is shown. Title, author, and licence in `assets.attribution` come from the
+source and never from a browser. Show them wherever results are listed. One person gets so many
+searches a day with a key that everybody shares.
 
 `/api/v1` is the public address of the same routes. `/api/openapi.json` and the page at `/docs/api`
 are built from the schemas that check the requests. Words for them are in `reference/notes.ts`.

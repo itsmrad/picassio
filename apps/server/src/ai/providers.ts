@@ -43,6 +43,18 @@ export const PROVIDERS = {
     makes: ["voice", "transcript"],
     keyUrl: "https://dashboard.sarvam.ai",
   },
+  pexels: {
+    label: "Pexels",
+    envKey: "PEXELS_API_KEY",
+    makes: ["stock"],
+    keyUrl: "https://www.pexels.com/api/",
+  },
+  pixabay: {
+    label: "Pixabay",
+    envKey: "PIXABAY_API_KEY",
+    makes: ["stock"],
+    keyUrl: "https://pixabay.com/api/docs/",
+  },
 } as const;
 
 export type ProviderId = keyof typeof PROVIDERS;

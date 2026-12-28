@@ -951,3 +951,29 @@ test("a model of the person's own service is listed, and edits the project", asy
     service.close();
   }
 });
+
+test("an answer does not wait for the same person's exports", async () => {
+  const { jobs: queue } = server.services;
+  let end = () => {};
+  const ended = new Promise<void>((resolve) => {
+    end = resolve;
+  });
+  let busy = 0;
+  // As slow exports do, these take every place for work on this machine.
+  queue.handle("test.export", async () => {
+    busy++;
+    await ended;
+    return {};
+  });
+  for (let i = 0; i < 2; i++)
+    await queue.enqueue({ type: "test.export", ownerId: ana.userId, payload: {} });
+  await until(async () => busy === 2);
+  const { ask, answered } = await newChat();
+  claude.will(["Hello."]);
+  try {
+    await ask("Hi");
+    expect(await answered()).toMatchObject({ status: "done" });
+  } finally {
+    end();
+  }
+}, 30_000);

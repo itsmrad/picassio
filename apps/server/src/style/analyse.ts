@@ -216,6 +216,8 @@ function pace(shots: Shot[], cuts: Cut[], durationMs: number): Measures {
   const kinds = new Map<string, number>();
   for (const cut of cuts) kinds.set(cut.kind, (kinds.get(cut.kind) ?? 0) + 1 / cuts.length);
   const gradual = cuts.filter((c) => c.kind !== "cut");
+  // A hard cut is what everybody does. A fade was chosen, so a few of them already say a lot.
+  const chosen = clamp(0.3 + (cuts.length + 2 * gradual.length) / 25, 0, 0.85);
   return {
     "pace.shotMs": measure(typical, sure, where),
     "pace.longShotMs": measure(quantile(lengths, 0.9), sure * 0.9),
@@ -224,7 +226,7 @@ function pace(shots: Shot[], cuts: Cut[], durationMs: number): Measures {
     ...(cuts.length && {
       "cuts.mix": measure(
         Object.fromEntries([...kinds].map(([k, v]) => [k, round(v)])),
-        clamp(sure - 0.1),
+        chosen,
         (gradual.length ? gradual : cuts).map(({ atMs, kind }) => ({ atMs, note: kind })),
       ),
       "cuts.jump": measure(cuts.filter((c) => c.jump).length / cuts.length, sure * 0.8),
