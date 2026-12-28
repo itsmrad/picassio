@@ -45,7 +45,11 @@ function SignInForm({ again }: { again?: string }) {
   const [email, setEmail] = useState(again ?? "");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<{ field: "email" | "password"; text: string } | null>(null);
+  const [error, setError] = useState<{ field: "email" | "password"; text: string } | null>(() => {
+    // Signing in with Google comes back here when it was refused.
+    const code = new URLSearchParams(window.location.search).get("error");
+    return code === "account_not_linked" ? explain({ code, status: 401 }) : null;
+  });
 
   const setup = useQuery({ queryKey: ["setup"], queryFn: () => read(api.setup.$get()) });
 
@@ -117,6 +121,16 @@ function SignInForm({ again }: { again?: string }) {
           onChange={(event) => setPassword(event.target.value)}
         />
       </Field>
+      {!isNew && (
+        <a
+          href="/forgot-password"
+          // In a tab of its own, because leaving this page would lose the edits.
+          target={again && "_blank"}
+          className="justify-self-start text-text-2 underline underline-offset-3 max-md:py-3"
+        >
+          Forgot password?
+        </a>
+      )}
       <Button type="submit" look="primary" size="lg" busy={busy}>
         {isNew ? "Create account" : "Sign in"}
       </Button>
