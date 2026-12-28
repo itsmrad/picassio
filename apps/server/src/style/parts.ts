@@ -106,7 +106,7 @@ export interface PartReport {
   /** "changed" does not say whether it came closer. "left" was not changed, for the reason in `why`. */
   result: "closer" | "changed" | "same" | "left";
   why: string | null;
-  /** What was done, when it is not known to be closer. */
+  /** What was done, when the result alone does not tell. */
   done: string | null;
   /** Distance to the style by the project's settings, 0 to 1. Null when that does not tell. */
   before: number | null;

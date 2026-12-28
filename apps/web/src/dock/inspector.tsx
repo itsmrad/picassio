@@ -15,6 +15,7 @@ import { isAnimated } from "./clip-edits.ts";
 import { shared, useClipEdit, useTyping } from "./fields.tsx";
 import { FrameSections } from "./frame-sections.tsx";
 import { GraphicSections } from "./graphic-sections.tsx";
+import { LostGraphics } from "./lost-graphics.tsx";
 import { MissingLetters } from "./missing-letters.tsx";
 import { useDock } from "./open.ts";
 import { ProjectSettings } from "./project-settings.tsx";
@@ -88,6 +89,7 @@ export function Inspector() {
         </p>
       )}
       <MissingLetters doc={doc} clipIds={selection} className="px-4 pb-3" />
+      <LostGraphics doc={doc} clipIds={selection} className="px-4 pb-3" />
       <fieldset {...settings}>
         {texts && <TextSections clips={texts} />}
         {captions && <CaptionSections clips={captions} track={found[0]!.track} />}

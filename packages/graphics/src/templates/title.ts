@@ -14,32 +14,25 @@ const Content = z.strictObject({
 type Content = z.infer<typeof Content>;
 
 /** Kicker, title, and subtitle as one block, placed as a whole inside `room`. */
-function stack(
-  s: Stage,
-  c: Content,
-  room: Box,
-  align: "left" | "center",
-  max: number,
-  on?: string,
-) {
+function stack(s: Stage, c: Content, room: Box, align: "left" | "center", max: number) {
   const gap = 26 * s.u;
   const kicker = c.kicker
     ? layout(
         s,
         c.kicker,
         { ...room, h: 60 * s.u },
-        { role: "label", align, maxLines: 1, weight: 700, on },
+        { role: "label", align, maxLines: 1, weight: 700 },
       )
     : null;
   const subtitle = c.subtitle
-    ? layout(s, c.subtitle, { ...room, h: room.h * 0.28 }, { role: "body", align, maxLines: 3, on })
+    ? layout(s, c.subtitle, { ...room, h: room.h * 0.28 }, { role: "body", align, maxLines: 3 })
     : null;
   const used = (kicker ? kicker.box.h + gap : 0) + (subtitle ? subtitle.box.h + gap * 1.2 : 0);
   const title = layout(
     s,
     c.title,
     { ...room, h: room.h - used },
-    { role: "title", align, max, maxLines: s.pick(4, 6, 5), on },
+    { role: "title", align, max, maxLines: s.pick(4, 6, 5) },
   );
   return { kicker, title, subtitle, gap, height: title.box.h + used };
 }
