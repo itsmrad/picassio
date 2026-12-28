@@ -1,4 +1,4 @@
-import { expect, test } from "./setup.ts";
+import { expect, media, test } from "./setup.ts";
 
 test("things are made for a price shown before, survive a reload, and go on the timeline", async ({
   page,
@@ -63,4 +63,44 @@ test("things are made for a price shown before, survive a reload, and go on the 
   await expect(prompt).toHaveValue("The cup turns");
   await expect(page.getByRole("button", { name: "Remove A blue cup" })).toBeVisible();
   expect(await clips()).toHaveLength(1);
+});
+
+test("a voice is heard before it is chosen", async ({ page, project: _ }) => {
+  // Voices need a key, so having one and the samples are made up here.
+  await page.route("**/api/generate/models*", async (route) => {
+    const response = await route.fetch();
+    const models = await response.json();
+    await route.fulfill({ json: models.map((m: object) => ({ ...m, available: true })) });
+  });
+  let broken = true;
+  await page.route("**/api/generate/voices/*/sample", (route) =>
+    broken
+      ? route.fulfill({ status: 502, json: { error: { code: "unavailable", message: "No" } } })
+      : route.fulfill({ path: media("sample.wav", "sine=330:d=5"), contentType: "audio/wav" }),
+  );
+  await page.reload();
+  await page.getByRole("tab", { name: "Generate" }).click();
+  await page.getByRole("radio", { name: "Voice" }).click();
+  const field = page.getByRole("button", { name: /^Voice:/ });
+  const before = await field.innerText();
+  await field.press("Enter");
+  const voices = page.getByRole("list", { name: "Voices" });
+  await expect(voices.getByRole("button", { pressed: true })).toBeFocused();
+
+  const [first, second] = [0, 1].map((i) => voices.getByRole("listitem").nth(i));
+  const listen = (row: typeof first) => row!.getByRole("button", { name: /^(Listen to|Stop)/ });
+  await listen(first).click();
+  await expect(page.getByText(/did not load\. Try again\.$/).first()).toBeVisible();
+  await expect(listen(first)).toHaveAccessibleName(/^Listen to/);
+  broken = false;
+  await listen(first).click();
+  await expect(listen(first)).toHaveAccessibleName(/^Stop/);
+  // Only one plays at a time.
+  await listen(second).click();
+  await expect(listen(second)).toHaveAccessibleName(/^Stop/);
+  await expect(listen(first)).toHaveAccessibleName(/^Listen to/);
+
+  await second!.getByRole("button", { pressed: false }).last().click();
+  await expect(voices).toBeHidden();
+  await expect(field).not.toHaveText(before);
 });

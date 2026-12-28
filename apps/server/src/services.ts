@@ -18,6 +18,7 @@ import { Projects } from "./projects/service.ts";
 import { Models } from "./smart/models.ts";
 import { SmartThread } from "./smart/thread.ts";
 import { Speech } from "./speech/service.ts";
+import { Stock } from "./stock/service.ts";
 import { openStorage, type Storage } from "./storage.ts";
 import { Runs } from "./studio/runs.ts";
 import { Studio } from "./studio/studio.ts";
@@ -45,6 +46,7 @@ export interface Services {
   ai: Ai;
   generate: Generate;
   speech: Speech;
+  stock: Stock;
   chats: Chats;
   runs: Runs;
   studio: Studio;
@@ -93,7 +95,18 @@ export async function createServices(
     spending,
     storage,
   });
-  const speech = new Speech({ ai, assets, database, ffmpeg, generate, jobs, spending, storage });
+  const speech = new Speech({
+    ai,
+    assets,
+    config,
+    database,
+    ffmpeg,
+    generate,
+    jobs,
+    spending,
+    storage,
+  });
+  const stock = new Stock({ ai, assets, config, jobs });
   const runs = new Runs({ database, events, jobs, spending, log });
   const styles = new Styles({ config, database, events, jobs, assets, storage, ffmpeg, ai, log });
   const styleUse = new StyleUse({
@@ -122,6 +135,7 @@ export async function createServices(
     ai,
     generate,
     speech,
+    stock,
     runs,
     studio,
     styles,
