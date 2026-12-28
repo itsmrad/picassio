@@ -91,5 +91,7 @@ test("every timeline action has its own name and keys", () => {
   const all = Object.values(timelineActions(open())).flat();
   const twice = (list: string[]) => list.filter((one, i) => list.indexOf(one) !== i);
   expect(twice(all.map((a) => a.label))).toEqual([]);
-  expect(twice(all.flatMap((a) => a.keys ?? []))).toEqual([]);
+  // T trims the clip that has the focus. The first one runs when none has.
+  expect(twice(all.flatMap((a) => a.keys ?? []))).toEqual(["t"]);
+  expect(all.find((a) => a.keys?.includes("t"))?.label).toBe("Add text at playhead");
 });

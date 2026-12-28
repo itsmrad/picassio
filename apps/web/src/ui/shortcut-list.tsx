@@ -20,7 +20,8 @@ export function Shortcuts() {
   const groups = Map.groupBy(actions, (action) => action.group);
   return (
     <Dialog open={open} onClose={() => setOpen(false)} title="Keyboard shortcuts" width={720}>
-      <div className="gap-8 sm:columns-2">
+      {/* biome-ignore lint/a11y/noNoninteractiveTabindex: so that the arrow keys can scroll the list */}
+      <div tabIndex={0} className="gap-8 sm:columns-2">
         {[...groups].map(([group, rows]) => (
           <section key={group} className="mb-5 break-inside-avoid">
             <h3 className="mb-1 font-semibold text-sm text-text-2">{group}</h3>

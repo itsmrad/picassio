@@ -157,6 +157,26 @@ test("leaves full screen, and gives the focus back to a popover's button", async
   await expect(history).toBeFocused();
 });
 
+test("keeps the focus when it opens just as a popover closes", async ({ page, project }) => {
+  expect(project.id).toBeTruthy();
+  await ready(page);
+  await page.getByRole("button", { name: "History" }).click();
+  await page.getByRole("tab", { name: "Versions" }).focus();
+  // At once, as on a busy computer: the popover is gone, but gives the focus back only after this.
+  await page.evaluate(async () => {
+    const press = (key: string, more = {}) =>
+      (document.activeElement ?? document.body).dispatchEvent(
+        new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...more }),
+      );
+    press("Escape");
+    await Promise.resolve();
+    press("k", /Mac/.test(navigator.platform) ? { metaKey: true } : { ctrlKey: true });
+  });
+  await expect(field(page)).toBeVisible();
+  await page.waitForTimeout(300);
+  await expect(field(page)).toBeFocused();
+});
+
 test("uploads media whichever panel shows", async ({ page, project }) => {
   expect(project.id).toBeTruthy();
   await ready(page);

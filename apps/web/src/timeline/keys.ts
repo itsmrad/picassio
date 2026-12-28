@@ -3,6 +3,8 @@ import type { Editor } from "../editor/store.ts";
 import * as act from "./commands.ts";
 import { rowsOf, spoken } from "./view.ts";
 
+// While a clip has focus --------------------------------------------------------------------------
+
 type Mode = "move" | "start" | "end" | null;
 let mode: Mode = null;
 
@@ -39,6 +41,14 @@ export function gridKey(
     handled();
   };
 
+  // A Mac has no key for this, and elsewhere the browser would open it away from the clip.
+  if (e.key === "F10" && e.shiftKey) {
+    const { left, bottom } = (e.target as HTMLElement).getBoundingClientRect();
+    const at = { clientX: Math.max(0, left) + 8, clientY: bottom - 4 };
+    const press = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, ...at });
+    e.target!.dispatchEvent(press);
+    return handled();
+  }
   if (e.key === "g") return enter("move");
   if (e.key === "t") return enter("end");
   if (mode && e.key === "Enter") return enter(null);
@@ -56,6 +66,8 @@ export function gridKey(
   if (mode === "move") {
     if (sideways) act.nudge(editor, (frames * 1000) / doc.canvas.fps);
     else act.changeTrack(editor, vertical as 1 | -1);
+    const now = findClip(editor.getState().doc, clipId)!;
+    announce(`${now.track.name}, starts at ${spoken(now.clip.startMs, doc.canvas.fps)}`);
     requestAnimationFrame(() => focus(clipId));
     return;
   }
@@ -79,11 +91,18 @@ export function gridKey(
   }
 }
 
+/** The clip that had the focus when its menu opened. A press of a pointer takes the focus away first. */
+let menuOf: string | undefined;
+export const menuOpens = () => {
+  menuOf = (document.activeElement as HTMLElement | null)?.dataset.clip;
+};
+
 /** When the focused clip is deleted, by anyone, focus goes to the clip that follows, or to the grid. */
 export function keepFocus(editor: Editor, grid: HTMLElement, focus: (clipId: string) => void) {
   return editor.subscribe((now, before) => {
     const { activeElement } = document;
-    const clipId = activeElement instanceof HTMLElement && activeElement.dataset.clip;
+    if (!(activeElement instanceof HTMLElement)) return;
+    const clipId = activeElement.closest("[role=menu]") ? menuOf : activeElement.dataset.clip;
     if (!clipId || now.doc === before.doc || findClip(now.doc, clipId)) return;
     const gone = findClip(before.doc, clipId);
     if (!gone) return;

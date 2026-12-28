@@ -65,6 +65,7 @@ const show = (part: Partial<Shown>) => useShown.setState(part);
 /** Uploads and live changes work for as long as the project is open, whichever tab shows. */
 export function useLibrary(projectId: string) {
   const queries = useQueryClient();
+  const editor = useEditorStore();
   const { data, error } = useAssets(projectId);
   const resumed = useRef(false);
   const add = useAddToTimeline();
@@ -90,6 +91,7 @@ export function useLibrary(projectId: string) {
     data,
     error,
   );
+  const before = useRef<Asset[]>([]);
   const used = useEditor((s) => Object.keys(s.doc.assets).join());
   const saved = useEditor((s) => s.status === "saved");
   const listed = useRef(used);
@@ -119,6 +121,16 @@ export function useLibrary(projectId: string) {
     resumed.current = true;
     void resumeUploads(data.filter((a) => a.status === "uploading"));
   }, [data]);
+
+  useEffect(() => {
+    const arrived = data?.filter((a) => {
+      const was = before.current.find((b) => b.id === a.id)?.status;
+      return a.status === "ready" && was && was !== "ready";
+    });
+    before.current = data ?? [];
+    if (arrived?.length)
+      editor.getState().tell(arrived.map((a) => `${a.name} is ready.`).join(" "));
+  }, [data, editor]);
 
   // Files dropped or pasted anywhere that no other panel wants.
   useEffect(() => {
@@ -209,6 +221,7 @@ function YourMedia({ onUpload }: { onUpload(): void }) {
   const projectId = useEditor((s) => s.projectId);
   const doc = useEditor((s) => s.doc);
   const { scope, kind, search } = useShown();
+  const uploadButton = useRef<HTMLButtonElement>(null);
   const { data: assets, error, refetch } = useAssets(scope === "all" ? null : projectId);
   const used = useMemo(() => uses(doc), [doc]);
 
@@ -228,7 +241,7 @@ function YourMedia({ onUpload }: { onUpload(): void }) {
             value={search}
             onChange={(e) => show({ search: e.target.value })}
           />
-          <Button onClick={onUpload}>
+          <Button ref={uploadButton} onClick={onUpload}>
             <UploadIcon /> Upload
           </Button>
         </div>
@@ -277,7 +290,17 @@ function YourMedia({ onUpload }: { onUpload(): void }) {
             className="h-full"
             title="Nothing here yet"
             hint="Drop videos, pictures or sound here, or paste them."
-            action={<Button onClick={onUpload}>Upload files</Button>}
+            action={
+              <Button
+                onClick={() => {
+                  // This button goes away when the first file arrives.
+                  uploadButton.current?.focus();
+                  onUpload();
+                }}
+              >
+                Upload files
+              </Button>
+            }
           />
         )}
       </div>

@@ -1,4 +1,4 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "./base.ts";
 import { addTitle, newProject, renameTo, savedTitles, signUp, titles } from "./helpers.ts";
 
 const widthOf = (page: Page, panel: string) =>

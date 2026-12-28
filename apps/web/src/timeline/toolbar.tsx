@@ -67,7 +67,11 @@ export function Toolbar() {
       <IconButton {...asButton(actions.split)}>
         <SquareSplitHorizontal />
       </IconButton>
-      <IconButton {...asButton(actions.remove)} disabled={!some}>
+      <IconButton
+        {...asButton(actions.remove)}
+        aria-disabled={!some}
+        className="aria-disabled:opacity-45"
+      >
         <Trash2 />
       </IconButton>
       <IconButton {...asButton(actions.marker)}>

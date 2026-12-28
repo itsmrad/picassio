@@ -28,9 +28,12 @@ function openers() {
   // An item in a menu, or a field in a popover, is gone by then, but its button is not.
   const menu = now?.closest("[role=menu]");
   const popover = now?.closest("[role=dialog]");
+  const button = menu ? document.getElementById(menu.getAttribute("aria-labelledby") ?? "") : now;
   return [
-    menu ? document.getElementById(menu.getAttribute("aria-labelledby") ?? "") : now,
+    button,
     popover && document.querySelector<HTMLElement>(`[aria-controls="${CSS.escape(popover.id)}"]`),
+    // What the dialog deleted may have held the button.
+    button?.closest<HTMLElement>("[data-region]"),
   ];
 }
 

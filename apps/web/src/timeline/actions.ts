@@ -32,6 +32,7 @@ const action = (label: string, run: () => void, more: More = {}): Action => ({
 });
 
 const NOTHING = "Select a clip first.";
+const NO_CLIP = "Go to a clip first, with Tab and the arrow keys.";
 
 /** Why the selected clips cannot be changed. Some of them being locked is no reason. */
 function cannotChange(editor: Editor): string | null {
@@ -66,6 +67,8 @@ export function timelineActions(editor: Editor) {
       short,
       blocked: () => change() || blocked(),
     });
+  const onClip = (label: string, key: string) =>
+    action(label, () => editor.getState().say(NO_CLIP), { keys: [key], blocked: () => NO_CLIP });
   const oneClip = () => {
     const clips = act.chosen(editor);
     return clips.length === 1 ? clips[0]!.clip : null;
@@ -165,6 +168,13 @@ export function timelineActions(editor: Editor) {
     zoomIn: action("Zoom in", () => zoom(ZOOM_STEP), { keys: ["="] }),
     zoomOut: action("Zoom out", () => zoom(1 / ZOOM_STEP), { keys: ["-"] }),
     fit: action("Zoom to fit", () => zoomToFit(doc()), { keys: ["shift+z"] }),
+    // `gridKey` does the work of these three. They come after `text`, so that T adds text when no
+    // clip has the focus.
+    onClip: [
+      onClip("Move the clip you are on", "g"),
+      onClip("Trim the clip you are on", "t"),
+      onClip("Open the menu of the clip you are on", "shift+f10"),
+    ],
     moves: [
       move(
         "Earlier",

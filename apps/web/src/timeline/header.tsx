@@ -3,6 +3,7 @@ import { Eye, EyeOff, Lock, LockOpen, Volume2, VolumeX } from "lucide-react";
 import { memo } from "react";
 import { useEditorStore } from "../editor/store.ts";
 import { options, useOptions } from "../preview/options.ts";
+import { cx } from "../ui/cx.ts";
 import { Field } from "../ui/field.tsx";
 import { IconButton } from "../ui/icon-button.tsx";
 import { Input } from "../ui/input.tsx";
@@ -27,7 +28,12 @@ export const TrackHeader = memo(function TrackHeader({ track }: { track: Track }
     if (!action) return null;
     const Icon = on ? OnIcon : OffIcon;
     return (
-      <IconButton size="sm" {...asButton(action)} className={on ? "text-text-3!" : "text-text-1!"}>
+      <IconButton
+        size="sm"
+        {...asButton(action)}
+        // The row is lower than a fingertip, and the name needs the room.
+        className={cx("max-md:size-6!", on ? "text-text-3!" : "text-text-1!")}
+      >
         <Icon />
       </IconButton>
     );
