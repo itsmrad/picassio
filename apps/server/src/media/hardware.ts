@@ -27,10 +27,17 @@ const CHIPS = {
 };
 export type Chip = keyof typeof CHIPS;
 
+/** Those that made whole exports on a real chip. */
+const PROVEN: Chip[] = ["h264_videotoolbox"];
+
 /** The first encoder that can really encode a frame here, or null. Being listed proves nothing. */
-export async function findChip(ffmpeg: Ffmpeg): Promise<Chip | null> {
+export async function findChip(
+  ffmpeg: Pick<Ffmpeg, "run">,
+  allowed: "proven" | "all" | "off",
+): Promise<Chip | null> {
+  if (allowed === "off") return null;
   const frame = ["-f", "lavfi", "-i", "color=gray:s=1280x720:r=30", "-frames:v", "1"];
-  for (const chip of Object.keys(CHIPS) as Chip[]) {
+  for (const chip of allowed === "all" ? (Object.keys(CHIPS) as Chip[]) : PROVEN) {
     const works = await ffmpeg
       .run([...frame, ...chipEncoder(chip, "standard", 30), "-f", "null", "-"], {
         timeoutMs: 10_000,

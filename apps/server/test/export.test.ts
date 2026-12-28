@@ -244,7 +244,7 @@ async function exportedWith(chip: Chip | null) {
 }
 
 test("the graphics chip makes the same frames, sound, and colours", async (context) => {
-  const chip = await findChip(server.services.ffmpeg);
+  const chip = await findChip(server.services.ffmpeg, "proven");
   if (!chip) return context.skip("This machine has no video encoder.");
   const { path, info, software } = await exportedWith(chip);
   expect(software).toBe(false);
@@ -260,6 +260,18 @@ test("software takes over when the graphics chip fails", async () => {
   expect(software).toBe(true);
   expect(await frameNumbers(path)).toEqual(cutFrames);
 }, 60_000);
+
+test("a kind of graphics chip that nobody has tested is used only when asked for", async () => {
+  // A machine where everything but Apple's encoder works.
+  const run = async (args: string[]) => {
+    if (args.includes("h264_videotoolbox")) throw new Error("No such encoder");
+    return { stdout: Buffer.alloc(0), log: "" };
+  };
+  expect(server.services.config.HARDWARE_ENCODING).toBe("proven");
+  expect(await findChip({ run }, "proven")).toBe(null);
+  expect(await findChip({ run }, "all")).toBe("h264_nvenc");
+  expect(await findChip({ run }, "off")).toBe(null);
+});
 
 test("the graphics chip is used only where it is faster", () => {
   const worth = (format: "mp4" | "webm", quality: "standard" | "high", height: number) =>

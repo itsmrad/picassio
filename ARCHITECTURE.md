@@ -209,7 +209,8 @@ how close edited footage comes to its reference.
 
 `media/hardware.ts` looks at start for a video encoder in the graphics chip, by encoding one frame. MP4
 exports above 1080p, or of high quality, use it, because there the software encoder is slower than the
-drawing. If it fails, software makes the video from the start. `HARDWARE_ENCODING=false` turns it off.
+drawing. If it fails, software makes the video from the start. `HARDWARE_ENCODING=off` turns it off.
+Only encoders that have made exports on a real chip are tried. `HARDWARE_ENCODING=all` tries the others too.
 
 ## Events
 

@@ -72,8 +72,8 @@ const Env = z.object({
   GOOGLE_CLIENT_SECRET: z.string().optional(),
   FFMPEG_PATH: z.string().default(installed("ffmpeg")),
   FFPROBE_PATH: z.string().default(installed("ffprobe")),
-  /** Lets the graphics chip encode large and high-quality MP4 exports, where it is faster. */
-  HARDWARE_ENCODING: z.stringbool().default(true),
+  /** Which graphics chips may encode large and high-quality MP4 exports. `all` adds the untested ones. */
+  HARDWARE_ENCODING: z.enum(["proven", "all", "off"]).default("proven"),
   /** Fetches videos from pasted links. Use its Python build, not the larger ready-made programs. */
   YTDLP_PATH: z.string().default("yt-dlp"),
   /** Cookies of a signed-in account, for when YouTube or Instagram refuse this server. */

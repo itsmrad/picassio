@@ -8,7 +8,7 @@ import { ingest, ingestStopped } from "./ingest.ts";
 /** Registers the jobs that work on media files. */
 export function registerMediaJobs(services: Services) {
   const { jobs, config, log, ffmpeg } = services;
-  const chip = config.HARDWARE_ENCODING ? findChip(ffmpeg) : Promise.resolve(null);
+  const chip = findChip(ffmpeg, config.HARDWARE_ENCODING);
   chip.then((encoder) => log.info({ encoder }, "hardware video encoder"));
   jobs.handle("asset.ingest", (context) => ingest(services, context), {
     // A long film takes many minutes, and other people's files wait in the same queue.
