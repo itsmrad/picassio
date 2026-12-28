@@ -275,10 +275,14 @@ function ToWriteDown({ said }: { said: ReturnType<typeof useTranscripts> }) {
   const [problem] = problems;
   const refused = problems.size === 1 ? problem : undefined;
   const start = async () => {
-    try {
-      for (const { assetId } of priced) await said.transcribe(assetId, spoken);
-    } catch (error) {
-      editor.getState().say((error as Error).message, "error");
+    for (const { assetId } of priced) {
+      try {
+        await said.transcribe(assetId, spoken);
+      } catch (error) {
+        editor.getState().say((error as Error).message, "error");
+        // Somebody else may be writing down this file, and not the next one.
+        if ((error as { code?: string }).code !== "already_running") return;
+      }
     }
   };
   return (
