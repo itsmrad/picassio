@@ -16,6 +16,7 @@ import { forgetSnapshots } from "../src/media/export.ts";
 import { ExportSettings, expectedBytes, planExport } from "../src/media/export-settings.ts";
 import { FfmpegError } from "../src/media/ffmpeg.ts";
 import { registerMediaJobs, sweep } from "../src/media/index.ts";
+import { FrameRenderer } from "../src/media/pictures.ts";
 import { mostThreads, renderThreads, threadsWhenFree } from "../src/media/render-pool.ts";
 import { testServer, until } from "./helpers.ts";
 
@@ -190,6 +191,33 @@ test("every cut lands on its frame, and sound stays with the picture", async () 
   expect(await frameNumbers(path)).toEqual(cutFrames);
   inSync(await beepsOff(path, cutBeeps), 10);
 }, 60_000);
+
+test("two buffers take turns, and a frame stays whole while the next is read", async () => {
+  const { assets, config, ffmpeg, projects } = server.services;
+  const clip = { type: "video", assetId: film, startMs: 0, durationMs: 2000 } as const;
+  const id = await project([{ role: "main", clips: [clip] }]);
+  const { doc } = await projects.get(id, ana.userId);
+  const { original } = (await assets.get(film, ana.userId)).files;
+  const path = join(config.DATA_DIR, "files", original!);
+  const files = { [film]: { path, info: await ffmpeg.probe(path) } };
+  const size = { width: 480, height: 270 };
+  const { signal } = new AbortController();
+  const renderer = new FrameRenderer({ ffmpeg, doc, files, size, fps: 30, signal });
+  const numberOn = (frame: Buffer) =>
+    count(0, BITS).reduce((sum, bit) => {
+      const [x, y] = [(bit + 0.5) * (size.width / BITS), size.height / 2];
+      return sum + (frame[(y * size.width + x) * 4]! > 128 ? 2 ** bit : 0);
+    }, 0);
+  const frames: Buffer[] = [];
+  const numbers: number[][] = [];
+  for (const i of count(0, 30)) {
+    frames.push(await renderer.render((i * 1000) / 30));
+    numbers.push(frames.slice(-2).map(numberOn));
+  }
+  await renderer.close();
+  expect(numbers).toEqual([[0], ...count(1, 29).map((n) => [n - 1, n])]);
+  expect(new Set(frames.map((frame) => frame.buffer)).size).toBe(2);
+});
 
 test("drawn frames are the same frames, at another size, rate, and format", async () => {
   // A text on top means that nothing can be copied as it is.

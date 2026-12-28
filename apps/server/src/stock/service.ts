@@ -180,6 +180,8 @@ export class Stock {
     progress(0.1, "Downloading");
     const path = assets.uploadPath(assetId);
     await mkdir(dirname(path), { recursive: true });
+    // An earlier try may have stored this very file, and writing would change the stored one too.
+    await rm(path, { force: true });
     try {
       const mime = await this.download(url, path, signal);
       const matches = ACCEPTED_TYPES.includes(mime) && mime.startsWith(asset.kind);

@@ -377,6 +377,7 @@ export class Chats {
       return row;
     };
     if (!accept) return decide("dismissed");
+    await this.needFiles(proposal, ownerId);
     const { projects } = this.services;
     try {
       await projects.saveVersion(chat.projectId, ownerId, "Before accepted edits", true);
@@ -402,6 +403,16 @@ export class Chats {
       );
     }
     return this.message(chatId, messageId, ownerId);
+  }
+
+  /** A file made for a proposal is in no project yet, so it can be tidied away before the yes. */
+  private async needFiles({ ops }: ChatProposal, ownerId: string) {
+    const ids = ops.flatMap((op) => (op.type === "asset.add" ? [op.asset.id] : []));
+    const files = await this.services.assets.getMany(ids, ownerId);
+    const there = new Set(files.filter((file) => !file.deletedAt).map((file) => file.id));
+    if (ids.every((id) => there.has(id))) return;
+    const text = "A file that this needs is no longer there. Ask for it again.";
+    throw new AppError(409, "outdated", text);
   }
 
   async save(chat: Chat, messageId: string, change: Partial<ChatMessage>, announce = true) {
