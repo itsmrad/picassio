@@ -56,6 +56,8 @@ export const test = base.extend<{ project: Project }>({
         await post(`/api/projects/${id}/commits`, { ops, label: "Edit", clientId: "other-window" });
       },
     });
+    // An answer that is still on its way when a test ends must not fail it.
+    await page.unrouteAll({ behavior: "ignoreErrors" });
   },
 });
 export { expect } from "@playwright/test";
