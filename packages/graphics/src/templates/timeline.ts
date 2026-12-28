@@ -72,7 +72,7 @@ function journey(s: Stage, c: Content) {
   const y = road!.y + road!.h * 0.35;
   const spacing = s.w * s.pick(0.42, 0.62, 0.55);
   const home = wide ? safe.x + 60 * u : s.w / 2;
-  const along = (x: number) => (s.rtl ? s.w - x : x);
+  const along = (x: number) => s.along({ x, y: 0, w: 0, h: 0 }).x;
   const at = (i: number) => home + (i - camera) * spacing;
 
   // Small marks rush past, which is what makes the trip feel like distance.
