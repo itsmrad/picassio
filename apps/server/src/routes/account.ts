@@ -12,12 +12,18 @@ export const accountRoutes = ({ accounts, auth }: Services) =>
     .get("/", async (c) => c.json(await accounts.summary(c.get("asker"))))
     .post(
       "/delete",
-      valid("json", z.object({ password: z.string().max(128).default("") })),
+      valid(
+        "json",
+        z.object({
+          password: z.string().max(128).default(""),
+          email: z.string().max(320).default(""),
+        }),
+      ),
       async (c) => {
-        const { password } = c.req.valid("json");
+        const { password, email } = c.req.valid("json");
         const isPassword = () =>
           auth.api.verifyPassword({ body: { password }, headers: c.req.raw.headers });
-        await accounts.close(c.get("asker"), isPassword).catch((error) => {
+        await accounts.close(c.get("asker"), email, isPassword).catch((error) => {
           if (!isAPIError(error) || error.statusCode >= 500) throw error;
           if (error.statusCode !== 429)
             throw new AppError(403, "wrong_password", "This is not your password.");

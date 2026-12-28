@@ -322,10 +322,11 @@ are built from the schemas that check the requests. Words for them are in `refer
 
 ## Deleting an account
 
-`access/accounts.ts`. The person is out at once: one transaction deletes sessions, passwords, API keys,
-saved provider keys, webhooks, and public links, and takes the name and address off the `user` row. That
-row stays, with `deleted_at`, until nothing else is left. Every 15 seconds the web server goes on with
-such rows, so a crash or a storage that is away only delays it:
+`access/accounts.ts`. People prove it with their password. Those without one need a sign-in from the last
+10 minutes, and type their email address. The person is out at once: one transaction deletes sessions,
+passwords, API keys, saved provider keys, webhooks, and public links, and takes the name and address off
+the `user` row. That row stays, with `deleted_at`, until nothing else is left. Every 15 seconds the web
+server goes on with such rows, so a crash or a storage that is away only delays it:
 
 1. Runs and jobs are cancelled, for the first time as soon as the person is out. From then on
    `spending` refuses every call for them. Nothing is deleted while a job runs or is about to,

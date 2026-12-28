@@ -58,6 +58,7 @@ export function DeleteAccount({ email }: { email: string | undefined }) {
 function Form({ onClose }: { onClose(): void }) {
   const account = useQuery({ queryKey: ["account"], queryFn: getAccount, gcTime: 0 });
   const [password, setPassword] = useState("");
+  const [email, setEmail] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
 
@@ -65,10 +66,12 @@ function Form({ onClose }: { onClose(): void }) {
     event.preventDefault();
     if (account.data?.proof === "password" && !password)
       return setError(new ApiError(0, "wrong_password", "Enter your password."));
+    if (account.data?.proof === "email" && !email.trim())
+      return setError(new ApiError(0, "wrong_email", "Enter your email address."));
     setBusy(true);
     setError(null);
     try {
-      await read(api.account.delete.$post({ json: { password } }));
+      await read(api.account.delete.$post({ json: { password, email } }));
     } catch (problem) {
       setError(problem as ApiError);
       setBusy(false);
@@ -87,7 +90,7 @@ function Form({ onClose }: { onClose(): void }) {
   return (
     <Loaded query={account} what="account">
       {(data) => {
-        const wrong = error?.code === "wrong_password";
+        const wrong = error?.code === "wrong_password" || error?.code === "wrong_email";
         return (
           <form onSubmit={submit} noValidate className="grid gap-4">
             <ul aria-label="What is deleted" className="list-disc pl-5">
@@ -108,6 +111,22 @@ function Form({ onClose }: { onClose(): void }) {
                   autoFocus
                   value={password}
                   onChange={(event) => setPassword(event.target.value)}
+                />
+              </Field>
+            )}
+            {data.proof === "email" && (
+              <Field
+                label="Your email address"
+                hint="Type it to confirm."
+                error={wrong ? error.message : null}
+              >
+                <Input
+                  size="lg"
+                  type="email"
+                  autoComplete="off"
+                  autoFocus
+                  value={email}
+                  onChange={(event) => setEmail(event.target.value)}
                 />
               </Field>
             )}

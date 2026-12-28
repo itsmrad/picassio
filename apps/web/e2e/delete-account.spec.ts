@@ -36,3 +36,39 @@ test("a person deletes their account, after reading what goes and giving the pas
   await signUp(page, email);
   await expect(page.getByText("Untitled project")).toBeHidden();
 });
+
+// No test can sign in with Google, so the server's two answers are stand-ins here. The server's own
+// check is in delete-account.test.ts.
+test("a person without a password types their email address", async ({ page }, info) => {
+  const email = await signUp(page);
+  await page.route("**/api/account", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ json: { ...(await response.json()), proof: "email" } });
+  });
+  const sent: string[] = [];
+  await page.route("**/api/account/delete", (route) => {
+    const typed = route.request().postDataJSON().email;
+    sent.push(typed);
+    if (typed === email) return route.fulfill({ json: { ok: true } });
+    const error = { code: "wrong_email", message: "This is not your email address." };
+    return route.fulfill({ status: 403, json: { error } });
+  });
+  await page.goto("/settings/account");
+  await page.getByRole("button", { name: "Delete account" }).click();
+  const dialog = page.getByRole("dialog", { name: "Delete your account?" });
+  const field = dialog.getByLabel("Your email address");
+  await expect(field).toHaveValue("");
+  await page.screenshot({ path: info.outputPath("dialog.png") });
+  await dialog.getByRole("button", { name: "Delete everything" }).click();
+  await expect(dialog.getByText("Enter your email address.")).toBeVisible();
+  expect(sent).toEqual([]);
+  await field.fill("somebody@example.com");
+  await page.keyboard.press("Enter");
+  await expect(dialog.getByText("This is not your email address.")).toBeVisible();
+  await page.setViewportSize({ width: 360, height: 640 });
+  await page.screenshot({ path: info.outputPath("phone.png") });
+  await field.fill(email);
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Your account is deleted.", { exact: true })).toBeVisible();
+  expect(sent).toEqual(["somebody@example.com", email]);
+});

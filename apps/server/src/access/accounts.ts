@@ -68,7 +68,7 @@ export class Accounts {
     return {
       ...{ projects: projectCount, files, exports: exported, styles: styleCount },
       ...{ links, apiKeys: keys, webhooks: hooks, providerKeys: services },
-      proof: hasPassword ? "password" : (await this.isFresh(asker)) ? "none" : "sign-in",
+      proof: hasPassword ? "password" : (await this.isFresh(asker)) ? "email" : "sign-in",
     } as const;
   }
 
@@ -77,6 +77,14 @@ export class Accounts {
       account,
       and(eq(account.userId, userId), isNotNull(account.password)),
     ));
+  }
+
+  private async isEmail(userId: string, typed: string) {
+    const [person] = await this.db
+      .select({ email: user.email })
+      .from(user)
+      .where(eq(user.id, userId));
+    return person?.email.toLowerCase() === typed.trim().toLowerCase();
   }
 
   private async isFresh(asker: Asker) {
@@ -88,12 +96,14 @@ export class Accounts {
     ));
   }
 
-  /** `isPassword` throws unless it is theirs. */
-  async close(asker: Asker, isPassword: () => Promise<unknown>) {
+  /** `isPassword` throws unless it is theirs. People without one type their email address instead. */
+  async close(asker: Asker, typedEmail: string, isPassword: () => Promise<unknown>) {
     const { userId } = asker;
     if (await this.hasPassword(userId)) await isPassword();
     else if (!(await this.isFresh(asker)))
       throw new AppError(403, "sign_in_again", "Sign in again, then delete your account.");
+    else if (!(await this.isEmail(userId, typedEmail)))
+      throw new AppError(403, "wrong_email", "This is not your email address.");
     await this.db.transaction(async (tx) => {
       await lockAsker(tx, asker);
       // Without the address, they can use it for a new account at once.

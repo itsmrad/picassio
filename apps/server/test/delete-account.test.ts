@@ -394,7 +394,7 @@ test("work stops at once, also while the files of another account are being dele
   erase.mockRestore();
 });
 
-test("only the person can do it, with the password or a fresh sign-in", async () => {
+test("only the person can do it, with the password, or a fresh sign-in and the email address", async () => {
   const kim = await server.signUp("kim");
   const { key } = (await kim("POST", "/api/api-keys", { name: "k", scopes: ["read", "edit"] }))
     .body;
@@ -425,15 +425,23 @@ test("only the person can do it, with the password or a fresh sign-in", async ()
   expect(await proof()).toBe("sign-in");
   expect((await remove(kim, "")).body.error.code).toBe("sign_in_again");
   await db().update(schema.session).set({ createdAt: new Date() }).where(session);
-  expect(await proof()).toBe("none");
+  expect(await proof()).toBe("email");
+  const typed = (email?: string) => kim("POST", "/api/account/delete", { email });
+  const email = await emailOf(kim);
+  for (const wrong of [undefined, "", " ", `x${email}`]) {
+    const { status, body } = await typed(wrong);
+    expect([status, body.error.code]).toEqual([403, "wrong_email"]);
+  }
 
   await db().update(schema.account).set(credential!).where(mine);
+  // The address is no secret, so it does not replace a password.
+  expect((await typed(email)).body.error.code).toBe("wrong_password");
   for (let i = 0; i < 8; i++) await remove(kim, "a guess");
   const last = await remove(kim);
   expect([last.status, Number(last.headers.get("retry-after")) > 0]).toEqual([429, true]);
   expect(await db().$count(schema.user, eq(schema.user.id, kim.userId))).toBe(1);
 
   await db().update(schema.account).set({ password: null, providerId: "google" }).where(mine);
-  expect((await remove(kim, "")).status).toBe(200);
+  expect((await typed(` ${email.toUpperCase()} `)).status).toBe(200);
   await until(() => isGone(kim));
 });
