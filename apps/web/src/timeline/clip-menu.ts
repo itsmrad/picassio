@@ -21,11 +21,19 @@ const TRANSITION_NAMES: Record<TransitionType, string> = {
 };
 const LENGTHS = [250, 500, 1000, 2000];
 
-/** What a right-click offers for the selected clips, or for empty space when nothing is selected. */
-export function clipMenu(editor: Editor): MenuEntry[] {
+/**
+ * What a right-click offers for the selected clips, or for an empty place on a track when nothing
+ * is selected.
+ */
+export function clipMenu(editor: Editor, trackId?: string): MenuEntry[] {
   const { doc, selection } = editor.getState();
   const found = selection[0] ? findClip(doc, selection[0]) : null;
+  const gap: MenuEntry[] =
+    trackId && act.inGap(doc, trackId)
+      ? [{ label: "Close this gap", onSelect: () => act.closeGap(editor, trackId) }, "separator"]
+      : [];
   const empty: MenuEntry[] = [
+    ...gap,
     {
       label: "Paste",
       shortcut: "mod+v",
@@ -73,6 +81,11 @@ export function clipMenu(editor: Editor): MenuEntry[] {
       disabled: !act.hasCopied(),
     },
     { label: "Duplicate", shortcut: "mod+d", onSelect: () => act.duplicate(editor) },
+    {
+      label: "Select everything from here on",
+      shortcut: "shift+a",
+      onSelect: () => act.selectOnwards(editor),
+    },
     "separator",
     {
       label: "Move",
@@ -125,6 +138,7 @@ export function clipMenu(editor: Editor): MenuEntry[] {
     {
       label: main && act.closesGaps() ? "Delete and leave gap" : "Delete and close gap",
       shortcut: "shift+delete",
+      danger: true,
       onSelect: () => act.remove(editor, true),
     },
   );

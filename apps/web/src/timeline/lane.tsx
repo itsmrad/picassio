@@ -137,7 +137,7 @@ function Cut({ clip, left }: { clip: Clip; left: number }) {
         tabIndex={-1}
         aria-label={active ? "Change transition" : "Add transition"}
         title={active ? "Change transition" : "Add transition"}
-        className={`-ml-2.5 absolute top-1/2 left-0 z-[5] grid size-5 place-items-center rounded-control border border-black/60 text-on-mark data-[state=open]:opacity-100 ${active ? "bg-mark-fill" : "bg-primary opacity-0 hover:opacity-100 focus-visible:opacity-100"}`}
+        className={`-ml-2.5 absolute top-1/2 left-0 z-[5] grid size-5 place-items-center rounded-control border border-bg-1 text-on-mark data-[state=open]:opacity-100 ${active ? "bg-mark-fill" : "bg-primary opacity-0 hover:opacity-100 focus-visible:opacity-100"}`}
         style={{ transform: `translate(${left}px, -50%)` }}
       >
         <svg viewBox="0 0 16 16" className="size-3.5 fill-current" aria-hidden>

@@ -9,8 +9,10 @@ import {
 } from "@picassio/core";
 import { expect, test } from "vitest";
 import {
+  closeGapAt,
   copyClips,
   detachAudio,
+  gapAt,
   insertClips,
   moveClips,
   placeAsset,
@@ -285,6 +287,43 @@ test("snapping catches at 8 pixels, lets go at 12, and prefers clips to seconds"
   expect(snap([4960], at, true).lineMs).toBe(5000);
   expect(snap([4050], at, true).lineMs).toBe(4000);
   expect(snap([4050], at, false)).toEqual({ shiftMs: 0, lineMs: null });
+});
+
+test("closing a gap brings back what follows, with the titles over it", () => {
+  const doc = run(project(), [{ type: "clip.remove", clipIds: ["b"], ripple: "none" }]);
+  const main = doc.tracks.find((t) => t.id === "trk_main")!;
+  expect(gapAt(main, 4000)).toEqual({ startMs: 4000, endMs: 6000 });
+  expect(gapAt(main, 3999)).toBeNull();
+  expect(gapAt(main, 9000)).toBeNull();
+  const closed = run(doc, closeGapAt(doc, "trk_main", 5000));
+  expect(places(closed, "trk_main")).toEqual(["a 0-4000", "c 4000-7000"]);
+  expect(places(closed, "trk_music")).toEqual(["music 0-9000"]);
+  // "over-b" stood over the gap, in the way of "over-c", so that track stays as it is.
+  expect(places(closed, "trk_overlay")).toEqual(places(doc, "trk_overlay"));
+  const alone = run(doc, [{ type: "clip.remove", clipIds: ["over-b"], ripple: "none" }]);
+  expect(places(run(alone, closeGapAt(alone, "trk_main", 5000)), "trk_overlay")).toEqual([
+    "over-c 4500-5500",
+  ]);
+  expect(closeGapAt(doc, "trk_main", 1000)).toEqual([]);
+});
+
+test("only a caption sticks to captions", () => {
+  const doc = run(project(), [
+    {
+      type: "captions.set",
+      trackId: "trk_captions",
+      clips: ["one", "two"].map((id, i) => ({
+        type: "caption" as const,
+        id,
+        startMs: 2500 + i * 700,
+        durationMs: 600,
+        words: [{ text: id, startMs: 0, endMs: 600 }],
+      })),
+    },
+  ]);
+  const at = (dragged: string) => createSnapper(doc, new Set([dragged]), null)([2520], 0.02, true);
+  expect(at("over-b").lineMs).toBeNull();
+  expect(at("two").lineMs).toBe(2500);
 });
 
 test("a song dropped on a row for pictures goes to the music track", () => {
