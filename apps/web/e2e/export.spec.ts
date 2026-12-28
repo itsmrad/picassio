@@ -202,14 +202,19 @@ test("what a person needs to publish: text with its price first, chapters, and a
   expect(await page.evaluate(async () => (await navigator.clipboard.read())[0]!.types)).toContain(
     "image/png",
   );
-  await kit.getByRole("button", { name: "Save picture" }).click();
+  const save = kit.getByRole("button", { name: "Save picture" });
+  await save.click();
   const picture = dialog.getByRole("listitem").filter({ hasText: "Cover picture" });
   await expect(picture.getByRole("button", { name: "Download" })).toBeVisible({ timeout: 30_000 });
+  await expect(save).toBeFocused();
 
   await expect(kit.getByText(/^Costs about \$0\.00\d\.$/)).toBeVisible();
   await kit.getByRole("button", { name: "Write the text" }).click();
   await kit.getByRole("button", { name: "Copy title 2" }).click({ timeout: 30_000 });
   expect(await pasted()).toBe("What we changed");
+  await expect(
+    kit.getByText(/^The text is ready below\. Writing it again costs about \$0\.00\d\.$/),
+  ).toBeVisible();
   await kit.getByRole("button", { name: "Copy tags" }).click();
   expect(await pasted()).toBe("kitchen, counter tops, home");
   await kit.getByRole("button", { name: "Copy chapters" }).click();

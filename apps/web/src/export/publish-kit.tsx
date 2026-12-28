@@ -95,6 +95,7 @@ function Writer({ busy, again, failed }: { busy: boolean; again: boolean; failed
   const usd = cost.data?.usd;
   const unheard = cost.data?.unheard ?? 0;
   const error = problem ?? (busy ? null : failed);
+  const ready = again && !busy && !error;
   return (
     <div className="flex flex-col gap-1.5">
       <p className="text-sm text-text-2">
@@ -121,6 +122,7 @@ function Writer({ busy, again, failed }: { busy: boolean; again: boolean; failed
         </Button>
       </div>
       <p aria-live="polite" className="text-sm text-text-2">
+        {ready && "The text is ready below. "}
         {busy
           ? "Writing. You can close this window."
           : cost.error
@@ -128,7 +130,7 @@ function Writer({ busy, again, failed }: { busy: boolean; again: boolean; failed
             : cost.data
               ? usd == null
                 ? "The price of this model is not known."
-                : `Costs about ${dollars(usd)}.`
+                : `${ready ? "Writing it again costs" : "Costs"} about ${dollars(usd)}.`
               : "Working out the cost"}
         {!busy &&
           unheard > 0 &&
@@ -304,7 +306,8 @@ function Cover({ title: idea }: { title?: string }) {
         <Button
           size="sm"
           aria-label="Copy cover picture"
-          disabled={busy || !!missing}
+          busy={busy}
+          disabled={!!missing}
           onClick={() =>
             attempt(copy, "Copied", "The picture could not be copied. Save it instead.")
           }
@@ -313,7 +316,8 @@ function Cover({ title: idea }: { title?: string }) {
         </Button>
         <Button
           size="sm"
-          disabled={busy || !saved}
+          busy={busy}
+          disabled={!saved}
           onClick={() => attempt(save, "It is in the list of exports below.")}
         >
           Save picture

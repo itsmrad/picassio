@@ -7,8 +7,8 @@ export interface Chapter {
 }
 
 /** What video sites ask for. With fewer or shorter chapters, they show none. */
-export const FEWEST_CHAPTERS = 3;
-export const SHORTEST_CHAPTER_MS = 10_000;
+const FEWEST_CHAPTERS = 3;
+const SHORTEST_CHAPTER_MS = 10_000;
 
 /**
  * Chapters that a video site accepts: in order, the first at 0:00, and each long enough. One that
