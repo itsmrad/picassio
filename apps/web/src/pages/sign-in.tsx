@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { useUnsaved } from "../editor/unsaved.ts";
 import { api, auth, read } from "../lib/api.ts";
 import { Button } from "../ui/button.tsx";
@@ -51,6 +51,12 @@ function SignInForm({ again }: { again?: string }) {
     return code === "account_not_linked" ? explain({ code, status: 401 }) : null;
   });
 
+  // The button that was pressed is off while it works, so the focus would be lost.
+  const form = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    if (error) form.current?.querySelector<HTMLElement>(`[name=${error.field}]`)?.focus();
+  }, [error]);
+
   const setup = useQuery({ queryKey: ["setup"], queryFn: () => read(api.setup.$get()) });
 
   const submit = async (event: FormEvent) => {
@@ -88,7 +94,7 @@ function SignInForm({ again }: { again?: string }) {
   };
 
   return (
-    <form onSubmit={submit} noValidate className="grid w-full max-w-80 gap-4">
+    <form ref={form} onSubmit={submit} noValidate className="grid w-full max-w-80 gap-4">
       {!again && (
         <h1 className="mb-2 font-semibold text-xl">
           {isNew ? "Create your account" : "Sign in to Picassio"}

@@ -282,6 +282,35 @@ test("knows about how much room an export takes", async () => {
   expect(expectedBytes(planExport(doc, settings), settings)).toBe(12 * 48_000 * 4);
 });
 
+test("room for a new export is what the unfinished ones leave", async () => {
+  const { assets, config, projects } = server.services;
+  const id = await project(
+    [{ role: "main", clips: [{ type: "video", assetId: film, startMs: 0, durationMs: 40_000 }] }],
+    { width: 3840, height: 2160 },
+  );
+  const { doc } = await projects.get(id, ana.userId);
+  const settings = ExportSettings.parse({ format: "mp4" });
+  const bytes = expectedBytes(planExport(doc, settings), settings);
+  const ask = () => ana("POST", `/api/projects/${id}/exports`, settings);
+  const cancel = async (job: string) => {
+    await ana("POST", `/api/jobs/${job}/cancel`);
+    await until(async () => (await ana("GET", `/api/jobs/${job}`)).body.status === "cancelled");
+  };
+  const usual = config.STORAGE_LIMIT_GB;
+  config.STORAGE_LIMIT_GB = ((await assets.usedBytes(ana.userId)) + 1.5 * bytes) / 1024 ** 3;
+  try {
+    const first = await ask();
+    expect(first.status).toBe(201);
+    expect((await ask()).body.error.code).toBe("storage_full");
+    await cancel(first.body.id);
+    const again = await ask();
+    expect(again.status).toBe(201);
+    await cancel(again.body.id);
+  } finally {
+    config.STORAGE_LIMIT_GB = usual;
+  }
+}, 60_000);
+
 test("large frames get fewer threads when memory is short", () => {
   const [hd, large] = [
     { width: 1920, height: 1080 },
@@ -533,7 +562,9 @@ test("a second try goes on from the finished parts", async () => {
 const ffmpegProcesses = () =>
   execFileSync("ps", ["-eo", "args"], { encoding: "utf8" })
     .split("\n")
-    .filter((line) => line.includes("ffmpeg") && line.includes(server.services.config.DATA_DIR));
+    .filter((line) => line.includes("ffmpeg") && line.includes(server.services.config.DATA_DIR))
+    // The film may still be getting its previews.
+    .filter((line) => !line.includes("/ingest-"));
 
 test("cancel stops everything within a second and leaves nothing behind", async () => {
   const id = await project(
