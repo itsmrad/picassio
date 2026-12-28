@@ -5,7 +5,7 @@ import type { Way } from "../pose.ts";
 import { PROPS } from "../ready.ts";
 import type { Prop } from "../schema.ts";
 import { clamp, ease, mix, radians, towards } from "../sums.ts";
-import { aim, slidesTo, tilts, topAt } from "./aims.ts";
+import { aim, sheetAt, slidesTo, tilts, topAt } from "./aims.ts";
 import { digAt, digsFrom, SHOVEL_GRIP, shovelAt } from "./dig.ts";
 import { add, beside, between, far, handAt, less } from "./limbs.ts";
 import { contactsOf, isHandDeed, thingOf } from "./table.ts";
@@ -266,6 +266,24 @@ export class Things {
         const from = add(hole, [0, -0.4, 0]);
         const edge = beside(hole, yaw, [size * 0.95, 0, -size * 0.35]);
         this.flyTo(one, last + 0.06, from, this.resting(one, edge, d.who, last).at, 0.5, 1);
+        break;
+      }
+      case "type":
+      case "write": {
+        // What they write with is in their hand, and what they type on before them.
+        if (d.do === "write") {
+          if (!this.held(d.who, d.at) && this.acting.shot.cast[d.who]!.kind === "person")
+            this.start(`${d.who}/pencil`, ready("pencil"), { by: d.who });
+          break;
+        }
+        const isThere = acting.shot.place.props.some(
+          (p) => /laptop|tv|phone|keyboard/.test(p.prop) && (p.id === d.to || p.id === name),
+        );
+        if (isThere) break;
+        const { at } = sheetAt(acting, d);
+        this.start(`${d.who}/laptop`, ready("laptop"), {
+          rest: { at: add(at, [0, -0.03, 0]), yaw: acting.stand(d.who, d.at + 0.01).yaw, tip: 0 },
+        });
         break;
       }
       case "bury": {

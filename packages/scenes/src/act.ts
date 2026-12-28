@@ -1,5 +1,6 @@
 import { faceOf } from "./animals.ts";
-import { goesAlong, type Spot, spotFor } from "./deeds/aims.ts";
+import { goesAlong, goesUp, type Spot, spotFor } from "./deeds/aims.ts";
+import { climbed } from "./deeds/body.ts";
 import { eyesOn, handDeeds } from "./deeds/moves.ts";
 import { isHandDeed } from "./deeds/table.ts";
 import { type HeldNow, Things } from "./deeds/things.ts";
@@ -323,6 +324,19 @@ export class Acting {
         free = deed.at + deed.for;
       }
       if (deed.at > t) break;
+      if (deed.do === "climb" && goesUp(this, deed)) {
+        const { up: k, over } = climbed(deed, t);
+        const top = goesUp(this, deed)!;
+        up = mix(up, top[1], k);
+        x = mix(x, top[0], over);
+        z = mix(z, top[2], over);
+      }
+      if (deed.do === "trip") {
+        // Two steps, and then the length of a body.
+        const far = 0.9 * ease((t - deed.at) / (deed.for * 0.62)) * this.shot.cast[id]!.size;
+        x += Math.sin(yaw) * far;
+        z += Math.cos(yaw) * far;
+      }
       if (deed.do === "turn" && withFacing) {
         const to = deed.to ?? "camera";
         const target =
@@ -346,7 +360,10 @@ export class Acting {
         z = mix(z, home.z + Math.cos(way) * along, k);
         up = mix(up, deed.do === "sit" ? bed.at[1] + 0.8 * bed.size - 0.5 * size : 0, k);
       }
-      if (deed.do !== "walk" && deed.do !== "run") continue;
+      if (!isTravel(deed.do)) continue;
+      // Whoever carries something takes it up first.
+      const wait = deed.do === "carry" ? deed.for * 0.36 : 0;
+      if (t < deed.at + wait) continue;
       const goal = deed.to === id ? undefined : this.spot(deed.to, deed.at);
       if (!goal) continue;
       const [dx, dz] = [goal[0] - x, goal[2] - z];
@@ -356,13 +373,18 @@ export class Acting {
       if (way < 0.01) continue;
       const planned = this.shot.does.find((d) => d === deed)!.for;
       const fixed = deed.for !== undefined && planned < this.shot.seconds - deed.at - 0.01;
-      const takes = fixed ? planned : way / SPEED[deed.do];
-      const k = clamp((t - deed.at) / takes);
+      const takes =
+        deed.do === "walk" || deed.do === "run"
+          ? fixed
+            ? planned
+            : way / SPEED[deed.do]
+          : Math.max(0.3, deed.for - wait);
+      const k = clamp((t - deed.at - wait) / takes);
       x += (dx / far) * way * soft(k);
       z += (dz / far) * way * soft(k);
       walked += way * soft(k);
-      free = deed.at + takes;
-      yaw = towards(yaw, Math.atan2(dx, dz), ease((t - deed.at) / 0.25));
+      free = deed.at + wait + takes;
+      yaw = towards(yaw, Math.atan2(dx, dz), ease((t - deed.at - wait) / 0.25));
       pace =
         k < 1
           ? Math.min(ease(k * takes * 5), ease((1 - k) * takes * 5)) * (deed.do === "run" ? 1 : 0.6)
@@ -384,12 +406,13 @@ export class Acting {
     this.asked--;
     let goes: Goes | undefined;
     if (to) {
-      const end = deed.at + 0.12;
+      const isPart = deed.do === "hide";
+      const end = isPart ? deed.at + deed.for * 0.6 : deed.at + 0.12;
       const long = Math.hypot(to.x - x, to.z - z);
-      const from = Math.max(free, end - Math.max(0.3, long / SPEED.walk));
+      const from = isPart ? deed.at : Math.max(free, end - Math.max(0.3, long / SPEED.walk));
       const takes = Math.max(0.1, end - from);
       // With no time to walk there they are on their way already when the shot begins.
-      const far = free === 0 ? Math.min(long, takes * 3.4) : long;
+      const far = free === 0 && !isPart ? Math.min(long, takes * 3.4) : long;
       const k = long ? 1 - far / long : 0;
       goes = { from, takes, far, x: x + (to.x - x) * k, z: z + (to.z - z) * k, to };
     }
@@ -842,6 +865,8 @@ export class Acting {
     return now;
   }
 }
+
+const isTravel = (deed: PlannedDeed["do"]) => ["walk", "run", "sneak", "carry"].includes(deed);
 
 interface Goes {
   /** When the steps begin, and how long they take. */

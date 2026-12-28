@@ -4,7 +4,8 @@ import type { PlannedDeed } from "../plan.ts";
 import type { Pose, Way } from "../pose.ts";
 import type { Figure } from "../schema.ts";
 import { clamp, during, ease, mix } from "../sums.ts";
-import { aim } from "./aims.ts";
+import { aim, sheetAt } from "./aims.ts";
+import { embrace, wholeBody } from "./body.ts";
 import { digAt, shovelAt, strokeAt } from "./dig.ts";
 import { add, beside, between, far, handAt, reachFor, seenBy } from "./limbs.ts";
 import { contactsOf, isHandDeed, thingOf } from "./table.ts";
@@ -13,7 +14,7 @@ import { gripOf, isLarge, sizeOf } from "./things.ts";
 /** What a body does in each deed: it gets ready, is there at the contact, and comes back. */
 
 const lerp = (a: Way, b: Way, k: number) => between(a, b, clamp(k));
-const arms = (pose: Pose, k: number, left: Way | null, right: Way | null) => {
+export const arms = (pose: Pose, k: number, left: Way | null, right: Way | null) => {
   if (left) pose.armL = lerp(pose.armL, left, k);
   if (right) pose.armR = lerp(pose.armR, right, k);
 };
@@ -42,7 +43,8 @@ export function touch(
     return point && ([x / size, y / size, z / size] as Way);
   };
   const [l, r] = [own(left), own(right)];
-  const reach = reachFor(figure, { ...(l && { left: l }), ...(r && { right: r }) });
+  const isSeated = Math.min(pose.legL, pose.legR) > 1.2;
+  const reach = reachFor(figure, { ...(l && { left: l }), ...(r && { right: r }) }, isSeated);
   for (const key of ["lean", "tilt"] as const) pose[key] *= 1 - k;
   pose.squash = mix(pose.squash, 1, k);
   pose.bend = mix(pose.bend ?? 0, reach.bend, k);
@@ -68,7 +70,7 @@ function standOnPaws(pose: Pose, figure: Extract<Figure, { kind: "animal" }>, k:
   if (out > 0.02) pose.paws = [out * k, out * k];
 }
 
-const headTo = (pose: Pose, k: number, turn: number, nod: number) => {
+export const headTo = (pose: Pose, k: number, turn: number, nod: number) => {
   pose.head[0] = mix(pose.head[0], turn, k);
   pose.head[1] = mix(pose.head[1], nod, k);
 };
@@ -77,8 +79,9 @@ const headTo = (pose: Pose, k: number, turn: number, nod: number) => {
 export function handDeeds(acting: Acting, pose: Pose, id: string, t: number) {
   carrying(acting, pose, id, t);
   for (const d of acting.of(id)) {
-    if (t < d.at || t > d.at + d.for + 0.6 || !isHandDeed(d)) continue;
+    if (t < d.at || !isHandDeed(d)) continue;
     if (t <= d.at + d.for) doing(acting, pose, id, d, t);
+    wholeBody(acting, pose, d, t);
   }
   for (const d of acting.shot.does)
     if (d.to === id && d.who !== id && acting.shot.cast[d.who] && isHandDeed(d))
@@ -171,6 +174,42 @@ function doing(acting: Acting, pose: Pose, id: string, d: PlannedDeed, t: number
       pose.lean += -0.16 * give + 0.08 * (k - give);
       pose.squash *= 1 - 0.07 * give;
       return;
+    }
+    case "pour": {
+      const goal = aim(acting, d, c);
+      const held = acting.things.held(id, t);
+      const k =
+        ease((t - d.at) / (c - d.at)) * (1 - ease((t - d.at - d.for * 0.85) / (d.for * 0.15)));
+      // The spout is over the cup, and the hand before it.
+      const over = beside(goal, pose.yaw, [0, 0.8, held ? -0.42 : -0.1]);
+      return touch(pose, figure, k, { right: over });
+    }
+    case "write":
+    case "type": {
+      const on = during(t, d.at, d.for, Math.min(0.4, c - d.at));
+      const sheet = sheetAt(acting, d);
+      const { size } = figure;
+      if (d.do === "type") {
+        // Fingers of both hands by turns, faster than one can count.
+        const tap = (shift: number) => 0.1 * Math.max(0, Math.sin((t - c) * 17.4 + shift));
+        const key = (side: number, shift: number) =>
+          beside(sheet.at, pose.yaw, [
+            (side * 0.2 + 0.07 * Math.sin(t * 5 + shift)) * size,
+            0.14 + tap(shift),
+            -0.12,
+          ]);
+        return touch(pose, figure, on, { left: key(-1, 0), right: key(1, Math.PI) });
+      }
+      const { x, y } = penAt(contacts, t);
+      const tip = add(
+        sheet.at,
+        add(
+          [sheet.right[0] * x, sheet.right[1] * x, sheet.right[2] * x],
+          [sheet.up[0] * y, sheet.up[1] * y, sheet.up[2] * y],
+        ),
+      );
+      const right = add(tip, beside([0, 0, 0], pose.yaw, [0.08, 0.34, -0.12]));
+      return touch(pose, figure, on, { right });
     }
     case "eat":
     case "drink":
@@ -265,11 +304,19 @@ function meeting(acting: Acting, d: PlannedDeed, c: number): Way {
   return [mix(one.x, two.x, k), y, mix(one.z, two.z, k)];
 }
 
+/** Where the pen is on the paper, line after line. */
+export function penAt(contacts: number[], t: number) {
+  const [first, last] = [contacts[0]!, contacts.at(-1)!];
+  const k = clamp((t - first) / Math.max(0.1, last - first)) * 2.999;
+  const [line, along] = [Math.floor(k), k % 1];
+  return { line, along, x: -0.24 + 0.48 * along, y: 0.17 - line * 0.16 + 0.03 * Math.sin(t * 31) };
+}
+
 /** What somebody does because of what another does to them. */
 function beingDone(acting: Acting, pose: Pose, id: string, d: PlannedDeed, t: number) {
   const figure = acting.shot.cast[id]!;
   const [c] = contactsOf(d);
-  if (!c || t < d.at - 0.1 || t > c + 1.5) return;
+  if (!c || t < d.at - 0.1 || t > Math.max(c + 1.5, d.at + d.for)) return;
   const own = acting.of(id).find((e) => isHandDeed(e) && t >= e.at && t <= e.at + e.for);
   if (d.do === "give" && !own) {
     const late = { ...d, at: d.at + (c - d.at) * 0.35 };
@@ -278,6 +325,10 @@ function beingDone(acting: Acting, pose: Pose, id: string, d: PlannedDeed, t: nu
     const k = there(t, late, c, 0.05);
     const both = held && isLarge(held.prop) && figure.kind === "person";
     touch(pose, figure, k, both ? sidesOf(pose, point, held.prop) : { right: point });
+  }
+  if (d.do === "hug" && !own && figure.kind === "person") {
+    const on = ease((t - c + 0.15) / 0.35) * (1 - ease((t - d.at - d.for + 0.3) / 0.3));
+    return embrace(pose, on, -1);
   }
   const from = acting.stand(d.who, c);
   const caught = d.do === "throw" && acting.of(id).some((e) => e.do === "catch");

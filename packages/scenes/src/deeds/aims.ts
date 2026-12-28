@@ -4,7 +4,8 @@ import { propBounds } from "../camera.ts";
 import type { PlannedDeed } from "../plan.ts";
 import type { Way } from "../pose.ts";
 import type { Figure } from "../schema.ts";
-import { ease, radians } from "../sums.ts";
+import { ease, mix, radians } from "../sums.ts";
+import { peekSide } from "./body.ts";
 import { digNear } from "./dig.ts";
 import { add, beside, nearOf } from "./limbs.ts";
 import { contactsOf, thingOf } from "./table.ts";
@@ -67,8 +68,7 @@ export function aim(acting: Acting, d: PlannedDeed, t: number): Way {
 
 /** Where a thing that is pushed or kicked comes to rest. */
 export function slidesTo(acting: Acting, d: PlannedDeed, from: Way): Way {
-  const named = d.do === "push" || d.do === "pull" ? d.thing !== undefined : d.thing !== undefined;
-  if (named && d.to !== undefined && typeof d.to !== "number") {
+  if (d.thing !== undefined && d.to !== undefined && typeof d.to !== "number") {
     const goal = aim(acting, d, d.at);
     return [goal[0], from[1], goal[2]];
   }
@@ -77,6 +77,35 @@ export function slidesTo(acting: Acting, d: PlannedDeed, from: Way): Way {
   const long = Math.hypot(dx, dz) || 1;
   const far = (d.do === "pull" ? -1.6 : d.do === "kick" ? 5 : 1.8) / long;
   return [from[0] + dx * far, from[1], from[2] + dz * far];
+}
+
+/** What somebody writes or types on: its middle, and which way is right and up on it. */
+export function sheetAt(acting: Acting, d: PlannedDeed): { at: Way; right: Way; up: Way } {
+  const t = d.at + 0.01;
+  const { x, z, up, yaw } = acting.stand(d.who, t);
+  const { size } = acting.shot.cast[d.who]!;
+  const [right, ahead] = [beside([0, 0, 0], yaw, [1, 0, 0]), beside([0, 0, 0], yaw, [0, 0, 1])];
+  const isSeated = acting.isSeated(d.who, t);
+  const near = beside([x, up, z], yaw, [0, 0, (isSeated ? 1.05 : 0.95) * size]);
+  const board = acting.shot.place.props.find((p) => p.id === d.to);
+  if (board) {
+    const { size: whole, middle } = propBounds(board);
+    const top = board.at[1] + (middle[1] + whole[1] / 2) * board.size;
+    if (top > 2) {
+      // On a wall or a board, as high as the eyes.
+      const deep = (Math.min(whole[0], whole[2]) / 2) * board.size;
+      const far = Math.hypot(board.at[0] - x, board.at[2] - z) - deep - 0.04;
+      return {
+        at: beside([x, up + 1.95 * size, z], yaw, [0.35 * size, 0, far]),
+        right,
+        up: [0, 1, 0],
+      };
+    }
+  }
+  // On the table before them, or on a block of paper on the arm.
+  const top = Array.isArray(d.to) ? aim(acting, d, t)[1] : topAt(acting, near[0], near[2]);
+  const high = top > 0.6 ? top + 0.03 : up + (isSeated ? 1.05 : 1.3) * size;
+  return { at: [near[0], high, near[2]], right, up: ahead };
 }
 
 export interface Spot {
@@ -138,7 +167,37 @@ export function spotFor(acting: Acting, d: PlannedDeed, x: number, z: number): S
     return spotBefore([own.x, 0, own.z], x, z, near + theirFront, side);
   };
   const [mine, theirs] = [size, whom ? cast[whom]!.size : 1];
+  if (acting.isSeated(d.who, d.at) && !["climb", "hide", "sneak", "carry"].includes(d.do)) return;
   switch (d.do) {
+    case "hide":
+    case "peek": {
+      const prop = place.props.find((p) => p.id === d.to);
+      const spot = whom ? acting.stand(whom, d.at, false) : undefined;
+      if (!prop && !spot) return;
+      const { wide, deep } = prop ? sizeOf(prop) : { wide: 1.2, deep: 0.6 };
+      const turn = prop ? Math.abs(Math.sin(radians(prop.turn))) : 0;
+      const [px, pz] = spot ? [spot.x, spot.z] : [prop!.at[0], prop!.at[2]];
+      const back = mix(deep, wide, turn) / 2 + (isAnimal ? front + 0.2 : 0.55) * size;
+      const half = mix(wide, deep, turn) / 2;
+      // Behind it, seen by the viewer. Whoever peeks stands near its edge.
+      const side = d.do === "peek" ? peekSide(acting, d) * Math.max(0, half - 0.75 * size) : 0;
+      return { x: px + side, z: pz - back, yaw: 0 };
+    }
+    case "climb": {
+      const at = lying();
+      return at && spotBefore(at, x, z, halfOf() + (isAnimal ? front + 0.2 : 0.55) * size);
+    }
+    case "trip": {
+      const at = lying();
+      return at && spotBefore(at, x, z, halfOf() + 0.75 * size + front * size);
+    }
+    case "write":
+    case "type": {
+      if (d.to === undefined) return;
+      const board = place.props.find((p) => p.id === d.to);
+      const at = aim(acting, d, d.at);
+      return spotBefore(at, x, z, board ? halfOf() + 0.5 * size : 0.95 * size);
+    }
     case "dig":
       return d.to === undefined
         ? undefined
@@ -153,7 +212,9 @@ export function spotFor(acting: Acting, d: PlannedDeed, x: number, z: number): S
       if (d.do === "give") return;
       break;
     case "hug":
-      return whom ? person(whom, 0.4 * (mine + theirs) + front * size) : undefined;
+      return whom
+        ? person(whom, 0.39 * (mine + theirs) + front * size, isAnimal ? 0 : 0.36 * size)
+        : undefined;
     case "hit":
     case "kick": {
       const near = (d.do === "hit" ? 0.95 : 0.75) * size + front * size;
@@ -179,7 +240,7 @@ export function spotFor(acting: Acting, d: PlannedDeed, x: number, z: number): S
       if (d.to === undefined) return;
       const goal = aim(acting, d, d.at);
       if (isAnimal) return spotBefore(goal, x, z, nearOf(figure, goal[1] + 0.1));
-      return spotBefore(goal, x, z, (d.do === "pour" ? 1.05 : 0.95) * size, 0.42 * size);
+      return spotBefore(goal, x, z, (d.do === "pour" ? 1.25 : 0.95) * size, 0.3 * size);
     }
     case "throw":
       return undefined;
@@ -226,7 +287,17 @@ export function tilts(acting: Acting, who: string, t: number) {
     const ahead = Math.sin(over);
     return d.do === "drink"
       ? { side: -ahead * 0.35, up: Math.cos(over), ahead: -ahead }
-      : { side: -ahead, up: Math.cos(over), ahead: ahead * 0.2 };
+      : { side: 0, up: Math.cos(over), ahead };
   }
   return undefined;
+}
+
+/** The place on top of what somebody climbs. */
+export function goesUp(acting: Acting, d: PlannedDeed): Way | undefined {
+  const name = d.thing ?? d.to;
+  const prop = acting.shot.place.props.find((p) => p.id === name);
+  if (!prop) return;
+  const { size, middle } = propBounds(prop);
+  const [x, y, z] = acting.prop(prop.id!, d.at).at;
+  return [x, y + (middle[1] + size[1] / 2) * prop.size, z];
 }

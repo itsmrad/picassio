@@ -131,7 +131,12 @@ export interface Reach {
   nod: number;
 }
 /** `left` and `right` are seen from the body, at size 1. A hand that is not needed can be left out. */
-export function reachFor(figure: Figure, { left, right }: { left?: Way; right?: Way }): Reach {
+export function reachFor(
+  figure: Figure,
+  { left, right }: { left?: Way; right?: Way },
+  /** Whoever sits stays on the chair. */
+  isSeated = false,
+): Reach {
   const none: Reach = {
     ...{ bend: 0, kneel: 0, drop: 0, nod: 0 },
     left: [-0.2, -1, 0.1],
@@ -153,12 +158,12 @@ export function reachFor(figure: Figure, { left, right }: { left?: Way; right?: 
     ...(left ? [{ at: left, side: -1 }] : []),
     ...(right ? [{ at: right, side: 1 }] : []),
   ];
-  const isLow = goal[1] < b.shoulder * 0.6;
+  const isLow = !isSeated && goal[1] < b.shoulder * 0.6;
   let best = none;
   for (let i = 0; i <= 50; i++) {
     const s = i / 50;
     const [bend, kneel] = [1.05 * s, isLow ? 1.18 * ease(s * 1.2) : 0];
-    const drop = b.leg * (1 - Math.cos(kneel));
+    const drop = isSeated ? b.sits : b.leg * (1 - Math.cos(kneel));
     let missing = 0;
     const ways = hands.map(({ at, side }) => {
       const shoulder = add(turnX([side * b.wide, b.shoulder - b.hips, 0], bend), [

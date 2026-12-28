@@ -16,7 +16,9 @@ export const SHOVEL_GRIP = 1.25;
 export const digNear = (acting: Acting, d: PlannedDeed) => {
   const figure = acting.shot.cast[d.who]!;
   if (figure.kind !== "animal")
-    return (figure.kind === "person" && d.thing !== "hands" ? 1.2 : 0.95) * figure.size;
+    return (
+      (figure.kind === "person" && d.do === "dig" && d.thing !== "hands" ? 1.2 : 0.95) * figure.size
+    );
   return (ANIMAL_SHAPES[figure.animal].long / 2 + 0.22) * figure.size;
 };
 

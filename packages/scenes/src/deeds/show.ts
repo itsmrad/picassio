@@ -1,14 +1,17 @@
 import * as THREE from "three";
 import type { Acting } from "../act.ts";
 import { group, mesh, paint, partMesh } from "../parts.ts";
+import type { PlannedDeed } from "../plan.ts";
 import type { Way } from "../pose.ts";
 import { PROPS } from "../ready.ts";
 import type { GROUNDS, Place, Prop } from "../schema.ts";
 import { buildProp, type PropBody } from "../set.ts";
 import { clamp, ease, mix, seeded } from "../sums.ts";
 import { HOLES, light } from "../toy.ts";
+import { aim, sheetAt } from "./aims.ts";
 import { digAt, shovelAt, strokeAt } from "./dig.ts";
-import { add, between } from "./limbs.ts";
+import { add, beside, between } from "./limbs.ts";
+import { penAt } from "./moves.ts";
 import { eatenParts } from "./props.ts";
 import { contactsOf, thingOf } from "./table.ts";
 import type { Ground } from "./things.ts";
@@ -181,6 +184,78 @@ function crumbsOf(colour: string, name: string) {
   };
 }
 
+/** Lines that grow behind the pen, on a sheet of their own unless it is a board. */
+function writingOf(acting: Acting, d: PlannedDeed) {
+  const { at, right, up } = sheetAt(acting, d);
+  const contacts = contactsOf(d);
+  const isBoard = up[1] > 0.5;
+  const root = new THREE.Group();
+  const [r, u] = [new THREE.Vector3(...right), new THREE.Vector3(...up)];
+  root.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(r, u, r.clone().cross(u)));
+  root.position.set(...at);
+  if (!isBoard)
+    root.add(mesh("box", [0.66, 0.6, 0.03], [0, 0, 0], paint("#fffdf4", "cloth"), 0.01));
+  const ink = paint(d.colour ?? (isBoard ? "#fffdf4" : "#26304a"));
+  const bits = [0, 1, 2].flatMap((line) =>
+    Array.from({ length: 12 }, (_, i) => {
+      const it = mesh("box", [0.034, 0.05, 0.012], [0, 0, 0], ink, 0.005);
+      it.position.set(-0.24 + (i / 11) * 0.48, 0.17 - line * 0.16 + (i % 2) * 0.035, 0.022);
+      it.rotation.z = i % 2 ? 0.7 : -0.7;
+      root.add(it);
+      return { it, k: line + i / 12 };
+    }),
+  );
+  return {
+    root,
+    show(t: number) {
+      const { line, along } = penAt(contacts, t);
+      for (const { it, k } of bits) it.visible = t > contacts[0]! && line + along >= k;
+    },
+  };
+}
+
+/** What runs from a jug into a cup, and what has come together there. */
+function streamOf(acting: Acting, d: PlannedDeed) {
+  const water = paint(d.colour ?? "#58b4ee", "plastic");
+  const [c] = contactsOf(d) as [number];
+  const end = d.at + d.for * 0.84;
+  const goal = aim(acting, d, c);
+  const isCup = typeof d.to === "string";
+  const beam = mesh("cylinder", [0.09, 1, 0.09], [0, 0, 0], water, 0.02);
+  const pool = mesh("cylinder", [1, 0.03, 1], [goal[0], goal[1] + 0.01, goal[2]], water);
+  const drops = Array.from({ length: 6 }, () =>
+    mesh("sphere", [0.06, 0.06, 0.06], [0, 0, 0], water),
+  );
+  return {
+    root: group(beam, pool, ...drops),
+    show(t: number) {
+      const isOn = t > c && t < end + 0.12;
+      const { yaw } = acting.stand(d.who, t);
+      const lip = add(goal, beside([0, 0, 0], yaw, [0, 0.72, 0]));
+      const top = lip[1] - ease((t - end) / 0.12) * (lip[1] - goal[1]);
+      const low = mix(lip[1], goal[1], ease((t - c) / 0.14));
+      beam.visible = isOn && top - low > 0.02;
+      beam.position.set(goal[0], (top + low) / 2, goal[2]);
+      const wobble = 1 + 0.15 * Math.sin(t * 40);
+      beam.scale.set(wobble, Math.max(0.01, top - low), wobble);
+      const full = clamp((t - c - 0.14) / (end - c));
+      pool.visible = full > 0;
+      const wide = isCup ? 0.2 : 0.2 + 1.1 * Math.sqrt(full);
+      pool.scale.set(wide, 1, wide);
+      for (const [i, it] of drops.entries()) {
+        const l = (t * 3.1 + i / 6) % 1;
+        it.visible = isOn && t > c + 0.14 && t < end;
+        const far = 0.32 * l;
+        it.position.set(
+          goal[0] + Math.cos(i * 1.05) * far,
+          goal[1] + 0.05 + 0.9 * l * (1 - l),
+          goal[2] + Math.sin(i * 1.05) * far,
+        );
+      }
+    },
+  };
+}
+
 const partsOf = (prop: Prop) => {
   const ready = PROPS[prop.prop];
   return prop.parts ?? ready?.parts(prop.colour ?? ready.colour) ?? [];
@@ -222,6 +297,12 @@ export function buildDeeds(acting: Acting, props: Map<string, PropBody>) {
     root.add(...own.map((c) => c.root));
     return [{ one, own, contacts, who: d.who }];
   });
+  const more = shot.does.flatMap((d) => {
+    if (!shot.cast[d.who] || (d.do !== "write" && d.do !== "pour")) return [];
+    const one = d.do === "write" ? writingOf(acting, d) : streamOf(acting, d);
+    root.add(one.root);
+    return [one];
+  });
   const drawn = [...things.all.values()].map((one) => {
     // With an id among the props it is drawn there already, unless it changes its shape.
     const isEaten = one.states.some((s) => s.left < 1);
@@ -237,9 +318,6 @@ export function buildDeeds(acting: Acting, props: Map<string, PropBody>) {
   return {
     root,
     lamps,
-    /** Whoever has something here does not have it drawn in their hand as well. */
-    handles: (who: string) =>
-      !!things.held(who, 0) || [...things.all.keys()].some((id) => id.startsWith(`${who}/`)),
     show(t: number) {
       for (const { one, body, eaten, isEaten, whole } of drawn) {
         const now = things.where(one, t);
@@ -281,6 +359,7 @@ export function buildDeeds(acting: Acting, props: Map<string, PropBody>) {
           );
         }
       }
+      for (const one of more) one.show(t);
       const grounds = things.grounds(t);
       for (const [i, spot] of light.holes.value.entries()) if (i < HOLES) spot.set(0, 0, 0, 0);
       for (const [i, { hole, heap, mound }] of holes.entries()) {
