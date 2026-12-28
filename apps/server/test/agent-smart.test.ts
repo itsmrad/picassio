@@ -1,18 +1,24 @@
+import { join } from "node:path";
 import { AssetRef, Op, type OpInput } from "@picassio/core";
 import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest";
 import { EditSession, type SessionOptions } from "../src/agent/session.ts";
 import { agentTools } from "../src/agent/tools/index.ts";
 import { smartEdit } from "../src/agent/tools/smart.ts";
 import { Assets } from "../src/assets/service.ts";
+import { chatMessages } from "../src/db/schema.ts";
 import { PermanentError } from "../src/jobs/queue.ts";
+import { registerMediaJobs } from "../src/media/index.ts";
 import { SMART_EDITS, type SmartContext, type SmartResult } from "../src/smart/index.ts";
-import { testServer } from "./helpers.ts";
+import { cleanVoice, HOW } from "../src/smart/voice.ts";
+import { testServer, until } from "./helpers.ts";
 
 let server: Awaited<ReturnType<typeof testServer>>;
 let ownerId: string;
 beforeAll(async () => {
   server = await testServer();
   ownerId = (await server.signUp("ana")).userId;
+  registerMediaJobs(server.services);
+  await server.services.jobs.start(2);
 });
 afterEach(() => vi.restoreAllMocks());
 afterAll(() => server.close());
@@ -183,4 +189,104 @@ test("why it cannot be done reaches the person", async () => {
     code: "not_possible",
     message: why,
   });
+});
+
+test("one of two calls that wait for the same work can stop without ending it", async () => {
+  const { open } = await talk();
+  const { plan, signals, end } = slowReframe();
+  const stop = new AbortController();
+  const input = { aspect: "9:16" };
+  const [one, two] = [await open(), await open()];
+  const stopped = smartEdit(one, "reframe", input, stop.signal);
+  const other = smartEdit(two, "reframe", input);
+  stop.abort("cancelled");
+  await expect(stopped).rejects.toThrow();
+  expect(signals[0]!.aborted).toBe(false);
+  end();
+  expect((await other).text).toContain("Reframed 1 clip");
+  expect(plan).toHaveBeenCalledTimes(1);
+});
+
+/** A recording without words, and a finished copy of it with a cleaned voice. */
+async function recorded() {
+  const { assets, config, ffmpeg, storage } = server.services;
+  const path = join(config.DATA_DIR, `${crypto.randomUUID()}.wav`);
+  await ffmpeg.run(["-f", "lavfi", "-i", "sine=frequency=300:duration=1", path]);
+  const values = { ownerId, mime: "audio/wav", durationMs: 1000, hasAudio: true };
+  const original = await assets.create({
+    ...{ ...values, name: "voice.wav" },
+    ...{ kind: "audio" as const, status: "ready" as const, source: "upload" as const },
+  });
+  const key = `assets/${original.id}/original`;
+  await storage.putFile(key, path, "audio/wav");
+  await assets.update(original.id, { files: { original: key } });
+  const copy = await assets.create({
+    ...{ ...values, name: "copy.wav", generation: { from: original.id, how: HOW } },
+    ...{ kind: "audio" as const, status: "ready" as const, source: "edited" as const },
+  });
+  return { original, copy };
+}
+const HELLO = { language: "en", words: [{ text: "Hello", startMs: 100, endMs: 600 }] };
+
+test("a cleaned copy gets words that were written down while it was made", async () => {
+  const { original, copy } = await recorded();
+  await server.services.assets.update(original.id, { transcript: HELLO });
+  // `original` was read before that.
+  const { signal } = new AbortController();
+  const clean = await cleanVoice(server.services, original, { signal });
+  expect(clean).toMatchObject({ id: copy.id, transcript: HELLO });
+});
+
+test("a cleaned copy gets words that are written down after it was made", async () => {
+  const { assets, jobs, speech } = server.services;
+  const { original, copy } = await recorded();
+  const real = speech.local;
+  speech.local = {
+    ...{ model: "stand-in", usdPerMinute: 0 },
+    listen: async () => HELLO,
+  } as NonNullable<typeof real>;
+  try {
+    const { id } = await speech.transcribe(original.id, ownerId, { language: "en" });
+    const job = await until(async () => {
+      const now = await jobs.get(id, ownerId);
+      return now.finishedAt && now;
+    }, 30_000);
+    expect(job).toMatchObject({ status: "succeeded" });
+  } finally {
+    speech.local = real;
+  }
+  expect((await assets.get(copy.id, ownerId)).transcript).toEqual(HELLO);
+}, 60_000);
+
+test("a proposal whose file was tidied away is refused, and stays open", async () => {
+  const { assets, chats, database } = server.services;
+  const { open, saved, copy } = await talk();
+  const { revision, options } = await open();
+  const chat = await chats.create(ownerId, options.projectId);
+  const ops = parsed([
+    { type: "asset.add", asset: copy },
+    { type: "clip.update", clipId: "clip_aaa111", patch: { assetId: copy.id } },
+  ]);
+  const proposal = {
+    labels: ["Clean voice"],
+    ops,
+    baseRevision: revision,
+    status: "open" as const,
+  };
+  const id = crypto.randomUUID();
+  await database.db
+    .insert(chatMessages)
+    .values({ id, chatId: chat.id, role: "assistant", groupId: crypto.randomUUID(), proposal });
+  const before = await saved();
+  await assets.update(copy.id, { deletedAt: new Date() });
+  await expect(chats.decide(chat.id, id, ownerId, true)).rejects.toMatchObject({
+    code: "outdated",
+    message: "A file that this needs is no longer there. Ask for it again.",
+  });
+  expect(await saved()).toEqual(before);
+  expect((await chats.message(chat.id, id, ownerId)).proposal!.status).toBe("open");
+
+  await assets.update(copy.id, { deletedAt: null });
+  await chats.decide(chat.id, id, ownerId, true);
+  expect((await saved()).tracks[0]!.clips[0]).toMatchObject({ assetId: copy.id });
 });

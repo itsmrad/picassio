@@ -19,6 +19,8 @@ interface Work {
   result: Promise<SmartResult>;
   stop: AbortController;
   done: number;
+  /** Calls that wait for it now. */
+  waiting: number;
 }
 /**
  * One for each person, because this keeps the machine busy. It goes on when a call ends before it
@@ -85,12 +87,17 @@ export async function smartEdit(
   }
   work ??= start(session, name, input, key);
   const current = work;
-  const isFinished = await finished(work, until, signal).catch((error) => {
-    // Stopping the answer stops the work as well, and nobody should join it any more.
-    current.stop.abort(signal?.reason);
-    forget(ownerId, current);
-    throw error;
-  });
+  current.waiting++;
+  const isFinished = await finished(current, until, signal)
+    .finally(() => current.waiting--)
+    .catch((error) => {
+      // Nobody else waits for it, and nobody should join it any more.
+      if (!current.waiting) {
+        current.stop.abort(signal?.reason);
+        forget(ownerId, current);
+      }
+      throw error;
+    });
   if (!isFinished) {
     return {
       text: `Not done yet, and nothing has changed: ${Math.round(work.done * 100)}% is worked out. Call this again with the same input to go on.`,
@@ -129,7 +136,7 @@ function start(session: EditSession, name: SmartEditName, input: object, key: st
   const { ownerId } = options;
   const { input: schema, plan } = SMART_EDITS[name] as unknown as SmartEdit;
   const stop = new AbortController();
-  const work: Work = { key, stop, done: 0, result: undefined as never };
+  const work: Work = { key, stop, done: 0, waiting: 0, result: undefined as never };
   const context = {
     ...{ ownerId, project: { doc }, signal: stop.signal },
     progress: (done: number) => {

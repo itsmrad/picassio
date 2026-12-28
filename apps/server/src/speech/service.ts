@@ -242,6 +242,7 @@ export class Speech {
       // keeps what was paid for.
       if (signal.reason !== "shutdown") signal.throwIfAborted();
       await assets.update(asset.id, { transcript });
+      await assets.giveWordsToCopies(asset, transcript);
       const { language, words } = transcript;
       return { assetId: asset.id, language, words: words.length };
     };

@@ -238,7 +238,8 @@ closes. Text arrives as `chat.typing` events; every step is saved and sent as `c
 - `look` draws frames as an export does, from the small copies of videos, and sends them as pictures.
 - `reframe` and `clean_voice` (`agent/tools/smart.ts`) are the one-click edits of `smart/`, as a part of the
   answer and its undo. They can take longer than a tool may, so the work goes on by itself, and calling
-  the tool again waits for the rest. Each person has one at a time.
+  the tool again waits for the rest. Stopping the answer during such a call stops the work. Between two
+  calls it goes on to its end, and what was found is kept for the next time. Each person has one at a time.
 - What a tool `does` is the scope that a key needs for it.
 
 ## Pages
