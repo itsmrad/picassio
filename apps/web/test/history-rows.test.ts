@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
-import { historyRows, type Revision } from "../src/pages/history-rows.ts";
+import type { Revision } from "../src/editor/history.ts";
+import { historyRows } from "../src/pages/history-rows.ts";
 
 const at = (seconds: number) => new Date(Date.UTC(2026, 0, 1) + seconds * 1000).toISOString();
 const edit = (revision: number, more: Partial<Revision>): Revision => ({
