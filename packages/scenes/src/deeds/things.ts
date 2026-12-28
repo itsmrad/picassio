@@ -282,7 +282,7 @@ export class Things {
         if (isThere) break;
         const { at } = sheetAt(acting, d);
         this.start(`${d.who}/laptop`, ready("laptop"), {
-          rest: { at: add(at, [0, -0.03, 0]), yaw: acting.stand(d.who, d.at + 0.01).yaw, tip: 0 },
+          rest: { at: add(at, [0, -0.03, 0]), yaw: acting.stand(d.who, d.at + 0.13).yaw, tip: 0 },
         });
         break;
       }

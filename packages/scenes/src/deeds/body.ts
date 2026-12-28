@@ -1,7 +1,7 @@
 import type { Acting } from "../act.ts";
 import { ANIMAL_SHAPES } from "../animals.ts";
 import type { PlannedDeed } from "../plan.ts";
-import type { Pose, Way } from "../pose.ts";
+import type { Pose } from "../pose.ts";
 import { clamp, during, ease, mix } from "../sums.ts";
 import { arms, headTo } from "./moves.ts";
 import { contactsOf } from "./table.ts";
@@ -76,13 +76,13 @@ export function wholeBody(acting: Acting, pose: Pose, d: PlannedDeed, t: number)
         pose.head[1] += 0.3 * down * (1 - looks);
         return;
       }
-      pose.at[1] -= 0.72 * down * size;
-      pose.legL = mix(pose.legL, 1.42, down);
-      pose.legR = mix(pose.legR, 1.42, down);
-      pose.bend = (pose.bend ?? 0) + down * mix(0.8, 0.3, looks);
+      pose.at[1] -= 0.76 * down * size;
+      pose.legL = mix(pose.legL, -1.4, down);
+      pose.legR = mix(pose.legR, -1.4, down);
+      pose.bend = (pose.bend ?? 0) + down * mix(0.95, 0.2, looks);
       pose.lean *= 1 - down;
-      headTo(pose, down, 0, mix(0.25, -0.25, looks));
-      arms(pose, down, [0.35, -0.5, 0.8], [-0.35, -0.5, 0.8]);
+      headTo(pose, down, 0, mix(0.35, -0.1, looks));
+      arms(pose, down, [0.15, -1, 0.25], [-0.15, -1, 0.25]);
       face(pose, down, { open: 1, worry: 0.8, lift: 0.4 });
       return;
     }
@@ -90,11 +90,10 @@ export function wholeBody(acting: Acting, pose: Pose, d: PlannedDeed, t: number)
       // Only the head and a hand come past the edge, twice.
       const out = during(t, d.at + d.for * 0.18, d.for * 0.68, 0.28);
       const side = peekSide(acting, d);
-      pose.tilt -= side * 0.42 * out;
+      pose.at[0] += side * 0.95 * out * size;
+      pose.tilt -= side * 0.34 * out;
       pose.head[2] += side * 0.12 * out;
       pose.head[1] += 0.05 * out;
-      const hand: Way = [side * 0.55, 0.15, 0.85];
-      if (!isAnimal) arms(pose, out, side < 0 ? hand : null, side > 0 ? hand : null);
       pose.eyes = [side * 0.4 * out, 0];
       face(pose, out, { open: 1, lift: 0.5, pupil: 0.85 });
       return;

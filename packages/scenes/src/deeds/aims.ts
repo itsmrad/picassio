@@ -81,10 +81,11 @@ export function slidesTo(acting: Acting, d: PlannedDeed, from: Way): Way {
 
 /** What somebody writes or types on: its middle, and which way is right and up on it. */
 export function sheetAt(acting: Acting, d: PlannedDeed): { at: Way; right: Way; up: Way } {
-  const t = d.at + 0.01;
+  // When they have come to it.
+  const t = d.at + 0.13;
   const { x, z, up, yaw } = acting.stand(d.who, t);
   const { size } = acting.shot.cast[d.who]!;
-  const [right, ahead] = [beside([0, 0, 0], yaw, [1, 0, 0]), beside([0, 0, 0], yaw, [0, 0, 1])];
+  const [right, ahead] = [beside([0, 0, 0], yaw, [-1, 0, 0]), beside([0, 0, 0], yaw, [0, 0, 1])];
   const isSeated = acting.isSeated(d.who, t);
   const near = beside([x, up, z], yaw, [0, 0, (isSeated ? 1.05 : 0.95) * size]);
   const board = acting.shot.place.props.find((p) => p.id === d.to);
@@ -177,10 +178,11 @@ export function spotFor(acting: Acting, d: PlannedDeed, x: number, z: number): S
       const { wide, deep } = prop ? sizeOf(prop) : { wide: 1.2, deep: 0.6 };
       const turn = prop ? Math.abs(Math.sin(radians(prop.turn))) : 0;
       const [px, pz] = spot ? [spot.x, spot.z] : [prop!.at[0], prop!.at[2]];
-      const back = mix(deep, wide, turn) / 2 + (isAnimal ? front + 0.2 : 0.55) * size;
+      const room = isAnimal ? front + 0.2 : d.do === "hide" ? 1 : 0.55;
+      const back = mix(deep, wide, turn) / 2 + room * size;
       const half = mix(wide, deep, turn) / 2;
       // Behind it, seen by the viewer. Whoever peeks stands near its edge.
-      const side = d.do === "peek" ? peekSide(acting, d) * Math.max(0, half - 0.75 * size) : 0;
+      const side = d.do === "peek" ? peekSide(acting, d) * Math.max(0, half - 1.15 * size) : 0;
       return { x: px + side, z: pz - back, yaw: 0 };
     }
     case "climb": {

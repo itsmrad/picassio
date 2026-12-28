@@ -115,6 +115,7 @@ function doing(acting: Acting, pose: Pose, id: string, d: PlannedDeed, t: number
   const whom = typeof d.to === "string" && acting.shot.cast[d.to] ? d.to : undefined;
   const wind = windUp(t, d, c);
   switch (d.do) {
+    case "bury":
     case "dig":
       return digging(acting, pose, d, t);
     case "pick-up":
@@ -223,6 +224,25 @@ function doing(acting: Acting, pose: Pose, id: string, d: PlannedDeed, t: number
       if (isAnimal) {
         pose.head[1] += 0.5 * on * (sign > 0 ? 1 : 0.4);
         pose.bend = (pose.bend ?? 0) + 0.16 * on;
+        return;
+      }
+      const pulled = d.do === "pull" && !whom && thingOf(d);
+      const one = pulled ? acting.things.all.get(pulled) : undefined;
+      if (one) {
+        // The hands stay on its upper edge, and the weight hangs back from it.
+        const { at } = acting.things.where(one, t);
+        const { wide, deep } = sizeOf(one.prop);
+        const high = Math.min(sizeOf(one.prop).high, 1.45 * figure.size);
+        const [left, right] = [-0.4, 0.4].map((x) =>
+          add(at, beside([0, high, 0], pose.yaw, [x * figure.size, 0, 0])),
+        );
+        const near = (p: Way) => add(p, beside([0, 0, 0], pose.yaw, [0, 0, -(wide + deep) / 4]));
+        pose.legL = mix(pose.legL, 0.45, on);
+        pose.legR = mix(pose.legR, pose.pace ? pose.legR : 0.1, on);
+        touch(pose, figure, on, { left: near(left!), right: near(right!) });
+        pose.head[1] -= 0.2 * strain;
+        pose.face.open = mix(pose.face.open, 0.35, strain);
+        pose.face.worry = mix(pose.face.worry, -0.7, strain);
         return;
       }
       pose.lean += sign * (0.24 * on + 0.2 * strain);
@@ -376,6 +396,15 @@ function digging(acting: Acting, pose: Pose, d: PlannedDeed, t: number) {
   const on = ease((t - d.at) / (first - d.at)) * (1 - ease((t - last - long * 0.55) / 0.3));
   const shovel = shovelAt(acting, d.who, t);
   if (!shovel) {
+    if (d.do === "bury") {
+      // Both hands bring the earth over the hole, and pat it down at the end.
+      const pat = t > last + 0.12 ? 0.22 * Math.abs(Math.sin((t - last - 0.12) * 11)) : 0;
+      const k = t > last ? 1 : u < 0 || i === 0 ? ease((u + 0.35) / 0.35) : 1 - ease(u / 0.6);
+      const from = i === 0 ? add(hole, [0, 0.5, 0]) : add(heap, [0, 0.3, 0]);
+      const point = add(between(from, add(hole, [0, 0.16, 0]), k), [0, pat, 0]);
+      const both = (s: number) => add(point, beside([0, 0, 0], pose.yaw, [s * size * 0.32, 0, 0]));
+      return touch(pose, figure, on, { left: both(-1), right: both(1) });
+    }
     // On their knees, one hand after the other.
     const isLeft = i % 2 === 0;
     const scoop = Math.sin(clamp(u + 0.35) * Math.PI);

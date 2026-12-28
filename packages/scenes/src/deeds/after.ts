@@ -51,6 +51,8 @@ export function carryOn(
       if (!shot.cast[who]) continue;
       // A shovel that nobody spoke of does not go along to another place.
       if (id === `${who}/shovel` && shot.placeId !== placeOf.get(id)) continue;
+      // Whoever has written puts the pencil away.
+      if (id === `${who}/pencil`) continue;
       // What the shot itself says about their hands is right.
       const { holds } = shot.people[who] ?? {};
       if (holds && holds !== prop.prop) hands.delete(who);
