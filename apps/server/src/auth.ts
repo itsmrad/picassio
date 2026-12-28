@@ -1,7 +1,7 @@
-import { betterAuth } from "better-auth";
+import { BASE_ERROR_CODES, betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
-import { createAuthEndpoint, verifyEmail } from "better-auth/api";
-import { eq } from "drizzle-orm";
+import { APIError, createAuthEndpoint, verifyEmail } from "better-auth/api";
+import { and, eq } from "drizzle-orm";
 import type { Logger } from "pino";
 import { z } from "zod";
 import { CLIENT_ADDRESS } from "./access/address.ts";
@@ -42,7 +42,34 @@ export function createAuth(
       onPasswordReset: async ({ user }) => {
         // The other links this person asked for must not work either.
         await db.delete(schema.verification).where(eq(schema.verification.value, user.id));
+        // Better Auth did this before it saved the password, and the old one still worked in between.
+        await db.delete(schema.session).where(eq(schema.session.userId, user.id));
         await endAccess(user.id);
+      },
+    },
+    databaseHooks: {
+      session: {
+        create: {
+          // The password may have been changed after it was checked. A reset that saves it only
+          // after this look ends the session itself, in `onPasswordReset`.
+          after: async (session, c) => {
+            if (c?.path !== "/sign-in/email") return;
+            const [now] = await db
+              .select({ hash: schema.account.password })
+              .from(schema.account)
+              .where(
+                and(
+                  eq(schema.account.userId, session.userId),
+                  eq(schema.account.providerId, "credential"),
+                ),
+              );
+            const { password } = c.body as { password: string };
+            if (now?.hash && (await c.context.password.verify({ hash: now.hash, password })))
+              return;
+            await db.delete(schema.session).where(eq(schema.session.id, session.id));
+            throw APIError.from("UNAUTHORIZED", BASE_ERROR_CODES.INVALID_EMAIL_OR_PASSWORD);
+          },
+        },
       },
     },
     // Signing in does not wait for this, so that older accounts keep working.

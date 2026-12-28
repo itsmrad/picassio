@@ -75,6 +75,9 @@ export async function createServices(
   const auth = createAuth(database.db, config, log, async (userId) => {
     await access.revokeAll(userId);
     await webhooks.pauseAll(userId);
+    // Runs first, or they would start the next step when one is cancelled.
+    await runs.cancelAll(userId);
+    await jobs.cancelPaid(userId);
     // Its address may be a thief's, who would go on reading prompts.
     await ai.keys.remove(userId, "custom");
   });

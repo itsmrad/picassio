@@ -44,7 +44,14 @@ export function NewPasswordPage() {
         <p role="status" className="text-text-2">
           You are signed out everywhere. Your API keys stopped working too. Make new ones in
           Settings. Your webhooks are paused. If you had connected your own AI service, it was
-          removed. Add it again in Settings.
+          removed. Add it again in Settings. Work in progress that costs money was stopped.
+        </p>
+        <p className="text-text-2">
+          Keys for other AI services are still saved. Someone else may have added one, so{" "}
+          <a href="/settings/your-keys" className="font-medium underline underline-offset-3">
+            check your keys
+          </a>
+          .
         </p>
         <p className="text-text-2">
           Links you shared still work. To end one, open its project, choose Export, then Stop

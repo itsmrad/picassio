@@ -40,6 +40,8 @@ test("a forgotten password is replaced, and other devices are signed out", async
   await expect(elsewhere.getByRole("heading", { name: "Password changed" })).toBeVisible();
   await expect(elsewhere.getByText("Your API keys stopped working too.")).toBeVisible();
   await expect(elsewhere.getByText("Your webhooks are paused.")).toBeVisible();
+  const keys = elsewhere.getByRole("link", { name: "check your keys" });
+  await expect(keys).toHaveAttribute("href", "/settings/your-keys");
 
   await page.reload();
   await expect(page.getByRole("heading", { name: "Sign in to Picassio" })).toBeVisible();
