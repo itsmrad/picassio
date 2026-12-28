@@ -81,6 +81,12 @@ test("a shot that has changed is unseen again, and the others are not", () => {
   const seen = see(story);
   expect(standing(seen, toSee(story))).toMatchObject({ unseen: [], unanswered: ["a", "b", "c"] });
   expect(standing(seen, toSee(moved(story, 40))).unseen).toEqual(["a"]);
+  // A voice that is a little slower moves the words over the cut, and the picture stays seen.
+  const slower = planFilm(FilmSchema.parse(story) as Film).plan;
+  slower.sound.lines[0]!.seconds *= 1.2;
+  const [, b] = heardIn(slower);
+  expect(b![0]!.here).not.toBe(toSee(story)[1]!.heard[0]!.here);
+  expect(lookOf(story, "b", b!)).toBe(toSee(story)[1]!.look);
   // An answer about what is not there any more does not count.
   const { problems } = answered(seen, toSee(moved(story, 40)), [says("a", "yes")]);
   expect(problems).toEqual(["shot a: it changed since you saw it. Look at it again."]);

@@ -135,8 +135,12 @@ export function lookOf(film: FilmInput, id: string, heard: Heard[]): string {
   const shown = JSON.stringify([film.places[shot.place], shot, said]);
   // Somebody else's new hat does not change this shot.
   const there = Object.entries(film.cast).filter(([who]) => shown.includes(`"${who}"`));
-  // A sentence that was not written for this shot alone can change without it.
-  const told = said?.length ? [] : heard.map((h) => [h.who, h.before, h.here, h.after].join(" "));
+  // A sentence that was not written for this shot alone can change without it. Where it is cut moves a
+  // little once there are voices, unless the shot begins on a word.
+  const cut = "on" in shot ? "|" : " ";
+  const told = said?.length
+    ? []
+    : heard.map((h) => [h.who, [h.before, h.here, h.after].filter(Boolean).join(cut)]);
   return createHash("sha256")
     .update(JSON.stringify([shown, there, told]))
     .digest("hex")
