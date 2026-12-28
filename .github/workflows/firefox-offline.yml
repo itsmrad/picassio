@@ -1,0 +1,63 @@
+name: Firefox no connection
+on: { push: { branches: [debug/firefox-offline] } }
+permissions: { contents: read }
+jobs:
+  swipe:
+    strategy: { fail-fast: false, matrix: { part: [old, new] } }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 24 }
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/picassio/bin
+          key: ffmpeg-${{ hashFiles('scripts/install-ffmpeg') }}
+      - run: test -x ~/.cache/picassio/bin/ffmpeg || scripts/install-ffmpeg
+      - run: cd apps/web && npx playwright install --with-deps --only-shell chromium
+      - if: matrix.part == 'old'
+        run: sed -i '/await page.waitForTimeout(100);/d' apps/web/e2e/controls.spec.ts && git diff | grep '^[-+]'
+      - run: |
+          for i in 1 2 3; do (timeout 150 sh -c 'while :; do :; done' &) ; done
+          cd apps/web && npx playwright test --project=app e2e/controls.spec.ts -g "a swipe that starts" --repeat-each=60 --output=kept
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with: { name: "swipe-${{ matrix.part }}", path: apps/web/kept, retention-days: 2 }
+  press:
+    strategy: { fail-fast: false, matrix: { part: [1, 2, 3, 4, 5, 6, 7, 8] } }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 24 }
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/picassio/bin
+          key: ffmpeg-${{ hashFiles('scripts/install-ffmpeg') }}
+      - run: test -x ~/.cache/picassio/bin/ffmpeg || scripts/install-ffmpeg
+      - run: cd apps/web && npx playwright install --with-deps --only-shell firefox
+      - run: |
+          python3 - <<'P'
+          f='apps/web/e2e/account-email.spec.ts'; s=open(f).read()
+          i=s.index('test("no connection is said')
+          a,b=s[:i],s[i:]
+          b=b.replace('await page.goto("/forgot-password");','await page.addInitScript(() => { const w = window as any; w.seen = []; for (const t of ["pointermove","mousemove","pointerdown","mousedown","pointerup","mouseup","click","submit","focusin","focusout","blur","pointercancel","dragstart","contextmenu"]) window.addEventListener(t, (e) => w.seen.push([Math.round(performance.now()), t, (e.target as any)?.tagName, e.isTrusted]), true); }); await page.goto("/forgot-password");',1)
+          b=b.replace('name: "Send link" }).click();','name: "Send link" }).click(); console.log("EVENTS", JSON.stringify(await page.evaluate(() => (window as any).seen)), await page.evaluate(() => document.hasFocus()));',1)
+          open(f,'w').write(a+b)
+          P
+      - run: |
+          cd apps/web; bad=0
+          for i in 1 2 3 4 5 6 7 8; do
+            npx playwright test --project=app e2e/account-email.spec.ts e2e/captions.spec.ts e2e/controls.spec.ts --output=kept/$i || bad=1
+          done
+          exit $bad
+        env: { E2E_BROWSER: firefox }
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with: { name: "press-${{ matrix.part }}", path: apps/web/kept, retention-days: 2 }
