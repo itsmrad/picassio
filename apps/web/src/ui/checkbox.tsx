@@ -19,7 +19,7 @@ export function Checkbox({ checked, onChange, label, disabled, className }: Prop
     <label
       htmlFor={id}
       className={cx(
-        "flex min-h-6 items-center gap-2 max-md:min-h-11 max-md:min-w-11",
+        "flex min-h-6 items-center gap-2 touch:min-h-11 touch:min-w-11",
         disabled && "opacity-45",
         className,
       )}
