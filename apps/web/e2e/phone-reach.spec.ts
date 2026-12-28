@@ -45,6 +45,46 @@ test("on a phone a finger beside a corner resizes what is on the picture", async
   await expect.poll(async () => (await clip()).transform.scale).toBeGreaterThan(1.2);
 });
 
+test("on a phone a tap beside a chosen title goes to what is there", async ({ page, project }) => {
+  const places = { upper: 0.4, lower: 0.55 };
+  await project.edit(
+    ...Object.entries(places).map(([id, y]) => ({
+      ...title,
+      // Each on its own track, because they are there at the same time.
+      trackId: id === "upper" ? "trk_overlay" : "trk_main",
+      clip: { ...title.clip, id, transform: { x: 0.5, y } },
+    })),
+  );
+  const picture = (await page.getByTestId("picture").boundingBox())!;
+  const x = picture.x + picture.width / 2;
+  const at = (part: number) => picture.y + picture.height * part;
+  const tap = async (y: number) => {
+    // Two taps in a row would open the text.
+    await page.waitForTimeout(500);
+    await page.touchscreen.tap(x, y);
+  };
+  const partAt = (y: number) =>
+    page.evaluate(
+      ([x, y]) => (document.elementFromPoint(x!, y!) as HTMLElement).dataset.part,
+      [x, y],
+    );
+  const frame = page.getByTestId("stage-frame");
+  await expect(async () => {
+    await tap(at(places.upper));
+    await expect(frame).toHaveAttribute("data-framed", "upper", { timeout: 500 });
+  }).toPass();
+
+  expect(await partAt(at(places.lower))).toBe("rotate");
+  await tap(at(places.lower));
+  await expect(frame).toHaveAttribute("data-framed", "lower");
+
+  const box = (await frame.boundingBox())!;
+  const empty = box.y + box.height + 32;
+  expect(await partAt(empty)).toBe("rotate");
+  await tap(empty);
+  await expect(frame).toHaveCount(0);
+});
+
 test("on a phone an export that was just started is on the screen", async ({ page, project }) => {
   await project.edit(title);
   await expect(page.getByRole("button", { name: "Undo", exact: true })).toBeVisible();

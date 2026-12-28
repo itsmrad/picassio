@@ -79,7 +79,7 @@ export function Handles({ scale, guides }: { scale: number; guides: boolean }) {
 
   const onPointerDown = (e: React.PointerEvent) => {
     if (e.button !== 0 || editing || cancelDrag.current) return;
-    const part = (e.target as HTMLElement).dataset.part as Part | undefined;
+    const { part, finger } = (e.target as HTMLElement).dataset as { part?: Part; finger?: string };
     // A selected clip stays in hand even when another one lies over it.
     const { x, y } = pointer(e);
     const held = chosen.find(({ clip }) => {
@@ -116,8 +116,11 @@ export function Handles({ scale, guides }: { scale: number; guides: boolean }) {
         },
         click() {
           // On something already selected, a click goes to what lies on top.
-          const top = !part && hit(e);
+          // The room for a finger cannot be seen, so a tap there is for what is under it.
+          const unseen = finger !== undefined;
+          const top = (!part || unseen) && hit(e);
           if (top) take(top.clip.id);
+          else if (unseen) editor.getState().select([]);
         },
       },
       pointer,
@@ -255,6 +258,7 @@ function Frame(props: {
             >
               <i
                 data-part="scale"
+                data-finger
                 className="absolute hidden size-11 touch:block"
                 style={{ [x]: reach, [y]: reach }}
               />
@@ -266,6 +270,7 @@ function Frame(props: {
           >
             <i
               data-part="rotate"
+              data-finger
               className="-translate-1/2 absolute top-1/2 left-1/2 hidden size-11 touch:block"
             />
           </i>

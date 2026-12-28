@@ -20,19 +20,10 @@ const attempt = async (task: () => Promise<unknown>) => {
   }
 };
 
-export function ExportList({ projectId }: { projectId: string }) {
+/** `startedId` is the export that was just started here. */
+export function ExportList(props: { projectId: string; startedId: string | null }) {
+  const { projectId, startedId } = props;
   const { data: exports, error, refetch } = useExports(projectId);
-  const list = useRef<HTMLUListElement>(null);
-  const newest = exports && (exports[0]?.id ?? null);
-  const before = useRef(newest);
-  // On a phone the list is below what fits, so one that was just started would not be seen.
-  useEffect(() => {
-    const started = before.current !== undefined && newest !== before.current;
-    before.current = newest;
-    if (started && matchMedia("(width < 40rem)").matches) {
-      list.current?.firstElementChild?.scrollIntoView({ block: "nearest" });
-    }
-  }, [newest]);
   if (error)
     return (
       <p className="mt-4 text-sm text-text-2">
@@ -46,16 +37,16 @@ export function ExportList({ projectId }: { projectId: string }) {
   return (
     <section aria-label="Exports" className="mt-4 border-line border-t pt-3">
       <h3 className="mb-2 font-semibold text-sm">Exports</h3>
-      <ul ref={list} className="flex flex-col gap-3">
+      <ul className="flex flex-col gap-3">
         {exports.map((item) => (
-          <Item key={item.id} item={item} />
+          <Item key={item.id} item={item} justStarted={item.id === startedId} />
         ))}
       </ul>
     </section>
   );
 }
 
-function Item({ item }: { item: Export }) {
+function Item({ item, justStarted }: { item: Export; justStarted: boolean }) {
   const { id, settings, status, progress, message, error, assetId } = item;
   const name = describe(settings);
   const made = when.format(new Date(item.createdAt));
@@ -64,8 +55,15 @@ function Item({ item }: { item: Export }) {
   const projectId = useEditor((s) => s.projectId);
   const deleted = useIsDeleted(projectId, assetId);
   const file = status === "succeeded" && !deleted ? assetId : null;
+  const row = useRef<HTMLLIElement>(null);
+  // On a phone the list is below what fits, so what was just started would not be seen.
+  useEffect(() => {
+    if (justStarted && matchMedia("(width < 40rem)").matches) {
+      row.current?.scrollIntoView({ block: "nearest" });
+    }
+  }, [justStarted]);
   return (
-    <li className="flex flex-col gap-1.5">
+    <li ref={row} className="flex flex-col gap-1.5">
       <div className="flex min-h-6 items-center gap-2">
         <p className="min-w-0 flex-1 truncate">
           {name}
