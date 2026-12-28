@@ -55,6 +55,8 @@ export interface StageInput {
   height: number;
   seed: number;
   look: number;
+  /** Laid out for every shape. Graphics from before that keep the places and sizes they had. */
+  fitted: boolean;
   variant: string;
   captions: boolean;
   rtl: boolean;
@@ -82,6 +84,7 @@ export class Stage {
   readonly h;
   readonly seed;
   readonly look;
+  readonly fitted;
   readonly variant;
   readonly speech;
   readonly records;
@@ -92,6 +95,8 @@ export class Stage {
   /** One pixel on a 1080 px short side. */
   readonly u: number;
   readonly shape: "wide" | "tall" | "square";
+  /** Fills a phone, where an app lays its buttons over the picture. What lies under them is free for artwork. */
+  readonly phone: boolean;
   /** Text stays inside this box. */
   safe: Box;
   /** The captions of the video are drawn over this graphic. */
@@ -117,6 +122,7 @@ export class Stage {
     this.h = input.height;
     this.seed = input.seed;
     this.look = input.look;
+    this.fitted = input.fitted;
     this.variant = input.variant;
     this.speech = input.speech;
     this.records = input.records;
@@ -129,6 +135,7 @@ export class Stage {
     this.u = Math.min(this.w, this.h) / 1080;
     const ratio = this.w / this.h;
     this.shape = ratio > 1.2 ? "wide" : ratio < 0.85 ? "tall" : "square";
+    this.phone = this.fitted && ratio < 0.7;
     this.captions = input.captions;
     this.rtl = input.rtl;
     this.region = input.region;
@@ -140,7 +147,11 @@ export class Stage {
   /** Clear of phone buttons in tall video, and of captions when there are any. */
   private safeBox(captions: boolean): Box {
     const { w, h } = this;
-    if (this.shape === "tall")
+    // The buttons of all phone apps leave 14 to 65% of the height free, and 6 to 85% of the width. A little
+    // less than that, for the camera moves in. A picture of 4 by 5 stands in a feed, with nothing over it.
+    if (this.phone)
+      return { x: w * 0.085, y: h * 0.15, w: w * 0.757, h: h * (captions ? 0.36 : 0.49) };
+    if (this.shape === "tall" && !this.fitted)
       return { x: w * 0.085, y: h * 0.125, w: w * 0.81, h: h * (captions ? 0.585 : 0.655) };
     const side = this.shape === "wide" ? 0.055 : 0.07;
     return {
