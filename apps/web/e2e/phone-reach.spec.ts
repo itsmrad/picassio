@@ -3,6 +3,7 @@ import { expect, test } from "./setup.ts";
 
 // The height that a phone's browser leaves with its own bars on the screen.
 test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 664 } });
+test.skip(({ browserName }) => browserName === "firefox", "Firefox cannot act as a phone");
 
 const title = {
   type: "clip.add" as const,
@@ -19,7 +20,9 @@ const title = {
 test("on a phone a finger beside a corner resizes what is on the picture", async ({
   page,
   project,
+  browserName,
 }) => {
+  test.skip(browserName !== "chromium", "only Chromium lets a test move a finger");
   await project.edit(title);
   const clip = async () =>
     (await project.doc()).tracks.flatMap((t) => t.clips)[0] as ClipOf<"text">;

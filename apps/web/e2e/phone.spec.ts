@@ -2,10 +2,16 @@ import type { ClipOf } from "@picassio/core";
 import { expect, media, test, upload } from "./setup.ts";
 
 test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+test.skip(({ browserName }) => browserName === "firefox", "Firefox cannot act as a phone");
 
 const FINGER_PX = 44;
 
-test("on a phone a clip is cut, trimmed, and moved with a finger", async ({ page, project }) => {
+test("on a phone a clip is cut, trimmed, and moved with a finger", async ({
+  page,
+  project,
+  browserName,
+}) => {
+  test.skip(browserName !== "chromium", "only Chromium lets a test move a finger");
   test.setTimeout(60_000);
   const session = await page.context().newCDPSession(page);
   const touch = (type: "touchStart" | "touchMove" | "touchEnd", ...at: number[]) =>
