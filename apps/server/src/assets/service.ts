@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { type AssetKind, type AssetRef, findSound, newId, type Sound } from "@picassio/core";
-import { and, desc, eq, ilike, inArray, isNull, lt, ne, not, sql } from "drizzle-orm";
+import { and, desc, eq, ilike, inArray, isNull, lt, ne, not, or, sql } from "drizzle-orm";
 import { type Database, type Db, lockOwner, type Tx } from "../db/client.ts";
 import { olderThan, PAGE } from "../db/page.ts";
 import { type AssetFiles, assets } from "../db/schema.ts";
@@ -18,7 +18,17 @@ import { shownAsset } from "../shown.ts";
 import { lookKeys } from "../smart/stored.ts";
 import type { Storage } from "../storage.ts";
 
+export async function hashOf(content: Readable): Promise<string> {
+  const hash = createHash("sha256");
+  await pipeline(content, hash);
+  return hash.digest("hex");
+}
+
 export type Asset = typeof assets.$inferSelect;
+
+/** A library sound has one asset for each project it was added in, or for none. */
+export const soundAssetId = (ownerId: string, soundId: string, projectId: string | null = null) =>
+  `ast_${createHash("sha256").update(`${ownerId}/${projectId}/${soundId}`).digest("hex").slice(0, 24)}`;
 
 /** Formats we accept. FFmpeg would open far more, including playlists that point elsewhere. */
 const TYPES: Record<string, AssetKind> = {
@@ -207,11 +217,10 @@ export class Assets {
     const sound = findSound(soundId);
     if (!sound) throw notFound("Sound");
     const { name, group, durationMs } = sound;
-    const key = createHash("sha256").update(`${ownerId}/${projectId}/${soundId}`).digest("hex");
     const [asset] = await this.db
       .insert(assets)
       .values({
-        ...{ id: `ast_${key.slice(0, 24)}`, ownerId, projectId, name, durationMs },
+        ...{ id: soundAssetId(ownerId, soundId, projectId), ownerId, projectId, name, durationMs },
         ...{ kind: "audio", status: "ready", source: "stock", mime: SOUND_MIME, hasAudio: true },
         files: soundFiles(sound),
         tags: [group],
@@ -387,6 +396,52 @@ export class Assets {
     }
     if (problems.length) throw new AggregateError(problems, "Some removed media could not go yet.");
     return old.length;
+  }
+
+  /** SHA-256 of the original, by which an imported project finds its media. */
+  async contentHash(asset: Asset): Promise<string> {
+    if (asset.sha256) return asset.sha256;
+    // shortcut: a file stored before hashes were kept is read while the person waits, hash them all
+    // in a job when there are many.
+    const sha256 = await hashOf(this.storage.read(this.fileKey(asset, "original")));
+    await this.db.update(assets).set({ sha256 }).where(eq(assets.id, asset.id));
+    return sha256;
+  }
+
+  /** The owner's ready media with one of these contents, by SHA-256. */
+  async findByContent(ownerId: string, wanted: { sha256: string; sizeBytes: number }[]) {
+    const found = new Map<string, Asset[]>();
+    if (!wanted.length) return found;
+    const hashes = new Set(wanted.map((file) => file.sha256));
+    const sizes = [...new Set(wanted.map((file) => file.sizeBytes))];
+    const rows = await this.db
+      .select()
+      .from(assets)
+      .where(
+        and(
+          eq(assets.ownerId, ownerId),
+          eq(assets.status, "ready"),
+          ne(assets.source, "reference"),
+          or(
+            inArray(assets.sha256, [...hashes]),
+            and(
+              isNull(assets.sha256),
+              ne(assets.source, "stock"),
+              inArray(assets.sizeBytes, sizes),
+            ),
+          ),
+        ),
+      )
+      // Media that was not removed comes first.
+      .orderBy(sql`${assets.deletedAt} desc nulls first`, assets.createdAt);
+    for (const asset of rows) {
+      const { sha256, files } = asset;
+      // One lost file must not stop the search for others.
+      if (!sha256 && !(files.original && (await this.storage.size(files.original)))) continue;
+      const hash = await this.contentHash(asset);
+      if (hashes.has(hash)) found.set(hash, [...(found.get(hash) ?? []), asset]);
+    }
+    return found;
   }
 
   /** Deletes a reference and its files for good. */
