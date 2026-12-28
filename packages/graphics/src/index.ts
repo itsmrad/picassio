@@ -246,9 +246,15 @@ function chooseVariant(template: GraphicTemplate, spec: GraphicSpec): string {
   return suitable[(spec.seed ?? 0) % suitable.length] ?? Object.keys(template.variants)[0]!;
 }
 
+/** Fields with an id or a fixed choice, such as `"from":"them"`. Nobody reads these. */
+const UNREAD =
+  /"(?:borders|country|flow|from|icon|image|look|mood|of|place|thing|winner)":"[^"]*"/g;
+
 /** Whether most letters are Arabic or Hebrew. */
 function readsRightToLeft(content: unknown): boolean {
-  const values = JSON.stringify(content).replace(/"\w+":/g, "");
+  const values = JSON.stringify(content)
+    .replace(UNREAD, "")
+    .replace(/"\w+":/g, "");
   const count = (letters: RegExp) => values.match(letters)?.length ?? 0;
   return count(/[\p{Script=Arabic}\p{Script=Hebrew}]/gu) > count(/\p{L}/gu) / 2;
 }

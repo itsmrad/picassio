@@ -132,14 +132,33 @@ describe("Arabic", () => {
   });
 
   test("a name in Latin letters keeps the order of its words", () => {
+    // It has one line, so the places of all its words can be compared.
     const { letters } = watch(
-      spec("title", "side", { title: "زرنا North Harbour أمس" }),
-      at(5000, 6000, WIDE),
+      spec("lowerThird", "bar", { name: "زرنا North Bay أمس" }),
+      at(2500, 4000, WIDE),
     );
     const x = (word: string) => letters.find((w) => w.text === word)!.x;
-    expect(x("North")).toBeLessThan(x("Harbour"));
-    expect(x("Harbour")).toBeLessThan(x("زرنا"));
+    expect(x("North")).toBeLessThan(x("Bay"));
+    expect(x("Bay")).toBeLessThan(x("زرنا"));
     expect(x("أمس")).toBeLessThan(x("North"));
+  });
+
+  test("a chat of short words is mirrored, whoever writes them", () => {
+    const messages = ["كم؟", "لا", "هل", "لا"].map((text, i) => ({
+      from: i % 2 ? "them" : "me",
+      text,
+    }));
+    const graphic = spec("chat", "phone", { name: "مي", messages }, { theme: "riso" });
+    // The artwork is drawn first, in the corner where lines end.
+    expect(watch(graphic, at(5000, 6000, TALL)).circles[0]!.x).toBeLessThan(TALL[0] / 2);
+  });
+
+  test("the id of a photo does not change where words stand", () => {
+    const places = (image: string) => {
+      const events = ["قبل", "بعد"].map((text) => ({ when: "عام", text, image }));
+      return watch(spec("timeline", "journey", { events }), at(2500, 6000, WIDE)).letters;
+    };
+    expect(places("a-long-id-of-a-photo-in-latin-letters")).toEqual(places("7"));
   });
 });
 
