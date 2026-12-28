@@ -73,7 +73,10 @@ export class SeriesStore {
       .from(projects)
       .where(and(eq(projects.id, projectId), may(userId, "read", projectId), isThere(projects.id)));
     if (!project) throw notFound("Project");
-    return { project: project as Parent & { rootId: string }, series: await this.read(eq(series.projectId, projectId)) };
+    return {
+      project: project as Parent & { rootId: string },
+      series: await this.read(eq(series.projectId, projectId)),
+    };
   }
 
   async get(seriesId: string, userId: string) {
