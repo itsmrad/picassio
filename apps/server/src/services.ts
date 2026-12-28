@@ -118,6 +118,8 @@ export async function createServices(
     styles,
   };
   const services: Services = { ...parts, chats: new Chats(parts) };
-  jobs.handle(TURN_JOB, (context) => runTurn(services, context));
+  // An answer can wait for a file that needs one of the few other places to be prepared.
+  // shortcut: files being made share these places, give answers their own when 16 are often taken.
+  jobs.handle(TURN_JOB, (context) => runTurn(services, context), { waits: true });
   return services;
 }

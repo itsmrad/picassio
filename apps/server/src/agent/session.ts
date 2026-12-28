@@ -32,6 +32,8 @@ export interface SessionOptions {
   undoable?: number[];
   /** The undo was already done, before an interruption. */
   hasUndone?: boolean;
+  /** The groups of earlier tries at the same message. */
+  earlierTries?: string[];
 }
 
 /** What is made for an answer is counted apart from the answer, which has a limit of its own. */
@@ -149,10 +151,26 @@ export class EditSession {
 
   /** What was started for this message, also before an interruption. */
   get startedMedia() {
-    const run = mediaRun(this.options.groupId);
-    return this.library.filter(
-      (a) => (a.generation?.context as { runId?: string } | undefined)?.runId === run,
+    return this.mediaOf([this.options.groupId]);
+  }
+
+  /** What earlier tries at this message made or are still making. It is paid for. */
+  get mediaOfEarlierTries() {
+    return this.mediaOf(this.options.earlierTries ?? []).filter((a) => a.status !== "failed");
+  }
+
+  private mediaOf(groupIds: string[]) {
+    const runs = groupIds.map(mediaRun);
+    return this.library.filter((a) =>
+      runs.includes((a.generation?.context as { runId?: string } | undefined)?.runId ?? ""),
     );
+  }
+
+  /** Exports started for this message, also before an interruption. */
+  async startedExports() {
+    const { ownerId, projectId, groupId } = this.options;
+    const exports = await this.services.jobs.list(ownerId, projectId, "export");
+    return exports.filter((job) => job.payload.runId === groupId);
   }
 
   get durationMs() {

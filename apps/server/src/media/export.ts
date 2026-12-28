@@ -43,15 +43,17 @@ interface ExportPayload {
   snapshot: string;
   /** About how large the file gets. */
   bytes: number;
+  /** The answer in the chat that asked for it. */
+  runId?: string;
 }
 
 /** Queues an export of the project as it is now. Later edits do not change it. */
 export async function requestExport(
   services: Services,
-  input: { projectId: string; ownerId: string; settings: ExportSettings },
+  input: { projectId: string; ownerId: string; settings: ExportSettings; runId?: string },
 ) {
   const { projects, jobs, storage, config } = services;
-  const { projectId, ownerId, settings } = input;
+  const { projectId, ownerId, settings, runId } = input;
   const project = await projects.get(projectId, ownerId);
   const plan = planExport(project.doc, settings);
   if (FORMATS[settings.format].kind === "audio" && !hasSound(project.doc)) {
@@ -71,7 +73,7 @@ export async function requestExport(
   } finally {
     await rm(file, { force: true });
   }
-  const payload: ExportPayload = { settings, revision: project.revision, snapshot, bytes };
+  const payload: ExportPayload = { settings, revision: project.revision, snapshot, bytes, runId };
   return jobs.enqueue({ type: "export", ownerId, projectId, payload: { ...payload } });
 }
 

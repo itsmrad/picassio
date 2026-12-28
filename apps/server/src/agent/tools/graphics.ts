@@ -191,7 +191,8 @@ function withFiles(
   if (key === "image" && typeof value === "string") {
     // One that was deleted from the files may still be in use here.
     if (session.doc.assets[value]) return value;
-    const asset = session.library.find((a) => a.id === session.assets.find(value))!;
+    const id = session.assets.find(value);
+    const asset = session.library.find((a) => a.id === id)!;
     if (asset.kind !== "image" || asset.status !== "ready") {
       const why = asset.kind === "image" ? "not ready yet" : "not a picture";
       throw new AppError(422, "no_picture", `${quoted(asset.name)} is ${why}.`);

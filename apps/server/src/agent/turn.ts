@@ -11,6 +11,7 @@ import { actAs, currentKeyId } from "../access/current.ts";
 import type { ChatPart } from "../db/schema.ts";
 import { AppError } from "../errors.ts";
 import { type JobContext, PermanentError } from "../jobs/queue.ts";
+import type { ExportSettings } from "../media/export-settings.ts";
 import type { Services } from "../services.ts";
 import type { Chat, ChatMessage } from "./chats.ts";
 import { causeOf, forLog } from "./errors.ts";
@@ -19,6 +20,7 @@ import { asOneText, INSTRUCTIONS, PROGRAM_INSTRUCTIONS, turnMessages } from "./p
 import { EditSession, mediaRun } from "./session.ts";
 import { type Call, serveTools } from "./tool-server.ts";
 import { type AgentTool, agentTools, type ToolResult, withRevision } from "./tools/index.ts";
+import { exportOf } from "./tools/making.ts";
 
 const MAX_STEPS = 16;
 /** For programs, whose steps we do not see. */
@@ -66,11 +68,16 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
       isProgram: !!program,
       undoable: job.payload.undoable as number[],
       hasUndone: done.some((r) => r.kind === "undo"),
+      earlierTries: job.payload.earlierTries as string[] | undefined,
     });
     await answer.start();
     const messages = turnMessages(session, older.reverse(), request!, [
       ...done.map((r) => r.label),
       ...session.startedMedia.map((a) => `Started making ${a.name}`),
+      ...(await session.startedExports()).map(
+        (job) =>
+          `Started the export: ${exportOf(session!, job.payload.settings as ExportSettings)}`,
+      ),
     ]);
     if (program) {
       await converseWithProgram(program, session, answer, messages, results, signal);

@@ -99,12 +99,19 @@ export function turnMessages(
   }
   const words = transcriptView(session);
   const pointed = pointedAt(session, request.context ?? {});
+  const paid = session.mediaOfEarlierTries.map(
+    (a) =>
+      `${a.kind} file ${session.assets.of(a.id)}, ${a.name}: ${a.status === "ready" ? "ready" : "still being made"}`,
+  );
   const parts = [
     editsNote(edits),
     `<project>\n${contained(`${projectView(session)}\n\nWhat is said:\n${words}${pointed.details}`)}\n</project>`,
     pointed.refs,
     alreadyDone.length
       ? `${material("already_done", alreadyDone)}\nYou were interrupted while working on this message. What is in <already_done> is done, so do not do it again.`
+      : "",
+    paid.length
+      ? `${material("already_made", paid)}\nThe user asked you to try this message again. Your edits were taken back, but what is in <already_made> was made for it, is paid for, and is kept. Use it instead of making it again. If it is still being made, wait for it with progress.`
       : "",
     session.options.propose
       ? "The user wants to review the edits before they are made. Call the editing tools now, exactly as you would to make the edits: each call is collected, and the user gets a button to accept them. Describing an edit without calling its tool proposes nothing. Afterwards, say what you suggest, not that it is done."

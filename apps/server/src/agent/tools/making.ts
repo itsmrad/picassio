@@ -18,7 +18,10 @@ const MEDIA_LIMIT_USD = 1;
 /** Programs give up on a tool after a minute. The chat waits longer, which saves steps. */
 const PATIENCE_MS = { program: 45_000, chat: 100_000 };
 const ASK_EVERY_MS = 1000;
+/** How many exports `progress` tells about. */
 const MAX_EXPORTS = 5;
+/** So that words in a video cannot fill the queue. */
+const MAX_EXPORTS_PER_MESSAGE = 2;
 
 /** People with a look being drawn. Each one keeps a thread and a decoder busy. */
 const looking = new Set<string>();
@@ -171,12 +174,16 @@ export const exportVideo = defineTool({
   }),
   does: "export",
   async run(session, input) {
-    const { ownerId, projectId } = session.options;
+    const { ownerId, projectId, groupId } = session.options;
     const keyId = currentKeyId();
     // A key may ask the chat for edits without being allowed to export.
     if (keyId && !(await session.services.access.allows(keyId, "export"))) {
       const text = "The API key that sent this message may not export. Tell the user.";
       throw new AppError(403, "missing_scope", text);
+    }
+    if ((await session.startedExports()).length >= MAX_EXPORTS_PER_MESSAGE) {
+      const text = `One message can start ${MAX_EXPORTS_PER_MESSAGE} exports, and they are started. Tell the user that more can be started under Export in the editor.`;
+      throw new AppError(429, "too_many_exports", text);
     }
     const parsed = ExportSettings.safeParse({
       ...{ format: input.format, quality: input.quality },
@@ -188,17 +195,18 @@ export const exportVideo = defineTool({
       throw new AppError(422, "bad_fps", "fps can be 24, 25, 30, 50, or 60.");
     }
     const settings = parsed.data;
-    await requestExport(session.services, { ownerId, projectId, settings });
-    const isPicture = FORMATS[settings.format].kind === "image";
-    const part = isPicture
-      ? `the picture at ${sec(settings.startMs)}s`
-      : span(settings.startMs, settings.endMs ?? session.durationMs);
+    await requestExport(session.services, { ownerId, projectId, settings, runId: groupId });
     return {
-      text: `Export started: ${settings.format}, ${part}. The user can follow it and download the file under Export in the editor.`,
+      text: `Export started: ${exportOf(session, settings)}. The user can follow it and download the file under Export in the editor.`,
       said: `Export to ${settings.format} started`,
     };
   },
 });
+
+export const exportOf = (session: EditSession, { format, startMs, endMs }: ExportSettings) =>
+  FORMATS[format].kind === "image"
+    ? `${format}, the picture at ${sec(startMs)}s`
+    : `${format}, ${span(startMs, endMs ?? session.durationMs)}`;
 
 export const progress = defineTool({
   name: "progress",
