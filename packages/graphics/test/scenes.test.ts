@@ -242,6 +242,11 @@ test("every theme has room for all signs of a journey down, also in a square wit
         const shown = textsIn(context(270, 270).ctx, spec, frame).map((r) => r.text);
         const lost = labels.filter((label) => !shown.includes(label));
         if (lost.length) bad.push(`${theme} ${thing} of ${labels.length}: ${lost}`);
+        // A wide frame has room beside the words too, so nothing there has to be tiny.
+        const wide = { width: 1920, height: 1080, durationMs: 10000, captions: true };
+        for (const said of lintGraphic(spec, wide))
+          if (/to read/.test(said))
+            bad.push(`${theme} ${thing} of ${labels.length}, wide: ${said}`);
       }
   expect(bad).toEqual([]);
 }, 60_000);
