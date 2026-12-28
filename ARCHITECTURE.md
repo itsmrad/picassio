@@ -311,6 +311,15 @@ a service of the person's own or a fallback, and without a clear answer nothing 
 includes the most that this can cost. Faces in the pictures a request starts from are not looked at yet;
 that check belongs in `refuseRealPeople`.
 
+`generate/records.ts` writes a row in `generation_records` before anything is sent, and for each refusal
+that protects a person: who asked, when, the model, the words, the voice, and SHA-256 of the files it
+started from. The answer adds the provider's request id and SHA-256 of the new file. The row outlives the
+asset, and goes with the account. No screen or route shows it.
+
+Anyone who opens a public page can report it (`share/reports.ts`). That hides the video at once, under
+every link to it, until the owner of the server decides with `scripts/reports.ts`. After a video was
+kept, more reports are written down but do not hide it. A new public page needs this link too.
+
 `services.speech` says a text aloud and writes down what is said, both with the time of every word.
 Without a key for a provider, English is written down on this machine. The model for that (Whisper
 base, Apache 2.0) is downloaded to `MODELS_DIR` when somebody first needs it, about 210 MB, and every

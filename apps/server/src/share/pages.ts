@@ -1,20 +1,29 @@
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, not } from "drizzle-orm";
 import { type Context, Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { html } from "hono/html";
+import type { Logger } from "pino";
 import type { Db } from "../db/client.ts";
 import { assets, shares } from "../db/schema.ts";
 import { pagePolicy } from "../page-policy.ts";
 import { sendFile } from "../routes/send-file.ts";
 import type { Storage } from "../storage.ts";
+import { addReport, hidden } from "./reports.ts";
 
-/** Public page for a shared video. Runs as a Neon Function, and inside the API without one. */
+/** Only the API has a log. */
+type Env = { Variables: { log?: Logger } };
+
+/**
+ * Public page for a shared video, where anyone can report it. Runs as a Neon Function, and inside
+ * the API without one.
+ */
 export function sharePages(db: Db, storage: Storage) {
   const find = async (id: string) => {
     const [row] = await db
       .select({ title: shares.title, asset: assets })
       .from(shares)
       .innerJoin(assets, eq(assets.id, shares.assetId))
-      .where(and(eq(shares.id, id), isNull(assets.deletedAt)));
+      .where(and(eq(shares.id, id), isNull(assets.deletedAt), not(hidden)));
     return row;
   };
   // Its own answer, because inside the API `c.notFound()` gives the API's.
@@ -32,10 +41,35 @@ export function sharePages(db: Db, storage: Storage) {
     return sendFile(c, storage, key, size, { "content-type": type });
   };
 
-  return new Hono()
+  /** Says which policy holds, because a Neon Function has nobody else to say it. */
+  const answer = (c: Context, title: string, body: unknown, status: 200 | 422 = 200) => {
+    c.header("content-security-policy", pagePolicy({}));
+    c.header("cache-control", "no-store");
+    c.header("x-robots-tag", "noindex");
+    return c.html(page(title, body), status);
+  };
+
+  return new Hono<Env>()
     .notFound(missing)
     .get("/:id/video", (c) => file(c, "original"))
     .get("/:id/poster", (c) => file(c, "thumb"))
+    .get("/:id/report", async (c) =>
+      (await find(c.req.param("id"))) ? answer(c, "Report this video", form) : missing(c),
+    )
+    .post("/:id/report", bodyLimit({ maxSize: 16 * 1024 }), async (c) => {
+      const shareId = c.req.param("id");
+      const row = await find(shareId);
+      if (!row) return missing(c);
+      const { reason: said } = await c.req.parseBody();
+      // Postgres does not take the character zero.
+      const reason = typeof said === "string" ? said.replaceAll("\0", "").trim() : "";
+      if (!reason) return answer(c, "Report this video", form, 422);
+      const { title, asset } = row;
+      const { id: assetId, ownerId } = asset;
+      await addReport(db, { ownerId, assetId, shareId, title, reason: reason.slice(0, 1000) });
+      c.get("log")?.warn({ assetId }, "a public link was reported, see docs/sharing.md");
+      return answer(c, "Thank you", thanks);
+    })
     .get("/:id", async (c) => {
       const row = await find(c.req.param("id"));
       if (!row) return missing(c);
@@ -60,7 +94,7 @@ export function sharePages(db: Db, storage: Storage) {
                     ${files.thumb ? html`poster="${here}/poster"` : ""}></video>`
             }
             <h1>${row.title}</h1>
-            <p>Made with Picassio</p>
+            <p>Made with Picassio. <a href="${here}/report">Report this video</a></p>
           </main>`,
           html`<meta property="og:type" content="video.other" />
             <meta property="og:image" content="${here}/poster" />
@@ -72,7 +106,26 @@ export function sharePages(db: Db, storage: Storage) {
 
 const gone = html`<main class="gone">
   <h1>This video is not available</h1>
-  <p>The link may be wrong, or its owner stopped sharing it.</p>
+  <p>The link may be wrong, its owner stopped sharing it, or somebody reported it.</p>
+</main>`;
+
+/** Goes to the address of the page it is on. */
+const form = html`<main class="words">
+  <h1>Report this video</h1>
+  <p>For example, because it shows you, or sounds like you, and you did not agree. The owner
+    of this server will look at your report. Until then nobody can watch the video, unless they have
+    looked at it before.</p>
+  <form method="post">
+    <label>What is wrong with it?
+      <textarea name="reason" required maxlength="1000"></textarea></label>
+    <p>To get an answer, write how to reach you. The person who shared the video does not see this.</p>
+    <button>Report</button>
+  </form>
+</main>`;
+
+const thanks = html`<main class="words">
+  <h1>Thank you</h1>
+  <p>Your report has arrived. The owner of this server will look at the video.</p>
 </main>`;
 
 const page = (title: string, body: unknown, meta: unknown = "") => html`<!doctype html>
@@ -92,6 +145,14 @@ const page = (title: string, body: unknown, meta: unknown = "") => html`<!doctyp
         video, img { display: block; width: 100%; aspect-ratio: var(--shape); background: #000; }
         h1 { margin: 20px 0 2px; font-size: 19px; font-weight: 600; overflow-wrap: anywhere; }
         p { margin: 0; color: #9a9a9a; font-size: 13px; }
+        a { color: inherit; }
+        .words { width: min(92vw, 480px); }
+        form, label { display: grid; gap: 10px; margin-top: 16px; }
+        textarea { min-height: 110px; padding: 9px 11px; border: 1px solid #6b6b6b; border-radius: 6px;
+          background: #1a1a1a; color: #ededed; font: 16px/1.4 system-ui, sans-serif; }
+        button { justify-self: start; min-height: 44px; padding: 0 18px; border: 0; border-radius: 6px;
+          background: #ededed; color: #0f0f0f; font: 600 15px system-ui, sans-serif; }
+        :focus-visible { outline: 2px solid #8ab4ff; outline-offset: 2px; }
       </style>
     </head>
     <body>${body}</body>

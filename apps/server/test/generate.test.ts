@@ -1,10 +1,16 @@
+import { createHash } from "node:crypto";
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { and, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { currentAsker } from "../src/access/current.ts";
 import { PER_MINUTE } from "../src/access/limits.ts";
-import { assets as assetTable, jobs as jobTable, usage } from "../src/db/schema.ts";
+import {
+  assets as assetTable,
+  generationRecords,
+  jobs as jobTable,
+  usage,
+} from "../src/db/schema.ts";
 import { gptImageTokens } from "../src/generate/catalog.ts";
 import { PATIENCE } from "../src/generate/fal.ts";
 import type { Listener } from "../src/speech/types.ts";
@@ -758,6 +764,61 @@ describe("a voice that is not on our list", () => {
         .from(usage)
         .where(eq(usage.id, String(failed.generation!.usageId))),
     ).toEqual([]);
+  });
+});
+
+describe("the record of what was made", () => {
+  const sha = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
+  const recordsOf = (ownerId: string) =>
+    server.services.database.db
+      .select()
+      .from(generationRecords)
+      .where(eq(generationRecords.ownerId, ownerId))
+      .orderBy(desc(generationRecords.createdAt));
+
+  test("names the request and the file, and stays when the asset is gone", async () => {
+    answers[`POST ${FAL}/fal-ai/flux/schnell`] = () => json({ ...ticket, request_id: "fal-7" });
+    const { body } = await generate({ kind: "image", prompt: "a lamp for the record" });
+    await settled(body.id);
+    await server.services.assets.erase(await server.services.assets.get(body.id, ana.userId));
+    const [record] = await recordsOf(ana.userId);
+    expect(record).toMatchObject({
+      ...{ assetId: body.id, kind: "image", model: "fal/flux-schnell", outcome: "made" },
+      ...{ prompt: "a lamp for the record", requestId: "fal-7", madeSha256: sha(PNG) },
+      ...{ givenSha256: [], reason: null },
+    });
+  });
+
+  test("says why something failed", async () => {
+    answers[`GET ${ticket.status_url}`] = () =>
+      json({ status: "COMPLETED", error: "content_policy_violation", error_type: "invalid" });
+    const { body } = await generate({ kind: "image", prompt: "a lamp that is refused" });
+    await settled(body.id);
+    const [record] = await recordsOf(ana.userId);
+    expect(record).toMatchObject({ assetId: body.id, outcome: "failed", madeSha256: null });
+    expect(record!.reason).toContain("fal refused this content");
+  });
+
+  test("holds a voice that was made, and one that was refused", async () => {
+    const mia = await server.signUp("mia");
+    const say = { kind: "voice", prompt: "Hello" };
+    const spoken = json({ audio_base64: "c291bmQ=", alignment: null }, 200, {
+      "request-id": "eleven-7",
+    });
+    const voice = server.services.generate.models("voice").find((m) => m.provider === "elevenlabs")!
+      .voices![0]!.id;
+    answers[`POST https://api.elevenlabs.io/v1/text-to-speech/${voice}/with-timestamps`] = () =>
+      spoken;
+    const { body } = await mia("POST", "/api/generate", { ...say, voice });
+    await until(async () => stored[body.id]);
+    const refused = await mia("POST", "/api/generate", { ...say, voice: "someoneElse" });
+    expect(refused.body.error.code).toBe("voice_not_listed");
+    // Asking for the price is not asking for the voice.
+    await mia("POST", "/api/generate/estimate", { ...say, voice: "someoneElse" });
+    expect(await recordsOf(mia.userId)).toMatchObject([
+      { voice: "someoneElse", outcome: "refused", requestId: null },
+      { voice, outcome: "made", requestId: "eleven-7", madeSha256: sha(stored[body.id]!) },
+    ]);
   });
 });
 

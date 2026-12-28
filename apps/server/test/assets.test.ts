@@ -8,6 +8,7 @@ import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { jobs, assets as rows } from "../src/db/schema.ts";
 import { parseRange } from "../src/routes/send-file.ts";
+import { decide, waitingReports } from "../src/share/reports.ts";
 import { S3Storage } from "../src/storage.ts";
 import { testServer, until } from "./helpers.ts";
 
@@ -293,6 +294,67 @@ test("a shared video is public until its owner stops sharing it", async () => {
   expect(gone.status).toBe(404);
   expect(gone.body).toContain("This video is not available");
   expect((await server.anonymous("GET", `${path}/video`)).status).toBe(404);
+});
+
+test("a reported link is hidden until the owner of the server has looked", async () => {
+  const { assets, storage, config, database } = server.services;
+  const { id } = (await start()).body.asset;
+  const file = join(config.DATA_DIR, "reported");
+  writeFileSync(file, "0123456789");
+  await storage.putFile("r/original", file, "video/mp4");
+  await assets.update(id, { status: "ready", files: { original: "r/original" } });
+  const share = async () =>
+    (await ana("POST", "/api/shares", { assetId: id, title: "A speech" })).body;
+  let link = await share();
+  const path = () => `/s/${link.id}`;
+  const watch = async () => [
+    (await server.anonymous("GET", path())).status,
+    (await server.anonymous("GET", `${path()}/video`)).status,
+  ];
+  const report = (reason: string) =>
+    server.anonymous(
+      "POST",
+      `${path()}/report`,
+      Buffer.from(new URLSearchParams({ reason }).toString()),
+      {
+        "content-type": "application/x-www-form-urlencoded",
+      },
+    );
+
+  const page = await server.anonymous("GET", path());
+  expect(page.body).toMatch(new RegExp(`href="[^"]*${path()}/report"`));
+  const form = await server.anonymous("GET", `${path()}/report`);
+  expect(form.body).toContain('<form method="post">');
+  expect(form.headers.get("content-security-policy")).toContain("form-action 'self'");
+  expect((await report(" ")).status).toBe(422);
+  expect((await report("x".repeat(20_000))).status).toBe(413);
+  expect(await watch()).toEqual([200, 200]);
+
+  expect((await report("This is \0my voice")).body).toContain("Thank you");
+  expect(await watch()).toEqual([404, 404]);
+  expect((await report("again")).status).toBe(404);
+  // A new link to the same video is no way around it.
+  await ana("DELETE", `/api/shares/${link.id}`);
+  const old = link.id;
+  link = await share();
+  expect(link.id).not.toBe(old);
+  expect(await watch()).toEqual([404, 404]);
+  const waiting = async () => (await waitingReports(database.db)).map((w) => w.report);
+  expect(await waiting()).toMatchObject([
+    { shareId: old, ownerId: ana.userId, title: "A speech", reason: "This is my voice" },
+  ]);
+
+  // Kept: later reports arrive, and do not hide it again.
+  expect(await decide(database.db, "no-such-link", "kept")).toBe(false);
+  expect(await decide(database.db, old, "kept")).toBe(true);
+  expect(await waiting()).toEqual([]);
+  expect(await watch()).toEqual([200, 200]);
+  await report("Look again");
+  expect(await watch()).toEqual([200, 200]);
+  expect(await waiting()).toMatchObject([{ shareId: link.id, reason: "Look again" }]);
+
+  await decide(database.db, link.id, "removed");
+  expect(await watch()).toEqual([404, 404]);
 });
 
 test("a project lists the files it uses from elsewhere, and only its owner's", async () => {
