@@ -900,7 +900,11 @@ test("money for something that a job started is not given back when that job end
 describe("pictures straight from OpenAI and Google", () => {
   const OPENAI = "POST https://api.openai.com/v1/images";
   const GOOGLE = "POST https://generativelanguage.googleapis.com/v1beta/interactions";
-  const flare = { kind: "image" as const, model: "openai/gpt-image-2.5-flare", prompt: "a red bicycle" };
+  const flare = {
+    kind: "image" as const,
+    model: "openai/gpt-image-2.5-flare",
+    prompt: "a red bicycle",
+  };
   const banana = { ...flare, model: "google/gemini-nano-banana-2.1" };
   // As in their documents.
   const drawn = {
