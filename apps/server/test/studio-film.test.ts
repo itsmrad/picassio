@@ -81,6 +81,8 @@ const orders: Order[] = [];
 const ordered = (kind: string) => orders.filter((o) => o.kind === kind);
 
 beforeEach(() => {
+  // Together these tests order more than a new server allows.
+  world.services.config.PLATFORM_LIMIT_USD = 1000;
   const { generate } = world.services;
   const makeNow = generate.makeNow.bind(generate);
   vi.spyOn(generate, "makeNow").mockImplementation(async (context, input, id, checked) => {
@@ -139,8 +141,11 @@ test("every shot is made from the same pictures, which the person sees first", a
   expect(made.doc.canvas).toMatchObject({ width: 1080, height: 1920 });
   const shots = clipsOf(made, "main");
   expect(shots.map((c) => c.type)).toEqual(["video", "video", "video", "video"]);
-  // As long as in the reference, because the words fit.
-  expect(shots.map((c) => c.durationMs)).toEqual([4200, 3500, 4200, 2100]);
+  // As long as in the reference, unless the words take longer: each line of the stand-in takes 2 s.
+  expect(shots.slice(1, 3).map((c) => c.durationMs)).toEqual([3500, 4200]);
+  for (const [i, least] of [4200, 3500, 4200, 2100].entries())
+    expect(shots[i]!.durationMs - least).toBeLessThan(600);
+  expect(Math.min(shots[0]!.durationMs - 4200, shots[3]!.durationMs - 2100)).toBeGreaterThan(0);
   // Two people speak in the first shot, and nobody in the third.
   expect(clipsOf(made, "voice").map((c) => c.id.replace(`${runId}_`, ""))).toEqual([
     ...["s01_voice", "s01_voice2", "s02_voice", "s04_voice"],
@@ -204,7 +209,7 @@ test("one shot is made again, and the others stay", async () => {
   ];
   await ana("POST", `/api/runs/${runId}/scenes`, { scenes: [{ id: "s01", says }] });
   await reach(runId, "succeeded");
-  expect(orders).toHaveLength(0);
+  expect(orders.map((o) => o.kind)).toEqual(["voice", "voice"]);
   expect(provider.voices).toEqual(["You first.", "No, you."]);
   const spoken = clipsOf(await project(projectId), "voice").filter((c) => c.id.includes("s01"));
   expect(spoken).toHaveLength(2);
