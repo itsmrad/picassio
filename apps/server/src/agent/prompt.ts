@@ -187,7 +187,7 @@ function planOf({ plan: shown, limitUsd, spentUsd }: Work) {
   const saidNo = shown?.status === "declined" ? "The user said no to this plan. " : "";
   if (limitUsd !== undefined) {
     const used = limitUsd
-      ? `They pay up to ${dollars(limitUsd)} for what services make, and ${dollars(spentUsd)} of it is used.`
+      ? `They pay up to ${dollars(limitUsd)} for what services make, and ${spentUsd ? dollars(spentUsd) : "nothing"} of it is used.`
       : "Nothing in it costs money.";
     // Agreed later, for work that stopped at its limit.
     if (saidNo)

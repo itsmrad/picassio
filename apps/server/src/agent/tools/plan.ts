@@ -68,8 +68,6 @@ export const showPlan = defineTool({
       ...missing.map((problem) => `Not possible now. ${problem}`),
       ...risks(items),
       ...(propose ? ["After your yes I edit the video directly. You can undo it."] : []),
-      ...(items.length && !subscription ? ["My answers in this chat cost a little extra."] : []),
-      ...(items.length ? ["What is left of the sum can be used in this chat for a day."] : []),
     ];
     const free = subscription
       ? `Script, scenes, captions, and library music: your ${subscription} plan`
@@ -110,7 +108,7 @@ async function priced(
   const one = await session.services.generate.estimateMost(request, session.options.ownerId);
   const { label } = ready[kind].models.find((m) => m.id === one.model)!;
   const long = seconds && kind !== "image" ? ` of ${seconds} s` : "";
-  const what = `${count} ${count === 1 ? ONE[kind] : MADE[kind]}${long}, with ${label}`;
+  const what = `${howMany(kind, count)}${long}, with ${label}`;
   const more = (one.mostUsd - one.usd) * Math.min(count, AT_ONCE);
   return { item: { kind, count, what, usd: one.usd * count, model: one.model }, more };
 }
@@ -122,6 +120,9 @@ const ONE: Record<MediaKind, string> = {
   music: "piece of music",
   sfx: "sound effect",
 };
+
+const howMany = (kind: MediaKind, count: number) =>
+  `${count} ${count === 1 ? ONE[kind] : MADE[kind]}`;
 
 /** Said before anything is paid. */
 function risks(items: OfferItem[]) {
@@ -194,7 +195,9 @@ async function limitReached(session: EditSession, next: OfferItem, mostUsd: numb
     const done = Math.min(item.count, made[item.kind] ?? 0);
     made[item.kind] = (made[item.kind] ?? 0) - done;
     const count = item.count - done;
-    return count ? [{ ...item, count, usd: (item.usd / item.count) * count }] : [];
+    if (!count || item.kind === "other") return [];
+    const what = `${howMany(item.kind, count)}${item.what.slice(howMany(item.kind, item.count).length)}`;
+    return [{ ...item, count, what, usd: (item.usd / item.count) * count }];
   });
   const left = rest.reduce((sum, item) => sum + item.usd, 0);
   const usd = Math.max(left, next.usd);
