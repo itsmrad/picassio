@@ -9,6 +9,7 @@ import {
 } from "@picassio/core";
 import { animated } from "./animate.ts";
 import { captionLayout, captionStyleOf } from "./captions.ts";
+import { regionIn } from "./fonts.ts";
 import type { Ctx } from "./layers.ts";
 import { type Layout, layoutText } from "./layout.ts";
 
@@ -30,14 +31,14 @@ export function clipBox(ctx: Ctx, doc: ProjectDoc, clip: Clip, timeMs: number): 
   const localMs = Math.max(0, timeMs - clip.startMs);
   if (clip.type === "caption") {
     const style = captionStyleOf(findClip(doc, clip.id)!.track);
-    const { layout, y } = captionLayout(ctx, clip, style, canvas, localMs);
+    const { layout, y } = captionLayout(ctx, clip, style, canvas, localMs, regionIn(doc, clip));
     return { x: canvas.width / 2, y, ...withPadding(layout, style.text), rotation: 0 };
   }
   const value = (prop: "x" | "y" | "scale" | "rotation") =>
     animated(clip.transform, prop, localMs + clip.offsetMs);
   const size =
     clip.type === "text"
-      ? withPadding(layoutText(ctx, clip.text, clip.style, canvas), clip.style)
+      ? withPadding(layoutText(ctx, clip.text, clip.style, canvas, regionIn(doc, clip)), clip.style)
       : clip.type === "graphic"
         ? canvas
         : pictureSize(clip.transform, doc.assets[clip.assetId], canvas);

@@ -18,6 +18,7 @@ import { useLeave } from "./use-leave.ts";
 
 export function TopBar({ view = [] }: { view?: Action[] }) {
   const leave = useLeave();
+  const name = useEditor((s) => s.name);
   const undo = useEditor((s) => s.undo);
   const redo = useEditor((s) => s.redo);
   // The menu shows which theme is on.
@@ -47,6 +48,9 @@ export function TopBar({ view = [] }: { view?: Action[] }) {
 
   return (
     <header className="flex min-h-11 shrink-0 flex-wrap items-center gap-1 bg-bg-1 pr-4 pl-2 max-md:gap-0 max-md:px-0">
+      <h1 tabIndex={-1} className="sr-only">
+        {name}
+      </h1>
       <IconButton {...asButton(projects)}>
         <ChevronLeft />
       </IconButton>
@@ -63,7 +67,7 @@ export function TopBar({ view = [] }: { view?: Action[] }) {
         <button
           type="button"
           aria-label="View options"
-          className="grid size-6 place-items-center rounded-control text-text-2 max-md:size-11 hover:bg-bg-3 data-[state=open]:bg-bg-3"
+          className="grid size-6 place-items-center rounded-control text-text-2 touch:size-11 hover:bg-bg-3 data-[state=open]:bg-bg-3"
         >
           <ChevronDown aria-hidden className="size-3" />
         </button>
@@ -154,7 +158,7 @@ function ProjectName() {
           event.currentTarget.blur();
         }
       }}
-      className="field-sizing-content h-7 min-w-8 max-w-80 truncate rounded-control px-1.5 font-semibold hover:bg-bg-2 focus:bg-bg-2 max-md:h-11 max-md:max-w-none max-md:flex-1"
+      className="field-sizing-content h-7 min-w-8 max-w-80 truncate rounded-control px-1.5 font-semibold hover:bg-bg-2 focus:bg-bg-2 touch:h-11 max-md:max-w-none max-md:flex-1"
     />
   );
 }

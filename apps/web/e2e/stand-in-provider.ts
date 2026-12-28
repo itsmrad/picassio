@@ -7,7 +7,8 @@ import { FFMPEG } from "./ffmpeg.ts";
 /**
  * Loaded into the test server before it starts. Answers in place of fal, which costs money. All
  * the rest is real: the queue, the prices, the download, and the checks of the file.
- * Every other address is refused, so that no test can spend money.
+ * The models and programs that run on this machine are free, so they are really downloaded. Every
+ * other address is refused, so that no test can spend money.
  * A prompt with "slow" never gets its turn, and one with "forbidden" is refused the first time.
  */
 const QUEUE = "https://queue.fal.run";
@@ -28,6 +29,7 @@ const real = globalThis.fetch;
 globalThis.fetch = async (input, init) => {
   const url = new URL(input instanceof Request ? input.url : input);
   if (url.hostname === "localhost") return real(input, init);
+  if (url.hostname === "github.com") return real(input, init);
   if (url.pathname.startsWith("/storage/upload/initiate"))
     return Response.json({ upload_url: `${FILES}/put`, file_url: `${FILES}/given.png` });
   if (url.href === `${FILES}/put`) return new Response();
