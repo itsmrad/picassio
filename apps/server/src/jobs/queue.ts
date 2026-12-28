@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { newId } from "@picassio/core";
-import { and, desc, eq, inArray, isNull, lt, ne, notLike, or, type SQL, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, lt, not, notLike, or, type SQL, sql } from "drizzle-orm";
 import type { Logger } from "pino";
 import { lockAsker } from "../access/asker.ts";
 import { actAs, currentAsker, currentKeyId } from "../access/current.ts";
@@ -20,7 +20,20 @@ export interface JobContext {
   /** 0 to 1. Cheap to call often: writes are limited to a few per second. */
   progress(fraction: number, message?: string): void;
 }
-export type JobHandler = (ctx: JobContext) => Promise<Record<string, unknown> | undefined>;
+/**
+ * What a handler returns when the rest of the work is for the handler of another type. The job stays
+ * the same one, with its owner, and waits for its turn among the jobs of that type.
+ */
+export class GoOnAs {
+  readonly type: string;
+  /** Added to the payload. */
+  readonly payload: Record<string, unknown>;
+  constructor(type: string, payload: Record<string, unknown> = {}) {
+    this.type = type;
+    this.payload = payload;
+  }
+}
+export type JobHandler = (ctx: JobContext) => Promise<Record<string, unknown> | GoOnAs | undefined>;
 export interface HandlerOptions {
   /** The handler mostly waits for an outside service, so many can run at once. */
   waits?: boolean;
@@ -29,6 +42,8 @@ export interface HandlerOptions {
    * places of those jobs they would wait for each other.
    */
   waitsForJobs?: boolean;
+  /** So many run at once, in places of their own, so that they never wait for jobs of another type. */
+  places?: number;
   /** It takes most of the machine, so these run one at a time, beside the other jobs. */
   alone?: boolean;
   /** These wait for each other in the handler, so they have places of their own too. */
@@ -64,6 +79,13 @@ export class PermanentError extends PlainError {
   override name = "PermanentError";
 }
 
+/** Whether it may work another time. What failed before its last try would only fail again. */
+export const canRetry = ({ status, attempts, maxAttempts }: Job) =>
+  status === "failed" && attempts >= maxAttempts;
+
+/** Which jobs a lane runs. */
+type Takes = (handler: HandlerOptions, type: string) => boolean;
+
 const LEASE_MS = 30_000;
 const ALIVE_MS = 20_000;
 const POLL_MS = 1000;
@@ -85,19 +107,20 @@ const FREE = [
   "webhook.",
 ];
 const UNFINISHED = inArray(jobs.status, ["queued", "running"]);
-/**
- * In a project and its episodes: all but the import of files, which stay there when the person who
- * added them leaves.
- */
-const workIn = (projectId: string) =>
-  and(inFamily(jobs.projectId, projectId), ne(jobs.type, "asset.ingest"));
 /** By the database's clock, which also decides when a lease has ended or a job is due. */
 const fromNow = (ms: number) => sql`now() + ${ms} * interval '1 millisecond'`;
 const lease = fromNow(LEASE_MS);
 
 /** Also finds the kinds below it: "asset.transcribe" finds "asset.transcribe.local". */
-const ofKind = (type: string) =>
-  or(eq(jobs.type, type), sql`starts_with(${jobs.type}, ${`${type}.`})`);
+export const ofKind = (type: string) =>
+  or(eq(jobs.type, type), sql`starts_with(${jobs.type}, ${`${type}.`})`)!;
+
+/**
+ * In a project and its episodes: all but the import of files, which stay there when the person who
+ * added them leaves.
+ */
+const workIn = (projectId: string) =>
+  and(inFamily(jobs.projectId, projectId), not(ofKind("asset.ingest")));
 
 /** One's own work, but not what was done in a project that one cannot see any more. */
 const mayReadJob = (userId: string) =>
@@ -386,6 +409,7 @@ export class Jobs {
           !handler.waitsForJobs &&
           !handler.alone &&
           !handler.inLine &&
+          !handler.places &&
           (!handler.long || this.roomForLong(concurrency)),
         concurrency,
       ),
@@ -393,6 +417,9 @@ export class Jobs {
       this.lane((handler) => !!handler.waitsForJobs, MAX_WAITING_JOBS),
       this.lane((handler) => !!handler.alone, 1),
       this.lane((handler) => !!handler.inLine, MAX_WAITING_JOBS),
+      ...[...this.handlers].flatMap(([own, { places }]) =>
+        places ? this.lane((_, type) => type === own, places) : [],
+      ),
     ];
   }
 
@@ -421,7 +448,7 @@ export class Jobs {
   }
 
   /** Takes jobs of one sort and runs up to `limit` of them at a time. */
-  private async lane(takes: (handler: HandlerOptions) => boolean, limit: number) {
+  private async lane(takes: Takes, limit: number) {
     let active = 0;
     /** Whose jobs this lane took, the latest last. */
     let served: string[] = [];
@@ -483,12 +510,8 @@ export class Jobs {
    * take turns: whoever was served longest ago goes first, so that 500 files of one person hold up
    * nobody. shortcut: each worker keeps its own turns, share them if there are ever many workers.
    */
-  private async claim(
-    takes: (handler: HandlerOptions) => boolean,
-    served: string[],
-    skipped: string[] = [],
-  ): Promise<Job | null> {
-    const types = [...this.handlers].filter(([, h]) => takes(h)).map(([t]) => t);
+  private async claim(takes: Takes, served: string[], skipped: string[] = []): Promise<Job | null> {
+    const types = [...this.handlers].filter(([t, h]) => takes(h, t)).map(([t]) => t);
     if (!types.length) return null;
     const list = sql.join(
       types.map((t) => sql`${t}`),
@@ -633,6 +656,11 @@ export class Jobs {
       return;
     } finally {
       clearInterval(beat);
+    }
+    if (result instanceof GoOnAs) {
+      const { type, payload } = result;
+      const next = { type, payload: { ...job.payload, ...payload }, attempts: 0 };
+      return await this.finish(job, { status: "queued", ...next }, 0);
     }
     // Outside the try, because work that is done and paid for has not failed when this does.
     await this.finish(job, {

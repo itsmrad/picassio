@@ -1,36 +1,8 @@
-import { type ChildProcess, spawn } from "node:child_process";
-import { once } from "node:events";
-import { rm } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "./base.ts";
 import { newProject, signUp } from "./helpers.ts";
-import { freePort, serverEnv } from "./server.ts";
+import { ownServer } from "./own-server.ts";
 
-const data = "node_modules/.e2e-restart";
-let port: number;
-let server: ChildProcess;
-
-/** Its own server, so that stopping it does not disturb the other tests. */
-async function start(more: NodeJS.ProcessEnv = {}) {
-  const standIn = ["--import", "../web/e2e/stand-in-provider.ts"];
-  server = spawn(process.execPath, ["--import", "tsx", ...standIn, "src/main.ts"], {
-    cwd: "../server",
-    stdio: "inherit",
-    env: { ...process.env, ...serverEnv(port, data), ...more },
-  });
-  const up = () =>
-    fetch(`http://localhost:${port}/api/health`).then(
-      (r) => r.ok,
-      () => false,
-    );
-  await expect.poll(up, { timeout: 20_000 }).toBe(true);
-}
-async function stop(how?: NodeJS.Signals) {
-  if (server.exitCode !== null || server.signalCode) return;
-  const gone = once(server, "exit");
-  server.kill(how);
-  await gone;
-}
 /** Stands in for Claude Code. Does the steps that a message lists after "PLAN". */
 const program = fileURLToPath(
   new URL("../../server/test/fixtures/fake-program.mjs", import.meta.url),
@@ -38,11 +10,9 @@ const program = fileURLToPath(
 
 test("an open project catches up after the server restarts", async ({ browser }) => {
   test.setTimeout(60_000);
-  await rm(data, { recursive: true, force: true });
-  port = await freePort();
-  await start();
+  const { url, start, stop } = await ownServer("node_modules/.e2e-restart");
   try {
-    const page = await browser.newPage({ baseURL: `http://localhost:${port}` });
+    const page = await browser.newPage({ baseURL: url });
     await signUp(page);
     await newProject(page);
     const name = page.getByLabel("Project name");
@@ -69,12 +39,10 @@ test("what a person agreed to goes on after the server stops, without a word fro
   browser,
 }) => {
   test.setTimeout(120_000);
-  await rm(data, { recursive: true, force: true });
-  port = await freePort();
   const env = { FAL_KEY: "stand-in", LOCAL_AGENTS: "true", CLAUDE_PATH: program };
-  await start(env);
+  const { url, start, stop } = await ownServer("node_modules/.e2e-goes-on", env);
   try {
-    const page = await browser.newPage({ baseURL: `http://localhost:${port}` });
+    const page = await browser.newPage({ baseURL: url });
     await signUp(page);
     await newProject(page);
     await page.getByRole("button", { name: /^Model:/ }).click();
@@ -95,7 +63,7 @@ test("what a person agreed to goes on after the server stops, without a word fro
     await expect(page.getByText("1 clip is being made. I go on by myself")).toBeVisible();
     // As when the power goes, and not a stop that puts things in order first.
     await stop("SIGKILL");
-    await start(env);
+    await start();
     const goesOn = page.getByText("The files are ready, so I go on.");
     await expect(goesOn).toBeVisible({ timeout: 60_000 });
     await expect(page.locator("article[data-status=done]")).toHaveCount(4);
@@ -109,7 +77,7 @@ test("what a person agreed to goes on after the server stops, without a word fro
     ]);
     await expect(page.getByText("Checking what is being made")).toBeVisible();
     await stop();
-    await start(env);
+    await start();
     await expect(page.getByText("Made.", { exact: true })).toBeVisible({ timeout: 60_000 });
     // What was made for the plan is shown where it was looked at.
     await expect(page.getByRole("img", { name: "Second" })).toBeVisible();
