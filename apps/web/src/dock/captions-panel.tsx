@@ -140,6 +140,7 @@ export function CaptionsPanel() {
       <div className="flex items-center justify-between gap-2 px-4 pt-1.5 pb-2">
         <Segmented
           label="View"
+          className="flex-1"
           value={view}
           onChange={(next: "words" | "style") => setView(next)}
           options={[
@@ -148,7 +149,7 @@ export function CaptionsPanel() {
           ]}
         />
         {view === "words" && spoken.length > 0 && (
-          <Button size="sm" className="ml-auto" onClick={() => setView("clean")}>
+          <Button size="sm" onClick={() => setView("clean")}>
             Cut pauses
           </Button>
         )}
@@ -325,6 +326,21 @@ function ToWriteDown({ said }: { said: ReturnType<typeof useTranscripts> }) {
                     {job.message ?? "Waiting to start"}
                   </p>
                   <Progress value={job.progress} label={`Listening to ${name}`} />
+                  {/* Others are paid for once they have started, so stopping saves nothing. */}
+                  {job.type === "asset.transcribe.local" && (
+                    <Button
+                      size="sm"
+                      className="mt-2"
+                      aria-label={`Stop listening to ${name}`}
+                      onClick={() =>
+                        said
+                          .stop(job.id)
+                          .catch((e: Error) => editor.getState().say(e.message, "error"))
+                      }
+                    >
+                      Stop
+                    </Button>
+                  )}
                 </>
               )}
               {job?.status === "failed" && job.error && (

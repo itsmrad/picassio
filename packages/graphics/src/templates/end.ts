@@ -50,6 +50,7 @@ function button(s: Stage, label: string, name: Content["icon"], room: Box, at: n
     max: 50,
     weight: 700,
     maxLines: 1,
+    keepAlign: true,
     valign: "middle",
     color: colors.onAccent,
     on: colors.accent,

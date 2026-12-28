@@ -24,7 +24,9 @@ to use in any video.
 
 ## 3. Make a picture with AI (you can skip this)
 
-This **costs money**, and the server needs a [provider key](keys-and-limits.md#keys-for-ai-providers).
+This **costs money**, and the server needs a [provider key](keys-and-limits.md#keys-for-ai-providers),
+and one for Anthropic, OpenAI, or Google Gemini, which [checks](generate.md#real-people) that no real
+person is imitated.
 Open **Generate**, choose **Picture**, and describe it. The button shows the price. When the picture is
 ready, choose **Add to timeline**. **Video**, **Voice**, **Music**, and **Sound** work the same way.
 

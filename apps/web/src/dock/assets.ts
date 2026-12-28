@@ -87,6 +87,19 @@ export const applyAssetEvent = (queries: QueryClient, event: ServerEvent) =>
 export const fileUrl = (assetId: string, file: PreviewFile) =>
   `/api/assets/${assetId}/files/${file}`;
 
+/** Whether a picture has see-through parts, like a sticker. */
+export async function isSeeThrough({ id, mime }: Asset): Promise<boolean> {
+  if (mime !== "image/png" && mime !== "image/webp") return false;
+  const response = await fetch(fileUrl(id, "original"));
+  const picture = await createImageBitmap(await response.blob());
+  const size = 64;
+  const ctx = new OffscreenCanvas(size, size).getContext("2d")!;
+  ctx.drawImage(picture, 0, 0, size, size);
+  picture.close();
+  const { data } = ctx.getImageData(0, 0, size, size);
+  return data.some((value, i) => i % 4 === 3 && value < 250);
+}
+
 /** What `useAssets` knows about the files of a project. */
 export interface Known {
   data?: Asset[];

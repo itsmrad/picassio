@@ -14,6 +14,7 @@ import type { Job } from "../src/jobs/queue.ts";
 import { registerMediaJobs } from "../src/media/index.ts";
 import { stream } from "./fake-claude.ts";
 import { saveKey, testServer, until } from "./helpers.ts";
+import { findsNobody } from "./provider.ts";
 
 // Draws real pictures, which takes a while on a busy machine.
 vi.setConfig({ testTimeout: 30_000 });
@@ -78,6 +79,8 @@ beforeAll(async () => {
   const file = "https://v3.fal.media/a.png";
   vi.stubGlobal("fetch", async (input: string | URL, init?: RequestInit) => {
     const url = String(input).split("?")[0]!;
+    const checked = findsNobody(url, init);
+    if (checked) return checked;
     if (url.startsWith("https://api.anthropic.com/")) {
       const request = JSON.parse(String(init?.body)) as (typeof asked)[number];
       asked.push(request);
@@ -226,6 +229,25 @@ test("graphics can begin a project that has no video", async () => {
   expect(session.durationMs).toBeGreaterThan(0);
 });
 
+test("a picture with a clear background goes on top small, any other fills the frame", async () => {
+  const { session, project, use } = await filmProject();
+  const clear = "color=red:s=320x180:d=1,format=rgba,colorchannelmixer=aa=0";
+  const sticker = await importFile("sticker.png", "image/png", [
+    ...["-f", "lavfi", "-i", clear, "-frames:v", "1"],
+  ]);
+  await server.services.assets.update(sticker.id, { projectId: project.id });
+  await session.reloadFiles();
+  const said = await use("add_media", { file: "sticker.png", how: "over", at: 2 });
+  expect(said).toContain("because its background is clear");
+  expect(await use("add_media", { file: "farm.png", how: "over", at: 2 })).not.toContain("clear");
+  const pictures = session.doc.tracks.flatMap((t) => t.clips).filter((c) => c.type === "image");
+  const looks = pictures.map((c) => [c.assetId, c.startMs, c.transform.fit, c.transform.scale]);
+  expect(looks).toEqual([
+    [sticker.id, 2000, "contain", 0.35],
+    [photo.id, 2000, "cover", 1],
+  ]);
+});
+
 test("a graphic shows files by their short name, and refuses what is not a picture", async () => {
   const { session, use, graphics } = await filmProject();
   const content = { ...(TEMPLATES.photo!.example as object), image: "farm.png" };
@@ -320,8 +342,10 @@ test("media is made with the person's own key, and a refused key is said plainly
     expect(falKeys).toEqual(Array(2).fill("Key anas-own-fal-key-0123456789"));
     const run = mediaRun(session.options.groupId);
     const calls = await database.db.select().from(usage).where(eq(usage.runId, run));
-    // A refused request costs nothing, so only the first is booked.
-    expect(calls.map((c) => c.paidBy)).toEqual(["user"]);
+    // A refused request costs nothing, so only the first is booked. Both were checked before.
+    const made = calls.filter((c) => c.purpose !== "check");
+    expect(made.map((c) => c.paidBy)).toEqual(["user"]);
+    expect(calls).toHaveLength(3);
     expect(await server.services.spending.runTotal(run)).toBeCloseTo(0.006);
   } finally {
     falRefuses = undefined;
