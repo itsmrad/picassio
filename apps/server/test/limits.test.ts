@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { eq, inArray, sql } from "drizzle-orm";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
@@ -159,6 +159,28 @@ test("many uploads at once cannot pass the storage limit together", async () => 
   // One that never finished gives its room back at once.
   await eve("DELETE", `/api/assets/${started[0]!.body.asset.id}`);
   expect((await eve("POST", "/api/assets", { ...file, sizeBytes: size })).status).toBe(201);
+});
+
+test("many exports at once cannot pass the storage limit together", async () => {
+  const eve = await server.signUp("eve");
+  const { config } = server.services;
+  const { id } = (await eve("POST", "/api/projects", { name: "p" })).body;
+  const clip = { type: "text", id: "clip_a", startMs: 0, durationMs: 4000, text: "Hello" };
+  const ops = [{ type: "clip.add", trackId: "trk_main", clip }];
+  await eve("POST", `/api/projects/${id}/commits`, { label: "x", ops });
+  const ask = () => eve("POST", `/api/projects/${id}/exports`, { format: "png" });
+  const [{ bytes }] = [(await server.services.jobs.get((await ask()).body.id, eve.userId)).payload];
+  const usual = config.STORAGE_LIMIT_GB;
+  // Room for the first and one more.
+  config.STORAGE_LIMIT_GB = (2.5 * Number(bytes)) / 1024 ** 3;
+  try {
+    const all = await Promise.all(Array.from({ length: 6 }, ask));
+    expect(all.map(({ status }) => status).sort()).toEqual([201, 413, 413, 413, 413, 413]);
+    // The project as it was is kept only for the two that will run.
+    expect(readdirSync(join(config.DATA_DIR, "files", "exports"))).toHaveLength(2);
+  } finally {
+    config.STORAGE_LIMIT_GB = usual;
+  }
 });
 
 test("each person has room for so much media, and removing it frees room later", async () => {

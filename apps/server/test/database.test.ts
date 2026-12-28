@@ -22,9 +22,14 @@ test("two servers never share an embedded database, and a restart waits for the 
   });
   expect(signal).toBe("SIGKILL");
 
-  const first = await openDatabase({ dir });
+  // Of two that start at once, one gets in.
+  const both = await Promise.allSettled([openDatabase({ dir }), openDatabase({ dir })]);
+  const opened = both.flatMap((one) => (one.status === "fulfilled" ? [one.value] : []));
+  const refused = both.flatMap((one) => (one.status === "rejected" ? [String(one.reason)] : []));
+  expect(opened).toHaveLength(1);
+  expect(refused).toEqual([expect.stringContaining("Another server is using the database")]);
+  const first = opened[0]!;
   await first.db.execute(sql`create table kept (n int)`);
-  await expect(openDatabase({ dir })).rejects.toThrow("Another server is using the database");
 
   const next = openDatabase({ dir });
   await new Promise((resolve) => setTimeout(resolve, 500));
