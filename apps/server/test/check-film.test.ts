@@ -3,7 +3,6 @@ import { join } from "node:path";
 import {
   AssetRef,
   Clip,
-  type ClipInput,
   Op,
   type OpInput,
   type ProjectDoc,
@@ -98,7 +97,7 @@ test("what is said at a moment is the sentence around it", () => {
 });
 
 /** A film of these clips, by the role of their track. */
-async function film(tracks: Record<string, Omit<ClipInput, "id">[]>, files: string[] = []) {
+async function film(tracks: Record<string, object[]>, files: string[] = []) {
   const { projects, assets } = server.services;
   const { id: projectId } = await projects.create(ownerId, "Film");
   const used = await assets.getMany(files, ownerId);
