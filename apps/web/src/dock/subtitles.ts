@@ -4,6 +4,8 @@ type Cue = ClipOf<"caption">;
 
 const LINE =
   /(?:(\d+):)?(\d{1,2}):(\d{2})[.,](\d{1,3})\s*-->\s*(?:(\d+):)?(\d{1,2}):(\d{2})[.,](\d{1,3})/;
+/** How WebVTT writes signs that mean something in the file itself. */
+const SIGNS: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', nbsp: " " };
 /** What one caption can hold. */
 const MAX_WORDS = 60;
 const MAX_CUES = 5000;
@@ -31,6 +33,7 @@ export function readSubtitles(file: string): Cue[] {
       .slice(at + 1)
       .join(" ")
       .replace(/<[^>]*>|\{\\[^}]*\}/g, "")
+      .replace(/&(amp|lt|gt|quot|nbsp);/g, (_, name: string) => SIGNS[name]!)
       .trim();
     return text ? [{ startMs: ms(0), endMs: ms(4), words: text.split(/\s+/) }] : [];
   });

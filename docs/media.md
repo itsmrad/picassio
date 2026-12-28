@@ -33,6 +33,9 @@ A deleted file is kept for 7 days, so that undo can bring it back. Its space is 
 Each person may keep 100 GB. The person who runs the server can change this with `STORAGE_LIMIT_GB`
 (`0` means no limit).
 
+When it is full, uploads, exports, stock files, and anything made with AI are refused until you remove
+media. A file that AI was already making is still kept, because it is paid for.
+
 ## Where the files are
 
 | Setup | Database | Files |

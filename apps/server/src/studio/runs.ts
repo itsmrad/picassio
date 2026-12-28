@@ -692,7 +692,7 @@ export class Runs {
         return { waitingForBudget: true };
       }
       if (known && known.status < 429) throw new PermanentError(known.message);
-      throw withoutSql(error);
+      throw withoutSql(known ?? error);
     }
     await this.save(signal, () => this.complete(job.id, task.runId, clean(result ?? {})));
     return {};

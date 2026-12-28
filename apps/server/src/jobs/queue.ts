@@ -61,6 +61,19 @@ export class PermanentError extends Error {
   override name = "PermanentError";
 }
 
+const OUR_FAULT = "Something went wrong on our side. Please try again.";
+/** An error that crossed from another thread is a plain one, and only its text tells where it began. */
+const FROM_SYSTEM = /^E[A-Z]+: |\[(error|fatal|panic)\]/;
+/**
+ * What a person reads about a failed job. The errors we write are plain ones, or of our own classes.
+ * All others name paths, addresses, and queries of this server, and stay in the log.
+ */
+function reasonOf(error: unknown): string {
+  if (error instanceof AppError || error instanceof PermanentError) return error.message;
+  const plain = error instanceof Error && error.constructor === Error && !("code" in error);
+  return plain && !FROM_SYSTEM.test(error.message) ? error.message : OUR_FAULT;
+}
+
 const LEASE_MS = 30_000;
 const ALIVE_MS = 20_000;
 const POLL_MS = 1000;
@@ -500,7 +513,7 @@ export class Jobs {
       if (reason === "lost") return;
       if (reason === "cancelled") return await this.finish(job, { status: "cancelled" });
       if (reason === "shutdown") return await this.handBack(job);
-      const message = error instanceof Error ? error.message : String(error);
+      const message = reasonOf(error);
       const again = !(error instanceof PermanentError) && job.attempts < job.maxAttempts;
       log.warn({ err: error, again }, "job failed");
       if (again) {
