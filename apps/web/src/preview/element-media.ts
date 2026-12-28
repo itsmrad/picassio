@@ -50,7 +50,7 @@ function settled(video: HTMLVideoElement): Promise<void> {
       for (const name of NEWS) video.removeEventListener(name, check);
       if (isSettled(video)) resolve();
     };
-    // Firefox can say "seeked" before it has the picture, and at the end of a file no event follows.
+    // Firefox can say "seeked" before it has the picture. "canplay" follows only if more can be played.
     const timer = setInterval(check, LOOK_MS);
     for (const name of NEWS) video.addEventListener(name, check);
   });

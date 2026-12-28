@@ -39,7 +39,7 @@ function page() {
 // The order of Firefox, when it is a little late.
 test.each([
   ["in the middle", (video: Video) => video.says("canplay", 4)],
-  // Nothing follows the last picture, so nothing can play, and no event says that it is there.
+  // Where nothing follows, "canplay" need not come. Not seen in Firefox, but nobody should wait for ever.
   ["at the end", (video: Video) => Object.assign(video, { readyState: 2 })],
 ])(
   "a picture that comes just after the end of its search is shown, %s",
