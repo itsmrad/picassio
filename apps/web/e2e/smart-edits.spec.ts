@@ -23,6 +23,7 @@ test("reframe shows its progress, can be cancelled, and is one step to undo", as
   await expect(page.getByRole("region", { name: "Cut pauses and filler words" })).toBeHidden();
   await reframe.getByRole("button", { name: "Reframe" }).click();
   await expect(reframe.getByRole("progressbar")).toBeVisible();
+  await expect(reframe.getByText(/, \d+%\. You can go on editing\.$/)).toBeVisible();
   // It stays in view when nothing is selected.
   await page.keyboard.press("Escape");
   await expect(page.getByRole("combobox", { name: "Format" })).toBeVisible();
@@ -109,6 +110,7 @@ test("pauses are listed before they are cut, and one can be kept", async ({ page
   await expect(page.getByRole("button", { name: "Choose parts" })).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(page.getByRole("button", { name: "Clip", exact: true })).toBeFocused();
+  await expect(page.getByRole("heading", { name: "Cut pauses and filler words" })).toBeVisible();
 
   const parts = page.getByRole("list", { name: "Parts to cut" }).getByRole("listitem");
   await expect(parts).toHaveCount(3);
@@ -136,4 +138,55 @@ test("pauses are listed before they are cut, and one can be kept", async ({ page
   expect((await clips())[0]).toMatchObject({ startMs: 0, inMs: 0 });
   await page.keyboard.press("ControlOrMeta+z");
   await expect.poll(length).toBe(7000);
+});
+
+const buzz = [1, 2, 3, 4, 5, 6, 8, 10, 13, 17, 21]
+  .map((n) => `sin(${n}*(2*PI*130*t+6*sin(2*PI*0.7*t)))/${n}`)
+  .join("+");
+/** A buzz at a changing pitch, in syllables, which passes for a voice. */
+const VOICE = `aevalsrc='0.12*(${buzz})*max(0,sin(2*PI*2*t))':s=48000:d=4`;
+
+test("a voice is cleaned, and the original comes back", async ({ page, project }) => {
+  test.slow(); // It really cleans the sound.
+  const picture = "testsrc2=s=320x180:r=15:d=4";
+  const files = [media("memo.mp4", picture, VOICE), media("beep.mp4", picture, "sine=440:d=4")];
+  const clips = async () => (await project.doc()).tracks[0]!.clips as ClipOf<"video">[];
+  for (const [i, file] of files.entries()) {
+    await upload(page, file);
+    await page.getByRole("button", { name: `Add ${basename(file)} to the timeline` }).dblclick();
+    await expect.poll(async () => (await clips()).length).toBe(i + 1);
+  }
+  const [memo, beep] = (await clips()) as [ClipOf<"video">, ClipOf<"video">];
+  const playing = async () => (await clips()).map((clip) => clip.assetId);
+  const select = (id: string) => page.locator(`[data-clip="${id}"]`).click();
+
+  await page.getByRole("tab", { name: "Inspect" }).click();
+  await select(memo.id);
+  const row = page.getByRole("region", { name: "Clean voice" });
+  await row.getByRole("button", { name: "Clean", exact: true }).press("Enter");
+  await expect(page.getByText("Cleaned the voice in 1 clip.").first()).toBeVisible({
+    timeout: 60_000,
+  });
+  const original = row.getByRole("button", { name: "Use original" });
+  await expect(original).toBeVisible();
+  const cleaned = await playing();
+  expect(cleaned[0]).not.toBe(memo.assetId);
+  expect(cleaned[1]).toBe(beep.assetId);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(playing).toEqual([memo.assetId, beep.assetId]);
+
+  // Again, and quick, because the cleaned copy is stored.
+  await row.getByRole("button", { name: "Clean", exact: true }).click();
+  await expect.poll(playing, { timeout: 20_000 }).toEqual(cleaned);
+  await original.click();
+  await expect.poll(playing, { timeout: 20_000 }).toEqual([memo.assetId, beep.assetId]);
+
+  // A problem is shown only at the clip that has it.
+  await select(beep.id);
+  await row.getByRole("button", { name: "Clean", exact: true }).click();
+  const problem = row.getByText("No voice was found in this recording.");
+  await expect(problem).toBeVisible({ timeout: 30_000 });
+  await select(memo.id);
+  await expect(row.getByRole("button", { name: "Clean", exact: true })).toBeEnabled();
+  await expect(problem).toBeHidden();
 });
