@@ -292,7 +292,8 @@ export const progress = defineTool({
       Date.now() < until &&
       ((await services.assets.getMany(ids, ownerId)).some(isBusy) ||
         (await beingWritten()).length ||
-        (await clips()).some(isUnfinished))
+        // An answer in the chat would keep a place that others need, for as long as they take.
+        (actor && (await clips()).some(isUnfinished)))
     ) {
       await sleep(ASK_EVERY_MS, undefined, { signal });
     }

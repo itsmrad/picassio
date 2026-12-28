@@ -118,6 +118,29 @@ test("clips about a subject become projects, and the answer has a link to each",
   expect((await use("progress", { files: ["talk.mp4"] })).text).toContain(`/project/${id})`);
 }, 60_000);
 
+test("an answer does not stay until a long video is done", async () => {
+  const now = Date.now.bind(Date);
+  let later = 0;
+  vi.spyOn(Date, "now").mockImplementation(() => now() + later);
+  model.mockImplementation(({ abortSignal }: { abortSignal: AbortSignal }) => {
+    later = 200_000;
+    return new Promise((_, stop) =>
+      abortSignal.addEventListener("abort", () => stop(abortSignal.reason)),
+    );
+  });
+  const { session, use } = await longTalk();
+  const { text, said } = await use("make_clips", { file: "talk.mp4" });
+  expect(said).toMatch(/^Making clips from "talk.mp4", about \$0\.\d\d$/);
+  expect(text).toContain("Do not wait for it.");
+  const asked = now();
+  const { text: still } = await use("progress", { files: ["talk.mp4"] });
+  expect(still).toContain('Still making clips from "talk.mp4"');
+  expect(now() - asked).toBeLessThan(10_000);
+  const [job] = await server.services.jobs.newest(ana.userId, "clips.make", 1);
+  expect(job!.payload.assetId).toBe(session.library[0]!.id);
+  await server.services.jobs.cancel(job!.id, ana.userId);
+});
+
 test("clips are not made while the user reviews, or for more than a message may cost", async () => {
   const { speech, ai, jobs } = server.services;
   const reviewing = await longTalk({ propose: true });

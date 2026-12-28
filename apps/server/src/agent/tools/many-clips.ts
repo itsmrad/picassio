@@ -65,7 +65,7 @@ export const makeClips = defineTool({
       return { text: `${price} ${clipsState(session, job)}`, said };
     }
     if (isUnfinished(job)) {
-      const text = `${clipsState(session, job)} ${price} It takes some minutes, and goes on without you. Call progress with file ${refOf(session, video.id)} to wait for the links.`;
+      const text = `${clipsState(session, job)} ${price}`;
       return { text, said: `Making clips from ${name}, about ${dollars(usd)}` };
     }
     throw new AppError(502, "no_clips", job.error ?? "Making the clips was stopped.");
@@ -75,6 +75,12 @@ export const makeClips = defineTool({
 /** A file from outside the project has no short name here. */
 const refOf = ({ assets, library }: EditSession, id: string) =>
   library.some((a) => a.id === id) ? assets.of(id) : id;
+
+/** A long video takes many minutes, and an answer that waits keeps a place that others need. */
+const howToFollow = (session: EditSession, id: string) =>
+  session.options.actor
+    ? `Call progress with file ${refOf(session, id)} for the links.`
+    : "Do not wait for it. Tell the user that the clips appear on the projects page one by one, and that you can list them when they ask again.";
 
 /** The newest times that clips were made from these files. */
 export async function clipsFrom(session: EditSession, assetIds: string[]): Promise<Job[]> {
@@ -107,14 +113,18 @@ function whatOf(library: EditSession["library"], { payload }: Job) {
   return `clips from ${file ? quoted(file.name) : assetId}${about ? ` about ${quoted(about)}` : ""}`;
 }
 
-export function clipsState({ services, library }: EditSession, job: Job) {
-  const what = whatOf(library, job);
-  if (isUnfinished(job)) return `Still making ${what}, ${Math.round(job.progress * 100)}% done.`;
+export function clipsState(session: EditSession, job: Job) {
+  const { config } = session.services;
+  const what = whatOf(session.library, job);
+  if (isUnfinished(job)) {
+    const next = howToFollow(session, job.payload.assetId as string);
+    return `Still making ${what}, ${Math.round(job.progress * 100)}% done. ${next}`;
+  }
   if (job.status !== "succeeded") return `Making ${what}: ${job.status}. ${job.error ?? ""}`;
   const lines = clipsOf(job).map(
     ({ title, startMs, endMs, score, reason, projectId, note, problem }) =>
       projectId
-        ? `- [${inLink(title)}](${services.config.APP_URL}/project/${projectId}), ${clock(endMs - startMs)} long, score ${Math.round(score)}. ${quoted(reason)}${note ? ` ${note}` : ""}`
+        ? `- [${inLink(title)}](${config.APP_URL}/project/${projectId}), ${clock(endMs - startMs)} long, score ${Math.round(score)}. ${quoted(reason)}${note ? ` ${note}` : ""}`
         : `- ${inLink(title)}: could not be made. ${problem ?? ""}`,
   );
   return `Made ${what}, best first. Each is a project of its own. In your answer, list every one as a link, exactly as it is here:\n${lines.join("\n")}`;
