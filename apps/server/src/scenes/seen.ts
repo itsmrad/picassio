@@ -38,6 +38,8 @@ export type SeenShots = Record<string, SeenShot>;
 
 /** Under this name, which no shot can have: the assistant heard once that the film is told too slowly. */
 export const PACE_TOLD = "*";
+/** And under this one: the last film had a fault that the assistant was asked to repair. */
+export const FILM_REPAIRED = "+";
 /** A shot that still fails after this many repairs is filmed, and the user is told. */
 export const REPAIRS = 2;
 

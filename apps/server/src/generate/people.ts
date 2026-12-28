@@ -94,7 +94,7 @@ export async function whyUnchecked(ai: Ai, ownerId: string): Promise<string | nu
 }
 
 /** Those who may check, at least one. Without any: Claude Code does it. */
-async function findCheckers(ai: Ai, ownerId: string): Promise<LanguageModelInfo[]> {
+export async function findCheckers(ai: Ai, ownerId: string): Promise<LanguageModelInfo[]> {
   const why = await whyUnchecked(ai, ownerId);
   if (why) throw new AppError(422, "no_key", why);
   return withKeys(ai, ownerId);

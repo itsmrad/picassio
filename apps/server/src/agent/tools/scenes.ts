@@ -20,6 +20,7 @@ import { arrange } from "../../scenes/place.ts";
 import {
   Answer,
   answered,
+  FILM_REPAIRED,
   heardIn,
   heardText,
   looked,
@@ -434,9 +435,11 @@ export const filmScene = defineTool({
     const beds = [music, rooms].filter((bed) => !!bed);
     Object.assign(heard.loudness, (await listen(session, beds, signal)).loudness);
     const isSame = !!before && isFilmed(before, plan);
+    // One repair of a finished film, and then the user decides.
+    const isLast = !!seen[FILM_REPAIRED]?.bad || !!(before && sceneOf(before)?.broken?.length);
     const asset = isSame
       ? before
-      : await startFilming(services, place, { name, film, voices: heard.voices, before });
+      : await startFilming(services, place, { name, film, voices: heard.voices, before, isLast });
     await session.reload();
     const draft = new Draft(session.doc);
     const placed = arrange(draft, {
@@ -461,6 +464,8 @@ export const filmScene = defineTool({
       return undefined;
     });
     await scenes.filmed(projectId, name, asset.id, placed);
+    const faults = { [FILM_REPAIRED]: { look: "", bad: wrong?.length ?? 0 } };
+    await scenes.keepSeen(ownerId, projectId, name, faults);
     const file = session.assets.of(asset.id);
     const silent = why
       ? ` ${toldWhy(why)}`
@@ -477,7 +482,7 @@ export const filmScene = defineTool({
     const sound = !wrong
       ? " It is on the timeline, but could not be listened to. Check it with look when it is ready."
       : wrong.length
-        ? ` The server listened to it, and this is wrong:\n${lines(wrong)}\nRepair it and film again, once. If it stays, tell the user.\n`
+        ? ` The server listened to it, and this is wrong:\n${lines(wrong)}\n${whatNow("it", isLast)}\n`
         : " The server listened to it: there is sound from start to end, and each line is whole.";
     return {
       text: `${text}${silent}${sound}${honest}${pace} ${change}`,
@@ -485,6 +490,11 @@ export const filmScene = defineTool({
     };
   },
 });
+
+const whatNow = (what: string, isLast = false) =>
+  isLast
+    ? "It was repaired once already. Do not film again: tell the user what is wrong"
+    : `Repair ${what} and film again, once`;
 
 /** Listens to a film on the timeline. Music that is too short is played again until the end. */
 async function heardWrong(
@@ -517,7 +527,7 @@ export async function filmingState({ services, options }: EditSession, asset: As
   const seen = !scene.broken
     ? ""
     : scene.broken.length
-      ? `. A viewer would see this:\n${lines(scene.broken)}\nRepair these shots with scene and film again, once`
+      ? `. A viewer would see this:\n${lines(scene.broken)}\n${whatNow("these shots with scene", scene.isLast)}`
       : ". The server watched every frame: nothing is black, frozen, or cut in the wrong place";
   if (!job) {
     if (asset.status !== "ready" || asset.error) return;
