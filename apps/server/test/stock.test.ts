@@ -1,5 +1,5 @@
-import { link, readdir, readFile, writeFile } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { readdir } from "node:fs/promises";
+import { basename, dirname } from "node:path";
 import { eq } from "drizzle-orm";
 import { MockAgent } from "undici";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
@@ -320,14 +320,9 @@ test("a file that is gone, or is a page, fails with a reason", async () => {
   const [failed] = await database.db.select().from(jobTable).where(eq(jobTable.status, "failed"));
   answers[photo.src.original] = () =>
     new Response(PNG, { headers: { "content-type": "image/png" } });
-  const id = String(failed!.payload.assetId);
-  // The upload can be the same file on the disk as the stored original of an earlier try.
-  const stored = join(config.DATA_DIR, "stored");
-  await writeFile(stored, "an earlier try");
-  await link(stored, assets.uploadPath(id));
   await jobs.retry(failed!.id, ana.userId);
+  const id = String(failed!.payload.assetId);
   await until(async () => (await ana("GET", `/api/assets/${id}`)).body.status === "ready");
-  expect(await readFile(stored, "utf8")).toBe("an earlier try");
 });
 
 test("a file can never come from inside our network", async () => {

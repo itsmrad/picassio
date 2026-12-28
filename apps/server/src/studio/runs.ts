@@ -3,6 +3,7 @@ import { newId } from "@picassio/core";
 import {
   and,
   asc,
+  DrizzleQueryError,
   desc,
   eq,
   exists,
@@ -19,7 +20,7 @@ import type { SpendContext, Spending } from "../ai/spending.ts";
 import { type Database, lockOwner, type Tx } from "../db/client.ts";
 import { olderThan, PAGE } from "../db/page.ts";
 import { jobs as jobRows, projects, runs, runTasks } from "../db/schema.ts";
-import { AppError, notFound, withoutSql } from "../errors.ts";
+import { AppError, notFound } from "../errors.ts";
 import type { Events } from "../events.ts";
 import {
   allUnlessFinished,
@@ -839,6 +840,12 @@ function databaseCode(error: unknown): string | undefined {
     if ("code" in e && typeof e.code === "string") return e.code;
   return undefined;
 }
+
+/** Errors from the database quote the query, which tells a person nothing. */
+const withoutSql = (error: unknown) =>
+  error instanceof DrizzleQueryError
+    ? new Error("The database could not be reached.", { cause: error })
+    : error;
 
 /** The scenes a task is about, so that a page can show its progress next to them. */
 const SCENES = sql<string[]>`coalesce(${runTasks.input}->'scenes',

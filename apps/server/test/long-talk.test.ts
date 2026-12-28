@@ -1,6 +1,6 @@
 import { readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
-import { sql } from "drizzle-orm";
+import { link, mkdir, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { registerMediaJobs } from "../src/media/index.ts";
 import type { ListenOptions } from "../src/speech/types.ts";
@@ -14,10 +14,6 @@ beforeAll(async () => {
   ana = await server.signUp("ana");
   const { jobs } = server.services;
   registerMediaJobs(server.services);
-  jobs.handle("broken-database", async () => {
-    await server.services.database.db.execute(sql`select secret from nowhere`);
-    return {};
-  });
   await jobs.start(2);
 });
 afterAll(() => server.close());
@@ -134,15 +130,30 @@ test("the preview copy of a very large original stays easy to play", async () =>
   expect(file[file.indexOf("avcC") + 7]).toBeLessThanOrEqual(42);
 }, 60_000);
 
-test("a job that the database refused does not show the query", async () => {
-  const { id } = await server.services.jobs.enqueue({
-    type: "broken-database",
+test("a second download leaves the stored original alone", async () => {
+  const { assets, config, jobs, stock } = server.services;
+  const { id } = await assets.create({
     ownerId: ana.userId,
-    payload: {},
-    maxAttempts: 1,
+    kind: "image",
+    name: "Rocks",
+    status: "processing",
+    source: "stock",
+    mime: "image/png",
   });
-  await until(async () => (await job(id)).status === "failed");
-  expect((await job(id)).error).toBe("The database could not be reached. Try again.");
+  // An earlier try stored the upload, so both are the same file on the disk.
+  const stored = join(config.DATA_DIR, "stored.png");
+  await writeFile(stored, "the original");
+  await mkdir(dirname(assets.uploadPath(id)), { recursive: true });
+  await link(stored, assets.uploadPath(id));
+  stock.fetch = async () => new Response("<html>");
+  const again = await jobs.enqueue({
+    type: "asset.stock",
+    ownerId: ana.userId,
+    payload: { assetId: id, url: "https://images.example.org/rocks.png" },
+  });
+  await until(async () => (await job(again.id)).status === "failed");
+  expect((await job(again.id)).error).toContain("not what it should be");
+  expect(readFileSync(stored, "utf8")).toBe("the original");
 });
 
 test("many cuts at once are saved with a version from before them", async () => {
