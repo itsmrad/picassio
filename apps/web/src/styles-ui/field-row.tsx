@@ -40,10 +40,15 @@ export function FieldRow({ field, style, analyses, onSet, onRelease }: Props) {
     });
   };
   return (
-    <li className="grid min-h-9 grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_64px_104px_24px] items-center gap-3 py-1 max-md:grid-cols-[1fr_auto]">
+    <li className="grid min-h-9 grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_64px_104px_24px] items-center gap-3 py-1 max-md:grid-cols-[minmax(0,1fr)_fit-content(13rem)_auto]">
       <span className="text-text-2">{label}</span>
       <Value field={field} value={value} onSet={onSet} />
-      <span className={cx("text-sm", locked ? "text-text-1" : "text-text-2")}>
+      <span
+        className={cx(
+          "text-sm max-md:order-1 max-md:empty:hidden",
+          locked ? "text-text-1" : "text-text-2",
+        )}
+      >
         {locked ? "Yours" : measured && sureness(measured.confidence)}
       </span>
       <Evidence

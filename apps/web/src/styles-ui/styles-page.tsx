@@ -77,7 +77,7 @@ export function StylesPage() {
               </Button>
             </p>
           )}
-          <ul className="-mx-2 flex flex-wrap gap-4">
+          <ul className="-mx-2 grid gap-4 md:grid-cols-2">
             {presets.data?.map(({ id, name, about, values }) => (
               <li key={id}>
                 <button
