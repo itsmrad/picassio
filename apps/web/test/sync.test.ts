@@ -16,9 +16,10 @@ function fakeServer() {
   let revision = 0;
   const changes: Change[] = [];
   const save = (next: ProjectDoc, clientId: string | null) => {
-    changes.push({ revision: ++revision, clientId, effects: diffDocs(doc, next) });
+    const effects = diffDocs(doc, next);
+    changes.push({ revision: ++revision, clientId, effects });
     doc = next;
-    return { revision, doc };
+    return { revision, effects };
   };
   const failures: unknown[] = [];
   const lostAnswers: unknown[] = [];
@@ -27,28 +28,32 @@ function fakeServer() {
     commit: async ({ ops, clientId, commitId }) => {
       await Promise.resolve();
       if (failures.length) throw failures.shift();
-      if (seen.has(commitId)) return { revision, doc };
+      if (seen.has(commitId)) return { revision, effects: [] };
       seen.add(commitId);
       const answer = save(applyOps(doc, ops), clientId);
       if (lostAnswers.length) throw lostAnswers.shift();
       return answer;
     },
-    undo: async () => ({ revision, doc }),
-    redo: async () => ({ revision, doc }),
+    undo: async () => ({ revision, effects: [] }),
+    redo: async () => ({ revision, effects: [] }),
     // The real server also answers with 500 at a time.
     changes: async (after) => {
       if (failures.length) throw failures.shift();
+      if (server.refuseChanges) throw Object.assign(new Error("Not allowed."), { status: 403 });
       return changes.filter((c) => c.revision > after).slice(0, 500);
     },
   };
-  return {
+  const server = {
+    refuseChanges: false,
     remote,
     failures,
     lostAnswers,
-    start: { id: "prj", name: "Test", doc, revision },
-    agent: (ops: OpInput[]) => save(applyOps(doc, ops as never), null).revision,
+    start: { id: "prj", ownerId: "usr", name: "Test", doc, revision },
+    agent: (ops: OpInput[], clientId: string | null = null) =>
+      save(applyOps(doc, ops as never), clientId).revision,
     doc: () => doc,
   };
+  return server;
 }
 const text = (id: string, startMs: number): OpInput => ({
   type: "clip.add",
@@ -80,6 +85,44 @@ test("a refused edit goes away and says why, later ones stay", async () => {
   await saved(editor);
   expect(ids(editor.getState().doc)).toEqual(["b"]);
   expect(editor.getState().notice?.text).toContain("Track is locked.");
+});
+
+test("an edit with too many clips is not made, and says why", async () => {
+  const server = fakeServer();
+  const editor = createEditor(server.start, server.remote);
+  const { commit, preview } = editor.getState();
+  commit("Add", [text("a", 0)]);
+  await saved(editor);
+  const clipIds = Array.from({ length: 5001 }, (_, i) => `clip_${i}`);
+  const remove: OpInput[] = [{ type: "clip.remove", clipIds }];
+
+  expect(preview(remove)).toBe(false);
+  expect(editor.getState().notice, "a drag says nothing at each step").toBeNull();
+  expect(commit("Remove clips", remove)).toBe(false);
+  expect(editor.getState().notice).toMatchObject({ kind: "error" });
+  expect(editor.getState().notice?.text).toContain("One edit can hold 5000 parts");
+  expect(editor.getState().status).toBe("saved");
+  expect(ids(editor.getState().doc)).toEqual(["a"]);
+});
+
+test("a saved edit stays, and is not called refused, when what came before it cannot be read", async () => {
+  const server = fakeServer();
+  const editor = createEditor(server.start, server.remote);
+  server.agent([Op.parse(text("agent", 0))]);
+  server.refuseChanges = true;
+  editor.getState().commit("Add", [text("a", 2000)]);
+  await saved(editor);
+  expect(ids(server.doc())).toEqual(["agent", "a"]);
+  expect(ids(editor.getState().doc)).toEqual(["a"]);
+  expect(editor.getState().notice).toBeNull();
+  editor.getState().commit("Add", [text("b", 4000)]);
+  await saved(editor);
+  expect(ids(editor.getState().doc)).toEqual(["a", "b"]);
+
+  server.refuseChanges = false;
+  await editor.getState().catchUp();
+  expect(ids(editor.getState().doc)).toEqual(["agent", "a", "b"]);
+  expect(editor.getState().doc).toEqual(server.doc());
 });
 
 test("keeps edits while offline and saves them later", async () => {
@@ -184,13 +227,30 @@ test("an agent's edit merges with edits on their way", async () => {
   expect(server.doc()).toEqual(editor.getState().doc);
 });
 
+test("reads the changes only when someone else saved in between", async () => {
+  const server = fakeServer();
+  const changes = vi.spyOn(server.remote, "changes");
+  const editor = createEditor(server.start, server.remote);
+  editor.getState().commit("Add", [text("a", 0)]);
+  await saved(editor);
+  expect(changes).not.toHaveBeenCalled();
+  // The news of these has not arrived yet.
+  server.agent([text("agent", 5000)]);
+  server.agent([Op.parse({ type: "project.update", masterGainDb: -3 })]);
+  editor.getState().commit("Add", [text("b", 2000)]);
+  await saved(editor);
+  expect(changes).toHaveBeenCalledTimes(1);
+  expect(editor.getState().revision).toBe(4);
+  expect(editor.getState().doc).toEqual(server.doc());
+});
+
 test("a second undo passes over an edit that cannot be undone", async () => {
   const server = fakeServer();
   const asked: (boolean | undefined)[] = [];
   server.remote.undo = async ({ skip }) => {
     asked.push(skip);
     if (!skip) throw Object.assign(new Error("In the way."), { status: 409, code: "undo_blocked" });
-    return { revision: 0, doc: server.doc() };
+    return { revision: 0, effects: [] };
   };
   const editor = createEditor(server.start, server.remote);
   await editor.getState().undo();
@@ -201,6 +261,22 @@ test("a second undo passes over an edit that cannot be undone", async () => {
   await saved(editor);
   await editor.getState().undo();
   expect(asked).toEqual([false, true, false]);
+});
+
+test("redo is not offered for an undo that someone else has edited after", async () => {
+  const server = fakeServer();
+  const editor = createEditor(server.start, server.remote);
+  const undone = server.agent([text("agent", 0)]);
+  server.remote.undo = async () => ({ revision: undone, effects: [] });
+  await editor.getState().undo();
+  expect(editor.getState()).toMatchObject({ undoneAt: undone, revision: undone });
+  server.remote.undo = async () => {
+    const revision = server.agent([text("second", 5000)]);
+    server.agent([text("later", 9000)]);
+    return { revision, effects: [] };
+  };
+  await editor.getState().undo();
+  expect(editor.getState()).toMatchObject({ undoneAt: undone + 1, revision: undone + 2 });
 });
 
 test("a drag shows each step from where it began, and leaves nothing behind", async () => {
@@ -223,4 +299,36 @@ test("a drag shows each step from where it began, and leaves nothing behind", as
   preview(null);
   expect(start()).toBe(0);
   expect(server.doc()).toEqual(editor.getState().doc);
+});
+
+test("says so when another window removes the clip someone works on", async () => {
+  const server = fakeServer();
+  const editor = createEditor(server.start, server.remote);
+  const { commit, select, catchUp, dismiss } = editor.getState();
+  commit(
+    "Add",
+    ["a", "b", "c", "d"].map((id, i) => text(id, i * 2000)),
+  );
+  await saved(editor);
+  const remove = (id: string, by: string | null) =>
+    catchUp(server.agent([{ type: "clip.remove", clipIds: [id] }], by));
+
+  select(["a"]);
+  await remove("b", "window:other");
+  expect(editor.getState().notice, "nobody was working on that one").toBeNull();
+  await remove("a", "window:other");
+  expect(editor.getState().notice?.text).toBe("That clip was removed in another window.");
+  expect(editor.getState().selection).toEqual([]);
+  dismiss();
+  select(["c"]);
+  await remove("c", null);
+  expect(editor.getState().notice, "an agent says itself what it did").toBeNull();
+
+  // This edit left before the news of the removal came.
+  server.agent([{ type: "clip.remove", clipIds: ["d"] }], "window:other");
+  commit("Trim clip", [{ type: "clip.trim", clipId: "d", edge: "end", toMs: 9000 }]);
+  await saved(editor);
+  expect(editor.getState().notice?.text).toBe(
+    '"Trim clip" was not saved. This clip or track was just deleted.',
+  );
 });

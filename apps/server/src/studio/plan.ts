@@ -1,4 +1,8 @@
+import { SOUNDS } from "@picassio/core";
 import { z } from "zod";
+
+/** Moods of the music that comes with the app. */
+export const MOODS = [...new Set(SOUNDS.filter((s) => s.kind === "music").map((s) => s.group))];
 
 /** Enough for a video of this length without paid pictures. A run can set another limit. */
 export const defaultBudgetUsd = (durationMs: number) =>
@@ -29,7 +33,7 @@ const Asked = z.strictObject({
     ])
     .optional(),
   captions: z.boolean().default(true),
-  music: z.boolean().default(false),
+  music: z.boolean().default(true),
   /** Generated pictures and clips cost money, so they are used only when allowed here. */
   media: z.enum(["none", "images", "video"]).default("none"),
   /** Replace the models that the mode would choose. */
@@ -74,6 +78,8 @@ export const Bible = z.object({
   theme: line(40),
   /** People, things, and places that return, described once so that they stay the same. */
   cast: z.array(z.object({ name: line(40), look: line(800) })).max(8),
+  /** One thing from the story that returns through the video and changes as the story does. */
+  motif: z.string().trim().max(600).default(""),
   /** Claims a person should check. `given` ones come from the brief. */
   facts: z.array(z.object({ text: line(600), given: z.boolean() })).max(60),
   /** Words and claims to keep out. */
@@ -81,8 +87,8 @@ export const Bible = z.object({
   /** Names the narrator could get wrong, with a spelling that sounds right. */
   say: z.array(z.object({ word: line(40), as: line(80) })).max(20),
   pace: z.enum(["calm", "steady", "fast"]),
-  /** What the music should feel like. */
-  music: line(600),
+  /** The mood of the music. */
+  music: z.enum(MOODS).catch("calm"),
 });
 export type Bible = z.infer<typeof Bible>;
 
@@ -131,7 +137,8 @@ export const Plan = z.object({
 });
 export type Plan = z.infer<typeof Plan>;
 
-export const WORDS_PER_MINUTE = 150;
+/** Words as they are spoken, see `spokenWords`. Measured in two films with 40 figures each. */
+export const WORDS_PER_MINUTE = 160;
 /** The picture is there a moment before the narrator speaks, and stays a moment longer. */
 export const HEAD_MS = 100;
 export const TAIL_MS = 250;
@@ -154,13 +161,34 @@ const segmenter = new Intl.Segmenter(undefined, { granularity: "word" });
 const wordsIn = (text: string) =>
   [...segmenter.segment(text.toLowerCase())].filter((s) => s.isWordLike).map((s) => s.segment);
 export const countWords = (text: string) => wordsIn(text).length;
+
+/** Counts a figure as a narrator says it: "$17,300" takes as long as five words. */
+export function spokenWords(text: string): number {
+  let extra = 0;
+  for (const [, before, digits, after] of text.matchAll(
+    /(\p{Sc}?)(\d[\d.,]*\d|\d)(\s?[%\p{Sc}])?/gu,
+  )) {
+    const said = digits!.replace(/[^1-9]/g, "").length || 1;
+    const thousand = /\d[.,]\d{3}/.test(digits!) ? 1 : 0;
+    extra += said + thousand + (before || after ? 1 : 0) - 1;
+  }
+  return countWords(text) + extra;
+}
 const totalWords = (scenes: Pick<SceneDraft, "narration">[]) =>
-  scenes.reduce((sum, s) => sum + countWords(s.narration), 0);
+  scenes.reduce((sum, s) => sum + spokenWords(s.narration), 0);
 /** Compares whole words, so that "AI" is not found in "said". */
 const says = (text: string, phrase: string) =>
   ` ${wordsIn(text).join(" ")} `.includes(` ${wordsIn(phrase).join(" ")} `);
 
 export const sceneId = (index: number) => `s${String(index + 1).padStart(2, "0")}`;
+
+/** Scenes that may use the same template before a video looks like a slide show. */
+export const mostOfOne = (scenes: number) => Math.max(2, Math.ceil(scenes / 5));
+
+/** Templates that draw a thing in a place. The others draw words, figures, and boxes. */
+export const DRAWN = ["travel", "fill", "crowd"];
+/** From this many scenes on, a video needs something to look at besides words. */
+const DRAWN_FROM = 8;
 
 const MAX_SCENE_WORDS = 45;
 /** Good scenes have 12 to 30 words. */
@@ -188,18 +216,20 @@ export function checkScenes(
     templates: Set<string>;
     avoid: string[];
     media: StudioRequest["media"];
+    /** Not one chapter of a longer video. */
+    whole?: boolean;
   },
 ): string[] {
   const problems: string[] = [];
   const total = totalWords(scenes);
   if (Math.abs(total - options.words) > options.words * 0.12) {
     problems.push(
-      `The narration has ${total} words in total. Write between ${Math.round(options.words * 0.92)} and ${Math.round(options.words * 1.08)}.`,
+      `The narration has ${total} words in total, with figures counted as they are spoken. Write between ${Math.round(options.words * 0.92)} and ${Math.round(options.words * 1.08)}.`,
     );
   }
   if (scenes.length > mostScenes(options.words))
     problems.push(`There are ${scenes.length} scenes. Give most of them 12 to 30 words.`);
-  const most = Math.max(3, Math.ceil(scenes.length * 0.35));
+  const most = mostOfOne(scenes.length);
   for (const template of options.templates) {
     const used = scenes.filter((s) => s.templates[0] === template && !s.continues).length;
     if (used > most)
@@ -207,6 +237,19 @@ export function checkScenes(
         `${used} scenes have the template "${template}" first. Give at most ${most} of them that one, and choose what suits the others best.`,
       );
   }
+  const drawn = scenes.filter((s) => s.picture !== "graphic" || DRAWN.includes(s.templates[0]!));
+  const wanted = Math.floor(scenes.length / DRAWN_FROM);
+  const canDraw = DRAWN.filter((t) => options.templates.has(t));
+  if (canDraw.length && drawn.length < wanted)
+    problems.push(
+      `Only ${drawn.length} scenes show a thing or a place. Give at least ${wanted} of them ${canDraw.map((t) => `"${t}"`).join(" or ")} first, where the motif or something else moves, grows, or falls.`,
+    );
+  const shows = (s: SceneDraft) => canDraw.includes(s.templates[0]!);
+  const long = options.whole && scenes.length >= DRAWN_FROM;
+  if (long && shows(scenes[0]!) && !scenes.slice(-2).some(shows))
+    problems.push(
+      `The first scene shows a thing in a place, and the end does not come back to it. Give one of the last two scenes ${canDraw.map((t) => `"${t}"`).join(" or ")} first.`,
+    );
   const seen = new Map<string, number>();
   for (const [index, scene] of scenes.entries()) {
     const name = `Scene ${index + 1}`;
@@ -224,11 +267,6 @@ export function checkScenes(
     const same = seen.get(scene.narration.toLowerCase());
     if (same !== undefined) problems.push(`${name} repeats scene ${same + 1}.`);
     seen.set(scene.narration.toLowerCase(), index);
-    const run = scenes.slice(Math.max(0, index - 2), index + 1);
-    if (run.length === 3 && !scene.continues && new Set(run.map((s) => s.templates[0])).size === 1)
-      problems.push(
-        `${name} is the third in a row with the template "${scene.templates[0]}". Use another.`,
-      );
   }
   return problems;
 }

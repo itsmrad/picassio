@@ -1,4 +1,4 @@
-import { type ClipOf, findClip, type OpInput } from "@picassio/core";
+import { type ClipOf, findClip, type OpInput, same } from "@picassio/core";
 import {
   type GraphicSpec,
   lintGraphic,
@@ -10,7 +10,7 @@ import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { useEditor } from "../editor/store.ts";
 import { Select } from "../ui/select.tsx";
 import { ContentFields } from "./content-fields.tsx";
-import { ChoiceRow, Row, Section, same, shared, Toggle, useClipEdit, useEdits } from "./fields.tsx";
+import { ChoiceRow, Row, Section, shared, useClipEdit, useEdits } from "./fields.tsx";
 import {
   type Content,
   followRows,
@@ -65,11 +65,6 @@ export function GraphicSections({ clips }: { clips: GraphicClip[] }) {
           options={GROUNDS}
           onSave={(ground) => change("Change background", { ground })}
         />
-        <Toggle
-          label="Leave room for captions"
-          value={shared(clips, (c) => c.graphic.captions === true)}
-          onSave={(captions) => change("Leave room for captions", { captions })}
-        />
       </Section>
     </>
   );
@@ -114,20 +109,14 @@ function OneGraphic({ clip }: { clip: GraphicClip }) {
   leaveAll.current = () => Object.keys(typed).forEach(leave);
   useEffect(() => () => leaveAll.current(), []);
 
-  if (!Object.hasOwn(TEMPLATES, clip.graphic.template as string)) {
-    return (
-      <Section title="Content">
-        <p className="text-sm text-text-2">
-          This graphic was made with a newer version. Reload the page to edit it.
-        </p>
-      </Section>
-    );
-  }
+  // The dock says above that this version does not know it.
+  if (!Object.hasOwn(TEMPLATES, clip.graphic.template as string)) return null;
 
   return (
     <>
       <Section title="Content">
-        <div className="grid gap-3">
+        {/* Quieter than the title of the section, like every other label here. */}
+        <div className="grid gap-3 [&_:is(label,legend)]:font-normal [&_:is(label,legend)]:text-sm [&_:is(label,legend)]:text-text-2">
           <ContentFields
             shape={shapeOf(clip.graphic.template as string)}
             value={content}

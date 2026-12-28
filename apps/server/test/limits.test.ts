@@ -1,6 +1,6 @@
 import { chmodSync, existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { Limits, network, PER_MINUTE } from "../src/access/limits.ts";
 import { requireScope } from "../src/access/scope.ts";
@@ -12,7 +12,8 @@ import {
 } from "../src/db/schema.ts";
 import { loadConfig } from "../src/env.ts";
 import { createLog } from "../src/log.ts";
-import { testServer } from "./helpers.ts";
+import { lookKeys } from "../src/smart/stored.ts";
+import { saveKey, testServer } from "./helpers.ts";
 
 type Server = Awaited<ReturnType<typeof testServer>>;
 let server: Server;
@@ -170,7 +171,11 @@ test("each person has room for so much media, and removing it frees room later",
   const file = join(config.DATA_DIR, "sample");
   writeFileSync(file, "x");
   await storage.putFile(`${id}/original`, file, "video/mp4");
-  await assets.update(id, { status: "ready", files: { original: `${id}/original` } });
+  // Two minutes, so what was seen in it is stored in two parts.
+  const [, seen] = lookKeys({ id, durationMs: 70_000 });
+  await storage.putFile(seen!, file, "application/json");
+  const files = { original: `${id}/original` };
+  await assets.update(id, { status: "ready", durationMs: 70_000, files });
   const project = (await ana("POST", "/api/projects", { name: "p" })).body.id;
   const asset = {
     ...{ id, kind: "video", name: "a", durationMs: 1000, width: 10, height: 10, hasAudio: false },
@@ -197,6 +202,7 @@ test("each person has room for so much media, and removing it frees room later",
   await age(8);
   expect(await assets.purge()).toBe(1);
   expect(existsSync(join(config.DATA_DIR, "files", id, "original"))).toBe(false);
+  expect(await storage.size(seen!)).toBe(null);
   expect((await upload(half)).status).toBe(201);
 });
 
@@ -354,12 +360,34 @@ test("a failed query is logged without what people wrote, also when signing up",
   const failure = await database.db
     .insert(projectTable)
     .values({ id: "prj_x", ownerId: "nobody", name: text, doc: {} as never })
-    .catch((error) => error);
+    .then(
+      () => new Error("saved"),
+      (error: Error) => error,
+    );
   log.error({ err: failure }, "unhandled error");
   log.error({ err: new Error("could not save", { cause: failure }) }, "job failed");
+  const every = new AggregateError([new Error("one"), failure], "two failed");
+  log.error({ err: every }, "job failed");
+  log.error({ err: Object.assign(new Error("later"), { first: every, all: [failure] }) }, "x");
+  log.error({ err: new Error(`could not save: ${failure.message}`) }, "job failed");
+  log.error({ err: new Error(`could not save: ${failure.message}`, { cause: failure }) }, "x");
+  log.error({ err: `${failure}` }, "job failed");
+  // People can write these words too. Searching to the end again from each of them took 4 seconds.
+  for (const start of ["", "\nparams: "]) {
+    const started = Date.now();
+    log.error({ err: start + "Failed query: ".repeat(50_000) }, "job failed");
+    expect(Date.now() - started).toBeLessThan(2000);
+  }
+  const refused = await database.db
+    .execute(sql`select ${text}::int`)
+    .catch((error: unknown) => error);
+  log.error({ err: refused }, "unhandled error");
+  const around: Record<string, unknown> = { failure, at: new Date(0) };
+  around.around = around;
+  log.error({ err: Object.assign(new Error("circle"), { around }) }, "x");
 
   const console_ = (["log", "warn", "error"] as const).map((m) => vi.spyOn(console, m));
-  const auth = createAuth(database.db, config, log);
+  const auth = createAuth(database.db, config, log, async () => {});
   const answer = await auth.handler(
     new Request("http://localhost:5173/api/auth/sign-up/email", {
       method: "POST",
@@ -377,6 +405,8 @@ test("a failed query is logged without what people wrote, also when signing up",
   const written = lines.join("");
   expect(lines.length).toBeGreaterThan(2);
   expect(written).toContain("insert into");
+  expect(lines[4]).toContain("limits.test.ts");
+  expect(written).toContain("1970-01-01T00:00:00.000Z");
   expect(written).not.toMatch(/wedding|beach|Wilhelmina|wil@example/);
 });
 
@@ -390,3 +420,50 @@ test("the log does not say which public link was opened", async () => {
   expect(JSON.stringify(info.mock.calls)).not.toContain("LINKID123");
   expect(JSON.stringify(info.mock.calls)).toContain("/s/[link]");
 });
+
+test.runIf(process.env.TEST_DATABASE_URL)(
+  "one video can be written down and shared at once",
+  async () => {
+    const { services } = server;
+    const { userId: ownerId } = ana;
+    await saveKey(services, ownerId, "elevenlabs", "key");
+    const file = { name: "a", mime: "video/mp4", hasAudio: true, durationMs: 1000 };
+    for (let i = 0; i < 20; i++) {
+      const asset = await services.assets.create({
+        ...{ ...file, ownerId, kind: "video", status: "ready", source: "upload" },
+      });
+      const both = await Promise.all([
+        ana("POST", `/api/generate/${asset.id}/transcript`, {}),
+        ana("POST", "/api/shares", { assetId: asset.id, title: "a" }),
+      ]);
+      expect(both.map(({ status }) => status)).toEqual([202, 201]);
+    }
+  },
+  60_000,
+);
+
+test.runIf(process.env.TEST_DATABASE_URL)(
+  "one video can be searched for clips and shared at once",
+  async () => {
+    const { ai, assets } = server.services;
+    // Someone new, because a person can only share so often in a minute.
+    const eve = await server.signUp("eve");
+    const { userId: ownerId } = eve;
+    await saveKey(server.services, ownerId, "anthropic", "key");
+    // It stays, because the jobs go on after this test.
+    vi.spyOn(ai, "model").mockRejectedValue(new Error("Nobody is asked here."));
+    const words = [{ text: "Hello.", startMs: 0, endMs: 500 }];
+    for (let i = 0; i < 20; i++) {
+      const asset = await assets.create({
+        ...{ ownerId, kind: "video", name: "a", mime: "video/mp4", source: "upload" },
+        ...{ status: "ready", durationMs: 65_000, transcript: { language: "en", words } },
+      });
+      const both = await Promise.all([
+        eve("POST", "/api/smart/highlights", { assetId: asset.id }),
+        eve("POST", "/api/shares", { assetId: asset.id, title: "a" }),
+      ]);
+      expect(both.map(({ status }) => status)).toEqual([202, 201]);
+    }
+  },
+  60_000,
+);

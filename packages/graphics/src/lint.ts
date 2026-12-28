@@ -62,7 +62,7 @@ const textsOf = (value: unknown): string[] =>
   typeof value === "string"
     ? [plain(value)]
     : value && typeof value === "object"
-      ? Object.values(value).flatMap(textsOf)
+      ? Object.entries(value).flatMap(([name, part]) => (name === "cue" ? [] : textsOf(part)))
       : [];
 
 /**
@@ -73,8 +73,9 @@ export function emptyUntil(opening: Sample, later: Sample[], items: unknown[]): 
   const wanted = new Set(textsOf(items));
   const shows = ({ records }: Sample) => {
     const seen = new Set(records.filter((r) => r.opacity > 0.5).map((r) => r.text));
-    // The scales of a chart are something to look at too.
-    return seen.size > 3 || [...seen].some((text) => !wanted.size || wanted.has(text));
+    // The scales of a chart and code being typed are something to look at too.
+    if (seen.size > 3 || records.some((r) => r.role === "code")) return true;
+    return [...seen].some((text) => !wanted.size || wanted.has(text));
   };
   if (shows(opening)) return null;
   return later.find((sample) => sample.atMs > opening.atMs && shows(sample))?.atMs ?? null;
@@ -104,10 +105,12 @@ export function judge(
         seen.set(r.text, atMs - between / 2);
       if (r.size < r.minSize * 0.985 && !r.prop) {
         const fits = Math.max(1, Math.floor(r.text.length * (r.size / r.minSize) ** 1.6));
-        report(
-          `${name} size`,
-          `${name}: too long to read at this size. Cut it from ${r.text.length} to about ${fits} characters`,
-        );
+        // Nobody can cut "$100" or "Year 1" any further.
+        const advice =
+          fits < 8
+            ? "too small to read. Use fewer items or choose another variant"
+            : `too long to read at this size. Cut it from ${r.text.length} to about ${fits} characters`;
+        report(`${name} size`, `${name}: ${advice}`);
       }
       if (r.broken && !r.prop)
         report(`${name} broken`, `${name}: a long word is cut in two. Use a shorter word`);

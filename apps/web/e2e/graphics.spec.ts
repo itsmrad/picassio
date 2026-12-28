@@ -1,4 +1,4 @@
-import type { ClipOf } from "@picassio/core";
+import { type ClipOf, newId } from "@picassio/core";
 import { expect, test } from "./setup.ts";
 
 test("a graphic is added from the gallery and gets its own words", async ({ page, project }) => {
@@ -27,11 +27,15 @@ test("a graphic is added from the gallery and gets its own words", async ({ page
     })
     .toEqual(["signal", "steps", "Three small habits", count + 1, "Water before coffee"]);
 
+  // Room for captions follows the captions of the video, so the clip keeps no answer of its own.
+  const [added] = (await project.doc()).tracks[0]!.clips as ClipOf<"graphic">[];
+  expect(added!.graphic).not.toHaveProperty("captions");
+
   await expect(page.getByText(/can't be shown yet/)).toBeHidden();
-  await heading.fill("ひらがな");
+  await heading.fill("㐀㐁");
   await expect(page.getByRole("alert")).toContainText("letter or number that our fonts can draw");
-  await heading.fill("Tea ひらがな");
-  await expect(page.getByText("Some Japanese text can't be shown yet")).toBeVisible();
+  await heading.fill("Tea 㐀㐁");
+  await expect(page.getByText("Some Chinese text can't be shown yet")).toBeVisible();
 });
 
 test("a field that is not accepted holds back no other, nor someone else's change", async ({
@@ -79,6 +83,7 @@ test("a place is added to a map", async ({ page, project }) => {
   await page.getByRole("tab", { name: "Graphics" }).click();
   await page.getByRole("button", { name: "Add Map" }).click();
   const places = page.getByRole("group", { name: /^Places \d$/ });
+  await expect(places.first()).toBeVisible();
   const before = await places.count();
   await page.getByRole("button", { name: "Add", exact: true }).click();
   await expect(places).toHaveCount(before + 1);
@@ -92,4 +97,58 @@ test("a place is added to a map", async ({ page, project }) => {
       return (clip!.graphic.content as { places: unknown[] }).places.at(-1);
     })
     .toEqual({ label: "Cairo", at: { lat: 30, lon: 31.2 } });
+});
+
+test("the example picture of a graphic is not asked for", async ({ page, project }) => {
+  const asked: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().includes("/api/assets/example")) asked.push(request.url());
+  });
+  await page.getByRole("tab", { name: "Graphics" }).click();
+  const photo = page.getByRole("button", { name: "Add Photo", exact: true });
+  // It gets its size when it is drawn, after its pictures were looked for.
+  await expect(photo.locator("canvas")).toHaveAttribute("width");
+  await photo.click();
+  await expect.poll(async () => (await project.doc()).tracks[0]!.clips.length).toBe(1);
+  expect(asked).toEqual([]);
+});
+
+test("a graphic of a newer version is named on its clip and before an export", async ({
+  page,
+  project,
+}) => {
+  await page.getByRole("tab", { name: "Graphics" }).click();
+  await page.getByRole("button", { name: "Add List" }).click();
+  await expect.poll(async () => (await project.doc()).tracks[0]!.clips.length).toBe(1);
+  const warning = page.getByText("The graphic at 0:00 can't be shown and will be missing");
+  const clip = page.getByRole("gridcell").first();
+  await expect(clip).not.toHaveAccessibleName(/Can't be shown/);
+
+  const [added] = (await project.doc()).tracks[0]!.clips as ClipOf<"graphic">[];
+  const graphic = { ...added!.graphic, template: "from-later" };
+  await project.edit({ type: "clip.update", clipId: added!.id, patch: { graphic } });
+  await expect(clip).toHaveAccessibleName(/Can't be shown/);
+  await expect(clip).toContainText("Can't be shown");
+  await expect(warning).toBeVisible();
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Export" });
+  await expect(dialog.locator(warning)).toBeVisible();
+  await expect(
+    dialog.getByRole("button", { name: "Export", exact: true }),
+  ).toHaveAccessibleDescription(/can't be shown/);
+
+  // Only what is in the export counts.
+  const later = { ...added!, id: newId("clip"), startMs: 20_000 };
+  await project.edit({ type: "clip.add", trackId: "trk_overlay", clip: later });
+  await dialog.getByText("Only a part").click();
+  await dialog.getByRole("spinbutton", { name: "From" }).fill("15");
+  await page.keyboard.press("Enter");
+  await expect(dialog.locator(warning)).toBeHidden();
+  await dialog.getByText("Everything").click();
+  await expect(dialog.locator(warning)).toBeVisible();
+  const [track] = (await project.doc()).tracks;
+  await project.edit({ type: "track.update", trackId: track!.id, patch: { hidden: true } });
+  await expect(dialog.locator(warning)).toBeHidden();
+  await page.keyboard.press("Escape");
+  await expect(warning).toBeVisible();
 });

@@ -1,5 +1,5 @@
-import { expect, type Page, test } from "@playwright/test";
 import { createServer, type ViteDevServer } from "vite";
+import { expect, type Locator, type Page, test } from "./base.ts";
 
 let vite: ViteDevServer;
 test.beforeAll(async () => {
@@ -61,6 +61,21 @@ test("a number field: Escape cancels, and a limit is not a change", async ({ pag
   await expect(calls(page)).toHaveText("size 60");
 });
 
+test("a mixed number field changes only when someone types a number", async ({ page }) => {
+  const scale = page.getByRole("spinbutton", { name: "Scale" });
+  const box = (await scale.boundingBox())!;
+  await page.mouse.move(box.x + 20, box.y + 5);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 60, box.y + 5, { steps: 4 });
+  await page.mouse.up();
+  await expect(scale).toBeFocused();
+  await scale.press("ArrowUp");
+  await expect(calls(page)).toHaveText("");
+  await scale.fill("80");
+  await scale.press("Enter");
+  await expect(calls(page)).toHaveText("scale 80");
+});
+
 test("a color field stops choosing when the color is back where it began", async ({ page }) => {
   const choose = (color: string) =>
     page.getByLabel("Color, choose").evaluate((input: HTMLInputElement, value) => {
@@ -102,13 +117,62 @@ test("in a popover, Delete is left alone and undo still works", async ({ page })
 test("fields can be seen in a popover, and a wrong field shows the focus", async ({ page }) => {
   const look = (label: string, name: "backgroundColor" | "outlineWidth" | "outlineColor") =>
     page.getByLabel(label).evaluate((e, key) => getComputedStyle(e)[key], name);
-  await page.getByRole("button", { name: "Open popover" }).click();
+  const button = page.getByRole("button", { name: "Open popover" });
+  await button.click();
   expect(await look("In popover", "backgroundColor")).not.toBe(
     await look("A popover", "backgroundColor"),
   );
   await page.keyboard.press("Escape");
+  // Closing gives the focus back, which would take it from the field below.
+  await expect(button).toBeFocused();
   const before = await look("Wrong", "outlineColor");
   await page.getByLabel("Wrong").focus();
   expect(await look("Wrong", "outlineWidth")).toBe("2px");
   expect(await look("Wrong", "outlineColor")).not.toBe(before);
+});
+
+test.describe("with a finger", () => {
+  test.skip(
+    ({ browserName }) => browserName !== "chromium",
+    "Only Chromium can be sent real swipes",
+  );
+  test.use({ hasTouch: true });
+
+  test("a swipe that starts on a control scrolls and changes nothing", async ({ page }) => {
+    await page.getByRole("main").evaluate((main) => {
+      main.style.height = "3000px";
+    });
+    const browser = await page.context().newCDPSession(page);
+    const swipe = async (control: Locator, { x = 0, y = 0 }) => {
+      const box = (await control.boundingBox())!;
+      const from = { x: box.x + box.width * 0.8, y: box.y + box.height / 2 };
+      const touch = (type: string, touchPoints: { x: number; y: number }[]) =>
+        browser.send("Input.dispatchTouchEvent", { type: type as "touchStart", touchPoints });
+      await touch("touchStart", [from]);
+      for (let i = 1; i <= 8; i++)
+        await touch("touchMove", [{ x: from.x + (x * i) / 8, y: from.y + (y * i) / 8 }]);
+      // A finger that lets go while it moves leaves the page gliding, which would take the next touch.
+      await page.waitForTimeout(100);
+      await touch("touchEnd", []);
+    };
+    const scrolled = () => page.evaluate(() => window.scrollY);
+    const volume = page.getByRole("slider", { name: "Volume" });
+    const size = page.getByRole("spinbutton", { name: "Size" });
+
+    for (const control of [volume, size]) {
+      await page.evaluate(() => window.scrollTo(0, 0));
+      // Fingers do not move in a straight line.
+      await swipe(control, { x: -12, y: -90 });
+      await expect.poll(scrolled).toBeGreaterThan(20);
+    }
+    await expect(calls(page)).not.toHaveText(/volume \d|size \d/);
+    await expect(volume).toHaveAttribute("aria-valuenow", "50");
+    await expect(size).toHaveValue("50");
+
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await swipe(volume, { x: -60 });
+    await expect(calls(page)).toHaveText(/volume \d+$/);
+    await swipe(size, { x: -30 });
+    await expect(calls(page)).toHaveText(/size 40$/);
+  });
 });

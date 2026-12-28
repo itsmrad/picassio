@@ -57,6 +57,48 @@
       "when": 1798408883559,
       "tag": "0007_run_payer",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1798410153045,
+      "tag": "0008_chats",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1798411056053,
+      "tag": "0009_styles",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798413513418,
+      "tag": "0010_provider_keys",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1798415243752,
+      "tag": "0011_webhook_pause",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1798415750415,
+      "tag": "0012_asset_content",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1798418159432,
+      "tag": "0013_style_use",
+      "breakpoints": true
     }
   ]
 }

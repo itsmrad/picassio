@@ -3,10 +3,13 @@ import { type GraphicSpec, type GraphicTemplate, TEMPLATES, THEMES } from "@pica
 import { useMemo, useState } from "react";
 import { playback } from "../editor/playback.ts";
 import { useEditor, useEditorStore } from "../editor/store.ts";
+import { labelOf } from "../lib/format.ts";
 import { Select } from "../ui/select.tsx";
-import { goesOver, labelOf, startingContent, themeOf } from "./graphic-content.ts";
+import { Row } from "./fields.tsx";
+import { goesOver, startingContent, themeOf } from "./graphic-content.ts";
 import { GraphicPreview, settledMs } from "./graphic-preview.tsx";
 import { placeClip } from "./place.ts";
+import { showAdded } from "./show-added.ts";
 
 export const THEME_OPTIONS = Object.values(THEMES).map((theme) => ({
   value: theme.name,
@@ -24,31 +27,33 @@ export function Graphics({ onAdded }: { onAdded(): void }) {
 
   const add = (template: GraphicTemplate, spec: GraphicSpec) => {
     const { doc, commit, select } = editor.getState();
-    const captions = doc.tracks.some((t) => t.role === "captions" && t.clips.length > 0);
     const durationMs = snapToFrame(template.idealMs(spec.content), doc.canvas);
     const { ops, clipId } = placeClip(
       doc,
-      { type: "graphic", name: template.title, durationMs, graphic: { ...spec, captions } },
+      { type: "graphic", name: template.title, durationMs, graphic: { ...spec } },
       goesOver(template.id) ? "overlay" : "main",
       playback.getState().timeMs,
     );
     if (!commit(`Add ${template.title}`, ops)) return;
     select([clipId]);
     const added = ops.find((op) => op.type === "clip.add")!;
-    playback.getState().seek(snapToFrame(added.clip.startMs + settledMs(durationMs), doc.canvas));
+    showAdded(editor, clipId, snapToFrame(added.clip.startMs + settledMs(durationMs), doc.canvas));
     onAdded();
   };
 
   return (
-    <div className="px-3 pt-1.5 pb-4">
-      <Select
-        label="Theme"
-        className="w-full"
-        value={typeof theme === "string" ? theme : null}
-        placeholder={typeof theme === "string" ? undefined : theme.name}
-        onChange={setTheme}
-        options={THEME_OPTIONS}
-      />
+    <div className="px-4 pt-1 pb-4">
+      <Row label="Theme">
+        <Select
+          label="Theme"
+          size="sm"
+          className="w-full"
+          value={typeof theme === "string" ? theme : null}
+          placeholder={typeof theme === "string" ? undefined : theme.name}
+          onChange={setTheme}
+          options={THEME_OPTIONS}
+        />
+      </Row>
       <ul
         className={`mt-3 grid gap-x-2 gap-y-3 ${canvas.width < canvas.height ? "grid-cols-3" : "grid-cols-2"}`}
       >

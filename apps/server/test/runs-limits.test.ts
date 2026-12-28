@@ -13,7 +13,6 @@ let ana: Awaited<ReturnType<typeof server.signUp>>;
 let projectId: string;
 let calls: string[] = [];
 const times = (key: string) => calls.filter((c) => c === key).length;
-const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Lets a test decide when a step goes on. */
 function gate() {
@@ -97,6 +96,19 @@ test("a lower budget holds for steps that are already running", async () => {
   const run = await reach(id, "paused");
   expect(run.spentUsd).toBe(1);
   expect(run.message).toContain("$1.00");
+});
+
+test("a budget below a cent is refused, because it would be saved as nothing", async () => {
+  doing.set("a", async () => ({ review: "Read the plan." }));
+  const { id } = await create([step("plan")]);
+  await reach(id, "review");
+  for (const path of ["resume", "redo"]) {
+    const change = { tasks: ["plan"], budgetUsd: 1e-300 };
+    expect((await ana("POST", `/api/runs/${id}/${path}`, change)).status, path).toBe(400);
+  }
+  expect((await ana("POST", `/api/runs/${id}/resume`, { budgetUsd: 0.01 })).body.budgetUsd).toBe(
+    0.01,
+  );
 });
 
 test("nothing is done again while steps of the run are in progress", async () => {
@@ -189,22 +201,34 @@ test("keeps a paid result while the database is away for a moment", async () => 
 });
 
 test("a step that ran out of money starts again only when it is alone", async () => {
-  // Pays a little, and then needs more than is left while the others hold theirs.
-  doing.set("b", async (ctx) => {
-    await pay(ctx, 0.1);
-    await pay(ctx, 3, 0.1);
-    return undefined;
-  });
-  let turn = 0;
+  const most = gate();
+  const last = gate();
   doing.set("a", async (ctx) => {
     const call = { provider: "test", model: "m", paidBy: "user", maxUsd: 0.6 } as const;
     const reservation = await server.services.spending.reserve(ctx.spend("test"), call);
-    await wait(150 + 60 * turn++);
+    calls.push("held");
+    await (ctx.task.key === "other0" ? last : most).opened;
     await reservation.settle(0.1, {});
+    return undefined;
+  });
+  // Pays a little, and then needs more than is left while the others hold theirs.
+  doing.set("b", async (ctx) => {
+    await pay(ctx, 0.1);
+    await until(async () => times("held") === 5);
+    await pay(ctx, 3, 0.1);
     return undefined;
   });
   const others = Array.from({ length: 5 }, (_, i) => step(`other${i}`));
   const { id } = await create([...others, step("big", "b")]);
+  const count = async (status: string) =>
+    (await state(id)).tasks.filter((t: { status: string }) => t.status === status).length;
+
+  await until(async () => (await count("refused")) === 1);
+  most.open();
+  await until(async () => (await count("succeeded")) === 4);
+  // There is money enough again, but one step is still running.
+  expect(await count("refused")).toBe(1);
+  last.open();
   const run = await reach(id, "succeeded");
   expect(times("big")).toBe(2);
   expect(run.spentUsd).toBeCloseTo(0.8);
@@ -227,7 +251,7 @@ test("steps cannot add steps for ever", async () => {
 
 test("money that a dead worker held is freed, or counted when the call was sent", async () => {
   const { database, spending } = server.services;
-  const { opened } = gate();
+  const { opened, open } = gate();
   doing.set("a", async (ctx) => {
     if (times("one") > 1) return undefined;
     const call = { provider: "test", model: "m", paidBy: "user" } as const;
@@ -247,6 +271,27 @@ test("money that a dead worker held is freed, or counted when the call was sent"
     .where(eq(jobRows.id, (await state(id)).tasks[0].jobId));
   expect((await reach(id, "succeeded")).spentUsd).toBe(2);
   expect((await usageOf(id)).map((u) => [u.purpose, u.status])).toEqual([["sent", "unknown"]]);
+  open();
+});
+
+test("a step of a stopped run cannot pay, even when the server dies before it is told", async () => {
+  const { jobs } = server.services;
+  const { opened, open } = gate();
+  const errors: string[] = [];
+  doing.set("a", async (ctx) => {
+    calls.push("ready");
+    await opened;
+    await pay(ctx, 1).catch((error) => errors.push(error.code));
+    return undefined;
+  });
+  const { id } = await create([step("one")]);
+  await until(async () => times("ready") === 1);
+  const cancel = vi.spyOn(jobs, "cancel").mockRejectedValue(new Error("The server died."));
+  await ana("POST", `/api/runs/${id}/cancel`);
+  cancel.mockRestore();
+  open();
+  await until(async () => errors.length === 1);
+  expect(errors).toEqual(["stopped"]);
 });
 
 test("cancelling frees or counts the money too, and says so when it is missed", async () => {
@@ -331,6 +376,7 @@ test("every step of a run started with an API key counts against that key's limi
   const run = await actAs(keyId, () => create([step("one"), step("two", "a", ["one"])]));
   const paused = await reach(run.id, "paused");
   expect(paused.message).toContain("limit of $2.50 a month");
+  expect(paused.pausedBy).toBe("key_limit");
   const { db } = server.services.database;
   const paid = () => db.select().from(usage).where(eq(usage.runId, run.id));
   expect((await paid()).map((u) => u.keyId)).toEqual([keyId, keyId]);

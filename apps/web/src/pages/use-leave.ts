@@ -4,6 +4,12 @@ import { useEditor } from "../editor/store.ts";
 import { holdHistory, useUnsaved } from "../editor/unsaved.ts";
 import { toast } from "../ui/toast.tsx";
 
+export const warnUnsaved = (leave: () => void) =>
+  toast("Your last changes are not saved yet. They will be lost if you leave.", {
+    kind: "error",
+    action: { label: "Leave", run: leave },
+  });
+
 /** Leaves the editor. Every way out warns first when edits would be lost. */
 export function useLeave() {
   const [, go] = useLocation();
@@ -22,15 +28,11 @@ export function useLeave() {
     };
   }, [unsaved]);
 
-  const warn = () =>
-    toast("Your last changes are not saved yet. They will be lost if you leave.", {
-      kind: "error",
-      action: { label: "Leave", run: () => go("/") },
-    });
+  const warn = (to = "/") => warnUnsaved(() => go(to));
 
   useEffect(() => {
-    if (stuck) return holdHistory(warn);
+    if (stuck) return holdHistory(() => warn());
   }, [stuck]);
 
-  return () => (stuck ? warn() : go("/"));
+  return (to = "/") => (stuck ? warn(to) : go(to));
 }

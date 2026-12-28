@@ -1,5 +1,6 @@
 import type { Ai } from "../ai/ai.ts";
 import { LANGUAGE_MODELS } from "../ai/catalog.ts";
+import type { ProviderId } from "../ai/providers.ts";
 import { AppError } from "../errors.ts";
 import { estimateScenes, type StudioRequest } from "./plan.ts";
 
@@ -23,30 +24,44 @@ export interface Setup {
 const byTier = (tier: "strong" | "balanced" | "fast") =>
   LANGUAGE_MODELS.find((m) => m.tier === tier)!.id;
 
-/** Up to this many scenes, splitting the work takes longer than doing it. */
-const FEW_SCENES = 6;
+/**
+ * Up to this many scenes, about a minute, a team saves little time, and a judge preferred one strong model.
+ * Beyond it a team costs half as much: see `docs/benchmarks/swarm-evaluation.md`.
+ */
+const FEW_SCENES = 8;
 
-export function chooseSetup(request: StudioRequest, ai: Pick<Ai, "info">): Setup {
+export async function chooseSetup(
+  request: StudioRequest,
+  ownerId: string,
+  ai: Pick<Ai, "describe" | "hasKey">,
+): Promise<Setup> {
   const scenes = estimateScenes(request.durationMs);
   const lead = request.models.lead ?? byTier("strong");
-  const tier = ai.info(lead).tier;
+  const { tier } = await ai.describe(ownerId, lead);
   const [mode, reason] = pick(request.mode, scenes, tier);
   const team = mode === "team";
+  /** The usual one, or `other` when this person has no key for it. */
+  const usual = async <T>(tier: "balanced" | "fast", other: T) => {
+    const id = byTier(tier);
+    return (await ai.hasKey(ownerId, id.split("/")[0] as ProviderId)) ? id : other;
+  };
+  // The reviewer looks at pictures, and a model that is not in our list may not be able to.
+  const canSee = LANGUAGE_MODELS.some((m) => m.id === lead);
   const setup: Setup = {
     mode,
     reason,
     lead,
-    scenes: request.models.scenes ?? (team ? byTier("fast") : lead),
+    scenes: request.models.scenes ?? (team ? await usual("fast", lead) : lead),
     reviewer:
       request.models.reviewer === undefined
         ? team
-          ? byTier("balanced")
+          ? await usual("balanced", canSee ? lead : null)
           : null
         : request.models.reviewer,
     scenesPerCall: team ? 3 : 12,
     inOrder: !team,
   };
-  for (const model of [setup.scenes, setup.reviewer]) if (model) ai.info(model);
+  for (const model of [setup.scenes, setup.reviewer]) if (model) await ai.describe(ownerId, model);
   if (request.media !== "none" && request.budgetUsd < 0.5)
     throw new AppError(
       422,
@@ -63,7 +78,10 @@ function pick(
 ): [Setup["mode"], string] {
   if (asked !== "auto") return [asked, "You chose this."];
   if (scenes <= FEW_SCENES)
-    return ["single", `About ${scenes} scenes: one model is quicker than a team.`];
+    return [
+      "single",
+      `About ${scenes} scenes: for a video this short, one model does as well as a team.`,
+    ];
   if (tier === "fast") return ["single", "A team needs a strong model to lead it."];
   return [
     "team",

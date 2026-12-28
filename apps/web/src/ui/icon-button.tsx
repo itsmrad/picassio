@@ -10,6 +10,8 @@ export interface IconButtonProps extends Omit<ComponentProps<"button">, "aria-la
   /** For buttons that stay on, such as Snap. */
   pressed?: boolean;
   size?: "sm" | "md";
+  /** Why it cannot be used now. Turns the button off and is shown as the tooltip. */
+  off?: string;
   /** A 16px icon from lucide-react. */
   children: ReactNode;
 }
@@ -19,19 +21,26 @@ export function IconButton({
   shortcut,
   pressed,
   size = "md",
+  off,
+  onClick,
   className,
   ...rest
 }: IconButtonProps) {
   return (
-    <Tooltip label={label} shortcut={shortcut}>
+    <Tooltip label={off ?? label} shortcut={off ? undefined : shortcut}>
       <button
         type="button"
         aria-label={label}
         aria-pressed={pressed}
+        // Not `disabled`, which would also turn off the tooltip.
+        aria-disabled={off ? true : undefined}
+        onClick={off ? undefined : onClick}
         className={cx(
-          "grid shrink-0 place-items-center rounded-control text-text-2 transition-colors duration-80 hover:bg-bg-3 hover:text-text-1 disabled:pointer-events-none disabled:opacity-45 aria-pressed:bg-bg-3 aria-pressed:text-text-1 [&_svg]:stroke-[1.5]",
+          "grid shrink-0 place-items-center rounded-control text-text-2 transition-colors duration-80 disabled:pointer-events-none disabled:opacity-45 aria-pressed:bg-bg-3 aria-pressed:text-text-1 [&_svg]:stroke-[1.5]",
           size === "sm" ? "size-6 [&_svg]:size-3.5" : "size-7 [&_svg]:size-4",
-          "max-md:size-11",
+          // Only the icon fades, so that the focus ring stays clear.
+          off ? "cursor-default [&_svg]:opacity-45" : "hover:bg-bg-3 hover:text-text-1",
+          "touch:size-11",
           className,
         )}
         {...rest}

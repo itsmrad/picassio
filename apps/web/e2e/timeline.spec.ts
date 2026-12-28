@@ -207,7 +207,7 @@ test("volume, fades, speed, detached sound, and transitions", async ({ project }
   await page.getByRole("menuitemcheckbox", { name: "2x", exact: true }).click();
   await expect.poll(async () => (await clip("c")).durationMs).toBe(2000);
 
-  await page.getByRole("button", { name: "Add transition" }).first().click({ force: true });
+  await page.locator("[data-cut]").first().click({ force: true });
   await page.getByRole("menuitemcheckbox", { name: "Crossfade" }).click();
   await expect
     .poll(async () => (await clip("b")).transitionIn)
@@ -409,9 +409,21 @@ test("says how many tracks are out of sight below, and goes there", async ({ pro
   const last = page.getByRole("button", { name: "Effects 6", exact: true });
   await expect(last).not.toBeInViewport();
   const more = page.getByRole("button", { name: /^\d more tracks?$/ });
+  // With the timeline hidden only its toolbar is left, and nothing lies on it.
+  await page.keyboard.press("Shift+T");
+  await expect(more).toHaveCount(0);
+  await page.keyboard.press("Shift+T");
   await more.click();
   await expect(last).toBeInViewport();
   await expect(more).toHaveCount(0);
+});
+
+test("an empty project says what to do, on the main track", async ({ project }) => {
+  const { page, open } = project;
+  await open([]);
+  const hint = page.getByText("Drag media here, then ask for changes in the chat.");
+  await expect(page.locator('[data-track="trk_main"]').filter({ has: hint })).toBeVisible();
+  await expect(hint).toBeInViewport({ ratio: 1 });
 });
 
 test("the ruler and the waveforms follow the theme", async ({ project }) => {
@@ -427,4 +439,346 @@ test("the ruler and the waveforms follow the theme", async ({ project }) => {
   await page.getByRole("menuitem", { name: "Theme" }).click();
   await page.getByRole("menuitemcheckbox", { name: "Light" }).click();
   await expect.poll(drawn).not.toBe(dark);
+});
+
+test("arrow keys reach clips that are too far away or too narrow to be drawn", async ({
+  project,
+}) => {
+  const { page, open } = project;
+  const text = { type: "text", text: "Title" } as const;
+  await open(
+    [0, 1_200_000, 1_200_400].map((startMs, i) => ({
+      type: "clip.add",
+      trackId: "trk_overlay",
+      clip: { id: `t${i}`, startMs, durationMs: 400, ...text },
+    })),
+  );
+  // The whole video fits, so each title is less than a pixel wide.
+  await expect(project.clip("t0")).toHaveCount(0);
+  await page.getByRole("grid", { name: "Tracks" }).focus();
+  await expect(project.clip("t0")).toBeFocused();
+  for (const id of ["t1", "t2"]) {
+    await page.keyboard.press("ArrowRight");
+    await expect(project.clip(id)).toBeFocused();
+    await expect(project.clip(id)).toBeInViewport();
+  }
+});
+
+test("pictures stretch during a zoom and are drawn again when it stops", async ({ project }) => {
+  const { page, open } = project;
+  await open(three(project));
+  const canvas = project.clip("b").locator("canvas").first();
+  await canvas.waitFor();
+  const sizes = () =>
+    canvas.evaluate((c: HTMLCanvasElement) => ({
+      drawn: c.width / Math.min(devicePixelRatio, 2),
+      shown: c.getBoundingClientRect().width,
+    }));
+  const before = await sizes();
+  expect(Math.abs(before.drawn - before.shown)).toBeLessThan(2);
+
+  const b = (await project.clip("b").boundingBox())!;
+  await page.mouse.move(b.x + b.width / 2, b.y + 20);
+  // Every step looks at the picture two frames later, well before the zoom counts as over.
+  await page.evaluate(() => {
+    const seen: number[] = [];
+    Object.assign(window, { seen });
+    const clip = document.querySelector('[data-clip="b"] canvas') as HTMLCanvasElement;
+    addEventListener("wheel", () =>
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => seen.push(clip.getBoundingClientRect().width / clip.width)),
+      ),
+    );
+  });
+  await page.keyboard.down("Control");
+  for (let i = 0; i < 4; i++) await page.mouse.wheel(0, -60);
+  await page.keyboard.up("Control");
+  await expect
+    .poll(() => page.evaluate(() => Math.max(...(window as never as { seen: number[] }).seen)))
+    .toBeGreaterThan((before.shown / before.drawn) * 1.1);
+  await expect
+    .poll(async () => {
+      const { drawn, shown } = await sizes();
+      return Math.abs(drawn - shown);
+    })
+    .toBeLessThan(2);
+  expect((await sizes()).shown).toBeGreaterThan(before.shown * 1.1);
+});
+
+test("a press right after a zoom grabs what is under the pointer", async ({ project }) => {
+  const { page, open, saved } = project;
+  await open(three(project));
+  const find = async (id: string) =>
+    (await saved()).tracks.flatMap((t) => t.clips).find((c) => c.id === id)!;
+  /** Zooms in on a point, and drags from there after a while that is shorter than a zoom lasts. */
+  const zoomAndDrag = async (
+    x: number,
+    y: number,
+    by: { x?: number; y?: number },
+    wait: number,
+  ) => {
+    await page.mouse.move(x, y);
+    await page.keyboard.down("Control");
+    await page.mouse.wheel(0, -40);
+    await page.keyboard.up("Control");
+    await page.waitForTimeout(wait);
+    await page.mouse.down();
+    for (let i = 1; i <= 6; i++)
+      await page.mouse.move(x + ((by.x ?? 0) * i) / 6, y + ((by.y ?? 0) * i) / 6);
+    await page.mouse.up();
+  };
+
+  let lengthMs = 2000;
+  for (const wait of [0, 40]) {
+    const title = (await project.clip("title").boundingBox())!;
+    await zoomAndDrag(title.x + title.width - 2, title.y + 20, { x: -60 }, wait);
+    await expect.poll(async () => (await find("title")).durationMs).toBeLessThan(lengthMs);
+    const { startMs, durationMs } = await find("title");
+    expect(startMs).toBe(1000);
+    lengthMs = durationMs;
+  }
+
+  // An edge on a cut, in the middle, where the transition button is.
+  const a = (await project.clip("a").boundingBox())!;
+  await zoomAndDrag(a.x + a.width - 2, a.y + a.height / 2, { x: -60 }, 40);
+  await expect.poll(async () => (await find("a")).durationMs).toBeLessThan(4000);
+  expect(await project.places()).toHaveLength(3);
+  expect((await project.places())[0]).toMatch(/^a 0-/);
+
+  const b = (await project.clip("b").boundingBox())!;
+  const line = (await project.clip("b").locator("[data-part=gain]").boundingBox())!;
+  await zoomAndDrag(b.x + b.width / 2, line.y + line.height / 2, { y: 10 }, 40);
+  await expect
+    .poll(async () => (await find("b")) as { gainDb?: number })
+    .not.toMatchObject({
+      gainDb: 0,
+    });
+});
+
+test("the focused clip keeps focus while it is out of sight", async ({ project }) => {
+  const { page, open } = project;
+  await open(
+    Array.from({ length: 8 }, (_, i) => ({
+      type: "clip.add",
+      trackId: "trk_main",
+      clip: {
+        type: "video",
+        id: `v${i}`,
+        assetId: project.assets.counter.id,
+        startMs: i * 4000,
+        durationMs: 4000,
+      },
+    })),
+  );
+  await page.getByRole("grid", { name: "Tracks" }).focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(project.clip("v1")).toBeFocused();
+  await page.keyboard.press("End");
+  for (let i = 0; i < 6; i++) await page.keyboard.press("=");
+  await expect(project.clip("v1")).not.toBeInViewport();
+  await expect(project.clip("v1")).toBeFocused();
+  // Once the zoom is over too, and on to a clip that was not drawn.
+  await page.waitForTimeout(300);
+  await expect(project.clip("v1")).toBeFocused();
+  // Another window comes to the front: the browser says the clip lost focus, but it is still active.
+  await project.clip("v1").dispatchEvent("focusout");
+  await expect(project.clip("v1")).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await expect(project.clip("v2")).toBeFocused();
+  await expect(project.clip("v2")).toBeInViewport();
+});
+
+test("empty places: under the tracks, between clips, and with a right-click", async ({
+  project,
+}) => {
+  const { page, open, places } = project;
+  await page.setViewportSize({ width: 1440, height: 1100 });
+  await open(three(project));
+  const chosen = page.locator('[data-clip][aria-selected="true"]');
+  const last = (await page.getByRole("row", { name: "Music" }).boundingBox())!;
+  const b = (await project.clip("b").boundingBox())!;
+  const under = last.y + last.height + 6;
+
+  await project.clip("a").click();
+  await page.mouse.click(b.x + 20, under);
+  await expect(chosen).toHaveCount(0);
+  await page.mouse.move(b.x + 20, under);
+  await page.mouse.down();
+  await page.mouse.move(b.x + b.width + 20, b.y + 20, { steps: 5 });
+  await page.mouse.up();
+  await expect(chosen).toHaveCount(2);
+
+  await project.clip("b").click();
+  await page.keyboard.press("Shift+Delete");
+  await expect.poll(() => places()).toEqual(["a 0-4000", "c 8000-12000"]);
+  await page.mouse.click(b.x + b.width / 2, b.y + 30);
+  await page.keyboard.press("Delete");
+  await expect.poll(() => places()).toEqual(["a 0-4000", "c 4000-8000"]);
+  await page.keyboard.press(`${mod}+z`);
+  await expect.poll(() => places()).toEqual(["a 0-4000", "c 8000-12000"]);
+  // The server has it a moment before the screen.
+  const c = project.clip("c");
+  await expect.poll(async () => (await c.boundingBox())!.x).toBeGreaterThan(b.x + b.width - 1);
+  await page.mouse.click(b.x + b.width / 2, b.y + 30, { button: "right" });
+  await page.getByRole("menuitem", { name: "Close this gap" }).click();
+  await expect.poll(() => places()).toEqual(["a 0-4000", "c 4000-8000"]);
+});
+
+test("a new track, and a locked one says why nothing moves", async ({ project }) => {
+  const { page, open, saved, places, drag } = project;
+  await open(three(project));
+  await page.getByRole("button", { name: "Add track" }).click();
+  await page.getByRole("menuitem", { name: "Sound effects" }).click();
+  await expect(page.getByRole("row", { name: "Effects" })).toBeInViewport();
+  await expect.poll(async () => (await saved()).tracks.at(-1)!.role).toBe("sfx");
+
+  await page.getByRole("button", { name: "Lock Overlay" }).click();
+  await drag("title", { x: 100 });
+  // Shown, and read out.
+  const why = page.getByText("Overlay is locked. Unlock it to change its clips.");
+  await expect(why.first()).toBeVisible();
+  expect(await places("trk_overlay")).toEqual(["title 1000-3000"]);
+});
+
+test("a clip too narrow for handles is moved, never trimmed", async ({ project }) => {
+  const { page, open, places, drag } = project;
+  await open([
+    ...three(project),
+    {
+      type: "clip.add",
+      trackId: "trk_overlay",
+      clip: { type: "text", id: "far", text: "Far", startMs: 200_000, durationMs: 1000 },
+    },
+  ]);
+  const { width } = (await project.clip("title").boundingBox())!;
+  expect(width).toBeLessThan(16);
+  await drag("title", { x: 60 }, { at: "end" });
+  await expect.poll(async () => (await places("trk_overlay"))[0]).not.toBe("title 1000-3000");
+  const [, start, end] = /title (\d+)-(\d+)/.exec((await places("trk_overlay"))[0]!)!;
+  expect(+end! - +start!).toBe(2000);
+  await page.keyboard.press("Shift+a");
+  await expect(page.locator('[data-clip][aria-selected="true"]')).toHaveCount(2);
+});
+
+test("keys nudge what is selected by exactly one frame", async ({ project }) => {
+  const { page, open, places } = project;
+  await open(three(project));
+  await project.clip("title").click();
+  for (let i = 0; i < 4; i++) await page.keyboard.press(".");
+  await page.keyboard.press(",");
+  await expect.poll(() => places("trk_overlay")).toEqual(["title 1100-3100"]);
+
+  // Main clips stay together, so a frame could only swap them.
+  await project.clip("a").click();
+  await page.keyboard.press(".");
+  await expect(page.getByText(/^These clips stay together/).first()).toBeVisible();
+  expect(await places()).toEqual(["a 0-4000", "b 4000-8000", "c 8000-12000"]);
+});
+
+test.describe("with a finger", () => {
+  test.use({ hasTouch: true, viewport: { width: 1024, height: 768 } });
+
+  test("scroll, select, move, trim, and pinch", async ({ project }) => {
+    const { page, open, places, clip } = project;
+    await open(three(project));
+    const session = await page.context().newCDPSession(page);
+    const touch = (type: "touchStart" | "touchMove" | "touchEnd", ...points: number[][]) =>
+      session.send("Input.dispatchTouchEvent", {
+        type,
+        touchPoints: points.map(([x, y], id) => ({ x: x!, y: y!, id })),
+      });
+    const slide = async (x: number, y: number, by: number) => {
+      await touch("touchStart", [x, y]);
+      for (let i = 1; i <= 10; i++) {
+        await touch("touchMove", [x + (by * i) / 10, y]);
+        await page.waitForTimeout(16);
+      }
+      await touch("touchEnd");
+    };
+    const middle = async (id: string) => {
+      const box = (await clip(id).boundingBox())!;
+      return [box.x + box.width / 2, box.y + box.height / 2, box] as const;
+    };
+    const timeline = page.getByRole("grid", { name: "Tracks" }).locator("xpath=../..");
+    const scrolled = () => timeline.evaluate((e) => e.scrollLeft);
+
+    const wide = (await clip("b").boundingBox())!.width;
+    await touch("touchStart", [600, 600], [680, 600]);
+    for (let i = 1; i <= 8; i++) {
+      await touch("touchMove", [600 - i * 6, 600], [680 + i * 6, 600]);
+      await page.waitForTimeout(16);
+    }
+    await touch("touchEnd");
+    await expect
+      .poll(async () => (await clip("b").boundingBox())!.width)
+      .toBeGreaterThan(wide * 1.8);
+    expect(await page.evaluate(() => visualViewport!.scale)).toBe(1);
+
+    await timeline.evaluate((e) => e.scrollTo({ left: 0 }));
+    await page.waitForTimeout(300);
+    const [x, y] = await middle("title");
+    await slide(x, y, -100);
+    await expect.poll(scrolled).toBeGreaterThan(40);
+    expect(await places("trk_overlay")).toEqual(["title 1000-3000"]);
+    await expect(clip("title")).toHaveAttribute("aria-selected", "false");
+
+    await timeline.evaluate((e) => e.scrollTo({ left: 0 }));
+    await page.waitForTimeout(300);
+    const empty = page.getByRole("row", { name: "Music" }).locator("[data-part=lane]");
+    await slide(600, (await empty.boundingBox())!.y + 10, -100);
+    await expect.poll(scrolled, "an empty track scrolls too").toBeGreaterThan(40);
+
+    await timeline.evaluate((e) => e.scrollTo({ left: 0 }));
+    await page.waitForTimeout(300);
+    await page.touchscreen.tap(x, y);
+    await expect(clip("title")).toHaveAttribute("aria-selected", "true");
+    await slide(x, y, 60);
+    await expect.poll(() => places("trk_overlay")).not.toEqual(["title 1000-3000"]);
+    const start = async () => Number(/ (\d+)-/.exec((await places("trk_overlay"))[0]!)![1]);
+    const moved = await start();
+    expect(moved).toBeGreaterThan(1000);
+    const [, , box] = await middle("title");
+    await slide(box.x + box.width - 5, y, -40);
+    await expect.poll(() => places("trk_overlay")).not.toEqual([`title ${moved}-${moved + 2000}`]);
+    expect(await start()).toBe(moved);
+  });
+});
+
+test("the menu of a clip out of sight opens at the clip, and gives the focus back", async ({
+  project,
+}) => {
+  const { page, open, elsewhere } = project;
+  const text = (id: string, startMs: number, durationMs: number) => ({
+    type: "clip.add" as const,
+    trackId: "trk_overlay",
+    clip: { type: "text" as const, id, text: id, startMs, durationMs },
+  });
+  await open([text("short", 0, 1000), text("long", 1000, 60_000)]);
+  const menu = page.getByRole("menu");
+  await page.getByRole("grid", { name: "Tracks" }).focus();
+  await expect(project.clip("short")).toBeFocused();
+  for (let i = 0; i < 8; i++) await page.keyboard.press("=");
+  await page.waitForTimeout(300);
+  const names = (await page.getByRole("rowheader").first().boundingBox())!;
+  for (const id of ["short", "long"]) {
+    await page.keyboard.press("Home");
+    await page.keyboard.press("End");
+    await expect(project.clip("short")).not.toBeInViewport();
+    await page.keyboard.press("Shift+F10");
+    await expect(menu).toBeInViewport({ ratio: 1 });
+    await expect(project.clip(id)).toBeInViewport();
+    expect((await menu.boundingBox())!.x).toBeGreaterThanOrEqual(names.x + names.width);
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
+    await expect(project.clip(id)).toBeFocused();
+    if (id === "short") await page.keyboard.press("ArrowRight");
+  }
+
+  // Deleting the clip later leaves other menus alone.
+  await page.getByRole("button", { name: "View options" }).press("Enter");
+  await expect(menu).toBeVisible();
+  await elsewhere([{ type: "clip.remove", clipIds: ["long"] }]);
+  await expect(project.clip("long")).toHaveCount(0);
+  await page.waitForTimeout(100);
+  await expect(menu).toBeVisible();
 });

@@ -1,6 +1,9 @@
+import { existsSync, readFileSync } from "node:fs";
 import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { compress } from "hono/compress";
 import { csrf } from "hono/csrf";
+import { createMiddleware } from "hono/factory";
 import { HTTPException } from "hono/http-exception";
 import { requestId } from "hono/request-id";
 import { secureHeaders } from "hono/secure-headers";
@@ -8,26 +11,40 @@ import { CLIENT_ADDRESS, clientAddress } from "./access/address.ts";
 import { Limits, limitAddress, limitCaller } from "./access/limits.ts";
 import { isUpload, requireScope, signIn, usesKey } from "./access/scope.ts";
 import type { Scope } from "./access/service.ts";
+import { TURN_JOB } from "./agent/chats.ts";
+import { mcpRoutes } from "./agent/mcp.ts";
 import { MAX_PART_BYTES } from "./assets/service.ts";
 import { AppError, notFound } from "./errors.ts";
 import { createHealth } from "./health.ts";
+import { inlineScripts, pagePolicy } from "./page-policy.ts";
 import { referencePage } from "./reference/page.ts";
 import { describeApi } from "./reference/spec.ts";
 import { apiKeyRoutes } from "./routes/api-keys.ts";
 import { assetRoutes } from "./routes/assets.ts";
+import { chatRoutes } from "./routes/chats.ts";
+import { connectionRoutes } from "./routes/connections.ts";
 import type { AppEnv } from "./routes/context.ts";
 import { eventRoutes } from "./routes/events.ts";
 import { exportRoutes } from "./routes/exports.ts";
 import { generateRoutes } from "./routes/generate.ts";
+import { importRoutes } from "./routes/imports.ts";
 import { liveRoutes } from "./routes/live.ts";
+import { projectFileRoutes } from "./routes/project-files.ts";
 import { projectRoutes } from "./routes/projects.ts";
+import { providerRoutes } from "./routes/providers.ts";
 import { runRoutes } from "./routes/runs.ts";
+import { setupRoutes } from "./routes/setup.ts";
 import { shareRoutes } from "./routes/shares.ts";
+import { smartRoutes } from "./routes/smart.ts";
 import { soundRoutes } from "./routes/sounds.ts";
+import { stockRoutes } from "./routes/stock.ts";
+import { styleRoutes } from "./routes/styles.ts";
+import { usageRoutes } from "./routes/usage.ts";
 import { webhookRoutes } from "./routes/webhooks.ts";
 import type { Services } from "./services.ts";
 import { sharePages } from "./share/pages.ts";
 import { shownJob } from "./shown.ts";
+import { STOCK_HOSTS } from "./stock/sources.ts";
 
 const bodyUpTo = (maxSize: number) =>
   bodyLimit({
@@ -46,12 +63,32 @@ const loggedPath = (path: string) => path.replace(/^(\/s|\/api\/shares)\/[^/]+/,
 export function createApp(services: Services) {
   const { config, log, auth, jobs, database, storage } = services;
 
+  if (config.NODE_ENV === "production" && new URL(config.APP_URL).protocol === "http:") {
+    log.warn(
+      "APP_URL starts with http, so sign-in cookies can be read on the way. Before other people use this server, put HTTPS in front of it and set APP_URL to the https address.",
+    );
+  }
+
   // Programs use /api/v1. Today that is the same routes; a breaking change would get its own.
   const getPath = (request: Request) =>
     new URL(request.url).pathname.replace(/^\/api\/v1\//, "/api/");
   const app = new Hono<AppEnv>({ getPath });
   app.use(requestId());
   app.use(secureHeaders());
+  const web = new URL("../../web/dist/index.html", import.meta.url);
+  const policy = pagePolicy({
+    inline: existsSync(web) ? inlineScripts(readFileSync(web, "utf8")) : [],
+    media: STOCK_HOSTS,
+  });
+  app.use(async (c, next) => {
+    await next();
+    const page = c.res.headers.get("content-type")?.startsWith("text/html");
+    if (page && !c.res.headers.has("content-security-policy")) {
+      c.header("content-security-policy", policy);
+    }
+  });
+  // Only JSON: media is compressed already, and an event must not wait for the next one.
+  app.use(compress({ contentTypeFilter: (type) => type.startsWith("application/json") }));
   app.use(async (c, next) => {
     const started = Date.now();
     c.set("log", log.child({ req: c.get("requestId") }));
@@ -68,7 +105,8 @@ export function createApp(services: Services) {
   });
   app.onError((error, c) => {
     if (error instanceof AppError) {
-      return c.json({ error: { code: error.code, message: error.message } }, error.status);
+      const { code, message, files } = error;
+      return c.json({ error: { code, message, files } }, error.status);
     }
     if (error instanceof HTTPException) {
       const message = error.message || "This request was refused.";
@@ -115,16 +153,29 @@ export function createApp(services: Services) {
   app.get("/docs/api", (c) => c.html(describe().page));
 
   app.route("/s", sharePages(database.db, storage));
+  app.use("/mcp", bodyUpTo(1024 ** 2));
+  app.route("/mcp", mcpRoutes(services, limits));
 
   /** Cancelling or repeating a job takes the scope that starting it took. */
-  const jobScope = async (c: Context<AppEnv>): Promise<Scope> => {
+  const jobScope = async (c: Context<AppEnv>): Promise<Scope[]> => {
     // From the address, because the limits ask before the route has read its parameters.
     const { type } = await jobs.get(c.req.path.split("/")[3]!, c.get("userId"));
-    if (type.startsWith("asset.")) return "edit";
-    return type.startsWith("export") ? "export" : "generate";
+    if (type === TURN_JOB) return ["edit", "generate"];
+    if (type.startsWith("asset.transcribe")) return ["generate"];
+    if (/^(asset|smart)\./.test(type)) return ["edit"];
+    return [type.startsWith("export") ? "export" : "generate"];
   };
 
-  const fromOurPages = csrf({ origin: new URL(config.APP_URL).origin });
+  const ourOrigin = new URL(config.APP_URL).origin;
+  /** This one looks only at requests that a page can send without being asked first, such as forms. */
+  const noForeignForm = csrf({ origin: ourOrigin });
+  const fromOurPages = createMiddleware<AppEnv>((c, next) => {
+    const origin = c.req.header("origin");
+    if (origin && origin !== ourOrigin && !["GET", "HEAD"].includes(c.req.method)) {
+      throw new AppError(403, "foreign_page", "This request came from another website.");
+    }
+    return noForeignForm(c, next);
+  });
   const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"];
   const noRoute = (c: Context) => {
     const allowed = METHODS.filter((method) =>
@@ -151,14 +202,23 @@ export function createApp(services: Services) {
     .use((c, next) => (isUpload(c) ? partBody : jsonBody)(c, next))
     .route("/projects", projectRoutes(services))
     .route("/projects", exportRoutes(services))
+    .route("/projects", projectFileRoutes(services))
     .route("/assets", assetRoutes(services))
+    .route("/chats", chatRoutes(services))
     .route("/generate", generateRoutes(services))
+    .route("/providers", providerRoutes(services))
+    .route("/stock", stockRoutes(services))
+    .route("/usage", usageRoutes(services))
     .route("/sounds", soundRoutes(services))
     .route("/events", eventRoutes(services))
     .route("/live", liveRoutes(services))
     .route("/runs", runRoutes(services))
     .route("/shares", shareRoutes(services))
+    .route("/styles", styleRoutes(services))
+    .route("/imports", importRoutes())
+    .route("/smart", smartRoutes(services))
     .route("/api-keys", apiKeyRoutes(services))
+    .route("/connections", connectionRoutes(services))
     .route("/webhooks", webhookRoutes(services))
     .get("/jobs/:id", requireScope("read", { param: "id" }), async (c) =>
       c.json(shownJob(await jobs.get(c.req.param("id"), c.get("userId")))),
@@ -170,7 +230,7 @@ export function createApp(services: Services) {
       c.json(shownJob(await jobs.retry(c.req.param("id"), c.get("userId")))),
     );
 
-  return app.route("/api", api);
+  return app.route("/api/setup", setupRoutes(services)).route("/api", api);
 }
 
 /** Gives the web app a typed client: `hc<AppType>("/")`. */

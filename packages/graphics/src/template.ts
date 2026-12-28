@@ -17,6 +17,8 @@ export interface GraphicTemplate<C = unknown> {
   idealMs(content: C): number;
   /** The parts that appear one by one. Each takes one of the spec's `beats`. */
   items?(content: C): { cue?: string }[];
+  /** What makes this content too thin to be worth showing, in words that say what to change. */
+  thin?(content: C): string[];
   /** Variants that suit this content, best first. All of them when missing. */
   suits?(content: C): string[];
   /** The ground when a spec names none. `none` belongs over footage, all others fill the frame. */
@@ -52,6 +54,7 @@ export const words = (max: number) =>
     .refine((value) => lengthOf(value) <= max, {
       error: (issue) => `use at most ${max} characters, this has ${lengthOf(String(issue.input))}`,
       abort: true,
+      params: { mostLetters: max },
     })
     .refine((value) => /[\p{L}\p{N}\p{P}\p{S}]/u.test(drawableText(value).replaceAll("*", "")), {
       error: "write at least one letter or number that our fonts can draw",
@@ -65,6 +68,16 @@ export const figure = z.number().min(-1e15, HUGE).max(1e15, HUGE);
 
 /** The words the narrator says when this item should appear. They are never drawn. */
 export const cue = z.string().trim().min(1).max(60).optional();
+
+/** The id of a photo or picture in the project. Always in a field called `image`. */
+export const photoId = z.string().min(1).max(200).describe("photo id");
+
+/** A place on a photo: 0 is left or top, 1 is right or bottom. */
+export const Spot = z.strictObject({ x: z.number().min(0).max(1), y: z.number().min(0).max(1) });
+
+/** The letter that stands for someone without a picture. */
+export const initial = (name: string): string =>
+  (/[\p{L}\p{N}]\p{M}*/u.exec(name)?.[0] ?? [...name.replaceAll("*", "")][0]!).toUpperCase();
 
 /** Time to read everything in some content, at a calm pace. */
 export function readingMs(content: unknown): number {

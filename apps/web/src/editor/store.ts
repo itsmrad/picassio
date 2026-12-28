@@ -1,4 +1,4 @@
-import { applyOps, Op, OpError, type OpInput, type ProjectDoc } from "@picassio/core";
+import { applyOps, OpError, type OpInput, type ProjectDoc, readOps } from "@picassio/core";
 import { createContext, useContext } from "react";
 import { createStore, useStore } from "zustand";
 import { ApiError, api, auth, read } from "../lib/api.ts";
@@ -12,11 +12,16 @@ export interface EditorState {
   /** The same without the drag in progress. Changes under a drag when someone else edits. */
   settled: ProjectDoc;
   revision: number;
+  /** The revision that the last undo made. Redo is possible while it is the newest. */
+  undoneAt: number | null;
   status: SyncStatus;
   /** Selected clips, in the order they were picked. */
   selection: string[];
   /** Shown once, then cleared with `dismiss`. */
   notice: { text: string; kind: "info" | "error" } | null;
+
+  /** The last thing that happened, for screen readers. The count tells two equal ones apart. */
+  told: { text: string; count: number };
 
   /** Edits the project. Returns false, and says why, when the edit is not possible. */
   commit(label: string, ops: OpInput[]): boolean;
@@ -25,22 +30,28 @@ export interface EditorState {
    * it was before the drag. `null` ends the drag; call `commit` after it to keep the result.
    */
   preview(ops: OpInput[] | null): boolean;
-  undo(groupId?: string): Promise<void>;
-  redo(): Promise<void>;
+  /** False, and says why, when it could not be undone. */
+  undo(groupId?: string): Promise<boolean>;
+  redo(): Promise<boolean>;
   select(ids: string[], mode?: "replace" | "toggle"): void;
   say(text: string, kind?: "info" | "error"): void;
+  /** For what can be seen but not heard. */
+  tell(text: string): void;
   dismiss(): void;
   setName(name: string): void;
   /** Call when an event says the project has a newer revision. */
   catchUp(revision?: number): Promise<void>;
   /** Saves waiting edits now, such as after signing in again. */
   retry(): void;
-  close(): void;
+  close(): Promise<unknown>;
 }
 
+const GONE = "This clip or track was just deleted.";
+const isGone = (error: Error) => (error as { code?: string }).code === "not_found";
+
 export function createEditor(
-  project: { id: string; name: string; doc: ProjectDoc; revision: number },
-  remote: Remote = serverRemote(project.id),
+  project: { id: string; ownerId: string; name: string; doc: ProjectDoc; revision: number },
+  remote: Remote = serverRemote(project),
 ) {
   return createStore<EditorState>()((set, get) => {
     let dragging = false;
@@ -59,15 +70,27 @@ export function createEditor(
         }));
       },
       onStatus: (status) => set({ status }),
-      onRefused: (text, label) => get().say(`"${label}" was not saved. ${text}`, "error"),
+      onRefused: (error, label) =>
+        get().say(`"${label}" was not saved. ${isGone(error) ? GONE : error.message}`, "error"),
+      onRemoved(clipIds) {
+        // Whoever has a clip selected was working on it.
+        const mine = get().selection.filter((id) => clipIds.includes(id)).length;
+        if (mine)
+          get().say(
+            `${mine > 1 ? "Those clips were" : "That clip was"} removed in another window.`,
+          );
+      },
     });
 
-    const step = async (run: () => Promise<{ kept?: number }>) => {
+    const step = async (done: string, run: () => Promise<{ kept?: number }>) => {
       try {
         const { kept } = await run();
         if (kept) get().say("Undone. Parts you changed later were kept.");
+        else get().tell(done);
+        return true;
       } catch (error) {
         get().say((error as Error).message);
+        return false;
       }
     };
 
@@ -77,19 +100,23 @@ export function createEditor(
       doc: project.doc,
       settled: project.doc,
       revision: project.revision,
+      undoneAt: null,
       status: "saved",
       selection: [],
       notice: null,
+      told: { text: "", count: 0 },
       commit(label, ops) {
         dragging = false;
         skip = false;
         try {
           sync.commit(get().settled, label, ops);
+          get().tell(label);
           return true;
         } catch (error) {
           set((s) => ({ doc: s.settled }));
           if (!(error instanceof OpError)) throw error;
-          get().say(error.message, "error");
+          // Most likely someone else, or an agent, deleted it a moment ago.
+          get().say(isGone(error) ? GONE : error.message, "error");
           return false;
         }
       },
@@ -100,12 +127,7 @@ export function createEditor(
           return true;
         }
         try {
-          set({
-            doc: applyOps(
-              get().settled,
-              ops.map((op) => Op.parse(op)),
-            ),
-          });
+          set({ doc: applyOps(get().settled, readOps(ops)) });
           return true;
         } catch (error) {
           // Not a valid place. The last valid one stays on screen.
@@ -114,17 +136,20 @@ export function createEditor(
         }
       },
       undo: (groupId) =>
-        step(async () => {
+        step("Undone.", async () => {
           try {
-            return await sync.undo(groupId, !groupId && skip);
+            const result = await sync.undo(groupId, !groupId && skip);
+            set({ undoneAt: result.revision });
+            return result;
           } catch (error) {
             const { code, message } = error as { code?: string; message: string };
-            if (groupId || code !== "undo_blocked") throw error;
+            if (code !== "undo_blocked") throw error;
+            if (groupId) throw new Error(`${message} Undo those first.`);
             skip = true;
             throw new Error(`${message} Undo again to skip it.`);
           }
         }),
-      redo: () => step(sync.redo),
+      redo: () => step("Done again.", sync.redo),
       select: (ids, mode = "replace") =>
         set((s) => {
           if (mode === "replace") return { selection: ids };
@@ -132,6 +157,7 @@ export function createEditor(
           return { selection: [...kept, ...ids.filter((id) => !s.selection.includes(id))] };
         }),
       say: (text, kind = "info") => set({ notice: { text, kind } }),
+      tell: (text) => set((s) => ({ told: { text, count: s.told.count + 1 } })),
       dismiss: () => set({ notice: null }),
       setName: (name) => set({ name }),
       catchUp: (revision) => sync.catchUp(revision),
@@ -153,10 +179,9 @@ export function useEditorStore(): Editor {
 export const useEditor = <T>(select: (state: EditorState) => T): T =>
   useStore(useEditorStore(), select);
 
-function serverRemote(id: string): Remote {
+function serverRemote({ id, ownerId }: { id: string; ownerId: string }): Remote {
   const project = api.projects[":id"];
   const param = { id };
-  const owner = auth.$store.atoms.session?.get().data?.user.id;
   return {
     commit: async (json) => {
       const send = () => read(project.commits.$post({ param, json }));
@@ -168,7 +193,7 @@ function serverRemote(id: string): Remote {
         const session = await auth.getSession().catch(() => ({ data: null, error: true }));
         if (session.error) throw new ApiError(0, "offline", error.message);
         // The owner may have come back since the refusal, so only a second one counts.
-        if (session.data?.user.id === owner) return send();
+        if (session.data?.user.id === ownerId) return send();
         auth.$store.notify("$sessionSignal");
         throw new ApiError(401, "signed_out", "Sign in again to save this.");
       }

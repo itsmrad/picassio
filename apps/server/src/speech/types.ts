@@ -1,5 +1,5 @@
-import type { TranscriptWord } from "../db/schema.ts";
-import type { Pcm } from "./pcm.ts";
+import type { TranscriptWord } from "@picassio/core";
+import type { Recording } from "./pcm.ts";
 
 export interface Transcript {
   /** Two-letter code. */
@@ -22,9 +22,15 @@ export interface Spoken extends Transcript {
 export interface Voicer {
   speak(key: string, input: SpeakInput): Promise<Spoken>;
 }
+export interface ListenOptions {
+  language?: string;
+  signal?: AbortSignal;
+  /** Tells the person what is going on, when it is not simply listening. */
+  say?: (message: string) => void;
+}
 export interface Listener {
   /** Dollars for a minute of sound. */
   usdPerMinute: number;
   model: string;
-  listen(key: string, sound: Pcm, options: { language?: string }): Promise<Transcript>;
+  listen(key: string, sound: Recording, options: ListenOptions): Promise<Transcript>;
 }

@@ -1,5 +1,6 @@
 import { freeze, produce } from "immer";
 import { z } from "zod";
+import { isTall, newCaptionStyle } from "./captions.ts";
 import {
   AssetRef,
   Canvas,
@@ -8,6 +9,9 @@ import {
   type CaptionWord,
   Clip,
   Ducking,
+  MAX_CLIPS,
+  MAX_MS,
+  MAX_TRACKS,
   Marker,
   ProjectDoc,
   Track,
@@ -22,7 +26,10 @@ import {
   isVisual,
   maxDurationMs,
   mergeRanges,
+  type SourcedClip,
 } from "./timeline.ts";
+
+export { freeze };
 
 /**
  * Every change to a project is one of these operations. They refer to things by id, so an operation
@@ -163,14 +170,59 @@ export class OpError extends Error {
   }
 }
 
+/** Checks an edit that a person makes. Throws OpError with a message that can be shown to them. */
+export function readOps(input: readonly OpInput[]): Op[] {
+  try {
+    return input.map((op) => Op.parse(op));
+  } catch (error) {
+    if (!(error instanceof z.ZodError)) throw error;
+    // The lists of an operation itself, such as its clips. Lists inside a clip are something else.
+    const full = error.issues.find((issue) => issue.code === "too_big" && issue.path.length === 1);
+    const message =
+      full?.code === "too_big" && full.origin === "array"
+        ? `One edit can hold ${full.maximum} parts, and this has more. Choose fewer, or split the video into shorter projects.`
+        : "One of the values is not possible here, so nothing was changed. Try another one.";
+    throw new OpError("invalid", message);
+  }
+}
+
 /** Applies all operations or none. Throws OpError. What did not change is the same object as before. */
 export function applyOps(doc: ProjectDoc, ops: readonly Op[]): ProjectDoc {
   // Drafts cost nothing for what an edit leaves alone, but a lot for each thing it looks at. That
   // suits a step of a drag. Copying everything once suits an agent that makes a thousand cuts.
-  if (size(ops) <= SMALL) return produce(doc, (draft: ProjectDoc) => applyAll(draft, ops));
+  if (size(ops) <= SMALL) {
+    const next = produce(doc, (draft: ProjectDoc) => applyAll(draft, ops));
+    assertWithinLimits(doc, next);
+    return next;
+  }
   const work = workingCopy(doc);
   applyAll(work, ops);
-  return freeze(keepUnchanged(doc, work), true);
+  const next = keepUnchanged(doc, work);
+  assertWithinLimits(doc, next);
+  return freeze(next, true);
+}
+
+/** Many small edits can add up to a project that is too large to be read again. */
+export function assertWithinLimits(before: ProjectDoc, after: ProjectDoc) {
+  if (after.tracks.length > MAX_TRACKS) {
+    throw new OpError("invalid", `A project can have ${MAX_TRACKS} tracks. Use one that is there.`);
+  }
+  const known = new Set(before.tracks);
+  for (const track of after.tracks) {
+    if (known.has(track)) continue;
+    if (track.clips.length > MAX_CLIPS) {
+      throw new OpError(
+        "invalid",
+        `Track "${track.name}" would have ${track.clips.length} clips. It can have ${MAX_CLIPS}. Use another track.`,
+      );
+    }
+    if (track.clips.some((clip) => clip.startMs > MAX_MS || clip.durationMs > MAX_MS)) {
+      throw new OpError("invalid", `"${track.name}" would be longer than 24 hours. Remove a part.`);
+    }
+  }
+  if (after.markers.some((marker) => marker.atMs > MAX_MS)) {
+    throw new OpError("invalid", "A marker would be later than 24 hours. Remove it first.");
+  }
 }
 
 const SMALL = 3;
@@ -342,6 +394,22 @@ function assertNewClipIds(doc: ProjectDoc, clips: readonly Clip[]) {
   }
 }
 
+/** The media a clip shows or plays, with the images inside a graphic. */
+export function assetsOf(clip: Clip): string[] {
+  if ("assetId" in clip) return [clip.assetId];
+  if (clip.type !== "graphic") return [];
+  const found: string[] = [];
+  const walk = (value: unknown, key: string) => {
+    if (typeof value === "string") {
+      if (key === "image") found.push(value);
+    } else if (Array.isArray(value)) for (const item of value) walk(item, key);
+    else if (value && typeof value === "object")
+      for (const [name, item] of Object.entries(value)) walk(item, name);
+  };
+  walk(clip.graphic, "");
+  return found;
+}
+
 /** Which clips a track takes. */
 export function assertOnRightTrack(track: Track, clip: Clip) {
   if ((clip.type === "audio") !== (track.kind === "audio")) {
@@ -375,7 +443,7 @@ function assertFits(doc: ProjectDoc, track: Track, clip: Clip) {
     if (clip.durationMs > max + 100 || max < 1) {
       throw new OpError(
         "out_of_source",
-        `"${asset.name}" lasts ${asset.durationMs} ms. From ${isSourced(clip) ? clip.inMs : 0} ms it can fill at most ${Math.max(0, max)} ms, not ${clip.durationMs} ms.`,
+        `"${asset.name}" lasts ${asset.durationMs} ms. From ${isSourced(clip) ? Math.round(clip.inMs) : 0} ms it can fill at most ${Math.max(0, max)} ms, not ${clip.durationMs} ms.`,
       );
     }
     if (clip.durationMs > max) clip.durationMs = max;
@@ -411,11 +479,15 @@ function keepLength(clip: Clip) {
   if (clip.type === "graphic") clip.lengthMs = graphicLengthMs(clip);
 }
 
+/** Where in its file a clip is after `ms`, to a thousandth, so that numbers stay short. */
+export const sourceAfter = ({ inMs, speed }: Pick<SourcedClip, "inMs" | "speed">, ms: number) =>
+  Math.max(0, Math.round((inMs + ms * speed) * 1000) / 1000);
+
 /** Drops `cutMs` off the front of a clip without moving it; the caller sets its new start. */
 function advance(clip: Clip, cutMs: number) {
   if (cutMs > 0) keepLength(clip);
   clip.durationMs -= cutMs;
-  if (isSourced(clip)) clip.inMs = Math.max(0, Math.round(clip.inMs + cutMs * clip.speed));
+  if (isSourced(clip)) clip.inMs = sourceAfter(clip, cutMs);
   if (clip.type === "caption") {
     clip.words = cutWords(clip.words, cutMs, cutMs + clip.durationMs);
   } else if (isVisual(clip)) {
@@ -581,13 +653,13 @@ function deleteRange(doc: ProjectDoc, from: number, to: number) {
   }
 }
 
-/** Moves everything that starts at or after `atMs` later. */
+/** Moves what starts at or after `atMs` later. A marker at 0 stays: the first scene begins there. */
 function insertGap(doc: ProjectDoc, atMs: number, lengthMs: number, only?: Track) {
   for (const track of only ? [only] : doc.tracks) {
     if (track.locked) continue;
     for (const clip of track.clips) if (clip.startMs >= atMs) clip.startMs += lengthMs;
   }
-  if (!only) for (const m of doc.markers) if (m.atMs >= atMs && atMs > 0) m.atMs += lengthMs;
+  if (!only) for (const m of doc.markers) if (m.atMs >= atMs && m.atMs > 0) m.atMs += lengthMs;
 }
 
 function closeGap(track: Track, from: number, to: number) {
@@ -616,10 +688,25 @@ function mergePatch(target: Record<string, unknown>, patch: Record<string, unkno
 const isPlain = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
+/** Before the first captions of a track: on a phone they must not lie under the buttons of apps. */
+function suitPicture(doc: ProjectDoc, track: Track) {
+  if (track.clips.length || (!track.captionStyle && !isTall(doc.canvas))) return;
+  track.captionStyle = newCaptionStyle(doc, track);
+}
+
 function apply(doc: ProjectDoc, op: Op): void {
   switch (op.type) {
     case "project.update": {
-      if (op.canvas) Object.assign(doc.canvas, op.canvas);
+      if (op.canvas) {
+        const { width, height, auto, ...rest } = op.canvas;
+        const sized = width !== undefined || height !== undefined;
+        // A shape taken from a video never replaces one that someone chose meanwhile.
+        if (sized && auto && !doc.canvas.auto) Object.assign(doc.canvas, rest);
+        else {
+          if (sized && doc.canvas.auto) doc.canvas.auto = false;
+          Object.assign(doc.canvas, op.canvas);
+        }
+      }
       if (op.masterGainDb !== undefined) doc.audio.masterGainDb = op.masterGainDb;
       if (op.ducking) Object.assign(doc.audio.ducking, op.ducking);
       return;
@@ -629,9 +716,7 @@ function apply(doc: ProjectDoc, op: Op): void {
       return;
     }
     case "asset.remove": {
-      const user = doc.tracks.find((t) =>
-        t.clips.some((c) => "assetId" in c && c.assetId === op.assetId),
-      );
+      const user = doc.tracks.find((t) => t.clips.some((c) => assetsOf(c).includes(op.assetId)));
       if (user)
         throw new OpError(
           "in_use",
@@ -686,6 +771,7 @@ function apply(doc: ProjectDoc, op: Op): void {
         insertGap(doc, clip.startMs, clip.durationMs, op.ripple === "track" ? track : undefined);
       }
       if (op.overwrite) carve(track.clips, clip.startMs, clipEnd(clip), new PieceNames(doc));
+      if (clip.type === "caption") suitPicture(doc, track);
       track.clips.push(clip);
       assertNoOverlap(track);
       return;
@@ -782,7 +868,7 @@ function apply(doc: ProjectDoc, op: Op): void {
         if (op.ripple === "track" && change < 0) closeGap(track, op.toMs, end);
       } else {
         const cut = op.toMs - start;
-        if (isSourced(clip) && clip.inMs + cut * clip.speed < 0) {
+        if (isSourced(clip) && clip.inMs + cut * clip.speed < -0.001) {
           throw new OpError(
             "out_of_source",
             `Clip "${clip.id}" can start at most ${Math.floor(clip.inMs / clip.speed)} ms earlier.`,
@@ -793,7 +879,7 @@ function apply(doc: ProjectDoc, op: Op): void {
           const transitionIn = "transitionIn" in clip ? clip.transitionIn : null;
           const fadeInMs = isSourced(clip) ? clip.fadeInMs : 0;
           // Elsewhere music only gets shorter, but here its beginning is what has to go.
-          if (track.role === "music" && isSourced(clip)) clip.inMs += Math.round(cut * clip.speed);
+          if (track.role === "music" && isSourced(clip)) clip.inMs = sourceAfter(clip, cut);
           deleteRange(doc, start, op.toMs);
           const trimmed = findClip(doc, op.clipId)?.clip;
           if (trimmed && "transitionIn" in trimmed) trimmed.transitionIn = transitionIn;
@@ -923,6 +1009,7 @@ function apply(doc: ProjectDoc, op: Op): void {
       if (track.role !== "captions") {
         throw new OpError("wrong_track", `Track "${track.name}" is not a captions track.`);
       }
+      if (op.clips.length) suitPicture(doc, track);
       track.clips = [];
       assertNewClipIds(doc, op.clips);
       for (const clip of op.clips) {
@@ -938,9 +1025,16 @@ function apply(doc: ProjectDoc, op: Op): void {
       return;
     }
     case "doc.restore": {
+      const { tracks, markers } = op.doc;
+      assertUniqueIds(tracks, "Track");
+      assertUniqueIds(markers, "Marker");
+      assertUniqueIds(
+        tracks.flatMap((track) => track.clips),
+        "Clip",
+      );
       Object.assign(doc, copy(op.doc));
       // Cuts look for clips in order, and a project saved elsewhere may not be.
-      for (const track of doc.tracks) track.clips.sort(byStart);
+      for (const track of doc.tracks) assertNoOverlap(track);
       return;
     }
   }

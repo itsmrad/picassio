@@ -1,5 +1,12 @@
 import { cssFont, drawableText } from "@picassio/render/fonts";
-import { characters, lineWidth, splitWords, type Word, wrapWords } from "@picassio/render/lines";
+import {
+  characters,
+  isUnspaced,
+  lineWidth,
+  splitWords,
+  type Word,
+  wrapWords,
+} from "@picassio/render/lines";
 import { textCache } from "@picassio/render/text-cache";
 import { alpha, mix, textOn } from "./color.ts";
 import { clamp01, EASE } from "./ease.ts";
@@ -24,6 +31,8 @@ export interface TextOptions {
   /** The colour behind the text, when it is not the ground. */
   on?: string;
   align?: "left" | "center" | "right";
+  /** Arabic and Hebrew start at the right of their box, unless they must line up with other texts. */
+  keepAlign?: boolean;
   valign?: "top" | "middle" | "bottom";
   maxLines?: number;
   /** Overrides the role's largest size, in pixels on a 1080 px short side. */
@@ -81,24 +90,37 @@ function fontWith(s: Stage, options: TextOptions): FontStyle {
 /** `*Starred*` words are the ones to stress. */
 function readWords(text: string): (Word & { strong?: boolean })[] {
   let strong = false;
-  return splitWords(text).flatMap((word) => {
-    if (word.text.startsWith("*")) strong = true;
-    const read = { ...word, text: word.text.replaceAll("*", ""), strong };
-    if (/\*[^\p{L}\p{N}]*$/u.test(word.text)) strong = false;
-    return read.text ? [read] : [];
+  return [...text.matchAll(/\S+/g)].flatMap(({ 0: word, index: at }, index) => {
+    if (!isUnspaced(word)) {
+      if (word.startsWith("*")) strong = true;
+      const read = { text: word.replaceAll("*", ""), spaceBefore: index > 0, index, strong };
+      if (/\*[^\p{L}\p{N}]*$/u.test(word)) strong = false;
+      return read.text ? [read] : [];
+    }
+    // Without spaces, a star can stand anywhere. One that is never closed stresses nothing.
+    return [...word.matchAll(/\*|[^*]+/g)]
+      .flatMap(({ 0: part, index: from }) => {
+        if (part !== "*") return splitWords(part).map((w) => ({ ...w, index, strong }));
+        strong = !strong && text.includes("*", at + from + 1);
+        return [];
+      })
+      .map((w, i) => ({ ...w, spaceBefore: i === 0 && index > 0 }));
   });
 }
 
 const RTL = /^[^\p{L}]*[\p{Script=Arabic}\p{Script=Hebrew}]/u;
 const layouts = textCache<TextLayout>(800);
 
+/** Whether this is the canvas of lint, which draws nothing. */
+export const guessesWidths = (ctx: CanvasRenderingContext2D) => "guessesWidths" in ctx;
+
 /** Finds the largest size that fits the box, and places every word. */
 export function layout(s: Stage, value: string, room: Box, options: TextOptions): TextLayout {
   const text = drawableText(value);
   const font = fontWith(s, options);
   // Lint guesses widths, and its guesses must not reach a real canvas.
-  const guessed = "guessesWidths" in s.ctx;
-  const key = JSON.stringify([text, room, options, font, s.u, guessed]);
+  const guessed = guessesWidths(s.ctx);
+  const key = JSON.stringify([text, room, options, font, s.u, s.region, guessed]);
   return layouts(key, () => fit(s, text, room, options, font));
 }
 
@@ -108,7 +130,7 @@ function fit(s: Stage, text: string, room: Box, options: TextOptions, font: Font
   if (isJoinedScript(text)) Object.assign(font, { tracking: 0, uppercase: false });
   const words = readWords(font.uppercase ? text.toUpperCase() : text);
   ctx.save();
-  ctx.font = cssFont(text, font.family, font.weight, MEASURE);
+  ctx.font = cssFont(text, font.family, font.weight, MEASURE, s.region);
   ctx.letterSpacing = `${font.tracking * MEASURE}px`;
   ctx.textRendering = "geometricPrecision";
   const widths = new Map<string, number>();
@@ -140,7 +162,8 @@ function fit(s: Stage, text: string, room: Box, options: TextOptions, font: Font
 
   const lineHeight = size * lineScale;
   const rtl = RTL.test(text);
-  const align = rtl && options.align !== "center" ? "right" : (options.align ?? "left");
+  const turned = rtl && options.align !== "center" && !options.keepAlign;
+  const align = turned ? "right" : (options.align ?? "left");
   const placed: PlacedWord[] = [];
   const lines = rows.map((row, line) => {
     const total = (lineWidth(row, space) * size) / MEASURE;
@@ -190,6 +213,17 @@ function fit(s: Stage, text: string, room: Box, options: TextOptions, font: Font
 const baseline = (l: TextLayout, index: number) =>
   l.box.y + l.lineHeight * index + l.lineHeight / 2 + l.size * 0.35;
 
+/** Where the line under a figure may start. In some typefaces 3, 4, 5, 7, and 9 hang below their line. */
+export function under(s: Stage, l: TextLayout): number {
+  const { ctx } = s;
+  ctx.save();
+  ctx.font = cssFont(l.source, l.font.family, l.font.weight, l.size);
+  // Lint's canvas knows widths only.
+  const tail = ctx.measureText("34579").actualBoundingBoxDescent ?? 0;
+  ctx.restore();
+  return baseline(l, l.lines.length - 1) + tail;
+}
+
 const STAGGER = { line: 110, word: 60, block: 0 };
 const LENGTH: Record<Enter, number> = {
   mask: 620,
@@ -225,11 +259,13 @@ export function drawLayout(s: Stage, l: TextLayout, motion: Motion = {}): TextLa
   if (opacity <= 0.01) return l;
 
   ctx.save();
-  ctx.font = cssFont(l.source, l.font.family, l.font.weight, l.size);
+  ctx.font = cssFont(l.source, l.font.family, l.font.weight, l.size, s.region);
   ctx.letterSpacing = `${l.font.tracking * l.size}px`;
   ctx.textRendering = "geometricPrecision";
   ctx.textBaseline = "alphabetic";
   ctx.textAlign = "left";
+  // Without it a full stop lands on the wrong side of an Arabic word.
+  ctx.direction = RTL.test(l.source) ? "rtl" : "ltr";
   const enter = at === -Infinity ? "none" : (motion.enter ?? s.enterStyle());
   const emphasisAt = at === -Infinity ? -Infinity : at + landing(s, l, motion) + s.after(120);
   const stressed = l.words.some((w) => w.strong);
@@ -429,9 +465,11 @@ function drawEmphasis(
   for (const word of l.words) {
     if (!word.strong) continue;
     const run = runs.at(-1);
-    if (run && run.line === word.line && previous === word.index - 1)
-      run.right = word.x + word.width;
-    else runs.push({ x: word.x, right: word.x + word.width, line: word.line });
+    if (run && run.line === word.line && previous === word.index - 1) {
+      // Arabic words follow each other to the left.
+      run.x = Math.min(run.x, word.x);
+      run.right = Math.max(run.right, word.x + word.width);
+    } else runs.push({ x: word.x, right: word.x + word.width, line: word.line });
     previous = word.index;
   }
   for (const run of runs) {

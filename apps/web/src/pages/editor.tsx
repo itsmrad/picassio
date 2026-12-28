@@ -1,22 +1,33 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useEffect, useState } from "react";
+import { type CSSProperties, lazy, type ReactNode, Suspense, useEffect, useState } from "react";
 import { Group, Panel, type PanelSize, Separator, usePanelRef } from "react-resizable-panels";
 import { useLocation } from "wouter";
-import { ChatPanel } from "../chat/chat-panel.tsx";
 import { Dock } from "../dock/dock.tsx";
+import { startDock, useDock } from "../dock/open.ts";
 import { playback } from "../editor/playback.ts";
 import { createEditor, type Editor, EditorContext, useEditor } from "../editor/store.ts";
 import { ApiError, api, auth, read } from "../lib/api.ts";
 import { listen } from "../lib/events.ts";
-import { Preview } from "../preview/preview.tsx";
+import { openKeys, saysSettings } from "../settings/key-link.tsx";
+import { useDroppedFiles } from "../timeline/drop.ts";
 import { Timeline } from "../timeline/timeline.tsx";
 import { Boundary } from "../ui/boundary.tsx";
 import { Button } from "../ui/button.tsx";
 import { cx } from "../ui/cx.ts";
 import { EmptyState } from "../ui/empty-state.tsx";
-import { useShortcut } from "../ui/shortcuts.ts";
+import { focusHeading } from "../ui/focus-heading.ts";
+import { type Action, useActions } from "../ui/shortcuts.ts";
+import { Spinner } from "../ui/spinner.tsx";
 import { toast } from "../ui/toast.tsx";
 import { TopBar } from "./editor-top-bar.tsx";
+
+// Larger than the rest of the editor. The timeline does not wait for them, and they do not wait for
+// the project.
+const loadChat = () => import("../chat/chat-panel.tsx");
+const loadPreview = () => import("../preview/preview.tsx");
+const ChatPanel = lazy(async () => ({ default: (await loadChat()).ChatPanel }));
+const Preview = lazy(async () => ({ default: (await loadPreview()).Preview }));
+for (const load of [loadChat, loadPreview]) load().catch(() => {});
 
 export default function EditorPage({ projectId }: { projectId: string }) {
   const [, go] = useLocation();
@@ -33,6 +44,7 @@ export default function EditorPage({ projectId }: { projectId: string }) {
   useEffect(() => {
     if (!project.data) return;
     const opened = createEditor(project.data);
+    startDock(!project.data.doc.tracks.some((track) => track.clips.length));
     playback.getState().pause();
     playback.getState().seek(0);
     const { catchUp, setName } = opened.getState();
@@ -47,10 +59,11 @@ export default function EditorPage({ projectId }: { projectId: string }) {
     setEditor(opened);
     return () => {
       stop();
-      opened.getState().close();
       setEditor(null);
-      // The name and the picture in the list may have changed.
-      void queries.invalidateQueries({ queryKey: ["projects"] });
+      // The name and the picture in the list may have changed, also by an edit still on its way.
+      const refresh = () => queries.invalidateQueries({ queryKey: ["projects"] });
+      void refresh();
+      void opened.getState().close().then(refresh);
     };
   }, [project.data, projectId, queries]);
 
@@ -67,6 +80,11 @@ export default function EditorPage({ projectId }: { projectId: string }) {
             <Button look={missing ? "secondary" : "quiet"} onClick={() => go("/")}>
               All projects
             </Button>
+            {missing && (
+              <Button look="quiet" onClick={() => go("/bin")}>
+                Open the bin
+              </Button>
+            )}
           </>
         }
       />
@@ -85,24 +103,39 @@ const Frame = () => (
   <div
     role="status"
     aria-label="Opening the project"
-    className="grid h-full grid-rows-[44px_45%_1fr] gap-px *:bg-bg-1 lg:grid-cols-[344px_1fr] lg:grid-rows-[44px_1fr]"
+    style={
+      {
+        "--chat": `${sizes().chat}px`,
+        "--dock": `${sizes().dock}px`,
+        "--timeline": `${sizes().timeline}px`,
+      } as CSSProperties
+    }
+    className="grid h-full grid-rows-[44px_40%_1fr] gap-px *:bg-bg-1 lg:grid-cols-[var(--chat)_1fr_var(--dock)] lg:grid-rows-[44px_1fr_var(--timeline)]"
   >
-    <div className="lg:col-span-2" />
-    <div className="max-lg:order-last" />
-    <div className="opacity-60" />
+    <div className="lg:col-span-3" />
+    <div className="max-lg:order-last lg:row-span-2" />
+    <div className="grid place-items-center bg-bg-0!">
+      <Spinner className="animate-spin text-text-3" />
+    </div>
+    <div className="max-lg:hidden" />
+    <div className="max-lg:hidden lg:col-span-2" />
   </div>
 );
 
 function Workspace() {
   const wide = useWide();
+  useEffect(focusHeading, []);
   useNotices();
   useRetryAfterSignIn();
-  const name = useEditor((s) => s.name);
+  useDroppedFiles();
+  const told = useEditor((s) => s.told);
   return (
-    <main className="flex h-full flex-col gap-px">
-      <h1 className="sr-only">{name}</h1>
+    <div className="flex h-full flex-col gap-px">
+      <p aria-live="polite" data-told className="sr-only">
+        <span key={told.count}>{told.text}</span>
+      </p>
       {wide ? <WideLayout /> : <NarrowLayout />}
-    </main>
+    </div>
   );
 }
 
@@ -110,8 +143,8 @@ function Workspace() {
 function sizes() {
   const width = window.innerWidth;
   if (width >= 1920) return { chat: 400, dock: 340, timeline: 336 };
-  if (width >= 1440) return { chat: 344, dock: 300, timeline: 320 };
-  return { chat: 320, dock: 280, timeline: 300 };
+  if (width >= 1440) return { chat: 344, dock: 340, timeline: 320 };
+  return { chat: 320, dock: 336, timeline: 300 };
 }
 type Sizes = ReturnType<typeof sizes>;
 
@@ -121,8 +154,8 @@ interface Layout extends Partial<Sizes> {
   hidden?: Partial<Record<keyof Sizes, boolean>>;
 }
 const savedLayout = (): Layout => JSON.parse(localStorage.getItem(LAYOUT) ?? "{}");
-/** The timeline keeps its toolbar when hidden. */
-const HIDDEN = { chat: 0, dock: 0, timeline: 36 };
+/** The timeline keeps its toolbar when hidden. It is higher for a finger. */
+const HIDDEN = { chat: 0, dock: 0, timeline: matchMedia("(pointer: coarse)").matches ? 44 : 36 };
 const remember =
   (panel: keyof Sizes) =>
   ({ inPixels }: PanelSize) => {
@@ -157,29 +190,39 @@ function WideLayout() {
     if (panel?.isCollapsed()) panel.resize(savedLayout()[name] ?? sizes()[name]);
     else panel?.collapse();
   };
-  useShortcut("mod+j", "Show or hide chat", toggle("chat"), { group: "View" });
-  useShortcut("mod+i", "Show or hide the side panel", toggle("dock"), { group: "View" });
-  useShortcut("shift+t", "Show or hide the timeline", toggle("timeline"), { group: "View" });
-  useShortcut("f6", "Next panel", () => focusRegion(1), { group: "View" });
-  useShortcut("shift+f6", "Previous panel", () => focusRegion(-1), { group: "View" });
+  // Asked for from the timeline, so it has to be seen.
+  const asked = useDock((s) => s.typing ?? s.wanted);
+  useEffect(() => {
+    const panel = dock.current;
+    if (asked && panel?.isCollapsed()) panel.resize(savedLayout().dock ?? sizes().dock);
+  }, [asked, dock]);
   const reset = () => {
     const now = sizes();
     chat.current?.resize(now.chat);
     timeline.current?.resize(now.timeline);
     dock.current?.resize(now.dock);
   };
+  const group = "View";
+  const view: Action[] = [
+    { label: "Show or hide chat", group, keys: ["mod+j"], run: toggle("chat") },
+    { label: "Show or hide the side panel", group, keys: ["mod+i"], run: toggle("dock") },
+    { label: "Show or hide the timeline", group, keys: ["shift+t"], run: toggle("timeline") },
+    { label: "Reset layout", group, run: reset },
+  ];
+  useActions([
+    ...view,
+    { label: "Next panel", group, keys: ["f6"], run: () => focusRegion(1) },
+    { label: "Previous panel", group, keys: ["shift+f6"], run: () => focusRegion(-1) },
+  ]);
+  const showDock = () => {
+    if (dock.current?.isCollapsed()) toggle("dock")();
+    focusDock();
+  };
 
   return (
     <>
-      <TopBar
-        view={[
-          { label: "Show or hide chat", shortcut: "mod+j", onSelect: toggle("chat") },
-          { label: "Show or hide the side panel", shortcut: "mod+i", onSelect: toggle("dock") },
-          { label: "Show or hide the timeline", shortcut: "shift+t", onSelect: toggle("timeline") },
-          { label: "Reset layout", onSelect: reset },
-        ]}
-      />
-      <Group className="min-h-0 flex-1">
+      <TopBar view={view} />
+      <Group role="main" className="min-h-0 flex-1">
         <Panel
           id="chat"
           panelRef={chat}
@@ -210,13 +253,13 @@ function WideLayout() {
                   panelRef={dock}
                   onResize={remember("dock")}
                   defaultSize={size.dock}
-                  minSize={264}
+                  minSize={336}
                   maxSize={420}
                   collapsible
                   groupResizeBehavior="preserve-pixel-size"
                 >
                   <Region name="Side panel">
-                    <Dock />
+                    <Dock onShow={showDock} />
                   </Region>
                 </Panel>
               </Group>
@@ -248,16 +291,28 @@ function WideLayout() {
   );
 }
 
-/** On a phone: watch, and ask for changes in chat. */
+/** Also scrolls to it. */
+const focusDock = () =>
+  document.querySelector<HTMLElement>("[data-region][aria-label='Side panel']")?.focus();
+
+/**
+ * On a phone the preview stays, and every other panel is a tab below it. A wider window is most
+ * often a computer zoomed in to 200%, so it scrolls and has the timeline as well.
+ */
 const NarrowLayout = () => (
   <>
     <TopBar />
-    <Region name="Preview" className="h-[45%] shrink-0 bg-bg-0">
-      <Preview />
-    </Region>
-    <Region name="Chat" className="flex-1 bg-bg-1">
-      <ChatPanel />
-    </Region>
+    <main className="flex min-h-0 flex-1 flex-col gap-px sm:overflow-y-auto">
+      <Region name="Preview" className="h-[40%] shrink-0 bg-bg-0 sm:h-60">
+        <Preview />
+      </Region>
+      <Region name="Timeline" className="h-72 shrink-0 bg-bg-1 max-sm:hidden">
+        <Timeline />
+      </Region>
+      <Region name="Side panel" className="flex-1 bg-bg-1 sm:min-h-96 sm:shrink-0">
+        <Dock chat={<ChatPanel />} onShow={focusDock} />
+      </Region>
+    </main>
   </>
 );
 
@@ -272,9 +327,16 @@ function Region({ name, className = "h-full bg-bg-1", children }: RegionProps) {
       aria-label={name}
       data-region
       tabIndex={-1}
-      className={cx("min-h-0 min-w-0 overflow-hidden -outline-offset-2", className)}
+      className={cx(
+        "relative min-h-0 min-w-0 overflow-hidden outline-none",
+        // On top, because an outline of its own would be behind what is in it.
+        "focus-visible:after:pointer-events-none focus-visible:after:absolute focus-visible:after:inset-0 focus-visible:after:z-50 focus-visible:after:border-2 focus-visible:after:border-focus",
+        className,
+      )}
     >
-      <Boundary>{children}</Boundary>
+      <Boundary>
+        <Suspense>{children}</Suspense>
+      </Boundary>
     </section>
   );
 }
@@ -301,7 +363,7 @@ const Divider = ({ name, across, onReset }: DividerProps) => (
     disableDoubleClick
     onDoubleClick={onReset}
     className={cx(
-      "relative bg-bg-0 outline-none transition-colors duration-80 data-[separator=active]:bg-line-control data-[separator=focus]:bg-focus data-[separator=hover]:bg-line-control",
+      "relative bg-bg-0 transition-colors focus-visible:z-50 duration-80 data-[separator=active]:bg-line-control data-[separator=focus]:bg-focus data-[separator=hover]:bg-line-control",
       across ? "h-px" : "w-px",
     )}
   />
@@ -334,7 +396,12 @@ function useNotices() {
   const dismiss = useEditor((s) => s.dismiss);
   useEffect(() => {
     if (!notice) return;
-    toast(notice.text, { kind: notice.kind });
+    toast(notice.text, {
+      kind: notice.kind,
+      ...(saysSettings(notice.text) && {
+        action: { label: "Open Settings", run: () => openKeys(notice.text) },
+      }),
+    });
     dismiss();
   }, [notice, dismiss]);
 }

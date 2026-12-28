@@ -1,4 +1,4 @@
-import { createCanvas, ImageData } from "@napi-rs/canvas";
+import { type Canvas, createCanvas, ImageData } from "@napi-rs/canvas";
 import {
   type ClipOf,
   ColorAdjust,
@@ -21,24 +21,31 @@ class Picture {
   readonly size: Size;
   /** Lets the renderer skip the work that see-through pictures need. */
   readonly opaque: boolean;
-  private canvas: CanvasImageSource | undefined;
+  private readonly canvas: Canvas;
+  private isDrawn = false;
 
-  constructor(pixels: Buffer, size: Size, opaque: boolean) {
+  /** `canvas`: of this size, and free to draw on. */
+  constructor(
+    pixels: Buffer,
+    size: Size,
+    opaque: boolean,
+    canvas = createCanvas(size.width, size.height),
+  ) {
     this.pixels = pixels;
     this.size = size;
     this.opaque = opaque;
+    this.canvas = canvas;
   }
 
   get image(): CanvasImageSource {
-    if (!this.canvas) {
+    if (!this.isDrawn) {
       const { width, height } = this.size;
-      const canvas = createCanvas(width, height);
       const { buffer, byteOffset, length } = this.pixels;
       const bytes = new Uint8ClampedArray(buffer as ArrayBuffer, byteOffset, length);
-      canvas.getContext("2d").putImageData(new ImageData(bytes, width, height), 0, 0);
-      this.canvas = canvas as unknown as CanvasImageSource;
+      this.canvas.getContext("2d").putImageData(new ImageData(bytes, width, height), 0, 0);
+      this.isDrawn = true;
     }
-    return this.canvas;
+    return this.canvas as unknown as CanvasImageSource;
   }
 }
 
@@ -48,6 +55,8 @@ class FrameReader {
   private readonly output: Output;
   private readonly size: Size;
   private readonly opaque: boolean;
+  /** One for all frames, because making and dropping large ones takes longer than drawing them. */
+  private readonly canvas: Canvas;
   private readonly isKept: (n: number) => boolean;
   private next: number;
   private ended = false;
@@ -66,6 +75,7 @@ class FrameReader {
     const { step } = at;
     this.size = size;
     this.opaque = !video.transparent;
+    this.canvas = createCanvas(size.width, size.height);
     this.next = first;
     // A fast clip skips frames. FFmpeg drops them by the same sum.
     this.isKept = (n) =>
@@ -101,7 +111,8 @@ class FrameReader {
       if (this.isKept(this.next)) {
         const bytes = this.size.width * this.size.height * 4;
         const pixels = await this.output.read(bytes);
-        if (pixels?.length === bytes) this.current = new Picture(pixels, this.size, this.opaque);
+        if (pixels?.length === bytes)
+          this.current = new Picture(pixels, this.size, this.opaque, this.canvas);
         else this.ended = true;
       }
       this.next++;
@@ -152,8 +163,6 @@ export class FrameRenderer {
       return pictures[0]!.pixels;
     }
     const byClip = new Map(wanted.map((w, i) => [w.clip.id, pictures[i]!]));
-    // A see-through background would let the frame before shine through.
-    this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
     drawFrame(this.ctx, doc, timeMs, {
       picture: (clip) => {
         const picture = byClip.get(clip.id) ?? null;
@@ -228,9 +237,15 @@ export class FrameRenderer {
     const key = `${clip.assetId} ${width}`;
     let picture = this.images.get(key);
     if (!picture) {
-      const args = ["-i", path, "-map", `0:${info.video!.index}`, "-frames:v", "1"].concat([
+      const args = [
+        ...(info.kind === "video" ? decoder(info.video!) : []),
+        ...["-i", path, "-map", `0:${info.video!.index}`, "-frames:v", "1"],
+      ].concat([
         "-vf",
-        `scale=${width}:${height},format=rgba`,
+        // A graphic can hold a video, whose colours need more care.
+        info.kind === "video"
+          ? drawable(info.video!, { width, height })
+          : `scale=${width}:${height},format=rgba`,
         "-f",
         "rawvideo",
         "pipe:1",
@@ -245,7 +260,8 @@ export class FrameRenderer {
 
   /**
    * The size it is drawn at, because resizing on the canvas is slow. A picture that is zoomed in
-   * past the frame is not made larger than its file.
+   * past the frame is not made larger than its file. Nothing is enlarged past four times the pixels
+   * of the frame: a long thin picture that fills it would take gigabytes.
    */
   private decodeSize({ id, assetId, transform }: PictureClip): Size {
     const { doc, size, files } = this.project;
@@ -258,7 +274,8 @@ export class FrameRenderer {
     const fitted = fit === "cover" || inGraphic ? Math.max(across, down) : Math.min(across, down);
     const largest = Math.max(transform.scale, ...(keyframes.scale ?? []).map((k) => k.value));
     const output = size.width / doc.canvas.width;
-    const scale = Math.min(Math.max(1, fitted * output), fitted * largest * output);
+    const most = Math.max(1, Math.sqrt((4 * size.width * size.height) / (width * height)));
+    const scale = Math.min(Math.max(1, fitted * output), fitted * largest * output, most);
     return {
       width: Math.max(1, Math.round(width * scale)),
       height: Math.max(1, Math.round(height * scale)),

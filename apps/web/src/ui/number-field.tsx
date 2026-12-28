@@ -4,7 +4,7 @@ import { cx, field } from "./cx.ts";
 import { readNumber } from "./number-text.ts";
 
 interface Props {
-  /** null shows "Mixed", for several things with different values. */
+  /** null shows "Mixed", for several things with different values. Then only typing sets it. */
   value: number | null;
   /** Once per edit: after typing, a key press, or a drag. Save here. */
   onChange(value: number): void;
@@ -23,7 +23,6 @@ interface Props {
   /** Ctrl or Cmd + click goes back to this. */
   reset?: number;
   disabled?: boolean;
-  id?: string;
   className?: string;
 }
 
@@ -61,7 +60,7 @@ export function NumberField(props: Props) {
   };
   const onPointerMove = (event: PointerEvent) => {
     const start = drag.current;
-    if (!start) return;
+    if (!start || value === null) return;
     const distance = event.clientX - start.x;
     if (!start.moved && Math.abs(distance) < PIXELS_PER_STEP) return;
     start.moved = true;
@@ -90,16 +89,15 @@ export function NumberField(props: Props) {
       onPointerUp={() => endDrag(true)}
       onPointerCancel={() => endDrag(false)}
       className={cx(
-        "flex h-6 min-w-0 touch-none items-center gap-1 px-1.75 text-sm focus-within:outline-2 focus-within:outline-focus",
+        "flex h-6 min-w-0 touch-pan-y touch:h-11 items-center gap-1 px-1.75 text-sm focus-within:outline-2 focus-within:outline-focus",
         field,
-        disabled ? "opacity-45" : "cursor-ew-resize focus-within:cursor-text",
+        disabled ? "opacity-45" : value !== null && "cursor-ew-resize focus-within:cursor-text",
         props.className,
       )}
     >
       {prefix && <span className="select-none text-text-3">{prefix}</span>}
       <input
         ref={input}
-        id={props.id}
         role="spinbutton"
         aria-label={label}
         aria-valuenow={shown ?? undefined}
@@ -123,15 +121,16 @@ export function NumberField(props: Props) {
             input.current?.blur();
           } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
             event.preventDefault();
-            const from = (typed === null ? null : readNumber(typed, value ?? 0)) ?? value ?? 0;
+            const from = (typed === null ? null : readNumber(typed, value ?? 0)) ?? value;
+            if (from === null) return;
             const by = step * (event.shiftKey ? 10 : 1) * (event.key === "ArrowUp" ? 1 : -1);
             setTyped(null);
             save(tidy(from + by));
           }
         }}
-        className="w-full min-w-0 cursor-[inherit] bg-transparent outline-none placeholder:text-text-3"
+        className="h-full w-full min-w-0 cursor-[inherit] bg-transparent outline-none placeholder:text-text-3"
       />
-      {unit && <span className="select-none text-text-3">{unit}</span>}
+      {unit && <span className="select-none whitespace-nowrap text-text-3">{unit}</span>}
     </div>
   );
 }

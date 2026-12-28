@@ -1,8 +1,8 @@
 import { DropdownMenu as Radix } from "radix-ui";
 import type { ReactNode } from "react";
-import { type MenuEntry, MenuItems, menuSurface } from "./menu-items.tsx";
+import { type MenuEntry, MenuItems, menuSurface, useAfterClose } from "./menu-items.tsx";
 
-export type { MenuEntry } from "./menu-items.tsx";
+export { type MenuEntry, menuItem } from "./menu-items.tsx";
 
 interface Props {
   /** The button that opens it: a `Button` or a plain `button`, not an `IconButton`'s parent. */
@@ -14,6 +14,7 @@ interface Props {
 
 /** `<Menu items={[{ label: "Rename", onSelect: rename }]}><Button>More</Button></Menu>` */
 export function Menu({ children, items, align = "start", side = "bottom" }: Props) {
+  const { later, onCloseAutoFocus } = useAfterClose();
   return (
     <Radix.Root modal={false}>
       <Radix.Trigger asChild>{children}</Radix.Trigger>
@@ -23,9 +24,10 @@ export function Menu({ children, items, align = "start", side = "bottom" }: Prop
           side={side}
           sideOffset={4}
           collisionPadding={8}
+          onCloseAutoFocus={onCloseAutoFocus}
           className={menuSurface}
         >
-          <MenuItems parts={Radix} items={items} />
+          <MenuItems parts={Radix} items={items} later={later} />
         </Radix.Content>
       </Radix.Portal>
     </Radix.Root>

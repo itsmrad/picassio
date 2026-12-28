@@ -1,41 +1,88 @@
-import { useState } from "react";
+import { lazy, type ReactNode, Suspense, useEffect, useRef } from "react";
 import { useEditor } from "../editor/store.ts";
+import { useActions } from "../ui/shortcuts.ts";
 import { Tabs } from "../ui/tabs.tsx";
-import { CaptionsPanel } from "./captions-panel.tsx";
-import { Graphics } from "./graphics.tsx";
-import { Inspector } from "./inspector.tsx";
-import { Library, useLibrary } from "./library.tsx";
+import { FilePicker, Library, upload, useLibrary } from "./library.tsx";
+import { openTab, useDock } from "./open.ts";
+import { usePlacing } from "./use-generated.ts";
+import { useSmartNews } from "./use-smart-jobs.ts";
 
-const TABS = ["inspect", "library", "captions", "graphics"] as const;
-type Tab = (typeof TABS)[number];
-const KEY = "picassio.dock";
+// These bring the graphic templates, their maps, and their icons: more than the rest of the editor.
+const load = {
+  inspect: () => import("./inspector.tsx"),
+  captions: () => import("./captions-panel.tsx"),
+  graphics: () => import("./graphics.tsx"),
+  generate: () => import("./generate.tsx"),
+};
+const Inspector = lazy(async () => ({ default: (await load.inspect()).Inspector }));
+const CaptionsPanel = lazy(async () => ({ default: (await load.captions()).CaptionsPanel }));
+const Graphics = lazy(async () => ({ default: (await load.graphics()).Graphics }));
+const Generate = lazy(async () => ({ default: (await load.generate()).Generate }));
 
-/** The panel on the right. Selecting a clip never switches tabs. */
-export function Dock() {
-  useLibrary(useEditor((s) => s.projectId));
-  const [tab, setTab] = useState<Tab>(
-    () => TABS.find((t) => t === localStorage.getItem(KEY)) ?? "library",
-  );
-  const open = (next: Tab) => {
-    localStorage.setItem(KEY, next);
-    setTab(next);
+/**
+ * The panel on the right. Selecting a clip never switches tabs, adding something to fill in does.
+ * On a phone there is no room beside it, so the chat is its first tab. `onShow` brings it on screen.
+ */
+export function Dock({ chat, onShow }: { chat?: ReactNode; onShow(): void }) {
+  const projectId = useEditor((s) => s.projectId);
+  useLibrary(projectId);
+  usePlacing(projectId);
+  useSmartNews(projectId);
+  const picker = useRef<HTMLInputElement>(null);
+  const pick = () => picker.current?.click();
+  const uploadMedia = () => {
+    openTab("library");
+    onShow();
+    pick();
   };
+  useActions([{ label: "Upload media", group: "Library", run: uploadMedia }]);
+  const tab = useDock((s) => (s.tab === "chat" && !chat ? "library" : s.tab));
+  // Once the project is open, so that every tab also works when the connection drops later.
+  useEffect(() => {
+    for (const panel of Object.values(load)) panel().catch(() => {});
+  }, []);
   return (
-    <Tabs
-      label="Dock"
-      value={tab}
-      onChange={open}
-      tabs={[
-        { value: "inspect", label: "Inspect", content: <Inspector /> },
-        { value: "library", label: "Library", content: <Library /> },
-        { value: "captions", label: "Captions", content: <CaptionsPanel /> },
-        {
-          value: "graphics",
-          label: "Graphics",
-          // What was added holds example words, so its form comes next.
-          content: <Graphics onAdded={() => open("inspect")} />,
-        },
-      ]}
-    />
+    <>
+      <FilePicker ref={picker} onFiles={(files) => void upload(projectId, files)} />
+      <Tabs
+        label="Dock"
+        onFound={onShow}
+        value={tab}
+        onChange={openTab}
+        tabs={[
+          ...(chat
+            ? [{ value: "chat" as const, label: "Chat", content: later(chat), keep: true }]
+            : []),
+          { value: "inspect", label: "Inspect", content: later(<Inspector />) },
+          { value: "library", label: "Library", content: <Library onUpload={pick} /> },
+          { value: "captions", label: "Captions", content: later(<CaptionsPanel />) },
+          {
+            value: "graphics",
+            label: "Graphics",
+            // What was added holds example words, so its form comes next.
+            content: later(<Graphics onAdded={showForm} />),
+          },
+          { value: "generate", label: "Generate", content: later(<Generate />) },
+        ]}
+      />
+    </>
   );
 }
+
+function showForm() {
+  // The button that was pressed goes away with its tab.
+  document.activeElement?.closest<HTMLElement>("[data-region]")?.focus();
+  openTab("inspect");
+}
+
+const later = (panel: ReactNode) => (
+  <Suspense
+    fallback={
+      <p role="status" className="p-3 text-text-2">
+        Loading
+      </p>
+    }
+  >
+    {panel}
+  </Suspense>
+);

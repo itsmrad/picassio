@@ -2,14 +2,16 @@ import {
   applyEffects,
   applyOps,
   type Effect,
-  Op,
+  type Op,
   type OpInput,
   type ProjectDoc,
+  readOps,
 } from "@picassio/core";
 
 export interface CommitResult {
   revision: number;
-  doc: ProjectDoc;
+  /** What this one revision changed. */
+  effects: Effect[];
   kept?: number;
 }
 export interface Change {
@@ -38,25 +40,32 @@ interface Handlers {
   onDoc(doc: ProjectDoc, revision: number): void;
   onStatus(status: SyncStatus): void;
   /** An edit was refused. The document has already gone back. */
-  onRefused(message: string, label: string): void;
+  onRefused(error: Error, label: string): void;
+  /** Another window of this project removed clips. They are still in the document last given. */
+  onRemoved(clipIds: string[]): void;
 }
+
+/** Tells windows from agents and programs, which also save edits. */
+const WINDOW = "window:";
 
 /**
  * Applies edits at once and saves them in order. The server's document is the truth; what the
  * screen shows is that document with the edits still on their way applied on top.
  */
 export class ProjectSync {
-  readonly clientId = crypto.randomUUID();
+  readonly clientId = `${WINDOW}${crypto.randomUUID()}`;
   private confirmed: ProjectDoc;
   private revision: number;
   private readonly waiting: { ops: Op[]; label: string; commitId: string }[] = [];
+  /** Saved edits whose revision could not be read yet. They show until it is. */
+  private unread: { ops: Op[]; revision: number }[] = [];
   private readonly remote: Remote;
   private readonly handlers: Handlers;
   private work: Promise<unknown> = Promise.resolve();
   private closed = false;
   private wake = () => {};
 
-  constructor(start: CommitResult, remote: Remote, handlers: Handlers) {
+  constructor(start: { doc: ProjectDoc; revision: number }, remote: Remote, handlers: Handlers) {
     this.confirmed = start.doc;
     this.revision = start.revision;
     this.remote = remote;
@@ -65,7 +74,7 @@ export class ProjectSync {
 
   /** Throws OpError, and changes nothing, when the edit is not possible. */
   commit(shown: ProjectDoc, label: string, input: readonly OpInput[]) {
-    const ops = input.map((op) => Op.parse(op));
+    const ops = readOps(input);
     const doc = applyOps(shown, ops);
     const edit = { ops, label, commitId: crypto.randomUUID() };
     this.waiting.push(edit);
@@ -73,17 +82,20 @@ export class ProjectSync {
     this.handlers.onStatus("saving");
     void this.inOrder(async () => {
       if (!this.waiting.includes(edit)) return;
-      try {
-        const saved = await this.retrying(() =>
-          this.remote.commit({ ...edit, clientId: this.clientId }),
-        );
-        this.waiting.shift();
-        this.accept(saved);
-      } catch (error) {
-        this.waiting.shift();
-        this.show();
-        this.handlers.onRefused((error as Error).message, label);
+      let refused: Error | undefined;
+      const result = await this.retrying(() =>
+        this.remote.commit({ ...edit, clientId: this.clientId }),
+      ).catch((error) => {
+        refused = error;
+      });
+      if (result) {
+        await this.accept(result).catch(() => {
+          this.unread.push({ ops, revision: result.revision });
+        });
       }
+      this.waiting.shift();
+      this.show();
+      if (refused) this.handlers.onRefused(refused, label);
       if (!this.waiting.length) this.handlers.onStatus("saved");
     });
   }
@@ -92,14 +104,16 @@ export class ProjectSync {
   undo = (groupId?: string, skip?: boolean) =>
     this.inOrder(async () => {
       const result = await this.remote.undo({ clientId: this.clientId, groupId, skip });
-      this.accept(result);
+      await this.accept(result);
+      this.show();
       return result;
     });
 
   redo = () =>
     this.inOrder(async () => {
       const result = await this.remote.redo({ clientId: this.clientId });
-      this.accept(result);
+      await this.accept(result);
+      this.show();
       return result;
     });
 
@@ -107,40 +121,54 @@ export class ProjectSync {
   catchUp = (revision = Number.POSITIVE_INFINITY) =>
     this.inOrder(async () => {
       if (revision <= this.revision) return;
-      // They come in pages. An empty one is the end.
-      for (;;) {
-        const changes = await this.retrying(() => this.remote.changes(this.revision));
-        if (!changes.length) break;
-        for (const change of changes) {
-          this.confirmed = applyEffects(this.confirmed, change.effects);
-          this.revision = change.revision;
-        }
-        if (this.revision >= revision) break;
-      }
+      await this.pull(revision);
       this.show();
     });
+
+  private async pull(revision: number) {
+    // They come in pages. An empty one is the end.
+    while (this.revision < revision) {
+      const changes = await this.retrying(() => this.remote.changes(this.revision));
+      if (!changes.length) break;
+      for (const change of changes) {
+        const { clientId, effects } = change;
+        if (clientId?.startsWith(WINDOW) && clientId !== this.clientId) {
+          const removed = effects.filter((e) => e.target.startsWith("clip:") && e.after === null);
+          this.handlers.onRemoved(removed.map((e) => e.target.slice("clip:".length)));
+        }
+        this.apply(change);
+      }
+    }
+  }
+
+  private apply({ revision, effects }: { revision: number; effects: Effect[] }) {
+    this.confirmed = applyEffects(this.confirmed, effects);
+    this.revision = revision;
+  }
 
   /** Tries a waiting edit again now, for when the reason it waited is gone. */
   retry = () => this.wake();
 
+  /** Resolves when the edits that were on their way have arrived or been given up. */
   close() {
     this.closed = true;
+    return this.work;
   }
 
   get unsaved() {
     return this.waiting.length > 0;
   }
 
-  private accept({ doc, revision }: CommitResult) {
-    if (revision < this.revision) return;
-    this.confirmed = doc;
-    this.revision = revision;
-    this.show();
+  /** The answer holds one revision. Anything saved between ours and that one is read first. */
+  private async accept(result: CommitResult) {
+    if (result.revision === this.revision + 1 && result.effects.length) this.apply(result);
+    else await this.pull(result.revision);
   }
 
   private show() {
     let doc = this.confirmed;
-    for (const { ops } of this.waiting) {
+    this.unread = this.unread.filter(({ revision }) => revision > this.revision);
+    for (const { ops } of [...this.unread, ...this.waiting]) {
       try {
         doc = applyOps(doc, ops);
       } catch {

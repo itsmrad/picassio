@@ -1,4 +1,5 @@
-import { contrast } from "./color.ts";
+import type { Region } from "@picassio/render/east";
+import { contrast, mix } from "./color.ts";
 import { clamp01, EASE, hash, random } from "./ease.ts";
 import { type Enter, type Ground, type Palette, paletteFor, type Theme } from "./theme.ts";
 import type { Role } from "./type.ts";
@@ -56,6 +57,7 @@ export interface StageInput {
   variant: string;
   captions: boolean;
   rtl: boolean;
+  region?: Region;
   beats?: number[];
   speech?: Speech;
   image?: (id: string) => Picture | null;
@@ -94,6 +96,7 @@ export class Stage {
   readonly captions: boolean;
   /** The words are read from right to left, so what runs along with them is mirrored. */
   readonly rtl: boolean;
+  readonly region;
   /** 1 until the clip's last moments, then down to 0. */
   readonly staying: number;
   private readonly leavesInMs;
@@ -125,6 +128,7 @@ export class Stage {
     this.shape = ratio > 1.2 ? "wide" : ratio < 0.85 ? "tall" : "square";
     this.captions = input.captions;
     this.rtl = input.rtl;
+    this.region = input.region;
     this.leavesInMs = input.leavesAtMs - input.localMs;
     this.staying = clamp01(this.leavesInMs / Math.min(EXIT_MS, this.durationMs / 6));
     this.safe = this.safeBox(input.captions);
@@ -197,6 +201,16 @@ export class Stage {
     return count < 2 ? first : first + ((last - first) * index) / (count - 1);
   }
 
+  /** When the place of item `index` shows, pale and without its words, however late those come. */
+  place(index: number): number {
+    return this.after(150 + index * 90);
+  }
+
+  /** The colour of a place that still waits for its words. */
+  get pale(): string {
+    return mix(this.colors.bg, this.colors.muted, 0.25);
+  }
+
   /** The item being talked about now, or -1 before the first. */
   current(count: number, firstMs?: number): number {
     let now = -1;
@@ -213,9 +227,9 @@ export class Stage {
     return Math.max(1 - this.grow(next, 350), this.grow(back, 500));
   }
 
-  enterStyle(offset = 0): Enter {
+  enterStyle(): Enter {
     const { enter } = this.theme.motion;
-    return enter[(this.seed + offset) % enter.length]!;
+    return enter[this.seed % enter.length]!;
   }
 
   /** The palette colour that reads best on a fill. */
@@ -233,9 +247,14 @@ export class Stage {
     return Object.assign(Object.create(this), { ground, colors: paletteFor(this.theme, ground) });
   }
 
-  /** The mirror image of a box, for words that are read from right to left. */
-  along(box: Box): Box {
-    return this.rtl ? { ...box, x: this.w - box.x - box.w } : box;
+  /** The same frame, drawn on another canvas. */
+  onto(ctx: CanvasRenderingContext2D): Stage {
+    return Object.assign(Object.create(this), { ctx });
+  }
+
+  /** The mirror image of a box, for words that are read from right to left. In the safe area, or `within` a part. */
+  along(box: Box, within: Pick<Box, "x" | "w"> = this.safe): Box {
+    return this.rtl ? { ...box, x: within.x * 2 + within.w - box.x - box.w } : box;
   }
 
   image(id: string | undefined): Picture | null {

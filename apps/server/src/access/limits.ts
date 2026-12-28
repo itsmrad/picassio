@@ -3,6 +3,7 @@ import { createMiddleware } from "hono/factory";
 import { AppError } from "../errors.ts";
 import type { AppEnv } from "../routes/context.ts";
 import { startsWork } from "./scope.ts";
+import type { Scope } from "./service.ts";
 
 /** Requests a minute. High enough for a busy editor, which reads many small media files. */
 export const PER_MINUTE = { address: 6000, person: 3000, key: 600, generate: 60, export: 20 };
@@ -16,26 +17,46 @@ export class Limits {
   private sweepAt = 0;
 
   /** Counts one request. Returns the seconds to wait, or 0 if it may go on. */
-  take(name: string, perMinute: number): number {
+  take(name: string, most: number, windowMs = 60_000): number {
     const now = Date.now();
     if (now >= this.sweepAt) {
       for (const [old, { endsAt }] of this.counts) if (endsAt <= now) this.counts.delete(old);
       this.sweepAt = now + 60_000;
     }
-    let minute = this.counts.get(name);
-    if (!minute || minute.endsAt <= now) {
-      minute = { count: 0, endsAt: now + 60_000 };
-      this.counts.set(name, minute);
+    let window = this.counts.get(name);
+    if (!window || window.endsAt <= now) {
+      window = { count: 0, endsAt: now + windowMs };
+      this.counts.set(name, window);
     }
-    minute.count++;
-    return minute.count > perMinute ? Math.ceil((minute.endsAt - now) / 1000) : 0;
+    window.count++;
+    return window.count > most ? Math.ceil((window.endsAt - now) / 1000) : 0;
+  }
+
+  /** Takes back one that turned out not to count. */
+  giveBack(name: string) {
+    const window = this.counts.get(name);
+    if (window) window.count--;
+  }
+
+  forget(name: string) {
+    this.counts.delete(name);
   }
 }
+
+type Work = "generate" | "export";
+const isWork = (scope: Scope): scope is Work => scope === "generate" || scope === "export";
+
+/** Counts one piece of heavy or paid work of a person. Returns the seconds to wait, or 0. */
+export const takeWork = (limits: Limits, userId: string, scope: Scope) =>
+  isWork(scope) ? limits.take(`${scope}:${userId}`, PER_MINUTE[scope]) : 0;
+
+export const tooMany = (seconds: number) =>
+  new AppError(429, "too_many", `Too many requests. Try again in ${seconds} seconds.`);
 
 function hold(c: Context, seconds: number) {
   if (!seconds) return;
   c.header("retry-after", String(seconds));
-  throw new AppError(429, "too_many", `Too many requests. Try again in ${seconds} seconds.`);
+  throw tooMany(seconds);
 }
 
 /** For everyone, signed in or not. */
@@ -52,10 +73,7 @@ export const limitCaller = (limits: Limits) =>
     // First, so that a busy key does not use up what the person may do on the website.
     if (grant) hold(c, limits.take(`key:${grant.keyId}`, PER_MINUTE.key));
     hold(c, limits.take(`person:${userId}`, PER_MINUTE.person));
-    const scope = await startsWork(c);
-    if (scope === "generate" || scope === "export") {
-      hold(c, limits.take(`${scope}:${userId}`, PER_MINUTE[scope]));
-    }
+    for (const scope of await startsWork(c)) hold(c, takeWork(limits, userId, scope));
     await next();
   });
 

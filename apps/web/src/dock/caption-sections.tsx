@@ -2,9 +2,11 @@ import {
   type CaptionStyle,
   type ClipOf,
   captionCues,
+  captionLook,
   captionWords,
   isTall,
   SAFE,
+  safeCaptionY,
   type Track,
 } from "@picassio/core";
 import { captionStyleOf } from "@picassio/render";
@@ -99,24 +101,19 @@ export function CaptionLook({ track }: { track: Track }) {
         }}
       />
       <SliderRow
-        label="Distance from bottom"
+        label="From bottom"
         value={Math.round((1 - style.y) * 100)}
         min={0}
         max={100}
         unit="%"
-        reset={20}
+        reset={Math.round((1 - captionLook({ canvas }, "classic").y) * 100)}
         onShow={(v) => show(v === null ? null : { y: 1 - v / 100 })}
         onSave={(v) => save("Move captions", { y: 1 - v / 100 })}
       />
       {isTall(canvas) && (style.y > SAFE.bottom || style.y < SAFE.top) && (
         <div className="flex items-center gap-2 text-sm text-warn">
           <p className="flex-1">Phone apps put buttons and text over this part of the picture.</p>
-          <Button
-            size="sm"
-            onClick={() =>
-              save("Move captions", { y: style.y < SAFE.top ? SAFE.top : SAFE.bottom - 0.03 })
-            }
-          >
+          <Button size="sm" onClick={() => save("Move captions", { y: safeCaptionY(style) })}>
             Move
           </Button>
         </div>

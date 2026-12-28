@@ -2,10 +2,11 @@ import { createHmac } from "node:crypto";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { newId } from "@picassio/core";
-import { and, desc, eq, isNotNull, like } from "drizzle-orm";
+import { and, desc, eq, isNotNull, like, lt } from "drizzle-orm";
 import type { Logger } from "pino";
 import { useAgent } from "request-filtering-agent";
 import { z } from "zod";
+import { type Asker, lockAsker } from "../access/asker.ts";
 import { type Database, type Db, lockOwner, type Tx } from "../db/client.ts";
 import { jobs, webhooks } from "../db/schema.ts";
 import type { Config } from "../env.ts";
@@ -22,9 +23,13 @@ export const NewWebhook = z.object({
   events: z.array(WebhookEvent).min(1),
 });
 
+export const WebhookChange = z.object({ paused: z.boolean() });
+
 const MAX_WEBHOOKS = 10;
 const ANSWER_WITHIN_MS = 10_000;
-const AT_ONCE = 4;
+export const KEEP_MESSAGES_DAYS = 30;
+/** Of the 16 that are sent at once. */
+const PER_PERSON = 2;
 
 /** Tells people's own servers when slow work has finished. */
 export class Webhooks {
@@ -44,7 +49,10 @@ export class Webhooks {
     this.database = database;
     this.sending = new Jobs(database, events, log);
     this.config = config;
-    this.sending.handle("webhook.send", ({ job, signal }) => this.deliver(job, signal));
+    this.sending.handle("webhook.send", ({ job, signal }) => this.deliver(job, signal), {
+      waits: true,
+      perPerson: PER_PERSON,
+    });
     jobs.onFinish(async (job) => {
       if (!job.type.startsWith("export") || job.status === "cancelled") return;
       const { id: jobId, projectId, status, result, error } = job;
@@ -64,7 +72,7 @@ export class Webhooks {
   }
 
   /** Sends webhooks until `stop`. */
-  start = () => this.sending.start(AT_ONCE);
+  start = () => this.sending.start(1);
   stop = () => this.sending.stop();
 
   private get db() {
@@ -77,12 +85,13 @@ export class Webhooks {
     return `whsec_${key.digest("base64")}`;
   }
 
-  async create(ownerId: string, input: z.infer<typeof NewWebhook>) {
+  async create(asker: Asker, input: z.infer<typeof NewWebhook>) {
+    const ownerId = asker.userId;
     if (!this.config.WEBHOOK_ALLOW_PRIVATE && !input.url.startsWith("https:")) {
       throw new AppError(400, "invalid", "Use an address that starts with https://.");
     }
     const row = await this.db.transaction(async (tx) => {
-      await lockOwner(tx, ownerId);
+      await lockAsker(tx, asker);
       if ((await tx.$count(webhooks, eq(webhooks.ownerId, ownerId))) >= MAX_WEBHOOKS) {
         throw new AppError(
           409,
@@ -107,6 +116,70 @@ export class Webhooks {
       .orderBy(desc(webhooks.createdAt));
   }
 
+  async pauseAll(ownerId: string) {
+    await this.db.transaction(async (tx) => {
+      // Waits for a webhook that is being made, see `lockAsker`.
+      await lockOwner(tx, ownerId);
+      await tx.update(webhooks).set({ paused: true }).where(eq(webhooks.ownerId, ownerId));
+    });
+  }
+
+  /**
+   * While paused, only tests are sent. Nothing new is queued, and a message that was already
+   * waiting fails, so that it can be sent again by hand later.
+   */
+  async update(webhookId: string, asker: Asker, change: z.infer<typeof WebhookChange>) {
+    const [row] = await this.db.transaction(async (tx) => {
+      await lockAsker(tx, asker);
+      return tx.update(webhooks).set(change).where(owned(webhookId, asker.userId)).returning();
+    });
+    if (!row) throw notFound("Webhook");
+    return row;
+  }
+
+  private async get(webhookId: string, ownerId: string) {
+    const [row] = await this.db.select().from(webhooks).where(owned(webhookId, ownerId));
+    if (!row) throw notFound("Webhook");
+    return row;
+  }
+
+  /** The last 20 messages, newest first. */
+  async deliveries(webhookId: string, ownerId: string) {
+    await this.get(webhookId, ownerId);
+    const rows = await this.db
+      .select()
+      .from(jobs)
+      .where(sentTo(webhookId, ownerId))
+      .orderBy(desc(jobs.createdAt), desc(jobs.id))
+      .limit(20);
+    return rows.map(({ id, status, payload, error, createdAt, finishedAt }) => ({
+      id,
+      event: JSON.parse(payload.body as string).type as WebhookEvent | "test",
+      status: status === "succeeded" ? "sent" : finishedAt ? "failed" : "waiting",
+      error: status === "succeeded" ? null : error,
+      createdAt,
+      finishedAt,
+    }));
+  }
+
+  /** Messages that ended a while ago, sent or not. */
+  async removeOld() {
+    const since = new Date(Date.now() - KEEP_MESSAGES_DAYS * 24 * 3600_000);
+    await this.db
+      .delete(jobs)
+      .where(and(eq(jobs.type, "webhook.send"), lt(jobs.finishedAt, since)));
+  }
+
+  async retry(webhookId: string, deliveryId: string, ownerId: string) {
+    await this.get(webhookId, ownerId);
+    const [row] = await this.db
+      .select({ id: jobs.id })
+      .from(jobs)
+      .where(and(eq(jobs.id, deliveryId), sentTo(webhookId, ownerId)));
+    if (!row) throw notFound("Message");
+    await this.sending.retry(deliveryId, ownerId);
+  }
+
   async remove(webhookId: string, ownerId: string) {
     const [row] = await this.db.delete(webhooks).where(owned(webhookId, ownerId)).returning();
     if (!row) throw notFound("Webhook");
@@ -117,8 +190,7 @@ export class Webhooks {
    * of a test holds the one before it, so asking again while it waits does not send another.
    */
   async test(webhookId: string, ownerId: string) {
-    const [row] = await this.db.select().from(webhooks).where(owned(webhookId, ownerId));
-    if (!row) throw notFound("Webhook");
+    const row = await this.get(webhookId, ownerId);
     const [last] = await this.db
       .select({ id: jobs.id })
       .from(jobs)
@@ -143,7 +215,8 @@ export class Webhooks {
     tx?: Tx,
   ): Promise<void> {
     for (const webhook of await this.list(ownerId, tx)) {
-      if (webhook.events.includes(event)) await this.queue(webhook, event, eventId, data, tx);
+      if (webhook.events.includes(event) && !webhook.paused)
+        await this.queue(webhook, event, eventId, data, tx);
     }
   }
 
@@ -174,6 +247,10 @@ export class Webhooks {
     const { webhookId, body } = job.payload as { webhookId: string; body: string };
     const [webhook] = await this.db.select().from(webhooks).where(eq(webhooks.id, webhookId));
     if (!webhook) return undefined;
+    // Queued before the pause. A test says nothing about the person's work.
+    if (webhook.paused && JSON.parse(body).type !== "test") {
+      throw new PermanentError("This webhook is paused.");
+    }
     const seconds = Math.floor(Date.now() / 1000);
     const key = Buffer.from(this.secret(webhookId).slice("whsec_".length), "base64");
     const signature = createHmac("sha256", key).update(`${job.id}.${seconds}.${body}`);
@@ -234,3 +311,10 @@ export class Webhooks {
 
 const owned = (webhookId: string, ownerId: string) =>
   and(eq(webhooks.id, webhookId), eq(webhooks.ownerId, ownerId));
+
+const sentTo = (webhookId: string, ownerId: string) =>
+  and(
+    eq(jobs.ownerId, ownerId),
+    eq(jobs.type, "webhook.send"),
+    like(jobs.idempotencyKey, `${webhookId}:%`),
+  );

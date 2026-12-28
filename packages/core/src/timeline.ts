@@ -69,6 +69,24 @@ export function isFree(track: Track, startMs: number, durationMs: number, ignore
   );
 }
 
+/** A span of time that is about to be removed from every track. */
+type Span = { startMs: number; endMs: number };
+
+/** Locked tracks with clips that would have moved along or lost their middle. Music plays on. */
+export const leftBehind = (doc: ProjectDoc, { startMs, endMs }: Span) =>
+  doc.tracks.filter(
+    (t) =>
+      t.locked &&
+      t.clips.some((c) => clipEnd(c) > endMs && (c.startMs >= startMs || t.role !== "music")),
+  );
+
+/** Videos and sounds that go on after the span, without the part that lay in it. */
+export const cutThrough = (doc: ProjectDoc, { startMs, endMs }: Span) =>
+  doc.tracks
+    .filter((t) => !t.locked && t.role !== "music")
+    .flatMap((t) => t.clips)
+    .filter((c) => isSourced(c) && c.startMs < startMs && clipEnd(c) > endMs);
+
 /** First start time at or after `fromMs` where a clip of this length fits. */
 export function nextFreeStart(track: Track, fromMs: number, durationMs: number): number {
   let start = fromMs;
@@ -88,6 +106,7 @@ export const roleRanges = (doc: ProjectDoc, role: Track["role"]) =>
       .flatMap((t) => t.clips.map((c) => [c.startMs, clipEnd(c)] as const)),
   );
 
+/** Sorted ranges without overlaps. Empty ones are left out. */
 export function mergeRanges(ranges: ReadonlyArray<readonly [number, number]>) {
   const merged: Array<[number, number]> = [];
   for (const [start, end] of ranges.filter(([a, b]) => b > a).sort((a, b) => a[0] - b[0])) {

@@ -133,6 +133,10 @@ export interface Cut {
   endMs: number;
   /** What is removed, or the words around a pause. */
   text: string;
+  /** Where the removed words are said, or the word beside the pause. */
+  clipId: string;
+  /** For a pause: its whole length. A part of it may stay. */
+  pauseMs?: number;
 }
 
 export interface CleanUp {
@@ -151,6 +155,17 @@ export function findCleanUp(doc: ProjectDoc, words: SpokenWord[], options: Clean
   if (options.repeats) for (const w of repeatedWords(words)) reasons.set(w, "repeat");
   if (options.fillers)
     for (const w of words) if (FILLERS.has(plain(w.text))) reasons.set(w, "filler");
+  // A cut goes through every track, so it would take a piece of what someone else says meanwhile.
+  const talkedOver = [...reasons.keys()].filter((w) =>
+    words.some(
+      (other) =>
+        other.startMs < w.endMs &&
+        other.endMs > w.startMs &&
+        other.clipId !== w.clipId &&
+        !reasons.has(other),
+    ),
+  );
+  for (const w of talkedOver) reasons.delete(w);
 
   const cuts: Cut[] = [];
   for (const [from, to] of speechRanges(doc, words)) {
@@ -176,6 +191,8 @@ export function findCleanUp(doc: ProjectDoc, words: SpokenWord[], options: Clean
         }
         if (cut[1] - cut[0] >= 40) {
           const [first] = removed;
+          // A range has at least one word.
+          const beside = (first ?? previous ?? word)!;
           cuts.push({
             reason: first ? reasons.get(first)! : "pause",
             startMs: cut[0],
@@ -183,11 +200,14 @@ export function findCleanUp(doc: ProjectDoc, words: SpokenWord[], options: Clean
             text: removed.length
               ? removed.map((w) => w.text).join(" ")
               : `${previous ? `after "${previous.text}"` : "before the first word"}`,
+            clipId: beside.clipId,
+            pauseMs: first ? undefined : Math.round(end - start),
           });
         }
       }
       removed = [];
-      previous = word;
+      // Of two people talking at once, the one who goes on longer ends the sound.
+      if (word && word.endMs >= (previous?.endMs ?? 0)) previous = word;
     }
   }
   return cuts;

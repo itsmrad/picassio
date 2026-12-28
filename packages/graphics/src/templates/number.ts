@@ -29,17 +29,24 @@ function writerOf(c: Content) {
   const values = c.from === undefined ? [c.value] : [c.from, c.value];
   return writer({ ...c, decimals: c.decimals ?? Math.max(...values.map(decimalsIn)) }, values);
 }
+const countMs = (landsAt: number) => Math.max(500, Math.min(1500, landsAt - 100));
+/** With a line that explains, that one comes first and the label waits for its figure. */
+const labelAt = (s: Stage, c: Content, landsAt: number) =>
+  c.context ? Math.max(s.after(320), landsAt - countMs(landsAt)) : 120;
+
 /** Counts up and lands on the value. The room is set by the final figure, so nothing jumps. */
 function countUp(s: Stage, c: Content, room: Box, align: "left" | "center", landsAt: number): Box {
   const show = writerOf(c);
   const start = c.from ?? 0;
-  const length = Math.max(500, Math.min(1500, landsAt - 100));
+  const length = countMs(landsAt);
   const p = clamp01((s.realMs - (landsAt - length)) / length);
   const eased = EASE.out(p);
   const value = p >= 1 ? c.value : lerp(start, c.value, eased);
   const longest = [show(c.value), show(start)].sort((a, b) => b.length - a.length)[0]!;
   const options = { role: "hero", align, valign: "middle", max: 420, maxLines: 1 } as const;
   const final = text(s, longest, room, options, { at: Number.POSITIVE_INFINITY });
+  // Until the count begins there is nothing true to show, unless an old value is known.
+  if (p <= 0 && c.from === undefined) return final.box;
   const punch = 1 + 0.07 * Math.sin(Math.PI * clamp01((s.realMs - landsAt) / 260));
   const { ctx } = s;
   const cx = final.box.x + final.box.w / 2;
@@ -120,7 +127,7 @@ export const number = template({
     if (c.source)
       text(
         s,
-        `Source: ${c.source}`,
+        c.source,
         {
           ...words,
           y: (dots ? safe.y + safe.h : words.y + words.h) + 8 * u,
@@ -156,23 +163,20 @@ export const number = template({
       );
     }
     const box = countUp(s, c, big!, align, landsAt);
-    const underline = s.grow(landsAt - 40, 520);
-    fillBox(
-      ctx,
-      {
-        x: box.x + (align === "center" ? (box.w * (1 - underline)) / 2 : 0),
-        y: label!.y - 4 * u,
-        w: box.w * underline,
-        h: 9 * u,
-      },
-      colors.ink,
-    );
+    // A pale rule holds the place of the figure, and turns dark as it lands.
+    for (const [p, color] of [
+      [s.grow(120, 520), mix(colors.bg, colors.ink, 0.2)],
+      [s.grow(landsAt - 40, 520), colors.ink],
+    ] as const) {
+      const x = box.x + (align === "center" ? (box.w * (1 - p)) / 2 : 0);
+      fillBox(ctx, { x, y: label!.y - 4 * u, w: box.w * p, h: 9 * u }, color);
+    }
     text(
       s,
       c.label,
       { ...label!, y: label!.y + 26 * u, h: label!.h - 20 * u },
       { role: "heading", align, maxLines: 2, max: 74, min: 36 },
-      { at: 120, enter: "mask" },
+      { at: labelAt(s, c, landsAt), enter: "mask" },
     );
     if (c.context)
       text(
@@ -180,14 +184,17 @@ export const number = template({
         c.context,
         below!,
         { role: "body", align, maxLines: 3, color: colors.muted },
-        { at: landsAt + s.after(320), enter: "fade" },
+        { at: 120, enter: "fade" },
       );
   },
 });
 
-/** When the count is done. */
+/** When the count is done: with its word, and early enough to be read. */
 const landing = (s: Stage) =>
-  Math.min(s.durationMs * 0.6, Math.max(700, s.moment(0, 1, 1200) + 120));
+  Math.min(
+    Math.max(s.durationMs * 0.6, s.durationMs - 1300),
+    Math.max(700, s.moment(0, 1, 1200) + 120),
+  );
 
 /** Over footage: the figure and its words on a solid block in the lower corner. */
 function onPlate(s: Stage, c: Content) {
@@ -206,10 +213,14 @@ function onPlate(s: Stage, c: Content) {
   const big = { ...room, h: 230 * u, y: labelTop - 236 * u };
   plate(s, room.x + room.w + pad, big.y - pad * 0.5, safe.y + safe.h);
   countUp(s, c, big, "left", landsAt);
-  text(s, c.label, { ...room, y: labelTop }, label, { at: 200, enter: "mask" });
+  text(s, c.label, { ...room, y: labelTop }, label, {
+    at: labelAt(s, c, landsAt),
+    enter: "mask",
+  });
   if (c.context)
     text(s, c.context, { ...room, y: contextTop }, context, {
-      at: landsAt + s.after(200),
+      // The block has to be behind it.
+      at: 300,
       enter: "fade",
     });
 }

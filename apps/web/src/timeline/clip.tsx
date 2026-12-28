@@ -1,12 +1,15 @@
 import { type AssetRef, type Clip, isSourced, type Track } from "@picassio/core";
+import type { readGraphic } from "@picassio/graphics";
 import { VolumeX } from "lucide-react";
-import { memo } from "react";
+import { memo, useEffect, useState } from "react";
 import { Filmstrip, type Span, Still, Waveform } from "./clip-picture.tsx";
 import { gainToY } from "./drag.ts";
-import { HEADER_PX, spoken, useView } from "./view.ts";
+import { HEADER_PX, SOUND_PX, spoken, useView } from "./view.ts";
 
 const LABEL_PX = 16;
 const COLORLESS_PX = 24;
+/** Below this there would be nothing left between the handles to move a clip by. */
+const HANDLES_MIN_PX = 16;
 
 const clipKind = (clip: Clip, track: Track) =>
   clip.type === "video" || clip.type === "image"
@@ -34,6 +37,20 @@ export function clipName(clip: Clip, assets: Record<string, AssetRef>): string {
   return assets[clip.assetId]?.name ?? "File missing";
 }
 
+/** Whether a graphic stays empty. What reads graphics is large, so it loads after the timeline. */
+function useIsLost(clip: Clip): boolean {
+  const [read, setRead] = useState<typeof readGraphic>();
+  const isGraphic = clip.type === "graphic";
+  useEffect(() => {
+    if (!isGraphic) return;
+    import("../dock/lost-graphics.tsx").then(
+      (loaded) => setRead(() => loaded.readGraphic),
+      () => {},
+    );
+  }, [isGraphic]);
+  return isGraphic && !!read && !read(clip.graphic);
+}
+
 export interface ClipViewProps {
   clip: Clip;
   track: Track;
@@ -51,6 +68,8 @@ export interface ClipViewProps {
 export const ClipView = memo(function ClipView(props: ClipViewProps) {
   const { clip, track, asset, name, fps, pxPerMs, selected, from, to } = props;
   const lifted = useView((s) => (s.lifted?.id === clip.id ? s.lifted.startMs : null));
+  // Leaving the handles out makes a zoom much smoother. A press ends the zoom, so it finds them.
+  const still = useView((s) => !s.zooming);
   const left = (lifted ?? clip.startMs) * pxPerMs;
   const width = Math.max(2, clip.durationMs * pxPerMs - 1);
   const kind = clipKind(clip, track);
@@ -59,10 +78,16 @@ export const ClipView = memo(function ClipView(props: ClipViewProps) {
   span.width = Math.min(width - 1, to - left) - span.left;
   const roomy = width >= COLORLESS_PX;
   const pictured = clip.type === "video" || clip.type === "image";
-  const missing = "assetId" in clip && !asset;
+  const lost = useIsLost(clip) ? "Can't be shown" : "";
+  const missing = lost || ("assetId" in clip && !asset);
   const sounds = isSourced(clip) && (clip.type === "audio" || !!asset?.hasAudio);
   const off = track.hidden || (sounds && (track.muted || clip.muted) && clip.type === "audio");
-  const handle = Math.min(8, width / 4);
+  const grabbable = still && !track.locked && width >= HANDLES_MIN_PX;
+  // Speech is cut by its sound, so the main track shows it below the pictures.
+  const soundHeight = track.role === "main" && sounds && !clip.muted ? SOUND_PX : 0;
+  const speed = isSourced(clip) && clip.speed !== 1 ? `${clip.speed}x` : "";
+  const silent = sounds && clip.muted ? "Muted" : "";
+  const title = [name, speed, silent, lost].filter(Boolean).join(" ");
 
   return (
     // biome-ignore lint/a11y/useSemanticElements: a grid cell that is positioned by time
@@ -71,8 +96,8 @@ export const ClipView = memo(function ClipView(props: ClipViewProps) {
       tabIndex={-1}
       data-clip={clip.id}
       aria-selected={selected}
-      aria-label={`${name}. ${KIND_NAMES[kind]}, ${track.name}. Starts at ${spoken(clip.startMs, fps)}, ${spoken(clip.durationMs, fps)} long.`}
-      title={roomy ? undefined : name}
+      aria-label={`${title}. ${KIND_NAMES[kind]}, ${track.name}. Starts at ${spoken(clip.startMs, fps)}, ${spoken(clip.durationMs, fps)} long.`}
+      title={roomy ? undefined : title}
       data-lifted={lifted !== null || undefined}
       className="clip group/clip absolute top-px bottom-px select-none overflow-clip rounded-clip text-xs text-on-clip focus-visible:z-10"
       style={
@@ -93,12 +118,28 @@ export const ClipView = memo(function ClipView(props: ClipViewProps) {
               sourceMs={asset.durationMs ?? clip.durationMs}
               ratio={(asset.width || 16) / (asset.height || 9)}
               span={span}
-              height={inner - LABEL_PX - 1}
+              height={inner - LABEL_PX - soundHeight - 1}
+              bottom={soundHeight + 1}
               pxPerMs={pxPerMs}
             />
           )}
+          {clip.type === "video" && asset && soundHeight > 0 && (
+            <Waveform
+              clip={clip}
+              sourceMs={asset.durationMs ?? clip.durationMs}
+              span={span}
+              height={soundHeight - 1}
+              pxPerMs={pxPerMs}
+              color="--clip-video-edge"
+            />
+          )}
           {clip.type === "image" && asset && (
-            <Still assetId={clip.assetId} span={span} height={inner - LABEL_PX - 1} />
+            <Still
+              assetId={clip.assetId}
+              span={span}
+              height={inner - LABEL_PX - 1}
+              pxPerMs={pxPerMs}
+            />
           )}
           {clip.type === "audio" && asset && (
             <Waveform
@@ -112,7 +153,7 @@ export const ClipView = memo(function ClipView(props: ClipViewProps) {
           )}
           {"transitionIn" in clip && clip.transitionIn && (
             <i
-              className="pointer-events-none absolute inset-y-0 left-0 bg-gradient-to-r from-black/70 to-transparent"
+              className="pointer-events-none absolute inset-y-0 left-0 bg-gradient-to-r from-bg-1/90 to-transparent"
               style={{ width: clip.transitionIn.durationMs * pxPerMs }}
             />
           )}
@@ -127,21 +168,20 @@ export const ClipView = memo(function ClipView(props: ClipViewProps) {
             >
               {name}
             </span>
-            {isSourced(clip) && clip.speed !== 1 && (
-              <span className="opacity-80">{clip.speed}x</span>
-            )}
-            {sounds && clip.muted && <VolumeX className="size-3 shrink-0" aria-label="Muted" />}
+            {speed && <span className="opacity-80"> {speed}</span>}
+            {lost && <span className="truncate opacity-80">{lost}</span>}
+            {silent && <VolumeX className="size-3 shrink-0" aria-label={silent} />}
           </div>
         </>
       )}
       <i className="clip-edge pointer-events-none absolute inset-0 rounded-clip" />
-      {!track.locked && (
+      {grabbable && (
         <>
-          <i data-part="trim-start" className="clip-handle left-0" style={{ width: handle }} />
-          <i data-part="trim-end" className="clip-handle right-0" style={{ width: handle }} />
+          <i data-part="trim-start" className="clip-handle left-0" />
+          <i data-part="trim-end" className="clip-handle right-0" />
         </>
       )}
-      {sounds && isSourced(clip) && !track.locked && width > 48 && (
+      {sounds && isSourced(clip) && grabbable && width > 48 && (
         <SoundHandles clip={clip} width={width} pxPerMs={pxPerMs} />
       )}
     </div>
@@ -160,11 +200,17 @@ function Fades(props: {
   return (
     <svg
       aria-hidden
-      className="pointer-events-none absolute inset-0 h-full w-full fill-black/55"
+      className="pointer-events-none absolute inset-0 h-full w-full"
       viewBox={`0 0 ${width} 100`}
       preserveAspectRatio="none"
     >
-      <path d={`M0 0H${up}L0 100ZM${width} 0H${down}L${width} 100Z`} />
+      {/* In the colour of the track, so the clip itself seems to thin out in either theme. */}
+      <path className="fill-bg-1/80" d={`M0 0H${up}L0 100ZM${width} 0H${down}L${width} 100Z`} />
+      <path
+        className="fill-none stroke-on-clip/70"
+        vectorEffect="non-scaling-stroke"
+        d={`M0 100L${up} 0M${width} 100L${down} 0`}
+      />
     </svg>
   );
 }

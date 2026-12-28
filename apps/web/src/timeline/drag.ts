@@ -10,6 +10,7 @@ import {
 } from "@picassio/core";
 import { playback } from "../editor/playback.ts";
 import type { Editor } from "../editor/store.ts";
+import { whyLocked } from "./commands.ts";
 import { accepts, moveClips, newTrack, trimClip, tryOps } from "./edit.ts";
 import { createSnapper } from "./snap.ts";
 import {
@@ -78,6 +79,8 @@ function follow(
   };
   const stop = (finish: () => void) => {
     cancelAnimationFrame(frame);
+    scroller.style.cursor = "";
+    scroller.classList.remove("dragging");
     cancelCurrent = null;
     unsubscribe();
     window.removeEventListener("pointermove", onMove);
@@ -112,7 +115,11 @@ function follow(
     last = pointOf(e);
     if (!moved && Math.hypot(e.clientX - start.clientX, e.clientY - start.clientY) < START_PX)
       return;
-    if (!moved) view.setState({ dragging: true });
+    if (!moved) {
+      view.setState({ dragging: true });
+      // Nothing reacts to a finger that passes, and a cover would stop it from scrolling.
+      if (start.pointerType !== "touch") scroller.classList.add("dragging");
+    }
     moved = true;
     frame ||= requestAnimationFrame(step);
   };
@@ -132,6 +139,9 @@ function follow(
     if (moved) frame ||= requestAnimationFrame(step);
   };
   cancelCurrent = cancel;
+  // Clips do not notice the pointer during a drag, so what it looks like is kept here.
+  if (start.target instanceof Element)
+    scroller.style.cursor = getComputedStyle(start.target).cursor;
   window.addEventListener("pointermove", onMove);
   window.addEventListener("pointerup", onUp);
   window.addEventListener("pointercancel", cancel);
@@ -205,9 +215,8 @@ const signed = (ms: number, fps: number) => `${ms < 0 ? "-" : "+"}${timecode(ms,
 
 // The drags ---------------------------------------------------------------------------------------
 
-export function startDrag(e: PointerEvent, editor: Editor, scroller: HTMLElement) {
+export function startDrag(e: PointerEvent, target: Element, editor: Editor, scroller: HTMLElement) {
   if (e.button !== 0) return;
-  const target = e.target as HTMLElement;
   if (target.closest("[data-cut]")) return;
   const part = target.closest<HTMLElement>("[data-part], [data-clip]")?.dataset.part;
   const clipId = target.closest<HTMLElement>("[data-clip]")?.dataset.clip;
@@ -223,10 +232,10 @@ export function startDrag(e: PointerEvent, editor: Editor, scroller: HTMLElement
   if (!clipId) return;
   const found = findClip(editor.getState().doc, clipId);
   if (!found) return;
-  if (found.track.locked) {
-    pick(e, editor, clipId);
-    return;
-  }
+  // A finger on a clip may be about to scroll. The first tap selects, and then it can be dragged.
+  const chosen = editor.getState().selection.includes(clipId);
+  if (e.pointerType === "touch" && !chosen) return tap(e, editor, scroller, clipId);
+  if (found.track.locked) return holdLocked(e, editor, scroller, clipId);
   if (part === "trim-start" || part === "trim-end")
     return dragEdge(e, editor, scroller, clipId, part === "trim-start" ? "start" : "end");
   if (part === "fade-in" || part === "fade-out")
@@ -257,6 +266,38 @@ function pick(e: PointerEvent, editor: Editor, clipId: string): () => void {
     return nothing;
   }
   return () => select([clipId]);
+}
+
+const HOLD_MS = 500;
+/** Selects on letting go, or when held long enough for the menu to open. */
+function tap(e: PointerEvent, editor: Editor, scroller: HTMLElement, clipId: string) {
+  const choose = () => pick(e, editor, clipId);
+  const held = setTimeout(choose, HOLD_MS);
+  const cancel = () => clearTimeout(held);
+  follow(e, scroller, editor, () => ({
+    move: cancel,
+    end(at) {
+      cancel();
+      if (!at) choose();
+    },
+    cancel,
+    scrolls: false,
+  }));
+}
+
+function holdLocked(e: PointerEvent, editor: Editor, scroller: HTMLElement, clipId: string) {
+  const onClick = pick(e, editor, clipId);
+  follow(e, scroller, editor, (doc) => {
+    const found = findClip(doc, clipId);
+    return (
+      found && {
+        move() {},
+        end: (at) => (at ? editor.getState().say(whyLocked(found.track)) : onClick()),
+        cancel() {},
+        scrolls: false,
+      }
+    );
+  });
 }
 
 function dragClip(e: PointerEvent, editor: Editor, scroller: HTMLElement, clipId: string) {
@@ -317,9 +358,21 @@ function dragClip(e: PointerEvent, editor: Editor, scroller: HTMLElement, clipId
           if (JSON.stringify(next) !== JSON.stringify(ops) && editor.getState().preview(next))
             ops = next;
         }
+        const now = findClip(editor.getState().doc, clipId)?.clip.startMs ?? clip.startMs;
+        const { fps } = doc.canvas;
         view.setState({
           newTrack: above ? "above" : below ? "below" : null,
           snapMs: nudge.lineMs,
+          // On the main track the others make room, which says it all.
+          hint:
+            packs || above || below
+              ? null
+              : {
+                  text: `${timecode(now, fps)}   ${signed(now - clip.startMs, fps)}`,
+                  x,
+                  y,
+                  warn: false,
+                },
           lifted: packs || above || below ? { id: clipId, startMs: clip.startMs + wanted } : null,
         });
       },
@@ -371,7 +424,7 @@ function dragEdge(
           hint: {
             text: ended
               ? "No more footage"
-              : `${signed(change, fps)}   ${timecode(trim.durationMs, fps)}`,
+              : `${timecode(trim.durationMs, fps)} long   ${signed(change, fps)}`,
             x,
             y,
             warn: ended,

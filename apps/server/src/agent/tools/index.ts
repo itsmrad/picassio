@@ -1,0 +1,41 @@
+import type { Services } from "../../services.ts";
+import { addMedia, text } from "./adding.ts";
+import { arrange, changeClips, transitions } from "./clips.ts";
+import { cleanUpSpeech, cut, setLength } from "./cutting.ts";
+import { captions, markers, projectSettings, sound, undo } from "./finishing.ts";
+import { graphic, graphicTemplates } from "./graphics.ts";
+import { exportVideo, generateMedia, look, progress, transcribe } from "./making.ts";
+import { readProject, readTranscript } from "./reading.ts";
+import { librarySound } from "./sounds.ts";
+import type { AgentTool } from "./tool.ts";
+
+/** What helpers can do on this server. The order is fixed, because prompt caches depend on it. */
+export function agentTools(_services: Services): AgentTool[] {
+  return [
+    readProject,
+    readTranscript,
+    transcribe,
+    look,
+    cut,
+    cleanUpSpeech,
+    setLength,
+    changeClips,
+    arrange,
+    addMedia,
+    librarySound,
+    text,
+    graphicTemplates,
+    graphic,
+    captions,
+    transitions,
+    sound,
+    projectSettings,
+    markers,
+    generateMedia,
+    progress,
+    exportVideo,
+    undo,
+  ];
+}
+
+export { type AgentTool, type ToolResult, withRevision } from "./tool.ts";

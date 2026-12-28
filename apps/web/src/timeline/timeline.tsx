@@ -1,15 +1,20 @@
-import { type ProjectDoc, projectDurationMs } from "@picassio/core";
+import { type ProjectDoc, projectDurationMs, snapToFrame } from "@picassio/core";
 import { ChevronDown } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
+import { smartActions } from "../dock/smart.ts";
+import { useUploads } from "../dock/uploads.ts";
 import { playback } from "../editor/playback.ts";
 import { useEditor, useEditorStore } from "../editor/store.ts";
+import { useOptions } from "../preview/options.ts";
 import { ContextMenu } from "../ui/context-menu.tsx";
-import { useShortcut } from "../ui/shortcuts.ts";
+import { useActions, useFinder } from "../ui/shortcuts.ts";
+import { timelineActions, trackActions } from "./actions.ts";
 import { clipMenu } from "./clip-menu.ts";
-import { cancelDrag, rowTops, startDrag } from "./drag.ts";
+import { cancelDrag, rowAt, rowTops, startDrag, timeAt } from "./drag.ts";
 import { useDrop } from "./drop.ts";
-import { TrackHeader } from "./header.tsx";
-import { endKeyMode, gridKey, keepFocus, shortcuts } from "./keys.ts";
+import { AddTrack, TrackHeader } from "./header.tsx";
+import { endKeyMode, gridKey, keepFocus, menuCloses, menuOpens } from "./keys.ts";
 import { Lane } from "./lane.tsx";
 import { Markers } from "./markers.tsx";
 import { Ruler } from "./ruler.tsx";
@@ -17,6 +22,7 @@ import "./timeline.css";
 import { Toolbar } from "./toolbar.tsx";
 import {
   contentWidth,
+  endZoom,
   HEADER_PX,
   MARKERS_PX,
   ROW_GAP_PX,
@@ -40,10 +46,12 @@ function useNearby() {
   const step = useView((s) => Math.floor(s.scrollLeft / (s.width / 2)));
   const width = useView((s) => s.width);
   const pxPerMs = useView((s) => s.pxPerMs);
+  // Each step of a zoom changes every clip there is, so then only what can be seen is kept.
+  const zooming = useView((s) => s.zooming);
   const left = (step * width) / 2;
   return {
-    fromMs: Math.max(0, left - width * SCREENS_BEFORE) / pxPerMs,
-    toMs: (left + width * (1 + SCREENS_AFTER)) / pxPerMs,
+    fromMs: Math.max(0, left - (zooming ? 0 : width * SCREENS_BEFORE)) / pxPerMs,
+    toMs: (left + width * (zooming ? 1.5 : 1 + SCREENS_AFTER)) / pxPerMs,
   };
 }
 
@@ -57,14 +65,28 @@ export function Timeline() {
   const { fromMs, toMs } = useNearby();
   const scroller = useRef<HTMLDivElement>(null);
   const carrying = useView((s) => s.lifted !== null);
+  const expecting = useView((s) => s.arriving.length > 0);
   const grid = useRef<HTMLDivElement>(null);
   const [said, announce] = useState("");
+  const clickedTrack = useRef<string>(undefined);
   const rows = rowsOf(doc);
   const duration = projectDurationMs(doc);
   const width = contentWidth(duration, pxPerMs, viewWidth);
   const drop = useDrop(scroller);
-  const keys = useMemo(() => shortcuts(editor), [editor]);
   const { fps } = doc.canvas;
+  useActions(useMemo(() => Object.values(timelineActions(editor)).flat(), [editor]));
+  useActions(useMemo(() => smartActions(editor), [editor]));
+  useFinder(
+    () =>
+      doc.markers.map(({ name, atMs }) => ({
+        label: name,
+        group: "Go to a marker",
+        detail: timecode(atMs, fps),
+        run: () => playback.getState().seek(atMs),
+      })),
+    doc.markers,
+  );
+  useFinder(() => rows.flatMap((track) => Object.values(trackActions(editor, track))), doc.tracks);
 
   useSize(scroller, rows.length);
   useZoomAndScroll(scroller);
@@ -78,8 +100,10 @@ export function Timeline() {
   }, [editor, hasClips]);
 
   const focusClip = useCallback((id: string) => {
+    flushSync(() => view.setState({ focused: id }));
     const clip = scroller.current?.querySelector<HTMLElement>(`[data-clip="${CSS.escape(id)}"]`);
     clip?.focus();
+    clip?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, []);
   useEffect(() => keepFocus(editor, grid.current!, focusClip), [editor, focusClip]);
 
@@ -89,7 +113,7 @@ export function Timeline() {
     if (document.activeElement instanceof HTMLElement && !target.closest("button, input")) {
       document.activeElement.blur();
     }
-    startDrag(e.nativeEvent, editor, scroller.current!);
+    startDrag(e.nativeEvent, pressedOn(e), editor, scroller.current!);
   };
   // A press never takes focus, so keys go on working on the whole timeline and not on one clip.
   const onMouseDown = (e: React.MouseEvent) => {
@@ -97,22 +121,34 @@ export function Timeline() {
     if (!onScrollbar && !(e.target as HTMLElement).closest("button, input")) e.preventDefault();
   };
   const onContextMenu = (e: React.MouseEvent) => {
+    menuOpens();
     const id = (e.target as HTMLElement).closest<HTMLElement>("[data-clip]")?.dataset.clip;
-    if (!id) editor.getState().select([]);
-    else if (!selected.has(id)) editor.getState().select([id]);
+    if (id) {
+      if (!selected.has(id)) editor.getState().select([id]);
+      return;
+    }
+    // Like a click on an empty place, so that "Paste" and "Add marker" go where the menu was opened.
+    editor.getState().select([]);
+    const element = scroller.current!;
+    const y = e.clientY - element.getBoundingClientRect().top - TOP_PX + element.scrollTop;
+    clickedTrack.current = rowAt(rowTops(doc), y)?.track.id;
+    if ((e.target as HTMLElement).dataset.part !== "lane") return;
+    playback.getState().seek(snapToFrame(Math.max(0, timeAt(element, e.clientX)), doc.canvas));
   };
 
   return (
     <div className="relative flex h-full min-h-0 flex-col bg-bg-1">
-      {keys.map(([combo, label, run]) => (
-        <Shortcut key={combo} combo={combo} label={label} run={run} />
-      ))}
       <Toolbar />
-      <ContextMenu items={() => clipMenu(editor)}>
+      <ContextMenu
+        items={() => clipMenu(editor, clickedTrack.current)}
+        onOpenChange={(open) => !open && menuCloses()}
+      >
         {/* biome-ignore lint/a11y/noStaticElementInteractions: everything done here with a pointer also has a key or a menu entry */}
         <div
           ref={scroller}
-          className="relative min-h-0 flex-1 overflow-auto bg-bg-0 [scrollbar-color:var(--bg-3)_transparent] [scrollbar-width:thin]"
+          className="relative min-h-0 flex-1 touch-pan-x touch-pan-y overflow-auto bg-bg-0 [scrollbar-color:var(--bg-3)_transparent] [scrollbar-width:thin]"
+          // A clip that takes the focus must not end up under the names or the ruler.
+          style={{ scrollPadding: `${TOP_PX}px 0 0 ${HEADER_PX}px` }}
           onPointerDown={onPointerDown}
           onMouseDown={onMouseDown}
           onContextMenu={onContextMenu}
@@ -123,13 +159,22 @@ export function Timeline() {
           {...drop}
         >
           <div className="relative min-h-full" style={{ width: width + HEADER_PX }}>
+            {/* Behind the tracks, so that a press between or below them is one on an empty place. */}
+            <div
+              data-part="lane"
+              className="absolute inset-y-0 right-0"
+              style={{ left: HEADER_PX }}
+            />
             <div className="sticky top-0 z-30 flex bg-bg-1" style={{ height: RULER_PX }}>
-              <div className="sticky left-0 z-10 bg-bg-1" style={{ width: HEADER_PX }} />
+              <div className="sticky left-0 z-10 bg-bg-1" style={{ width: HEADER_PX }}>
+                <AddTrack />
+              </div>
               <div
                 className="sticky overflow-hidden"
                 style={{ left: HEADER_PX, width: viewWidth, height: RULER_PX }}
               >
                 <Ruler />
+                <LoopRange />
               </div>
               {/* Starts a little to the left, so the playhead is whole at the very beginning. */}
               <div
@@ -148,7 +193,7 @@ export function Timeline() {
               style={{ top: RULER_PX, height: MARKERS_PX + ROW_GAP_PX }}
             >
               <div
-                className="sticky left-0 z-20 bg-bg-1 pl-3 text-sm text-text-2 leading-5"
+                className="sticky left-0 z-20 bg-bg-1 pl-3 text-sm text-text-2 leading-6"
                 style={{ width: HEADER_PX }}
               >
                 Markers
@@ -163,11 +208,13 @@ export function Timeline() {
               ref={grid}
               role="grid"
               aria-label="Tracks"
+              aria-description="Arrow keys go from clip to clip. Space selects, G moves, T trims, Shift+F10 opens the menu."
               aria-multiselectable
               tabIndex={0}
-              className={`focus-visible:outline-none ${carrying ? "making-room" : ""}`}
+              className={`-outline-offset-2 ${carrying ? "making-room" : ""}`}
               onFocus={(e) => {
-                if (e.target !== e.currentTarget) return;
+                if (e.target !== e.currentTarget)
+                  return view.setState({ focused: clipAt(e.target) });
                 const first = selection[0] ?? rows.find((t) => t.clips.length)?.clips[0]?.id;
                 if (first) focusClip(first);
               }}
@@ -175,17 +222,28 @@ export function Timeline() {
                 gridKey(e.nativeEvent, editor, focusClip, announce);
                 if (e.key === "Tab" && e.shiftKey && !e.defaultPrevented) skipOnce(e.currentTarget);
               }}
-              onBlur={endKeyMode}
+              onBlur={(e) => {
+                endKeyMode();
+                // Its menu gives the focus back, so the clip has to stay drawn.
+                if (e.relatedTarget?.closest("[role=menu]")) return;
+                // When the whole window loses focus, the clip is still the active element.
+                view.setState({ focused: clipAt(e.relatedTarget ?? document.activeElement) });
+              }}
             >
               {rows.map((track) => (
                 // biome-ignore lint/a11y/useSemanticElements: see the grid
                 <div
                   key={track.id}
                   role="row"
+                  data-track={track.id}
                   tabIndex={-1}
                   aria-label={track.name}
                   className="flex"
-                  style={{ height: rowHeight(track), marginBottom: ROW_GAP_PX }}
+                  style={{
+                    height: rowHeight(track),
+                    marginBottom: ROW_GAP_PX,
+                    scrollMarginTop: TOP_PX,
+                  }}
                 >
                   {/* biome-ignore lint/a11y/useSemanticElements: see the grid */}
                   <div
@@ -210,20 +268,21 @@ export function Timeline() {
                       toMs={toMs}
                       selected={selected}
                     />
+                    {!hasClips && !expecting && track.role === "main" && (
+                      <p
+                        className="pointer-events-none sticky grid h-full place-items-center text-text-2"
+                        style={{ left: HEADER_PX, width: viewWidth }}
+                      >
+                        Drag media here, then ask for changes in the chat.
+                      </p>
+                    )}
                   </div>
                 </div>
               ))}
             </div>
             <Overlays fps={fps} />
+            <ArrivingFiles doc={doc} />
           </div>
-          {!hasClips && (
-            <p
-              className="pointer-events-none sticky left-0 z-10 -mt-24 w-full text-center text-text-2"
-              style={{ width: viewWidth + HEADER_PX }}
-            >
-              Drag media here, or ask for a first cut in the chat.
-            </p>
-          )}
         </div>
       </ContextMenu>
       <MoreBelow scroller={scroller} />
@@ -235,9 +294,17 @@ export function Timeline() {
   );
 }
 
-function Shortcut({ combo, label, run }: { combo: string; label: string; run(): void }) {
-  useShortcut(combo, label, () => view.getState().dragging || run(), { group: "Timeline" });
-  return null;
+const clipAt = (target: EventTarget | null) =>
+  (target instanceof HTMLElement && target.dataset.clip) || null;
+
+/** Handles are left out during a zoom, so a press then ends it and looks again at what is there. */
+function pressedOn(e: React.PointerEvent): Element {
+  const target = e.target as Element;
+  if (!view.getState().zooming) return target;
+  flushSync(endZoom);
+  const there = document.elementsFromPoint(e.clientX, e.clientY);
+  // The button on a cut missed this press, but the edges under it need not.
+  return there.find((element) => !element.closest("[data-cut]")) ?? target;
 }
 
 /** The grid passes focus on to a clip. Going backwards from there it must not get in the way. */
@@ -249,7 +316,10 @@ function skipOnce(grid: HTMLElement) {
   grid.addEventListener("focusout", restore, { once: true });
 }
 
+/** Below this the button that says how many there are would cover the ruler or the toolbar. */
+const LEAST_ROOM_PX = TOP_PX + 32;
 const countBelow = (element: HTMLElement, doc: ProjectDoc) => {
+  if (element.clientHeight < LEAST_ROOM_PX) return 0;
   const end = element.scrollTop + element.clientHeight - TOP_PX;
   return rowTops(doc).filter((row) => (row.top + row.bottom) / 2 > end).length;
 };
@@ -260,7 +330,7 @@ function MoreBelow({ scroller }: { scroller: React.RefObject<HTMLDivElement | nu
   return (
     <button
       type="button"
-      className="-translate-x-1/2 absolute bottom-2 left-1/2 z-40 flex h-6 items-center gap-1 rounded-control bg-bg-3 px-2 text-sm text-text-1 shadow-black/40 shadow-lg"
+      className="-translate-x-1/2 absolute bottom-2 left-1/2 z-40 flex h-6 items-center gap-1 rounded-control bg-bg-3 px-2 text-sm text-text-1 shadow-lg"
       onClick={() => scroller.current?.scrollTo({ top: scroller.current.scrollHeight })}
     >
       {count} more {count === 1 ? "track" : "tracks"}
@@ -298,6 +368,15 @@ function useZoomAndScroll(scroller: React.RefObject<HTMLDivElement | null>) {
     const element = scroller.current!;
     let factor = 1;
     let frame = 0;
+    const zoomBy = (by: number, clientX: number) => {
+      factor *= by;
+      const at = clientX - element.getBoundingClientRect().left - HEADER_PX;
+      frame ||= requestAnimationFrame(() => {
+        frame = 0;
+        zoomTo(editor.getState().doc, view.getState().pxPerMs * factor, Math.max(0, at));
+        factor = 1;
+      });
+    };
     const onWheel = (e: WheelEvent) => {
       if (!e.ctrlKey && !e.metaKey) {
         view.setState({ following: false });
@@ -307,18 +386,27 @@ function useZoomAndScroll(scroller: React.RefObject<HTMLDivElement | null>) {
       }
       e.preventDefault();
       const lines = e.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : 1;
-      factor *= Math.exp(Math.max(-100, Math.min(100, -e.deltaY * lines)) * 0.004);
-      const at = e.clientX - element.getBoundingClientRect().left - HEADER_PX;
-      frame ||= requestAnimationFrame(() => {
-        frame = 0;
-        zoomTo(editor.getState().doc, view.getState().pxPerMs * factor, Math.max(0, at));
-        factor = 1;
-      });
+      zoomBy(Math.exp(Math.max(-100, Math.min(100, -e.deltaY * lines)) * 0.004), e.clientX);
+    };
+    let apart = 0;
+    const onFingers = (e: TouchEvent) => {
+      const [a, b] = e.touches;
+      if (!a || !b) return;
+      if (e.cancelable) e.preventDefault();
+      // Less than this and the two fingers are as good as one, so the zoom would jump.
+      const now = Math.max(20, Math.abs(a.clientX - b.clientX));
+      if (e.type === "touchstart") cancelDrag();
+      else zoomBy(now / apart, (a.clientX + b.clientX) / 2);
+      apart = now;
     };
     element.addEventListener("wheel", onWheel, { passive: false });
+    element.addEventListener("touchstart", onFingers, { passive: false });
+    element.addEventListener("touchmove", onFingers, { passive: false });
     return () => {
       cancelAnimationFrame(frame);
       element.removeEventListener("wheel", onWheel);
+      element.removeEventListener("touchstart", onFingers);
+      element.removeEventListener("touchmove", onFingers);
     };
   }, [editor, scroller]);
 }
@@ -347,6 +435,24 @@ function useFollow(scroller: React.RefObject<HTMLDivElement | null>) {
       moved();
     };
   }, [scroller]);
+}
+
+/** The part that plays again and again. */
+function LoopRange() {
+  const range = useOptions((s) => s.range);
+  const pxPerMs = useView((s) => s.pxPerMs);
+  const scrollLeft = useView((s) => s.scrollLeft);
+  if (!range) return null;
+  return (
+    <div
+      data-testid="loop-range"
+      className="pointer-events-none absolute bottom-0 h-1 bg-mark"
+      style={{
+        left: range.startMs * pxPerMs - scrollLeft,
+        width: (range.endMs - range.startMs) * pxPerMs,
+      }}
+    />
+  );
 }
 
 /** Half the width of the playhead's handle. */
@@ -418,12 +524,53 @@ function Overlays({ fps }: { fps: number }) {
   );
 }
 
+/** Files on their way, where they were dropped. */
+function ArrivingFiles({ doc }: { doc: ProjectDoc }) {
+  const arriving = useView((s) => s.arriving);
+  const pxPerMs = useView((s) => s.pxPerMs);
+  const uploads = useUploads((s) => s.uploads);
+  if (!arriving.length) return null;
+  const rows = rowTops(doc);
+  return arriving.map(({ assetId, name, trackId, ms }, i) => {
+    const row = rows.find((r) => r.track.id === trackId) ?? rows.at(-1);
+    if (!row) return null;
+    const before = arriving.slice(0, i).filter((a) => a.trackId === trackId && a.ms === ms).length;
+    const upload = uploads[assetId];
+    const share = upload ? Math.floor((100 * upload.sentBytes) / upload.totalBytes) : 100;
+    const status = !upload
+      ? "Preparing"
+      : upload.state === "failed"
+        ? "Stopped. See the library."
+        : upload.state === "offline"
+          ? `Offline, at ${share}%`
+          : `Uploading, ${share}%`;
+    return (
+      <div
+        key={assetId}
+        data-testid="arriving"
+        title={name}
+        className="pointer-events-none absolute z-10 flex flex-col justify-center overflow-hidden rounded-clip border border-mark border-dashed bg-bg-2/90 px-2 text-xs leading-tight"
+        style={{
+          left: HEADER_PX + ms * pxPerMs + before * (ARRIVING_PX + 2),
+          top: TOP_PX + row.top,
+          width: ARRIVING_PX,
+          height: row.bottom - row.top,
+        }}
+      >
+        <span className="truncate">{name}</span>
+        <span className="truncate text-text-2">{status}</span>
+      </div>
+    );
+  });
+}
+const ARRIVING_PX = 150;
+
 function Hint() {
   const hint = useView((s) => s.hint);
   if (!hint) return null;
   return (
     <div
-      className={`pointer-events-none fixed z-50 whitespace-pre rounded-control px-2 py-1 text-sm shadow-black/40 shadow-lg ${hint.warn ? "bg-danger text-on-mark" : "bg-bg-3 text-text-1"}`}
+      className={`pointer-events-none fixed z-50 whitespace-pre rounded-control px-2 py-1 text-sm shadow-lg ${hint.warn ? "bg-danger text-on-mark" : "bg-bg-3 text-text-1"}`}
       style={{ left: hint.x + 14, top: hint.y - 34 }}
     >
       {hint.text}

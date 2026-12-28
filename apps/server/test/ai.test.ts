@@ -39,6 +39,33 @@ test("this server's keys stop at their limit, but users' own keys do not", async
   await paid("user");
 });
 
+test("a cost that makes no sense counts as what was set aside", async () => {
+  const { spending } = server.services;
+  const context = { ownerId, purpose: "test", runId: "run_odd", runLimitUsd: 5 };
+  const reserve = (maxUsd = 1) => spending.reserve(context, { ...call, maxUsd, paidBy: "user" });
+  for (const cost of [Number.NaN, -30, Number.POSITIVE_INFINITY, undefined])
+    await (await reserve()).settle(cost, {});
+  expect(await spending.runTotal("run_odd")).toBe(4);
+  await expect(reserve(100_000)).rejects.toMatchObject({ code: "run_limit" });
+  await (await reserve()).settle(0, {});
+  expect(await spending.runTotal("run_odd")).toBe(4);
+});
+
+test("nothing fits a limit when the sum so far is not a number", async () => {
+  const { spending, database } = server.services;
+  const context = { ownerId, purpose: "test", runId: "run_nan", runLimitUsd: 5 };
+  const own = { ...call, provider: "sarvam", maxUsd: 0.01 };
+  const { id } = await spending.reserve(context, { ...own, paidBy: "platform" });
+  const costUsd = Number.NaN;
+  await database.db.update(usage).set({ costUsd }).where(eq(usage.id, id));
+  const run = spending.reserve(context, { ...own, paidBy: "user" });
+  await expect(run).rejects.toMatchObject({ code: "run_limit" });
+  const platform = spending.reserve({ ownerId, purpose: "test" }, { ...own, paidBy: "platform" });
+  await expect(platform).rejects.toMatchObject({ code: "platform_limit" });
+  expect((await spending.allowance("sarvam")).usedShare).toBe(1);
+  await database.db.delete(usage).where(eq(usage.id, id));
+});
+
 test("knows which failed calls may still be charged", () => {
   const refused = (statusCode?: number, cause?: unknown) =>
     new APICallError({ message: "no", url: "", requestBodyValues: {}, statusCode, cause });
@@ -291,4 +318,12 @@ test.runIf(process.env.LIVE_AI)("records what a real answer cost", async () => {
   expect(row.units.output).toBeGreaterThan(0);
   expect(row.costUsd).toBeGreaterThan(0);
   expect(row.costUsd).toBeLessThan(0.001);
+});
+
+test("a letter of another script counts as a whole token", () => {
+  const tokens = (text: string) =>
+    estimateTokens({ prompt: [{ role: "system", content: text }], tools: [] });
+  const added = (letter: string) => tokens(letter.repeat(3000)) - tokens("");
+  expect(added("a")).toBe(1000);
+  expect(added("क")).toBe(3000);
 });

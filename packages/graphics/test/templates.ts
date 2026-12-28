@@ -13,6 +13,7 @@ import {
   textsIn,
 } from "../src/index.ts";
 import { anyContent } from "./content.ts";
+import { strangers, watchShapes } from "./shapes-drawn.ts";
 
 registerFonts();
 
@@ -116,6 +117,33 @@ export function checkTemplates(part: number, parts: number) {
       drawGraphic(ctx, structuredClone(spec), options);
       expect(first.equals(Buffer.from(canvas.data()))).toBe(true);
     });
+
+    test("the picture never jumps from one frame to the next", () => {
+      for (const sample of SAMPLES[id]!)
+        for (const variant of sample.variant ? [sample.variant] : variants)
+          for (const [width, height] of SHAPES.slice(0, 2)) {
+            const spec = { template: id, variant, theme: "signal", seed: 1, ...sample };
+            const { ctx } = context(width, height);
+            const options = { durationMs: 7000, width, height, image: picture };
+            const frames = Array.from({ length: 200 }, (_, i) => {
+              const { watched, drawn } = watchShapes(ctx);
+              drawGraphic(watched, spec, { ...options, localMs: i * 33 });
+              return drawn;
+            });
+            const moved = frames.map((now, i) =>
+              i ? strangers(frames[i - 1]!, now, width * 0.04) : 1,
+            );
+            for (let i = 1; i < frames.length - 1; i++) {
+              const count = frames[i]!.length;
+              if (count < 12) continue;
+              // Things may come in fast, but then the frames around it move too.
+              const alone = moved[i]! - Math.max(moved[i - 1]!, moved[i + 1]!);
+              // Where little is drawn, one new item is already a large part.
+              const where = `${variant} ${width}x${height} at ${i * 33}`;
+              expect(alone, where).toBeLessThan(count < 60 ? 0.6 : 0.3);
+            }
+          }
+    }, 60_000);
 
     test("the first item is there within a second, however late its word is", () => {
       const items = TEMPLATES[id]!.items;

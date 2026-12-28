@@ -1,0 +1,45 @@
+# Connect your own program
+
+Claude Code or Codex can edit your videos for you. You see every change at once in the browser. Picassio
+charges nothing for these edits; your program has its own costs.
+
+## 1. Connect
+
+Open **Settings**, then **Claude Code and Codex**, and choose **Connect** beside your program. You get a
+line to paste in a terminal. It holds a new key that can read and edit, and cannot spend money. The key
+is shown only now.
+
+**Codex:** put the `export` line in your shell's startup file too. Codex reads the key each time it
+starts.
+
+## 2. Try it
+
+Ask: "List my Picassio projects."
+
+To let a program work in one project only, make the key yourself under **Settings**, **API keys**, and
+put it in place of the key in the line.
+
+## 3. What it may do
+
+With `read`, it may list projects and read a project and its transcript. **Edit** also lets it make
+projects, cut, clean up speech, add media, library sounds, text, captions, and transitions, change
+clips, sound, markers, and project settings, and undo. It cannot upload a file from your computer,
+export, share, delete a project, or make media with AI.
+
+## 4. Undo what it did
+
+- Ask the program to undo. It takes back its own edits only.
+- Or in the editor, open **History**. **Changes** lists them. **Versions** has one named such as
+  **Before edits by Claude Code**: choose **Restore**. This also takes back what you changed after it.
+
+## 5. Take the key back
+
+In **Settings**, **API keys**, choose **Revoke** beside the key. It has the program's name. The program
+is refused from then on.
+
+## Your own program in the chat
+
+On your own computer only, the chat can also answer with Claude Code or Codex, using your own
+subscription. It is off unless you set `LOCAL_AGENTS=true` in `.env.local` and then start again; check first that your provider's
+terms allow it. It does not work with `NODE_ENV=production` (so not with Docker), or when `APP_URL` is
+not on localhost.

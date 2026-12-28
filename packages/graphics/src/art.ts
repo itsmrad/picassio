@@ -1,3 +1,4 @@
+import { onLayer, stamp } from "@picassio/render/layers";
 import { alpha, isDark, mix } from "./color.ts";
 import { clamp01, EASE, lerp, noise } from "./ease.ts";
 import {
@@ -11,6 +12,7 @@ import {
   trace,
 } from "./shapes.ts";
 import type { Box, Picture, Stage } from "./stage.ts";
+import { guessesWidths } from "./text.ts";
 
 /**
  * The ground of a clip. Give `free`, the part of the frame without text, and the theme fills it with
@@ -46,6 +48,20 @@ export function leave(s: Stage) {
   s.ctx.translate(0, -26 * s.u * (1 - s.staying) ** 2);
 }
 
+/**
+ * Draws a scene of things that overlap, after `backdrop`. While the clip leaves, the scene fades as one
+ * picture, so that nobody is seen through somebody else.
+ */
+export function asOne(s: Stage, draw: (s: Stage) => void) {
+  // Lint draws on a canvas without pixels.
+  if (s.staying === 1 || guessesWidths(s.ctx)) return draw(s);
+  onLayer(
+    s.ctx,
+    (layer) => draw(s.onto(layer as CanvasRenderingContext2D)),
+    (picture) => stamp(s.ctx, picture, s.ctx.globalAlpha),
+  );
+}
+
 /** Covers footage with nearly solid ground. Words stay readable on pure black and pure white. */
 export function veil(s: Stage) {
   const shown = 0.88 * s.grow(0, 350) * EASE.soft(s.staying);
@@ -70,7 +86,7 @@ function edge(s: Stage): Box {
     s.shape === "tall"
       ? { x: s.w * 0.45, y: s.h * 0.82, w: s.w * 0.65, h: s.h * 0.24 }
       : { x: s.w - size * 0.45, y: s.h - size * 0.5, w: size, h: size };
-  return s.along(area);
+  return s.along(area, { x: 0, w: s.w });
 }
 
 /** Goes over everything, so ink and paper feel like one thing. */
@@ -483,8 +499,9 @@ const hills: Art = (s, area, quiet) => {
     cloud(s, c.x - r * 1.3 + drift * 7 * u, c.y + r * 0.35, r * 0.5, colors.surface);
   }
   const lift = (i: number) => (1 - s.arrive(i * 90, 700)) * 0.12 * h;
-  const base = quiet ? 0.985 : s.shape === "tall" ? 0.86 : 0.9;
-  const size = quiet ? 0.045 : 0.13;
+  // Tall frames have a lot of room under their words.
+  const base = quiet ? s.pick(0.985, 0.92, 0.985) : s.pick(0.9, 0.86, 0.9);
+  const size = quiet ? s.pick(0.045, 0.085, 0.045) : 0.13;
   hill(
     s,
     h * (base - (quiet ? 0.03 : 0.09)) + lift(0),

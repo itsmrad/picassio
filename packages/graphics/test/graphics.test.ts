@@ -1,17 +1,20 @@
 import { describe, expect, test } from "vitest";
 import { SAMPLES } from "../scripts/samples.ts";
+import { contrast } from "../src/color.ts";
 import {
   describeTemplates,
   drawGraphic,
   type GraphicSpec,
   lintGraphic,
   parseGraphic,
+  readGraphic,
   TEMPLATES,
   THEMES,
   Theme,
   textsIn,
   timeToNarration,
 } from "../src/index.ts";
+import { judge } from "../src/lint.ts";
 import { context, SHAPES } from "./templates.ts";
 
 const themes = Object.keys(THEMES);
@@ -48,7 +51,7 @@ describe("parseGraphic", () => {
     ],
     [{ ...good, content: { title: "*".repeat(100_000) } }, /this has 100000/],
     [{ ...good, content: { title: "***" } }, /content.title: write at least one letter/],
-    [{ ...good, content: { title: "東京" } }, /content.title: write at least one letter/],
+    [{ ...good, content: { title: "㐀㐁" } }, /content.title: write at least one letter/],
     [
       { ...good, template: "number", content: { value: 1e308, label: "a lot" } },
       /content.value: use a smaller number/,
@@ -59,6 +62,51 @@ describe("parseGraphic", () => {
     const parsed = parseGraphic(value);
     expect(parsed.ok ? "" : parsed.problems.join("\n")).toMatch(message);
   });
+});
+
+/** What a graphic writes: each text with its font and colour. */
+function written(spec: unknown) {
+  const parsed = parseGraphic(spec);
+  if (!parsed.ok) throw new Error(parsed.problems.join("\n"));
+  const { ctx } = context(480, 270);
+  const seen: { text: string; font: string; color: string }[] = [];
+  const fillText = ctx.fillText.bind(ctx);
+  ctx.fillText = (text, x, y) => {
+    seen.push({ text, font: ctx.font, color: String(ctx.fillStyle) });
+    fillText(text, x, y);
+  };
+  drawGraphic(ctx, parsed.spec, { width: 480, height: 270, localMs: 5500, durationMs: 6000 });
+  return seen;
+}
+
+test("code in a Japanese graphic has Japanese letters", () => {
+  const seen = written({
+    template: "code",
+    theme: "bench",
+    content: { title: "ファイルを直す", lines: ["// 直海角骨令"] },
+  });
+  expect(seen.map((s) => s.text).join("")).toContain("直海角骨令");
+  for (const { font } of seen) expect(font).not.toContain("Noto Sans SC");
+});
+
+test.each([
+  ["我们今天*一起学会*剪辑视频", "一起学会"],
+  ["*東京*、*大阪*で会う", "東京大阪"],
+  ["Learn *this today* please", "thistoday"],
+  ["今天 *Hello 世界* 你好", "Hello世界"],
+  ["数量是5*3倍", ""],
+])("stresses the starred words of %s", (title, strong) => {
+  const theme = Object.entries(THEMES).find(([, t]) => t.emphasis === "color")![0];
+  const plain = written({
+    template: "title",
+    theme,
+    content: { title: title.replaceAll("*", "") },
+  });
+  const seen = written({ template: "title", theme, content: { title } });
+  const same = (list: typeof seen) => list.map((s) => s.text).join("");
+  expect(same(seen)).toBe(same(plain));
+  const colors = new Set(plain.map((s) => s.color));
+  expect(same(seen.filter((s) => !colors.has(s.color)))).toBe(strong);
 });
 
 test("problems stay short however long the input is", () => {
@@ -123,6 +171,32 @@ describe("lintGraphic", () => {
     expect(lintGraphic(parsed.spec, { width: 1080, height: 1920 }).join()).toMatch(
       /"US\$ .+ a household": too long to read/,
     );
+  });
+
+  test("notices code that is too small to read", () => {
+    const lines = (length: number) => ({ lines: ["x".repeat(length), "", "y"] });
+    const judged = (length: number) =>
+      lintGraphic(spec({ template: "code", content: lines(length) }), {
+        width: 1080,
+        height: 1920,
+      });
+    expect(judged(64).join()).toMatch(/lines.0: too long to read at this size/);
+    expect(judged(30)).toEqual([]);
+  });
+
+  test("asks for fewer items where a text is too short to cut", () => {
+    const box = { x: 100, y: 100, w: 80, h: 30 };
+    const look = { role: "label", color: "#000000", on: "#ffffff", opacity: 1 } as const;
+    const small = { text: "$100", size: 20, minSize: 26, broken: false, prop: false };
+    const frame = { width: 1080, height: 1080, durationMs: 6000 };
+    const safe = { x: 0, y: 0, w: 1080, h: 1080 };
+    const said = judge(
+      [{ atMs: 3000, records: [{ ...small, ...look, box, ink: box }] }],
+      {},
+      { ...frame, safe },
+    ).join();
+    expect(said).toContain("too small to read. Use fewer items");
+    expect(said).not.toContain("characters");
   });
 
   test("names the field that is too long", () => {
@@ -234,6 +308,267 @@ test("both sides of a comparison keep their words on their own side", () => {
   }
 });
 
+describe("a comparison that says nothing", () => {
+  const judged = (rows: { label: string; left: string; right: string }[]) => {
+    const content = { left: { name: "Small ball" }, right: { name: "Giant ball" }, rows };
+    const parsed = parseGraphic({ template: "compare", theme: "storybook", content });
+    // Clips that people already have must still draw.
+    if (!parsed.ok) throw new Error(parsed.problems.join());
+    return lintGraphic(parsed.spec, { width: 1920, height: 1080 }).join("\n");
+  };
+
+  test("is noticed when an answer repeats its name", () => {
+    const size = { label: "Ball size", left: "Small", right: "Giant" };
+    const weight = { label: "Weight", left: "2 kg", right: "900 kg" };
+    expect(judged([size, weight])).toMatch(
+      /rows.0.left: "Small" only repeats the name "Small ball"/,
+    );
+    expect(judged([weight])).toBe("");
+  });
+
+  test("is noticed when its one row has no figure", () => {
+    expect(judged([{ label: "Speed", left: "Slow", right: "Fast" }])).toMatch(/one row without/);
+  });
+});
+
+describe("names beside and above their bars", () => {
+  const barsOf = (title: string, labels: string[]) => ({
+    title,
+    bars: labels.map((label, i) => ({ label, value: 130 - i * 45 })),
+  });
+  const tableOf = (left: string, right: string, labels: string[]) => ({
+    left: { name: left },
+    right: { name: right },
+    rows: labels.map((label) => ({ label, left: "14", right: "182" })),
+  });
+  const years = ["2019", "2022", "iPhone"];
+  const cities = ["القاهرة", "دبي", "الرياض"];
+
+  test.each([
+    ["bars", "rows", barsOf("المبيعات في ثلاث سنوات", years), years, "right"],
+    ["bars", "rows", barsOf("Three cities grow very fast", cities), cities, "left"],
+    ["compare", "table", tableOf("القطار السريع", "الطائرة", years), years, "right"],
+    ["compare", "table", tableOf("The night train", "A short flight", cities), cities, "left"],
+  ])(
+    "%s/%s: they start where the frame does, in any script %#",
+    (id, variant, content, names, side) => {
+      for (const [width, height] of SHAPES) {
+        const spec: GraphicSpec = { template: id, variant, theme: "signal", content };
+        const at = { localMs: 5900, durationMs: 6000, width, height };
+        const texts = textsIn(context(width, height).ctx, spec, at);
+        const margin = width * (width > height ? 0.055 : width < height ? 0.085 : 0.07);
+        for (const name of names) {
+          const { ink } = texts.find((r) => r.text === name)!;
+          const gap = side === "left" ? ink.x - margin : width - margin - ink.x - ink.w;
+          expect(Math.abs(gap), `${name} in ${width}x${height}`).toBeLessThan(width * 0.03);
+        }
+      }
+    },
+  );
+});
+
+test("figures inside bars that step back can be read in every look", () => {
+  const values = [70, 95, 132, 50, 120, 110];
+  const bars = values.map((value) => ({ label: `No ${value}`, value, highlight: value === 132 }));
+  for (const theme of themes)
+    for (const ground of ["base", "alt", "accent", "none"] as const)
+      for (const variant of ["columns", "rows"]) {
+        const spec = { template: "bars", variant, theme, ground, content: { title: "Six", bars } };
+        const at = { localMs: 5900, durationMs: 6000, width: 480, height: 270, captions: true };
+        for (const { text, color, on } of textsIn(context(480, 270).ctx, spec, at))
+          expect(contrast(color, on), `${theme} ${ground} ${variant}: ${text}`).toBeGreaterThan(
+            4.49,
+          );
+      }
+});
+
+test("one long text gets small alone", () => {
+  const rows = [
+    { label: "Time", left: "11 hours", right: "6 hours" },
+    { label: "Carbon", left: "14 kg", right: "182 kg" },
+    { label: "Sleep", left: "A real bed with sheets", right: "None" },
+  ];
+  const content = { left: { name: "Train" }, right: { name: "Plane" }, rows };
+  const at = { localMs: 5900, durationMs: 6000, width: 480, height: 270 };
+  for (const variant of ["table", "clash"]) {
+    const spec = { template: "compare", variant, theme: "signal", content };
+    const texts = textsIn(context(480, 270).ctx, spec, at);
+    const sizeOf = (text: string) => texts.find((r) => r.text === text)!.size;
+    expect(sizeOf("11 hours")).toBeCloseTo(sizeOf("None"));
+    expect(sizeOf("11 hours")).toBeGreaterThan(sizeOf("A real bed with sheets") * 1.3);
+  }
+});
+
+test("two long texts get small alone too", () => {
+  const labels = ["Tea", "Beer", "Extraordinarily", "Rice", "Internationally", "Wine", "Milk"];
+  const bars = labels.map((label, i) => ({ label, value: 20 + i * 17 }));
+  const content = { title: "Water in food", bars };
+  const spec = { template: "bars", variant: "columns", theme: "signal", content };
+  const at = { localMs: 5900, durationMs: 6000, width: 270, height: 480 };
+  const texts = textsIn(context(270, 480).ctx, spec, at);
+  const sizeOf = (text: string) => texts.find((r) => r.text === text)!.size;
+  expect(sizeOf("Tea")).toBeGreaterThan(sizeOf("Extraordinarily") * 1.5);
+});
+
+test("an answer a little longer than the others stays on one line", () => {
+  const rows = [
+    { label: "Time", left: "eleven hours", right: "six hours" },
+    { label: "Carbon", left: "14 kg", right: "182 kg" },
+    { label: "Sleep", left: "A real bed", right: "None" },
+  ];
+  const content = { left: { name: "Train" }, right: { name: "Plane" }, rows };
+  for (const [width, height] of SHAPES)
+    for (const variant of ["table", "clash"]) {
+      const spec = { template: "compare", variant, theme: "riso", content };
+      const at = { localMs: 5900, durationMs: 6000, width, height };
+      const texts = textsIn(context(width, height).ctx, spec, at);
+      const heightOf = (text: string) => texts.find((r) => r.text === text)!.ink.h;
+      const where = `${variant} ${width}x${height}`;
+      expect(heightOf("eleven hours"), where).toBeLessThanOrEqual(heightOf("six hours"));
+    }
+});
+
+test("many large figures are shortened where they would be too small", () => {
+  const values = [810_000, 1_240_000, 655_300, 948_200, 1_105_000, 720_450, 380_900, 2_310_000];
+  const bars = values.map((value, i) => ({ label: `M${i}`, value }));
+  const content = { title: "Visitors a month", bars };
+  const figures = [
+    [1920, 1080, "810,000"],
+    [1080, 1920, "810K"],
+    [1080, 1080, "810K"],
+  ] as const;
+  for (const [width, height, figure] of figures) {
+    const spec = { template: "bars", variant: "columns", theme: "riso", content };
+    const at = { localMs: 5900, durationMs: 6000, width, height };
+    expect(textsIn(context(width, height).ctx, spec, at).map((r) => r.text)).toContain(figure);
+    expect(lintGraphic(spec, { width, height })).toEqual([]);
+  }
+});
+
+test.each([
+  // Shortened, they would lose their decimals: 12.3 %.
+  [[12.34, 9.5, 3.25, 7.75, 11.2, 8.6, 6.05, 10.4], " percent", "12.34 percent"],
+  // Shortened, they would still be too small: 98.8K kg.
+  [[98_765, 91_234, 84_321, 77_654, 65_432, 54_321, 43_210, 32_109], " kg/year", "98,765 kg/year"],
+])("figures stay whole where shortening does not help: %j", (values, suffix, figure) => {
+  const bars = values.map((value, i) => ({ label: `M${i}`, value }));
+  const content = { title: "Eight figures", bars, suffix };
+  for (const [width, height] of SHAPES) {
+    const spec = { template: "bars", variant: "columns", theme: "riso", content };
+    const at = { localMs: 5900, durationMs: 6000, width, height };
+    const texts = textsIn(context(width, height).ctx, spec, at).map((r) => r.text);
+    expect(texts, `${width}x${height}`).toContain(figure);
+  }
+});
+
+test("the dots under Arabic letters stay on their label", () => {
+  const size = 1080;
+  const frame = (label: string) => {
+    const row = (label: string) => ({ label, left: "14", right: "182" });
+    const rows = [label, "من", "من"].map(row);
+    const content = { left: { name: "القطار" }, right: { name: "الطائرة" }, rows };
+    const spec = { template: "compare", variant: "clash", theme: "nocturne", content };
+    const { canvas, ctx } = context(size, size);
+    drawGraphic(ctx, spec, { localMs: 5900, durationMs: 6000, width: size, height: size });
+    return new Uint32Array(new Uint8Array(canvas.data()).buffer);
+  };
+  const [dots, none] = [frame("في"), frame("من")];
+  const changed = dots.map((pixel, i) => (pixel === none[i] ? 0 : Math.floor(i / size)));
+  const lowest = Math.max(...new Set(changed));
+  // The label is one colour beside its word: follow it down from there to its edge.
+  const beside = (y: number) => dots[y * size + size / 2 - 100];
+  let edge = lowest - 20;
+  while (beside(edge + 1) === beside(lowest - 20)) edge++;
+  expect(lowest).toBeLessThan(edge);
+});
+
+test("a long figure stays inside its column", () => {
+  const bars = Array.from("ABCDEFGH", (label, i) => ({ label, value: 1_000_000 - i * 50_000 }));
+  const spec = {
+    template: "bars",
+    variant: "columns",
+    theme: "signal",
+    content: { title: "Eight", bars },
+  };
+  const at = { localMs: 5900, durationMs: 6000, width: 1920, height: 1080 };
+  const texts = textsIn(context(1920, 1080).ctx, spec, at);
+  // Eight columns with 18 px between them.
+  const column = (1920 * 0.89 - 18 * 7) / 8;
+  for (const { ink } of texts.filter((r) => r.text.includes(",")))
+    expect(ink.w).toBeLessThan(column);
+});
+
+describe("while an item waits for its word", () => {
+  const beats = [5000, 7000];
+  const size = [1920, 1080] as const;
+  const seen = (template: string, variant: string, content: object, localMs: number) =>
+    textsIn(
+      context(...size).ctx,
+      { template, variant, theme: "signal", content: { ...content }, beats },
+      { localMs, durationMs: 9000, width: size[0], height: size[1], captions: true },
+    );
+
+  const bars = {
+    title: "Two hills",
+    bars: [
+      { label: "Leo", value: 122 },
+      { label: "Maya", value: 262 },
+    ],
+  };
+  const compare = {
+    left: { name: "Year 1" },
+    right: { name: "Year 2" },
+    rows: [
+      { label: "Start", left: "$100", right: "$107" },
+      { label: "Growth", left: "$7", right: "$7.49" },
+    ],
+  };
+  test.each([
+    ["bars", "rows", bars, ["Leo", "Maya"], ["122", "262"]],
+    ["bars", "columns", bars, ["Leo", "Maya"], ["122", "262"]],
+    ["compare", "clash", compare, ["Start", "Growth"], ["$100", "$107", "$7", "$7.49"]],
+    ["compare", "table", compare, ["Start", "Growth"], ["$100", "$107", "$7", "$7.49"]],
+  ])(
+    "%s/%s shows its place, and its figure on the word",
+    (id, variant, content, names, figures) => {
+      const texts = (ms: number) => seen(id, variant, content, ms).map((r) => r.text);
+      expect(texts(1500)).toEqual(expect.arrayContaining(names));
+      for (const text of texts(4000)) expect(figures).not.toContain(text);
+      expect(texts(4000).filter((text) => /^\$?\d/.test(text))).toEqual([]);
+      expect(texts(8500)).toEqual(expect.arrayContaining(figures));
+      // Two items reach down to the captions.
+      const lowest = Math.max(...seen(id, variant, content, 8500).map(({ ink }) => ink.y + ink.h));
+      expect(lowest).toBeGreaterThan(size[1] * 0.62);
+    },
+  );
+
+  test("a number is not shown as zero, and an old value is", () => {
+    const content = { value: 9.4, label: "to cross the street" };
+    const texts = (more: object, localMs: number) =>
+      textsIn(
+        context(...size).ctx,
+        {
+          template: "number",
+          variant: "figure",
+          theme: "bench",
+          content: { ...content, ...more },
+          beats: [5000],
+        },
+        { localMs, durationMs: 9000, width: size[0], height: size[1] },
+      ).map((r) => r.text);
+    expect(texts({}, 2000)).toEqual(["to cross the street"]);
+    expect(texts({ from: 7 }, 2000)).toContain("7.0");
+    expect(texts({}, 6000)).toContain("9.4");
+  });
+});
+
+test("a cue is never counted as words that are missing", () => {
+  const content = { value: 9, label: "seconds", context: "to cross", source: "City", cue: "nine" };
+  const spec: GraphicSpec = { template: "number", theme: "bench", content, beats: [5000] };
+  const size = { width: 1920, height: 1080, durationMs: 9000 };
+  expect(lintGraphic(spec, size)).toEqual([]);
+});
+
 test("a long word gets smaller before it is cut, and lint tells when it is cut", () => {
   const item = (text: string): GraphicSpec => ({
     template: "process",
@@ -249,6 +584,26 @@ test("a long word gets smaller before it is cut, and lint tells when it is cut",
   expect(lintGraphic(item("Donaudampfschifffahrtsgesellschaftskapitan"), size).join()).toMatch(
     /content.steps.0.text: a long word is cut in two/,
   );
+});
+
+test("a source has no English word beside it in any language, and stands under its title", () => {
+  const { ctx } = context(480, 270);
+  const draw = (template: string, content: object) => {
+    const spec = { template, theme: "nocturne", seed: 1, content } as GraphicSpec;
+    return textsIn(ctx, spec, { localMs: 5000, durationMs: 6000, width: 480, height: 270 });
+  };
+  const bars = [27, 74, 109].map((value, i) => ({ label: ["شاي", "حليب", "قهوة"][i]!, value }));
+  for (const source of ["لكل فنجان", "WHO 2024"]) {
+    const texts = draw("bars", { title: "كم ماءً يحتاج الفنجان", bars, source });
+    const [title, line] = [texts[0]!, texts.find((r) => r.role === "caption")!];
+    expect(line.text).toBe(source);
+    const right = (r: typeof title) => r.ink.x + r.ink.w;
+    expect(Math.abs(right(line) - right(title))).toBeLessThan(8);
+  }
+  const number = { value: 7, label: "कप पानी", source: "प्रति कप पानी" };
+  expect(draw("number", number).some((r) => r.text === number.source)).toBe(true);
+  const german = { value: 7, label: "Tassen am Tag", source: "Statistisches Bundesamt" };
+  expect(draw("number", german).some((r) => r.text === german.source)).toBe(true);
 });
 
 test("Arabic runs from right to left", () => {
@@ -321,4 +676,56 @@ test("the catalogue names every template and theme, and stays short", () => {
   const catalogue = describeTemplates();
   for (const name of [...Object.keys(TEMPLATES), ...themes]) expect(catalogue).toContain(name);
   expect(catalogue.length / Object.keys(TEMPLATES).length).toBeLessThan(900);
+});
+
+describe("a saved graphic with texts longer than its template allows now", () => {
+  const size = { width: 1920, height: 1080, durationMs: 9000, localMs: 8000 };
+  const { ctx } = context(size.width, size.height);
+
+  test("is drawn with the whole text", () => {
+    const label = "Everything that was put in, *year after year*, and never taken out";
+    const bars = [
+      { label, value: 107 },
+      { label: "Put in", value: 100 },
+    ];
+    const saved = { template: "bars", theme: "storybook", content: { title: "One year", bars } };
+    // New content still has to keep to the limit.
+    expect(parseGraphic(saved).ok).toBe(false);
+    const spec = readGraphic(saved)!;
+    expect(spec.content).toMatchObject({ bars });
+    expect(saved.content.bars).toBe(bars);
+    const seen = textsIn(ctx, spec, size).map((t) => t.text);
+    expect(seen.join(" ")).toContain("Everything");
+  });
+
+  test("is drawn by every template", () => {
+    const longer = (value: unknown, key = ""): unknown => {
+      if (typeof value === "string")
+        return /^(cue|image|prefix|suffix)$/.test(key) ? value : `${value} and ${value}`;
+      if (Array.isArray(value)) return value.map((item) => longer(item, key));
+      if (value && typeof value === "object")
+        return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, longer(v, k)]));
+      return value;
+    };
+    let helped = 0;
+    for (const { id, example } of Object.values(TEMPLATES))
+      for (const [name, value] of Object.entries(example as Record<string, unknown>)) {
+        const content = { ...(example as object), [name]: longer(value, name) };
+        const saved = { template: id, theme: "signal", content };
+        const spec = !parseGraphic(saved).ok && readGraphic(saved);
+        if (!spec) continue;
+        helped++;
+        expect(() => drawGraphic(ctx, spec, size), `${id}.${name}`).not.toThrow();
+      }
+    expect(helped).toBeGreaterThan(20);
+  });
+
+  test("is still not drawn when something else is wrong", () => {
+    const content = {
+      title: "A title that is much longer than sixty letters, so it is over the limit",
+    };
+    expect(readGraphic({ template: "bars", theme: "storybook", content })).toBeNull();
+    expect(readGraphic({ template: "gone", theme: "storybook", content })).toBeNull();
+    expect(readGraphic({ template: "bars", theme: "storybook" })).toBeNull();
+  });
 });

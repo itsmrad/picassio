@@ -1,9 +1,21 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import type { ZodType } from "zod";
-import { assets, jobs, projects, revisions, runs } from "../src/db/schema.ts";
+import {
+  assets,
+  chatMessages,
+  jobs,
+  projects,
+  revisions,
+  runs,
+  runTasks,
+  styleExamples,
+  styles,
+  styleUses,
+} from "../src/db/schema.ts";
 import { NOTES, Problem } from "../src/reference/notes.ts";
 import type { Operation, Spec } from "../src/reference/spec.ts";
+import { Plan } from "../src/studio/plan.ts";
 import { testServer } from "./helpers.ts";
 
 type Server = Awaited<ReturnType<typeof testServer>>;
@@ -68,6 +80,10 @@ test("real answers match what the reference says", async () => {
     baseRevision: 0,
     ops: [{ type: "project.update", masterGainDb: 3 }],
   });
+  await matches("POST /projects/import", "/projects/import", {
+    ...{ name: "Back", media: {} },
+    doc: (await ana("GET", `/api/projects/${id}`)).body.doc,
+  });
   await matches("GET /projects/:id/changes", `/projects/${id}/changes?after=0`);
   await matches("GET /projects/:id/history", `/projects/${id}/history`);
   await matches("POST /projects/:id/undo", `/projects/${id}/undo`, {});
@@ -97,6 +113,8 @@ test("real answers match what the reference says", async () => {
   await matches("GET /jobs/:id", `/jobs/${job.id}`);
   await matches("POST /jobs/:id/cancel", `/jobs/${job.id}/cancel`);
   await matches("POST /jobs/:id/retry", `/jobs/${job.id}/retry`);
+  await matches("GET /smart", `/smart?projectId=${id}`);
+  await matches("POST /smart/:name", "/smart/reframe", { projectId: id });
   await matches("POST /projects/:id/commits", `/projects/${id}/commits`, {
     label: "Say hello",
     ops: [
@@ -112,6 +130,36 @@ test("real answers match what the reference says", async () => {
     ...{ ownerId: ana.userId, projectId: id, input: { brief: "x" }, budgetUsd: 1, maxParallel: 1 },
     ...{ idempotencyKey: "secret", tasks: [{ key: "a", kind: "none", title: "A" }] },
   });
+  const request = { projectId: id, brief: "Why rivers bend", voice: "none" };
+  await matches("POST /runs/estimate", "/runs/estimate", request);
+  const video = await matches("POST /runs", "/runs", request);
+  const row = { db: server.services.database.db, mine: eq(runs.id, video.id) };
+  const scene = {
+    ...{ id: "s01", chapter: 0, narration: "Rivers bend.", headline: "Bends", show: "A river" },
+    ...{ templates: ["title"], mustShow: [], picture: "graphic", continues: false },
+  };
+  const bible = {
+    ...{ message: "Banks differ", audience: "Adults", tone: ["calm"], arc: "Cause, result" },
+    ...{ theme: "newsprint", pace: "steady", music: "calm" },
+    ...{ cast: [], facts: [], avoid: [], say: [] },
+  };
+  const chapters = [{ title: "Bends", goal: "Explain" }];
+  const plan = Plan.parse({ version: 1, title: "Rivers", bible, chapters, scenes: [scene] });
+  await row.db.update(runs).set({ status: "review", plan }).where(row.mine);
+  await matches("PUT /runs/:id/plan", `/runs/${video.id}/plan`, plan);
+  await row.db.update(runs).set({ status: "succeeded" }).where(row.mine);
+  const done = { runId: video.id, title: "Done", needs: [], status: "succeeded" as const };
+  await row.db.insert(runTasks).values([
+    { ...done, key: "voice:s01", kind: "voice", position: 8, input: { scene: "s01" }, output: {} },
+    { ...done, key: "assemble", kind: "assemble", position: 9, input: {} },
+  ]);
+  const picture = { type: "text", id: `${video.id}_s01_picture`, text: "Bends" };
+  const place = { trackId: "trk_overlay", clip: { ...picture, startMs: 2000, durationMs: 1000 } };
+  const placed = { label: "Scene", ops: [{ type: "clip.add", ...place }] };
+  expect((await ana("POST", `/api/projects/${id}/commits`, placed)).status).toBe(200);
+  await matches("POST /runs/:id/scenes", `/runs/${video.id}/scenes`, {
+    scenes: [{ id: "s01", note: "Show the water" }],
+  });
   await matches("GET /runs", `/runs?projectId=${id}`);
   await matches("GET /runs/:id", `/runs/${run.id}`);
   await matches("GET /runs/:id/tasks/:key", `/runs/${run.id}/tasks/a`);
@@ -119,7 +167,39 @@ test("real answers match what the reference says", async () => {
   await matches("POST /runs/:id/resume", `/runs/${run.id}/resume`, { budgetUsd: 2 });
   await ana("POST", `/api/runs/${run.id}/cancel`);
   await matches("POST /runs/:id/redo", `/runs/${run.id}/redo`, { tasks: ["a"] });
+  await matches("GET /chats/models", "/chats/models");
+  const chat = await matches("POST /chats", "/chats", { projectId: id });
+  await matches("GET /chats", `/chats?projectId=${id}`);
+  const { answer } = await matches("POST /chats/:id/messages", `/chats/${chat.id}/messages`, {
+    text: "Cut the first second",
+    context: { playheadMs: 0 },
+  });
+  const message = (action: string) => `/chats/${chat.id}/messages/${answer.id}/${action}`;
+  await matches("POST /chats/:id/messages/:messageId/stop", message("stop"));
+  await matches("POST /chats/:id/messages/:messageId/retry", message("retry"), {});
+  const proposal = { labels: ["Cut"], ops: [], baseRevision: 1, status: "open" as const };
+  const parts = [
+    { type: "text" as const, text: "I suggest a cut." },
+    {
+      ...{ type: "tool" as const, id: "a", name: "cut", title: "Cutting" },
+      status: "done" as const,
+    },
+  ];
+  const { db } = server.services.database;
+  const change = { status: "done" as const, proposal, parts };
+  await db.update(chatMessages).set(change).where(eq(chatMessages.id, answer.id));
+  await matches("POST /chats/:id/messages/:messageId/proposal", message("proposal"), {
+    accept: false,
+  });
+  await matches("GET /chats/:id", `/chats/${chat.id}`);
+  await matches("DELETE /chats/:id", `/chats/${chat.id}`);
   await server.services.assets.update(asset.id, { status: "ready" });
+  const title = { type: "text", id: "clip_a", startMs: 0, durationMs: 1000, text: "Hi" };
+  await ana("POST", `/api/projects/${id}/commits`, {
+    ...{ label: "Title", ops: [{ type: "clip.add", trackId: "trk_overlay", clip: title }] },
+  });
+  await matches("POST /projects/:id/exports", `/projects/${id}/exports`, { format: "mp4" });
+  await matches("GET /projects/:id/exports", `/projects/${id}/exports`);
   Object.assign(server.services.config, { FAL_KEY: "x", ELEVENLABS_API_KEY: "x" });
   const wish = { kind: "image", prompt: "A cup", projectId: id };
   await matches("GET /generate/models", "/generate/models");
@@ -129,6 +209,24 @@ test("real answers match what the reference says", async () => {
   await server.services.assets.update(made.id, { status: "failed" });
   await matches("POST /generate/:assetId/retry", `/generate/${made.id}/retry`);
   await server.services.assets.update(asset.id, { hasAudio: true });
+  await matches(
+    "POST /generate/:assetId/transcript/estimate",
+    `/generate/${asset.id}/transcript/estimate`,
+    {},
+  );
+  const words = [{ text: "Hi.", startMs: 0, endMs: 500 }];
+  await server.services.assets.update(asset.id, {
+    ...{ durationMs: 90_000, transcript: { language: "en", words } },
+  });
+  Object.assign(server.services.config, { ANTHROPIC_API_KEY: "x" });
+  await matches("POST /smart/highlights/estimate", "/smart/highlights/estimate", {
+    assetId: asset.id,
+  });
+  await matches("POST /smart/highlights", "/smart/highlights", { assetId: asset.id });
+  await matches("POST /smart/highlights/projects", "/smart/highlights/projects", {
+    assetId: asset.id,
+    clips: [{ startMs: 0, endMs: 5000, title: "One" }],
+  });
   await matches("POST /generate/:assetId/transcript", `/generate/${asset.id}/transcript`, {});
   await matches("POST /shares", "/shares", { assetId: asset.id, title: "A" });
   const share = await matches("GET /shares", `/shares?assetId=${asset.id}`);
@@ -138,7 +236,71 @@ test("real answers match what the reference says", async () => {
   await matches("DELETE /projects/:id", `/projects/${copy.id}`);
   await matches("GET /projects/removed", "/projects/removed");
   await matches("POST /projects/:id/restore", `/projects/${copy.id}/restore`);
+  const context = { ownerId: ana.userId, projectId: id, purpose: "chat", runId: run.id };
+  await server.services.spending.reserve(context, {
+    ...{ provider: "anthropic", model: "m", paidBy: "platform", maxUsd: 0.1 },
+  });
+  const spent = await matches("GET /usage", `/usage?projectId=${id}`);
+  expect([spent.byRun.length, spent.recent.length > 1]).toEqual([1, true]);
   await matches("DELETE /assets/:id", `/assets/${asset.id}`);
+  const { stock } = server.services;
+  const found = {
+    ...{ source: "openverse" as const, id: "a1", kind: "image" as const, title: "Hill" },
+    ...{ author: "Bo", license: "CC0", sourceUrl: "https://example.com/hill" },
+    ...{ fileUrl: "https://example.com/hill.png", mime: "image/png", width: 8, height: 8 },
+  };
+  stock["sources"].openverse.search = async () => ({ items: [found], more: false });
+  stock.fetch = async () => new Response(null, { status: 404 });
+  await matches("GET /stock", "/stock?query=hill&kind=image&source=openverse");
+  const chosen = { source: "openverse", kind: "image", id: "a1", projectId: id };
+  const added = await matches("POST /stock", "/stock", chosen);
+  expect(added.attribution).toMatchObject({ author: "Bo", license: "CC0" });
+  await matches("GET /styles/fields", "/styles/fields");
+  const style = await matches("POST /styles", "/styles", { name: "Calm" });
+  await matches("PATCH /styles/:id", `/styles/${style.id}`, {
+    chosen: { "pace.shotMs": 900, "captions.color": "#ffffff" },
+  });
+  await matches("GET /styles", "/styles");
+  await matches("GET /styles/presets", "/styles/presets");
+  await matches("POST /styles/:id/apply", `/styles/${style.id}/apply`, { projectId: id });
+  await server.services.database.db.insert(styleUses).values({
+    ...{ styleId: style.id, projectId: id, ownerId: ana.userId, looks: {} },
+    ...{ made: {}, jobId: "job_x", report: { changes: 0, parts: [], notes: [] } },
+    values: { "pace.shotMs": 900 },
+  });
+  const learned = `/styles/${style.id}/corrections?projectId=${id}`;
+  await matches("GET /styles/:id/corrections", learned);
+  const [film] = await server.services.database.db
+    .insert(assets)
+    .values({
+      ...{ id: "ast_film", ownerId: ana.userId, kind: "video", name: "f", status: "ready" },
+      ...{ source: "export", mime: "video/mp4" },
+    })
+    .returning();
+  await matches("POST /styles/:id/compare", `/styles/${style.id}/compare`, { assetId: film!.id });
+  const { url } = await matches("POST /imports/check", "/imports/check", {
+    url: "https://youtu.be/aaaaaaaaaaa",
+  });
+  const learning = `/styles/${style.id}/examples`;
+  const example = await matches("POST /styles/:id/examples", learning, { url });
+  const measured = { value: 900, confidence: 1, evidence: [{ atMs: 0, note: "a" }] };
+  await server.services.database.db
+    .update(styles)
+    .set({ measured: { "pace.shotMs": measured } })
+    .where(eq(styles.id, style.id));
+  await matches("GET /styles/:id", `/styles/${style.id}`);
+  await server.services.database.db
+    .update(styleExamples)
+    .set({ status: "failed" })
+    .where(eq(styleExamples.id, example.id));
+  await matches(
+    "POST /styles/:id/examples/:exampleId/retry",
+    `${learning}/${example.id}/retry`,
+    {},
+  );
+  await matches("GET /styles/:id/examples/:exampleId", `${learning}/${example.id}`);
+  await matches("DELETE /styles/:id/examples/:exampleId", `${learning}/${example.id}`);
+  await matches("DELETE /styles/:id", `/styles/${style.id}`);
   await matches("GET /sounds", "/sounds");
   await matches("POST /sounds/:id", "/sounds/pop", {});
   const described = operations().filter(([name]) => NOTES[name]?.answer);
@@ -193,6 +355,7 @@ test("long lists continue from the last one, also when many share a moment", asy
   };
   await db.insert(revisions).values(each(501, (i) => ({ ...edit, revision: i + 1 })));
   await db.update(projects).set({ revision: 501 }).where(eq(projects.id, projectId));
+  const { id } = (await ana("POST", "/api/projects", { name: "Other" })).body;
   const all = async (path: string, next: (last: { id: string; revision: number }) => string) => {
     const seen = new Set<string | number>();
     for (let more = "", pages = 0; pages < 4; pages++) {
@@ -214,8 +377,21 @@ test("long lists continue from the last one, also when many share a moment", asy
     `/api/projects/${projectId}/changes?after=${first.at(-1).revision}`,
   );
   expect([first.length, rest.body.length]).toEqual([500, 1]);
-  // Someone else's id is not a place to continue from.
-  expect((await ana("GET", "/api/assets?before=ast_long1")).body).toEqual([]);
+  // Someone else's id is not a place to continue from, and neither is a revision that cannot be.
+  const history = `/api/projects/${projectId}/history?before=`;
+  const refused = [
+    await ana("GET", "/api/assets?before=ast_long1"),
+    await ana("GET", `/api/projects/${id}/jobs?before=tsk_long1`),
+    await ana("GET", `/api/runs?projectId=${id}&before=run_long1`),
+    await bea("GET", history),
+    await bea("GET", `${history}99999999999999`),
+    await bea("GET", `/api/projects/${projectId}/changes?after=99999999999999`),
+  ];
+  expect(refused.map((r) => r.status)).toEqual(refused.map(() => 400));
+  // The last one of a page can be gone by the time the next page is asked for.
+  expect(refused[0]!.body.error.message).toBe(
+    "The item in before no longer exists. Use the id of one you got earlier, or start again without before.",
+  );
 });
 
 test("a wrong address, a wrong method, and a body that is too large say so", async () => {
