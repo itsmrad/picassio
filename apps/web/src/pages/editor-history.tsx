@@ -9,6 +9,7 @@ import { cx } from "../ui/cx.ts";
 import { EmptyState } from "../ui/empty-state.tsx";
 import { Input } from "../ui/input.tsx";
 import { Popover } from "../ui/popover.tsx";
+import { useActions } from "../ui/shortcuts.ts";
 import { Tabs } from "../ui/tabs.tsx";
 import { toast } from "../ui/toast.tsx";
 import { historyRows } from "./history-rows.ts";
@@ -17,6 +18,14 @@ import { historyRows } from "./history-rows.ts";
 export function History() {
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<"changes" | "versions">("changes");
+  const show = (next: typeof tab) => {
+    setTab(next);
+    setOpen(true);
+  };
+  useActions([
+    { label: "Show changes", group: "History", run: () => show("changes") },
+    { label: "Show versions", group: "History", run: () => show("versions") },
+  ]);
   return (
     <Popover
       label="History"

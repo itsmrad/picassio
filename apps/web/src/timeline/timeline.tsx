@@ -7,12 +7,13 @@ import { playback } from "../editor/playback.ts";
 import { useEditor, useEditorStore } from "../editor/store.ts";
 import { useOptions } from "../preview/options.ts";
 import { ContextMenu } from "../ui/context-menu.tsx";
-import { useShortcut } from "../ui/shortcuts.ts";
+import { useActions, useFinder } from "../ui/shortcuts.ts";
+import { timelineActions, trackActions } from "./actions.ts";
 import { clipMenu } from "./clip-menu.ts";
 import { cancelDrag, rowTops, startDrag } from "./drag.ts";
 import { useDrop } from "./drop.ts";
 import { TrackHeader } from "./header.tsx";
-import { endKeyMode, gridKey, keepFocus, menuOpens, shortcuts } from "./keys.ts";
+import { endKeyMode, gridKey, keepFocus, menuCloses, menuOpens } from "./keys.ts";
 import { Lane } from "./lane.tsx";
 import { Markers } from "./markers.tsx";
 import { Ruler } from "./ruler.tsx";
@@ -70,8 +71,19 @@ export function Timeline() {
   const duration = projectDurationMs(doc);
   const width = contentWidth(duration, pxPerMs, viewWidth);
   const drop = useDrop(scroller);
-  const keys = useMemo(() => shortcuts(editor), [editor]);
   const { fps } = doc.canvas;
+  useActions(useMemo(() => Object.values(timelineActions(editor)).flat(), [editor]));
+  useFinder(
+    () =>
+      doc.markers.map(({ name, atMs }) => ({
+        label: name,
+        group: "Go to a marker",
+        detail: timecode(atMs, fps),
+        run: () => playback.getState().seek(atMs),
+      })),
+    doc.markers,
+  );
+  useFinder(() => rows.flatMap((track) => Object.values(trackActions(editor, track))), doc.tracks);
 
   useSize(scroller, rows.length);
   useZoomAndScroll(scroller);
@@ -114,11 +126,8 @@ export function Timeline() {
 
   return (
     <div className="relative flex h-full min-h-0 flex-col bg-bg-1">
-      {keys.map(([combo, label, run]) => (
-        <Shortcut key={combo} combo={combo} label={label} run={run} />
-      ))}
       <Toolbar />
-      <ContextMenu items={() => clipMenu(editor)}>
+      <ContextMenu items={() => clipMenu(editor)} onOpenChange={(open) => !open && menuCloses()}>
         {/* biome-ignore lint/a11y/noStaticElementInteractions: everything done here with a pointer also has a key or a menu entry */}
         <div
           ref={scroller}
@@ -191,9 +200,11 @@ export function Timeline() {
                 if (e.key === "Tab" && e.shiftKey && !e.defaultPrevented) skipOnce(e.currentTarget);
               }}
               onBlur={(e) => {
+                endKeyMode();
+                // Its menu gives the focus back, so the clip has to stay drawn.
+                if (e.relatedTarget?.closest("[role=menu]")) return;
                 // When the whole window loses focus, the clip is still the active element.
                 view.setState({ focused: clipAt(e.relatedTarget ?? document.activeElement) });
-                endKeyMode();
               }}
             >
               {rows.map((track) => (
@@ -266,11 +277,6 @@ function pressedOn(e: React.PointerEvent): Element {
   const there = document.elementsFromPoint(e.clientX, e.clientY);
   // The button on a cut missed this press, but the edges under it need not.
   return there.find((element) => !element.closest("[data-cut]")) ?? target;
-}
-
-function Shortcut({ combo, label, run }: { combo: string; label: string; run(): void }) {
-  useShortcut(combo, label, () => view.getState().dragging || run(), { group: "Timeline" });
-  return null;
 }
 
 /** The grid passes focus on to a clip. Going backwards from there it must not get in the way. */
