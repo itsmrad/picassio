@@ -20,7 +20,15 @@ import {
   type SQL,
   sql,
 } from "drizzle-orm";
-import { keepForOwner, may, mayReadAsset, placeToEdit, requireRight } from "../access/project.ts";
+import {
+  goneAt,
+  keepForOwner,
+  may,
+  mayReadAsset,
+  placeToEdit,
+  requireRight,
+  rootOf,
+} from "../access/project.ts";
 import { type Database, type Db, lockOwner, type Tx } from "../db/client.ts";
 import { olderThan, PAGE } from "../db/page.ts";
 import { type AssetFiles, assets, projects, shares, styleExamples } from "../db/schema.ts";
@@ -559,7 +567,7 @@ export class Assets {
       .selectDistinct({ id: projects.id })
       .from(projects)
       .innerJoin(assets, eq(assets.projectId, projects.id))
-      .where(and(ne(projects.ownerId, assets.ownerId), lt(projects.deletedAt, keptSince())));
+      .where(and(ne(projects.ownerId, assets.ownerId), lt(goneAt(projects.id), keptSince())));
     for (const { id } of gone) {
       await this.db.transaction(async (tx) => {
         await keepForOwner(tx, id);
@@ -572,7 +580,7 @@ export class Assets {
     }
     const stranded = sql`exists (select 1 from projects p where p.id = ${assets.projectId}
       and p.owner_id <> ${assets.ownerId} and not exists (select 1 from project_members m
-        where m.project_id = p.id and m.user_id = ${assets.ownerId}))`;
+        where m.project_id = ${rootOf(sql`p.id`)} and m.user_id = ${assets.ownerId}))`;
     await this.db.update(assets).set(HANDED_OVER).where(stranded);
   }
 
@@ -623,7 +631,8 @@ export class Assets {
     // An hour longer than people can restore a project, so that the two never meet.
     const since = new Date(keptSince().getTime() - 3600_000).toISOString();
     const holding = sql`(
-      select a.project_id from assets a where a.owner_id = ${ownerId} and a.project_id is not null
+      select a.project_id as id from assets a
+        where a.owner_id = ${ownerId} and a.project_id is not null
       union select g.project_id from project_assets g join assets a on a.id = g.asset_id
         where a.owner_id = ${ownerId})`;
     // Whoever can open a project that holds a file may also use the file in projects of their own.
@@ -631,9 +640,10 @@ export class Assets {
     const people = sql`(
       select ${ownerId}::text
       union select o.owner_id from projects o where o.id in ${holding}
-      union select m.user_id from project_members m where m.project_id in ${holding})`;
+      union select m.user_id from project_members m where m.project_id in (
+        select ${rootOf(sql`held.id`)} from ${holding} held))`;
     const kept = sql`p.owner_id in ${people}
-      and (p.deleted_at is null or p.deleted_at > ${since})`;
+      and coalesce(${goneAt(sql`p.id`)}, 'infinity') > ${since}`;
     const inHistory = sql`union
       select substr(e->>'target', 7) from projects p
         join revisions r on r.project_id = p.id, jsonb_array_elements(r.effects) e

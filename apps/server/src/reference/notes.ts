@@ -51,7 +51,26 @@ const Project = ProjectSummary.omit({ canvas: true }).extend({
   ownerId: z.string().describe("The account it belongs to."),
   revision: z.int(),
   doc: ProjectDoc,
+  seriesId: nullableText.describe("The series that it is an episode of."),
 });
+const Episode = z.strictObject({
+  id: z.string().describe("An episode is a project. Read and edit it by this id."),
+  name: z.string(),
+  season: z.int().describe("With episodeNo, its place in the story, not when it comes out."),
+  episodeNo: z.int().describe("Numbers of removed episodes stay taken."),
+  durationMs: z.int(),
+  coverAssetId: nullableText,
+  canvas: Canvas,
+  updatedAt: date,
+});
+const Series = z.strictObject({
+  id: z.string(),
+  name: z.string(),
+  episodes: z.array(Episode).describe("In the order of the story."),
+  createdAt: date,
+  updatedAt: date,
+});
+const SeriesParent = ProjectSummary.pick({ id: true, name: true, role: true });
 const Revision = z.strictObject({
   revision: z.int(),
   kind: z.enum(["edit", "undo", "redo"]),
@@ -527,6 +546,8 @@ export const ANSWERS = {
   Problem,
   ProjectSummary,
   Project,
+  Series,
+  Episode,
   ProjectDoc,
   Commit,
   Revision,
@@ -559,10 +580,56 @@ export interface Note {
 
 /** Words for each route open to API keys. A route without an entry is still listed. */
 export const NOTES: Record<string, Note> = {
-  "GET /projects": { title: "List projects", answer: z.array(ProjectSummary) },
+  "GET /projects": {
+    title: "List projects",
+    about: "Without episodes. Those are listed in their series.",
+    answer: z.array(ProjectSummary),
+  },
   "GET /projects/removed": {
     title: "List removed projects",
-    answer: z.array(z.strictObject({ id: z.string(), name: z.string(), deletedAt: date })),
+    about:
+      "Also episodes, unless their series or its project is removed: restoring that brings them back.",
+    answer: z.array(
+      z.strictObject({
+        ...{ id: z.string(), name: z.string(), deletedAt: date },
+        seriesName: nullableText.describe("For an episode. Also the next two."),
+        season: z.int().nullable(),
+        episodeNo: z.int().nullable(),
+      }),
+    ),
+  },
+  "GET /projects/:id/series": {
+    title: "List a project's series",
+    about: "Each with its episodes. Keys for one project cannot use series.",
+    answer: z.strictObject({ project: SeriesParent, series: z.array(Series) }),
+  },
+  "POST /projects/:id/series": { title: "Create a series", answer: Series },
+  "GET /series/:id": { title: "Read a series", answer: Series.extend({ project: SeriesParent }) },
+  "GET /series/removed": {
+    title: "List removed series",
+    answer: z.array(
+      z.strictObject({
+        ...{ id: z.string(), name: z.string(), deletedAt: date },
+        projectName: z.string(),
+      }),
+    ),
+  },
+  "PATCH /series/:id": { title: "Rename a series", answer: Ok },
+  "DELETE /series/:id": {
+    title: "Remove a series",
+    about: "Its episodes go with it. Restore brings all of them back for 7 days.",
+    answer: Ok,
+  },
+  "POST /series/:id/restore": { title: "Restore a removed series", answer: Ok },
+  "POST /series/:id/episodes": {
+    title: "Add an episode",
+    about: "An empty project at the end of a season, in the shape of the newest episode.",
+    answer: Episode,
+  },
+  "POST /series/:id/episodes/:episodeId/move": {
+    title: "Move an episode",
+    about: "The other episodes of both seasons get new numbers.",
+    answer: Ok,
   },
   "POST /projects": {
     title: "Create a project",

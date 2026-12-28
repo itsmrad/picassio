@@ -93,7 +93,8 @@ export default function EditorPage({ projectId }: { projectId: string }) {
       {
         "project.revision": (event) => void catchUp(event.revision as number),
         "project.renamed": (event) => setName(event.name as string),
-        "project.access": (event) => event.id === projectId && check(),
+        "project.access": ({ id, episodes }) =>
+          [id, ...(episodes as string[])].includes(projectId) && check(),
       },
       () => void catchUp(),
       // The computer may have slept while the person was removed.

@@ -17,6 +17,7 @@ import { createLog } from "./log.ts";
 import { Ffmpeg } from "./media/ffmpeg.ts";
 import { People } from "./projects/people.ts";
 import { Projects } from "./projects/service.ts";
+import { SeriesStore } from "./series/store.ts";
 import { Models } from "./smart/models.ts";
 import { SmartThread } from "./smart/thread.ts";
 import { Speech } from "./speech/service.ts";
@@ -37,6 +38,7 @@ export interface Services {
   events: Events;
   jobs: Jobs;
   projects: Projects;
+  series: SeriesStore;
   assets: Assets;
   ffmpeg: Ffmpeg;
   models: Models;
@@ -75,6 +77,7 @@ export async function createServices(
   await events.start();
   const jobs = new Jobs(database, events, log);
   const projects = new Projects(database, events);
+  const series = new SeriesStore(database, projects);
   const assets = new Assets({ database, events, jobs, storage, config });
   const ffmpeg = new Ffmpeg(config);
   const models = new Models(config);
@@ -123,8 +126,9 @@ export async function createServices(
   const styleUse = new StyleUse({
     ...{ config, database, jobs, projects, assets, storage, ffmpeg, styles, log },
   });
-  // Styles belong to a person, not to a project, so a key for one project cannot name them.
-  for (const kind of ["sty", "exm"]) access.kinds.set(kind, async () => []);
+  // Styles belong to a person, and a series holds several projects, so a key for one project cannot
+  // name them.
+  for (const kind of ["sty", "exm", "srs"]) access.kinds.set(kind, async () => []);
   const webhooks = new Webhooks(database, events, log, jobs, runs, config);
   const studio = new Studio({ ai, assets, generate, log, projects, runs, speech, styles });
   const accounts = new Accounts({ config, database, storage, log, runs, jobs, assets, people });
@@ -136,6 +140,7 @@ export async function createServices(
     events,
     jobs,
     projects,
+    series,
     assets,
     ffmpeg,
     models,

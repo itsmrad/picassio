@@ -15,14 +15,44 @@ const RIGHTS: Record<Right, Role[]> = {
   own: ["owner"],
 };
 
+/** Any project as `here`. For an episode also its series, and as `parent` the project that is in. */
+const withParent = sql`projects here left join series within on within.id = here.series_id
+  left join projects parent on parent.id = within.project_id`;
+const since = sql`least(here.deleted_at, within.deleted_at, parent.deleted_at)`;
+
+/** The project whose people may work here: for an episode, the one that its series is in. */
+export const rootOf = (projectId: SQLWrapper | string) => sql<string>`(
+  select coalesce(parent.id, here.id) from ${withParent} where here.id = ${projectId})`;
+
+/**
+ * Whether something is in a project or in an episode of its series, also those in the bin. An array,
+ * and not `in (select ...)`: with that, Postgres can pass over a row that somebody else is changing.
+ */
+export const inFamily = (
+  column: SQLWrapper,
+  projectId: SQLWrapper | string,
+) => sql`${column} = any(array(
+  select ${projectId}::text
+  union all select e.id from projects e join series within on within.id = e.series_id
+    where within.project_id = ${projectId}))`;
+
+/**
+ * Since when a project is in the bin, or null. An episode is there with its series or its parent.
+ * It keeps no mark of that, so whatever is restored brings back exactly what went with it.
+ */
+export const goneAt = (projectId: SQLWrapper | string) =>
+  sql<Date | null>`(select ${since} from ${withParent} where here.id = ${projectId})`;
+export const isThere = (projectId: SQLWrapper | string) => sql`${goneAt(projectId)} is null`;
+
 /**
  * What a person is in a project, or null. The only place that decides it: every query and every
  * check below asks this. A project in the bin is there only for its owner.
  */
 export const roleIn = (userId: string, projectId: SQLWrapper | string) => sql<Role | null>`(
-  select case when p.owner_id = ${userId} then 'owner' when p.deleted_at is null then (
-    select m.role from project_members m where m.project_id = p.id and m.user_id = ${userId}
-  ) end from projects p where p.id = ${projectId})`;
+  select case when here.owner_id = ${userId} then 'owner' when ${since} is null then (
+    select m.role from project_members m
+    where m.project_id = coalesce(parent.id, here.id) and m.user_id = ${userId}
+  ) end from ${withParent} where here.id = ${projectId})`;
 
 /** For a `where`: whether this person may read, edit, or own the project. */
 export const may = (userId: string, right: Right, projectId: SQLWrapper | string): SQL =>
@@ -66,7 +96,7 @@ export async function requireRight(
     await db
       .select()
       .from(projectMembers)
-      .where(and(eq(id, projectId), eq(member, userId)))
+      .where(and(eq(id, rootOf(projectId)), eq(member, userId)))
       .for("share");
     // Again, because the wait may have been for their removal.
     role = await ask();
@@ -128,13 +158,14 @@ export async function shareFiles(tx: Tx, projectId: string, ownerId: string, ass
       and a.project_id is distinct from ${projectId}
       and (a.project_id is null
         or a.project_id in (select q.id from projects q where q.owner_id = ${ownerId}))
-      and exists (select 1 from project_members m where m.project_id = ${projectId})
+      and exists (select 1 from project_members m where m.project_id = ${rootOf(projectId)})
     on conflict do nothing`);
 }
 
 /**
  * Checks and shares files that an edit has just put into a project. A member may name only their own
- * files and those already here: whatever else they name, the owner could share later without knowing.
+ * files, those already here, and those in the project or the episodes it belongs with, which have the
+ * same people: whatever else they name, the owner could share later without knowing.
  * A file that was here before comes back as it was, readable or not.
  */
 export async function shareAdded(
@@ -144,16 +175,25 @@ export async function shareAdded(
   added: string[],
 ) {
   if (project.role === "owner") return shareFiles(tx, project.id, userId, sql`${added}`);
+  const root = rootOf(project.id);
   const here = await tx
     .select({ id: assets.id })
     .from(assets)
     .where(
       and(
         inArray(assets.id, added),
-        sql`(${assets.projectId} = ${project.id} or exists (select 1 from project_assets g
-          where g.asset_id = ${assets.id} and g.project_id = ${project.id}))`,
+        sql`(${inFamily(assets.projectId, root)} or exists (select 1 from project_assets g
+          where g.asset_id = ${assets.id} and ${inFamily(sql`g.project_id`, root)}))`,
       ),
     );
+  if (here.length) {
+    // So that it stays readable here when the episode it came from is gone for good.
+    await tx.execute(sql`
+      insert into ${projectAssets} (project_id, asset_id)
+      select ${project.id}, a.id from assets a
+      where a.id in ${here.map((row) => row.id)} and a.project_id is distinct from ${project.id}
+      on conflict do nothing`);
+  }
   let fresh = without(added, here);
   if (!fresh.length) return;
   const before = await tx
@@ -178,12 +218,15 @@ const filesBefore = ({ id, revision }: { id: string; revision: number }) => sql`
   union select substr(e->>'target', 7) from revisions r, jsonb_array_elements(r.effects) e
     where r.project_id = ${id} and r.revision <= ${revision} and starts_with(e->>'target', 'asset:'))`;
 
-/** Before a person leaves a project: files they added there still work in projects of their own. */
+/**
+ * Before a person leaves a project: files they added there, or in its episodes, still work in projects
+ * of their own.
+ */
 export async function keepOwnUploads(tx: Tx, projectId: string, userId: string) {
   await tx.execute(sql`
     insert into ${projectAssets} (project_id, asset_id)
     select p.id, a.id from projects p join assets a
-      on a.project_id = ${projectId} and a.owner_id = ${userId}
+      on ${inFamily(sql`a.project_id`, projectId)} and a.owner_id = ${userId}
     where p.owner_id = ${userId} and a.id in ${filesEverIn(sql`p.id`)}
     on conflict do nothing`);
 }

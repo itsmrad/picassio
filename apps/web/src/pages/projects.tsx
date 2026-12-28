@@ -1,11 +1,10 @@
-import { Ellipsis, Film, Scissors } from "lucide-react";
+import { Ellipsis, Scissors } from "lucide-react";
 import { lazy, Suspense, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { Link } from "wouter";
+import { Link, useLocation } from "wouter";
 import { ACCEPT } from "../dock/uploads.ts";
 import { projectDownloads } from "../export/project-downloads.ts";
 import { ago, length } from "../lib/format.ts";
-import { inkOn, onBlack } from "../lib/ink.ts";
 import { People } from "../people/people.tsx";
 import { Boundary } from "../ui/boundary.tsx";
 import { Button } from "../ui/button.tsx";
@@ -18,6 +17,7 @@ import { useActions } from "../ui/shortcuts.ts";
 import { DropToStart } from "./drop-to-start.tsx";
 import { Page } from "./page.tsx";
 import { type ProjectItem, useProjects } from "./project-list.ts";
+import { Frame, NameInput } from "./project-parts.tsx";
 import { FORMATS, MATCH_FIRST, useCreateProject, useProjectActions } from "./use-projects.ts";
 
 const OpenProjectDialog = lazy(async () => ({
@@ -229,7 +229,9 @@ function ProjectCell({ project }: { project: ProjectItem }) {
   const [people, setPeople] = useState(false);
   const options = useRef<HTMLButtonElement>(null);
   const { role } = project;
+  const [, go] = useLocation();
   const items: MenuEntry[] = [
+    { label: "Series", onSelect: () => go(`/project/${project.id}/series`) },
     role !== "viewer" && {
       label: "Rename",
       movesFocus: true,
@@ -305,7 +307,7 @@ function ProjectCell({ project }: { project: ProjectItem }) {
         open={removing}
         onClose={() => setRemoving(false)}
         title={`Move "${project.name}" to the bin?`}
-        description="You can bring it back from the bin for 7 days."
+        description="Its series go with it. You can bring it back from the bin for 7 days."
         footer={
           <>
             <Button onClick={() => setRemoving(false)}>Cancel</Button>
@@ -316,69 +318,5 @@ function ProjectCell({ project }: { project: ProjectItem }) {
         }
       />
     </>
-  );
-}
-
-/** The first picture of the project, in the project's own shape. */
-function Frame({ project: { canvas, coverAssetId } }: { project: ProjectItem }) {
-  const [broken, setBroken] = useState(false);
-  const shape = canvas.width / canvas.height;
-  return (
-    <div
-      style={{
-        aspectRatio: shape,
-        // The cell is 168 pixels high inside its padding.
-        width: `min(100%, ${168 * shape}px)`,
-        backgroundColor: onBlack(canvas.background),
-      }}
-      className="grid place-items-center overflow-hidden rounded-clip outline outline-line"
-    >
-      {coverAssetId && !broken ? (
-        <img
-          alt=""
-          loading="lazy"
-          src={`/api/assets/${coverAssetId}/files/thumb`}
-          onError={() => setBroken(true)}
-          className="size-full object-cover"
-        />
-      ) : (
-        <Film
-          aria-hidden
-          className="size-5 opacity-40"
-          color={inkOn(canvas.background)}
-          strokeWidth={1.5}
-        />
-      )}
-    </div>
-  );
-}
-
-interface NameInputProps {
-  name: string;
-  /** `null` keeps the old name. `byKey` when Enter or Escape ended it, not a click elsewhere. */
-  onDone(name: string | null, byKey: boolean): void;
-}
-function NameInput({ name, onDone }: NameInputProps) {
-  const [typed, setTyped] = useState(name);
-  const keep = (byKey: boolean) => {
-    const next = typed.trim();
-    onDone(next && next !== name ? next : null, byKey);
-  };
-  return (
-    <Input
-      size="sm"
-      aria-label="Project name"
-      maxLength={200}
-      autoFocus
-      value={typed}
-      onFocus={(event) => event.target.select()}
-      onChange={(event) => setTyped(event.target.value)}
-      onBlur={() => keep(false)}
-      onKeyDown={(event) => {
-        if (event.key === "Enter") keep(true);
-        if (event.key === "Escape") onDone(null, true);
-      }}
-      className="-ml-2"
-    />
   );
 }

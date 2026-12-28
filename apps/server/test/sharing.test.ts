@@ -187,6 +187,8 @@ const ROUTES: Record<string, { needs: "read" | "edit" | "own"; body?: unknown }>
   "GET /assets/:id/download": { needs: "read" },
   "GET /assets/:id/files/:file": { needs: "read" },
   "POST /projects/:id/duplicate": { needs: "read" },
+  "GET /projects/:id/series": { needs: "read" },
+  "POST /projects/:id/series": { needs: "edit", body: { name: "Tides" } },
   "PATCH /projects/:id": { needs: "edit", body: { name: "New" } },
   "POST /projects/:id/commits": {
     needs: "edit",
@@ -254,6 +256,15 @@ const ROUTES: Record<string, { needs: "read" | "edit" | "own"; body?: unknown }>
   "POST /styles/:id/apply": { needs: "edit", body: { projectId: "PROJECT" } },
   "POST /shares": { needs: "own", body: { assetId: "ASSET", title: "Film" } },
   "DELETE /shares/:id": { needs: "own" },
+  "GET /series/:id": { needs: "read" },
+  "PATCH /series/:id": { needs: "edit", body: { name: "Tides" } },
+  "POST /series/:id/episodes": { needs: "edit", body: {} },
+  "POST /series/:id/episodes/:episodeId/move": {
+    needs: "edit",
+    body: { season: 1, before: null },
+  },
+  "DELETE /series/:id": { needs: "own" },
+  "POST /series/:id/restore": { needs: "own" },
 };
 // A chat or a run is for whoever started it, and works only while they may edit. See the test below.
 const OWN_WORK: Record<string, unknown> = {
@@ -342,10 +353,17 @@ test("every route about a project gives each role what it may do, and outsiders 
     if (name === "DELETE /shares/:id") {
       share = (await ana("POST", "/api/shares", { assetId: asset.id, title: "Film" })).body.id;
     }
+    let [series, episode] = ["", ""];
+    if (name.includes(" /series/")) {
+      series = (await ana("POST", `/api/projects/${id}/series`, { name: "Trips" })).body.id;
+      episode = (await ana("POST", `/api/series/${series}/episodes`, {})).body.id;
+    }
     expect((await remove(id, rex)).status).toBe(200);
     const [method, route] = name.split(" ") as [string, string];
     const path = route
       .replace("/shares/:id", `/shares/${share}`)
+      .replace("/series/:id", `/series/${series}`)
+      .replace(":episodeId", episode)
       .replace("/sounds/:id", `/sounds/${SOUNDS[0]!.id}`)
       .replace("/smart/:name", "/smart/reframe")
       .replace(":name", "parts.m3u8")
@@ -1305,5 +1323,5 @@ test("an event about a project never names its content to people outside", async
     .from(eventRows)
     .where(and(eq(eventRows.ownerId, vic.userId), eq(eventRows.type, "project.access")))
     .orderBy(eventRows.id);
-  expect(rows.at(-1)!.data).toEqual({ id });
+  expect(rows.at(-1)!.data).toEqual({ id, episodes: [] });
 });

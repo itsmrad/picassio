@@ -316,6 +316,28 @@ A project has one owner. Others join it by an invitation, as an editor or a view
 - The page hides what a viewer cannot do (`useEditor((s) => s.role)`), and the editor's store refuses
   their edits before they are sent. The server decides all the same.
 
+## Series
+
+A project can have series, and a series has episodes (`services.series`). An episode is a project like
+any other, with its own timeline, undo, chat, and exports. What makes it an episode is `series_id`,
+`season`, and `episode_no`. A season is there while it has an episode. An episode has no series of its
+own.
+
+- **People** are invited to the project that the series is in, and never to an episode alone. No row is
+  copied: `roleIn` looks through the series. `rootOf` gives the project whose people count, and
+  `inFamily` finds what is in a project or any of its episodes.
+- **The bin** is not copied either. An episode is there with its series or its project (`goneAt`), and
+  has a `deleted_at` only when it was put there itself. So restoring brings back exactly what went.
+  An episode or series whose project is in the bin is not listed there on its own.
+- **Numbers** are unique in a season, also counting the bin, so that a restored episode has its old
+  place. Moving says what comes after it, not a number, so two moves at once both count.
+- **Locks** are taken in one order: the project with the series, its episodes, the member. Adding,
+  moving, and accepting an invitation lock the project first.
+- `Projects.purge` deletes episodes first, then projects without any, then series without any. A
+  project waits while one of its episodes has work that runs.
+- An API key for one project opens exactly that project: not its series, and not its episodes.
+- `Projects.list` leaves episodes out. The page of a series lists them.
+
 ## AI and money
 
 `services.ai.model(context, "provider/model")` returns a model for the AI SDK. `services.spending`
@@ -504,7 +526,7 @@ server goes on with such rows, so a crash or a storage that is away only delays 
 
 | What | How it goes |
 |---|---|
-| `projects`, `revisions`, `versions`, `comments`, `chats`, `chat_messages`, `runs`, `run_tasks`, `styles`, `style_examples`, `style_uses`, `ai_settings`, `events`, `jobs`, `project_members`, `project_invites`, `project_assets`, `generation_records`, `reports` | With the `user` row, or its projects |
+| `projects`, `series`, `revisions`, `versions`, `comments`, `chats`, `chat_messages`, `runs`, `run_tasks`, `styles`, `style_examples`, `style_uses`, `ai_settings`, `events`, `jobs`, `project_members`, `project_invites`, `project_assets`, `generation_records`, `reports` | With the `user` row, or its projects |
 | `session`, `account`, `verification`, `api_keys`, `provider_keys`, `webhooks`, `shares` | At once |
 | `assets`: `assets/<id>/`, `exports/<job>/`, `uploads/<id>` | One by one, files first |
 | Export jobs: `exports/<id>.json`, `exports/<job>/`, `work/export-<job>` | One by one, files first |
