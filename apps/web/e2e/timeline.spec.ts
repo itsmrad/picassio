@@ -782,3 +782,41 @@ test("the menu of a clip out of sight opens at the clip, and gives the focus bac
   await page.waitForTimeout(100);
   await expect(menu).toBeVisible();
 });
+
+test("a comment is written at the playhead, shown by a pin, marked as done, and deleted", async ({
+  project,
+}) => {
+  const { page, open, saved } = project;
+  await open(three(project));
+  const before = await saved();
+  const timeline = page.getByRole("region", { name: "Timeline" });
+  await page.keyboard.press("Down");
+  await page.keyboard.press("c");
+  const field = page.getByRole("textbox", { name: "New comment at 0:01.00" });
+  await expect(field).toBeFocused();
+  await page.keyboard.type("Shorter, please");
+  // Closing it by accident loses nothing.
+  await page.keyboard.press("Escape");
+  await expect(field).toBeHidden();
+  await timeline.getByRole("button", { name: "Add comment" }).click();
+  await field.click();
+  await expect(field).toHaveValue("Shorter, please");
+  await page.keyboard.press(`${mod}+Enter`);
+  await expect(field).toBeHidden();
+
+  await page.keyboard.press("End");
+  await page.reload();
+  await timeline.getByRole("button", { name: "Comment at 0:01.00: Shorter, please" }).click();
+  const popover = page.getByRole("dialog", { name: "Comments at 0:01.00" });
+  await popover.getByRole("button", { name: "Mark as done" }).click();
+  await expect(
+    timeline.getByRole("button", { name: "Comment at 0:01.00, done: Shorter, please" }),
+  ).toBeVisible();
+  await popover.getByRole("button", { name: "Delete comment" }).click();
+  const pins = timeline.getByRole("button", { name: /^Comment at/ });
+  await expect(pins).toBeHidden();
+  await page.getByRole("button", { name: "Undo" }).last().click();
+  await expect(pins).toBeVisible();
+  // Not one edit of the project.
+  expect(await saved()).toEqual(before);
+});

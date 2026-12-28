@@ -42,6 +42,7 @@ On a Mac, use ⌘ where this says Ctrl. Press **?** in the app for the same list
 | Ctrl+A | Select all |
 | Shift+M | Mute the clip |
 | M | Add a marker (double-click a marker to rename it) |
+| C | Write a comment at the playhead |
 | N | Snapping on or off |
 | P | Close gaps on or off |
 | , and . | Move the clip one frame earlier or later |
@@ -75,6 +76,13 @@ sounds of the later clips move with them. What stands over the space stays if th
 
 Each track has buttons to mute, hide, and lock it. Click the track name to rename it, change its
 volume, move it up or down, or delete it.
+
+## Comments
+
+Press **C** to write a comment at the playhead. A pin beside the markers shows where it is: click it to
+read the comment, mark it as done, or delete it. Comments that are close together share a pin until you
+zoom in. No export, copy, or saved version of a project has its comments. A comment keeps its time when
+you cut the video before it.
 
 ## One-click edits
 

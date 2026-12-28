@@ -10,6 +10,7 @@ export const newId = (
     | "clip"
     | "ast"
     | "mrk"
+    | "cmt"
     | "op"
     | "run"
     | "tsk"
