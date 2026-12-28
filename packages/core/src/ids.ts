@@ -15,6 +15,7 @@ export const newId = (
     | "tsk"
     | "key"
     | "whk"
+    | "inv"
     | "sty"
     | "exm"
     | "cht"

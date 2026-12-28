@@ -10,11 +10,12 @@ export const PAGE = { assets: 500, jobs: 100, runs: 100, history: 200, changes: 
 export async function olderThan(
   db: Db,
   table: typeof assets | typeof jobs | typeof runs,
-  ownerId: string,
+  /** What the person who asks may see of the table. */
+  mine: SQL,
   before: string | undefined,
 ): Promise<SQL | undefined> {
   if (!before) return undefined;
-  const last = and(eq(table.id, before), eq(table.ownerId, ownerId));
+  const last = and(eq(table.id, before), mine);
   if (!(await db.$count(table, last)))
     throw new AppError(
       400,

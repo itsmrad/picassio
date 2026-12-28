@@ -29,6 +29,7 @@ import { exportRoutes } from "./routes/exports.ts";
 import { generateRoutes } from "./routes/generate.ts";
 import { importRoutes } from "./routes/imports.ts";
 import { liveRoutes } from "./routes/live.ts";
+import { inviteRoutes, peopleRoutes } from "./routes/people.ts";
 import { projectFileRoutes } from "./routes/project-files.ts";
 import { projectRoutes } from "./routes/projects.ts";
 import { providerRoutes } from "./routes/providers.ts";
@@ -203,6 +204,8 @@ export function createApp(services: Services) {
     .route("/projects", projectRoutes(services))
     .route("/projects", exportRoutes(services))
     .route("/projects", projectFileRoutes(services))
+    .route("/projects", peopleRoutes(services))
+    .route("/invites", inviteRoutes(services))
     .route("/assets", assetRoutes(services))
     .route("/chats", chatRoutes(services))
     .route("/generate", generateRoutes(services))

@@ -175,7 +175,7 @@ export async function ingest(
 /** Tidies up after an import that will not run again, whether or not it ever started. */
 export async function ingestStopped({ assets }: Services, job: Job) {
   const { assetId, path: upload } = job.payload as { assetId: string; path: string };
-  const [asset] = await assets.getMany([assetId], job.ownerId);
+  const asset = await assets.forCleanUp(assetId);
   const cancelled = job.status === "cancelled";
   // When this machine was the problem, the upload waits a while for another try. See `sweep`.
   const canRetry = !cancelled && !asset?.deletedAt && job.attempts >= job.maxAttempts;

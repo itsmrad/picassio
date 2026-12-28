@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, isNull, lt, or, type SQL, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNull, lt, or, type SQL, sql } from "drizzle-orm";
 import type { Database, Db, Tx } from "./db/client.ts";
 import { events } from "./db/schema.ts";
 
@@ -17,6 +17,8 @@ export interface AppEvent {
 
 type Listener = (event: AppEvent) => void;
 const CHANNEL = "picassio_events";
+/** What everyone in a project hears of. The rest, such as chats and jobs, is for whoever started it. */
+const FOR_ALL = ["project.revision", "project.renamed", "asset"];
 /** Postgres refuses notifications of 8000 bytes or more. */
 const MAX_NOTIFY = 7500;
 const PAGE = 1000;
@@ -105,6 +107,18 @@ export class Events {
       from stored`);
   }
 
+  /** Tells a person's open pages that what they may do in a project is not what it was. */
+  accessChanged(userId: string, projectId: string, tx?: Db | Tx) {
+    const data = { id: projectId };
+    return this.publish({ ownerId: userId, projectId: null, type: "project.access", data }, tx);
+  }
+
+  /** Whether a page of this person hears of it, when it has a project open that they can see. */
+  static isFor(event: AppEvent, userId: string, projectId: string | undefined) {
+    if (event.projectId && event.projectId !== projectId) return false;
+    return event.ownerId === userId || (!!event.projectId && FOR_ALL.includes(event.type));
+  }
+
   async live(event: Omit<AppEvent, "id">) {
     const payload = JSON.stringify(event);
     if (Buffer.byteLength(payload) < MAX_NOTIFY) await this.database.notify(CHANNEL, payload);
@@ -115,9 +129,14 @@ export class Events {
     const account = isNull(events.projectId);
     return this.stored(
       afterId,
-      and(
-        eq(events.ownerId, ownerId),
-        projectId ? or(eq(events.projectId, projectId), account) : account,
+      or(
+        and(eq(events.ownerId, ownerId), account),
+        projectId
+          ? and(
+              eq(events.projectId, projectId),
+              or(eq(events.ownerId, ownerId), inArray(events.type, FOR_ALL)),
+            )
+          : undefined,
       ),
     );
   }

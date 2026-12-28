@@ -6,9 +6,10 @@ import type { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { type AssetKind, type AssetRef, findSound, newId, type Sound } from "@picassio/core";
 import { and, desc, eq, ilike, inArray, isNull, lt, ne, not, or, sql } from "drizzle-orm";
+import { may, mayReadAsset, placeToEdit, requireRight } from "../access/project.ts";
 import { type Database, type Db, lockOwner, type Tx } from "../db/client.ts";
 import { olderThan, PAGE } from "../db/page.ts";
-import { type AssetFiles, assets, projects } from "../db/schema.ts";
+import { type AssetFiles, assets } from "../db/schema.ts";
 import type { Config } from "../env.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { Events } from "../events.ts";
@@ -95,7 +96,7 @@ export class Assets {
     return { id, kind, name, durationMs, width, height, hasAudio };
   }
 
-  /** With a project: what was added in it, and what it uses from elsewhere. */
+  /** With a project: what was added in it, and what it uses from elsewhere. Else the person's own. */
   async list(
     ownerId: string,
     filter: { projectId?: string; kind?: AssetKind; search?: string; before?: string },
@@ -103,22 +104,22 @@ export class Assets {
     const pattern = filter.search && `%${filter.search.replace(/[\\%_]/g, "\\$&")}%`;
     const { projectId } = filter;
     // Read once for the whole list, because a project can be large.
-    const used = this.db
-      .select({ id: sql<string>`jsonb_object_keys(${projects.doc}->'assets')` })
-      .from(projects)
-      .where(and(eq(projects.id, projectId ?? ""), eq(projects.ownerId, ownerId)));
+    const inProject = sql`(select a.id from assets a where a.project_id = ${projectId}
+      union select jsonb_object_keys(p.doc->'assets') from projects p where p.id = ${projectId})`;
     return this.db
       .select()
       .from(assets)
       .where(
         and(
-          eq(assets.ownerId, ownerId),
+          projectId
+            ? and(may(ownerId, "read", projectId), sql`${assets.id} in ${inProject}`)
+            : eq(assets.ownerId, ownerId),
+          mayReadAsset(ownerId),
           isNull(assets.deletedAt),
           ne(assets.source, "reference"),
-          projectId ? or(eq(assets.projectId, projectId), inArray(assets.id, used)) : undefined,
           filter.kind ? eq(assets.kind, filter.kind) : undefined,
           pattern ? ilike(assets.name, pattern) : undefined,
-          await olderThan(this.db, assets, ownerId, filter.before),
+          await olderThan(this.db, assets, mayReadAsset(ownerId), filter.before),
         ),
       )
       .orderBy(desc(assets.createdAt), desc(assets.id))
@@ -143,7 +144,28 @@ export class Assets {
     return this.db
       .select()
       .from(assets)
-      .where(and(inArray(assets.id, assetIds), eq(assets.ownerId, ownerId)));
+      .where(and(inArray(assets.id, assetIds), mayReadAsset(ownerId)));
+  }
+
+  /** For the queue, which tidies up after a person who may have left the project meanwhile. */
+  async forCleanUp(assetId: string): Promise<Asset | undefined> {
+    const [asset] = await this.db.select().from(assets).where(eq(assets.id, assetId));
+    return asset;
+  }
+
+  /** The asset, if this person may change the file itself, and not only use it in a project. */
+  async getToEdit(assetId: string, ownerId: string): Promise<Asset> {
+    const asset = await this.get(assetId, ownerId);
+    if ((await this.placeToEdit(asset, ownerId)) !== asset.projectId) {
+      const text = "This file is from another project of its owner. Only they can change it.";
+      throw new AppError(403, "view_only", text);
+    }
+    return asset;
+  }
+
+  /** See `placeToEdit` in access/project.ts. */
+  placeToEdit(asset: Asset, ownerId: string) {
+    return placeToEdit(this.db, ownerId, asset);
   }
 
   async usedBytes(ownerId: string, tx: Db | Tx = this.db): Promise<number> {
@@ -207,8 +229,10 @@ export class Assets {
 
   async create(
     values: Omit<typeof assets.$inferInsert, "id"> & { id?: string },
-    tx: Db | Tx = this.db,
+    tx?: Tx,
   ): Promise<Asset> {
+    if (!tx) return this.db.transaction((tx) => this.create(values, tx));
+    if (values.projectId) await requireRight(tx, values.ownerId, values.projectId, "edit");
     const [asset] = await tx
       .insert(assets)
       .values({ id: newId("ast"), ...values })
@@ -225,6 +249,7 @@ export class Assets {
     const sound = findSound(soundId);
     if (!sound) throw notFound("Sound");
     const { name, group, durationMs } = sound;
+    if (projectId) await requireRight(this.db, ownerId, projectId, "edit");
     const [asset] = await this.db
       .insert(assets)
       .values({
@@ -339,8 +364,8 @@ export class Assets {
     await this.jobs.enqueue(
       {
         type: "asset.ingest",
-        ownerId: asset.ownerId,
-        projectId: asset.projectId,
+        ownerId: processing.ownerId,
+        projectId: processing.projectId,
         payload: { assetId: asset.id, path },
         priority: 10,
       },
@@ -361,7 +386,7 @@ export class Assets {
    * that never finished is in no project, so it goes at once.
    */
   async remove(assetId: string, ownerId: string) {
-    const asset = await this.get(assetId, ownerId);
+    const asset = await this.getToEdit(assetId, ownerId);
     // No project can use a reference, so nothing needs its files.
     if (asset.source === "reference") return this.discardReference(asset);
     const [unfinished] = await this.db
@@ -451,6 +476,7 @@ export class Assets {
       .where(
         and(
           eq(assets.ownerId, ownerId),
+          mayReadAsset(ownerId),
           eq(assets.status, "ready"),
           ne(assets.source, "reference"),
           or(
@@ -513,8 +539,13 @@ function usedInProject(now: number, { orHistory = false } = {}) {
   const added = sql`jsonb_build_array(jsonb_build_object('target', 'asset:' || ${assets.id}))`;
   const inHistory = sql`or exists (select 1 from revisions r
     where r.project_id = p.id and r.effects @> ${added})`;
+  // Its owner's projects, the one it was added in, those that share it, and those of people who can
+  // take it from there. shortcut: not those of people who took it from a project that shares it.
   return sql`exists (select 1 from projects p
-    where p.owner_id = ${assets.ownerId}
+    where (p.owner_id = ${assets.ownerId} or p.id = ${assets.projectId}
+        or p.id in (select g.project_id from project_assets g where g.asset_id = ${assets.id})
+        or p.owner_id in (select m.user_id from project_members m
+          where m.project_id = ${assets.projectId}))
       and (p.deleted_at is null or p.deleted_at > ${since})
       and (jsonb_exists(p.doc->'assets', ${assets.id}) or exists (
         select 1 from versions v

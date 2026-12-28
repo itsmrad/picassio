@@ -14,6 +14,7 @@ import {
   timestamp,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
+import type { InvitedRole } from "../access/project.ts";
 import type { Scope } from "../access/service.ts";
 import type { Analysis } from "../style/analyse.ts";
 import type { StyleReport } from "../style/apply.ts";
@@ -270,6 +271,65 @@ export const assets = pgTable(
   (t) => [
     index("assets_owner").on(t.ownerId, t.createdAt),
     index("assets_project").on(t.projectId, t.createdAt),
+  ],
+);
+
+// Working together ------------------------------------------------------------------------------
+
+/** People who work on somebody else's project. Its owner is `projects.ownerId`, and never here. */
+export const projectMembers = pgTable(
+  "project_members",
+  {
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    role: text("role").$type<InvitedRole>().notNull(),
+    createdAt,
+  },
+  (t) => [
+    primaryKey({ columns: [t.projectId, t.userId] }),
+    index("project_members_user").on(t.userId),
+  ],
+);
+
+export const projectInvites = pgTable(
+  "project_invites",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    /** In small letters. Only an account with this address can accept. */
+    email: text("email").notNull(),
+    role: text("role").$type<InvitedRole>().notNull(),
+    /** SHA-256 of the secret in the link. */
+    hash: text("hash").notNull().unique(),
+    expiresAt: time("expires_at").notNull(),
+    createdAt,
+  },
+  (t) => [uniqueIndex("project_invites_email").on(t.projectId, t.email)],
+);
+
+/**
+ * Files from elsewhere in a person's library that they put into a shared project. This, and not
+ * the document, lets the others read them: a document can name any id. See `shareFiles`.
+ */
+export const projectAssets = pgTable(
+  "project_assets",
+  {
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    assetId: text("asset_id")
+      .notNull()
+      .references(() => assets.id, { onDelete: "cascade" }),
+  },
+  (t) => [
+    primaryKey({ columns: [t.projectId, t.assetId] }),
+    index("project_assets_asset").on(t.assetId),
   ],
 );
 

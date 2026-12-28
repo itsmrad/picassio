@@ -106,6 +106,7 @@ export class Speech {
   ): Promise<Job> {
     const { database, jobs } = this.deps;
     const { asset, provider } = await this.checkSound(assetId, ownerId, options.language);
+    const projectId = await this.deps.assets.placeToEdit(asset, ownerId);
     const paidBy = provider && (await this.deps.ai.keyFor(ownerId, provider)).paidBy;
     return database.db.transaction(async (tx) => {
       // Requests for one file wait for each other here.
@@ -124,7 +125,7 @@ export class Speech {
         {
           type: provider ? "asset.transcribe" : "asset.transcribe.local",
           ownerId,
-          projectId: asset.projectId,
+          projectId,
           payload: { assetId, ...options, provider, paidBy },
           priority: 5,
           // Shown in the usage list once each, so a crash must not repeat it more than needed.
@@ -262,7 +263,7 @@ export class Speech {
     const units = { seconds };
     const costUsd = costOf(listener, seconds);
     const reservation = await spending.reserve(
-      { ownerId, projectId: asset.projectId, runId, purpose: "transcript", jobId, workerId },
+      { ownerId, projectId: job.projectId, runId, purpose: "transcript", jobId, workerId },
       { provider, model: listener.model, paidBy, maxUsd: costUsd },
     );
     if (!(await this.remember(job, true))) {

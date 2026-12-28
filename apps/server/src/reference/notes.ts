@@ -35,6 +35,9 @@ const ProjectSummary = z.strictObject({
   durationMs: z.int(),
   coverAssetId: nullableText,
   canvas: Canvas,
+  role: z
+    .enum(["owner", "editor", "viewer"])
+    .describe("What you are in it. Viewers cannot change anything."),
   createdAt: date,
   updatedAt: date,
 });

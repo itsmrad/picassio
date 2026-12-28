@@ -14,6 +14,7 @@ import { Generate } from "./generate/service.ts";
 import { Jobs } from "./jobs/queue.ts";
 import { createLog } from "./log.ts";
 import { Ffmpeg } from "./media/ffmpeg.ts";
+import { People } from "./projects/people.ts";
 import { Projects } from "./projects/service.ts";
 import { Models } from "./smart/models.ts";
 import { SmartThread } from "./smart/thread.ts";
@@ -41,6 +42,7 @@ export interface Services {
   smartThread: SmartThread;
   auth: Auth;
   access: Access;
+  people: People;
   webhooks: Webhooks;
   spending: Spending;
   ai: Ai;
@@ -80,6 +82,7 @@ export async function createServices(
   const access = new Access(database, events, projects);
   const auth = createAuth(database.db, config, log, async (userId) => {
     await access.revokeAll(userId);
+    await people.dropInvites(userId);
     await webhooks.pauseAll(userId);
     // Runs first, or they would start the next step when one is cancelled.
     await runs.cancelAll(userId);
@@ -111,6 +114,7 @@ export async function createServices(
   });
   const stock = new Stock({ ai, assets, config, jobs });
   const runs = new Runs({ database, events, jobs, spending, log });
+  const people = new People({ config, database, events, jobs, runs, log });
   const styles = new Styles({ config, database, events, jobs, assets, storage, ffmpeg, ai, log });
   const styleUse = new StyleUse({
     ...{ config, database, jobs, projects, assets, storage, ffmpeg, styles, log },
@@ -133,6 +137,7 @@ export async function createServices(
     smartThread,
     auth,
     access,
+    people,
     webhooks,
     spending,
     ai,

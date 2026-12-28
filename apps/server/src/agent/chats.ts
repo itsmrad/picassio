@@ -1,5 +1,6 @@
 import { newId } from "@picassio/core";
 import { and, asc, desc, eq, gt, inArray, lt, sql } from "drizzle-orm";
+import type { Right } from "../access/project.ts";
 import type { Database, Tx } from "../db/client.ts";
 import { type ChatContext, type ChatProposal, chatMessages, chats, jobs } from "../db/schema.ts";
 import { AppError, notFound } from "../errors.ts";
@@ -59,7 +60,7 @@ export class Chats {
   }
 
   async create(ownerId: string, projectId: string): Promise<Chat> {
-    await this.services.projects.get(projectId, ownerId);
+    await this.services.projects.get(projectId, ownerId, "edit");
     const [chat] = await this.db
       .insert(chats)
       .values({ id: newId("cht"), ownerId, projectId })
@@ -67,14 +68,15 @@ export class Chats {
     return chat!;
   }
 
-  async get(chatId: string, ownerId: string): Promise<Chat> {
+  /** A chat is for the person who started it, also in a project that others work on. */
+  async get(chatId: string, ownerId: string, right: Right = "read"): Promise<Chat> {
     const [chat] = await this.db
       .select()
       .from(chats)
       .where(and(eq(chats.id, chatId), eq(chats.ownerId, ownerId)));
     if (!chat) throw notFound("Chat");
     // A chat about a project in the bin is as gone as the project.
-    await this.services.projects.get(chat.projectId, ownerId);
+    await this.services.projects.get(chat.projectId, ownerId, right);
     return chat;
   }
 
@@ -198,7 +200,7 @@ export class Chats {
   }
 
   async send(chatId: string, ownerId: string, input: SendInput) {
-    const chat = await this.get(chatId, ownerId);
+    const chat = await this.get(chatId, ownerId, "edit");
     await this.closeAbandoned(ownerId);
     await this.checkModel(ownerId, input.model);
     const undoable = await this.services.projects.undoable(chat.projectId, ownerId);
@@ -257,7 +259,7 @@ export class Chats {
 
   /** Starts an answer over. What the first try changed is taken back first. */
   async retry(chatId: string, messageId: string, ownerId: string, model?: string) {
-    const chat = await this.get(chatId, ownerId);
+    const chat = await this.get(chatId, ownerId, "edit");
     const message = await this.message(chatId, messageId, ownerId);
     const [newer] = await this.db
       .select({ id: chatMessages.id })
@@ -359,7 +361,7 @@ export class Chats {
 
   /** Makes, or drops, the edits that an answer proposed. */
   async decide(chatId: string, messageId: string, ownerId: string, accept: boolean) {
-    const chat = await this.get(chatId, ownerId);
+    const chat = await this.get(chatId, ownerId, "edit");
     const message = await this.message(chatId, messageId, ownerId);
     const { proposal, groupId } = message;
     const set = async (from: ChatProposal["status"], to: ChatProposal["status"]) => {

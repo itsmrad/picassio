@@ -30,7 +30,7 @@ import {
 /** What an edit is given to work with. */
 export interface SmartContext {
   ownerId: string;
-  project: Pick<Project, "doc">;
+  project: Pick<Project, "doc"> & { id?: string };
   signal: AbortSignal;
   progress: (fraction: number, message?: string) => void;
 }
@@ -133,7 +133,8 @@ const cleanVoiceEdit = edit({
     on: z.boolean().default(true).describe("false brings the original sound back"),
     clipIds: z.array(z.string()).max(5000).optional().describe("Leave out for every voice"),
   }),
-  async plan(services, { ownerId, project: { doc }, signal, progress }, { on, clipIds }) {
+  async plan(services, { ownerId, project, signal, progress }, { on, clipIds }) {
+    const { doc, id: projectId = null } = project;
     const { assets } = services;
     if (!on) {
       const used = await assets.getMany(Object.keys(doc.assets), ownerId);
@@ -166,7 +167,12 @@ const cleanVoiceEdit = edit({
     for (const [i, asset] of todo.entries()) {
       const report = (part: number) => progress((i + part) / todo.length, "Cleaning the voice");
       try {
-        const clean = await cleanVoice(services, asset, { signal, progress: report });
+        const clean = await cleanVoice(
+          services,
+          // The copy of somebody else's file belongs to whoever asks for it, and stays in the project.
+          asset.ownerId === ownerId ? asset : { ...asset, ownerId, projectId },
+          { signal, progress: report },
+        );
         cleaned.set(asset.id, Assets.ref(clean));
       } catch (error) {
         // A clip without a voice should not stop the others.
@@ -266,8 +272,9 @@ export async function startHighlights(
   await checkTalk(services, asset);
   // Says at once that a key is missing, instead of in a failed job.
   await ai.keyFor(ownerId, "anthropic");
+  const projectId = await assets.placeToEdit(asset, ownerId);
   return startOnce(services, assetId, {
-    ...{ type: FIND, ownerId, projectId: asset.projectId },
+    ...{ type: FIND, ownerId, projectId },
     payload: { assetId },
     // The second try is only for a server that stopped in the middle.
     maxAttempts: 2,

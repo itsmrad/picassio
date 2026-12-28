@@ -214,7 +214,7 @@ export class Stock {
 
   private async jobStopped(job: Job) {
     const { assetId } = job.payload as { assetId: string };
-    const [asset] = await this.deps.assets.getMany([assetId], job.ownerId);
+    const asset = await this.deps.assets.forCleanUp(assetId);
     if (asset?.status !== "processing") return;
     const error = job.status === "cancelled" ? "Cancelled." : job.error;
     await this.deps.assets.update(assetId, { status: "failed", error });

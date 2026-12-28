@@ -1,0 +1,273 @@
+import { createHash, randomBytes } from "node:crypto";
+import { newId } from "@picassio/core";
+import { and, asc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
+import type { Logger } from "pino";
+import { z } from "zod";
+import { type Asker, lockAsker } from "../access/asker.ts";
+import { Limits } from "../access/limits.ts";
+import { filesEverIn, type InvitedRole, requireRight, shareFiles } from "../access/project.ts";
+import type { Database, Tx } from "../db/client.ts";
+import { assets, jobs, projectInvites, projectMembers, projects, user } from "../db/schema.ts";
+import type { Config } from "../env.ts";
+import { AppError, notFound } from "../errors.ts";
+import type { Events } from "../events.ts";
+import type { Jobs } from "../jobs/queue.ts";
+import { createMail } from "../mail.ts";
+import type { Runs } from "../studio/runs.ts";
+
+export const Invited = z.object({
+  email: z.email().max(254).toLowerCase(),
+  role: z.enum(["editor", "viewer"]),
+});
+
+const INVITE_DAYS = 7;
+const MAX_PEOPLE = 50;
+/** So that nobody can fill an inbox, or send to many, through this server. */
+const INVITES_AN_HOUR = 30;
+
+const hash = (token: string) => createHash("sha256").update(token).digest("hex");
+const isMember = (projectId: string, userId: string | typeof user.id) =>
+  and(eq(projectMembers.projectId, projectId), eq(projectMembers.userId, userId));
+
+/** Who works on a project besides its owner, and how they come and go. */
+export class People {
+  private readonly deps: {
+    config: Config;
+    database: Database;
+    events: Events;
+    jobs: Jobs;
+    runs: Runs;
+    log: Logger;
+  };
+  private readonly limits = new Limits();
+  private readonly mail: ReturnType<typeof createMail>;
+
+  constructor(deps: People["deps"]) {
+    this.deps = deps;
+    // Without a mail server the owner gets the link and passes it on.
+    this.mail = deps.config.SMTP_URL ? createMail(deps.config, deps.log) : undefined;
+  }
+
+  private get db() {
+    return this.deps.database.db;
+  }
+
+  /** Everyone in the project sees who else is. Only the owner sees who is still invited. */
+  async list(projectId: string, userId: string) {
+    const role = await this.right(projectId, userId, "read");
+    const person = { userId: user.id, name: user.name, email: user.email };
+    const [owner] = await this.db
+      .select(person)
+      .from(projects)
+      .innerJoin(user, eq(user.id, projects.ownerId))
+      .where(eq(projects.id, projectId));
+    const members = await this.db
+      .select({ ...person, role: projectMembers.role })
+      .from(projectMembers)
+      .innerJoin(user, eq(user.id, projectMembers.userId))
+      .where(eq(projectMembers.projectId, projectId))
+      .orderBy(asc(projectMembers.createdAt));
+    const { id, email, expiresAt } = projectInvites;
+    const invites =
+      role === "owner"
+        ? await this.db
+            .select({ id, email, role: projectInvites.role, expiresAt })
+            .from(projectInvites)
+            .where(and(eq(projectInvites.projectId, projectId), gt(expiresAt, sql`now()`)))
+            .orderBy(asc(projectInvites.createdAt))
+        : [];
+    return { role, people: [{ ...owner!, role: "owner" as const }, ...members], invites };
+  }
+
+  /** Inviting an address again makes a new link and ends the old one. */
+  async invite(projectId: string, asker: Asker, { email, role }: z.infer<typeof Invited>) {
+    await this.right(projectId, asker.userId, "own");
+    if (this.limits.take(asker.userId, INVITES_AN_HOUR, 3600_000)) {
+      throw new AppError(429, "too_many", "You have sent many invitations. Try again in an hour.");
+    }
+    const token = randomBytes(32).toString("base64url");
+    const invite = await this.db.transaction(async (tx) => {
+      await lockAsker(tx, asker);
+      const known = await tx
+        .select({ id: user.id })
+        .from(user)
+        .leftJoin(projectMembers, isMember(projectId, user.id))
+        .where(
+          and(
+            eq(user.email, email),
+            sql`(${user.id} = ${asker.userId} or ${projectMembers.userId} is not null)`,
+          ),
+        );
+      if (known.length) {
+        throw new AppError(409, "already_here", "This person is already in the project.");
+      }
+      const count =
+        (await tx.$count(projectMembers, eq(projectMembers.projectId, projectId))) +
+        (await tx.$count(projectInvites, eq(projectInvites.projectId, projectId)));
+      if (count >= MAX_PEOPLE) {
+        const text = `A project can have ${MAX_PEOPLE} people and open invitations. Remove one first.`;
+        throw new AppError(422, "too_many_people", text);
+      }
+      const values = {
+        id: newId("inv"),
+        role,
+        hash: hash(token),
+        expiresAt: new Date(Date.now() + INVITE_DAYS * 24 * 3600_000),
+      };
+      const [row] = await tx
+        .insert(projectInvites)
+        .values({ projectId, email, ...values })
+        .onConflictDoUpdate({
+          target: [projectInvites.projectId, projectInvites.email],
+          set: values,
+        })
+        .returning();
+      return row!;
+    });
+    // After #, which browsers do not send, so that the secret is in no log on the way.
+    const link = new URL(`/join#${token}`, this.deps.config.APP_URL).href;
+    this.mail?.(email, "invite", link);
+    const { id, expiresAt } = invite;
+    return { id, email, role, expiresAt, link: this.mail ? null : link };
+  }
+
+  async dropInvite(projectId: string, userId: string, inviteId: string) {
+    await this.right(projectId, userId, "own");
+    const [gone] = await this.db
+      .delete(projectInvites)
+      .where(and(eq(projectInvites.id, inviteId), eq(projectInvites.projectId, projectId)))
+      .returning();
+    if (!gone) throw notFound("Invitation");
+  }
+
+  /** After a password reset: whoever had the account may have invited themselves. */
+  async dropInvites(ownerId: string) {
+    const theirs = this.db
+      .select({ id: projects.id })
+      .from(projects)
+      .where(eq(projects.ownerId, ownerId));
+    await this.db.delete(projectInvites).where(inArray(projectInvites.projectId, theirs));
+  }
+
+  private async find(token: string, tx: Database["db"] | Tx = this.db) {
+    const [found] = await tx
+      .select({ invite: projectInvites, projectName: projects.name, ownerId: projects.ownerId })
+      .from(projectInvites)
+      .innerJoin(projects, eq(projects.id, projectInvites.projectId))
+      .where(
+        and(
+          eq(projectInvites.hash, hash(token)),
+          gt(projectInvites.expiresAt, sql`now()`),
+          isNull(projects.deletedAt),
+        ),
+      );
+    if (!found) {
+      const text = "This invitation has ended or was used already. Ask for a new one.";
+      throw new AppError(404, "no_invite", text);
+    }
+    return found;
+  }
+
+  /** What the page of the link shows before the person says yes. */
+  async look(token: string, userId: string) {
+    const { invite, projectName, ownerId } = await this.find(token);
+    const names = await this.db
+      .select()
+      .from(user)
+      .where(inArray(user.id, [ownerId, userId]));
+    const byId = (id: string) => names.find((one) => one.id === id)!;
+    return {
+      ...{ projectName, email: invite.email, role: invite.role, ownerName: byId(ownerId).name },
+      isForYou: byId(userId).email.toLowerCase() === invite.email,
+    };
+  }
+
+  async accept(token: string, asker: Asker) {
+    const { userId } = asker;
+    return this.db.transaction(async (tx) => {
+      await lockAsker(tx, asker);
+      const { projectId } = (await this.find(token, tx)).invite;
+      // Edits of the owner wait, so that `shareFiles` misses none of the files they add.
+      await tx.select().from(projects).where(eq(projects.id, projectId)).for("update");
+      const { invite, ownerId } = await this.find(token, tx);
+      const [me] = await tx.select().from(user).where(eq(user.id, userId));
+      if (me!.email.toLowerCase() !== invite.email) {
+        const text = `This invitation is for ${invite.email}. Sign in with that address.`;
+        throw new AppError(403, "other_address", text);
+      }
+      const { role } = invite;
+      if (userId !== ownerId) {
+        await tx
+          .insert(projectMembers)
+          .values({ projectId, userId, role })
+          .onConflictDoUpdate({
+            target: [projectMembers.projectId, projectMembers.userId],
+            set: { role },
+          });
+      }
+      await tx.delete(projectInvites).where(eq(projectInvites.id, invite.id));
+      await shareFiles(tx, projectId, ownerId, filesEverIn(projectId));
+      await this.deps.events.accessChanged(userId, projectId, tx);
+      return { projectId };
+    });
+  }
+
+  async change(projectId: string, asker: Asker, userId: string, role: InvitedRole) {
+    await this.right(projectId, asker.userId, "own");
+    await this.db.transaction(async (tx) => {
+      await lockAsker(tx, asker);
+      const [member] = await tx
+        .update(projectMembers)
+        .set({ role })
+        .where(isMember(projectId, userId))
+        .returning();
+      if (!member) throw notFound("Person");
+      if (role === "viewer") await this.deps.jobs.markCancelled(projectId, userId, tx);
+      await this.deps.events.accessChanged(userId, projectId, tx);
+    });
+    if (role === "viewer") await this.stopWork(projectId, userId);
+  }
+
+  /**
+   * Ends a person's access at once: pages, live updates, keys, and work in progress. The owner can
+   * remove anyone else, and people can leave. What they added to the project stays with it.
+   */
+  async remove(projectId: string, askerId: string, userId: string) {
+    await this.right(projectId, askerId, askerId === userId ? "read" : "own");
+    await this.db.transaction(async (tx) => {
+      const [gone] = await tx.delete(projectMembers).where(isMember(projectId, userId)).returning();
+      if (!gone) throw notFound("Person");
+      await this.deps.jobs.markCancelled(projectId, userId, tx);
+      await this.deps.events.accessChanged(userId, projectId, tx);
+    });
+    await this.stopWork(projectId, userId);
+    // Apart from the above, which must not wait for a file that someone is working on.
+    const { ownerId } = projects;
+    const owner = sql`(select ${ownerId} from ${projects} where ${projects.id} = ${projectId})`;
+    await this.db
+      .update(jobs)
+      .set({ ownerId: owner })
+      .where(
+        and(
+          eq(jobs.projectId, projectId),
+          eq(jobs.ownerId, userId),
+          eq(jobs.type, "asset.ingest"),
+          inArray(jobs.status, ["queued", "running"]),
+        ),
+      );
+    await this.db
+      .update(assets)
+      .set({ ownerId: owner })
+      .where(and(eq(assets.projectId, projectId), eq(assets.ownerId, userId)));
+  }
+
+  private async stopWork(projectId: string, userId: string) {
+    // Runs first, or they would start the next step when one is cancelled.
+    await this.deps.runs.cancelAll(userId, projectId);
+    await this.deps.jobs.cancelIn(projectId, userId);
+  }
+
+  private right(projectId: string, userId: string, right: Parameters<typeof requireRight>[3]) {
+    return requireRight(this.db, userId, projectId, right);
+  }
+}

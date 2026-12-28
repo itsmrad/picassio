@@ -103,7 +103,8 @@ type Generation = { from: string; how: string; job?: string };
 
 async function findCopy(
   { database }: { database: { db: Db | Tx } },
-  ownerId: string,
+  /** Left out when whoever asked for the copy may have left the project. */
+  ownerId: string | undefined,
   generation: Generation,
 ): Promise<Asset | undefined> {
   const [copy] = await database.db
@@ -111,7 +112,7 @@ async function findCopy(
     .from(assetTable)
     .where(
       and(
-        eq(assetTable.ownerId, ownerId),
+        ownerId ? eq(assetTable.ownerId, ownerId) : undefined,
         isNull(assetTable.deletedAt),
         sql`${assetTable.generation} = ${JSON.stringify(generation)}::jsonb`,
       ),
@@ -135,7 +136,8 @@ export async function cleanFileJob(services: Services, { job, signal, progress }
   await mkdir(join(config.DATA_DIR, "work"), { recursive: true });
   const work = await mkdtemp(join(config.DATA_DIR, "work", "voice-"));
   try {
-    const { ownerId, projectId, kind, durationMs, attribution } = asset;
+    const { ownerId, projectId } = job;
+    const { kind, durationMs, attribution } = asset;
     let path = join(work, "copy");
     // An earlier run of this job may have stopped after storing the copy.
     let copy = await findCopy(services, ownerId, unfinished);
@@ -192,7 +194,7 @@ function inPlainWords(error: unknown): unknown {
 /** Deletes a copy that will not be finished. */
 export async function cleanFileStopped(services: Services, job: Job) {
   const from = job.payload.assetId as string;
-  const copy = await findCopy(services, job.ownerId, { from, how: HOW, job: job.id });
+  const copy = await findCopy(services, undefined, { from, how: HOW, job: job.id });
   if (copy) await services.assets.erase(copy);
 }
 

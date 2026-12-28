@@ -28,19 +28,36 @@ import {
 } from "drizzle-orm";
 import { prettifyError } from "zod";
 import { currentKeyId } from "../access/current.ts";
+import {
+  may,
+  type Right,
+  type Role,
+  refuseUnless,
+  requireRight,
+  roleIn,
+  shareFiles,
+} from "../access/project.ts";
 import type { Database, Db, Tx } from "../db/client.ts";
 import { PAGE } from "../db/page.ts";
-import { projects, type RevisionAuthor, revisions, versions } from "../db/schema.ts";
+import {
+  projectMembers,
+  projects,
+  type RevisionAuthor,
+  revisions,
+  versions,
+} from "../db/schema.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { Events } from "../events.ts";
 import { keptSince } from "../keep.ts";
 import { storable } from "../text.ts";
 import { type Known, Recent } from "./recent.ts";
 
-export type Project = typeof projects.$inferSelect;
+/** With what the person who asked for it is in it. */
+export type Project = typeof projects.$inferSelect & { role: Role };
 
 export interface CommitInput {
   projectId: string;
+  /** Who makes the edit. As everywhere here, that is not always the owner of the project. */
   ownerId: string;
   ops: Op[];
   /** Short description for the history list, such as "Trim clip". */
@@ -93,6 +110,11 @@ export class Projects {
   }
 
   async list(ownerId: string) {
+    const { projectId, userId } = projectMembers;
+    const shared = this.db
+      .select({ id: projectId })
+      .from(projectMembers)
+      .where(eq(userId, ownerId));
     return this.db
       .select({
         id: projects.id,
@@ -103,9 +125,16 @@ export class Projects {
         canvas: sql<Canvas>`${projects.doc}->'canvas'`,
         createdAt: projects.createdAt,
         updatedAt: projects.updatedAt,
+        role: sql<Role>`coalesce(${projectMembers.role}, 'owner')`,
       })
       .from(projects)
-      .where(and(eq(projects.ownerId, ownerId), isNull(projects.deletedAt)))
+      .leftJoin(projectMembers, and(eq(projectId, projects.id), eq(userId, ownerId)))
+      .where(
+        and(
+          or(eq(projects.ownerId, ownerId), inArray(projects.id, shared)),
+          isNull(projects.deletedAt),
+        ),
+      )
       .orderBy(desc(projects.updatedAt));
   }
 
@@ -156,14 +185,16 @@ export class Projects {
         coverAssetId: coverOf(doc),
       })
       .returning();
-    return row!;
+    return { ...row!, role: "owner" as const };
   }
 
-  /** The project, or a 404 that does not reveal whether someone else owns it. */
-  async get(projectId: string, ownerId: string): Promise<Project> {
+  /** The project, or a 404 that does not reveal whether someone else has it. */
+  async get(projectId: string, ownerId: string, right: Right = "read"): Promise<Project> {
     const known = this.recent.get(projectId);
     const [row] = await this.query(this.db, projectId, ownerId, known);
-    return this.complete(row, known);
+    const project = this.complete(row, known);
+    refuseUnless(right, project.role);
+    return project;
   }
 
   /** Leaves the content out when it is still what we know, because it can be large. */
@@ -174,10 +205,15 @@ export class Projects {
       .select({
         ...getTableColumns(projects),
         doc: sql<ProjectDoc | null>`case when ${same ?? sql`false`} then null else ${projects.doc} end`,
+        role: sql<Role>`${roleIn(ownerId, projectId)}`,
       })
       .from(projects)
       .where(
-        and(eq(projects.id, projectId), eq(projects.ownerId, ownerId), isNull(projects.deletedAt)),
+        and(
+          eq(projects.id, projectId),
+          may(ownerId, "read", projectId),
+          isNull(projects.deletedAt),
+        ),
       );
   }
 
@@ -194,7 +230,7 @@ export class Projects {
   }
 
   async rename(projectId: string, ownerId: string, name: string) {
-    await this.get(projectId, ownerId);
+    await this.get(projectId, ownerId, "edit");
     await this.db.update(projects).set({ name }).where(eq(projects.id, projectId));
     await this.events.publish({ ownerId, projectId, type: "project.renamed", data: { name } });
   }
@@ -206,8 +242,9 @@ export class Projects {
 
   /** Moves to the bin. `restore` brings it back for 7 days. */
   async remove(projectId: string, ownerId: string) {
-    await this.get(projectId, ownerId);
+    await this.get(projectId, ownerId, "own");
     await this.db.update(projects).set({ deletedAt: new Date() }).where(eq(projects.id, projectId));
+    await this.tellMembers(projectId);
   }
 
   async listRemoved(ownerId: string) {
@@ -232,6 +269,16 @@ export class Projects {
       )
       .returning({ id: projects.id });
     if (!row) throw notFound("Project");
+    await this.tellMembers(projectId);
+  }
+
+  /** Has everyone who was invited look again at what they may do. */
+  private async tellMembers(projectId: string) {
+    const members = await this.db
+      .select()
+      .from(projectMembers)
+      .where(eq(projectMembers.projectId, projectId));
+    for (const { userId } of members) await this.events.accessChanged(userId, projectId);
   }
 
   /** Locks the project, so that revisions are written one at a time, and saves a new one. */
@@ -243,7 +290,12 @@ export class Projects {
     const { updatedAt, ...result } = await this.db.transaction(async (tx) => {
       const known = this.recent.get(projectId);
       const [row] = await this.query(tx, projectId, ownerId, known).for("update");
-      return edit(tx, this.complete(row, known));
+      const project = this.complete(row, known);
+      if (project.role !== "owner") await requireRight(tx, ownerId, projectId, "edit");
+      const written = await edit(tx, project);
+      const added = Object.keys(written.doc.assets).filter((id) => !project.doc.assets[id]);
+      if (added.length) await shareFiles(tx, projectId, ownerId, sql`${added}`);
+      return written;
     });
     this.recent.keep(projectId, { ...result, updatedAt });
     return result;
@@ -644,7 +696,7 @@ export class Projects {
   }
 
   async saveVersion(projectId: string, ownerId: string, name: string, auto = false) {
-    const project = await this.get(projectId, ownerId);
+    const project = await this.get(projectId, ownerId, "edit");
     const [row] = await this.db
       .insert(versions)
       .values({

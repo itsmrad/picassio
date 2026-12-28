@@ -56,7 +56,7 @@ export const assetRoutes = ({ assets, projects, storage }: Services) =>
       ),
       async (c) => {
         const input = c.req.valid("json");
-        if (input.projectId) await projects.get(input.projectId, c.get("userId"));
+        if (input.projectId) await projects.get(input.projectId, c.get("userId"), "edit");
         const asset = await assets.startUpload(c.get("userId"), input);
         return c.json({ asset: shownAsset(asset), partBytes: MAX_PART_BYTES }, 201);
       },
@@ -78,7 +78,7 @@ export const assetRoutes = ({ assets, projects, storage }: Services) =>
       requireScope("edit", { param: "id" }),
       valid("query", z.object({ offset: z.coerce.number().int().min(0) })),
       async (c) => {
-        const asset = await assets.get(c.req.param("id"), c.get("userId"));
+        const asset = await assets.getToEdit(c.req.param("id"), c.get("userId"));
         if (Number(c.req.header("content-length") ?? 0) > MAX_PART_BYTES) {
           throw new AppError(413, "part_too_large", `Send parts of up to ${MAX_PART_BYTES} bytes.`);
         }
@@ -90,7 +90,7 @@ export const assetRoutes = ({ assets, projects, storage }: Services) =>
       },
     )
     .post("/:id/upload/finish", requireScope("edit", { param: "id" }), async (c) => {
-      const asset = await assets.get(c.req.param("id"), c.get("userId"));
+      const asset = await assets.getToEdit(c.req.param("id"), c.get("userId"));
       return c.json(shownAsset(await assets.finishUpload(asset)));
     })
     .patch(
@@ -106,7 +106,7 @@ export const assetRoutes = ({ assets, projects, storage }: Services) =>
           .refine((change) => change.name || change.tags, "Send a name or tags."),
       ),
       async (c) => {
-        await assets.get(c.req.param("id"), c.get("userId"));
+        await assets.getToEdit(c.req.param("id"), c.get("userId"));
         return c.json(shownAsset(await assets.update(c.req.param("id"), c.req.valid("json"))));
       },
     )
@@ -117,8 +117,9 @@ export const assetRoutes = ({ assets, projects, storage }: Services) =>
     .get("/:id/download", requireScope("read", { param: "id" }), async (c) => {
       const asset = await assets.get(c.req.param("id"), c.get("userId"));
       const key = assets.fileKey(asset, "original");
-      // The address keeps working after a key is revoked, so programs get a short one.
-      const seconds = c.get("grant") ? 15 * 60 : undefined;
+      // The address keeps working after a key is revoked or a person is removed, so those are short.
+      const isTheirs = !c.get("grant") && asset.ownerId === c.get("userId");
+      const seconds = isTheirs ? undefined : 15 * 60;
       const url = await storage.signedUrl(key, { downloadAs: asset.name, seconds });
       return c.redirect(url ?? `/api/assets/${asset.id}/files/original?download=1`);
     })

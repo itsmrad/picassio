@@ -194,6 +194,12 @@ export class Generate {
   /** Tries again to make an asset that failed. */
   async retry(assetId: string, ownerId: string): Promise<Asset> {
     const asset = await this.deps.assets.get(assetId, ownerId);
+    // It is paid for by whoever's file it is.
+    if (asset.ownerId !== ownerId) {
+      const text =
+        "Only the person who started this can try it again. Make another version instead.";
+      throw new AppError(403, "not_yours", text);
+    }
     const again = await this.claim(asset, newId("tsk"), true);
     if (!again) {
       throw new AppError(409, "not_failed", "Only something that failed can be tried again.");
@@ -250,11 +256,16 @@ export class Generate {
 
   /** Makes another version of an asset, with the same settings except for `changes`. */
   async vary(assetId: string, ownerId: string, changes: Partial<GenerateRequest>): Promise<Asset> {
-    const { request, context } = generationOf(await this.deps.assets.get(assetId, ownerId));
+    const asset = await this.deps.assets.get(assetId, ownerId);
+    const { request, context } = generationOf(asset);
+    const projectId =
+      asset.ownerId === ownerId
+        ? context.projectId
+        : await this.deps.assets.placeToEdit(asset, ownerId);
     const { seed, ...params } = request.params;
     return this.start(
       // A new wish of the person, so it is not held to the budget of the run that came first.
-      { ownerId, projectId: context.projectId, purpose: request.kind },
+      { ownerId, projectId, purpose: request.kind },
       { ...request, ...changes, params: { ...params, ...changes.params } },
     );
   }
@@ -267,7 +278,8 @@ export class Generate {
   ): Promise<Asset> {
     const { ownerId } = context;
     const projectId = input.projectId ?? context.projectId ?? undefined;
-    const canvas = projectId && (await this.deps.projects.get(projectId, ownerId)).doc.canvas;
+    const canvas =
+      projectId && (await this.deps.projects.get(projectId, ownerId, "edit")).doc.canvas;
     const { request, model } = await this.check({ ...input, projectId }, ownerId);
     const fromScratch = !request.referenceAssetIds.length;
     if (canvas && model.aspects && !input.aspect && fromScratch) {
@@ -351,6 +363,8 @@ export class Generate {
   private async runJob({ job, signal, progress }: JobContext) {
     const { assetId, tryId } = job.payload as { assetId: string; tryId: string };
     let asset: Asset | null = await this.deps.assets.get(assetId, job.ownerId);
+    // They left the project and came back. The file is its owner's now, and so would be the bill.
+    if (asset.ownerId !== job.ownerId) throw new PermanentError("This file has a new owner.");
     // The server stopped right after this try had failed.
     if (asset.status === "failed" && job.attempts > 1) {
       throw new PermanentError(asset.error ?? "This failed. Try again.");
@@ -494,15 +508,15 @@ export class Generate {
 
   private async jobStopped(job: Job) {
     const { assetId, tryId } = job.payload as { assetId: string; tryId: string };
-    const [asset] = await this.deps.assets.getMany([assetId], job.ownerId);
+    const asset = await this.deps.assets.forCleanUp(assetId);
     const error = job.status === "cancelled" ? "Cancelled." : job.error;
     if (asset) await this.fail(asset, tryId, error);
   }
 
   /** Marks the asset as failed, and gives the money back unless the provider may have charged. */
-  private async fail({ id, ownerId }: Asset, tryId: string, error: string | null) {
+  private async fail({ id }: Asset, tryId: string, error: string | null) {
     const { assets, spending } = this.deps;
-    const [asset] = await assets.getMany([id], ownerId);
+    const asset = await assets.forCleanUp(id);
     if (asset?.status !== "processing" || generationOf(asset).tryId !== tryId) return false;
     await spending.resume(generationOf(asset).usageId).close();
     await assets.update(id, { status: "failed", error });
