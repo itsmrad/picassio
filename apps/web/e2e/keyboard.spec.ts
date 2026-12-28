@@ -183,7 +183,7 @@ test("a video is made with the keyboard alone, from signing up to undo", async (
   await expect(page.getByRole("dialog", { name: "Delete counter.mp4?" })).toBeVisible();
   await tabTo(page, page.getByRole("dialog").getByRole("button", { name: "Delete" }));
   await keyboard.press("Enter");
-  await expect(page.getByText("No media matches.")).toBeVisible();
+  await expect(page.getByText("No media matches")).toBeVisible();
   await expectFocusIn(page, "Side panel");
 
   // Back to the list.
