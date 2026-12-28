@@ -256,16 +256,19 @@ inProject("a button that goes off or away leaves the focus near it", async ({ pa
   await expectFocusIn(page, "Timeline");
 });
 
-inProject("one Escape closes a dialog, also while a tooltip shows", async ({ page }) => {
-  // On a control, so that it waits for the editor.
-  await page.getByRole("tab", { name: "Library" }).press("?");
-  const dialog = page.getByRole("dialog", { name: "Keyboard shortcuts" });
-  await expect(dialog).toBeVisible();
-  await tabTo(page, dialog.getByRole("button", { name: "Close" }));
-  await expect(page.getByRole("tooltip")).toBeAttached();
-  await page.keyboard.press("Escape");
-  await expect(dialog).toBeHidden();
-});
+inProject(
+  "one Escape closes a dialog, also while a tooltip shows",
+  async ({ page, project: _ }) => {
+    // On a control, so that it waits for the editor.
+    await page.getByRole("tab", { name: "Library" }).press("?");
+    const dialog = page.getByRole("dialog", { name: "Keyboard shortcuts" });
+    await expect(dialog).toBeVisible();
+    await tabTo(page, dialog.getByRole("button", { name: "Close" }));
+    await expect(page.getByRole("tooltip")).toBeAttached();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+  },
+);
 
 inProject("saving is shown, and only trouble is read out", async ({ page, project }) => {
   const trouble = page.getByRole("status").filter({ hasText: /saved/i });
