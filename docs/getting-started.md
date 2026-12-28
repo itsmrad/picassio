@@ -34,7 +34,8 @@ Open http://localhost:5173. No database, cloud account, or key is needed. Your w
 ## 3. Make your account
 
 Choose **Create an account**, then enter your email and a password of 10 characters or more. The account
-lives on your own computer. Picassio sends no email, so **there is no password reset yet**.
+lives on your own computer. Forgot the password? See
+[troubleshooting](troubleshooting.md#you-forgot-your-password).
 
 ## 4. Make a project
 
@@ -59,8 +60,9 @@ play. Press **?** to see all keyboard shortcuts.
 Picassio saves every change by itself. The top bar says **Saved**. To go back one step, press
 **Ctrl+Z** (**⌘Z** on a Mac).
 
-## What is not in the app yet
+## Settings
 
-**Settings** has no place for keys yet.
+Open **Account**, then **Settings**, to add your [own provider keys](keys-and-limits.md#keys-for-ai-providers)
+for AI, or keys for your programs.
 
 Next: [your first video](first-video.md), up to the downloaded file, and [editing on the timeline](timeline.md). Then [captions and text](captions-and-text.md).
