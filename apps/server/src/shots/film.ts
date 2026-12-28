@@ -11,8 +11,6 @@ import { openShots, type ShotToFilm } from "./browser.ts";
 
 export const SHOTS_JOB = "scene.shots";
 export const FPS = 24;
-/** The page is drawn at this part of the full size, then made larger. */
-const DRAWN = 2 / 3;
 const LONGEST_MS = 60 * 60_000;
 const BYTES_A_SECOND = 1_200_000;
 export const SIZES = {
@@ -92,14 +90,14 @@ export async function filmShots(
     const { width, height } = SIZES[shape];
     const path = join(work, `${asset.id}.mp4`);
     const frames = framesOf(shot);
-    const camera = await openShots(config, { width, height, scale: DRAWN }, signal);
+    const camera = await openShots(config, { width, height, scale: 1 }, signal);
     try {
       const page = await camera.open({ ...shot, captions: false });
       await ffmpeg.run(
         [
           ...["-f", "image2pipe", "-c:v", "mjpeg", "-framerate", String(FPS), "-i", "pipe:0"],
           "-vf",
-          `scale=${width}:${height}:flags=lanczos:in_range=pc:out_range=tv:in_color_matrix=bt601:out_color_matrix=bt709,format=yuv420p`,
+          "scale=in_range=pc:out_range=tv:in_color_matrix=bt601:out_color_matrix=bt709,format=yuv420p",
           ...["-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-threads", "2"],
           ...["-color_range", "tv", "-colorspace", "bt709", "-color_primaries", "bt709"],
           ...["-color_trc", "bt709", "-movflags", "+faststart", path],
