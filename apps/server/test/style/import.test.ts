@@ -38,6 +38,9 @@ describe("reading a link", () => {
     "https://www.youtube.com/playlist?list=PL123",
     "https://www.youtube.com/watch?v=--exec=rm",
     "https://www.instagram.com/someone/",
+    // Neither holds the id of a video.
+    "https://www.instagram.com/share/reel/BAx1b2c3d4",
+    "https://www.instagram.com/reels/audio/1234567890/",
   ])("refuses %s", (typed) => expect(() => readLink(typed)).toThrow("Paste the link"));
 });
 
@@ -129,6 +132,17 @@ describe("the download program", () => {
     const started = importLink(link, { ...options, maxBytes: 1_000_000 });
     await expect(started).rejects.toThrow("too long or too large");
   }, 15_000);
+
+  test("does not take the sound alone for the video", async () => {
+    // What is left when the picture is over the limit and its sound is not.
+    const options = await pretend("echo Title; echo sound > video.f140.m4a");
+    await expect(importLink(link, options)).rejects.toThrow("too long or too large");
+    const whole = await pretend("echo Title; echo film > video.mp4");
+    expect(await importLink(link, whole)).toEqual({
+      path: join(whole.dir, "video.mp4"),
+      title: "Title",
+    });
+  });
 
   test("does not start when the work was cancelled already", async () => {
     const options = await pretend("touch started");
