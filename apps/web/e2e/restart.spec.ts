@@ -1,7 +1,7 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
 import { rm } from "node:fs/promises";
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./base.ts";
 import { newProject, signUp } from "./helpers.ts";
 import { freePort, serverEnv } from "./server.ts";
 

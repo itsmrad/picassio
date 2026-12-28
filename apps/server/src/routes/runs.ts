@@ -8,7 +8,7 @@ import { SceneChange } from "../studio/studio.ts";
 import type { AppEnv } from "./context.ts";
 import { before, valid } from "./valid.ts";
 
-const budgetUsd = z.number().positive().max(1000);
+const budgetUsd = z.number().min(0.01).max(1000);
 
 export const runRoutes = ({ runs, studio }: Services) =>
   new Hono<AppEnv>()
