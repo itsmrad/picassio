@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { requireScope } from "../access/scope.ts";
 import type { Services } from "../services.ts";
+import { renameProject } from "../share/rename.ts";
 import { shownCommit, shownJob, shownProject } from "../shown.ts";
 import { storable } from "../text.ts";
 import type { AppEnv } from "./context.ts";
@@ -11,7 +12,7 @@ import { before, MAX_REVISION, valid } from "./valid.ts";
 const name = z.string().trim().min(1).max(200);
 const clientId = z.string().max(64).optional();
 
-export const projectRoutes = ({ projects, jobs }: Services) =>
+export const projectRoutes = ({ projects, jobs, database }: Services) =>
   new Hono<AppEnv>()
     .get("/", requireScope("read", "filtered"), async (c) => {
       const only = c.get("grant")?.projectId;
@@ -39,7 +40,8 @@ export const projectRoutes = ({ projects, jobs }: Services) =>
       requireScope("edit", { param: "id" }),
       valid("json", z.object({ name })),
       async (c) => {
-        await projects.rename(c.req.param("id"), c.get("userId"), c.req.valid("json").name);
+        const wanted = c.req.valid("json").name;
+        await renameProject({ projects, database }, c.req.param("id"), c.get("userId"), wanted);
         return c.json({ ok: true });
       },
     )
