@@ -184,7 +184,9 @@ test("files that cannot finish are skipped, each with its reason", async ({ page
 test("a folder named like a video is refused, and the file after it lands", async ({
   page,
   project,
+  browserName,
 }, testInfo) => {
+  test.skip(browserName !== "chromium", "only Chromium lets a test drop a real folder");
   await page.getByRole("grid", { name: "Tracks" }).waitFor();
   const folder = testInfo.outputPath("folder.mp4");
   mkdirSync(folder, { recursive: true });

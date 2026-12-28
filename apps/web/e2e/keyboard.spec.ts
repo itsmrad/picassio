@@ -170,8 +170,12 @@ test("a video is made with the keyboard alone, from signing up to undo", async (
   await keyboard.press("?");
   const dialog = page.getByRole("dialog", { name: "Keyboard shortcuts" });
   await expect(dialog.getByText("Open the menu of the clip you are on")).toBeVisible();
-  for (let i = 0; i < 3; i++) await keyboard.press("Tab");
-  await expect(dialog.getByRole("button", { name: "Close" })).toBeFocused();
+  // Firefox also stops at the part that scrolls, so the number of stops differs.
+  for (let i = 0; i < 4; i++) {
+    await keyboard.press("Tab");
+    await expect(dialog.locator(":focus")).toBeVisible();
+  }
+  await tabTo(page, dialog.getByRole("button", { name: "Close" }));
   await keyboard.press("Enter");
   await expect(button("Delete").first()).toBeFocused();
 
