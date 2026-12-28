@@ -26,6 +26,8 @@ test("a public page follows the name of its project, but keeps a title of its ow
   const own = await shared(id, "Our summer");
   const elsewhere = await shared(null, "Trip");
 
+  // As the assistant does it, and then as a person does.
+  await server.services.projects.rename(id, ana.userId, "Rome");
   expect((await ana("PATCH", `/api/projects/${id}`, { name: "Lisbon" })).status).toBe(200);
   const titleOf = async ({ assetId }: { assetId: string }) =>
     (await ana("GET", `/api/shares?assetId=${assetId}`)).body.title;
