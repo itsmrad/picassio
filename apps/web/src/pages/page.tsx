@@ -3,6 +3,7 @@ import { type ReactNode, useEffect } from "react";
 import { Link, useLocation } from "wouter";
 import { auth } from "../lib/api.ts";
 import { themeActions, useTheme } from "../lib/theme.ts";
+import { settingsActions } from "../settings/names.ts";
 import { Button } from "../ui/button.tsx";
 import { focusHeading } from "../ui/focus-heading.ts";
 import { Menu, menuItem } from "../ui/menu.tsx";
@@ -60,6 +61,7 @@ function AccountMenu() {
     { label: "Bin", group: "Projects", run: () => go("/bin") },
     { label: "Styles", group: "Projects", run: () => go("/styles") },
     settings,
+    ...settingsActions(go),
     leave,
   ]);
   useProjectFinder(go);
