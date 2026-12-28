@@ -18,12 +18,8 @@ import { levels, loudnessOf } from "../src/scenes/voices.ts";
 export const PARTS = ["voice", "music", "contacts", "rooms"] as const;
 
 /** Writes `mix.wav`, and each part as it is heard in it, such as `voice.wav`. */
-export async function mixScene(input: FilmInput, out: string, spoken: string) {
+export async function mixScene(ffmpeg: Ffmpeg, input: FilmInput, out: string, spoken: string) {
   const { signal } = new AbortController();
-  const ffmpeg = new Ffmpeg({
-    FFMPEG_PATH: process.env.FFMPEG_PATH ?? "ffmpeg",
-    FFPROBE_PATH: process.env.FFPROBE_PATH ?? "ffprobe",
-  });
   await mkdir(out, { recursive: true });
   const film = Film.parse(input);
   const sources: Record<string, SourceFile> = {};
@@ -97,7 +93,12 @@ export async function mixScene(input: FilmInput, out: string, spoken: string) {
 
 if (process.argv[1] === import.meta.filename) {
   const [file, out, spoken = ""] = process.argv.slice(2) as [string, string, string?];
-  const { heard, measured } = await mixScene(JSON.parse(await readFile(file, "utf8")), out, spoken);
+  const ffmpeg = new Ffmpeg({
+    FFMPEG_PATH: process.env.FFMPEG_PATH ?? "ffmpeg",
+    FFPROBE_PATH: process.env.FFPROBE_PATH ?? "ffprobe",
+  });
+  const film = JSON.parse(await readFile(file, "utf8"));
+  const { heard, measured } = await mixScene(ffmpeg, film, out, spoken);
   console.table(measured);
   for (const { at, sound, stuff, why } of heard) console.log(at.toFixed(3), sound, stuff, why);
 }
