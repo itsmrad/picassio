@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 186" width="880" height="186" font-family="sans-serif" fill="#777">
+<text x="0" y="34" font-size="14">The style</text>
+<rect x="120.0" y="14" width="310.8" height="30" rx="2" fill="#e3e7f6" stroke="#888" stroke-width="0.5"/>
+<rect x="432.8" y="14" width="185.6" height="30" rx="2" fill="#e3e7f6" stroke="#888" stroke-width="0.5"/>
+<rect x="620.3" y="14" width="257.7" height="30" rx="2" fill="#e3e7f6" stroke="#888" stroke-width="0.5"/>
+<rect x="120" y="48" width="24" height="8" fill="#e3e7f6" stroke="#888" stroke-width="0.5"/>
+<rect x="146" y="48" width="24" height="8" fill="#c5c9da" stroke="#888" stroke-width="0.5"/>
+<rect x="172" y="48" width="24" height="8" fill="#a6a9b9" stroke="#888" stroke-width="0.5"/>
+<rect x="198" y="48" width="24" height="8" fill="#2b3537" stroke="#888" stroke-width="0.5"/>
+<rect x="224" y="48" width="24" height="8" fill="#868998" stroke="#888" stroke-width="0.5"/>
+<text x="260" y="57" font-size="11">19.7 s a shot, 0 punch-ins a minute, no captions</text>
+<text x="0" y="92" font-size="14">Before</text>
+<rect x="120.0" y="72" width="59.6" height="30" rx="2" fill="#b47937" stroke="#888" stroke-width="0.5"/>
+<rect x="181.6" y="72" width="190.5" height="30" rx="2" fill="#b47937" stroke="#888" stroke-width="0.5"/>
+<rect x="374.2" y="72" width="130.2" height="30" rx="2" fill="#b47937" stroke="#888" stroke-width="0.5"/>
+<rect x="506.3" y="72" width="118.3" height="30" rx="2" fill="#b47937" stroke="#888" stroke-width="0.5"/>
+<rect x="626.7" y="72" width="61.3" height="30" rx="2" fill="#b47937" stroke="#888" stroke-width="0.5"/>
+<rect x="690.0" y="72" width="5.2" height="30" rx="2" fill="#b47937" stroke="#888" stroke-width="0.5"/>
+<rect x="697.2" y="72" width="54.2" height="30" rx="2" fill="#b47937" stroke="#888" stroke-width="0.5"/>
+<rect x="753.3" y="72" width="29.2" height="30" rx="2" fill="#b47937" stroke="#888" stroke-width="0.5"/>
+<rect x="784.6" y="72" width="30.1" height="30" rx="2" fill="#b47937" stroke="#888" stroke-width="0.5"/>
+<rect x="120" y="106" width="24" height="8" fill="#b47937" stroke="#888" stroke-width="0.5"/>
+<rect x="146" y="106" width="24" height="8" fill="#030204" stroke="#888" stroke-width="0.5"/>
+<rect x="172" y="106" width="24" height="8" fill="#c6c4c8" stroke="#888" stroke-width="0.5"/>
+<rect x="198" y="106" width="24" height="8" fill="#a7a6a9" stroke="#888" stroke-width="0.5"/>
+<rect x="224" y="106" width="24" height="8" fill="#895929" stroke="#888" stroke-width="0.5"/>
+<text x="260" y="115" font-size="11">4.9 s a shot, 0 punch-ins a minute, no captions</text>
+<text x="0" y="150" font-size="14">After</text>
+<rect x="120.0" y="130" width="2.6" height="30" rx="2" fill="#b8956b" stroke="#888" stroke-width="0.5"/>
+<rect x="124.6" y="130" width="55.0" height="30" rx="9" fill="#b8956b" stroke="#888" stroke-width="0.5"/>
+<rect x="181.6" y="130" width="190.5" height="30" rx="2" fill="#b8956b" stroke="#888" stroke-width="0.5"/>
+<rect x="374.2" y="130" width="130.2" height="30" rx="2" fill="#b8956b" stroke="#888" stroke-width="0.5"/>
+<rect x="506.3" y="130" width="118.3" height="30" rx="2" fill="#b8956b" stroke="#888" stroke-width="0.5"/>
+<rect x="626.7" y="130" width="61.3" height="30" rx="2" fill="#b8956b" stroke="#888" stroke-width="0.5"/>
+<rect x="690.0" y="130" width="5.2" height="30" rx="2" fill="#b8956b" stroke="#888" stroke-width="0.5"/>
+<rect x="697.2" y="130" width="54.2" height="30" rx="2" fill="#b8956b" stroke="#888" stroke-width="0.5"/>
+<rect x="753.3" y="130" width="29.2" height="30" rx="2" fill="#b8956b" stroke="#888" stroke-width="0.5"/>
+<rect x="784.6" y="130" width="30.1" height="30" rx="2" fill="#b8956b" stroke="#888" stroke-width="0.5"/>
+<rect x="120" y="164" width="24" height="8" fill="#b8956b" stroke="#888" stroke-width="0.5"/>
+<rect x="146" y="164" width="24" height="8" fill="#dee3e4" stroke="#888" stroke-width="0.5"/>
+<rect x="172" y="164" width="24" height="8" fill="#17181a" stroke="#888" stroke-width="0.5"/>
+<rect x="198" y="164" width="24" height="8" fill="#674839" stroke="#888" stroke-width="0.5"/>
+<rect x="224" y="164" width="24" height="8" fill="#b6b7ba" stroke="#888" stroke-width="0.5"/>
+<text x="260" y="173" font-size="11">4.5 s a shot, 0 punch-ins a minute, no captions</text>
+</svg>
