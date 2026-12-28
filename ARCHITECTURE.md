@@ -331,7 +331,7 @@ scope have a lower limit without being told. The password limits are in `auth.ts
 ## Webhooks
 
 `services.webhooks.tell` queues a signed message to each address a person has added, for exports
-and runs that have finished. The address is checked when connecting, after the name is looked up.
+and runs that have finished, and for runs that wait for their person. The address is checked when connecting, after the name is looked up.
 
 ## Neon
 

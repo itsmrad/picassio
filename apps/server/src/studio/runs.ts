@@ -106,7 +106,7 @@ const RUNS_PER_PERSON = 3;
 const LATER = "later";
 
 export class Runs {
-  private readonly finishListeners: ((run: Run, tx: Tx) => Promise<void>)[] = [];
+  private readonly stopListeners: ((run: Run, tx: Tx) => Promise<void>)[] = [];
   private readonly handlers = new Map<string, Kind>();
   private readonly deps: {
     database: Database;
@@ -131,9 +131,9 @@ export class Runs {
     return this.deps.database.db;
   }
 
-  /** Called when a run succeeds or fails, in the transaction that ends it. */
-  onFinish(listener: (run: Run, tx: Tx) => Promise<void>) {
-    this.finishListeners.push(listener);
+  /** Called when a run succeeds, fails, or starts to wait for its person, in that transaction. */
+  onStop(listener: (run: Run, tx: Tx) => Promise<void>) {
+    this.stopListeners.push(listener);
   }
 
   handle(kind: string, handler: TaskHandler, options: Omit<Kind, "handler"> = {}) {
@@ -558,8 +558,8 @@ export class Runs {
       .returning();
     await this.announce(tx, after!, before);
     const { status } = after!;
-    if (status !== run.status && (status === "succeeded" || status === "failed"))
-      for (const listener of this.finishListeners) await listener(after!, tx);
+    if (status !== run.status && status !== "active" && status !== "cancelled")
+      for (const listener of this.stopListeners) await listener(after!, tx);
   }
 
   /** Starts every task that is ready, up to the run's limit, or ends the run. */

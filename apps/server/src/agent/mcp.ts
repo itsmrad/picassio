@@ -1,5 +1,5 @@
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
-import { newId } from "@picassio/core";
+import { AssetKind, newId } from "@picassio/core";
 import { type Context, Hono } from "hono";
 import { z } from "zod";
 import { actAs } from "../access/current.ts";
@@ -11,7 +11,8 @@ import type { Services } from "../services.ts";
 import { forLog } from "./errors.ts";
 import { offerTool } from "./mcp-tool.ts";
 import { HOW_TO_EDIT } from "./prompt.ts";
-import { EditSession } from "./session.ts";
+import { EditSession, isUsable } from "./session.ts";
+import { sec } from "./time.ts";
 import { type AgentTool, agentTools, type ToolResult, withRevision } from "./tools/index.ts";
 import { quoted } from "./view.ts";
 
@@ -19,6 +20,7 @@ import { quoted } from "./view.ts";
 const VERSION_EVERY_MS = 10 * 60_000;
 
 const MAX_PROJECTS = 100;
+const MAX_FILES = 100;
 
 const INSTRUCTIONS = `Edit videos in Picassio, a video editor. The user sees every change at once in their browser and can undo each one. They may edit at the same time. So make one edit at a time, and give each the revision that the last read_project or edit answered with.
 
@@ -90,7 +92,7 @@ function programName(request?: Request) {
 }
 
 function serverFor(services: Services, limits: Limits, grant: Grant, actor: string) {
-  const { projects, access } = services;
+  const { assets, projects, access } = services;
   const ownerId = grant.userId;
   const server = new McpServer(
     { name: "picassio", version: "1.0.0" },
@@ -155,6 +157,30 @@ function serverFor(services: Services, limits: Limits, grant: Grant, actor: stri
         return { text: `Created project ${id} ${quoted(name)}. Revision: 0` };
       },
     );
+    add(
+      {
+        name: "list_files",
+        title: "List files",
+        description:
+          "The user's videos, pictures, and sounds from all projects, the newest first. add_media takes any of them by its id.",
+        input: z.object({
+          search: z.string().trim().max(200).optional().describe("Part of the file's name"),
+          kind: AssetKind.optional(),
+        }),
+        needs: "read",
+      },
+      async ({ search, kind }) => {
+        const all = (await assets.list(ownerId, { search, kind })).filter(isUsable);
+        const lines = all
+          .slice(0, MAX_FILES)
+          .map(
+            (a) =>
+              `${a.id} ${a.kind} ${quoted(a.name)}${a.durationMs ? ` ${sec(a.durationMs)}s` : ""}`,
+          );
+        if (all.length > MAX_FILES) lines.push("... and more, which are older. Use search.");
+        return { text: lines.join("\n") || "There are no such files." };
+      },
+    );
   }
 
   const id = z.string().max(64);
@@ -182,7 +208,11 @@ function serverFor(services: Services, limits: Limits, grant: Grant, actor: stri
           throw notFound("This project");
         }
         const projectId = grant.projectId ?? (project as string);
-        const on = { ownerId, projectId, actor, revision: revision as number | undefined };
+        const on = {
+          ...{ ownerId, projectId, actor, revision: revision as number | undefined },
+          // Finding a file by its name also tells that it is there.
+          ownLibrary: !grant.projectId && grant.scopes.has("read"),
+        };
         return runTool(services, on, tool, rest, signal);
       },
     );
@@ -192,7 +222,16 @@ function serverFor(services: Services, limits: Limits, grant: Grant, actor: stri
 
 async function runTool(
   services: Services,
-  { revision, ...on }: { ownerId: string; projectId: string; actor: string; revision?: number },
+  {
+    revision,
+    ...on
+  }: {
+    ownerId: string;
+    projectId: string;
+    actor: string;
+    revision?: number;
+    ownLibrary: boolean;
+  },
   tool: AgentTool,
   input: Record<string, unknown>,
   signal: AbortSignal,

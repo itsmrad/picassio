@@ -26,6 +26,10 @@ export const Problem = z.strictObject({
   error: z.object({
     code: z.string().describe("For programs. Does not change."),
     message: z.string().describe("For people. May change."),
+    files: z
+      .array(z.string())
+      .optional()
+      .describe("Importing a project: names of the files to upload first."),
   }),
 });
 const Ok = z.strictObject({ ok: z.literal(true) });

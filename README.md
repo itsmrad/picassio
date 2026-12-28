@@ -51,6 +51,7 @@ This is off until you set `LOCAL_AGENTS=true`. Check first that your provider's 
   [Updating](docs/updating.md) · [Troubleshooting](docs/troubleshooting.md)
 - For programmers: [first API call](docs/api.md) · [with fetch](docs/api-fetch.md) ·
   [Titles and captions](docs/captions-api.md) · [AI media](docs/generate.md) ·
+  [Whole videos](docs/whole-videos-api.md) ·
   [Export and the agent](docs/export-and-agent.md) · [Live events](docs/events.md) ·
   [Webhooks](docs/webhooks.md) · [Limits and errors](docs/limits-and-errors.md)
 
