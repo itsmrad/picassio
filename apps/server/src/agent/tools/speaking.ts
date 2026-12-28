@@ -73,7 +73,7 @@ export const speakDrawings = defineTool({
       for (const request of requests) {
         const price = await generate.estimateMost(request, ownerId);
         usd += price.usd;
-        model = price.model;
+        model = price.model ?? model;
         mostUsd += price.mostUsd;
       }
       refuseWhileClosed(session);
