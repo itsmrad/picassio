@@ -24,8 +24,8 @@ import { exportOf } from "./tools/making.ts";
 import { clipsPaidIn } from "./tools/many-clips.ts";
 
 const MAX_STEPS = 16;
-/** For programs, whose steps we do not see. */
-const MAX_CALLS = 40;
+/** For programs, whose steps we do not see. A film of 13 shots takes about 35 with its repairs. */
+const MAX_CALLS = 80;
 /** Most one answer may cost, whatever it does. */
 const TURN_LIMIT_USD = 0.5;
 /** For one step: enough to write a whole story, but only as long as it cannot use up the answer's money. */

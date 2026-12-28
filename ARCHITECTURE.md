@@ -244,7 +244,9 @@ answers with everything that is wrong at once.
   show and nothing else, so its hash says whether it has to be filmed again.
 - `Acting` works out where everybody is and what they do at a moment, and `viewAt` where the camera is. Both
   are sums without chance: the same moment gives the same picture in every browser. `checkFilm` uses them to
-  find faces cut off or people in walls without drawing.
+  find mistakes without drawing. A `fault`, such as a hidden face, stops `film_scene`; a `flaw` is only told.
+- `film_scene` also wants every shot seen with `scene_look` since it last changed, and none nearly black.
+  `light.ts` measures that on the drawn frames.
 - `stage.ts` draws a moment with three.js. It runs only in the browser that films, never in the web app.
 - `scenes/browser.ts` starts that Chromium: its own sandbox on, no network, no secrets, a limit for memory. It
   is ended by its process group. Every file it asks for is answered from this repository.

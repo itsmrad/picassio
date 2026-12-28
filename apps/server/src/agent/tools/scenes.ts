@@ -476,8 +476,11 @@ function forget(film: FilmInput, ids: string[]) {
 const lookOf = ({ cast, places, shots }: FilmInput, id: string) => {
   const { sounds: _, says, ...shot } = shots.find((one) => one.id === id)!;
   const said = says?.map(({ who, text, at, unseen }) => [who, text, at, unseen]);
+  const shown = JSON.stringify([places[shot.place], shot, said]);
+  // Somebody else's new hat does not change this shot.
+  const there = Object.entries(cast).filter(([who]) => shown.includes(`"${who}"`));
   return createHash("sha256")
-    .update(JSON.stringify([cast, places[shot.place], shot, said]))
+    .update(JSON.stringify([shown, there]))
     .digest("hex");
 };
 
