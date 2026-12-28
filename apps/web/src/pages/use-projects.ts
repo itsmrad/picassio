@@ -1,9 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { InferResponseType } from "hono/client";
 import { useLocation } from "wouter";
-import { withoutEnding } from "../dock/place.ts";
 import { addFiles, mediaType } from "../dock/uploads.ts";
 import { api, read } from "../lib/api.ts";
+import { withoutEnding } from "../lib/format.ts";
 import { toast } from "../ui/toast.tsx";
 import { sampleOps } from "./sample.ts";
 
