@@ -53,7 +53,8 @@ const TYPES: Record<string, AssetKind> = {
 };
 export const ACCEPTED_TYPES = Object.keys(TYPES);
 export const MAX_PART_BYTES = 16 * 1024 * 1024;
-const FILES: (keyof AssetFiles)[] = ["original", "proxy", "thumb", "strip", "peaks"];
+/** What an import stores for an asset. */
+const FILES = ["original", "proxy.mp4", "proxy.webm", "thumb", "strip", "peaks"];
 const ABANDONED_MS = 3 * 24 * 3600_000;
 
 export const SOUND_MIME = "audio/webm";

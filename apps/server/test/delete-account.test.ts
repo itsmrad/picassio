@@ -1,0 +1,366 @@
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { SOUNDS } from "@picassio/core";
+import { and, eq, getTableName, is, sql } from "drizzle-orm";
+import { PgTable } from "drizzle-orm/pg-core";
+import pg from "pg";
+import { afterAll, beforeAll, expect, test, vi } from "vitest";
+import { openDatabase } from "../src/db/client.ts";
+import * as schema from "../src/db/schema.ts";
+import { registerMediaJobs } from "../src/media/index.ts";
+import { saveKey, testServer, until } from "./helpers.ts";
+
+type Server = Awaited<ReturnType<typeof testServer>>;
+type Person = Awaited<ReturnType<Server["signUp"]>>;
+const PASSWORD = "correct horse battery";
+const url = process.env.TEST_DATABASE_URL;
+const name = `deleted_${crypto.randomUUID().slice(0, 8)}`;
+let server: Server;
+let folder: string;
+
+const admin = async (command: string) => {
+  const client = new pg.Client({ connectionString: url });
+  await client.connect();
+  await client.query(command).finally(() => client.end());
+};
+beforeAll(async () => {
+  // These tests compare the whole database, so nobody else may write to it.
+  if (url) await admin(`create database ${name}`);
+  const own = url && Object.assign(new URL(url), { pathname: name }).href;
+  server = await testServer({}, { database: await openDatabase({ url: own }) });
+  folder = server.services.config.DATA_DIR;
+  registerMediaJobs(server.services);
+  await server.services.jobs.start(3);
+});
+afterAll(async () => {
+  await server.close();
+  if (url) await admin(`drop database ${name}`);
+});
+
+const db = () => server.services.database.db;
+const TABLES = Object.values(schema as Record<string, unknown>).filter((t) => is(t, PgTable));
+/** Every row of every table as text. The workers say that they are alive all the time. */
+async function everyRow() {
+  const all: Record<string, string[]> = {};
+  for (const table of TABLES.filter((t) => t !== schema.workers)) {
+    const found = await db()
+      .select({ row: sql<string>`${table}::text` })
+      .from(table as PgTable);
+    all[getTableName(table)] = found.map(({ row }) => row).sort();
+  }
+  return all;
+}
+const everyFile = () =>
+  readdirSync(folder, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => {
+      const path = join(entry.parentPath, entry.name);
+      return `${path} ${readFileSync(path).toString("base64").slice(0, 2000)}`;
+    })
+    .sort();
+
+const remove = (person: Person, password = PASSWORD) =>
+  person("POST", "/api/account/delete", { password });
+const isGone = async ({ userId }: Person) => {
+  await server.services.accounts.finishAll();
+  return !(await db().$count(schema.user, eq(schema.user.id, userId)));
+};
+const emailOf = async ({ userId }: Person) =>
+  (await db().select().from(schema.user).where(eq(schema.user.id, userId)))[0]!.email;
+const quiet = () =>
+  until(async () => {
+    const busy = sql`${schema.jobs.status} in ('queued', 'running')`;
+    return !(await db().$count(schema.jobs, busy));
+  }, 30_000);
+
+let clip: Uint8Array;
+async function upload(person: Person, projectId: string | null, reference = false) {
+  if (!clip) {
+    const path = join(folder, "clip.mp4");
+    const { ffmpeg } = server.services;
+    await ffmpeg.run(["-f", "lavfi", "-i", "testsrc=s=64x36:d=1", "-pix_fmt", "yuv420p", path]);
+    clip = readFileSync(path);
+  }
+  const file = { name: "clip.mp4", mime: "video/mp4", sizeBytes: clip.length, projectId };
+  const { asset } = (await person("POST", "/api/assets", { ...file, reference })).body;
+  await person("PUT", `/api/assets/${asset.id}/upload?offset=0`, clip);
+  expect((await person("POST", `/api/assets/${asset.id}/upload/finish`)).status).toBe(200);
+  return asset.id as string;
+}
+
+/** Gives a person something in every table and every place of the storage. */
+async function fill(person: Person) {
+  const { userId: ownerId } = person;
+  const { services } = server;
+  const made = async (path: string, body: object) => {
+    const answer = await person("POST", path, body);
+    expect(answer.status, `${path} ${JSON.stringify(answer.body)}`).toBeLessThan(300);
+    return answer.body;
+  };
+  const projectId = (await made("/api/projects", { name: "Holiday" })).id as string;
+  const title = { id: "c_1", type: "text", startMs: 0, durationMs: 200, text: "Hello" };
+  const ops = [{ type: "clip.add", trackId: "trk_overlay", clip: title }];
+  await made(`/api/projects/${projectId}/commits`, { ops, label: "Add a title" });
+  await made(`/api/projects/${projectId}/versions`, { name: "First" });
+  const inBin = (await made("/api/projects", { name: "Old" })).id;
+  await person("DELETE", `/api/projects/${inBin}`);
+  // The same content and the same sound for everybody.
+  const assetId = await upload(person, projectId);
+  const reference = await upload(person, null, true);
+  await made(`/api/sounds/${SOUNDS[0]!.id}`, { projectId });
+  const job = await made(`/api/projects/${projectId}/exports`, { format: "mp4", resolution: 144 });
+  await quiet();
+  const exported = (await person("GET", `/api/jobs/${job.id}`)).body;
+  expect(exported.status, exported.error).toBe("succeeded");
+  const { url: link } = await made("/api/shares", {
+    ...{ assetId: exported.result.assetId, title: "Watch this" },
+  });
+  // What the server learned about the picture, and what a stopped import and upload leave behind.
+  const notes = join(folder, "notes");
+  writeFileSync(notes, "anything");
+  for (const key of ["look4-0", "look3-0", "proxy.webm", "strip.partial"])
+    await services.storage.putFile(`assets/${assetId}/${key}`, notes, "image/png");
+  const half = (
+    await made("/api/assets", { name: "half.mp4", mime: "video/mp4", sizeBytes: 9, projectId })
+  ).asset.id;
+  await person("PUT", `/api/assets/${half}/upload?offset=0`, new Uint8Array(5));
+  // An export that failed keeps its project, and its parts for another try.
+  const snapshot = `exports/snap-${ownerId}.json`;
+  await services.storage.putFile(snapshot, notes, "application/json");
+  const [failed] = await db()
+    .insert(schema.jobs)
+    .values({
+      ...{ id: `tsk_f${ownerId}`, type: "export", ownerId, projectId, payload: { snapshot } },
+      status: "failed",
+    })
+    .returning();
+  await services.storage.putFile(`exports/${failed!.id}/original`, notes, "video/mp4");
+  mkdirSync(join(folder, "work", `export-${failed!.id}`), { recursive: true });
+  writeFileSync(join(folder, "work", `export-${failed!.id}`, "part.mp4"), "half a video");
+
+  const key = (await made("/api/api-keys", { name: "k", scopes: ["read"] })).key as string;
+  await made("/api/webhooks", { url: "https://example.com/hook", events: ["run.finished"] });
+  await saveKey(services, ownerId, "fal", "a-secret-key");
+  const styleId = (await made("/api/styles", { name: "Mine" })).id;
+  const chatId = `cht_${ownerId}`;
+  const runId = `run_${ownerId}`;
+  const own = { ownerId, projectId };
+  await db()
+    .insert(schema.styleExamples)
+    .values({
+      ...{ id: `exm_${ownerId}`, ownerId, styleId, name: "Example" },
+      ...{ assetId: reference, keep: true, status: "ready" },
+    });
+  await db()
+    .insert(schema.styleUses)
+    .values({
+      ...{ ...own, styleId, jobId: "tsk_x", values: {}, looks: {}, made: {} as never },
+      report: {} as never,
+    });
+  await db()
+    .insert(schema.chats)
+    .values({ id: chatId, ...own });
+  await db()
+    .insert(schema.chatMessages)
+    .values({ id: `msg_${ownerId}`, chatId, role: "user" });
+  await db()
+    .insert(schema.runs)
+    .values({ id: runId, ...own, input: {}, status: "review", budgetUsd: 1, maxParallel: 1 });
+  await db()
+    .insert(schema.runTasks)
+    .values({
+      ...{ runId, key: "plan", kind: "plan", title: "Plan", position: 0, needs: [], input: {} },
+      status: "succeeded",
+    });
+  await db().insert(schema.aiSettings).values({ ownerId });
+  await db()
+    .insert(schema.verification)
+    .values({ id: ownerId, identifier: "reset", value: ownerId, expiresAt: new Date(2100, 0) });
+  const call = { ...own, runId, jobId: job.id, keyId: "key_x", provider: "fal", model: "m" };
+  const calls = [
+    ["spent", "platform", 0.5],
+    ["sent", "platform", 0.25],
+    ["reserved", "platform", 0.125],
+    ["spent", "user", 2],
+  ] as const;
+  for (const [status, paidBy, costUsd] of calls)
+    await db()
+      .insert(schema.usage)
+      .values({
+        ...{ ...call, id: `use_${status}_${paidBy}_${ownerId}`, purpose: "scene" },
+        ...{ status, paidBy, costUsd },
+      });
+  return { projectId, assetId, key, link: new URL(link).pathname };
+}
+
+test("everything of a person goes, and nothing of anybody else", async () => {
+  const max = await server.signUp("max");
+  const his = await fill(max);
+  const [rows, files] = [await everyRow(), everyFile()];
+
+  const ana = await server.signUp("ana");
+  const hers = await fill(ana);
+  const email = await emailOf(ana);
+  // A new table or place has to be thought of here.
+  const filled = await everyRow();
+  const same = Object.keys(rows).filter((table) => rows[table]!.length === filled[table]!.length);
+  expect(same).toEqual([]);
+  for (const place of ["files/assets", "files/exports", "uploads"])
+    expect(
+      everyFile().filter((file) => file.startsWith(join(folder, place))).length,
+    ).toBeGreaterThan(files.filter((file) => file.startsWith(join(folder, place))).length);
+
+  const summary = (await ana("GET", "/api/account")).body;
+  expect(summary).toEqual({
+    ...{ projects: 2, files: 3, exports: 1, styles: 1, links: 1 },
+    ...{ apiKeys: 1, webhooks: 1, providerKeys: 1, proof: "password" },
+  });
+  expect((await server.anonymous("GET", hers.link)).status).toBe(200);
+
+  expect((await remove(ana)).status).toBe(200);
+  // At once, whatever is still left to delete.
+  expect((await ana("GET", "/api/projects")).status).toBe(401);
+  const withKey = { headers: { authorization: `Bearer ${hers.key}` } };
+  expect((await server.app.request("/api/projects", withKey)).status).toBe(401);
+  expect((await server.anonymous("GET", hers.link)).status).toBe(404);
+  const signIn = { email, password: PASSWORD };
+  expect((await server.anonymous("POST", "/api/auth/sign-in/email", signIn)).status).toBe(401);
+  await until(() => isGone(ana));
+
+  const left = await everyRow();
+  const kept = left.usage!.filter((row) => !rows.usage!.includes(row));
+  expect({ ...left, usage: rows.usage }).toEqual(rows);
+  expect(everyFile()).toEqual(files);
+  // What the server paid, without a word about who it was for.
+  expect(kept).toHaveLength(2);
+  const nobody = { ownerId: null, projectId: null, runId: null, jobId: null, keyId: null };
+  const anonymous = await db()
+    .select()
+    .from(schema.usage)
+    .where(sql`${schema.usage.ownerId} is null`)
+    .orderBy(schema.usage.costUsd);
+  expect(anonymous).toMatchObject([
+    { ...nobody, status: "unknown", costUsd: 0.25 },
+    { ...nobody, status: "spent", costUsd: 0.5 },
+  ]);
+
+  // Everything of the other person still works, also what had the same content.
+  const file = await max("GET", `/api/assets/${his.assetId}/file/original`);
+  expect(file.status).toBe(200);
+  expect((await server.anonymous("GET", `${his.link}/video`)).status).toBe(200);
+  expect((await max("GET", `/api/sounds/${SOUNDS[0]!.id}/file`)).status).toBe(200);
+  // The address is free for a new, empty account.
+  const again = { ...signIn, name: "ana" };
+  expect((await server.anonymous("POST", "/api/auth/sign-up/email", again)).status).toBe(200);
+}, 90_000);
+
+test("work and paid calls stop first, and what a stopping job still stores goes too", async () => {
+  const { jobs, spending, storage } = server.services;
+  const eva = await server.signUp("eva");
+  const asset = await upload(eva, null);
+  await quiet();
+  const late = Promise.withResolvers<void>();
+  const refused: string[] = [];
+  const call = { provider: "fal", model: "m", paidBy: "platform", maxUsd: 0.01 } as const;
+  jobs.handle("slow", async ({ job, signal }) => {
+    const pays = { ownerId: job.ownerId, purpose: "scene", jobId: job.id, workerId: job.workerId };
+    await (await spending.reserve(pays, call)).sent();
+    await new Promise((resolve) => signal.addEventListener("abort", resolve));
+    await spending.reserve(pays, call).catch((error) => refused.push(error.code));
+    await late.promise;
+    const from = join(folder, "files", "assets", asset, "original");
+    await storage.putFile(`assets/${asset}/thumb`, from, "image/jpeg");
+    return undefined;
+  });
+  const { id } = await jobs.enqueue({ type: "slow", ownerId: eva.userId, payload: {} });
+  const sent = and(eq(schema.usage.jobId, id), eq(schema.usage.status, "sent"));
+  await until(() => db().$count(schema.usage, sent));
+
+  expect((await remove(eva)).status).toBe(200);
+  await until(async () => refused.length);
+  expect(refused).toEqual(["stopped"]);
+  expect(await isGone(eva)).toBe(false);
+  expect(readdirSync(join(folder, "files", "assets", asset))).toContain("original");
+  late.resolve();
+  await until(() => isGone(eva));
+  expect(everyFile().filter((file) => file.includes(asset))).toEqual([]);
+  expect(await db().$count(schema.jobs, eq(schema.jobs.id, id))).toBe(0);
+});
+
+test("a round that fails is done again, and holds up nobody else", async () => {
+  const { storage, assets, log } = server.services;
+  const [gus, ida] = [await server.signUp("gus"), await server.signUp("ida")];
+  const [his, hers] = [await upload(gus, null), await upload(ida, null)];
+  await quiet();
+  const real = storage.remove.bind(storage);
+  const erase = vi.spyOn(storage, "remove");
+  erase.mockImplementation(async (keys) => {
+    if (keys.some((key) => key.includes(his))) throw new Error("The storage is away.");
+    return real(keys);
+  });
+  const warned = vi.spyOn(log, "warn");
+  await remove(gus);
+  await remove(ida);
+  await until(() => isGone(ida));
+  expect(everyFile().filter((file) => file.includes(hers))).toEqual([]);
+  expect(await isGone(gus)).toBe(false);
+  expect(warned).toHaveBeenCalled();
+  // Out already, and without a name.
+  expect((await gus("GET", "/api/projects")).status).toBe(401);
+  expect(await emailOf(gus)).toBe(`${gus.userId}@deleted.invalid`);
+
+  // A request that was under way adds a file after the others have gone.
+  erase.mockRestore();
+  const reallyErase = assets.erase.bind(assets);
+  const late = { ownerId: gus.userId, kind: "image", name: "late.png", mime: "image/png" } as const;
+  vi.spyOn(assets, "erase").mockImplementationOnce(async (asset) => {
+    await reallyErase(asset);
+    await assets.create({ ...late, status: "uploading", source: "upload" });
+  });
+  expect(await isGone(gus)).toBe(false);
+  expect(await isGone(gus)).toBe(true);
+});
+
+test("only the person can do it, with the password or a fresh sign-in", async () => {
+  const kim = await server.signUp("kim");
+  const { key } = (await kim("POST", "/api/api-keys", { name: "k", scopes: ["read", "edit"] }))
+    .body;
+  const byKey = await server.app.request("/api/account/delete", {
+    method: "POST",
+    headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+    body: JSON.stringify({ password: PASSWORD }),
+  });
+  expect(byKey.status).toBe(403);
+  const foreign = { origin: "https://elsewhere.example" };
+  const body = { password: PASSWORD };
+  expect((await kim("POST", "/api/account/delete", body, foreign)).status).toBe(403);
+  expect((await server.anonymous("POST", "/api/account/delete", body)).status).toBe(401);
+  for (const wrong of ["", "not my password"]) {
+    const { status, body } = await remove(kim, wrong);
+    expect([status, body.error.code]).toEqual([403, "wrong_password"]);
+  }
+  const mine = eq(schema.account.userId, kim.userId);
+  // Someone who came with Google has no password.
+  const [credential] = await db().select().from(schema.account).where(mine);
+  await db().update(schema.account).set({ password: null, providerId: "google" }).where(mine);
+  const session = eq(schema.session.userId, kim.userId);
+  const proof = async () => (await kim("GET", "/api/account")).body.proof;
+  await db()
+    .update(schema.session)
+    .set({ createdAt: new Date(Date.now() - 3600_000) })
+    .where(session);
+  expect(await proof()).toBe("sign-in");
+  expect((await remove(kim, "")).body.error.code).toBe("sign_in_again");
+  await db().update(schema.session).set({ createdAt: new Date() }).where(session);
+  expect(await proof()).toBe("none");
+
+  await db().update(schema.account).set(credential!).where(mine);
+  for (let i = 0; i < 8; i++) await remove(kim, "a guess");
+  const last = await remove(kim);
+  expect([last.status, Number(last.headers.get("retry-after")) > 0]).toEqual([429, true]);
+  expect(await db().$count(schema.user, eq(schema.user.id, kim.userId))).toBe(1);
+
+  await db().update(schema.account).set({ password: null, providerId: "google" }).where(mine);
+  expect((await remove(kim, "")).status).toBe(200);
+  await until(() => isGone(kim));
+});

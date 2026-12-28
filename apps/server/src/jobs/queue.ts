@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { newId } from "@picassio/core";
-import { and, desc, eq, inArray, lt, notLike, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, lt, notLike, or, type SQL, sql } from "drizzle-orm";
 import type { Logger } from "pino";
 import { lockAsker } from "../access/asker.ts";
 import { actAs, currentAsker, currentKeyId } from "../access/current.ts";
@@ -225,17 +225,16 @@ export class Jobs {
   }
 
   /** Cancels all of a person's work that may spend money. */
-  async cancelPaid(ownerId: string) {
+  cancelPaid(ownerId: string) {
+    return this.cancelAll(ownerId, ...FREE.map((free) => notLike(jobs.type, `${free}%`)));
+  }
+
+  /** Cancels all of a person's work, or what of it is `which`. */
+  async cancelAll(ownerId: string, ...which: SQL[]) {
     const rows = await this.db
       .select({ id: jobs.id })
       .from(jobs)
-      .where(
-        and(
-          eq(jobs.ownerId, ownerId),
-          inArray(jobs.status, ["queued", "running"]),
-          ...FREE.map((free) => notLike(jobs.type, `${free}%`)),
-        ),
-      );
+      .where(and(eq(jobs.ownerId, ownerId), inArray(jobs.status, ["queued", "running"]), ...which));
     await allUnlessFinished(rows.map(({ id }) => this.cancel(id, ownerId)));
   }
 

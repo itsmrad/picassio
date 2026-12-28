@@ -320,6 +320,31 @@ searches a day with a key that everybody shares.
 `/api/v1` is the public address of the same routes. `/api/openapi.json` and the page at `/docs/api`
 are built from the schemas that check the requests. Words for them are in `reference/notes.ts`.
 
+## Deleting an account
+
+`access/accounts.ts`. The person is out at once: one transaction deletes sessions, passwords, API keys,
+saved provider keys, webhooks, and public links, and takes the name and address off the `user` row. That
+row stays, with `deleted_at`, until nothing else is left. Every 15 seconds the web server goes on with
+such rows, so a crash or a storage that is away only delays it:
+
+1. Runs and jobs are cancelled. Nothing is deleted while one still runs, because it may store a file.
+2. Files go before the rows that name them.
+3. The `user` row is locked, so that nothing can be added, and goes if no file was added meanwhile.
+   Postgres then deletes every row that belongs to it.
+
+| What | How it goes |
+|---|---|
+| `projects`, `revisions`, `versions`, `chats`, `chat_messages`, `runs`, `run_tasks`, `styles`, `style_examples`, `style_uses`, `ai_settings`, `events`, `jobs` | With the `user` row |
+| `session`, `account`, `verification`, `api_keys`, `provider_keys`, `webhooks`, `shares` | At once |
+| `assets`: `assets/<id>/`, `exports/<job>/`, `uploads/<id>` | One by one, files first |
+| Export jobs: `exports/<id>.json`, `exports/<job>/`, `work/export-<job>` | One by one, files first |
+| `usage` paid with the person's own key | Deleted |
+| `usage` paid with the server's key | Kept without person, project, run, job, or key. `PLATFORM_LIMIT_USD` counts it, or a new account would bring new money |
+
+No file is shared between accounts: each key in the storage holds the id of one asset or job. The sound
+library belongs to the server and stays. `delete-account.test.ts` fills every table for two people and
+compares all rows and files, so a new table fails it until somebody has thought about this.
+
 ## Limits
 
 `access/limits.ts` counts requests for each address, person, and key in the memory of the process:

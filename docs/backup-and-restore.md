@@ -49,4 +49,6 @@ tar -xzf picassio-data.tar.gz -C apps/server
 - Uploads that had not finished are not in a Docker Compose backup.
 - With a hosted database or an S3-compatible bucket, use the provider's own backups, and turn on
   versions or copies for the bucket.
+- A backup still holds accounts that people deleted later, and a restore brings them back. Delete old
+  backups, and after a restore ask those people to delete their account again.
 - A backup you never restored is a guess. Try it once.

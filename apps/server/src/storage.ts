@@ -89,7 +89,9 @@ export class DiskStorage implements Storage {
   }
 
   async remove(keys: string[]) {
-    await Promise.all(keys.map((key) => rm(this.path(key), { force: true })));
+    // With what `putFile` left when the server stopped in the middle of it.
+    const paths = keys.map((key) => this.path(key)).flatMap((path) => [path, `${path}.partial`]);
+    await Promise.all(paths.map((path) => rm(path, { force: true })));
   }
 }
 
