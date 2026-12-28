@@ -1,4 +1,5 @@
 import { SOUNDS } from "@picassio/core";
+import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, expect, test } from "vitest";
 import { actAs, currentKeyId } from "../src/access/current.ts";
 import { scopeNeeded } from "../src/access/scope.ts";
