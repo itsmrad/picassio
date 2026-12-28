@@ -88,8 +88,8 @@ test("a viewer sees every change and makes none, and can leave", async ({ page, 
   expect(await savedTitles(page)).toEqual(["Seen"]);
 
   await page.keyboard.press("Escape");
-  // Until it is closed, the keys belong to the window.
-  await expect(page.getByRole("dialog")).toBeHidden();
+  // It gives the focus back just after it has closed, which would close a comment opened before that.
+  await expect(page.getByRole("button", { name: "People", exact: true })).toBeFocused();
   await page.keyboard.press("c");
   await page.getByRole("textbox", { name: /^New comment/ }).fill("Shorter");
   await page.getByRole("button", { name: "Add comment" }).last().click();
