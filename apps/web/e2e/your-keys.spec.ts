@@ -63,6 +63,29 @@ test("a missing key leads to its place, is checked, works, and is never shown ag
   await expect(settings.getByRole("button", { name: "Add key for ElevenLabs" })).toBeFocused();
 });
 
+test("a problem with the address of an own service is shown there", async ({
+  page,
+  project: _,
+}) => {
+  await page.goto("/settings/your-keys#custom");
+  const form = page.getByRole("form", { name: "Key for Your own service" });
+  const address = form.getByRole("textbox", { name: "Address" });
+  const names = form.getByRole("textbox", { name: "Model names" });
+  await address.fill("https://localhost/v1");
+  await form.getByRole("textbox", { name: "Key", exact: true }).fill("made-up");
+  await names.fill("x".repeat(201));
+  await names.press("Tab");
+  await page.keyboard.press("Enter");
+  await expect(names).toHaveAccessibleDescription(/at most 200 letters/);
+  await names.fill("local");
+  await names.press("Tab");
+  await page.keyboard.press("Enter");
+  await expect(address).toHaveAccessibleDescription(
+    "Use an https address that is open to the internet.",
+  );
+  await expect(address).toBeFocused();
+});
+
 test("spending shows what was made, by company and project", async ({ page, project }) => {
   await page.goto("/settings/spending");
   await expect(page.getByText("Nothing was spent in this time.")).toBeVisible();

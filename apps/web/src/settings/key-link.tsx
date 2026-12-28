@@ -3,8 +3,8 @@ import type { api } from "../lib/api.ts";
 
 export type Provider = InferResponseType<typeof api.providers.$get>[number];
 
-/** As the server writes them in its messages. */
-export const PROVIDER_NAMES: Record<Provider["id"], string> = {
+/** As the server writes them in its messages. One that is missing goes by its id. */
+export const PROVIDER_NAMES: Record<string, string> = {
   anthropic: "Anthropic",
   openai: "OpenAI",
   google: "Google Gemini",
@@ -14,7 +14,7 @@ export const PROVIDER_NAMES: Record<Provider["id"], string> = {
   elevenlabs: "ElevenLabs",
   sarvam: "Sarvam",
 };
-export const providerName = (id: string) => PROVIDER_NAMES[id as Provider["id"]] ?? id;
+export const providerName = (id: string) => PROVIDER_NAMES[id] ?? id;
 
 /**
  * Where to fix what a message about a key says: at the provider it names first. Read from the words,

@@ -56,10 +56,26 @@ export function Spending() {
   );
 }
 
+interface Sum {
+  usd: number;
+  calls: number;
+  unpricedCalls: number;
+}
+/** What the listed rows leave out: the server lists only the dearest projects. */
+export function rest(total: Sum, rows: Sum[]): Sum {
+  const left = (what: keyof Sum) => rows.reduce((sum, row) => sum - row[what], total[what]);
+  return {
+    usd: Math.max(0, left("usd")),
+    calls: left("calls"),
+    unpricedCalls: left("unpricedCalls"),
+  };
+}
+
 type Usage = NonNullable<ReturnType<typeof useUsage>["data"]>;
 
 function Report({ total, byProvider, byProject }: Usage) {
   if (!total.calls) return <p>Nothing was spent in this time.</p>;
+  const others = rest(total, byProject);
   return (
     <>
       <div className="grid gap-1">
@@ -78,6 +94,12 @@ function Report({ total, byProvider, byProject }: Usage) {
             {total.unknownCalls === 1 ? "It is" : "They are"} counted as {money(total.unknownUsd)}.
           </p>
         )}
+        {total.unpricedCalls > 0 && (
+          <p className="text-text-2">
+            The price of {count(total.unpricedCalls)} to your own service is not known, and not
+            counted here.
+          </p>
+        )}
       </div>
       <Table
         title="By company"
@@ -85,21 +107,22 @@ function Report({ total, byProvider, byProject }: Usage) {
       />
       <Table
         title="By project"
-        rows={byProject.map((p) => ({
-          ...p,
-          key: p.projectId ?? "none",
-          name: p.name ?? (p.projectId ? "A deleted project" : "Outside a project"),
-        }))}
+        rows={[
+          ...byProject.map((p) => ({
+            ...p,
+            key: p.projectId ?? "none",
+            name: p.name ?? (p.projectId ? "A deleted project" : "Outside a project"),
+          })),
+          ...(others.calls ? [{ ...others, key: "others", name: "Other projects" }] : []),
+        ]}
       />
     </>
   );
 }
 
-interface Line {
+interface Line extends Sum {
   key: string;
   name: string;
-  usd: number;
-  calls: number;
 }
 
 const Table = ({ title, rows }: { title: string; rows: Line[] }) => (
@@ -113,13 +136,15 @@ const Table = ({ title, rows }: { title: string; rows: Line[] }) => (
       </tr>
     </thead>
     <tbody className="divide-y divide-line border-line border-y">
-      {rows.map(({ key, name, usd, calls }) => (
+      {rows.map(({ key, name, usd, calls, unpricedCalls }) => (
         <tr key={key}>
           <th scope="row" className="truncate py-2 text-left font-normal">
             {name}
           </th>
           <td className="w-24 text-right text-text-2 tabular-nums">{count(calls)}</td>
-          <td className="w-28 text-right tabular-nums">{money(usd)}</td>
+          <td className="w-28 text-right tabular-nums">
+            {unpricedCalls === calls ? "not known" : money(usd)}
+          </td>
         </tr>
       ))}
     </tbody>

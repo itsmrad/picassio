@@ -134,6 +134,8 @@ export function useEngines() {
   const { data } = useQuery({
     queryKey: ["chat-engines"],
     queryFn: () => read(api.chats.models.$get()),
+    // A key added in another tab brings models.
+    refetchOnWindowFocus: "always",
   });
   return data ?? { default: undefined, models: [] };
 }

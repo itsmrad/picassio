@@ -12,7 +12,7 @@ import { Textarea } from "../ui/textarea.tsx";
 import type { Provider } from "./key-link.tsx";
 import { useUsage } from "./spending.tsx";
 
-const GOOD_FOR: Record<Provider["id"], string> = {
+const GOOD_FOR: Record<string, string> = {
   anthropic: "Claude models for the chat.",
   openai: "GPT models for the chat.",
   google: "Gemini models for the chat.",
@@ -79,6 +79,7 @@ interface RowProps {
 function Row({ provider, open, onOpen }: RowProps) {
   const queries = useQueryClient();
   const { id, label, saved } = provider;
+  const used = useSharedUse(id);
   const [busy, setBusy] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [said, setSaid] = useState<{ text: string; wrong?: boolean } | null>(null);
@@ -166,7 +167,7 @@ function Row({ provider, open, onOpen }: RowProps) {
         onClose={() => setRemoving(false)}
         title={`Remove your key for ${label}?`}
         description={
-          provider.shared
+          provider.shared && used < 1
             ? "This server's shared key is used from now on."
             : "What needs it stops working until you add a key again."
         }
@@ -183,9 +184,12 @@ function Row({ provider, open, onOpen }: RowProps) {
   );
 }
 
+/** How much of the limit on this server's own key is spent: 0 to 1. */
+const useSharedUse = (id: string) =>
+  useUsage().data?.serverKeys.find((key) => key.provider === id)?.usedShare ?? 0;
+
 function State({ provider: { id, saved, shared } }: { provider: Provider }) {
-  const { data } = useUsage();
-  const used = data?.serverKeys.find((key) => key.provider === id)?.usedShare ?? 0;
+  const used = useSharedUse(id);
   if (saved) {
     const which = saved.lastFour ? `Your key ends in ${saved.lastFour}.` : "Your key is saved.";
     return (
@@ -207,6 +211,8 @@ function State({ provider: { id, saved, shared } }: { provider: Provider }) {
 }
 
 const LOOKS_LIKE_A_KEY = /^[\x21-\x7e]{1,500}$/;
+/** What the server takes. */
+const MOST = { address: 500, models: 50, name: 200 };
 
 interface FormProps {
   provider: Provider;
@@ -249,10 +255,15 @@ function KeyForm({ provider, onSaved, onClose }: FormProps) {
     ].filter(Boolean);
     if (own && !URL.canParse(baseUrl))
       return refuse("baseUrl", "Enter the whole address, starting with https://.");
+    if (baseUrl.length > MOST.address)
+      return refuse("baseUrl", `Use an address of at most ${MOST.address} letters.`);
     if (!text("key")) return refuse("key", "Paste the key here.");
     if (!LOOKS_LIKE_A_KEY.test(text("key")))
       return refuse("key", "This does not look like a key. Copy it again, without spaces.");
     if (own && !names.length) return refuse("models", "Enter the name of at least one model.");
+    if (names.length > MOST.models) return refuse("models", `Enter at most ${MOST.models} models.`);
+    if (names.some((name) => name.length > MOST.name))
+      return refuse("models", `Use names of at most ${MOST.name} letters, one on each line.`);
 
     setBusy(true);
     setWrong(undefined);
@@ -264,7 +275,8 @@ function KeyForm({ provider, onSaved, onClose }: FormProps) {
       onClose(`Key checked and saved. ${note ?? ""}`);
     } catch (error) {
       setBusy(false);
-      refuse("key", explain(error as ApiError, label));
+      const problem = error as ApiError;
+      refuse(own && problem.code !== "bad_key" ? "baseUrl" : "key", explain(problem, label));
     }
   };
   const problem = (field: string) => (wrong?.field === field ? wrong.text : null);
@@ -309,7 +321,13 @@ function KeyForm({ provider, onSaved, onClose }: FormProps) {
           )
         }
       >
-        <Input size="lg" name="key" type="password" autoComplete="off" spellCheck={false} />
+        <Input
+          size="lg"
+          name="key"
+          type="password"
+          autoComplete="new-password"
+          spellCheck={false}
+        />
       </Field>
       {own && (
         <Field

@@ -363,6 +363,9 @@ describe("when something goes wrong with a call", () => {
     // They gave no price for it, so "$0" would be a claim nobody can make.
     const own = (await books(ana)).find((row) => row.provider === "custom");
     expect(own).toMatchObject({ costUsd: 0, units: { unpriced: 1 } });
+    const { total, byProvider } = (await ana("GET", "/api/usage")).body;
+    expect(total.unpricedCalls).toBe(1);
+    expect(byProvider).toContainEqual({ provider: "custom", usd: 0, calls: 1, unpricedCalls: 1 });
   });
 
   test("a refused key of their own is told, and never replaced by ours in silence", async () => {
@@ -576,6 +579,11 @@ test("shows how much of this server's keys is used, but not in dollars", async (
     const { serverKeys } = (await ana("GET", "/api/usage")).body;
     const limitUsd = config.PLATFORM_LIMIT_USD;
     expect(serverKeys).toContainEqual({ provider: "sarvam", limitUsd, usedShare: 0.3 });
+    // Nearly all of it is not all of it: a small call still passes.
+    const most = { ...call, maxUsd: limitUsd * 0.95 - 1.6 };
+    await spending.reserve({ ownerId: bob.userId, purpose: "scene" }, most);
+    const later = (await ana("GET", "/api/usage")).body.serverKeys;
+    expect(later).toContainEqual({ provider: "sarvam", limitUsd, usedShare: 0.9 });
     expect(serverKeys.some((k: { provider: string }) => k.provider === "custom")).toBe(false);
   } finally {
     config.SARVAM_API_KEY = before;
