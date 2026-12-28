@@ -67,14 +67,15 @@ export async function estimateRun(
     const each = await generate.estimate({ ...input, prompt: "a" }, ownerId);
     media += Math.ceil(scenes * PICTURES) * each.usd;
   }
+  const leastUsd = leastBudget(request, lead);
   return {
     mode: setup.mode,
     reason: setup.reason,
     lowUsd: cents(usd * CHEAPER + media),
-    highUsd: cents(usd * DEARER + media),
+    highUsd: Math.max(leastUsd, cents(usd * DEARER + media)),
     minutes: Math.max(1, Math.ceil((15 + words * 0.17 + scenes) / 60)),
     budgetUsd: request.budgetUsd,
-    leastUsd: leastBudget(request, lead),
+    leastUsd,
   };
 }
 

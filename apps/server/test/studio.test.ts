@@ -221,7 +221,8 @@ test("tells the likely price before anything is spent", async () => {
 test("a budget that is too low for the script is refused, and the estimate says the least", async () => {
   const projectId = (await ana("POST", "/api/projects", { name: "Least" })).body.id;
   const request = { projectId, brief: "Why rivers bend", durationMs: 22_000, voice: "none" };
-  const { leastUsd } = (await ana("POST", "/api/runs/estimate", request)).body;
+  const { leastUsd, highUsd } = (await ana("POST", "/api/runs/estimate", request)).body;
+  expect(highUsd).toBeGreaterThanOrEqual(leastUsd);
   const refused = await ana("POST", "/api/runs", { ...request, budgetUsd: leastUsd - 0.01 });
   expect(refused.status).toBe(422);
   expect(refused.body.error.message).toContain(`$${leastUsd.toFixed(2)}`);

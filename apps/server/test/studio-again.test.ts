@@ -82,6 +82,26 @@ test("a second review can change a video after a scene was made again", async ()
   expect(asked.filter((a) => a.who === "reviewer")).toHaveLength(1);
 });
 
+test("one undo after a second review takes back only what that review changed", async () => {
+  const { projectId, runId } = await finished({ mode: "team" });
+  drawNow("Remade");
+  await scenes(runId, { id: "s03" });
+  await reach(runId, "succeeded");
+  const before = titles(await project(projectId));
+  replies.reviewer = () => ({ scenes: [FINDING] });
+  for (const round of ["Second", "Third"]) {
+    drawNow(round);
+    await redo(runId, "review");
+    await reach(runId, "succeeded");
+  }
+  const undo = async () => {
+    expect((await ana("POST", `/api/projects/${projectId}/undo`, {})).status).toBe(200);
+    return titles(await project(projectId));
+  };
+  expect((await undo())[1]).toBe("Second s02");
+  expect(await undo()).toEqual(before);
+});
+
 test("one undo takes back the video and what the reviewer changed", async () => {
   replies.reviewer = () => ({ scenes: [FINDING] });
   replies.artist = (_, request) => ({

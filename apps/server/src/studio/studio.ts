@@ -110,7 +110,7 @@ export class Studio {
     runs.handle("chapter", (ctx) => this.chapter(ctx));
     runs.handle("script", (ctx) => this.script(ctx));
     runs.handle("cast", (ctx) => this.cast(ctx));
-    runs.handle("voice", (ctx) => this.voice(ctx));
+    runs.handle("voice", (ctx) => this.voice(ctx), { takesTurns: true });
     runs.handle("draw", (ctx) => this.draw(ctx));
     runs.handle("picture", (ctx) => this.picture(ctx));
     runs.handle("assemble", (ctx) => this.assemble(ctx));
@@ -260,7 +260,8 @@ export class Studio {
           ? "This video is finished. Make its scenes again, or start a new video."
           : "This video is not on the timeline any more. Do the step that puts it together again.",
       );
-    return runs.redo(runId, ownerId, { tasks: keys, budgetUsd });
+    const input = there ? { later: true } : undefined;
+    return runs.redo(runId, ownerId, { tasks: keys, budgetUsd, input });
   }
 
   // The script ------------------------------------------------------------------------------------
@@ -498,17 +499,18 @@ export class Studio {
    * failed after it may have been charged is ordered again only when the person says so.
    */
   private async order(ctx: TaskContext, make: (id: string) => Promise<Asset>): Promise<Asset> {
-    const { made } = (ctx.task.output ?? {}) as { made?: string };
-    const { signal } = ctx;
+    const { made, jobId } = (ctx.task.output ?? {}) as { made?: string; jobId?: string };
+    const { signal, task } = ctx;
     const earlier =
       made &&
       (await this.deps.generate.pickUp(made, ctx.run.ownerId, {
-        again: ctx.attempt === 1,
+        // A person who continues the run gives the step a new job. A server that starts again does not.
+        again: jobId !== task.jobId,
         signal,
       }));
     if (earlier) return this.ready(ctx, earlier);
     const id = newId("ast");
-    await ctx.keep({ made: id });
+    await ctx.keep({ made: id, jobId: task.jobId });
     return this.ready(ctx, await make(id));
   }
 
@@ -656,20 +658,26 @@ export class Studio {
       title: `Improve ${scenes.map((id) => sceneTitle(plan, id)).join(", ")}`,
       input: { scenes, notes },
     };
+    const change = updateTask("review", scenes, [redraw]);
+    // What the first reviewer changes belongs to making the video, so one undo takes back both.
+    const first = !ctx.task.input.later;
     return {
       output: { findings },
-      spawn: [redraw, updateTask("review", scenes, [redraw])],
+      spawn: [redraw, { ...change, input: { ...change.input, withVideo: first } }],
     };
   }
 
   private async update(ctx: TaskContext): Promise<TaskResult> {
     const { pieces, pictures, look } = await this.gather(ctx);
     const { run, task } = ctx;
-    const { scenes, spoken = [] } = task.input as { scenes: string[]; spoken?: string[] };
+    const { scenes, spoken, withVideo } = task.input as {
+      scenes: string[];
+      spoken: string[];
+      withVideo?: boolean;
+    };
     const chosen = pieces.filter((p) => scenes.includes(p.scene.id));
     let missing: string[] = [];
-    // What the reviewer changed belongs to making the video, so one undo takes back both.
-    const groupId = task.spawnedBy === "review" ? run.id : `${run.id}:${task.key}`;
+    const groupId = withVideo ? run.id : `${run.id}:${task.key}:${task.jobId}`;
     const label = `Change ${count(chosen.length, "scene", "scenes")}`;
     await this.commitOnce(ctx, groupId, label, (doc) => {
       const result = replaceScenes(doc, run.id, chosen, look, spoken);

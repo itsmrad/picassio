@@ -184,8 +184,13 @@ class Draft {
   /** The first unlocked track for a purpose. Adds one when there is none. */
   track(role: TrackRole): string {
     const found = this.doc.tracks.find((t) => t.role === role && !t.locked);
-    if (found) return found.id;
-    const id = `${this.runId}_${role}`;
+    return found?.id ?? this.newTrack(role);
+  }
+
+  private newTrack(role: TrackRole): string {
+    const first = `${this.runId}_${role}`;
+    let id = first;
+    for (let n = 2; this.doc.tracks.some((t) => t.id === id); n++) id = `${first}_${n}`;
     this.add({ type: "track.add", track: { id, role, ...TRACKS[role]! } });
     return id;
   }
@@ -287,10 +292,7 @@ class Draft {
     const first = this.track(role);
     const mine = this.doc.tracks.filter((t) => t.role === role && !t.locked).map((t) => t.id);
     const free = [first, ...mine].find((id) => this.isFree(id, startMs, durationMs));
-    if (free) return free;
-    const id = `${this.runId}_${role}_${this.doc.tracks.length}`;
-    this.add({ type: "track.add", track: { id, role, ...TRACKS[role]! } });
-    return id;
+    return free ?? this.newTrack(role);
   }
 }
 
@@ -403,7 +405,9 @@ const MOVES = 1000;
 /** Why a scene cannot be made again where it is, or null. `spoken`: its words change as well. */
 export function blockedScene(doc: ProjectDoc, runId: string, scene: string, spoken: boolean) {
   const mine = `${runId}_${scene}_`;
-  const isMine = ({ id }: Clip) => id.startsWith(mine) && (spoken || id === `${mine}picture`);
+  // The sound that goes with a picture is exchanged together with it.
+  const isMine = ({ id }: Clip) =>
+    id.startsWith(mine) && (spoken || id === `${mine}picture` || id === `${mine}hit`);
   if (!findClip(doc, `${mine}picture`)) return "is not on the timeline any more";
   return doc.tracks.some((t) => t.locked && t.clips.some(isMine)) ? "is on a locked track" : null;
 }
