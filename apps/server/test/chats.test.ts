@@ -186,6 +186,44 @@ test("the next answer knows what was said and done before, and sees the project 
   expect(sent.match(/<project>/g)).toHaveLength(1);
 });
 
+test("what was said before is cached for the next message, and what was only read is not told", async () => {
+  const { ask, answered } = await newChat();
+  claude.will([{ tool: "read_transcript", input: {} }, cut(0, 3)], ["Done."]);
+  await ask("Remove the first three seconds");
+  await answered();
+  claude.will(["Seven seconds."]);
+  await ask("How long is it?");
+  await answered();
+  const { messages } = claude.requests[0]!;
+  const isMarked = messages.map((m) => JSON.stringify(m).includes("cache_control"));
+  // The question, its answer, and the new question.
+  expect(isMarked).toEqual([false, true, true]);
+  const [, actions] = /<your_last_actions>(.*?)<\/your_last_actions>/.exec(claude.lastRequest())!;
+  expect(actions).toContain("now 7s");
+  expect(actions).not.toContain("transcript");
+});
+
+test("a large selection is told by name, and only its first clips in full", async () => {
+  const { project, ask, answered } = await newChat();
+  const splits = Array.from({ length: 40 }, (_, i) => ({
+    ...{ type: "clip.split", clipId: i ? `clip_piece${i - 1}` : "clip_aaa111" },
+    ...{ atMs: (i + 1) * 200, newClipId: `clip_piece${i}` },
+  }));
+  await server.services.projects.commit({
+    ...{ projectId: project.id, ownerId: ana.userId, author: "user", label: "Split" },
+    ops: splits.map((op) => Op.parse(op)),
+  });
+  claude.will(["Yes."]);
+  await ask("Are these all?", { context: { clipIds: splits.map((op) => op.newClipId) } });
+  await answered();
+  const text = claude.requests[0]!.messages.at(-1)!
+    .content.map((c) => c.text)
+    .join("");
+  expect(/The user selected: (.*)\./.exec(text)![1]!.split(", ")).toHaveLength(40);
+  const [, full] = /\nSelected:\n([\s\S]*?)\n<\/project>/.exec(text)!;
+  expect(full!.split("\n")).toHaveLength(20);
+});
+
 test("a tool that fails tells the model why, and the answer goes on", async () => {
   const { ask, answered, seconds } = await newChat();
   claude.will(
