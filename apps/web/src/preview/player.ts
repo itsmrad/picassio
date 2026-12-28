@@ -249,6 +249,8 @@ export class Player {
     Promise.all(loads).catch(() => {
       if (this.closed || doc !== this.doc) return;
       if (!navigator.onLine || retryMs > LONGEST_FONT_RETRY_MS) return;
+      // An earlier round that was still loading may have set one.
+      clearTimeout(this.fontRetry);
       this.fontRetry = window.setTimeout(() => this.loadFonts(doc, retryMs * 2), retryMs);
     });
   }

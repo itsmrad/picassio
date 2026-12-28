@@ -404,7 +404,8 @@ export class Assets {
   async erase(asset: Asset) {
     const { id } = asset;
     // An import that stopped halfway may have stored files that the row does not name yet.
-    const files = FILES.map((name) => `assets/${id}/${name}`);
+    const names = [...FILES, "proxy.mp4", "proxy.webm"];
+    const files = names.map((name) => `assets/${id}/${name}`);
     // Files first: while the row is there, they still count and can be deleted later.
     await rm(this.uploadPath(id), { force: true });
     await rm(this.partsPath(id), { recursive: true, force: true });
