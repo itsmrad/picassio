@@ -39,6 +39,7 @@ const said = "Water um goes in slowly. Then we wait.".split(" ").map((text, i) =
   text,
   startMs: 500 + i * 500,
   endMs: 900 + i * 500,
+  language: "en",
 }));
 const transcripts = new Map([["ast_talk", said]]);
 

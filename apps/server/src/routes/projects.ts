@@ -1,4 +1,4 @@
-import { Canvas, Op } from "@picassio/core";
+import { Canvas, MAX_OPS, Op, TOO_MANY_OPS } from "@picassio/core";
 import { Hono } from "hono";
 import { z } from "zod";
 import { requireScope } from "../access/scope.ts";
@@ -63,7 +63,7 @@ export const projectRoutes = ({ projects, jobs }: Services) =>
         "json",
         z
           .object({
-            ops: z.array(Op).min(1).max(2000),
+            ops: z.array(Op).min(1).max(MAX_OPS, TOO_MANY_OPS),
             label: z.string().min(1).max(200),
             clientId,
             commitId,
@@ -102,6 +102,15 @@ export const projectRoutes = ({ projects, jobs }: Services) =>
         "json",
         z.object({
           clientId,
+          revision: z
+            .number()
+            .int()
+            .min(1)
+            .max(MAX_REVISION)
+            .optional()
+            .describe(
+              "The edit to undo, with the rest of its group. Use the revision your commit answered only if its effects were not empty. Otherwise it may be somebody else's edit: find yours in the history.",
+            ),
           commitId,
           groupId: z.string().max(64).optional(),
           /** Passes over edits that cannot be undone because later ones are in the way. */
