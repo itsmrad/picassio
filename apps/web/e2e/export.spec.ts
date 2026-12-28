@@ -109,6 +109,11 @@ test("a video is exported, survives a reload, and can be downloaded and shared",
   await send.click();
   await expect(stranger.getByRole("status")).toContainText("Sent.");
   await expect(send).toBeFocused();
+  // A stranger who reports it hides it, and the person who shared it can see that.
+  await stranger.getByRole("link", { name: "Report this video" }).click();
+  await stranger.getByLabel("What is wrong with it?").fill("This is my voice");
+  await stranger.getByRole("button", { name: "Report" }).click();
+  await expect(stranger.getByRole("heading", { name: "Thank you" })).toBeVisible();
   await stranger.close();
   await dialog.getByRole("button", { name: "Close" }).click();
   await page.getByRole("button", { name: "Comment at 0:02.00: Louder here" }).click();
@@ -116,7 +121,9 @@ test("a video is exported, survives a reload, and can be downloaded and shared",
     "Cleo through the public link",
   );
   await page.keyboard.press("Escape");
+  await page.reload();
   await open();
+  await expect(item.getByText("Somebody reported this video.")).toBeVisible();
   await item.getByRole("button", { name: "Stop sharing" }).press("Enter");
   await expect(item.getByRole("button", { name: "Create a public link" })).toBeFocused();
   await expect(item.getByRole("status")).toContainText("Sharing stopped.");

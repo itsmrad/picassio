@@ -1,5 +1,5 @@
 {
-  "id": "6a2b8dea-1607-44db-b970-a8d993a6bc57",
+  "id": "a5e6fea7-d842-4364-a267-45ee9f0dccdc",
   "prevId": "0acf89ea-cb40-42e1-b3df-923c7012dec9",
   "version": "7",
   "dialect": "postgresql",
@@ -1314,12 +1314,6 @@
           "notNull": true,
           "default": 0
         },
-        "doc_revision": {
-          "name": "doc_revision",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
         "duration_ms": {
           "name": "duration_ms",
           "type": "integer",
@@ -2022,13 +2016,19 @@
           "name": "asset_id",
           "type": "text",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
+        },
+        "style_id": {
+          "name": "style_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         },
         "title": {
           "name": "title",
           "type": "text",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "comments": {
           "name": "comments",
@@ -2060,6 +2060,21 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "shares_style": {
+          "name": "shares_style",
+          "columns": [
+            {
+              "expression": "style_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
@@ -2080,12 +2095,26 @@
           "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
+        },
+        "shares_style_id_styles_id_fk": {
+          "name": "shares_style_id_styles_id_fk",
+          "tableFrom": "shares",
+          "tableTo": "styles",
+          "columnsFrom": ["style_id"],
+          "columnsTo": ["id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "shares_one_thing": {
+          "name": "shares_one_thing",
+          "value": "num_nonnulls(\"shares\".\"asset_id\", \"shares\".\"style_id\") = 1"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.style_examples": {

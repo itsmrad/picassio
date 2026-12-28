@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { type assets, comments } from "../src/db/schema.ts";
 import { TextFile } from "../src/projects/package.ts";
+import { addReport, decide, waitingReports } from "../src/share/reports.ts";
 import { testServer } from "./helpers.ts";
 
 let server: Awaited<ReturnType<typeof testServer>>;
@@ -195,6 +196,13 @@ test("a link takes comments only for an export of a project that is there", asyn
   await ana("DELETE", `/api/projects/${projectId}`);
   expect((await visit(`${page}/comments`, words)).status).toBe(404);
   await ana("POST", `/api/projects/${projectId}/restore`);
+  expect((await visit(`${page}/comments`, words)).status).toBe(201);
+  // Nobody can watch a reported video, so nobody comments on it either.
+  const { db } = server.services.database;
+  const report = { ownerId: ana.userId, shareId: page.split("/").at(-1)!, title: "Trip" };
+  await addReport(db, { ...report, assetId, reason: "This is me" });
+  expect((await visit(`${page}/comments`, words)).status).toBe(404);
+  await decide(db, (await waitingReports(db))[0]!.report.id, "kept");
   expect((await visit(`${page}/comments`, words)).status).toBe(201);
   await ana("DELETE", `/api/assets/${assetId}`);
   expect((await visit(`${page}/comments`, words)).status).toBe(404);

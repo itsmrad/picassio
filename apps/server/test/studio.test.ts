@@ -1,6 +1,7 @@
 import { clipEnd, projectDurationMs, UNTITLED } from "@picassio/core";
+import { eq } from "drizzle-orm";
 import { expect, test } from "vitest";
-import { usage } from "../src/db/schema.ts";
+import { generationRecords, usage } from "../src/db/schema.ts";
 import type { Plan } from "../src/studio/plan.ts";
 import { findsNobody, streamed } from "./provider.ts";
 import { good, idsIn, OWN, script, studioWorld, titles } from "./studio-world.ts";
@@ -343,6 +344,11 @@ test("a script that speaks as a real person goes back to its reader before a voi
   expect(provider.voices).toEqual([]);
 
   const resume = (version: number) => ana("POST", `/api/runs/${runId}/resume`, { version });
+  const { db } = world.services.database;
+  const refused = eq(generationRecords.outcome, "refused");
+  expect(await db.select().from(generationRecords).where(refused)).toMatchObject([
+    { kind: "voice", prompt: expect.stringContaining(line), reason: expect.any(String) },
+  ]);
   // Without a change it comes back.
   await resume(plan.version);
   await reach(runId, "review");

@@ -12,6 +12,8 @@ import type { FinalRequest } from "./request.ts";
 interface Ticket {
   /** When it was sent. */
   at: string;
+  /** What fal calls it. Older ones do not have it. */
+  id: string;
   status: string;
   response: string;
   cancel: string;
@@ -221,6 +223,7 @@ export const falMaker: Maker = {
       const made = (await response.json()) as Record<string, string>;
       ticket = {
         at,
+        id: made.request_id ?? "",
         status: falAddress(made.status_url, "queue"),
         response: falAddress(made.response_url, "queue"),
         cancel: falAddress(made.cancel_url, "queue"),

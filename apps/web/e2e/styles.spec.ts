@@ -390,3 +390,70 @@ test("a failed video is tried again in its place, also when the style is full", 
   await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
   expect(asked).toHaveLength(2);
 });
+
+test("a ready-made style is saved before it is shared with a link", async ({ page }) => {
+  await page.getByRole("button", { name: /Vertical short/ }).click();
+  await page.getByRole("button", { name: "Share", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Share this style" });
+  await expect(page).toHaveURL(/\/styles\/sty_/);
+  await dialog.getByRole("button", { name: /^Create a public link/ }).click();
+  await expect(dialog.getByRole("textbox", { name: /^Public link to/ })).toHaveValue(
+    /\/shared-style\/.+/,
+  );
+});
+
+test("a style is shared with a link, copied by somebody else, and the link ends", async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  const made = await page.request.post("/api/styles", {
+    headers: { origin: baseURL! },
+    data: { name: "Vertical short", preset: "vertical-short" },
+  });
+  await page.goto(`/styles/${(await made.json()).id}`);
+  await page.getByRole("button", { name: "Share", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Share this style" });
+  await dialog.getByRole("button", { name: /^Create a public link/ }).click();
+  const url = await dialog.getByRole("textbox", { name: /^Public link to/ }).inputValue();
+
+  const visitor = await browser.newContext({ baseURL: baseURL! });
+  const theirs = await visitor.newPage();
+  await theirs.goto(url);
+  await expect(theirs.getByRole("heading", { name: "Vertical short" })).toBeFocused();
+  await expect(theirs.getByRole("img", { name: "Captions in this style" })).toBeVisible();
+  await expect(theirs.getByRole("img", { name: "Thirty seconds in this style" })).toBeVisible();
+  const row = (label: string) => theirs.getByRole("listitem").filter({ hasText: label });
+  await expect(row("Typical shot length")).toContainText("1.9 s");
+  await expect(row("Highlight colour")).toContainText("#7c4dff");
+  // Nothing on it can be changed, and nobody's account is shown.
+  await expect(theirs.getByRole("spinbutton")).toHaveCount(0);
+  await expect(theirs.getByText(/Account|Ana|ana-/)).toHaveCount(0);
+
+  await theirs.getByRole("button", { name: "Sign in to copy it" }).click();
+  await theirs.getByRole("button", { name: "Create an account" }).click();
+  await theirs
+    .getByRole("textbox", { name: "Email" })
+    .fill(`bo-${crypto.randomUUID()}@example.com`);
+  await theirs.getByLabel("Password").fill("correct horse battery");
+  await theirs.getByRole("button", { name: "Create account" }).click();
+  const copy = theirs.getByRole("button", { name: "Copy to my styles" });
+  await copy.click();
+  await expect(theirs).toHaveURL(/\/styles\/sty_/);
+  await expect(theirs.getByRole("textbox", { name: "Name of this style" })).toHaveValue(
+    "Vertical short",
+  );
+  const mine = theirs.url();
+
+  // Sharing ends while the page is still open somewhere.
+  await theirs.goto(url);
+  await expect(copy).toBeVisible();
+  await dialog.getByRole("button", { name: /^Stop sharing/ }).click();
+  await expect(dialog.getByRole("button", { name: /^Create a public link/ })).toBeVisible();
+  await copy.click();
+  await expect(theirs.getByRole("alert")).toContainText("This style is not available");
+  await expect(theirs.getByRole("heading", { name: "Shared style" })).toBeFocused();
+  await theirs.goto(mine);
+  await expect(theirs.getByRole("textbox", { name: "Name of this style" })).toBeVisible();
+  await visitor.close();
+});
