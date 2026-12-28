@@ -1,5 +1,5 @@
-import { expect, type Page, test } from "@playwright/test";
 import { createServer, type ViteDevServer } from "vite";
+import { expect, type Page, test } from "./base.ts";
 
 let vite: ViteDevServer;
 test.beforeAll(async () => {

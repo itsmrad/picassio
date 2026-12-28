@@ -1,5 +1,5 @@
-import { clipEnd, isSourced, type ProjectDoc, type SourcedClip } from "@picassio/core";
-import { clipGain } from "@picassio/render";
+import { clipEnd, type ProjectDoc, type SourcedClip } from "@picassio/core";
+import { clipGain, EDGE_MS, soundRuns } from "@picassio/render";
 import { type Ffmpeg, type Loudness, METER, type Output, plainSound, readMeter } from "./ffmpeg.ts";
 import type { MediaInfo } from "./info.ts";
 
@@ -8,8 +8,7 @@ const PER_MS = SAMPLE_RATE / 1000;
 /** Volume is worked out this often and slides in between. */
 const STEP = 5 * PER_MS;
 const BLOCK = 20 * STEP;
-/** Every place where sound starts or stops is faded this long, so that it does not click. */
-const EDGE = 5 * PER_MS;
+const EDGE = EDGE_MS * PER_MS;
 /** Files are opened this long before they are heard. */
 const AHEAD = 5 * SAMPLE_RATE;
 /** How much the pitch-keeping filter hears before the part that is wanted. */
@@ -21,52 +20,19 @@ export interface SourceFile {
   info: MediaInfo;
 }
 
-/** Clips that play on in the same file without a jump. They are read, and heard, as one. */
+/** A run of clips, in samples on the timeline. */
 interface Stretch {
   clips: SourcedClip[];
-  /** Samples on the timeline. */
   start: number;
   end: number;
 }
 
-/**
- * With `files`, a stretch runs on a little under the next one when that jumps in the same file, so
- * that a repeated piece of music has no dip where it starts again.
- */
-function stretches(doc: ProjectDoc, files?: Record<string, SourceFile>): Stretch[] {
-  const all: Stretch[] = [];
-  for (const track of doc.tracks) {
-    if (track.muted) continue;
-    let open: Stretch | null = null;
-    for (const clip of track.clips) {
-      if (!isSourced(clip) || clip.muted || !doc.assets[clip.assetId]?.hasAudio) continue;
-      const start = clip.startMs * PER_MS;
-      const end = clipEnd(clip) * PER_MS;
-      const last = open?.clips.at(-1);
-      const touches = last?.assetId === clip.assetId && clipEnd(last) === clip.startMs;
-      if (open && last && playsOn(last, clip)) {
-        open.clips.push(clip);
-        open.end = end;
-      } else {
-        const sourceEnd = last ? last.inMs + (last.durationMs + EDGE / PER_MS) * last.speed : 0;
-        const length = files?.[clip.assetId]?.info.durationMs ?? 0;
-        if (open && touches && sourceEnd <= length) open.end += EDGE;
-        open = { clips: [clip], start, end };
-        all.push(open);
-      }
-    }
-  }
-  return all;
-}
+const stretches = (doc: ProjectDoc): Stretch[] =>
+  soundRuns(doc).map(({ clips, startMs, endMs }) => ({
+    ...{ clips, start: startMs * PER_MS, end: endMs * PER_MS },
+  }));
 
-/** Splitting a clip rounds to whole milliseconds, so the parts may be off by a little. */
-const playsOn = (a: SourcedClip, b: SourcedClip) =>
-  a.assetId === b.assetId &&
-  a.speed === b.speed &&
-  clipEnd(a) === b.startMs &&
-  Math.abs(a.inMs + a.durationMs * a.speed - b.inMs) <= Math.max(1, b.speed) + 0.5;
-
-export const hasSound = (doc: ProjectDoc) => stretches(doc).length > 0;
+export const hasSound = (doc: ProjectDoc) => soundRuns(doc).length > 0;
 
 /**
  * Changes the speed and keeps the pitch. `rubberband` makes held notes waver by up to 5 dB. One step
@@ -87,7 +53,6 @@ const earlyMs = (speed: number) => (speed > 1 ? 8 : 16 / speed - 8);
 class Reader {
   readonly stretch: Stretch;
   private readonly output: Output;
-  private silence: number;
   private at: number;
 
   constructor(
@@ -101,22 +66,21 @@ class Reader {
     this.at = Math.max(stretch.start, from);
     const { inMs, speed } = stretch.clips[0]!;
     const sourceAt = (sample: number) => inMs * PER_MS + (sample - stretch.start) * speed;
-    // The pitch-keeping filter needs a moment to settle too, so it starts early. What it makes of
-    // that time is dropped, together with its delay.
-    const lead = speed === 1 ? 0 : Math.min(LEAD, sourceAt(this.at) / speed);
-    const extra = speed === 1 ? 0 : Math.round(lead - earlyMs(speed) * PER_MS);
-    this.silence = Math.max(0, -extra);
+    // The pitch-keeping filter needs a moment to settle too, so it starts early, in silence when
+    // that is before the file begins. What it makes of that time is dropped.
+    const lead = speed === 1 ? 0 : LEAD;
+    const extra = speed === 1 ? 0 : Math.round(LEAD - earlyMs(speed) * PER_MS);
     const start = Math.round(sourceAt(this.at) - lead * speed);
     const last = Math.round(sourceAt(stretch.end) + (speed === 1 ? STEP : LEAD * speed));
     const seconds = (samples: number) => (samples / SAMPLE_RATE).toFixed(9);
     const { index, channels } = file.info.audio!;
     const filters = [
       plainSound(channels),
-      `atrim=start=${seconds(start)}:end=${seconds(last)}`,
+      `atrim=start=${seconds(Math.max(0, start))}:end=${seconds(last)}`,
       // Sound that begins later in the file than asked for stays late.
       `aresample=async=1:first_pts=${start}`,
       "asetpts=PTS-STARTPTS",
-      ...(speed === 1 ? [] : [...changeSpeed(speed), `atrim=start_sample=${Math.max(0, extra)}`]),
+      ...(speed === 1 ? [] : [...changeSpeed(speed), `atrim=start_sample=${extra}`]),
       // FFmpeg would play a single channel more quietly on two.
       ...(channels === 1 ? ["pan=stereo|c0=c0|c1=c0"] : []),
     ];
@@ -157,13 +121,9 @@ class Reader {
   }
 
   private async next(samples: number): Promise<Float32Array> {
-    const skip = Math.min(this.silence, samples);
-    this.silence -= skip;
     const sound = new Float32Array(samples * 2);
-    if (samples > skip) {
-      const bytes = await this.output.read((samples - skip) * FRAME_BYTES);
-      if (bytes) Buffer.from(sound.buffer).set(bytes, skip * FRAME_BYTES);
-    }
+    const bytes = await this.output.read(samples * FRAME_BYTES);
+    if (bytes) Buffer.from(sound.buffer).set(bytes);
     return sound;
   }
 
@@ -189,7 +149,7 @@ export async function mixSound(
   const { signal, to, onProgress } = options;
   const begin = Math.round(options.startMs * PER_MS);
   const finish = begin + Math.round(options.durationMs * PER_MS);
-  const waiting = stretches(doc, files)
+  const waiting = stretches(doc)
     .filter((s) => s.end > begin && s.start < finish && files[s.clips[0]!.assetId]!.info.audio)
     .sort((a, b) => a.start - b.start);
   const readers = new Set<Reader>();
