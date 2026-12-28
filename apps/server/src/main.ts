@@ -36,6 +36,7 @@ if (config.ROLE !== "worker") {
     for (const clean of [
       events.prune(),
       assets.removeAbandoned(),
+      assets.removeUnusedCopies(),
       assets.purge(),
       webhooks.removeOld(),
     ]) {

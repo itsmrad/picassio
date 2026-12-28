@@ -8,3 +8,8 @@
 **/test
 docs
 *.md
+# Backups made as docs/backup-and-restore.md says. They hold secrets and people's data.
+picassio.dump
+picassio-media.tar
+picassio-data.tar.gz
+picassio-settings.env

@@ -9,10 +9,10 @@ export const webhookRoutes = ({ webhooks }: Services) =>
   new Hono<AppEnv>()
     .get("/", async (c) => c.json(await webhooks.list(c.get("userId"))))
     .post("/", valid("json", NewWebhook), async (c) =>
-      c.json(await webhooks.create(c.get("userId"), c.req.valid("json")), 201),
+      c.json(await webhooks.create(c.get("asker"), c.req.valid("json")), 201),
     )
     .patch("/:id", valid("json", WebhookChange), async (c) =>
-      c.json(await webhooks.update(c.req.param("id"), c.get("userId"), c.req.valid("json"))),
+      c.json(await webhooks.update(c.req.param("id"), c.get("asker"), c.req.valid("json"))),
     )
     .get("/:id/deliveries", async (c) =>
       c.json(await webhooks.deliveries(c.req.param("id"), c.get("userId"))),

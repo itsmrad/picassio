@@ -166,6 +166,12 @@ closes. Text arrives as `chat.typing` events; every step is saved and sent as `c
   marked part it sees only short ids. Tools take no project, owner, address, or command, so a hostile
   video can at worst spoil the open project.
 
+## Pages
+
+`apps/server/src/page-policy.ts` lists what a page may load. Anything from another address, such as a
+picture of a stock library, is refused by the browser until it is added there. The browser tests fail
+when a page asks for something that is not allowed.
+
 ## Connected programs
 
 `/mcp` (`agent/mcp.ts`) gives the chat's tools to a program that a person connects with an API key, such
@@ -234,6 +240,13 @@ Without Neon, the same code runs on embedded Postgres and a local folder, with n
 
 - API keys are stored as SHA-256 hashes. A key cannot manage keys, provider keys, or the account.
 - Every query for a user's data filters by owner. Another person's object answers 404.
+- Links in emails last an hour. A reset link works once, and only its hash is stored. A reset ends every
+  session and API key, pauses webhooks, and removes an AI service at an address of their own. Public links
+  to videos stay. Whatever outlives a request, such as a new key, is saved under `lockAsker`, because a
+  request can be held open until after the reset. Opening a confirm link changes nothing until its button is
+  pressed, because programs that check email open links. Google never joins an account that has a password,
+  because whoever made it may not own the address. Asking for a link gets the same answer with and without
+  an account.
 - Users' provider keys are encrypted at rest and never sent to a browser, a log, or a model.
 - FFmpeg only opens local files, with time and size limits. Playlists and SVG are refused.
 - The server does not run code written by a model. Anything that must goes to an outside sandbox.

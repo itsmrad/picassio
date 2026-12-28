@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { useUnsaved } from "../editor/unsaved.ts";
 import { api, auth, read } from "../lib/api.ts";
 import { Button } from "../ui/button.tsx";
@@ -45,7 +45,17 @@ function SignInForm({ again }: { again?: string }) {
   const [email, setEmail] = useState(again ?? "");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<{ field: "email" | "password"; text: string } | null>(null);
+  const [error, setError] = useState<{ field: "email" | "password"; text: string } | null>(() => {
+    // Signing in with Google comes back here when it was refused.
+    const code = new URLSearchParams(window.location.search).get("error");
+    return code === "account_not_linked" ? explain({ code, status: 401 }) : null;
+  });
+
+  // The button that was pressed is off while it works, so the focus would be lost.
+  const form = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    if (error) form.current?.querySelector<HTMLElement>(`[name=${error.field}]`)?.focus();
+  }, [error]);
 
   const setup = useQuery({ queryKey: ["setup"], queryFn: () => read(api.setup.$get()) });
 
@@ -84,7 +94,7 @@ function SignInForm({ again }: { again?: string }) {
   };
 
   return (
-    <form onSubmit={submit} noValidate className="grid w-full max-w-80 gap-4">
+    <form ref={form} onSubmit={submit} noValidate className="grid w-full max-w-80 gap-4">
       {!again && (
         <h1 className="mb-2 font-semibold text-xl">
           {isNew ? "Create your account" : "Sign in to Picassio"}
@@ -117,6 +127,16 @@ function SignInForm({ again }: { again?: string }) {
           onChange={(event) => setPassword(event.target.value)}
         />
       </Field>
+      {!isNew && (
+        <a
+          href="/forgot-password"
+          // In a tab of its own, because leaving this page would lose the edits.
+          target={again && "_blank"}
+          className="justify-self-start text-text-2 underline underline-offset-3 max-md:py-3"
+        >
+          Forgot password?
+        </a>
+      )}
       <Button type="submit" look="primary" size="lg" busy={busy}>
         {isNew ? "Create account" : "Sign in"}
       </Button>

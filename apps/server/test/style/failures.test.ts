@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { assets, jobs, usage } from "../../src/db/schema.ts";
+import { PermanentError } from "../../src/jobs/queue.ts";
 import { type Look, readLook } from "../../src/style/measure/look.ts";
 import { testServer, until } from "../helpers.ts";
 import { INK, makeReference } from "./references.ts";
@@ -207,6 +208,54 @@ test("money for the look belongs to its job: a stopped one gets none, a crashed 
   // The cost counts for the video, so that trying again does not start a new limit.
   expect(countedFor).toBe(added.body.id);
 }, 60_000);
+
+test("ready means the video is gone, also when the server stopped in between", async () => {
+  const { assets: files } = server.services;
+  const style = await newStyle();
+  const real = files.discardReference.bind(files);
+  const seen: string[] = [];
+  const discard = vi.spyOn(files, "discardReference").mockImplementationOnce(async (asset) => {
+    seen.push((await ann("GET", `/api/styles/${style}`)).body.examples[0].status);
+    await real(asset);
+    throw new Error("the server stopped");
+  });
+  await add(style, { assetId: await upload() });
+  const { examples, values } = await settled(style);
+  expect(seen).toEqual(["analysing"]);
+  expect(examples[0].status).toBe("ready");
+  expect(values["look.kind"]).toBe("animated");
+  expect(readLook).toHaveBeenCalledTimes(1);
+  expect(await references()).toHaveLength(0);
+  discard.mockRestore();
+}, 60_000);
+
+test("trying again does what is missing, and says so when the video for it is gone", async () => {
+  const { assets: files } = server.services;
+  const real = files.discardReference.bind(files);
+  for (const gone of [false, true]) {
+    vi.mocked(readLook).mockReset().mockResolvedValue(LOOK).mockRejectedValueOnce(new Error("no"));
+    const discard = vi.spyOn(files, "discardReference").mockImplementationOnce(async (asset) => {
+      if (gone) await real(asset);
+      throw new PermanentError("The server stopped.");
+    });
+    const style = await newStyle();
+    const { body } = await add(style, { assetId: await upload() });
+    expect((await settled(style)).examples[0].status).toBe("failed");
+    const again = await ann("POST", `/api/styles/${style}/examples/${body.id}/retry`);
+    expect(again.status).toBe(202);
+    const { examples, values } = await settled(style);
+    expect(examples[0]).toMatchObject(
+      gone
+        ? { status: "failed", error: "The video is gone. Add it again." }
+        : { status: "ready", error: null },
+    );
+    expect(values["frame.layout"]).toBe(gone ? undefined : "drawings");
+    expect(readLook).toHaveBeenCalledTimes(gone ? 1 : 2);
+    expect(await references()).toHaveLength(0);
+    discard.mockRestore();
+    await ann("DELETE", `/api/styles/${style}`);
+  }
+}, 90_000);
 
 test("the same file added twice at once is looked at once", async () => {
   const id = await upload();

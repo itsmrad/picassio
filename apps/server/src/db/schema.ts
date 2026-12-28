@@ -210,8 +210,11 @@ export const webhooks = pgTable(
 // Media ---------------------------------------------------------------------------------------
 
 export type AssetStatus = "uploading" | "processing" | "ready" | "failed";
-/** `reference`: a video to learn a style from. It never appears in the library or in a project. */
-export type AssetSource = "upload" | "generated" | "stock" | "export" | "reference";
+/**
+ * `edited`: made from another asset, named in `generation.from`.
+ * `reference`: a video to learn a style from. It never appears in the library or in a project.
+ */
+export type AssetSource = "upload" | "generated" | "stock" | "export" | "edited" | "reference";
 /** Files derived from the original. Values are storage keys. */
 export interface AssetFiles {
   original?: string;

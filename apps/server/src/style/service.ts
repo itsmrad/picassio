@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { newId } from "@picassio/core";
-import { and, asc, count, desc, eq, inArray, ne, or, sql, sum } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, isNull, or, sql, sum } from "drizzle-orm";
 import type { Logger } from "pino";
 import type { Ai } from "../ai/ai.ts";
 import type { Assets } from "../assets/service.ts";
@@ -79,7 +79,7 @@ export function usable(style: Pick<Style, "preset" | "measured" | "chosen">) {
 /** Styles and the videos they were learned from. */
 export class Styles {
   private readonly needs: Needs;
-  private readonly measuring = new Map<string, Promise<Analysis>>();
+  private readonly measuring = new Map<string, Promise<void>>();
 
   constructor(needs: Needs) {
     this.needs = needs;
@@ -321,8 +321,15 @@ export class Styles {
     return row;
   }
 
-  private async recombine(styleId: string, ownerId: string) {
+  /** Learns again from every video that is ready, and from `finished`, which becomes ready now. */
+  private async recombine(styleId: string, ownerId: string, finished?: string) {
     await this.change(styleId, ownerId, async (_, tx) => {
+      if (finished) {
+        await tx
+          .update(styleExamples)
+          .set({ status: "ready" })
+          .where(eq(styleExamples.id, finished));
+      }
       const ready = await tx
         .select({
           id: styleExamples.id,
@@ -358,22 +365,26 @@ export class Styles {
     await mkdir(join(config.DATA_DIR, "work"), { recursive: true });
     const work = await mkdtemp(join(config.DATA_DIR, "work", "style-"));
     try {
+      // An earlier try learned all of this upload and stopped before it was ready. Its video may be
+      // gone. Without the look something is missing, so then the video is needed again.
+      const { looked, version } = example.analysis ?? {};
+      const learned = looked && version === ANALYSER_VERSION;
+      if (learned && !example.sourceUrl && !example.keep) {
+        await this.finish(example);
+        return { exampleId, styleId: example.styleId };
+      }
       progress(0.02, example.sourceUrl ? "Fetching the video" : "Watching the video");
       const video = await this.openVideo(example, work, signal);
       const fileHash = await hashFile(video.path);
       // Saved at once, so that a failure later on does not pay for measuring again.
-      const analysis = await this.measureOnce(example, fileHash, () =>
+      await this.measureOnce(example, fileHash, () =>
         this.measure(video.path, example.id, job, signal, (fraction) =>
           progress(0.1 + 0.85 * fraction, "Watching the video"),
         ),
       );
       const assetId = example.keep ? await this.keepVideo(example, video) : example.assetId;
-      const saved = await this.setExample(exampleId, {
-        ...{ status: "ready", name: video.name, fileHash, analysis, assetId },
-      });
-      // The example can be removed while it is measured.
-      if (saved) await this.recombine(example.styleId, job.ownerId);
-      await this.discardUnused(assetId, job.ownerId);
+      await this.setExample(exampleId, { name: video.name, assetId });
+      await this.finish({ ...example, assetId });
       return { exampleId, styleId: example.styleId };
     } catch (error) {
       if (!signal.aborted && (error instanceof PermanentError || job.attempts >= job.maxAttempts)) {
@@ -385,6 +396,14 @@ export class Styles {
     } finally {
       await rm(work, { recursive: true, force: true });
     }
+  }
+
+  /** Deletes the video first, so that "ready" also means that it is gone. */
+  private async finish({ id, styleId, ownerId, assetId }: Example) {
+    await this.discardUnused(assetId, ownerId);
+    // The example can be removed while it is measured.
+    const [still] = await this.db.select().from(styleExamples).where(eq(styleExamples.id, id));
+    if (still) await this.recombine(styleId, ownerId, id);
   }
 
   /** Runs when the job ended without finishing, also when it never started. */
@@ -412,7 +431,7 @@ export class Styles {
     { id, ownerId }: Example,
     fileHash: string,
     measure: () => Promise<Analysis>,
-  ): Promise<Analysis> {
+  ): Promise<void> {
     const key = `${ownerId} ${fileHash}`;
     for (let same = this.measuring.get(key); same; same = this.measuring.get(key)) {
       await same.catch(() => {});
@@ -420,11 +439,10 @@ export class Styles {
     const work = (async () => {
       const analysis = (await this.measuredBefore(ownerId, fileHash)) ?? storable(await measure());
       await this.setExample(id, { fileHash, analysis });
-      return analysis;
     })();
     this.measuring.set(key, work);
     try {
-      return await work;
+      await work;
     } finally {
       this.measuring.delete(key);
     }
@@ -517,7 +535,7 @@ export class Styles {
     return asset.id;
   }
 
-  /** Deletes a reference video once no example waits for it or keeps it. */
+  /** Deletes a reference video once every example of it is measured and none keeps it. */
   private async discardUnused(assetId: string | null, ownerId: string) {
     if (!assetId) return;
     const [needed] = await this.db
@@ -526,7 +544,7 @@ export class Styles {
       .where(
         and(
           eq(styleExamples.assetId, assetId),
-          or(eq(styleExamples.keep, true), ne(styleExamples.status, "ready")),
+          or(eq(styleExamples.keep, true), isNull(styleExamples.analysis)),
         ),
       )
       .limit(1);
