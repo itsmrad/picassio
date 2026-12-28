@@ -8,6 +8,8 @@ import { PER_MINUTE } from "../src/access/limits.ts";
 import { harmless } from "../src/agent/programs.ts";
 import { Assets } from "../src/assets/service.ts";
 import { loadConfig } from "../src/env.ts";
+import { whatIsReady } from "../src/generate/ready.ts";
+import { GenerateRequest } from "../src/generate/request.ts";
 import { testServer, until } from "./helpers.ts";
 
 const FAKE = fileURLToPath(new URL("./fixtures/fake-program.mjs", import.meta.url));
@@ -136,6 +138,33 @@ test("a plan with nothing to pay says who does the work, and a long one is not c
   expect(long).toMatchObject({ status: "done", error: null });
   expect(long.parts.filter((p: { status?: string }) => p.status === "done")).toHaveLength(60);
 }, 60_000);
+
+test("without a key for it, the program checks requests for real people, apart from the chat", async () => {
+  const { generate, config, ai } = server.services;
+  const ownerId = ana.userId;
+  vi.stubGlobal("fetch", async () => Response.json({}, { status: 500 }));
+  const keys = { FAL_KEY: config.FAL_KEY, ANTHROPIC_API_KEY: config.ANTHROPIC_API_KEY };
+  Object.assign(config, { FAL_KEY: "test", ANTHROPIC_API_KEY: undefined });
+  const asks = vi.spyOn(ai, "model");
+  try {
+    const order = (prompt: string) =>
+      generate.start(
+        { ownerId, purpose: "image" },
+        GenerateRequest.parse({ kind: "image", prompt }),
+      );
+    expect((await whatIsReady(server.services, ownerId)).image.problem).toBeUndefined();
+    await expect(order("Asha Rao waves")).rejects.toThrow("a real person (Asha Rao)");
+    await expect(order("something unclear")).rejects.toThrow("could not check this");
+    expect((await order("a clay fox")).status).toBe("processing");
+    const input = GenerateRequest.parse({ kind: "image", prompt: "a fox" });
+    expect((await generate.price(input, ownerId)).check).toEqual({ usualUsd: 0, mostUsd: 0 });
+    expect(asks).not.toHaveBeenCalled();
+  } finally {
+    Object.assign(config, keys);
+    asks.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
 
 test("stopping ends the program, even one that does not listen, and keeps its edits", async () => {
   const { ask, last, answered, seconds, url } = await newChat();

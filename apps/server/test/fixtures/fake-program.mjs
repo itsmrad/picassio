@@ -39,6 +39,13 @@ if (refusal) {
   print({ type: "result", subtype: "success", is_error: true, api_error_status, result });
   process.exit(1);
 }
+// Asked whether a request shows a real person.
+if (args.some((arg) => arg.startsWith("You protect real people"))) {
+  const who = /Asha Rao/.exec(prompt)?.[0] ?? "";
+  if (!prompt.includes("unclear")) say(JSON.stringify({ realPerson: !!who, who }));
+  print({ type: "result", subtype: "success", is_error: false });
+  process.exit(0);
+}
 // Asked only whether it can answer, or to go on with what was said before.
 const request = prompt.slice(prompt.lastIndexOf("</conversation>") + 1);
 if (!request.includes("PLAN")) {

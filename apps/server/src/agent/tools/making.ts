@@ -147,7 +147,9 @@ export const generateMedia = defineTool({
       .string()
       .min(1)
       .max(10_000)
-      .describe("What to see or hear, in detail. For a voice: exactly the words to say"),
+      .describe(
+        'What to see or hear, in detail. Say what is there and never what is not: "no text" can bring letters into a clip. For a voice: exactly the words to say',
+      ),
     name: z.string().min(1).max(80).describe("A short name for the file"),
     seconds: z.number().min(0.5).max(600).optional().describe("For video, music, and effects"),
     shape: z.string().max(10).optional().describe('Such as "9:16". The video\'s if not given'),

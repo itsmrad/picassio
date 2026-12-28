@@ -549,6 +549,16 @@ export class Chats {
     }
   }
 
+  /** After a start, for files that were finished right before the server stopped. */
+  async goOnForAll() {
+    const owners = await this.db
+      .selectDistinct({ id: chats.ownerId })
+      .from(chatMessages)
+      .innerJoin(chats, eq(chats.id, chatMessages.chatId))
+      .where(isNotNull(chatMessages.waitsFor));
+    for (const { id } of owners) await this.goOn(id);
+  }
+
   /** Only what a person agreed to goes on, while its money lasts, and with something new to use. */
   private async goOnWith(chat: Chat, message: ChatMessage) {
     const { assets, spending } = this.services;
