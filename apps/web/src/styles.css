@@ -183,6 +183,13 @@
     letter-spacing: normal;
     word-spacing: normal;
   }
+  /* Below 16 pixels an iPhone zooms in on the field. */
+  input,
+  textarea {
+    @variant touch {
+      font-size: var(--text-lg);
+    }
+  }
   button:not(:disabled),
   [role="button"] {
     cursor: default;

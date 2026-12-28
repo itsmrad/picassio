@@ -38,4 +38,10 @@ Without a key they are refused, and nothing is charged:
 {"error":{"code":"no_key","message":"Add a key for fal in Settings to use this model."}} 422
 ```
 
+## Voices
+
+`voice` takes an id from the list of models. With your own ElevenLabs key it also takes the id of a
+professional clone of your own voice, once ElevenLabs has verified it. Any other voice is refused with
+`voice_not_verified`, also a quick clone and a voice that somebody shares.
+
 We ran only the free calls and this refusal. `/docs/api` on your server lists every field.
