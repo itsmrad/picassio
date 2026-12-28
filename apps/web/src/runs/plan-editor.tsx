@@ -2,7 +2,9 @@ import type { Plan } from "@picassio/server/plan";
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowDown, ArrowUp, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { useStore } from "zustand";
 import { clock, dollars } from "../chat/words.ts";
+import type { ApiError } from "../lib/api.ts";
 import { readAgain } from "../lib/queries.ts";
 import { KeyMessage } from "../settings/key-link.tsx";
 import { Button } from "../ui/button.tsx";
@@ -11,6 +13,7 @@ import { Input } from "../ui/input.tsx";
 import { Textarea } from "../ui/textarea.tsx";
 import { toast } from "../ui/toast.tsx";
 import { LimitField } from "./brief-form.tsx";
+import { draftOf } from "./draft.ts";
 import {
   changeScene,
   moveScene,
@@ -20,18 +23,22 @@ import {
   type Scene,
   sceneMs,
 } from "./plan.ts";
-import { getRun, isOutdated, type Run, resume, runKey, savePlan } from "./server.ts";
+import { isOutdated, type Run, resume, runKey } from "./server.ts";
 
 const seconds = (ms: number) => clock(Math.round(ms / 1000) * 1000);
 
 /** The script and its scenes, to read and change before the video is made. */
 export function PlanEditor({ run, first, onNew }: { run: Run; first: Plan; onNew(): void }) {
   const queries = useQueryClient();
-  const { plan, unsaved, version, takeNewest, save, edit } = usePlan(run, first);
+  const [draft] = useState(() => draftOf(queries, run.id, first));
+  const { plan, unsaved } = useStore(draft.store);
+  const { version, takeNewest, save, edit } = draft;
   const { list, keepFocus } = useKeptFocus(plan);
   const [limit, setLimit] = useState(run.budgetUsd);
   const [starting, setStarting] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
+  // Such as "too short". It is about the script as it was written, so not after a change.
+  const doubt = run.plan?.version === 1 ? run.message : null;
   const guesses = plan.bible.facts.filter((f) => !f.given);
 
   const approve = async () => {
@@ -39,11 +46,14 @@ export function PlanEditor({ run, first, onNew }: { run: Run; first: Plan; onNew
     setRefused(null);
     try {
       if (await save()) {
-        await resume(run.id, { version: version.current, budgetUsd: limit });
+        await resume(run.id, { version: version(), budgetUsd: limit });
         await readAgain(queries, runKey(run.id));
       }
     } catch (error) {
-      setRefused((error as Error).message);
+      const { message, code } = error as ApiError;
+      const changed =
+        "The script was changed in another window. This is the newest one: read it, then make the video.";
+      setRefused(code === "changed_meanwhile" ? changed : message);
       if (isOutdated(error)) await takeNewest().catch(() => {});
     }
     setStarting(false);
@@ -67,9 +77,9 @@ export function PlanEditor({ run, first, onNew }: { run: Run; first: Plan; onNew
           max={100}
           onSave={(title) => edit((p) => ({ ...p, title }))}
         />
+        <p>{doubt ?? "Change anything, then make the video."}</p>
         <p className="text-sm text-text-2">
-          {plan.scenes.length} scenes, about {seconds(planMs(plan))}. Change anything, then make the
-          video.
+          {plan.scenes.length} scenes, about {seconds(planMs(plan))}
         </p>
         {guesses.length > 0 && (
           <details className="text-sm">
@@ -257,69 +267,4 @@ function Text({ label, value, max, long, className, onSave }: TextProps) {
       }}
     />
   );
-}
-
-/** The plan as the person sees it, saved after every change, one change at a time. */
-function usePlan(run: Run, first: Plan) {
-  const queries = useQueryClient();
-  const [plan, setPlan] = useState(first);
-  /** Why the last change is not on the server. It stays on the screen, to be saved again. */
-  const [unsaved, setUnsaved] = useState<string | null>(null);
-  const latest = useRef(first);
-  const onServer = useRef(first);
-  const version = useRef(first.version);
-  const saving = useRef(Promise.resolve(true));
-
-  const show = (next: Plan) => {
-    latest.current = next;
-    setPlan(next);
-  };
-  /** Changed in another tab, or already approved: shows what the server has. */
-  const takeNewest = async () => {
-    const newest = await getRun(run.id);
-    queries.setQueryData(runKey(run.id), newest);
-    if (!newest.plan) return;
-    onServer.current = newest.plan;
-    version.current = newest.plan.version;
-    show(newest.plan);
-  };
-  const saveLatest = async () => {
-    const next = latest.current;
-    if (next === onServer.current) return true;
-    try {
-      const answer = await savePlan(run.id, { ...next, version: version.current });
-      version.current = answer.plan!.version;
-      onServer.current = next;
-      queries.setQueryData(runKey(run.id), answer);
-      setUnsaved(null);
-      return true;
-    } catch (error) {
-      const { message } = error as Error;
-      try {
-        if (!isOutdated(error)) throw error;
-        await takeNewest();
-        setUnsaved(null);
-        toast(message, { kind: "error" });
-      } catch {
-        setUnsaved(message);
-      }
-      return false;
-    }
-  };
-  /** Resolves to false when the script on the screen is not the one on the server. */
-  const save = () => {
-    saving.current = saving.current.then(saveLatest);
-    return saving.current;
-  };
-  return {
-    plan,
-    unsaved,
-    version,
-    takeNewest,
-    save,
-    edit(change: (plan: Plan) => Plan) {
-      show(change(latest.current));
-      void save();
-    },
-  };
 }

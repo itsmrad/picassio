@@ -267,8 +267,8 @@ function Redo({ run, number, busy, onRedo }: Omit<RowProps, "scene" | "onRetry">
         <Button
           look="primary"
           onClick={() => {
+            // The words stay, in case it is refused.
             setOpen(false);
-            setNote("");
             onRedo(note.trim(), limitUsd);
           }}
         >

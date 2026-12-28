@@ -5,7 +5,7 @@ import { useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 import { useEditor, useEditorStore } from "../editor/store.ts";
 import { RunLine } from "../runs/run-line.tsx";
-import { type Run, useRun } from "../runs/server.ts";
+import { useRun } from "../runs/server.ts";
 import { openKeys } from "../settings/key-link.tsx";
 import { Button } from "../ui/button.tsx";
 import { Dialog } from "../ui/dialog.tsx";
@@ -32,7 +32,12 @@ export function ChatPanel() {
   const projectId = useEditor((s) => s.projectId);
   const [chat, setChat] = useState<ChatStore | null>(null);
   const [video, setVideo] = useState(false);
+  const [wasOpen, setWasOpen] = useState(false);
   const newest = useRun(projectId);
+  const { run } = newest;
+  const state = run && `${run.id} ${run.status}`;
+  const [seen, setSeen] = useKept<string>(`picassio.video.seen.${projectId}`, "");
+  if (video && state && state !== seen) setSeen(state);
   useEffect(() => {
     const store = createChat(serverChat(projectId), projectId);
     setChat(store);
@@ -44,7 +49,14 @@ export function ChatPanel() {
         <>
           <header className="flex h-9 flex-none items-center gap-0.5 pr-2 pl-4">
             <h2 className="flex-1 font-semibold">A whole video</h2>
-            <Button size="sm" look="quiet" onClick={() => setVideo(false)}>
+            <Button
+              size="sm"
+              look="quiet"
+              onClick={() => {
+                setVideo(false);
+                setWasOpen(true);
+              }}
+            >
               Back to chat
             </Button>
           </header>
@@ -53,7 +65,14 @@ export function ChatPanel() {
           </Suspense>
         </>
       ) : (
-        chat && <Conversation chat={chat} run={newest.run} onVideo={() => setVideo(true)} />
+        chat && (
+          <Conversation
+            chat={chat}
+            focused={wasOpen}
+            line={<RunLine run={run} seen={state === seen} onOpen={() => setVideo(true)} />}
+            onVideo={() => setVideo(true)}
+          />
+        )
       )}
     </aside>
   );
@@ -61,11 +80,14 @@ export function ChatPanel() {
 
 interface ConversationProps {
   chat: ChatStore;
-  run: Run | null;
+  /** Starts with the keyboard in the message field. */
+  focused: boolean;
+  /** About the video that is being made. */
+  line: React.ReactNode;
   /** Opens the screen that makes a whole video. */
   onVideo(): void;
 }
-function Conversation({ chat, run, onVideo }: ConversationProps) {
+function Conversation({ chat, focused, line, onVideo }: ConversationProps) {
   // Not the draft: a key press would draw the whole conversation again.
   const { messages, older, loading, error, chatId } = useStore(
     chat,
@@ -87,6 +109,9 @@ function Conversation({ chat, run, onVideo }: ConversationProps) {
   const field = useRef<HTMLTextAreaElement>(null);
   const model = engines.models.some((e) => e.id === chosen) ? chosen : engines.default;
   const busy = turns.some(isActive);
+  useEffect(() => {
+    if (focused) field.current?.focus();
+  }, [focused]);
 
   const latest = useRef({ edits, model });
   latest.current = { edits, model };
@@ -157,7 +182,7 @@ function Conversation({ chat, run, onVideo }: ConversationProps) {
           />
         )}
       </Log>
-      <RunLine run={run} onOpen={onVideo} />
+      {line}
       <Finished turn={turns.at(-1)} />
       <Waiting chat={chat} busy={busy} />
       {error && (

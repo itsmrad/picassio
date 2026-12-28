@@ -1,0 +1,88 @@
+import type { Plan } from "@picassio/server/plan";
+import type { QueryClient } from "@tanstack/react-query";
+import { createStore } from "zustand";
+import type { ApiError } from "../lib/api.ts";
+import { toast } from "../ui/toast.tsx";
+import { getRun, isOutdated, runKey, savePlan } from "./server.ts";
+
+export type Draft = ReturnType<typeof createDraft>;
+
+/** Kept while the app is open: a change that is not saved must survive leaving the screen. */
+const drafts = new WeakMap<QueryClient, Map<string, Draft>>();
+
+/** The script of a run as the person changes it. `plan` is what the server had last. */
+export function draftOf(queries: QueryClient, runId: string, plan: Plan): Draft {
+  const mine = drafts.get(queries) ?? new Map<string, Draft>();
+  drafts.set(queries, mine);
+  const draft = mine.get(runId) ?? createDraft(queries, runId, plan);
+  mine.set(runId, draft);
+  draft.refresh(plan);
+  return draft;
+}
+
+/** Saves after every change, one change at a time. */
+function createDraft(queries: QueryClient, runId: string, first: Plan) {
+  const store = createStore<{
+    plan: Plan;
+    /** Why the last change is not on the server. It stays on the screen, to be saved again. */
+    unsaved: string | null;
+  }>(() => ({ plan: first, unsaved: null }));
+  let onServer = first;
+  let version = first.version;
+  let saving = Promise.resolve(true);
+
+  const take = (plan: Plan) => {
+    onServer = plan;
+    version = plan.version;
+    store.setState({ plan, unsaved: null });
+  };
+  /** Changed in another window, or already approved: shows what the server has. */
+  const takeNewest = async () => {
+    const newest = await getRun(runId);
+    queries.setQueryData(runKey(runId), newest);
+    if (newest.plan) take(newest.plan);
+  };
+  const saveLatest = async () => {
+    const { plan } = store.getState();
+    if (plan === onServer) return true;
+    try {
+      const answer = await savePlan(runId, { ...plan, version });
+      version = answer.plan!.version;
+      onServer = plan;
+      queries.setQueryData(runKey(runId), answer);
+      store.setState({ unsaved: null });
+      return true;
+    } catch (error) {
+      const { message, code } = error as ApiError;
+      try {
+        if (!isOutdated(error)) throw error;
+        await takeNewest();
+        const changed =
+          "The script was changed in another window. This is the newest one, without your last change.";
+        toast(code === "changed_meanwhile" ? changed : message, { kind: "error" });
+      } catch {
+        store.setState({ unsaved: message });
+      }
+      return false;
+    }
+  };
+  /** Resolves to false when the script on the screen is not the one on the server. */
+  const save = () => {
+    saving = saving.then(saveLatest);
+    return saving;
+  };
+  return {
+    store,
+    version: () => version,
+    takeNewest,
+    save,
+    edit(change: (plan: Plan) => Plan) {
+      store.setState(({ plan }) => ({ plan: change(plan) }));
+      void save();
+    },
+    /** Takes a newer script, unless the person has a change that is not saved. */
+    refresh(plan: Plan) {
+      if (store.getState().plan === onServer && plan.version > version) take(plan);
+    },
+  };
+}
