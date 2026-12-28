@@ -342,7 +342,14 @@ function faults({ scene: source, steps }: { scene: string; steps: Content["steps
   steps.forEach((step, i) => {
     const now = (move?: { step: number }) => !!move && Math.floor(move.step) === i + 1;
     const changes = all.some((p) => [p.in, p.out, p.into, ...p.go, ...p.acts].some(now));
-    if (i && !changes && !step.look && !step.sky)
+    // An empty step is one that a person has just added in the form.
+    if (
+      i &&
+      !changes &&
+      !step.look &&
+      !step.sky &&
+      Object.values(step).some((v) => v !== undefined)
+    )
       found.push(
         `nothing in the picture changes at step ${i + 1}${step.say ? ` ("${cut(step.say)}")` : ""}. Bring in, move, or take away what is said there`,
       );

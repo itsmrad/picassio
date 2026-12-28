@@ -303,7 +303,9 @@ test("a graphic that does not work changes nothing, and says what its content ta
   await expect(use("graphic", { template: "bars", content: { x: 1 } })).rejects.toThrow(
     /does not work[\s\S]*content \{/,
   );
-  await expect(use("graphic", { template: "pie", content: {} })).rejects.toThrow("There are: hook");
+  await expect(use("graphic", { template: "pie", content: {} })).rejects.toThrow(
+    "There are: drawing",
+  );
   await expect(
     use("graphic", { template: "number", content: TEMPLATES.number!.example, at: 5.5 }),
   ).rejects.toThrow("Only 0.5s of video are left");
