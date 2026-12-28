@@ -174,8 +174,11 @@ const audible = {
 };
 const sourced = {
   assetId: id,
-  /** Where playback starts inside the source file. */
-  inMs: ms.default(0),
+  /**
+   * Where playback starts inside the source file. Not always whole: a cut in a fast or slow clip
+   * falls between milliseconds, and rounding there would add up from cut to cut.
+   */
+  inMs: z.number().min(0).max(86_400_000).default(0),
   speed: z.number().min(0.1).max(10).default(1),
 };
 
