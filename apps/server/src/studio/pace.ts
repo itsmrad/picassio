@@ -13,6 +13,8 @@ const HURRY_MS = 750;
 const STEP_MS = 250;
 /** Draws the empty places of its items from the start, so there is something to look at. */
 const SHOWS_ITS_PLACES = new Set(["bars"]);
+/** Its lines take each other's place at the narrator's pace, so it never fills up. */
+const NEVER_FILLS = new Set(["sentence"]);
 /** How long after its last part a ring shows its first part again. */
 const RING_RETURNS_MS = 1400;
 /** Small enough to draw many frames at once. */
@@ -75,7 +77,8 @@ function filledCells(canvas: Canvas, ground: number[]): number {
  * while most of the picture is missing.
  */
 export function fillEarly(graphic: GraphicSpec, shot: Shot): GraphicSpec {
-  if (!graphic.beats || SHOWS_ITS_PLACES.has(graphic.template)) return graphic;
+  const { template } = graphic;
+  if (!graphic.beats || SHOWS_ITS_PLACES.has(template) || NEVER_FILLS.has(template)) return graphic;
   const beats = [...graphic.beats];
   // A single item fills the frame until its word. The label of a lone figure stands there.
   if (beats.length < 2) return graphic;
@@ -115,6 +118,7 @@ export function keepWithVoice(
  * moment when enough is there can be found with a few frames instead of all of them.
  */
 export function longestEmptyMs(graphic: GraphicSpec, shot: Shot): number {
+  if (NEVER_FILLS.has(graphic.template)) return 0;
   let empty = 0;
   let full = Math.max(1, Math.floor(shot.durationMs / STEP_MS) - 2);
   while (empty < full) {

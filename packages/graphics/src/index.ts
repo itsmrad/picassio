@@ -30,6 +30,7 @@ import { post } from "./templates/post.ts";
 import { process } from "./templates/process.ts";
 import { quote } from "./templates/quote.ts";
 import { rank } from "./templates/rank.ts";
+import { sentence } from "./templates/sentence.ts";
 import { share } from "./templates/share.ts";
 import { timeline } from "./templates/timeline.ts";
 import { title } from "./templates/title.ts";
@@ -46,6 +47,7 @@ export { type Ground, paletteFor, resolveTheme, THEMES, Theme, type ThemeRef } f
 export const TEMPLATES: Record<string, GraphicTemplate> = Object.fromEntries(
   [
     hook,
+    sentence,
     title,
     chapter,
     number,
@@ -92,9 +94,14 @@ export interface GraphicSpec {
   ground?: Ground;
   /** Keeps the caption area free, for drawing and lint on their own. In a video its captions decide. */
   captions?: boolean;
-  /** Moves the mouths of talking characters. */
+  /** Moves the mouths of talking characters, and brings in words as they are said. */
   speech?: Speech;
+  /** Which way of moving it was made with. The first one if not given, so that saved graphics stay as they are. */
+  edition?: typeof EDITION;
 }
+
+/** Give this to every graphic that is new or that somebody changes. */
+export const EDITION = 2;
 
 const Spec = z.strictObject({
   template: z.string(),
@@ -106,6 +113,7 @@ const Spec = z.strictObject({
   look: z.number().int().min(0).optional(),
   ground: z.enum(["base", "alt", "accent", "none"]).optional(),
   captions: z.boolean().optional(),
+  edition: z.literal(EDITION).optional(),
   speech: z
     .strictObject({
       words: z
@@ -304,6 +312,8 @@ function drawInto(
     region: options.region ?? regionOf(JSON.stringify(spec.content)),
     beats: spec.beats,
     speech: spec.speech,
+    // Templates that came later never moved in the old way.
+    soft: (spec.edition ?? template.since) === EDITION,
     image: options.image,
     records,
   });
@@ -416,7 +426,14 @@ export function timeToNarration(
   const cues = cuesOf(spec);
   if (!cues.length) return { spec, missedCues: [] };
   const { beats, missed } = beatsFromCues(cues, spoken, durationMs);
-  return { spec: { ...spec, beats }, missedCues: missed.map((i) => cues[i]!) };
+  const speech = {
+    ...spec.speech,
+    words: spoken.map(({ text, startMs, endMs }) => ({ text, startMs, endMs })),
+  };
+  return {
+    spec: { ...spec, beats, ...(TEMPLATES[spec.template]?.voiced && { speech }) },
+    missedCues: missed.map((i) => cues[i]!),
+  };
 }
 
 interface JsonSchema {

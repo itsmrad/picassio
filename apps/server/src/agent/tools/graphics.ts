@@ -9,6 +9,7 @@ import {
 import {
   cuesOf,
   describeTemplates,
+  EDITION,
   type GraphicSpec,
   lintGraphic,
   parseGraphic,
@@ -94,11 +95,13 @@ export const graphic = defineTool({
     const template = known(id);
     const files = new Map<string, Asset>();
     const captions = doc.tracks.some((t) => t.role === "captions" && t.clips.length > 0);
-    const { beats, ...kept } = before?.template === id ? before : ({} as Partial<GraphicSpec>);
+    const { beats, speech, ...kept } =
+      before?.template === id ? before : ({} as Partial<GraphicSpec>);
     const parsed = parseGraphic({
       ...kept,
       template: id,
       theme: input.theme ?? before?.theme ?? themeOf(doc),
+      edition: EDITION,
       content: withFiles(session, input.content ?? before?.content ?? {}, files),
       ...(input.ground && { ground: input.ground }),
       ...(captions && { captions }),
@@ -131,7 +134,10 @@ export const graphic = defineTool({
     const retimed = isNew || !!input.content || input.at !== undefined || !!input.seconds;
     const { spec, missed } = retimed
       ? timed(session, parsed.spec, insert ? 0 : startMs, insert ? 0 : durationMs)
-      : { spec: { ...parsed.spec, ...(beats && { beats }) }, missed: [] };
+      : {
+          spec: { ...parsed.spec, ...(beats && { beats }), ...(speech && { speech }) },
+          missed: [],
+        };
 
     const draft = new Draft(doc);
     for (const asset of files.values()) {

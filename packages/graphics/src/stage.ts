@@ -1,6 +1,6 @@
 import type { Region } from "@picassio/render/east";
 import { contrast, mix } from "./color.ts";
-import { clamp01, EASE, hash, random } from "./ease.ts";
+import { clamp01, EASE, hash, overshoot, random } from "./ease.ts";
 import { type Enter, type Ground, type Palette, paletteFor, type Theme } from "./theme.ts";
 import type { Role } from "./type.ts";
 
@@ -58,6 +58,8 @@ export interface StageInput {
   variant: string;
   captions: boolean;
   rtl: boolean;
+  /** Soft landings and blur on what moves fast. Graphics from before that keep their movement. */
+  soft: boolean;
   region?: Region;
   beats?: number[];
   speech?: Speech;
@@ -68,11 +70,17 @@ export interface StageInput {
 /** The first item is on its way by now. */
 const OPENING_MS = 500;
 
+/** A soft landing is mostly there after half its length, so it may take longer. */
+const SOFT_LENGTH = 1.25;
+/** How far lively themes go past the place where something lands. */
+const OVERSHOOT: Partial<Record<Theme["motion"]["ease"], number>> = { back: 0.05, spring: 0.08 };
+
 /** The last moments of a clip, when its words and artwork leave. */
 export const EXIT_MS = 250;
 
 /** One frame of one graphic: where things may go, what time it is, and the look to draw in. */
 export class Stage {
+  readonly soft;
   readonly ctx;
   readonly theme;
   readonly colors;
@@ -108,6 +116,7 @@ export class Stage {
   private readonly findImage;
 
   constructor(input: StageInput) {
+    this.soft = input.soft;
     this.ctx = input.ctx;
     this.theme = input.theme;
     this.colors = input.colors;
@@ -124,7 +133,8 @@ export class Stage {
     this.findImage = input.image;
     this.overlay = input.ground === "none";
     this.realMs = Math.max(0, Math.min(input.localMs, this.durationMs));
-    const step = this.theme.motion.stepFps;
+    // Held drawings look like dropped frames when large type moves.
+    const step = this.soft ? undefined : this.theme.motion.stepFps;
     this.t = step ? (Math.floor((this.realMs * step) / 1000 + 1e-6) * 1000) / step : this.realMs;
     this.u = Math.min(this.w, this.h) / 1080;
     const ratio = this.w / this.h;
@@ -162,11 +172,17 @@ export class Stage {
 
   /** Eased arrival in the theme's own style. May pass 1 before settling: use it for size and place. */
   arrive(atMs: number, lengthMs = 500): number {
+    if (this.soft) {
+      const past = OVERSHOOT[this.theme.motion.ease];
+      const p = this.progress(atMs, lengthMs * SOFT_LENGTH);
+      return past ? overshoot(p, past) : EASE.settle(p);
+    }
     return EASE[this.theme.motion.ease](this.progress(atMs, lengthMs));
   }
 
   /** Eased arrival that never overshoots: use it for lengths, wipes, and opacity. */
   grow(atMs: number, lengthMs = 600): number {
+    if (this.soft) return EASE.settle(this.progress(atMs, lengthMs * SOFT_LENGTH));
     const { ease } = this.theme.motion;
     return EASE[ease === "inOut" || ease === "soft" ? ease : "out"](this.progress(atMs, lengthMs));
   }
@@ -248,6 +264,11 @@ export class Stage {
   /** The same frame in the colours of another ground, for a part that stands apart. */
   on(ground: Ground): Stage {
     return Object.assign(Object.create(this), { ground, colors: paletteFor(this.theme, ground) });
+  }
+
+  /** The same graphic a moment before. */
+  earlier(ms: number): Stage {
+    return Object.assign(Object.create(this), { t: this.t - ms, realMs: this.realMs - ms });
   }
 
   /** The same frame, drawn on another canvas. */
