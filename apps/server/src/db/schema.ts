@@ -104,6 +104,8 @@ export const projects = pgTable(
     name: text("name").notNull(),
     doc: jsonb("doc").$type<ProjectDoc>().notNull(),
     revision: integer("revision").notNull().default(0),
+    /** How many of the newest revisions `doc` does not have yet. Their effects complete it. */
+    docBehind: integer("doc_behind").notNull().default(0),
     durationMs: integer("duration_ms").notNull().default(0),
     /** Asset whose thumbnail stands for the project. */
     coverAssetId: text("cover_asset_id"),
