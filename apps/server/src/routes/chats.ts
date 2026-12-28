@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { requireScope } from "../access/scope.ts";
-import { LANGUAGE_MODELS, tokenCost } from "../ai/catalog.ts";
+import { tokenCost } from "../ai/catalog.ts";
 import type { Services } from "../services.ts";
 import { storable } from "../text.ts";
 import type { AppEnv } from "./context.ts";
@@ -22,16 +22,16 @@ const Context = z.object({
 });
 
 /** Chat about a project. Answers arrive through /api/events as chat.message and chat.typing. */
-export const chatRoutes = ({ chats }: Services) =>
+export const chatRoutes = ({ ai, chats }: Services) =>
   new Hono<AppEnv>()
-    .get("/models", requireScope("read"), (c) =>
+    .get("/models", requireScope("read"), async (c) =>
       c.json({
         default: DEFAULT_MODEL,
-        models: LANGUAGE_MODELS.map((m) => ({
+        models: (await ai.models(c.get("userId"))).map((m) => ({
           id: m.id,
           label: m.label,
           tier: m.tier,
-          typicalUsd: tokenCost(m, TYPICAL),
+          typicalUsd: m.priceUnknown ? null : tokenCost(m, TYPICAL),
         })),
       }),
     )

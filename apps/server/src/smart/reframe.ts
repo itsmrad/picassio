@@ -7,6 +7,7 @@ import {
   newId,
   type Op,
   type ProjectDoc,
+  sourceAfter,
   type Track,
 } from "@picassio/core";
 import {
@@ -120,7 +121,7 @@ export function reframeOps(
           id: newId("clip"),
           startMs: piece.startMs,
           durationMs: piece.endMs - piece.startMs,
-          inMs: Math.round(toSource(clip, piece.startMs)),
+          inMs: sourceAfter(clip as ClipOf<"video">, piece.startMs - clip.startMs),
           muted: true,
           transitionIn: null,
           transform: {
