@@ -158,16 +158,17 @@ export function tallCaptions(style: CaptionStyle): Partial<CaptionStyle> {
   };
 }
 
-/** What captions get when nobody chose a style, on a wide and on a tall picture. */
 const NOT_CHOSEN = [
   { width: 16, height: 9 },
   { width: 9, height: 16 },
 ].map((canvas) => captionLook({ canvas }, "classic"));
 
+/** Whether someone chose this, or captions got it by themselves on a wide or a tall picture. */
+export const isChosenStyle = (style: CaptionStyle) => !NOT_CHOSEN.some((one) => same(style, one));
+
 /** The style for the first captions of a track: the chosen one, or one that suits the picture. */
 export function newCaptionStyle(doc: ProjectDoc, { captionStyle }: Track): CaptionStyle {
-  const chosen = captionStyle && !NOT_CHOSEN.some((style) => same(captionStyle, style));
-  return chosen ? captionStyle : captionLook(doc, "classic");
+  return captionStyle && isChosenStyle(captionStyle) ? captionStyle : captionLook(doc, "classic");
 }
 
 /**

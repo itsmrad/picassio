@@ -2,7 +2,7 @@ import { setImmediate } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import {
   applyOps,
-  CaptionStyle,
+  type CaptionStyle,
   type Clip,
   captionCues,
   captionWords,
@@ -10,6 +10,7 @@ import {
   Ducking,
   findCleanUp,
   frameMs,
+  isChosenStyle,
   type Keyframe,
   newId,
   type Op,
@@ -143,7 +144,7 @@ function* planParts(
     else parts.push({ ...about, result: "left", why });
     yield;
   }
-  const unclear = parts.filter((p) => p.result === "left" && p.after === null);
+  const unclear = states.filter((p) => !p.ready);
   if (unclear.length) {
     const names = unclear.map((p) => p.name.toLowerCase()).join(", ");
     edit.notes.push(`Not changed, because the style does not say it clearly: ${names}.`);
@@ -168,6 +169,8 @@ function attempt(edit: Edit, part: Part, step: () => void) {
   };
   const [doc, done, made, before] = [edit.doc, edit.ops.length, { ...edit.made }, far()];
   edit.did = [];
+  edit.locked = null;
+  const kept = edit.kept.size;
   step();
   const after = far();
   const distances = { before: upTo1(before), after: upTo1(after) };
@@ -179,9 +182,12 @@ function attempt(edit: Edit, part: Part, step: () => void) {
     const did = whatChanged(doc, edit.doc) || many(edit.ops.length - done, "change");
     return { result: "changed" as const, why: null, done: did, before: null, after: null };
   }
+  const unchanged = isDeepStrictEqual(edit.doc, doc);
   Object.assign(edit, { doc, made });
   edit.ops.length = done;
   if (ABOUT[part].unproven) Object.assign(distances, { before: null, after: null });
+  const held = edit.locked ?? (edit.kept.size > kept ? "You set this by hand, so it stays." : null);
+  if (unchanged && held) return { result: "left" as const, why: held, ...distances };
   if (before === null || after === null || after <= before + 0.01) {
     return { result: "same" as const, why: null, ...distances, after: distances.before };
   }
@@ -244,6 +250,8 @@ class Edit {
   readonly notes: string[] = [];
   /** Notes on what the current part did. They go when it is taken back. */
   did: string[] = [];
+  /** Why the current part could not be changed at all, when its track is locked. */
+  locked: string | null = null;
   made: Made;
   private heard: { doc: ProjectDoc; words: SpokenWord[] } | null = null;
   /** What was left because it was set by hand: the setting and the clip. */
@@ -602,22 +610,22 @@ function setColors(edit: Edit) {
 }
 
 function setCaptions(edit: Edit) {
-  const { style } = edit;
+  const { style, doc } = edit;
   const on = style["captions.on"];
   if (on === undefined) return;
   let track = edit.tracks("captions")[0];
+  if (!track && doc.tracks.some((t) => t.role === "captions" && (on || !t.hidden))) {
+    edit.locked = "Their track is locked.";
+    return;
+  }
   const yours = (look: CaptionStyle | null) =>
-    !!look && edit.keepsLook("captions", look, CaptionStyle.parse({}));
+    !!look && isChosenStyle(look) && edit.keepsLook("captions", look, null);
   if (!on) {
     if (!track || track.hidden || (track.clips.length && yours(track.captionStyle))) return;
     hide(edit, track, true);
     return;
   }
   if (!track) {
-    if (edit.doc.tracks.some((t) => t.role === "captions")) {
-      edit.notes.push("Captions were not changed, because their track is locked.");
-      return;
-    }
     const added = { id: newId("trk"), kind: "visual" as const, role: "captions" as const };
     edit.do({
       type: "track.add",
@@ -675,13 +683,15 @@ function setTitles(edit: Edit) {
   const { family, weight } = lettering(style).title;
   const clips = edit.tracks("main", "overlay").flatMap((t) => t.clips);
   const plain = TextStyle.parse({});
-  // New graphics take the theme of the others. So after a style, a built-in theme was chosen by hand.
+  // New graphics take the theme of the others. So after a style, another built-in theme is by hand.
   const themed = madeAny(edit.made, "theme");
+  const before: unknown[] = [];
   const ops = clips.flatMap((clip) => {
     if (clip.type === "graphic") {
       const now = clip.graphic.theme;
       const atStart = typeof now === "string" && !themed ? now : null;
       if (edit.keepsLook("theme", now, atStart, clip.id)) return [];
+      before.push(now);
       return [update(clip, { graphic: { ...clip.graphic, theme } })];
     }
     if (clip.type !== "text" || !style["text.face"]) return [];
@@ -691,8 +701,8 @@ function setTitles(edit: Edit) {
   });
   edit.do(...ops);
   rememberLook(edit.made, "title", [family, weight]);
-  if (ops.some((op) => op.type === "clip.update" && "graphic" in op.patch))
-    rememberLook(edit.made, "theme", theme);
+  // The themes from before come back when the person undoes this style, and are not by hand then.
+  if (before.length) for (const one of [...before, theme]) rememberLook(edit.made, "theme", one);
 }
 
 // Sound ---------------------------------------------------------------------------------------
@@ -704,7 +714,7 @@ function setMusic(edit: Edit) {
   const tracks = edit.tracks("music").filter((t) => t.clips.length);
   if (!tracks.length) {
     if (edit.doc.tracks.some((t) => t.role === "music" && t.clips.length))
-      edit.notes.push("The music was not changed, because its track is locked.");
+      edit.locked = "Its track is locked.";
     else if (on)
       edit.notes.push(`This style has music${tempo(style)}. Add a track to get its sound.`);
     return;

@@ -1,11 +1,14 @@
 import {
   applyOps,
   type Clip,
+  captionCues,
   clipEnd,
   emptyProject,
+  newCaptionStyle,
   Op,
   type ProjectDoc,
   projectDurationMs,
+  spokenWords,
   Track,
 } from "@picassio/core";
 import { parseGraphic } from "@picassio/graphics";
@@ -334,6 +337,54 @@ describe("applying a style", () => {
     expect(next.notes.join(" ")).not.toContain("by hand");
   });
 
+  test("captions nobody has styled take the style, also on a phone's picture", () => {
+    const [tall, wide] = [
+      { width: 1080, height: 1920 },
+      { width: 1920, height: 1080 },
+    ];
+    // The last one was turned after its captions were added.
+    for (const [canvas, then] of [
+      [tall, tall],
+      [wide, wide],
+      [tall, wide],
+    ] as const) {
+      const bare = project(canvas);
+      const captionStyle = newCaptionStyle(bare, track(bare, "trk_captions"));
+      const captioned = applyOps(bare, [
+        { type: "track.update", trackId: "trk_captions", patch: { captionStyle } },
+        {
+          type: "captions.set",
+          trackId: "trk_captions",
+          clips: captionCues(spokenWords(bare, context.transcripts!), 4),
+        },
+      ]);
+      const doc = { ...captioned, canvas: { ...captioned.canvas, ...then } };
+      for (const { id, values } of PRESETS) {
+        const { doc: after, notes } = planStyle(doc, values, context);
+        const { captionStyle: look, hidden } = track(after, "trk_captions");
+        if (values["captions.on"]) expect(look, id).not.toEqual(captionStyle);
+        else expect(hidden, id).toBe(true);
+        expect(notes.join(" "), id).not.toContain("by hand");
+      }
+    }
+  });
+
+  test("after a style is undone, another one still sets everything", () => {
+    const undone = project();
+    const { made } = planStyle(undone, fast, context);
+    for (const { id, values } of PRESETS) {
+      const next = planStyle(undone, values, { ...context, made });
+      const direct = planStyle(undone, values, context);
+      expect(next.notes, id).toEqual(direct.notes);
+      expect(next.parts, id).toEqual(direct.parts);
+      const themes = ({ doc }: typeof next) =>
+        track(doc, "trk_overlay").clips.flatMap((c) =>
+          c.type === "graphic" ? [c.graphic.theme] : [],
+        );
+      expect(themes(next), id).toEqual(themes(direct));
+    }
+  });
+
   test("zooms do not add up when a piece is cut by hand and the style comes again", () => {
     const parts = ["shots"] as const;
     const first = planStyle(project(), fast, { ...context, parts });
@@ -372,17 +423,17 @@ describe("applying a style", () => {
     let made = {};
     let current = doc;
     for (const _ of ["first", "again"]) {
-      const from = performance.now();
+      const from = process.cpuUsage();
       const long = planStyle(current, values, { ...context, transcripts, made });
-      const took = performance.now() - from;
-      expect(took).toBeLessThan(5000);
+      // Work of the processor, because other programs may use it at the same time.
+      expect(process.cpuUsage(from).user / 1000).toBeLessThan(5000);
       for (const op of long.ops) Op.parse(op);
       const captions = track(long.doc, "trk_captions").clips;
       expect(captions.length).toBeLessThanOrEqual(5000);
       expect(captions.at(-1)!.startMs).toBeGreaterThan(longMs * 0.9);
       ({ made, doc: current } = long);
     }
-  });
+  }, 60_000);
 
   test("transitions follow the style's mix, and a jump in one take stays a cut", () => {
     const values: StyleValues = {
@@ -505,8 +556,28 @@ describe("applying a style", () => {
 
     const song = project();
     track(song, "trk_music").locked = true;
-    const { notes: aboutMusic } = planStyle(song, fast, { ...context, parts: ["music"] });
-    expect(aboutMusic).toEqual(["The music was not changed, because its track is locked."]);
+    const { notes: none, parts } = planStyle(song, fast, { ...context, parts: ["music"] });
+    expect(none).toEqual([]);
+    expect(parts).toMatchObject([{ result: "left", why: "Its track is locked." }]);
+  });
+
+  test("captions that stay as they are do not count as already like the style", () => {
+    const { doc } = planStyle(project(), fast, context);
+    const { captionStyle } = track(doc, "trk_captions");
+    const change = (patch: object) =>
+      applyOps(doc, [{ type: "track.update", trackId: "trk_captions", patch }]);
+    const mine = change({ captionStyle: { ...captionStyle!, y: 0.33 } });
+    const locked = change({ locked: true });
+    for (const { id, values } of PRESETS) {
+      for (const [doc, why] of [
+        [mine, "You set this by hand, so it stays."],
+        [locked, "Their track is locked."],
+      ] as const) {
+        const { doc: after, parts } = planStyle(doc, values, { ...context, parts: ["captions"] });
+        expect(after, id).toEqual(doc);
+        expect(parts, id).toMatchObject([{ result: "left", why }]);
+      }
+    }
   });
 
   test("where the beats of a song are not known, splits go between words", () => {

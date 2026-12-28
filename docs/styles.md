@@ -41,7 +41,9 @@ For each part you read what happened. **closer** goes by the project's settings.
 done, such as "12 cuts added", without a promise that it is closer. **left** was not touched, and says why.
 What you set by hand stays, and a note counts it: colours, zooms, transitions, muted or hidden tracks, the
 look of captions, titles, and graphics, and the music's level. Only a graphic's built-in theme is replaced
-the first time, because every graphic starts with one.
+the first time, because every graphic starts with one. Captions that a style hid, or music it muted, go off
+again with the next style that has none, also when you turned them on in between. Choose only the other parts
+to keep them.
 
 ## What it learns
 
