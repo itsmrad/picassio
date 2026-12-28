@@ -21,7 +21,9 @@ const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 const keyOf = (cut: Cut) => `${cut.reason} ${cut.startMs}`;
 
 function describe(cut: Cut) {
-  if (cut.reason === "pause") return `${seconds(cut.endMs - cut.startMs)} pause ${cut.text}`;
+  const { startMs, endMs, pauseMs } = cut;
+  if (pauseMs !== undefined)
+    return `${seconds(endMs - startMs)} of a ${seconds(pauseMs)} pause ${cut.text}`;
   return cut.reason === "filler" ? `"${cut.text}"` : `Said again: "${cut.text}"`;
 }
 

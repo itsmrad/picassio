@@ -17,6 +17,7 @@ import { expect, test } from "vitest";
 import { readSubtitles, writeSrt } from "../src/dock/subtitles.ts";
 import {
   captionTrack,
+  cutName,
   cutOps,
   cutsIn,
   follow,
@@ -24,6 +25,7 @@ import {
   rewordOps,
   shownWords,
   splitOps,
+  staysBehind,
   talkingAssets,
   wordNames,
 } from "../src/dock/transcript.ts";
@@ -109,6 +111,35 @@ test("only what lies in the chosen clips is cut", () => {
     [1000, 1500],
     [2000, 2400],
   ]);
+  // Two chosen clips that play at the same time have each part once.
+  const both = [chosen, { ...chosen, startMs: 1200 }];
+  expect(cutsIn(both, [cut(1300, 1500), cut(2900, 3100)])).toHaveLength(2);
+});
+
+test("a part keeps its name when its clip moves, and a locked clip stops the cut", () => {
+  const { doc } = talk();
+  const parts = (now: ProjectDoc) =>
+    findCleanUp(now, spokenWords(now, transcripts), { fillers: true, pausesOverMs: 600 });
+  const names = (now: ProjectDoc) => parts(now).map((cut) => cutName(now, cut));
+  const found = doc.tracks.flatMap((track) => track.clips.map((clip) => ({ track, clip })));
+  const { track, clip } = found.find((f) => f.clip.type !== "caption")!;
+  const moves = [{ clipId: clip.id, trackId: track.id, startMs: clip.startMs + 1000 }];
+  const moved = run(doc, [{ type: "clip.move", moves }]);
+  expect(parts(moved)[0]!.startMs).not.toBe(parts(doc)[0]!.startMs);
+  expect(names(moved)).toEqual(names(doc));
+
+  expect(staysBehind(doc)).toBeUndefined();
+  const locked = run(doc, [{ type: "track.update", trackId: track.id, patch: { locked: true } }]);
+  expect(staysBehind(locked)?.id).toBe(track.id);
+});
+
+test("a shortened pause knows how long it was", () => {
+  const { doc } = talk();
+  const words = spokenWords(doc, transcripts);
+  const cuts = findCleanUp(doc, words, { pausesOverMs: 600, leaveMs: 300 });
+  const pauses = cuts.filter((c) => c.reason === "pause");
+  expect(pauses.length).toBeGreaterThan(0);
+  for (const { startMs, endMs, pauseMs } of pauses) expect(pauseMs).toBe(endMs - startMs + 300);
 });
 
 test("a corrected word keeps its time, and an emptied one leaves only the caption", () => {
