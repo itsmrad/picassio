@@ -174,6 +174,8 @@ const OWN: Record<string, Air> = {
   ...{ office: { hum: 0.25, clock: 0.3 }, "bus-stop": { town: 0.9, birds: 0.1 } },
   ...{ stage: { air: 0.4, hum: 0.12 }, park: { birds: 0.5, leaves: 0.45 } },
   ...{ square: { town: 0.4, birds: 0.25 }, playground: { town: 0.25, birds: 0.4 } },
+  ...{ "throne-hall": { air: 0.5, fire: 0.12 }, "winter-gate": { wind: 0.85, air: 0.2 } },
+  "war-camp": { wind: 0.7, fire: 0.35, sparks: 0.4 },
 };
 
 /** What is heard at a place, by what is there and by the hour. */

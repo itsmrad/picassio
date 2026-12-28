@@ -124,10 +124,10 @@ export const MOOD: Record<(typeof MOODS)[number], Mood> = {
   },
   "blood-sky": {
     about: "a battle or a victory: a huge red sun behind dark shapes",
-    ...{ sky: ["#1c0716", "#7a1420"], far: [26, 74] },
+    ...{ sky: ["#2a0712", "#a01c26"], far: [26, 74] },
     sun: { colour: "#ff6a4a", power: 1, from: [-6, 8, -9] },
-    around: ["#a8424e", "#2a1020", 0.7],
-    key: { colour: "#ffc09a", power: 26 },
+    around: ["#8a2430", "#240a16", 0.62],
+    key: { colour: "#ff9a78", power: 22 },
     rim: { colour: "#ff5a3a", power: 130 },
     ...{ lamps: 1, brightness: 1.12, glow: 0.5, corners: 0.5, stars: true, moon: true },
   },

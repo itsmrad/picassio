@@ -494,7 +494,7 @@ export function buildSet(place: Place, name: string): StageSet {
     const spots = inRanks(of);
     return buildCrowd(spots, spots.length, `${name}/rows${i}`, () => group(), set.loose);
   });
-  root.add(...rows.map((it) => it.root));
+  for (const it of rows) root.add(it.root);
   const order = nearestFirst(set);
   root.userData.live = ((t, eye, look, scene) => {
     order(eye);
