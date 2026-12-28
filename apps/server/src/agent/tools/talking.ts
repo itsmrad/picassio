@@ -1,7 +1,7 @@
 import {
-  type AnimatableProp,
   CHOSEN_SOUNDS,
   type Clip,
+  type ClipOf,
   captionCues,
   captionLook,
   clipEnd,
@@ -20,6 +20,9 @@ import { z } from "zod";
 import { AppError } from "../../errors.ts";
 import { loudnessOf } from "../../smart/highlights.ts";
 import { SMART_EDITS } from "../../smart/index.ts";
+import { lookAt } from "../../smart/look.ts";
+import { sourceRange } from "../../smart/reframe.ts";
+import { closer, type FaceSpot } from "../closer.ts";
 import { Draft } from "../draft.ts";
 import type { EditSession } from "../session.ts";
 import { afterCut, between, findTakes, type Loudness } from "../takes.ts";
@@ -38,8 +41,6 @@ const CLOSE = 1.25;
 const SHORTEST_SHOT_MS = 1800;
 /** Nothing new for longer than this is dull. */
 const LONGEST_SHOT_MS = 5500;
-/** The picture grows around this point, which is where `reframe` puts a face. */
-const FACE = { x: 0.5, y: 0.38 };
 /** Hides the click where two pieces of sound meet. */
 const SOFT_CUT_MS = 12;
 const TITLE_MS = 3200;
@@ -131,7 +132,7 @@ export const talkingVideo = defineTool({
       return found;
     };
     const points = input.close_on.flatMap((quote) => find(quote)?.[0] ?? []);
-    moveCamera(draft, said, points);
+    moveCamera(draft, said, points, await facesIn(session, signal));
     soften(draft);
 
     const key = new Set(
@@ -165,12 +166,49 @@ async function listen(session: EditSession, signal = new AbortController().signa
   return loudness;
 }
 
-const isPicture = (clip: Clip) => clip.type === "video" || clip.type === "image";
+/** Where the face usually is in each recording. `reframe` has looked already, so this is quick. */
+async function facesIn(session: EditSession, signal = new AbortController().signal) {
+  const { services, options, doc } = session;
+  const faces = new Map<string, FaceSpot>();
+  const clips = mainOf(doc);
+  for (const asset of session.library.filter((a) => a.kind === "video")) {
+    const shown = clips.filter((clip) => clip.assetId === asset.id).map(sourceRange);
+    if (!shown.length) continue;
+    const range = {
+      startMs: Math.min(...shown.map((r) => r.startMs)),
+      endMs: Math.max(...shown.map((r) => r.endMs)),
+    };
+    const place = { ownerId: options.ownerId, projectId: options.projectId };
+    const look = await lookAt(services, asset, range, { place, signal }).catch(() => {
+      signal.throwIfAborted();
+      return undefined;
+    });
+    // Without a face, the picture still comes closer at the cuts.
+    if (!look) continue;
+    const largest = look.sights.flatMap(
+      ({ faces }) => faces.toSorted((a, b) => b.h - a.h)[0] ?? [],
+    );
+    // Seen now and then, it can be a picture on the wall.
+    if (largest.length < look.sights.length / 3) continue;
+    const usual = (key: "x" | "y" | "h") =>
+      largest.map((face) => face[key]).sort((a, b) => a - b)[Math.floor(largest.length / 2)]!;
+    faces.set(asset.id, { x: usual("x"), y: usual("y"), h: usual("h") });
+  }
+  return faces;
+}
+
+const isPicture = (clip: Clip): clip is ClipOf<"video"> | ClipOf<"image"> =>
+  clip.type === "video" || clip.type === "image";
 const mainOf = (doc: ProjectDoc) =>
   doc.tracks.find((t) => t.role === "main")!.clips.filter(isPicture);
 
 /** Splits what stands still for too long, and changes how close the picture is at the cuts. */
-function moveCamera(draft: Draft, said: SpokenWord[], points: SpokenWord[]) {
+function moveCamera(
+  draft: Draft,
+  said: SpokenWord[],
+  points: SpokenWord[],
+  faces: Map<string, FaceSpot>,
+) {
   const onMain = new Set(mainOf(draft.doc).map((clip) => clip.id));
   const split = (atMs: number) => {
     draft.splitAt(atMs, (clip) => onMain.has(clip.id));
@@ -211,7 +249,10 @@ function moveCamera(draft: Draft, said: SpokenWord[], points: SpokenWord[]) {
     const by = close ? CLOSE : near ? NEAR : 1;
     // After a close shot the picture opens up again.
     if (close) near = true;
-    if (by !== 1) changes.push(closer(clip, by));
+    const source = draft.doc.assets[clip.assetId];
+    if (!source?.width || !source.height || clip.transform.fit !== "cover") continue;
+    const size = { width: source.width, height: source.height };
+    changes.push(closer(clip, by, size, draft.doc.canvas, faces.get(clip.assetId)));
   }
   draft.do(...changes);
 }
@@ -229,37 +270,6 @@ function bestSplit(said: SpokenWord[], from: number, to: number): number | undef
     if (!best || cost < best.cost) best = { at: Math.round((word.endMs + next.startMs) / 2), cost };
   }
   return best?.at;
-}
-
-/** Larger around the face, also while the frame follows somebody. */
-function closer(clip: Clip, by: number): OpInput {
-  const { transform } = clip as Extract<Clip, { type: "video" | "image" }>;
-  const grown = (prop: string, value: number) => {
-    if (prop === "scale") return value * by;
-    if (prop === "x" || prop === "y") return FACE[prop] + (value - FACE[prop]) * by;
-    return value;
-  };
-  const round = (value: number) => Math.round(value * 1e4) / 1e4;
-  const keyframes = Object.fromEntries(
-    (["x", "y", "scale"] satisfies AnimatableProp[]).flatMap((prop) => {
-      const frames = transform.keyframes[prop];
-      return frames?.length
-        ? [[prop, frames.map((k) => ({ ...k, value: round(grown(prop, k.value)) }))]]
-        : [];
-    }),
-  );
-  return {
-    type: "clip.update",
-    clipId: clip.id,
-    patch: {
-      transform: {
-        x: round(grown("x", transform.x)),
-        y: round(grown("y", transform.y)),
-        scale: round(grown("scale", transform.scale)),
-        ...(Object.keys(keyframes).length && { keyframes }),
-      },
-    },
-  };
 }
 
 function soften(draft: Draft) {
