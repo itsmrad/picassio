@@ -26,6 +26,13 @@ async function loadPicture(assetId: string) {
   return picture;
 }
 
+let last: Promise<unknown> = Promise.resolve();
+/** One drawing at a time, with room for a click or a key in between. A gallery has dozens. */
+const myTurn = () => {
+  last = last.then(() => new Promise((resolve) => setTimeout(resolve)));
+  return last;
+};
+
 interface Props {
   spec: GraphicSpec;
   durationMs: number;
@@ -55,6 +62,7 @@ export function GraphicPreview({ spec, durationMs, canvas, playing }: Props) {
         // A missing font is drawn with another one.
         loadFonts(needs).catch(() => {}),
       ]);
+      await myTurn();
       if (gone) return;
       const wide = Math.round(target.clientWidth * devicePixelRatio);
       const scale = wide / width;
