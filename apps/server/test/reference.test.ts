@@ -449,6 +449,8 @@ test("a zero character is refused in ids and names, and replaced in edits", asyn
     await ana("POST", `/api/projects/${id}/versions`, { name }),
     await ana("POST", "/api/assets", { name, mime: "video/mp4", sizeBytes: 1 }),
     await ana("POST", `/api/projects/${id}/undo`, { groupId: name }),
+    await ana("POST", `/api/projects/${id}/undo`, { commitId: name }),
+    await ana("POST", `/api/projects/${id}/redo`, { commitId: name }),
   ];
   expect(refused.map((r) => [r.status, r.body.error.code])).toEqual(
     refused.map(() => [400, "invalid"]),
