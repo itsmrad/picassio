@@ -94,7 +94,7 @@ export function Ruler() {
       aria-valuemin={0}
       aria-valuemax={duration}
       aria-valuenow={0}
-      className="absolute inset-0"
+      className="absolute inset-0 -outline-offset-2"
     >
       <canvas
         ref={ref}

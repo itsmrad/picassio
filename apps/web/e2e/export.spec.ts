@@ -40,6 +40,7 @@ test("a video is exported, survives a reload, and can be downloaded and shared",
   await start.click();
   const item = dialog.getByRole("listitem").filter({ hasText: "MP4 video, 720p, 0:01 to 0:03" });
   await expect(item).toBeVisible();
+  await expect(start).toBeFocused();
 
   // On a phone everything stays in one row, also during an export.
   await page.setViewportSize({ width: 360, height: 844 });

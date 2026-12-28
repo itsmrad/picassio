@@ -61,6 +61,7 @@ export function useLibrary(projectId: string) {
   const queries = useQueryClient();
   const { data } = useAssets(projectId);
   const resumed = useRef(false);
+  const before = useRef<Asset[]>([]);
   const used = useEditor((s) => Object.keys(s.doc.assets).join());
   const saved = useEditor((s) => s.status === "saved");
   const listed = useRef(used);
@@ -90,6 +91,16 @@ export function useLibrary(projectId: string) {
     resumed.current = true;
     void resumeUploads(data.filter((a) => a.status === "uploading"));
   }, [data]);
+
+  useEffect(() => {
+    const arrived = data?.filter((a) => {
+      const was = before.current.find((b) => b.id === a.id)?.status;
+      return a.status === "ready" && was && was !== "ready";
+    });
+    before.current = data ?? [];
+    if (arrived?.length)
+      editor.getState().tell(arrived.map((a) => `${a.name} is ready.`).join(" "));
+  }, [data, editor]);
 
   // Files dropped or pasted anywhere that no other panel wants.
   useEffect(() => {
@@ -177,6 +188,7 @@ function YourMedia() {
   const doc = useEditor((s) => s.doc);
   const { scope, kind, search } = useShown();
   const picker = useRef<HTMLInputElement>(null);
+  const uploadButton = useRef<HTMLButtonElement>(null);
   const { data: assets, error, refetch } = useAssets(scope === "all" ? null : projectId);
   const used = useMemo(() => uses(doc), [doc]);
 
@@ -196,7 +208,7 @@ function YourMedia() {
             value={search}
             onChange={(e) => show({ search: e.target.value })}
           />
-          <Button onClick={() => picker.current?.click()}>
+          <Button ref={uploadButton} onClick={() => picker.current?.click()}>
             <UploadIcon /> Upload
           </Button>
           <FilePicker
@@ -248,7 +260,17 @@ function YourMedia() {
             className="h-full"
             title="Nothing here yet"
             hint="Drop videos, pictures or sound here, or paste them."
-            action={<Button onClick={() => picker.current?.click()}>Upload files</Button>}
+            action={
+              <Button
+                onClick={() => {
+                  // This button goes away when the first file arrives.
+                  uploadButton.current?.focus();
+                  picker.current?.click();
+                }}
+              >
+                Upload files
+              </Button>
+            }
           />
         )}
       </div>
