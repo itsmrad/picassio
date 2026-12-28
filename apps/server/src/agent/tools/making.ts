@@ -15,6 +15,7 @@ import { sec, span, Time } from "../time.ts";
 import { quoted } from "../view.ts";
 import { clipsFrom, clipsState } from "./many-clips.ts";
 import { alreadyStopped, limitReached } from "./plan.ts";
+import { startFrom } from "./study.ts";
 import { defineTool } from "./tool.ts";
 import {
   ASK_EVERY_MS,
@@ -154,7 +155,9 @@ export const generateMedia = defineTool({
       .array(z.string())
       .max(14)
       .default([])
-      .describe("Files: pictures to change or start from, or one clip to change"),
+      .describe(
+        'Files: pictures to change or start from, or one clip to change. "a12@2.5" starts from what clip a12 shows at 2.5 seconds',
+      ),
     voice: z.string().max(100).optional().describe('Its name. "list" says which there are'),
     lyrics: z.string().max(3500).optional().describe("Music: words to sing"),
     model: z
@@ -164,7 +167,7 @@ export const generateMedia = defineTool({
       .describe('Only if the user names one. "list" lists those that can be used now'),
   }),
   does: "generate",
-  async run(session, input) {
+  async run(session, input, signal) {
     const { generate } = session.services;
     const { ownerId, projectId, actor } = session.options;
     const ready = (await whatIsReady(session.services, ownerId))[input.kind];
@@ -177,11 +180,17 @@ export const generateMedia = defineTool({
     if (session.isOverLimit) throw alreadyStopped();
     if (ready.problem) throw new AppError(422, "no_key", ready.problem);
     refuseWithoutKey(ready, input.model);
+    // One by one, so that the same moment is taken only once.
+    const startsFrom = async (files: string[]) => {
+      const ids: string[] = [];
+      for (const file of files) ids.push(await startFrom(session, file, signal));
+      return ids;
+    };
     const request = GenerateRequest.parse({
       ...{ kind: input.kind, prompt: input.prompt, name: input.name, model: input.model },
       ...{ projectId, aspect: input.shape },
       durationMs: input.seconds && Math.round(input.seconds * 1000),
-      referenceAssetIds: input.from.map((file) => session.assets.find(file)),
+      referenceAssetIds: await startsFrom(input.from),
       params: { lyrics: input.lyrics },
     });
     if (input.kind === "voice" && input.voice) {

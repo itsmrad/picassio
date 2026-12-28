@@ -72,6 +72,8 @@ export class EditSession {
   /** Nothing is ordered while a plan waits for its yes, or once the money is used. */
   waitsForYes: boolean;
   isOverLimit = false;
+  /** Pictures taken out of clips, by clip and time. */
+  readonly moments = new Map<string, string>();
   /** How long this answer waited for files, and whether it was told to end instead. */
   waitedMs = 0;
   isToldToEnd = false;

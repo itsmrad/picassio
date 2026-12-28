@@ -43,10 +43,21 @@ export const showPlan = defineTool({
       .describe(
         "Everything that a service has to make. Empty when drawn or 3D scenes and library sounds are enough",
       ),
+    shared: z
+      .array(z.string().min(1).max(60))
+      .max(8)
+      .default([])
+      .describe("Each character and place that more than one clip shows, by name"),
   }),
   does: "read",
-  async run(session, { lines, make }) {
+  async run(session, { lines, make: wanted, shared }) {
     const ready = await whatIsReady(session.services, session.options.ownerId);
+    const hasPictures = !ready.image.problem;
+    const make = [...wanted];
+    // Without one picture to start from, they would look different in each clip.
+    if (shared.length && hasPictures && !make.some((item) => item.kind === "image")) {
+      make.unshift({ kind: "image", count: shared.length });
+    }
     const possible = make.filter(({ kind }) => !ready[kind].problem);
     const missing = [...new Set(make.map(({ kind }) => ready[kind].problem))].filter(
       (problem) => problem !== undefined,
@@ -59,7 +70,10 @@ export const showPlan = defineTool({
       const text = `This would cost about ${dollars(usd)}, and one plan can cost ${dollars(MOST_USD)}. Make it shorter, or plan the first part only.`;
       throw new AppError(402, "too_expensive", text);
     }
-    const notes = [...missing.map((problem) => `Not possible now. ${problem}`), ...risks(items)];
+    const notes = [
+      ...missing.map((problem) => `Not possible now. ${problem}`),
+      ...risks(items, shared),
+    ];
     const { subscription } = session.options;
     const free = subscription
       ? `Script, scenes, captions, and library music: your ${subscription} plan`
@@ -113,12 +127,16 @@ const ONE: Record<MediaKind, string> = {
 };
 
 /** Said before anything is paid. */
-function risks(items: OfferItem[]) {
+function risks(items: OfferItem[], shared: string[]) {
   const clips = items.filter((i) => i.kind === "video").reduce((sum, i) => sum + i.count, 0);
-  const pictures = items.some((i) => i.kind === "image");
-  return clips > 1 && !pictures
-    ? ["Each clip is made by itself, so faces and clothes can change from one to the next."]
-    : [];
+  if (clips < 2 || items.some((i) => i.kind === "image")) return [];
+  if (!shared.length) {
+    return ["Each clip is made by itself, so faces and clothes can change from one to the next."];
+  }
+  const names = new Intl.ListFormat("en").format(shared);
+  return [
+    `Nothing here can make pictures first, so the first clip decides how ${names} will look. The others start from it, but faces and clothes can still change a little.`,
+  ];
 }
 
 export const planLines = ({ lines, items, free, notes }: ChatOffer) => [

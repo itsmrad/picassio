@@ -314,6 +314,70 @@ test("the agent sees the picture as it is at each moment, up to the very end", a
   expect(both.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
 });
 
+test("a file is studied without the timeline", { timeout: 90_000 }, async () => {
+  const { session, run } = await filmProject({}, true);
+  const before = session.revision;
+  const { text, images, said } = await run("study_file", { file: "film.mp4" });
+  expect(said).toBe('Studied "film.mp4": 2 shots');
+  expect(text).toContain('"film.mp4": 6s, 640x360, 2 shots.');
+  expect(text).toMatch(/Shots, in seconds: 1: 0-2, 2: 2-6/);
+  expect(text).toMatch(/Typical shot length: \d+/);
+  expect(images).toHaveLength(1);
+  expect(images![0]!.caption).toBe("Shots 1, 2, left to right, then down:");
+  // Measured once, however often it is asked for.
+  await run("study_file", { file: "film.mp4" });
+  expect(
+    await server.services.jobs.ofAsset(ownerId, film.id, { type: "smart.study" }),
+  ).toHaveLength(1);
+
+  const { images: moments } = await run("study_file", { file: "film.mp4", at: [1, 4, 99] });
+  expect(await Promise.all(moments!.map((i) => colourOf(i.data)))).toEqual(["red", "blue", "blue"]);
+  const { images: still } = await run("study_file", { file: "farm.png" });
+  expect(await colourOf(still![0]!.data)).toBe("green");
+  expect(session.revision).toBe(before);
+});
+
+test("a clip can start from what another one shows", async () => {
+  const { session, use } = await filmProject();
+  const next = { kind: "video", prompt: "it goes on", seconds: 5 };
+  await use("generate_media", { ...next, name: "Next", from: ["film.mp4@4"] });
+  await use("generate_media", { ...next, name: "After", from: ["film.mp4@4"] });
+  const [first, second] = session.startedMedia.map(
+    (a) => (a.generation as { request: { referenceAssetIds: string[] } }).request.referenceAssetIds,
+  );
+  expect(first).toEqual(second);
+  const picture = await server.services.assets.get(first![0]!, ownerId);
+  expect(picture).toMatchObject({ kind: "image", name: "film.mp4, at 4 s", status: "ready" });
+  const wrong = use("generate_media", { ...next, name: "No", from: ["farm.png@1"] });
+  await expect(wrong).rejects.toThrow('Give "farm.png" without "@1"');
+});
+
+test("a plan makes a picture of who and what several clips share", async () => {
+  const { run } = await filmProject();
+  const { config, ai } = server.services;
+  const lines = [{ label: "Story", text: "A toy car looks for its wheel." }];
+  const plan = {
+    lines,
+    make: [{ kind: "video", count: 3, seconds: 5 }],
+    shared: ["Tim", "the yard"],
+  };
+  const { offer } = await run("show_plan", plan);
+  expect(offer!.items.map((item) => item.what)[0]).toMatch(/^2 pictures, with /);
+  expect(offer!.notes).toEqual([]);
+  // A service that makes only clips.
+  const { FAL_KEY } = config;
+  try {
+    config.FAL_KEY = undefined;
+    await saveKey(server.services, ownerId, "modal", "https://a.modal.run wk-a:ws-b");
+    const alone = (await (await filmProject()).run("show_plan", plan)).offer!;
+    expect(alone.items).toHaveLength(1);
+    expect(alone.notes.join()).toContain("the first clip decides how Tim and the yard will look");
+  } finally {
+    config.FAL_KEY = FAL_KEY;
+    await ai.keys.remove(ownerId, "modal");
+  }
+});
+
 test("a new picture is paid for once, waited for, and put on the timeline", async () => {
   const { session, use } = await filmProject();
   paidCalls = 0;

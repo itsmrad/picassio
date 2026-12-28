@@ -26,6 +26,7 @@ import { openStorage, type Storage } from "./storage.ts";
 import { Runs } from "./studio/runs.ts";
 import { Studio } from "./studio/studio.ts";
 import { Styles } from "./style/service.ts";
+import { STUDY, studyJob } from "./style/study.ts";
 import { StyleUse } from "./style/use.ts";
 import { Webhooks } from "./webhooks/service.ts";
 
@@ -160,6 +161,7 @@ export async function createServices(
     programTokens: new ProgramTokens(database, config),
   };
   const services: Services = { ...parts, chats: new Chats(parts) };
+  jobs.handle(STUDY, (context) => studyJob(services, context), { perPerson: 1, long: true });
   jobs.onFinish((job) => services.chats.goOn(job.ownerId));
   // Waits for a model and for files being made. `Chats` limits how many a person has.
   jobs.handle(TURN_JOB, (context) => runTurn(services, context), { waitsForJobs: true });

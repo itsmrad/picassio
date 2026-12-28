@@ -374,6 +374,11 @@ closes. Text arrives as `chat.typing` events; every step is saved and sent as `c
 - One answer can start two exports. Trying it again allows two more, because the edits may differ, and the
   new try is told what was exported before.
 - `look` draws frames as an export does, from the small copies of videos, and sends them as pictures.
+- `study_file` sees and measures a file without the timeline. It uses the measuring part of `style/` and no
+  AI service, so it is free (`style/study.ts`). The result stays with its job, so a video is measured once.
+- To keep faces and places the same, clips start from one picture of each. `show_plan` adds these pictures
+  to the price. `from: ["a12@2.5"]` keeps a moment of a clip as a picture and starts from it, for when
+  only clips can be made.
 - `reframe` and `clean_voice` (`agent/tools/smart.ts`) are the one-click edits of `smart/`, as a part of the
   answer and its undo. They can take longer than a tool may, so the work goes on by itself, and calling
   the tool again waits for the rest. Stopping the answer during such a call stops the work. Between two
