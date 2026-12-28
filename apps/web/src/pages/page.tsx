@@ -19,7 +19,10 @@ export function Page({ children, wide }: { children: ReactNode; wide?: boolean }
   return (
     <div className="flex h-full flex-col bg-bg-1">
       <header className="flex h-11 shrink-0 items-center gap-1 border-line border-b px-4">
-        <Link href="/" className="inline-flex h-7 items-center rounded-clip font-semibold max-md:h-11">
+        <Link
+          href="/"
+          className="inline-flex h-7 items-center rounded-clip font-semibold max-md:h-11"
+        >
           Picassio
         </Link>
         <span className="flex-1" />
