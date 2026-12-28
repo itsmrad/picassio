@@ -32,9 +32,6 @@ const NEVER = new AbortController().signal;
 const MAX_SCENE = 200_000;
 const MAX_SHOWN = 24_000;
 const MAX_KNOWN = 4000;
-/** Of the newest stories, enough of each to see its shape. */
-const MOST_TOLD = 6;
-const MAX_TOLD = 700;
 const MOST_FRAMES = 12;
 /** Browsers for looking, on this server at the same time. Each takes several cores for seconds. */
 const MOST_LOOKING = 2;
@@ -48,6 +45,9 @@ const SceneName = z
   .describe("Leave out unless the project has several");
 const parts = z.record(z.string(), z.looseObject({}).nullable()).optional();
 
+/** Of the newest stories, enough of each to see its shape. */
+const MOST_TOLD = 6;
+const MAX_TOLD = 700;
 export const sceneKit = defineTool({
   name: "scene_kit",
   title: "Looking at what scenes are made of",
