@@ -360,7 +360,9 @@ async function converseWithProgram(
       if (waiting !== null && ["generate", "export"].includes(tool.does)) {
         const { ownerId } = session.options;
         if ((await services.jobs.countGoing(ownerId, TURN_JOB)) >= waiting)
-          throw atYourLimit(`${waiting} things being made at the same time`);
+          throw atYourLimit(
+            `${waiting} ${waiting === 1 ? "thing" : "things"} being made at the same time`,
+          );
       }
       const result = await actAs(keyId, () =>
         act(session, tool, tool.input.parse(input), results, id, both, planned),
