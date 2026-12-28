@@ -227,7 +227,13 @@ export async function writePlan(direction: Direction): Promise<Script & { tries:
       ...checkBible(bible, direction),
       ...checkScenes(
         chapters.flatMap((c) => c.scenes),
-        { words, templates: menu.templateIds, avoid: bible.avoid, media: request.media },
+        {
+          words,
+          templates: menu.templateIds,
+          avoid: bible.avoid,
+          media: request.media,
+          whole: true,
+        },
       ),
     ],
     again: CHANGES,

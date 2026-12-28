@@ -104,9 +104,9 @@ export function keepWithVoice(
   language: string,
 ): GraphicSpec {
   const { beats, content } = graphic;
-  if (graphic.template !== "share" || !beats) return graphic;
+  if (graphic.template !== "share" || graphic.variant === "block" || !beats) return graphic;
   const said = (content.parts as { value: number }[]).map((p) =>
-    isSaid(p.value, narration, language),
+    isSaid(p.value, content, narration, language),
   );
   if (said.every(Boolean) || !said.some(Boolean)) return graphic;
   const early = beats.map((_, i) => FIRST_ITEM_MS + i * HURRY_MS);

@@ -6,7 +6,7 @@ import {
   hiddenFigures,
   inventedFigures,
   misspelledNames,
-  otherFigures,
+  otherFigure,
   shows,
   thinProblems,
 } from "../src/studio/facts.ts";
@@ -213,19 +213,26 @@ test("a figure on screen is the figure that is said in its scene", () => {
     narration: "At sixty he has about $122,000. About $86,000 of it is growth.",
     mustShow: ["$36,000 paid in"],
   };
-  const number = (value: number) =>
-    otherFigures("number", { value, prefix: "$", label: "Growth", from: 122000 }, scene);
+  const number = (value: number, more = {}) =>
+    otherFigure("number", { value, prefix: "$", label: "Growth", ...more }, scene);
   expect(number(86000)).toEqual([]);
   expect(number(36000)).toEqual([]);
-  expect(number(17300)[0]).toContain("$17300 while the narrator says sixty and 122,000 and 86,000");
-  const parts = (...values: number[]) =>
-    otherFigures("share", { parts: values.map((value) => ({ label: "Part", value })) }, scene);
-  expect(parts(86000, 36000)).toEqual([]);
-  expect(parts(5300, 12000)).toHaveLength(1);
-  // Nothing to disagree with: small counts, and pictures without figures.
-  const quiet = { narration: "Three things matter here.", mustShow: [] };
-  expect(otherFigures("number", { value: 17300, label: "Growth" }, quiet)).toEqual([]);
-  expect(otherFigures("title", { title: "Growth" }, scene)).toEqual([]);
+  expect(number(17300)[0]).toContain("$17300 while the narrator says 122,000 and 86,000");
+});
+
+test("a figure that may be right is let through", () => {
+  const cases: [string, object][] = [
+    ["Between 1969 and 1972, twelve men walked on the Moon.", { value: 12, label: "men" }],
+    ["It cost $1.5 million.", { value: 1.5, prefix: "$", label: "Cost, in millions" }],
+    ["After 30 years, most of it is growth.", { value: 70, suffix: "%", label: "growth" }],
+    ["He pays in every month.", { value: 17300, prefix: "$", label: "in all" }],
+  ];
+  for (const [narration, content] of cases) {
+    const given = content as Record<string, unknown>;
+    expect(otherFigure("number", given, { narration, mustShow: [] }), narration).toEqual([]);
+  }
+  const hindi = { narration: "उसने $500 दिए।", mustShow: [] };
+  expect(otherFigure("number", { value: 17300, prefix: "$", label: "x" }, hindi, "hi")).toEqual([]);
 });
 
 test("a big figure lands as it is said, whatever its cue", () => {
@@ -242,6 +249,11 @@ test("a big figure lands as it is said, whatever its cue", () => {
     "cue",
     "7% of $262,000",
   );
+  // The same number counts two things here, so the words of the model decide.
+  const twice = "After 30 years, it is 30 percent.";
+  const share = { value: 30, suffix: "%", label: "of it", cue: "30 percent" };
+  expect(cueOnFigure("number", share, twice, "en")).toBe(share);
+  expect(cueOnFigure("number", share, "It took 30 years.", "en")).toBe(share);
 });
 
 test("a label does not say its own figure again", () => {
@@ -252,6 +264,11 @@ test("a label does not say its own figure again", () => {
     ["$5,300 of growth", 5300, "Growth"],
     ["Fees (2%)", 2, "Fees"],
     // Figures that say something else stay.
+    ["Under 2%", 2, "Under 2%"],
+    ["Cats: 15 hours", 15, "Cats: 15 hours"],
+    ["At least $5,300", 5300, "At least $5,300"],
+    ["30 years: over $122,000", 122000, "30 years: over $122,000"],
+    ["30% of people", 30, "30% of people"],
     ["Year 1", 1, "Year 1"],
     ["First 10 years", 17300, "First 10 years"],
     ["On $17,300", 1200, "On $17,300"],

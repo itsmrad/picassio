@@ -216,6 +216,8 @@ export function checkScenes(
     templates: Set<string>;
     avoid: string[];
     media: StudioRequest["media"];
+    /** Not one chapter of a longer video. */
+    whole?: boolean;
   },
 ): string[] {
   const problems: string[] = [];
@@ -243,7 +245,8 @@ export function checkScenes(
       `Only ${drawn.length} scenes show a thing or a place. Give at least ${wanted} of them ${canDraw.map((t) => `"${t}"`).join(" or ")} first, where the motif or something else moves, grows, or falls.`,
     );
   const shows = (s: SceneDraft) => canDraw.includes(s.templates[0]!);
-  if (scenes.length >= DRAWN_FROM && shows(scenes[0]!) && !scenes.slice(-2).some(shows))
+  const long = options.whole && scenes.length >= DRAWN_FROM;
+  if (long && shows(scenes[0]!) && !scenes.slice(-2).some(shows))
     problems.push(
       `The first scene shows a thing in a place, and the end does not come back to it. Give one of the last two scenes ${canDraw.map((t) => `"${t}"`).join(" or ")} first.`,
     );

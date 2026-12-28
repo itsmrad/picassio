@@ -17,7 +17,7 @@ import {
   hiddenFigures,
   inventedFigures,
   misspelledNames,
-  otherFigures,
+  otherFigure,
   plain,
   repeatsNarration,
   shows,
@@ -338,7 +338,7 @@ function checkScene(
       (n) => `it shows ${n}, which is not in the script. Use only figures from the script`,
     ),
     ...chartProblems(spec.template, content, said, language),
-    ...otherFigures(spec.template, content, scene, language),
+    ...otherFigure(spec.template, content, scene, language),
   ];
   // Only English number words can be read, so elsewhere a figure may be right after all.
   const readable = language.startsWith("en");

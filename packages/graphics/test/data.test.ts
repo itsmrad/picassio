@@ -38,7 +38,8 @@ test("a figure is explained first, and its label comes with it, not before", () 
     expect(seen({ ...late, beats: [9000] }, 8000)).not.toContain("$18,000");
     expect(seen(late, 8000)).toEqual(expect.arrayContaining(["$18,000", content.label]));
     const { context: _, ...lone } = content;
-    expect(seen({ ...late, content: lone }, 3000)).toEqual([]);
+    // Without that line the frame would be empty, so the label holds the place.
+    expect(seen({ ...late, content: lone }, 3000)).toEqual([content.label]);
   }
 });
 

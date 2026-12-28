@@ -354,11 +354,13 @@ test("figures count as they are spoken", () => {
 
 test("a video that opens on a picture comes back to it", () => {
   const templates = new Set([...menu.templateIds, "travel"]);
-  const options = { words: 400, templates, avoid: [], media: "none" as const };
+  const options = { words: 400, templates, avoid: [], media: "none" as const, whole: true };
   const drawnAt = (at: number[]) =>
     scenes(16).map((s, i) => (at.includes(i) ? { ...s, templates: ["travel"] } : s));
   expect(checkScenes(drawnAt([0, 8]), options).join()).toContain("does not come back to it");
   expect(checkScenes(drawnAt([0, 14]), options)).toEqual([]);
+  // A chapter does not end the video.
+  expect(checkScenes(drawnAt([0, 8]), { ...options, whole: false })).toEqual([]);
   expect(checkScenes(drawnAt([4, 8]), options)).toEqual([]);
 });
 

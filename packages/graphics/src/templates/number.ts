@@ -30,9 +30,9 @@ function writerOf(c: Content) {
   return writer({ ...c, decimals: c.decimals ?? Math.max(...values.map(decimalsIn)) }, values);
 }
 const countMs = (landsAt: number) => Math.max(500, Math.min(1500, landsAt - 100));
-/** The line that explains comes first. The label needs its figure, so it waits for the count to begin. */
+/** With a line that explains, that one comes first and the label waits for its figure. */
 const labelAt = (s: Stage, c: Content, landsAt: number) =>
-  Math.max(c.context ? s.after(320) : 120, landsAt - countMs(landsAt));
+  c.context ? Math.max(s.after(320), landsAt - countMs(landsAt)) : 120;
 
 /** Counts up and lands on the value. The room is set by the final figure, so nothing jumps. */
 function countUp(s: Stage, c: Content, room: Box, align: "left" | "center", landsAt: number): Box {

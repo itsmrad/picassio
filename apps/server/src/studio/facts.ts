@@ -123,50 +123,68 @@ interface Named {
   parts?: { label?: string }[];
 }
 
-const isSmall = ({ values, units }: Figure) => !units.length && values.every((n) => n <= HARMLESS);
+/** Whether two figures count different things, as far as the text says. */
+const differ = (a: Figure, b: Figure) =>
+  a.units.length > 0 && b.units.length > 0 && !a.units.some((unit) => b.units.includes(unit));
 
 /**
- * Nobody hears one figure and reads another: a "number" shows a figure of its own scene, and a chart
- * holds at least one of them. What the script asks for by name may always be there.
+ * Nobody hears one figure and reads another. It is wrong only when there is no doubt: the narrator gives
+ * figures of the same kind in this scene, such as amounts of money, and the big one is none of them. In
+ * other languages the words for figures cannot be read, so there it is never sure.
  */
-export function otherFigures(
+export function otherFigure(
   template: string,
-  content: unknown,
+  content: Fields,
   { narration, mustShow }: { narration: string; mustShow: string[] },
   language = "en",
 ): string[] {
-  const spoken = figuresIn(narration, language).filter((f) => !isSmall(f));
-  if (!spoken.length) return [];
-  const { from: _, ...now } = content as { from?: number };
-  const drawn = drawnFigures(now);
-  const written = textsOf(now).flatMap(({ text }) => figuresIn(text, language));
-  const wanted = [...spoken, ...mustShow.flatMap((text) => figuresIn(text, language))];
-  const fits = (f: Figure) => wanted.some((w) => overlap(f.values, w.values));
-  if (!drawn.length || (template === "number" ? drawn : [...drawn, ...written]).some(fits))
-    return [];
+  if (template !== "number" || !language.startsWith("en")) return [];
+  const { from: _, ...now } = content;
+  const [big] = drawnFigures(now);
+  if (!big?.units.length) return [];
+  const numbersOf = (f: Figure) => [...f.values, ...f.bare];
+  const said = figuresIn(narration, language);
+  const wanted = [...said, ...mustShow.flatMap((text) => figuresIn(text, language))];
+  if (wanted.some((f) => overlap(numbersOf(f), numbersOf(big)))) return [];
+  const same = said.filter((f) => f.units.length && !differ(f, big));
+  if (!same.length) return [];
   return [
-    `it shows ${drawn[0]!.text} while the narrator says ${spoken.map((f) => f.text.trim()).join(" and ")}. Show the figure that is said in this scene`,
+    `it shows ${big.text} while the narrator says ${same.map((f) => f.text.trim()).join(" and ")}. Show the figure that is said in this scene`,
   ];
 }
 
-/** Whether the narrator says this value. */
-export const isSaid = (value: number, narration: string, language: string) =>
-  figuresIn(narration, language).some((f) => overlap(f.values, [value]));
+/** Whether the narrator says this value, with its unit when both have one. */
+export function isSaid(
+  value: number,
+  { prefix, suffix }: { prefix?: string; suffix?: string },
+  narration: string,
+  language: string,
+): boolean {
+  const [shown] = drawnFigures({ value, prefix, suffix });
+  return figuresIn(narration, language).some(
+    (f) => overlap(f.values, shown!.values) && !differ(f, shown!),
+  );
+}
 
-/** The one big figure of a "number" lands as it is said, whatever words the model chose for its cue. */
+/**
+ * The one big figure of a "number" lands as it is said, whatever words the model chose for its cue. When
+ * the same figure is said twice, or counts something else, the cue of the model is the better guess.
+ */
 export function cueOnFigure(
   template: string,
   content: Fields,
   narration: string,
   language: string,
-) {
+): Fields {
   if (template !== "number") return content;
   const { from: _, ...now } = content;
-  const values = drawnFigures(now).flatMap((f) => f.values);
-  const said = figuresIn(narration, language).find((f) => overlap(f.values, values));
-  return said && plain(narration).includes(plain(said.text))
-    ? { ...content, cue: said.text }
-    : content;
+  const [big] = drawnFigures(now);
+  if (!big) return content;
+  const alike = figuresIn(narration, language).filter((f) => overlap(f.values, big.values));
+  const [said] = alike;
+  if (!said || alike.length > 1 || differ(said, big)) return content;
+  const parts = ` ${plain(narration)} `.split(` ${plain(said.text)} `);
+  return parts.length === 2 ? { ...content, cue: said.text } : content;
 }
 
 /** A journey shows its figures only when every stop has one. */

@@ -164,6 +164,8 @@ test("a ring never shows one part's figure while another is said", () => {
   expect(keepWithVoice(ring([1060, 4500]), one, "en")).toMatchObject({ variant: "block" });
   const second = "He paid in $36,000.";
   expect(keepWithVoice(ring([3660, 5734]), second, "en")).toMatchObject({ variant: "block" });
+  const block = { ...ring([3660, 5734]), variant: "block" };
+  expect(keepWithVoice(block, one, "en")).toBe(block);
   const both = ring([1000, 4000]);
   expect(keepWithVoice(both, `${one} ${second}`, "en")).toBe(both);
 });
