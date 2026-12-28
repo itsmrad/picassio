@@ -10,6 +10,9 @@ import type { Job } from "./use-generated.ts";
 const EDITS = ["reframe", "cleanVoice"] as const;
 export type ServerEdit = (typeof EDITS)[number];
 
+/** `note` says what the person should know about how it went. */
+export const resultOf = (job: Job) => job.result as { summary: string; note?: string };
+
 export const isActive = (job: Job) => job.status === "queued" || job.status === "running";
 
 /** Newest first. */
@@ -45,7 +48,10 @@ export function useSmartNews(projectId: string) {
           if (!edit) return;
           const job = event as unknown as Job;
           const { say } = editor.getState();
-          if (job.status === "succeeded") say((job.result as { summary: string }).summary);
+          if (job.status === "succeeded") {
+            const { summary, note } = resultOf(job);
+            say(note ? `${summary} ${note}` : summary);
+          }
           if (job.status === "failed")
             say(job.error ?? `${SMART[edit].title} did not work.`, "error");
           const { queryKey } = smartJobs(projectId, edit);

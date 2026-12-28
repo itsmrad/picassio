@@ -170,20 +170,25 @@ function attempt(edit: Edit, part: Part, step: () => void) {
   const [doc, done, made, before] = [edit.doc, edit.ops.length, { ...edit.made }, far()];
   edit.did = [];
   edit.stopped = null;
+  edit.turnedOff = null;
   const kept = edit.kept.size;
   step();
   const after = far();
   const distances = { before: upTo1(before), after: upTo1(after) };
   const closer = before === null || after === null || after < before - 0.005;
-  if (closer && !isDeepStrictEqual(edit.doc, doc)) {
+  if (!closer || isDeepStrictEqual(edit.doc, doc)) {
+    Object.assign(edit, { doc, made });
+    edit.ops.length = done;
+    // Zooms the style never asked for go in any case, also when the distance cannot show it.
+    if (part === "shots" && !edit.style["zoom.driftShare"]) setSlowZooms(edit);
+  }
+  if (!isDeepStrictEqual(edit.doc, doc)) {
     edit.notes.push(...edit.did);
     if (!ABOUT[part].unproven && before !== null && after !== null)
-      return { result: "closer" as const, why: null, ...distances };
+      return { result: "closer" as const, why: null, done: edit.turnedOff, ...distances };
     const did = whatChanged(doc, edit.doc) || many(edit.ops.length - done, "change");
     return { result: "changed" as const, why: null, done: did, before: null, after: null };
   }
-  Object.assign(edit, { doc, made });
-  edit.ops.length = done;
   if (ABOUT[part].unproven) Object.assign(distances, { before: null, after: null });
   const held =
     edit.stopped ?? (edit.kept.size > kept ? "You set this by hand, so it stays." : null);
@@ -252,6 +257,8 @@ class Edit {
   did: string[] = [];
   /** Why some or all of the current part stays as it is. */
   stopped: string | null = null;
+  /** What the current part no longer shows or plays, and how to bring it back. */
+  turnedOff: string | null = null;
   made: Made;
   private heard: { doc: ProjectDoc; words: SpokenWord[] } | null = null;
   /** What was left because it was set by hand: the setting and the clip. */
@@ -536,8 +543,8 @@ const vary = (style: StyleValues, n: number) =>
   1 + [0, 1, -0.8, 0.4, -1.1, 0.6][n % 6]! * clamp(style["pace.variety"] ?? 0.2, 0, 0.6);
 
 function setSlowZooms(edit: Edit) {
-  const share = edit.style["zoom.driftShare"];
-  if (share === undefined) return;
+  // Without it, only the slow zooms of an earlier style go.
+  const share = edit.style["zoom.driftShare"] ?? 0;
   const speed = clamp(edit.style["zoom.drift"] ?? 2, -FASTEST_ZOOM, FASTEST_ZOOM);
   const zooms: Op[] = [];
   let due = 0.5;
@@ -638,6 +645,7 @@ function setCaptions(edit: Edit) {
   if (!on) {
     if (!track || track.hidden || (track.clips.length && yours(track.captionStyle))) return;
     hide(edit, track, true);
+    edit.turnedOff = `Your captions are hidden, as in the style. "Show ${track.name}" in the timeline brings them back.`;
     return;
   }
   if (!track) {
@@ -746,10 +754,12 @@ function setMusic(edit: Edit) {
       edit.stop(`This style has music${tempo(style)}. Add a track to get its sound.`);
     return;
   }
-  for (const { id, muted } of tracks) {
+  for (const { id, muted, name } of tracks) {
     if (muted !== on || edit.keepsLook("muted", muted && id, false, id)) continue;
     edit.do({ type: "track.update", trackId: id, patch: { muted: !on } });
-    if (!on) rememberLook(edit.made, "muted", id);
+    if (on) continue;
+    rememberLook(edit.made, "muted", id);
+    edit.turnedOff = `Your music is off, as in the style. "Unmute ${name}" in the timeline brings it back.`;
   }
   const heard = edit.tracks("music").filter((t) => t.clips.length && !t.muted);
   if (!on || !heard.length) return;
