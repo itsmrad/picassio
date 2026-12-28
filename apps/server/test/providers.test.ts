@@ -671,8 +671,15 @@ test("voices a person made themselves need their own ElevenLabs key", async () =
   answers["https://api.elevenlabs.io/v1/user/subscription"] = () =>
     json({ tier: "creator", character_count: 0, character_limit: 100 });
   expect((await save(ana, { key: "eleven-0123456789-ANA1" }, "elevenlabs")).status).toBe(200);
+  answers["https://api.elevenlabs.io/v1/voices/myOwnVoice"] = () =>
+    json({
+      ...{ voice_id: "myOwnVoice", is_owner: true, category: "professional" },
+      voice_verification: { is_verified: true },
+    });
   expect((await generate.estimate(request, ana.userId)).usd).toBeGreaterThan(0);
   await expect(generate.estimate(request, bob.userId)).rejects.toMatchObject(refused);
+
+  expect(calls.at(-1)!.headers.get("xi-api-key")).toBe("eleven-0123456789-ANA1");
 
   // It fails, and then the person removes their key: retry must not use the voice on ours.
   const cut = "https://api.elevenlabs.io/v1/text-to-speech/myOwnVoice/with-timestamps";

@@ -8,7 +8,7 @@ import { gptImageTokens } from "../src/generate/catalog.ts";
 import { PATIENCE } from "../src/generate/fal.ts";
 import type { Listener } from "../src/speech/types.ts";
 import { localWhisper } from "../src/speech/whisper.ts";
-import { testServer, until } from "./helpers.ts";
+import { saveKey, testServer, until } from "./helpers.ts";
 
 let server: Awaited<ReturnType<typeof testServer>>;
 let ana: Awaited<ReturnType<typeof server.signUp>>;
@@ -673,6 +673,83 @@ test("this server's ElevenLabs key speaks only with the voices we list", async (
   expect(status).toBe(422);
   expect(body.error.message).toContain("no voice called someoneElse");
   expect(calls).toHaveLength(0);
+});
+
+describe("a voice that is not on our list", () => {
+  const VOICE = "myOwnVoice1";
+  const about = `GET https://api.elevenlabs.io/v1/voices/${VOICE}`;
+  const speak = `POST https://api.elevenlabs.io/v1/text-to-speech/${VOICE}/with-timestamps`;
+  const verified = {
+    voice_id: VOICE,
+    is_owner: true,
+    category: "professional",
+    voice_verification: { requires_verification: true, is_verified: true },
+  };
+  const ask = { kind: "voice", prompt: "Hello", voice: VOICE };
+  let eve: typeof ana;
+  beforeAll(async () => {
+    eve = await server.signUp("eve");
+    await saveKey(server.services, eve.userId, "elevenlabs", "eve-own-key");
+  });
+
+  test("speaks when ElevenLabs says that it is theirs and verified", async () => {
+    answers[about] = () => json(verified);
+    answers[speak] = () =>
+      json({ audio_base64: Buffer.from("sound").toString("base64"), alignment: null });
+    const { status, body } = await eve("POST", "/api/generate", ask);
+    expect(status).toBe(201);
+    await until(async () => stored[body.id]);
+    // Once when it is asked for, and once right before it is paid for.
+    expect(calls.map((c) => `${c.method} ${c.url.split("?")[0]}`)).toEqual([about, about, speak]);
+  });
+
+  test.each([
+    ["a quick clone", { ...verified, category: "cloned" }],
+    ["somebody else's", { ...verified, is_owner: false }],
+    ["nobody's", { ...verified, is_owner: null }],
+    ["not verified", { ...verified, voice_verification: { is_verified: false } }],
+    ["without a verification", { ...verified, voice_verification: null }],
+    ["another voice", { ...verified, voice_id: "other" }],
+    ["an answer without fields", {}],
+  ])("is refused when it is %s", async (_, answer) => {
+    answers[about] = () => json(answer);
+    for (const path of ["/api/generate", "/api/generate/estimate"]) {
+      const { status, body } = await eve("POST", path, ask);
+      expect(status).toBe(422);
+      expect(body.error.code).toBe("voice_not_verified");
+      expect(body.error.message).toContain("Choose one from the list");
+    }
+    expect(posts()).toHaveLength(0);
+  });
+
+  test("is refused when ElevenLabs does not know it, or does not answer", async () => {
+    answers[about] = () => json({ detail: { status: "voice_not_found", message: "No" } }, 400);
+    expect((await eve("POST", "/api/generate", ask)).body.error.code).toBe("voice_not_verified");
+    answers[about] = () => json({}, 500);
+    expect((await eve("POST", "/api/generate", ask)).status).toBe(502);
+    answers[about] = () => new Response("not JSON");
+    expect((await eve("POST", "/api/generate", ask)).body.error.message).toContain("Try again");
+    expect(posts()).toHaveLength(0);
+  });
+
+  test("is not paid for when it stops being verified while it waits", async () => {
+    let asked = 0;
+    answers[about] = () => json({ ...verified, is_owner: asked++ === 0 });
+    const { body } = await eve("POST", "/api/generate", ask);
+    const failed = await until(async () => {
+      const [asset] = await server.services.assets.getMany([body.id], eve.userId);
+      return asset?.status === "failed" && asset;
+    });
+    expect(failed.error).toContain("This voice cannot be used");
+    expect(posts()).toHaveLength(0);
+    const { db } = server.services.database;
+    expect(
+      await db
+        .select()
+        .from(usage)
+        .where(eq(usage.id, String(failed.generation!.usageId))),
+    ).toEqual([]);
+  });
 });
 
 test("a video cannot be the end picture, and only one clip can be changed", async () => {
