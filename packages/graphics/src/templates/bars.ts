@@ -138,11 +138,8 @@ function columns(s: Stage, c: Content, room: Box, most: number) {
     valign: "bottom",
     on: colors.surface,
   };
-  const nameSize = commonSize(
-    s,
-    c.bars.map((bar, i) => [bar.label, nameBox(cells[i]!)]),
-    names,
-  );
+  const labels = c.bars.map((bar, i): [string, Box] => [bar.label, nameBox(cells[i]!)]);
+  const nameSize = commonSize(s, labels, names);
   const tallest = room.h - foot;
   const width = Math.min(cells[0]!.w, (few ? 620 : 300) * u);
   const figureBox = {
@@ -164,6 +161,15 @@ function columns(s: Stage, c: Content, room: Box, most: number) {
     const shortSize = sizeOf(short);
     // A figure loses its last digits only when that makes it readable, or clearly larger.
     if (shortSize >= SMALLEST || shortSize >= size * 1.2) [write, size] = [short, shortSize];
+  }
+  // Lying down, many bars or long names keep a size that can be read in a narrow picture.
+  if (
+    s.fitted &&
+    s.shape !== "wide" &&
+    (count > 5 || sameSize(s, labels, names) < 38 || size < 36)
+  ) {
+    rows(s, c, room, most);
+    return;
   }
   const top = size * 1.4 * u;
   const radius = Math.min(s.theme.shape.radius, 20) * u;
@@ -211,7 +217,8 @@ function rows(s: Stage, c: Content, room: Box, most: number) {
   const write = writer(c, valuesOf(c));
   const count = c.bars.length;
   const few = isFew(c);
-  const wide = s.shape === "wide";
+  // Many names above their bars would leave no height for either.
+  const wide = s.shape === "wide" || (s.fitted && count > 5);
   const lanes = split(
     room,
     "rows",
@@ -234,7 +241,9 @@ function rows(s: Stage, c: Content, room: Box, most: number) {
   // The bar below would cover the dots under some Arabic letters.
   const dots = c.bars.some((bar) => isJoinedScript(bar.label)) ? above * 0.12 : 0;
   const nameBox = (y: number) =>
-    wide ? { ...room, y, w: room.w * 0.28, h: lane } : { ...room, y, h: above - dots };
+    wide
+      ? { ...room, y, w: room.w * (s.shape === "wide" ? 0.28 : 0.34), h: lane }
+      : { ...room, y, h: above - dots };
   names.max = commonSize(
     s,
     c.bars.map((bar) => [bar.label, nameBox(0)]),
