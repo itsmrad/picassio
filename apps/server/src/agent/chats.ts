@@ -373,6 +373,7 @@ export class Chats {
       if (row) await this.announce(chat, row);
       return row;
     };
+    if (accept && proposal?.status === "open") await this.needFiles(proposal, ownerId);
     // Decided first, so that two clicks cannot make the edits twice.
     const decided = await set("open", accept ? "applied" : "dismissed");
     if (!decided || !proposal) {
@@ -401,6 +402,16 @@ export class Chats {
       );
     }
     return decided;
+  }
+
+  /** A file made for a proposal is in no project yet, so it can be tidied away before the yes. */
+  private async needFiles({ ops }: ChatProposal, ownerId: string) {
+    const ids = ops.flatMap((op) => (op.type === "asset.add" ? [op.asset.id] : []));
+    const files = await this.services.assets.getMany(ids, ownerId);
+    const there = new Set(files.filter((file) => !file.deletedAt).map((file) => file.id));
+    if (ids.every((id) => there.has(id))) return;
+    const text = "A file that this needs is no longer there. Ask for it again.";
+    throw new AppError(409, "outdated", text);
   }
 
   async save(chat: Chat, messageId: string, change: Partial<ChatMessage>, announce = true) {

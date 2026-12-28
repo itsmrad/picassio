@@ -361,7 +361,7 @@ function Start({
     try {
       for (let version = 0; version < draft.versions; version++) {
         const asset = await read(api.generate.$post({ json: request }));
-        if (draft.place && version === 0) placeWhenReady(projectId, asset.id, atMs);
+        if (draft.place && version === 0) placeWhenReady(projectId, asset.id, { atMs });
         applyStarted(queries, asset as unknown as Asset);
       }
     } catch (error) {

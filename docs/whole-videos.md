@@ -22,4 +22,6 @@ A narrator, made photos, and made clips need the key of the service that makes t
 - The result is an ordinary project. Edit it on the [timeline](timeline.md) or in the chat, then
   [export](export-and-agent.md) it.
 
+From your own program: [a whole video through the API](whole-videos-api.md).
+
 Look at every scene and listen once before you publish. A large figure can appear a moment after it is said.

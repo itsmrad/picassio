@@ -11,7 +11,7 @@ import { saveTo } from "../download.ts";
 import { AppError, PlainError } from "../errors.ts";
 import { findParts, lengthMs, readPart } from "./pcm.ts";
 import { leaveOutQuiet } from "./quiet.ts";
-import type { Listener } from "./types.ts";
+import type { Listener, ListenOptions } from "./types.ts";
 
 const MODEL = "onnx-community/whisper-base_timestamped";
 /** Fixed, together with every file, so that nobody can change what we run. */
@@ -54,6 +54,7 @@ const FILES = [
   },
 ];
 const SIZE = "210 MB";
+const ALL_BYTES = FILES.reduce((sum, { size }) => sum + size, 0);
 const DOWNLOAD_MS = 900_000;
 /** The model hears 30 seconds at a time. */
 const LONGEST_SECONDS = 28;
@@ -77,7 +78,7 @@ export function localWhisper(folder: string): Listener {
   let child: ChildProcess | undefined;
   let idle: NodeJS.Timeout | undefined;
 
-  const start = async (signal: AbortSignal, say?: (message: string) => void) => {
+  const start = async (signal: AbortSignal, say: ListenOptions["say"]) => {
     const name = `whisper-base-${REVISION.slice(0, 7)}`;
     await fetchModel(join(folder, name), signal, say);
     // It gets none of our settings, which hold keys, and Node reads TypeScript by itself.
@@ -109,6 +110,7 @@ export function localWhisper(folder: string): Listener {
         const engine = child;
         say?.("Listening in English");
         for (const { start, end } of await findParts(sound, LONGEST_SECONDS)) {
+          say?.("Listening in English", start / sound.samples);
           const part = await readPart(sound, start, end);
           // Whisper invents words for silence.
           if (part.samples.every((s) => Math.abs(s) < 100)) continue;
@@ -162,22 +164,36 @@ async function hear(child: ChildProcess, samples: Float32Array, stop: AbortSigna
 }
 
 /** Downloads what is not there yet, or not what we expect. */
-async function fetchModel(folder: string, signal: AbortSignal, say?: (message: string) => void) {
+async function fetchModel(folder: string, signal: AbortSignal, say: ListenOptions["say"]) {
+  let have = 0;
   for (const file of FILES) {
     const path = join(folder, file.path);
-    if ((await hashOf(createReadStream(path)).catch(() => null)) === file.sha256) continue;
-    say?.(`Downloading the free speech model (${SIZE}, only once)`);
+    if ((await hashOf(createReadStream(path)).catch(() => null)) === file.sha256) {
+      have += file.size;
+      continue;
+    }
+    const tell = () =>
+      say?.(`Downloading the free speech model (${SIZE}, only once)`, have / ALL_BYTES);
+    tell();
     const url = `https://huggingface.co/${MODEL}/resolve/${REVISION}/${file.path}`;
     const both = AbortSignal.any([signal, AbortSignal.timeout(DOWNLOAD_MS)]);
-    const response = await fetch(url, { signal: both }).catch(() => null);
+    const answer = await fetch(url, { signal: both }).catch(() => null);
     signal.throwIfAborted();
-    if (!response?.ok) {
+    if (!answer?.ok) {
       throw new AppError(
         502,
         "unavailable",
         "The speech model could not be downloaded. Try again.",
       );
     }
+    const count = new TransformStream<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>>({
+      transform(chunk, out) {
+        have += chunk.length;
+        tell();
+        out.enqueue(chunk);
+      },
+    });
+    const response = new Response(answer.body?.pipeThrough(count));
     await mkdir(dirname(path), { recursive: true });
     // Moved into place only when it is complete and right.
     const part = `${path}.${randomUUID()}`;
