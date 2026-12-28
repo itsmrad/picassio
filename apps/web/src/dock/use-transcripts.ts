@@ -1,4 +1,4 @@
-import type { ProjectDoc, Transcripts } from "@picassio/core";
+import { type ProjectDoc, type Transcripts, wordsOf } from "@picassio/core";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { InferResponseType } from "hono/client";
 import { useEffect, useMemo, useRef } from "react";
@@ -25,7 +25,7 @@ export function useTranscripts(projectId: string, doc: ProjectDoc) {
   });
   const loaded = answers.map((a) => a.data);
   const transcripts = useMemo<Transcripts>(
-    () => new Map(assetIds.flatMap((id, i) => (loaded[i] ? [[id, loaded[i].words]] : []))),
+    () => new Map(assetIds.flatMap((id, i) => (loaded[i] ? [[id, wordsOf(loaded[i])]] : []))),
     // `loaded` is a new list each time, so its parts are compared instead.
     [key, ...loaded],
   );

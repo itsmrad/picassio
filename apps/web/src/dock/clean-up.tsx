@@ -115,7 +115,7 @@ export function CleanUp({
             onChange={setLongest}
           />
         </div>
-        <Checkbox label="Filler words, such as um and uh" checked={fillers} onChange={setFillers} />
+        <Checkbox label="Filler words, such as uh" checked={fillers} onChange={setFillers} />
         <Checkbox label="Repeated words and takes" checked={repeats} onChange={setRepeats} />
       </div>
       <ul aria-label="Parts to cut" className="flex-1 border-line border-t py-1">
