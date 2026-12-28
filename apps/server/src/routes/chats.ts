@@ -3,8 +3,7 @@ import { z } from "zod";
 import { madeHere } from "../access/address.ts";
 import { requireScope } from "../access/scope.ts";
 import { findProgram, programs, whyUnavailable } from "../agent/programs.ts";
-import type { Ai } from "../ai/ai.ts";
-import { LANGUAGE_MODELS, tokenCost } from "../ai/catalog.ts";
+import { tokenCost } from "../ai/catalog.ts";
 import { PROVIDERS, type ProviderId } from "../ai/providers.ts";
 import { AppError } from "../errors.ts";
 import type { Services } from "../services.ts";
@@ -27,15 +26,6 @@ const PointedAt = z.object({
 });
 
 const providerOf = (modelId: string) => modelId.split("/")[0] as ProviderId;
-
-/** The usual model, or the cheapest kind this person has a key for. */
-async function defaultModel(ai: Ai, ownerId: string): Promise<string> {
-  const quick = LANGUAGE_MODELS.filter((m) => m.tier === "fast").map((m) => m.id);
-  for (const id of [DEFAULT_MODEL, ...quick]) {
-    if (await ai.hasKey(ownerId, providerOf(id))) return id;
-  }
-  return DEFAULT_MODEL;
-}
 
 /** Chat about a project. Answers arrive through /api/events as chat.message and chat.typing. */
 export const chatRoutes = ({ chats, config, ai }: Services) => {
@@ -61,12 +51,7 @@ export const chatRoutes = ({ chats, config, ai }: Services) => {
         })),
       );
       const userId = c.get("userId");
-      const [all, fallbacks] = await Promise.all([ai.models(userId), ai.fallbacks(userId)]);
-      // OpenRouter has hundreds, too many to choose from here. Those the person listed are enough.
-      const offered = all.filter(
-        (m) => providerOf(m.id) !== "openrouter" || fallbacks.includes(m.id),
-      );
-      const models = offered.map((m) => ({
+      const models = (await ai.models(userId)).map((m) => ({
         id: m.id,
         label: m.label,
         tier: m.tier,
@@ -76,7 +61,7 @@ export const chatRoutes = ({ chats, config, ai }: Services) => {
           ? null
           : `Add a key for ${PROVIDERS[providerOf(m.id)].label} in Settings.`,
       }));
-      return c.json({ default: await defaultModel(ai, userId), models: [...models, ...local] });
+      return c.json({ default: DEFAULT_MODEL, models: [...models, ...local] });
     })
     .get(
       "/",
@@ -110,7 +95,7 @@ export const chatRoutes = ({ chats, config, ai }: Services) => {
         z
           .object({
             text: z.string().trim().min(1).max(8000),
-            model: model.optional().describe("One you have a key for if left out."),
+            model: model.default(DEFAULT_MODEL),
             /** "propose" shows the edits for review instead of making them. */
             mode: z.enum(["apply", "propose"]).default("apply"),
             context: PointedAt.optional(),
@@ -125,8 +110,7 @@ export const chatRoutes = ({ chats, config, ai }: Services) => {
       async (c) => {
         const [userId, input] = [c.get("userId"), c.req.valid("json")];
         requireThisComputer(c, input.model);
-        const model = input.model ?? (await defaultModel(ai, userId));
-        const { isNew, ...sent } = await chats.send(c.req.param("id"), userId, { ...input, model });
+        const { isNew, ...sent } = await chats.send(c.req.param("id"), userId, input);
         return c.json(sent, isNew ? 201 : 200);
       },
     )
