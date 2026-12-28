@@ -419,6 +419,9 @@ function setShots(edit: Edit) {
   });
   const onBeat = (style["pace.onBeat"] ?? 0) > 0.4;
   const beats = onBeat ? beatsOf(edit).map((atMs) => ({ atMs, bonus: 0 })) : [];
+  // Beats are only known for the first minutes of a song. After them, words show where to split.
+  const lastBeatMs = beats.reduce((last, { atMs }) => Math.max(last, atMs), 0);
+  const all = [...beats, ...gaps.filter(({ atMs }) => atMs > lastBeatMs)];
   const taken = new Set(edit.doc.tracks.flatMap((t) => t.clips.map((c) => c.id)));
   const splits: Op[] = [];
   const bases = new Map<string, number>();
@@ -431,7 +434,7 @@ function setShots(edit: Edit) {
       if (clip.durationMs > usual * 3 && (!reframes || apart > usual)) tooLong++;
       if (!reframes) continue;
       const inside = (t: number) => t > clip.startMs + 300 && t < clipEnd(clip) - 300;
-      const places = (beats.length ? beats : gaps).filter((p) => inside(p.atMs));
+      const places = all.filter((p) => inside(p.atMs));
       const times: number[] = [];
       let from = clip.startMs;
       for (let n = 0; n < 1000; n++) {
@@ -658,7 +661,10 @@ function setMusic(edit: Edit) {
   if (on === undefined) return;
   const tracks = edit.tracks("music").filter((t) => t.clips.length);
   if (!tracks.length) {
-    if (on) edit.notes.push(`This style has music${tempo(style)}. Add a track to get its sound.`);
+    if (edit.doc.tracks.some((t) => t.role === "music" && t.clips.length))
+      edit.notes.push("The music was not changed, because its track is locked.");
+    else if (on)
+      edit.notes.push(`This style has music${tempo(style)}. Add a track to get its sound.`);
     return;
   }
   for (const track of tracks) {

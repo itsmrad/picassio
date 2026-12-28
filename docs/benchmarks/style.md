@@ -2,7 +2,8 @@
 
 Measured on 2026-12-27 and 28. Each time, Picassio learned a style from one video, edited the same plain
 footage in that style, exported it, and measured the exported film again. 0 is the same as the style,
-1 is as different as it gets.
+1 is as different as it gets. The same measuring learns the style and judges the result, so what it gets
+wrong, it gets wrong on both sides.
 
 **In short:** it works well on videos made for the test, and partly on real ones. Of nine real styles,
 five moved the footage clearly closer and four changed almost nothing. Four of the nine results are

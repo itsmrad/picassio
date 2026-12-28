@@ -37,6 +37,9 @@ const AT_ONCE = 3;
 /** The parts that depend on how the footage looks and sounds. */
 const WATCHES: Part[] = ["shots", "color", "music"];
 
+/** Measuring video takes most of a processor, so nobody runs two at once. */
+const ONE = { perPerson: 1 };
+
 /** Puts styles to work: edits a project in one, learns from corrections, compares a finished video. */
 export class StyleUse {
   private readonly needs: Needs;
@@ -46,8 +49,8 @@ export class StyleUse {
   }
 
   registerJobs() {
-    this.needs.jobs.handle("style.apply", (context) => this.runApply(context));
-    this.needs.jobs.handle("style.compare", (context) => this.runCompare(context));
+    this.needs.jobs.handle("style.apply", (context) => this.runApply(context), ONE);
+    this.needs.jobs.handle("style.compare", (context) => this.runCompare(context), ONE);
   }
 
   async apply(styleId: string, ownerId: string, input: { projectId: string; parts?: Part[] }) {

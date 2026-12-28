@@ -425,6 +425,23 @@ describe("applying a style", () => {
     expect(main(after)).toEqual(main(doc));
     expect(notes.join(" ")).toContain("locked track");
     expect(planStyle(project(), fast, {}).notes.join(" ")).toContain("not written down");
+
+    const song = project();
+    track(song, "trk_music").locked = true;
+    const { notes: aboutMusic } = planStyle(song, fast, { ...context, parts: ["music"] });
+    expect(aboutMusic).toEqual(["The music was not changed, because its track is locked."]);
+  });
+
+  test("where the beats of a song are not known, splits go between words", () => {
+    const beats = new Map([["song", Array.from({ length: 20 }, (_, i) => i * 500)]]);
+    const style = { ...fast, "pace.onBeat": 0.9 };
+    const { doc } = planStyle(project(), style, { ...context, beats, parts: ["shots"] });
+    const late = main(doc).filter((c) => c.id.includes("~") && c.startMs > 10_000);
+    expect(late.length).toBeGreaterThan(5);
+    const midWord = late.filter((c) =>
+      spoken.some((w) => c.startMs > w.startMs + 40 && c.startMs < w.endMs - 40),
+    );
+    expect(midWord).toHaveLength(0);
   });
 });
 
