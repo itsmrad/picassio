@@ -9,13 +9,12 @@ import {
   spokenWords,
 } from "@picassio/core";
 import { captionStyleOf } from "@picassio/render";
-import { useQueries } from "@tanstack/react-query";
 import { AudioLines, Ellipsis } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { useEditor, useEditorStore } from "../editor/store.ts";
 import { saveFile } from "../export/save-file.ts";
-import { type ApiError, api, read } from "../lib/api.ts";
+import { useKept } from "../lib/kept.ts";
 import { KeyMessage, providerName } from "../settings/key-link.tsx";
 import { Button } from "../ui/button.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
@@ -31,6 +30,7 @@ import { cuesThatFit, TOO_MANY_CUES } from "./clip-edits.ts";
 import { aboutHowLong, dollars } from "./draft.ts";
 import { MissingLetters } from "./missing-letters.tsx";
 import { readSubtitles, subtitleText, writeSrt } from "./subtitles.ts";
+import { rememberLook } from "./tidy.ts";
 import {
   captionsOf,
   captionTrack,
@@ -43,10 +43,9 @@ import {
 } from "./transcript.ts";
 import { TranscriptText } from "./transcript-text.tsx";
 import { TranslateCaptions } from "./translate-captions.tsx";
-import { useTranscripts } from "./use-transcripts.ts";
+import { AUTOMATIC, useTranscripts, useWriteDown } from "./use-transcripts.ts";
 
 const languages = new Intl.DisplayNames("en", { type: "language" });
-const AUTOMATIC = "auto";
 const LANGUAGES = [
   { value: AUTOMATIC, label: "Detect the language" },
   ..."ar bn de en es fr gu hi id it ja kn ko ml mr nl pa pl pt ru ta te tr uk ur vi zh"
@@ -235,7 +234,14 @@ export function CaptionsPanel() {
       {view === "style" ? (
         track && cues.length ? (
           <>
-            <CaptionGallery doc={doc} track={track} onChoose={choose} />
+            <CaptionGallery
+              doc={doc}
+              track={track}
+              onChoose={(look) => {
+                rememberLook(look);
+                choose(look);
+              }}
+            />
             <LookFields track={track} />
           </>
         ) : (
@@ -325,8 +331,8 @@ export function ToWriteDown({
 }) {
   const editor = useEditorStore();
   const assets = useEditor((s) => s.doc.assets);
-  const [language, setLanguage] = useState<string | null>(null);
-  const waiting = said.missing.filter((m) => !m.active);
+  const [language, setLanguage] = useSpokenLanguage();
+  const { files, priced, usd, seconds, refused, asking, start } = useWriteDown(said, language);
   const waited = useRef(new Set<string>());
   // This box goes away when the words are there, so that has to be read out.
   useEffect(() => {
@@ -343,57 +349,20 @@ export function ToWriteDown({
     editor.getState().tell(`Written down: ${names.join(", ")}.`);
     again?.onChange(null);
   }, [said.missing, said.transcripts, again, assets, editor]);
-  const spoken = language === AUTOMATIC ? undefined : (language ?? undefined);
-  const estimates = useQueries({
-    queries: waiting.map(({ assetId }) => ({
-      queryKey: ["transcript-price", assetId, language],
-      queryFn: () =>
-        read(
-          api.generate[":assetId"].transcript.estimate.$post({
-            param: { assetId },
-            json: { language: spoken },
-          }),
-        ),
-      enabled: !!language,
-      retry: false,
-      // A key added in another tab changes who listens, and the price.
-      refetchOnWindowFocus: "always" as const,
-      refetchInterval: ({ state }: { state: { error: Error | null } }) =>
-        (state.error as ApiError | null)?.code === "not_ready" && 2000,
-    })),
-  });
   if (!said.missing.length) return null;
-
-  const files = waiting.map(({ assetId }, i) => ({ assetId, ...estimates[i]! }));
-  const priced = files.flatMap(({ assetId, data, error }) =>
-    data && !error ? [{ assetId, ...data }] : [],
-  );
-  const usd = priced.reduce((sum, p) => sum + p.usd, 0);
-  const seconds = priced.reduce((sum, p) => sum + p.seconds, 0);
   const listeners = [...new Set(priced.flatMap((p) => p.provider ?? []))].map(providerName);
-  // What holds for every file is said once.
-  const problems = new Set(files.map((f) => f.error?.message));
-  const [problem] = problems;
-  const refused = problems.size === 1 ? problem : undefined;
   const price =
     !refused &&
     priced.length > 0 &&
     `${usd === 0 ? "Free. " : ""}Takes ${aboutHowLong(seconds)}${
       listeners.length ? `, with ${listeners.join(" and ")}` : ""
     }.`;
-  const start = async () => {
-    try {
-      for (const { assetId } of priced) await said.transcribe(assetId, spoken);
-    } catch (error) {
-      editor.getState().say((error as Error).message, "error");
-    }
-  };
   return (
     <section
       aria-label={again ? "Transcribe again" : "Files to write down"}
       className="mx-4 mb-3 rounded-control bg-bg-2 p-3"
     >
-      {again && waiting.length > 0 && (
+      {again && files.length > 0 && (
         <div className="mb-3 flex flex-col gap-2">
           <p className="text-sm text-text-2">
             The new words take the place of the old ones. Captions stay until you make them again.
@@ -402,7 +371,7 @@ export function ToWriteDown({
             <Select
               label="File"
               size="sm"
-              value={waiting[0]!.assetId}
+              value={files[0]!.assetId}
               onChange={again.onChange}
               options={again.known
                 .filter((f) => !f.active)
@@ -461,24 +430,11 @@ export function ToWriteDown({
           );
         })}
       </ul>
-      {waiting.length > 0 && (
+      {files.length > 0 && (
         <div className="mt-3 flex gap-2">
-          <Select
-            label="Spoken language"
-            size="sm"
-            className="min-w-0 flex-1"
-            value={language}
-            onChange={setLanguage}
-            placeholder="Spoken language"
-            options={LANGUAGES}
-          />
+          <SpokenLanguage value={language} onChange={setLanguage} />
           {/* Nobody pays a price they have not seen. */}
-          <Button
-            size="sm"
-            look="primary"
-            disabled={!priced.length || estimates.some((e) => e.isFetching)}
-            onClick={start}
-          >
+          <Button size="sm" look="primary" disabled={!priced.length || asking} onClick={start}>
             Transcribe
             {usd > 0 && <span className="tabular-nums">{dollars(usd)}</span>}
           </Button>
@@ -498,5 +454,26 @@ export function ToWriteDown({
         {price}
       </p>
     </section>
+  );
+}
+
+/** The one chosen last, or "" as long as nobody chose. */
+export const useSpokenLanguage = () => useKept<string>("picassio.language", "");
+
+export function SpokenLanguage(props: {
+  value: string;
+  disabled?: boolean;
+  onChange(language: string): void;
+}) {
+  return (
+    <Select
+      {...props}
+      label="Spoken language"
+      size="sm"
+      className="min-w-0 flex-1"
+      value={props.value || null}
+      placeholder="Spoken language"
+      options={LANGUAGES}
+    />
   );
 }

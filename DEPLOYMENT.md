@@ -16,9 +16,10 @@ Step by step:
 ## Email
 
 To confirm addresses and reset forgotten passwords, set `SMTP_URL` and `MAIL_FROM` to those of any mail
-server. People can work without confirming their address. Without a mail server nobody can reset a
-password, and the page says so. Begin `SMTP_URL` with `smtps://`, or add `?requireTLS=true` to it.
-Otherwise emails with reset links may travel unencrypted. If an email could not be sent, the log says `email was not sent`.
+server. New people confirm their address before they can sign in. Accounts made before that keep working.
+Without a mail server nobody can reset a password, and signing up tells whether an address has an
+account. Begin `SMTP_URL` with `smtps://`, or add `?requireTLS=true` to it. Otherwise emails with reset
+links may travel unencrypted. If an email could not be sent, the log says `email was not sent`.
 
 ## Is it running?
 

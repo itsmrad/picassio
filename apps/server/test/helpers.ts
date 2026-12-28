@@ -94,6 +94,8 @@ export async function testServer(
     services,
     signUp,
     anonymous: request(""),
+    /** Sends requests with this cookie. */
+    request,
     close: async () => {
       await Promise.all([services.jobs.stop(), services.webhooks.stop()]);
       await services.database.close();
