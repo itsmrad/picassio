@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { setPriority, totalmem } from "node:os";
+import { createInterface } from "node:readline";
 import type { Readable, Writable } from "node:stream";
 import { finished } from "node:stream/promises";
 import type { Config } from "../env.ts";
@@ -17,7 +18,7 @@ const DECODER_THREADS = "8";
 const MAX_STREAMS = 200;
 /** The largest picture we accept, at 8 bytes a pixel, needs 960 MB in one piece. */
 const MAX_BLOCK_BYTES = 1_000_000_000;
-/** Ordinary files need a few kB. A small picture can hold gigabytes of packed text. */
+/** Ordinary files need a few kB. A title inside a file can take gigabytes. */
 const MAX_PROBE_BYTES = 32_000_000;
 /** More than 8K video with bright colours needs. */
 const MAX_MEMORY_BYTES = 8 * 1024 ** 3;
@@ -152,8 +153,7 @@ export class Ffmpeg {
     return info;
   }
 
-  /** Reads the whole file, because the length that a file states can be wrong. */
-  async measureDuration(path: string, signal?: AbortSignal) {
+  private async measureDuration(path: string, signal?: AbortSignal) {
     let length = 0;
     await this.run(["-i", path, "-map", "0:V?", "-map", "0:a?", "-c", "copy", "-f", "null", "-"], {
       signal,
@@ -163,6 +163,35 @@ export class Ffmpeg {
       },
     });
     return Math.round(length);
+  }
+
+  /**
+   * From the earliest picture or sound to the latest, whatever the file states and in whatever order
+   * it holds them. Reads the whole file.
+   */
+  async measureSpan(path: string, signal?: AbortSignal) {
+    const units = new Map<string, number>();
+    let first = Number.POSITIVE_INFINITY;
+    let last = Number.NEGATIVE_INFINITY;
+    const copy = ["-map", "0:V?", "-map", "0:a?", "-c", "copy", "-f", "framecrc", "pipe:1"];
+    await this.run(["-i", path, ...copy], {
+      signal,
+      timeoutMs: 10 * MINUTE,
+      read: async (stdout) => {
+        for await (const line of createInterface({ input: stdout })) {
+          // "#tb 0: 1/1000", then for each packet its track, two times, and more.
+          const [, track, a, b] = line.match(/^#tb (\d+): (\d+)\/(\d+)/) ?? [];
+          if (track) units.set(track, (1000 * Number(a)) / Number(b));
+          if (line.startsWith("#")) continue;
+          const [index = "", , shownAt] = line.split(",").map((part) => part.trim());
+          const ms = Number(shownAt) * (units.get(index) ?? Number.NaN);
+          if (!Number.isFinite(ms)) continue;
+          first = Math.min(first, ms);
+          last = Math.max(last, ms);
+        }
+      },
+    });
+    return Math.max(0, last - first);
   }
 
   /** Loudness of the whole file. `lufs` is -Infinity for silence. */

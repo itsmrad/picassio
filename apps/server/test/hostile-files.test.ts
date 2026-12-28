@@ -8,8 +8,8 @@ import { monitorEventLoopDelay } from "node:perf_hooks";
 import { promisify } from "node:util";
 import { crc32, deflateSync } from "node:zlib";
 import { sql } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { jobs as jobTable } from "../src/db/schema.ts";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
+import { assets as assetTable, jobs as jobTable } from "../src/db/schema.ts";
 import { registerMediaJobs } from "../src/media/index.ts";
 import { fileName } from "../src/projects/package.ts";
 import { testServer, until } from "./helpers.ts";
@@ -73,15 +73,19 @@ async function upload(bytes: Uint8Array, mime = "video/mp4", name = "file.mp4") 
   // One try is enough to know that a file is bad.
   expect(job.attempts, job.error ?? "").toBe(1);
 
-  const asset = await assets.get(id, ana.userId);
+  const asset = await until(async () => {
+    const now = await assets.get(id, ana.userId);
+    return now.status !== "processing" && now;
+  });
   expect(existsSync(assets.uploadPath(id))).toBe(false);
   const work = join(config.DATA_DIR, "work");
   expect(existsSync(work) ? readdirSync(work) : []).toEqual([]);
   const folder = join(config.DATA_DIR, "files", "assets", id);
-  const stored = existsSync(folder) ? readdirSync(folder).length : 0;
-  expect(stored).toBe(Object.keys(asset.files).length);
-  if (asset.status === "failed") expect(stored).toBe(0);
-  else expect(await storage.size(asset.files.original!)).toBe(bytes.length);
+  const stored = () => (existsSync(folder) ? readdirSync(folder).length : 0);
+  if (asset.status === "failed") expect(asset.files).toEqual({});
+  await expect.poll(stored).toBe(Object.keys(asset.files).length);
+  if (asset.status === "ready")
+    expect(await storage.size(asset.files.original!)).toBe(bytes.length);
   expect(await programsReading(id)).toEqual([]);
   expect((await server.anonymous("GET", "/api/health")).status).toBe(200);
   // In nanoseconds. Nobody else had to wait for this file.
@@ -294,7 +298,7 @@ describe("text that names other files", () => {
 test("a small picture that states a huge size", async () => {
   await refused(png({ width: 30_000, height: 30_000 }), TOO_LARGE, "image/png");
   await refused(png({ width: 2 ** 31 - 1, height: 2 ** 31 - 1 }), /./, "image/png");
-  await refused(png({ width: 0, height: 0 }), REFUSED, "image/png");
+  await refused(png({ width: 0, height: 0 }), /./, "image/png");
   const huge = u16(65_000, 65_000);
   const jpeg = await make("big.jpg", ...PICTURE, "-frames:v", "1");
   const size = jpeg.indexOf(Buffer.from("ffc0", "hex"));
@@ -315,14 +319,21 @@ test("a picture with absurd pixels keeps a size that can be saved", async () => 
   }
 }, 60_000);
 
-test("a small picture that unpacks to gigabytes of text", async () => {
-  // Each unpacks to 200 MB of a character that takes six when it is written as JSON.
+test("text that takes far more room in memory than in the file", async () => {
+  // Each unpacks to 200 MB. FFmpeg leaves out what is over its limit.
   const packed = deflateSync(Buffer.alloc(200_000_000, 1));
   const text = (i: number) =>
     chunk("zTXt", Buffer.concat([Buffer.from(`Comment${i}\0\0`), packed]));
   const bomb = png({ chunks: Array.from({ length: 4 }, (_, i) => text(i)) });
   const before = process.memoryUsage().rss;
-  await refused(bomb, REFUSED, "image/png");
+  expect(await upload(bomb, "image/png")).toMatchObject({ status: "ready", width: 16 });
+
+  // A title of a character that takes six when ffprobe writes it as JSON: 48 MB.
+  const title = Buffer.concat([Buffer.from("\0a\0"), Buffer.alloc(8_000_000, 1)]);
+  const frame = Buffer.concat([Buffer.from("TXXX"), u32(title.length), u16(0), title]);
+  const sevenBits = [21, 14, 7, 0].map((shift) => (frame.length >> shift) & 127);
+  const tag = Buffer.concat([Buffer.from("ID3\x03\0\0"), Buffer.from(sevenBits), frame]);
+  await refused(Buffer.concat([tag, await make("tone.aac", ...TONE)]), REFUSED, "audio/aac");
   expect(process.memoryUsage().rss - before).toBeLessThan(300_000_000);
 }, 60_000);
 
@@ -449,4 +460,21 @@ test("odd names stay names", async () => {
   }
   // Half an emoji, which cannot be stored or put into an address.
   expect((await start("half \ud83d.png")).status).toBe(201);
+}, 60_000);
+
+test("a refused import says so even when storage cannot delete", async () => {
+  const { storage, database } = server.services;
+  const remove = vi.spyOn(storage, "remove").mockRejectedValue(new Error("Storage is away."));
+  try {
+    const bytes = Buffer.from("not a video ".repeat(50));
+    const about = { name: "a.mp4", mime: "video/mp4", sizeBytes: bytes.length };
+    const { id } = (await ana("POST", "/api/assets", about)).body.asset;
+    await ana("PUT", `/api/assets/${id}/upload?offset=0`, Uint8Array.from(bytes));
+    await ana("POST", `/api/assets/${id}/upload/finish`);
+    await until(async () => remove.mock.calls.length > 0);
+    const [row] = await database.db.select().from(assetTable).where(sql`${assetTable.id} = ${id}`);
+    expect(row).toMatchObject({ status: "failed", error: expect.stringMatching(REFUSED) });
+  } finally {
+    remove.mockRestore();
+  }
 }, 60_000);

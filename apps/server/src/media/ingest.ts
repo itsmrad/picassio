@@ -191,19 +191,21 @@ export async function ingestStopped({ assets }: Services, job: Job) {
   // When this machine was the problem, the upload waits a while for another try. See `sweep`.
   const canRetry = !cancelled && !asset?.deletedAt && job.attempts >= job.maxAttempts;
   if (!canRetry) await rm(upload, { force: true });
-  // Files of a refused import would stay for ever, because nothing uses or names them.
-  if (asset?.status !== "ready") await assets.removeImported(assetId);
-  if (!asset) return;
-  if (asset.status !== "ready") {
+  if (asset?.status === "ready") {
+    if (asset.kind === "image" || asset.files.proxy) return;
+    // It works, so it stays usable without a preview, and says why it has none.
+    const error = cancelled ? "Making it was cancelled." : job.error;
+    await assets.update(assetId, { error });
+    return;
+  }
+  if (asset) {
     const error = cancelled
       ? "The import was cancelled. Upload the file again to use it."
       : job.error;
     await assets.update(assetId, { status: "failed", error, files: {} });
-  } else if (asset.kind !== "image" && !asset.files.proxy) {
-    // It works, so it stays usable without a preview, and says why it has none.
-    const error = cancelled ? "Making it was cancelled." : job.error;
-    await assets.update(assetId, { error });
   }
+  // Nothing uses or names them now. Last, because storage can be out of reach.
+  await assets.removeImported(assetId);
 }
 
 const clock = (ms: number) => {
@@ -245,7 +247,9 @@ async function inspect(ffmpeg: Ffmpeg, path: string, signal: AbortSignal): Promi
   const hours = info.kind === "video" ? MAX_HOURS.video : MAX_HOURS.audio;
   let lengthMs = info.durationMs;
   // A file can state three seconds and go on for days.
-  if (info.kind === "video") lengthMs = Math.max(lengthMs, await realLength(ffmpeg, path, signal));
+  if (info.kind !== "image") {
+    lengthMs = Math.max(lengthMs, await realLength(ffmpeg, path, signal));
+  }
   if (lengthMs > hours * 60 * MINUTE) {
     throw new PermanentError(`This is longer than ${hours} hours. Cut it into parts first.`);
   }
@@ -255,7 +259,7 @@ async function inspect(ffmpeg: Ffmpeg, path: string, signal: AbortSignal): Promi
 
 /** 0 for a damaged file, which may still have a beginning that plays. */
 const realLength = (ffmpeg: Ffmpeg, path: string, signal: AbortSignal) =>
-  ffmpeg.measureDuration(path, signal).catch((error) => {
+  ffmpeg.measureSpan(path, signal).catch((error) => {
     if (error instanceof FfmpegError && error.reason === "failed") return 0;
     throw error;
   });
