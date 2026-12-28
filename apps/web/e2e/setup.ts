@@ -57,7 +57,7 @@ export const test = base.extend<{ project: Project }>({
       },
     });
     // An answer that is still on its way when a test ends must not fail it.
-    await page.unrouteAll({ behavior: "ignoreErrors" });
+    if (!page.isClosed()) await page.unrouteAll({ behavior: "ignoreErrors" });
   },
 });
 export { expect } from "@playwright/test";
