@@ -22,6 +22,7 @@ import { type Call, serveTools } from "./tool-server.ts";
 import { type AgentTool, agentTools, type ToolResult, withRevision } from "./tools/index.ts";
 import { exportOf } from "./tools/making.ts";
 import { clipsPaidIn } from "./tools/many-clips.ts";
+import { matchByItself, needsMatching } from "./tools/matching.ts";
 
 const MAX_STEPS = 16;
 /** For programs, whose steps we do not see. A film of 13 shots takes about 35 with its repairs. */
@@ -106,6 +107,7 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
         answer.say(`I stopped after ${MAX_STEPS} steps. Say "go on" and I will continue.`);
       }
     }
+    await matchColours(session, answer, results, signal);
     const proposal = session.proposed.length
       ? {
           labels: session.proposedLabels,
@@ -140,6 +142,27 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
 
 const textOf = (message: ChatMessage) =>
   message.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join(" ");
+
+/** Gives a new film one look, because shots of different origin differ and nobody asks for this. */
+async function matchColours(
+  session: EditSession,
+  answer: Answer,
+  results: Results,
+  signal: AbortSignal,
+) {
+  session.nextStep();
+  if (!needsMatching(session)) return;
+  const id = randomUUID();
+  await answer.toolStarted(id, matchByItself.name, matchByItself.title);
+  try {
+    const result = await act(session, matchByItself, {}, results, id, signal);
+    await answer.toolEnded(id, "done", result);
+  } catch (error) {
+    signal.throwIfAborted();
+    // The film is made, and only its colours stay as they were.
+    await answer.toolEnded(id, "failed", { text: explain(error).message });
+  }
+}
 
 /** What tools did, by call. A stopped stream no longer tells. */
 type Results = Map<string, { tool: AgentTool; result: ToolResult }>;

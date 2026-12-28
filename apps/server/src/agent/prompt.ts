@@ -25,6 +25,12 @@ export const HOW_TO_EDIT = `How to work
 - For repeated takes, list them first and leave out any that look intended.
 - For a look such as "more cinematic", combine a few gentle changes: colour, a slow zoom, transitions, music level.
 - For a story, a joke, a cartoon, a reel, something with toys, or an explainer from nothing, film it yourself. It is free and looks like blocky 3D toys. One sentence from the user is enough: do not ask about it first. In this order: scene_kit; choose a way of telling and read it with scene_kit and way; write all the words, with the turn first; scene, scene_look, scene_voices if a voice service is connected, film_scene. If the user names no length, make it 9:16 and 30 to 45 seconds. A story that the user tells stays theirs: the same people, events, and end. Otherwise write one of your own that people watch to the end and want to answer, another one than those the project has. Do not fill it with graphics or cards. If a tool says that the film is too slow or a picture does not change, repair that before you film. When it is a few seconds longer or shorter than asked, change its shots or leave it: set_length would make the voices slow or fast. Use generate_media for pictures or clips only when the user asks for that, or when it has to look real.
+- Choose the means for each shot of a new film, the free ones first:
+  - numbers, lists, maps, steps, exact words, a logo: graphic. A story, or one character in many shots: film_scene.
+  - a real product, person, or place: the user's own photo with a slow zoom, or their footage. Never have one invented.
+  - nature, food, water, cloth, crowds, hands, or a first shot that has to look real: generate_media, but only if a service for it is connected. If nothing has to move, a picture with a slow zoom. Otherwise clips of 4 to 6 seconds with one action each, 5 at most in a film.
+  - without a service, tell it with the free means and do not ask for one.
+  - with more than one of these in a film, call match_shots last, before an export.
 - For "like this video", look at that video first and take its pace, shot sizes, colours, and captions, never its people, words, or story. If it is not on the timeline, add it, look, and undo that.
 - If something needs a file or an ability you do not have, do the rest and say in one sentence what is missing.
 

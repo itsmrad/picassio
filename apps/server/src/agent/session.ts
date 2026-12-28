@@ -56,6 +56,8 @@ export const mediaRun = (groupId: string) => `${groupId}-media`;
  */
 export class EditSession {
   doc!: ProjectDoc;
+  /** The project as this found it. */
+  found!: ProjectDoc;
   revision = 0;
   name = "";
   /** The owner's files that this project can use, newest first. */
@@ -85,6 +87,7 @@ export class EditSession {
   static async open(services: Services, options: SessionOptions) {
     const session = new EditSession(services, options);
     await session.reload();
+    session.found = session.doc;
     return session;
   }
 

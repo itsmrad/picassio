@@ -14,6 +14,7 @@ export interface PictureLook {
   grain: number;
 }
 type Grade = Omit<ColorAdjust, "blur">;
+export type Tones = Pick<Grade, "brightness" | "contrast" | "saturation" | "temperature">;
 
 /**
  * Part of the way to the style, and never far: snow is bright and a wall is orange because of what
@@ -93,4 +94,17 @@ export function graded(look: PictureLook, grade: Grade): PictureLook {
     vignette: clamp(look.vignette + grade.vignette * VIGNETTE),
     grain: clamp(look.grain + grade.grain * GRAIN),
   };
+}
+
+/** One colour as the renderer draws it with these settings. */
+export function regrade(rgb: ArrayLike<number>, tones: Tones): [number, number, number] {
+  const { brightness, contrast, saturation, temperature } = tones;
+  const byte = (x: number) => clamp(x, 0, 255);
+  const lit = (x: number) => byte((byte(x * (1 + brightness)) - 127.5) * (1 + contrast) + 127.5);
+  const [r, g, b] = [lit(rgb[0]!), lit(rgb[1]!), lit(rgb[2]!)];
+  const gray = 0.213 * r + 0.715 * g + 0.072 * b;
+  const vivid = (x: number) => byte(gray + (x - gray) * (1 + saturation));
+  const t = Math.abs(temperature);
+  const [red, blue] = temperature > 0 ? [1, 1 - 0.4 * t] : [1 - 0.4 * t, 1];
+  return [vivid(r) * red, vivid(g) * (1 - 0.1 * t), vivid(b) * blue];
 }
