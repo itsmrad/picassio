@@ -19,6 +19,8 @@ There are two ways to add a key:
 | [fal](https://fal.ai/dashboard/keys) | Pictures, video, music | `FAL_KEY` | The "API" preset, not "FULL" | Prepaid, by use | **Account has no credit**, so not checked live |
 | [ElevenLabs](https://elevenlabs.io/app/settings/api-keys) | Voices, sound effects, transcripts, music | `ELEVENLABS_API_KEY` | Speech, sound effects, transcripts, music | Free tier; **music needs a paid plan** | Checked live, except music |
 | [Sarvam](https://dashboard.sarvam.ai) | Indian-language voices and transcripts | `SARVAM_API_KEY` | Default | By use | Hindi and English checked live |
+| [OpenAI](https://platform.openai.com/api-keys) | Pictures without fal, and an editing agent | `OPENAI_API_KEY` | Images, responses, and the list of models | By use; about $0.01 a picture | Not checked live |
+| [Google Gemini](https://aistudio.google.com/apikey) | Pictures without fal, and an editing agent | `GEMINI_API_KEY` | Default, with billing on: the picture model has no free tier | By use; about $0.04 a picture | Not checked live |
 
 ## Free stock
 

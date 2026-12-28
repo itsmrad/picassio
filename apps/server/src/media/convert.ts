@@ -4,7 +4,7 @@ import { type Ffmpeg, FfmpegError } from "./ffmpeg.ts";
 /** Makes another file out of one that somebody uploaded, and says plainly when that fails. */
 export async function convert(ffmpeg: Ffmpeg, args: string[], signal: AbortSignal) {
   try {
-    await ffmpeg.run(args, { signal });
+    return (await ffmpeg.run(args, { signal })).stdout;
   } catch (cause) {
     if (!(cause instanceof FfmpegError)) throw cause;
     if (cause.reason === "failed") {
