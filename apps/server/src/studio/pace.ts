@@ -67,35 +67,34 @@ function filledCells(canvas: Canvas, ground: number[]): number {
 const hex = (color: string) => [1, 3, 5].map((i) => Number.parseInt(color.slice(i, i + 2), 16));
 
 /**
- * Items appear as the narrator names them, but nobody waits in front of an empty picture: the first one
- * comes at once, and the next ones come early while most of the picture is missing.
+ * Items appear as the narrator names them, but nobody waits in front of an empty picture: they come early
+ * while most of the picture is missing.
  */
 export function fillEarly(graphic: GraphicSpec, shot: Shot): GraphicSpec {
   // A single item, such as a figure that counts up, fills the frame until its word.
   if (!graphic.beats || graphic.beats.length < 2) return graphic;
   const beats = [...graphic.beats];
-  beats[0] = Math.min(beats[0]!, FIRST_ITEM_MS);
-  for (let next = 1; next < beats.length; next++) {
-    const early = beats[next - 1]! + HURRY_MS;
+  for (let next = 0; next < beats.length; next++) {
+    const early = next ? beats[next - 1]! + HURRY_MS : FIRST_ITEM_MS;
     if (beats[next]! <= early) continue;
-    const [there] = fullness({ ...graphic, beats }, shot, [beats[next]! - STEP_MS]);
-    if (there! >= EMPTY) break;
+    const before = Math.max(0, beats[next]! - STEP_MS);
+    if (fullness({ ...graphic, beats }, shot, [before])[0]! >= EMPTY) break;
     beats[next] = early;
   }
   return { ...graphic, beats };
 }
 
-/** The longest time that most of the picture is missing. */
+/**
+ * How long most of the picture is missing at the start. Things are only added to a graphic, so the
+ * moment when enough is there can be found with a few frames instead of all of them.
+ */
 export function longestEmptyMs(graphic: GraphicSpec, shot: Shot): number {
-  const times = Array.from(
-    { length: Math.floor(shot.durationMs / STEP_MS) },
-    (_, i) => i * STEP_MS,
-  );
-  let longest = 0;
-  let run = 0;
-  for (const there of fullness(graphic, shot, times.slice(0, -2))) {
-    run = there < EMPTY ? run + STEP_MS : 0;
-    longest = Math.max(longest, run);
+  let empty = 0;
+  let full = Math.max(1, Math.floor(shot.durationMs / STEP_MS) - 2);
+  while (empty < full) {
+    const middle = Math.floor((empty + full) / 2);
+    if (fullness(graphic, shot, [middle * STEP_MS])[0]! < EMPTY) empty = middle + 1;
+    else full = middle;
   }
-  return longest;
+  return empty * STEP_MS;
 }

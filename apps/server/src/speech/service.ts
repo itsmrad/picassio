@@ -60,14 +60,15 @@ export class Speech {
     });
   }
 
-  /** Says a text aloud. Returns once the voice is made, with the time of every word. */
+  /** Says a text aloud. Returns once the voice is made. For `id`, see `Generate.makeNow`. */
   async say(
     context: SpendContext,
     input: { text: string; voice?: string; model?: string; language?: string; name?: string },
+    id?: string,
   ): Promise<{ asset: Asset; words: TranscriptWord[] }> {
     const { text, language, ...rest } = input;
     const request = { kind: "voice" as const, prompt: text, params: { language }, ...rest };
-    const asset = await this.deps.generate.makeNow(context, request);
+    const asset = await this.deps.generate.makeNow(context, request, id);
     return { asset, words: asset.transcript?.words ?? [] };
   }
 
