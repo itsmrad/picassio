@@ -226,6 +226,33 @@ test("a route nobody gave a scope is closed to keys", async () => {
   await other.close();
 });
 
+test("another account reaches nothing of ours through any route, signed in or with a key", async () => {
+  const project = await makeProject("private");
+  const ids = {
+    project,
+    asset: await makeAsset(project),
+    job: await makeJob(project),
+    run: await makeRun(project),
+  };
+  const bob = await server.signUp("bob");
+  const { key } = (await bob("POST", "/api/api-keys", { name: "k", scopes: everything })).body;
+  // Lists without an id show only what is theirs. These need no id of ours to answer.
+  const own =
+    /\/(sounds|providers|usage|api-keys|connections|webhooks|styles|smart|imports|models|estimate|removed)|^(GET|POST) \/api\/projects$|^GET \/api\/(assets|runs|shares)$|\/import$|\/jobs$/;
+  for (const [name, { method, path }] of routes(ids)) {
+    for (const send of [bob, withKey(key)]) {
+      const { status, body } = await send(method, path, bodyFor(method, ids));
+      expect([name, JSON.stringify(body)]).toEqual([name, expect.not.stringContaining("private")]);
+      if (!own.test(name)) expect([name, [400, 403, 404].includes(status)]).toEqual([name, true]);
+    }
+  }
+  expect((await ana("GET", `/api/projects/${project}`)).body).toMatchObject({
+    ...{ revision: 0, name: "private" },
+  });
+  expect((await ana("GET", `/api/assets/${ids.asset}`)).body.name).toBe("a.mp4");
+  expect((await ana("GET", `/api/runs/${ids.run}`)).body.status).toBe("active");
+});
+
 test("a key for one project cannot reach another through any route", async () => {
   const mine = await makeProject("mine");
   const project = await makeProject("other");
