@@ -146,7 +146,7 @@ export const generateMedia = defineTool({
     const { generate } = session.services;
     const { ownerId, projectId, groupId } = session.options;
     if (input.model === "list") {
-      const models = generate.models(input.kind);
+      const models = generate.models(input.kind).filter((m) => !m.old);
       return { text: models.map((m) => `${m.id}: ${m.note} ${m.price}`).join("\n") };
     }
     const request = GenerateRequest.parse({
