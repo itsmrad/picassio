@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { Acting } from "./act.ts";
-import { viewAt } from "./camera.ts";
+import { posed, viewAt } from "./camera.ts";
 import { type Body, buildFigure } from "./figure.ts";
 import { buildLens } from "./lens.ts";
 import type { FaceBox } from "./light.ts";
@@ -87,7 +87,25 @@ export function openStage(
     scene.traverse((it) => {
       if (it instanceof THREE.Mesh && it.castShadow) it.layers.enable(SHADOWS);
     });
-    return { scene, set, bodies, lamps, drops, mood, acting: new Acting(shot) };
+    const acting = new Acting(shot);
+    clearWay(acting, set);
+    return { scene, set, bodies, lamps, drops, mood, acting };
+  }
+
+  /** Trees and the like that are ever in the way of the lens are not there, so that none comes or goes. */
+  function clearWay(acting: Acting, { loose }: StageSet) {
+    const near = new THREE.Vector3();
+    const { seconds } = acting.shot;
+    const steps = Math.ceil(seconds * 6);
+    const lines = Array.from({ length: steps + 1 }, (_, i) => {
+      const { eye, look } = viewAt(acting, (i / steps) * seconds, shape);
+      return new THREE.Line3(vector(eye), vector(look));
+    });
+    for (const { root, half } of loose)
+      root.visible = lines.every((line) => {
+        line.closestPointToPoint(near.copy(root.position).setY(line.end.y), true, near);
+        return Math.hypot(near.x - root.position.x, near.z - root.position.z) > half + 0.7;
+      });
   }
 
   let now: { shot: PlannedShot; built: ReturnType<typeof build> } | undefined;
@@ -109,24 +127,17 @@ export function openStage(
     camera.lookAt(look);
     camera.updateProjectionMatrix();
     for (const [id, body] of bodies) {
-      body.show(acting.pose(id, t, view.eye));
+      body.show(posed(acting, id, t, view.eye));
       if (view.gone.includes(id)) body.root.visible = false;
     }
     for (const [id, prop] of set.props) prop.show(acting.prop(id, t));
     drops?.show(t + shot.from / 24, eye, look);
 
-    // Walls, trees, and lamps between the lens and the people step aside.
+    // Walls between the lens and the people step aside.
     for (const { mesh, out, at } of set.walls) mesh.visible = eye.clone().sub(at).dot(out) < -0.05;
-    const line = new THREE.Line3(eye, look);
-    const near = new THREE.Vector3();
-    for (const { root, half } of set.loose) {
-      line.closestPointToPoint(near.copy(root.position).setY(look.y), true, near);
-      root.visible = Math.hypot(near.x - root.position.x, near.z - root.position.z) > half + 0.7;
-    }
-
     // So does a lamp that hangs nearer to the lens than the face. Its light stays.
     for (const { root, id } of set.hanging)
-      root.visible = id === shot.camera.on || root.position.distanceTo(eye) > view.focus * 0.9;
+      root.visible = id === view.on || root.position.distanceTo(eye) > view.focus * 0.9;
 
     scene.updateMatrixWorld();
     scene.matrixWorldAutoUpdate = false;
@@ -140,9 +151,7 @@ export function openStage(
     scene.background = background;
     lens(scene, camera, {
       focus: view.focus,
-      softness:
-        shot.camera.blur ??
-        (shot.camera.size === "wide" || shot.camera.size === "full" ? 0.35 : 0.9),
+      softness: shot.camera.blur ?? (["wide", "full", "place"].includes(view.size) ? 0.35 : 0.9),
       ...{ glow: mood.glow, corners: mood.corners, light: mood.brightness * shot.brightness },
     });
     return facesIn(acting, t, camera, view.gone, view.eye);
@@ -177,7 +186,7 @@ export function openStage(
         .addScaledVector(right, hand * reach * 0.62);
       light.keyAt.value.y = look.y + reach * 0.62;
       // A thing has the light of its room, and people one of their own at night. Neither is ever black.
-      const { on } = shot.camera;
+      const { on } = view;
       const isThing = light.night.value > 0 && typeof on === "string" && !shot.cast[on];
       if (isThing) light.night.value = 0.35;
       const front = (isThing ? 0.7 : 1) * (mood.key.power / FULL.key);
@@ -252,7 +261,7 @@ function facesIn(
 ): FaceBox[] {
   const across = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0);
   return Object.entries(acting.shot.cast).flatMap(([who, figure]) => {
-    const pose = acting.pose(who, t);
+    const pose = posed(acting, who, t, eye);
     const face = acting.face(who, t);
     const yaw = Math.atan2(eye[0] - face[0], eye[2] - face[2]) - pose.yaw - pose.head[0];
     if (pose.hidden || gone.includes(who) || Math.cos(yaw) < 0.4) return [];
