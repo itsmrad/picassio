@@ -821,7 +821,8 @@ function problemWithRoles(
     return "There can be one first frame, one last frame, and one picture to change.";
   }
   if (frames && kind !== "video") return "Only a video has a first and a last frame.";
-  if (count("base") && kind !== "image") return "Only a picture can be changed. Give a video a firstFrame.";
+  if (count("base") && kind !== "image")
+    return "Only a picture can be changed. Give a video a firstFrame.";
   if (kept > (references.roles ?? 0)) {
     return references.roles
       ? `${label} can keep up to ${references.roles} pictures the same.`
