@@ -32,7 +32,20 @@ function* objects(doc: ProjectDoc): Generator<[string, Fields]> {
   }
 }
 
-export function diffDocs(before: ProjectDoc, after: ProjectDoc): Effect[] {
+/** An edit keeps the clips it does not touch, so most tracks need no comparing clip by clip. */
+function withoutSame(doc: ProjectDoc, other: ProjectDoc): ProjectDoc {
+  const others = new Map(other.tracks.map((t) => [t.id, new Set(t.clips)]));
+  return {
+    ...doc,
+    tracks: doc.tracks.map((track) => {
+      const same = others.get(track.id);
+      return same ? { ...track, clips: track.clips.filter((clip) => !same.has(clip)) } : track;
+    }),
+  };
+}
+
+export function diffDocs(from: ProjectDoc, to: ProjectDoc): Effect[] {
+  const [before, after] = [withoutSame(from, to), withoutSame(to, from)];
   const old = new Map(objects(before));
   const effects: Effect[] = [];
   for (const [target, now] of objects(after)) {

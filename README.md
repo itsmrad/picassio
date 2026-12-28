@@ -28,9 +28,11 @@ This is off until you set `LOCAL_AGENTS=true`. Check first that your provider's 
 
 ## Guides
 
+- **[Your first video](docs/first-video.md)**: from sign-up to the downloaded file
 - [Getting started](docs/getting-started.md) · [Timeline](docs/timeline.md) ·
   [Captions and text](docs/captions-and-text.md) · [Media](docs/media.md) · [Sharing](docs/sharing.md)
-- [Keys and spending limits](docs/keys-and-limits.md)
+- [Keys and spending limits](docs/keys-and-limits.md) ·
+  [Connect your own program](docs/connect.md)
 - [Your own server](docs/self-hosting.md) · [Backup and restore](docs/backup-and-restore.md) ·
   [Updating](docs/updating.md) · [Troubleshooting](docs/troubleshooting.md)
 - For programmers: [first API call](docs/api.md) · [with fetch](docs/api-fetch.md) ·

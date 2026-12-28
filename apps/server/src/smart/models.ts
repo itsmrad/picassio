@@ -20,8 +20,34 @@ const FILES = {
     url: "https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_tiny.onnx",
     sha256: "427cc366d34e27ff7a03e2899b5e3671425c262ea2291f88bb942bc1cc70b0f7",
   },
+  /** Program that takes noise out of speech, with its model inside. MIT or Apache-2.0. */
+  denoiser: denoiser(),
 };
 export type ModelName = keyof typeof FILES;
+
+function denoiser() {
+  const builds: Record<string, [string, string]> = {
+    "linux-x64": [
+      "x86_64-unknown-linux-musl",
+      "70775e251eee44c0f2451a1e833326cf8bcbbe304d3e7cd12851e6fce72ef7da",
+    ],
+    "linux-arm64": [
+      "aarch64-unknown-linux-gnu",
+      "14e02a1c0028f3ca0bdf83b62b3336e56ba0556894ef295a95e8573f06557166",
+    ],
+    "darwin-arm64": [
+      "aarch64-apple-darwin",
+      "4601e7f4e4c03e59a4c5b5000216ef3add3e808799cfccd95e14e83ea4611081",
+    ],
+    "darwin-x64": [
+      "x86_64-apple-darwin",
+      "d3be84003acb7c23e738ad7f70a158ec779a8d233a82e7fa3e717d112eb5b50f",
+    ],
+  };
+  const [build, sha256] = builds[`${process.platform}-${process.arch}`] ?? ["unsupported", ""];
+  const release = "https://github.com/Rikorose/DeepFilterNet/releases/download/v0.5.6";
+  return { file: "deep-filter", url: `${release}/deep-filter-0.5.6-${build}`, sha256 };
+}
 
 const THREADS = 4;
 /** A download that receives nothing for this long is given up. */
@@ -56,6 +82,7 @@ export class Models {
 
   private async fetch(name: ModelName): Promise<string> {
     const { file, url, sha256 } = FILES[name];
+    if (!sha256) throw new Error("Clean voice does not work on this kind of computer.");
     const path = join(this.dir, file);
     if ((await stat(path).catch(() => null)) && (await hash(path)) === sha256) return path;
     const partial = `${path}.${randomUUID()}.partial`;

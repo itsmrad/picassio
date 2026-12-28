@@ -72,7 +72,12 @@ export async function createServices(
   const spending = new Spending(database, config);
   const ai = new Ai(database, config, spending);
   const access = new Access(database, events, projects);
-  const auth = createAuth(database.db, config, log);
+  const auth = createAuth(database.db, config, log, async (userId) => {
+    await access.revokeAll(userId);
+    await webhooks.pauseAll(userId);
+    // Its address may be a thief's, who would go on reading prompts.
+    await ai.keys.remove(userId, "custom");
+  });
   const generate = new Generate({
     ai,
     assets,
