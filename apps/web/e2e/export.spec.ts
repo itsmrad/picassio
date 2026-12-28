@@ -164,3 +164,70 @@ test("an export can be stopped and started again, and captions come as a file", 
   const picture = item.filter({ hasText: "PNG picture" });
   await expect(picture.getByRole("button", { name: "Download" })).toBeVisible({ timeout: 30_000 });
 });
+
+test("what a person needs to publish: text with its price first, chapters, and a cover", async ({
+  page,
+  project,
+}) => {
+  test.setTimeout(90_000);
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  const pasted = () => page.evaluate(() => navigator.clipboard.readText());
+  const { tracks } = await project.doc();
+  const lines = ["This is the door.", "Here is the sink.", "And the oven."];
+  const cue = (text: string, i: number) => ({
+    ...{ type: "caption" as const, id: newId("clip"), startMs: i * 15_000, durationMs: 15_000 },
+    words: text.split(" ").map((t, w) => ({ text: t, startMs: w * 300, endMs: w * 300 + 250 })),
+  });
+  await project.edit(
+    {
+      type: "captions.set",
+      trackId: tracks.find((t) => t.role === "captions")!.id,
+      clips: lines.map(cue),
+    },
+    {
+      type: "markers.set",
+      markers: [16_000, 31_000].map((atMs, i) => ({ id: newId("mrk"), atMs, name: `Part ${i}` })),
+    },
+  );
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Export" });
+  const kit = dialog.getByRole("region", { name: "To publish" });
+  await kit.getByRole("button", { name: "To publish" }).click();
+
+  // Markers and the picture need no model.
+  await kit.getByRole("button", { name: "Copy chapters" }).click();
+  expect(await pasted()).toBe("0:00 Start\n0:16 Part 0\n0:31 Part 1");
+  const title = kit.getByRole("textbox", { name: "Title on the cover" });
+  await expect(title).toHaveValue("Test");
+  const canvas = kit.getByRole("img", { name: "The cover at 0:00" });
+  const drawn = () => canvas.evaluate((c: HTMLCanvasElement) => c.toDataURL());
+  const empty = await drawn();
+  await title.fill("Our kitchen");
+  await expect.poll(drawn).not.toBe(empty);
+  await kit.getByRole("button", { name: "Copy cover picture" }).click();
+  await expect(kit.getByRole("region", { name: "Cover picture" }).getByRole("status")).toHaveText(
+    "Copied",
+  );
+  expect(await page.evaluate(async () => (await navigator.clipboard.read())[0]!.types)).toContain(
+    "image/png",
+  );
+  const save = kit.getByRole("button", { name: "Save picture" });
+  await save.click();
+  const picture = dialog.getByRole("listitem").filter({ hasText: "Cover picture" });
+  await expect(picture.getByRole("button", { name: "Download" })).toBeVisible({ timeout: 30_000 });
+  await expect(save).toBeFocused();
+
+  await expect(kit.getByText(/^Costs about \$0\.00\d\.$/)).toBeVisible();
+  await kit.getByRole("button", { name: "Write the text" }).click();
+  await kit.getByRole("button", { name: "Copy title 2" }).click({ timeout: 30_000 });
+  expect(await pasted()).toBe("What we changed");
+  await expect(
+    kit.getByText(/^The text is ready below\. Writing it again costs about \$0\.00\d\.$/),
+  ).toBeVisible();
+  await kit.getByRole("button", { name: "Copy tags" }).click();
+  expect(await pasted()).toBe("kitchen, counter tops, home");
+  await kit.getByRole("button", { name: "Copy chapters" }).click();
+  expect(await pasted()).toBe("0:00 The door\n0:15 The sink\n0:30 The oven");
+  await kit.getByText("From your markers").click();
+  await expect(kit.getByRole("textbox", { name: "chapters", exact: true })).toHaveValue(/Part 0/);
+});

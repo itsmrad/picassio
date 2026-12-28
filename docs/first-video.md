@@ -58,4 +58,9 @@ Choose **Export** at the top right. **For** fills in good settings for where the
 **Create a public link** makes a page where anyone with the link can watch. **Stop sharing** removes it.
 See [sharing](sharing.md).
 
+Open **To publish** in the same window for what you fill in where you post the video: title ideas, a
+description, tags, chapters, and a cover picture, each with a **Copy** button. Chapters from your markers
+and the picture are free. A model writes the rest from what is said, and its price is shown first.
+Picassio posts nothing by itself.
+
 Next: [let your own program edit for you](connect.md).

@@ -1,4 +1,4 @@
-import { findsNobody } from "../../server/test/provider.ts";
+import { findsNobody, streamed } from "../../server/test/provider.ts";
 import { answerForStudio } from "./script-studio.ts";
 
 type Block = string | { tool: string; input: unknown };
@@ -40,6 +40,16 @@ const SCRIPT: Array<{ when: RegExp; status?: number; pauseMs?: number; steps: Bl
     ],
   },
 ];
+const PUBLISH = {
+  titles: ["Our new kitchen", "What we changed", "Counter tops, one year on"],
+  description: "A walk through the kitchen.\n\nSee what we changed, and why.",
+  tags: ["kitchen", "counter tops", "home"],
+  chapters: [
+    { line: 0, title: "The door" },
+    { line: 1, title: "The sink" },
+    { line: 2, title: "The oven" },
+  ],
+};
 const OTHER = { steps: [["Tell me what to change, for example the length or the sound."]] };
 
 const textOf = (content: Message["content"]) =>
@@ -57,6 +67,9 @@ export function scriptModel() {
       messages: Message[];
       system?: Message["content"];
     };
+    if (textOf(system ?? "").startsWith("You write the text a person needs to publish")) {
+      return streamed(JSON.stringify(PUBLISH));
+    }
     const forStudio = await answerForStudio(textOf(system ?? ""), textOf(messages.at(-1)!.content));
     if (forStudio) return forStudio;
     // The request is the last thing in the last message a person wrote; tool results follow it.

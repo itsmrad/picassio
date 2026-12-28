@@ -1,4 +1,4 @@
-import { clipEnd, projectDurationMs } from "@picassio/core";
+import { clipEnd, projectDurationMs, UNTITLED } from "@picassio/core";
 import { eq } from "drizzle-orm";
 import { expect, test } from "vitest";
 import { generationRecords, usage } from "../src/db/schema.ts";
@@ -172,6 +172,17 @@ test("the reviewer's findings change the scenes it names, and nothing else", asy
   expect(made.revision).toBe(2);
 });
 
+test("a project without a name gets the title of its video, and a chosen name stays", async () => {
+  const nameOf = async (id: string) => (await ana("GET", `/api/projects/${id}`)).body.name;
+  const projectId = (await ana("POST", "/api/projects", { name: UNTITLED })).body.id;
+  const { runId } = await start({ projectId });
+  await reach(runId, "succeeded");
+  expect(await nameOf(projectId)).toBe("Why rivers bend");
+  const named = await start();
+  await reach(named.runId, "succeeded");
+  expect(await nameOf(named.projectId)).toBe("Rivers");
+});
+
 test("a scene lasts as long as its voice", async () => {
   const { projectId, runId } = await start({ voice: undefined });
   await reach(runId, "succeeded");
@@ -192,7 +203,7 @@ test("tells the likely price before anything is spent", async () => {
   const price = async (extra: object, who = ana) =>
     who("POST", "/api/runs/estimate", { projectId, brief: "Rivers", voice: "none", ...extra });
   const minute = (await price({ durationMs: 60_000 })).body;
-  expect(minute).toMatchObject({ mode: "single", minutes: 1, budgetUsd: 2 });
+  expect(minute).toMatchObject({ mode: "single", minutes: 3, budgetUsd: 2 });
   // The benchmarks paid this much: docs/benchmarks/results.md.
   const paid = [
     [60_000, "single", 0.136, 0.184],

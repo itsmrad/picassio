@@ -78,6 +78,7 @@ export const Lane = memo(function Lane(props: {
   const { track, assets, height, fps, pxPerMs, fromMs, toMs, selected } = props;
   const zooming = useView((s) => s.zooming);
   const focused = useView((s) => s.focused);
+  const phone = useView((s) => s.phone);
   const { shown, runs } = sortOut(track.clips, focused, fromMs, toMs, pxPerMs, selected);
   return (
     <>
@@ -113,6 +114,8 @@ export const Lane = memo(function Lane(props: {
         track.role !== "captions" &&
         !track.locked &&
         !zooming &&
+        // Nothing would show it to a finger, which would only meet it by accident.
+        !phone &&
         shown.map((clip, i) => {
           const before = shown[i - 1];
           const cut = before && clipEnd(before) === clip.startMs;
@@ -130,7 +133,7 @@ function Cut({ clip, left }: { clip: Clip; left: number }) {
   const editor = useEditorStore();
   const active = "transitionIn" in clip && clip.transitionIn !== null;
   return (
-    <Menu items={transitionMenu(editor, clip.id)}>
+    <Menu items={() => transitionMenu(editor, clip.id)}>
       <button
         type="button"
         data-cut

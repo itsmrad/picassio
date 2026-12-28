@@ -4,8 +4,8 @@ Show Picassio videos you like. It measures how they are edited and keeps that as
 
 ## Make a style
 
-1. Choose **Styles** at the top of the start page, then **Copy a style**. Or start from a ready-made one:
-   **Fast and loud**, **Calm explainer**, or **Story**.
+1. Choose **Styles** at the top of the start page, then **Copy a style**. Or open a ready-made one, such as
+   **Fast talking head** or **Paper explainer**. It is saved as yours when you first change or use it.
 2. Add up to 10 videos: **Upload videos**, drop them onto the page, or paste a YouTube or Instagram link.
    A linked video can be up to 30 minutes and an uploaded one up to an hour. Sometimes a site does not
    let a server fetch a video: then download it yourself and upload the file.
@@ -18,7 +18,8 @@ value, or lock it so that new videos do not change it.
 
 1. Open the style and choose **Use on a project**.
 2. Pick the project, and untick what should stay as it is.
-3. Choose **Edit the project**. You can close the window: the work goes on.
+3. Choose **Edit the project**. You can close the window: the work goes on, and a message says how it
+   ended, with **Undo** and **Open**. After a reload of the page, look in the project's **History** instead.
 
 ![Choosing the project and what to change, and the list of what became of each part](images/styles/apply.jpg)
 
@@ -42,6 +43,9 @@ transcript first. All of it is one edit, so one undo takes it back.
 [our tests](benchmarks/style.md) with nine videos, five came clearly closer and four hardly changed.
 Colours, transitions, and the music's level follow a style best. Its rhythm needs enough different shots:
 Picassio does not invent footage, and says when there is too little.
+
+A style without captions hides yours, and one without music mutes yours. The report says so, and how to bring
+them back. Slow zooms that an earlier style made go when the next style has none.
 
 For each part you read what happened. **Closer to the style** goes by the project's settings. **Changed** says
 what was done, such as "12 cuts added", without a promise that it is closer. **Left alone** was not touched,

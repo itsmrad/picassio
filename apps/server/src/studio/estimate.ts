@@ -23,6 +23,10 @@ const CHARACTERS_PER_WORD = 6;
 /** Of the scenes, when pictures from a model are allowed. */
 const PICTURES = 0.2;
 
+/** Seconds, from three films with a narrator by a team and one by a single model, which draws in turn. */
+const SCRIPT_S = { start: 25, word: 0.16 };
+const REST_S = { single: { start: 20, scene: 8 }, team: { start: 50, scene: 0.5 } };
+
 export async function estimateRun(
   request: StudioRequest,
   setup: Setup,
@@ -82,12 +86,14 @@ export async function estimateRun(
     addChecks(each.check, pictures);
   }
   const leastUsd = leastBudget(request, lead);
+  const rest = REST_S[setup.mode];
+  const seconds = SCRIPT_S.start + words * SCRIPT_S.word + rest.start + scenes * rest.scene;
   return {
     mode: setup.mode,
     reason: setup.reason,
     lowUsd: cents(usd * CHEAPER + media + checks.usual),
     highUsd: Math.max(leastUsd, cents(usd * DEARER + media + checks.most)),
-    minutes: Math.max(1, Math.ceil((15 + words * 0.17 + scenes) / 60)),
+    minutes: Math.ceil(seconds / 60),
     budgetUsd: request.budgetUsd,
     leastUsd,
     priceUnknown: [lead, artist, reviewer].some((model) => model?.priceUnknown),

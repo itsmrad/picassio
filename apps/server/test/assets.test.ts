@@ -45,6 +45,27 @@ test("uploads in parts, and continues after an interruption", async () => {
   expect((await put(0, "01234")).status).toBe(409);
 });
 
+test("an upload that breaks off before it is read does not stop the server", async () => {
+  const { id } = (await start()).body.asset;
+  let breakOff = () => {};
+  const body = new ReadableStream({
+    start(controller) {
+      breakOff = () => controller.error(new Error("aborted"));
+    },
+  });
+  // Refused without a look at the body. An error nobody handles fails the whole test run.
+  // Without a length, the size check would wait for the end of the body first.
+  const origin = "http://localhost:5173";
+  const headers = { cookie: ana.cookie, origin, "content-length": "2" };
+  const answer = await server.app.request(`/api/assets/${id}/upload?offset=8`, {
+    ...({ method: "PUT", headers, body, duplex: "half" } as RequestInit),
+  });
+  expect(answer.status).toBe(409);
+  breakOff();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect((await ana("GET", `/api/assets/${id}/upload`)).body.received).toBe(0);
+});
+
 test("a repeated first part does not destroy the parts after it", async () => {
   const { assets } = server.services;
   const { id } = (await start({ sizeBytes: 15 })).body.asset;
