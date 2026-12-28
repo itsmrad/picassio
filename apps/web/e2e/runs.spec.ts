@@ -244,9 +244,9 @@ test("a change that was not saved stays, and a video that did not load is not a 
   await expect(page.getByLabel("Title")).toHaveValue("Rivers move");
   // The browser asks before a reload, and staying keeps the change.
   const asked = page.waitForEvent("dialog");
-  const reload = page.reload().catch(() => {});
+  // Not `page.reload()`, which would wait for a page that never comes.
+  await page.evaluate(() => void setTimeout(() => location.reload()));
   await (await asked).dismiss();
-  await reload;
   await expect(page.getByLabel("Title")).toHaveValue("Rivers move");
   await button(page, "Try again").click();
   await expect(page.getByText("Not saved")).toHaveCount(0);
