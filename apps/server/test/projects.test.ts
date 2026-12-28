@@ -303,6 +303,15 @@ test("restores a saved version, and that can be undone", async () => {
   expect(clipIds(await after(id, ana("POST", `/api/projects/${id}/undo`, {})))).toEqual(["clp_b"]);
 });
 
+test("restoring a version that is the same as the project leaves nothing to undo", async () => {
+  const id = await newProject();
+  await after(id, commit(id, [text("clp_a", 0)]));
+  const version = (await ana("POST", `/api/projects/${id}/versions`, { name: "Same" })).body;
+  const { body } = await ana("POST", `/api/projects/${id}/versions/${version.id}/restore`, {});
+  expect(body).toMatchObject({ revision: 1, effects: [] });
+  expect((await ana("GET", `/api/projects/${id}/history`)).body).toHaveLength(1);
+});
+
 test("removes, restores, and duplicates projects", async () => {
   const id = await newProject();
   await commit(id, [text("clp_a", 0)]);

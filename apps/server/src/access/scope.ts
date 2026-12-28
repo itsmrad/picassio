@@ -81,9 +81,14 @@ function answering(c: Context) {
   return { scope: same.map((r) => scopeNeeded(r.handler)).find(Boolean) };
 }
 
-/** The scopes that a request starts work under. None when it only reads, stops, or removes. */
+/**
+ * The scopes that a request starts work under. None when it only reads, stops, or removes. A project
+ * with its files is read, but making the zip is work.
+ */
 export async function startsWork(c: Context<AppEnv>): Promise<Scope[]> {
-  if (["GET", "DELETE"].includes(c.req.method) || c.req.path.endsWith("/cancel")) return [];
+  const { method, path } = c.req;
+  if (method === "GET" && !path.endsWith("/package")) return [];
+  if (method === "DELETE" || path.endsWith("/cancel")) return [];
   const scope = answering(c)?.scope;
   return typeof scope === "function" ? scope(c) : [scope ?? []].flat();
 }

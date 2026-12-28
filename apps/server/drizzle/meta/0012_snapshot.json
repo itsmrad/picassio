@@ -1,5 +1,5 @@
 {
-  "id": "a89a7a22-694f-4f6b-8b2e-08cd19e3e920",
+  "id": "e1d2bf32-61c5-4f1c-86eb-ebfda726e926",
   "prevId": "5308acef-9d0c-4fe6-a65a-c5d4404f99dd",
   "version": "7",
   "dialect": "postgresql",
@@ -394,6 +394,12 @@
           "primaryKey": false,
           "notNull": true,
           "default": "'{}'::jsonb"
+        },
+        "sha256": {
+          "name": "sha256",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         },
         "transcript": {
           "name": "transcript",
@@ -2421,13 +2427,6 @@
         },
         "email_verified": {
           "name": "email_verified",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
-        "confirm_first": {
-          "name": "confirm_first",
           "type": "boolean",
           "primaryKey": false,
           "notNull": true,
