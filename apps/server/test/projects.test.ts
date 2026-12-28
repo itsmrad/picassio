@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import {
   applyEffects,
+  applyOps,
   type ClipOf,
   emptyProject,
   findClip,
@@ -376,13 +377,18 @@ test("an edit that could not be saved is not remembered", async () => {
   expect((await commit(id, [text("clp_c", 2000)])).status).toBe(200);
 });
 
-test("remembers projects up to a number of clips, and drops the one used longest ago", () => {
-  const recent = new Recent(3);
+test("remembers projects up to a total size, and drops the one used longest ago", () => {
+  const recent = new Recent(3500);
   const known = { revision: 1, updatedAt: new Date(), doc: emptyProject() };
+  const kept = () => ["a", "b", "c", "d", "long"].filter(recent.get);
   for (const id of ["a", "b", "c"]) recent.keep(id, known);
   recent.keep("a", known);
   recent.keep("d", known);
-  expect(["a", "b", "c", "d"].filter(recent.get)).toEqual(["a", "c", "d"]);
+  expect(kept()).toEqual(["a", "c", "d"]);
+  // One clip, but as much text as two whole projects.
+  const long = applyOps(emptyProject(), [text("clp_long", 0, "x".repeat(1900)) as Op]);
+  recent.keep("long", { ...known, doc: long });
+  expect(kept()).toEqual(["long"]);
 });
 
 test("the list shows the first picture of each project", async () => {
