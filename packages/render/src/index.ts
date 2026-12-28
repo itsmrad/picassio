@@ -1,4 +1,5 @@
 export { animated, ease } from "./animate.ts";
+export { type ClipBox, clipBox } from "./box.ts";
 export { captionStyleOf } from "./captions.ts";
 export { contrast, luminance, mixColors, textOn, withAlpha } from "./color.ts";
 export {
@@ -15,4 +16,4 @@ export {
 export { drawFrame, type FrameMedia, type Picture, picturesAt } from "./frame.ts";
 export type { Ctx } from "./layers.ts";
 export { breakLines, characters } from "./lines.ts";
-export { clipGain } from "./sound.ts";
+export { clipGain, EDGE_MS, runGain, type SoundRun, soundRuns } from "./sound.ts";

@@ -26,7 +26,7 @@ const known = new Map<string, ProjectDoc>();
 const open = async (id: string) => (await ana("GET", `/api/projects/${id}`)).body;
 /** The project after an edit. Use it for every edit in a test. What the answer says has changed must lead to the same document. */
 const after = async (id: string, answer: ReturnType<typeof ana>) => {
-  const before = known.get(id) ?? emptyProject();
+  const before = known.get(id) ?? emptyProject({ auto: true });
   const { status, body } = await answer;
   expect(status).toBe(200);
   expect(Object.keys(body)).not.toContain("doc");
@@ -86,6 +86,35 @@ test("edits, undoes, and redoes", async () => {
   const saved = (await ana("GET", `/api/projects/${id}`)).body;
   expect(clipIds(saved)).toEqual(["clp_a", "clp_c"]);
   expect(saved.durationMs).toBe(6000);
+});
+
+test("a project made without a size says that nobody chose its shape", async () => {
+  const canvasOf = async (canvas?: object) =>
+    (await ana("POST", "/api/projects", { name: "Trip", canvas })).body.doc.canvas;
+  expect((await canvasOf()).auto).toBe(true);
+  expect((await canvasOf({ fps: 60 })).auto).toBe(true);
+  expect((await canvasOf({ auto: false })).auto).toBe(false);
+  expect((await canvasOf({ width: 1080, height: 1920 })).auto).toBeUndefined();
+});
+
+test("a shape chosen in another window stays when a first video arrives late", async () => {
+  const id = await newProject();
+  const canvas = async () => (await ana("GET", `/api/projects/${id}`)).body.doc.canvas;
+  const fit = {
+    type: "project.update",
+    canvas: { width: 1080, height: 1920, auto: true },
+  } as const;
+  await commit(id, [fit]);
+  const fitted = await canvas();
+  expect(fitted).toMatchObject({ width: 1080, height: 1920, auto: true });
+  await ana("POST", `/api/projects/${id}/undo`, {});
+  expect(await canvas()).toMatchObject({ width: 1920, height: 1080, auto: true });
+  await ana("POST", `/api/projects/${id}/redo`, {});
+  expect(await canvas()).toEqual(fitted);
+
+  await commit(id, [{ type: "project.update", canvas: { width: 1080, height: 1080 } }]);
+  await commit(id, [fit, text("clp_a", 0)]);
+  expect(await canvas()).toMatchObject({ width: 1080, height: 1080, auto: false });
 });
 
 test("refuses an invalid edit and changes nothing", async () => {
@@ -274,6 +303,15 @@ test("restores a saved version, and that can be undone", async () => {
   expect(clipIds(await after(id, ana("POST", `/api/projects/${id}/undo`, {})))).toEqual(["clp_b"]);
 });
 
+test("restoring a version that is the same as the project leaves nothing to undo", async () => {
+  const id = await newProject();
+  await after(id, commit(id, [text("clp_a", 0)]));
+  const version = (await ana("POST", `/api/projects/${id}/versions`, { name: "Same" })).body;
+  const { body } = await ana("POST", `/api/projects/${id}/versions/${version.id}/restore`, {});
+  expect(body).toMatchObject({ revision: 1, effects: [] });
+  expect((await ana("GET", `/api/projects/${id}/history`)).body).toHaveLength(1);
+});
+
 test("removes, restores, and duplicates projects", async () => {
   const id = await newProject();
   await commit(id, [text("clp_a", 0)]);
@@ -286,6 +324,42 @@ test("removes, restores, and duplicates projects", async () => {
   ).toContain(id);
   await ana("POST", `/api/projects/${id}/restore`);
   expect((await ana("GET", `/api/projects/${id}`)).status).toBe(200);
+});
+
+test("the list shows the first picture of each project", async () => {
+  const id = await newProject();
+  const cover = async () =>
+    (await ana("GET", "/api/projects")).body.find((p: { id: string }) => p.id === id).coverAssetId;
+  const picture = (name: string, startMs: number) => [
+    {
+      type: "asset.add",
+      asset: {
+        id: name,
+        kind: "image",
+        name,
+        durationMs: null,
+        width: 10,
+        height: 10,
+        hasAudio: false,
+      },
+    },
+    {
+      type: "clip.add",
+      trackId: "trk_overlay",
+      clip: { id: `clp_${name}`, type: "image", assetId: name, startMs, durationMs: 1000 },
+    },
+  ];
+  await commit(id, [text("clp_title", 0)]);
+  expect(await cover()).toBeNull();
+  await commit(id, picture("ast_late", 5000));
+  await commit(id, picture("ast_early", 2000));
+  expect(await cover()).toBe("ast_early");
+  await commit(id, [{ type: "clip.remove", clipIds: ["clp_ast_early"] }]);
+  expect(await cover()).toBe("ast_late");
+});
+
+test("says what the server offers before signing in", async () => {
+  expect((await server.anonymous("GET", "/api/setup")).body).toEqual({ google: false });
 });
 
 test("a project saved before a setting existed opens with its default, and can change it", async () => {
@@ -337,4 +411,17 @@ test("answers are compressed for whoever asks, except events and media", async (
   await assets.update(asset.id, { status: "ready", files: { original: "a.mp4" } });
   const file = await get(`/api/assets/${asset.id}/files/original`);
   expect([file.status, file.headers.get("content-encoding")]).toEqual([200, null]);
+});
+
+test("a page that saw no event yet still gets the first one after a reconnect", async () => {
+  const eva = await server.signUp("eva");
+  const { id } = (await eva("POST", "/api/projects", { name: "Lost" })).body;
+  await eva("PATCH", `/api/projects/${id}`, { name: "Found" });
+  const stream = await server.app.request(`/api/events?projectId=${id}`, {
+    headers: { cookie: eva.cookie, "last-event-id": "0" },
+  });
+  const reader = stream.body!.getReader();
+  const { value } = await reader.read();
+  await reader.cancel();
+  expect(new TextDecoder().decode(value)).toContain("event: project.renamed");
 });

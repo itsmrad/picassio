@@ -16,37 +16,44 @@ export function sharePages(db: Db, storage: Storage) {
       .where(and(eq(shares.id, id), isNull(assets.deletedAt)));
     return row;
   };
+  // Its own answer, because inside the API `c.notFound()` gives the API's.
+  const missing = (c: Context) => c.html(page("Video not found", gone), 404);
   const file = async (c: Context, name: "original" | "thumb") => {
     const row = await find(c.req.param("id")!);
     const key = row?.asset.files[name];
-    if (!row || !key) return c.notFound();
+    if (!row || !key) return missing(c);
     const url = await storage.signedUrl(key);
     // Seeking keeps using this address, so it lasts as long as a long film.
     if (url) return c.redirect(url);
     const size = await storage.size(key);
-    if (size === null) return c.notFound();
+    if (size === null) return missing(c);
     const type = name === "thumb" ? "image/jpeg" : row.asset.mime;
     return sendFile(c, storage, key, size, { "content-type": type });
   };
 
   return new Hono()
-    .notFound((c) => c.html(page("Video not found", missing), 404))
+    .notFound(missing)
     .get("/:id/video", (c) => file(c, "original"))
     .get("/:id/poster", (c) => file(c, "thumb"))
     .get("/:id", async (c) => {
       const row = await find(c.req.param("id"));
-      if (!row) return c.notFound();
-      const { width, height, files } = row.asset;
+      if (!row) return missing(c);
+      const { width, height, files, mime } = row.asset;
+      const shape = `--shape:${width ?? 16}/${height ?? 9}`;
       const here = new URL(c.req.url).href.replace(/[?#].*$|\/$/g, "");
       c.header("cache-control", "no-store");
       c.header("x-robots-tag", "noindex");
       return c.html(
         page(
           row.title,
-          html`<main>
-            <video controls playsinline preload="metadata" src="${here}/video"
-              ${files.thumb ? html`poster="${here}/poster"` : ""}
-              style="aspect-ratio:${width ?? 16}/${height ?? 9}"></video>
+          html`<main style="${shape}">
+            ${
+              // A GIF is a picture to a browser, and does not play as a video.
+              mime === "image/gif"
+                ? html`<img src="${here}/video" alt="" />`
+                : html`<video controls playsinline preload="metadata" src="${here}/video"
+                    ${files.thumb ? html`poster="${here}/poster"` : ""}></video>`
+            }
             <h1>${row.title}</h1>
             <p>Made with Picassio</p>
           </main>`,
@@ -58,7 +65,7 @@ export function sharePages(db: Db, storage: Storage) {
     });
 }
 
-const missing = html`<main>
+const gone = html`<main class="gone">
   <h1>This video is not available</h1>
   <p>The link may be wrong, or its owner stopped sharing it.</p>
 </main>`;
@@ -74,8 +81,10 @@ const page = (title: string, body: unknown, meta: unknown = "") => html`<!doctyp
       <style>
         body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #0f0f0f;
           color: #ededed; font: 15px/1.5 system-ui, sans-serif; }
-        main { width: min(92vw, 1100px); padding: 24px 0; }
-        video { display: block; max-width: 100%; max-height: 78vh; margin: auto; background: #000; }
+        /* As large as the window allows, and the words start where the picture does. */
+        main { width: max(260px, min(92vw, 1600px, 78vh * (var(--shape)))); padding: 24px 0; }
+        .gone { width: auto; padding: 24px; text-align: center; }
+        video, img { display: block; width: 100%; aspect-ratio: var(--shape); background: #000; }
         h1 { margin: 20px 0 2px; font-size: 19px; font-weight: 600; overflow-wrap: anywhere; }
         p { margin: 0; color: #9a9a9a; font-size: 13px; }
       </style>

@@ -2,11 +2,12 @@ import { existsSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
-import { serveStatic } from "@hono/node-server/serve-static";
 import { createApp } from "./app.ts";
 import { loadConfig } from "./env.ts";
 import { registerMediaJobs } from "./media/index.ts";
 import { createServices } from "./services.ts";
+import { registerSmartJobs } from "./smart/index.ts";
+import { webApp } from "./web-app.ts";
 
 const config = loadConfig();
 const services = await createServices(config);
@@ -14,6 +15,8 @@ const { log, jobs, runs, events, assets, webhooks, database } = services;
 
 if (config.ROLE !== "web") {
   registerMediaJobs(services);
+  services.styles.registerJobs();
+  registerSmartJobs(services);
   await jobs.start(config.WORKER_CONCURRENCY);
   runs.start();
   await webhooks.start();
@@ -24,16 +27,17 @@ let server: ReturnType<typeof serve> | undefined;
 if (config.ROLE !== "worker") {
   const app = createApp(services);
   const web = fileURLToPath(new URL("../../web/dist", import.meta.url));
-  if (existsSync(web)) {
-    app.use("/*", serveStatic({ root: web }));
-    const page = serveStatic({ root: web, path: "index.html" });
-    app.get("/*", (c, next) => (c.req.path.startsWith("/api/") ? next() : page(c, next)));
-  }
+  if (existsSync(web)) app.route("/", webApp(web));
   server = serve({ fetch: app.fetch, port: config.PORT }, (info) =>
     log.info({ port: info.port }, "listening"),
   );
   setInterval(() => {
-    for (const clean of [events.prune(), assets.removeAbandoned(), assets.purge()]) {
+    for (const clean of [
+      events.prune(),
+      assets.removeAbandoned(),
+      assets.purge(),
+      webhooks.removeOld(),
+    ]) {
       clean.catch((err) => log.warn({ err }, "cleaning up failed"));
     }
   }, 3600_000).unref();

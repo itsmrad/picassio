@@ -10,6 +10,9 @@
       const light = theme === "system" ? matchMedia("(prefers-color-scheme: light)").matches : theme === "light";
       document.documentElement.dataset.theme = light ? "light" : "dark";
     </script>
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <!-- Asked at once, not when the app has loaded. Must match how lib/api.ts asks. -->
+    <link rel="preload" as="fetch" href="/api/auth/get-session" crossorigin="use-credentials" />
     <title>Picassio</title>
   </head>
   <body>

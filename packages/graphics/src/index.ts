@@ -38,7 +38,7 @@ export { beatsFromCues, type SpokenWord } from "./cues.ts";
 export { ICON_NAMES } from "./icons.ts";
 export type { Picture, Speech, TextRecord } from "./stage.ts";
 export type { GraphicTemplate } from "./template.ts";
-export { type Ground, resolveTheme, THEMES, Theme, type ThemeRef } from "./theme.ts";
+export { type Ground, paletteFor, resolveTheme, THEMES, Theme, type ThemeRef } from "./theme.ts";
 
 export const TEMPLATES: Record<string, GraphicTemplate> = Object.fromEntries(
   [
@@ -309,6 +309,7 @@ export function lintGraphic(
     problems.push(
       `durationMs: ${template.id} needs at least ${template.minMs} ms, this has ${durationMs}`,
     );
+  problems.push(...(template.thin?.(spec.content) ?? []));
   const items = template.items?.(spec.content).length ?? 0;
   const { beats } = spec;
   if (beats?.length && items && beats.length !== items)
