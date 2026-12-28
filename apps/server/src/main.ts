@@ -11,7 +11,7 @@ import { webApp } from "./web-app.ts";
 
 const config = loadConfig();
 const services = await createServices(config);
-const { log, jobs, runs, events, accounts, assets, webhooks, database } = services;
+const { log, jobs, runs, events, accounts, assets, projects, webhooks, database } = services;
 
 if (config.ROLE !== "web") {
   registerMediaJobs(services);
@@ -42,8 +42,12 @@ if (config.ROLE !== "worker") {
       events.prune(),
       assets.removeAbandoned(),
       assets.removeUnusedCopies(),
-      // In this order, or files of a project that is gone would go to its owner.
-      assets.rehome().then(() => assets.purge()),
+      // In this order, or files of a project that is gone would go to its owner. Projects go last:
+      // the other two still write to them.
+      assets
+        .rehome()
+        .then(() => assets.purge())
+        .finally(() => projects.purge()),
       webhooks.removeOld(),
     ]) {
       clean.catch((err) => log.warn({ err }, "cleaning up failed"));

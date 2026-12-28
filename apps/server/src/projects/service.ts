@@ -26,12 +26,14 @@ import {
   lte,
   max,
   ne,
+  notExists,
   or,
   sql,
 } from "drizzle-orm";
 import { prettifyError } from "zod";
 import { currentKeyId } from "../access/current.ts";
 import {
+  keepForOwner,
   may,
   type Right,
   type Role,
@@ -44,6 +46,7 @@ import type { Database, Db, Tx } from "../db/client.ts";
 import { PAGE } from "../db/page.ts";
 import {
   assets,
+  jobs,
   projectMembers,
   projects,
   type RevisionAuthor,
@@ -98,6 +101,8 @@ type Written = CommitResult & Pick<Known, "updatedAt">;
 
 /** Automatic checkpoints kept per project. Named versions are never removed. */
 const MAX_AUTO_VERSIONS = 50;
+/** Projects taken out of the bin for good at a time. */
+const PURGED_AT_ONCE = 50;
 /** Most edits that one undo passes over because later ones are in the way. */
 const MAX_SKIPPED = 100;
 /** An edit by hand that takes out so many parts is saved with a version from before it. */
@@ -366,6 +371,56 @@ export class Projects {
       .from(projectMembers)
       .where(eq(projectMembers.projectId, projectId));
     for (const { userId } of members) await this.events.accessChanged(userId, projectId);
+  }
+
+  /**
+   * Deletes projects for good that nobody can restore any more, with their history and chats. Files
+   * stay in the library of whoever added them. One project at a time, and one that fails does not count, so that it holds
+   * up no other.
+   * shortcut: 50 each hour, until people delete more than that.
+   */
+  async purge() {
+    // An hour longer than people can restore a project, so that the two never meet.
+    const since = new Date(keptSince().getTime() - 3600_000);
+    // What an export saved for itself is found only through its job.
+    const busy = this.db
+      .select()
+      .from(jobs)
+      .where(
+        and(
+          eq(jobs.projectId, projects.id),
+          or(
+            inArray(jobs.status, ["queued", "running"]),
+            sql`jsonb_exists(${jobs.payload}, 'snapshot')`,
+          ),
+        ),
+      );
+    const over = and(lt(projects.deletedAt, since), notExists(busy));
+    const old = await this.db
+      .select({ id: projects.id })
+      .from(projects)
+      .where(over)
+      .orderBy(projects.deletedAt);
+    const problems: unknown[] = [];
+    let count = 0;
+    for (const { id } of old) {
+      if (count === PURGED_AT_ONCE) break;
+      try {
+        count += await this.db.transaction(async (tx) => {
+          await keepForOwner(tx, id);
+          // Checked again, in case it was restored just now.
+          const gone = await tx
+            .delete(projects)
+            .where(and(eq(projects.id, id), over))
+            .returning({ id: projects.id });
+          return gone.length;
+        });
+      } catch (error) {
+        problems.push(error);
+      }
+    }
+    if (problems.length) throw new AggregateError(problems, "Some projects could not go yet.");
+    return count;
   }
 
   /** Locks the project, so that revisions are written one at a time, and saves a new one. */

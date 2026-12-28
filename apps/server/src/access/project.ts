@@ -183,15 +183,16 @@ export async function keepOwnUploads(tx: Tx, projectId: string, userId: string) 
 
 /**
  * Before a project is gone for good: files of others in it still work in its owner's other projects,
- * such as a duplicate.
+ * such as a duplicate. A union and not an "or", so that the indexes find the files.
  */
 export async function keepForOwner(tx: Tx, projectId: string) {
   await tx.execute(sql`
     insert into ${projectAssets} (project_id, asset_id)
     select other.id, a.id from projects p
     join projects other on other.owner_id = p.owner_id and other.id <> p.id
-    join assets a on a.owner_id <> p.owner_id and (a.project_id = p.id
-      or exists (select 1 from project_assets g where g.project_id = p.id and g.asset_id = a.id))
+    join assets a on a.owner_id <> p.owner_id and a.id in (
+      select id from assets where project_id = ${projectId}
+      union select asset_id from project_assets where project_id = ${projectId})
     where p.id = ${projectId} and a.id in ${filesEverIn(sql`other.id`)}
     on conflict do nothing`);
 }

@@ -124,7 +124,10 @@ export const projects = pgTable(
     createdAt,
     updatedAt,
   },
-  (t) => [index("projects_owner").on(t.ownerId, t.updatedAt)],
+  (t) => [
+    index("projects_owner").on(t.ownerId, t.updatedAt),
+    index("projects_removed").on(t.deletedAt).where(sql`${t.deletedAt} is not null`),
+  ],
 );
 
 export type RevisionAuthor = "user" | "agent" | "system";
@@ -288,6 +291,7 @@ export const assets = pgTable(
   (t) => [
     index("assets_owner").on(t.ownerId, t.createdAt),
     index("assets_project").on(t.projectId, t.createdAt),
+    index("assets_unfinished").on(t.createdAt).where(sql`${t.status} = 'uploading'`),
   ],
 );
 
@@ -657,6 +661,10 @@ export const jobs = pgTable(
   (t) => [
     index("jobs_ready").on(t.priority, t.runAt).where(sql`${t.status} in ('queued', 'running')`),
     index("jobs_project").on(t.projectId, t.createdAt),
+    index("jobs_sent").on(t.finishedAt).where(sql`${t.type} = 'webhook.send'`),
+    index("jobs_snapshots")
+      .on(t.finishedAt)
+      .where(sql`${t.type} = 'export' and jsonb_exists(${t.payload}, 'snapshot')`),
     uniqueIndex("jobs_idempotency").on(t.ownerId, t.idempotencyKey),
   ],
 );
@@ -774,11 +782,12 @@ export const usage = pgTable(
   },
   (t) => [
     index("usage_owner").on(t.ownerId, t.createdAt),
-    index("usage_run").on(t.runId),
+    // With the cost, so that adding it up does not read the table.
+    index("usage_run").on(t.runId, t.costUsd),
     index("usage_project").on(t.projectId).where(sql`${t.projectId} is not null`),
     index("usage_open").on(t.jobId).where(sql`${t.status} in ('reserved', 'sent')`),
     index("usage_key").on(t.keyId, t.createdAt),
-    index("usage_platform").on(t.provider).where(sql`${t.paidBy} = 'platform'`),
+    index("usage_platform").on(t.provider, t.costUsd).where(sql`${t.paidBy} = 'platform'`),
   ],
 );
 
@@ -829,5 +838,9 @@ export const events = pgTable(
     data: jsonb("data").$type<Record<string, unknown>>().notNull(),
     createdAt,
   },
-  (t) => [index("events_owner").on(t.ownerId, t.id), index("events_project").on(t.projectId, t.id)],
+  (t) => [
+    index("events_owner").on(t.ownerId, t.id),
+    index("events_project").on(t.projectId, t.id),
+    index("events_created").on(t.createdAt),
+  ],
 );

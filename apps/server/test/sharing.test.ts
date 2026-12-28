@@ -2,6 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join as joinPath } from "node:path";
 import { AssetRef, newId, Op, SOUNDS } from "@picassio/core";
 import { and, eq, inArray, sql } from "drizzle-orm";
+import type { PgColumn, PgTable } from "drizzle-orm/pg-core";
 import { afterAll, beforeAll, beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { PER_MINUTE } from "../src/access/limits.ts";
 import { requireRight } from "../src/access/project.ts";
@@ -9,8 +10,10 @@ import { Assets } from "../src/assets/service.ts";
 import {
   assets as assetTable,
   chatMessages,
+  comments,
   events as eventRows,
   jobs as jobTable,
+  projectAssets,
   projectInvites,
   projectMembers,
   projects as projectTable,
@@ -1122,6 +1125,62 @@ test("a copy of a project keeps the files of others when the first one is gone f
     { id: uploaded.id, ownerId: ed.userId, projectId: null },
   ]);
   expect((await ana("GET", `/api/projects/${copy}`)).body.doc.assets).toHaveProperty(uploaded.id);
+});
+
+test("emptying the bin takes a shared project, and nothing of its people that is used elsewhere", async () => {
+  const { assets, projects, database } = server.services;
+  const { db } = database;
+  const id = await sharedProject();
+  await invite(id, "later@example.com");
+  // From Ed's own library, uploaded by Ed, and uploaded by Ana.
+  const lent = await makeAsset(ed, null);
+  const his = await makeAsset(ed, id);
+  const hers = await makeAsset(ana, id);
+  for (const [person, asset] of [[ed, lent] as const, [ed, his] as const, [ana, hers] as const])
+    expect((await place(person, id, asset)).status).toBe(200);
+  const unused = await makeAsset(ed, null);
+  await place(ed, id, unused);
+  await ed("POST", `/api/projects/${id}/undo`, {});
+  const copy = (await ana("POST", `/api/projects/${id}/duplicate`)).body.id;
+  const own = (await ed("POST", "/api/projects", { name: "Own" })).body.id;
+  expect((await place(ed, own, lent)).status).toBe(200);
+  for (const [person, project] of [[ed, id] as const, [ana, copy] as const]) {
+    const said = { atMs: 0, text: "Here" };
+    expect((await person("POST", `/api/projects/${project}/comments`, said)).status).toBe(201);
+  }
+  const video = await makeAsset(ana, id, { source: "export" });
+  const link = await ana("POST", "/api/shares", { assetId: video.id, title: "Trip" });
+  expect(link.status).toBe(201);
+
+  await ed("DELETE", `/api/assets/${lent.id}`);
+  await ana("DELETE", `/api/projects/${id}`);
+  const longAgo = new Date(Date.now() - 8 * 24 * 3600_000);
+  await db.update(projectTable).set({ deletedAt: longAgo }).where(eq(projectTable.id, id));
+  await db.update(assetTable).set({ deletedAt: longAgo }).where(eq(assetTable.id, lent.id));
+  await projects.purge();
+  await assets.purge();
+
+  const left = (rows: PgTable & { projectId: PgColumn }) => db.$count(rows, eq(rows.projectId, id));
+  expect(await db.$count(projectTable, eq(projectTable.id, id))).toBe(0);
+  const inIt = [projectMembers, projectInvites, projectAssets, comments].map(left);
+  expect(await Promise.all(inIt)).toEqual([0, 0, 0, 0]);
+  const read = async (person: Person) =>
+    (
+      await assets.getMany(
+        [lent, his, hers, unused, video].map((a) => a.id),
+        person.userId,
+      )
+    )
+      .map((asset) => asset.id)
+      .sort();
+  expect(await read(ana)).toEqual([lent, his, hers, video].map((a) => a.id).sort());
+  expect(await read(ed)).toEqual([lent, his, unused].map((a) => a.id).sort());
+  expect((await assets.forCleanUp(his.id))!).toMatchObject({ ownerId: ed.userId, projectId: null });
+  const { doc } = (await ana("GET", `/api/projects/${copy}`)).body;
+  expect(Object.keys(doc.assets)).toEqual(expect.arrayContaining([lent.id, his.id, hers.id]));
+  expect((await ana("GET", `/api/projects/${copy}/comments`)).body).toHaveLength(1);
+  expect((await ed("GET", `/api/projects/${own}`)).status).toBe(200);
+  expect((await server.app.request(new URL(link.body.url).pathname)).status).toBe(200);
 });
 
 test("the clean-up gives files back that their person could not reach", async () => {
