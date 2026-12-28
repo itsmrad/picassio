@@ -289,6 +289,22 @@ test("a change that was not saved stays, and a video that did not load is not a 
   expect((await stored()).title).toBe("Written in another window");
   await expect(button(page, "Make the video")).toBeEnabled();
 
+  // Nor with the second press of a double click, which began before the newer script came.
+  await elsewhere({ title: "Written there again" });
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  await page.route("**/plan", (route) => held.then(() => route.continue()), { times: 1 });
+  await scene(page, 1).getByLabel("Headline").fill("Written here again");
+  await button(page, "Make the video").click();
+  await page.mouse.down();
+  answer();
+  await expect(page.getByLabel("Title")).toHaveValue("Written there again");
+  await expect(button(page, "Make the video")).toBeEnabled();
+  await page.mouse.up();
+  await expect(page.getByText(/This is the newest one: read it/)).toBeVisible();
+
   // The scene is gone there, so the change to it has no place.
   await elsewhere({ scenes: (await stored()).scenes.slice(0, 3) });
   await scene(page, 4).getByLabel("Headline").fill("Too late");
