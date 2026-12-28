@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { backdrop, plate } from "../art.ts";
 import { alpha, mix } from "../color.ts";
-import { decimalsIn, writer } from "../data.ts";
+import { decimalsIn, sourceWords, writer } from "../data.ts";
 import { clamp01, EASE, lerp } from "../ease.ts";
 import { circle, fillBox, line } from "../shapes.ts";
 import { type Box, type Stage, split } from "../stage.ts";
@@ -122,7 +122,7 @@ export const number = template({
     if (c.source)
       text(
         s,
-        `Source: ${c.source}`,
+        sourceWords(c.source, c.label),
         {
           ...words,
           y: (dots ? safe.y + safe.h : words.y + words.h) + 8 * u,
