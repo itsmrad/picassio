@@ -35,8 +35,23 @@ const OPENS = /[\p{Ps}\p{Pi}\p{Sc}#＃@＠]$/u;
 const graphemes = new Intl.Segmenter("en", { granularity: "grapheme" });
 const wordBreaks = new Intl.Segmenter("en", { granularity: "word" });
 
-/** Characters as people count them: an emoji or a letter with its vowel sign is one. */
-export const characters = (text: string) => Array.from(graphemes.segment(text), (s) => s.segment);
+/**
+ * Ends with the sign that joins a letter to the next: क् and ष are drawn as one, क्ष. Older browsers
+ * count them as two. In Tamil the sign is a dot, and joins nothing.
+ */
+const JOINS_NEXT = /[\u094d\u09cd\u0a4d\u0acd\u0b4d\u0c4d\u0ccd\u0d4d]\u200d?$/u;
+
+/** Characters as people count them: an emoji, or a group of letters drawn as one, is one. */
+export function characters(text: string): string[] {
+  const found: string[] = [];
+  for (const { segment } of graphemes.segment(text)) {
+    const before = found.at(-1);
+    if (before && JOINS_NEXT.test(before) && /^\p{L}/u.test(segment))
+      found[found.length - 1] += segment;
+    else found.push(segment);
+  }
+  return found;
+}
 
 /**
  * Breaks text into lines no wider than `maxWidth`, evened out so no word is left alone. `measure`

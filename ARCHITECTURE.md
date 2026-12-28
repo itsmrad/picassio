@@ -63,6 +63,9 @@ picture at the playhead as a PNG.
 
 Fonts are files in `packages/render/fonts`, each with its licence. The browser fetches only those that
 `fontsUsed(doc)` names; the server and the Docker image have them all, so neither needs a network.
+Hindi letters look like the design they stand beside, serif, narrow, or by hand: `HINDI` in `src/fonts.ts`
+says which font goes with which, and `scripts/hindi-fonts.py` makes their files. A one-weight font says in
+`LOOKS` how bold it looks, so that what another font fills in is as bold.
 Simplified Chinese (2.4 MB), Traditional Chinese (3.9 MB), Japanese (2.1 MB), and Korean (1.3 MB)
 have one file each, made by `scripts/east-fonts.py`. `src/east.ts` picks the one that fits the clip,
 or the project when the clip could be either, because the same letter looks different in each region.
