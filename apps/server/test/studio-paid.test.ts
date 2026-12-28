@@ -188,31 +188,49 @@ test("doing one voice again before the video is put together pays for that one",
 /** The request is on its way for good: the server that waited for the answer is gone. */
 const never = () => new Promise<Response>(() => {});
 
-test("a voice whose server died is given up in the end, and ordered again only when asked", async () => {
-  provider.voice = never;
+// Ten minutes ago, or refused at a moment that was not written down.
+const LONG_AGO = [{ at: new Date(Date.now() - 600_000).toISOString() }, {}];
+test.each(LONG_AGO)(
+  "a voice whose server died is given up in the end: %o",
+  async (sent) => {
+    provider.voice = never;
+    const { runId } = await start({ ...spoken, maxParallel: 1 });
+    await until(async () => provider.voices.length === 1);
+    const { jobId } = await stateOf(runId, "voice:s01");
+    const { output } = (await ana("GET", `/api/runs/${runId}/tasks/voice:s01`)).body;
+    const made = eq(assetTable.id, output.made);
+    await loseWorker(jobId);
+    await until(async () => (await stateOf(runId, "voice:s01")).attempts === 2, 15_000);
+    await db()
+      .update(assetTable)
+      .set({
+        generation: sql`jsonb_set(${assetTable.generation}, '{sent}', ${JSON.stringify(sent)}::jsonb)`,
+      })
+      .where(made);
+    const run = await reach(runId, "failed");
+    expect(run.message).toContain("The server stopped while making this");
+    expect(provider.voices).toHaveLength(1);
+    provider.voice = provider.say;
+    await resume(runId);
+    await reach(runId, "succeeded");
+    expect(provider.voices).toHaveLength(5);
+  },
+  40_000,
+);
+
+test("a file is saved together with the job that reads it, or not at all", async () => {
+  const spy = vi
+    .spyOn(world.services.assets, "ingest")
+    .mockRejectedValueOnce(new Error("The server stopped."));
   const { runId } = await start({ ...spoken, maxParallel: 1 });
-  await until(async () => provider.voices.length === 1);
-  const { jobId } = await stateOf(runId, "voice:s01");
+  await reach(runId, "failed");
+  spy.mockRestore();
   const { output } = (await ana("GET", `/api/runs/${runId}/tasks/voice:s01`)).body;
-  const made = eq(assetTable.id, output.made);
-  await loseWorker(jobId);
-  await until(async () => (await stateOf(runId, "voice:s01")).attempts === 2, 15_000);
-  // Ten minutes later.
-  const at = new Date(Date.now() - 600_000).toISOString();
-  await db()
-    .update(assetTable)
-    .set({
-      generation: sql`jsonb_set(${assetTable.generation}, '{sent,at}', ${JSON.stringify(at)}::jsonb)`,
-    })
-    .where(made);
-  const run = await reach(runId, "failed");
-  expect(run.message).toContain("The server stopped while making this");
-  expect(provider.voices).toHaveLength(1);
-  provider.voice = provider.say;
+  const [made] = await db().select().from(assetTable).where(eq(assetTable.id, output.made));
+  expect(made).toMatchObject({ status: "failed", sizeBytes: null });
   await resume(runId);
   await reach(runId, "succeeded");
-  expect(provider.voices).toHaveLength(5);
-}, 40_000);
+}, 30_000);
 
 test("a picture whose server died is fetched, not ordered again", async () => {
   picturesFor("s01");

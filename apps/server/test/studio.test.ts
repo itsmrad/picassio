@@ -241,9 +241,9 @@ test("one model from elsewhere can make the whole video, without a key for ours"
   try {
     const own = { key: "local", baseUrl: OWN, models: [{ name: "local" }] };
     expect((await ana("PUT", "/api/providers/custom/key", own)).status).toBe(200);
-    for (const [lead, name] of [
-      ["openrouter/maker/model", "maker/model"],
-      ["custom/local", "local"],
+    for (const [lead, name, priceUnknown] of [
+      ["openrouter/maker/model", "maker/model", false],
+      ["custom/local", "local", true],
     ]) {
       asked.length = 0;
       const request = { mode: "team", models: { lead } };
@@ -253,7 +253,8 @@ test("one model from elsewhere can make the whole video, without a key for ours"
       expect(new Set(asked.map((a) => a.model))).toEqual(new Set([name]));
       expect([count("lead"), count("artist"), count("reviewer")]).toEqual([1, 2, 0]);
       const price = { projectId, brief: "Rivers", voice: "none", ...request };
-      expect((await ana("POST", "/api/runs/estimate", price)).status).toBe(200);
+      const estimate = await ana("POST", "/api/runs/estimate", price);
+      expect([estimate.status, estimate.body.priceUnknown]).toEqual([200, priceUnknown]);
     }
   } finally {
     Object.assign(config, { ANTHROPIC_API_KEY, OPENROUTER_API_KEY, ALLOW_LOCAL_MODELS });
