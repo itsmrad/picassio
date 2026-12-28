@@ -344,7 +344,14 @@ function YourMedia({ onUpload }: { onUpload(): void }) {
           <EmptyState
             className="h-full"
             title="Nothing here yet"
-            hint="Drop videos, pictures or sound here, or paste them."
+            hint={
+              <>
+                <span className="touch:hidden">
+                  Drop videos, pictures or sound here, or paste them.
+                </span>
+                <span className="hidden touch:inline">Add videos, pictures or sound.</span>
+              </>
+            }
             action={
               <Button
                 onClick={() => {

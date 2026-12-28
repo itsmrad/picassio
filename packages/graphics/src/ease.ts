@@ -12,7 +12,6 @@ export const EASE = {
   back: (p: number) => ease("back", p),
   spring: (p: number) => ease("spring", p),
 };
-export type EaseName = keyof typeof EASE;
 
 /** The same seed always gives the same numbers. */
 export function random(seed: number): () => number {

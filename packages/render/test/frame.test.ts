@@ -22,6 +22,7 @@ import {
   drawFrame,
   FONTS,
   loadFonts,
+  lostGraphics,
   missingFonts,
   type Picture,
   picturesAt,
@@ -618,6 +619,17 @@ describe("graphics", () => {
     },
   } as const;
   const frame = (doc: ProjectDoc, timeMs: number) => Buffer.from(render(doc, timeMs, 480).data());
+
+  it("are named when this version does not know them", () => {
+    const unknown = {
+      ...clip,
+      id: "u",
+      startMs: 6000,
+      graphic: { ...clip.graphic, template: "x" },
+    };
+    const doc = project({ trk_overlay: [clip, unknown] });
+    expect(lostGraphics(doc).map((c) => c.id)).toEqual(["u"]);
+  });
 
   it("look the same before and after a split and a trim", () => {
     const whole = project({ trk_overlay: [clip] });
