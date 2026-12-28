@@ -44,7 +44,7 @@ export const ACCEPT = Object.keys(TYPE_BY_ENDING)
 
 const AT_ONCE = 2;
 /** Copying a bigger file into the browser takes long and may not fit. Those are chosen again. */
-const MAX_KEPT_BYTES = 2 * 1024 ** 3;
+export const MAX_KEPT_BYTES = 2 * 1024 ** 3;
 
 const files = openFiles("picassio-uploads", "files");
 /** Files of this visit, by asset. */

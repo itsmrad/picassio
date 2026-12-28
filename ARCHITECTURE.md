@@ -169,7 +169,8 @@ Until `proxy` is made, the preview plays the original, but only one that looks a
 its copy will, and has whole pictures often enough to step through it: `playsAsIs` in
 `apps/web/src/preview/original.ts`. For other files it says how far the copy is.
 
-A voice-over is recorded in the browser (`apps/web/src/dock/recorder.ts`) and then is an ordinary upload.
+A voice-over, the camera, or the screen is recorded in the browser (`apps/web/src/dock/recorder.ts`), and
+then is an ordinary upload.
 Each second is kept in IndexedDB while it records. A lock says which tab has a take, so that another
 tab, or the next visit, only offers one whose page is gone.
 

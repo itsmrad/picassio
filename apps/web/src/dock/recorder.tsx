@@ -7,12 +7,33 @@ import { Listen } from "./listen.tsx";
 import {
   closeRecorder,
   discard,
+  type Kind,
   keep,
   openRecorder,
   start,
   stop,
   useRecorder,
 } from "./recorder.ts";
+
+const TITLES: Record<Kind, string> = {
+  voice: "Voice-over",
+  camera: "Your camera",
+  screen: "Your screen",
+  "screen and voice": "Your screen and voice",
+};
+const ASKING: Record<Kind, string> = {
+  voice: "Allow the microphone when your browser asks.",
+  camera: "Allow the camera and the microphone when your browser asks.",
+  screen: "Choose what to share when your browser asks.",
+  "screen and voice": "Choose what to share, then allow the microphone.",
+};
+const HINTS: Record<Kind, string> = {
+  voice:
+    "The video plays from the playhead while you speak. Wear headphones, so that the microphone does not hear it.",
+  camera: "The recording goes to your media. Add it to the timeline from there.",
+  screen: "The recording goes to your media. Come back to this tab to stop it.",
+  "screen and voice": "The recording goes to your media. Come back to this tab to stop it.",
+};
 
 /** Takes the place of the media while someone records. */
 export function Recorder() {
@@ -27,14 +48,18 @@ export function Recorder() {
   return (
     <section
       ref={section}
-      aria-label="Record your voice"
+      aria-label="Recorder"
       tabIndex={-1}
       className="flex flex-col gap-3 px-4 pt-2 pb-4 outline-none"
     >
       <h2 className="font-semibold">
-        {step === "recording" ? "Recording" : step === "done" ? "Your recording" : "Voice-over"}
+        {step === "recording"
+          ? "Recording"
+          : step === "done"
+            ? "Your recording"
+            : step !== "closed" && TITLES[state.kind]}
       </h2>
-      {step === "asking" && <Waiting>Allow the microphone when your browser asks.</Waiting>}
+      {step === "asking" && <Waiting>{ASKING[state.kind]}</Waiting>}
       {step === "refused" && (
         <p role="alert" className="text-text-2">
           {state.why}
@@ -42,20 +67,20 @@ export function Recorder() {
       )}
       {(step === "ready" || step === "starting" || step === "recording") && (
         <>
+          {state.picture && <Picture stream={state.picture} />}
           <div className="flex items-center gap-3">
             <Time startedAt={step === "recording" ? state.startedAt : null} />
-            <Level input={state.input} />
+            {state.input && <Level input={state.input} />}
           </div>
-          <Quiet input={state.input} />
+          {state.input && <Quiet input={state.input} />}
           {step === "recording" ? (
-            <p className="text-sm text-text-2">Pausing the video also stops the recording.</p>
+            state.kind === "voice" && (
+              <p className="text-sm text-text-2">Pausing the video also stops the recording.</p>
+            )
           ) : step === "starting" ? (
             <Waiting>Starting the video</Waiting>
           ) : (
-            <p className="text-sm text-text-2">
-              The video plays from the playhead while you speak. Wear headphones, so that the
-              microphone does not hear it.
-            </p>
+            <p className="text-sm text-text-2">{HINTS[state.kind]}</p>
           )}
         </>
       )}
@@ -63,7 +88,9 @@ export function Recorder() {
         <Done key={state.take.id} />
       ) : (
         <div className="flex gap-2">
-          {step === "refused" && <Button onClick={openRecorder}>Try again</Button>}
+          {step === "refused" && (
+            <Button onClick={() => openRecorder(state.kind)}>Try again</Button>
+          )}
           {/* One button, so that it keeps the focus. */}
           {(step === "ready" || step === "starting" || step === "recording") && (
             <Button
@@ -85,6 +112,24 @@ export function Recorder() {
   );
 }
 
+/** What is recorded, without its sound. */
+function Picture({ stream }: { stream: MediaStream }) {
+  const video = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    video.current!.srcObject = stream;
+  }, [stream]);
+  return (
+    <video
+      ref={video}
+      autoPlay
+      muted
+      playsInline
+      aria-label="What is recorded"
+      className="aspect-video w-full rounded-control bg-bg-0 object-contain"
+    />
+  );
+}
+
 const Waiting = ({ children }: { children: string }) => (
   <p role="status" className="flex items-center gap-2 text-sm text-text-2">
     <Spinner />
@@ -100,10 +145,22 @@ function Done() {
   return (
     <>
       {note && <p className="text-sm text-text-2">{note}</p>}
+      {take.atMs === null && (
+        // biome-ignore lint/a11y/useMediaCaption: there are no words to caption before it is used
+        <video
+          src={url}
+          controls
+          playsInline
+          aria-label="Your recording"
+          className="aspect-video w-full rounded-control bg-bg-0 object-contain"
+        />
+      )}
       <div className="flex items-center gap-2">
-        <Listen name="your recording" src={url} />
+        {take.atMs !== null && <Listen name="your recording" src={url} />}
         <span className="tabular-nums">{clock(lengthMs)}</span>
-        <span className="text-sm text-text-2">Starts at {clock(take.atMs)} in the video</span>
+        {take.atMs !== null && (
+          <span className="text-sm text-text-2">Starts at {clock(take.atMs)} in the video</span>
+        )}
       </div>
       <div className="flex gap-2">
         <Button

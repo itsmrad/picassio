@@ -5,31 +5,41 @@ import { create } from "zustand";
 import { playback } from "../editor/playback.ts";
 import { type Editor, useEditorStore } from "../editor/store.ts";
 import { options } from "../preview/options.ts";
-import { addFiles, sayProblems } from "./uploads.ts";
+import { addFiles, MAX_KEPT_BYTES, sayProblems } from "./uploads.ts";
 import { placeWhenReady } from "./use-generated.ts";
 
 /**
- * Records the microphone. While it records, each second is kept in this browser, so a page that is
+ * Records the microphone, the camera, or the screen. While it records, each second is kept in this browser, so a page that is
  * lost loses at most the last second: the project offers the rest when it is opened again.
  */
+export type Kind = "voice" | "camera" | "screen" | "screen and voice";
+
 interface Take {
   id: string;
   projectId: string;
   /** Of the file, such as "Voice-over 28 Dec, 08.40.12.webm". */
   name: string;
   type: string;
-  /** Where it began on the timeline. */
-  atMs: number;
+  /** Where a voice-over began on the timeline. The rest goes to the library only. */
+  atMs: number | null;
+}
+
+/** What is recorded now. */
+interface Live {
+  kind: Kind;
+  /** What the microphone hears, when there is one. */
+  input: AnalyserNode | null;
+  /** What the camera or the screen shows. */
+  picture: MediaStream | null;
 }
 
 type State =
   | { step: "closed" }
   /** The browser asks the person. */
-  | { step: "asking" }
-  | { step: "refused"; why: string }
-  /** `input` is what the microphone hears. */
-  | { step: "ready" | "starting"; input: AnalyserNode }
-  | { step: "recording"; input: AnalyserNode; startedAt: number }
+  | { step: "asking"; kind: Kind }
+  | { step: "refused"; kind: Kind; why: string }
+  | ({ step: "ready" | "starting" } & Live)
+  | ({ step: "recording"; startedAt: number } & Live)
   | { step: "done"; take: Take; file: File; url: string; lengthMs: number; note?: string };
 
 export const useRecorder = create<State>()(() => ({ step: "closed" }));
@@ -39,14 +49,28 @@ const show = (state: State) => useRecorder.setState(state, true);
 const PIECE_MS = 1000;
 /** With less video than this after the playhead, there is nothing to speak to. */
 const LEAST_VIDEO_MS = 200;
-const BITS_PER_SECOND = 128_000;
+const SOUND_BITS_PER_SECOND = 128_000;
+/** Sharp text at 1080p. About 50 minutes fit in a file that the browser can still keep. */
+const PICTURE_BITS_PER_SECOND = 5_000_000;
+
+const NAMES: Record<Kind, string> = {
+  voice: "Voice-over",
+  camera: "Camera",
+  screen: "Screen",
+  "screen and voice": "Screen",
+};
+const TYPES = {
+  audio: ["audio/webm;codecs=opus", "audio/mp4"],
+  video: ["video/webm", "video/mp4"],
+};
 
 /** Takes by id, and their pieces by `[id, number]`. */
 type Key = string | [id: string, piece: number];
 const kept = createStore("picassio-takes", "takes");
 
 let editor: Editor | null = null;
-let microphone: { stream: MediaStream; audio: AudioContext } | null = null;
+/** `stream` is recorded. `tracks` are what the browser handed over, to be given back. */
+let open: { tracks: MediaStreamTrack[]; stream: MediaStream; audio: AudioContext } | null = null;
 let recording: MediaRecorder | null = null;
 /** Why the recording ended, when nobody asked for that. */
 let note: string | undefined;
@@ -55,79 +79,161 @@ let tidy = () => {};
 /** Lets go of the take in `done`. */
 let release = () => {};
 
-/** What to say when the microphone cannot be used. */
-export function whyNot({ name }: { name: string }): string {
+const SETTINGS = "On a Mac, also look in System Settings, Privacy & Security.";
+
+/** What to say when something cannot be recorded. */
+export function whyNot({ name }: { name: string }, kind: Kind = "voice"): string {
+  if (kind.startsWith("screen"))
+    return name === "NotAllowedError"
+      ? `Nothing was shared. Try again, and choose a screen, a window, or a tab. ${SETTINGS}`
+      : "The screen could not be recorded. Choose another window, or try again.";
+  const what = kind === "camera" ? "camera" : "microphone";
+  // The browser does not say which of the two it refused.
+  if (name === "NotAllowedError" && kind === "camera")
+    return `Your browser does not allow the camera or the microphone. Allow both for this page, next to the address, then try again. ${SETTINGS}`;
   if (name === "NotAllowedError")
-    return "Your browser does not allow the microphone. Allow it for this page, next to the address, then try again. On a Mac, also look in System Settings, Privacy & Security, Microphone.";
-  if (name === "NotFoundError") return "No microphone was found. Connect one, then try again.";
+    return `Your browser does not allow the ${what}. Allow it for this page, next to the address, then try again. ${SETTINGS}`;
+  if (name === "NotFoundError") return `No ${what} was found. Connect one, then try again.`;
   if (name === "NotReadableError")
-    return "The microphone did not start. Close other programs that use it, then try again.";
-  return "The microphone did not start. Connect it again, then try again.";
+    return `The ${what} did not start. Close other programs that use it, then try again.`;
+  return `The ${what} did not start. Connect it again, then try again.`;
 }
 
 function letGo() {
-  for (const track of microphone?.stream.getTracks() ?? []) track.stop();
-  void microphone?.audio.close();
-  microphone = null;
+  for (const track of open?.tracks ?? []) track.stop();
+  void open?.audio.close();
+  open = null;
 }
 
-/** Asks for the microphone and shows how loud it is. Nothing is recorded yet. */
-export async function openRecorder() {
-  const { step } = useRecorder.getState();
-  if (step !== "closed" && step !== "refused") return;
-  // Browsers offer the microphone only on secure pages.
-  if (!window.isSecureContext)
-    return show({ step: "refused", why: "Recording needs an address that starts with https." });
-  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder)
-    return show({ step: "refused", why: "This browser cannot record. Update it, or use another." });
-  show({ step: "asking" });
-  const asked = useRecorder.getState();
-  const nobodyWaits = () => useRecorder.getState() !== asked;
-  try {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    if (nobodyWaits()) {
-      for (const track of stream.getTracks()) track.stop();
-      return;
-    }
-    const audio = new AudioContext();
-    const input = audio.createAnalyser();
-    audio.createMediaStreamSource(stream).connect(input);
-    microphone = { stream, audio };
-    stream.getAudioTracks()[0]!.onended = () => {
-      const { step } = useRecorder.getState();
-      if (step === "recording")
-        return stop("The microphone was disconnected. This is what it heard.");
-      letGo();
-      tidy();
-      show({
-        step: "refused",
-        why: "The microphone was disconnected. Connect it, then try again.",
+/** Everything the browser hands over for this, the microphone apart from the sound of a screen. */
+async function ask(
+  kind: Kind,
+  nobodyWaits: () => boolean,
+): Promise<{ main: MediaStream; microphone: MediaStream | null }> {
+  const { mediaDevices } = navigator;
+  if (kind === "voice") {
+    const main = await mediaDevices.getUserMedia({ audio: true });
+    return { main, microphone: main };
+  }
+  if (kind === "camera") {
+    const size = { width: { ideal: 1920 }, height: { ideal: 1080 } };
+    const main = await mediaDevices
+      .getUserMedia({ video: size, audio: true })
+      .catch((error: Error) => {
+        // One of the two is missing. A camera alone is still worth recording.
+        if (error.name !== "NotFoundError") throw error;
+        return mediaDevices.getUserMedia({ video: size });
       });
-    };
-    show({ step: "ready", input });
+    return { main, microphone: main.getAudioTracks().length ? main : null };
+  }
+  // The sound of the screen, when the person shares it and the browser can.
+  const size = { width: { max: 1920 }, height: { max: 1080 } };
+  const main = await mediaDevices.getDisplayMedia({ video: size, audio: true });
+  if (kind === "screen" || nobodyWaits()) return { main, microphone: null };
+  const stopSharing = () => {
+    for (const track of main.getTracks()) track.stop();
+  };
+  // Whoever cancels at the question about the microphone shares nothing from then on.
+  const unsubscribe = useRecorder.subscribe(stopSharing);
+  try {
+    return { main, microphone: await mediaDevices.getUserMedia({ audio: true }) };
   } catch (error) {
-    letGo();
-    if (!nobodyWaits()) show({ step: "refused", why: whyNot(error as Error) });
+    stopSharing();
+    throw new MicrophoneError(error as Error);
+  } finally {
+    unsubscribe();
+  }
+}
+/** The screen was shared, but the microphone was not. */
+class MicrophoneError extends Error {
+  constructor({ name }: Error) {
+    super();
+    this.name = name;
   }
 }
 
-/** Plays the video from the playhead and records from the moment that it moves. */
+/** One stream to record. A recorder takes only one sound, so two are mixed. */
+function joined(audio: AudioContext, main: MediaStream, microphone: MediaStream | null) {
+  if (!microphone || microphone === main) return main;
+  const mix = audio.createMediaStreamDestination();
+  for (const stream of [main, microphone])
+    if (stream.getAudioTracks().length) audio.createMediaStreamSource(stream).connect(mix);
+  return new MediaStream([...main.getVideoTracks(), ...mix.stream.getAudioTracks()]);
+}
+
+/** Asks for what is recorded and shows it. Nothing is recorded yet. */
+export async function openRecorder(kind: Kind) {
+  const { step } = useRecorder.getState();
+  if (step !== "closed" && step !== "refused") return;
+  const refuse = (why: string) => show({ step: "refused", kind, why });
+  // Browsers offer all this only on secure pages.
+  if (!window.isSecureContext) return refuse("Recording needs an address that starts with https.");
+  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder)
+    return refuse("This browser cannot record. Update it, or use another.");
+  if (kind.startsWith("screen") && !navigator.mediaDevices.getDisplayMedia)
+    return refuse("This browser cannot record the screen. Use one on a computer.");
+  show({ step: "asking", kind });
+  const asked = useRecorder.getState();
+  const nobodyWaits = () => useRecorder.getState() !== asked;
+  try {
+    const { main, microphone } = await ask(kind, nobodyWaits);
+    const tracks = [...new Set([...main.getTracks(), ...(microphone?.getTracks() ?? [])])];
+    if (nobodyWaits()) {
+      for (const track of tracks) track.stop();
+      return;
+    }
+    const audio = new AudioContext();
+    open = { tracks, audio, stream: joined(audio, main, microphone) };
+    const input = microphone && audio.createAnalyser();
+    if (input) audio.createMediaStreamSource(microphone!).connect(input);
+    // A shared tab can lose its sound while its picture goes on.
+    const mayEnd: MediaStreamTrack[] = kind.startsWith("screen") ? main.getAudioTracks() : [];
+    for (const track of tracks)
+      if (!mayEnd.includes(track)) track.onended = () => ended(kind, track);
+    show({ step: "ready", kind, input, picture: kind === "voice" ? null : main });
+    // The sharing can stop while the browser still asks about the microphone.
+    const gone = tracks.find((t) => !mayEnd.includes(t) && t.readyState === "ended");
+    if (gone) ended(kind, gone);
+  } catch (error) {
+    // Whatever is open by now belongs to a later try.
+    if (nobodyWaits()) return;
+    letGo();
+    refuse(whyNot(error as Error, error instanceof MicrophoneError ? "voice" : kind));
+  }
+}
+
+/** Something was unplugged, or the person stopped sharing the screen. */
+function ended(kind: Kind, { kind: sort }: MediaStreamTrack) {
+  const what = sort === "video" ? "camera" : "microphone";
+  const { step } = useRecorder.getState();
+  const shared = kind.startsWith("screen") && sort === "video";
+  if (step === "recording")
+    return stop(shared ? undefined : `The ${what} was disconnected. This is what was recorded.`);
+  if (shared) return closeRecorder();
+  letGo();
+  tidy();
+  show({ step: "refused", kind, why: `The ${what} was disconnected. Connect it, then try again.` });
+}
+
+/** Records. For a voice-over the video plays from the playhead, and it begins when that moves. */
 export function start() {
   const state = useRecorder.getState();
   if (state.step !== "ready" || !editor) return;
-  const { input } = state;
+  const { kind, input, picture } = state;
+  const live = { kind, input, picture };
   const { timeMs } = playback.getState();
   const { loop } = options.getState();
   playback.getState().pause();
-  show({ step: "starting", input });
-  if (projectDurationMs(editor.getState().doc) - timeMs < LEAST_VIDEO_MS) return record(input);
+  show({ step: "starting", ...live });
+  const leftMs = projectDurationMs(editor.getState().doc) - timeMs;
+  if (kind !== "voice" || leftMs < LEAST_VIDEO_MS) return record(live);
 
   // A loop would start somewhere else, and go back while the voice goes on.
   options.setState({ loop: false });
   const stops = [
     playback.subscribe(
       (s) => s.timeMs,
-      () => useRecorder.getState().step === "starting" && !recording && record(input),
+      () => useRecorder.getState().step === "starting" && !recording && record(live),
     ),
     // Whoever stops the video, or changes its speed, stops the voice that goes with it. After the
     // end of the video the voice may go on.
@@ -148,16 +254,16 @@ export function start() {
   playback.getState().play(1);
 }
 
-function record(input: AnalyserNode) {
+function record(live: Live) {
   const { projectId } = editor!.getState();
-  const type = ["audio/webm;codecs=opus", "audio/mp4"].find((t) =>
-    MediaRecorder.isTypeSupported(t),
-  );
-  const recorder = new MediaRecorder(microphone!.stream, {
-    mimeType: type,
-    audioBitsPerSecond: BITS_PER_SECOND,
+  const isVoice = live.kind === "voice";
+  const recorder = new MediaRecorder(open!.stream, {
+    mimeType: TYPES[isVoice ? "audio" : "video"].find((t) => MediaRecorder.isTypeSupported(t)),
+    audioBitsPerSecond: SOUND_BITS_PER_SECOND,
+    videoBitsPerSecond: PICTURE_BITS_PER_SECOND,
   });
   recording = recorder;
+  note = undefined;
   const mime = recorder.mimeType.split(";")[0]!;
   const when = new Date().toLocaleString("en-GB", {
     day: "numeric",
@@ -169,9 +275,9 @@ function record(input: AnalyserNode) {
   const take: Take = {
     id: crypto.randomUUID(),
     projectId,
-    name: `Voice-over ${when.replaceAll(":", ".")}.${mime === "audio/mp4" ? "m4a" : "webm"}`,
+    name: `${NAMES[live.kind]} ${when.replaceAll(":", ".")}.${mime.endsWith("webm") ? "webm" : isVoice ? "m4a" : "mp4"}`,
     type: mime,
-    atMs: 0,
+    atMs: null,
   };
   const pieces: Blob[] = [];
   const held = hold(take.id);
@@ -181,17 +287,22 @@ function record(input: AnalyserNode) {
     saving = saving.then(() => savePart(key, value, kept)).catch(() => {});
   };
   let startedAt = 0;
+  let bytes = 0;
   recorder.onstart = () => {
     startedAt = performance.now();
     // The video is a moment further by now, and the voice belongs to what it shows.
-    take.atMs = playback.getState().timeMs;
+    if (isVoice) take.atMs = playback.getState().timeMs;
     save(take.id, take);
     if (useRecorder.getState().step !== "starting") return;
-    show({ step: "recording", input, startedAt });
+    show({ step: "recording", ...live, startedAt });
     editor?.getState().tell("Recording");
   };
   recorder.ondataavailable = ({ data }) => {
     if (data.size) save([take.id, pieces.push(data)], data);
+    bytes += data.size;
+    // A larger file would have to be chosen again after a reload, and nobody has this one.
+    if (bytes > MAX_KEPT_BYTES * 0.98)
+      stop("The recording stopped because it was full. Keep it, then record the next part.");
   };
   recorder.onstop = async () => {
     const { step } = useRecorder.getState();
@@ -203,7 +314,7 @@ function record(input: AnalyserNode) {
     if (step === "closed") return void saving.then(() => letTakeGo?.());
     if (!pieces.length) {
       letTakeGo?.();
-      return show({ step: "refused", why: "Nothing was recorded. Try again." });
+      return show({ step: "refused", kind: live.kind, why: "Nothing was recorded. Try again." });
     }
     release = () => letTakeGo?.();
     review(take, pieces, performance.now() - startedAt, note);
@@ -221,7 +332,7 @@ export function stop(why?: string) {
   }
   if (state.step !== "starting") return;
   tidy();
-  show({ step: "ready", input: state.input });
+  show({ ...state, step: "ready" });
 }
 
 function review(take: Take, pieces: Blob[], lengthMs: number, note?: string) {
@@ -231,14 +342,15 @@ function review(take: Take, pieces: Blob[], lengthMs: number, note?: string) {
   editor?.getState().say(note ?? "Recording stopped. Keep or discard it in the Library.");
 }
 
-/** Uploads the take. It lands on the timeline where it was spoken. */
+/** Uploads the take. A voice-over lands on the timeline where it was spoken. */
 export async function keep() {
   const state = useRecorder.getState();
   if (state.step !== "done") return;
   const { take, file } = state;
   let stored: Promise<unknown> = Promise.resolve();
   const problems = await addFiles([file], take.projectId, (assetId, _, inBrowser) => {
-    placeWhenReady(take.projectId, assetId, { atMs: take.atMs, isTake: true });
+    if (take.atMs !== null)
+      placeWhenReady(take.projectId, assetId, { atMs: take.atMs, isTake: true });
     stored = inBrowser;
   });
   // The take stays, so that it can be kept once the connection is back.
@@ -250,7 +362,7 @@ export async function discard() {
   const state = useRecorder.getState();
   if (state.step !== "done") return;
   // Ready to say it again.
-  playback.getState().seek(state.take.atMs);
+  if (state.take.atMs !== null) playback.getState().seek(state.take.atMs);
   await finish(state);
 }
 
@@ -269,7 +381,7 @@ async function finish(
   await offerUnsaved();
 }
 
-/** Puts the microphone away. What was recorded stays until someone keeps or discards it. */
+/** Gives everything back to the browser. What was recorded stays until someone keeps or discards it. */
 export function closeRecorder() {
   const state = useRecorder.getState();
   show({ step: "closed" });
