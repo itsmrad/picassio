@@ -46,6 +46,13 @@ const LISTENER = `registerProcessor("beeps", class extends AudioWorkletProcessor
       }
     });`;
 
+/**
+ * The share of frames that may be skipped while playing. WebKit draws without a graphics card here,
+ * and on the slower processors of CI it skips up to a third. What it does show is still right.
+ */
+export const maySkip = (browserName: string, usual: number) =>
+  browserName === "webkit" ? 0.5 : usual;
+
 /** Call before the page opens. */
 export async function listenIn(page: Page) {
   // Only the listener below comes from a blob. The rest of the page's policy stays as it is.
