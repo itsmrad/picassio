@@ -133,16 +133,6 @@ export function shared<T, V>(items: T[], get: (item: T) => V): V | null {
   return items.every((item) => get(item) === first) ? first : null;
 }
 
-/** Equal values. The database does not keep the order of fields. */
-export function same(a: unknown, b: unknown): boolean {
-  if (typeof a !== "object" || typeof b !== "object" || !a || !b) return a === b;
-  const [left, right] = [Object.entries(a), b as Record<string, unknown>];
-  return (
-    left.length === Object.keys(right).length &&
-    left.every(([key, value]) => same(value, right[key]))
-  );
-}
-
 /** A titled group. `folds` keeps it closed until opened; the choice is remembered. */
 export function Section({
   title,
