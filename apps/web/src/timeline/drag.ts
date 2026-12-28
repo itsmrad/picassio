@@ -80,6 +80,7 @@ function follow(
   const stop = (finish: () => void) => {
     cancelAnimationFrame(frame);
     scroller.style.cursor = "";
+    scroller.classList.remove("dragging");
     cancelCurrent = null;
     unsubscribe();
     window.removeEventListener("pointermove", onMove);
@@ -114,7 +115,11 @@ function follow(
     last = pointOf(e);
     if (!moved && Math.hypot(e.clientX - start.clientX, e.clientY - start.clientY) < START_PX)
       return;
-    if (!moved) view.setState({ dragging: true });
+    if (!moved) {
+      view.setState({ dragging: true });
+      // Nothing reacts to a finger that passes, and a cover would stop it from scrolling.
+      if (start.pointerType !== "touch") scroller.classList.add("dragging");
+    }
     moved = true;
     frame ||= requestAnimationFrame(step);
   };

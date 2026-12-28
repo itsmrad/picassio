@@ -63,7 +63,6 @@ export function Timeline() {
   const { fromMs, toMs } = useNearby();
   const scroller = useRef<HTMLDivElement>(null);
   const carrying = useView((s) => s.lifted !== null);
-  const dragging = useView((s) => s.dragging);
   const expecting = useView((s) => s.arriving.length > 0);
   const grid = useRef<HTMLDivElement>(null);
   const [said, announce] = useState("");
@@ -133,7 +132,7 @@ export function Timeline() {
         {/* biome-ignore lint/a11y/noStaticElementInteractions: everything done here with a pointer also has a key or a menu entry */}
         <div
           ref={scroller}
-          className={`relative min-h-0 flex-1 touch-pan-x touch-pan-y overflow-auto bg-bg-0 ${dragging ? "dragging" : ""} [scrollbar-color:var(--bg-3)_transparent] [scrollbar-width:thin]`}
+          className="relative min-h-0 flex-1 touch-pan-x touch-pan-y overflow-auto bg-bg-0 [scrollbar-color:var(--bg-3)_transparent] [scrollbar-width:thin]"
           // A clip that takes the focus must not end up under the names or the ruler.
           style={{ scrollPadding: `${TOP_PX}px 0 0 ${HEADER_PX}px` }}
           onPointerDown={onPointerDown}

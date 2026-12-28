@@ -715,6 +715,12 @@ test.describe("with a finger", () => {
 
     await timeline.evaluate((e) => e.scrollTo({ left: 0 }));
     await page.waitForTimeout(300);
+    const empty = page.getByRole("row", { name: "Music" }).locator("[data-part=lane]");
+    await slide(600, (await empty.boundingBox())!.y + 10, -100);
+    await expect.poll(scrolled, "an empty track scrolls too").toBeGreaterThan(40);
+
+    await timeline.evaluate((e) => e.scrollTo({ left: 0 }));
+    await page.waitForTimeout(300);
     await page.touchscreen.tap(x, y);
     await expect(clip("title")).toHaveAttribute("aria-selected", "true");
     await slide(x, y, 60);
