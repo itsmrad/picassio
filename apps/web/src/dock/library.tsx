@@ -59,6 +59,7 @@ const show = (part: Partial<Shown>) => useShown.setState(part);
 /** Uploads and live changes work for as long as the project is open, whichever tab shows. */
 export function useLibrary(projectId: string) {
   const queries = useQueryClient();
+  const editor = useEditorStore();
   const { data } = useAssets(projectId);
   const resumed = useRef(false);
   const before = useRef<Asset[]>([]);
