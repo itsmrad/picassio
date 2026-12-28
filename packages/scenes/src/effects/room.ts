@@ -14,9 +14,9 @@ export interface Box {
   wide: number;
   high: number;
 }
-/** Where nothing of a phone app lies. A word goes under the captions only when a face is above them. */
-const FREE = {
-  tall: { left: 0.07, right: 0.88, top: 0.125, foot: 0.82 },
+/** Where nothing of a phone app lies, as `covered.ts` in `packages/core` has it, which a film cannot load. */
+export const FREE = {
+  tall: { left: 0.07, right: 0.85, top: 0.14, foot: 0.65 },
   wide: { left: 0.05, right: 0.95, top: 0.07, foot: 0.98 },
 };
 /** Where captions usually stand. */

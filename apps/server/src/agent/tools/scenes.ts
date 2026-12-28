@@ -3,6 +3,7 @@ import { cpus } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
 import { findSound } from "@picassio/core";
 import { type FilmInput, type FilmPlan, spokenText, WAY_NAMES } from "@picassio/scenes";
+import { coverMoment } from "@picassio/scenes/cover";
 import { MADE } from "@picassio/scenes/foley/sounds";
 import { kitText } from "@picassio/scenes/kit";
 import { toldIn, usualPace, wayText } from "@picassio/scenes/ways";
@@ -422,8 +423,10 @@ export const filmScene = defineTool({
     const sound = wrong.length
       ? ` The server listened to it, and this is wrong:\n${lines(wrong)}\nRepair it and film again, once. If it stays, tell the user.\n`
       : " The server listened to it: there is sound from start to end, and each line is whole.";
+    const face = coverMoment(plan);
+    const last = `\nWhen the draft is there and looks right, call to_post${face ? `. The largest whole face is that of ${face.who}, ${face.at.toFixed(1)}s into the film: a good cover` : ""}.`;
     return {
-      text: `${text}${silent}${sound}${honest}${pace} ${change}`,
+      text: `${text}${silent}${sound}${honest}${pace} ${change}${last}`,
       said: `Filming ${quoted(film.title)}`,
     };
   },
