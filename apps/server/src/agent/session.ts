@@ -12,7 +12,10 @@ import {
   type Transcripts,
   wordsOf,
 } from "@picassio/core";
+import type { Answering } from "../ai/ai.ts";
+import { filmStep } from "../ai/catalog.ts";
 import type { Asset } from "../assets/service.ts";
+import type { OfferItem } from "../db/schema.ts";
 import { AppError } from "../errors.ts";
 import type { Services } from "../services.ts";
 import type { Translated } from "../smart/translate.ts";
@@ -31,6 +34,8 @@ export interface SessionOptions {
   actor?: string;
   /** Used by a program, whose tools have to answer within a minute. */
   isProgram?: boolean;
+  /** Whose subscription pays for the thinking, such as "Claude Code". */
+  subscription?: string;
   /** Lets it use the owner's files from outside the project too, when it asks for one. */
   ownLibrary?: boolean;
   /** Name of the automatic version saved before the first edit. Without it, none is saved. */
@@ -43,10 +48,18 @@ export interface SessionOptions {
   hasUndone?: boolean;
   /** The groups of earlier tries at the same message. */
   earlierTries?: string[];
+  /** What the user agreed to pay for this work. */
+  budget?: { id: string; limitUsd: number; items: OfferItem[]; createdAt: Date };
+  /** The model that answers with a key, and whose key it is. */
+  thinker?: Answering;
+  /** A plan is on the screen that they have not agreed to yet. */
+  waitsForYes?: boolean;
 }
 
-/** Most that media may cost for one message, besides the answer itself. */
+/** Most that the tools may cost for one message without an agreed plan, besides the answer itself. */
 export const MEDIA_LIMIT_USD = 1;
+/** Most that one answer may cost by itself. This server's own key never pays more for one. */
+export const TURN_LIMIT_USD = 0.5;
 /** What is made for an answer is counted apart from the answer, which has a limit of its own. */
 export const mediaRun = (groupId: string) => `${groupId}-media`;
 
@@ -62,6 +75,9 @@ export class EditSession {
   library: Asset[] = [];
   readonly options: SessionOptions;
   readonly services: Services;
+  /** Nothing is ordered while a plan waits for its yes, or once the money is used. */
+  waitsForYes: boolean;
+  isOverLimit = false;
   /** Edits waiting for review. Only filled when proposing. */
   proposed: Op[] = [];
   proposedLabels: string[] = [];
@@ -80,6 +96,7 @@ export class EditSession {
     this.services = services;
     this.options = options;
     this.undoable = options.undoable && [...options.undoable];
+    this.waitsForYes = !!options.waitsForYes;
   }
 
   static async open(services: Services, options: SessionOptions) {
@@ -160,6 +177,43 @@ export class EditSession {
   /** Waits for a tool that is still at work, because an edit being saved cannot be called back. */
   async settled() {
     await this.queue;
+  }
+
+  /** What this message may cost, besides the answer itself: what the user agreed to, or the usual limit. */
+  get limitUsd() {
+    return this.options.budget?.limitUsd ?? MEDIA_LIMIT_USD;
+  }
+  get mediaSpend() {
+    const { budget, groupId } = this.options;
+    const limit = budget
+      ? { budgetId: budget.id, ...(this.isFor("words") && { sharedLimitUsd: TURN_LIMIT_USD }) }
+      : { runLimitUsd: MEDIA_LIMIT_USD };
+    return { runId: mediaRun(groupId), ...limit };
+  }
+
+  /** A yes to the price of a film, all in. It holds only for the model that the price was for. */
+  get filmBudget() {
+    const { budget, thinker } = this.options;
+    const isSameModel = thinker && this.isFor("words")?.model === thinker.info.id;
+    return isSameModel && thinker.paidBy === "user" ? budget : undefined;
+  }
+
+  private isFor(kind: OfferItem["kind"]) {
+    return this.options.budget?.items.find((item) => item.kind === kind);
+  }
+
+  /** What is left of it, when that is enough to go on with. */
+  async leftForFilm() {
+    const { filmBudget } = this;
+    if (!filmBudget) return 0;
+    const left = filmBudget.limitUsd - (await this.services.spending.budgetTotal(filmBudget.id));
+    return left >= filmStep(this.options.thinker!.info) ? left : 0;
+  }
+
+  mediaSpent() {
+    const { budget, groupId } = this.options;
+    const { spending } = this.services;
+    return budget ? spending.budgetTotal(budget.id) : spending.runTotal(mediaRun(groupId));
   }
 
   /** What was started for this message, also before an interruption. */

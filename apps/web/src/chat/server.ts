@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { InferResponseType } from "hono/client";
 import { api, read } from "../lib/api.ts";
 import { listen } from "../lib/events.ts";
-import type { Typing } from "./live.ts";
+import type { Step, Typing } from "./live.ts";
 import type { Attachment, NewTurn, Part, Turn } from "./types.ts";
 
 /** The only file that knows how the server spells the chat. */
@@ -12,8 +12,12 @@ const message = chat.messages[":messageId"];
 export type Loaded = InferResponseType<typeof chat.$get, 200>;
 export type Message = Loaded["messages"][number];
 
-/** Another try: with a model, or with a yes to the price that the answer named. */
-export type Again = { model?: string } | { agree: true };
+interface OfferYes {
+  partId: string;
+  accept: true;
+  upToUsd: number;
+  model?: string;
+}
 
 /** What the chat needs from the server. Tests replace it. */
 export interface ChatRemote {
@@ -24,11 +28,18 @@ export interface ChatRemote {
   /** The question and the start of its answer. */
   send(chatId: string, input: NewTurn, playheadMs: number): Promise<Message[]>;
   stop(chatId: string, messageId: string): Promise<Message>;
-  retry(chatId: string, messageId: string, how: Again): Promise<Message>;
+  retry(chatId: string, messageId: string, model?: string): Promise<Message>;
   decide(chatId: string, messageId: string, accept: boolean): Promise<Message>;
+  /** A yes makes the price on the button the limit. */
+  answerOffer(
+    chatId: string,
+    messageId: string,
+    answer: { partId: string; accept: false } | OfferYes,
+  ): Promise<unknown>;
   listen(on: {
     message(message: Message): void;
     typing(typing: Typing & { chatId: string }): void;
+    step(step: Step & { chatId: string }): void;
     /** From here on nothing is missed, but something may have been before. */
     connect(): void;
   }): () => void;
@@ -51,15 +62,19 @@ export const serverChat = (projectId: string): ChatRemote => ({
     return [question, answer];
   },
   stop: (id, messageId) => read(message.stop.$post({ param: { id, messageId } })),
-  retry: (id, messageId, how) => read(message.retry.$post({ param: { id, messageId }, json: how })),
+  retry: (id, messageId, model) =>
+    read(message.retry.$post({ param: { id, messageId }, json: { model } })),
   decide: (id, messageId, accept) =>
     read(message.proposal.$post({ param: { id, messageId }, json: { accept } })),
+  answerOffer: (id, messageId, json) =>
+    read(message.offer.$post({ param: { id, messageId }, json })),
   listen: (on) =>
     listen(
       projectId,
       {
         "chat.message": (event) => on.message(event as unknown as Message),
         hello: on.connect,
+        "chat.step": (event) => on.step(event as unknown as Step & { chatId: string }),
         "chat.typing": (event) => on.typing(event as unknown as Typing & { chatId: string }),
       },
       on.connect,
@@ -135,10 +150,14 @@ function toParts(parts: Message["parts"]): Part[] {
     .toReversed()
     .map((part): Part => {
       if (part.type === "text") return part;
-      const { id, name, status, title, said } = part;
+      const { id, name, status, title, said, why, offer } = part;
       if (status === "done") worked.add(name);
       const corrected = status === "failed" && worked.has(name);
-      return { type: "step", id, status: corrected ? "corrected" : status, text: said ?? title };
+      return {
+        ...{ type: "step", id, status: corrected ? "corrected" : status, text: said ?? title },
+        ...(why && !corrected && { why }),
+        ...(offer && { offer }),
+      };
     })
     .toReversed();
 }

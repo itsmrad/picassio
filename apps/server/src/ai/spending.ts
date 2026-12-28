@@ -1,6 +1,7 @@
 import { newId } from "@picassio/core";
 import {
   and,
+  count,
   eq,
   exists,
   gte,
@@ -15,7 +16,7 @@ import {
 import { currentKeyId } from "../access/current.ts";
 import { startOfMonth } from "../access/service.ts";
 import type { Database, Tx } from "../db/client.ts";
-import { apiKeys, jobs, runs, usage, user } from "../db/schema.ts";
+import { apiKeys, budgets, jobs, runs, usage, user } from "../db/schema.ts";
 import { AppError } from "../errors.ts";
 
 /** Who a call is for, and what it may cost. Passed to everything that spends money. */
@@ -28,13 +29,21 @@ export interface SpendContext {
   runId?: string;
   /** The limit for a `runId` that has no saved budget. */
   runLimitUsd?: number;
-  /** The same for calls on this server's own key, when they may cost less. */
+  /** What a person agreed to in a chat. It counts instead of `runLimitUsd`. */
+  budgetId?: string;
+  /** The most of `budgetId` that this server's own key pays. Its owner agreed to nothing. */
   sharedLimitUsd?: number;
   /** When this job dies or is cancelled, money still set aside is given back or counted. */
   jobId?: string;
   /** Which run of the job this is. A run that lost the job to a later one is refused. */
   workerId?: string | null;
 }
+
+/** Who sets the limit: a run, a message, or what a person agreed to. Jobs carry it along. */
+export type SpendLimit = Pick<
+  SpendContext,
+  "runId" | "runLimitUsd" | "budgetId" | "sharedLimitUsd"
+>;
 
 export interface Reservation {
   /** Keeps the reservation reachable from another process: see `Spending.resume`. */
@@ -115,27 +124,33 @@ export class Spending {
         }
       }
       if (keyId) await checkKey(tx, keyId, call.maxUsd);
-      const shared = call.paidBy === "platform" ? context.sharedLimitUsd : undefined;
-      const limit = run?.budgetUsd ?? shared ?? context.runLimitUsd;
-      if (context.runId && limit !== undefined) {
-        const ofRun = eq(usage.runId, context.runId);
-        if (!fits(await total(tx, ofRun), call.maxUsd, limit)) {
-          const unknown = await total(tx, and(ofRun, eq(usage.status, "unknown")));
-          const why = unknown
-            ? ` This counts $${unknown.toFixed(2)} for calls that were cut off and may have been charged.`
-            : "";
-          throw new AppError(
-            402,
-            "run_limit",
-            `Stopped at the budget of $${limit.toFixed(2)}.${why}`,
-          );
+      const limit = run?.budgetUsd ?? context.runLimitUsd;
+      if (context.budgetId) {
+        const { budgetId, ownerId } = context;
+        const [agreed] = await tx
+          .select({ limitUsd: budgets.limitUsd })
+          .from(budgets)
+          .where(and(eq(budgets.id, budgetId), eq(budgets.ownerId, ownerId)))
+          .for("share");
+        const ofBudget = eq(usage.budgetId, budgetId);
+        await checkLimit(tx, ofBudget, call.maxUsd, agreed?.limitUsd ?? 0);
+        if (call.paidBy === "platform" && context.sharedLimitUsd !== undefined) {
+          const ours = and(ofBudget, eq(usage.paidBy, "platform"))!;
+          if (!fits(await total(tx, ours), call.maxUsd, context.sharedLimitUsd)) {
+            const text = `This server pays at most $${context.sharedLimitUsd.toFixed(2)} for this. Add your own key in Settings.`;
+            throw new AppError(402, "platform_limit", text);
+          }
         }
+      } else if (context.runId && limit !== undefined) {
+        const ofRun = and(eq(usage.runId, context.runId), isNull(usage.budgetId))!;
+        await checkLimit(tx, ofRun, call.maxUsd, limit);
       }
       await tx.insert(usage).values({
         id,
         ownerId: context.ownerId,
         projectId: context.projectId ?? null,
         runId: context.runId,
+        budgetId: context.budgetId,
         jobId: context.jobId,
         keyId,
         purpose: context.purpose,
@@ -231,9 +246,38 @@ export class Spending {
     return { limitUsd, usedShare: Math.floor(used * 10) / 10 };
   }
 
+  budgetTotal(budgetId: string) {
+    return total(this.database.db, eq(usage.budgetId, budgetId));
+  }
+
+  /** Whether calls are under way whose real price is not known yet. */
+  async isWaiting(budgetId: string): Promise<boolean> {
+    const open = inArray(usage.status, ["reserved", "sent"]);
+    return (await this.database.db.$count(usage, and(eq(usage.budgetId, budgetId), open))) > 0;
+  }
+
+  /** How many of each kind were ordered from what a person agreed to. */
+  async countOf(budgetId: string): Promise<Record<string, number>> {
+    const rows = await this.database.db
+      .select({ purpose: usage.purpose, count: count() })
+      .from(usage)
+      .where(eq(usage.budgetId, budgetId))
+      .groupBy(usage.purpose);
+    return Object.fromEntries(rows.map((row) => [row.purpose, row.count]));
+  }
+
   async runTotal(runId: string, db: Database["db"] | Tx = this.database.db) {
     return total(db, eq(usage.runId, runId));
   }
+}
+
+async function checkLimit(tx: Tx, which: SQL, maxUsd: number, limitUsd: number) {
+  if (fits(await total(tx, which), maxUsd, limitUsd)) return;
+  const unknown = await total(tx, and(which, eq(usage.status, "unknown")));
+  const why = unknown
+    ? ` This counts $${unknown.toFixed(2)} for calls that were cut off and may have been charged.`
+    : "";
+  throw new AppError(402, "run_limit", `Stopped at the budget of $${limitUsd.toFixed(2)}.${why}`);
 }
 
 /** Written so that a sum that is not a number never fits. */

@@ -1,8 +1,18 @@
+import { createHash } from "node:crypto";
 import { newId } from "@picassio/core";
 import { and, asc, desc, eq, gt, inArray, lt, sql } from "drizzle-orm";
 import type { Right } from "../access/project.ts";
 import type { Database, Tx } from "../db/client.ts";
-import { type ChatContext, type ChatProposal, chatMessages, chats, jobs } from "../db/schema.ts";
+import {
+  budgets,
+  type ChatContext,
+  type ChatOffer,
+  type ChatPart,
+  type ChatProposal,
+  chatMessages,
+  chats,
+  jobs,
+} from "../db/schema.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { Services } from "../services.ts";
 import { storable } from "../text.ts";
@@ -18,7 +28,18 @@ const MAX_AT_ONCE = 3;
 /** Tries whose files an answer is told about. */
 const MAX_TRIES_KNOWN = 20;
 const notOpen = () => new AppError(409, "not_open", "There is nothing waiting for review here.");
+const offerGone = () =>
+  new AppError(409, "not_open", "This price is out of date. Look at the newest message.");
+/** Money that was agreed to and not used is not kept open for longer. */
+const BUDGET_LASTS = sql`now() - interval '1 day'`;
 const stillWriting = () => new AppError(409, "busy", "This answer is still being written.");
+
+/** Begins the ids that only this server gives. A key could otherwise take the place of a press. */
+const OURS = "yes_";
+/** Some services count their calls from zero in each answer, so a part has a name only in its message. */
+const yesTo = (messageId: string, partId: string) =>
+  OURS + createHash("sha256").update(`${messageId} ${partId}`).digest("hex").slice(0, 40);
+export const isFree = (id: string) => !id.startsWith(OURS);
 
 export interface SendInput {
   text: string;
@@ -200,7 +221,142 @@ export class Chats {
     return { question, answer: answer!, isNew: false };
   }
 
-  async send(chatId: string, ownerId: string, input: SendInput) {
+  /** The newest price that the person was shown in this chat. */
+  private async newestOffer(
+    chatId: string,
+    { db = this.db, plans = false }: { db?: Database["db"] | Tx; plans?: boolean } = {},
+  ) {
+    const wanted = plans ? '$[*].offer ? (@.kind == "plan")' : "$[*].offer";
+    const [message] = await db
+      .select()
+      .from(chatMessages)
+      .where(
+        and(
+          eq(chatMessages.chatId, chatId),
+          sql`jsonb_path_exists(${chatMessages.parts}, ${wanted}::jsonpath)`,
+        ),
+      )
+      .orderBy(desc(chatMessages.seq))
+      .limit(1);
+    const part = message?.parts.findLast(
+      (p) => p.type === "tool" && p.offer && (!plans || p.offer.kind === "plan"),
+    );
+    return part?.type === "tool"
+      ? { message: message!, partId: part.id, offer: part.offer! }
+      : null;
+  }
+
+  /** The newest plan of this chat, and what the person agreed to pay for it. */
+  async work(chatId: string, ownerId: string) {
+    const [newest, [budget]] = await Promise.all([
+      this.newestOffer(chatId, { plans: true }),
+      this.db
+        .select()
+        .from(budgets)
+        .where(
+          and(
+            eq(budgets.chatId, chatId),
+            eq(budgets.ownerId, ownerId),
+            gt(budgets.createdAt, BUDGET_LASTS),
+          ),
+        )
+        .orderBy(desc(budgets.createdAt))
+        .limit(1),
+    ]);
+    return { plan: newest?.offer, budget };
+  }
+
+  /**
+   * The person pressed the button under a price. The limit is saved together with the message that
+   * asks to go on, so one is never there without the other, and pressing twice asks once.
+   */
+  async agree(
+    chatId: string,
+    messageId: string,
+    ownerId: string,
+    { partId, upToUsd, model }: { partId: string; upToUsd: number; model?: string },
+  ) {
+    const chat = await this.get(chatId, ownerId, "edit");
+    const message = await this.message(chatId, messageId, ownerId);
+    const part = message.parts.find((p) => p.type === "tool" && p.id === partId);
+    // They agree to the number that they saw.
+    if (part?.type !== "tool" || part.offer?.upToUsd !== upToUsd) throw offerGone();
+    // The price of a film is that of one model, so a yes to it asks that one.
+    const words = part.offer.items.find((item) => item.kind === "words");
+    const price = upToUsd ? `, up to $${upToUsd.toFixed(2)}` : "";
+    const text = part.offer.kind === "plan" ? `Yes, make it${price}.` : `Continue${price} more.`;
+    return this.send(
+      chatId,
+      ownerId,
+      {
+        text,
+        model: words?.model ?? model ?? message.model!,
+        mode: "apply",
+        id: yesTo(messageId, partId),
+      },
+      async (tx) => {
+        const { budgetId, items } = await this.closeOffer(tx, chat, messageId, partId, "agreed");
+        if (budgetId) {
+          const [raised] = await tx
+            .update(budgets)
+            // From now on, so that it lasts for the rest of the work.
+            .set({ limitUsd: sql`${budgets.limitUsd} + ${upToUsd}`, createdAt: new Date() })
+            .where(and(eq(budgets.id, budgetId), eq(budgets.ownerId, ownerId)))
+            .returning();
+          if (raised) return;
+        }
+        const id = newId("bdg");
+        await tx.insert(budgets).values({ id, ownerId, chatId, limitUsd: upToUsd, items });
+      },
+    );
+  }
+
+  async decline(chatId: string, messageId: string, ownerId: string, partId: string) {
+    const chat = await this.get(chatId, ownerId, "edit");
+    await this.db.transaction(async (tx) => {
+      await this.closeOffer(tx, chat, messageId, partId, "declined");
+      // That work is over, so each message has its usual limit again. An earlier plan must not pay for
+      // what comes after a no.
+      const mine = and(eq(budgets.chatId, chatId), eq(budgets.ownerId, ownerId));
+      await tx.delete(budgets).where(mine);
+    });
+    return this.message(chatId, messageId, ownerId);
+  }
+
+  /** Only the newest price can be answered, and once. */
+  private async closeOffer(
+    tx: Tx,
+    chat: Chat,
+    messageId: string,
+    partId: string,
+    status: ChatOffer["status"],
+  ): Promise<ChatOffer> {
+    await tx.select({ id: chats.id }).from(chats).where(eq(chats.id, chat.id)).for("update");
+    const newest = await this.newestOffer(chat.id, { db: tx });
+    const isIt = newest?.message.id === messageId && newest.partId === partId;
+    if (!isIt || newest.offer.status !== "open") throw offerGone();
+    const { message, offer } = newest;
+    // An answer that is being written saves its parts again, and would open it again.
+    if (BUSY.some((s) => s === message.status)) throw stillWriting();
+    const parts = message.parts.map((p) =>
+      p.type === "tool" && p.id === partId ? { ...p, offer: { ...offer, status } } : p,
+    );
+    const [saved] = await tx
+      .update(chatMessages)
+      .set({ parts })
+      .where(eq(chatMessages.id, messageId))
+      .returning();
+    await this.announce(chat, saved!, tx);
+    return offer;
+  }
+
+  /** `together` is saved with the message, or not at all. It is left out when it was sent before. */
+  async send(
+    chatId: string,
+    ownerId: string,
+    input: SendInput,
+    together?: (tx: Tx) => Promise<void>,
+  ) {
     const chat = await this.get(chatId, ownerId, "edit");
     await this.closeAbandoned(ownerId);
     await this.checkModel(ownerId, input.model);
@@ -209,6 +365,7 @@ export class Chats {
       await this.waitForOthers(tx, ownerId);
       const sent = await this.alreadySent(tx, chatId, ownerId, input);
       if (sent) return sent;
+      await together?.(tx);
       const [current] = await tx
         .select({ id: chatMessages.id })
         .from(chatMessages)
@@ -259,12 +416,7 @@ export class Chats {
   }
 
   /** Starts an answer over. What the first try changed is taken back first. */
-  async retry(
-    chatId: string,
-    messageId: string,
-    ownerId: string,
-    { model, agreed }: { model?: string; agreed?: boolean } = {},
-  ) {
+  async retry(chatId: string, messageId: string, ownerId: string, model?: string) {
     const chat = await this.get(chatId, ownerId, "edit");
     const message = await this.message(chatId, messageId, ownerId);
     const [newer] = await this.db
@@ -313,7 +465,7 @@ export class Chats {
         )
         .returning();
       if (!row) throw stillWriting();
-      return this.enqueue(tx, chat, row, { undoable, earlierTries, agreed });
+      return this.enqueue(tx, chat, row, { undoable, earlierTries });
     });
   }
 
@@ -321,7 +473,7 @@ export class Chats {
     tx: Tx,
     chat: Chat,
     message: ChatMessage,
-    more: { undoable: number[]; earlierTries?: string[]; agreed?: boolean },
+    more: { undoable: number[]; earlierTries?: string[] },
   ) {
     const job = await this.services.jobs.enqueue(
       {
@@ -443,6 +595,23 @@ export class Chats {
       },
       tx,
     );
+  }
+
+  /**
+   * One step of an answer, which can have a thousand. `textBefore` is how long the text above it is, so
+   * a page that lost some of it can tell.
+   */
+  step(chat: Chat, messageId: string, parts: ChatPart[], at: number) {
+    const before = parts[at - 1];
+    return this.services.events.publish({
+      ownerId: chat.ownerId,
+      projectId: chat.projectId,
+      type: "chat.step",
+      data: {
+        ...{ chatId: chat.id, messageId, at, part: storable(parts[at]) },
+        textBefore: before?.type === "text" ? before.text.length : null,
+      },
+    });
   }
 
   /** Text as it is typed. `at` is how much came before, so a page that joins late can tell. */

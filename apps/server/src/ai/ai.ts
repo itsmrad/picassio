@@ -67,6 +67,13 @@ const UNREADABLE = [
 const OPENROUTER = "https://openrouter.ai/api/v1";
 /** Claude under the names of OpenRouter, such as "anthropic/claude-opus-5.6". */
 const ROUTED_CLAUDE = /^anthropic\/(claude-[\w.-]+)$/;
+/** Claude from 4.6 on decides by itself how much to think, inside the length of its answer. */
+const THINKS_FREELY = /claude-[a-z]+-(4[.-][6-9]|[5-9])(?!\d)/;
+
+export interface Answering {
+  info: LanguageModelInfo;
+  paidBy: "user" | "platform";
+}
 
 /** Language models for the rest of the app. Every call is priced, limited, and recorded. */
 export class Ai {
@@ -129,9 +136,19 @@ export class Ai {
     throw new AppError(422, "no_key", `Add a key for ${label} in Settings to use this model.`);
   }
 
-  /** Whose key answers for this model. */
-  async paidBy(ownerId: string, modelId: string) {
-    return (await this.keyFor(ownerId, split(modelId).provider)).paidBy;
+  /** The model that `model` would ask first, and whose key pays: a fallback when the chosen one has none. */
+  async answering(ownerId: string, modelId: string): Promise<Answering> {
+    let problem: unknown;
+    for (const id of new Set([modelId, ...(await this.fallbacks(ownerId))])) {
+      try {
+        const info = await this.describe(ownerId, id);
+        return { info, paidBy: (await this.keyFor(ownerId, split(id).provider)).paidBy };
+      } catch (error) {
+        problem ??= error;
+        if (!canFallBack(error)) break;
+      }
+    }
+    throw problem;
   }
 
   async hasKey(ownerId: string, provider: ProviderId): Promise<boolean> {
@@ -246,7 +263,7 @@ export class Ai {
           cacheRead: 0,
           // The dearest way the prompt can be charged.
           cacheWrite: estimateTokens(params),
-          output: params.maxOutputTokens ?? DEFAULT_MAX_OUTPUT,
+          output: longestAnswer(params),
         }),
       });
     };
@@ -389,25 +406,50 @@ function routedClaude(name: string, key: string) {
   return createAnthropic({ authToken: key, baseURL: OPENROUTER, fetch: ask })(known);
 }
 
+/** With its thinking, which the SDK adds to the length that was asked for. */
+function longestAnswer({ maxOutputTokens = DEFAULT_MAX_OUTPUT, providerOptions }: CallOptions) {
+  const thinking = providerOptions?.anthropic?.thinking as { budgetTokens?: number } | undefined;
+  return maxOutputTokens + (thinking?.budgetTokens ?? 0);
+}
+
+/** The least that a provider takes. */
+const LEAST_THINKING = 1024;
+/** For older Claude models: thinks in half of the answer, so that all of it is in what is set aside. */
+function thinkingInside(params: CallOptions, most: number) {
+  const { reasoning = "provider-default" } = params;
+  if (["none", "provider-default"].includes(reasoning)) return { maxOutputTokens: most };
+  const budgetTokens = Math.floor(most / 2);
+  return budgetTokens < LEAST_THINKING
+    ? { maxOutputTokens: most, thinking: { type: "disabled" } }
+    : { maxOutputTokens: most - budgetTokens, thinking: { type: "enabled", budgetTokens } };
+}
+
 /** Changes a call into what this model can take. */
 function fitted({ sees, maxOutput }: LanguageModelInfo, provider: ProviderId, name: string) {
   const isRouted = provider === "openrouter" && ROUTED_CLAUDE.test(name);
   const isLikeOpenAi = !isRouted && (provider === "openrouter" || provider === "custom");
-  return (params: CallOptions): CallOptions => ({
-    ...params,
-    maxOutputTokens: Math.min(
+  return (params: CallOptions): CallOptions => {
+    const most = Math.min(
       params.maxOutputTokens ?? DEFAULT_MAX_OUTPUT,
       maxOutput ?? Number.POSITIVE_INFINITY,
-    ),
-    ...(isLikeOpenAi && { prompt: picturesAfterTools(params.prompt, sees) }),
-    // OpenRouter does not list this setting of tools.
-    ...(isRouted && {
-      providerOptions: {
-        ...params.providerOptions,
-        anthropic: { ...params.providerOptions?.anthropic, toolStreaming: false },
-      },
-    }),
-  });
+    );
+    const { maxOutputTokens, ...thinking } =
+      isRouted && !THINKS_FREELY.test(name)
+        ? thinkingInside(params, most)
+        : { maxOutputTokens: most };
+    return {
+      ...params,
+      maxOutputTokens,
+      ...(isLikeOpenAi && { prompt: picturesAfterTools(params.prompt, sees) }),
+      // OpenRouter does not list this setting of tools.
+      ...(isRouted && {
+        providerOptions: {
+          ...params.providerOptions,
+          anthropic: { ...params.providerOptions?.anthropic, ...thinking, toolStreaming: false },
+        },
+      }),
+    };
+  };
 }
 
 /**
@@ -572,7 +614,7 @@ function metered(
       const finish = async () => {
         if (usage?.outputTokens.total !== undefined) return settle(reservation, readUsage(usage));
         // Cut off or stopped. What it wrote is not known, because thinking can be hidden.
-        const output = params.maxOutputTokens ?? DEFAULT_MAX_OUTPUT;
+        const output = longestAnswer(params);
         await reservation.writeOff(input && tokenCost(info, { ...input, output })).catch(() => {});
       };
       const meter: Transformer<StreamPart, StreamPart> & { cancel: () => Promise<void> } = {

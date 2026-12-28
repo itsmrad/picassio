@@ -40,14 +40,25 @@ export function whyNoFilm({ label, sees, contextTokens }: LanguageModelInfo): st
   return null;
 }
 
-/** What a 3D film of 40 seconds usually costs in words. Voices are extra. */
+/** What a 3D film of 40 seconds usually costs in words. */
 export const filmCost = (model: LanguageModelInfo) => FILM_STEPS * tokenCost(model, FILM_STEP);
 /** Set aside for the last step of a film, as if nothing of it came from the cache. */
 const LAST_STEP = { input: 0, cacheRead: 0, cacheWrite: 95_000, output: 12_500 };
 
 /** The limit that a film needs, with a tenth to spare, in steps of half a dollar. */
-export const filmLimit = (model: LanguageModelInfo) =>
-  Math.ceil((filmCost(model) + tokenCost(model, LAST_STEP)) * 1.1 * 2) / 2;
+export const filmLimit = (model: LanguageModelInfo) => limitFor(model, filmCost(model));
+const limitFor = (model: LanguageModelInfo, usd: number) =>
+  Math.ceil((usd + tokenCost(model, LAST_STEP)) * 1.1 * 2) / 2;
+
+/** To finish one that stopped at its limit. Nobody knows how much is left, so half of it. */
+export function filmRest(model: LanguageModelInfo) {
+  const usd = filmCost(model) / 2;
+  return { usd, mostUsd: limitFor(model, usd) };
+}
+
+/** Set aside for the first step of an answer that goes on with a film. */
+export const filmStep = (model: LanguageModelInfo) =>
+  tokenCost(model, { input: 0, cacheRead: 0, cacheWrite: 40_000, output: 8000 });
 
 // Prices checked 2026-12-27, those of Anthropic 2026-12-28.
 export const LANGUAGE_MODELS: LanguageModelInfo[] = [

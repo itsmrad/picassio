@@ -403,7 +403,8 @@ counted in full as `unknown`, so spending is never shown too low.
 ## The chat agent
 
 `apps/server/src/agent`. A message starts a `chat.turn` job, so the answer goes on when the browser
-closes. Text arrives as `chat.typing` events; every step is saved and sent as `chat.message`.
+closes. Text arrives as `chat.typing` events. Every step is saved, and sent as `chat.step`: only that step,
+because a whole answer can have a thousand. `chat.message` has the whole message, when it begins and ends.
 
 - Tools are few and do the arithmetic themselves ("keep these sentences", "make it 30 seconds"). Each
   answers with what changed, or what to do instead. `EditSession` turns them into commits.
@@ -413,11 +414,14 @@ closes. Text arrives as `chat.typing` events; every step is saved and sent as `c
   has read it again, even if the change had nothing to do with the edit before.
 - `undo` means what was newest when the message was sent. It is recorded with the answer, so it is
   never done twice, and trying the answer again reverses it first.
-- An answer stops at 80 steps or $0.50. A 3D film that would pass that money is not begun: the answer ends
-  with `needs_agreement` and the likely price, and trying it again with `agree: true` allows the limit it
-  named (`filmLimit`). The server's own key never pays more than $0.50.
-- An answer that reached a limit ends as `done` with `cut_off`, because its work is kept. The next one gets
-  what it had read and written (`agent/learned.ts`), also after a stop or a failure.
+- An answer with a key stops at 80 steps or $0.50. A 3D film that would pass that money is not begun:
+  `tools/film-price.ts` shows its price first, on the same card and with the same yes as a plan. That sum is
+  the most that the whole film can cost, and the words of the model, the voices, and pictures all count
+  towards it. It holds for the model that the price was for, and for one film. At the end of it, one button
+  offers the rest. Whatever was agreed, the server's own key pays at most $0.50 of it (`sharedLimitUsd`).
+- An answer that reached a limit ends as `done` with `cut_off`, because its work is kept. So does one whose
+  provider got busy or silent after the first step. The next one gets what it had read and written
+  (`agent/learned.ts`), also after a stop or a failure.
 - Models that see no pictures, or have a small window, say so in the list and are refused the tools of
   films. Those without tools are not listed.
 - Claude through OpenRouter speaks Anthropic's own format, so caching, thinking, and pictures are the same
@@ -437,9 +441,19 @@ closes. Text arrives as `chat.typing` events; every step is saved and sent as `c
   or exported.
   A connected program sends no messages, so for it the $1 is for each call. A monthly limit on its key
   is what holds it back.
+- What can be made depends on the keys of the person, so `generate/ready.ts` looks it up for each message
+  (`<can_make>`) and for each call. When nothing can make a kind, `generate_media` refuses before any other
+  work, with one message that names the one thing to do. The chat shows it under the step (`why`).
+- For more than that $1, `show_plan` works out the price from what can be made now, and the chat shows it
+  with a button. Pressing it (`chats.agree`, closed to API keys) saves a row in `budgets` together with the
+  message that goes on. From then on that sum is the limit of the work, over all answers of the chat, for a
+  day (`usage.budgetId`). Nothing a model writes can make or raise it. While a plan waits, nothing that
+  costs money is started (`checkLimit` in `tools/plan.ts`, for every tool that does). A no ends the
+  sums that were agreed before in this chat. At a limit the answer orders nothing more, and shows one button for the rest.
+- Calls that only wait (`waits`) do not stand in line, because a program gives up on a call after a minute.
 - `transcribe` writes down what is said in a file, because captions and cuts by words need it. What it
-  costs counts towards the same $1.
-- `make_clips` starts the same job as `POST /smart/clips`, and its price counts towards the same $1. Clips
+  costs counts towards the same limit.
+- `make_clips` starts the same job as `POST /smart/clips`, and its price counts towards the same limit. Clips
   become projects of their own, so a key needs `generate` and `edit`, and may not be limited to one
   project. A long video takes many minutes, so an answer waits only briefly, and
   gives the links when it is asked again. A connected program can wait with `progress`.

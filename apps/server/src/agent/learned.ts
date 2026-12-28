@@ -12,14 +12,26 @@ export const CUT_OFF = "cut_off";
 const MAX_FILM = 24_000;
 const MAX_READ = 12_000;
 
+/** What it did, without the prices it showed. */
+const stepsOf = ({ parts }: ChatMessage) =>
+  parts.flatMap((p) => (p.type === "tool" && p.status === "done" && !p.offer ? [p] : []));
+
+/** Also when it was refused more, because it had reached what was agreed to. */
+const cameToItsEnd = ({ status, errorCode, parts }: ChatMessage) =>
+  status === "done" &&
+  errorCode !== CUT_OFF &&
+  !parts.some((p) => p.type === "tool" && p.offer?.kind === "more");
+
 /**
  * What the last answer had read when it was stopped, or "" when it came to its end. Without this,
- * "go on" would begin with reading, and paying for, all of it again.
+ * "go on" would begin with reading, and paying for, all of it again. An answer that failed before it
+ * did anything is passed over. `history` begins with the oldest.
  */
-export async function learnedBefore(session: EditSession, last: ChatMessage | undefined) {
-  if (last?.role !== "assistant") return "";
-  if (last.status === "done" && last.errorCode !== CUT_OFF) return "";
-  const steps = last.parts.flatMap((p) => (p.type === "tool" && p.status === "done" ? [p] : []));
+export async function learnedBefore(session: EditSession, history: ChatMessage[]) {
+  const answers = history.filter((m) => m.role === "assistant");
+  const last = answers.findLast((m) => cameToItsEnd(m) || stepsOf(m).length);
+  if (!last || cameToItsEnd(last)) return "";
+  const steps = stepsOf(last);
   const isOfFilm = (name: string) => FILM_TOOLS.includes(name);
   const others = steps.flatMap((s) => (isOfFilm(s.name) || !s.summary ? [] : [s]));
   const read = others.map(({ name, summary }) => `${name}: ${summary}`).join("\n\n");
@@ -28,7 +40,9 @@ export async function learnedBefore(session: EditSession, last: ChatMessage | un
   ];
   if (steps.some((s) => isOfFilm(s.name))) {
     const { ownerId, projectId } = session.options;
-    const [scene] = await session.services.scenes.list(ownerId, projectId);
+    const scenes = await session.services.scenes.list(ownerId, projectId);
+    const name = steps.findLast((s) => s.scene)?.scene;
+    const scene = scenes.find((s) => s.name === name) ?? scenes[0];
     // Saved steps are cut short, but how one begins says which way was read.
     const chosen =
       scene?.film.way ??

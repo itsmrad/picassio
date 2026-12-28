@@ -271,6 +271,8 @@ const OWN_WORK: Record<string, unknown> = {
   "POST /chats/:id/messages": { text: "Shorter" },
   "POST /chats/:id/messages/:messageId/retry": {},
   "POST /chats/:id/messages/:messageId/proposal": { accept: true },
+  // Agreeing to a price spends money, so it needs the right too.
+  "POST /chats/:id/messages/:messageId/offer": { accept: true, partId: "x", upToUsd: 1 },
   "POST /runs/:id/scenes": { scenes: [{ id: "s1", note: "Brighter" }] },
   "POST /runs/:id/resume": {},
   "POST /runs/:id/redo": { tasks: ["a"] },
