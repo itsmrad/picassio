@@ -1,7 +1,7 @@
 import { createHmac } from "node:crypto";
-import { test as base, expect, type Page } from "@playwright/test";
 import { openMailbox } from "../../server/test/mailbox.ts";
 import { startProcess } from "../../server/test/process.ts";
+import { test as base, expect, type Page } from "./base.ts";
 import { PASSWORD } from "./helpers.ts";
 
 /** Lets a test sign a link that is already too old. */

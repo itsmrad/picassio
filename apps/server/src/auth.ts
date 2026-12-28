@@ -5,6 +5,7 @@ import { and, eq } from "drizzle-orm";
 import type { Logger } from "pino";
 import { z } from "zod";
 import { CLIENT_ADDRESS } from "./access/address.ts";
+import { slowGuessing } from "./access/guessing.ts";
 import type { Db } from "./db/client.ts";
 import * as schema from "./db/schema.ts";
 import type { Config } from "./env.ts";
@@ -21,6 +22,7 @@ export function createAuth(
   endAccess: (userId: string) => Promise<void>,
 ) {
   const { GOOGLE_CLIENT_ID: clientId, GOOGLE_CLIENT_SECRET: clientSecret } = config;
+  const guessing = slowGuessing();
   const mail = createMail(config, log);
   /** With a mail server, an answer never tells that an address has an account. Its owner gets an email. */
   const confirmFirst = !!config.SMTP_URL;
@@ -48,7 +50,7 @@ export function createAuth(
             "reset",
             link(`/api/auth/reset-password/${token}?callbackURL=%2Fnew-password`),
           )),
-      onPasswordReset: async ({ user }) => {
+      onPasswordReset: async ({ user }, request) => {
         // The other links this person asked for must not work either.
         await db.delete(schema.verification).where(eq(schema.verification.value, user.id));
         // The link came by email, so the address is theirs.
@@ -57,6 +59,7 @@ export function createAuth(
           .set({ emailVerified: true })
           .where(eq(schema.user.id, user.id));
         await endAccess(user.id);
+        guessing.passwordReset(user.email, request);
       },
     },
     databaseHooks: {
@@ -120,6 +123,7 @@ export function createAuth(
       },
     },
     plugins: [
+      guessing.plugin,
       {
         id: "mail",
         endpoints: {

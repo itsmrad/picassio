@@ -16,6 +16,11 @@ export function explain({ code, status, confirmFirst }: Refusal) {
       : "Email or password is wrong.";
     return { field: "password", text } as const;
   }
+  if (code === "TOO_MANY_GUESSES") {
+    const text =
+      "Too many tries for this account. Wait 15 minutes, or use a browser you have signed in with before.";
+    return { field: "password", text } as const;
+  }
   if (code === "account_not_linked") {
     return {
       field: "password",

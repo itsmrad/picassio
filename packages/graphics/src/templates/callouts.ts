@@ -138,7 +138,8 @@ function place(s: Stage, value: string, at: Point, taken: Box[]) {
   const w = size.w + pad * 2 + 4 * u;
   const h = size.h + pad * 1.4;
   const down = at.y < safe.y + safe.h * 0.55 ? 1 : -1;
-  const right = at.x < safe.x + safe.w * 0.5 ? 1 : -1;
+  // A tour puts the mark in the very middle, where rounding must not choose the side.
+  const right = at.x < safe.x + safe.w * 0.5 + u ? 1 : -1;
   const reach = 110 * u;
   const fits = [
     [right, down],

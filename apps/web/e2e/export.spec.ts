@@ -40,6 +40,7 @@ test("a video is exported, survives a reload, and can be downloaded and shared",
   await start.click();
   const item = dialog.getByRole("listitem").filter({ hasText: "MP4 video, 720p, 0:01 to 0:03" });
   await expect(item).toBeVisible();
+  await expect(start).toBeFocused();
 
   // On a phone everything stays in one row, also during an export.
   await page.setViewportSize({ width: 360, height: 844 });
@@ -68,7 +69,11 @@ test("a video is exported, survives a reload, and can be downloaded and shared",
   ).toBeVisible();
   const url = await page.evaluate(() => navigator.clipboard.readText());
   await expect(item.getByLabel("Public link")).toHaveValue(url);
-  expect((await fetch(url)).status).toBe(200);
+  const stranger = await page.context().newPage();
+  const played = stranger.waitForResponse((response) => response.url().endsWith("/video"));
+  await stranger.goto(url);
+  expect((await played).ok()).toBe(true);
+  await stranger.close();
   await item.getByRole("button", { name: "Stop sharing" }).click();
   await expect(item.getByRole("button", { name: "Create a public link" })).toBeVisible();
   expect((await fetch(url)).status).toBe(404);

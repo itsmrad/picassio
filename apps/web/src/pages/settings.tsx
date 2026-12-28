@@ -21,7 +21,9 @@ export function SettingsPage({ section }: { section?: string }) {
   if (!chosen) return <Redirect to="/settings" replace />;
   return (
     <Page>
-      <h1 className="mb-6 font-semibold text-xl">Settings</h1>
+      <h1 tabIndex={-1} className="mb-6 font-semibold text-xl">
+        Settings
+      </h1>
       <div className="flex gap-x-10 gap-y-6 max-md:flex-col">
         <nav
           aria-label="Settings"
