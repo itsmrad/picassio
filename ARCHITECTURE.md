@@ -85,7 +85,8 @@ and do not take a place from renders. `stopped` cleans up after a job that faile
 Of jobs with the same priority, first comes that of whoever was served longest ago.
 
 A handler that mostly waits for a provider says `waits`, and up to 16 of those run at a time. The rest
-use this machine, so `WORKER_CONCURRENCY` limits them.
+use this machine, so `WORKER_CONCURRENCY` limits them. `perPerson` limits how many jobs of one type a
+person runs at once. A handler with it must never wait for another job of its own type.
 
 ## Runs
 
@@ -172,6 +173,18 @@ the library, and are deleted once measured unless the user keeps them. Links are
 separate program (`YTDLP_PATH`), whose only way out is a proxy that connects to those two sites on
 public addresses. Both sites refuse many data centres; an upload always works. `gate.ts` decides
 whether an example may be learned from.
+
+A style can also start from a built-in one (`presets.ts`). `planStyle` (`apply.ts`) turns a project
+and a style into `Op`s for the parts asked for: pauses, shots, transitions, colours, captions, titles,
+and music. It needs to know the footage first: the words in the transcript, and what `footage.ts`
+measures. `parts.ts` reads each part back from the project: a part that did not come closer to the
+style is undone, and a part the videos do not show clearly is left alone, each with the reason.
+`use.ts` does this in a job and commits one edit, so one undo takes it back. `styleForRun`
+gives the same style to a run that makes a video from nothing.
+
+After a style is applied, `readCorrections` finds what the person changed by hand, as values the style
+could take. `distance` says how far apart two styles are, from 0 to 1. `docs/benchmarks/style.md` shows
+how close edited footage comes to its reference.
 
 ## Events
 

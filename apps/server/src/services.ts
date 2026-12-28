@@ -22,6 +22,7 @@ import { openStorage, type Storage } from "./storage.ts";
 import { Runs } from "./studio/runs.ts";
 import { Studio } from "./studio/studio.ts";
 import { Styles } from "./style/service.ts";
+import { StyleUse } from "./style/use.ts";
 import { Webhooks } from "./webhooks/service.ts";
 
 /** Everything the routes and job handlers share. Built once per process. */
@@ -48,6 +49,7 @@ export interface Services {
   runs: Runs;
   studio: Studio;
   styles: Styles;
+  styleUse: StyleUse;
 }
 
 export async function createServices(
@@ -94,6 +96,9 @@ export async function createServices(
   const speech = new Speech({ ai, assets, database, ffmpeg, generate, jobs, spending, storage });
   const runs = new Runs({ database, events, jobs, spending, log });
   const styles = new Styles({ config, database, events, jobs, assets, storage, ffmpeg, ai, log });
+  const styleUse = new StyleUse({
+    ...{ config, database, jobs, projects, assets, storage, ffmpeg, styles, log },
+  });
   // Styles belong to a person, not to a project, so a key for one project cannot name them.
   for (const kind of ["sty", "exm"]) access.kinds.set(kind, async () => []);
   const webhooks = new Webhooks(database, events, log, jobs, runs, config);
@@ -120,9 +125,10 @@ export async function createServices(
     runs,
     studio,
     styles,
+    styleUse,
   };
   const services: Services = { ...parts, chats: new Chats(parts) };
-  // An answer can wait for a file that needs one of the few other places to be prepared.
+  // Waits for a model, so it must not queue behind exports. `Chats` limits how many a person has.
   // shortcut: files being made share these places, give answers their own when 16 are often taken.
   jobs.handle(TURN_JOB, (context) => runTurn(services, context), { waits: true });
   return services;
