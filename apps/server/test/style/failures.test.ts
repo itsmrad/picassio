@@ -144,6 +144,26 @@ test("money for the look belongs to its job: a stopped one gets none, a crashed 
   expect(heard).toEqual([1, 0, "stopped", "stopped"]);
 }, 60_000);
 
+test("ready means the video is gone, also when the server stopped in between", async () => {
+  const { assets: files } = server.services;
+  const style = await newStyle();
+  const real = files.discardReference.bind(files);
+  const seen: string[] = [];
+  const discard = vi.spyOn(files, "discardReference").mockImplementationOnce(async (asset) => {
+    seen.push((await ann("GET", `/api/styles/${style}`)).body.examples[0].status);
+    await real(asset);
+    throw new Error("the server stopped");
+  });
+  await add(style, { assetId: await upload() });
+  const { examples, values } = await settled(style);
+  expect(seen).toEqual(["analysing"]);
+  expect(examples[0].status).toBe("ready");
+  expect(values["look.kind"]).toBe("animated");
+  expect(readLook).toHaveBeenCalledTimes(1);
+  expect(await references()).toHaveLength(0);
+  discard.mockRestore();
+}, 60_000);
+
 test("the same file added twice at once is looked at once", async () => {
   const id = await upload();
   const path = server.services.assets.uploadPath(id);
