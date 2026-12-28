@@ -1022,6 +1022,8 @@ test("a model of the person's own service is listed, and edits the project", asy
       typicalUsd: null,
       paidBy: "key",
       unavailable: null,
+      note: null,
+      limits: null,
     });
 
     const { ask, answered, seconds } = await newChat();

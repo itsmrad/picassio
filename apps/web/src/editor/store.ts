@@ -11,6 +11,8 @@ export interface EditorState {
   /** Whoever only views gets an answer from every edit, and nothing changes. */
   role: Role;
   name: string;
+  /** The series that it is an episode of. */
+  seriesId: string | null;
   /** What to draw: saved edits, edits on their way, and any drag in progress. */
   doc: ProjectDoc;
   /** The same without the drag in progress. Changes under a drag when someone else edits. */
@@ -71,6 +73,7 @@ export function createEditor(
     /** Who is editing. */
     userId: string;
     role?: Role;
+    seriesId?: string | null;
     name: string;
     doc: ProjectDoc;
     revision: number;
@@ -134,6 +137,7 @@ export function createEditor(
       projectId: project.id,
       role,
       name: project.name,
+      seriesId: project.seriesId ?? null,
       doc: project.doc,
       settled: project.doc,
       revision: project.revision,

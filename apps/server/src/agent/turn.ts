@@ -221,6 +221,7 @@ async function converseWithProgram(
   signal: AbortSignal,
 ) {
   const { services } = session;
+  const own = await services.programTokens.find(session.options.ownerId, program);
   const keyId = currentKeyId();
   let calls = 0;
   const over = new AbortController();
@@ -260,6 +261,7 @@ async function converseWithProgram(
   try {
     await runProgram(program, services.config, {
       tools,
+      own,
       instructions: PROGRAM_INSTRUCTIONS,
       prompt: asOneText(messages, session.revision),
       signal,

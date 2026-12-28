@@ -3,6 +3,7 @@ import { type RefObject, useState } from "react";
 import { useStore } from "zustand";
 import { useEditor } from "../editor/store.ts";
 import { Button } from "../ui/button.tsx";
+import { LimitsLine } from "../ui/limits.tsx";
 import { matches } from "../ui/shortcuts.ts";
 import { AttachMenu, useAttachmentName } from "./attach.tsx";
 import { Picker } from "./picker.tsx";
@@ -35,8 +36,8 @@ const ELSEWHERE: Record<string, string> = {
   custom: "From your own service.",
   openrouter: "Through OpenRouter.",
 };
-const noteOn = ({ id, tier, unavailable }: Engine) =>
-  unavailable ?? ELSEWHERE[id.split("/")[0]!] ?? NOTES[tier];
+const noteOn = ({ id, tier, unavailable, note }: Engine) =>
+  unavailable ?? note ?? ELSEWHERE[id.split("/")[0]!] ?? NOTES[tier];
 
 function usualCost({ tier, typicalUsd: usd }: Engine) {
   if (tier === "own") return "your plan";
@@ -58,6 +59,8 @@ export function Composer(props: Props) {
     selection.length && selection !== ignored ? [{ type: "clips", clipIds: selection }] : [];
   const attachments = [...selected, ...added];
   const problem = tooLong(text) ?? tooMany(attachments);
+  // Only Claude Code says how much is left.
+  const own = engines.find((e) => e.id === model && e.note && e.tier === "own" && !e.unavailable);
 
   const send = async () => {
     if (!text.trim() || problem || sending) return;
@@ -143,8 +146,7 @@ export function Composer(props: Props) {
             value: e.id,
             label: e.label,
             note: noteOn(e),
-            // Without a key it can be picked, because the answer then leads to that key in Settings.
-            disabled: e.tier === "own" && e.unavailable !== null,
+            // One that cannot answer now can be picked, because the answer then leads to Settings.
             aside: usualCost(e),
           }))}
         />
@@ -160,6 +162,7 @@ export function Composer(props: Props) {
           <ArrowUp aria-hidden />
         </Button>
       </div>
+      {own && <LimitsLine limits={own.limits} />}
     </form>
   );
 }

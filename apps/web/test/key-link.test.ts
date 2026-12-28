@@ -1,6 +1,12 @@
 import { expect, test } from "vitest";
 import { keyAddress } from "../src/settings/key-link.tsx";
 
+test("a message about Claude Code leads to its token", () => {
+  const message =
+    "Your token for Claude Code has expired, so make a new one and add it in Settings.";
+  expect(keyAddress(message)).toBe("/settings/connect");
+});
+
 test.each([
   ["Add a key for ElevenLabs in Settings to use Eleven v4 Turbo.", "#elevenlabs"],
   ["Add a key for ElevenLabs or Sarvam in Settings to make transcripts.", "#elevenlabs"],

@@ -7,7 +7,7 @@ import {
   type TrackRole,
 } from "@picassio/core";
 import { useQueryClient } from "@tanstack/react-query";
-import { Mic, Upload as UploadIcon } from "lucide-react";
+import { Link as LinkIcon, Mic, Upload as UploadIcon } from "lucide-react";
 import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import { create } from "zustand";
 import { playback } from "../editor/playback.ts";
@@ -15,17 +15,20 @@ import { useEditor, useEditorStore } from "../editor/store.ts";
 import { auth } from "../lib/api.ts";
 import { readAgain } from "../lib/queries.ts";
 import { Button } from "../ui/button.tsx";
+import { Dialog } from "../ui/dialog.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
+import { IconButton } from "../ui/icon-button.tsx";
 import { Input } from "../ui/input.tsx";
 import { Loading } from "../ui/loading.tsx";
 import { Menu } from "../ui/menu.tsx";
 import { part } from "../ui/part.tsx";
 import { Segmented } from "../ui/segmented.tsx";
 import { type Option, Select } from "../ui/select.tsx";
-import { type Action, useFinder } from "../ui/shortcuts.ts";
+import { type Action, isTyping, useFinder } from "../ui/shortcuts.ts";
 import { AssetCard } from "./asset-card.tsx";
-import { type Asset, isSeeThrough, refOf, useAssets } from "./assets.ts";
+import { type Asset, applyStarted, isSeeThrough, refOf, useAssets } from "./assets.ts";
 import { fitIn, musicStart, takeShape } from "./fit.ts";
+import { fetchLink, LinkForm } from "./link-form.tsx";
 import { placeAsset, placeOnTop, roleOf } from "./place.ts";
 import { openRecorder, type Kind as Recordable, useRecorder } from "./recording.ts";
 import { forgetStock } from "./stock-search.ts";
@@ -162,14 +165,29 @@ export function useLibrary(projectId: string) {
     if (ops.length && commit("Match the first file", ops) && notice) say(notice);
   }, [data, editor]);
 
-  // Files dropped or pasted anywhere that no other panel wants.
+  // Files dropped or pasted, and links pasted, anywhere that no other panel wants.
   useEffect(() => {
     const take = (files: FileList | undefined, event: Event) => {
       if (!files?.length || event.defaultPrevented) return;
       event.preventDefault();
       void upload(projectId, [...files]);
     };
-    const onPaste = (event: ClipboardEvent) => take(event.clipboardData?.files, event);
+    const takeLink = async (link: string) => {
+      const { say } = editor.getState();
+      try {
+        applyStarted(queries, (await fetchLink(link, projectId)).asset);
+        say("Getting the video. It arrives in the Library.");
+      } catch (error) {
+        say((error as Error).message, "error");
+      }
+    };
+    const onPaste = (event: ClipboardEvent) => {
+      take(event.clipboardData?.files, event);
+      const text = event.clipboardData?.getData("text/plain").trim() ?? "";
+      if (event.defaultPrevented || isTyping() || !/^https?:\/\/\S+$/i.test(text)) return;
+      event.preventDefault();
+      void takeLink(text);
+    };
     const onDrop = (event: DragEvent) => take(event.dataTransfer?.files, event);
     const onDragOver = (event: DragEvent) => {
       if (event.dataTransfer?.types.includes("Files")) event.preventDefault();
@@ -182,7 +200,7 @@ export function useLibrary(projectId: string) {
       window.removeEventListener("drop", onDrop);
       window.removeEventListener("dragover", onDragOver);
     };
-  }, [projectId]);
+  }, [projectId, queries, editor]);
 }
 
 /**
@@ -271,6 +289,7 @@ function YourMedia({ onUpload }: { onUpload(): void }) {
   const { scope, kind, search } = useShown();
   const uploadButton = useRef<HTMLButtonElement>(null);
   const recordButton = useRef<HTMLButtonElement>(null);
+  const [linking, setLinking] = useState(false);
   const isRecording = useRecorder((s) => s.step !== "closed");
   const wasRecording = useRef(false);
   useEffect(() => {
@@ -295,13 +314,16 @@ function YourMedia({ onUpload }: { onUpload(): void }) {
           <Input
             type="search"
             aria-label="Search media"
-            placeholder="Search media"
+            placeholder="Search"
             value={search}
             onChange={(e) => show({ search: e.target.value })}
           />
           <Button ref={uploadButton} onClick={onUpload}>
             <UploadIcon /> Upload
           </Button>
+          <IconButton label="Paste a link" onClick={() => setLinking(true)}>
+            <LinkIcon />
+          </IconButton>
           <Menu
             align="end"
             items={RECORDINGS.map(({ kind, label }) => ({ label, onSelect: () => record(kind) }))}
@@ -364,19 +386,30 @@ function YourMedia({ onUpload }: { onUpload(): void }) {
               </>
             }
             action={
-              <Button
-                onClick={() => {
-                  // This button goes away when the first file arrives.
-                  uploadButton.current?.focus();
-                  onUpload();
-                }}
-              >
-                Upload files
-              </Button>
+              <div className="flex flex-wrap justify-center gap-2">
+                <Button
+                  onClick={() => {
+                    // This button goes away when the first file arrives.
+                    uploadButton.current?.focus();
+                    onUpload();
+                  }}
+                >
+                  Upload files
+                </Button>
+                <Button onClick={() => setLinking(true)}>Paste a link</Button>
+              </div>
             }
           />
         )}
       </div>
+      <Dialog open={linking} onClose={() => setLinking(false)} title="Get a video from a link">
+        <LinkForm
+          label="Paste a link"
+          projectId={projectId}
+          autoFocus
+          onAdded={() => setLinking(false)}
+        />
+      </Dialog>
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import type { Plan } from "@picassio/server/plan";
+import { NARRATOR, type Plan } from "@picassio/server/plan";
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowDown, ArrowUp, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -6,14 +6,14 @@ import { useStore } from "zustand";
 import { clock, dollars } from "../chat/words.ts";
 import type { ApiError } from "../lib/api.ts";
 import { readAgain } from "../lib/queries.ts";
+import { nameOf } from "../recreate/recipe.ts";
 import { KeyMessage } from "../settings/key-link.tsx";
 import { Button } from "../ui/button.tsx";
 import { IconButton } from "../ui/icon-button.tsx";
-import { Input } from "../ui/input.tsx";
-import { Textarea } from "../ui/textarea.tsx";
+import { SavedText as Text } from "../ui/saved-text.tsx";
 import { toast } from "../ui/toast.tsx";
 import { LimitField } from "./brief-form.tsx";
-import { askBeforeLeaving, draftOf } from "./draft.ts";
+import { draftOf } from "./draft.ts";
 import {
   changeScene,
   moveScene,
@@ -21,11 +21,14 @@ import {
   removeScene,
   restoreScene,
   type Scene,
+  sayInstead,
   sceneMs,
 } from "./plan.ts";
-import { isOutdated, type Run, resume, runKey } from "./server.ts";
+import { isOutdated, type Request, type Run, resume, runKey } from "./server.ts";
 
 const seconds = (ms: number) => clock(Math.round(ms / 1000) * 1000);
+
+const FIRST = { pictures: "Make the pictures", shot: "Make one shot", all: "Make the video" };
 
 /** The script and its scenes, to read and change before the video is made. */
 export function PlanEditor({ run, first, onNew }: { run: Run; first: Plan; onNew(): void }) {
@@ -43,6 +46,7 @@ export function PlanEditor({ run, first, onNew }: { run: Run; first: Plan; onNew
   const press = () => {
     seen.current = draft.replaced();
   };
+  const { recreate } = run.input.request as Request;
   const guesses = plan.bible.facts.filter((f) => !f.given);
 
   const approve = async () => {
@@ -120,6 +124,7 @@ export function PlanEditor({ run, first, onNew }: { run: Run; first: Plan; onNew
               }
               last={i === plan.scenes.length - 1}
               onChange={(change) => edit((p) => changeScene(p, scene.id, change))}
+              onSay={(line, who, words) => edit((p) => sayInstead(p, scene.id, line, who, words))}
               onMove={(by) => {
                 keepFocus(scene.id, by === 1 ? "down" : "up");
                 edit((p) => moveScene(p, scene.id, by));
@@ -157,7 +162,9 @@ export function PlanEditor({ run, first, onNew }: { run: Run; first: Plan; onNew
           onKeyDown={(event) => event.repeat || press()}
           onClick={() => void approve()}
         >
-          Make the video
+          {recreate
+            ? `${FIRST[recreate.first ?? "pictures"]}, up to ${dollars(Math.max(0, limit - run.spentUsd))}`
+            : "Make the video"}
         </Button>
       </footer>
       <div className="flex flex-none flex-col px-4 pt-2 pb-3">
@@ -198,11 +205,18 @@ interface RowProps {
   chapter?: string;
   last: boolean;
   onChange(change: Partial<Scene>): void;
+  onSay(line: number, who: string, words: string): void;
   onMove(by: 1 | -1): void;
   onRemove(): void;
 }
-function SceneRow({ scene, number, chapter, last, onChange, onMove, onRemove }: RowProps) {
+function SceneRow({ scene, number, chapter, last, onChange, onSay, onMove, onRemove }: RowProps) {
   const name = `scene ${number}`;
+  const { shot } = scene;
+  // Whoever spoke here speaks again when their words were taken out and others are typed.
+  const [speaker, setSpeaker] = useState<string>(NARRATOR);
+  const speaks = shot?.says[0]?.who;
+  if (speaks && speaks !== speaker) setSpeaker(speaks);
+  const says = shot?.says.length ? shot.says : [{ who: "", words: scene.narration }];
   return (
     <li aria-label={`Scene ${number}`} data-scene={scene.id} className="flex flex-col gap-1 py-3">
       {chapter && <h3 className="mb-1 font-semibold">{chapter}</h3>}
@@ -245,13 +259,22 @@ function SceneRow({ scene, number, chapter, last, onChange, onMove, onRemove }: 
           max={60}
           onSave={(headline) => onChange({ headline })}
         />
-        <Text
-          long
-          label={`Words of ${name}`}
-          value={scene.narration}
-          max={700}
-          onSave={(narration) => onChange({ narration })}
-        />
+        {says.map(({ who, words }, i) => (
+          <div key={i}>
+            {who && <span className="text-sm text-text-2">{nameOf(who)} says</span>}
+            <Text
+              long
+              label={
+                says.length > 1 ? `Words ${i + 1} of ${name}, ${nameOf(who)}` : `Words of ${name}`
+              }
+              value={words}
+              max={700}
+              empty={!!shot}
+              placeholder={shot && "Nobody speaks here"}
+              onSave={(text) => onSay(i, who || speaker, text)}
+            />
+          </div>
+        ))}
         <Text
           long
           label={`Picture of ${name}`}
@@ -262,41 +285,5 @@ function SceneRow({ scene, number, chapter, last, onChange, onMove, onRemove }: 
         />
       </div>
     </li>
-  );
-}
-
-interface TextProps {
-  label: string;
-  value: string;
-  max: number;
-  long?: boolean;
-  className?: string;
-  onSave(text: string): void;
-}
-/** Starts again when the text changes from outside, for example to a newer script. */
-const Text = (props: TextProps) => <TextField key={props.value} {...props} />;
-
-/** Saves when the person leaves the field. Empty text goes back to what it was. */
-function TextField({ label, value, max, long, className, onSave }: TextProps) {
-  const Control = long ? Textarea : Input;
-  const [typing, setTyping] = useState(false);
-  useEffect(() => (typing ? askBeforeLeaving() : undefined), [typing]);
-  return (
-    <Control
-      aria-label={label}
-      title={label}
-      defaultValue={value}
-      maxLength={max}
-      className={className}
-      onChange={(e: React.ChangeEvent<HTMLInputElement & HTMLTextAreaElement>) =>
-        setTyping(e.target.value.trim() !== value)
-      }
-      onBlur={(e: React.FocusEvent<HTMLInputElement & HTMLTextAreaElement>) => {
-        setTyping(false);
-        const text = e.target.value.trim();
-        if (!text) e.target.value = value;
-        else if (text !== value) onSave(text);
-      }}
-    />
   );
 }

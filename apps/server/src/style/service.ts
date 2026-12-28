@@ -174,9 +174,12 @@ export class Styles {
         createdAt: styles.createdAt,
         updatedAt: styles.updatedAt,
         examples: count(styleExamples.id),
+        /** It has a video to make one like, also while that is being read. */
+        recreates: sql<boolean>`coalesce(bool_or(${styleExamples.analysis} ? 'recipe' or ${jobTable.payload} ->> 'recipe' = 'true'), false)`,
       })
       .from(styles)
       .leftJoin(styleExamples, eq(styleExamples.styleId, styles.id))
+      .leftJoin(jobTable, eq(jobTable.id, styleExamples.jobId))
       .where(eq(styles.ownerId, ownerId))
       .groupBy(styles.id)
       .orderBy(desc(styles.updatedAt));
