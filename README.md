@@ -207,13 +207,13 @@ The worker mixes the sound and draws the video in parts. It can reuse finished p
 ## Engineering facts
 
 <!-- facts -->
-Counted at commit `767e3c379` of 2026-12-28.
+Counted at commit `45f39561e` of 2026-12-28.
 
 | What | How many |
 |---|--:|
-| Lines of TypeScript in the app | 105,089 |
-| Lines of tests | 56,237 |
-| Unit and server tests | 1686 in 148 files |
+| Lines of TypeScript in the app | 105,106 |
+| Lines of tests | 56,416 |
+| Unit and server tests | 1693 in 149 files |
 | Browser tests | 316 in 48 files |
 | Kinds of edit (`Op`) | 20 |
 | Tools of the chat agent | 26 |
