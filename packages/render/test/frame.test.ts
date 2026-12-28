@@ -10,6 +10,7 @@ import {
 } from "@picassio/core";
 import { describe, expect, it, vi } from "vitest";
 import { pageAt } from "../src/captions.ts";
+import { FONTS } from "../src/fonts.ts";
 import {
   breakLines,
   type Ctx,
@@ -508,4 +509,19 @@ it.each(
   const box = counts.map(boxOf).find(({ height }) => height > boxOf(1).height * 1.2)!;
   expect(box.y + box.height / 2).toBeLessThanOrEqual(SAFE.bottom * canvas.height + 1);
   expect(box.x + box.width / 2).toBeLessThanOrEqual(SAFE.right * canvas.width + 1);
+});
+
+// A font file with one weight must say 900 inside, or the Node canvas draws it fatter from 600 on.
+it.each(FONTS.map((font) => [font.family, font] as const))("%s gets no faked bold", (_, font) => {
+  const letters = ["A", "अ", "அ", "అ", "ಅ", "അ", "অ", "અ", "ਅ", "ଅ", "ا", "א", "ก", "♪", "😀"];
+  const letter = letters.find((l) => font.script?.test(l) ?? true)!;
+  const inkAt = (weight: number) => {
+    const canvas = createCanvas(200, 200);
+    const ctx = canvas.getContext("2d");
+    ctx.font = `${weight} 100px "${font.family}"`;
+    ctx.fillText(letter, 20, 140);
+    return ctx.getImageData(0, 0, 200, 200).data.reduce((sum, v, i) => sum + (i % 4 === 3 ? v : 0));
+  };
+  expect(inkAt(599)).toBeGreaterThan(0);
+  expect(inkAt(600) / inkAt(599)).toBeLessThan(1.05);
 });
