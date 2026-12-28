@@ -487,8 +487,8 @@ export const height = tell(
           people: { nilo: { holds: "gift", feeling: "happy" } },
           does: [act("nilo", "look", { to: "camera" }), act("nilo", "shrug", { at: 0.3 })],
         }),
-        see("room", "nilo pia", "full", {
-          angle: 0,
+        see("room", "nilo pia", "medium", {
+          angle: 40,
           people: {
             nilo: { at: [-0.5, 1.2], facing: "pia", feeling: "happy" },
             pia: { at: [0.9, 1.2], facing: "nilo", feeling: "happy" },
