@@ -120,6 +120,22 @@ test("what goes over the video is never under another picture", async () => {
   expect(overlays.map((t) => t.clips.map((c) => c.startMs))).toEqual([[8000], [9000], [11_000]]);
 });
 
+test("what goes over the video is seen when tracks were moved or hidden", async () => {
+  for (const op of [
+    { type: "track.move", trackId: "trk_main", index: 1 },
+    { type: "track.update", trackId: "trk_overlay", patch: { hidden: true } },
+  ] as const) {
+    const { session, use } = await talkingProject();
+    await session.edit("Change tracks", [Op.parse(op)]);
+    await use("add_media", { file: "pan.mp4", how: "over", at: 3 });
+    const { tracks } = session.doc;
+    const at = tracks.findIndex((t) => t.clips.some((c) => c.name === "pan.mp4"));
+    expect(tracks[at]).toMatchObject({ role: "overlay", hidden: false });
+    expect(tracks[at + 1]!.role).toBe("captions");
+    expect(at).toBeGreaterThan(tracks.findIndex((t) => t.role === "main"));
+  }
+});
+
 test("closing a gap tells what went, what was cut out, and what stayed behind", async () => {
   const { session, use, files } = await talkingProject();
   const video = { type: "video", assetId: files.talk.id } as const;
