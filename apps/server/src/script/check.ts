@@ -1,7 +1,7 @@
 import { type Figure, figuresIn, overlap, sameUnit } from "../studio/numbers.ts";
 import { countWords, spokenWords, WORDS_PER_MINUTE } from "../studio/plan.ts";
 import { GUIDES, type Kind } from "./index.ts";
-import { CLAIMS, EMPTY_OPENING, LEANING, WORN } from "./worn.ts";
+import { CLAIMS, EMPTY_OPENING, LEANING, POINTING, WORN } from "./worn.ts";
 
 export interface Words {
   /** What is said, in order. */
@@ -17,11 +17,12 @@ export interface Known {
   given: string;
   /** What is said in the recording, if there is one. */
   transcript?: string;
-  language?: string;
 }
 
 /** Counting this far is not a claim, unless it counts something such as money or hours. */
 const HARMLESS = 12;
+/** "Half a bowl" is no figure. */
+const PART = /^(half|quarter|thirds?|quarters?|fifths?)$/i;
 /** The part of the wanted words that may be missing or too much. */
 const LEEWAY = 0.1;
 /** So many sentences of so few words one after the other sound like a drum. */
@@ -136,6 +137,11 @@ function againstRecording(sentences: string[], transcript = ""): string[] {
   const leaning = sentences[0]?.match(LEANING)?.[0];
   if (leaning)
     found.push(`It begins with "${leaning}". Cut that word off, or begin with another sentence.`);
+  const pointing = sentences[0]?.match(POINTING)?.[0];
+  if (pointing)
+    found.push(
+      `It begins with "${pointing}", and a stranger does not know who or what that is. Begin with a sentence that names it, unless the next words do.`,
+    );
   const twice = sentences.find(
     (text, i) =>
       countWords(text) > 3 && sentences.findIndex((other) => plain(other) === plain(text)) !== i,
@@ -157,10 +163,11 @@ function wasSaid(words: string[], recorded: string[]): boolean {
 }
 
 /** Figures that stand nowhere in what the user gave. */
-function numbersNobodyGave(texts: string[], { given, transcript = "", language }: Known): string[] {
-  const known = figuresIn(`${given}\n${transcript}`, language);
+function numbersNobodyGave(texts: string[], { given, transcript = "" }: Known): string[] {
+  const known = figuresIn(`${given}\n${transcript}`);
   const everywhere = known.flatMap((figure) => figure.units);
-  const isHarmless = ({ values, units }: Figure) =>
+  const isHarmless = ({ text, values, units }: Figure) =>
+    PART.test(text) ||
     values.some((n) => n <= 1 || (Number.isInteger(n) && n <= HARMLESS && !units.length));
   const wasGiven = (one: Figure) =>
     known.some(
@@ -169,7 +176,7 @@ function numbersNobodyGave(texts: string[], { given, transcript = "", language }
         sameUnit(one.units, figure.units, everywhere),
     );
   const strange = texts
-    .flatMap((text) => figuresIn(text, language))
+    .flatMap((text) => figuresIn(text))
     .filter((figure) => !isHarmless(figure) && !wasGiven(figure));
   return [...new Set(strange.map(({ text, units }) => [text, ...units.slice(0, 1)].join(" ")))];
 }

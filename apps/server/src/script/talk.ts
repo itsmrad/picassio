@@ -22,7 +22,7 @@ SHORT CLIPS OUT OF A LONG TALK, 20 to 50 seconds each
 
 EACH SENTENCE YOU KEEP
 - Is whole. It does not begin with "and", "so", or "because", if the word can be cut off.
-- Says who or what it means. If "he", "they", or "that" points to something you cut out, take another sentence or keep that one too.
+- Says who or what it means, the first one above all. If "he", "they", or "that" points to something you cut out, take another sentence or keep that one too.
 - Means what the person meant. Never cut away a "not", an "if", or the half that softens it.
 
 THE TITLE on the picture, 3 to 7 words, for the first seconds: what one gets out of it, or the one odd thing in it. It is not the first sentence again, and claims nothing that the person does not say. Bad: "Amazing productivity tips!" Good: "Why she fires her best customers".

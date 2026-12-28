@@ -15,7 +15,8 @@ HOW IT IS BUILT
 2. The question that the moment leaves open, by second 5. Often it is the wrong guess: "You would think it is the cold. It is not."
 3. The answer in three or four steps. Each follows from the one before with so, but, or because. If two steps can change places, one is not needed.
 4. Something the viewer can notice or try, which shows that it is true.
-5. Back to the moment of the first sentence, which now looks different. One short sentence, and stop.
+5. Back to the moment of the first sentence, which now looks different. One short sentence, and stop. Read it as if it stood alone: it has to be true word for word, also inside your picture.
+ON THE PICTURE stand two to four short texts: the question, the one technical word, a number. Not the sentences.
 
 THE SENTENCES
 - 4 to 16 words, one thought each. Short ones and longer ones in turn, or it sounds like a list.

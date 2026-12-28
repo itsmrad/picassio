@@ -5,7 +5,8 @@ export const story: Guide = {
   limits: { pace: [160, 215], sentence: 20, opening: 18, shown: 8, numbers: "told" },
   text: `STORY TOLD OVER MOVEMENT: the picture does not help, so the words must do it all. A person tells what happened to them. 40 seconds are 120 to 140 words.
 
-WHOSE STORY IS IT? If the user told it, it stays theirs: the same people, events, order, and end, and their best sentences word for word. If they gave only its heart in a sentence, that sentence stays true, and you add the small steps between: what I saw, what I said, what they answered. Add no new person with a name, no illness, crime, death, or love, and no other end. Tell the user in your answer which steps you made up, so that they can put in the real ones.
+WHOSE STORY IS IT? If the user told it, it stays theirs: the same people, events, order, and end, and their best sentences word for word. If they gave only its heart in a sentence, that sentence stays true, and you add the small steps between: what I saw, what I said, what they answered. Three or four such steps are enough. Add no new person with a name, no illness, crime, death, or love, and no other end. The others in it are real people: never let them admit, know, or plan something that the user did not write. In your answer, name each step that you made up, so that the user can put in the real one.
+If the user leaves the story to you, all of it is yours.
 
 BEFORE THE FIRST SENTENCE, decide:
 - What the listener knows after the first sentence, and the one thing that is held back until the turn.

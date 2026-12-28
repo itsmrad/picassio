@@ -799,3 +799,17 @@ test("every clip of a very long video is found at once", async () => {
   expect(session.pick(clips.slice(0, 500).map((c) => c.id))).toHaveLength(500);
   expect(performance.now() - started).toBeLessThan(1000);
 });
+
+test("words are checked against what the user wrote and what is said on the timeline", async () => {
+  const { session, use } = await talkingProject();
+  expect(await use("script", { kind: "ad" })).toContain("ONE PROMISE");
+  session.options.asked = "an ad for my rice, 80 rupees";
+  const ad = { kind: "ad", said: ["This rice costs eighty rupees.", "It cooks for 40 minutes."] };
+  const said = await use("script", ad);
+  expect(said).toContain("gave no 40 minute");
+  expect(said).not.toContain("eighty");
+  expect(await use("script", { ...ad, given: "Label: 40 minutes" })).toContain("Nothing that can");
+  const talk = await use("script", { kind: "talk", said: ["Today we cook rice.", "Buy rice."] });
+  expect(talk).toContain('Nobody says this in the recording: "Buy rice."');
+  expect(talk).not.toContain('recording: "Today');
+});

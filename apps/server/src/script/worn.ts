@@ -6,6 +6,10 @@ export const EMPTY_OPENING =
 export const LEANING =
   /^(and|but|so|um|uh|yeah|well|because|which|or|also|exactly|right|okay|ok|like)(?![\p{L}\p{M}'’])/iu;
 
+/** A first word that means somebody or something said before. */
+export const POINTING =
+  /^(he|she|they|it|that|this|these|those|him|her|them|there)(['’]\p{L}+)?(?![\p{L}\p{M}])/iu;
+
 /** Phrases that everybody has heard in a hundred videos. The user's own words may have them. */
 export const WORN: RegExp[] = [
   /did you know/iu,

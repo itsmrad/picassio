@@ -11,7 +11,7 @@ ONE PROMISE. What does somebody have, a minute after buying it, that they did no
 
 HOW IT IS BUILT
 1. 0 to 3 seconds: the moment in which somebody needs it, or the thing already doing what it does. One deed, one picture. Not the name, not "looking for", not "tired of", not "introducing".
-2. The thing itself, large, with the one detail that only this one has. It must be seen in the pictures or told by the user.
+2. The thing itself, large, with the one detail that only this one has. It must be seen in the pictures or told by the user, and be a reason to want it: what one does with it, or how it was made. What everybody sees anyway, such as a white label, is no sentence.
 3. The price, alone, in a sentence of its own, without excuse: "Four hundred ninety-nine rupees."
 4. What to do next, one step that begins with a verb. Use the way that the user named. If none was named, "Send me a message" is true for every account; say in your answer that they can change it.
 
