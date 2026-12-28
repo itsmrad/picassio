@@ -202,10 +202,16 @@ export class Projects {
 
   /**
    * The public pages of its videos follow, except those with a title of their own.
-   * With `only`, nothing changes when it has another name by now.
+   * With `only`, nothing changes when it has another name by now. With `keepPages`, the public
+   * pages keep their titles, and the answer is whether there are any.
    */
-  async rename(projectId: string, ownerId: string, name: string, only?: string) {
-    await this.db.transaction(async (tx) => {
+  async rename(
+    projectId: string,
+    ownerId: string,
+    name: string,
+    { only, keepPages = false }: { only?: string; keepPages?: boolean } = {},
+  ) {
+    return this.db.transaction(async (tx) => {
       const mine = and(
         eq(projects.id, projectId),
         eq(projects.ownerId, ownerId),
@@ -217,26 +223,27 @@ export class Projects {
         .where(mine)
         .for("update");
       if (!before) throw notFound("Project");
-      if (only !== undefined && before.name !== only) return;
+      if (only !== undefined && before.name !== only) return false;
       await tx.update(projects).set({ name }).where(mine);
       const videos = tx
         .select({ id: assets.id })
         .from(assets)
         .where(and(eq(assets.projectId, projectId), eq(assets.ownerId, ownerId)));
-      await tx
-        .update(shares)
-        .set({ title: name })
-        .where(
-          and(
-            eq(shares.ownerId, ownerId),
-            eq(shares.title, before.name),
-            inArray(shares.assetId, videos),
-          ),
-        );
+      const pages = and(eq(shares.ownerId, ownerId), inArray(shares.assetId, videos));
+      const kept = keepPages
+        ? await tx.select({ id: shares.id }).from(shares).where(pages).limit(1)
+        : [];
+      if (!keepPages) {
+        await tx
+          .update(shares)
+          .set({ title: name })
+          .where(and(pages, eq(shares.title, before.name)));
+      }
       await this.events.publish(
         { ownerId, projectId, type: "project.renamed", data: { name } },
         tx,
       );
+      return kept.length > 0;
     });
   }
 
