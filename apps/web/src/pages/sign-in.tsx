@@ -11,9 +11,10 @@ import { explain } from "./explain-sign-in.ts";
 const MIN_PASSWORD = 10;
 const MAX_PASSWORD = 128;
 
-/** Shown at any address while signed out, so that signing in continues where the link led. */
+/** Starts at a fixed height, so that an error under a field does not move the form.
+ * Shown at any address while signed out, so that signing in continues where the link led. */
 export const SignInPage = () => (
-  <main className="grid h-full place-items-center overflow-y-auto bg-bg-1 p-4">
+  <main className="flex h-full items-start justify-center overflow-y-auto bg-bg-1 px-4 pt-[max(16px,28vh)] pb-4">
     <SignInForm />
   </main>
 );

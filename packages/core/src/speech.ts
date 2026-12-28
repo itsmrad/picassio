@@ -133,6 +133,8 @@ export interface Cut {
   endMs: number;
   /** What is removed, or the words around a pause. */
   text: string;
+  /** For a pause: its whole length. A part of it may stay. */
+  pauseMs?: number;
 }
 
 export interface CleanUp {
@@ -183,6 +185,7 @@ export function findCleanUp(doc: ProjectDoc, words: SpokenWord[], options: Clean
             text: removed.length
               ? removed.map((w) => w.text).join(" ")
               : `${previous ? `after "${previous.text}"` : "before the first word"}`,
+            pauseMs: first ? undefined : Math.round(end - start),
           });
         }
       }
