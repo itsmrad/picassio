@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, rm, stat, writeFile } from "node:fs/promises";
 import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import {
@@ -18,6 +18,7 @@ import { assets as assetTable, jobs as jobTable } from "../db/schema.ts";
 import { AppError, inQuotes } from "../errors.ts";
 import { type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
 import type { Services } from "../services.ts";
+import { newWork } from "../work.ts";
 import {
   type ExportPlan,
   ExportSettings,
@@ -276,8 +277,7 @@ export async function lookAt(
       .filter((t) => t.kind === "visual" && !t.hidden)
       .map((t) => ({ ...t, clips: t.clips.filter(isNear) })),
   };
-  await mkdir(join(config.DATA_DIR, "work"), { recursive: true });
-  const work = await mkdtemp(join(config.DATA_DIR, "work", "look-"));
+  const work = await newWork(config.DATA_DIR, "look", ownerId);
   try {
     const files = await fetchFiles(services, seen, ownerId, work, signal, true);
     const parts = plans.map(({ from }, i) => ({
@@ -301,7 +301,7 @@ export async function lookAt(
   }
 }
 
-const workFolder = ({ config }: Services, job: Job) =>
+const workFolder = ({ config }: Pick<Services, "config">, job: Job) =>
   join(config.DATA_DIR, "work", `export-${job.id}`);
 
 /** A failed export keeps its finished parts for another try. A cancelled one starts from nothing. */
@@ -354,6 +354,19 @@ export async function forgetUnasked({ database: { db }, storage }: Services, nam
     .from(jobTable)
     .where(and(eq(jobTable.type, "export"), sql`${jobTable.payload}->>'snapshot' = ${snapshot}`));
   if (!job) await storage.remove([snapshot]);
+}
+
+/** Deletes an export that is not running, with everything it stored, also one that stopped halfway. */
+export async function eraseExport(
+  services: Pick<Services, "config" | "database" | "storage">,
+  job: Job,
+) {
+  const { database, storage } = services;
+  const { snapshot } = job.payload as Partial<ExportPayload>;
+  await rm(workFolder(services, job), { recursive: true, force: true });
+  const made = Object.values(madeBy(job));
+  await storage.remove(snapshot ? [snapshot, ...made] : made);
+  await database.db.delete(jobTable).where(eq(jobTable.id, job.id));
 }
 
 async function text(stream: AsyncIterable<Buffer>) {
