@@ -15,10 +15,12 @@ const RECENT_MS = 2000;
 /** A file that did not open is not asked for again before this. */
 const RETRY_MS = 3000;
 
+type AnyFile = PreviewFile | "parts";
+
 interface Kind<T> {
   /** The best file that can be opened now. */
-  made(assetId: string): PreviewFile | undefined;
-  open(assetId: string, file: PreviewFile): Promise<T>;
+  made(assetId: string): AnyFile | undefined;
+  open(assetId: string, file: AnyFile): Promise<T>;
   size(value: T): number;
   most: number;
   close(value: T): void;
@@ -26,7 +28,7 @@ interface Kind<T> {
 }
 
 interface Opening<T> {
-  file: PreviewFile;
+  file: AnyFile;
   value: Promise<T>;
   failed: boolean;
   /** Set when it is open, but the file it replaces is still being read. */
@@ -37,7 +39,7 @@ export class Shelf<T> {
   private readonly kind: Kind<T>;
   private readonly onProblem: (assetId: string, error: unknown) => void;
   /** Longest unused first. */
-  private readonly open = new Map<string, { value: T; file: PreviewFile; usedAt: number }>();
+  private readonly open = new Map<string, { value: T; file: AnyFile; usedAt: number }>();
   private readonly opening = new Map<string, Opening<T>>();
   private closed = false;
 
@@ -127,8 +129,8 @@ export class Shelf<T> {
 export class Files {
   /** Set this again whenever it changes: files are opened once they are made. */
   known: Known & { preparing?: Preparing } = { isPending: true };
-  /** Originals that need a copy before they can play here. */
-  private readonly needCopy = new Set<string>();
+  /** Addresses of files that cannot play here, so that the next best one is taken. */
+  private readonly unplayable = new Set<string>();
   private readonly problems = new Map<string, string>();
   /** Video and sound. */
   readonly media: Shelf<SourceFile>;
@@ -155,8 +157,8 @@ export class Files {
       onProblem();
     };
     const open =
-      <T>(read: (assetId: string, file: PreviewFile) => Promise<T>) =>
-      async (assetId: string, file: PreviewFile) => {
+      <T>(read: (assetId: string, file: AnyFile) => Promise<T>) =>
+      async (assetId: string, file: AnyFile) => {
         const value = await read(assetId, file);
         faulty.delete(assetId);
         this.problems.delete(assetId);
@@ -164,14 +166,20 @@ export class Files {
       };
     this.media = new Shelf<SourceFile>(
       {
-        // Making a copy can take minutes. Until then the original plays, where it can.
-        made: (id) => madeFile(this.known, id, this.needCopy.has(id) ? ["proxy"] : PLAYABLE),
+        // Making a copy can take minutes. Until then the original plays, or what is made so far.
+        made: (id) => {
+          const plays = (file: AnyFile) => !this.unplayable.has(urlOf(id, file));
+          const file = madeFile(this.known, id, plays("original") ? PLAYABLE : ["proxy"]);
+          const isMaking = this.known.preparing?.[id] !== undefined;
+          return file ?? (isMaking && this.isVideo(id) && plays("parts") ? "parts" : undefined);
+        },
         open: open(async (id, file) => {
-          const asIs = file === "original";
+          const url = urlOf(id, file);
+          const kind = file === "original" || file === "parts" ? file : "copy";
           try {
-            return await openFile(fileUrl(id, file), (error) => void onFault(id, error), asIs);
+            return await openFile(url, (error) => void onFault(id, error), kind);
           } catch (error) {
-            if (error instanceof UnplayableError && asIs) this.needCopy.add(id);
+            if (error instanceof UnplayableError && kind !== "copy") this.unplayable.add(url);
             throw error;
           }
         }),
@@ -200,11 +208,11 @@ export class Files {
     return this.known.data?.find((a) => a.id === assetId)?.kind === "video";
   }
 
-  /** Why a file cannot be shown or heard, for people. */
-  problemOf(assetId: string): string | null {
+  /** Why a file cannot be shown or heard, for people. `missing`: its picture is not here. */
+  problemOf(assetId: string, missing = false): string | null {
     const asset = this.known.data?.find((a) => a.id === assetId);
     const preparing = this.known.preparing?.[assetId];
-    const waits = asset && !this.media.has(assetId) && unfinished(asset, preparing);
+    const waits = asset && (missing || !this.media.has(assetId)) && unfinished(asset, preparing);
     return waits || (this.problems.get(assetId) ?? null);
   }
 
@@ -215,6 +223,9 @@ export class Files {
 }
 
 const PLAYABLE: PreviewFile[] = ["proxy", "original"];
+
+const urlOf = (assetId: string, file: AnyFile) =>
+  file === "parts" ? `/api/assets/${assetId}/parts/parts.m3u8` : fileUrl(assetId, file);
 
 /** A file opened, but a part of it cannot be read. */
 class PartError extends Error {}

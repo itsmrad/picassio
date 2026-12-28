@@ -296,7 +296,8 @@ export class Player {
         clearTimeout(slow);
         if (this.closed || this.round) break;
         status.setState({ waiting: false });
-        if (loads.some((l) => l.status === "rejected")) this.tryAgain();
+        const isMissing = wanted.some((w) => !this.stillOf(w.clip, w.sourceMs));
+        if (isMissing || loads.some((l) => l.status === "rejected")) this.tryAgain();
       }
       // While someone scrubs, a newer moment may be waiting. Show this one anyway: it is on the way.
       this.draw(doc, ms, frame, this.stillOf);
@@ -359,21 +360,29 @@ export class Player {
   }
 
   private draw(doc: ProjectDoc, ms: number, frame: number, picture: FrameMedia["picture"]) {
-    drawFrame(this.context, doc, ms, { picture });
-    const problem = this.problemAt(doc, ms);
+    const missing = new Set<string>();
+    drawFrame(this.context, doc, ms, {
+      picture: (clip, sourceMs) => {
+        const found = picture(clip, sourceMs);
+        if (!found) missing.add(clip.assetId);
+        return found;
+      },
+    });
+    const problem = this.problemAt(doc, ms, missing);
     if (problem !== status.getState().problem) status.setState({ problem });
     this.shownFrame = frame;
     this.canvas.dataset.frame = String(frame);
   }
 
   /** What to tell people when something at this moment cannot be shown or heard. */
-  private problemAt(doc: ProjectDoc, ms: number): string | null {
+  private problemAt(doc: ProjectDoc, ms: number, missing: Set<string>): string | null {
     const used = [
       ...picturesAt(doc, ms).map((w) => w.clip),
       ...doc.tracks.flatMap((t) => (t.muted ? [] : (clipAt(t, ms) ?? []))),
     ];
     for (const clip of used) {
-      const problem = "assetId" in clip && this.files.problemOf(clip.assetId);
+      const problem =
+        "assetId" in clip && this.files.problemOf(clip.assetId, missing.has(clip.assetId));
       if (problem) return problem;
     }
     return null;

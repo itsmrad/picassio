@@ -609,6 +609,12 @@ export const NOTES: Record<string, Note> = {
     about: "file is original, proxy, thumb, strip, or peaks.",
     answers: "file",
   },
+  "GET /assets/:id/parts/:name": {
+    title: "Read a preview that is still being made",
+    about:
+      "For videos. name is parts.m3u8, a playlist that grows, or a file named in it. They go away an hour or two after the proxy file is made.",
+    answers: "file",
+  },
   "GET /smart": {
     title: "List the one-click edits",
     about: "A key limited to one project has to name it as projectId.",

@@ -378,6 +378,7 @@ test("a file that needs a copy says how far that is, and shows once it is made",
   const { page, assets, open } = project;
   const { asked, made } = await beforeCopy(project);
   await page.route(/files\/original/, (route) => route.fulfill({ body: "not a video" }));
+  await page.route(/\/parts\//, (route) => route.fulfill({ status: 404 }));
   await page.route(/\/jobs\?type=asset\.ingest/, (route) =>
     route.fulfill({ json: [{ assetId: assets.counter.id, status: "running", progress: 0.42 }] }),
   );
@@ -394,6 +395,51 @@ test("a file that needs a copy says how far that is, and shows once it is made",
   await made();
   await expect.poll(async () => (await readNumber(page)).number, { timeout: 3000 }).toBe(FPS);
   await expect(notes(project)).toBeEmpty();
+});
+
+test("the finished parts of a copy play while the rest is made", async ({ project }) => {
+  const { page, assets, open } = project;
+  const { asked, made } = await beforeCopy(project);
+  const { id } = assets.counter;
+  await page.route(/files\/original/, (route) => route.fulfill({ body: "not a video" }));
+  let percent = 42;
+  await page.route(/\/jobs\?type=asset\.ingest/, (route) =>
+    route.fulfill({ json: [{ assetId: id, status: "running", progress: percent / 100 }] }),
+  );
+  // Only the first four seconds are there at first.
+  let isWhole = false;
+  await page.route(`**/api/assets/${id}/parts/parts.m3u8`, async (route) => {
+    const response = await route.fetch();
+    const list = await response.text();
+    const first = list.slice(0, list.indexOf("parts0.m4s") + "parts0.m4s\n".length);
+    await route.fulfill({ body: isWhole ? list : first, contentType: "text/plain" });
+  });
+  await listenIn(page);
+  await open([video(project, { inMs: 1000 })]);
+  await expect.poll(async () => (await readNumber(page)).number).toBe(FPS);
+  await expect(notes(project)).toBeEmpty();
+  await page.keyboard.press("Space");
+  expect((await record(page, 2000)).beeps.length).toBeGreaterThanOrEqual(2);
+  await page.keyboard.press("Space");
+
+  // Four seconds on, where there is nothing yet. Going back works at once.
+  await page.keyboard.press("Home");
+  for (let i = 0; i < 12; i++) await page.keyboard.press("Shift+ArrowRight");
+  await expect(notes(project)).toContainText('"counter.mp4" is getting ready, 42% done.');
+  await page.keyboard.press("Home");
+  await expect.poll(async () => (await readNumber(page)).number, { timeout: 2000 }).toBe(FPS);
+  await expect(notes(project)).toBeEmpty();
+
+  isWhole = true;
+  percent = 90;
+  for (let i = 0; i < 12; i++) await page.keyboard.press("Shift+ArrowRight");
+  await expect.poll(async () => (await readNumber(page)).number, { timeout: 15_000 }).toBe(150);
+  await expect(notes(project)).toBeEmpty();
+  expect(asked).not.toContain("proxy");
+  await made();
+  await page.keyboard.press("ArrowRight");
+  await expect.poll(() => asked).toContain("proxy");
+  await expect.poll(async () => (await readNumber(page)).number).toBe(151);
 });
 
 test("a deleted file and one the browser cannot play say so", async ({ project }) => {

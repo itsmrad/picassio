@@ -101,6 +101,7 @@ export async function ingest(
     const tryProxy = () =>
       makeProxy(ffmpeg, path, info, join(work, "proxy.mp4"), {
         signal,
+        parts: assets.partsPath(assetId),
         onProgress: (ms) => progress(ms / info.durationMs, "Making a smooth preview"),
       });
     const copy = tryProxy()
@@ -294,16 +295,22 @@ async function makeThumb(
 
 const soundFilters = ({ channels }: AudioInfo) => `${plainSound(channels)},${FROM_ZERO}`;
 
+/** Seconds in each part. A part begins with a whole picture. */
+const PART_S = 4;
+/** In front of what the "tee" output of FFmpeg reads as its own signs. */
+const forTee = (path: string) => path.replace(/[\\'|]/g, "\\$&");
+
 /**
  * A small copy with a keyframe every half second, so that scrubbing is smooth. See-through videos
- * become WebM, because MP4 cannot hold transparency.
+ * become WebM, because MP4 cannot hold transparency. The preview plays the `parts` of other videos
+ * until the copy is whole: the same pictures and sound, listed in `parts.m3u8` as they are finished.
  */
 async function makeProxy(
   ffmpeg: Ffmpeg,
   path: string,
   info: Accepted,
   to: string,
-  options: { signal: AbortSignal; onProgress: (ms: number) => void },
+  { parts, ...options }: { parts: string; signal: AbortSignal; onProgress: (ms: number) => void },
 ): Promise<string | null> {
   if (info.kind === "image") return null;
   const video = info.kind === "video" ? info.video : null;
@@ -321,11 +328,23 @@ async function makeProxy(
         "160k",
       ]
     : [];
+  const list = `hls_time=${PART_S}:hls_playlist_type=event:hls_segment_type=fmp4:hls_flags=temp_file`;
+  const both = [
+    `[f=mp4:movflags=+faststart]${forTee(to)}`,
+    `[f=hls:onfail=ignore:${list}]${forTee(join(parts, "parts.m3u8"))}`,
+  ];
+  // What an earlier try left there would be older parts of the same film.
+  await rm(parts, { recursive: true, force: true });
+  if (video) await mkdir(parts, { recursive: true });
+  const output = !video
+    ? ["-movflags", "+faststart", to]
+    : video.transparent
+      ? ["-f", "webm", to]
+      : ["-flags", "+global_header", "-f", "tee", both.join("|")];
   await ffmpeg.run(
     [...(video ? decoder(video) : []), "-i", path, ...picture, ...audio].concat(
       ["-sn", "-dn", "-map_metadata", "-1"],
-      video?.transparent ? ["-f", "webm"] : ["-movflags", "+faststart"],
-      to,
+      output,
     ),
     { ...options, timeoutMs: PREVIEW_LIMIT_MS },
   );
