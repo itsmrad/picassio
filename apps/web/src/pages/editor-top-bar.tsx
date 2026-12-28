@@ -1,6 +1,7 @@
 import { ChevronDown, ChevronLeft, Redo2, Undo2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
+import { usePossibleSteps } from "../editor/history.ts";
 import { useEditor } from "../editor/store.ts";
 import { ExportButton } from "../export/export-button.tsx";
 import { api, read } from "../lib/api.ts";
@@ -22,8 +23,21 @@ export function TopBar({ view = [] }: { view?: Action[] }) {
   // The menu shows which theme is on.
   useTheme((s) => s.theme);
   const projects = { label: "All projects", group: "Editor", run: () => leave() };
-  const back = { label: "Undo", group: "Editor", keys: ["mod+z"], run: () => void undo() };
-  const again = { label: "Redo", group: "Editor", keys: ["mod+shift+z"], run: () => void redo() };
+  const possible = usePossibleSteps();
+  const back = {
+    label: "Undo",
+    group: "Editor",
+    keys: ["mod+z"],
+    run: () => void undo(),
+    blocked: () => !possible.undo && "Nothing to undo",
+  };
+  const again = {
+    label: "Redo",
+    group: "Editor",
+    keys: ["mod+shift+z"],
+    run: () => void redo(),
+    blocked: () => !possible.redo && "Nothing to redo",
+  };
   const settings = { label: "Settings", group: "Editor", run: () => leave("/settings") };
   useActions([back, again, projects, settings]);
   useProjectFinder(
@@ -32,7 +46,7 @@ export function TopBar({ view = [] }: { view?: Action[] }) {
   );
 
   return (
-    <header className="flex min-h-11 shrink-0 flex-wrap items-center gap-1 bg-bg-1 pr-3 pl-2 max-md:gap-0 max-md:px-0">
+    <header className="flex min-h-11 shrink-0 flex-wrap items-center gap-1 bg-bg-1 pr-4 pl-2 max-md:gap-0 max-md:px-0">
       <IconButton {...asButton(projects)}>
         <ChevronLeft />
       </IconButton>
@@ -56,10 +70,10 @@ export function TopBar({ view = [] }: { view?: Action[] }) {
       </Menu>
       <SaveState />
       <span aria-hidden className="mx-2 h-4 w-px bg-bg-3 max-md:hidden" />
-      <IconButton {...asButton(back)}>
+      <IconButton {...asButton(back)} off={back.blocked() || undefined}>
         <Undo2 />
       </IconButton>
-      <IconButton {...asButton(again)}>
+      <IconButton {...asButton(again)} off={again.blocked() || undefined}>
         <Redo2 />
       </IconButton>
       <History />
@@ -82,7 +96,8 @@ const SaveState = () => {
     <span
       role="status"
       className={cx(
-        "ml-1 text-sm",
+        // As wide as "Saving", so that the buttons after it stay still.
+        "ml-1 min-w-9 text-sm",
         // On a phone there is room for the warning only, on its own line, so that all of it can be read.
         stuck
           ? "text-warn max-md:order-last max-md:ml-0 max-md:w-full max-md:p-3 max-md:pt-0"
