@@ -1,3 +1,6 @@
+import { once } from "node:events";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { AssetRef, Op, type OpInput, projectDurationMs } from "@picassio/core";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
@@ -10,7 +13,7 @@ import { chatMessages, jobs, usage } from "../src/db/schema.ts";
 import { AppError } from "../src/errors.ts";
 import type { AppEvent } from "../src/events.ts";
 import { fakeClaude } from "./fake-claude.ts";
-import { testServer, until } from "./helpers.ts";
+import { saveKey, testServer, until } from "./helpers.ts";
 
 type Person = Awaited<ReturnType<typeof server.signUp>>;
 let server: Awaited<ReturnType<typeof testServer>>;
@@ -446,13 +449,89 @@ test("a provider error is explained without its details", async () => {
   const logged = vi.spyOn(server.services.log, "warn");
   await ask("Greet me");
   const answer = await answered();
-  expect(answer.error).toBe("The model's provider refused the key. Check it in Settings.");
+  expect(answer.error).toBe("Anthropic did not accept the key. Check it in Settings.");
   expect(answer.errorCode).toBe("bad_key");
   expect(JSON.stringify(answer)).not.toContain("secret detail");
   // The error holds the whole request. What people say in their videos must not reach the log.
   const line = JSON.stringify(logged.mock.calls);
-  expect(line).toContain(`"status":401`);
+  expect(line).toContain(`"code":"bad_key"`);
   expect(line).not.toMatch(/welcome|Greet me|secret detail/);
+});
+
+test("an answer uses the person's own key, and says so when it is refused", async () => {
+  const { ask, answered } = await newChat();
+  await saveKey(server.services, ana.userId, "anthropic", "sk-ant-anas-own-key-0123456789");
+  try {
+    claude.will([readIt], ["Done."]);
+    await ask("Read it");
+    const { groupId } = await answered();
+    expect(claude.keys).toEqual(Array(2).fill("sk-ant-anas-own-key-0123456789"));
+    const { db } = server.services.database;
+    const calls = await db.select().from(usage).where(eq(usage.runId, groupId));
+    expect(calls.map((c) => c.paidBy)).toEqual(["user", "user"]);
+
+    claude.will({ blocks: [], status: 401 });
+    await ask("Again");
+    expect(await answered()).toMatchObject({
+      status: "failed",
+      errorCode: "bad_key",
+      error: "Anthropic did not accept the key. Check it in Settings.",
+    });
+    // The server has a key too, but must not go on with it in silence.
+    expect(claude.keys).toEqual(["sk-ant-anas-own-key-0123456789"]);
+  } finally {
+    await server.services.ai.keys.remove(ana.userId, "anthropic");
+  }
+});
+
+test("the list offers a person's own models, and names the key that is missing", async () => {
+  const bea = await server.signUp("bea");
+  const { config } = server.services;
+  const service = createServer((req, res) => {
+    const text = `Your key is ${req.headers.authorization}`;
+    const chunk = { id: "1", model: "mine", choices: [{ index: 0, delta: { content: text } }] };
+    const end = { ...chunk, choices: [{ index: 0, delta: {}, finish_reason: "stop" }] };
+    res.setHeader("content-type", "text/event-stream");
+    res.end(
+      `${[chunk, end].map((c) => `data: ${JSON.stringify(c)}\n\n`).join("")}data: [DONE]\n\n`,
+    );
+  }).listen(0, "127.0.0.1");
+  await once(service, "listening");
+  const { port } = service.address() as AddressInfo;
+  const find = async (id: string) => {
+    const { body } = await bea("GET", "/api/chats/models");
+    return { ...body.models.find((m: { id: string }) => m.id === id), byDefault: body.default };
+  };
+  Object.assign(config, { ANTHROPIC_API_KEY: undefined, ALLOW_LOCAL_MODELS: true });
+  try {
+    const haiku = "anthropic/claude-haiku-5-5";
+    expect(await find(haiku)).toMatchObject({
+      unavailable: "Add a key for Anthropic in Settings.",
+      byDefault: haiku,
+    });
+    const own = { baseUrl: `http://127.0.0.1:${port}/v1`, models: [{ name: "mine" }] };
+    await saveKey(server.services, bea.userId, "custom", "own-service-key-0123", own);
+    await saveKey(server.services, bea.userId, "openai", "sk-openai-own-key-0123");
+    const mine = await find("custom/mine");
+    expect(mine).toMatchObject({ unavailable: null, typicalUsd: null, paidBy: "key" });
+    expect(mine.byDefault).toMatch(/^openai\//);
+
+    const { body: project } = await bea("POST", "/api/projects", { name: "Talk" });
+    const { body: chat } = await bea("POST", "/api/chats", { projectId: project.id });
+    const ask = async (model: string) =>
+      (await bea("POST", `/api/chats/${chat.id}/messages`, { text: "Hi", model })).body;
+    expect((await ask("custom/other")).error.code).toBe("unknown_model");
+    const { answer } = await ask("custom/mine");
+    const done = await until(async () => {
+      const { messages } = (await bea("GET", `/api/chats/${chat.id}`)).body;
+      const last = messages.at(-1);
+      return last.id === answer.id && !["queued", "running"].includes(last.status) && last;
+    });
+    expect(done.parts).toMatchObject([{ text: "Your key is Bearer own-service-key-0123" }]);
+  } finally {
+    Object.assign(config, { ANTHROPIC_API_KEY: "test", ALLOW_LOCAL_MODELS: false });
+    service.close();
+  }
 });
 
 test("words in a video cannot leave the part marked as material or reach other projects", async () => {

@@ -30,8 +30,14 @@ const NOTES: Record<Engine["tier"], string> = {
   own: "Runs on this computer, with your own subscription.",
 };
 
-const usualCost = (usd: number | null) =>
-  usd === null ? "your plan" : usd < 0.001 ? dollars(usd) : `about ${dollars(usd)}`;
+const usualCost = ({ tier, typicalUsd: usd }: Engine) =>
+  tier === "own"
+    ? "your plan"
+    : usd === null
+      ? "price not known"
+      : usd < 0.001
+        ? dollars(usd)
+        : `about ${dollars(usd)}`;
 
 /** Where a request is written. The clips selected on the timeline go with it unless removed. */
 export function Composer(props: Props) {
@@ -133,7 +139,7 @@ export function Composer(props: Props) {
             label: e.label,
             note: e.unavailable ?? NOTES[e.tier],
             disabled: e.unavailable !== null,
-            aside: usualCost(e.typicalUsd),
+            aside: usualCost(e),
           }))}
         />
         <span className="flex-1" />

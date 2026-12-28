@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 import {
-  APICallError,
   isStepCount,
   type LanguageModel,
   type ModelMessage,
@@ -18,7 +17,7 @@ import { causeOf, forLog } from "./errors.ts";
 import { findProgram, type Program, runProgram } from "./programs.ts";
 import { asOneText, INSTRUCTIONS, PROGRAM_INSTRUCTIONS, turnMessages } from "./prompt.ts";
 import { EditSession, mediaRun } from "./session.ts";
-import { serveTools } from "./tool-server.ts";
+import { type Call, serveTools } from "./tool-server.ts";
 import { type AgentTool, agentTools, type ToolResult, withRevision } from "./tools/index.ts";
 
 const MAX_STEPS = 16;
@@ -206,8 +205,11 @@ async function converseWithProgram(
   const { services } = session;
   const keyId = currentKeyId();
   let calls = 0;
-  const tools = await serveTools(services, async (tool, { revision, ...input }, callSignal) => {
+  const over = new AbortController();
+  const open = new Set<Promise<unknown>>();
+  const use: Call = async (tool, { revision, ...input }, callSignal) => {
     signal.throwIfAborted();
+    over.signal.throwIfAborted();
     if (++calls > MAX_CALLS) {
       const text =
         "This message may take no more steps. Tell the user what is done and what is left.";
@@ -216,7 +218,7 @@ async function converseWithProgram(
     const id = randomUUID();
     await answer.toolStarted(id, tool.name, tool.title);
     try {
-      const both = AbortSignal.any([signal, callSignal]);
+      const both = AbortSignal.any([signal, callSignal, over.signal]);
       const planned = () => {
         // It saw what it read last, or else it could not know the revision.
         session.nextStep();
@@ -231,6 +233,11 @@ async function converseWithProgram(
       await answer.toolEnded(id, "failed", { text: explain(error).message });
       throw error;
     }
+  };
+  const tools = await serveTools(services, (...call) => {
+    const result = use(...call);
+    open.add(result);
+    return result.finally(() => open.delete(result));
   });
   try {
     await runProgram(program, services.config, {
@@ -244,6 +251,9 @@ async function converseWithProgram(
       },
     });
   } finally {
+    // A program that left in the middle of an edit does not call it back, so the answer waits.
+    over.abort();
+    await Promise.allSettled(open);
     tools.close();
   }
 }
@@ -321,9 +331,10 @@ const markLast = (messages: ModelMessage[]): ModelMessage[] =>
     ) as ModelMessage;
   });
 
-/** What went wrong, in words for the person in the chat. */
+/** What went wrong, in words for the person in the chat. `ai/` has already done so for providers. */
 function explain(error: unknown): { code: string; message: string } {
-  if (error instanceof AppError) return error;
+  const cause = causeOf(error);
+  if (cause instanceof AppError) return cause;
   // The SDK tells the model what was wrong with a call, and gives us only that text.
   if (typeof error === "string") {
     return {
@@ -331,29 +342,7 @@ function explain(error: unknown): { code: string; message: string } {
       message: "This step was asked for in a way that does not work, so it changed nothing.",
     };
   }
-  const cause = causeOf(error);
-  if (!APICallError.isInstance(cause)) {
-    return { code: "internal", message: "Something went wrong while answering. Try again." };
-  }
-  switch (cause.statusCode) {
-    case 401:
-    case 403:
-      return {
-        code: "bad_key",
-        message: "The model's provider refused the key. Check it in Settings.",
-      };
-    case 429:
-    case 529:
-      return {
-        code: "busy_provider",
-        message: "The model is very busy right now. Try again in a minute.",
-      };
-    default:
-      return {
-        code: "provider_error",
-        message: "The model could not answer. Try again, or pick another model.",
-      };
-  }
+  return { code: "internal", message: "Something went wrong while answering. Try again." };
 }
 
 /** The answer as it grows: saved at every step, and typed out live in between. */

@@ -44,6 +44,16 @@ decides the time and the picture follows; while it stands still, it draws exactl
 It reads the small `proxy` files, keeps a few open, and closes the rest. `currentFrame()` gives the
 picture at the playhead as a PNG.
 
+## Loading
+
+The build writes a compressed copy beside each text file, and `apps/server/src/web-app.ts` sends it.
+Files in `/assets` have their content in their name and are kept for a year; the page is asked for each
+time. `index.html` asks for the session, and at a project's address for the editor, before the app runs.
+The side panels follow once the project is open, so import a panel in `dock.tsx` as the others are.
+
+`npm run size --workspace @picassio/web` fails when a page is more than a tenth over
+`apps/web/scripts/sizes.json`. Add `-- --write` to agree to a new size.
+
 ## Sound library
 
 `apps/server/library` holds music and effects that need no key, listed in `SOUNDS` in
@@ -91,7 +101,7 @@ and in the export.
 An export is a job that works on the project as it was when asked. Pictures are rendered in parts of
 up to 20 seconds, in parallel threads, with `drawFrame`. Sound is mixed once for the whole length. The
 parts are then joined without encoding them again. Finished parts stay on disk, so a second try goes on
-from them. The result is an asset with the source `export`.
+from them. Exports of one person run one after the other. The result is an asset with the source `export`.
 
 ## Styles
 
@@ -160,12 +170,18 @@ on the computer that runs the server (`agent/programs.ts`). They appear in the l
 the person's own subscription. We never read or keep the sign-in: we only ask the program whether
 somebody is signed in.
 
-- The server refuses to start with it in production, or when `APP_URL` is not on this computer. The
-  chat refuses it to callers from other computers.
+- The server refuses to start with it in production, or when `APP_URL` is not on this computer. It then
+  listens on 127.0.0.1 only, and the chat refuses requests that a proxy or tunnel passed on. It cannot
+  see what does not say so: with `vite --host`, or a tunnel that adds no headers (`ssh -R`), signed-in
+  people on other computers can use the subscription too. So do not use those together with it.
 - The program runs in an empty folder, with a short list of environment variables and none of our
   keys. Its own tools, settings, and memory are off. If Claude Code reports another tool, or Codex
   uses one, it is stopped. Codex keeps a patch tool that its read-only sandbox blocks: through its
   errors it could learn whether a file has a line that it guessed.
+- Both programs take some words in a request as commands: `@/some/file` reads a file, and `$name` loads
+  a skill. Names and transcripts come from others, so a space goes after such signs (`harmless`), and
+  reading files this way is off in Claude Code. Codex still reads the person's own global `AGENTS.md`,
+  because it has no setting for that.
 - `agent/tool-server.ts` gives it the chat's tools, on this computer only, with a token that ends with
   the answer. So its edits are the same as the chat's: one undo, suggestions, and stopping all work.
 - It remembers nothing. Each message brings the conversation with it, so a chat can change models, and
@@ -185,6 +201,10 @@ in it; without it, keys limited to one project are refused. A new kind of id is 
 
 The key behind the work in progress travels with it (`access/current.ts`), also into jobs, so
 `services.spending` applies the key's limit without being told.
+
+A person's own key (`ai/keys.ts`) comes before this server's, and a broken one never falls back to it.
+If a model cannot answer, the person's fallback models are tried, but never once it has begun to.
+Addresses that people type go through `public-fetch.ts`, which reaches only the public internet.
 
 `services.generate` makes pictures, video, voices, music, and sounds. `generate/catalog.ts` lists the
 models with their limits and prices. The asset exists at once as "processing"; `assets.generation`

@@ -19,6 +19,7 @@ import type { Services } from "../services.ts";
 import {
   type ExportPlan,
   ExportSettings,
+  expectedBytes,
   FORMATS,
   pictureEncoder,
   planExport,
@@ -27,7 +28,7 @@ import {
 import { FfmpegError, type Loudness, TO_JPEG } from "./ffmpeg.ts";
 import { finishSound, hasSound, mixSound, type SourceFile } from "./mix.ts";
 import { normalise, shrink } from "./picture.ts";
-import { mostThreads, renderParts, renderThreads } from "./render-pool.ts";
+import { mostThreads, NoMemory, renderParts, renderThreads } from "./render-pool.ts";
 import type { Part } from "./render-worker.ts";
 
 const HOUR = 3600_000;
@@ -50,12 +51,12 @@ export async function requestExport(
   const { projects, jobs, storage, config } = services;
   const { projectId, ownerId, settings } = input;
   const project = await projects.get(projectId, ownerId);
-  planExport(project.doc, settings);
+  const plan = planExport(project.doc, settings);
   if (FORMATS[settings.format].kind === "audio" && !hasSound(project.doc)) {
     throw new AppError(422, "no_sound", "This project has no sound. Export it as a video instead.");
   }
   await sources(services, project.doc, ownerId);
-  await services.assets.checkRoom(ownerId, 0);
+  await services.assets.checkRoom(ownerId, expectedBytes(plan, settings));
 
   const snapshot = `exports/${newId("tsk")}.json`;
   const folder = join(config.DATA_DIR, "work");
@@ -178,7 +179,7 @@ export async function runExport(services: Services, context: JobContext) {
     await rm(work, { recursive: true, force: true });
     return { assetId: asset.id, revision };
   } catch (error) {
-    if (signal.aborted || error instanceof PermanentError) throw error;
+    if (signal.aborted || error instanceof PermanentError || error instanceof NoMemory) throw error;
     // The project changed state, not the machine: trying again cannot help.
     if (error instanceof AppError) throw new PermanentError(error.message);
     if (/No space left/i.test(String(error))) {
@@ -372,7 +373,7 @@ async function renderFile({ signal: jobSignal, progress }: JobContext, input: Re
     report();
     const threads = renderThreads(size);
     const perThread = Math.ceil(availableParallelism() / mostThreads());
-    const encoder = pictureEncoder(settings, fps, perThread);
+    const encoder = pictureEncoder(settings, plan, perThread);
     await renderParts({ ...renderWork, encoder }, missing, {
       ...{ signal, threads },
       onFrames: (count) => {

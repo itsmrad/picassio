@@ -144,6 +144,36 @@ test("a file that does not load is named, and shows once it does", async ({ proj
   await expect(notes(project)).toBeEmpty();
 });
 
+test("a file still being made is not asked for, and shows as soon as it is made", async ({
+  project,
+}) => {
+  const { page, assets, open } = project;
+  const { id } = assets.counter;
+  const asset = await (await page.request.get(`/api/assets/${id}`)).json();
+  // The list as it was before the preview was made. The event that follows is a real one.
+  await page.route(/\/api\/assets\?projectId=/, (route) =>
+    route.fulfill({ json: [{ ...asset, files: ["original", "thumb"] }] }),
+  );
+  const asked: string[] = [];
+  page.on("request", (r) => {
+    if (/files\/(proxy|strip|peaks)/.test(r.url())) asked.push(r.url());
+  });
+  await open([video(project, { inMs: 1000 })]);
+  await expect(notes(project)).toContainText('"counter.mp4" is getting ready.');
+  await page.keyboard.press("Space");
+  await expect.poll(async () => (await readNumber(page)).frame).toBeGreaterThan(5);
+  await page.keyboard.press("Space");
+  await page.keyboard.press("Home");
+  expect(asked).toEqual([]);
+
+  await page.request.patch(`/api/assets/${id}`, {
+    headers: { origin: new URL(page.url()).origin },
+    data: { tags: ["ready"] },
+  });
+  await expect.poll(async () => (await readNumber(page)).number, { timeout: 3000 }).toBe(FPS);
+  await expect(notes(project)).toBeEmpty();
+});
+
 test("a deleted file and one the browser cannot play say so", async ({ project }) => {
   const { page, assets, open } = project;
   await page.addInitScript(() => {

@@ -3,6 +3,7 @@
  * Stands in for Claude Code or Codex. Takes the same arguments, prints the same kinds of lines, and
  * uses our tools with a real client. What it does is a plan at the end of the request, as JSON.
  */
+import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
@@ -59,6 +60,11 @@ function say(text) {
 let revision = Number(/The project is at revision (\d+)/.exec(prompt)[1]);
 for (const step of plan) {
   if (step.say) say(step.say);
+  if (step.leaves) {
+    client.callTool({ name: step.tool, arguments: { revision, ...step.input } }).catch(() => {});
+    await sleep(300);
+    process.exit(0);
+  }
   if (step.tool) {
     const { text } = (
       await client.callTool({ name: step.tool, arguments: { revision, ...step.input } })
@@ -67,7 +73,12 @@ for (const step of plan) {
     if (step.repeat) say(text);
   }
   if (step.show)
-    say(JSON.stringify({ args, env: Object.keys(process.env), prompt, pid: process.pid }));
+    say(
+      JSON.stringify({
+        ...{ args, env: Object.keys(process.env), prompt, pid: process.pid },
+        noProxy: [process.env.NO_PROXY, process.env.no_proxy],
+      }),
+    );
   if (step.fails) {
     if (isCodex) print({ type: "turn.failed", error: { message: step.fails } });
     else print({ type: "result", subtype: "success", is_error: true, result: step.fails });
@@ -81,6 +92,11 @@ for (const step of plan) {
   }
 }
 await client.close();
+if (plan.some((step) => step.leavesBehind)) {
+  // In a group of its own, holding our output open.
+  spawn("sleep", ["30"], { detached: true, stdio: ["ignore", "inherit", "ignore"] }).unref();
+}
 print(
   isCodex ? { type: "turn.completed" } : { type: "result", subtype: "success", is_error: false },
 );
+if (plan.some((step) => step.lingers)) await sleep(60_000);

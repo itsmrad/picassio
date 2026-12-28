@@ -14,7 +14,7 @@ const revision = z
   .min(0)
   .describe("The revision your last read_project or edit answered with");
 
-type Call = (
+export type Call = (
   tool: AgentTool,
   input: Record<string, unknown>,
   signal: AbortSignal,

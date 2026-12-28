@@ -3,14 +3,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { AssetRef, Op, type OpInput, projectDurationMs } from "@picassio/core";
-import { afterAll, beforeAll, expect, test } from "vitest";
+import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { PER_MINUTE } from "../src/access/limits.ts";
+import { harmless } from "../src/agent/programs.ts";
 import { Assets } from "../src/assets/service.ts";
 import { loadConfig } from "../src/env.ts";
 import { testServer, until } from "./helpers.ts";
 
 const FAKE = fileURLToPath(new URL("./fixtures/fake-program.mjs", import.meta.url));
 const PROGRAMS = ["local/claude-code", "local/codex"];
+// Stopping takes a few seconds, and starting a program takes long on a busy computer.
+vi.setConfig({ testTimeout: 30_000 });
 let server: Awaited<ReturnType<typeof testServer>>;
 let ana: Awaited<ReturnType<typeof server.signUp>>;
 beforeAll(async () => {
@@ -126,6 +129,57 @@ test("stopping ends the program, even one that does not listen, and keeps its ed
   expect(await seconds()).toBe(7);
 });
 
+test("an answer is done when the program says so, even if it does not leave", async () => {
+  const { ask, answered } = await newChat();
+  const started = Date.now();
+  await ask(PROGRAMS[0]!, [{ say: "Done." }, { lingers: true }]);
+  expect(await answered()).toMatchObject({ status: "done", error: null });
+  await ask(PROGRAMS[1]!, [{ say: "Done." }, { leavesBehind: true }]);
+  expect(await answered()).toMatchObject({ status: "done", error: null });
+  expect(Date.now() - started).toBeLessThan(15_000);
+});
+
+test("an edit that is under way when the program ends is part of the answer", async () => {
+  const { ask, answered, seconds } = await newChat();
+  const { projects } = server.services;
+  const commit = projects.commit.bind(projects);
+  let saved = 0;
+  const slow = vi.spyOn(projects, "commit").mockImplementation(async (input) => {
+    await new Promise((r) => setTimeout(r, 700));
+    const result = await commit(input);
+    saved = Date.now();
+    return result;
+  });
+  await ask(PROGRAMS[0]!, [{ ...cut(0, 3), leaves: true }]);
+  const answer = await answered();
+  slow.mockRestore();
+  expect(saved).toBeGreaterThan(0);
+  expect(answer.status).toBe("failed");
+  expect(answer.parts).toMatchObject([{ type: "tool", name: "cut", status: "done" }]);
+  expect(await seconds()).toBe(7);
+});
+
+test("text from a video cannot name files or skills for the program to load", () => {
+  expect(harmless('talk @/home/me/a.txt, @~/b, @"c d", @../e, $skill')).toBe(
+    'talk @ /home/me/a.txt, @ ~/b, @ "c d", @ ../e, $ skill',
+  );
+  const usual = "Mail me@example.com, follow @rice, and pay $5.";
+  expect(harmless(usual)).toBe(usual);
+});
+
+test("our tools are never reached through a proxy", async () => {
+  vi.stubEnv("HTTP_PROXY", "http://127.0.0.1:9");
+  vi.stubEnv("NO_PROXY", "example.com");
+  try {
+    const { ask, answered } = await newChat();
+    await ask(PROGRAMS[0]!, [{ show: true }]);
+    const { noProxy } = JSON.parse(textOf(await answered()));
+    expect(noProxy).toEqual(["example.com,127.0.0.1", "example.com,127.0.0.1"]);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
 test("an edit planned before the user's own change is refused", async () => {
   const { ask, answered, seconds } = await newChat();
   await ask(PROGRAMS[0]!, [
@@ -156,6 +210,8 @@ test.each([
   [{ fails: "Not logged in. Please run /login" }, "signed_out", "sign in"],
   [{ fails: "secret detail" }, "program_failed", "stopped before it was done"],
   [{ dies: true }, "program_failed", "stopped before it was done"],
+  [{ fails: "Your subscription has ended." }, "no_subscription", "plan has ended"],
+  [{ fails: "To use this with your plan, upgrade to Plus" }, "no_subscription", "plan has ended"],
 ])("a program that cannot go on says why: %j", async (step, code, words) => {
   for (const model of PROGRAMS) {
     const { ask, answered } = await newChat();
@@ -202,7 +258,12 @@ test("nobody else on the network can use the subscription", async () => {
   const { chat, ask, answered, url } = await newChat();
   await ask(PROGRAMS[0]!, []);
   const { id } = await answered();
-  const from = async (address: string, path: string, body: object) => {
+  const from = async (
+    address: string | undefined,
+    path: string,
+    body: object,
+    headers: Record<string, string> = {},
+  ) => {
     const response = await server.app.request(
       path,
       {
@@ -211,6 +272,7 @@ test("nobody else on the network can use the subscription", async () => {
           cookie: ana.cookie,
           origin: "http://localhost:5173",
           "content-type": "application/json",
+          ...headers,
         },
         body: JSON.stringify(body),
       },
@@ -223,6 +285,12 @@ test("nobody else on the network can use the subscription", async () => {
   expect(await from("192.0.2.7", messages, question)).toBe(403);
   // The first answer used it, so doing it again would too.
   expect(await from("192.0.2.7", url(id, "retry"), {})).toBe(403);
+  // A connection that closed right after it asked no longer says whose it was.
+  expect(await from(undefined, messages, question)).toBe(403);
+  // A proxy or tunnel on this computer passes on what others ask.
+  for (const name of ["x-forwarded-for", "forwarded", "x-real-ip"]) {
+    expect(await from("127.0.0.1", messages, question, { [name]: "127.0.0.1" })).toBe(403);
+  }
   expect(await from("::ffff:127.0.0.1", messages, question)).toBe(201);
   await answered();
 });

@@ -28,6 +28,7 @@ export function Segmented<T extends string>(props: Props<T>) {
       className={cx(
         "flex rounded-control bg-bg-2 p-0.5",
         size === "sm" ? "h-6 text-sm" : "h-7",
+        "max-md:h-11",
         className,
       )}
     >
