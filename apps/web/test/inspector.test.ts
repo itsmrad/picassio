@@ -4,6 +4,7 @@ import {
   diffDocs,
   emptyProject,
   findClip,
+  type OpInput,
   type ProjectDoc,
   revertEffects,
   type SourcedClip,
@@ -206,6 +207,39 @@ test("a new speed keeps every caption on its words, and undo brings back what wa
   ]);
   const all = doc.tracks[0]!.clips.map((c) => c.id);
   expect(cues(run(doc, speedOps(doc, all, 10))).map(([id]) => id)).toEqual(["one", "last", "two"]);
+});
+
+test("a new speed moves titles and pictures along and never cuts them", () => {
+  const { doc: before, first } = captioned();
+  const trackId = before.tracks.find((t) => t.role === "overlay")!.id;
+  const title = (id: string, startMs: number, durationMs: number): OpInput => ({
+    type: "clip.add",
+    trackId,
+    clip: { type: "text", id, text: id, startMs, durationMs },
+  });
+  // Over the start, over the end, across the cut, and over the second video.
+  const titles = [title("a", 0, 3000), title("b", 6000, 1000), title("c", 9000, 3000)];
+  const doc = run(before, [...titles, title("d", 14_000, 1000)]);
+  const fast = run(doc, speedOps(doc, [first], 2));
+  const overlay = (of: ProjectDoc) => of.tracks.find((t) => t.id === trackId)!.clips;
+  expect(spans(fast, "overlay")).toEqual([
+    [0, 3000],
+    [3000, 4000],
+    [4500, 7500],
+    [9000, 10_000],
+  ]);
+  const still = ({ startMs: _, ...rest }: Clip) => rest;
+  expect(overlay(fast).map(still)).toEqual(overlay(doc).map(still));
+  expect(revertEffects(fast, diffDocs(doc, fast)).doc).toEqual(doc);
+  expect(spans(run(doc, speedOps(doc, [first], 0.5)), "overlay")).toEqual([
+    [0, 3000],
+    [12_000, 13_000],
+    [18_000, 21_000],
+    [24_000, 25_000],
+  ]);
+  // The third title now lasts longer than all that is left before the fourth one starts.
+  const veryFast = run(doc, speedOps(doc, [first], 10));
+  expect(overlay(veryFast).map(still)).toEqual(overlay(doc).map(still));
 });
 
 test("captions keep to a faster clip when gaps stay open, and the later ones stay", () => {

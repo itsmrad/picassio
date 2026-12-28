@@ -135,7 +135,8 @@ const DAY_MS = 86_400_000;
 /**
  * Plays the same part of the source faster or slower, so the clip gets shorter or longer and its
  * keyframes stay on the same pictures. On the main track what follows moves along, if gaps close
- * there. Elsewhere clips only move when they would be in the way. Captions stay on their words.
+ * there. Elsewhere clips only move when they would be in the way. Captions stay on their words, and
+ * titles and pictures over the main track move along whole.
  */
 export function speedOps(
   doc: ProjectDoc,
@@ -168,10 +169,13 @@ export function speedOps(
     // Slower first shows less of the source, faster first needs less time: either way it fits.
     const resized = durationMs > clip.durationMs ? [change, resize] : [resize, change];
     const captions = captionsOver(now, found);
+    const over = ripple === "all" ? now.tracks.filter((t) => isOver(t, clip)) : [];
     const lock = (locked: boolean) =>
-      captions.map(({ id }): OpInput => ({ type: "track.update", trackId: id, patch: { locked } }));
+      [...captions, ...over].map(
+        ({ id }): OpInput => ({ type: "track.update", trackId: id, patch: { locked } }),
+      );
     const step: OpInput[] = [
-      // Locked, because the resize would cut the captions over the end of the clip.
+      // Locked, because the resize would cut what is over the end of the clip.
       ...lock(true),
       ...resized,
       ...lock(false),
@@ -182,6 +186,7 @@ export function speedOps(
           clips: captionsAfter(clips, clip, durationMs, ripple !== "none"),
         }),
       ),
+      ...over.map((t) => movedAlong(t, clip, durationMs)),
     ];
     ops.push(...step);
     try {
@@ -210,6 +215,33 @@ function captionsOver(doc: ProjectDoc, { clip, track }: { clip: Clip; track: Tra
   });
 }
 
+/** Whether a track has titles or pictures that a new speed of this main clip moves. */
+const isOver = (track: Track, clip: Clip) =>
+  track.kind === "visual" &&
+  track.role !== "main" &&
+  track.role !== "captions" &&
+  !track.locked &&
+  track.clips.some((c) => c.startMs > clip.startMs);
+
+/** Each starts at the same picture of the clip as before, or right after the one in its way. */
+function movedAlong(track: Track, clip: SourcedClip, durationMs: number): OpInput {
+  const moved = momentAfter(clip, durationMs);
+  let free = 0;
+  const moves = track.clips.map((c) => {
+    const startMs = Math.max(free, moved(c.startMs));
+    free = startMs + c.durationMs;
+    return { clipId: c.id, trackId: track.id, startMs };
+  });
+  return { type: "clip.move", moves };
+}
+
+/** Where a moment on the timeline ends up once a clip lasts `durationMs`. */
+const momentAfter = (clip: Clip, durationMs: number) => (ms: number) => {
+  if (ms <= clip.startMs) return ms;
+  if (ms >= clipEnd(clip)) return ms + durationMs - clip.durationMs;
+  return Math.round(clip.startMs + ((ms - clip.startMs) * durationMs) / clip.durationMs);
+};
+
 /** Captions once a clip lasts `durationMs`: those over it keep to its words, later ones may follow. */
 function captionsAfter(
   cues: ClipOf<"caption">[],
@@ -218,12 +250,7 @@ function captionsAfter(
   follow: boolean,
 ): ClipOf<"caption">[] {
   const end = clipEnd(clip);
-  const longer = durationMs - clip.durationMs;
-  const moved = (ms: number) => {
-    if (ms <= clip.startMs) return ms;
-    if (ms >= end) return ms + longer;
-    return Math.round(clip.startMs + ((ms - clip.startMs) * durationMs) / clip.durationMs);
-  };
+  const moved = momentAfter(clip, durationMs);
   let free = 0;
   return cues.map((cue) => {
     const later = cue.startMs >= end;
