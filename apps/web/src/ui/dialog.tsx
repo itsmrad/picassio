@@ -102,7 +102,7 @@ export function Dialog({
                 <IconButton
                   label="Close"
                   shortcut="escape"
-                  className="-mt-0.5 -mr-1.5 max-md:-mt-2.5 max-md:-mr-3"
+                  className="-mt-0.5 -mr-1.5 touch:-mt-2.5 touch:-mr-3"
                 >
                   <X />
                 </IconButton>

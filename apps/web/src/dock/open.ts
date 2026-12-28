@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import type { SmartName } from "./smart.ts";
 
-export const TABS = ["inspect", "library", "captions", "graphics", "generate"] as const;
+export const TABS = ["chat", "inspect", "library", "captions", "graphics", "generate"] as const;
 export type Tab = (typeof TABS)[number];
 const KEY = "picassio.dock";
 
