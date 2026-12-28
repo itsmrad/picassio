@@ -102,6 +102,7 @@ test("only what lies in the chosen clips is cut", () => {
   const cut = (startMs: number, endMs: number) => ({
     reason: "pause" as const,
     text: "",
+    clipId: clip!.id,
     startMs,
     endMs,
   });
@@ -128,9 +129,42 @@ test("a part keeps its name when its clip moves, and a locked clip stops the cut
   expect(parts(moved)[0]!.startMs).not.toBe(parts(doc)[0]!.startMs);
   expect(names(moved)).toEqual(names(doc));
 
-  expect(staysBehind(doc)).toBeUndefined();
-  const locked = run(doc, [{ type: "track.update", trackId: track.id, patch: { locked: true } }]);
-  expect(staysBehind(locked)?.id).toBe(track.id);
+  expect(staysBehind(doc, 0)).toBeUndefined();
+  const lock = (trackId: string) =>
+    run(doc, [{ type: "track.update", trackId, patch: { locked: true } }]);
+  expect(staysBehind(lock(track.id), 0)?.id).toBe(track.id);
+  // What ends before the cut stays where it belongs.
+  expect(staysBehind(lock(track.id), clip.startMs + clip.durationMs)).toBeUndefined();
+});
+
+test("a part is named after the clip its words are in, also with other sound above it", () => {
+  const { doc } = talk();
+  const above = AudioClip.parse({
+    ...{ type: "audio", id: "clip_street", assetId: "ast_street" },
+    ...{ startMs: 0, durationMs: 6000 },
+  });
+  const track = { id: "trk_above", kind: "audio", role: "voice", name: "Street" } as const;
+  const both = run(
+    {
+      ...doc,
+      assets: { ...doc.assets, ast_street: { ...doc.assets.ast_talk!, id: "ast_street" } },
+    },
+    [
+      { type: "track.add", track, index: 0 },
+      { type: "clip.add", trackId: track.id, clip: above },
+    ],
+  );
+  const names = (now: ProjectDoc) =>
+    findCleanUp(now, spokenWords(now, transcripts), { fillers: true }).map((c) => cutName(now, c));
+  const moves = [{ clipId: above.id, trackId: track.id, startMs: 300 }];
+  expect(names(both)).toEqual(names(doc));
+  expect(names(run(both, [{ type: "clip.move", moves }]))).toEqual(names(doc));
+
+  // It has nothing to say, but locked it would no longer fit the picture below it.
+  const locked = run(both, [
+    { type: "track.update", trackId: track.id, patch: { locked: true, muted: true } },
+  ]);
+  expect(staysBehind(locked, 1000)?.id).toBe(track.id);
 });
 
 test("a shortened pause knows how long it was", () => {

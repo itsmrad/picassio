@@ -26,7 +26,11 @@ export function useSmartNews(projectId: string) {
   const editor = useEditorStore();
   useEffect(() => {
     const { queryKey } = reframes(projectId);
-    const again = () => void queries.invalidateQueries({ queryKey });
+    const again = async () => {
+      // One still on its way may be older than this news.
+      await queries.cancelQueries({ queryKey });
+      await queries.invalidateQueries({ queryKey });
+    };
     return listen(
       projectId,
       {
@@ -38,13 +42,13 @@ export function useSmartNews(projectId: string) {
           if (job.status === "succeeded") say((job.result as { summary: string }).summary);
           if (job.status === "failed") say(job.error ?? "Reframe did not work.", "error");
           const known = queries.getQueryData(queryKey);
-          if (!known?.some((j) => j.id === job.id)) return again();
+          if (!known?.some((j) => j.id === job.id)) return void again();
           queries.setQueryData(
             queryKey,
             known.map((j) => (j.id === job.id ? { ...j, ...job } : j)),
           );
           // A list asked for earlier may still arrive, and it would say that the job goes on.
-          if (!isActive(job)) again();
+          if (!isActive(job)) void again();
         },
       },
       again,
