@@ -122,13 +122,20 @@ test("other words in a shot stay with who says them", () => {
     { who: "boaster", words: "Look at me." },
     { who: "friend", words: "Why?" },
   ];
-  const before = { ...plan.scenes[0]!, shot: { says } as Scene["shot"] } as Scene;
-  const after = { ...before, ...sayInstead(before, 1, "No.") };
-  expect(after.shot!.says).toEqual([says[0], { who: "friend", words: "No." }]);
-  expect(after.narration).toBe("Look at me. No.");
-  expect(sayInstead(after, 0, "").narration).toBe("No.");
-  const silent = { ...before, narration: "", shot: { ...before.shot!, says: [] } };
-  expect(sayInstead(silent, 0, "Rain.").shot!.says).toEqual([{ who: "narrator", words: "Rain." }]);
+  const shot = { says } as Scene["shot"];
+  const before = { ...plan, scenes: [{ ...plan.scenes[0]!, shot }] };
+  const { id } = before.scenes[0]!;
+  const after = sayInstead(before, id, 1, "friend", "No.");
+  expect(after.scenes[0]!.shot!.says).toEqual([says[0], { who: "friend", words: "No." }]);
+  expect(after.scenes[0]!.narration).toBe("Look at me. No.");
+  const one = sayInstead(after, id, 0, "boaster", "");
+  expect(one.scenes[0]!.narration).toBe("No.");
+  // Another window took the first line out, so somebody else speaks there now.
+  expect(sayInstead(one, id, 0, "boaster", "Hey!")).toBe(one);
+  const silent = sayInstead(one, id, 0, "friend", "");
+  expect(silent.scenes[0]!.shot!.says).toEqual([]);
+  const again = sayInstead(silent, id, 0, "friend", "Yes.");
+  expect(again.scenes[0]!.shot!.says).toEqual([{ who: "friend", words: "Yes." }]);
 });
 
 test("the limit follows the length until the person sets one, and is always sent", () => {

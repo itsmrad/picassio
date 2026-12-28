@@ -115,6 +115,8 @@ export function RunView({ run, onNew }: { run: Run; onNew(): void }) {
                 scene={scene}
                 number={i + 1}
                 busy={busy}
+                looks={looks}
+                shotUsd={looks ? costOfShot(whole.data) : undefined}
                 onRetry={again}
                 onRedo={(note, limitUsd) =>
                   act(() =>
@@ -175,6 +177,18 @@ export function RunView({ run, onNew }: { run: Run; onNew(): void }) {
 /** The limit it has, or a higher one when most of it is used and the work would soon stop. */
 const roomyLimit = ({ spentUsd, budgetUsd }: Run) =>
   spentUsd > budgetUsd * 0.9 ? Math.ceil(spentUsd * 1.5) : budgetUsd;
+
+/** The most that one picture costs, and one whole shot. Undefined until that is known. */
+function costOfShot(costs?: Awaited<ReturnType<typeof estimate>>) {
+  if (!costs || !("firstShotUsd" in costs)) return;
+  // The server's type names only what every kind of video has.
+  const { parts, shots, firstShotUsd } = costs as unknown as {
+    parts: { pictures: number; checks: number };
+    shots: number;
+    firstShotUsd: number;
+  };
+  return { picture: (parts.pictures + parts.checks) / shots, whole: firstShotUsd };
+}
 
 /** Work that is not for one scene. Finished steps fold away. */
 function Steps({ tasks }: { tasks: Task[] }) {
@@ -237,10 +251,13 @@ interface RowProps {
   scene: Scene;
   number: number;
   busy: boolean;
+  /** The run waits for the person to look at the first part. */
+  looks: boolean;
+  shotUsd?: { picture: number; whole: number };
   onRetry(): void;
   onRedo(note: string, limitUsd: number): void;
 }
-function SceneRow({ run, scene, number, busy, onRetry, onRedo }: RowProps) {
+function SceneRow({ run, scene, number, busy, looks, shotUsd, onRetry, onRedo }: RowProps) {
   const doc = useEditor((s) => s.doc);
   const mark = useMarkClips();
   const { state, task } = sceneState(run, scene.id);
@@ -248,6 +265,7 @@ function SceneRow({ run, scene, number, busy, onRetry, onRedo }: RowProps) {
   const picture = `${run.id}_${scene.id}_picture`;
   const clip = findClip(doc, picture)?.clip;
   const frame = run.tasks.find((t) => t.key === `frame:${scene.id}` && t.status === "succeeded");
+  const hasClip = run.tasks.some((t) => t.key === `clip:${scene.id}`);
   const { width, height } = doc.canvas;
   return (
     <li
@@ -290,29 +308,40 @@ function SceneRow({ run, scene, number, busy, onRetry, onRedo }: RowProps) {
       {state === "done" && run.status === "succeeded" && (
         <Redo what="scene" run={run} number={number} busy={busy} onRedo={onRedo} />
       )}
-      {frame && run.pausedBy === "first_part" && (
-        <Redo what="picture" run={run} number={number} busy={busy} onRedo={onRedo} />
+      {frame && looks && (
+        <Redo
+          what={hasClip ? "picture and its clip" : "picture"}
+          costsUsd={hasClip ? shotUsd?.whole : shotUsd?.picture}
+          run={run}
+          number={number}
+          busy={busy}
+          onRedo={onRedo}
+        />
       )}
     </li>
   );
 }
 
-interface RedoProps extends Omit<RowProps, "scene" | "onRetry"> {
-  what: "scene" | "picture";
+interface RedoProps extends Pick<RowProps, "run" | "number" | "busy" | "onRedo"> {
+  what: "scene" | "picture" | "picture and its clip";
+  /** The limit begins with room for this. */
+  costsUsd?: number;
 }
-function Redo({ what, run, number, busy, onRedo }: RedoProps) {
+function Redo({ what, costsUsd = 0, run, number, busy, onRedo }: RedoProps) {
   const [open, setOpen] = useState(false);
   const [note, setNote] = useState("");
   const [limit, setLimit] = useState<number | null>(null);
-  const limitUsd = limit ?? roomyLimit(run);
+  const least = Math.ceil((run.spentUsd + costsUsd) * 100) / 100;
+  const limitUsd = limit ?? Math.max(roomyLimit(run), least);
+  const label = `Make ${what === "scene" ? "scene" : "picture"} ${number} again`;
   return (
     <Popover
-      label={`Make ${what} ${number} again`}
+      label={label}
       align="end"
       open={open}
       onOpenChange={setOpen}
       trigger={
-        <IconButton size="sm" label={`Make ${what} ${number} again`} disabled={busy}>
+        <IconButton size="sm" label={label} disabled={busy}>
           <RotateCcw aria-hidden />
         </IconButton>
       }
@@ -339,7 +368,7 @@ function Redo({ what, run, number, busy, onRedo }: RedoProps) {
         >
           {what === "scene"
             ? "Make this scene again"
-            : `Make this picture again, up to ${dollars(Math.max(0, limitUsd - run.spentUsd))}`}
+            : `Make this ${what} again, up to ${dollars(Math.max(0, limitUsd - run.spentUsd))}`}
         </Button>
       </div>
     </Popover>

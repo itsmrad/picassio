@@ -4,6 +4,7 @@ import { newId } from "@picassio/core";
 import { and, eq, sql } from "drizzle-orm";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { jobs, styleExamples, styles } from "../src/db/schema.ts";
+import { AppError } from "../src/errors.ts";
 import type { GenerateRequest } from "../src/generate/request.ts";
 import { cameraMove } from "../src/studio/camera.ts";
 import { cutLine, voicedOf } from "../src/studio/film.ts";
@@ -394,6 +395,44 @@ test("a picture is made again while the person looks, and a new script is taken 
   expect(orders).toHaveLength(1);
   expect(orders[0]!.prompt).toContain("A pigeon lands on the fountain");
 }, 40_000);
+
+test("a picture that cannot be made again stays, with its clip, and a note counts once", async () => {
+  const { runId } = await like(BLOCKY_JOKE, { first: "shot" });
+  const { tasks } = await reach(runId, "paused");
+  const key = tasks.find((t: { kind: string }) => t.kind === "frame").key as string;
+  const clip = key.replace("frame", "clip");
+  const files = () => Promise.all([key, clip].map((k) => assetOf(runId, k)));
+  const [picture, moving] = await files();
+  const redo = async (note?: string) => {
+    orders.length = 0;
+    await ana("POST", `/api/runs/${runId}/redo`, { tasks: [key], ...(note && { note }) });
+    return reach(runId, "paused");
+  };
+  vi.spyOn(world.services.generate, "makeNow").mockRejectedValueOnce(
+    new AppError(422, "refused", "The service refused this picture."),
+  );
+  const { message, pausedBy } = await redo("Give him a green hat");
+  expect(pausedBy).toBe("first_part");
+  expect(message).toContain("The service refused this picture.");
+  expect(await files()).toEqual([picture, moving]);
+  // Nothing else was ordered: the clip is made from the picture that stayed.
+  expect(orders).toHaveLength(0);
+
+  const changed = await redo("Give him a red hat");
+  expect(changed.message).not.toContain("refused");
+  expect(orders.map((o) => o.kind)).toEqual(["image", "video"]);
+  expect(orders[0]!.references![0]).toEqual({ assetId: picture, role: "base" });
+  expect(orders[0]!.prompt).toContain("Change this: Give him a red hat");
+  const [newer] = await files();
+  expect(newer).not.toBe(picture);
+  await redo();
+  expect(orders[0]!.prompt).not.toContain("red hat");
+  // Its clip alone, asked for by name, is made again although nothing changed.
+  orders.length = 0;
+  await ana("POST", `/api/runs/${runId}/redo`, { tasks: [clip] });
+  await reach(runId, "paused");
+  expect(orders.map((o) => o.kind)).toEqual(["video"]);
+}, 60_000);
 
 test("after the look, a new picture of a stopped video leaves the other shots alone", async () => {
   const { runId } = await like(BLOCKY_JOKE);

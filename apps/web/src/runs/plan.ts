@@ -1,6 +1,5 @@
 import {
   HEAD_MS,
-  NARRATOR,
   type Plan,
   spokenWords,
   TAIL_MS,
@@ -29,12 +28,19 @@ export const changeScene = (plan: Plan, id: string, change: Partial<Scene>): Pla
   scenes: plan.scenes.map((s) => (s.id === id ? { ...s, ...change } : s)),
 });
 
-/** Other words for a scene, or for one of the people who speak in a shot. */
-export function sayInstead({ shot }: Scene, index: number, words: string): Partial<Scene> {
-  if (!shot) return { narration: words };
-  const before = shot.says.length ? shot.says : [{ who: NARRATOR, words }];
-  const says = before.map((s, i) => (i === index ? { ...s, words } : s)).filter((s) => s.words);
-  return { shot: { ...shot, says }, narration: wordsOfAll(says) };
+/**
+ * Other words for a scene, or for one of the people who speak in a shot. Nothing changes when somebody
+ * else speaks there by now.
+ */
+export function sayInstead(plan: Plan, id: string, index: number, who: string, words: string) {
+  const shot = plan.scenes.find((s) => s.id === id)?.shot;
+  if (!shot) return changeScene(plan, id, { narration: words });
+  const silent = !shot.says.length && index === 0;
+  if (!silent && shot.says[index]?.who !== who) return plan;
+  const says = (silent ? [{ who, words }] : shot.says.with(index, { who, words })).filter(
+    (s) => s.words,
+  );
+  return changeScene(plan, id, { shot: { ...shot, says }, narration: wordsOfAll(says) });
 }
 
 /** Moves a scene one place. It joins the chapter of the scene it passes, so chapters stay whole. */

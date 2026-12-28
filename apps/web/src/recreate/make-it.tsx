@@ -1,9 +1,9 @@
-import { useQueryClient } from "@tanstack/react-query";
+import { hashKey, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useLocation } from "wouter";
 import { dollars } from "../chat/words.ts";
 import { needsNewKey } from "../lib/api.ts";
-import { useKept } from "../lib/kept.ts";
+import { readKept, useKept } from "../lib/kept.ts";
 import { KeyMessage } from "../settings/key-link.tsx";
 import { Button } from "../ui/button.tsx";
 import { cx } from "../ui/cx.ts";
@@ -20,7 +20,8 @@ export function MakeIt({ item }: StepProps) {
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
   // Kept until the server answers, so that asking again after a reload is not paid for twice.
-  const [attempt, keepAttempt] = useKept<string>(`picassio.recreate.${videoId}.attempt`, "");
+  const attemptKey = `picassio.recreate.${videoId}.attempt`;
+  const [attempt, keepAttempt] = useKept<string>(attemptKey, "");
   // Begins with what was asked for then, or the same button would ask for another video.
   const [asked] = useState(() => {
     const [before] = attempt ? JSON.parse(JSON.parse(attempt).of) : [];
@@ -66,8 +67,11 @@ export function MakeIt({ item }: StepProps) {
 
   const start = async () => {
     const wanted: Asked = { mine, clips, first, justMakeIt, budgetUsd: most! };
-    const of = JSON.stringify([wanted, recipe]);
-    const before = attempt && (JSON.parse(attempt) as { of: string; key: string });
+    // The fields of a recipe come in another order after a correction than after a reload.
+    const of = hashKey([wanted, recipe]);
+    // Another tab may have asked since this one was opened.
+    const kept = readKept<string>(attemptKey, "");
+    const before = kept && (JSON.parse(kept) as { of: string; key: string });
     const key = before && before.of === of ? before.key : crypto.randomUUID();
     keepAttempt(JSON.stringify({ of, key }));
     setBusy(true);
@@ -193,7 +197,9 @@ export function MakeIt({ item }: StepProps) {
           {justMakeIt ? chosen.button : "Write the script"}
           {costs &&
             most !== undefined &&
-            (justMakeIt ? `, up to ${dollars(most)}` : `, about ${dollars(costs.parts.script)}`)}
+            (justMakeIt
+              ? `, up to ${dollars(most)}`
+              : `, usually ${dollars(costs.parts.script)}, at most ${dollars(most)}`)}
         </Button>
         <p className="text-sm text-text-2">
           {!justMakeIt && "Then it stops and asks you to read it. "}

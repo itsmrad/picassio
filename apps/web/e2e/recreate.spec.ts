@@ -66,7 +66,9 @@ test("a video becomes a project of one's own, first a part and then the rest", a
     // The first answer gets lost, after the server has begun.
     await (asked.length === 1 ? route.abort() : route.fulfill({ response }));
   });
-  const start = page.getByRole("button", { name: /^Write the script, about \$[\d.]+$/ });
+  const start = page.getByRole("button", {
+    name: /^Write the script, usually \$[\d.]+, at most \$[\d.]+$/,
+  });
   await start.click();
   await expect(page.getByRole("alert")).toBeVisible();
   // Also after a look at another step and a reload.
@@ -162,7 +164,14 @@ test("whatever was chosen, asking again after a lost answer asks for the same vi
   await signUp(page);
   await addKey(page);
   const at = await read(page);
-  await page.goto(`${at}/yours`);
+  await page.goto(at);
+  // The page has a corrected recipe in another order than the server sends it after a reload.
+  const saved = page.waitForResponse((answer) => answer.request().method() === "PATCH");
+  const look = page.getByLabel("What Boaster looks like");
+  await look.fill("Tall, in a yellow raincoat");
+  await look.blur();
+  await saved;
+  await page.getByRole("link", { name: "Yours" }).click();
   await page.getByLabel("What is your video about?").fill("Two bakers argue");
   await page.getByRole("button", { name: "Next: see the price" }).click();
   const asked: { body: { first: string }; key?: string }[] = [];
@@ -298,7 +307,7 @@ test("the whole path works with the keyboard alone", async ({ page }) => {
   await tabTo(page, page.getByRole("radio", { name: "The pictures first" }));
   await keyboard.press("ArrowDown");
   await expect(page.getByRole("radio", { name: "One shot first" })).toBeChecked();
-  const start = page.getByRole("button", { name: /^Write the script, about/ });
+  const start = page.getByRole("button", { name: /^Write the script, usually/ });
   await expect(start).toBeEnabled();
   await tabTo(page, start);
   await keyboard.press("Enter");

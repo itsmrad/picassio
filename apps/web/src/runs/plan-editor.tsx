@@ -1,4 +1,4 @@
-import type { Plan } from "@picassio/server/plan";
+import { NARRATOR, type Plan } from "@picassio/server/plan";
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowDown, ArrowUp, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -124,6 +124,7 @@ export function PlanEditor({ run, first, onNew }: { run: Run; first: Plan; onNew
               }
               last={i === plan.scenes.length - 1}
               onChange={(change) => edit((p) => changeScene(p, scene.id, change))}
+              onSay={(line, who, words) => edit((p) => sayInstead(p, scene.id, line, who, words))}
               onMove={(by) => {
                 keepFocus(scene.id, by === 1 ? "down" : "up");
                 edit((p) => moveScene(p, scene.id, by));
@@ -204,12 +205,15 @@ interface RowProps {
   chapter?: string;
   last: boolean;
   onChange(change: Partial<Scene>): void;
+  onSay(line: number, who: string, words: string): void;
   onMove(by: 1 | -1): void;
   onRemove(): void;
 }
-function SceneRow({ scene, number, chapter, last, onChange, onMove, onRemove }: RowProps) {
+function SceneRow({ scene, number, chapter, last, onChange, onSay, onMove, onRemove }: RowProps) {
   const name = `scene ${number}`;
   const { shot } = scene;
+  // Whoever spoke here speaks again when their words were taken out and others are typed.
+  const [speaker] = useState(shot?.says[0]?.who ?? NARRATOR);
   const says = shot?.says.length ? shot.says : [{ who: "", words: scene.narration }];
   return (
     <li aria-label={`Scene ${number}`} data-scene={scene.id} className="flex flex-col gap-1 py-3">
@@ -265,7 +269,7 @@ function SceneRow({ scene, number, chapter, last, onChange, onMove, onRemove }: 
               max={700}
               empty={!!shot}
               placeholder={shot && "Nobody speaks here"}
-              onSave={(text) => onChange(sayInstead(scene, i, text))}
+              onSave={(text) => onSay(i, who || speaker, text)}
             />
           </div>
         ))}

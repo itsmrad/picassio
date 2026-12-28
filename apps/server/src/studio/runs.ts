@@ -12,6 +12,7 @@ import {
   isNull,
   like,
   ne,
+  notInArray,
   sql,
 } from "drizzle-orm";
 import type { Logger } from "pino";
@@ -78,7 +79,8 @@ export interface TaskContext {
   progress: JobContext["progress"];
   /**
    * Saves something before the step is done, such as what it is about to order. Whoever does this
-   * step after a crash, a stop, or a failure finds it in `task.output`.
+   * step after a crash, a stop, or a failure finds it in `task.output`. A step that is done again
+   * finds what it made last in `task.output.before`: keep that too.
    */
   keep(output: Data): Promise<void>;
   /** Pass to every paid call, so that it counts towards this run's budget. */
@@ -441,8 +443,19 @@ export class Runs {
         .update(runTasks)
         .set({ status: "pending", jobId: null, error: null, finishedAt: null })
         .where(among(reset));
-      // Otherwise they would find what they made before, and use it again.
-      await tx.update(runTasks).set({ output: null }).where(among(again));
+      // A file from before moves aside, so that a step does not take it for the new one, and still has
+      // it when the new one fails. What was said about it was for that one time.
+      const { output, key } = runTasks;
+      const before = sql`case when ${output}->'asset' is null then ${output}->'before' else ${output} end`;
+      const follows = notInArray(key, options.tasks);
+      await tx
+        .update(runTasks)
+        .set({
+          output: sql`case when ${before} is null then null
+            else jsonb_build_object('before', ${before}, 'follows', ${follows}) end`,
+          input: sql`${runTasks.input} - 'note'`,
+        })
+        .where(among(again));
       if (input)
         await tx
           .update(runTasks)
@@ -837,7 +850,7 @@ export class Runs {
         .set({
           status: "refused",
           jobId: null,
-          output: { limit: error.code },
+          output: { limit: error.code, before: task.output?.before },
           finishedAt: NOW,
         })
         .where(and(eq(runTasks.runId, runId), eq(runTasks.key, task.key)));

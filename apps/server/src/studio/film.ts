@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   type AssetRef,
   applyOps,
@@ -39,7 +40,7 @@ import {
   seenIn,
 } from "./medium.ts";
 import type { Makers } from "./mode.ts";
-import type { Ordered, Orders } from "./orders.ts";
+import { again, type Ordered, type Orders } from "./orders.ts";
 import {
   type Film,
   MOST_SEEN,
@@ -573,15 +574,24 @@ export class Filming {
     ];
   }
 
-  private async look({ run }: TaskContext): Promise<TaskResult> {
+  private async look(ctx: TaskContext): Promise<TaskResult> {
+    const { run } = ctx;
     const input = inputOf(run);
-    const price = await this.price(this.planned(Plan.parse(run.plan)), input, run.ownerId);
+    const plan = Plan.parse(run.plan);
+    const price = await this.price(this.planned(plan), input, run.ownerId);
     const left =
       input.request.recreate.first === "shot"
         ? { low: price.all.low - price.shot.low, high: price.all.high - price.shot.low }
         : price.rest;
+    const clips = await this.newest(ctx, "clip");
+    const made = [...(await this.newest(ctx, "frame"))].map(([id, frame]) => {
+      const clip = clips.get(id);
+      const shown = { asset: frame.asset, failed: frame.failed ?? clip?.failed };
+      return [id, shown] as const;
+    });
+    const notes = this.notes(plan, new Map(made)).map((note) => `${note} `);
     return {
-      pause: `Look at what is made so far. Make a picture again if it is not right. Then continue: the rest usually costs ${left.high < 0.01 ? "less than $0.01" : dollars(left)}.`,
+      pause: `${notes.join("")}Look at what is made so far. Make a picture again if it is not right. Then continue: the rest usually costs ${left.high < 0.01 ? "less than $0.01" : dollars(left)}.`,
     };
   }
 
@@ -669,7 +679,8 @@ export class Filming {
     const { person, place } = await this.references(ctx);
     const seen = seenIn(film, scene.shot!);
     const roles = this.roles(inputOf(ctx.run).setup.makers.picture);
-    const old = note && roles > 0 && (await this.newest(ctx, "frame")).get(id)?.asset?.id;
+    const last = again(ctx).before ?? (await this.newest(ctx, "frame")).get(id);
+    const old = note && roles > 0 && last?.asset?.id;
     const prompt = old ? changePrompt(film, scene, note) : framePrompt(film, noted(scene, note));
     const name = `${id} ${scene.headline}`;
     const aspect = await this.aspect(ctx);
@@ -781,18 +792,26 @@ export class Filming {
     const cast = charactersOf(seenIn(film, scene.shot!).cast, person);
     const known = this.withFrame(model) >= cast.length ? cast : [];
     const { durationMs } = timingOf((await this.heard(ctx, [scene])).get(id)!);
+    const prompt = (note?: string) => clipPrompt(film, noted(scene, note), known.length > 0);
     const input = {
       ...{ kind: "video" as const, model, name: `${id} ${scene.headline}`.slice(0, 300) },
-      prompt: clipPrompt(
-        ...([film, noted(scene, ctx.task.input.note as string | undefined)] as const),
-        known.length > 0,
-      ),
+      prompt: prompt(ctx.task.input.note as string | undefined),
       references: [{ assetId: frame.id, role: "firstFrame" as const }, ...known],
       ...this.length(model, durationMs),
     };
-    return this.deps.orders.optional(ctx, (assetId) =>
+    // Its picture was to be made again and could not be, so the clip from before is still right.
+    const from = createHash("sha256")
+      .update(JSON.stringify({ ...input, prompt: prompt() }))
+      .digest("hex");
+    const { before, follows } = again(ctx) as {
+      before?: Ordered & { from?: string };
+      follows?: boolean;
+    };
+    if (follows && before?.from === from) return { output: before };
+    const { output } = await this.deps.orders.optional(ctx, (assetId) =>
       this.deps.generate.makeNow(ctx.spend("video"), input, assetId),
     );
+    return { output: output?.failed ? output : { ...output, from } };
   }
 
   private async sound(ctx: TaskContext): Promise<TaskResult> {
@@ -848,7 +867,9 @@ export class Filming {
 
   /** Which shots are not as planned, for the person. */
   notes(plan: Plan, pictures: Map<string, Ordered>): string[] {
-    const shots = plan.scenes.map(({ id }, i) => ({ number: i + 1, ...pictures.get(id) }));
+    const shots = plan.scenes.flatMap(({ id }, i) =>
+      pictures.has(id) ? { number: i + 1, ...pictures.get(id) } : [],
+    );
     const list = (some: typeof shots) => some.map((s) => s.number).join(", ");
     const empty = shots.filter((s) => !s.asset);
     const still = shots.filter((s) => s.asset && s.failed);
