@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { TranscriptWord } from "@picassio/core";
+import { PEAKS_PER_SECOND, type TranscriptWord } from "@picassio/core";
 import { and, eq, gt, inArray, ne, sql } from "drizzle-orm";
 import type { Ai } from "../ai/ai.ts";
 import { callProvider, cutShort, wasFree } from "../ai/http.ts";
@@ -146,7 +146,10 @@ export class Speech {
   async estimate(assetId: string, ownerId: string, language?: string) {
     const { asset, provider } = await this.checkSound(assetId, ownerId, language);
     const listener = provider ? LISTENERS[provider]! : this.local!;
-    const long = (asset.durationMs ?? 0) / 1000;
+    // Only the sound is paid for, and it can end before the picture does. The waveform knows its length.
+    const { peaks } = asset.files;
+    const buckets = peaks && (await this.deps.storage.size(peaks));
+    const long = buckets ? buckets / PEAKS_PER_SECOND : (asset.durationMs ?? 0) / 1000;
     const seconds = Math.ceil(5 + long * (provider ? 0.1 : 0.5));
     return { provider, model: listener.model, usd: costOf(listener, long), seconds };
   }
