@@ -2,10 +2,11 @@ import { z } from "zod";
 import { newId } from "./ids.ts";
 import { same } from "./same.ts";
 import { CaptionClip, CaptionStyle, type ClipOf, type ProjectDoc, type Track } from "./schema.ts";
-import { SENTENCE_END, type SpokenWord } from "./speech.ts";
+import { byTrack, SENTENCE_END, type SpokenWord } from "./speech.ts";
 import { clipEnd } from "./timeline.ts";
 
 const MAX_WORD = 80;
+const MAX_WORDS = 60;
 const segmentsOf = (text: string, granularity: "word" | "grapheme") =>
   Array.from(new Intl.Segmenter("en", { granularity }).segment(text), (s) => s.segment);
 
@@ -31,8 +32,10 @@ function fittingParts(word: SpokenWord): SpokenWord[] {
   });
 }
 
-/** Groups words into cues that never run over a pause, a sentence end, or a cut. */
-export function captionCues(words: SpokenWord[], wordsPerCue: number): ClipOf<"caption">[] {
+const endOf = (words: SpokenWord[]) => Math.max(...words.map((w) => w.endMs));
+
+/** Groups what one person says, never over a pause, a sentence end, or a cut. */
+function groupsOf(words: SpokenWord[], wordsPerCue: number): SpokenWord[][] {
   const groups: SpokenWord[][] = [];
   for (const word of words.flatMap(fittingParts)) {
     const group = groups.at(-1);
@@ -46,11 +49,25 @@ export function captionCues(words: SpokenWord[], wordsPerCue: number): ClipOf<"c
     if (joins) group.push(word);
     else groups.push([word]);
   }
+  return groups;
+}
+
+/** Captions for what is said. Each person's words stay together when two talk at once. */
+export function captionCues(words: SpokenWord[], wordsPerCue: number): ClipOf<"caption">[] {
+  const groups: SpokenWord[][] = [];
+  const said = byTrack(words).flatMap((own) => groupsOf(own, wordsPerCue));
+  for (const group of said.sort((a, b) => a[0]!.startMs - b[0]!.startMs)) {
+    const shown = groups.at(-1);
+    // Said while the last caption is up, so there is no time to show it alone.
+    const isInside = shown && endOf(group) <= endOf(shown);
+    if (isInside && shown.length + group.length <= MAX_WORDS) shown.push(...group);
+    else groups.push(group);
+  }
   let free = 0;
   return groups.flatMap((group, i) => {
     const startMs = Math.max(free, group[0]!.startMs);
     const last = group.at(-1)!;
-    const spokenUntil = Math.max(startMs + 1, last.endMs);
+    const spokenUntil = Math.max(startMs + 1, endOf(group));
     const nextStart = groups[i + 1]?.[0]?.startMs ?? Number.POSITIVE_INFINITY;
     // Stay up a moment after the last word, so short words can be read, but not past the picture.
     const until = Math.min(nextStart, last.clipEndMs, spokenUntil + 250);

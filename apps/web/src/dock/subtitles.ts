@@ -1,4 +1,4 @@
-import { CaptionClip, type ClipOf, clipEnd, newId } from "@picassio/core";
+import { CaptionClip, type ClipOf, clipEnd, MAX_MS, newId } from "@picassio/core";
 
 type Cue = ClipOf<"caption">;
 
@@ -9,6 +9,20 @@ const SIGNS: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', n
 /** What one caption can hold. */
 const MAX_WORDS = 60;
 const MAX_CUES = 5000;
+
+/** The text of a subtitle file. Throws an Error that says what to do when its letters are unknown. */
+export function subtitleText(bytes: ArrayBuffer): string {
+  const [first, second] = new Uint8Array(bytes);
+  const [little, big] = [first === 0xff && second === 0xfe, first === 0xfe && second === 0xff];
+  try {
+    const decoder = new TextDecoder(little ? "utf-16le" : big ? "utf-16be" : "utf-8", {
+      fatal: true,
+    });
+    return decoder.decode(bytes);
+  } catch {
+    throw new Error("The letters in this file cannot be read. Save it as UTF-8, then try again.");
+  }
+}
 
 /** Reads an SRT or WebVTT file. Throws an Error that says what to do when it holds no subtitles. */
 export function readSubtitles(file: string): Cue[] {
@@ -39,7 +53,17 @@ export function readSubtitles(file: string): Cue[] {
   });
   timed.sort((a, b) => a.startMs - b.startMs);
 
-  for (const { words, ...cue } of timed) {
+  // Two people at once, or a line inside a longer one: shown together.
+  const shown: typeof timed = [];
+  for (const cue of timed) {
+    if (cue.endMs > MAX_MS)
+      throw new Error("This file has times after 24 hours. Correct them, then try again.");
+    const last = shown.at(-1);
+    if (last && cue.startMs < last.endMs && cue.endMs <= last.endMs) last.words.push(...cue.words);
+    else shown.push(cue);
+  }
+
+  for (const { words, ...cue } of shown) {
     const startMs = Math.max(free, cue.startMs);
     if (cue.endMs <= startMs) continue;
     const all = spread(words, cue.endMs - startMs);

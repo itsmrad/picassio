@@ -169,3 +169,53 @@ test("the language and the price come before anything is transcribed", async ({
   await expect(page.getByText("Your plan does not include this.").first()).toBeVisible();
   expect(asked).toEqual([{ language: "en" }]);
 });
+
+test("words in the wrong language are written down again, for a price that is shown", async ({
+  page,
+  project,
+}) => {
+  let words = ["Wrong", "words"];
+  let job: Record<string, unknown> | undefined;
+  const asked: unknown[] = [];
+  await page.route(/\/api\/assets\/ast_\w+$/, async (route) => {
+    const asset = await (await route.fetch()).json();
+    const said = words.map((text, i) => ({ text, startMs: i * 500, endMs: i * 500 + 400 }));
+    await route.fulfill({ json: { ...asset, transcript: { language: "en", words: said } } });
+  });
+  await page.route(/\/api\/projects\/\w+\/jobs\?type=asset\.transcribe/, (route) =>
+    route.fulfill({ json: job ? [job] : [] }),
+  );
+  await page.route("**/api/generate/*/transcript/estimate", (route) =>
+    route.fulfill({ json: { provider: "elevenlabs", model: "scribe", usd: 0.054, seconds: 12 } }),
+  );
+  await page.route("**/api/generate/*/transcript", (route) => {
+    asked.push(route.request().postDataJSON());
+    const [assetId] = new URL(route.request().url()).pathname.split("/").slice(3);
+    job = {
+      ...{ id: "tsk_again", type: "asset.transcribe", projectId: project.id, assetId },
+      ...{ status: "running", progress: 0.3, message: "Listening" },
+      ...{ result: null, error: null, createdAt: new Date().toISOString(), finishedAt: null },
+    };
+    return route.fulfill({ status: 202, json: job });
+  });
+  const talk = media("talk.wav", "sine=220:d=7");
+  await upload(page, talk);
+  await page.getByRole("button", { name: `More for ${basename(talk)}` }).click();
+  await page.getByRole("menuitem", { name: "Add as voice" }).click();
+  await page.getByRole("tab", { name: "Captions" }).click();
+  await expect(page.getByRole("option", { name: "Wrong" })).toBeVisible();
+
+  await page.getByRole("button", { name: "More for captions" }).click();
+  await page.getByRole("menuitem", { name: "Transcribe again" }).click();
+  const box = page.getByRole("region", { name: "Transcribe again" });
+  await box.getByRole("combobox", { name: "Spoken language" }).click();
+  await page.getByRole("option", { name: "French" }).click();
+  await box.getByRole("button", { name: "Transcribe$0.05" }).click();
+  await expect(box.getByText("Listening", { exact: true })).toBeVisible();
+  expect(asked).toEqual([{ language: "fr" }]);
+
+  words = ["Bonjour"];
+  job = { ...job, status: "succeeded", progress: 1 };
+  await expect(page.getByRole("option", { name: "Bonjour" })).toBeVisible();
+  await expect(box).toBeHidden();
+});
