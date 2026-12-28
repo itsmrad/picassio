@@ -18,6 +18,7 @@ import { captionStyleOf, drawCaption } from "./captions.ts";
 import { regionIn } from "./fonts.ts";
 import { type Ctx, drawBlurred, onLayer, type Source, stamp } from "./layers.ts";
 import { drawPicture } from "./picture.ts";
+import { withoutColor } from "./remove-color.ts";
 import { drawTextClip } from "./text.ts";
 import { drawTransition } from "./transitions.ts";
 
@@ -156,12 +157,18 @@ function drawClip(ctx: Ctx, clip: SeenClip, track: Track, frame: Frame) {
     const picture = frame.media.picture(clip, pictureTimeMs(doc, clip, frame.timeMs));
     if (!picture) return;
     const box = boxOf(picture, transform, canvas);
-    if (transform.backdrop === "blur") drawBackdrop(ctx, box.source, canvas, alpha);
-    ctx.save();
-    moveTo(ctx, transform, localMs, canvas);
-    const fillsCanvas = picture.opaque === true && covers(ctx, box);
-    drawPicture(ctx, { ...box, fillsCanvas }, clip.color, look);
-    ctx.restore();
+    const { backdrop } = transform;
+    const paint = (source: Source) => {
+      if (backdrop === "blur") drawBackdrop(ctx, source, canvas, alpha);
+      ctx.save();
+      moveTo(ctx, transform, localMs, canvas);
+      const fillsCanvas = picture.opaque === true && !clip.removeColor && covers(ctx, box);
+      drawPicture(ctx, { ...box, source, fillsCanvas }, clip.color, look);
+      ctx.restore();
+    };
+    if (!clip.removeColor) return paint(box.source);
+    const size = scale * Math.max(0, animated(transform, "scale", localMs));
+    withoutColor(ctx, box.source, box.width * size, clip.removeColor, paint);
     return;
   }
 
@@ -222,7 +229,7 @@ function solidBox(clip: PictureClip | ClipOf<"graphic">, { doc, media, timeMs }:
     const spec = readGraphic(clip.graphic);
     return spec && isOpaque(spec) ? { ...doc.canvas, radius: 0 } : null;
   }
-  if (clip.transform.backdrop !== "none") return null;
+  if (clip.transform.backdrop !== "none" || clip.removeColor) return null;
   const picture = media.picture(clip, pictureTimeMs(doc, clip, timeMs));
   return picture?.opaque ? boxOf(picture, clip.transform, doc.canvas) : null;
 }
@@ -357,5 +364,5 @@ function hasCaptions(doc: ProjectDoc, clip: ClipOf<"graphic">): boolean {
 /** An image inside a graphic, as the clip that media loaders know. */
 const imageOf = (clip: ClipOf<"graphic">, assetId: string): ClipOf<"image"> => {
   const { graphic: _, ...shared } = clip;
-  return { ...shared, id: `${clip.id}/${assetId}`, type: "image", assetId };
+  return { ...shared, id: `${clip.id}/${assetId}`, type: "image", assetId, removeColor: null };
 };
