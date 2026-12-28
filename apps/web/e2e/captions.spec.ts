@@ -121,13 +121,27 @@ test("words cut the video, captions are corrected and restyled, and subtitles do
   await expect.poll(text).toBe("Hello there");
 });
 
-test("the language is chosen before anything is transcribed", async ({ page, project }) => {
+test("the language and the price come before anything is transcribed", async ({
+  page,
+  project,
+}) => {
   // Listening costs money, so the server's answer is made up here.
   const asked: unknown[] = [];
   const message = "Free transcripts are only for English. If this is English, choose it.";
+  const failed = (code: string, message: string) => ({
+    status: 422,
+    json: { error: { code, message } },
+  });
   await page.route("**/api/generate/*/transcript", (route) => {
     asked.push(route.request().postDataJSON());
-    return route.fulfill({ status: 422, json: { error: { code: "choose_language", message } } });
+    return route.fulfill(failed("plan", "Your plan does not include this."));
+  });
+  await page.route("**/api/generate/*/transcript/estimate", (route) => {
+    const { language } = route.request().postDataJSON();
+    if (!language) return route.fulfill(failed("choose_language", message));
+    const free = { provider: null, model: "small", usd: 0, seconds: 9 };
+    const paid = { provider: "elevenlabs", model: "scribe", usd: 0.054, seconds: 12 };
+    return route.fulfill({ json: language === "en" ? free : paid });
   });
   const talk = media("talk.wav", "sine=220:d=7");
   await upload(page, talk);
@@ -141,10 +155,17 @@ test("the language is chosen before anything is transcribed", async ({ page, pro
   const choose = async (language: string) => {
     await page.getByRole("combobox", { name: "Spoken language" }).click();
     await page.getByRole("option", { name: language }).click();
-    await transcribe.click();
   };
   await choose("Detect the language");
   await expect(page.getByText(message, { exact: true })).toBeVisible();
+  await expect(transcribe).toBeDisabled();
+  await choose("French");
+  await expect(transcribe).toHaveText("Transcribe$0.05");
+  await expect(page.getByText("Takes about 10 seconds, with ElevenLabs.")).toBeVisible();
   await choose("English");
-  await expect.poll(() => asked).toEqual([{}, { language: "en" }]);
+  await expect(page.getByText("Free. Takes about 10 seconds.")).toBeVisible();
+  await expect(transcribe).toHaveText("Transcribe");
+  await transcribe.click();
+  await expect(page.getByText("Your plan does not include this.").first()).toBeVisible();
+  expect(asked).toEqual([{ language: "en" }]);
 });
