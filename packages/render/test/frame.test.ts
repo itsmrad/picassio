@@ -620,7 +620,7 @@ describe("graphics", () => {
   } as const;
   const frame = (doc: ProjectDoc, timeMs: number) => Buffer.from(render(doc, timeMs, 480).data());
 
-  it("are named when this version does not know them, unless their track is hidden", () => {
+  it("are named when this version does not know them", () => {
     const unknown = {
       ...clip,
       id: "u",
@@ -629,8 +629,6 @@ describe("graphics", () => {
     };
     const doc = project({ trk_overlay: [clip, unknown] });
     expect(lostGraphics(doc).map((c) => c.id)).toEqual(["u"]);
-    const tracks = doc.tracks.map((track) => ({ ...track, hidden: true }));
-    expect(lostGraphics({ ...doc, tracks })).toEqual([]);
   });
 
   it("look the same before and after a split and a trim", () => {

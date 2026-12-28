@@ -65,7 +65,7 @@ const isTemporary = (error: unknown) => {
   const status = statusOf(error);
   return status === 0 || status === 401 || status === 429 || (status ?? 0) >= 500;
 };
-/** After leaving, waits that would be longer than this are given up: about 15 seconds in all. */
+/** After leaving, waits that would be longer than this are given up: about 15 seconds of waiting. */
 const LONGEST_WAIT_AFTER_LEAVING_MS = 8000;
 /** Undo changes nothing on the screen until it is answered, so it gives up after 3.5 seconds. */
 const LONGEST_WAIT_OF_UNDO_MS = 2000;

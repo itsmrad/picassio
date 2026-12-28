@@ -25,7 +25,7 @@ interface JsonResponse<T> {
   json(): Promise<T>;
 }
 
-const unreachable = () =>
+export const unreachable = () =>
   new ApiError(0, "offline", "Can't reach the server. Check your connection.");
 
 /** The answer's data, or an ApiError whose message can be shown as it is. */
