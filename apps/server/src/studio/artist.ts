@@ -1,3 +1,4 @@
+import { setImmediate } from "node:timers/promises";
 import {
   describeTemplates,
   type GraphicSpec,
@@ -12,16 +13,20 @@ import { z } from "zod";
 import { ask, type Question } from "./ask.ts";
 import {
   chartProblems,
+  cueOnFigure,
+  hiddenFigures,
   inventedFigures,
   misspelledNames,
+  otherFigure,
   plain,
   repeatsNarration,
   shows,
   thinProblems,
 } from "./facts.ts";
-import { fillEarly, longestEmptyMs } from "./pace.ts";
+import { fillEarly, keepWithVoice, longestEmptyMs } from "./pace.ts";
 import { DRAWN, mostOfOne, type Plan, type Scene } from "./plan.ts";
 import { appErrorIn } from "./runs.ts";
+import { tidy } from "./tidy.ts";
 
 /** When things are said in a scene, from the start of its clip. */
 export interface Timing {
@@ -66,13 +71,16 @@ const RULES = `You make the pictures for a narrated video. The script is finishe
 - The parts of a "share" add up to the whole, so the whole is never one of them. The notes of a "trend" belong to its first line.
 - In a "compare", every row tells the viewer something that the two names at the top do not. Leave out a row that has nothing true to say about one side.
 - A label says what a figure is, for someone who has not heard the narrator: "Growth on $17,300", and never "$17,300" as the name of a bar worth $1,200. The title says what is measured.
+- A figure stands on screen while the narrator says it. A "number" shows a figure from the narration of its own scene. When that figure comes late in the scene, give the "number" a "context", which stands there first.
+- The "label" of a "number" is read right after its figure: "$18,000" and then "or more, in one year", never "more than, in one year".
+- An item with a "value" shows that figure by itself. Its label never says it again: "Paid in", and never "Paid in: $12,000".
 - A list of phrases needs punctuation to be read as phrases: "Let go."
 - Everything listed under "Must be on screen" must be there.
 - "cue" is 1 to 6 words copied from the narration of that same scene, letter for letter. Items appear in the order of their cues, so the cues must follow the order of the narration. Use the words with which the narrator reaches the item.
 - Two scenes never share a heading. When a scene "continues" the one before, keep its template, its heading, and its items, and add to them.
 - Leave "image" out: there are no photos.
 - When the bible has a "motif", show it wherever the scene allows, as it is at that point of the story.
-- People and things that return look as the bible says.
+- People and things that return look as the bible says. They move the same way in every scene: a hill that goes down once goes down each time.
 
 Answer with one JSON object and nothing else.`;
 
@@ -152,10 +160,10 @@ export async function drawScenes(
   const nearly = new Map<string, Drawn>();
   let left = new Map<string, string[]>();
 
-  const check = (
+  const check = async (
     { scenes: answered }: z.infer<typeof Answered>,
     by: Exclude<Drawn["by"], "fallback">,
-  ): string[] => {
+  ): Promise<string[]> => {
     left = new Map();
     for (const scene of scenes) {
       if (done.has(scene.id)) continue;
@@ -165,7 +173,9 @@ export async function drawScenes(
         continue;
       }
       const others = [...earlier, ...done.values(), ...nearly.values()];
-      const { drawn, wrong, small } = checkScene(scene, answer, drawing, others);
+      const { drawn, wrong, small } = await inTurn(() =>
+        checkScene(scene, answer, drawing, others),
+      );
       if (drawn && !wrong.length) {
         const best = nearly.get(scene.id);
         const candidate = { ...drawn, by, problems: small };
@@ -250,6 +260,17 @@ export async function drawScenes(
   return { drawn, tries };
 }
 
+let checking: Promise<unknown> = Promise.resolve();
+/**
+ * A check draws frames for up to 0.1 seconds, on the thread that answers everyone. So all groups
+ * together check one scene at a time, and the server does its other work in between.
+ */
+function inTurn<T>(work: () => T): Promise<T> {
+  const mine = checking.then(() => setImmediate()).then(work);
+  checking = mine.catch(() => {});
+  return mine;
+}
+
 /** Longer than this, a viewer waits for something to look at. */
 const LONGEST_EMPTY_MS = 2000;
 
@@ -280,7 +301,11 @@ function checkScene(
     template: answer.template,
     variant: answer.variant ?? inside ?? USUAL[answer.template],
     theme,
-    content: given,
+    content: tidy(
+      given,
+      plan.bible.cast.map((c) => c.name),
+      language,
+    ),
     captions,
     seed: plan.scenes.indexOf(scene),
   });
@@ -294,10 +319,11 @@ function checkScene(
   // A source that nobody named is made up.
   const honest =
     typeof source === "string" && !shows({ said }, source, language) ? rest : parsed.spec.content;
-  const timed = timeToNarration({ ...parsed.spec, content: honest }, words, durationMs);
+  const cued = cueOnFigure(answer.template, honest, scene.narration, language);
+  const timed = timeToNarration({ ...parsed.spec, content: cued }, words, durationMs);
   const { missedCues } = timed;
   const shot = { ...canvas, durationMs };
-  const spec = fillEarly(timed.spec, shot);
+  const spec = keepWithVoice(fillEarly(timed.spec, shot), scene.narration, language);
   const { content } = spec;
   const known = [
     brief,
@@ -312,18 +338,22 @@ function checkScene(
       (n) => `it shows ${n}, which is not in the script. Use only figures from the script`,
     ),
     ...chartProblems(spec.template, content, said, language),
+    ...otherFigure(spec.template, content, scene, language),
   ];
   // Only English number words can be read, so elsewhere a figure may be right after all.
   const readable = language.startsWith("en");
   const names = misspelledNames(content, known);
   const wrongName = (n: (typeof names)[number]) =>
     `it shows "${n.wrong}". Did you mean "${n.right}"?`;
+  const thin = TEMPLATES[spec.template]?.thin?.(content) ?? [];
   const wrong = [
     ...(speaker && !shows({ known }, speaker, language)
       ? [`it quotes "${speaker}", who is not in the script. Use another template`]
       : []),
     ...(readable ? figures : []),
     ...names.filter((n) => n.sure).map(wrongName),
+    ...hiddenFigures(spec.template, content),
+    ...thin,
   ];
   const small = [
     ...(readable ? [] : figures),
@@ -331,9 +361,11 @@ function checkScene(
     ...scene.mustShow
       .filter((wanted) => !shows(content, wanted, language))
       .map((wanted) => `"${wanted}" must be on screen`),
-    ...lintGraphic(spec, { ...canvas, durationMs: Math.max(durationMs, shortestMs(spec)) }),
+    ...lintGraphic(spec, { ...canvas, durationMs: Math.max(durationMs, shortestMs(spec)) }).filter(
+      (problem) => !thin.includes(problem),
+    ),
+    ...thinProblems(content),
   ];
-  small.push(...thinProblems(spec.template, content));
   const emptyMs = longestEmptyMs(spec, {
     ...canvas,
     durationMs: Math.max(durationMs, shortestMs(spec)),

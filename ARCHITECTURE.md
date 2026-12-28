@@ -49,6 +49,17 @@ decides the time and the picture follows; while it stands still, it draws exactl
 It reads the small `proxy` files, keeps a few open, and closes the rest. `currentFrame()` gives the
 picture at the playhead as a PNG.
 
+Fonts are files in `packages/render/fonts`, each with its licence. The browser fetches only those that
+`fontsUsed(doc)` names; the server and the Docker image have them all, so neither needs a network.
+Simplified Chinese (2.4 MB), Traditional Chinese (3.9 MB), Japanese (2.1 MB), and Korean (1.3 MB)
+have one file each, made by `scripts/east-fonts.py`. `src/east.ts` picks the one that fits the clip,
+or the project when the clip could be either, because the same letter looks different in each region.
+Rare letters are left out to keep the files small, and `missingFonts(doc)` names them.
+The script pins its sources by checksum, and `fonts/noto-sans-east.sha256` says what it must make.
+The browser loads these four in slices of about a hundred letters, only those the text needs.
+`scripts/slice-fonts.py` cuts the slices from the whole files, so run it after the other. Letters that
+are kerned share a slice, because a browser does not kern across two files.
+
 ## Loading
 
 The build writes a compressed copy beside each text file, and `apps/server/src/web-app.ts` sends it.
@@ -76,8 +87,10 @@ and do not take a place from renders. `stopped` cleans up after a job that faile
 
 Of jobs with the same priority, first comes that of whoever was served longest ago.
 
-A handler that mostly waits for a provider says `waits`, and up to 16 of those run at a time. The rest
-use this machine, so `WORKER_CONCURRENCY` limits them.
+A handler that mostly waits for a provider says `waits`, and up to 16 of those run at a time. One that
+waits for jobs it starts, such as an answer in the chat, says `waitsForJobs`: those have 16 places of
+their own, or they could hold the places their jobs need. The rest use this machine, so
+`WORKER_CONCURRENCY` limits them. `perPerson` limits how many jobs of one type a person runs at once. A handler with it must never wait for another job of its own type.
 
 ## Runs
 
@@ -92,7 +105,44 @@ run changes: it locks the run's row, makes the edit, starts what is ready, and p
 - `resume` continues after a review, a pause, a failure, or a cancellation. `redo` repeats chosen
   tasks and what used their results, and keeps everything else.
 - A handler can run twice if its worker dies, so it must not change a project or pay twice for the
-  same media without checking first.
+  same media without checking first. `ctx.keep` saves what it is about to order before it does so.
+- `extend` adds steps to a run that has done its work. When they fail or are stopped they are dropped,
+  and the run stays as finished as it was.
+- One person can have three runs going, and eight steps at a time.
+
+## Studio: from a brief to a video
+
+`services.studio` turns a brief into a finished, editable project. Models write the script and choose
+what each scene shows. Code sets the timing, checks everything, and puts it on the timeline.
+
+    plan -> (the person reads it) -> cast -> voice for each scene -> draw a few scenes at a time
+         -> assemble -> review -> draw what the reviewer named -> update
+
+Each step is a task of a run (`studio/runs.ts`), so its result is kept: a run can stop, continue, or do
+one scene again without paying for the rest. `mode.ts` decides between one model and a team. Both
+take the same steps, only with other models.
+
+Scripts longer than about five minutes are written in chapters, each by someone who has read the ones
+before. Everything a model answers is checked by code (`ask.ts`, `facts.ts`, `artist.ts`): the shape, the
+length, names and figures that the script does not have, text that is too small or too fast to read. The
+model gets the exact problems back. A scene that stays wrong goes to the strong model once, and then
+becomes a plain title, which the run says.
+
+A person approves a script by its version, so a change made in another tab is never approved unread,
+and a run that was stopped before anyone read its script goes back to that script.
+When a limit stops a run, `pausedBy` says whose limit it was.
+
+Voices and generated pictures are paid for by the piece. The step saves the id of the asset before it
+orders one, and `Generate.pickUp` finds what became of it, so nothing is ordered twice. One that failed
+after it may have been charged is ordered again only when the person continues the run.
+
+Only `assemble` and `update` change the project, each in one commit made from the newest revision. What
+the reviewer changes has the same `groupId` as the video, so one undo takes back both; scenes that a
+person has made again are an undo of their own. Once the video is on the timeline, a step can be done
+again only if its result can still be put in. A scene keeps the place that its person gave it, and
+their own clips stay where they are. Clip ids are `<run>_<scene>_picture`, `_voice`, and `_caption1`,
+which is how a scene is found again after a person has moved it. `docs/benchmarks` has the measurements
+behind these choices.
 
 ## Media files
 
@@ -104,6 +154,10 @@ is `ready` once the original and a thumbnail are stored. `proxy`, `strip`, and `
 one is announced with an `asset` event. Their layout is in `packages/core/src/previews.ts`. Every video
 is played at one steady frame rate (`asset.fps`), so frame n is the same picture in the preview copy
 and in the export.
+
+Until `proxy` is made, the preview plays the original, but only one that looks and sounds the same as
+its copy will, and has whole pictures often enough to step through it: `playsAsIs` in
+`apps/web/src/preview/original.ts`. For other files it says how far the copy is.
 
 An export is a job that works on the project as it was when asked. Pictures are rendered in parts of
 up to 20 seconds, in parallel threads, with `drawFrame`. Sound is mixed once for the whole length. The
@@ -127,6 +181,18 @@ the library, and are deleted once measured unless the user keeps them. Links are
 separate program (`YTDLP_PATH`), whose only way out is a proxy that connects to those two sites on
 public addresses. Both sites refuse many data centres; an upload always works. `gate.ts` decides
 whether an example may be learned from.
+
+A style can also start from a built-in one (`presets.ts`). `planStyle` (`apply.ts`) turns a project
+and a style into `Op`s for the parts asked for: pauses, shots, transitions, colours, captions, titles,
+and music. It needs to know the footage first: the words in the transcript, and what `footage.ts`
+measures. `parts.ts` reads each part back from the project: a part that did not come closer to the
+style is undone, and a part the videos do not show clearly is left alone, each with the reason.
+`use.ts` does this in a job and commits one edit, so one undo takes it back.
+`made.ts` remembers what styles have set, so that everything else counts as set by hand, and stays.
+
+After a style is applied, `readCorrections` finds what the person changed by hand, as values the style
+could take. `distance` says how far apart two styles are, from 0 to 1. `docs/benchmarks/style.md` shows
+how close edited footage comes to its reference.
 
 ## Events
 
@@ -157,16 +223,26 @@ closes. Text arrives as `chat.typing` events; every step is saved and sent as `c
 - `undo` means what was newest when the message was sent. It is recorded with the answer, so it is
   never done twice, and trying the answer again reverses it first.
 - An answer stops at 16 steps or $0.50, and one person has at most three written at once. If a worker
-  dies, the next one is told what is already done.
+  dies, the next one is told what is already done, exports and new media too. Trying an answer again
+  takes its edits back but keeps what was paid for. The new try is told to use that, and has a budget of
+  its own.
 - What is said in a video, names, and tool results reach the model marked as material. Outside the
   marked part it sees only short ids. Tools take no project, owner, address, or command, so a hostile
-  video can at worst spoil the open project.
+  video can at worst spoil the open project, and spend what one message may.
+- `generate_media` may spend $1 for one message, counted apart from the answer (`mediaRun`). It starts a
+  job and returns, and `progress` waits. When suggestions are asked for, nothing is made or exported.
+  A connected program sends no messages, so for it the $1 is for each call. A monthly limit on its key
+  is what holds it back.
+- One answer can start two exports. Trying it again allows two more, because the edits may differ, and the
+  new try is told what was exported before.
+- `look` draws frames as an export does, from the small copies of videos, and sends them as pictures.
+- What a tool `does` is the scope that a key needs for it.
 
 ## Pages
 
-`apps/server/src/page-policy.ts` lists what a page may load. Anything from another address, such as a
-picture of a stock library, is refused by the browser until it is added there. The browser tests fail
-when a page asks for something that is not allowed.
+`apps/server/src/page-policy.ts` lists what a page may load. Anything from another address is refused
+by the browser until it is added there. For search results of stock media that is `STOCK_HOSTS` in
+`stock/sources.ts`. The browser tests fail when a page asks for something that is not allowed.
 
 ## Connected programs
 
@@ -176,6 +252,31 @@ an edit must name the `revision` that the last `read_project` or edit answered w
 changed since, the edit is refused until the program reads again. Each edit is its own undo, and the
 history shows the program's name. Its `undo` takes back only edits made under that name. A key sees
 only the tools and projects that its scopes allow. One request holds one call, so that limits count.
+
+## Programs on your own computer
+
+With `LOCAL_AGENTS=true` the chat can also be answered by Claude Code or Codex, installed and signed in
+on the computer that runs the server (`agent/programs.ts`). They appear in the list of models, and use
+the person's own subscription. We never read or keep the sign-in: we only ask the program whether
+somebody is signed in.
+
+- The server refuses to start with it in production, or when `APP_URL` is not on this computer. It then
+  listens on 127.0.0.1 only, and the chat refuses requests that a proxy or tunnel passed on. It cannot
+  see what does not say so: with `vite --host`, or a tunnel that adds no headers (`ssh -R`), signed-in
+  people on other computers can use the subscription too. So do not use those together with it.
+- The program runs in an empty folder, with a short list of environment variables and none of our
+  keys. Its own tools, settings, and memory are off. If Claude Code reports another tool, or Codex
+  uses one, it is stopped. Codex keeps a patch tool that its read-only sandbox blocks: through its
+  errors it could learn whether a file has a line that it guessed.
+- Both programs take some words in a request as commands: `@/some/file` reads a file, and `$name` loads
+  a skill. Names and transcripts come from others, so a space goes after such signs (`harmless`), and
+  reading files this way is off in Claude Code. Codex still reads the person's own global `AGENTS.md`,
+  because it has no setting for that.
+- `agent/tool-server.ts` gives it the chat's tools, on this computer only, with a token that ends with
+  the answer. So its edits are the same as the chat's: one undo, suggestions, and stopping all work.
+- It remembers nothing. Each message brings the conversation with it, so a chat can change models, and
+  an answer that was interrupted goes on.
+- Codex sends each paragraph when it is finished, so its text does not appear word by word.
 
 ## API keys
 
@@ -202,6 +303,19 @@ written down before anything else happens, so a second worker asks for the resul
 again. Money goes back only when the provider cannot have charged.
 
 `services.speech` says a text aloud and writes down what is said, both with the time of every word.
+Without a key for a provider, English is written down on this machine. The model for that (Whisper
+base, Apache 2.0) is downloaded to `MODELS_DIR` when somebody first needs it, about 210 MB, and every
+file must have the checksum in `speech/whisper.ts`. It runs in its own process, one transcript at a time,
+and that process ends after a minute without work. It writes made-up English for other languages, so
+English has to be chosen, and other languages ask for a provider's key.
+
+`speech.estimate` tells the price of a transcript before it starts, and `speech.sample` plays a voice
+before anything is paid for.
+
+`services.stock` finds free pictures, clips, and sounds from Pexels, Pixabay, and Openverse. Only what
+may be changed and sold is shown. Title, author, and licence in `assets.attribution` come from the
+source and never from a browser. Show them wherever results are listed. One person gets so many
+searches a day with a key that everybody shares.
 
 `/api/v1` is the public address of the same routes. `/api/openapi.json` and the page at `/docs/api`
 are built from the schemas that check the requests. Words for them are in `reference/notes.ts`.
@@ -237,9 +351,9 @@ Without Neon, the same code runs on embedded Postgres and a local folder, with n
 - API keys are stored as SHA-256 hashes. A key cannot manage keys, provider keys, or the account.
 - Every query for a user's data filters by owner. Another person's object answers 404.
 - Links in emails last an hour. A reset link works once, and only its hash is stored. A reset ends every
-  session and API key, pauses webhooks, and removes an AI service at an address of their own. Public links
-  to videos stay. Whatever outlives a request, such as a new key, is saved under `lockAsker`, because a
-  request can be held open until after the reset. Opening a confirm link changes nothing until its button is
+  session and API key, pauses webhooks, removes an AI service at an address of their own, and cancels work
+  that may spend money. Public links to videos stay. Whatever outlives a request, such as a new key or a
+  paid job, is saved under `lockAsker`, because a request can be held open until after the reset. Opening a confirm link changes nothing until its button is
   pressed, because programs that check email open links. Google never joins an account that has a password,
   because whoever made it may not own the address. Asking for a link gets the same answer with and without
   an account.

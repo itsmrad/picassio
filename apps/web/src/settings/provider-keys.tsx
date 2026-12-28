@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { type ApiError, api, read } from "../lib/api.ts";
 import { ago } from "../lib/format.ts";
@@ -9,26 +9,25 @@ import { EmptyState } from "../ui/empty-state.tsx";
 import { Field } from "../ui/field.tsx";
 import { Input } from "../ui/input.tsx";
 import { Textarea } from "../ui/textarea.tsx";
-import type { Provider } from "./key-link.tsx";
+import { type Provider, useProviders } from "./key-link.tsx";
 import { useUsage } from "./spending.tsx";
 
 const GOOD_FOR: Record<string, string> = {
   anthropic: "Claude models for the chat.",
-  openai: "GPT models for the chat.",
-  google: "Gemini models for the chat.",
+  openai: "GPT models for the chat, and pictures.",
+  google: "Gemini models for the chat, and pictures.",
   openrouter: "Models of many companies for the chat, with one key.",
   custom: "Any service for the chat that answers in OpenAI's format.",
   fal: "Pictures, video clips, music and sound effects.",
   elevenlabs: "Voices, transcripts, music and sound effects.",
   sarvam: "Voices and transcripts in Indian languages.",
+  pexels: "Free stock pictures and video clips.",
+  pixabay: "Free stock pictures and video clips.",
 };
 
 /** The person's own keys. The address may end in a provider, such as #fal, to start with it. */
 export function ProviderKeys() {
-  const { data, error, refetch } = useQuery({
-    queryKey: ["provider-keys"],
-    queryFn: () => read(api.providers.$get()),
-  });
+  const { data, error, refetch } = useProviders();
   const [open, setOpen] = useState<string | null>(() => location.hash.slice(1));
   return (
     // `relative` keeps what only screen readers see inside the part of the page that scrolls.
@@ -233,9 +232,11 @@ function KeyForm({ provider, onSaved, onClose }: FormProps) {
   const own = id === "custom";
 
   useEffect(() => {
-    form.current?.querySelector("input")?.focus();
-    form.current?.scrollIntoView({ block: "center" });
-  }, []);
+    form.current?.querySelector("input")?.focus({ preventScroll: true });
+    // Who follows a link to this key looks for it. Who opened it here is already looking at it.
+    const linked = location.hash === `#${id}`;
+    form.current?.scrollIntoView({ block: linked ? "center" : "nearest" });
+  }, [id]);
   const refuse = (field: "key" | "baseUrl" | "models", text: string) => {
     setWrong({ field, text });
     (form.current?.elements.namedItem(field) as HTMLElement | null)?.focus();

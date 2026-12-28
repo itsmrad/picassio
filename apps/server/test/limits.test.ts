@@ -13,7 +13,7 @@ import {
 import { loadConfig } from "../src/env.ts";
 import { createLog } from "../src/log.ts";
 import { lookKeys } from "../src/smart/stored.ts";
-import { testServer } from "./helpers.ts";
+import { saveKey, testServer } from "./helpers.ts";
 
 type Server = Awaited<ReturnType<typeof testServer>>;
 let server: Server;
@@ -420,3 +420,24 @@ test("the log does not say which public link was opened", async () => {
   expect(JSON.stringify(info.mock.calls)).not.toContain("LINKID123");
   expect(JSON.stringify(info.mock.calls)).toContain("/s/[link]");
 });
+
+test.runIf(process.env.TEST_DATABASE_URL)(
+  "one video can be written down and shared at once",
+  async () => {
+    const { services } = server;
+    const { userId: ownerId } = ana;
+    await saveKey(services, ownerId, "elevenlabs", "key");
+    const file = { name: "a", mime: "video/mp4", hasAudio: true, durationMs: 1000 };
+    for (let i = 0; i < 20; i++) {
+      const asset = await services.assets.create({
+        ...{ ...file, ownerId, kind: "video", status: "ready", source: "upload" },
+      });
+      const both = await Promise.all([
+        ana("POST", `/api/generate/${asset.id}/transcript`, {}),
+        ana("POST", "/api/shares", { assetId: asset.id, title: "a" }),
+      ]);
+      expect(both.map(({ status }) => status)).toEqual([202, 201]);
+    }
+  },
+  60_000,
+);

@@ -28,6 +28,7 @@ import { ChoiceRow, Row, SliderRow } from "./fields.tsx";
 import { GenerateHistory } from "./generate-history.tsx";
 import { ReferenceField } from "./reference-field.tsx";
 import { placeWhenReady } from "./use-generated.ts";
+import { VoiceField } from "./voice-field.tsx";
 
 const KINDS: { value: Kind; label: string; prompt: string }[] = [
   { value: "image", label: "Picture", prompt: "What should the picture show?" },
@@ -184,7 +185,7 @@ function Settings({ draft, model }: { draft: Draft; model: MediaModel }) {
           onSave={(resolution) => change({ resolution })}
         />
       )}
-      {voices && <VoiceRows draft={draft} voices={voices} />}
+      {voices && <VoiceRows draft={draft} voices={voices} samples={model.available} />}
       {changesClip && (
         <SliderRow
           label="Clip from"
@@ -243,13 +244,24 @@ function Settings({ draft, model }: { draft: Draft; model: MediaModel }) {
 
 const languages = new Intl.DisplayNames(["en"], { type: "language" });
 
-function VoiceRows({ draft, voices }: { draft: Draft; voices: NonNullable<MediaModel["voices"]> }) {
+function VoiceRows({
+  draft,
+  voices,
+  samples,
+}: {
+  draft: Draft;
+  voices: NonNullable<MediaModel["voices"]>;
+  /** The company plays its samples only to those who have a key. */
+  samples: boolean;
+}) {
   const chosen = voices.find((v) => v.id === draft.voice) ?? voices[0]!;
   const spoken = [...new Set(voices.flatMap((v) => v.languages ?? []))];
   const [language, setLanguage] = useState(chosen.languages?.[0] ?? "");
   const speaks = (code: string) => voices.filter((v) => !v.languages || v.languages.includes(code));
   // Voices of another model may not speak the language that was chosen before.
   const shown = spoken.includes(language) ? language : (chosen.languages?.[0] ?? "");
+  const offered = spoken.length ? speaks(shown) : voices;
+  const choose = (voice: string) => change({ voice });
   return (
     <>
       {spoken.length > 1 && (
@@ -264,18 +276,18 @@ function VoiceRows({ draft, voices }: { draft: Draft; voices: NonNullable<MediaM
         />
       )}
       <Row label="Voice">
-        <Select
-          label="Voice"
-          size="sm"
-          className="w-full"
-          value={chosen.id}
-          onChange={(voice) => change({ voice })}
-          options={(spoken.length ? speaks(shown) : voices).map((v) => ({
-            value: v.id,
-            label: v.name,
-            hint: v.description,
-          }))}
-        />
+        {samples && offered.some((v) => v.sample) ? (
+          <VoiceField voices={offered} value={chosen} onChange={choose} />
+        ) : (
+          <Select
+            label="Voice"
+            size="sm"
+            className="w-full"
+            value={chosen.id}
+            onChange={choose}
+            options={offered.map((v) => ({ value: v.id, label: v.name, hint: v.description }))}
+          />
+        )}
       </Row>
       <SliderRow
         label="Speed"

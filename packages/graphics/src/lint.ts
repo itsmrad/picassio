@@ -105,10 +105,12 @@ export function judge(
         seen.set(r.text, atMs - between / 2);
       if (r.size < r.minSize * 0.985 && !r.prop) {
         const fits = Math.max(1, Math.floor(r.text.length * (r.size / r.minSize) ** 1.6));
-        report(
-          `${name} size`,
-          `${name}: too long to read at this size. Cut it from ${r.text.length} to about ${fits} characters`,
-        );
+        // Nobody can cut "$100" or "Year 1" any further.
+        const advice =
+          fits < 8
+            ? "too small to read. Use fewer items or choose another variant"
+            : `too long to read at this size. Cut it from ${r.text.length} to about ${fits} characters`;
+        report(`${name} size`, `${name}: ${advice}`);
       }
       if (r.broken && !r.prop)
         report(`${name} broken`, `${name}: a long word is cut in two. Use a shorter word`);

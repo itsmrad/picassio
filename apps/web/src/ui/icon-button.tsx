@@ -40,7 +40,7 @@ export function IconButton({
           size === "sm" ? "size-6 [&_svg]:size-3.5" : "size-7 [&_svg]:size-4",
           // Only the icon fades, so that the focus ring stays clear.
           off ? "cursor-default [&_svg]:opacity-45" : "hover:bg-bg-3 hover:text-text-1",
-          "max-md:size-11",
+          "touch:size-11",
           className,
         )}
         {...rest}

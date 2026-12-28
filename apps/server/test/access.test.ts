@@ -1,9 +1,9 @@
 import { SOUNDS } from "@picassio/core";
-import { afterAll, beforeAll, expect, test } from "vitest";
+import { afterAll, afterEach, beforeAll, expect, test } from "vitest";
 import { actAs, currentKeyId } from "../src/access/current.ts";
 import { scopeNeeded } from "../src/access/scope.ts";
 import { type Scope, Scope as ScopeList } from "../src/access/service.ts";
-import { apiKeys } from "../src/db/schema.ts";
+import { apiKeys, runs } from "../src/db/schema.ts";
 import { testServer, until } from "./helpers.ts";
 
 type Server = Awaited<ReturnType<typeof testServer>>;
@@ -12,6 +12,10 @@ let ana: Awaited<ReturnType<Server["signUp"]>>;
 beforeAll(async () => {
   server = await testServer();
   ana = await server.signUp("ana");
+});
+// One person can have three runs going.
+afterEach(async () => {
+  await server.services.database.db.update(runs).set({ status: "cancelled" });
 });
 afterAll(() => server.close());
 
@@ -270,6 +274,9 @@ test("a key for one project cannot reach another through any route", async () =>
     } else if (name === "GET /api/generate/models") {
       // The same list for everybody.
       expect(answer.status).toBe(200);
+    } else if (name === "GET /api/stock") {
+      // Open to every key, and it holds nothing of anybody's. Here it is asked for nothing.
+      expect(answer.status).toBe(400);
     } else if (name === "GET /api/sounds") {
       // The same list for everyone. It holds nothing of any project.
       expect(answer.body).toEqual(SOUNDS);
@@ -281,7 +288,7 @@ test("a key for one project cannot reach another through any route", async () =>
 test("a key for one project follows and stops the runs of that project", async () => {
   const mine = await makeProject("mine");
   const [inside, outside] = [await makeRun(mine), await makeRun(await makeProject("other"))];
-  const key = await makeKey({ scopes: ["read", "generate"], projectId: mine });
+  const key = await makeKey({ scopes: ["read", "edit", "generate"], projectId: mine });
   expect((await key("GET", `/api/runs?projectId=${mine}`)).body).toHaveLength(1);
   expect((await key("GET", `/api/runs/${inside}`)).body.id).toBe(inside);
   expect((await key("GET", `/api/runs/${inside}/tasks/a`)).status).toBe(200);

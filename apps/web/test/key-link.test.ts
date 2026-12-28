@@ -10,6 +10,7 @@ test.each([
     "#anthropic",
   ],
   ["Add a key for OpenRouter in Settings to use this model.", "#openrouter"],
+  ["Add a free Pexels or Pixabay key in Settings to search there.", "#pexels"],
   [
     "Your saved key for Your own service can no longer be read. Add it again in Settings.",
     "#custom",

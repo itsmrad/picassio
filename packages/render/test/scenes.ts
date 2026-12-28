@@ -5,8 +5,10 @@ import {
   Op,
   type OpInput,
   type ProjectDoc,
+  TextStyle,
 } from "@picassio/core";
-import type { FrameMedia } from "../src/index.ts";
+import type { Ctx, FrameMedia } from "../src/index.ts";
+import { layoutText } from "../src/layout.ts";
 
 /** Pictures made with canvas calls, so Node and the browser start from the same pixels. */
 export function testMedia(
@@ -27,6 +29,13 @@ export function testMedia(
     },
   };
 }
+
+/** Where the app puts each word of a text. */
+export const places = (ctx: Ctx, content: string) =>
+  layoutText(ctx, content, TextStyle.parse({ weight: 700, size: 0.0497, maxWidth: 0.36 }), {
+    width: 1920,
+    height: 1080,
+  }).words.map(({ text, x, y, width }) => ({ text, x, y, width }));
 
 function paint(canvas: OffscreenCanvas, name: string) {
   const ctx = canvas.getContext("2d")!;
@@ -109,17 +118,16 @@ export const text = (content: string, extra: Extra<"text"> = {}): ClipInput => (
   ...extra,
 });
 
+const spoken = (words: readonly string[]) =>
+  words.map((text, i) => ({ text, startMs: i * 500, endMs: i * 500 + 400 }));
+
 /** Each word lasts 400 ms, with 100 ms between words. */
 export const caption = (content: string, extra: Extra<"caption"> = {}): ClipInput => ({
   type: "caption",
   id: "cap",
   startMs: 0,
   durationMs: 5000,
-  words: content.split(" ").map((word, i) => ({
-    text: word,
-    startMs: i * 500,
-    endMs: i * 500 + 400,
-  })),
+  words: spoken(content.split(" ")),
   ...extra,
 });
 
@@ -144,6 +152,48 @@ const transitions = [
   "zoom",
   "blur",
 ] as const;
+
+/** One sentence in each script, as the words someone speaks. */
+const SCRIPTS = {
+  simplified: [
+    "我们",
+    "用",
+    "iPhone",
+    "拍摄",
+    "视频，",
+    "「",
+    "三分钟",
+    "」",
+    "学会",
+    "剪辑",
+    "！",
+  ],
+  traditional: ["我們", "用", "手機", "拍攝", "影片，", "佢哋", "喺", "臺灣", "學會", "剪輯", "！"],
+  japanese: ["2026", "年", "、", "東京", "で", "ビデオ", "を", "編集", "して", "みましょう", "。"],
+  korean: ["서울에서", "찍은", "영상을", "삼 분 만에", "편집하는", "방법을", "알아봅시다!"],
+  bengali: ["আমরা", "একসাথে", "সুন্দর", "ভিডিও", "তৈরি", "করতে", "শিখব।"],
+  tamil: ["நாம்", "ஒன்றாக", "அழகான", "காணொளிகளை", "உருவாக்கக்", "கற்போம்."],
+  telugu: ["మనం", "కలిసి", "అందమైన", "వీడియోలు", "తయారు", "చేయడం", "నేర్చుకుందాం."],
+  gujarati: ["આપણે", "સાથે", "મળીને", "સુંદર", "વિડિઓ", "બનાવતાં", "શીખીશું."],
+  gurmukhi: ["ਅਸੀਂ", "ਇਕੱਠੇ", "ਸੁੰਦਰ", "ਵੀਡੀਓ", "ਬਣਾਉਣਾ", "ਸਿੱਖਾਂਗੇ।"],
+  kannada: ["ನಾವು", "ಒಟ್ಟಿಗೆ", "ಸುಂದರ", "ವೀಡಿಯೊಗಳನ್ನು", "ಮಾಡಲು", "ಕಲಿಯೋಣ."],
+  signs: [
+    "山﨑さんと",
+    "髙橋さんは",
+    "￥100",
+    "，",
+    "iPhone",
+    "、",
+    "25",
+    "℃",
+    "⑩",
+    "㈱",
+    "㎡",
+    "Ⅱ",
+  ],
+  malayalam: ["നമുക്ക്", "ഒരുമിച്ച്", "മനോഹരമായ", "വീഡിയോകൾ", "ഉണ്ടാക്കാൻ", "പഠിക്കാം."],
+};
+const SPACELESS = ["simplified", "traditional", "japanese", "signs"];
 
 /** Named frames that must look the same in Node and in a browser. */
 export const SCENES: Array<{ name: string; doc: ProjectDoc; timeMs: number }> = [
@@ -186,6 +236,32 @@ export const SCENES: Array<{ name: string; doc: ProjectDoc; timeMs: number }> = 
       captionStyle({ highlight: "box", wordsPerCue: 8, text: { font, size: 0.1, weight: 800 } }),
     ]),
   })),
+  ...Object.entries(SCRIPTS).flatMap(([name, words]) =>
+    [{ width: 1920, height: 1080 }, VERTICAL].map((canvas) => ({
+      name: `script-${name}-${canvas === VERTICAL ? "9x16" : "16x9"}`,
+      timeMs: 1200,
+      doc: project(
+        {
+          trk_overlay: [
+            text(words.join(SPACELESS.includes(name) ? "" : " "), {
+              style: { size: canvas === VERTICAL ? 0.042 : 0.075, weight: 800, maxWidth: 0.8 },
+              transform: { y: 0.3 },
+            }),
+          ],
+          trk_captions: [caption("", { words: spoken(words) })],
+        },
+        { ...canvas, background: "#334466" },
+        [
+          captionStyle({
+            highlight: "karaoke",
+            wordsPerCue: 12,
+            y: 0.75,
+            text: { size: canvas === VERTICAL ? 0.036 : 0.065, maxWidth: 0.8, shadow: true },
+          }),
+        ],
+      ),
+    })),
+  ),
   ...transitions.map((type) => ({
     name: `transition-${type}`,
     timeMs: 1400,
@@ -196,6 +272,25 @@ export const SCENES: Array<{ name: string; doc: ProjectDoc; timeMs: number }> = 
       ],
     }),
   })),
+  {
+    name: "graphic-code-japanese",
+    timeMs: 5500,
+    doc: project({
+      trk_main: [
+        {
+          type: "graphic",
+          id: "graphic",
+          startMs: 0,
+          durationMs: 6000,
+          graphic: {
+            template: "code",
+            theme: "bench",
+            content: { title: "ファイルを直す", lines: ["// 直海角骨令", "open()"] },
+          },
+        },
+      ],
+    }),
+  },
   ...(["title", "number", "list", "lowerThird"] as const).map((template, i) => ({
     name: `graphic-${template}`,
     timeMs: 3000,

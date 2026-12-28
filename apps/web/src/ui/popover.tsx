@@ -26,6 +26,10 @@ export function Popover(props: Props) {
           side={side}
           sideOffset={4}
           collisionPadding={8}
+          // It gives the focus back a moment later. By then a dialog or another popover may have it.
+          onCloseAutoFocus={(event) => {
+            if (document.activeElement !== document.body) event.preventDefault();
+          }}
           className={cx(
             floating,
             "bg-bg-1 max-h-(--radix-popover-content-available-height) overflow-y-auto p-3",

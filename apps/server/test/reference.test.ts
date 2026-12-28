@@ -8,11 +8,14 @@ import {
   projects,
   revisions,
   runs,
+  runTasks,
   styleExamples,
   styles,
+  styleUses,
 } from "../src/db/schema.ts";
 import { NOTES, Problem } from "../src/reference/notes.ts";
 import type { Operation, Spec } from "../src/reference/spec.ts";
+import { Plan } from "../src/studio/plan.ts";
 import { testServer } from "./helpers.ts";
 
 type Server = Awaited<ReturnType<typeof testServer>>;
@@ -127,6 +130,36 @@ test("real answers match what the reference says", async () => {
     ...{ ownerId: ana.userId, projectId: id, input: { brief: "x" }, budgetUsd: 1, maxParallel: 1 },
     ...{ idempotencyKey: "secret", tasks: [{ key: "a", kind: "none", title: "A" }] },
   });
+  const request = { projectId: id, brief: "Why rivers bend", voice: "none" };
+  await matches("POST /runs/estimate", "/runs/estimate", request);
+  const video = await matches("POST /runs", "/runs", request);
+  const row = { db: server.services.database.db, mine: eq(runs.id, video.id) };
+  const scene = {
+    ...{ id: "s01", chapter: 0, narration: "Rivers bend.", headline: "Bends", show: "A river" },
+    ...{ templates: ["title"], mustShow: [], picture: "graphic", continues: false },
+  };
+  const bible = {
+    ...{ message: "Banks differ", audience: "Adults", tone: ["calm"], arc: "Cause, result" },
+    ...{ theme: "newsprint", pace: "steady", music: "calm" },
+    ...{ cast: [], facts: [], avoid: [], say: [] },
+  };
+  const chapters = [{ title: "Bends", goal: "Explain" }];
+  const plan = Plan.parse({ version: 1, title: "Rivers", bible, chapters, scenes: [scene] });
+  await row.db.update(runs).set({ status: "review", plan }).where(row.mine);
+  await matches("PUT /runs/:id/plan", `/runs/${video.id}/plan`, plan);
+  await row.db.update(runs).set({ status: "succeeded" }).where(row.mine);
+  const done = { runId: video.id, title: "Done", needs: [], status: "succeeded" as const };
+  await row.db.insert(runTasks).values([
+    { ...done, key: "voice:s01", kind: "voice", position: 8, input: { scene: "s01" }, output: {} },
+    { ...done, key: "assemble", kind: "assemble", position: 9, input: {} },
+  ]);
+  const picture = { type: "text", id: `${video.id}_s01_picture`, text: "Bends" };
+  const place = { trackId: "trk_overlay", clip: { ...picture, startMs: 2000, durationMs: 1000 } };
+  const placed = { label: "Scene", ops: [{ type: "clip.add", ...place }] };
+  expect((await ana("POST", `/api/projects/${id}/commits`, placed)).status).toBe(200);
+  await matches("POST /runs/:id/scenes", `/runs/${video.id}/scenes`, {
+    scenes: [{ id: "s01", note: "Show the water" }],
+  });
   await matches("GET /runs", `/runs?projectId=${id}`);
   await matches("GET /runs/:id", `/runs/${run.id}`);
   await matches("GET /runs/:id/tasks/:key", `/runs/${run.id}/tasks/a`);
@@ -176,6 +209,11 @@ test("real answers match what the reference says", async () => {
   await server.services.assets.update(made.id, { status: "failed" });
   await matches("POST /generate/:assetId/retry", `/generate/${made.id}/retry`);
   await server.services.assets.update(asset.id, { hasAudio: true });
+  await matches(
+    "POST /generate/:assetId/transcript/estimate",
+    `/generate/${asset.id}/transcript/estimate`,
+    {},
+  );
   const words = [{ text: "Hi.", startMs: 0, endMs: 500 }];
   await server.services.assets.update(asset.id, {
     ...{ durationMs: 90_000, transcript: { language: "en", words } },
@@ -205,12 +243,41 @@ test("real answers match what the reference says", async () => {
   const spent = await matches("GET /usage", `/usage?projectId=${id}`);
   expect([spent.byRun.length, spent.recent.length > 1]).toEqual([1, true]);
   await matches("DELETE /assets/:id", `/assets/${asset.id}`);
+  const { stock } = server.services;
+  const found = {
+    ...{ source: "openverse" as const, id: "a1", kind: "image" as const, title: "Hill" },
+    ...{ author: "Bo", license: "CC0", sourceUrl: "https://example.com/hill" },
+    ...{ fileUrl: "https://example.com/hill.png", mime: "image/png", width: 8, height: 8 },
+  };
+  stock["sources"].openverse.search = async () => ({ items: [found], more: false });
+  stock.fetch = async () => new Response(null, { status: 404 });
+  await matches("GET /stock", "/stock?query=hill&kind=image&source=openverse");
+  const chosen = { source: "openverse", kind: "image", id: "a1", projectId: id };
+  const added = await matches("POST /stock", "/stock", chosen);
+  expect(added.attribution).toMatchObject({ author: "Bo", license: "CC0" });
   await matches("GET /styles/fields", "/styles/fields");
   const style = await matches("POST /styles", "/styles", { name: "Calm" });
   await matches("PATCH /styles/:id", `/styles/${style.id}`, {
     chosen: { "pace.shotMs": 900, "captions.color": "#ffffff" },
   });
   await matches("GET /styles", "/styles");
+  await matches("GET /styles/presets", "/styles/presets");
+  await matches("POST /styles/:id/apply", `/styles/${style.id}/apply`, { projectId: id });
+  await server.services.database.db.insert(styleUses).values({
+    ...{ styleId: style.id, projectId: id, ownerId: ana.userId, looks: {} },
+    ...{ made: {}, jobId: "job_x", report: { changes: 0, parts: [], notes: [] } },
+    values: { "pace.shotMs": 900 },
+  });
+  const learned = `/styles/${style.id}/corrections?projectId=${id}`;
+  await matches("GET /styles/:id/corrections", learned);
+  const [film] = await server.services.database.db
+    .insert(assets)
+    .values({
+      ...{ id: "ast_film", ownerId: ana.userId, kind: "video", name: "f", status: "ready" },
+      ...{ source: "export", mime: "video/mp4" },
+    })
+    .returning();
+  await matches("POST /styles/:id/compare", `/styles/${style.id}/compare`, { assetId: film!.id });
   const { url } = await matches("POST /imports/check", "/imports/check", {
     url: "https://youtu.be/aaaaaaaaaaa",
   });

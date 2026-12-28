@@ -1,7 +1,16 @@
+import { useQuery } from "@tanstack/react-query";
 import type { InferResponseType } from "hono/client";
-import type { api } from "../lib/api.ts";
+import { api, read } from "../lib/api.ts";
 
 export type Provider = InferResponseType<typeof api.providers.$get>[number];
+
+export const useProviders = () =>
+  useQuery({
+    queryKey: ["provider-keys"],
+    queryFn: () => read(api.providers.$get()),
+    // Keys are often added in another tab.
+    refetchOnWindowFocus: "always",
+  });
 
 /** As the server writes them in its messages. One that is missing goes by its id. */
 export const PROVIDER_NAMES: Record<string, string> = {
@@ -13,6 +22,8 @@ export const PROVIDER_NAMES: Record<string, string> = {
   fal: "fal",
   elevenlabs: "ElevenLabs",
   sarvam: "Sarvam",
+  pexels: "Pexels",
+  pixabay: "Pixabay",
 };
 export const providerName = (id: string) => PROVIDER_NAMES[id] ?? id;
 

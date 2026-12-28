@@ -11,6 +11,7 @@ import { EmptyState } from "../ui/empty-state.tsx";
 import { IconButton } from "../ui/icon-button.tsx";
 import { Input } from "../ui/input.tsx";
 import { toast } from "../ui/toast.tsx";
+import { ApplyDialog } from "./apply-dialog.tsx";
 import { FieldRow } from "./field-row.tsx";
 import { SECTIONS } from "./fields.ts";
 import { CaptionSample, CutStrip, shapeOf, styleStrip } from "./samples.tsx";
@@ -55,6 +56,7 @@ function Profile({ style }: { style: Style }) {
   const queries = useQueryClient();
   const analyses = useAnalyses(style);
   const [removing, setRemoving] = useState(false);
+  const [applying, setApplying] = useState(false);
   const change = useMutation({
     mutationFn: (what: Change) => changeStyle(style.id, what),
     onSuccess(saved) {
@@ -74,8 +76,9 @@ function Profile({ style }: { style: Style }) {
 
   return (
     <Page>
+      <h1 className="sr-only">{style.name}</h1>
       <div className="flex flex-col gap-8">
-        <header className="-my-1 -ml-1.5 max-md:-mt-2 flex items-center gap-2">
+        <header className="-my-1 -ml-1.5 touch:-mt-2 flex items-center justify-end gap-2 max-md:flex-wrap">
           <IconButton label="All styles" onClick={() => go("/styles")}>
             <ArrowLeft aria-hidden />
           </IconButton>
@@ -85,7 +88,7 @@ function Profile({ style }: { style: Style }) {
             aria-label="Name of this style"
             defaultValue={style.name}
             maxLength={120}
-            className="-ml-2 flex-1 bg-transparent font-semibold text-xl"
+            className="-ml-2 flex-1 bg-transparent font-semibold text-xl max-md:basis-3/4"
             onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
             onBlur={(e) => {
               const name = e.target.value.trim();
@@ -96,10 +99,14 @@ function Profile({ style }: { style: Style }) {
           <Button look="quiet" onClick={() => setRemoving(true)}>
             Delete
           </Button>
+          <Button look="primary" onClick={() => setApplying(true)}>
+            Use on a project
+          </Button>
         </header>
         <Videos style={style} analyses={analyses} />
         <Measured style={style} analyses={analyses} onChange={(what) => change.mutate(what)} />
       </div>
+      <ApplyDialog style={style} open={applying} onClose={() => setApplying(false)} />
       <Dialog
         open={removing}
         onClose={() => setRemoving(false)}

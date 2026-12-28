@@ -432,6 +432,36 @@ test("cancelled, deleted, or crashed before it starts: nothing is left waiting",
   await quiet.close();
 }, 60_000);
 
+test("three long imports of one person leave a place for another person's file", async () => {
+  const { assets, config, database, jobs } = server.services;
+  const { db } = database;
+  const bob = await server.signUp("bob");
+  const path = await make("turns.mp4", "V");
+  const type = "asset.ingest";
+  // Two are at work somewhere, for as long as this test needs.
+  const long = { type, ownerId: ana.userId, payload: {}, status: "running" as const };
+  const leaseUntil = new Date(Date.now() + 600_000);
+  const running = ["tsk_long_1", "tsk_long_2"].map((id) => ({ ...long, id, leaseUntil }));
+  await db.insert(jobTable).values(running);
+  const add = async (ownerId: string) => {
+    const upload = join(config.DATA_DIR, `up-${crypto.randomUUID()}`);
+    copyFileSync(path, upload);
+    const file = { name: "file", mime: "video/mp4", sizeBytes: statSync(path).size };
+    const about = { kind: "video", status: "uploading", source: "upload" } as const;
+    const made = await assets.create({ ownerId, projectId: null, ...about, ...file });
+    await assets.ingest(made, upload);
+    const ofAsset = sql`${jobTable.payload}->>'assetId' = ${made.id}`;
+    const [row] = await db.select({ id: jobTable.id }).from(jobTable).where(ofAsset);
+    return async () => (await jobs.get(row!.id, ownerId)).status;
+  };
+  const third = await add(ana.userId);
+  const other = await add(bob.userId);
+  await until(async () => (await other()) === "succeeded", 40_000);
+  expect(await third()).toBe("queued");
+  for (const { id } of running) await db.delete(jobTable).where(eq(jobTable.id, id));
+  await until(async () => (await third()) === "succeeded", 40_000);
+});
+
 test("previews that take too long are not tried again, and the file still works", async () => {
   const { ffmpeg, database } = server.services;
   const run = ffmpeg.run.bind(ffmpeg);
@@ -446,18 +476,19 @@ test("previews that take too long are not tried again, and the file still works"
     );
   const asset = await ingest(await make("hard.mp4", "V", "-pix_fmt", "yuv420p"), "video/mp4");
   spy.mockRestore();
-  expect(asset).toMatchObject({ status: "ready", error: null });
+  const error = expect.stringMatching(/took too long/);
+  expect(asset).toMatchObject({ status: "ready", error });
   const [job] = await database.db
     .select()
     .from(jobTable)
     .where(sql`${jobTable.payload}->>'assetId' = ${asset.id}`);
-  expect(job).toMatchObject({ status: "failed", attempts: 1 });
-  expect(job!.error).toMatch(/took too long/);
+  expect(job).toMatchObject({ status: "failed", attempts: 1, error });
 }, 60_000);
 
-test("a browser hears why a file that works has no preview", async () => {
-  const { ffmpeg, events, projects } = server.services;
-  const { id: projectId } = await projects.create(ana.userId, "Test");
+test("a file that works says why it has no preview, in every project that uses it", async () => {
+  const { ffmpeg, events, projects, jobs, database } = server.services;
+  const { id: projectId } = await projects.create(ana.userId, "First");
+  const { id: elsewhere } = await projects.create(ana.userId, "Second");
   const run = ffmpeg.run.bind(ffmpeg);
   const spy = vi
     .spyOn(ffmpeg, "run")
@@ -467,21 +498,43 @@ test("a browser hears why a file that works has no preview", async () => {
         : run(args, options),
     );
   const heard: unknown[] = [];
+  const work: unknown[] = [];
   const stop = events.subscribe((event) => {
-    if (event.projectId === projectId && event.type === "job") heard.push(event.data);
+    if (event.projectId === projectId && event.type === "asset") heard.push(event.data);
+    if (event.projectId === projectId && event.type === "job") work.push(event.data);
   });
   const clip = await make("no-copy.mp4", "V", "-pix_fmt", "yuv420p");
   const asset = await ingest(clip, "video/mp4", "video", projectId);
   spy.mockRestore();
-  expect(asset).toMatchObject({ status: "ready", files: { original: expect.any(String) } });
+  const why = { status: "ready", error: expect.stringMatching(/could not make a copy/) };
+  expect(asset).toMatchObject({ ...why, files: { original: expect.any(String) } });
   expect(asset.files.proxy).toBeUndefined();
-
-  const failed = { status: "failed", error: expect.stringMatching(/could not make a copy/) };
-  const { body } = await ana("GET", `/api/projects/${projectId}/jobs?type=asset.ingest`);
-  expect(body).toMatchObject([{ ...failed, assetId: asset.id }]);
-  await until(async () => heard.some((data) => (data as { status: string }).status === "failed"));
-  expect(heard.at(-1)).toMatchObject(failed);
+  await until(async () => heard.some((data) => (data as { error: string | null }).error));
+  expect(heard.at(-1)).toMatchObject({ ...why, id: asset.id });
+  await until(async () => work.some((data) => (data as { status: string }).status === "failed"));
+  expect(work.at(-1)).toMatchObject({ status: "failed", assetId: asset.id });
   stop();
+
+  const { id, kind, name, durationMs, width, height, hasAudio } = asset;
+  const ref = { id, kind, name, durationMs, width, height, hasAudio };
+  await ana("POST", `/api/projects/${elsewhere}/commits`, {
+    ops: [{ type: "asset.add", asset: ref }],
+    label: "Use it",
+  });
+  const { body } = await ana("GET", `/api/assets?projectId=${elsewhere}`);
+  expect(body).toMatchObject([{ ...why, id }]);
+
+  // Another try that works takes the reason away.
+  const [job] = await database.db
+    .select()
+    .from(jobTable)
+    .where(sql`${jobTable.payload}->>'assetId' = ${id}`);
+  await jobs.retry(job!.id, ana.userId);
+  const again = await until(async () => {
+    const now = await server.services.assets.get(id, ana.userId);
+    return now.files.proxy && now;
+  });
+  expect(again).toMatchObject({ status: "ready", error: null });
 }, 60_000);
 
 test("sound with a hole of hours is left out of a video, and refused by itself", async () => {

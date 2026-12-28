@@ -1,11 +1,14 @@
 import { writeFileSync } from "node:fs";
 import { createCanvas, loadImage } from "@napi-rs/canvas";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { Ctx } from "../src/index.ts";
+import { registerFonts } from "../src/node.ts";
 import { render } from "./node.ts";
 import { openBrowser } from "./open-browser.ts";
-import { SCENES } from "./scenes.ts";
+import { places, SCENES } from "./scenes.ts";
 
-const LONGEST = 960;
+/** The edges of letters are smoothed a little differently. Frames full of text need more pixels to judge. */
+const longest = (name: string) => (name.startsWith("script-") ? 1920 : 960);
 const USES_FILTERS = ["lower-third", "title", "reframed", "picture-in-picture", "transition-blur"];
 /** Set to a folder to keep each pair of pictures. */
 const keep = process.env.KEEP_FRAMES;
@@ -24,6 +27,26 @@ describe("a frame looks the same in Node and in Chromium", () => {
   });
 });
 
+// The browser draws with slices of the fonts, Node with whole files.
+it.each([
+  "今日は、自宅で美味しいコーヒーを淹れる方法を紹介します。まず、新鮮な豆を挽いて、お湯を九十度まで冷まします。ゆっくり注ぐのが大切です。",
+  "ァイスクリームとチョコレートケーキ、ヴァイオリンのレッスン。「きょうは、いいてんきですね。」",
+  "오늘은 집에서 맛있는 커피를 내리는 방법을 소개합니다. 먼저 신선한 원두를 갈고 물을 구십 도까지 식힙니다.",
+  "今天我们一起学习怎么用手机拍摄好看的视频，然后分享给朋友。先把镜头擦干净，再找一个光线好的地方。",
+  "今天我們一起學習怎麼用手機拍攝好看的影片，然後分享給朋友。先把鏡頭擦乾淨，再找一個光線好的地方。",
+])("puts every word in the same place in Node and in Chromium: %s", async (content) => {
+  registerFonts();
+  const node = places(createCanvas(1, 1).getContext("2d") as unknown as Ctx, content);
+  const web = await browser.places(content);
+  expect(new Set(node.map((word) => word.y)).size).toBeGreaterThan(2);
+  expect(web.map((word) => word.text)).toEqual(node.map((word) => word.text));
+  web.forEach((word, i) => {
+    for (const side of ["x", "y", "width"] as const) {
+      expect(word[side]).toBeCloseTo(node[i]![side], 0);
+    }
+  });
+});
+
 describe("a browser without canvas filters still shows", () => {
   beforeAll(() => browser.removeFilters());
 
@@ -36,8 +59,8 @@ describe("a browser without canvas filters still shows", () => {
 });
 
 async function compare({ name, doc, timeMs }: (typeof SCENES)[number], note = "") {
-  const node = render(doc, timeMs, LONGEST);
-  const url = await browser.picture(name, LONGEST);
+  const node = render(doc, timeMs, longest(name));
+  const url = await browser.picture(name, longest(name));
   const image = await loadImage(url);
   const web = createCanvas(image.width, image.height);
   web.getContext("2d").drawImage(image, 0, 0);

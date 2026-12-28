@@ -396,6 +396,16 @@ it("says so when the clip was removed meanwhile, and changes nothing", async () 
   expect((await ana("GET", path)).body.doc.canvas).toMatchObject({ width: 1920, height: 1080 });
 }, 90_000);
 
+it("asks to unlock the main track instead of changing only the shape", async () => {
+  const { path, id, meanwhile } = await moving();
+  meanwhile({ type: "track.update", trackId: "trk_main", patch: { locked: true } });
+  expect(await run("reframe", id)).toMatchObject({
+    status: "failed",
+    error: "Main is locked. Unlock it, then reframe.",
+  });
+  expect((await ana("GET", path)).body.doc.canvas).toMatchObject({ width: 1920, height: 1080 });
+}, 90_000);
+
 it("saves once when a worker stopped between saving and finishing", async () => {
   const { path, id } = await moving();
   const { id: jobId, result } = await run("reframe", id);
@@ -581,21 +591,24 @@ describe("looking for clips", () => {
     expect((await make([{ ...clip, startMs: 64_999, endMs: 70_000 }])).status).toBe(400);
   });
 
-  it("says when the transcript is still being made", async () => {
-    const { asset, find } = await talk();
-    const { assets, database } = server.services;
-    await assets.update(asset.id, { transcript: null });
-    const [row] = await database.db
-      .insert(jobs)
-      .values({
-        ...{ id: "tsk_listening", type: "asset.transcribe", ownerId: ana.userId },
-        ...{ status: "running", payload: { assetId: asset.id } },
-      })
-      .returning();
-    expect((await find()).error.message).toContain("still being transcribed");
-    await database.db.delete(jobs).where(eq(jobs.id, row!.id));
-    expect((await find()).error.message).toContain("Transcribe this video first");
-  });
+  it.each(["asset.transcribe", "asset.transcribe.local"])(
+    "says when the transcript is still being made (%s)",
+    async (type) => {
+      const { asset, find } = await talk();
+      const { assets, database } = server.services;
+      await assets.update(asset.id, { transcript: null });
+      const [row] = await database.db
+        .insert(jobs)
+        .values({
+          ...{ id: "tsk_listening", type, ownerId: ana.userId },
+          ...{ status: "running", payload: { assetId: asset.id } },
+        })
+        .returning();
+      expect((await find()).error.message).toContain("still being transcribed");
+      await database.db.delete(jobs).where(eq(jobs.id, row!.id));
+      expect((await find()).error.message).toContain("Transcribe this video first");
+    },
+  );
 });
 
 it("refuses other people's projects, unknown edits, and wrong options", async () => {

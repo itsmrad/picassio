@@ -84,8 +84,11 @@ export const ROW_GAP_PX = 3;
 /** Above the first track. This part stays in place while the tracks scroll. */
 export const TOP_PX = RULER_PX + MARKERS_PX + ROW_GAP_PX;
 
+/** Height of the sound of a main clip, under its pictures. */
+export const SOUND_PX = 20;
+
 const ROW_PX: Record<Track["role"], number> = {
-  main: 60,
+  main: 72,
   overlay: 36,
   captions: 26,
   voice: 38,
@@ -141,7 +144,7 @@ export function zoomToFit(doc: ProjectDoc) {
 
 // Time as text ------------------------------------------------------------------------------------
 
-/** 14 s 6 frames at 30 fps is 0:14:06. */
+/** 14 s 6 frames at 30 fps is 0:14.06. */
 export function timecode(ms: number, fps: number): string {
   const frames = Math.round((Math.abs(ms) * fps) / 1000);
   const seconds = Math.floor(frames / fps);
@@ -149,7 +152,7 @@ export function timecode(ms: number, fps: number): string {
   const hours = Math.floor(seconds / 3600);
   const minutes = Math.floor(seconds / 60) % 60;
   const start = hours ? `${hours}:${two(minutes)}` : `${minutes}`;
-  return `${start}:${two(seconds % 60)}:${two(frames % fps)}`;
+  return `${start}:${two(seconds % 60)}.${two(frames % fps)}`;
 }
 
 export function spoken(ms: number, fps: number): string {

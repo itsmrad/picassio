@@ -7,12 +7,15 @@ interface Props {
   hint?: ReactNode;
   /** Usually one button. */
   action?: ReactNode;
+  /** When something went wrong, so that it is read out. */
+  isError?: boolean;
   className?: string;
 }
 
-export function EmptyState({ title, hint, action, className }: Props) {
+export function EmptyState({ title, hint, action, isError, className }: Props) {
   return (
     <div
+      role={isError ? "alert" : undefined}
       className={cx("flex flex-col items-center justify-center gap-1 p-6 text-center", className)}
     >
       <p className="font-medium text-text-1">{title}</p>
