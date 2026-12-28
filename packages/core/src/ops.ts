@@ -10,6 +10,7 @@ import {
   Clip,
   Ducking,
   MAX_CLIPS,
+  MAX_MARKERS,
   MAX_MS,
   MAX_TRACKS,
   Marker,
@@ -143,7 +144,7 @@ export const Op = z.discriminatedUnion("type", [
   }),
   z.object({ type: z.literal("range.delete"), startMs: at, endMs: at }),
   z.object({ type: z.literal("captions.set"), trackId: id, clips: z.array(CaptionClip).max(5000) }),
-  z.object({ type: z.literal("markers.set"), markers: z.array(Marker).max(1000) }),
+  z.object({ type: z.literal("markers.set"), markers: z.array(Marker).max(MAX_MARKERS) }),
   z.object({ type: z.literal("doc.restore"), doc: ProjectDoc }),
 ]);
 export type Op = z.infer<typeof Op>;
@@ -219,6 +220,9 @@ export function assertWithinLimits(before: ProjectDoc, after: ProjectDoc) {
     if (track.clips.some((clip) => clip.startMs > MAX_MS || clip.durationMs > MAX_MS)) {
       throw new OpError("invalid", `"${track.name}" would be longer than 24 hours. Remove a part.`);
     }
+  }
+  if (after.markers.length > MAX_MARKERS) {
+    throw new OpError("invalid", `A project can have ${MAX_MARKERS} markers. Remove some first.`);
   }
   if (after.markers.some((marker) => marker.atMs > MAX_MS)) {
     throw new OpError("invalid", "A marker would be later than 24 hours. Remove it first.");
@@ -669,8 +673,19 @@ function deleteRange(doc: ProjectDoc, from: number, to: number) {
     for (const id of removed) namesInUse.get(doc)?.free(id);
     assertNoOverlap(track);
   }
+  moveMarkers(doc, from, to);
+}
+
+/** After a span of time is gone. A scene that was all inside it takes its marker along. */
+function moveMarkers(doc: ProjectDoc, from: number, to: number) {
+  const goesOn = doc.tracks.some((t) => t.clips.some((clip) => clipEnd(clip) > from));
+  doc.markers = doc.markers.filter((marker, i, all) => {
+    if (marker.atMs < from || marker.atMs >= to) return true;
+    const next = all[i + 1];
+    return next ? next.atMs > to : goesOn;
+  });
   for (const marker of doc.markers) {
-    if (marker.atMs >= to) marker.atMs -= length;
+    if (marker.atMs >= to) marker.atMs -= to - from;
     else if (marker.atMs > from) marker.atMs = from;
   }
 }

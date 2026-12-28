@@ -1,4 +1,5 @@
 export * from "./captions.ts";
+export * from "./chapters.ts";
 export * from "./effects.ts";
 export * from "./ids.ts";
 export * from "./ops.ts";

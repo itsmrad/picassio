@@ -41,6 +41,8 @@ export interface ViewState {
   /** Files dropped from the computer that still have to arrive. */
   arriving: Arriving[];
   dragging: boolean;
+  /** The open comment, or the time of a new one. */
+  comment: string | number | null;
 }
 
 export const view = createStore<ViewState>()(
@@ -64,6 +66,7 @@ export const view = createStore<ViewState>()(
       peekMs: null,
       arriving: [],
       dragging: false,
+      comment: null,
     }),
   ),
 );

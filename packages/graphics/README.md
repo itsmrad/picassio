@@ -7,7 +7,7 @@ and the theme decide layout, type, colour, artwork, and motion.
 - `src/theme.ts`: the looks. A theme is data, so a creator's own style can be one.
 - `src/stage.ts`: one frame. Where text may go, what time it is, when each item arrives.
 - `src/text.ts`: fits, wraps, and animates text. `src/shapes.ts`: lines and panels.
-- `src/art.ts`: the large artwork of each theme.
+- `src/art.ts`: the backgrounds. Each theme has five, and `look` chooses. `src/decor.ts` holds four of them.
 - `src/icons.ts`: line icons that draw themselves. `scripts/make-icons.ts` chooses which.
 - `src/photos.ts`: photos that move slowly, and printed photos.
 - `src/templates/`: one file per template, with an `example` that is used in previews and tests.
