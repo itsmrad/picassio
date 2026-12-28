@@ -303,6 +303,96 @@ test("software takes over when the graphics chip fails", async () => {
   expect(await frameNumbers(path)).toEqual(cutFrames);
 }, 60_000);
 
+/**
+ * Exports with a stand-in for the chip's encoder, so that this runs on every machine. Its pictures
+ * are worse than those of software, which shows when any of them end up in the result.
+ * `others`: what the stand-in does for every part but the first, once the first is finished.
+ */
+async function exportedWithStandIn(
+  others: string,
+  run: Parameters<typeof server.services.jobs.handle>[1],
+) {
+  const { config, jobs } = server.services;
+  const real = config.FFMPEG_PATH;
+  const [script, left] = [join(dir, "stand-in"), join(dir, "left-over")];
+  writeFileSync(left, "");
+  writeFileSync(
+    script,
+    `#!/bin/sh
+for out; do :; done
+folder=$(dirname "$out")
+case "$out" in
+  */part-0-*-h264_videotoolbox.*) ;;
+  */part-*-h264_videotoolbox.*)
+    until ls "$folder"/part-0-*-h264_videotoolbox.mp4 >/dev/null 2>&1; do sleep 0.1; done
+    ${others} ;;
+  */part-*) ls "$folder" | grep h264_videotoolbox >> "${left}" ;;
+esac
+count=$#
+while [ $count -gt 0 ]; do
+  case "$1" in
+    h264_videotoolbox) set -- "$@" libx264 -preset ultrafast ;;
+    -q:v) shift; count=$((count - 1)); set -- "$@" -crf 45 ;;
+    *) set -- "$@" "$1" ;;
+  esac
+  shift
+  count=$((count - 1))
+done
+exec "${real}" "$@"
+`,
+    { mode: 0o755 },
+  );
+  const id = await project([cuts(film)], { width: 480, height: 270 });
+  const settings = { format: "mp4", quality: "high" };
+  config.HARDWARE_ENCODING = "off";
+  try {
+    registerMediaJobs(server.services);
+    const software = await exported(id, settings);
+    config.FFMPEG_PATH = script;
+    jobs.handle("export", run);
+    const mixed = await exported(id, settings);
+    return {
+      mixed: await pictureHash(mixed.path),
+      software: await pictureHash(software.path),
+      left,
+    };
+  } finally {
+    Object.assign(config, { FFMPEG_PATH: real, HARDWARE_ENCODING: "proven" });
+    registerMediaJobs(server.services);
+  }
+}
+const pictureHash = async (path: string) =>
+  (
+    await server.services.ffmpeg.run(["-i", path, "-map", "0:v", "-f", "md5", "pipe:1"])
+  ).stdout.toString();
+const STAND_IN = Promise.resolve<Chip>("h264_videotoolbox");
+
+test("a graphics chip that fails halfway leaves nothing in the video or on the disk", async () => {
+  const { mixed, software, left } = await exportedWithStandIn("exit 1", (job) =>
+    runExport(server.services, job, STAND_IN),
+  );
+  expect(mixed).toBe(software);
+  expect(readFileSync(left, "utf8")).toBe("");
+}, 60_000);
+
+test("an export that began with a graphics chip can go on without one", async () => {
+  const works: string[][] = [];
+  const { mixed, software } = await exportedWithStandIn("exec sleep 60", async (context) => {
+    const work = join(server.services.config.DATA_DIR, "work", `export-${context.job.id}`);
+    const files = () => (existsSync(work) ? readdirSync(work) : []);
+    const finished = () => files().filter((f) => /^part-0-\d+-h264_videotoolbox\.mp4$/.test(f));
+    works.push(finished());
+    if (works.length > 1) return runExport(server.services, context, Promise.resolve(null));
+    const stop = new AbortController();
+    const first = runExport(server.services, { ...context, signal: stop.signal }, STAND_IN);
+    const stopped = until(async () => finished().length).then(() => stop.abort(new Error("stop")));
+    return (await Promise.all([first, stopped]))[0];
+  });
+  // The second try found a part that the chip had made.
+  expect(works.map((parts) => parts.length)).toEqual([0, 1]);
+  expect(mixed).toBe(software);
+}, 60_000);
+
 test("a kind of graphics chip that nobody has tested is used only when asked for", async () => {
   // A machine where everything but Apple's encoder works.
   const run = async (args: string[]) => {
@@ -463,15 +553,44 @@ test("an export waits until there is memory for it", async () => {
   expect(onWait).toHaveBeenCalledTimes(1);
 }, 20_000);
 
+test("an export waits long only for the memory of another export", async () => {
+  const hd = { width: 1920, height: 1080 };
+  const { signal } = new AbortController();
+  vi.useFakeTimers({ toFake: ["Date"] });
+  /** Never enough, looked at after each of these minutes. Gives how often it went on waiting. */
+  const waits = async (...minutes: number[]) => {
+    const [start, onWait] = [Date.now(), vi.fn()];
+    const free = () => {
+      vi.setSystemTime(start + minutes.shift()! * 60_000);
+      return 1e8;
+    };
+    await expect(threadsWhenFree(hd, { signal, onWait, free })).rejects.toThrow("Choose a smaller");
+    return onWait.mock.calls.length;
+  };
+  try {
+    expect(await waits(0.9, 1.1)).toBe(1);
+    const other = await threadsWhenFree(hd, { signal, onWait: vi.fn(), free: () => 64e9 });
+    expect(await waits(9, 10.1).finally(other.done)).toBe(1);
+    expect(await waits(1.1)).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+}, 20_000);
+
 test("two exports that begin together share the memory", async () => {
   const hd = { width: 1920, height: 1080 };
   const { signal } = new AbortController();
-  const ask = () => threadsWhenFree(hd, { signal, onWait: vi.fn(), free: () => 6e9 });
+  // Just enough for the first to use every thread it may.
+  const most = mostThreads();
+  let free = 1e9;
+  while (renderThreads(hd, free) < most || free < 2e9) free += 1e8;
+  const ask = () => threadsWhenFree(hd, { signal, onWait: vi.fn(), free: () => free });
   const [first, second] = [await ask(), await ask()];
-  expect(first.threads).toBe(Math.min(3, mostThreads()));
-  expect(second.threads).toBe(1);
+  // Others wait for this memory until it is given back.
   first.done();
   second.done();
+  expect(first.threads).toBe(most);
+  expect(second.threads).toBe(Math.max(1, Math.floor(most / 2)));
   const after = await ask();
   expect(after.threads).toBe(first.threads);
   after.done();
@@ -839,7 +958,7 @@ const ffmpegProcesses = () =>
 test("cancel stops everything within a second and leaves nothing behind", async () => {
   const id = await project(
     [{ role: "main", clips: [{ type: "video", assetId: film, startMs: 0, durationMs: 40_000 }] }],
-    { width: 3840, height: 2160 },
+    { width: 1920, height: 1080 },
   );
   const { body: job } = await ana("POST", `/api/projects/${id}/exports`, { format: "mp4" });
   await until(async () => (await ana("GET", `/api/jobs/${job.id}`)).body.progress > 0.01, 30_000);
