@@ -65,6 +65,8 @@ const LEASE_MS = 30_000;
 const ALIVE_MS = 20_000;
 const POLL_MS = 1000;
 const MAX_WAITING_JOBS = 16;
+/** Waits between tries to save the end of a job, far shorter than what is left of its lease. */
+const END_WAITS_MS = [250, 500, 1000, 2000];
 /** People whose last turn a worker remembers. */
 const MAX_SERVED = 1000;
 const CHANNEL = "picassio_jobs";
@@ -479,10 +481,11 @@ export class Jobs {
     }, 400);
 
     const started = Date.now();
+    let result: Awaited<ReturnType<JobHandler>>;
     try {
       await this.announce(job);
       controller.signal.throwIfAborted();
-      const result = await actAs(job.keyId, () =>
+      result = await actAs(job.keyId, () =>
         this.handlers.get(job.type)!.run({
           job,
           signal: controller.signal,
@@ -491,14 +494,6 @@ export class Jobs {
           },
         }),
       );
-      clearInterval(beat);
-      await this.finish(job, {
-        status: "succeeded",
-        progress: 1,
-        error: null,
-        result: result ?? {},
-      });
-      log.info({ ms: Date.now() - started }, "job done");
     } catch (error) {
       clearInterval(beat);
       const reason = controller.signal.reason;
@@ -512,9 +507,18 @@ export class Jobs {
         const wait = 2000 * 4 ** (job.attempts - 1);
         await this.finish(job, { status: "queued", error: message }, wait);
       } else await this.finish(job, { status: "failed", error: message });
+      return;
     } finally {
       clearInterval(beat);
     }
+    // Outside the try, because work that is done and paid for has not failed when this does.
+    await this.finish(job, {
+      status: "succeeded",
+      progress: 1,
+      error: null,
+      result: result ?? {},
+    });
+    log.info({ ms: Date.now() - started }, "job done");
   }
 
   /** The worker is stopping. That is not the job's fault, so it does not use up an attempt. */
@@ -539,9 +543,8 @@ export class Jobs {
       if (!mine) return;
       await this.stopped({ ...mine, ...change });
     }
-    // Together, or a page that is not told of the end would show the job running for ever.
-    const row = await this.db.transaction(async (tx) => {
-      const [ended] = await tx
+    const save = async (tx: Db | Tx) => {
+      const [saved] = await tx
         .update(jobs)
         .set({
           ...change,
@@ -550,15 +553,36 @@ export class Jobs {
         })
         .where(this.held(job))
         .returning();
-      if (ended) await this.announce(ended, tx);
-      return ended;
-    });
+      return saved;
+    };
+    const row = await this.saveAndTell(save);
     if (!row || !final) return;
     // shortcut: a worker that dies right here never calls these, write them in the same
     // transaction when a missed webhook matters.
     for (const listener of this.finishListeners) {
       await listener(row).catch((err) => this.log.error({ err, job: row.id }, "after a job"));
     }
+  }
+
+  /**
+   * Saves together with the news, or a page that is not told of the end would show the job running
+   * for ever. Without the news when that keeps failing, because work that is paid for must not run
+   * again for it.
+   */
+  private async saveAndTell(save: (tx: Db | Tx) => Promise<Job | undefined>) {
+    for (const wait of END_WAITS_MS) {
+      try {
+        return await this.db.transaction(async (tx) => {
+          const saved = await save(tx);
+          if (saved) await this.announce(saved, tx);
+          return saved;
+        });
+      } catch (error) {
+        this.log.warn({ err: error }, "could not save and announce a job, trying again");
+        await sleep(wait);
+      }
+    }
+    return save(this.db);
   }
 
   private async stopped(job: Job) {

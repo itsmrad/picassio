@@ -345,7 +345,15 @@ export class Assets {
       .select()
       .from(assets)
       .where(and(eq(assets.source, "reference"), isOld, notExists(learning)));
-    for (const asset of forgotten) await this.discardReference(asset);
+    const problems: unknown[] = [];
+    for (const asset of forgotten) {
+      try {
+        await this.discardReference(asset);
+      } catch (error) {
+        problems.push(error);
+      }
+    }
+    if (problems.length) throw new AggregateError(problems, "Some style videos could not go yet.");
   }
 
   /**

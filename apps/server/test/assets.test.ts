@@ -120,7 +120,7 @@ test("clears away uploads nobody finished", async () => {
 });
 
 test("clears away videos that no style learned from, which nobody can see or remove", async () => {
-  const { assets, database } = server.services;
+  const { assets, database, storage } = server.services;
   const cleo = await server.signUp("cleo");
   const upload = async () => {
     const about = { name: "a.mp4", mime: "video/mp4", sizeBytes: 10, reference: true };
@@ -130,7 +130,8 @@ test("clears away videos that no style learned from, which nobody can see or rem
     expect(done.body.status).toBe("ready");
     return id as string;
   };
-  const [forgotten, used, fresh] = [await upload(), await upload(), await upload()];
+  const [forgotten, another] = [await upload(), await upload()];
+  const [used, fresh] = [await upload(), await upload()];
   const ownerId = cleo.userId;
   await database.db.insert(styles).values({ id: "sty_kept", ownerId, name: "Kept" });
   await database.db.insert(styleExamples).values({
@@ -138,10 +139,14 @@ test("clears away videos that no style learned from, which nobody can see or rem
     ...{ keep: true, status: "ready" },
   });
   const createdAt = new Date(Date.now() - 7 * 24 * 3600_000);
-  for (const id of [forgotten, used])
+  for (const id of [forgotten, another, used])
     await database.db.update(rows).set({ createdAt }).where(eq(rows.id, id));
+  // One that cannot go yet does not hold up the others, and goes the next time.
+  vi.spyOn(storage, "remove").mockRejectedValueOnce(new Error("The storage is away."));
+  await expect(assets.removeAbandoned()).rejects.toThrow("Some style videos could not go yet.");
+  expect(await assets.getMany([forgotten, another], ownerId)).toHaveLength(1);
   await assets.removeAbandoned();
-  const left = await assets.getMany([forgotten, used, fresh], ownerId);
+  const left = await assets.getMany([forgotten, another, used, fresh], ownerId);
   expect(left.map(({ id }) => id).sort()).toEqual([used, fresh].sort());
   expect(existsSync(assets.uploadPath(forgotten))).toBe(false);
   expect(await assets.usedBytes(ownerId)).toBe(20);
