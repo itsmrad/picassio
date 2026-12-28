@@ -1,7 +1,7 @@
 # Video with voice, on your own Modal account
 
 [Modal](https://modal.com) rents out computers with a graphics card by the second, and gives every account
-$30 a month for free. That is about 160 clips of 5 seconds. Each clip comes with voice and sound.
+$30 a month for free. That is about 150 clips of 5 seconds, or twice as many made in a row. Each clip comes with voice and sound.
 
 **Read the [licence of the model](https://github.com/Lightricks/LTX-2/blob/main/LICENSE-2) first.** It is free
 for companies that earn less than $10 million a year. It does not allow a product that competes with the
@@ -21,12 +21,18 @@ You need Python, and Picassio's code.
    ```
 
    The first time takes about 15 minutes. At the end it shows an address such as
-   `https://ana--picassio-video.modal.run`.
-3. At Modal, open **Settings**, then **Proxy auth tokens**, and make a token. It has two parts: `wk-…` and `ws-…`.
+   `https://ana--picassio-video.us-east.modal.run`.
+3. Make a token. It has two parts, `wk-…` and `ws-…`, and is shown only once:
+
+   ```sh
+   modal workspace proxy-tokens create --name picassio
+   modal workspace proxy-tokens allow wk-… main
+   ```
+
 4. Put the token and the address together in one line. This is your key:
 
    ```
-   https://wk-…:ws-…@ana--picassio-video.modal.run
+   https://wk-…:ws-…@ana--picassio-video.us-east.modal.run
    ```
 
 5. In Picassio, open **Settings**, then **Your keys**, and add it for **Modal**. Or add it to `.env` as
@@ -46,8 +52,8 @@ You can also turn the sound off and lay a separate [voice](generate.md#voices), 
 
 ## What it costs
 
-Modal counts seconds: about $0.18 for a clip of 5 seconds. The computer starts for the first clip and stops
-half a minute after the last one, so several clips in a row cost less each. While nothing is made, it costs
+Modal counts seconds: about $0.20 for a clip of 5 seconds. The computer starts for the first clip and stops
+half a minute after the last one, so each clip right after another costs about half. While nothing is made, it costs
 nothing.
 
 To remove it: `modal app stop picassio-video`.

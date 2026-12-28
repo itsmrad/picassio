@@ -112,7 +112,7 @@ describe.runIf(LIVE_AI && keys.length)("saving a key", { timeout: 60_000 }, () =
   });
 });
 
-describe.runIf(LIVE_AI && MODAL_KEY)("Modal, $0.35", { timeout: 900_000, concurrent: true }, () => {
+describe.runIf(LIVE_AI && MODAL_KEY)("Modal, $0.30", { timeout: 900_000, concurrent: true }, () => {
   const clip = { kind: "video", model: "modal/ltx-2.3" };
 
   test("a fox speaks Hindi, from words", async () => {
