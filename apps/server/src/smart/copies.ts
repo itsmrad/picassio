@@ -11,15 +11,10 @@ import { type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
 import { FfmpegError } from "../media/ffmpeg.ts";
 import { DISK_FULL, ingest } from "../media/ingest.ts";
 import type { Services } from "../services.ts";
-import { type CopyEdit, copyOf } from "./stored.ts";
+import { type CopyEdit, copyOf, type Stretch, wordsIn } from "./stored.ts";
 
 /** Some edits make a changed copy of a file, and clips then play that copy instead. */
 
-/** Part of a video, in milliseconds of the file. */
-export interface Stretch {
-  startMs: number;
-  endMs: number;
-}
 export interface Options {
   signal: AbortSignal;
   progress?: (fraction: number) => void;
@@ -147,24 +142,12 @@ async function findAsset(
   return copy;
 }
 
-/** The part of the original that a copy has. Nothing if it has all of it. */
-export function stretchOf({ generation }: Asset): Stretch | null {
-  const { startMs, endMs } = (generation ?? {}) as Partial<Stretch>;
-  return startMs === undefined || endMs === undefined ? null : { startMs, endMs };
-}
-
 /** The words are the same, so nobody has to pay for them twice. */
-async function withWords({ assets }: Services, copy: Asset, { transcript }: Asset) {
+async function withWords({ assets }: Services, copy: Asset, { id, ownerId }: Asset) {
+  // Read again, because they may have been written down while the copy was made.
+  const { transcript } = (await assets.getMany([id], ownerId))[0] ?? {};
   if (!transcript || copy.transcript) return copy;
-  const { startMs, endMs } = stretchOf(copy) ?? { startMs: 0, endMs: Number.POSITIVE_INFINITY };
-  const words = transcript.words
-    .filter((word) => word.endMs > startMs && word.startMs < endMs)
-    .map((word) => ({
-      ...word,
-      startMs: Math.max(0, Math.round(word.startMs - startMs)),
-      endMs: Math.round(Math.min(word.endMs, endMs) - startMs),
-    }));
-  return assets.update(copy.id, { transcript: { ...transcript, words } });
+  return assets.update(copy.id, { transcript: wordsIn(copy, transcript) });
 }
 
 const generationOf = ({ payload }: Job, how: string): Generation => {

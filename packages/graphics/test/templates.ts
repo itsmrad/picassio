@@ -39,6 +39,7 @@ function valid(template: string, variant: string, seed: number): GraphicSpec {
       content: anyContent(template, seed * 1000 + i),
       ground: (["base", "alt", "accent", "none"] as const)[seed % 4],
       seed,
+      look: seed,
     });
     if (parsed.ok) return parsed.spec;
   }

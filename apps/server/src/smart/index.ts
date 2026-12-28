@@ -16,9 +16,7 @@ import {
   hasFile,
   type Options,
   type Recipe,
-  type Stretch,
   type Swap,
-  stretchOf,
   thousandths,
   useCopies,
   useOriginals,
@@ -37,7 +35,7 @@ import {
 import { lookAt } from "./look.ts";
 import { publishEstimate, writePublishText } from "./publish.ts";
 import { ASPECTS, type Aspect, clipsToReframe, sourceRange } from "./reframe.ts";
-import type { CopyEdit } from "./stored.ts";
+import { type CopyEdit, type Stretch, stretchOf } from "./stored.ts";
 import { CLEAN_VOICE, clipsToClean } from "./voice.ts";
 
 /** What an edit is given to work with. */

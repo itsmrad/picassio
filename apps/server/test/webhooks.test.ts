@@ -134,6 +134,45 @@ test("a finished run is told once, also when it fails, and a stopped one is not"
   });
 });
 
+test("a run that waits for its person says so, for a script and at a limit", async () => {
+  await withPrivateAllowed(async () => {
+    const events = ["run.waiting"];
+    const { id } = (await ana("POST", "/api/webhooks", { url: `${address}/waits`, events })).body;
+    const projectId = (await ana("POST", "/api/projects", { name: "p" })).body.id;
+    const { runs } = server.services;
+    runs.handle("writes", async () => ({ review: "Read the script." }));
+    runs.handle("costs", async () => {
+      throw new AppError(402, "key_limit", "This key has reached its monthly limit.");
+    });
+    const start = (kind: string) =>
+      runs.create({
+        ...{ ownerId: ana.userId, projectId, input: {}, budgetUsd: 1, maxParallel: 1 },
+        tasks: [{ key: "a", kind, title: "Script" }],
+      });
+    const told = () => received.filter((r) => r.path === "/waits").map((r) => JSON.parse(r.body));
+    const [script, limit] = [await start("writes"), await start("costs")];
+    await until(async () => told().length === 2);
+    expect(told().map((m) => m.type)).toEqual(["run.waiting", "run.waiting"]);
+    expect(told().map((m) => m.data)).toEqual(
+      expect.arrayContaining([
+        { runId: script.id, projectId, status: "review", message: "Read the script." },
+        {
+          ...{ runId: limit.id, projectId, status: "paused" },
+          message: "This key has reached its monthly limit.",
+        },
+      ]),
+    );
+    // Another pause is news again. The end of a run is another event, which was not asked for.
+    await runs.resume(limit.id, ana.userId);
+    await until(async () => told().length === 3);
+    await runs.resume(script.id, ana.userId);
+    await until(async () => (await runs.get(script.id, ana.userId)).status === "succeeded");
+    const { db } = server.services.database;
+    expect(await db.$count(jobRows, like(jobRows.idempotencyKey, `${id}:%`))).toBe(3);
+    await ana("DELETE", `/api/webhooks/${id}`);
+  });
+});
+
 test("a redirect is not followed", async () => {
   await withPrivateAllowed(async () => {
     const { id } = (await add("/moved")).body;

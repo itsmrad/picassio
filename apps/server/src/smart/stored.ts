@@ -9,6 +9,11 @@ export const PART_MS = 60_000;
 export const COPIES = { cleanVoice: "clean-voice-", cutOut: "cut-out-" } as const;
 export type CopyEdit = keyof typeof COPIES;
 
+/** Part of a video, in milliseconds of the file. */
+export interface Stretch {
+  startMs: number;
+  endMs: number;
+}
 type Made = Partial<Pick<Asset, "source" | "generation">>;
 type Seen = Pick<Asset, "id" | "durationMs"> & Made;
 
@@ -36,3 +41,24 @@ export const lookKeys = (asset: Seen) => {
   const parts = Math.ceil((asset.durationMs || 1) / PART_MS);
   return Array.from({ length: parts }, (_, n) => lookKey(asset, n));
 };
+
+/** The part of the original that a copy has. Nothing if it has all of it. */
+export function stretchOf({ generation }: Made): Stretch | null {
+  const { startMs, endMs } = (generation ?? {}) as Partial<Stretch>;
+  return startMs === undefined || endMs === undefined ? null : { startMs, endMs };
+}
+
+export type Transcript = NonNullable<Asset["transcript"]>;
+
+/** What is said in a copy, at the times of the copy. */
+export function wordsIn(copy: Made, transcript: Transcript): Transcript {
+  const { startMs, endMs } = stretchOf(copy) ?? { startMs: 0, endMs: Number.POSITIVE_INFINITY };
+  const words = transcript.words
+    .filter((word) => word.endMs > startMs && word.startMs < endMs)
+    .map((word) => ({
+      ...word,
+      startMs: Math.max(0, Math.round(word.startMs - startMs)),
+      endMs: Math.round(Math.min(word.endMs, endMs) - startMs),
+    }));
+  return { ...transcript, words };
+}

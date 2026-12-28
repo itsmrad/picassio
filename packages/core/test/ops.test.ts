@@ -10,6 +10,7 @@ import {
   emptyProject,
   findClip,
   graphicLengthMs,
+  MAX_OPS,
   Op,
   OpError,
   type OpInput,
@@ -1167,6 +1168,17 @@ describe("a project that can always be read again", () => {
     expect(code(() => run(day, again))).toBe("invalid");
   });
 
+  it("refuses an undo that would bring back too many markers", () => {
+    const set = (doc: ProjectDoc, name: string, count: number) => {
+      const markers = Array.from({ length: count }, (_, i) => ({ id: name + i, atMs: i, name }));
+      return run(doc, { type: "markers.set", markers });
+    };
+    const before = set(emptyProject(), "a", 600);
+    const removed = set(before, "a", 0);
+    const effects = diffDocs(before, removed);
+    expect(code(() => revertEffects(set(removed, "b", 600), effects))).toBe("invalid");
+  });
+
   it("refuses a whole project with clips that overlap or share an id", () => {
     const restore = (...clips: ReturnType<typeof title>[]) => {
       const doc = structuredClone(emptyProject());
@@ -1195,6 +1207,14 @@ describe("a project that can always be read again", () => {
     expect(() => readOps([long])).toThrow("One of the values is not possible");
     expect(() => readOps([title("a", -1, 1000)])).toThrow("One of the values is not possible");
   });
+
+  it("says when one edit has too many operations", () => {
+    const cuts = (count: number): OpInput[] =>
+      Array(count).fill({ type: "range.delete", startMs: 0, endMs: 100 });
+    expect(readOps(cuts(MAX_OPS))).toHaveLength(MAX_OPS);
+    expect(() => readOps(cuts(MAX_OPS + 1))).toThrow("Do it in smaller parts.");
+    expect(code(() => readOps(cuts(MAX_OPS + 1)))).toBe("invalid");
+  });
 });
 
 it("moves the later scenes when something is inserted at the very start", () => {
@@ -1213,6 +1233,46 @@ it("moves the later scenes when something is inserted at the very start", () => 
     },
   );
   expect(doc.markers.map((m) => m.atMs)).toEqual([0, 8000]);
+});
+
+it("takes the marker of a scene away with the scene, and brings it back on undo", () => {
+  const markers = [
+    { id: "one", atMs: 0, name: "Start" },
+    { id: "two", atMs: 10_000, name: "Middle" },
+    { id: "three", atMs: 20_000, name: "End" },
+  ];
+  const before = run(base(), video("c", 20_000, 5000), { type: "markers.set", markers });
+  const left = (...ops: OpInput[]) => run(before, ...ops).markers.map((m) => [m.id, m.atMs]);
+  const remove = (...clipIds: string[]): OpInput => ({
+    type: "clip.remove",
+    clipIds,
+    ripple: "all",
+  });
+  const cut = (startMs: number, endMs: number): OpInput => ({
+    type: "range.delete",
+    startMs,
+    endMs,
+  });
+
+  const [one, two, three] = [
+    ["one", 0],
+    ["two", 10_000],
+    ["three", 20_000],
+  ];
+  expect(left(remove("a"))).toEqual([
+    ["two", 0],
+    ["three", 10_000],
+  ]);
+  expect(left(remove("b"))).toEqual([one, ["three", 10_000]]);
+  expect(left(remove("c"))).toEqual([one, two]);
+  expect(left(remove("a", "b"))).toEqual([["three", 0]]);
+  // A scene of which something is left keeps its marker.
+  expect(left(cut(10_000, 12_000))).toEqual([one, two, ["three", 18_000]]);
+  expect(left(cut(8000, 12_000))).toEqual([one, ["two", 8000], ["three", 16_000]]);
+  expect(left(cut(20_000, 21_000))).toEqual([one, two, three]);
+
+  const after = run(before, remove("b"));
+  expect(revertEffects(after, diffDocs(before, after)).doc.markers).toEqual(before.markers);
 });
 
 it("undo puts a removed track back in its place, also after another was added", () => {

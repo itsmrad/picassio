@@ -15,12 +15,12 @@ import {
   steady,
 } from "../media/picture.ts";
 import type { Services } from "../services.ts";
-import { type FileClip, type Recipe, type Stretch, thousandths } from "./copies.ts";
+import { type FileClip, type Recipe, thousandths } from "./copies.ts";
 import { type Box, findThings, type Picture, type Thing } from "./detect.ts";
 import { frames } from "./look.ts";
 import type { Models } from "./models.ts";
 import { sourceRange } from "./reframe.ts";
-import { COPIES } from "./stored.ts";
+import { COPIES, type Stretch } from "./stored.ts";
 
 /** Raise this when cut-outs change, so that stored ones are made again. */
 const VERSION = 1;
@@ -151,8 +151,8 @@ export async function cutOutPeople(
   const masks = async function* () {
     const output = ffmpeg.open(pictures(seen), signal);
     try {
-      const bytes = seen.width * seen.height * 3;
-      for (let n = 0, data = await output.read(bytes); data; data = await output.read(bytes), n++) {
+      const data = Buffer.alloc(seen.width * seen.height * 3);
+      for (let n = 0; await output.fill(data); n++) {
         const shot = shots.findLastIndex((first) => first <= n);
         const inShot = (at: number) => at * every >= shots[shot]! && at * every < shots[shot + 1]!;
         const area = around(

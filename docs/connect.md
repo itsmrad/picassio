@@ -16,13 +16,13 @@ starts.
 
 Ask: "List my Picassio projects."
 
-To let a program work in one project only, make the key yourself under **Settings**, **API keys**, and
+To let a program work in one project only, and see only the files of that project, make the key yourself under **Settings**, **API keys**, and
 put it in place of the key in the line.
 
 ## 3. What it may do
 
-With `read`, it may list projects and read a project and its transcript. **Edit** also lets it make
-projects, cut, clean up speech, add media, library sounds, text, captions, and transitions, change
+With `read`, it may list your projects and files, and read a project and its transcript. **Edit** also
+lets it make projects, cut, clean up speech, add a file from your library, library sounds, text, captions, and transitions, change
 clips, sound, markers, and project settings, and undo. It cannot upload a file from your computer,
 export, share, delete a project, make media with AI, or make a transcript.
 

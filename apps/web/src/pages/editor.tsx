@@ -5,6 +5,7 @@ import { useLocation } from "wouter";
 import { Dock } from "../dock/dock.tsx";
 import { forgetDraft } from "../dock/draft.ts";
 import { startDock, useDock } from "../dock/open.ts";
+import { useRecordings } from "../dock/recorder.ts";
 import { playback } from "../editor/playback.ts";
 import { createEditor, type Editor, EditorContext, useEditor } from "../editor/store.ts";
 import { ApiError, api, auth, read } from "../lib/api.ts";
@@ -132,6 +133,7 @@ function Workspace() {
   useNotices();
   useRetryAfterSignIn();
   useDroppedFiles();
+  useRecordings();
   const told = useEditor((s) => s.told);
   return (
     <div className="flex h-full flex-col gap-px">
@@ -148,7 +150,7 @@ function sizes() {
   const width = window.innerWidth;
   if (width >= 1920) return { chat: 400, dock: 340, timeline: 336 };
   if (width >= 1440) return { chat: 344, dock: 340, timeline: 320 };
-  return { chat: 320, dock: 336, timeline: 300 };
+  return { chat: 320, dock: 336, timeline: 308 };
 }
 type Sizes = ReturnType<typeof sizes>;
 
