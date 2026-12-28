@@ -7,6 +7,14 @@ import { shownAsset, shownJob } from "../shown.ts";
 import type { AppEnv } from "./context.ts";
 import { valid } from "./valid.ts";
 
+const Listening = z.object({
+  language: z
+    .string()
+    .length(2)
+    .optional()
+    .describe("Two letters, such as en. Without it, the language is recognised."),
+});
+
 export const generateRoutes = ({ ai, generate, speech }: Services) =>
   new Hono<AppEnv>()
     .get(
@@ -56,19 +64,27 @@ export const generateRoutes = ({ ai, generate, speech }: Services) =>
           201,
         ),
     )
+    .get("/voices/:voiceId/sample", requireScope("read", "filtered"), async (c) => {
+      const sound = await speech.sample(c.get("userId"), c.req.param("voiceId"));
+      return c.body(sound, 200, {
+        "content-type": "audio/mpeg",
+        "cache-control": "private, max-age=86400",
+        "x-content-type-options": "nosniff",
+      });
+    })
+    .post(
+      "/:assetId/transcript/estimate",
+      requireScope("read", { param: "assetId" }),
+      valid("json", Listening),
+      async (c) => {
+        const { language } = c.req.valid("json");
+        return c.json(await speech.estimate(c.req.param("assetId"), c.get("userId"), language));
+      },
+    )
     .post(
       "/:assetId/transcript",
       requireScope("generate", { param: "assetId" }),
-      valid(
-        "json",
-        z.object({
-          language: z
-            .string()
-            .length(2)
-            .optional()
-            .describe("Two letters, such as en. Without it, the language is recognised."),
-        }),
-      ),
+      valid("json", Listening),
       async (c) =>
         c.json(
           shownJob(
