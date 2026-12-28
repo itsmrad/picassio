@@ -1,6 +1,7 @@
 import { Acting } from "./act.ts";
 import { facesAt, READABLE_FACE } from "./check.ts";
 import type { FilmPlan } from "./plan.ts";
+import { ONLY_FACE } from "./told.ts";
 import { WAYS, type WayName } from "./ways/index.ts";
 
 /** How a film is told, in numbers, from its plan alone. Times are seconds, shares are 0 to 1. */
@@ -46,7 +47,6 @@ const FEWEST = 4;
 /** A change may come this much before or after the words it belongs to. */
 const NEAR = 0.4;
 const TOO_SMALL_TO_SEE = ["blink", "stare"];
-const ONLY_FACE = [...TOO_SMALL_TO_SEE, "look", "turn", "feel", "nod", "shake-head", "shiver"];
 /** Arms go up for one cheer and one fright. */
 const MOST_RAISED = 2;
 /** The part of the shots in which nobody has to do anything. */

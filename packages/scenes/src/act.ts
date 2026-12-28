@@ -647,6 +647,9 @@ export class Acting {
         case "point":
         case "reach": {
           const target = this.spot(d.to, t);
+          // At somebody's chest, so that the arm stays below one's own face.
+          if (target && d.do === "point" && typeof d.to === "string" && this.shot.cast[d.to])
+            target[1] -= 0.7 * this.shot.cast[d.to]!.size;
           const dir: Way = target ? this.seenFrom(pose, id, target) : [0, 0.05, 1];
           if (d.do === "reach") blend(pose, on, [dir[0] + 0.15, dir[1], dir[2]], dir);
           // Not across their own body.
