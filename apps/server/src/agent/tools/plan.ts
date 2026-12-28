@@ -211,7 +211,7 @@ export const alreadyStopped = () =>
   new AppError(402, "run_limit", `Not ordered, because the limit is reached.\n${AFTER_LIMIT}`);
 
 const WAITS_FOR_YES =
-  "Nothing was made, because the plan waits for a yes.\nOnly the button under the plan agrees to its price: ask the user to press it. If they want something else, call show_plan with that.";
+  'Nothing was made, because the plan waits for a yes.\nOnly the button under the plan agrees to its price: ask the user to press it, or to press "Not now" if they do not want the plan. If they want something else, call show_plan with that.';
 const NOT_YET =
   "Not ordered yet, because the price of what is being made is not known for certain.\nCall progress until something is finished, then order this again.";
 
