@@ -98,8 +98,8 @@ test("cancelling without a connection keeps the upload, so it can go on", async 
 test("files that cannot be used say why, and can be removed", async ({ page, project }) => {
   const broken = media("broken.mp4", "color=s=64x64:d=1");
   writeFileSync(broken, "not a video");
-  await upload(page, broken, "package.json");
-  await expect(page.getByText(/We can't read package.json/).first()).toBeVisible();
+  await upload(page, broken, "index.html");
+  await expect(page.getByText(/We can't read index.html/).first()).toBeVisible();
   await expect(page.getByText(/not a video, picture, or sound file/)).toBeVisible({
     timeout: 20_000,
   });

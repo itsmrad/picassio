@@ -21,8 +21,8 @@ export const MATCH_FIRST = { label: "Match my first video", width: 1080, height:
 const LIST = ["projects"];
 const BIN = ["projects", "removed"];
 
-export const useProjects = () =>
-  useQuery({ queryKey: LIST, queryFn: () => read(api.projects.$get()) });
+export const useProjects = (enabled = true) =>
+  useQuery({ queryKey: LIST, queryFn: () => read(api.projects.$get()), enabled });
 export const useBin = () =>
   useQuery({ queryKey: BIN, queryFn: () => read(api.projects.removed.$get()) });
 

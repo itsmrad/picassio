@@ -12,7 +12,8 @@ import { ContextMenu } from "../ui/context-menu.tsx";
 import { Dialog } from "../ui/dialog.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
 import { Input } from "../ui/input.tsx";
-import { Menu, type MenuEntry } from "../ui/menu.tsx";
+import { Menu, type MenuEntry, menuItem } from "../ui/menu.tsx";
+import { useActions } from "../ui/shortcuts.ts";
 import { DropToStart } from "./drop-to-start.tsx";
 import { Page } from "./page.tsx";
 import {
@@ -50,17 +51,31 @@ export function ProjectsPage() {
     if (files.some((file) => /\.(zip|json)$/i.test(file.name))) setOpening(files);
     else startFrom(files);
   };
+  const shapes = [MATCH_FIRST, ...FORMATS];
+  const formats = shapes.map((format) => ({
+    label: `New project: ${format.label}`,
+    group: "Projects",
+    run: () => create.mutate(format),
+  }));
+  const fromFiles = {
+    label: "New project: From my files",
+    group: "Projects",
+    run: () => picker.current?.click(),
+  };
+  const fromProjectFile = {
+    label: "New project: Open a project file",
+    group: "Projects",
+    run: () => projectPicker.current?.click(),
+  };
+  useActions([...formats, fromFiles, fromProjectFile]);
   const newProject = (
     <Menu
       align="end"
       items={[
-        ...[MATCH_FIRST, ...FORMATS].map((format) => ({
-          label: format.label,
-          onSelect: () => create.mutate(format),
-        })),
+        ...formats.map((action, i) => ({ ...menuItem(action), label: shapes[i]!.label })),
         "separator",
-        { label: "From my files", onSelect: () => picker.current?.click() },
-        { label: "Open a project file", onSelect: () => projectPicker.current?.click() },
+        { ...menuItem(fromFiles), label: "From my files" },
+        { ...menuItem(fromProjectFile), label: "Open a project file" },
       ]}
     >
       <Button look={projects.data?.length === 0 ? "secondary" : "primary"} busy={create.isPending}>

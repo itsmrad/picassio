@@ -33,3 +33,35 @@ test("limits the size of every request that is not an upload", async () => {
   const name = "x".repeat(11 * 1024 * 1024);
   expect((await ana("PATCH", "/api/projects/upload", { name })).status).toBe(413);
 });
+
+test("cookies of a server on https are kept from scripts, other sites, and plain http", async () => {
+  const APP_URL = "https://app.example.com";
+  const secret = Buffer.alloc(32, 1).toString("base64");
+  const live = await testServer({
+    ...{ NODE_ENV: "production", APP_URL, AUTH_SECRET: secret, ENCRYPTION_KEY: secret },
+    ...{ GOOGLE_CLIENT_ID: "id", GOOGLE_CLIENT_SECRET: "secret" },
+  });
+  const post = (path: string, body: object) =>
+    live.app.request(`/api/auth/${path}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: APP_URL },
+      body: JSON.stringify(body),
+    });
+  const ana = { email: "ana@example.com", password: "correct horse battery" };
+  const answers = [
+    await post("sign-up/email", { ...ana, name: "Ana" }),
+    await post("sign-in/email", ana),
+    await post("sign-in/social", { provider: "google" }),
+  ];
+  await live.close();
+  for (const { headers } of answers) {
+    const cookies = headers.getSetCookie();
+    expect(cookies.length).toBeGreaterThan(0);
+    for (const cookie of cookies) {
+      expect(cookie).toMatch(/^__Secure-/);
+      expect(cookie.split("; ")).toEqual(
+        expect.arrayContaining(["HttpOnly", "Secure", "SameSite=Lax"]),
+      );
+    }
+  }
+}, 30_000);
