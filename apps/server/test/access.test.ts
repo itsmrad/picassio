@@ -4,7 +4,7 @@ import { afterAll, afterEach, beforeAll, expect, test } from "vitest";
 import { actAs, currentKeyId } from "../src/access/current.ts";
 import { scopeNeeded } from "../src/access/scope.ts";
 import { type Scope, Scope as ScopeList } from "../src/access/service.ts";
-import { apiKeys, runs, usage } from "../src/db/schema.ts";
+import { apiKeys, jobs as jobTable, runs, usage } from "../src/db/schema.ts";
 import { testServer, until } from "./helpers.ts";
 
 type Server = Awaited<ReturnType<typeof testServer>>;
@@ -299,6 +299,33 @@ test("a key for one project follows and stops the runs of that project", async (
     expect((await key("GET", `/api/runs${path}`)).status).toBe(404);
   expect((await key("POST", `/api/runs/${outside}/cancel`)).status).toBe(404);
   expect((await ana("GET", `/api/runs/${outside}`)).body.status).toBe("active");
+});
+
+test("a key repeats and stops only jobs that it could have started", async () => {
+  const project = await makeProject("mine");
+  const keys = {
+    edit: await makeKey({ scopes: ["read", "edit"] }),
+    generate: await makeKey({ scopes: ["read", "generate"] }),
+    all: await makeKey({ scopes: everything }),
+  };
+  const { db } = server.services.database;
+  const ask = async (key: Awaited<ReturnType<typeof makeKey>> | typeof ana, type: string) => {
+    const job = await makeJob(project, type);
+    const stop = await key("POST", `/api/jobs/${job}/cancel`);
+    await db.update(jobTable).set({ status: "failed" }).where(eq(jobTable.id, job));
+    const again = await key("POST", `/api/jobs/${job}/retry`);
+    return [stop, again].map(({ status, body }) => body.error?.code ?? status);
+  };
+  for (const type of ["style.apply", "style.compare"]) {
+    expect(await ask(keys.generate, type)).toEqual(["missing_scope", "missing_scope"]);
+    expect(await ask(keys.edit, type)).toEqual([200, 200]);
+  }
+  // Watching an example is paid work.
+  expect(await ask(keys.edit, "style.example")).toEqual(["missing_scope", "missing_scope"]);
+  expect(await ask(keys.generate, "style.example")).toEqual([200, 200]);
+  // Webhooks are managed on the website only.
+  expect(await ask(keys.all, "webhook.send")).toEqual(["not_for_keys", "not_for_keys"]);
+  expect(await ask(ana, "webhook.send")).toEqual([200, 200]);
 });
 
 test("a key for one project works in that project, and cannot pull in outside media", async () => {

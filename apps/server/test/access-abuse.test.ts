@@ -6,6 +6,7 @@ import { clientAddress } from "../src/access/address.ts";
 import { actAs } from "../src/access/current.ts";
 import { requireScope } from "../src/access/scope.ts";
 import { apiKeys } from "../src/db/schema.ts";
+import { MAX_STREAMS } from "../src/routes/events.ts";
 import { testServer, until } from "./helpers.ts";
 
 type Server = Awaited<ReturnType<typeof testServer>>;
@@ -195,6 +196,26 @@ test("a busy event stream ends when its key expires", async () => {
   }
 });
 
+test("one person can hold only so many event streams open", async () => {
+  const eve = await server.signUp("eve");
+  const open = (method = "GET") =>
+    server.app.request("/api/events", { method, headers: { cookie: eve.cookie } });
+  // It has no body to read, so nothing would ever end a stream behind it.
+  expect((await open("HEAD")).status).toBe(200);
+  const streams = await Promise.all(Array.from({ length: MAX_STREAMS }, () => open()));
+  expect(new Set(streams.map(({ status }) => status))).toEqual(new Set([200]));
+  const refused = await open();
+  expect([refused.status, (await refused.json()).error.code]).toEqual([429, "too_many"]);
+  expect((await ana("GET", "/api/projects")).status).toBe(200);
+
+  await streams.pop()!.body!.cancel();
+  const next = await until(async () => {
+    const stream = await open();
+    return stream.status === 200 && stream;
+  });
+  for (const { body } of [...streams, next]) await body!.cancel();
+});
+
 test("undo, redo, and restore by a key are written down as an agent's", async () => {
   const id = await makeProject();
   const { key } = await makeKey({ scopes: ["edit"] });
@@ -213,8 +234,8 @@ test("undo, redo, and restore by a key are written down as an agent's", async ()
   expect(authors).toEqual(["agent", "agent", "agent", "user"]);
 });
 
-test("a proxy range without its size is refused, not read as everyone", () => {
-  for (const wrong of ["10.0.0.0/", "10.0.0.0/x", "proxy"]) {
+test("a proxy range that is everyone, or has no size, is refused", () => {
+  for (const wrong of ["10.0.0.0/", "10.0.0.0/x", "proxy", "0.0.0.0/0", "::/0"]) {
     expect(() => clientAddress(wrong), wrong).toThrow("TRUSTED_PROXY");
   }
   clientAddress("10.0.0.0/8, 127.0.0.1,::1/128");

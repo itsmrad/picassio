@@ -54,6 +54,7 @@ export interface StageInput {
   width: number;
   height: number;
   seed: number;
+  look: number;
   variant: string;
   captions: boolean;
   rtl: boolean;
@@ -80,6 +81,7 @@ export class Stage {
   readonly w;
   readonly h;
   readonly seed;
+  readonly look;
   readonly variant;
   readonly speech;
   readonly records;
@@ -114,6 +116,7 @@ export class Stage {
     this.w = input.width;
     this.h = input.height;
     this.seed = input.seed;
+    this.look = input.look;
     this.variant = input.variant;
     this.speech = input.speech;
     this.records = input.records;

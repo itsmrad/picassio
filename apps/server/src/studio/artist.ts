@@ -24,9 +24,9 @@ import {
   thinProblems,
 } from "./facts.ts";
 import { fillEarly, keepWithVoice, longestEmptyMs } from "./pace.ts";
-import { DRAWN, mostOfOne, type Plan, type Scene } from "./plan.ts";
+import { canDraw, DRAWN, mostOfOne, type Plan, type Scene, thingsNamed } from "./plan.ts";
 import { appErrorIn } from "./runs.ts";
-import { tidy } from "./tidy.ts";
+import { inSaidSize, tidy } from "./tidy.ts";
 
 /** When things are said in a scene, from the start of its clip. */
 export interface Timing {
@@ -65,6 +65,7 @@ const RULES = `You make the pictures for a narrated video. The script is finishe
 
 - Do what "Show" asks for, as closely as a template can. Use the first suggested template. The others are for when it cannot hold what the scene needs: other people draw the scenes around yours, and the same picture twice in a row bores the viewer.
 - Use a template for what it means: "compare" for the same questions asked of two things, "process" when each step leads to the next, "causes" when the parts make the result. One figure is a "number", and one idea is a "title".
+- A drawn thing stands only for itself: a ship is never a beach, and a ball is never seaweed. When no template draws what the scene names, explain it with words, figures, or boxes, and leave the drawing out.
 - The bible and "Show" are notes for you. Never put on screen what a colour means, how something is drawn, or what the camera does.
 - The viewer hears the narration, so the screen must not repeat it. Put labels, names, figures, and short phrases on screen that add to what is said. Each must be clear to someone who reads only the screen. Fewer words are better.
 - Numbers and names come from the script, written exactly the same way. Never make up a figure, a date, or a label for something the script does not mention. A chart holds only figures that the narration or the brief gives. If one is missing, use a template that needs none. Never draw an example curve. "source" names where the figures were published, as the script says it; leave it out otherwise.
@@ -103,7 +104,11 @@ function contextOf({ plan, theme, brief }: Drawing): string {
     .join("\n\n");
 }
 
-function describeScene(scene: Scene, { timings, plan, notes }: Drawing): string {
+const drawnBy = (scene: Scene, { plan, language, notes }: Drawing) =>
+  canDraw(scene, plan.bible.motif, language, notes?.[scene.id]);
+
+function describeScene(scene: Scene, drawing: Drawing): string {
+  const { timings, plan, notes } = drawing;
   const seconds = (timings.get(scene.id)!.durationMs / 1000).toFixed(1);
   const before = plan.scenes[plan.scenes.indexOf(scene) - 1];
   return [
@@ -111,7 +116,7 @@ function describeScene(scene: Scene, { timings, plan, notes }: Drawing): string 
     `Narration: ${scene.narration}`,
     `Point: ${scene.headline}`,
     `Show: ${scene.show}`,
-    `Suggested templates: ${scene.templates.join(", ")}`,
+    `Suggested templates: ${drawnBy(scene, drawing).join(", ")}`,
     scene.mustShow.length && `Must be on screen: ${scene.mustShow.join("; ")}`,
     scene.continues && before && `Continues ${before.id}.`,
     scene.picture !== "graphic" &&
@@ -319,8 +324,17 @@ function checkScene(
   // A source that nobody named is made up.
   const honest =
     typeof source === "string" && !shows({ said }, source, language) ? rest : parsed.spec.content;
-  const cued = cueOnFigure(answer.template, honest, scene.narration, language);
-  const timed = timeToNarration({ ...parsed.spec, content: cued }, words, durationMs);
+  const sized = inSaidSize(honest, said, language);
+  const timedWith = (content: GraphicSpec["content"]) =>
+    timeToNarration({ ...parsed.spec, content }, words, durationMs);
+  let timed = timedWith(sized);
+  // Items come in their order. A figure that the narrator says in another keeps the cue it had.
+  cueOnFigure(sized, scene.narration, language, (changed) => {
+    const next = timedWith(changed);
+    if (next.missedCues.length > timed.missedCues.length) return false;
+    timed = next;
+    return true;
+  });
   const { missedCues } = timed;
   const shot = { ...canvas, durationMs };
   const spec = keepWithVoice(fillEarly(timed.spec, shot), scene.narration, language);
@@ -345,8 +359,15 @@ function checkScene(
   const names = misspelledNames(content, known);
   const wrongName = (n: (typeof names)[number]) =>
     `it shows "${n.wrong}". Did you mean "${n.right}"?`;
+  const planned = drawnBy(scene, drawing)[0]!;
+  const things = thingsNamed(scene, plan.bible.motif, language, drawing.notes?.[scene.id]);
   const thin = TEMPLATES[spec.template]?.thin?.(content) ?? [];
   const wrong = [
+    ...(spec.template === "travel" && !things.includes(String(content.thing))
+      ? [
+          `it draws a ${content.thing}, which the scene does not name. ${things.length ? `Draw a ${things.join(" or a ")}, or use another template` : `Use "${planned === "travel" ? "title" : planned}"`}`,
+        ]
+      : []),
     ...(speaker && !shows({ known }, speaker, language)
       ? [`it quotes "${speaker}", who is not in the script. Use another template`]
       : []),
@@ -370,11 +391,11 @@ function checkScene(
     ...canvas,
     durationMs: Math.max(durationMs, shortestMs(spec)),
   });
-  if (emptyMs > LONGEST_EMPTY_MS)
+  // The label of a figure stands there until its word.
+  if (emptyMs > LONGEST_EMPTY_MS && spec.template !== "number")
     small.push(
       `most of the picture is missing for ${(emptyMs / 1000).toFixed(1)} seconds. Use fewer items or another template`,
     );
-  const planned = scene.templates[0]!;
   const at = plan.scenes.indexOf(scene);
   const beside = [plan.scenes[at - 1], plan.scenes[at + 1]].map((s) => s?.templates[0]);
   const used = plan.scenes.filter((s) => s.templates[0] === spec.template).length;

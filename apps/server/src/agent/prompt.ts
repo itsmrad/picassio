@@ -54,6 +54,12 @@ export const PROGRAM_INSTRUCTIONS = instructions(
   "Make one edit at a time, and give each the revision that the last read_project or edit answered with.",
 );
 
+/** An answer can repeat what a video says, which must not look like the next message of the user. */
+const ofOneSpeaker = (text: string) =>
+  text
+    .replace(/<(?=\s*\/?\s*conversation)/gi, "(")
+    .replace(/^([^\S\n]*)(user|you)(?=\s*:)/gim, "$1($2)");
+
 /** All of it as one text, for programs that take no conversation. */
 export function asOneText(messages: ModelMessage[], revision: number) {
   const texts = messages.map(({ role, content }) => ({
@@ -61,9 +67,7 @@ export function asOneText(messages: ModelMessage[], revision: number) {
     text: String(content),
   }));
   const request = texts.pop()!.text;
-  const earlier = texts
-    .map(({ who, text }) => `${who}: ${text.replace(/<(?=\s*\/?\s*conversation)/gi, "(")}`)
-    .join("\n\n");
+  const earlier = texts.map(({ who, text }) => `${who}: ${ofOneSpeaker(text)}`).join("\n\n");
   return [
     earlier && `What was said before in this chat:\n<conversation>\n${earlier}\n</conversation>`,
     `The project is at revision ${revision}.`,

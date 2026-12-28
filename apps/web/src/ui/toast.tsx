@@ -22,6 +22,7 @@ let last = 0;
 
 /**
  * A short message at the bottom of the screen, for things not visible where the person is looking.
+ * On a phone it is over the picture, because the button to send a message is at the bottom.
  * `toast("Project deleted", { action: { label: "Undo", run: restore } })`
  */
 export function toast(text: string, options: Partial<Pick<Message, "kind" | "action">> = {}) {
@@ -73,7 +74,7 @@ export function Toasts() {
           </Radix.Close>
         </Radix.Root>
       ))}
-      <Radix.Viewport className="fixed bottom-4 left-1/2 z-60 flex w-max max-w-[min(440px,calc(100vw-32px))] -translate-x-1/2 flex-col gap-2 outline-none" />
+      <Radix.Viewport className="fixed bottom-4 max-sm:top-13 max-sm:bottom-auto left-1/2 z-60 flex w-max max-w-[min(440px,calc(100vw-32px))] -translate-x-1/2 flex-col gap-2 outline-none" />
     </Radix.Provider>
   );
 }

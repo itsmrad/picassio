@@ -54,6 +54,7 @@ const EMPTY: Draft = {
 /** Kept outside the panel, so that changing tabs loses nothing. */
 export const useDraft = create<Draft>()(() => EMPTY);
 export const change = (part: Partial<Draft>) => useDraft.setState(part);
+export const forgetDraft = () => useDraft.setState(EMPTY, true);
 
 /** Only pictures and clips can start from files of the library. */
 export const takesFiles = (kind: Kind) => kind === "image" || kind === "video";
