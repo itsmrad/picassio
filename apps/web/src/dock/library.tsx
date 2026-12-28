@@ -3,13 +3,12 @@ import {
   clipEnd,
   findClip,
   type ProjectDoc,
-  SOUNDS,
   type Sound,
   type TrackRole,
 } from "@picassio/core";
 import { useQueryClient } from "@tanstack/react-query";
 import { Mic, Upload as UploadIcon } from "lucide-react";
-import { type RefObject, useEffect, useMemo, useRef } from "react";
+import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import { create } from "zustand";
 import { playback } from "../editor/playback.ts";
 import { useEditor, useEditorStore } from "../editor/store.ts";
@@ -18,19 +17,25 @@ import { readAgain } from "../lib/queries.ts";
 import { Button } from "../ui/button.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
 import { Input } from "../ui/input.tsx";
+import { Loading } from "../ui/loading.tsx";
 import { Menu } from "../ui/menu.tsx";
+import { part } from "../ui/part.tsx";
 import { Segmented } from "../ui/segmented.tsx";
 import { type Option, Select } from "../ui/select.tsx";
-import { useFinder } from "../ui/shortcuts.ts";
+import { type Action, useFinder } from "../ui/shortcuts.ts";
 import { AssetCard } from "./asset-card.tsx";
 import { type Asset, isSeeThrough, refOf, useAssets } from "./assets.ts";
 import { fitIn, musicStart, takeShape } from "./fit.ts";
 import { placeAsset, placeOnTop, roleOf } from "./place.ts";
-import { openRecorder, type Kind as Recordable, useRecorder } from "./recorder.ts";
-import { Recorder } from "./recorder.tsx";
-import { Sounds, useAddSound } from "./sounds.tsx";
-import { forgetStock, Stock } from "./stock.tsx";
+import { openRecorder, type Kind as Recordable, useRecorder } from "./recording.ts";
+import { forgetStock } from "./stock-search.ts";
 import { ACCEPT, addFiles, resumeUploads, sayProblems } from "./uploads.ts";
+
+const waiting = <Loading className="px-4 py-1.5" />;
+export const Recorder = part(async () => (await import("./recorder.tsx")).Recorder, waiting);
+export const Stock = part(async () => (await import("./stock.tsx")).Stock, waiting);
+const loadSounds = () => import("./sounds.tsx");
+const Sounds = part(async () => (await loadSounds()).Sounds, waiting);
 
 type Scope = "project" | "all";
 const SCOPES: Option<Scope>[] = [
@@ -86,14 +91,14 @@ export function useLibrary(projectId: string) {
   const { data, error } = useAssets(projectId);
   const resumed = useRef(false);
   const add = useAddToTimeline();
-  const addSound = useAddSound();
-  useFinder(() =>
-    SOUNDS.map((sound) => ({
-      label: `${sound.kind === "music" ? "Music" : "Effect"}: ${sound.name}`,
-      group: "Add a sound",
-      run: () => void addSound(sound),
-    })),
-  );
+  const [sounds, setSounds] = useState<Action[]>();
+  useEffect(() => {
+    loadSounds().then(
+      ({ soundActions }) => setSounds(soundActions(queries, editor)),
+      () => setSounds([]),
+    );
+  }, [queries, editor]);
+  useFinder(() => sounds, sounds);
   useFinder(
     () =>
       (data ?? (error ? [] : undefined))?.map((asset) => ({

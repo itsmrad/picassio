@@ -525,7 +525,7 @@ export class Styles {
   // The job -------------------------------------------------------------------------------------
 
   private async runExample({ job, signal, progress }: JobContext) {
-    const { config, log } = this.needs;
+    const { log } = this.needs;
     const { exampleId, onlyDescribe, ...wants } = job.payload as unknown as ExampleWork;
     const [example] = await this.db
       .select()

@@ -123,7 +123,9 @@ test("a link that does not work says so, and clips that were not found can be as
   const link = page.getByLabel("Or paste a link");
   await link.fill("https://example.com/talk");
   await page.getByRole("button", { name: "Get video" }).click();
-  await expect(page.getByRole("alert")).toContainText("Paste the link of one YouTube or Instagram video.");
+  await expect(page.getByRole("alert")).toContainText(
+    "Paste the link of one YouTube or Instagram video.",
+  );
   await link.fill("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
   await page.getByRole("button", { name: "Get video" }).click();
   await expect(page.getByText("Talk from a link")).toBeVisible({ timeout: 20_000 });

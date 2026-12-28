@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Link, useLocation } from "wouter";
 import type { Job } from "../dock/use-generated.ts";
 import { isActive } from "../dock/use-smart-jobs.ts";
-import { ApiError, api, read } from "../lib/api.ts";
+import { ApiError, api, auth, read } from "../lib/api.ts";
 import { withoutEnding } from "../lib/format.ts";
 import { Page } from "../pages/page.tsx";
 import { KeyMessage } from "../settings/key-link.tsx";
@@ -144,11 +144,15 @@ function Results({ runId, assetId, made }: { runId: string; assetId: string; mad
   const [exporting, setExporting] = useState(false);
   /** Only one is open, so that only one loads its video. */
   const [open, setOpen] = useState<number | null>(null);
+  const me = auth.useSession().data?.user.id;
   const projects = useQueries({
     queries: clips.map(({ projectId: id }) => ({
       queryKey: ["clip-project", id],
-      queryFn: () => read(api.projects[":id"].$get({ param: { id: id! } })),
-      enabled: !!id,
+      queryFn: async () => ({
+        ...(await read(api.projects[":id"].$get({ param: { id: id! } }))),
+        userId: me!,
+      }),
+      enabled: !!id && !!me,
       retry: false,
     })),
   });

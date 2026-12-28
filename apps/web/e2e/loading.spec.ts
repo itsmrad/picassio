@@ -34,6 +34,59 @@ test("a project loads side by side, and its panels open without a connection", a
     await expect(page.getByRole("tabpanel", { name })).not.toBeEmpty();
     await expect(page.getByText("This part did not load")).toBeHidden();
   }
+  await page.getByRole("tab", { name: "Library" }).click();
+  await page.getByRole("radio", { name: "Stock" }).click();
+  await expect(page.getByLabel("Search stock media")).toBeVisible();
+  await page.getByRole("radio", { name: "Effects" }).click();
+  await expect(page.getByRole("button", { name: "Add Pop to the timeline" })).toBeVisible();
+  await page.getByRole("button", { name: "History" }).click();
+  await page.getByRole("tab", { name: "Versions" }).click();
+  await expect(page.getByLabel("Version name")).toBeVisible();
+});
+
+test("a part that is slow shows that it is loading, and one that is lost can be tried again", async ({
+  page,
+}) => {
+  await signUp(page);
+  await newProject(page);
+  let arrive = () => {};
+  const slow = new Promise<void>((resolve) => {
+    arrive = resolve;
+  });
+  await page.route(/\/assets\/(stock|comment-box)-[^/]*\.js$/, async (route) => {
+    await slow;
+    await route.continue();
+  });
+  const recorder = "**/assets/recorder-*.js";
+  await page.route(recorder, (route) => route.abort());
+  await page.reload();
+
+  const library = page.getByRole("tabpanel", { name: "Library" });
+  await library.getByRole("radio", { name: "Stock" }).click();
+  await expect(library.getByRole("status").filter({ hasText: "Loading" })).toBeVisible();
+  const add = page.getByRole("button", { name: "Add comment" });
+  await add.click();
+  const comment = page.getByRole("dialog", { name: /^New comment at/ });
+  await expect(comment.getByRole("status")).toBeVisible();
+  arrive();
+  await expect(comment.getByRole("textbox")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(add).toBeFocused();
+  await expect(library.getByLabel("Search stock media")).toBeVisible();
+
+  const record = async () => {
+    await page.getByRole("button", { name: "Record", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Your voice", exact: true }).click();
+  };
+  await library.getByRole("radio", { name: "Your media" }).click();
+  await record();
+  await expect(library.getByText("This part did not load")).toBeVisible();
+  await expect(page.getByLabel("Project name"), "the rest goes on").toBeVisible();
+  await page.unroute(recorder);
+  await library.getByRole("button", { name: "Try again" }).click();
+  await expect(library.getByText("This part did not load")).toBeHidden();
+  await record();
+  await expect(page.getByRole("region", { name: "Recorder" })).toBeVisible();
 });
 
 const caption = (id: string, words: string[], startMs: number) => ({

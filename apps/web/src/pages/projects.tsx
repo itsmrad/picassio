@@ -17,14 +17,8 @@ import { Menu, type MenuEntry, menuItem } from "../ui/menu.tsx";
 import { useActions } from "../ui/shortcuts.ts";
 import { DropToStart } from "./drop-to-start.tsx";
 import { Page } from "./page.tsx";
-import {
-  FORMATS,
-  MATCH_FIRST,
-  type ProjectItem,
-  useCreateProject,
-  useProjectActions,
-  useProjects,
-} from "./use-projects.ts";
+import { type ProjectItem, useProjects } from "./project-list.ts";
+import { FORMATS, MATCH_FIRST, useCreateProject, useProjectActions } from "./use-projects.ts";
 
 const OpenProjectDialog = lazy(async () => ({
   default: (await import("./open-project-dialog.tsx")).OpenProjectDialog,

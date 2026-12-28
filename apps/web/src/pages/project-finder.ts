@@ -1,5 +1,5 @@
 import { useCommandMenu, useFinder } from "../ui/shortcuts.ts";
-import { useProjects } from "./use-projects.ts";
+import { useProjects } from "./project-list.ts";
 
 /** Lets Ctrl+K open the other projects. The list is loaded when the menu first opens. */
 export function useProjectFinder(go: (path: string) => void, current?: string) {

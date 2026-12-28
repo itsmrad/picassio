@@ -3,7 +3,7 @@ import { type FormEvent, useState } from "react";
 import { Link } from "wouter";
 import { api, read } from "../lib/api.ts";
 import { ago } from "../lib/format.ts";
-import { useProjects } from "../pages/use-projects.ts";
+import { useProjects } from "../pages/project-list.ts";
 import { Button } from "../ui/button.tsx";
 import { Checkbox } from "../ui/checkbox.tsx";
 import { Dialog } from "../ui/dialog.tsx";

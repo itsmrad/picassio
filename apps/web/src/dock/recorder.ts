@@ -1,50 +1,23 @@
 import { projectDurationMs } from "@picassio/core";
 import { createStore, delMany, getMany, get as getPart, keys, set as savePart } from "idb-keyval";
-import { useEffect } from "react";
-import { create } from "zustand";
 import { playback } from "../editor/playback.ts";
-import { type Editor, useEditorStore } from "../editor/store.ts";
 import { options } from "../preview/options.ts";
-import { useDock } from "./open.ts";
+import {
+  editor,
+  type Kind,
+  type Live,
+  type State,
+  show,
+  type Take,
+  useRecorder,
+} from "./recording.ts";
 import { addFiles, MAX_KEPT_BYTES, sayProblems } from "./uploads.ts";
 import { placeWhenReady } from "./use-generated.ts";
 
 /**
- * Records the microphone, the camera, or the screen. While it records, each second is kept in this browser, so a page that is
- * lost loses at most the last second: the project offers the rest when it is opened again.
+ * Does the recording. While it records, each second is kept in this browser, so a page that is lost
+ * loses at most the last second: the project offers the rest when it is opened again.
  */
-export type Kind = "voice" | "camera" | "screen" | "screen and voice";
-
-interface Take {
-  id: string;
-  projectId: string;
-  /** Of the file, such as "Voice-over 28 Dec, 08.40.12.webm". */
-  name: string;
-  type: string;
-  /** Where a voice-over began on the timeline. The rest goes to the library only. */
-  atMs: number | null;
-}
-
-/** What is recorded now. */
-interface Live {
-  kind: Kind;
-  /** What the microphone hears, when there is one. */
-  input: AnalyserNode | null;
-  /** What the camera or the screen shows. */
-  picture: MediaStream | null;
-}
-
-type State =
-  | { step: "closed" }
-  /** The browser asks the person. */
-  | { step: "asking"; kind: Kind }
-  | { step: "refused"; kind: Kind; why: string }
-  | ({ step: "ready" | "starting" } & Live)
-  | ({ step: "recording"; startedAt: number; atMs: Take["atMs"] } & Live)
-  | { step: "done"; take: Take; file: File; url: string; lengthMs: number; note?: string };
-
-export const useRecorder = create<State>()(() => ({ step: "closed" }));
-const show = (state: State) => useRecorder.setState(state, true);
 
 /** How often a piece is kept. */
 const PIECE_MS = 1000;
@@ -71,7 +44,6 @@ const TYPES = {
 type Key = string | [id: string, piece: number];
 const kept = createStore("picassio-takes", "takes");
 
-let editor: Editor | null = null;
 /** `stream` is recorded. `tracks` are what the browser handed over, to be given back. */
 let open: { tracks: MediaStreamTrack[]; stream: MediaStream; audio: AudioContext } | null = null;
 let recording: MediaRecorder | null = null;
@@ -418,28 +390,6 @@ export function closeRecorder() {
   release = () => {};
 }
 
-/** A recording goes on for as long as the project is open, whichever panels show. */
-export function useRecordings() {
-  const opened = useEditorStore();
-  useEffect(() => {
-    // Whoever only looks has nowhere to put one that was not saved.
-    if (opened.getState().role === "viewer") return;
-    editor = opened;
-    void offerUnsaved();
-    // Out of sight, nothing would say that the microphone is on.
-    const unsubscribe = useDock.subscribe(({ tab }, before) => {
-      const { step } = useRecorder.getState();
-      const isWaiting = step === "asking" || step === "ready";
-      if (tab !== before.tab && tab !== "library" && isWaiting) closeRecorder();
-    });
-    return () => {
-      unsubscribe();
-      editor = null;
-      closeRecorder();
-    };
-  }, [opened]);
-}
-
 const piecesOf = async (id: string) =>
   (await keys<Key>(kept)).filter((key) => typeof key !== "string" && key[0] === id);
 
@@ -461,7 +411,7 @@ const hold = (id: string) =>
   });
 
 /** Shows a take of this project that a lost page left behind. */
-async function offerUnsaved() {
+export async function offerUnsaved() {
   const here = editor;
   if (!here) return;
   for (const id of await keys<Key>(kept).catch(() => [])) {

@@ -76,8 +76,10 @@ are kerned share a slice, because a browser does not kern across two files.
 
 The build writes a compressed copy beside each text file, and `apps/server/src/web-app.ts` sends it.
 Files in `/assets` have their content in their name and are kept for a year; the page is asked for each
-time. `index.html` asks for the session, and at a project's address for the editor, before the app runs.
-The side panels follow once the project is open, so import a panel in `dock.tsx` as the others are.
+time. `index.html` asks for the session, and for the page at this address, before the app runs: see
+`PAGES` in `vite.config.ts`. The side panels follow once the project is open, so import a panel in
+`dock.tsx` as the others are. Anything else that shows only after a press loads with `part` from
+`ui/part.tsx`.
 
 `npm run size --workspace @picassio/web` fails when a page is more than a tenth over
 `apps/web/scripts/sizes.json`. Add `-- --write` to agree to a new size.

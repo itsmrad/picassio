@@ -4,9 +4,9 @@ import { Group, Panel, type PanelSize, Separator, usePanelRef } from "react-resi
 import { useLocation } from "wouter";
 import { useAssetNews } from "../dock/assets.ts";
 import { Dock } from "../dock/dock.tsx";
-import { forgetDraft } from "../dock/draft.ts";
+import { forgetDraft } from "../dock/kept-draft.ts";
 import { startDock, startsWithBrief, useDock } from "../dock/open.ts";
-import { useRecordings } from "../dock/recorder.ts";
+import { useRecordings } from "../dock/recording.ts";
 import { playback } from "../editor/playback.ts";
 import {
   createEditor,
