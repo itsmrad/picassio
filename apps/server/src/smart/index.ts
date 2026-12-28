@@ -18,6 +18,7 @@ import {
   type Recipe,
   type Stretch,
   type Swap,
+  stretchOf,
   thousandths,
   useCopies,
   useOriginals,
@@ -238,9 +239,10 @@ async function copyAll(
     try {
       const made = await copyFile(services, recipe, asset, stretch, { signal, progress: report });
       const copy = Assets.ref(made);
+      const has = stretchOf(made);
       for (const clip of clips) {
-        const moved = stretch && clip.type !== "image";
-        const inMs = moved && Math.max(0, thousandths(clip.inMs - stretch.startMs));
+        const moved = has && clip.type !== "image";
+        const inMs = moved && Math.max(0, thousandths(clip.inMs - has.startMs));
         swaps.push({ clip, asset: copy, ...(typeof inMs === "number" && { inMs }) });
       }
     } catch (error) {

@@ -406,6 +406,36 @@ describe("removing the background", () => {
     expect(await playing()).toEqual(before);
   }, 90_000);
 
+  it("uses the same copy when the clip got shorter while it was made", async () => {
+    const { id, asset, playing, copies } = await filmed(...person);
+    const { assets, projects } = server.services;
+    const words = [{ text: "Hello", startMs: 600, endMs: 900 }];
+    await assets.update(asset.id, { transcript: { language: "en", words } });
+    const before = await playing();
+    const commit = projects.commit.bind(projects);
+    const patch = { inMs: 500, durationMs: 600 };
+    vi.spyOn(projects, "commit").mockImplementationOnce(async (planned) => {
+      // The copy has words only once somebody asks for them, so ask again for the shorter clip.
+      for (const { id } of await copies()) await assets.update(id, { transcript: null });
+      await ana("POST", `/api/projects/${id}/commits`, {
+        label: "Trim",
+        ops: [{ type: "clip.update", clipId: "c", patch }],
+      });
+      return commit(planned);
+    });
+    expect(await run("cutOut", id, input)).toMatchObject({
+      status: "succeeded",
+      result: { changed: true },
+    });
+    const [copy, ...others] = await copies();
+    expect(others).toEqual([]);
+    // The copy starts 300 ms into the file, and the clip now 500 ms.
+    expect(await playing()).toEqual({ ...before, ...patch, assetId: copy!.id, inMs: 200 });
+    expect(copy!.transcript!.words).toMatchObject([{ startMs: 300, endMs: 600 }]);
+    await run("cutOut", id, { ...input, on: false });
+    expect(await playing()).toEqual({ ...before, ...patch });
+  }, 90_000);
+
   it("says that nobody is there, and changes nothing", async () => {
     const { id, playing, copies } = await filmed(
       "-f",

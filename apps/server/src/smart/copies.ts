@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { AssetRef, Clip, ClipOf, Op, ProjectDoc } from "@picassio/core";
-import { and, eq, isNull, sql } from "drizzle-orm";
+import { and, eq, isNull, type SQL, sql } from "drizzle-orm";
 import { type Asset, Assets } from "../assets/service.ts";
 import { type Db, lockOwner, type Tx } from "../db/client.ts";
 import { assets as assetTable } from "../db/schema.ts";
@@ -49,6 +49,7 @@ const FILE_GONE = "The file was deleted.";
 /**
  * The copy of a file, or of a stretch of it, as a new asset. Made once, in a job of its own, so
  * call this only from work that may wait. Edits that need the same copy wait for the same job.
+ * The copy may cover more than the stretch: `stretchOf` says where it starts.
  */
 export async function copyFile(
   services: Services,
@@ -62,11 +63,8 @@ export async function copyFile(
     signal.throwIfAborted();
     const job = await jobFor(services, recipe, asset, stretch);
     if (!job) {
-      const made = await findCopy(services, asset.ownerId, {
-        ...{ from: asset.id, how: recipe.how },
-        ...stretch,
-      });
-      if (made) return withWords(services, made, asset, stretch);
+      const made = await findFinished(services, recipe, asset, stretch);
+      if (made) return withWords(services, made, asset);
       continue;
     }
     let now = job;
@@ -90,16 +88,17 @@ export async function copyFile(
 /** The job that is making this copy, or a new one. Nothing if the copy is there already. */
 function jobFor(
   { database, jobs }: Services,
-  { type, how }: Recipe,
-  { id, ownerId, projectId }: Asset,
+  recipe: Recipe,
+  asset: Asset,
   stretch: Stretch | null,
 ) {
+  const { id, ownerId, projectId } = asset;
   return database.db.transaction(async (tx) => {
     await lockOwner(tx, ownerId);
-    const work = { type, ownerId, payload: { assetId: id, ...stretch } };
+    const work = { type: recipe.type, ownerId, payload: { assetId: id, ...stretch } };
     const running = await jobs.unfinished(work, tx);
     if (running) return running;
-    if (await findCopy({ database: { db: tx } }, ownerId, { from: id, how, ...stretch })) return;
+    if (await findFinished({ database: { db: tx } }, recipe, asset, stretch)) return;
     return jobs.enqueue({ ...work, projectId }, tx);
   });
 }
@@ -107,34 +106,57 @@ function jobFor(
 /** `job` is there only until the copy is finished. */
 type Generation = { from: string; how: string; job?: string } & Partial<Stretch>;
 
-async function findCopy(
-  { database }: { database: { db: Db | Tx } },
+type Database = { database: { db: Db | Tx } };
+
+const findCopy = (services: Database, ownerId: string, generation: Generation) =>
+  findAsset(
+    services,
+    ownerId,
+    sql`${assetTable.generation} = ${JSON.stringify(generation)}::jsonb`,
+  );
+
+/** A finished copy that has all of the stretch, so that a clip trimmed a little needs no new one. */
+function findFinished(
+  services: Database,
+  { how }: Recipe,
+  { id, ownerId }: Asset,
+  stretch: Stretch | null,
+) {
+  if (!stretch) return findCopy(services, ownerId, { from: id, how });
+  const { generation } = assetTable;
+  return findAsset(
+    services,
+    ownerId,
+    sql`${generation} @> ${JSON.stringify({ from: id, how })}::jsonb
+      and ${generation}->'job' is null
+      and (${generation}->>'startMs')::float8 <= ${stretch.startMs}::float8
+      and (${generation}->>'endMs')::float8 >= ${stretch.endMs}::float8`,
+  );
+}
+
+async function findAsset(
+  { database }: Database,
   ownerId: string,
-  generation: Generation,
+  matches: SQL,
 ): Promise<Asset | undefined> {
   const [copy] = await database.db
     .select()
     .from(assetTable)
-    .where(
-      and(
-        eq(assetTable.ownerId, ownerId),
-        isNull(assetTable.deletedAt),
-        sql`${assetTable.generation} = ${JSON.stringify(generation)}::jsonb`,
-      ),
-    )
+    .where(and(eq(assetTable.ownerId, ownerId), isNull(assetTable.deletedAt), matches))
     .limit(1);
   return copy;
 }
 
+/** The part of the original that a copy has. Nothing if it has all of it. */
+export function stretchOf({ generation }: Asset): Stretch | null {
+  const { startMs, endMs } = (generation ?? {}) as Partial<Stretch>;
+  return startMs === undefined || endMs === undefined ? null : { startMs, endMs };
+}
+
 /** The words are the same, so nobody has to pay for them twice. */
-async function withWords(
-  { assets }: Services,
-  copy: Asset,
-  { transcript }: Asset,
-  stretch: Stretch | null,
-) {
+async function withWords({ assets }: Services, copy: Asset, { transcript }: Asset) {
   if (!transcript || copy.transcript) return copy;
-  const { startMs, endMs } = stretch ?? { startMs: 0, endMs: Number.POSITIVE_INFINITY };
+  const { startMs, endMs } = stretchOf(copy) ?? { startMs: 0, endMs: Number.POSITIVE_INFINITY };
   const words = transcript.words
     .filter((word) => word.endMs > startMs && word.startMs < endMs)
     .map((word) => ({
