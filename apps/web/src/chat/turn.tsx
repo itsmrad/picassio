@@ -7,11 +7,11 @@ import { Button } from "../ui/button.tsx";
 import { cx } from "../ui/cx.ts";
 import { IconButton } from "../ui/icon-button.tsx";
 import { Textarea } from "../ui/textarea.tsx";
-import { useAttachmentName } from "./attach.tsx";
+import { useAttachmentName, useFiles } from "./attach.tsx";
 import { useMarkEdit, useMarkOps } from "./mark.ts";
 import { OfferCard } from "./offer.tsx";
 import { type Edit, isActive, type Part, type Step, type Turn } from "./types.ts";
-import { countChanges, dollars, isSettings, lasted, siteOf, tooLong } from "./words.ts";
+import { beingMade, countChanges, dollars, isSettings, lasted, siteOf, tooLong } from "./words.ts";
 
 export interface TurnActions {
   stop(turn: Turn): void;
@@ -44,7 +44,7 @@ export const TurnView = memo(function TurnView(props: Props) {
   const priced = offerIn(turn);
   return (
     <article data-status={turn.status} className="flex flex-col gap-2">
-      <Prompt {...props} />
+      {turn.goesOn ? <GoesOn /> : <Prompt {...props} />}
       <Progress turn={turn} />
       {!isActive(turn) && edits.length > 0 && <Summary {...props} />}
       {turn.proposal && <Proposal {...props} />}
@@ -63,6 +63,13 @@ export const TurnView = memo(function TurnView(props: Props) {
 /** The last price in an answer. */
 export const offerIn = ({ parts }: Turn): Step | undefined =>
   parts.findLast((part) => part.type === "step" && part.offer) as Step | undefined;
+
+const GoesOn = () => (
+  <p className="flex items-center gap-2 text-sm text-text-2">
+    <Check size={14} className="text-ok" aria-hidden />
+    The files are ready, so I go on.
+  </p>
+);
 
 function Prompt({ turn, edits, actions }: Props) {
   const nameOf = useAttachmentName();
@@ -365,7 +372,14 @@ function Ending({ turn, edits, last, actions }: Props) {
       </Line>
     );
   }
-  if (turn.status === "done") return <Line text={spent} />;
+  if (turn.status === "done") {
+    return (
+      <>
+        {last && turn.waitsFor.length > 0 && <Waiting turn={turn} actions={actions} />}
+        <Line text={spent} />
+      </>
+    );
+  }
   const failed = turn.status === "failed";
   const settings = [
     "no_key",
@@ -405,6 +419,23 @@ function Ending({ turn, edits, last, actions }: Props) {
         )}
       </Line>
     </>
+  );
+}
+
+/** Under an answer that is done, while files for the plan are being made. */
+function Waiting({ turn, actions }: Pick<Props, "turn" | "actions">) {
+  const { data = [] } = useFiles();
+  const files = data.filter((file) => turn.waitsFor.includes(file.id));
+  return (
+    <div className="flex items-center gap-2 text-sm text-text-2">
+      <LoaderCircle size={14} className="flex-none animate-spin" aria-hidden />
+      <p role="status" className="flex-1">
+        {beingMade(turn.waitsFor.length, files)}
+      </p>
+      <Button size="sm" onClick={() => actions.stop(turn)}>
+        Don't go on
+      </Button>
+    </div>
   );
 }
 

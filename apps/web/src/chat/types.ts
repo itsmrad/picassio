@@ -60,6 +60,10 @@ export interface Turn {
   /** Its edits carry this id in the project's history. */
   groupId: string;
   proposal: { status: "open" | "applied" | "dismissed"; labels: string[]; ops: Op[] } | null;
+  /** Files that are still being made. The chat goes on by itself when they are ready. */
+  waitsFor: string[];
+  /** No person asked: the files that the last answer waited for are ready. */
+  goesOn: boolean;
   costUsd: number | null;
   /** Written by a program on this computer, with the person's own subscription. */
   onSubscription?: boolean;

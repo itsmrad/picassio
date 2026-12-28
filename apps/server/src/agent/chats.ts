@@ -1,11 +1,12 @@
 import { newId } from "@picassio/core";
-import { and, asc, desc, eq, gt, inArray, lt, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNotNull, lt, type SQL, sql } from "drizzle-orm";
 import type { Right } from "../access/project.ts";
-import type { Database, Tx } from "../db/client.ts";
+import type { Database, Db, Tx } from "../db/client.ts";
 import {
   budgets,
   type ChatContext,
   type ChatOffer,
+  type ChatPart,
   type ChatProposal,
   chatMessages,
   chats,
@@ -15,6 +16,7 @@ import { AppError, notFound } from "../errors.ts";
 import type { Services } from "../services.ts";
 import { storable } from "../text.ts";
 import { findProgram } from "./programs.ts";
+import { beingWritten, isBeingMade } from "./tools/waiting.ts";
 
 export type Chat = typeof chats.$inferSelect;
 export type ChatMessage = typeof chatMessages.$inferSelect;
@@ -30,6 +32,11 @@ const offerGone = () =>
   new AppError(409, "not_open", "This price is out of date. Look at the newest message.");
 /** Money that was agreed to and not used is not kept open for longer. */
 const BUDGET_LASTS = sql`now() - interval '1 day'`;
+/** Nothing was said in its chat after it. */
+const isNewest = sql`not exists (select 1 from chat_messages newer
+  where newer.chat_id = ${chatMessages.chatId} and newer.seq > ${chatMessages.seq})`;
+/** The wait was over before the chat could go on. */
+class Ended extends Error {}
 const stillWriting = () => new AppError(409, "busy", "This answer is still being written.");
 
 export interface SendInput {
@@ -441,6 +448,7 @@ export class Chats {
           error: null,
           errorCode: null,
           proposal: null,
+          waitsFor: null,
           costUsd: null,
           groupId: newId("run"),
           ...(model && { model }),
@@ -500,9 +508,85 @@ export class Chats {
       // It may have finished since it was read.
       .where(and(eq(chatMessages.id, messageId), inArray(chatMessages.status, [...BUSY])))
       .returning();
-    if (!stopped) return this.message(chatId, messageId, ownerId);
+    if (!stopped) {
+      const [ended] = await this.endWait(eq(chatMessages.id, messageId));
+      if (ended) await this.announce(chat, ended);
+      return ended ?? this.message(chatId, messageId, ownerId);
+    }
     await this.announce(chat, stopped);
     return stopped;
+  }
+
+  private endWait(which: SQL | undefined, tx: Db | Tx = this.db) {
+    return tx
+      .update(chatMessages)
+      .set({ waitsFor: null })
+      .where(and(which, isNotNull(chatMessages.waitsFor)))
+      .returning();
+  }
+
+  /** No chat of this person goes on by itself. What is being made for them is kept. */
+  async stopWaiting(ownerId: string) {
+    await this.endWait(inArray(chatMessages.chatId, this.chatsOf(ownerId)));
+  }
+
+  /**
+   * Goes on with the plans whose files are finished. Called after each job of a person, because any
+   * can be the last one that a chat waited for, or the one that kept its place.
+   */
+  async goOn(ownerId: string) {
+    const waiting = await this.db
+      .select({ chat: chats, message: chatMessages })
+      .from(chatMessages)
+      .innerJoin(chats, eq(chats.id, chatMessages.chatId))
+      .where(and(eq(chats.ownerId, ownerId), isNotNull(chatMessages.waitsFor), isNewest));
+    for (const { chat, message } of waiting) {
+      await this.goOnWith(chat, message).catch(async (error) => {
+        if (!(error instanceof AppError)) throw error;
+        // Asked again when one of the other answers ends.
+        if (error.code !== "too_many_answers") await this.giveUp(chat, message, error.message);
+      });
+    }
+  }
+
+  /** Only what a person agreed to goes on, while its money lasts, and with something new to use. */
+  private async goOnWith(chat: Chat, message: ChatMessage) {
+    const { assets, spending } = this.services;
+    const { ownerId } = chat;
+    const files = await assets.getMany(message.waitsFor!, ownerId, { words: false });
+    const kept = files.filter((file) => !file.deletedAt);
+    if (kept.some(isBeingMade)) return;
+    const ids = kept.map((file) => file.id);
+    if ((await beingWritten(this.services, ownerId, ids)).length) return;
+    if (!kept.some((file) => file.status === "ready")) {
+      const why = 'None of it could be made. Say "go on", and I try again.';
+      return this.giveUp(chat, message, why);
+    }
+    const { plan, budget } = await this.work(chat.id, ownerId);
+    const mayGoOn = budget && plan?.status !== "open";
+    if (!mayGoOn || (await spending.budgetTotal(budget.id)) >= budget.limitUsd) {
+      return this.giveUp(chat, message, 'It is ready. Say "go on", and I use it.');
+    }
+    const input = {
+      ...{ text: "The files are ready.", model: message.model!, mode: "apply" as const },
+      ...{ context: { finished: ids }, id: `ready_${message.id}` },
+    };
+    await this.send(chat.id, ownerId, input, async (tx) => {
+      const isIt = and(eq(chatMessages.id, message.id), isNewest);
+      const [still] = await this.endWait(isIt, tx);
+      if (!still) throw new Ended();
+      await this.announce(chat, still, tx);
+    }).catch((error) => {
+      // The person stopped it, or wrote something, at this moment.
+      if (!(error instanceof Ended)) throw error;
+    });
+  }
+
+  private async giveUp(chat: Chat, message: ChatMessage, why: string) {
+    const [ended] = await this.endWait(eq(chatMessages.id, message.id));
+    if (!ended) return;
+    const parts: ChatPart[] = [...ended.parts, { type: "text", text: why }];
+    await this.save(chat, message.id, { parts });
   }
 
   /** Makes, or drops, the edits that an answer proposed. */

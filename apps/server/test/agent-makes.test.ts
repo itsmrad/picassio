@@ -9,7 +9,7 @@ import { EditSession, mediaRun, type SessionOptions } from "../src/agent/session
 import { agentTools } from "../src/agent/tools/index.ts";
 import { clipLine, projectView } from "../src/agent/view.ts";
 import { Assets } from "../src/assets/service.ts";
-import { apiKeys, type ChatOffer, usage } from "../src/db/schema.ts";
+import { apiKeys, budgets, type ChatOffer, usage } from "../src/db/schema.ts";
 import type { Job } from "../src/jobs/queue.ts";
 import { registerMediaJobs } from "../src/media/index.ts";
 import { stream } from "./fake-claude.ts";
@@ -667,7 +667,8 @@ test("the price a person agrees to is the limit, and only their press sets it", 
   const { budget } = await chats.work(chat.id, ownerId);
   expect(await spending.budgetTotal(budget!.id)).toBeLessThanOrEqual(offer.upToUsd);
 
-  // One more press, and the rest is made from the raised limit.
+  // One more press, and the rest is made from the raised limit. Slowly, so that the chat waits.
+  falIsSlow = true;
   const more = parts[3]!.offer!;
   steps = [[shot(4)], ["Done."]];
   const on = { accept: true, partId: parts[3]!.id, upToUsd: more.upToUsd };
@@ -677,12 +678,146 @@ test("the price a person agrees to is the limit, and only their press sets it", 
   expect(raised.id).toBe(budget!.id);
   expect(raised.limitUsd).toBeCloseTo(offer.upToUsd + more.upToUsd);
   await until(async () => paidCalls === 4);
+  const stopped = await ana("POST", `${url}/messages/${(await ended()).id}/stop`, {});
+  expect(stopped.body.waitsFor).toBeNull();
+  falIsSlow = false;
 
   // Nobody else can answer it, and it can be answered only once.
   const eve = await server.signUp("eve");
   expect((await eve("POST", `${url}/messages/${third.id}/offer`, on)).status).toBe(404);
   const no = { accept: false, partId: on.partId };
   expect((await press(third.id, no)).status).toBe(409);
+});
+
+/** A chat whose person agreed to a plan with pictures, and what is said in it from then on. */
+async function agreedChat() {
+  const chat = await filmChat();
+  const make = [{ kind: "image", count: 4 }];
+  steps = [[{ ...planned, input: { ...planned.input, make } }], ["Press the button."]];
+  await chat.ask("Make me a video about rice");
+  const { id, chatId, parts } = await chat.ended();
+  const url = `/api/chats/${chatId}`;
+  const messages = async () => (await ana("GET", url)).body.messages;
+  const picture = (name: string) => ({ ...makeRice, input: { ...makeRice.input, name } });
+  steps = [[picture("One"), picture("Two")], ["Two pictures are being made."]];
+  falIsSlow = true;
+  const { offer, id: partId } = parts[0];
+  await ana("POST", `${url}/messages/${id}/offer`, {
+    ...{ accept: true, partId, upToUsd: offer.upToUsd },
+  });
+  const answer = await until(async () => {
+    const all = await messages();
+    return all.length === 4 && all[3].status === "done" && all[3];
+  }, 25_000);
+  const settled = () =>
+    until(async () => {
+      const files = await server.services.assets.list(ownerId, { projectId: chat.project.id });
+      const made = files.filter((a) => ["One", "Two"].includes(a.name));
+      return made.length === 2 && made.every((a) => ["ready", "failed"].includes(a.status));
+    }, 25_000);
+  return { ...chat, chatId, messages, answer, settled };
+}
+const aMoment = () => new Promise((done) => setTimeout(done, 1500));
+
+test("inside a plan the chat goes on by itself when the files are ready", {
+  timeout: 90_000,
+}, async () => {
+  try {
+    const { ask, ended, answer, messages } = await agreedChat();
+    expect(answer.waitsFor).toHaveLength(2);
+    // A question in between does not end the wait.
+    steps = [["Two pictures."]];
+    await ask("What is being made?");
+    expect((await ended()).waitsFor).toEqual(answer.waitsFor);
+
+    steps = [["I used both."]];
+    asked = [];
+    falIsSlow = false;
+    const all = await until(async () => {
+      const now = await messages();
+      return now.length === 8 && now[7].status === "done" && now;
+    }, 30_000);
+    expect(all[5].waitsFor).toBeNull();
+    expect(new Set(all[6].context.finished)).toEqual(new Set(answer.waitsFor));
+    expect(all[7]).toMatchObject({ waitsFor: null, model: answer.model, error: null });
+    const told = asked.map((r) => JSON.stringify(r.messages)).find((m) => m.includes("One: ready"));
+    expect(told).toMatch(/<finished>[^<]*image file \w+, One: ready[^<]*<\/finished>/);
+    expect(told).toContain("The user did not write this message.");
+    // Nothing new was started, so it does not call itself again.
+    await aMoment();
+    expect(await messages()).toHaveLength(8);
+  } finally {
+    falIsSlow = false;
+  }
+});
+
+test("a stop ends the wait for good, and the files are kept", { timeout: 60_000 }, async () => {
+  try {
+    const { act, answer, messages, settled } = await agreedChat();
+    expect((await act(answer.id, "stop")).body).toMatchObject({ status: "done", waitsFor: null });
+    falIsSlow = false;
+    await settled();
+    await aMoment();
+    expect(await messages()).toHaveLength(4);
+  } finally {
+    falIsSlow = false;
+  }
+});
+
+test("without money left, or with nothing made, the chat does not go on", {
+  timeout: 90_000,
+}, async () => {
+  const { database, assets } = server.services;
+  const lastText = async ({
+    messages,
+  }: {
+    messages(): Promise<{ parts: { text: string }[] }[]>;
+  }) => {
+    const all = await messages();
+    expect(all).toHaveLength(4);
+    return all[3]!.parts.at(-1)!.text;
+  };
+  try {
+    const poor = await agreedChat();
+    await database.db.update(budgets).set({ limitUsd: 0 }).where(eq(budgets.chatId, poor.chatId));
+    falIsSlow = false;
+    await until(async () => (await poor.messages())[3].waitsFor === null, 25_000);
+    expect(await lastText(poor)).toBe('It is ready. Say "go on", and I use it.');
+
+    const failed = await agreedChat();
+    for (const id of failed.answer.waitsFor) {
+      const { jobs } = server.services;
+      const job = await jobs.unfinished({ type: "generate", ownerId, payload: { assetId: id } });
+      await jobs.cancel(job!.id, ownerId);
+    }
+    await until(async () => (await failed.messages())[3].waitsFor === null, 25_000);
+    expect((await assets.getMany(failed.answer.waitsFor, ownerId)).map((a) => a.status)).toEqual([
+      "failed",
+      "failed",
+    ]);
+    expect(await lastText(failed)).toBe('None of it could be made. Say "go on", and I try again.');
+  } finally {
+    falIsSlow = false;
+  }
+});
+
+test("progress inside a plan ends the answer instead of waiting on", {
+  timeout: 90_000,
+}, async () => {
+  try {
+    const { ask, act, ended } = await agreedChat();
+    const wait = { tool: "progress", input: { files: ["One"] } };
+    steps = [[wait], [wait], ["I go on when they are ready."]];
+    await ask("How far is it?");
+    const started = Date.now();
+    const { id, parts, waitsFor } = await ended();
+    expect(Date.now() - started).toBeLessThan(25_000);
+    expect(parts[0].summary).toContain("You do go on by yourself");
+    expect(waitsFor).toHaveLength(2);
+    await act(id, "stop");
+  } finally {
+    falIsSlow = false;
+  }
 });
 
 test("not now leaves each message its usual limit", async () => {
@@ -696,6 +831,7 @@ test("not now leaves each message its usual limit", async () => {
   await chat.ask("Only make a picture of rice");
   expect((await chat.ended()).parts[0].status).toBe("done");
   expect((await chats.work(answer.chatId, ownerId)).budget).toBeUndefined();
+  expect((await chat.ended()).waitsFor).toBeNull();
 });
 
 test("while calls wait for a file, others go on", { timeout: 60_000 }, async () => {

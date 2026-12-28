@@ -72,6 +72,11 @@ export class EditSession {
   /** Nothing is ordered while a plan waits for its yes, or once the money is used. */
   waitsForYes: boolean;
   isOverLimit = false;
+  /** How long this answer waited for files, and whether it was told to end instead. */
+  waitedMs = 0;
+  isToldToEnd = false;
+  /** Files it asked about, and whether they were still open when it heard of them last. */
+  private readonly followed = new Map<string, boolean>();
   /** Edits waiting for review. Only filled when proposing. */
   proposed: Op[] = [];
   proposedLabels: string[] = [];
@@ -187,6 +192,32 @@ export class EditSession {
     const { budget, groupId } = this.options;
     const { spending } = this.services;
     return budget ? spending.budgetTotal(budget.id) : spending.runTotal(mediaRun(groupId));
+  }
+
+  /** The chat goes on when files are ready, but only with work that a person agreed to. */
+  get goesOnByItself() {
+    const { budget, propose, actor } = this.options;
+    return !!budget && !propose && !actor && !this.waitsForYes && !this.isOverLimit;
+  }
+
+  follow(assetId: string, isOpen: boolean) {
+    this.followed.set(assetId, isOpen);
+  }
+
+  /** Files that this answer leaves behind: still being made, or ready without it knowing. */
+  async leftOpen(before: string[]) {
+    if (!this.goesOnByItself) return [];
+    await this.reloadFiles();
+    const mine = new Set([
+      ...before,
+      ...this.startedMedia.map((a) => a.id),
+      ...this.followed.keys(),
+    ]);
+    const left = this.library.filter(({ id }) => {
+      const isKnown = this.followed.get(id) === false || !!this.doc.assets[id];
+      return mine.has(id) && !isKnown;
+    });
+    return left.map((a) => a.id);
   }
 
   /** What was started for this message, also before an interruption. */

@@ -39,14 +39,15 @@ if (refusal) {
   print({ type: "result", subtype: "success", is_error: true, api_error_status, result });
   process.exit(1);
 }
-// Asked only whether it can answer.
-if (!prompt.includes("PLAN")) {
+// Asked only whether it can answer, or to go on with what was said before.
+const request = prompt.slice(prompt.lastIndexOf("</conversation>") + 1);
+if (!request.includes("PLAN")) {
   print({ type: "system", subtype: "init", tools: [] });
   if (token) usage(0.25);
   print({ type: "result", subtype: "success", is_error: false });
   process.exit(0);
 }
-const plan = JSON.parse(prompt.slice(prompt.lastIndexOf("PLAN") + 4));
+const plan = JSON.parse(request.slice(request.lastIndexOf("PLAN") + 4));
 
 function toolsAt() {
   if (!isCodex) {

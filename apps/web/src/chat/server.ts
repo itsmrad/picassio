@@ -129,6 +129,8 @@ const toTurn = (question: Message, answer: Message): Turn => ({
   errorCode: answer.errorCode,
   groupId: answer.groupId ?? "",
   proposal: answer.proposal as Turn["proposal"],
+  waitsFor: answer.waitsFor ?? [],
+  goesOn: !!question.context?.finished,
   costUsd: answer.costUsd,
   onSubscription: answer.model?.startsWith("local/") ?? false,
   // Both start with one time, and a new try gives the answer its own.

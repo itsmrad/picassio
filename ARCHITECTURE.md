@@ -359,6 +359,11 @@ closes. Text arrives as `chat.typing` events; every step is saved and sent as `c
   message that goes on. From then on that sum is the limit of the work, over all answers of the chat, for a
   day (`usage.budgetId`). Nothing a model writes can make or raise it. While a plan waits, nothing is
   ordered. At a limit the answer orders nothing more, and shows one button for the rest.
+- Inside such an agreement no answer waits long for files. It ends, and keeps in `waitsFor` what is still being
+  made. When all of it is finished, `chats.goOn` (called after each job) starts the next answer, whose
+  question has `context.finished` in place of words of a person. It goes on only while money of the
+  agreement is left and when at least one file is ready, so each time needs something new that was paid
+  for. A stop, a retry, or a password reset ends the wait. What is written meanwhile does not.
 - Calls that only wait (`waits`) do not stand in line, because a program gives up on a call after a minute.
 - `transcribe` writes down what is said in a file, because captions and cuts by words need it. What it
   costs counts towards the same $1.

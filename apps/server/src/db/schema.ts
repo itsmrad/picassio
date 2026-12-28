@@ -561,6 +561,8 @@ export interface ChatContext {
   range?: { startMs: number; endMs: number };
   /** Where the playhead was, so that "here" means something. */
   playheadMs?: number;
+  /** Files that the last answer waited for. The chat went on by itself, and no person wrote this. */
+  finished?: string[];
 }
 
 export type ChatPart =
@@ -641,6 +643,8 @@ export const chatMessages = pgTable(
     /** All edits of this answer carry this group, so they can be undone together. */
     groupId: text("group_id"),
     proposal: jsonb("proposal").$type<ChatProposal>(),
+    /** Files for a plan that are still being made. When all are finished, the chat goes on by itself. */
+    waitsFor: jsonb("waits_for").$type<string[]>(),
     costUsd: numeric("cost_usd", { precision: 14, scale: 8, mode: "number" }),
     durationMs: integer("duration_ms"),
     createdAt,
@@ -650,6 +654,7 @@ export const chatMessages = pgTable(
     uniqueIndex("chat_messages_sent").on(t.chatId, t.sentId),
     // One answer at a time, whatever the browser does.
     uniqueIndex("chat_messages_busy").on(t.chatId).where(sql`${t.status} in ('queued', 'running')`),
+    index("chat_messages_waiting").on(t.chatId).where(sql`${t.waitsFor} is not null`),
   ],
 );
 

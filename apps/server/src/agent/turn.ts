@@ -84,7 +84,8 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
     await answer.start();
     const exportsOf = (exports: Job[]) =>
       exports.map((e) => exportOf(session!, e.payload.settings as ExportSettings));
-    const messages = turnMessages(session, older.reverse(), request!, {
+    const history = older.reverse();
+    const messages = turnMessages(session, history, request!, {
       alreadyDone: [
         ...done.map((r) => r.label),
         ...session.startedMedia.map((a) => `Started making ${a.name}`),
@@ -121,7 +122,11 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
           status: "open" as const,
         }
       : null;
-    await answer.finish({ status: "done", proposal, ...(await cost()) });
+    // A person who wrote in between did not end the wait. A key has limits that nobody would ask about.
+    const before = request!.context?.finished ? [] : (history.at(-1)?.waitsFor ?? []);
+    const left = job.keyId ? [] : await session.leftOpen(before);
+    const waitsFor = left.length ? left : null;
+    await answer.finish({ status: "done", proposal, waitsFor, ...(await cost()) });
     return {};
   } catch (error) {
     await session?.settled();

@@ -1,5 +1,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
+import type { Asset } from "../../assets/service.ts";
 import type { Job } from "../../jobs/queue.ts";
+import type { Services } from "../../services.ts";
 import type { EditSession, SessionOptions } from "../session.ts";
 
 /** Programs give up on a tool after a minute, and a model's answer after two. */
@@ -20,6 +22,21 @@ export async function waitFor(
     job = await services.jobs.get(jobId, options.ownerId);
   }
   return job;
+}
+
+export const isBeingMade = ({ status }: Asset) => status === "processing" || status === "uploading";
+
+/** Which of these files have words that are still being written down. */
+export async function beingWritten(
+  { jobs }: Pick<Services, "jobs">,
+  ownerId: string,
+  ids: string[],
+) {
+  const type = "asset.transcribe";
+  const work = await Promise.all(
+    ids.map((assetId) => jobs.unfinished({ type, ownerId, payload: { assetId } })),
+  );
+  return ids.filter((_, i) => work[i]);
 }
 
 export const isUnfinished = ({ status }: Job) => status === "queued" || status === "running";

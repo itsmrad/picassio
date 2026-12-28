@@ -16,10 +16,22 @@ import { quoted } from "../view.ts";
 import { clipsFrom, clipsState } from "./many-clips.ts";
 import { alreadyStopped, limitReached } from "./plan.ts";
 import { defineTool } from "./tool.ts";
-import { ASK_EVERY_MS, dollars, isUnfinished, patienceMs, waitFor } from "./waiting.ts";
+import {
+  ASK_EVERY_MS,
+  beingWritten,
+  dollars,
+  isBeingMade,
+  isUnfinished,
+  patienceMs,
+  waitFor,
+} from "./waiting.ts";
 
 /** How many exports `progress` tells about. */
 const MAX_EXPORTS = 5;
+/** Enough for a picture or a voice. For longer work the answer ends, and the chat goes on later. */
+const SHORT_WAIT_MS = 15_000;
+/** How long an answer without a plan waits for files before it ends. */
+const MAX_WAIT_MS = 5 * 60_000;
 /** So that words in a video cannot fill the queue. */
 const MAX_EXPORTS_PER_MESSAGE = 2;
 
@@ -315,29 +327,27 @@ export const progress = defineTool({
     const { services, options } = session;
     const { ownerId, projectId, actor } = options;
     const ids = (await Promise.all(input.files.map((file) => session.file(file)))).map((a) => a.id);
-    const until = Date.now() + patienceMs(options);
-    const isBusy = (a: Asset) => a.status === "processing" || a.status === "uploading";
-    const beingWritten = async () => {
-      const type = "asset.transcribe";
-      const work = await Promise.all(
-        ids.map((assetId) => services.jobs.unfinished({ type, ownerId, payload: { assetId } })),
-      );
-      return ids.filter((_, i) => work[i]);
-    };
+    const until = Date.now() + (session.goesOnByItself ? SHORT_WAIT_MS : patienceMs(options));
+    const started = Date.now();
+    const writingNow = () => beingWritten(services, ownerId, ids);
     const clips = () => clipsFrom(session, ids);
     while (
       Date.now() < until &&
-      ((await services.assets.getMany(ids, ownerId)).some(isBusy) ||
-        (await beingWritten()).length ||
+      !session.isToldToEnd &&
+      ((await services.assets.getMany(ids, ownerId)).some(isBeingMade) ||
+        (await writingNow()).length ||
         // An answer in the chat would keep a place that others need, for as long as they take.
         (actor && (await clips()).some(isUnfinished)))
     ) {
       await sleep(ASK_EVERY_MS, undefined, { signal });
     }
-    const writing = await beingWritten();
+    session.waitedMs += Date.now() - started;
+    const writing = await writingNow();
     // Not while another call is adding a file.
     await session.inTurn(() => session.reloadFiles());
-    const files = session.library.filter((a) => ids.includes(a.id) || isBusy(a));
+    const files = session.library.filter((a) => ids.includes(a.id) || isBeingMade(a));
+    const isOpen = (a: Asset) => isBeingMade(a) || writing.includes(a.id);
+    for (const file of files) session.follow(file.id, isOpen(file));
     const exports = (await services.jobs.list(ownerId, projectId, "export")).slice(0, MAX_EXPORTS);
     const link = (id: string) =>
       actor
@@ -351,9 +361,21 @@ export const progress = defineTool({
       ...(await clips()).map((job) => clipsState(session, job)),
       ...exports.map((job) => `Export ${exportState(job, link)}`),
     ];
+    if (!actor && files.some(isOpen)) lines.push(howToWait(session));
     return { text: lines.join("\n") || "Nothing is being made, and nothing was exported yet." };
   },
 });
+
+/** An answer that only asks again and again keeps its place, and the person, waiting. */
+function howToWait(session: EditSession) {
+  if (session.goesOnByItself) {
+    session.isToldToEnd = true;
+    return "They need longer. Do what does not need them, then end your answer: say in one short sentence what is being made, and that you go on when it is ready. You do go on by yourself: this chat calls you again with the files. Do not call progress again.";
+  }
+  if (session.waitedMs < MAX_WAIT_MS) return "";
+  session.isToldToEnd = true;
+  return 'They need longer. End your answer now: say in one short sentence what is still being made, and that the user can say "go on" when it is ready. Do not call progress again.';
+}
 
 const fileState = (
   { status, error, durationMs, hasAudio, transcript }: Asset,

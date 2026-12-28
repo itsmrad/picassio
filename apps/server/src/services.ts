@@ -90,6 +90,7 @@ export async function createServices(
     await webhooks.pauseAll(userId);
     // Runs first, or they would start the next step when one is cancelled.
     await runs.cancelAll(userId);
+    await services.chats.stopWaiting(userId);
     await jobs.cancelPaid(userId);
     // Its address may be a thief's, who would go on reading prompts.
     await ai.keys.remove(userId, "custom");
@@ -159,6 +160,7 @@ export async function createServices(
     programTokens: new ProgramTokens(database, config),
   };
   const services: Services = { ...parts, chats: new Chats(parts) };
+  jobs.onFinish((job) => services.chats.goOn(job.ownerId));
   // Waits for a model and for files being made. `Chats` limits how many a person has.
   jobs.handle(TURN_JOB, (context) => runTurn(services, context), { waitsForJobs: true });
   return services;

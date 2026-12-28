@@ -221,3 +221,38 @@ test("in the chat, a model of Claude Code is chosen, and what is left of the pla
   await expect(page.getByText("Week: 60% left")).toBeVisible();
   await page.screenshot({ path: info.outputPath("left.png") });
 });
+
+test("inside a plan the chat says what it waits for, and goes on by itself", async ({ page }) => {
+  await signUp(page);
+  const made = await page.request.post("/api/projects", { data: { name: "Talk" } });
+  await page.goto(`/project/${(await made.json()).id}`);
+  await page.getByRole("button", { name: /^Model:/ }).click();
+  await page.getByRole("menuitemradio", { name: /^Claude Code: Opus/ }).click();
+  const message = page.getByRole("textbox", { name: "Message" });
+  const ask = async (plan: object[]) => {
+    await message.fill(`PLAN${JSON.stringify(plan)}`);
+    await message.press("Enter");
+  };
+  const lines = [{ label: "Story", text: "A toy car looks for its wheel." }];
+  const make = [{ kind: "video", count: 4, seconds: 5 }];
+  await ask([{ tool: "show_plan", input: { lines, make } }]);
+  await page.getByRole("button", { name: /^Yes, make it/ }).click();
+  await expect(page.getByText("You agreed to this.")).toBeVisible();
+  await expect(page.locator("article[data-status=done]")).toHaveCount(2);
+
+  const clip = (prompt: string) => ({
+    ...{ tool: "generate_media", input: { kind: "video", name: "Shot", seconds: 5, prompt } },
+  });
+  await ask([clip("a car"), clip("a wheel")]);
+  await expect(page.getByText("The files are ready, so I go on.")).toBeVisible({ timeout: 20_000 });
+
+  await ask([clip("a slow car"), clip("a slow wheel")]);
+  await expect(
+    page.getByText("2 clips are being made. I go on by myself when all are ready."),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Don't go on" }).click();
+  await expect(page.getByText("I go on by myself")).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByText("The files are ready, so I go on.")).toBeVisible();
+  await expect(page.getByText("I go on by myself")).toHaveCount(0);
+});
