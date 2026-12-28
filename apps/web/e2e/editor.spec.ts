@@ -97,8 +97,10 @@ test("the sample opens, and history and versions bring earlier states back", asy
   await page.getByRole("button", { name: "Restore As it was" }).click();
   await expect(page.getByText("Undo brings back what you had.").first()).toBeVisible();
   await expect.poll(clips).toBe(4);
-  await page.getByRole("button", { name: "Restore As it was" }).click();
+  const restore = page.getByRole("button", { name: "Restore As it was" });
+  await restore.click();
   await expect(page.getByText("Nothing changed.").first()).toBeVisible();
+  await expect(restore).toBeFocused();
   // The message does not take the Escape for itself.
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog", { name: "History" })).toBeHidden();

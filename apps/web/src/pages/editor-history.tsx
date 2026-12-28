@@ -198,7 +198,8 @@ function Versions() {
             </div>
             <Button
               size="sm"
-              disabled={restore.isPending || saving}
+              busy={restore.isPending}
+              disabled={saving}
               aria-label={`Restore ${version.name}`}
               onClick={() => restore.mutate(version)}
             >
