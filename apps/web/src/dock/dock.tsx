@@ -1,5 +1,5 @@
 import { lazy, type ReactNode, Suspense, useEffect, useRef } from "react";
-import { useEditor, useEditorStore } from "../editor/store.ts";
+import { useEditor } from "../editor/store.ts";
 import { useActions } from "../ui/shortcuts.ts";
 import { Tabs } from "../ui/tabs.tsx";
 import { FilePicker, Library, upload, useLibrary } from "./library.tsx";
@@ -23,7 +23,6 @@ const Generate = lazy(async () => ({ default: (await load.generate()).Generate }
  * `onShow` brings it on screen.
  */
 export function Dock({ onShow }: { onShow(): void }) {
-  const editor = useEditorStore();
   const projectId = useEditor((s) => s.projectId);
   useLibrary(projectId);
   usePlacing(projectId);
@@ -42,7 +41,7 @@ export function Dock({ onShow }: { onShow(): void }) {
   }, []);
   return (
     <>
-      <FilePicker ref={picker} onFiles={(files) => void upload(editor, files)} />
+      <FilePicker ref={picker} onFiles={(files) => void upload(projectId, files)} />
       <Tabs
         label="Dock"
         onFound={onShow}

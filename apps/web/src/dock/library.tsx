@@ -12,7 +12,7 @@ import { Upload as UploadIcon } from "lucide-react";
 import { type RefObject, useEffect, useMemo, useRef } from "react";
 import { create } from "zustand";
 import { playback } from "../editor/playback.ts";
-import { type Editor, useEditor, useEditorStore } from "../editor/store.ts";
+import { useEditor, useEditorStore } from "../editor/store.ts";
 import { listen } from "../lib/events.ts";
 import { Button } from "../ui/button.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
@@ -25,7 +25,7 @@ import { type Asset, applyAssetEvent, refOf, useAssets } from "./assets.ts";
 import { fitIn, musicStart } from "./fit.ts";
 import { placeAsset, roleOf } from "./place.ts";
 import { Sounds, useAddSound } from "./sounds.tsx";
-import { ACCEPT, addFiles, resumeUploads } from "./uploads.ts";
+import { ACCEPT, addFiles, resumeUploads, sayProblems } from "./uploads.ts";
 
 type Scope = "project" | "all";
 const SCOPES: Option<Scope>[] = [
@@ -41,11 +41,8 @@ const KINDS: Option<Kind>[] = [
 ];
 
 /** Adds files to the open project, and says which could not be used. */
-export async function upload(editor: Editor, files: File[]) {
-  const { projectId, say } = editor.getState();
-  const problems = await addFiles(files, projectId);
-  if (problems.length) say(problems.join(" "), "error");
-}
+export const upload = async (projectId: string, files: File[]) =>
+  sayProblems(await addFiles(files, projectId));
 
 type Source = "media" | Sound["kind"];
 const SOURCES: Option<Source>[] = [
@@ -68,7 +65,6 @@ const show = (part: Partial<Shown>) => useShown.setState(part);
 /** Uploads and live changes work for as long as the project is open, whichever tab shows. */
 export function useLibrary(projectId: string) {
   const queries = useQueryClient();
-  const editor = useEditorStore();
   const { data, error } = useAssets(projectId);
   const resumed = useRef(false);
   const add = useAddToTimeline();
@@ -129,7 +125,7 @@ export function useLibrary(projectId: string) {
     const take = (files: FileList | undefined, event: Event) => {
       if (!files?.length || event.defaultPrevented) return;
       event.preventDefault();
-      void upload(editor, [...files]);
+      void upload(projectId, [...files]);
     };
     const onPaste = (event: ClipboardEvent) => take(event.clipboardData?.files, event);
     const onDrop = (event: DragEvent) => take(event.dataTransfer?.files, event);
@@ -144,7 +140,7 @@ export function useLibrary(projectId: string) {
       window.removeEventListener("drop", onDrop);
       window.removeEventListener("dragover", onDragOver);
     };
-  }, [editor]);
+  }, [projectId]);
 }
 
 /**
