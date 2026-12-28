@@ -11,7 +11,7 @@ import {
 import { type Ctx, drawFrame, picturesAt } from "@picassio/render";
 import { type Ffmpeg, FfmpegError, type Output } from "./ffmpeg.ts";
 import type { SourceFile } from "./mix.ts";
-import { decoder, drawable, type Size, steady } from "./picture.ts";
+import { decoder, drawable, type Size, steady, still } from "./picture.ts";
 
 type PictureClip = ClipOf<"video"> | ClipOf<"image">;
 
@@ -243,9 +243,7 @@ export class FrameRenderer {
       ].concat([
         "-vf",
         // A graphic can hold a video, whose colours need more care.
-        info.kind === "video"
-          ? drawable(info.video!, { width, height })
-          : `scale=${width}:${height},format=rgba`,
+        (info.kind === "video" ? drawable : still)(info.video!, { width, height }),
         "-f",
         "rawvideo",
         "pipe:1",
