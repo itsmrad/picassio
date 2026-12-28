@@ -34,6 +34,7 @@ timeline, so nothing an AI does is hidden, final, or out of reach.
 
 ## What it does not do
 
-- It does not clone a real person's face or voice. That needs an identity check first.
+- It does not clone a face or a voice. With your own ElevenLabs key you can use the clone of your own
+  voice, once ElevenLabs has verified that it is yours.
 - It does not post to social networks yet.
 - It does not run code that a model wrote on the server.
