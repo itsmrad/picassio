@@ -19,7 +19,7 @@ export function wordsIn(text: string): Written[] {
     const bare = token.replaceAll("*", "");
     if (!bare) continue;
     // A dash that stands alone is not spoken.
-    if (!plain(bare) && words.length) words.at(-1)!.text += ` ${bare}`;
+    if (!plainWord(bare) && words.length) words.at(-1)!.text += ` ${bare}`;
     else words.push({ text: bare, stress });
   }
   return words;
@@ -28,7 +28,7 @@ export function wordsIn(text: string): Written[] {
 /** What a voice service is given to say. */
 export const spokenText = (text: string) => text.replaceAll("*", "");
 
-const plain = (word: string) =>
+export const plainWord = (word: string) =>
   word
     .toLowerCase()
     .normalize("NFKC")
@@ -36,10 +36,10 @@ const plain = (word: string) =>
 
 /** Where these words are said, one after the other, from a place on. -1 when they are not. */
 export function findWords(said: { text: string }[], phrase: string, from = 0): number {
-  const wanted = wordsIn(phrase).map(({ text }) => plain(text));
+  const wanted = wordsIn(phrase).map(({ text }) => plainWord(text));
   if (!wanted.length) return -1;
   return said.findIndex(
-    (_, i) => i >= from && wanted.every((word, k) => word === plain(said[i + k]?.text ?? "")),
+    (_, i) => i >= from && wanted.every((word, k) => word === plainWord(said[i + k]?.text ?? "")),
   );
 }
 
@@ -55,7 +55,7 @@ const endsPart = (word: string) => /[,;:–—-]["'”’)]*$/.test(word);
  * voice whose words were not timed.
  */
 export function guessTimes(words: { text: string }[], seconds: number, loud?: string): Span[] {
-  const sizes = words.map(({ text }) => plain(text).length + 2);
+  const sizes = words.map(({ text }) => plainWord(text).length + 2);
   const rests = words.map(({ text }, i) =>
     i === words.length - 1 ? 0 : endsSentence(text) ? 4 : endsPart(text) ? 1.5 : 0,
   );

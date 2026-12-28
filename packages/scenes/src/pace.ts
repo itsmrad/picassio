@@ -1,6 +1,7 @@
 import { Acting } from "./act.ts";
 import { facesAt, READABLE_FACE } from "./check.ts";
 import type { FilmPlan } from "./plan.ts";
+import { ONLY_FACE } from "./told.ts";
 import { WAYS, type WayName } from "./ways/index.ts";
 
 /** How a film is told, in numbers, from its plan alone. Times are seconds, shares are 0 to 1. */
@@ -46,7 +47,6 @@ const FEWEST = 4;
 /** A change may come this much before or after the words it belongs to. */
 const NEAR = 0.4;
 const TOO_SMALL_TO_SEE = ["blink", "stare"];
-const ONLY_FACE = [...TOO_SMALL_TO_SEE, "look", "turn", "feel", "nod", "shake-head", "shiver"];
 /** Arms go up for one cheer and one fright. */
 const MOST_RAISED = 2;
 /** The part of the shots in which nobody has to do anything. */
@@ -61,8 +61,9 @@ export function checkPace(plan: FilmPlan, way: WayName): string[] {
   const say = (wrong: boolean, what: string) => wrong && found.push(what);
   const [slow, fast] = range.wordsAMinute;
   const words = Math.round(is.wordsAMinute);
+  const isSpoken = plan.sound.lines.length > 0;
   say(
-    words < slow,
+    isSpoken && words < slow,
     `It says ${words} words a minute, and this way needs ${slow} to ${fast}. Let the voice speak faster, or write more words for the same shots.`,
   );
   say(
@@ -103,7 +104,7 @@ export function checkPace(plan: FilmPlan, way: WayName): string[] {
       `The first face fills ${percent(face.high)} of the height. Make it ${percent(range.face.high)} or more: one person, with the size medium or close.`,
     );
   say(
-    is.silence.seconds > range.silence,
+    isSpoken && is.silence.seconds > range.silence,
     `Nobody speaks for ${tenth(is.silence.seconds)}s from ${tenth(is.silence.at)}s on. Keep silence under ${range.silence}s: shorten those shots, or say something there.`,
   );
   say(
@@ -137,15 +138,13 @@ export function checkPace(plan: FilmPlan, way: WayName): string[] {
  * write away, are let through.
  */
 export function tooSlow(plan: FilmPlan, way: WayName): string | undefined {
-  if (plan.shots.length < FEWEST) return;
+  // A film without a word is told by its pictures.
+  if (plan.shots.length < FEWEST || !plan.sound.lines.length) return;
   const [slow] = WAYS[way].pace.wordsAMinute;
   const words = paceOf(plan).wordsAMinute;
   const { lines } = plan.sound;
   const speaking = lines.reduce((sum, line) => sum + line.seconds, 0);
-  const isSlowVoice =
-    lines.length > 0 &&
-    lines.every((line) => line.voice) &&
-    (words * plan.seconds) / speaking < slow;
+  const isSlowVoice = lines.every((line) => line.voice) && (words * plan.seconds) / speaking < slow;
   if (words >= slow || isSlowVoice) return;
   const most = Math.floor((words * plan.seconds) / slow);
   return `The film is told too slowly: ${Math.round(words)} words a minute, and this way needs ${slow} or more. Its words are enough for ${most} seconds, and it lasts ${Math.round(plan.seconds)}. Tell it in narration and hang the shots on its words, without "seconds" and long pauses, or take shots out. If the user wants it slow, choose the way quiet.`;
@@ -245,8 +244,17 @@ function sentencesOf({
   });
 }
 
+const NO_SPACES =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+const segmenter = new Intl.Segmenter(undefined, { granularity: "word" });
+/** Some languages write no spaces between their words. */
 const countWords = (text: string) =>
-  text.split(/\s+/).filter((word) => /[\p{L}\p{N}]/u.test(word)).length;
+  text
+    .split(/\s+/)
+    .filter((word) => /[\p{L}\p{N}]/u.test(word))
+    .reduce((sum, word) => sum + (NO_SPACES.test(word) ? wordsIn(word) : 1), 0);
+const wordsIn = (text: string) =>
+  [...segmenter.segment(text)].filter(({ isWordLike }) => isWordLike).length;
 const share = (all: boolean[]) => all.filter(Boolean).length / all.length;
 const tenth = (n: number) => n.toFixed(1);
 const percent = (n: number) => `${Math.round(n * 100)}%`;
