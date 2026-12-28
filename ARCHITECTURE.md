@@ -105,6 +105,10 @@ one is announced with an `asset` event. Their layout is in `packages/core/src/pr
 is played at one steady frame rate (`asset.fps`), so frame n is the same picture in the preview copy
 and in the export.
 
+Until `proxy` is made, the preview plays the original, but only one that looks and sounds the same as
+its copy will: `playsAsIs` in `apps/web/src/preview/original.ts`. For other files it says how far the
+copy is.
+
 An export is a job that works on the project as it was when asked. Pictures are rendered in parts of
 up to 20 seconds, in parallel threads, with `drawFrame`. Sound is mixed once for the whole length. The
 parts are then joined without encoding them again. Finished parts stay on disk, so a second try goes on
