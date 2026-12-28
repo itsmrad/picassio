@@ -65,7 +65,7 @@ export async function requestExport(
   if (FORMATS[format].kind === "audio" && !hasSound(doc)) {
     throw new AppError(422, "no_sound", "This project has no sound. Export it as a video instead.");
   }
-  await sources(services, doc, ownerId);
+  await sources(services, partOf(doc, plan), ownerId);
   const bytes = expectedBytes(plan, settings);
   const checkRoom = async (tx: Db | Tx) =>
     assets.checkRoom(ownerId, bytes + (await unfinishedBytes(tx, ownerId)), tx);
@@ -112,11 +112,22 @@ async function unfinishedBytes(db: Db | Tx, ownerId: string): Promise<number> {
   return row!.bytes;
 }
 
+/** Clips this close may still be needed, because one fades into the other. */
+const NEAR_MS = 5000;
+const isNear = (clip: Clip, fromMs: number, toMs: number) =>
+  clip.startMs < toMs + NEAR_MS && clipEnd(clip) > fromMs - NEAR_MS;
+
+/** The project with only the clips that an export of these frames may need, to find their files. */
+function partOf(doc: ProjectDoc, { fps, from, to }: ExportPlan): ProjectDoc {
+  const near = (clip: Clip) => isNear(clip, (from * 1000) / fps, (to * 1000) / fps);
+  return { ...doc, tracks: doc.tracks.map((t) => ({ ...t, clips: t.clips.filter(near) })) };
+}
+
 /** The files a project plays. Fails when one of them cannot be used. */
 async function sources({ assets }: Services, doc: ProjectDoc, ownerId: string): Promise<Asset[]> {
   const used = new Set<string>();
   for (const track of doc.tracks) {
-    if (track.hidden && track.muted) continue;
+    if (track.muted && (track.hidden || track.kind === "audio")) continue;
     for (const clip of track.clips) {
       if (isSourced(clip) || clip.type === "image") used.add(clip.assetId);
       const graphic = clip.type === "graphic" && readGraphic(clip.graphic);
@@ -168,7 +179,7 @@ export async function runExport(services: Services, context: JobContext) {
     const doc: ProjectDoc = JSON.parse(await text(storage.read(snapshot)));
     const plan = planExport(doc, settings);
     progress(0, "Getting files");
-    const files = await fetchFiles(services, doc, job.ownerId, work, signal);
+    const files = await fetchFiles(services, partOf(doc, plan), job.ownerId, work, signal);
     const output = join(work, `result.${settings.format}`);
     await renderFile(context, { doc, plan, settings, files, work, output, services });
 
@@ -238,6 +249,8 @@ export async function runExport(services: Services, context: JobContext) {
     // The project changed state, not the machine: trying again cannot help.
     if (error instanceof AppError) throw new PermanentError(error.message);
     if (/No space left/i.test(String(error))) {
+      // Its finished parts would leave no room for anyone, not even for the next try.
+      await rm(work, { recursive: true, force: true });
       throw new Error("The server has run out of disk space. Try again later.");
     }
     if (error instanceof FfmpegError) {
@@ -252,8 +265,6 @@ export async function runExport(services: Services, context: JobContext) {
 
 /** Shorter side of the pictures from `lookAt`. Enough to see faces and read titles. */
 const LOOK_SIZE = 480;
-/** Clips this close may still be needed, because one fades into the other. */
-const NEAR_MS = 5000;
 
 /** Small JPEGs of the timeline at some moments, each drawn as an export would. */
 export async function lookAt(
@@ -266,16 +277,15 @@ export async function lookAt(
   const plans = times.map((startMs) => {
     // The very end shows the last frame, not what comes after it.
     const last = Math.max(0, projectDurationMs(doc) - 1000 / doc.canvas.fps);
-    const settings = { format: "png", startMs: Math.floor(Math.min(startMs, last)), resolution };
+    const settings = { format: "png", startMs: Math.round(Math.min(startMs, last)), resolution };
     return planExport(doc, ExportSettings.parse(settings));
   });
-  const isNear = (clip: Clip) =>
-    times.some((ms) => clip.startMs < ms + NEAR_MS && clipEnd(clip) > ms - NEAR_MS);
+  const isSeen = (clip: Clip) => times.some((ms) => isNear(clip, ms, ms));
   const seen: ProjectDoc = {
     ...doc,
     tracks: doc.tracks
       .filter((t) => t.kind === "visual" && !t.hidden)
-      .map((t) => ({ ...t, clips: t.clips.filter(isNear) })),
+      .map((t) => ({ ...t, clips: t.clips.filter(isSeen) })),
   };
   const work = await newWork(config.DATA_DIR, "look", ownerId);
   try {
