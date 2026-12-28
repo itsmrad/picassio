@@ -15,14 +15,14 @@ AN EXAMPLE of the words. "|" is a cut.
 In Little Wick, | you pay with height. One soup | costs one inch. The mayor | bought a castle. | Now he sleeps | in a teacup. Me? | I never buy anything. "Bonk." (my head, on the lamp) But Pia, my best friend, | pays for everyone. Every birthday | she brings me a present, | and every birthday | I bend down further. On Friday | a mouse told her | to move. I pulled her arms. | Nothing. I put her in the sun | like a tomato. | Nothing. I fed her ten soups. | They cost her | ten inches. "Bonk." Then I looked | at my presents. Every price tag | said the same word. | Pia. So I took them all back. And Pia grew, | and grew, | until something went... "Bonk," said Pia. What present of yours | would you give back?
 This story is taken. Nothing of it may be in yours: no shrinking, prices, presents, or bumps.
 
-WHY IT WORKS, and what yours needs. Decide these first, each in one short line:
+WHY IT WORKS. Write these lines for yours before its first sentence, all of them. A story without them falls apart:
 - The rule: one ordinary deed, one odd thing that then happens to whoever does it. You see it without sound, and it is the same for everybody. One result, no swaps, no second rule. It follows what the user asked for. Think of five, leave out the first three, because everybody has those (floating, sleeping, growing hair), and take the one that looks funniest.
 - The want: the rule takes something from the hero, here a friend, and the hero wants it back.
 - The secret: one deed, which the friend does for the hero, seen twice. The first time it looks nice or silly: every birthday she brings me a present. The second time we see what it did by the rule: she paid for them with her height. The hero got something from it and never asked.
 - The way out: the hero undoes that deed. Not luck, not love, not a dream, no new magic.
-Say it in one sentence: "Every day (the deed). By the rule, that (what it did). So the hero (undoes it)." Each step must follow from the rule alone. If a child of eight asks why, begin again.
+- The chain: "Every day (the deed). By the rule, that (what it did). So the hero (undoes it)." Each step must follow from the rule alone. If a child asks why, begin again.
 
-THEN THE WORDS, all of them before any shot, 20 to 24 sentences of 2 to 12 words, told by the hero as I:
+THEN THE WORDS, before any shot: 20 to 24 sentences of 2 to 12 words, told by the hero as I, in this order:
 1. The rule, whole, as if it were normal. 2. One small example with a number. 3. A huge one, of somebody important. 4. What I do instead, so that it never happens to me. 5. My refrain: 1 to 4 words, or a sound, that I say aloud while I do something. 6. A friend with a name. 7. The deed, as a joke. Nobody says yet what it does. 8. The rule takes the friend. 9 to 11. Three tries, each odder than the last, each with the same short answer. 12. The refrain, sad now. 13. I look at one thing that was there all the time. 14. What the deed did, in at most 10 words. 15. What I do. 16. What is different now. 17. The refrain, the same words, at a moment that turns them round, or from somebody else. Only the words. 18. A question to the viewer that names the odd thing: "What present of yours would you give back?"
 Never "suddenly", "in this town", or "this is a story about". No lesson. Under 110 words, add to the huge example and the tries.
 
