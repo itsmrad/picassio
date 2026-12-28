@@ -2,7 +2,9 @@
 
 The timeline is at the bottom of the editor. To change the look or sound of a selected clip, use the
 **Inspect** tab on the right ([more](captions-and-text.md)). Time goes from left to right. Each row is a **track**.
-You need a window at least 1024 pixels wide; on a phone you can only watch.
+On a phone the video stays at the top, with **Chat**, **Inspect**, **Library**, **Captions**,
+**Graphics**, and **Generate** as tabs below it. You can upload in **Library** and add a file to the
+video with the button on it. A phone has no timeline; a window at least 640 pixels wide does.
 
 ## With the mouse
 
