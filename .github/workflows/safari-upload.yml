@@ -1,0 +1,31 @@
+name: New tests elsewhere
+on: { push: { branches: [debug/safari-upload] } }
+permissions: { contents: read }
+jobs:
+  files:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { browser: webkit, file: your-keys }
+          - { browser: firefox, file: command-menu }
+          - { browser: firefox, file: editor }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 24 }
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/picassio/bin
+          key: ffmpeg-${{ hashFiles('scripts/install-ffmpeg') }}
+      - run: test -x ~/.cache/picassio/bin/ffmpeg || scripts/install-ffmpeg
+      - run: cd apps/web && npx playwright install --with-deps --only-shell ${{ matrix.browser }}
+      - run: cd apps/web && npx playwright test --project=app e2e/${{ matrix.file }}.spec.ts --repeat-each=2 --output=kept
+        env: { E2E_BROWSER: "${{ matrix.browser }}" }
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with: { name: "${{ matrix.browser }}-${{ matrix.file }}", path: apps/web/kept, retention-days: 2 }
