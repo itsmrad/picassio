@@ -22,7 +22,13 @@ import { olderThan, PAGE } from "../db/page.ts";
 import { jobs as jobRows, projects, runs, runTasks } from "../db/schema.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { Events } from "../events.ts";
-import { type Job, type JobContext, type Jobs, PermanentError } from "../jobs/queue.ts";
+import {
+  allUnlessFinished,
+  type Job,
+  type JobContext,
+  type Jobs,
+  PermanentError,
+} from "../jobs/queue.ts";
 
 /**
  * Runs a graph of tasks on the job queue. The queue retries a task, moves it when a worker dies,
@@ -308,6 +314,16 @@ export class Runs {
     // A job that ended a moment ago cannot be cancelled, and need not be.
     await Promise.allSettled(stopped.map((id) => this.deps.jobs.cancel(id, ownerId)));
     return this.get(runId, ownerId);
+  }
+
+  /** Stops every run that has steps in progress. */
+  async cancelAll(ownerId: string) {
+    const rows = await this.db
+      .selectDistinct({ id: runs.id })
+      .from(runs)
+      .innerJoin(runTasks, eq(runTasks.runId, runs.id))
+      .where(and(eq(runs.ownerId, ownerId), eq(runTasks.status, "started")));
+    await allUnlessFinished(rows.map(({ id }) => this.cancel(id, ownerId)));
   }
 
   /**
