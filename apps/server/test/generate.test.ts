@@ -855,42 +855,95 @@ describe("pictures straight from OpenAI and Google", () => {
       model: "gemini-nano-banana-2.1",
       input: [{ type: "text", text: "a red bicycle" }],
       response_format: { type: "image", aspect_ratio: "16:9", image_size: "2K" },
+      generation_config: { thinking_level: "minimal" },
       store: false,
     });
     const thought = 10 * 1.5e-6 + 200 * 7.5e-6 + 1120 * 30e-6;
     expect((await booked(two))!.costUsd).toBeCloseTo(thought, 8);
   });
 
-  test("a given picture is sent along, and keeps its shape", async () => {
+  test("thinking has its own room in the books, and the shown price stays the usual one", async () => {
+    const held = Promise.withResolvers<Response>();
+    answers = { [GOOGLE]: () => held.promise as unknown as Response };
+    const { body: price } = await ana("POST", "/api/generate/estimate", banana);
+    expect(price.usd).toBeCloseTo(0.041, 3);
+    const { body } = await generate(banana);
+    await until(async () => calls.length === 1);
+    expect((await booked(body))!.costUsd).toBeCloseTo(0.0336 + 32_768 * 7.5e-6, 3);
+    // Without its token counts, nobody knows what it cost.
+    held.resolve(json({ ...interaction([picture]), usage: undefined }));
+    const asset = await settled(body.id);
+    expect(asset.status).toBe("ready");
+    expect((await booked(asset))!.costUsd).toBeCloseTo(0.0336 + 32_768 * 7.5e-6, 3);
+    const { body: models } = await ana("GET", "/api/generate/models");
+    expect(JSON.stringify(models)).not.toContain("mostCost");
+  });
+
+  test("a broken answer is counted and says so, and a failed one costs what it says", async () => {
+    const stopped = "stopped in the middle. Try again.";
+    const cutInTheMiddle = () =>
+      new ReadableStream({ pull: (controller) => controller.error(new Error("cut")) });
+    const usage = { total_input_tokens: 10, total_output_tokens: 0, total_thought_tokens: 100 };
+    const failed = (code: string, message: string) => () =>
+      json({ status: "failed", errors: [{ code, message }], usage });
+    const cases: [object, () => Response, string, number | undefined][] = [
+      [flare, () => new Response("<html>"), stopped, undefined],
+      [flare, () => new Response(""), stopped, undefined],
+      [flare, () => new Response('{"data": [{"b64_'), stopped, undefined],
+      [flare, () => new Response(cutInTheMiddle()), stopped, undefined],
+      [banana, () => json(null), stopped, undefined],
+      [banana, () => json({ status: "completed", steps: {} }), stopped, undefined],
+      [banana, failed("internal", "Something broke"), "has a problem right now", 765e-6],
+      [banana, failed("prohibited_content", "Not this"), "refused this content", 765e-6],
+    ];
+    for (const [request, answer, message, costUsd] of cases) {
+      calls = [];
+      answers = { [`${OPENAI}/generations`]: answer, [GOOGLE]: answer };
+      const asset = await settled((await generate(request)).body.id);
+      expect(asset.error).toContain(message);
+      expect(posts()).toHaveLength(1);
+      const books = (await booked(asset))!;
+      expect(books.status).toBe(costUsd ? "spent" : "unknown");
+      if (costUsd) expect(books.costUsd).toBeCloseTo(costUsd, 8);
+    }
+  });
+
+  test("given pictures are sent along, small when they can be, and keep their shape", async () => {
     const { assets, config, ffmpeg, storage } = server.services;
-    const file = join(config.DATA_DIR, "given.png");
-    await ffmpeg.run(["-f", "lavfi", "-i", "color=red:size=64x32", "-frames:v", "1", file]);
-    await storage.putFile("test/given", file, "image/png");
-    const { id } = await assets.create({
-      ownerId: ana.userId,
-      kind: "image",
-      name: "Given",
-      status: "ready",
-      source: "upload",
-      mime: "image/png",
-      files: { original: "test/given" },
-    });
+    const ids: string[] = [];
+    for (const color of ["red", "red@0.5"]) {
+      const file = join(config.DATA_DIR, `given-${ids.length}.png`);
+      const source = `color=${color}:size=64x32,format=rgba`;
+      await ffmpeg.run(["-f", "lavfi", "-i", source, "-frames:v", "1", file]);
+      await storage.putFile(`test/given-${ids.length}`, file, "image/png");
+      const { id } = await assets.create({
+        ownerId: ana.userId,
+        kind: "image",
+        name: "Given",
+        status: "ready",
+        source: "upload",
+        mime: "image/png",
+        files: { original: `test/given-${ids.length}` },
+      });
+      ids.push(id);
+    }
     answers = {
       [`${OPENAI}/edits`]: () => json(drawn),
       [GOOGLE]: () => json(interaction([picture])),
     };
-    const given = { referenceAssetIds: [id] };
+    const given = { referenceAssetIds: ids };
     expect((await settled((await generate({ ...flare, ...given })).body.id)).status).toBe("ready");
     const edit = JSON.parse(calls[0]!.body);
     expect(edit.size).toBe("auto");
     expect(edit.images).toEqual([
+      { image_url: expect.stringMatching(/^data:image\/jpeg;base64,\/9j\//) },
       { image_url: expect.stringMatching(/^data:image\/png;base64,iVBOR/) },
     ]);
 
     calls = [];
     expect((await settled((await generate({ ...banana, ...given })).body.id)).status).toBe("ready");
     const { input, response_format } = JSON.parse(calls[0]!.body);
-    expect(input[1]).toMatchObject({
+    expect(input[2]).toMatchObject({
       type: "image",
       mime_type: "image/png",
       data: expect.stringMatching(/^iVBOR/),

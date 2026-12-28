@@ -35,6 +35,8 @@ export interface MediaModel {
 interface PricedModel extends MediaModel {
   /** Dollars for one request. On the high side where the provider's own rounding is not known. */
   cost(request: FinalRequest): number;
+  /** The most it can cost, set aside until the answer says more. The same as `cost` when left out. */
+  mostCost?(request: FinalRequest): number;
 }
 
 export const PRICES_CHECKED = "2026-12-27";
@@ -68,6 +70,13 @@ export function gptImageTokens({ width, height }: { width: number; height: numbe
   const short = Math.round((long * Math.min(width, height)) / Math.max(width, height));
   return Math.ceil((long * short * (2_000_000 + width * height)) / 4_000_000);
 }
+
+/** Tokens in one answer, at most. Google's documents do not say whether the picture is among them. */
+const GEMINI_LONGEST_ANSWER = 32_768;
+/** What a picture costs without the thinking. */
+const geminiPicture = (r: FinalRequest) =>
+  TOKEN_PRICES.google.made * pick({ "1K": 1120, "2K": 1680, "4K": 3780 }, r) +
+  TOKEN_PRICES.google.input * (r.prompt.length + 1120 * r.referenceAssetIds.length);
 
 export const MEDIA_MODELS: PricedModel[] = [
   // Pictures -------------------------------------------------------------------------------------
@@ -145,11 +154,9 @@ export const MEDIA_MODELS: PricedModel[] = [
     references: { image: { min: 0, max: 14 } },
     price: "About $0.04 a picture, $0.06 in 2K, $0.12 in 4K",
     seconds: 25,
-    // It thinks first, and nobody knows how long. The real cost is in the answer.
-    cost: (r) =>
-      TOKEN_PRICES.google.made * pick({ "1K": 1120, "2K": 1680, "4K": 3780 }, r) +
-      TOKEN_PRICES.google.thought * 1000 +
-      TOKEN_PRICES.google.input * (r.prompt.length + 1120 * r.referenceAssetIds.length),
+    // It thinks first, if only a little. The real cost is in the answer.
+    cost: (r) => geminiPicture(r) + TOKEN_PRICES.google.thought * 1000,
+    mostCost: (r) => geminiPicture(r) + TOKEN_PRICES.google.thought * GEMINI_LONGEST_ANSWER,
   },
   // Video ----------------------------------------------------------------------------------------
   {

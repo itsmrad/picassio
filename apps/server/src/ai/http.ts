@@ -12,12 +12,21 @@ export class ProviderError extends AppError {
   readonly maybeCharged: boolean;
   /** What the provider answered with, if it did. */
   readonly answered: number | undefined;
-  constructor(reason: Reason, message: string, maybeCharged = false, answered?: number) {
+  /** What it cost all the same, when the provider says so. */
+  readonly costUsd: number | undefined;
+  constructor(
+    reason: Reason,
+    message: string,
+    maybeCharged = false,
+    answered?: number,
+    costUsd?: number,
+  ) {
     super(STATUS[reason], reason, message);
     this.name = "ProviderError";
     this.reason = reason;
     this.maybeCharged = maybeCharged;
     this.answered = answered;
+    this.costUsd = costUsd;
   }
 }
 
