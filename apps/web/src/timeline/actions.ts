@@ -271,6 +271,7 @@ const TRANSITION_NAMES: Record<TransitionType, string> = {
   slideUp: "Slide up",
   slideDown: "Slide down",
   wipe: "Wipe",
+  tornPaper: "Torn paper",
   zoom: "Zoom",
   blur: "Blur",
 };

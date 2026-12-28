@@ -302,5 +302,7 @@ export function graphicFonts(graphic: Record<string, unknown>): string[] {
   const { theme } = graphic;
   const found = typeof theme === "string" ? THEMES[theme] : Theme.safeParse(theme).data;
   const { display, text, mono } = (found ?? THEMES.newsprint!).fonts;
+  if (typeof graphic.template === "string" && graphic.template.startsWith("collage"))
+    return ["Anton", "Instrument Serif", mono.family];
   return [display.family, text.family, mono.family];
 }

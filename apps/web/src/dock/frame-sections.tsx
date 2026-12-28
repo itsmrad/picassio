@@ -501,6 +501,7 @@ const TRANSITIONS: [TransitionType | "none", string][] = [
   ["slideUp", "Slide up"],
   ["slideDown", "Slide down"],
   ["wipe", "Wipe"],
+  ["tornPaper", "Torn paper"],
   ["zoom", "Zoom"],
   ["blur", "Blur"],
 ];

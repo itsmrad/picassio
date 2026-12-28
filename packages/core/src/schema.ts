@@ -100,6 +100,7 @@ export const TransitionType = z.enum([
   "slideUp",
   "slideDown",
   "wipe",
+  "tornPaper",
   "zoom",
   "blur",
 ]);

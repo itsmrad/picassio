@@ -15,6 +15,7 @@ import { causes } from "./templates/causes.ts";
 import { chapter } from "./templates/chapter.ts";
 import { chat } from "./templates/chat.ts";
 import { code } from "./templates/code.ts";
+import { collages } from "./templates/collage.ts";
 import { compare } from "./templates/compare.ts";
 import { crowd } from "./templates/crowd.ts";
 import { dialogue } from "./templates/dialogue.ts";
@@ -73,6 +74,7 @@ export const TEMPLATES: Record<string, GraphicTemplate> = Object.fromEntries(
     code,
     lowerThird,
     end,
+    ...collages,
   ].map((t) => [t.id, t]),
 );
 
