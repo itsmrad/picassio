@@ -226,7 +226,7 @@ describe("line chart", () => {
         content: { title: "A", points: y2.map((second, i) => ({ x: `${i}`, y: i, y2: second })) },
       });
     expect(parse(undefined, 4, undefined)).toMatchObject({
-      problems: [expect.stringMatching(/only one point has y2/)],
+      problems: [expect.stringMatching(/only one point has a second value/)],
     });
     expect(parse(3, 4, undefined).ok).toBe(true);
     expect(parse(undefined, undefined).ok).toBe(true);

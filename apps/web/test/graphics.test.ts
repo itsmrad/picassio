@@ -131,9 +131,9 @@ test("a refused value is explained in plain words", () => {
 });
 
 test("a list that is refused as a whole says why, in words from the form", () => {
-  const { points } = startingContent("trend") as { points: { x: string }[] };
-  const mixed = points.with(1, { ...points[1]!, x: "1900" });
-  const checked = parseGraphic(graphic("trend", { content: { points: mixed } }));
+  const start = startingContent("trend") as { points: { x: string }[] };
+  const mixed = start.points.with(1, { ...start.points[1]!, x: "1900" });
+  const checked = parseGraphic(graphic("trend", { content: { ...start, points: mixed } }));
   const problem = checked.ok ? "" : checked.problems[0]!;
   expect(problem).toMatch(/^content\.points: /);
   const said = sayProblem(shapeOf("trend").properties!.points!, mixed, problem.slice(16));
