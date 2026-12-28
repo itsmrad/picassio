@@ -250,6 +250,7 @@ function repeatedWords(words: SpokenWord[]): SpokenWord[][] {
       const same = said.slice(i, i + size).every((w, n) => w && w === said[i + size + n]);
       if (same && (size > 1 || STUTTERS.has(said[i]!))) {
         found.push(words.slice(i, i + size));
+        i += size - 1;
       }
     }
   }

@@ -101,6 +101,22 @@ it("leaves a whole repeated take when the other person talks over one word of it
   expect(cuts(ana, [["yeah", 650, 850]], { repeats: true })).toEqual([]);
 });
 
+/** Words said one after the other without a pause. The last one goes on to the end. */
+function inOneBreath(text: string): Said {
+  const words = text.split(" ");
+  return words.map((word, i) => [word, i * 200, i + 1 < words.length ? (i + 1) * 200 : 4900]);
+}
+
+it("cuts the first of two attempts and keeps the whole second one", () => {
+  const ana = inOneBreath("I think I think I know");
+  expect(cuts(ana, [], { repeats: true })).toEqual([["repeat", 0, 400]]);
+});
+
+it("cuts whole attempts when the other person talks over the first of three", () => {
+  const ana = inOneBreath("I like the I like the I like the red");
+  expect(cuts(ana, [["yeah", 50, 150]], { repeats: true })).toEqual([["repeat", 600, 1200]]);
+});
+
 it("ends a sentence at a full-width mark", () => {
   const words = ["你好。", "真的？", "好！", "再见"].map((text, i) => ({
     ...{ text, startMs: i * 400, endMs: i * 400 + 390 },
