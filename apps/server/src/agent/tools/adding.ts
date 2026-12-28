@@ -23,6 +23,7 @@ import { AppError } from "../../errors.ts";
 import { canBeSeeThrough, isSeeThrough } from "../../media/convert.ts";
 import type { Services } from "../../services.ts";
 import { Draft } from "../draft.ts";
+import { sameLevel, setLevel } from "../level.ts";
 import { sec, span, Time } from "../time.ts";
 import { quoted } from "../view.ts";
 import { defineTool } from "./tool.ts";
@@ -72,6 +73,12 @@ export const addMedia = defineTool({
       );
     }
     const name = quoted(asset.name);
+    // Only in work that a person agreed to, where nobody else looks at each clip.
+    const isNew = asset.kind === "video" && asset.generation && !session.doc.assets[asset.id];
+    if (isNew && session.options.budget && !session.seen.has(asset.id)) {
+      const text = `Look at ${name} with study_file before you place it.`;
+      throw new AppError(409, "not_seen", text);
+    }
     const draft = new Draft(session.doc);
     if (!draft.doc.assets[asset.id]) {
       draft.do({ type: "asset.add", asset: AssetRef.parse(Assets.ref(asset)) });
@@ -159,19 +166,18 @@ export const addMedia = defineTool({
         const clips = Array.from({ length: times }, (_, i) => {
           const start = at + i * each;
           const durationMs = Math.min(each, stop - start);
-          const clip = make(start, durationMs, "audio");
-          if (isMusic && clip.type === "audio") {
-            clip.gainDb = -6;
-            if (i === times - 1) clip.fadeOutMs = Math.min(2000, Math.floor(durationMs / 2));
-          }
-          return clip;
+          return make(start, durationMs, "audio");
         });
         draft.do(...clips.map((clip) => ({ type: "clip.add" as const, trackId: track.id, clip })));
+        const ids = clips.map((clip) => clip.id);
+        // A voice is what the others are measured by.
+        const level =
+          input.sound === "voice" ? "" : await setLevel(session, draft, asset, ids, signal);
         const end = Math.min(stop, at + times * each);
         const short = isMusic && end < videoEnd - 500;
         return done(
           `Add ${asset.name}`,
-          `Added ${name} as ${input.sound} at ${span(at, end)}.${short ? ` It ends before the video does (${sec(videoEnd)}s); loop repeats it.` : ""}`,
+          `Added ${name} as ${input.sound} at ${span(at, end)}.${short ? ` It ends before the video does (${sec(videoEnd)}s); loop repeats it.` : ""}${level}`,
         );
       }
       case "replace": {
@@ -184,7 +190,11 @@ export const addMedia = defineTool({
           track.kind === "audio" ? "audio" : asset.kind,
         );
         if (isSourced(old) && clip.type !== "image" && isSourced(clip as typeof old)) {
-          const { gainDb, muted, fadeInMs, fadeOutMs } = old;
+          const { muted, fadeInMs, fadeOutMs } = old;
+          const gainDb =
+            track.role === "music" || track.role === "sfx"
+              ? await sameLevel(session, old, asset, { inMs, durationMs: clip.durationMs! }, signal)
+              : old.gainDb;
           Object.assign(clip, { gainDb, muted, fadeInMs, fadeOutMs });
         }
         if (old.type !== "caption" && isVisual(old)) {

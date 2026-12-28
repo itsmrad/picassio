@@ -18,11 +18,13 @@ import {
   webhooks,
 } from "../db/schema.ts";
 import { AppError } from "../errors.ts";
+import { ofKind } from "../jobs/queue.ts";
 import { keptSince } from "../keep.ts";
 import { eraseExport } from "../media/export.ts";
 import type { Services } from "../services.ts";
 import { removeWork } from "../work.ts";
 import { type Asker, lockAsker } from "./asker.ts";
+import { goneAt, isThere } from "./project.ts";
 
 /** For people without a password: how long after signing in they can delete their account. */
 const FRESH_MS = 10 * 60_000;
@@ -66,9 +68,11 @@ export class Accounts {
       where g.asset_id = ${assets.id} and p.owner_id <> ${ownerId})`;
     const goes = and(inTheirs, not(lent));
     const made = eq(assets.source, "export");
-    const kept = or(isNull(projects.deletedAt), gt(projects.deletedAt, keptSince()));
+    const kept = or(isThere(projects.id), gt(goneAt(projects.id), keptSince()));
+    const kind = and(eq(projects.ownerId, ownerId), kept);
     const [
       projectCount,
+      episodes,
       files,
       exported,
       styleCount,
@@ -80,7 +84,8 @@ export class Accounts {
       others,
       hasPassword,
     ] = await Promise.all([
-      db.$count(projects, and(eq(projects.ownerId, ownerId), kept)),
+      db.$count(projects, and(kind, isNull(projects.seriesId))),
+      db.$count(projects, and(kind, isNotNull(projects.seriesId))),
       db.$count(assets, and(media, goes, ne(assets.source, "export"))),
       db.$count(assets, and(media, goes, made)),
       db.$count(styles, eq(styles.ownerId, ownerId)),
@@ -93,7 +98,7 @@ export class Accounts {
       this.hasPassword(ownerId),
     ]);
     return {
-      ...{ projects: projectCount, files, exports: exported, styles: styleCount },
+      ...{ projects: projectCount, episodes, files, exports: exported, styles: styleCount },
       ...{ links, apiKeys: keys, webhooks: hooks, providerKeys: services },
       /** Files that stay in projects of other people, and people who are in theirs. */
       ...{ staying, others },
@@ -207,7 +212,7 @@ export class Accounts {
         select distinct on (g.asset_id) g.asset_id, g.project_id, p.owner_id
         from project_assets g join projects p on p.id = g.project_id
         where p.owner_id <> ${userId}
-        order by g.asset_id, p.deleted_at desc nulls first, p.created_at
+        order by g.asset_id, ${goneAt(sql`p.id`)} desc nulls first, p.created_at
       ) place
       where a.id = place.asset_id and a.owner_id = ${userId}`);
     await this.db.execute(sql`
@@ -237,7 +242,7 @@ export class Accounts {
       .where(
         and(
           ...[inArray(jobs.projectId, theirs), ne(jobs.ownerId, userId)],
-          eq(jobs.type, "asset.ingest"),
+          ofKind("asset.ingest"),
           // One that is running first ends, because its folder would go too.
           or(ne(jobs.status, "running"), lte(jobs.leaseUntil, sql`now()`)),
         ),

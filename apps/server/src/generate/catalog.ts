@@ -133,9 +133,12 @@ const USD_PER_SECOND = 0.0012;
 /** It waits this long for another clip before it stops. */
 const STOP_SECONDS = 30;
 
+/** Machines at the same time: max_containers in deploy/modal/video.py. */
+export const MODAL_AT_ONCE = 3;
+
 /** What it costs when it ran for so many seconds. */
 export const modalCost = (seconds: number) => USD_PER_SECOND * (seconds + STOP_SECONDS);
-/** A minute to start, which only the first of several clips needs, and the work. A little more than we measured. */
+/** A minute to start, which only the first clip on each machine needs, and the work. A little more than we measured. */
 export const modalSeconds = (request: FinalRequest) => 60 + 18 * seconds(request);
 
 /** Prices checked on 2026-12-28. */
@@ -372,7 +375,7 @@ export const MEDIA_MODELS: PricedModel[] = [
     sound: true,
     price: "About $0.20 for 5 seconds, and half for each clip right after it. $30 a month is free",
     seconds: 180,
-    atOnce: 1,
+    atOnce: MODAL_AT_ONCE,
     cost: (r) => modalCost(modalSeconds(r)),
   },
   {

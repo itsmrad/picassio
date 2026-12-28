@@ -111,6 +111,8 @@ async function fill(person: Person) {
   const inBin = (await made("/api/projects", { name: "Old" })).id;
   await made(`/api/projects/${inBin}/comments`, { atMs: 0, text: "Not this one" });
   await person("DELETE", `/api/projects/${inBin}`);
+  const seriesId = (await made(`/api/projects/${projectId}/series`, { name: "Trips" })).id;
+  await made(`/api/series/${seriesId}/episodes`, { name: "Rome" });
   // The same content and the same sound for everybody.
   const assetId = await upload(person, projectId);
   await made(`/api/projects/${projectId}/invites`, { email: "a@example.com", role: "viewer" });
@@ -197,6 +199,9 @@ async function fill(person: Person) {
     .insert(schema.chatMessages)
     .values({ id: `msg_${ownerId}`, chatId, role: "user" });
   await db()
+    .insert(schema.budgets)
+    .values({ id: `bdg_${ownerId}`, ownerId, chatId, limitUsd: 5 });
+  await db()
     .insert(schema.runs)
     .values({ id: runId, ...own, input: {}, status: "review", budgetUsd: 1, maxParallel: 1 });
   await db()
@@ -257,7 +262,7 @@ test("everything of a person goes, and nothing of anybody else", async () => {
 
   const summary = (await ana("GET", "/api/account")).body;
   expect(summary).toEqual({
-    ...{ projects: 2, files: 4, exports: 1, styles: 2, links: 2 },
+    ...{ projects: 2, episodes: 1, files: 4, exports: 1, styles: 2, links: 2 },
     ...{ apiKeys: 1, webhooks: 1, providerKeys: 1, staying: 0, others: 1 },
     proof: "password",
   });

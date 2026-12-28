@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { emptyProject, type ProjectDoc } from "@picassio/core";
-import type { FilmPlan } from "@picassio/scenes";
+import { type FilmPlan, wordsIn } from "@picassio/scenes";
 import { afterAll, expect, test } from "vitest";
 import { Draft } from "../src/agent/draft.ts";
 import type { Asset } from "../src/assets/service.ts";
@@ -144,6 +144,17 @@ test("each line is whole, at its time, and in the captions", () => {
   expect(wordsWrong({ ...laid(), library: heard("welcome to my channel") })[0]).toContain(
     'says something else: "welcome to my channel"',
   );
+});
+
+test("a sentence without spaces that was heard as one word is the same sentence", () => {
+  const text = "昨日、私は帽子を買いました。";
+  const film = laid({ caption: text });
+  const lines = [{ who: "ivy", text, voice: "v1", from: 0.5, seconds: 1 }];
+  const words = wordsIn(text).map((word) => ({ text: word.text, from: 0.5, to: 1 }));
+  const plan = { ...film.plan, sound: { lines: [{ ...lines[0]!, words }], noises: [] } };
+  const heard = { words: [{ text: "昨日私は帽子を買いました", startMs: 0, endMs: 900 }] };
+  const library = [{ id: "v1", transcript: { language: "ja", ...heard } }] as unknown as Asset[];
+  expect(wordsWrong({ ...film, plan: plan as never, library }).join()).not.toContain("says");
 });
 
 test("music that is shorter than the film goes on until its end", () => {

@@ -1,7 +1,10 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import { setTimeout as sleep } from "node:timers/promises";
 import { newId } from "@picassio/core";
-import { eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { styleExamples, styles } from "../src/db/schema.ts";
+import { jobs, styleExamples, styles } from "../src/db/schema.ts";
+import { AppError } from "../src/errors.ts";
 import type { GenerateRequest } from "../src/generate/request.ts";
 import { cameraMove } from "../src/studio/camera.ts";
 import { cutLine, voicedOf } from "../src/studio/film.ts";
@@ -83,6 +86,8 @@ const story = (recipe: Recipe) => ({
 
 type Order = GenerateRequest & { made: string };
 const orders: Order[] = [];
+/** What the code that is running now makes. */
+const making = new AsyncLocalStorage<Order["kind"]>();
 const given = (order: Order) => order.references?.map((r) => r.assetId);
 const ordered = (kind: string) => orders.filter((o) => o.kind === kind);
 
@@ -91,7 +96,7 @@ beforeEach(() => {
   const makeNow = generate.makeNow.bind(generate);
   vi.spyOn(generate, "makeNow").mockImplementation(async (context, input, id, checked) => {
     orders.push({ ...input, made: id! });
-    return makeNow(context, input, id, checked);
+    return making.run(input.kind, () => makeNow(context, input, id, checked));
   });
   provider.picture = make;
 });
@@ -119,7 +124,7 @@ test("every shot is made from the same pictures, which the person sees first", a
   const { runId, projectId } = await like(BLOCKY_JOKE);
   const seen = await reach(runId, "paused");
   expect(seen.pausedBy).toBe("first_part");
-  expect(seen.message).toContain("the rest costs");
+  expect(seen.message).toContain("the rest usually costs");
   expect(provider.voices).toHaveLength(0);
   expect(ordered("video")).toHaveLength(0);
   // Two characters, one place, and four shots.
@@ -214,8 +219,9 @@ test("one shot is made again, and the others stay", async () => {
   await ana("POST", `/api/runs/${runId}/scenes`, { scenes: [{ id: "s01", says }] });
   await reach(runId, "succeeded");
   expect(orders.map((o) => o.kind)).toEqual(["voice", "voice"]);
-  expect(provider.voices).toEqual(["You first.", "No, you."]);
-  const spoken = clipsOf(await project(projectId), "voice").filter((c) => c.id.includes("s01"));
+  // Both are made at once, so either can be first.
+  expect(provider.voices.toSorted()).toEqual(["No, you.", "You first."]);
+  const spoken = clipsOf(await project(projectId), "voice").filter((c) => c.id.includes("_s01_"));
   expect(spoken).toHaveLength(2);
 }, 60_000);
 
@@ -285,6 +291,96 @@ test("a run that is stopped halfway goes on without ordering anything twice", as
   expect(run.spentUsd).toBeGreaterThan(0);
 }, 40_000);
 
+test("a picture that was arriving when the person stopped cannot spoil the one they continue with", async () => {
+  const png = await file("png");
+  let continued = false;
+  let begin = () => {};
+  const begun = new Promise<void>((done) => {
+    begin = done;
+  });
+  let arriving = 0;
+  const parts = (...body: (Buffer | (() => Promise<unknown>))[]) =>
+    new Response(
+      new ReadableStream({
+        async start(controller) {
+          for (const part of body)
+            if (typeof part === "function") await part();
+            else controller.enqueue(new Uint8Array(part));
+          controller.close();
+        },
+      }),
+      { headers: { "content-type": "image/png" } },
+    );
+  provider.picture = async (url) => {
+    // The first three are the people and the place.
+    if (!url.startsWith("https://v3.fal.media/a.png") || sent.length <= 3) return make(url);
+    if (!continued) {
+      arriving++;
+      await begun;
+      return parts(png.subarray(0, 8), () => sleep(1500));
+    }
+    // The old one begins to write when half of the new one is there.
+    const meanwhile = async () => {
+      await sleep(100);
+      begin();
+      await sleep(300);
+    };
+    return parts(png.subarray(0, 40), meanwhile, png.subarray(40));
+  };
+  const { runId } = await like(BLOCKY_JOKE, { first: "all" });
+  await vi.waitUntil(() => arriving === 4, { timeout: 15_000 });
+  await ana("POST", `/api/runs/${runId}/cancel`);
+  continued = true;
+  await goOn(runId);
+  const { tasks } = await reach(runId, "succeeded");
+  for (const { key } of tasks as { key: string }[]) {
+    const { body } = await ana("GET", `/api/runs/${runId}/tasks/${key}`);
+    expect(body.output?.failed, key).toBeUndefined();
+  }
+  expect(sent.filter((kind) => kind === "png")).toHaveLength(7);
+  expect(sent.filter((kind) => kind === "mp4")).toHaveLength(4);
+}, 40_000);
+
+test("a try that was about to hand in its picture lets the one that took over do it", async () => {
+  const { assets, database } = world.services;
+  const waiting = Promise.withResolvers<void>();
+  const takenOver = Promise.withResolvers<string>();
+  let held = false;
+  const { db } = database;
+  const transaction = db.transaction.bind(db);
+  vi.spyOn(db, "transaction").mockImplementation(async (work, config) => {
+    // The first shot whose picture is complete stands still right before it is handed in. Not a voice:
+    // it cannot be asked for again, so nobody takes it over.
+    const { stack = "" } = new Error();
+    const handsIn = stack.includes("Generate.make ") && !stack.includes("spending");
+    if (!held && handsIn && making.getStore() === "image" && ordered("image").length > 3) {
+      held = true;
+      waiting.resolve();
+      await takenOver.promise;
+    }
+    return transaction(work, config);
+  });
+  const update = assets.update.bind(assets);
+  vi.spyOn(assets, "update").mockImplementation(async (id, change, tx) => {
+    const asset = await update(id, change, tx);
+    if (held && change.error === null && !change.status) takenOver.resolve(id);
+    return asset;
+  });
+  const { runId } = await like(BLOCKY_JOKE, { first: "all" });
+  await waiting.promise;
+  await ana("POST", `/api/runs/${runId}/cancel`);
+  await goOn(runId);
+  await reach(runId, "succeeded");
+  // Two would read, and then remove, the same file.
+  const handedIn = and(
+    eq(jobs.type, "asset.ingest"),
+    sql`${jobs.payload}->>'assetId' = ${await takenOver.promise}`,
+  );
+  expect(await db.$count(jobs, handedIn)).toBe(1);
+  expect(sent.filter((kind) => kind === "png")).toHaveLength(7);
+  expect(sent.filter((kind) => kind === "mp4")).toHaveLength(4);
+}, 40_000);
+
 test("a picture is made again while the person looks, and a new script is taken over", async () => {
   const { runId } = await like(BLOCKY_JOKE);
   const { plan } = await reach(runId, "paused");
@@ -300,6 +396,114 @@ test("a picture is made again while the person looks, and a new script is taken 
   expect(orders).toHaveLength(1);
   expect(orders[0]!.prompt).toContain("A pigeon lands on the fountain");
 }, 40_000);
+
+test("a picture that cannot be made again stays, with its clip, and a note counts once", async () => {
+  const { runId } = await like(BLOCKY_JOKE, { first: "shot" });
+  const { tasks } = await reach(runId, "paused");
+  const key = tasks.find((t: { kind: string }) => t.kind === "frame").key as string;
+  const clip = key.replace("frame", "clip");
+  const files = () => Promise.all([key, clip].map((k) => assetOf(runId, k)));
+  const [picture, moving] = await files();
+  const redo = async (note?: string) => {
+    orders.length = 0;
+    await ana("POST", `/api/runs/${runId}/redo`, { tasks: [key], ...(note && { note }) });
+    return reach(runId, "paused");
+  };
+  vi.spyOn(world.services.generate, "makeNow").mockRejectedValueOnce(
+    new AppError(422, "refused", "The service refused this picture."),
+  );
+  const { message, pausedBy } = await redo("Give him a green hat");
+  expect(pausedBy).toBe("first_part");
+  expect(message).toContain("The service refused this picture.");
+  expect(await files()).toEqual([picture, moving]);
+  // Nothing else was ordered: the clip is made from the picture that stayed.
+  expect(orders).toHaveLength(0);
+
+  const changed = await redo("Give him a red hat");
+  expect(changed.message).not.toContain("refused");
+  expect(orders.map((o) => o.kind)).toEqual(["image", "video"]);
+  expect(orders[0]!.references![0]).toEqual({ assetId: picture, role: "base" });
+  expect(orders[0]!.prompt).toContain("Change this: Give him a red hat");
+  const [newer] = await files();
+  expect(newer).not.toBe(picture);
+  await redo();
+  expect(orders[0]!.prompt).not.toContain("red hat");
+  // Its clip alone, asked for by name, is made again although nothing changed.
+  orders.length = 0;
+  await ana("POST", `/api/runs/${runId}/redo`, { tasks: [clip] });
+  await reach(runId, "paused");
+  expect(orders.map((o) => o.kind)).toEqual(["video"]);
+}, 60_000);
+
+test("a new picture whose clip is refused is in the video, not the clip of the old one", async () => {
+  const { runId, projectId } = await like(BLOCKY_JOKE, { first: "shot" });
+  const { tasks } = await reach(runId, "paused");
+  const key = tasks.find((t: { kind: string }) => t.kind === "frame").key as string;
+  const old = await assetOf(runId, key);
+  const spy = vi.mocked(world.services.generate.makeNow);
+  const real = spy.getMockImplementation()!;
+  spy.mockImplementation(async (...args) => {
+    if (args[1].kind === "video") throw new AppError(422, "refused", "No clip of this.");
+    return real(...args);
+  });
+  await ana("POST", `/api/runs/${runId}/redo`, { tasks: [key], note: "Give him a red hat" });
+  expect((await reach(runId, "paused")).message).toContain("No clip of this.");
+  spy.mockImplementation(real);
+  const picture = await assetOf(runId, key);
+  expect(picture).not.toBe(old);
+  await goOn(runId);
+  await reach(runId, "succeeded");
+  const id = `${runId}_${key.split(":")[1]}_picture`;
+  const shot = clipsOf(await project(projectId), "main").find((c) => c.id === id);
+  expect(shot).toMatchObject({ type: "image", assetId: picture });
+}, 60_000);
+
+test("after a picture was made again, the price of the rest still pays for all of it", async () => {
+  const { runId } = await like(BLOCKY_JOKE);
+  await reach(runId, "paused");
+  await ana("POST", `/api/runs/${runId}/redo`, { tasks: ["frame:s01"], note: "A red hat" });
+  const { spentUsd } = await reach(runId, "paused");
+  const { restUsd } = (await ana("GET", `/api/runs/${runId}/tasks/look`)).body.output;
+  const budgetUsd = spentUsd + restUsd;
+  await ana("POST", `/api/runs/${runId}/resume`, { budgetUsd });
+  const done = await reach(runId, "succeeded");
+  expect(done.spentUsd).toBeGreaterThan(spentUsd);
+  expect(done.spentUsd).toBeLessThanOrEqual(budgetUsd);
+  expect(ordered("video")).toHaveLength(4);
+}, 40_000);
+
+/** The same joke, with shots of other lengths. */
+function withLengths(...seconds: number[]): Recipe {
+  const recipe = structuredClone(BLOCKY_JOKE);
+  let at = 0;
+  for (const [i, shot] of recipe.shots.entries()) {
+    shot.startMs = at;
+    at += seconds[i]! * 1000;
+    shot.endMs = at;
+  }
+  return { ...recipe, durationMs: at };
+}
+test.each([
+  ["shorter than others, with everybody in it", [4, 7, 5, 4], false],
+  ["shorter than others, with one person in it", [4, 7, 5, 4], true],
+  ["as long as any", [4.2, 3.5, 4.2, 2.1], false],
+])(
+  "after a first shot that is %s, the price of the rest pays for all of it",
+  async (_, seconds, alone) => {
+    const recipe = withLengths(...seconds);
+    if (alone) {
+      recipe.shots[0]!.cast = ["boaster"];
+      recipe.shots[0]!.says = [{ who: "boaster", words: "I can jump over any house." }];
+    }
+    const { runId } = await like(recipe, { first: "shot" });
+    const { spentUsd } = await reach(runId, "paused");
+    const { restUsd } = (await ana("GET", `/api/runs/${runId}/tasks/look`)).body.output;
+    await ana("POST", `/api/runs/${runId}/resume`, { budgetUsd: spentUsd + restUsd });
+    await reach(runId, "succeeded");
+    expect(ordered("video")).toHaveLength(4);
+  },
+  40_000,
+);
 
 test("after the look, a new picture of a stopped video leaves the other shots alone", async () => {
   const { runId } = await like(BLOCKY_JOKE);
@@ -370,11 +574,44 @@ test("a video that was read is made anew, once its first part was seen", async (
   expect(price.body.shot).toBeLessThanOrEqual(price.body.all[1]);
   expect(price.body.parts.clips).toBe(0);
   expect(orders).toHaveLength(0);
-  const { status, body } = await ana("POST", at, asked);
+  const projects = async () => (await ana("GET", "/api/projects")).body.length;
+  const before = await projects();
+  const once = { "idempotency-key": "one-video" };
+  const { status, body } = await ana("POST", at, asked, once);
   expect(status, JSON.stringify(body)).toBe(201);
+  // The answer got lost and it is asked again: the same video, and no empty project.
+  expect((await ana("POST", at, asked, once)).body).toEqual(body);
+  expect(await projects()).toBe(before + 1);
+  // That project is gone, so asking again needs a new key. It must not say for ever that it is gone.
+  const lost = { "idempotency-key": "lost-video" };
+  const { projectId } = (await ana("POST", at, asked, lost)).body;
+  expect((await ana("DELETE", `/api/projects/${projectId}`)).status).toBe(200);
+  const gone = await ana("POST", at, asked, lost);
+  expect([gone.status, gone.body.error.code]).toEqual([409, "key_used"]);
+  expect(await projects()).toBe(before + 1);
+  // Twice at once: whoever comes second gets the first one's video, and leaves no project.
+  const { projects: service } = world.services;
+  const create = service.create.bind(service);
+  vi.spyOn(service, "create").mockImplementation(async (...args) => {
+    await new Promise((done) => setTimeout(done, 300));
+    return create(...args);
+  });
+  const twin = { "idempotency-key": "twins" };
+  const [one, two] = await Promise.all([1, 2].map(() => ana("POST", at, asked, twin)));
+  expect([one!.status, two!.status]).toEqual([201, 201]);
+  expect(two!.body).toEqual(one!.body);
+  expect(await projects()).toBe(before + 2);
+  // The person reads the script before anything is made, unless they do not want to.
+  const read = await reach(body.runId, "review");
+  expect(read.message).toContain("You see one finished shot first");
+  expect(orders).toHaveLength(0);
+  const { version } = read.plan as Plan;
+  expect((await ana("POST", `/api/runs/${body.runId}/resume`, { version })).status).toBe(200);
   const run = await reach(body.runId, "paused");
   expect(run.pausedBy).toBe("first_part");
-  expect(run.message).toContain("the rest costs");
+  expect(run.message).toContain("the rest usually costs");
+  const sure = await ana("POST", at, { ...asked, justMakeIt: true });
+  expect((await reach(sure.body.runId, "paused")).pausedBy).toBe("first_part");
   await goOn(body.runId);
   await reach(body.runId, "succeeded");
   expect(clipsOf(await project(body.projectId), "main")[0]!.id).toBe(`${body.runId}_s01_picture`);

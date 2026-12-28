@@ -10,7 +10,7 @@ import { toldIn, usualPace, wayText } from "@picassio/scenes/ways";
 import { z } from "zod";
 import type { Asset } from "../../assets/service.ts";
 import { AppError } from "../../errors.ts";
-import { priceOfCheck } from "../../generate/people.ts";
+import { whatIsReady } from "../../generate/ready.ts";
 import { GenerateRequest } from "../../generate/request.ts";
 import { openCamera, requireCamera } from "../../scenes/browser.ts";
 import { type Change, type Checked, changed, check } from "../../scenes/change.ts";
@@ -20,6 +20,7 @@ import { arrange } from "../../scenes/place.ts";
 import {
   Answer,
   answered,
+  FILM_REPAIRED,
   heardIn,
   heardText,
   looked,
@@ -37,12 +38,13 @@ import type { Scene } from "../../scenes/store.ts";
 import { type Heard, listenTo } from "../../scenes/voices.ts";
 import { newWork } from "../../work.ts";
 import { Draft } from "../draft.ts";
-import { type EditSession, MEDIA_LIMIT_USD, mediaRun } from "../session.ts";
+import type { EditSession } from "../session.ts";
 import { sec } from "../time.ts";
 import { contained, cutTo, quoted } from "../view.ts";
-import { findVoice } from "./making.ts";
+import { findVoice, refuseWithoutKey, voicesOf as voicesToChoose } from "./making.ts";
+import { checkLimit, refuseWhileClosed } from "./plan.ts";
 import { defineTool, refuseInReview } from "./tool.ts";
-import { ASK_EVERY_MS, dollars, forPrice, patienceMs } from "./waiting.ts";
+import { ASK_EVERY_MS, forPrice, patienceMs } from "./waiting.ts";
 
 const NEVER = new AbortController().signal;
 /** In characters. */
@@ -225,14 +227,18 @@ export const sceneVoices = defineTool({
   does: "generate",
   async run(session, input) {
     const { generate, scenes } = session.services;
-    const { ownerId, projectId, groupId } = session.options;
+    const { ownerId, projectId } = session.options;
     const { film, name } = await sceneCalled(session, input.scene);
     const ask = (prompt: string, title: string) =>
       GenerateRequest.parse({ kind: "voice", prompt, name: title, model: input.model, projectId });
+    const ready = (await whatIsReady(session.services, ownerId)).voice;
     if (!Object.keys(input.voices).length) {
-      const found = await findVoice(session, ask("Hello", "voice"), "list");
-      return { text: "list" in found ? found.list : "" };
+      const { text } = voicesToChoose(ready, input.model);
+      return { text: [ready.problem, text].filter(Boolean).join("\n") };
     }
+    refuseWhileClosed(session);
+    if (ready.problem) throw new AppError(422, "no_key", ready.problem);
+    refuseWithoutKey(ready, input.model);
     const wanted = linesOf(film).filter(
       (line) => (input.again || !line.voice) && Object.hasOwn(input.voices, speakerOf(line)),
     );
@@ -245,29 +251,39 @@ export const sceneVoices = defineTool({
     // Read whole, because one line alone does not tell whose words it quotes.
     const script = wanted.map((line) => `${speakerOf(line)}: ${spokenText(line.text)}`);
     const whole = { kind: "voice" as const, prompt: script.join("\n\n"), params: {} };
-    let usd = (await priceOfCheck(session.services.ai, whole, ownerId)).mostUsd;
-    const requests = [];
-    for (const line of wanted) {
+    const check = (await generate.priceOfCheck(whole, ownerId)).mostUsd;
+    const priced = async (line: (typeof wanted)[number]) => {
       const text = spokenText(line.text);
       const request = ask(text, `${speakerOf(line)}: ${text.slice(0, 60)}`);
       const pace = film.pace ?? (film.way && usualPace(film.way));
       if (pace) request.params = { speed: speedOf(pace) };
-      const found = await findVoice(session, request, input.voices[speakerOf(line)]!);
-      if ("list" in found) return { text: found.list };
-      Object.assign(request, found);
-      usd += (await generate.price(request, ownerId)).usd;
-      requests.push({ line, request });
-    }
-    if (usd > MEDIA_LIMIT_USD) {
-      const text = `These ${wanted.length} lines would cost about ${dollars(usd)}. For one message you may spend ${dollars(MEDIA_LIMIT_USD)}. Make the story shorter.`;
-      throw new AppError(402, "too_expensive", text);
-    }
-    const run = { runId: mediaRun(groupId), runLimitUsd: MEDIA_LIMIT_USD };
-    const context = { ownerId, projectId, purpose: "voice", ...run };
-    await generate.checkScript(context, requests[0]!.request, whole.prompt);
+      Object.assign(request, findVoice(ready, input.model, input.voices[speakerOf(line)]!));
+      return { line, request, price: await generate.price(request, ownerId) };
+    };
+    const requests: Awaited<ReturnType<typeof priced>>[] = [];
+    for (const line of wanted) requests.push(await priced(line));
+    /** Refuses when these cost more than is left, with a button to go on. */
+    const limited = (some: typeof requests, more = 0) => {
+      const sum = (of: "usd" | "mostUsd") => some.reduce((all, { price }) => all + price[of], more);
+      const what = `${some.length === 1 ? "1 voice" : `${some.length} voices`} for ${quoted(film.title)}`;
+      const model = some[0]!.price.model;
+      const next = { kind: "voice" as const, count: some.length, what, usd: sum("usd"), model };
+      return checkLimit(session, next, sum("mostUsd"));
+    };
+    await limited(requests, check);
+    const usd = requests.reduce((all, one) => all + one.price.usd, 0);
+    // A free voice is free, although reading its words can cost a part of a cent.
+    const price = forPrice(usd && usd + check);
+    const spend = { ownerId, projectId, purpose: "voice", ...session.mediaSpend };
+    await generate.checkScript(spend, requests[0]!.request, whole.prompt);
     try {
-      for (const { line, request } of requests) {
-        const asset = await generate.start(context, request, undefined, true);
+      for (const [i, { line, request }] of requests.entries()) {
+        const asset = await generate.start(spend, request, undefined, true).catch(async (error) => {
+          // Another order at the same moment took what was left.
+          if (error instanceof AppError && error.code === "run_limit")
+            await limited(requests.slice(i));
+          throw error;
+        });
         session.library.unshift(asset);
         line.voice = asset.id;
       }
@@ -276,8 +292,8 @@ export const sceneVoices = defineTool({
       await scenes.save(ownerId, projectId, name, film);
     }
     return {
-      text: `Making ${wanted.length} voices ${forPrice(usd)}. film_scene waits for them and fits the shots to them.`,
-      said: `Making ${wanted.length} voices ${forPrice(usd)}`,
+      text: `Making ${wanted.length} voices ${price}. film_scene waits for them and fits the shots to them.`,
+      said: `Making ${wanted.length} voices ${price}`,
     };
   },
 });
@@ -432,9 +448,11 @@ export const filmScene = defineTool({
     const beds = [music, rooms].filter((bed) => !!bed);
     Object.assign(heard.loudness, (await listen(session, beds, signal)).loudness);
     const isSame = !!before && isFilmed(before, plan);
+    // One repair of a finished film, and then the user decides.
+    const isLast = !!seen[FILM_REPAIRED]?.bad || !!(before && sceneOf(before)?.broken?.length);
     const asset = isSame
       ? before
-      : await startFilming(services, place, { name, film, voices: heard.voices, before });
+      : await startFilming(services, place, { name, film, voices: heard.voices, before, isLast });
     await session.reload();
     const draft = new Draft(session.doc);
     const placed = arrange(draft, {
@@ -459,6 +477,8 @@ export const filmScene = defineTool({
       return undefined;
     });
     await scenes.filmed(projectId, name, asset.id, placed);
+    const faults = { [FILM_REPAIRED]: { look: "", bad: wrong?.length ?? 0 } };
+    await scenes.keepSeen(ownerId, projectId, name, faults);
     const file = session.assets.of(asset.id);
     const silent = why
       ? ` ${toldWhy(why)}`
@@ -475,7 +495,7 @@ export const filmScene = defineTool({
     const sound = !wrong
       ? " It is on the timeline, but could not be listened to. Check it with look when it is ready."
       : wrong.length
-        ? ` The server listened to it, and this is wrong:\n${lines(wrong)}\nRepair it and film again, once. If it stays, tell the user.\n`
+        ? ` The server listened to it, and this is wrong:\n${lines(wrong)}\n${whatNow("it", isLast)}\n`
         : " The server listened to it: there is sound from start to end, and each line is whole.";
     return {
       text: `${text}${silent}${sound}${honest}${pace} ${change}`,
@@ -483,6 +503,11 @@ export const filmScene = defineTool({
     };
   },
 });
+
+const whatNow = (what: string, isLast = false) =>
+  isLast
+    ? "It was repaired once already. Do not film again: tell the user what is wrong"
+    : `Repair ${what} and film again, once`;
 
 /** Listens to a film on the timeline. Music that is too short is played again until the end. */
 async function heardWrong(
@@ -515,7 +540,7 @@ export async function filmingState({ services, options }: EditSession, asset: As
   const seen = !scene.broken
     ? ""
     : scene.broken.length
-      ? `. A viewer would see this:\n${lines(scene.broken)}\nRepair these shots with scene and film again, once`
+      ? `. A viewer would see this:\n${lines(scene.broken)}\n${whatNow("these shots with scene", scene.isLast)}`
       : ". The server watched every frame: nothing is black, frozen, or cut in the wrong place";
   if (!job) {
     if (asset.status !== "ready" || asset.error) return;

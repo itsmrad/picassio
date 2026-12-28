@@ -1,12 +1,24 @@
+import { createHash } from "node:crypto";
 import { newId } from "@picassio/core";
-import { and, asc, desc, eq, gt, inArray, lt, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNotNull, lt, type SQL, sql } from "drizzle-orm";
 import type { Right } from "../access/project.ts";
-import type { Database, Tx } from "../db/client.ts";
-import { type ChatContext, type ChatProposal, chatMessages, chats, jobs } from "../db/schema.ts";
+import type { Database, Db, Tx } from "../db/client.ts";
+import {
+  budgets,
+  type ChatContext,
+  type ChatOffer,
+  type ChatPart,
+  type ChatProposal,
+  chatMessages,
+  chats,
+  jobs,
+} from "../db/schema.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { Services } from "../services.ts";
 import { storable } from "../text.ts";
 import { findProgram } from "./programs.ts";
+import { stopMaking } from "./stopping.ts";
+import { beingWritten, isBeingMade } from "./tools/waiting.ts";
 
 export type Chat = typeof chats.$inferSelect;
 export type ChatMessage = typeof chatMessages.$inferSelect;
@@ -18,7 +30,24 @@ const MAX_AT_ONCE = 3;
 /** Tries whose files an answer is told about. */
 const MAX_TRIES_KNOWN = 20;
 const notOpen = () => new AppError(409, "not_open", "There is nothing waiting for review here.");
+const offerGone = () =>
+  new AppError(409, "not_open", "This price is out of date. Look at the newest message.");
+/** Money that was agreed to and not used is not kept open for longer. */
+const BUDGET_LASTS = sql`now() - interval '1 day'`;
+/** Nothing was said in its chat after it. */
+const isNewest = sql`not exists (select 1 from chat_messages newer
+  where newer.chat_id = ${chatMessages.chatId} and newer.seq > ${chatMessages.seq})`;
+/** The wait was over before the chat could go on. */
+class Ended extends Error {}
 const stillWriting = () => new AppError(409, "busy", "This answer is still being written.");
+
+/** These begin the ids that only this server gives. A key could otherwise take the place of a press. */
+export const YES = "yes_";
+const READY = "ready_";
+/** Some services count their calls from zero in each answer, so a part has a name only in its message. */
+const yesTo = (messageId: string, partId: string) =>
+  YES + createHash("sha256").update(`${messageId} ${partId}`).digest("hex").slice(0, 40);
+export const isFree = (id: string) => ![YES, READY].some((ours) => id.startsWith(ours));
 
 export interface SendInput {
   text: string;
@@ -200,7 +229,140 @@ export class Chats {
     return { question, answer: answer!, isNew: false };
   }
 
-  async send(chatId: string, ownerId: string, input: SendInput) {
+  /** The newest price that the person was shown in this chat. */
+  private async newestOffer(
+    chatId: string,
+    { db = this.db, plans = false }: { db?: Database["db"] | Tx; plans?: boolean } = {},
+  ) {
+    const wanted = plans ? '$[*].offer ? (@.kind == "plan")' : "$[*].offer";
+    const [message] = await db
+      .select()
+      .from(chatMessages)
+      .where(
+        and(
+          eq(chatMessages.chatId, chatId),
+          sql`jsonb_path_exists(${chatMessages.parts}, ${wanted}::jsonpath)`,
+        ),
+      )
+      .orderBy(desc(chatMessages.seq))
+      .limit(1);
+    const part = message?.parts.findLast(
+      (p) => p.type === "tool" && p.offer && (!plans || p.offer.kind === "plan"),
+    );
+    return part?.type === "tool"
+      ? { message: message!, partId: part.id, offer: part.offer! }
+      : null;
+  }
+
+  /** The newest plan of this chat, and what the person agreed to pay for it. */
+  async work(chatId: string, ownerId: string) {
+    const [newest, [budget]] = await Promise.all([
+      this.newestOffer(chatId, { plans: true }),
+      this.db
+        .select()
+        .from(budgets)
+        .where(
+          and(
+            eq(budgets.chatId, chatId),
+            eq(budgets.ownerId, ownerId),
+            gt(budgets.createdAt, BUDGET_LASTS),
+          ),
+        )
+        .orderBy(desc(budgets.createdAt))
+        .limit(1),
+    ]);
+    return { plan: newest?.offer, budget };
+  }
+
+  /**
+   * The person pressed the button under a price. The limit is saved together with the message that
+   * asks to go on, so one is never there without the other, and pressing twice asks once.
+   */
+  async agree(
+    chatId: string,
+    messageId: string,
+    ownerId: string,
+    { partId, upToUsd, model }: { partId: string; upToUsd: number; model?: string },
+  ) {
+    const chat = await this.get(chatId, ownerId, "edit");
+    const message = await this.message(chatId, messageId, ownerId);
+    const part = message.parts.find((p) => p.type === "tool" && p.id === partId);
+    // They agree to the number that they saw.
+    if (part?.type !== "tool" || part.offer?.upToUsd !== upToUsd) throw offerGone();
+    const price = upToUsd ? `, up to $${upToUsd.toFixed(2)}` : "";
+    const text = part.offer.kind === "plan" ? `Yes, make it${price}.` : `Continue${price} more.`;
+    return this.send(
+      chatId,
+      ownerId,
+      {
+        text,
+        model: model ?? message.model!,
+        mode: "apply",
+        id: yesTo(messageId, partId),
+      },
+      async (tx) => {
+        const { budgetId, items } = await this.closeOffer(tx, chat, messageId, partId, "agreed");
+        if (budgetId) {
+          const [raised] = await tx
+            .update(budgets)
+            // From now on, so that it lasts for the rest of the work.
+            .set({ limitUsd: sql`${budgets.limitUsd} + ${upToUsd}`, createdAt: new Date() })
+            .where(and(eq(budgets.id, budgetId), eq(budgets.ownerId, ownerId)))
+            .returning();
+          if (raised) return;
+        }
+        const id = newId("bdg");
+        await tx.insert(budgets).values({ id, ownerId, chatId, limitUsd: upToUsd, items });
+      },
+    );
+  }
+
+  async decline(chatId: string, messageId: string, ownerId: string, partId: string) {
+    const chat = await this.get(chatId, ownerId, "edit");
+    await this.db.transaction(async (tx) => {
+      await this.closeOffer(tx, chat, messageId, partId, "declined");
+      // That work is over, so each message has its usual limit again. An earlier plan must not pay for
+      // what comes after a no.
+      const mine = and(eq(budgets.chatId, chatId), eq(budgets.ownerId, ownerId));
+      await tx.delete(budgets).where(mine);
+    });
+    return this.message(chatId, messageId, ownerId);
+  }
+
+  /** Only the newest price can be answered, and once. */
+  private async closeOffer(
+    tx: Tx,
+    chat: Chat,
+    messageId: string,
+    partId: string,
+    status: ChatOffer["status"],
+  ): Promise<ChatOffer> {
+    await tx.select({ id: chats.id }).from(chats).where(eq(chats.id, chat.id)).for("update");
+    const newest = await this.newestOffer(chat.id, { db: tx });
+    const isIt = newest?.message.id === messageId && newest.partId === partId;
+    if (!isIt || newest.offer.status !== "open") throw offerGone();
+    const { message, offer } = newest;
+    // An answer that is being written saves its parts again, and would open it again.
+    if (BUSY.some((s) => s === message.status)) throw stillWriting();
+    const parts = message.parts.map((p) =>
+      p.type === "tool" && p.id === partId ? { ...p, offer: { ...offer, status } } : p,
+    );
+    const [saved] = await tx
+      .update(chatMessages)
+      .set({ parts })
+      .where(eq(chatMessages.id, messageId))
+      .returning();
+    await this.announce(chat, saved!, tx);
+    return offer;
+  }
+
+  /** `together` is saved with the message, or not at all. It is left out when it was sent before. */
+  async send(
+    chatId: string,
+    ownerId: string,
+    input: SendInput,
+    together?: (tx: Tx) => Promise<void>,
+  ) {
     const chat = await this.get(chatId, ownerId, "edit");
     await this.closeAbandoned(ownerId);
     await this.checkModel(ownerId, input.model);
@@ -209,6 +371,7 @@ export class Chats {
       await this.waitForOthers(tx, ownerId);
       const sent = await this.alreadySent(tx, chatId, ownerId, input);
       if (sent) return sent;
+      await together?.(tx);
       const [current] = await tx
         .select({ id: chatMessages.id })
         .from(chatMessages)
@@ -296,6 +459,7 @@ export class Chats {
           error: null,
           errorCode: null,
           proposal: null,
+          waitsFor: null,
           costUsd: null,
           groupId: newId("run"),
           ...(model && { model }),
@@ -355,9 +519,126 @@ export class Chats {
       // It may have finished since it was read.
       .where(and(eq(chatMessages.id, messageId), inArray(chatMessages.status, [...BUSY])))
       .returning();
-    if (!stopped) return this.message(chatId, messageId, ownerId);
+    if (!stopped) {
+      const [ended] = await this.endWait(eq(chatMessages.id, messageId));
+      if (!ended) return this.message(chatId, messageId, ownerId);
+      const text = await stopMaking(this.services, chat);
+      if (text)
+        return this.save(chat, ended.id, { parts: [...ended.parts, { type: "text", text }] });
+      await this.announce(chat, ended);
+      return ended;
+    }
     await this.announce(chat, stopped);
     return stopped;
+  }
+
+  private endWait(which: SQL | undefined, tx: Db | Tx = this.db) {
+    return tx
+      .update(chatMessages)
+      .set({ waitsFor: null })
+      .where(and(which, isNotNull(chatMessages.waitsFor)))
+      .returning();
+  }
+
+  /** No chat of this person goes on by itself. What is being made for them is kept. */
+  async stopWaiting(ownerId: string) {
+    await this.endWait(inArray(chatMessages.chatId, this.chatsOf(ownerId)));
+  }
+
+  /**
+   * Goes on with the plans whose files are finished. Called after each job of a person, because any
+   * can be the last one that a chat waited for, or the one that kept its place.
+   */
+  async goOn(ownerId: string) {
+    const waiting = await this.db
+      .select({ chat: chats, message: chatMessages })
+      .from(chatMessages)
+      .innerJoin(chats, eq(chats.id, chatMessages.chatId))
+      .where(and(eq(chats.ownerId, ownerId), isNotNull(chatMessages.waitsFor), isNewest));
+    for (const { chat, message } of waiting) {
+      await this.goOnWith(chat, message).catch(async (error) => {
+        if (!(error instanceof AppError)) throw error;
+        // Asked again when one of the other answers ends.
+        if (error.code !== "too_many_answers") await this.giveUp(chat, message, error.message);
+      });
+    }
+  }
+
+  /** After a start, for files that were finished right before the server stopped. */
+  async goOnForAll() {
+    const owners = await this.db
+      .selectDistinct({ id: chats.ownerId })
+      .from(chatMessages)
+      .innerJoin(chats, eq(chats.id, chatMessages.chatId))
+      .where(isNotNull(chatMessages.waitsFor));
+    for (const { id } of owners) await this.goOn(id);
+  }
+
+  /** Only what a person agreed to goes on, while its money lasts, and with something new to use. */
+  private async goOnWith(chat: Chat, message: ChatMessage) {
+    const { assets, spending } = this.services;
+    const { ownerId } = chat;
+    const files = await assets.getMany(message.waitsFor!, ownerId, { words: false });
+    const kept = files.filter((file) => !file.deletedAt);
+    if (kept.some(isBeingMade)) return;
+    const ids = kept.map((file) => file.id);
+    if ((await beingWritten(this.services, ownerId, ids)).length) return;
+    if (!kept.some((file) => file.status === "ready")) {
+      const why = 'None of it could be made. Say "go on", and I try again.';
+      return this.giveUp(chat, message, why);
+    }
+    const { plan, budget } = await this.work(chat.id, ownerId);
+    const mayGoOn = budget && plan?.status !== "open";
+    if (!mayGoOn || (await spending.budgetTotal(budget.id)) >= budget.limitUsd) {
+      return this.giveUp(chat, message, 'It is ready. Say "go on", and I use it.');
+    }
+    const input = {
+      ...{ text: "The files are ready.", model: message.model!, mode: "apply" as const },
+      ...{ context: { finished: ids }, id: READY + message.id },
+    };
+    await this.send(chat.id, ownerId, input, async (tx) => {
+      const isIt = and(eq(chatMessages.id, message.id), isNewest);
+      const [still] = await this.endWait(isIt, tx);
+      if (!still) throw new Ended();
+      await this.announce(chat, still, tx);
+    }).catch((error) => {
+      // The person stopped it, or wrote something, at this moment.
+      if (!(error instanceof Ended)) throw error;
+    });
+  }
+
+  /** The answer ended before the plan was done, and nothing is being made that it could wait for. */
+  async goOnUnfinished(chat: Chat, message: ChatMessage, missing: string) {
+    const input = {
+      ...{ text: "It is not finished yet.", model: message.model!, mode: "apply" as const },
+      ...{ context: { missing }, id: READY + message.id },
+    };
+    await this.send(chat.id, chat.ownerId, input).catch(async (error) => {
+      if (!(error instanceof AppError)) throw error;
+      // The person wrote something at this moment.
+      if (error.code === "busy") return;
+      const { parts } = await this.message(chat.id, message.id, chat.ownerId);
+      const text = `${error.message} Say "continue", and I go on with it.`;
+      await this.save(chat, message.id, { parts: [...parts, { type: "text", text }] });
+    });
+  }
+
+  /** From now on, nothing in the newest plan is missing: the person decides what stays. */
+  async completePlan(chat: Chat) {
+    const newest = await this.newestOffer(chat.id, { plans: true });
+    if (newest?.offer.status !== "agreed" || newest.offer.complete) return;
+    const { message, partId, offer } = newest;
+    const parts = message.parts.map((p) =>
+      p.type === "tool" && p.id === partId ? { ...p, offer: { ...offer, complete: true } } : p,
+    );
+    await this.save(chat, message.id, { parts });
+  }
+
+  private async giveUp(chat: Chat, message: ChatMessage, why: string) {
+    const [ended] = await this.endWait(eq(chatMessages.id, message.id));
+    if (!ended) return;
+    const parts: ChatPart[] = [...ended.parts, { type: "text", text: why }];
+    await this.save(chat, message.id, { parts });
   }
 
   /** Makes, or drops, the edits that an answer proposed. */
@@ -438,6 +719,23 @@ export class Chats {
       },
       tx,
     );
+  }
+
+  /**
+   * One step of an answer, which can have a thousand. `textBefore` is how long the text above it is, so
+   * a page that lost some of it can tell.
+   */
+  step(chat: Chat, messageId: string, parts: ChatPart[], at: number) {
+    const before = parts[at - 1];
+    return this.services.events.publish({
+      ownerId: chat.ownerId,
+      projectId: chat.projectId,
+      type: "chat.step",
+      data: {
+        ...{ chatId: chat.id, messageId, at, part: storable(parts[at]) },
+        textBefore: before?.type === "text" ? before.text.length : null,
+      },
+    });
   }
 
   /** Text as it is typed. `at` is how much came before, so a page that joins late can tell. */

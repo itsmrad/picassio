@@ -482,7 +482,7 @@ test("a reported link is hidden until the owner of the server has looked", async
   ]);
   await decide(database.db, await last(), "removed");
   // Nothing that strangers wrote is kept once it is decided.
-  const left = await database.db.select().from(reports);
+  const left = await database.db.select().from(reports).where(eq(reports.assetId, id));
   expect(left.filter((r) => r.reason || r.decision !== "removed")).toEqual([]);
 });
 

@@ -1,7 +1,7 @@
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { type Clip, clipEnd, isSourced, type ProjectDoc, plain } from "@picassio/core";
-import { type FilmPlan, FPS } from "@picassio/scenes";
+import { type FilmPlan, FPS, wordsIn } from "@picassio/scenes";
 import type { Draft } from "../agent/draft.ts";
 import type { Asset } from "../assets/service.ts";
 import { mixSound, type SourceFile } from "../media/mix.ts";
@@ -134,7 +134,8 @@ export function wordsWrong(film: OnTimeline): string[] {
       wrong.push(`"${text}" is cut off before its end.`);
     const told = library.find((asset) => asset.id === line.voice)?.transcript?.words;
     if (!told?.length) continue;
-    const said = told.map((word) => plain(word.text));
+    // A sentence without spaces can come as one word.
+    const said = wordsIn(told.map((word) => word.text).join(" ")).map((word) => plain(word.text));
     const known = new Set(said);
     const wanted = spokenIn(line);
     if (wanted.filter((word) => known.has(word)).length < wanted.length * SAME_WORDS)

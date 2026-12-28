@@ -101,3 +101,20 @@ export function siteOf(href = "") {
   const url = URL.canParse(href, location.href) ? new URL(href, location.href) : null;
   return url?.host || href;
 }
+
+/** A link of ours, which the assistant is given to pass on. */
+export const isSettings = (href = "") => href.startsWith("/settings/");
+
+const MADE = { video: "clip", image: "picture", audio: "sound" } as Record<string, string>;
+/** While files for a plan are being made. Some of them may not be in the list yet. */
+export function beingMade(count: number, files: { kind: string; status: string }[]): string {
+  const kinds = new Set(files.map((file) => file.kind));
+  const [kind] = kinds;
+  const what = (files.length === count && kinds.size === 1 && MADE[kind!]) || "file";
+  if (count === 1) return `1 ${what} is being made. I go on by myself when it is ready.`;
+  const ready = files.filter((file) => file.status === "ready").length;
+  const now = ready
+    ? `${ready} of ${count} ${what}s are ready`
+    : `${count} ${what}s are being made`;
+  return `${now}. I go on by myself when all are ready.`;
+}

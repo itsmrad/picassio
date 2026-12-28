@@ -1,6 +1,7 @@
 import {
   copyFileSync,
   existsSync,
+  mkdirSync,
   readdirSync,
   readFileSync,
   statSync,
@@ -9,6 +10,8 @@ import {
 } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { setTimeout as sleep } from "node:timers/promises";
 import { crc32 } from "node:zlib";
 import { PEAKS_PER_SECOND, stripLayout } from "@picassio/core";
 import { eq, sql } from "drizzle-orm";
@@ -17,7 +20,8 @@ import { openDatabase } from "../src/db/client.ts";
 import { jobs as jobTable } from "../src/db/schema.ts";
 import { Ffmpeg, FfmpegError, guardInputs } from "../src/media/ffmpeg.ts";
 import { registerMediaJobs } from "../src/media/index.ts";
-import { testServer, until } from "./helpers.ts";
+import { ingest as ingestNow } from "../src/media/ingest.ts";
+import { fillPlaces, testServer, until } from "./helpers.ts";
 
 let server: Awaited<ReturnType<typeof testServer>>;
 let ana: Awaited<ReturnType<typeof server.signUp>>;
@@ -106,6 +110,31 @@ function twoPictures(jpeg: Buffer) {
   return Buffer.concat([jpeg.subarray(0, 2), list, jpeg.subarray(2), jpeg]);
 }
 
+test("a better file takes the place of a draft, also when it is tried again", async () => {
+  const draft = await ingest(await make("draft.mp4", "V", "-t", "1"), "video/mp4");
+  const better = await make("better.mp4", "V", "-t", "1", "-vf", "scale=1280:720");
+  const { assets, config } = server.services;
+  for (const time of ["first", "second"]) {
+    const path = join(config.DATA_DIR, `better-${time}.mp4`);
+    copyFileSync(better, path);
+    await ingestNow(server.services, {
+      job: {
+        payload: { assetId: draft.id, path, again: true },
+        ownerId: ana.userId,
+        projectId: null,
+      },
+      ...{ signal: new AbortController().signal, progress: () => {} },
+    });
+    const now = await assets.get(draft.id, ana.userId);
+    expect(now).toMatchObject({ status: "ready", width: 1280, height: 720, error: null });
+    const kept = Object.values(now.files).map((key) => join(config.DATA_DIR, "files", key));
+    expect(kept).toHaveLength(4);
+    for (const file of kept) expect(existsSync(file), `${time}: ${file}`).toBe(true);
+    for (const name of ["original", "proxy", "thumb", "strip"] as const)
+      expect(existsSync(draft.stored(name)), `${time}: ${name}`).toBe(false);
+  }
+});
+
 test("an ordinary video gets every preview", async () => {
   const { ffmpeg, storage } = server.services;
   const asset = await ingest(
@@ -157,7 +186,7 @@ test("the parts of a copy can be read while it is made, and hold the same pictur
   expect(files).toMatchObject({ proxy: expect.any(String) });
   expect(files.parts).toBeUndefined();
   const url = `/api/assets/${id}/parts`;
-  const names = ["init.mp4", ...Array.from({ length: 10 }, (_, i) => `parts${i}.m4s`)];
+  const names = ["init.mp4", ...Array.from({ length: 40 }, (_, i) => `parts${i}.m4s`)];
   const pieces = names.map((name) => readFileSync(join(assets.partsPath(id), name)));
   const joined = join(config.DATA_DIR, "joined.mp4");
   writeFileSync(joined, Buffer.concat(pieces));
@@ -497,35 +526,190 @@ test("cancelled, deleted, or crashed before it starts: nothing is left waiting",
   await quiet.close();
 }, 60_000);
 
-test("three long imports of one person leave a place for another person's file", async () => {
+/** Hands over a file as the end of an upload does, and says how its asset and its job are. */
+async function add(path: string, ownerId: string) {
   const { assets, config, database, jobs } = server.services;
-  const { db } = database;
+  const upload = join(config.DATA_DIR, `up-${crypto.randomUUID()}`);
+  copyFileSync(path, upload);
+  const file = { name: "file", mime: "video/mp4", sizeBytes: statSync(path).size };
+  const about = { kind: "video", status: "uploading", source: "upload" } as const;
+  const made = await assets.create({ ownerId, projectId: null, ...about, ...file });
+  await assets.ingest(made, upload);
+  const ofAsset = sql`${jobTable.payload}->>'assetId' = ${made.id}`;
+  const [row] = await database.db.select({ id: jobTable.id }).from(jobTable).where(ofAsset);
+  return {
+    upload,
+    asset: () => assets.get(made.id, ownerId),
+    job: () => jobs.get(row!.id, ownerId),
+  };
+}
+
+test("a file can be used while the previews of others hold up its own", async () => {
   const bob = await server.signUp("bob");
   const path = await make("turns.mp4", "V");
-  const type = "asset.ingest";
-  // Two are at work somewhere, for as long as this test needs.
-  const long = { type, ownerId: ana.userId, payload: {}, status: "running" as const };
-  const leaseUntil = new Date(Date.now() + 600_000);
-  const running = ["tsk_long_1", "tsk_long_2"].map((id) => ({ ...long, id, leaseUntil }));
-  await db.insert(jobTable).values(running);
-  const add = async (ownerId: string) => {
-    const upload = join(config.DATA_DIR, `up-${crypto.randomUUID()}`);
-    copyFileSync(path, upload);
-    const file = { name: "file", mime: "video/mp4", sizeBytes: statSync(path).size };
-    const about = { kind: "video", status: "uploading", source: "upload" } as const;
-    const made = await assets.create({ ownerId, projectId: null, ...about, ...file });
-    await assets.ingest(made, upload);
-    const ofAsset = sql`${jobTable.payload}->>'assetId' = ${made.id}`;
-    const [row] = await db.select({ id: jobTable.id }).from(jobTable).where(ofAsset);
-    return async () => (await jobs.get(row!.id, ownerId)).status;
+  // Two are at work somewhere, which is all that one person gets at a time.
+  const previews = "asset.ingest.previews";
+  const free = await fillPlaces(server, ana.userId, previews, previews);
+  const third = await add(path, ana.userId);
+  const other = await add(path, bob.userId);
+  await until(async () => (await other.job()).status === "succeeded", 40_000);
+  expect(await third.asset()).toMatchObject({ status: "ready", error: null });
+  expect((await third.asset()).files).toMatchObject({ original: expect.any(String) });
+  expect(await third.job()).toMatchObject({ status: "queued", type: previews, attempts: 0 });
+  await free();
+  await until(async () => (await third.job()).status === "succeeded", 40_000);
+  expect((await third.asset()).files).toMatchObject({ proxy: expect.any(String) });
+}, 90_000);
+
+/** Keeps the preview copies that `which` picks from getting made, until the test is done with them. */
+function holdCopies(which: (options: { timeoutMs?: number }) => boolean = () => true) {
+  const { ffmpeg } = server.services;
+  const run = ffmpeg.run.bind(ffmpeg);
+  const held = new AbortController();
+  const spy = vi.spyOn(ffmpeg, "run").mockImplementation(async (args, options = {}) => {
+    if (args.includes("libx264") && which(options)) {
+      const over = AbortSignal.any([held.signal, ...(options.signal ? [options.signal] : [])]);
+      if (!over.aborted) await new Promise((resolve) => over.addEventListener("abort", resolve));
+    }
+    return run(args, options);
+  });
+  return () => {
+    held.abort();
+    spy.mockRestore();
   };
-  const third = await add(ana.userId);
-  const other = await add(bob.userId);
-  await until(async () => (await other()) === "succeeded", 40_000);
-  expect(await third()).toBe("queued");
-  for (const { id } of running) await db.delete(jobTable).where(eq(jobTable.id, id));
-  await until(async () => (await third()) === "succeeded", 40_000);
-});
+}
+
+test.each([
+  ["the same person", ["fay", "fay"]],
+  ["two other people", ["gil", "hal"]],
+])(
+  "four short files do not wait for two films of %s",
+  async (_, names) => {
+    const [short, film] = await Promise.all([
+      make("short.mp4", "V"),
+      make("film.mp4", ..."-f lavfi -i testsrc2=s=64x36:r=5:d=200".split(" ")),
+    ]);
+    const people = new Map<string, string>();
+    for (const name of new Set(names)) people.set(name, (await server.signUp(name)).userId);
+    const owners = names.map((name) => people.get(name)!);
+    const goOn = holdCopies(({ timeoutMs = 0 }) => timeoutMs > 60 * 60_000);
+    try {
+      const films = await Promise.all(owners.map((owner) => add(film, owner)));
+      for (const { job } of films)
+        await until(async () => {
+          const { type, status } = await job();
+          return type === "asset.ingest.film" && status === "running";
+        }, 20_000);
+      const me = names[0] === names[1] ? owners[0]! : ana.userId;
+      const clips = await Promise.all([1, 2, 3, 4].map(() => add(short, me)));
+      for (const { job } of clips)
+        await until(async () => (await job()).status === "succeeded", 40_000);
+      for (const { job } of films) expect((await job()).status).toBe("running");
+      goOn();
+      for (const { job } of films)
+        await until(async () => (await job()).status === "succeeded", 40_000);
+    } finally {
+      goOn();
+    }
+  },
+  120_000,
+);
+
+test("stopped or deleted while its previews are made: the place is free, and a file stays", async () => {
+  const { assets, jobs } = server.services;
+  const { userId } = await server.signUp("ivy");
+  const path = await make("stopped.mp4", "V");
+  const goOn = holdCopies();
+  try {
+    const [stopped, deleted] = [await add(path, userId), await add(path, userId)];
+    for (const { job } of [stopped, deleted])
+      await until(async () => {
+        const { type, status } = await job();
+        return type === "asset.ingest.previews" && status === "running";
+      }, 20_000);
+    await jobs.cancel((await stopped.job()).id, userId);
+    await assets.remove((await deleted.asset()).id, userId);
+    for (const { job } of [stopped, deleted])
+      await until(async () => (await job()).status === "cancelled");
+    const error = "Making it was cancelled.";
+    expect(await stopped.asset()).toMatchObject({ status: "ready", error });
+    await until(async () => !existsSync(stopped.upload) && !existsSync(deleted.upload));
+    goOn();
+    // Both places of this person were taken.
+    const next = await add(path, userId);
+    await until(async () => (await next.job()).status === "succeeded", 40_000);
+    await jobs.retry((await stopped.job()).id, userId);
+    await until(async () => (await stopped.job()).status === "succeeded", 40_000);
+    expect(await stopped.asset()).toMatchObject({ status: "ready", error: null });
+  } finally {
+    goOn();
+  }
+}, 90_000);
+
+test("a worker that dies before or during the previews: another one makes them", async () => {
+  const { db } = server.services.database;
+  const { userId } = await server.signUp("joe");
+  const previews = "asset.ingest.previews";
+  const free = await fillPlaces(server, userId, previews, previews);
+  const file = await add(await make("dies.mp4", "V"), userId);
+  const waits = () => until(async () => (await file.job()).type === previews, 20_000);
+  await waits();
+  const { id } = await file.job();
+  const died = { status: "running", attempts: 1, leaseUntil: new Date(0) } as const;
+  // The file was made usable, and the worker died before it could say so.
+  await db
+    .update(jobTable)
+    .set({ ...died, type: "asset.ingest" })
+    .where(eq(jobTable.id, id));
+  await waits();
+  expect(await file.asset()).toMatchObject({ status: "ready", error: null });
+  await db.update(jobTable).set(died).where(eq(jobTable.id, id));
+  await free();
+  await until(async () => (await file.job()).status === "succeeded", 40_000);
+  expect(await file.asset()).toMatchObject({ status: "ready", error: null });
+  expect((await file.asset()).files).toMatchObject({ proxy: expect.any(String) });
+}, 90_000);
+
+test("parts that are deleted are not listed any more: made again, or stopped", async () => {
+  const { assets, jobs } = server.services;
+  const { userId } = await server.signUp("kay");
+  const previews = "asset.ingest.previews";
+  const path = await make("parts.mp4", "V");
+  const free = await fillPlaces(server, userId, previews, previews);
+  // As a worker leaves it that dies once the first parts can be played.
+  const withParts = async () => {
+    const file = await add(path, userId);
+    await until(async () => (await file.job()).type === previews, 20_000);
+    const { id, files } = await file.asset();
+    const part = join(assets.partsPath(id), "old.m4s");
+    mkdirSync(assets.partsPath(id), { recursive: true });
+    writeFileSync(part, "");
+    await assets.update(id, { files: { ...files, parts: `assets/${id}/parts` } });
+    return { ...file, part };
+  };
+  const [again, stopped] = [await withParts(), await withParts()];
+  const listed: boolean[] = [];
+  const update = assets.update.bind(assets);
+  const spy = vi.spyOn(assets, "update").mockImplementation(async (id, change) => {
+    if (id === (await stopped.asset()).id) listed.push(existsSync(stopped.part));
+    return update(id, change);
+  });
+  const goOn = holdCopies();
+  try {
+    await jobs.cancel((await stopped.job()).id, userId);
+    // The first word about it came while the parts were still there.
+    expect(listed[0]).toBe(true);
+    expect((await stopped.asset()).files).not.toHaveProperty("parts");
+    await free();
+    await until(async () => !existsSync(again.part), 20_000);
+    expect((await again.asset()).files).not.toHaveProperty("parts");
+    goOn();
+    await until(async () => (await again.job()).status === "succeeded", 40_000);
+  } finally {
+    goOn();
+    spy.mockRestore();
+  }
+}, 90_000);
 
 test("previews that take too long are not tried again, and the file still works", async () => {
   const { ffmpeg, database } = server.services;
@@ -672,6 +856,21 @@ test("FFmpeg stops at once when cancelled, or when it takes too long", async () 
   await expect(run).rejects.toBe("cancelled");
   expect(reported).toBeGreaterThan(0);
   await expect(ffmpeg.run(endless, { timeoutMs: 300 })).rejects.toThrow(/stopped after/);
+});
+
+test("FFmpeg that ended just before it was stopped leaves nobody waiting for its output", async () => {
+  const controller = new AbortController();
+  const lines = ["-f", "lavfi", "-i", "color=s=16x16:d=1", "-f", "framecrc", "pipe:1"];
+  const run = server.services.ffmpeg.run(lines, {
+    signal: controller.signal,
+    read: async (stdout) => {
+      // Long over, and nobody has read what it wrote.
+      await sleep(1000);
+      controller.abort("cancelled");
+      for await (const _ of createInterface({ input: stdout }));
+    },
+  });
+  await expect(run).rejects.toBe("cancelled");
 });
 
 test("every input is limited to local files", () => {

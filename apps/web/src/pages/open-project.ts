@@ -15,6 +15,8 @@ interface Project {
 }
 /** The server takes no more than this. */
 const MAX_PROJECT_BYTES = 10 * 1024 ** 2;
+/** One file is prepared in less, however large it is. */
+const STUCK_MS = 60_000;
 
 /**
  * Makes a new project from the zip, or from a project file alone or with its media, and answers its
@@ -152,6 +154,7 @@ async function sendMedia(
       if (problem) throw new Error(problem);
     }
     const total = [...sizes.values()].reduce((sum, size) => sum + size, 0);
+    let movedAt = Date.now();
     while (waiting.size) {
       signal.throwIfAborted();
       const { uploads } = useUploads.getState();
@@ -173,8 +176,13 @@ async function sendMedia(
         share: sent / total,
       });
       const next = [...waiting].find((id) => !uploads[id]);
-      if (next && (await isReady(next))) waiting.delete(next);
-      else await new Promise((resolve) => setTimeout(resolve, 500));
+      if (sent < total) movedAt = Date.now();
+      if (next && (await isReady(next))) {
+        waiting.delete(next);
+        movedAt = Date.now();
+      } else if (Date.now() - movedAt > STUCK_MS) {
+        throw new Error("The server does not get on with the media. Try again in a few minutes.");
+      } else await new Promise((resolve) => setTimeout(resolve, 500));
     }
   } finally {
     waiting.forEach(remove);

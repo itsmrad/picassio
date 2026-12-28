@@ -1,5 +1,11 @@
 import { snapToFrame } from "@picassio/core";
-import { type GraphicSpec, type GraphicTemplate, TEMPLATES, THEMES } from "@picassio/graphics";
+import {
+  EDITION,
+  type GraphicSpec,
+  type GraphicTemplate,
+  TEMPLATES,
+  THEMES,
+} from "@picassio/graphics";
 import { themeOf } from "@picassio/render";
 import { useMemo, useState } from "react";
 import { playback } from "../editor/playback.ts";
@@ -92,6 +98,7 @@ function Card({
       template: template.id,
       theme,
       content: startingContent(template.id),
+      edition: EDITION,
     }),
     [template, theme],
   );

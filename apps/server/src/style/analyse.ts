@@ -1,4 +1,5 @@
 import type { TranscriptWord } from "@picassio/core";
+import { AppError } from "../errors.ts";
 import { PermanentError } from "../jobs/queue.ts";
 import type { Ffmpeg } from "../media/ffmpeg.ts";
 import { type CutKind, FIELD_KEYS, FIELDS, type Measures, measure } from "./fields.ts";
@@ -75,6 +76,10 @@ export const LONGEST_MS = 60 * 60_000;
 const STILLS = 16;
 const NOT_READ = "The shots could not be described, so there is no recipe yet.";
 const NOT_DESCRIBED = "The pictures could not be described, so layout and story were left out.";
+
+/** Such as a missing key, with what to do about it. */
+const withReason = (note: string, error: unknown) =>
+  error instanceof AppError ? `${note} ${error.message}` : note;
 
 export async function analyse(path: string, options: Options): Promise<Analysis> {
   const { ffmpeg, signal } = options;
@@ -156,7 +161,7 @@ export async function analyse(path: string, options: Options): Promise<Analysis>
       looked = true;
     } catch (error) {
       if (signal?.aborted) throw error;
-      notes.push(NOT_DESCRIBED);
+      notes.push(withReason(NOT_DESCRIBED, error));
     }
   }
   const recipe = await reading;
@@ -185,7 +190,7 @@ export function describe({ unseen, ...analysis }: Analysis, look: Look): Analysi
     ...analysis,
     measures: tidy(measures),
     looked: true,
-    notes: analysis.notes.filter((note) => note !== NOT_DESCRIBED),
+    notes: analysis.notes.filter((note) => !note.startsWith(NOT_DESCRIBED)),
   };
 }
 
@@ -193,7 +198,7 @@ export function describe({ unseen, ...analysis }: Analysis, look: Look): Analysi
 export const withRecipe = ({ unread: _, ...analysis }: Analysis, recipe: Recipe): Analysis => ({
   ...analysis,
   recipe,
-  notes: analysis.notes.filter((note) => note !== NOT_READ),
+  notes: analysis.notes.filter((note) => !note.startsWith(NOT_READ)),
 });
 
 async function read(
@@ -250,7 +255,7 @@ async function read(
     return { recipe: await makeRecipe(material), shotPictures: pictures };
   } catch (error) {
     if (signal?.aborted) throw error;
-    notes.push(NOT_READ);
+    notes.push(withReason(NOT_READ, error));
     return { unread: material, shotPictures: pictures };
   }
 }

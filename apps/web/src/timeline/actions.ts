@@ -150,6 +150,8 @@ export function timelineActions(editor: Editor) {
     paste: action("Paste", () => act.paste(editor), {
       keys: ["mod+v"],
       blocked: () => !act.hasCopied() && "Copy a clip first.",
+      // The library takes files and links that are pasted.
+      passes: () => !act.hasCopied(),
     }),
     duplicate: action("Duplicate", () => act.duplicate(editor), {
       keys: ["mod+d"],
@@ -271,6 +273,9 @@ const TRANSITION_NAMES: Record<TransitionType, string> = {
   wipe: "Wipe",
   zoom: "Zoom",
   blur: "Blur",
+  iris: "Opening circle",
+  dots: "Growing dots",
+  ink: "Spreading ink",
 };
 export const TRANSITIONS = TransitionType.options.length + 1;
 const LENGTHS = [250, 500, 1000, 2000];

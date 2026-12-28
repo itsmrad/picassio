@@ -79,7 +79,7 @@ Before anything is made, a small model reads the words, and the names of the fil
 person, or to speak as one, is refused with `real_person`: describe an invented person instead. You may
 speak about people, as in news and history, and show or play someone who died more than a hundred years
 ago. The check needs a key for Anthropic, OpenAI, or Google
-Gemini, on the server or your own. Without one, nothing is made. A model decides, so it can be wrong.
+Gemini, on the server or your own, or [Claude Code on your own computer](connect.md). Without one, nothing is made. A model decides, so it can be wrong.
 
 Your server keeps a record of each request, also after you delete the media: the time, the words, the
 model, the voice, the provider's number for the request, and a fingerprint (SHA-256) of the files it
