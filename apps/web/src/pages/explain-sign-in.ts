@@ -6,6 +6,12 @@ export function explain({ code, status }: { code?: string; status: number }) {
   if (code === "INVALID_EMAIL_OR_PASSWORD") {
     return { field: "password", text: "Email or password is wrong." } as const;
   }
+  if (code === "account_not_linked") {
+    return {
+      field: "password",
+      text: "This address has a password. Sign in with it, or reset it.",
+    } as const;
+  }
   if (status === 429) {
     return { field: "password", text: "Too many tries. Wait a minute, then try again." } as const;
   }
