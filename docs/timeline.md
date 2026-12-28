@@ -96,6 +96,20 @@ says when any of this happened.
 Each track has buttons to mute, hide, and lock it. Click the track name to rename it, change its
 volume, move it up or down, or delete it.
 
+## Green screen
+
+Put the new background on the main track and the video with the green wall on a track above it. Select
+the video, open **Inspect**, then **Remove a colour**, and tick **Make one colour see-through**. It starts
+with studio green. Press the dropper and click the wall in the picture to take its exact colour.
+
+- **Amount**: raise it when some of the wall is left, lower it when the person gets holes.
+- **Soft edge**: raise it to keep thin hair, lower it for a harder edge.
+- **Less shine**: takes the wall's colour off the edges of the person.
+
+It works for pictures too. A strong colour such as green, blue, or pink on an even, well-lit wall gives the
+best edges. White, gray, and black can be removed, but leave a thin pale or dark outline that no setting
+takes off. It shows most when the new background is the opposite: a logo cut from white, over black.
+
 ## Comments
 
 Press **C** to write a comment at the playhead. A pin beside the markers shows where it is: click it to
@@ -115,5 +129,11 @@ and evens out loudness, and takes music out too. A copy of the file is made, and
 the first sound back. **Remove background** keeps only the people in a video or picture, so tracks below
 or the project's background show around them. It works on up to 60 seconds of a clip and takes a few
 minutes, while you go on editing; **Use original** brings the background back. Sitting, talking, and
-walking people come out best. Things that people hold can flicker. Everything here is free, and one undo
-takes any of it back.
+walking people come out best. Things that people hold can flicker. All four are free, and one undo takes
+any of them back.
+
+**Find the best moments** is for a video over a minute long. It is also in the video's menu in the
+library. The video needs a transcript. Press **Find moments**, which shows its price first: an AI model
+reads what is said and picks up to 8 parts that work as short clips, each with a reason and its length.
+Play them, tick the ones you want, choose a shape, and press **Make a project**. Each one becomes a new
+project with captions, free of charge. Your long video and the open project stay as they are.

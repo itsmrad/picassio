@@ -451,6 +451,12 @@ test("the list shows the first picture of each project", async () => {
       clip: { id: `clp_${name}`, type: "image", assetId: name, startMs, durationMs: 1000 },
     },
   ];
+  for (const name of ["ast_late", "ast_early"]) {
+    await server.services.assets.create({
+      ...{ id: name, ownerId: ana.userId, kind: "image", name, status: "ready" },
+      ...{ source: "upload", mime: "image/png" },
+    });
+  }
   await commit(id, [text("clp_title", 0)]);
   expect(await cover()).toBeNull();
   await commit(id, picture("ast_late", 5000));

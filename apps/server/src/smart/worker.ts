@@ -1,4 +1,5 @@
 import { parentPort, workerData } from "node:worker_threads";
+import { PlainError } from "../errors.ts";
 import { Ffmpeg, FfmpegError } from "../media/ffmpeg.ts";
 import { cutOutPeople } from "./cutout.ts";
 import { examine } from "./look.ts";
@@ -39,7 +40,7 @@ parentPort!.on("message", async ({ id, task, input }: Request) => {
     parentPort!.postMessage({ id, result: await run(input, controller.signal, progress) });
   } catch (error) {
     const reason = error instanceof FfmpegError ? error.reason : undefined;
-    parentPort!.postMessage({ id, error, reason });
+    parentPort!.postMessage({ id, error, reason, plain: error instanceof PlainError });
   } finally {
     running.delete(id);
   }

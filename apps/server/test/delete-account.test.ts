@@ -405,6 +405,26 @@ test("work stops at once, also while the files of another account are being dele
   erase.mockRestore();
 });
 
+test("somebody who comments through a link at that moment does not stop it", async () => {
+  const amy = await server.signUp("amy");
+  const assetId = await upload(amy, null);
+  await quiet();
+  const link = { assetId, title: "Watch this" };
+  expect((await amy("POST", "/api/shares", link)).status).toBeLessThan(300);
+  const mine = eq(schema.shares.ownerId, amy.userId);
+  const removed = await db().transaction(async (tx) => {
+    // The same two steps as a comment: it locks the link, and then its event needs the person.
+    await tx.select().from(schema.shares).where(mine).for("update");
+    const answer = remove(amy);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    const event = { ownerId: amy.userId, type: "comments", data: {} };
+    await tx.insert(schema.events).values(event);
+    return { answer };
+  });
+  expect((await removed.answer).status).toBe(200);
+  await until(() => isGone(amy));
+});
+
 test("a request that ends after the account is gone is refused, and stores nothing", async () => {
   const liv = await server.signUp("liv");
   const warned = vi.spyOn(server.services.log, "error");

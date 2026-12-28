@@ -6,7 +6,7 @@ import { and, eq, isNull, type SQL, sql } from "drizzle-orm";
 import { type Asset, Assets } from "../assets/service.ts";
 import { type Db, lockOwner, type Tx } from "../db/client.ts";
 import { assets as assetTable } from "../db/schema.ts";
-import { AppError } from "../errors.ts";
+import { AppError, PlainError } from "../errors.ts";
 import { type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
 import { FfmpegError } from "../media/ffmpeg.ts";
 import { DISK_FULL, ingest } from "../media/ingest.ts";
@@ -220,8 +220,8 @@ function inPlainWords(error: unknown, otherwise: string): unknown {
   if (error instanceof AppError) return new PermanentError(error.message);
   const { code } = error as NodeJS.ErrnoException;
   const failed = error instanceof FfmpegError ? error.reason : code;
-  if (failed === "disk-full" || failed === "ENOSPC") return new Error(DISK_FULL);
-  return failed ? new Error(otherwise, { cause: error }) : error;
+  if (failed === "disk-full" || failed === "ENOSPC") return new PlainError(DISK_FULL);
+  return failed ? new PlainError(otherwise, { cause: error }) : error;
 }
 
 /** Deletes a copy that will not be finished. */

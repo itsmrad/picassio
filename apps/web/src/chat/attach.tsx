@@ -49,10 +49,11 @@ export function AttachMenu({ onAdd }: { onAdd(attachment: Attachment): void }) {
 
 function TimeRange({ onAdd }: { onAdd(attachment: Attachment): void }) {
   const lengthMs = useEditor((s) => projectDurationMs(s.doc));
+  const canvas = useEditor((s) => s.doc.canvas);
   const [from, setFrom] = useState(() => clock(playback.getState().timeMs));
   const [to, setTo] = useState(() => clock(Math.min(lengthMs, playback.getState().timeMs + 5000)));
-  const startMs = readClock(from);
-  const endMs = readClock(to);
+  const startMs = readClock(from, canvas);
+  const endMs = readClock(to, canvas);
   const good = startMs !== null && endMs !== null && startMs < endMs && startMs < lengthMs;
   if (!lengthMs) return null;
   return (

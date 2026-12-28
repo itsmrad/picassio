@@ -3,6 +3,7 @@ import { mkdir, rm, stat } from "node:fs/promises";
 import { setPriority } from "node:os";
 import { basename, dirname, join } from "node:path";
 import type { Clip, ProjectDoc, SourcedClip, Track } from "@picassio/core";
+import { PlainError } from "../errors.ts";
 import { PermanentError } from "../jobs/queue.ts";
 import { type Ffmpeg, FROM_ZERO, seconds } from "../media/ffmpeg.ts";
 import { DISK_FULL } from "../media/ingest.ts";
@@ -259,7 +260,7 @@ function runDenoiser(program: string, args: string[], signal: AbortSignal): Prom
       if (code === 0) return resolve();
       const full = log.includes("No space left on device");
       const cause = new Error(`The voice cleaner failed (${code}). ${log}`);
-      reject(new Error(full ? DISK_FULL : FAILED, { cause }));
+      reject(new PlainError(full ? DISK_FULL : FAILED, { cause }));
     });
   });
 }

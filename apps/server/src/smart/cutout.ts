@@ -2,6 +2,7 @@ import { once } from "node:events";
 import { join } from "node:path";
 import { type ProjectDoc, sourceFrameAt } from "@picassio/core";
 import { Tensor } from "onnxruntime-node";
+import { PlainError } from "../errors.ts";
 import { PermanentError } from "../jobs/queue.ts";
 import { CUT_SCORES, readCuts } from "../media/cuts.ts";
 import { FROM_ZERO, plainSound, seconds } from "../media/ffmpeg.ts";
@@ -113,7 +114,7 @@ export async function cutOutPeople(
   // Before FFmpeg starts, or a failed download would look like a problem with the file.
   await Promise.all([models.session("things", signal), models.session("people", signal)]);
   const { video, audio } = await ffmpeg.probe(path, { signal });
-  if (!video) throw new Error("This file has no picture.");
+  if (!video) throw new PlainError("This file has no picture.");
   const count = stretch ? Math.round(((stretch.endMs - stretch.startMs) * video.fps) / 1000) : 1;
   // Starts at the keyframe before; `steady` then drops what comes too early.
   const from = stretch ? ["-noaccurate_seek", "-ss", seconds(stretch.startMs)] : [];

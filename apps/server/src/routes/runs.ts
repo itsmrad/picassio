@@ -6,7 +6,7 @@ import { shownRun, shownTask } from "../shown.ts";
 import { Plan, StudioRequest } from "../studio/plan.ts";
 import { SceneChange } from "../studio/studio.ts";
 import type { AppEnv } from "./context.ts";
-import { before, valid } from "./valid.ts";
+import { before, idempotencyKey, valid } from "./valid.ts";
 
 const budgetUsd = z.number().min(0.01).max(1000);
 
@@ -27,13 +27,7 @@ export const runRoutes = ({ runs, studio }: Services) =>
       valid("json", StudioRequest),
       async (c) =>
         c.json(
-          shownRun(
-            await studio.create(
-              c.get("userId"),
-              c.req.valid("json"),
-              c.req.header("idempotency-key"),
-            ),
-          ),
+          shownRun(await studio.create(c.get("userId"), c.req.valid("json"), idempotencyKey(c))),
           201,
         ),
     )

@@ -17,7 +17,7 @@ const Content = z
   })
   .refine((c) => !c.of || (c.number > 0 && c.number <= c.of), {
     path: ["number"],
-    error: "use a number from 1 up to `of`",
+    error: "use a number from 1 up to the number of chapters",
   });
 type Content = z.infer<typeof Content>;
 

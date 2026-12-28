@@ -36,6 +36,7 @@ import { lookAt } from "./look.ts";
 import { publishEstimate, writePublishText } from "./publish.ts";
 import { ASPECTS, type Aspect, clipsToReframe, sourceRange } from "./reframe.ts";
 import { type CopyEdit, type Stretch, stretchOf } from "./stored.ts";
+import { registerTranslationJobs } from "./translate.ts";
 import { CLEAN_VOICE, clipsToClean } from "./voice.ts";
 
 /** What an edit is given to work with. */
@@ -70,7 +71,7 @@ const reframe = edit({
   title: "Reframe",
   description:
     "Changes the shape of the video, for example from wide to vertical, and keeps the person who is speaking in view. Uses position and scale keyframes, so it can be adjusted or undone.",
-  input: z.object({
+  input: z.strictObject({
     aspect: z.enum(Object.keys(ASPECTS) as [Aspect, ...Aspect[]]).default("9:16"),
     people: z
       .enum(["speaker", "split"])
@@ -140,7 +141,7 @@ const cleanVoiceEdit = edit({
     "Lowers background noise and hum in speech and evens out its loudness. Music and sound effects in the same recording are removed too. Each clip plays a cleaned copy of its file. on: false goes back to the original.",
   note: "Removes music too. People who talk at the same time can get quieter.",
   waits: true,
-  input: z.object({
+  input: z.strictObject({
     on: z.boolean().default(true).describe("false brings the original sound back"),
     clipIds: z.array(z.string()).max(5000).optional().describe("Leave out for every voice"),
   }),
@@ -183,7 +184,7 @@ const cutOut = edit({
     "Takes away what is behind the people in a video or picture, so that lower tracks or the project's background show there. Each clip plays a copy of the part it shows. on: false brings the background back.",
   note: `Takes a few minutes, for up to ${LONGEST_MS / 1000} seconds of a clip.`,
   waits: true,
-  input: z.object({
+  input: z.strictObject({
     on: z.boolean().default(true).describe("false brings the background back"),
     clipIds: z.array(z.string()).min(1).max(100).describe("Videos or pictures with people in them"),
   }),
@@ -414,6 +415,7 @@ export async function startHighlightProjects(
 
 export function registerSmartJobs(services: Services) {
   const { jobs, spending } = services;
+  registerTranslationJobs(services);
   for (const name of Object.keys(SMART_EDITS)) {
     const { waits } = find(name);
     jobs.handle(jobType(name), (context) => runSmartEdit(services, name, context), {

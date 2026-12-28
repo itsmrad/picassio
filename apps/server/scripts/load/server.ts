@@ -253,14 +253,17 @@ export async function listen(
 
 export async function makeProject(person: Person, clips = CLIPS) {
   const { id } = await person.json("POST", "/api/projects", { name: "Load" });
-  await person.json("POST", `/api/projects/${id}/commits`, { label: "Fill", ops: makeOps(clips) });
+  const file = { name: "Load.mp4", mime: "video/mp4", sizeBytes: 1, projectId: id };
+  const { asset } = await person.json("POST", "/api/assets", file);
+  const ops = makeOps(clips, asset.id);
+  await person.json("POST", `/api/projects/${id}/commits`, { label: "Fill", ops });
   return id as string;
 }
 
 /** Clips on the three picture tracks every project has: pictures, words, and captions. */
-export function makeOps(count = CLIPS) {
+function makeOps(count: number, assetId: string) {
   const asset = {
-    ...{ id: "ast_load0", kind: "video", name: "Load.mp4", durationMs: 600_000 },
+    ...{ id: assetId, kind: "video", name: "Load.mp4", durationMs: null },
     ...{ width: 1920, height: 1080, hasAudio: true },
   };
   const clips = Array.from({ length: count }, (_, i) => {

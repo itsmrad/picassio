@@ -5,6 +5,7 @@ import { join } from "node:path";
 // First, because it turns off what the runtime below would send to its maker.
 import "../env.ts";
 import { InferenceSession } from "onnxruntime-node";
+import { PlainError } from "../errors.ts";
 
 /** Models and programs that run on this machine. All may be used commercially. */
 const FILES = {
@@ -92,7 +93,7 @@ export class Models {
 
   private async fetch(name: ModelName): Promise<string> {
     const { file, url, sha256 } = FILES[name];
-    if (!sha256) throw new Error("Clean voice does not work on this kind of computer.");
+    if (!sha256) throw new PlainError("Clean voice does not work on this kind of computer.");
     const path = join(this.dir, file);
     if ((await stat(path).catch(() => null)) && (await hash(path)) === sha256) return path;
     const partial = `${path}.${randomUUID()}.partial`;
@@ -117,7 +118,7 @@ export class Models {
       return path;
     } catch (cause) {
       await rm(partial, { force: true });
-      throw new Error(
+      throw new PlainError(
         "A model this needs could not be downloaded. Check the connection and try again.",
         { cause },
       );

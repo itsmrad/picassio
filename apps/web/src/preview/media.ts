@@ -46,6 +46,8 @@ export interface Stream {
   at(ms: number): { picture: Picture | null; late: boolean };
   /** Resolves when `at` has the picture for this moment, or when there will never be one. */
   ready(ms: number): Promise<void>;
+  /** Reading broke off, so there are no more pictures. */
+  readonly failed?: boolean;
   close(): void;
 }
 
@@ -55,8 +57,15 @@ const seconds = (ms: number) => (ms + 1) / 1000;
 /** Told why a part of a file could not be read, and `null` once reading works again. */
 export type OnFault = (error: unknown) => void;
 
-/** With `asIs`, a file straight from a person: it opens only when it plays like our own copies. */
-export async function openFile(url: string, onFault: OnFault, asIs = false): Promise<SourceFile> {
+/**
+ * `original`: straight from a person, so it opens only when it plays like our own copies.
+ * `parts`: a copy that is still being made.
+ */
+export async function openFile(
+  url: string,
+  onFault: OnFault,
+  kind: "copy" | "original" | "parts" = "copy",
+): Promise<SourceFile> {
   if ("VideoDecoder" in globalThis && "AudioDecoder" in globalThis) {
     const input = new Input({
       source: new UrlSource(url, {
@@ -65,7 +74,10 @@ export async function openFile(url: string, onFault: OnFault, asIs = false): Pro
       }),
       formats: ALL_FORMATS,
     });
-    if (asIs && !((await input.canRead()) && (await playsAsIs(input, bytesOf(url))))) {
+    if (
+      kind === "original" &&
+      !((await input.canRead()) && (await playsAsIs(input, bytesOf(url))))
+    ) {
       input.dispose();
       throw new UnplayableError();
     }
@@ -76,12 +88,12 @@ export async function openFile(url: string, onFault: OnFault, asIs = false): Pro
     const plays = async (track: InputVideoTrack | InputAudioTrack | null) =>
       !track || (await track.canDecode());
     if ((await plays(video)) && (await plays(audio))) {
-      return new DecodedFile(input, video, audio, onFault);
+      return new DecodedFile(input, video, audio, onFault, kind === "parts");
     }
     input.dispose();
   }
   // An element would load all of the sound at once, which is too much for a large original.
-  if (asIs) throw new UnplayableError();
+  if (kind !== "copy") throw new UnplayableError();
   return openInElement(url, onFault);
 }
 
@@ -118,6 +130,7 @@ class DecodedFile implements SourceFile {
   private readonly video: VideoSampleSink | null;
   private readonly audio: AudioBufferSink | null;
   private readonly onFault: OnFault;
+  private readonly growing: boolean;
   private pictures: Held[] = [];
   private closed = false;
   private readers = 0;
@@ -127,8 +140,10 @@ class DecodedFile implements SourceFile {
     video: InputVideoTrack | null,
     audio: InputAudioTrack | null,
     onFault: OnFault,
+    growing: boolean,
   ) {
     this.input = input;
+    this.growing = growing;
     this.onFault = (error) => this.closed || onFault(error);
     this.video = video && new VideoSampleSink(video);
     this.audio = audio && new AudioBufferSink(audio);
@@ -160,9 +175,14 @@ class DecodedFile implements SourceFile {
 
   private async read(at: number): Promise<VideoSample | null> {
     try {
-      let sample = await this.video!.getSample(at);
+      let sample = await this.video!.getSample(at, { skipLiveWait: this.growing });
       if (!sample) for await (sample of this.video!.samples()) break;
       this.onFault(null);
+      if (this.growing && sample && sample.timestamp + sample.duration <= at) {
+        // The last picture so far. The one for this moment is not made yet.
+        sample.close();
+        return null;
+      }
       return sample;
     } catch (error) {
       this.onFault(error);
@@ -225,6 +245,7 @@ export class DecodedStream implements Stream {
   private from = 0;
   private asked = 0;
   private ended = false;
+  failed = false;
   private closed = false;
   /** Goes up on every jump, so that reading from an older place knows to stop. */
   private reading = 0;
@@ -250,6 +271,7 @@ export class DecodedStream implements Stream {
     const reading = ++this.reading;
     this.from = from;
     this.ended = false;
+    this.failed = false;
     this.old = true;
     for (const sample of this.next) sample.close();
     this.next = [];
@@ -265,7 +287,10 @@ export class DecodedStream implements Stream {
         if (reading !== this.reading) return;
       }
     } catch (error) {
-      if (reading === this.reading && !this.closed) this.onFault(error);
+      if (reading === this.reading && !this.closed) {
+        this.failed = true;
+        this.onFault(error);
+      }
     }
     if (reading !== this.reading) return;
     this.ended = true;
