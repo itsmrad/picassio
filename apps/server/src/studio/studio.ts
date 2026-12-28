@@ -52,13 +52,13 @@ import {
   type Scene,
   SceneDraft,
   Shot,
-  type StudioRequest,
+  StudioRequest,
   spokenWords,
   WORDS_PER_MINUTE,
 } from "./plan.ts";
 import { type Finding, review } from "./reviewer.ts";
 import type { NewTask, Run, Runs, TaskContext, TaskResult } from "./runs.ts";
-import { checkShots, isRecreate, withEditedWords } from "./shots.ts";
+import { checkShots, isRecreate, type MakeLike, withEditedWords } from "./shots.ts";
 
 /**
  * Turns a brief into a finished project. Models write the script and fill in the pictures; code
@@ -132,14 +132,8 @@ export class Studio {
   // What a person can do --------------------------------------------------------------------------
 
   async create(ownerId: string, request: StudioRequest, idempotencyKey?: string) {
-    const setup = await this.setup(ownerId, request);
-    const least = leastBudget(request, await this.deps.ai.describe(ownerId, setup.lead));
-    if (request.budgetUsd < least)
-      throw new AppError(
-        422,
-        "budget_too_low",
-        `Writing the script can cost up to $${least.toFixed(2)}. Set a budget of at least that.`,
-      );
+    await this.deps.projects.get(request.projectId, ownerId);
+    const setup = await this.checked(ownerId, request);
     const input: StudioInput = { request, setup };
     const { id } = await this.deps.runs.create({
       ownerId,
@@ -174,8 +168,69 @@ export class Studio {
     };
   }
 
+  /** The request for a video like one that was read. The style of that video is used for its captions. */
+  private async like(ownerId: string, styleId: string, exampleId: string, asked: MakeLike) {
+    const { analysis } = await this.deps.styles.example(styleId, exampleId, ownerId);
+    const recipe = analysis?.recipe;
+    if (!recipe)
+      throw new AppError(409, "no_recipe", "This video has not been read yet. Read it first.");
+    const { about, sameStory, cast } = asked.mine;
+    if (!about && !sameStory) throw new AppError(422, "invalid", "Say what your video is about.");
+    const { language } = recipe.narrator;
+    return {
+      brief: about.length < 3 ? `The same story again. ${about}` : about,
+      ...{ media: "video", justMakeIt: true, budgetUsd: asked.budgetUsd },
+      ...(language.length > 1 && { language }),
+      recreate: { recipe, sameStory, cast, first: asked.first, styleId },
+    };
+  }
+
+  async makeLike(ownerId: string, styleId: string, exampleId: string, asked: MakeLike) {
+    const { projects } = this.deps;
+    const request = await this.like(ownerId, styleId, exampleId, asked);
+    const whole = (projectId: string) => StudioRequest.parse({ projectId, ...request });
+    // Refused here, it leaves no empty project behind.
+    await this.checked(ownerId, whole(""));
+    const project = await projects.create(ownerId, UNTITLED);
+    const run = await this.create(ownerId, whole(project.id));
+    return { projectId: project.id, runId: run.id };
+  }
+
+  async priceLike(ownerId: string, styleId: string, exampleId: string, asked: MakeLike) {
+    const like = await this.like(ownerId, styleId, exampleId, asked);
+    // What it costs does not depend on the limit.
+    const request = StudioRequest.parse({ projectId: "", ...like, budgetUsd: undefined });
+    if (!isRecreate(request)) throw new Error("There is no recipe.");
+    const { lead, makers } = await this.chosen(ownerId, request);
+    const info = await this.deps.ai.describe(ownerId, lead);
+    const least = leastBudget(request, info);
+    const price = await this.filming.estimate(request, makers!, info, least, ownerId);
+    return {
+      ...{ pictures: price.picturesUsd, shot: price.firstShotUsd },
+      all: [price.lowUsd, price.highUsd] as const,
+      ...{ minutes: price.minutes, leastUsd: least },
+    };
+  }
+
   private async setup(ownerId: string, request: StudioRequest): Promise<Setup> {
     await this.deps.projects.get(request.projectId, ownerId);
+    return this.chosen(ownerId, request);
+  }
+
+  /** Refuses what would fail or cost too much, before a project is needed. */
+  private async checked(ownerId: string, request: StudioRequest) {
+    const setup = await this.chosen(ownerId, request);
+    const least = leastBudget(request, await this.deps.ai.describe(ownerId, setup.lead));
+    if (request.budgetUsd < least)
+      throw new AppError(
+        422,
+        "budget_too_low",
+        `Writing the script can cost up to $${least.toFixed(2)}. Set a budget of at least that.`,
+      );
+    return setup;
+  }
+
+  private async chosen(ownerId: string, request: StudioRequest): Promise<Setup> {
     checkRequest(request, MENU);
     // Otherwise the script would be paid for before anybody hears of it.
     if (request.voice !== "none" || request.media !== "none")

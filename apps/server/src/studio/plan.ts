@@ -19,11 +19,20 @@ export const defaultBudgetUsd = (durationMs: number) =>
 const LONGEST_MS = 30 * 60_000;
 const SHORTEST_MS = 10_000;
 
+/** Somebody that the person has described, or has pictures of. */
+export const Wanted = z.strictObject({
+  words: z.string().trim().max(800).default(""),
+  pictures: z.array(z.string().max(64)).max(6).default([]),
+});
+export type Wanted = z.infer<typeof Wanted>;
+
 /** Makes a video of the same kind as a reference, instead of a narrated one with graphics. */
 const Recreate = z.strictObject({
   recipe: Recipe,
-  /** A person's own pictures of characters and places, by their id in the recipe. */
-  pictures: z.record(z.string(), z.string().max(64)).default({}),
+  /** Keeps what happens in each shot, and changes only who and where. */
+  sameStory: z.boolean().default(false),
+  /** Who plays a part instead, by the id in the recipe. */
+  cast: z.record(z.string().max(40), Wanted).default({}),
   /** What is made before the person looks and says go on: every picture, one whole shot, or all. */
   first: z.enum(["pictures", "shot", "all"]).default("pictures"),
   /** Its captions, lettering, and music level are used. */
@@ -154,15 +163,22 @@ export type Shot = z.infer<typeof Shot>;
 const Looks = z.object({
   id: z.string().max(40),
   look: line(800),
-  /** A person's own picture of it. Otherwise one is made. */
-  picture: z.string().max(64).optional(),
 });
 
 /** What every shot of such a video shares. */
 export const Film = z.object({
   medium: Medium,
   look: RecipeLook,
-  cast: z.array(Looks.extend({ role: line(120), voice: z.string().max(100).optional() })).max(12),
+  cast: z
+    .array(
+      Looks.extend({
+        role: line(120),
+        voice: z.string().max(100).optional(),
+        /** The person's own, which its picture is made from. */
+        pictures: Wanted.shape.pictures,
+      }),
+    )
+    .max(12),
   places: z.array(Looks).max(20),
   narratorVoice: z.string().max(100).optional(),
   /** As fast as in the reference. */

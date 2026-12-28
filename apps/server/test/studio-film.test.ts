@@ -1,4 +1,7 @@
+import { newId } from "@picassio/core";
+import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { styleExamples, styles } from "../src/db/schema.ts";
 import type { GenerateRequest } from "../src/generate/request.ts";
 import { cutLine, voicedOf } from "../src/studio/film.ts";
 import { canMake, castPrompt, clipPrompt, framePrompt } from "../src/studio/medium.ts";
@@ -99,10 +102,7 @@ const like = (recipe: Recipe, recreate = {}, extra = {}) => {
   });
 };
 const goOn = async (runId: string) => {
-  const { plan } = await get(runId);
-  const { status, body } = await ana("POST", `/api/runs/${runId}/resume`, {
-    version: plan.version,
-  });
+  const { status, body } = await ana("POST", `/api/runs/${runId}/resume`, {});
   expect(status, JSON.stringify(body)).toBe(200);
 };
 const assetOf = async (runId: string, key: string) =>
@@ -110,7 +110,8 @@ const assetOf = async (runId: string, key: string) =>
 
 test("every shot is made from the same pictures, which the person sees first", async () => {
   const { runId, projectId } = await like(BLOCKY_JOKE);
-  const seen = await reach(runId, "review");
+  const seen = await reach(runId, "paused");
+  expect(seen.pausedBy).toBe("first_part");
   expect(seen.message).toContain("the rest costs");
   expect(provider.voices).toHaveLength(0);
   expect(ordered("video")).toHaveLength(0);
@@ -211,7 +212,7 @@ test("one shot is made again, and the others stay", async () => {
 
 test("one whole shot can be seen first, and is not made or paid for again", async () => {
   const { runId } = await like(BLOCKY_JOKE, { first: "shot" });
-  await reach(runId, "review");
+  await reach(runId, "paused");
   expect(ordered("video")).toHaveLength(1);
   const shown = new Set(orders.map((o) => o.made));
   await goOn(runId);
@@ -236,14 +237,14 @@ test("a run that is stopped halfway goes on without ordering anything twice", as
 
 test("a picture is made again while the person looks, and a new script is taken over", async () => {
   const { runId } = await like(BLOCKY_JOKE);
-  const { plan } = await reach(runId, "review");
+  const { plan } = await reach(runId, "paused");
   orders.length = 0;
   const edited = structuredClone(plan) as Plan;
   edited.scenes[2]!.show = "A pigeon lands on the fountain";
   const saved = await ana("PUT", `/api/runs/${runId}/plan`, edited);
   expect(saved.status, JSON.stringify(saved.body)).toBe(200);
   await ana("POST", `/api/runs/${runId}/redo`, { tasks: ["frame:s03"] });
-  await vi.waitUntil(async () => orders.length && (await get(runId)).status === "review", {
+  await vi.waitUntil(async () => orders.length && (await get(runId)).status === "paused", {
     timeout: 15_000,
   });
   expect(orders).toHaveLength(1);
@@ -252,7 +253,7 @@ test("a picture is made again while the person looks, and a new script is taken 
 
 test("after the look, a new picture of a stopped video leaves the other shots alone", async () => {
   const { runId } = await like(BLOCKY_JOKE);
-  await reach(runId, "review");
+  await reach(runId, "paused");
   provider.voice = () => Promise.reject(new TypeError("fetch failed"));
   await goOn(runId);
   await reach(runId, "failed");
@@ -283,6 +284,51 @@ test("the price is known before, and holds", async () => {
   expect(spentUsd).toBeLessThanOrEqual(body.highUsd);
 }, 40_000);
 
+/** A video that was read, as `Styles` leaves it behind. */
+async function readVideo(recipe: Recipe | undefined) {
+  const { body: style } = await ana("POST", "/api/styles", { name: "Blocky" });
+  const { database } = world.services;
+  const [{ ownerId }] = (await database.db
+    .select()
+    .from(styles)
+    .where(eq(styles.id, style.id))) as [{ ownerId: string }];
+  const id = newId("exm");
+  const analysis = {
+    recipe,
+    measured: {},
+  } as unknown as typeof styleExamples.$inferSelect.analysis;
+  await database.db.insert(styleExamples).values({
+    ...{ id, ownerId, styleId: style.id, name: "Joke", keep: false, status: "ready", analysis },
+  });
+  return `/api/styles/${style.id}/examples/${id}/make`;
+}
+
+test("a video that was read is made anew, once its first part was seen", async () => {
+  replies.lead = () => story(BLOCKY_JOKE);
+  const at = await readVideo(BLOCKY_JOKE);
+  const cast = { boaster: { words: "A robot in a yellow raincoat" } };
+  const asked = { mine: { about: "Who cooks best", cast }, first: "shot", budgetUsd: 20 };
+  const price = await ana("POST", `${at}/estimate`, asked);
+  expect(price.status, JSON.stringify(price.body)).toBe(200);
+  expect(price.body.pictures).toBeLessThan(price.body.all[1]);
+  expect(price.body.shot).toBeLessThan(price.body.all[1]);
+  expect(orders).toHaveLength(0);
+  const { status, body } = await ana("POST", at, asked);
+  expect(status, JSON.stringify(body)).toBe(201);
+  const run = await reach(body.runId, "paused");
+  expect(run.pausedBy).toBe("first_part");
+  expect(run.message).toContain("the rest costs");
+  await goOn(body.runId);
+  await reach(body.runId, "succeeded");
+  expect(clipsOf(await project(body.projectId), "main")[0]!.id).toBe(`${body.runId}_s01_picture`);
+
+  const eve = await world.signUp("eve");
+  expect((await eve("POST", at, asked)).status).toBe(404);
+  expect((await eve("POST", `${at}/estimate`, asked)).status).toBe(404);
+  const unread = await readVideo(undefined);
+  expect((await ana("POST", unread, asked)).status).toBe(409);
+}, 40_000);
+
 test("what cannot be made is refused before anything is paid", async () => {
   const { id: projectId } = (await ana("POST", "/api/projects", { name: "No" })).body;
   const refused = async (recreate: object, extra = {}) => {
@@ -294,8 +340,10 @@ test("what cannot be made is refused before anything is paid", async () => {
   const recipe = BLOCKY_JOKE;
   expect(await refused({ recipe }, { media: "none" })).toContain("Allow pictures or clips");
   expect(await refused({ recipe: { ...recipe, medium: "screen" } })).toContain("Record your own");
-  expect(await refused({ recipe, pictures: { nobody: "ast_1" } })).toContain("nobody");
-  expect(await refused({ recipe, pictures: { boaster: "ast_none" } })).toContain("missing");
+  expect(await refused({ recipe, cast: { nobody: {} } })).toContain("nobody");
+  expect(await refused({ recipe, cast: { boaster: { pictures: ["ast_none"] } } })).toContain(
+    "missing",
+  );
   expect(await refused({ recipe, clipModel: "fal/muse-image-2" })).toContain("cannot make");
 });
 
@@ -356,7 +404,7 @@ test("words changed in the script go to whoever speaks", () => {
 test("each medium has words of its own, and what would give it away", () => {
   const plan = (medium: "blocky-3d" | "anime" | "clay") => ({
     ...{ medium, look: BLOCKY_JOKE.look, wordsPerMinute: 150, places: [] },
-    cast: [{ id: "tall-guard", role: "Guards", look: "Tall, red" }],
+    cast: [{ id: "tall-guard", role: "Guards", look: "Tall, red", pictures: [] }],
   });
   const scene = shotOf("s01", [{ who: "tall-guard", words: "Stop." }]);
   scene.shot!.cast = ["tall-guard"];

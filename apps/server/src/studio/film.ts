@@ -148,7 +148,7 @@ export class Filming {
 
   /** Refuses what cannot be made, and chooses who makes the rest. */
   async makers(request: RecreateRequest, ownerId: string): Promise<Makers> {
-    const { recipe, pictures, pictureModel, clipModel, styleId } = request.recreate;
+    const { recipe, cast, pictureModel, clipModel, styleId } = request.recreate;
     const refuse = (message: string): never => {
       throw new AppError(422, "not_possible", message);
     };
@@ -162,10 +162,9 @@ export class Filming {
     slotsFor(recipe, request.durationMs);
     if (styleId) await this.deps.styles.get(styleId, ownerId);
 
-    const known = new Set([...recipe.cast, ...recipe.places].map((one) => one.id));
-    const stranger = Object.keys(pictures).find((id) => !known.has(id));
-    if (stranger) refuse(`There is no character or place called ${stranger}.`);
-    const own = [...new Set(Object.values(pictures))];
+    const stranger = Object.keys(cast).find((id) => !recipe.cast.some((c) => c.id === id));
+    if (stranger) refuse(`There is no character called ${stranger}.`);
+    const own = [...new Set(Object.values(cast).flatMap((c) => c.pictures))];
     const found = await this.deps.assets.getMany(own, ownerId);
     if (found.filter((a) => a.kind === "image" && a.status === "ready").length < own.length)
       refuse("One of your pictures is missing, not ready, or not a picture.");
@@ -264,8 +263,8 @@ export class Filming {
   private planned({ film, scenes }: Plan): Work {
     const used = this.used(film!, scenes);
     return {
-      cast: used.cast.filter((c) => !c.picture).length,
-      places: used.places.filter((p) => !p.picture).length,
+      cast: used.cast.map((c) => c.pictures.length),
+      places: used.places.length,
       shots: scenes.map(({ shot, picture }) => {
         const { cast, place } = seenIn(film!, shot!);
         return {
@@ -282,14 +281,14 @@ export class Filming {
 
   /** What the reference would order, before the shots are written. */
   private expected({ recreate, durationMs, media }: RecreateRequest): Work {
-    const { recipe, pictures } = recreate;
+    const { recipe } = recreate;
     const slots = slotsFor(recipe, durationMs);
-    const inUse = (id: string, of: "cast" | "places") =>
-      !pictures[id] &&
-      slots.some(({ from }) => (of === "cast" ? from.cast.includes(id) : from.place === id));
+    const inUse = (id: string) => slots.some(({ from }) => from.cast.includes(id));
     return {
-      cast: recipe.cast.filter((c) => inUse(c.id, "cast")).length,
-      places: recipe.places.filter((p) => inUse(p.id, "places")).length,
+      cast: recipe.cast
+        .filter((c) => inUse(c.id))
+        .map((c) => recreate.cast[c.id]?.pictures.length ?? 0),
+      places: recipe.places.filter((p) => slots.some(({ from }) => from.place === p.id)).length,
       shots: slots.map(({ from, leastMs }) => {
         const seen = Math.min(MOST_SEEN, from.cast.length);
         return {
@@ -324,7 +323,9 @@ export class Filming {
       known.set(key, price);
       return price;
     };
-    const references = times(await one("image", picture, 0, {}), work.cast + work.places);
+    const sheets = await Promise.all(work.cast.map((own) => one("image", picture, own, {})));
+    const place = await one("image", picture, 0, {});
+    const references = sum(...sheets, times(place, work.places));
     const shots = await Promise.all(
       work.shots.map(async ({ given, seen, ms, moves, letters, sound }) => ({
         frame: await one("image", picture, given, {}),
@@ -339,16 +340,14 @@ export class Filming {
     const pictures = sum(references, ...shots.map((s) => s.frame));
     const rest = sum(...shots.flatMap((s) => [s.clip, s.voice, s.sound]));
     const dearest = shots.toSorted((a, b) => b.clip.high - a.clip.high)[0]!;
-    const { cast, places, shots: all } = work;
-    const makes = Math.min(cast + places, Math.max(...all.map((s) => s.given)));
+    // The shot that is shown first has at most this many people in it, and one place.
+    const seen = Math.max(...work.shots.map((s) => s.seen));
+    const first = sheets.toSorted((a, b) => b.high - a.high).slice(0, seen);
     return {
       pictures,
       rest,
       all: sum(pictures, rest),
-      shot: sum(
-        times(await one("image", picture, 0, {}), makes),
-        ...[dearest.frame, dearest.clip, dearest.voice, dearest.sound],
-      ),
+      shot: sum(...first, place, ...[dearest.frame, dearest.clip, dearest.voice, dearest.sound]),
       request,
     };
   }
@@ -414,15 +413,13 @@ export class Filming {
         key: `person:${c.id}`,
         title: `Character: ${nameOf(c.id)}`,
         input: { person: c.id },
-        own: c.picture,
       })),
       ...used.places.map((p) => ({
         key: `place:${p.id}`,
         title: `Place: ${nameOf(p.id)}`,
         input: { place: p.id },
-        own: p.picture,
       })),
-    ].flatMap(({ own, ...task }) => (own ? [] : [{ ...task, kind: "reference" }]));
+    ].map((task) => ({ ...task, kind: "reference" }));
     const made = new Set(references.map((t) => t.key));
     const needsOf = ({ shot }: Scene) =>
       [...shot!.cast.map((id) => `person:${id}`), `place:${shot!.place}`].filter((k) =>
@@ -499,7 +496,7 @@ export class Filming {
         ? { low: price.all.low - price.shot.low, high: price.all.high - price.shot.low }
         : price.rest;
     return {
-      review: `Look at what is made so far. Make a picture again if it is not right. Then continue: the rest costs ${dollars(left)}.`,
+      pause: `Look at what is made so far. Make a picture again if it is not right. Then continue: the rest costs ${dollars(left)}.`,
     };
   }
 
@@ -518,11 +515,12 @@ export class Filming {
     if (!member && !where) return { output: { failed: LEFT_OUT } };
     const prompt = member ? castPrompt(film, member) : placePrompt(film, where!);
     const name = nameOf((member ?? where!).id);
+    const given = (member?.pictures ?? []).map((id) => ({ id, name }));
     // Square, because several views of a character stand side by side in it.
     const aspect = member ? "1:1" : await this.aspect(ctx);
     try {
       const asset = await this.deps.orders.order(ctx, (id) =>
-        this.make(ctx, { prompt, name, aspect, given: [] }, id),
+        this.make(ctx, { prompt, name, aspect, given }, id),
       );
       return { output: { asset: Assets.ref(asset), prompt } };
     } catch (error) {
@@ -565,17 +563,14 @@ export class Filming {
   }
 
   private async references(ctx: TaskContext) {
-    const { film } = Plan.parse(ctx.run.plan);
     const all = [
       ...(await ctx.outputs<Ordered>("person:")),
       ...(await ctx.outputs<Ordered>("place:")),
     ];
     const made = new Map(all.map(({ key, output }) => [key, output.asset?.id]));
     return {
-      person: (id: string) =>
-        film!.cast.find((c) => c.id === id)?.picture ?? made.get(`person:${id}`),
-      place: (id: string) =>
-        film!.places.find((p) => p.id === id)?.picture ?? made.get(`place:${id}`),
+      person: (id: string) => made.get(`person:${id}`),
+      place: (id: string) => made.get(`place:${id}`),
     };
   }
 
@@ -862,7 +857,8 @@ const isThere = (given: { id?: string; name: string }): given is Given => !!give
 
 /** What has to be ordered, before or after the shots are written. */
 interface Work {
-  cast: number;
+  /** For each character, how many pictures of their own the person gave. */
+  cast: number[];
   places: number;
   shots: {
     /** Pictures that its first picture is made from. */

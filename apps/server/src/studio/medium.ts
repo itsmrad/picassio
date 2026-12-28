@@ -126,12 +126,14 @@ type Member = Film["cast"][number];
 type Place = Film["places"][number];
 
 /** The picture that shows every later shot what somebody looks like. */
-export const castPrompt = ({ medium, look }: Film, { look: person }: Member) => {
+export const castPrompt = ({ medium, look }: Film, { look: person, pictures }: Member) => {
   const { picture, without } = wordsFor(medium);
   return [
     sentences(picture, look.rendering),
     sentences(
       `One character, alone: ${person}`,
+      pictures.length > 0 &&
+        "It is the one in the pictures given, made in this medium. Keep what makes them easy to recognise: shape, face, hair, colours, and clothes",
       "Four views of the same character side by side: the whole figure from the front, from the side, and from behind, all the same height, and the face from close by",
       "Standing upright, arms a little away from the body, a calm face, the same clothes and colours in every view",
       "Plain light grey background, soft even light, everything sharp",
@@ -167,18 +169,18 @@ export function seenIn(film: Film, { cast, place }: Shot): Seen {
 export const nameOf = (id: string) => id.replaceAll("-", " ");
 export const PLACE_NAME = "The place";
 
-/** Says who is who. A person's own picture counts for more than any words about it. */
+/** Says who is who. */
 const introduce = ({ cast, place }: Seen) => [
   ...cast.map((member) =>
     sentences(
-      member.picture ? nameOf(member.id) : `${nameOf(member.id)}: ${member.look}`,
+      `${nameOf(member.id)}: ${member.look}`,
       "Keep the shape, face, colours, clothes, and proportions exactly as in the picture given, but not its background or its pose",
     ),
   ),
   ...(place
     ? [
         sentences(
-          place.picture ? PLACE_NAME : `${PLACE_NAME}: ${place.look}`,
+          `${PLACE_NAME}: ${place.look}`,
           "It is the same place as in the picture given, seen from where this shot needs it",
         ),
       ]

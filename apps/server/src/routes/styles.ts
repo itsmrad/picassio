@@ -3,6 +3,7 @@ import { z } from "zod";
 import { requireScope } from "../access/scope.ts";
 import type { Services } from "../services.ts";
 import { shownExample, shownJob, shownStyle } from "../shown.ts";
+import { MakeLike } from "../studio/shots.ts";
 import { FIELD_KEYS, FIELDS } from "../style/fields.ts";
 import { PARTS, partsOf } from "../style/parts.ts";
 import { PRESETS } from "../style/presets.ts";
@@ -39,7 +40,7 @@ const HowToRead = z.strictObject({
 const PRESET_LIST = PRESETS.map((p) => ({ ...p, parts: partsOf(p.values, {}) }));
 const PresetId = z.enum(PRESETS.map((p) => p.id));
 
-export const styleRoutes = ({ styles, styleUse }: Services) =>
+export const styleRoutes = ({ studio, styles, styleUse }: Services) =>
   new Hono<AppEnv>()
     .get("/", requireScope("read"), async (c) => c.json(await styles.list(c.get("userId"))))
     .get("/fields", requireScope("read"), (c) => c.json(FIELD_LIST))
@@ -163,6 +164,27 @@ export const styleRoutes = ({ styles, styleUse }: Services) =>
         return c.json(
           await styles.correctRecipe(id, exampleId, c.get("userId"), c.req.valid("json")),
         );
+      },
+    )
+    /** Makes a new video in the shape of this one. `estimate` says what that costs. */
+    .post(
+      "/:id/examples/:exampleId/make",
+      requireScope(["edit", "generate"]),
+      valid("json", MakeLike),
+      async (c) => {
+        const { id, exampleId } = c.req.param();
+        const made = await studio.makeLike(c.get("userId"), id, exampleId, c.req.valid("json"));
+        return c.json(made, 201);
+      },
+    )
+    .post(
+      "/:id/examples/:exampleId/make/estimate",
+      requireScope("read"),
+      valid("json", MakeLike),
+      async (c) => {
+        const { id, exampleId } = c.req.param();
+        const asked = c.req.valid("json");
+        return c.json(await studio.priceLike(c.get("userId"), id, exampleId, asked));
       },
     )
     .delete("/:id/examples/:exampleId", requireScope("edit"), async (c) => {

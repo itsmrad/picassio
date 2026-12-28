@@ -300,10 +300,10 @@ const Run = RunSummary.extend({
   spentUsd: z.number(),
   reviewSteps: z.array(z.string()).describe("Keys of the steps to read before you continue."),
   pausedBy: z
-    .enum(["run_limit", "key_limit", "platform_limit", "no_credit"])
+    .enum(["run_limit", "key_limit", "platform_limit", "no_credit", "first_part"])
     .nullable()
     .describe(
-      "Which limit paused it: the run's own budget, the API key's monthly limit, the server's allowance, or an empty balance at a provider. Only a higher budgetUsd helps with run_limit.",
+      "Why it paused. first_part: look at what is made so far, then continue for the rest. Otherwise which limit it was: the run's own budget, the API key's monthly limit, the server's allowance, or an empty balance at a provider. Only a higher budgetUsd helps with run_limit.",
     ),
   updatedAt: date,
   tasks: z.array(
@@ -979,6 +979,25 @@ export const NOTES: Record<string, Note> = {
     title: "Correct a recipe",
     about: "Each part you send replaces that whole part, and counts as certain.",
     answer: Recipe,
+  },
+  "POST /styles/:id/examples/:exampleId/make": {
+    title: "Make a video like this one",
+    about:
+      "The example needs a recipe. first says what is made before you look and continue the run: every picture, one whole shot, or everything. This costs money, never more than budgetUsd.",
+    answer: z.strictObject({ projectId: z.string(), runId: z.string() }),
+  },
+  "POST /styles/:id/examples/:exampleId/make/estimate": {
+    title: "See what a video like this one costs",
+    about: "With the same body. This is free.",
+    answer: z.strictObject({
+      pictures: z.number().describe("The most that only the pictures cost."),
+      shot: z.number().describe("The most that one finished shot costs."),
+      all: z
+        .tuple([z.number(), z.number()])
+        .describe("What everything usually costs, and the most."),
+      minutes: z.number(),
+      leastUsd: z.number().describe("A lower budgetUsd is refused."),
+    }),
   },
   "DELETE /styles/:id/examples/:exampleId": { title: "Forget a video", answer: Ok },
   "POST /imports/check": {

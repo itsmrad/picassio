@@ -29,6 +29,7 @@ const STOPPED: Record<NonNullable<Run["pausedBy"]>, string> = {
   run_limit: "Stopped at your spending limit",
   key_limit: "Stopped at the limit of your API key",
   platform_limit: "Stopped at this server's allowance",
+  first_part: "The first part is ready",
   no_credit: "Your balance at a provider is empty",
 };
 export const runTitle = ({ status, pausedBy }: Pick<Run, "status" | "pausedBy">) =>
