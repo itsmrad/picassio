@@ -18,7 +18,13 @@ export function shortcuts(editor: Editor): [combo: string, label: string, run: (
   };
   const zoom = (by: number) =>
     zoomTo(doc(), view.getState().pxPerMs * by, undefined, playback.getState().timeMs);
+  const noClip = () => editor.getState().say("Go to a clip first, with Tab and the arrow keys.");
   return [
+    // These three are here to be listed. `gridKey` does the work. They come first, so that away from a
+    // clip T still adds text: the newest shortcut wins.
+    ["g", "Move the clip you are on", noClip],
+    ["t", "Trim the clip you are on", noClip],
+    ["shift+f10", "Open the menu of the clip you are on", noClip],
     ["space", "Play or pause", toggle],
     ["left", "Back one frame", () => step(-1)],
     ["right", "Forward one frame", () => step(1)],
@@ -91,6 +97,14 @@ export function gridKey(
     handled();
   };
 
+  // A Mac has no key for this, and elsewhere the browser would open it away from the clip.
+  if (e.key === "F10" && e.shiftKey) {
+    const { left, bottom } = (e.target as HTMLElement).getBoundingClientRect();
+    const at = { clientX: Math.max(0, left) + 8, clientY: bottom - 4 };
+    const press = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, ...at });
+    e.target!.dispatchEvent(press);
+    return handled();
+  }
   if (e.key === "g") return enter("move");
   if (e.key === "t") return enter("end");
   if (mode && e.key === "Enter") return enter(null);
@@ -108,6 +122,8 @@ export function gridKey(
   if (mode === "move") {
     if (sideways) act.nudge(editor, (frames * 1000) / doc.canvas.fps);
     else act.changeTrack(editor, vertical as 1 | -1);
+    const now = findClip(editor.getState().doc, clipId)!;
+    announce(`${now.track.name}, starts at ${spoken(now.clip.startMs, doc.canvas.fps)}`);
     requestAnimationFrame(() => focus(clipId));
     return;
   }
@@ -131,11 +147,18 @@ export function gridKey(
   }
 }
 
+/** The clip that had the focus when its menu opened. A press of a pointer takes the focus away first. */
+let menuOf: string | undefined;
+export const menuOpens = () => {
+  menuOf = (document.activeElement as HTMLElement | null)?.dataset.clip;
+};
+
 /** When the focused clip is deleted, by anyone, focus goes to the clip that follows, or to the grid. */
 export function keepFocus(editor: Editor, grid: HTMLElement, focus: (clipId: string) => void) {
   return editor.subscribe((now, before) => {
     const { activeElement } = document;
-    const clipId = activeElement instanceof HTMLElement && activeElement.dataset.clip;
+    if (!(activeElement instanceof HTMLElement)) return;
+    const clipId = activeElement.closest("[role=menu]") ? menuOf : activeElement.dataset.clip;
     if (!clipId || now.doc === before.doc || findClip(now.doc, clipId)) return;
     const gone = findClip(before.doc, clipId);
     if (!gone) return;

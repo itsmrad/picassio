@@ -101,3 +101,9 @@ export async function until<T>(check: () => Promise<T | false | null | undefined
   }
   throw new Error("Timed out waiting.");
 }
+
+const buzz = [1, 2, 3, 4, 5, 6, 8, 10, 13, 17, 21]
+  .map((n) => `sin(${n}*(2*PI*130*t+6*sin(2*PI*0.7*t)))/${n}`)
+  .join("+");
+/** For FFmpeg's `aevalsrc`: a buzz at a changing pitch, in syllables, which passes for a voice. */
+export const VOICE = `0.12*(${buzz})*max(0,sin(2*PI*2*t))`;

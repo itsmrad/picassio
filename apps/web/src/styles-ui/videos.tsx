@@ -91,7 +91,7 @@ export function Videos({ style, analyses }: { style: Style; analyses: Map<string
         void addFiles([...event.dataTransfer.files]);
       }}
     >
-      <h2 id="videos" className="font-semibold text-lg">
+      <h2 id="videos" className="mb-1 font-semibold text-lg">
         Videos to learn from
       </h2>
       <p className="mb-1 max-w-140 text-text-2">
@@ -104,7 +104,7 @@ export function Videos({ style, analyses }: { style: Style; analyses: Map<string
       </p>
       <ul className="flex flex-col">
         {style.examples.map((example) => (
-          <li key={example.id} className="border-bg-3 border-t py-2 last:border-b">
+          <li key={example.id} className="border-line border-t py-2 last:border-b">
             <Video
               example={example}
               analysis={analyses.get(example.id)}
@@ -114,7 +114,7 @@ export function Videos({ style, analyses }: { style: Style; analyses: Map<string
           </li>
         ))}
         {uploads.map((upload) => (
-          <li key={upload.name} className="flex flex-col gap-1.5 border-bg-3 border-t py-3">
+          <li key={upload.name} className="flex flex-col gap-1.5 border-line border-t py-3">
             <span className="flex justify-between gap-2">
               <span className="flex-1 truncate">{upload.name}</span>
               <span className="text-sm text-text-2">
@@ -172,7 +172,7 @@ export function Videos({ style, analyses }: { style: Style; analyses: Map<string
         description="The style stops following this video. Values you set yourself stay."
         footer={
           <>
-            <Button onClick={() => setRemoving(null)}>Keep it</Button>
+            <Button onClick={() => setRemoving(null)}>Cancel</Button>
             <Button
               look="danger"
               onClick={() => {
