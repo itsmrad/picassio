@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { boot, chest, skirtCloth, sleeve, trousers } from "./clothes.ts";
+import { bendOf } from "./deeds/limbs.ts";
 import { drawnBox, mixed } from "./drawn.ts";
 import { drawnFace, HEAD } from "./faces.ts";
 import type { Body } from "./figure.ts";
@@ -7,7 +8,7 @@ import { sculptedBeard, sculptedHair } from "./hair.ts";
 import { group, mesh, paint } from "./parts.ts";
 import type { Pose } from "./pose.ts";
 import type { Person } from "./schema.ts";
-import { clamp, ease, hashOf } from "./sums.ts";
+import { clamp, hashOf } from "./sums.ts";
 
 /** Lengths in blocks at size 1. `animals.ts` and `act.ts` count with them too. */
 export const CLASSIC = { hips: 1, neck: 2.05, sits: 0.2 };
@@ -199,13 +200,13 @@ export function classic(
     ...{ root, head, hand: armR.hand, height: 3, reach: 0.85 },
     face: { at: new THREE.Vector3(0, 0.42, HEAD.r), half: [0.36, 0.3] },
     show(pose) {
-      const bend = pose.lean * (1 - ease((Math.abs(pose.lean) - 0.5) / 0.5));
-      stand(root, { ...pose, lean: pose.lean - bend }, p.size);
+      const { bend, lean } = bendOf(pose);
+      stand(root, { ...pose, lean }, p.size);
       all.position.y = -CLASSIC.sits * clamp(Math.min(pose.legL, pose.legR) / 1.42);
       upper.rotation.x = bend;
       legL.rotation.x = -pose.legL;
       legR.rotation.x = -pose.legR;
-      if (skirt) skirt.rotation.x = -Math.min(pose.legL, pose.legR) * 0.8 - bend;
+      if (skirt) skirt.rotation.x = -Math.max(0, Math.min(pose.legL, pose.legR)) * 0.8 - bend;
       const rest = pose.squash;
       body.scale.set(1 / Math.sqrt(rest), rest, 1 / Math.sqrt(rest));
       head.position.y = CLASSIC.neck * rest;

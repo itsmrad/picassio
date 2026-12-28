@@ -1,3 +1,6 @@
+import { carryOn } from "./deeds/after.ts";
+import { contactsOf, isHandDeed, secondsOf } from "./deeds/table.ts";
+import type { Before } from "./deeds/things.ts";
 import { PLACES, PROPS } from "./ready.ts";
 import type { Camera, Deed, Figure, Film, Line, Score, Shot, Standing } from "./schema.ts";
 import { MAX_SECONDS, Place } from "./schema.ts";
@@ -21,6 +24,9 @@ export interface PlannedLine extends Line {
 }
 export interface PlannedDeed extends Deed {
   for: number;
+  /** The second at which something is touched, and all of them when it happens again and again. */
+  contact?: number;
+  contacts?: number[];
 }
 /** One shot with everything that it shows, and nothing else, so that it can be drawn alone. */
 export interface PlannedShot {
@@ -43,6 +49,8 @@ export interface PlannedShot {
   key?: string;
   rim?: string;
   brightness: number;
+  /** What earlier shots have changed: who holds what, and what has been dug. */
+  before?: Before;
 }
 export interface FilmPlan {
   shape: Film["shape"];
@@ -159,7 +167,8 @@ export function planFilm(film: Film, voices: Voices = {}): { plan: FilmPlan; pro
     };
     for (const deed of shot.does) {
       target(`${deed.do} by`, deed.who);
-      target(`${deed.who} does ${deed.do} to`, deed.to);
+      // Those are about things as well, which can be in a hand: `carryOn` looks for them.
+      if (!isHandDeed(deed)) target(`${deed.who} does ${deed.do} to`, deed.to);
       const isWalk = deed.do === "walk" || deed.do === "run";
       if (isWalk && (deed.to === undefined || typeof deed.to === "number"))
         problems.push(`${where}: ${deed.who} needs "to" for ${deed.do}: a name or [x, z].`);
@@ -178,10 +187,12 @@ export function planFilm(film: Film, voices: Voices = {}): { plan: FilmPlan; pro
       cast: Object.fromEntries(
         Object.keys(people).flatMap((id) => (film.cast[id] ? [[id, film.cast[id]]] : [])),
       ),
-      does: shot.does.map((d) => ({
-        ...d,
-        for: d.for ?? DEED_SECONDS[d.do] ?? Math.max(0.3, seconds - d.at),
-      })),
+      does: shot.does.map((d) => {
+        const takes =
+          d.for ?? DEED_SECONDS[d.do] ?? secondsOf(d.do) ?? Math.max(0.3, seconds - d.at);
+        const contacts = contactsOf({ ...d, for: takes }, film.cast[d.who]?.kind === "animal");
+        return { ...d, for: takes, ...(contacts.length && { contact: contacts[0]!, contacts }) };
+      }),
       says: [],
       hits: shot.sounds.filter((s) => s.hit).map((s) => s.at),
       mood: shot.mood ?? place.mood ?? (place.inside ? "cosy" : "day"),
@@ -192,6 +203,8 @@ export function planFilm(film: Film, voices: Voices = {}): { plan: FilmPlan; pro
     });
     from += frames;
   }
+
+  problems.push(...carryOn(shots));
 
   const seconds = from / FPS;
   if (seconds > MAX_SECONDS)

@@ -1,4 +1,8 @@
 import { faceOf } from "./animals.ts";
+import { goesAlong, type Spot, spotFor } from "./deeds/aims.ts";
+import { eyesOn, handDeeds } from "./deeds/moves.ts";
+import { isHandDeed } from "./deeds/table.ts";
+import { type HeldNow, Things } from "./deeds/things.ts";
 import type { PlannedDeed, PlannedShot } from "./plan.ts";
 import type { Face, Pose, Way } from "./pose.ts";
 import type { FEELINGS, Prop, Standing } from "./schema.ts";
@@ -164,6 +168,10 @@ export class Acting {
   readonly shot: PlannedShot;
   private readonly deeds = new Map<string, PlannedDeed[]>();
 
+  /** Follows what goes from hand to hand. */
+  readonly things: Things;
+  private isFollowed = false;
+
   constructor(shot: PlannedShot) {
     this.shot = shot;
     for (const deed of [...shot.does].sort((a, b) => a.at - b.at)) {
@@ -171,6 +179,9 @@ export class Acting {
       own.push(deed);
       this.deeds.set(deed.who, own);
     }
+    this.things = new Things(this);
+    this.things.follow();
+    this.isFollowed = true;
   }
 
   of(id: string) {
@@ -198,6 +209,13 @@ export class Acting {
         up + mix(y * low, 0.34 + ahead, flat) * s,
         z - Math.cos(yaw) * back,
       ];
+    }
+    const holder = Object.keys(this.shot.cast).find((id) => this.things.held(id, t)?.id === what);
+    if (holder) {
+      // About there: exactly would depend on where they look.
+      const { x, z, up, yaw } = this.stand(holder, t);
+      const { size } = this.shot.cast[holder]!;
+      return [x + Math.sin(yaw) * 0.8 * size, up + 1.4 * size, z + Math.cos(yaw) * 0.8 * size];
     }
     const prop = this.shot.place.props.find((p) => p.id === what);
     if (!prop) return;
@@ -271,7 +289,39 @@ export class Acting {
     let { x, z, up } = home;
     let yaw = withFacing ? home.yaw : 0;
     let [pace, walked] = [0, 0];
+    let free = 0;
     for (const deed of this.of(id)) {
+      if (isHandDeed(deed)) {
+        const goes = this.approach(deed, x, z, free);
+        if (goes && t > goes.from) {
+          const k = clamp((t - goes.from) / goes.takes);
+          const way = goes.far * soft(k);
+          x = goes.x + (goes.to.x - goes.x) * soft(k);
+          z = goes.z + (goes.to.z - goes.z) * soft(k);
+          walked += way;
+          const speed = goes.far / goes.takes;
+          if (goes.far > 0.7)
+            yaw = towards(
+              yaw,
+              Math.atan2(goes.to.x - goes.x, goes.to.z - goes.z),
+              ease((t - goes.from) / 0.25),
+            );
+          yaw = towards(yaw, goes.to.yaw, ease((t - goes.from - goes.takes + 0.22) / 0.26));
+          if (k < 1)
+            pace =
+              Math.min(ease(k * goes.takes * 5), ease((1 - k) * goes.takes * 5)) *
+              clamp(speed / 4, 0.25, 1);
+        }
+        const along = goesAlong(this, deed, t);
+        if (along) {
+          x += along[0];
+          z += along[2];
+          const long = Math.hypot(along[0], along[2]);
+          walked += deed.do === "pull" ? -long : long;
+          if (t < deed.at + deed.for * 0.92) pace = 0.3;
+        }
+        free = deed.at + deed.for;
+      }
       if (deed.at > t) break;
       if (deed.do === "turn" && withFacing) {
         const to = deed.to ?? "camera";
@@ -308,18 +358,58 @@ export class Acting {
       const fixed = deed.for !== undefined && planned < this.shot.seconds - deed.at - 0.01;
       const takes = fixed ? planned : way / SPEED[deed.do];
       const k = clamp((t - deed.at) / takes);
-      // Soft at both ends, steady between them.
-      const soft = k + (Math.sin(2 * Math.PI * k) / (2 * Math.PI)) * -0.35;
-      x += (dx / far) * way * soft;
-      z += (dz / far) * way * soft;
-      walked += way * soft;
+      x += (dx / far) * way * soft(k);
+      z += (dz / far) * way * soft(k);
+      walked += way * soft(k);
+      free = deed.at + takes;
       yaw = towards(yaw, Math.atan2(dx, dz), ease((t - deed.at) / 0.25));
       pace =
         k < 1
           ? Math.min(ease(k * takes * 5), ease((1 - k) * takes * 5)) * (deed.do === "run" ? 1 : 0.6)
           : 0;
     }
+    if (withFacing) yaw = this.facesPartner(id, x, z, yaw, t);
     return { x, z, up, yaw, pace, walked };
+  }
+
+  private readonly goes = new Map<PlannedDeed, Goes | undefined>();
+  private asked = 0;
+  /** The steps before a deed, so that the hands get to it. They end when the deed begins. */
+  private approach(deed: PlannedDeed, x: number, z: number, free: number): Goes | undefined {
+    if (this.goes.has(deed)) return this.goes.get(deed);
+    // Two people who both go to each other: the second one waits.
+    if (this.asked > 1) return;
+    this.asked++;
+    const to = spotFor(this, deed, x, z);
+    this.asked--;
+    let goes: Goes | undefined;
+    if (to) {
+      const end = deed.at + 0.12;
+      const long = Math.hypot(to.x - x, to.z - z);
+      const from = Math.max(free, end - Math.max(0.3, long / SPEED.walk));
+      const takes = Math.max(0.1, end - from);
+      // With no time to walk there they are on their way already when the shot begins.
+      const far = free === 0 ? Math.min(long, takes * 3.4) : long;
+      const k = long ? 1 - far / long : 0;
+      goes = { from, takes, far, x: x + (to.x - x) * k, z: z + (to.z - z) * k, to };
+    }
+    if (this.isFollowed && !this.asked) this.goes.set(deed, goes);
+    return goes;
+  }
+
+  /** Whoever gets something, or is hugged, turns to the other one. */
+  private facesPartner(id: string, x: number, z: number, yaw: number, t: number) {
+    for (const deed of this.shot.does) {
+      if (deed.to !== id || deed.who === id || !["give", "take", "hug"].includes(deed.do)) continue;
+      if (!this.shot.cast[deed.who] || t < deed.at - 0.1) continue;
+      const other = this.stand(deed.who, Math.min(t, deed.at + deed.for), false);
+      yaw = towards(yaw, Math.atan2(other.x - x, other.z - z), ease((t - deed.at + 0.1) / 0.35));
+    }
+    return yaw;
+  }
+
+  isSeated(id: string, t: number) {
+    return this.posture(this.shot.people[id] ?? {}, this.of(id), t).seat > 0.5;
   }
 
   /** `eye` is where the camera is, for those who look into it. */
@@ -387,9 +477,9 @@ export class Acting {
       pose.lean = mix(pose.lean, -Math.PI / 2, flat);
       pose.at[1] += 0.34 * figure.size * flat;
     }
-    if (own.holds) blend(pose, 1, pose.armL, seat ? [0.05, -0.35, 0.9] : [0.16, -0.62, 0.72]);
     this.gestures(pose, deeds, t);
     this.speak(pose, id, t);
+    handDeeds(this, pose, id, t);
     if (!flat) this.brace(pose, deeds, t);
     this.startle(pose, id, own, deeds, t);
     this.gaze(pose, id, own, deeds, t, eye, flat);
@@ -620,7 +710,7 @@ export class Acting {
           ) as Way,
       );
       const on = during(l, 0.05, line.seconds, 0.3) * 0.8;
-      blend(pose, on, left!, this.shot.people[id]?.holds ? pose.armR : right!);
+      blend(pose, on, left!, this.things.held(id, t) ? pose.armR : right!);
     }
   }
 
@@ -657,6 +747,13 @@ export class Acting {
     }
     for (const d of deeds) {
       if (d.at > t) break;
+      if (isHandDeed(d)) {
+        const on = eyesOn(this, d, t);
+        // Before the hands get there, and a moment longer.
+        const k = on ? during(t, d.at, d.for + 0.4, 0.25) : 0;
+        const [y, u] = on ? angles(on) : [0, 0];
+        [yaw, up] = [mix(yaw, y, k), mix(up, u + (pose.bend ?? 0), k)];
+      }
       if (d.do !== "look" && d.do !== "point") continue;
       const [y, u] = angles(d.to ?? "camera");
       // Eyes go first, and the head follows.
@@ -691,14 +788,20 @@ export class Acting {
     return [(dx * c - dz * s) / far, dy / far, (dx * s + dz * c) / far];
   }
 
-  prop(id: string, t: number): PropNow {
+  prop(id: string, t: number): PropNow & Partial<HeldNow> {
+    const one = this.things.all.get(id);
+    return one ? this.things.where(one, t) : this.still(id, t);
+  }
+
+  /** Without what hands do to it. */
+  still(id: string, t: number): PropNow {
     const prop = this.shot.place.props.find((p) => p.id === id)!;
     const now: PropNow = {
       at: [...prop.at],
       yaw: radians(prop.turn),
       size: prop.size,
       open: 0,
-      tip: 0,
+      tip: this.shot.before?.things[id]?.tip ?? 0,
       light: 1,
       handle: 0,
       behind: this.of(id).find((d) => d.do === "open")?.colour,
@@ -739,6 +842,18 @@ export class Acting {
     return now;
   }
 }
+
+interface Goes {
+  /** When the steps begin, and how long they take. */
+  from: number;
+  takes: number;
+  far: number;
+  x: number;
+  z: number;
+  to: Spot;
+}
+/** Soft at both ends, steady between them. */
+const soft = (k: number) => k - (Math.sin(2 * Math.PI * k) / (2 * Math.PI)) * 0.35;
 
 export interface PropNow {
   at: Way;

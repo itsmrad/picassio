@@ -1,3 +1,4 @@
+import { HAND_PROPS } from "./deeds/props.ts";
 import type { FilmInput, MATERIALS, Part } from "./schema.ts";
 
 /** Ready props and places. All are data in the form that a scene uses, so each can be changed. */
@@ -878,6 +879,7 @@ export const PROPS: Record<string, ReadyProp> = {
       box([4.2, 0.16, 0.2], [0, 1.2, 0], c, "metal"),
     ],
   },
+  ...HAND_PROPS,
 };
 
 function hut(c: string, snow: boolean): Part[] {
