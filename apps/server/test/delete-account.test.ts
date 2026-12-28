@@ -192,6 +192,17 @@ async function fill(person: Person) {
       status: "succeeded",
     });
   await db().insert(schema.aiSettings).values({ ownerId });
+  // Not of the shared video, which people still open.
+  const about = { ownerId, assetId };
+  await db()
+    .insert(schema.reports)
+    .values({ id: `rep_${ownerId}`, ...about, shareId: "x", title: "Mine", reason: "It is me" });
+  await db()
+    .insert(schema.generationRecords)
+    .values({
+      ...{ id: `rec_${ownerId}`, ...about, kind: "image", model: "m", prompt: "a red bicycle" },
+      outcome: "made",
+    });
   await db()
     .insert(schema.verification)
     .values({ id: ownerId, identifier: "reset", value: ownerId, expiresAt: new Date(2100, 0) });

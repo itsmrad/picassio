@@ -366,6 +366,16 @@ with a voice or media, before its script is paid for.
 Faces in the pictures a request starts from are not looked at yet; that check belongs in
 `refuseRealPeople`. Film characters are allowed, although a model may give them the actor's face.
 
+`generate/records.ts` writes a row in `generation_records` before anything is sent, and for each refusal
+that protects a person: who asked, when, the model, the words, the voice, and SHA-256 of the files it
+started from. The answer adds the provider's request id and SHA-256 of the new file. The row outlives the
+asset, and goes with the account. No screen or route shows it.
+
+Anyone who opens a public page can report it (`share/reports.ts`). That hides the video at once, under
+every link to it, until the owner of the server decides with `scripts/reports.ts`. After a video was
+kept, more reports are written down but do not hide it. A new public page that shows a picture or
+plays a sound needs this link too. The page of a shared style shows only its name and values.
+
 `services.speech` says a text aloud and writes down what is said, both with the time of every word.
 Without a key for a provider, English is written down on this machine. The model for that (Whisper
 base, Apache 2.0) is downloaded to `MODELS_DIR` when somebody first needs it, about 210 MB, and every
@@ -408,7 +418,7 @@ server goes on with such rows, so a crash or a storage that is away only delays 
 
 | What | How it goes |
 |---|---|
-| `projects`, `revisions`, `versions`, `comments`, `chats`, `chat_messages`, `runs`, `run_tasks`, `styles`, `style_examples`, `style_uses`, `ai_settings`, `events`, `jobs` | With the `user` row |
+| `projects`, `revisions`, `versions`, `comments`, `chats`, `chat_messages`, `runs`, `run_tasks`, `styles`, `style_examples`, `style_uses`, `ai_settings`, `events`, `jobs`, `generation_records`, `reports` | With the `user` row |
 | `session`, `account`, `verification`, `api_keys`, `provider_keys`, `webhooks`, `shares` | At once |
 | `assets`: `assets/<id>/`, `exports/<job>/`, `uploads/<id>` | One by one, files first |
 | Export jobs: `exports/<id>.json`, `exports/<job>/`, `work/export-<job>` | One by one, files first |

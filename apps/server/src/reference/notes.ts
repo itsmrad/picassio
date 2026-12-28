@@ -335,6 +335,11 @@ const Share = z.strictObject({
   title: z.string(),
   comments: z.boolean().describe("Whether whoever watches may leave a comment."),
   url: z.url(),
+  hidden: z
+    .boolean()
+    .describe(
+      "Somebody reported the video, so nobody can watch it unless the server's owner allows it.",
+    ),
 });
 const StyleValues = z.strictObject(
   Object.fromEntries(
