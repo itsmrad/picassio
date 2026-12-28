@@ -237,7 +237,9 @@ test("on the smallest phones the bar is one line, and the time can be read", asy
   await newProject(page);
   for (const width of [360, 320]) {
     await page.setViewportSize({ width, height: 640 });
-    expect((await page.getByRole("banner").boundingBox())!.height).toBe(44);
+    // Only the phone's layout has this tab. The bar of the wide one goes away with it.
+    await expect(page.getByRole("tab", { name: "Chat", exact: true })).toBeVisible();
+    await expect(page.getByRole("banner")).toHaveJSProperty("offsetHeight", 44);
     const time = page.getByTestId("time").locator("..");
     expect(await time.evaluate((e) => e.scrollWidth <= e.clientWidth), `${width}`).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
