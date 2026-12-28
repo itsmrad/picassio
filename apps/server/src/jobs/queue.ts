@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { newId } from "@picassio/core";
-import { and, desc, eq, inArray, lt, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, lt, or, sql } from "drizzle-orm";
 import type { Logger } from "pino";
 import { actAs, currentKeyId } from "../access/current.ts";
 import type { Database, Db, Tx } from "../db/client.ts";
@@ -123,6 +123,7 @@ export class Jobs {
     return job;
   }
 
+  /** `type` also finds the kinds below it: "asset.transcribe" finds "asset.transcribe.local". */
   async list(ownerId: string, projectId: string, type?: string, before?: string) {
     return this.db
       .select()
@@ -131,7 +132,7 @@ export class Jobs {
         and(
           eq(jobs.ownerId, ownerId),
           eq(jobs.projectId, projectId),
-          type ? eq(jobs.type, type) : undefined,
+          type ? or(eq(jobs.type, type), sql`starts_with(${jobs.type}, ${`${type}.`})`) : undefined,
           await olderThan(this.db, jobs, ownerId, before),
         ),
       )

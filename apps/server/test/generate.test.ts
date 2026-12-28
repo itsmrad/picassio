@@ -886,11 +886,13 @@ test("without a key, English is written down here for free, and other languages 
   Object.assign(config, { ELEVENLABS_API_KEY: undefined, SARVAM_API_KEY: undefined });
   const heard: Parameters<Listener["listen"]>[] = [];
   const words = [{ text: "Hello", startMs: 0, endMs: 400 }];
+  const finish = Promise.withResolvers<void>();
   speech.local = {
     model: "stand-in",
     usdPerMinute: 0,
     listen: async (...given) => {
       heard.push(given);
+      await finish.promise;
       return { language: "en", words };
     },
   };
@@ -898,8 +900,10 @@ test("without a key, English is written down here for free, and other languages 
     const sound = join(config.DATA_DIR, "free.wav");
     await ffmpeg.run(["-f", "lavfi", "-i", "sine=duration=1", sound]);
     await storage.putFile("test/free", sound, "audio/wav");
+    const { body: project } = await ana("POST", "/api/projects", { name: "Talk" });
     const { id } = await assets.create({
       ownerId: ana.userId,
+      projectId: project.id,
       kind: "audio",
       name: "Tone",
       status: "ready",
@@ -917,8 +921,18 @@ test("without a key, English is written down here for free, and other languages 
     await database.db.delete(usage);
     // Other languages would come out as made-up English, so it is not guessed.
     expect((await ask({})).body.error.code).toBe("choose_language");
-    const { body } = await ask({ language: "en" });
+    const presses = await Promise.all([1, 2, 3].map(() => ask({ language: "en" })));
+    const { body } = presses[0]!;
+    await until(async () => heard.length > 0);
+    presses.push(await ask({ language: "en" }));
+    expect(new Set(presses.map((press) => press.body.id)).size).toBe(1);
+    // The editor asks for this after a reload, to show what is still running.
+    const list = (type: string) => ana("GET", `/api/projects/${project.id}/jobs?type=${type}`);
+    expect((await list("asset.transcribe")).body).toMatchObject([{ id: body.id, assetId: id }]);
+    expect((await list("asset.trans")).body).toEqual([]);
+    finish.resolve();
     await until(async () => (await jobs.get(body.id, ana.userId)).status === "succeeded");
+    expect(heard).toHaveLength(1);
     expect((await assets.get(id, ana.userId)).transcript).toEqual({ language: "en", words });
     expect(heard[0]![1].samples).toBe(16_000);
     expect(await database.db.select().from(usage)).toHaveLength(0);
