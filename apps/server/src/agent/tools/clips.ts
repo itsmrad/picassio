@@ -16,7 +16,7 @@ import { retime } from "../retime.ts";
 import type { EditSession } from "../session.ts";
 import { sec, span, Time } from "../time.ts";
 import { clipLine } from "../view.ts";
-import { withTheirSound } from "./cutting.ts";
+import { sideEffects, withTheirSound } from "./cutting.ts";
 import { defineTool } from "./tool.ts";
 
 const Clips = z
@@ -355,14 +355,18 @@ export const arrange = defineTool({
       }
       case "delete": {
         need(input.clips, "clips");
+        let also = "";
         for (const close of [true, false]) {
-          const ids = picked
+          const chosen = picked
             .filter(({ track }) => (input.close_gap ?? leads(track.role)) === close)
-            .map((p) => p.clip.id);
-          if (!ids.length) continue;
-          draft.do({ type: "clip.remove", clipIds: ids, ripple: close ? "all" : "none" });
+            .map((p) => p.clip);
+          if (!chosen.length) continue;
+          const spans = chosen.map((c): Range => [c.startMs, clipEnd(c)]);
+          if (close) also = sideEffects(session, spans, chosen);
+          const clipIds = chosen.map((c) => c.id);
+          draft.do({ type: "clip.remove", clipIds, ripple: close ? "all" : "none" });
         }
-        return finish(`Delete ${names}`, `Deleted ${names}.`);
+        return finish(`Delete ${names}`, `Deleted ${names}.${also}`);
       }
       case "duplicate": {
         need(input.clips, "clips");
