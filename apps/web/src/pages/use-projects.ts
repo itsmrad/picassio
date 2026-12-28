@@ -1,7 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { InferResponseType } from "hono/client";
 import { useLocation } from "wouter";
+import { addFiles, mediaType } from "../dock/uploads.ts";
 import { api, read } from "../lib/api.ts";
+import { withoutEnding } from "../lib/format.ts";
 import { toast } from "../ui/toast.tsx";
 import { sampleOps } from "./sample.ts";
 
@@ -15,7 +17,6 @@ export const FORMATS = [
 ];
 /** Vertical until the first video or picture is added, which then sets the shape. */
 export const MATCH_FIRST = { label: "Match my first video", width: 1080, height: 1920, auto: true };
-type Size = { width: number; height: number; auto?: boolean };
 
 const LIST = ["projects"];
 const BIN = ["projects", "removed"];
@@ -27,21 +28,36 @@ export const useBin = () =>
 
 const complain = (error: Error) => toast(error.message, { kind: "error" });
 
-/** Makes a project and opens it. */
+interface NewProject {
+  width: number;
+  height: number;
+  auto?: boolean;
+  sample?: boolean;
+  files?: File[];
+}
+
+/** Makes a project and opens it. Files go into its library. */
 export function useCreateProject() {
   const [, go] = useLocation();
   const queries = useQueryClient();
   return useMutation({
-    mutationFn: async ({ sample, ...size }: Size & { sample?: boolean }) => {
-      const { width, height, auto } = size;
+    mutationFn: async ({ width, height, auto, sample, files }: NewProject) => {
+      const usable = files?.filter((f) => f.size && mediaType(f)) ?? [];
+      if (files && !usable.length) {
+        throw new Error("We can't read this. Use MP4, MOV, WebM, JPG, PNG, MP3 or WAV.");
+      }
+      // A video says more about the project than the song dropped with it.
+      const first = usable.find((f) => !mediaType(f)!.startsWith("audio")) ?? usable[0];
+      const name = first ? withoutEnding(first.name).slice(0, 200) : "Untitled project";
       const project = await read(
         api.projects.$post({
-          json: {
-            name: sample ? "Your first video" : "Untitled project",
-            canvas: { width, height, auto },
-          },
+          json: { name: sample ? "Your first video" : name, canvas: { width, height, auto } },
         }),
       );
+      if (files) {
+        const problems = await addFiles(files, project.id);
+        if (problems.length) toast(problems.join(" "), { kind: "error" });
+      }
       if (sample) {
         const json = { ops: sampleOps(project.doc) as never, label: "Add the sample" };
         await read(api.projects[":id"].commits.$post({ param: project, json }));
@@ -50,7 +66,8 @@ export function useCreateProject() {
     },
     onSuccess: (project) => {
       void queries.invalidateQueries({ queryKey: LIST });
-      go(`/project/${project.id}`);
+      // Someone who went elsewhere meanwhile finds it in the list.
+      if (location.pathname === "/") go(`/project/${project.id}`);
     },
     onError: complain,
   });

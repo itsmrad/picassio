@@ -8,6 +8,7 @@
   --bg-1: #181818; /* panels, track lanes */
   --bg-2: #222222; /* fields, own messages, composer */
   --bg-3: #2e2e2e; /* hover, pressed, selected row, secondary button */
+  --bg-4: #373737; /* hover on --bg-3 */
   --line: #2a2a2a; /* decorative divider only */
   --line-control: #757575; /* composer, slider track, focusable outlines */
 
@@ -50,6 +51,7 @@
   --bg-1: #f6f6f6;
   --bg-2: #ffffff;
   --bg-3: #e8e8e8;
+  --bg-4: #dadada;
   --line: #d9d9d9;
   --line-control: #7c7c7c;
   --text-1: #1a1a1a;
@@ -87,6 +89,7 @@
   --color-bg-1: var(--bg-1);
   --color-bg-2: var(--bg-2);
   --color-bg-3: var(--bg-3);
+  --color-bg-4: var(--bg-4);
   --color-line: var(--line);
   --color-line-control: var(--line-control);
   --color-text-1: var(--text-1);
