@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useLocation } from "wouter";
 import { ApiError } from "../lib/api.ts";
 import { Page } from "../pages/page.tsx";
@@ -69,6 +69,13 @@ function useSaving(id: string) {
   const presets = usePresets();
   const made = useRef<string | null>(isSaved(id) ? null : id);
   const saving = useRef<Promise<string | null> | null>(null);
+  const open = useRef(false);
+  useEffect(() => {
+    open.current = true;
+    return () => {
+      open.current = false;
+    };
+  }, []);
   const onSaved: Saved = async (work) => {
     if (isSaved(id)) return work(id);
     while (saving.current) {
@@ -86,8 +93,9 @@ function useSaving(id: string) {
       const result = await work(style.id);
       made.current = style.id;
       queries.setQueryData<Style>(["style", style.id], { ...style, examples: [] });
-      // Unless another page was opened meanwhile.
-      if (location.pathname === `/styles/${id}`) go(`/styles/${style.id}`, { replace: true });
+      // Unless another page was opened meanwhile, which can be one for another new style.
+      if (open.current && location.pathname === `/styles/${id}`)
+        go(`/styles/${style.id}`, { replace: true });
       end(style.id);
       return result;
     } catch (error) {
