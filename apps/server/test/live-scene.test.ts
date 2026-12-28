@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { chatMessages, usage } from "../src/db/schema.ts";
@@ -13,6 +13,8 @@ import { testServer, until } from "./helpers.ts";
  *
  *   LIVE_AI=1 npx vitest run apps/server/test/live-scene.test.ts -t scary
  *
+ * SCENE_FROM, the answer.json of an earlier run, goes on with its story: it gets voices and is filmed.
+ *
  * Watch `data/live/scene`: a test cannot tell whether a film is any good.
  */
 const LIMIT_USD = 0.7;
@@ -20,7 +22,9 @@ const LIMIT_USD = 0.7;
 const VOICES_USD = 0.12;
 const { LIVE_AI, ANTHROPIC_API_KEY, ELEVENLABS_API_KEY, SCENES_SANDBOX, SCENE_MODEL } = process.env;
 const OUT = process.env.SCENE_OUT ?? "data/live/scene";
-const { SCENE_CLAUDE } = process.env;
+const { SCENE_CLAUDE, SCENE_FROM } = process.env;
+/** With Claude Code, a key only checks that the voices imitate nobody. */
+const CHECKS_USD = 0.04;
 const ready = !!(LIVE_AI && (ANTHROPIC_API_KEY || SCENE_CLAUDE));
 
 let server: Awaited<ReturnType<typeof testServer>>;
@@ -53,6 +57,12 @@ describe.runIf(ready)("A film from one sentence", { timeout: 1_500_000 }, () => 
     mkdirSync(folder, { recursive: true });
     const { body: project } = await ana("POST", "/api/projects", { name });
     const { body: chat } = await ana("POST", "/api/chats", { projectId: project.id });
+    if (SCENE_FROM) {
+      const { scenes: before } = JSON.parse(readFileSync(SCENE_FROM, "utf8"));
+      await server.services.scenes.save(ana.userId, project.id, "film", before[0].film);
+      text =
+        "The scene film is written. Give it voices, repair what the checks or your eyes find, and film it. Keep the story and its words.";
+    }
     const wanted = SCENE_CLAUDE ? "local/claude-code" : SCENE_MODEL;
     const model = wanted ? { model: wanted } : {};
     const sent = await ana("POST", `/api/chats/${chat.id}/messages`, { text, ...model });
@@ -64,6 +74,8 @@ describe.runIf(ready)("A film from one sentence", { timeout: 1_500_000 }, () => 
     const answer = await until(async () => {
       if ((await spentOn((p) => p !== "anthropic")) > VOICES_USD)
         throw new Error("The voices cost too much");
+      if (SCENE_CLAUDE && (await spentOn((p) => p === "anthropic")) > CHECKS_USD)
+        throw new Error("The checks cost too much");
       const last = (await ana("GET", `/api/chats/${chat.id}`)).body.messages.at(-1);
       return last.role === "assistant" && !["queued", "running"].includes(last.status) && last;
     }, 900_000);

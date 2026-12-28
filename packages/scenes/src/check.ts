@@ -111,7 +111,7 @@ function lensOf(acting: Acting, t: number, shape: FilmPlan["shape"]) {
 }
 
 /** Of the height of the picture. A smaller face is a dot on a phone. */
-const SMALLEST_FACE = 0.09;
+const SMALLEST_FACE = 0.05;
 
 interface Seen {
   id: string;
