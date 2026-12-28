@@ -30,6 +30,9 @@ interface TranscribeWork {
   assetId: string;
   language?: string;
   runId?: string;
+  /** Chosen when it was asked for, so that it cannot move to another key while it waits. */
+  provider: ProviderId;
+  paidBy: "user" | "platform";
   /** Set just before the sound leaves, so from then on it may have to be paid for. */
   sent?: boolean;
 }
@@ -56,14 +59,15 @@ export class Speech {
     });
   }
 
-  /** Says a text aloud. Returns once the voice is made, with the time of every word. */
+  /** Says a text aloud. Returns once the voice is made. For `id`, see `Generate.makeNow`. */
   async say(
     context: SpendContext,
     input: { text: string; voice?: string; model?: string; language?: string; name?: string },
+    id?: string,
   ): Promise<{ asset: Asset; words: TranscriptWord[] }> {
     const { text, language, ...rest } = input;
     const request = { kind: "voice" as const, prompt: text, params: { language }, ...rest };
-    const asset = await this.deps.generate.makeNow(context, request);
+    const asset = await this.deps.generate.makeNow(context, request, id);
     return { asset, words: asset.transcript?.words ?? [] };
   }
 
@@ -84,12 +88,13 @@ export class Speech {
     if ((asset.durationMs ?? 0) > LONGEST_MS) {
       throw new AppError(422, "too_long", "Transcripts can cover up to three hours.");
     }
-    await this.chooseListener(ownerId, options.language);
+    const { provider } = await this.chooseListener(ownerId, options.language);
+    const { paidBy } = await this.deps.ai.keyFor(ownerId, provider);
     return jobs.enqueue({
       type: "asset.transcribe",
       ownerId,
       projectId: asset.projectId,
-      payload: { assetId, ...options },
+      payload: { assetId, ...options, provider, paidBy },
       priority: 5,
       // Shown in the usage list once each, so a crash must not repeat it more than needed.
       maxAttempts: 2,
@@ -128,11 +133,17 @@ export class Speech {
   }
 
   private async listen(job: Job, asset: Asset, sound: Recording, progress: JobContext["progress"]) {
-    const { language, runId } = job.payload as unknown as TranscribeWork;
+    const work = job.payload as unknown as TranscribeWork;
+    const { language, runId, provider } = work;
     const { ai, assets, spending } = this.deps;
     const { ownerId, id: jobId, workerId } = job;
-    const { provider, listener } = await this.chooseListener(ownerId, language);
+    const changed = () =>
+      new AppError(409, "key_changed", "The key for transcripts changed. Start it again.");
+    const listener = LISTENERS[provider];
+    // A job from before the provider was written down with it.
+    if (!listener) throw changed();
     const { key, paidBy } = await ai.keyFor(ownerId, provider);
+    if (paidBy !== work.paidBy) throw changed();
     const seconds = sound.samples / sound.rate;
     const units = { seconds };
     const costUsd = (listener.usdPerMinute * seconds) / 60;
@@ -189,7 +200,7 @@ export class Speech {
     for (const provider of order) {
       const wrong = provider === "sarvam" && language && !SARVAM_LANGUAGES.includes(language);
       if (!wrong && (await this.deps.ai.hasKey(ownerId, provider))) {
-        return { provider, listener: LISTENERS[provider]! };
+        return { provider };
       }
     }
     throw new AppError(

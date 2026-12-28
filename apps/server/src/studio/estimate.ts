@@ -1,7 +1,7 @@
 import type { Ai } from "../ai/ai.ts";
-import { tokenCost } from "../ai/catalog.ts";
+import { type LanguageModelInfo, tokenCost } from "../ai/catalog.ts";
 import type { Generate } from "../generate/service.ts";
-import { needsOutline } from "./director.ts";
+import { needsOutline, SCRIPT_MAX_TOKENS } from "./director.ts";
 import type { Setup } from "./mode.ts";
 import { estimateScenes, type StudioRequest, wordsFor } from "./plan.ts";
 
@@ -31,7 +31,9 @@ export async function estimateRun(
   const words = wordsFor(request.durationMs);
   const scenes = estimateScenes(request.durationMs);
   const drawn = scenes * (setup.mode === "single" ? SINGLE : 1);
-  const lead = ai.info(setup.lead);
+  const lead = await ai.describe(ownerId, setup.lead);
+  const artist = await ai.describe(ownerId, setup.scenes);
+  const reviewer = setup.reviewer ? await ai.describe(ownerId, setup.reviewer) : null;
   const none = { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 };
   let usd =
     tokenCost(lead, {
@@ -40,14 +42,14 @@ export async function estimateRun(
       cacheWrite: RULES_TOKENS + (needsOutline(request) ? words * 2 : 0),
       output: words * SCRIPT_TOKENS_PER_WORD[lead.tier],
     }) +
-    tokenCost(ai.info(setup.scenes), {
+    tokenCost(artist, {
       ...none,
       cacheRead: drawn * SCENE.cacheRead,
       cacheWrite: drawn * SCENE.input,
       output: drawn * SCENE.output,
     });
-  if (setup.reviewer)
-    usd += tokenCost(ai.info(setup.reviewer), {
+  if (reviewer)
+    usd += tokenCost(reviewer, {
       ...none,
       input: RULES_TOKENS + scenes * REVIEW.input,
       output: 300 + scenes * REVIEW.output,
@@ -60,17 +62,41 @@ export async function estimateRun(
     media += scenes * (await generate.estimate(input, ownerId)).usd;
   }
   if (request.media !== "none") {
-    const kind = request.media === "video" ? ("video" as const) : ("image" as const);
-    const each = await generate.estimate({ kind, prompt: "a" }, ownerId);
+    const input =
+      request.media === "video"
+        ? { kind: "video" as const, ...clipOf(request.durationMs / scenes) }
+        : { kind: "image" as const };
+    const each = await generate.estimate({ ...input, prompt: "a" }, ownerId);
     media += Math.ceil(scenes * PICTURES) * each.usd;
   }
-  const cents = (value: number) => Math.ceil(value * 100) / 100;
+  const leastUsd = leastBudget(request, lead);
   return {
     mode: setup.mode,
     reason: setup.reason,
     lowUsd: cents(usd * CHEAPER + media),
-    highUsd: cents(usd * DEARER + media),
+    highUsd: Math.max(leastUsd, cents(usd * DEARER + media)),
     minutes: Math.max(1, Math.ceil((15 + words * 0.17 + scenes) / 60)),
     budgetUsd: request.budgetUsd,
+    leastUsd,
+    priceUnknown: [lead, artist, reviewer].some((model) => model?.priceUnknown),
   };
 }
+
+const cents = (value: number) => Math.ceil(value * 100) / 100;
+
+/** The first call sets aside the most it could cost, so a lower budget could not even start. */
+export const leastBudget = (request: StudioRequest, lead: LanguageModelInfo) =>
+  cents(
+    tokenCost(lead, {
+      input: 0,
+      cacheRead: 0,
+      cacheWrite: RULES_TOKENS * 2 + Buffer.byteLength(JSON.stringify(request.brief)) / 3,
+      output: SCRIPT_MAX_TOKENS,
+    }),
+  );
+
+/** How a clip for a scene of this length is ordered. */
+export const clipOf = (durationMs: number) => ({
+  durationMs: Math.round(Math.min(8000, Math.max(5000, durationMs))),
+  params: { sound: false },
+});

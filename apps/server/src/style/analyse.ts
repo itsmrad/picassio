@@ -8,14 +8,14 @@ import { type ColorStats, readColor } from "./measure/color.ts";
 import { type Cut, type CutScan, findCuts } from "./measure/cuts.ts";
 import { combineDrawings, readDrawing } from "./measure/drawing.ts";
 import type { Look } from "./measure/look.ts";
-import { drawingsPerSecond, readMotion, type ShotMotion } from "./measure/motion.ts";
+import { drawingsPerSecond, FASTEST_ZOOM, readMotion, type ShotMotion } from "./measure/motion.ts";
 import { clamp, mean, median, mostCommon, quantile, round } from "./measure/numbers.ts";
 import { planSpans, type Scan, scan, type VideoShape } from "./measure/scan.ts";
 import { readSound, type SoundStats } from "./measure/sound.ts";
 import { contactSheet, takeStills, thumbnails } from "./measure/stills.ts";
 
 /** Raise this when a measurement changes, so that saved results are made again. */
-export const ANALYSER_VERSION = 2;
+export const ANALYSER_VERSION = 3;
 
 export interface Analysis {
   version: number;
@@ -31,6 +31,15 @@ export interface Analysis {
   looked: boolean;
   /** What could not be measured, in words for the user. */
   notes: string[];
+  /** Kept until a model has described it, so that it can be asked again without the video. */
+  unseen?: About & { jpeg: string };
+}
+
+/** What a model is told about a sheet of pictures. */
+export interface About {
+  times: number[];
+  durationMs: number;
+  transcript: string | null;
 }
 
 interface Options {
@@ -40,14 +49,12 @@ interface Options {
   /** Speech with times. Without it, speech is guessed from loudness. */
   transcribe?: (path: string) => Promise<TranscriptWord[]>;
   /** One look at a sheet of pictures by a vision model. Left out: only plain measurements. */
-  look?: (
-    sheet: Buffer,
-    about: { times: number[]; durationMs: number; transcript: string | null },
-  ) => Promise<Look>;
+  look?: (sheet: Buffer, about: About) => Promise<Look>;
 }
 
 const LONGEST_MS = 60 * 60_000;
 const STILLS = 16;
+const NOT_DESCRIBED = "The pictures could not be described, so layout and story were left out.";
 
 export async function analyse(path: string, options: Options): Promise<Analysis> {
   const { ffmpeg, signal } = options;
@@ -104,23 +111,25 @@ export async function analyse(path: string, options: Options): Promise<Analysis>
     ...sound(heard?.stats ?? null, cuts),
     ...drawn(drawings, scans, cutScans, shots),
   };
-  hook(measures, cuts, heard?.stats ?? null, scans[0]!);
+  hook(measures, cuts, heard?.stats ?? null);
   effects(measures);
 
   let looked = false;
+  let unseen: Analysis["unseen"];
   if (options.look && stills.length) {
     try {
       const sheet = await contactSheet(ffmpeg, stills, signal);
-      const look = await options.look(sheet, {
+      const about: About = {
         times: stills.map((s) => s.atMs),
         durationMs: info.durationMs,
         transcript: heard?.words?.map((w) => w.text).join(" ") ?? null,
-      });
-      addLook(measures, look, heard?.words != null);
+      };
+      unseen = { ...about, jpeg: sheet.toString("base64") };
+      addLook(measures, await options.look(sheet, about), about.transcript !== null);
       looked = true;
     } catch (error) {
       if (signal?.aborted) throw error;
-      notes.push("The pictures could not be described, so layout and story were left out.");
+      notes.push(NOT_DESCRIBED);
     }
   }
   options.progress?.(0.97);
@@ -135,6 +144,19 @@ export async function analyse(path: string, options: Options): Promise<Analysis>
     thumbnails: await thumbnails(ffmpeg, stills, signal),
     looked,
     notes,
+    ...(!looked && unseen && { unseen }),
+  };
+}
+
+/** Adds what a model saw later to what was measured before. */
+export function describe({ unseen, ...analysis }: Analysis, look: Look): Analysis {
+  const measures = { ...analysis.measures };
+  addLook(measures, look, unseen?.transcript != null);
+  return {
+    ...analysis,
+    measures: tidy(measures),
+    looked: true,
+    notes: analysis.notes.filter((note) => note !== NOT_DESCRIBED),
   };
 }
 
@@ -224,7 +246,9 @@ function camera(shots: Shot[], cuts: Cut[], totalMs: number): Measures {
     .map((c) => ({ atMs: c.atMs, scale: c.punch! }));
   const inside = shots.flatMap((s) => s.motion.punches).filter((p) => p.scale > 1);
   const punches = [...onCuts, ...inside];
-  const drifting = shots.filter((s) => s.motion.drift !== 0);
+  const drifting = shots.filter(
+    ({ motion }) => motion.drift !== 0 && Math.abs(motion.drift) <= FASTEST_ZOOM,
+  );
   const longEnough = shots.filter((s) => s.endMs - s.startMs > 600);
   const total = longEnough.reduce((t, s) => t + s.endMs - s.startMs, 0) || 1;
   const mix: Partial<Record<ShotMotion["kind"], number>> = {};
@@ -300,16 +324,14 @@ function drawn(
     .filter((h) => h !== null);
   const held = holds.length ? median(holds.map((h) => h.value)) : null;
   const fps = scans[0]!.fps;
-  // Drawn pictures are made of even areas and few colours, and often hold each drawing.
-  const score =
-    1.6 * (d.flat - 0.45) +
-    1.4 * (d.fewColors - 0.6) +
-    (held && held < fps * 0.7 ? 0.5 : 0) +
-    (d.lines > 0.006 ? 0.2 : 0);
+  // Said only when it is clear: a filmed style taken for a drawn one loses its colours. Drawings are
+  // painted in a few even colours, and often stay for more than one frame.
+  const score = 2.5 * (d.painted - 0.3) + (held && held < fps * 0.7 ? 0.35 : 0);
   const animated = score > 0;
   const kind = measure<"animated" | "filmed">(
     animated ? "animated" : "filmed",
-    clamp(0.35 + Math.abs(score) * 0.5, 0, 0.8),
+    // Drawings with a lot of texture measure like film, so film is never certain.
+    clamp(0.35 + Math.abs(score) * 0.5, 0, animated ? 0.8 : 0.6),
     shots.slice(0, 3).map((s) => ({ atMs: s.startMs })),
   );
   if (!animated) return { "look.kind": kind };
@@ -339,7 +361,8 @@ const ON_BEAT_MS = 75;
 function sound(heard: SoundStats | null, cuts: Cut[]): Measures {
   if (!heard) return { "music.on": measure(false, 0.9), "voice.share": measure(0, 0.9) };
   const { speech, music } = heard;
-  const trust = speech.exact ? 0.9 : 0.35;
+  // Without a transcript, singing passes for speech. With no music there is nothing to mistake.
+  const trust = speech.exact ? 0.9 : music.on ? 0.35 : 0.6;
   const optional = <K extends keyof Measures>(key: K, value: number | null, sure: number) =>
     value === null ? {} : { [key]: measure(value, sure) };
   const result: Measures = {
@@ -381,18 +404,12 @@ function sound(heard: SoundStats | null, cuts: Cut[]): Measures {
 
 // The opening, the whole, and what a model saw --------------------------------------------------
 
-function hook(measures: Measures, cuts: Cut[], heard: SoundStats | null, opening: Scan) {
+function hook(measures: Measures, cuts: Cut[], heard: SoundStats | null) {
   const early = cuts.filter((c) => c.atMs < 3000);
   measures["hook.cuts"] = measure(
     early.length,
     0.85,
     early.map(({ atMs }) => ({ atMs })),
-  );
-  const text = opening.text.filter((t) => t.atMs < 3000 && t.blocks.length > 0);
-  measures["hook.text"] = measure(
-    text.length >= 5,
-    0.7,
-    text.slice(0, 1).map(({ atMs }) => ({ atMs })),
   );
   if (heard?.speech.startsAtMs != null) {
     const { startsAtMs, exact } = heard.speech;

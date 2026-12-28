@@ -135,6 +135,8 @@ export function changeScenes(scenes: SceneDraft[], part: unknown): unknown[] {
   });
 }
 
+export const SCRIPT_MAX_TOKENS = 24_000;
+
 interface Direction extends Pick<Question<unknown>, "ai" | "spend" | "model" | "signal"> {
   menu: Menu;
   request: StudioRequest;
@@ -175,6 +177,28 @@ export function checkRequest(
     throw new AppError(422, "unknown_theme", `There is no theme called ${theme}.`);
 }
 
+/** Problems with a script that a person has changed. The scenes would fail, or cost what was not allowed. */
+export function checkEdited(
+  { bible, chapters, scenes }: Plan,
+  { media }: Pick<StudioRequest, "media">,
+  { themeNames, templateIds }: Menu,
+) {
+  const refuse = (message: string) => {
+    throw new AppError(422, "invalid", message);
+  };
+  if (new Set(scenes.map((s) => s.id)).size < scenes.length) refuse("Two scenes have the same id.");
+  if (!themeNames.has(bible.theme)) refuse(`There is no theme called ${bible.theme}.`);
+  for (const [index, { chapter, picture, templates }] of scenes.entries()) {
+    const unknown = templates.find((t) => !templateIds.has(t));
+    if (unknown) refuse(`Scene ${index + 1}: there is no template called ${unknown}.`);
+    if (chapter >= chapters.length) refuse(`Scene ${index + 1} is in a chapter that is not there.`);
+    if (!mayUse(media, picture))
+      refuse(
+        `Scene ${index + 1} asks for ${picture === "video" ? "clips" : "pictures"} from a model, which this video may not use. Choose "graphic".`,
+      );
+  }
+}
+
 function common({ ai, spend, model, signal, menu, request, canvas }: Direction) {
   checkRequest(request, menu);
   return {
@@ -208,7 +232,7 @@ export async function writePlan(direction: Direction): Promise<Script & { tries:
     ],
     again: CHANGES,
     merge: mergeWhole,
-    maxOutputTokens: 24_000,
+    maxOutputTokens: SCRIPT_MAX_TOKENS,
   });
   const { title, bible, chapters } = usable(answer);
   const scenes = chapters.map((c) => c.scenes);
@@ -294,7 +318,7 @@ export async function writeChapter(
     again: CHANGES,
     merge: (before, part) =>
       (part as { scenes?: unknown }).scenes ? part : { scenes: changeScenes(before.scenes, part) },
-    maxOutputTokens: 24_000,
+    maxOutputTokens: SCRIPT_MAX_TOKENS,
   });
   return { scenes: usable(answer).scenes, tries: answer.tries };
 }

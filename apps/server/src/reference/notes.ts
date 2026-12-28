@@ -85,7 +85,7 @@ const Asset = z.strictObject({
   status: z.enum(["uploading", "processing", "ready", "failed"]),
   error: nullableText,
   source: z
-    .enum(["upload", "generated", "stock", "export", "reference"])
+    .enum(["upload", "generated", "stock", "export", "edited", "reference"])
     .describe("reference is a video to learn a style from. Projects cannot use it."),
   mime: z.string(),
   sizeBytes: z.number(),
@@ -121,6 +121,56 @@ const Model = z.looseObject({
   price: z.string(),
   seconds: z.number().describe("How long it usually takes."),
   available: z.boolean().describe("False until a key for its provider is added."),
+});
+const usd = z.number();
+const calls = z.int();
+const Usage = z.strictObject({
+  total: z.strictObject({
+    usd,
+    setAsideUsd: usd.describe("For calls that are still running. Only part of it may be spent."),
+    calls,
+    ownKeysUsd: usd.describe("Paid with your own provider keys."),
+    serverKeysUsd: usd.describe("Paid with the keys of this server."),
+    unknownUsd: usd.describe("For calls that were cut off: the most they could cost."),
+    unknownCalls: calls,
+  }),
+  serverKeys: z
+    .array(
+      z.strictObject({
+        provider: z.string(),
+        limitUsd: usd,
+        usedShare: z.number().describe("0 to 1, in tenths, for everybody on this server."),
+      }),
+    )
+    .describe("Keys that this server lets you use."),
+  byProvider: z.array(z.strictObject({ provider: z.string(), usd, calls })),
+  byProject: z.array(z.strictObject({ projectId: nullableText, name: nullableText, usd, calls })),
+  byRun: z.array(
+    z.strictObject({ runId: z.string(), purpose: z.string(), startedAt: date, usd, calls }),
+  ),
+  recent: z
+    .array(
+      z.strictObject({
+        id: z.string(),
+        projectId: nullableText,
+        runId: nullableText,
+        purpose: z.string(),
+        provider: z.string(),
+        model: z.string(),
+        paidBy: z.enum(["user", "platform"]).describe("Whose provider key was used."),
+        status: z
+          .enum(["reserved", "sent", "spent", "unknown"])
+          .describe("unknown was cut off, so it counts as much as it could have cost."),
+        costUsd: usd,
+        units: z
+          .record(z.string(), z.number())
+          .describe(
+            "What was counted, such as tokens. unpriced: 1 means the price is not known, so the cost is 0.",
+          ),
+        createdAt: date,
+      }),
+    )
+    .describe("The newest 100 calls."),
 });
 const Estimate = z.strictObject({ model: z.string(), usd: z.number(), seconds: z.number() });
 const Upload = z.strictObject({ asset: Asset, partBytes: z.int() });
@@ -164,6 +214,7 @@ const SmartEdit = z.strictObject({
   name: z.string(),
   title: z.string(),
   description: z.string(),
+  note: z.string().optional().describe("What a person should know first."),
   input: data.describe("A JSON Schema of the options."),
 });
 const RunSummary = z.strictObject({
@@ -218,6 +269,10 @@ const VideoEstimate = z.strictObject({
   highUsd: z.number(),
   minutes: z.number(),
   budgetUsd: z.number().describe("The limit the run gets when you name none."),
+  leastUsd: z.number().describe("A lower limit is refused: the script could not be written."),
+  priceUnknown: z
+    .boolean()
+    .describe("One of the models is your own and has no price, so its cost is not counted here."),
 });
 const TaskDetails = Task.extend({ input: data, output: data.nullable() });
 const Share = z.strictObject({
@@ -265,7 +320,9 @@ const StyleExample = z.strictObject({
   error: nullableText,
   jobId: nullableText,
   durationMs: z.number().nullable(),
+  costUsd: z.number().describe("What looking at it has cost so far."),
   notes: z.array(z.string()).describe("What could not be measured."),
+  canRetry: z.boolean().describe("Whether it failed, or its pictures are not described yet."),
   createdAt: date,
 });
 const Chat = z.strictObject({
@@ -427,12 +484,28 @@ export const NOTES: Record<string, Note> = {
     answer: Job,
   },
   "GET /projects/:id/exports": { title: "List a project's exports", answer: z.array(Export) },
+  "GET /projects/:id/package": {
+    title: "Download a project with its files",
+    about:
+      "A zip with the project as project.json, its timeline as timeline.otio and timeline.fcpxml, captions.srt, the original media, and notes.txt, which says what the timeline files leave out.",
+    answers: "file",
+  },
+  "POST /projects/import": {
+    title: "Make a project from a file",
+    about:
+      "Send the content of project.json. The media must be in your account, with any name: it is found by its content. Answers 422 missing_media with the names of files to upload first.",
+    answer: Project,
+  },
   "GET /projects/:id/captions/:format": {
     title: "Download captions",
     about: "format is srt or vtt.",
     answers: "file",
   },
-  "GET /assets": { title: "List media", answer: z.array(Asset) },
+  "GET /assets": {
+    title: "List media",
+    about: "With projectId: what was added in that project, and what it uses from elsewhere.",
+    answer: z.array(Asset),
+  },
   "POST /assets": {
     title: "Start an upload",
     about: "Then send the file in parts of up to partBytes, and finish.",
@@ -510,6 +583,11 @@ export const NOTES: Record<string, Note> = {
     about: "This can cost money. The words are in the media details when the job is done.",
     answer: Job,
   },
+  "GET /usage": {
+    title: "See what was spent",
+    about: "In total, and for each provider, project, and run.",
+    answer: Usage,
+  },
   "GET /sounds": {
     title: "List music and effects",
     about: "They come with Picassio, and you may use them in any video.",
@@ -549,7 +627,7 @@ export const NOTES: Record<string, Note> = {
   "POST /runs/:id/scenes": {
     title: "Make scenes again",
     about:
-      "Once a run has finished. Send new words for the narrator, or a note about the picture. This costs money.",
+      "Once the video is on the timeline. Send new words for the narrator, or a note about the picture. Clips you moved or added stay where they are. If it does not work, the video stays as it was. This costs money.",
     answer: Run,
   },
   "GET /runs/:id": { title: "Read a run and its steps", answer: Run },
@@ -566,12 +644,13 @@ export const NOTES: Record<string, Note> = {
   "POST /runs/:id/resume": {
     title: "Continue a run",
     about:
-      "After a review, a spending limit, a failure, or a stop. After a review, send the version of the plan you read: it is refused if the plan has changed since. Send budgetUsd to change the limit for the whole run.",
+      "After a review, a spending limit, a failure, or a stop. You can have three runs going at a time. After a review, send the version of the plan you read: it is refused if the plan has changed since. Send budgetUsd to change the limit for the whole run.",
     answer: Run,
   },
   "POST /runs/:id/redo": {
     title: "Do steps again",
-    about: "Name them by key. Steps that build on them are done again too. This can cost money.",
+    about:
+      "Name them by key. Steps that build on them are done again too. Once the video is on the timeline, only voices, drawings, pictures, or the review can be done again. This can cost money.",
     answer: Run,
   },
   "GET /chats/models": { title: "List models for chats", answer: ChatModels },
@@ -647,6 +726,12 @@ export const NOTES: Record<string, Note> = {
     title: "Learn from a video",
     about:
       "Upload the video with reference set to true, or send the link of one YouTube or Instagram video. Then wait until status is ready. This can cost money.",
+    answer: StyleExample,
+  },
+  "POST /styles/:id/examples/:exampleId/retry": {
+    title: "Try a video again",
+    about:
+      "After a failure, or to describe the pictures when canRetry is true. The video keeps its place. This can cost money.",
     answer: StyleExample,
   },
   "GET /styles/:id/examples/:exampleId": {

@@ -4,13 +4,15 @@ import {
   emptyProject,
   findClip,
   findSound,
-  type Op,
+  Op,
   projectDurationMs,
+  SOUNDS,
 } from "@picassio/core";
 import { resolveTheme } from "@picassio/graphics";
 import { expect, test } from "vitest";
 import {
   assemble,
+  blockedScene,
   captionLines,
   captionStyleFor,
   type Piece,
@@ -138,6 +140,7 @@ test("a new version of a scene moves what follows and keeps a person's changes",
     "run_1",
     [piece("s01", 9000), piece("s02", 8000)],
     look,
+    ["s01", "s02"],
   );
   expect(missing).toEqual(["s01"]);
   const after = applyOps(now, ops);
@@ -145,6 +148,137 @@ test("a new version of a scene moves what follows and keeps a person's changes",
   expect(third).toMatchObject({ name: "Mine", startMs: 4350 + 8350 });
   expect(projectDurationMs(after)).toBe(projectDurationMs(now) + 2000);
   expect(after.markers.at(-1)!.atMs).toBe(third.startMs);
+});
+
+const clipsOn = (doc: ReturnType<typeof emptyProject>, role: string) =>
+  doc.tracks.filter((t) => t.role === role).flatMap((t) => t.clips);
+const three = () => {
+  const doc = emptyProject();
+  const pieces = [piece("s01", 4000), piece("s02", 6000), piece("s03", 3000)];
+  return applyOps(doc, assemble(doc, "run_1", pieces, look));
+};
+
+test("a locked effects track stops a scene with a sound of its own, and no other", () => {
+  const found = SOUNDS.find((s) => s.kind !== "music")!;
+  const hit = { asset: sound("ast_hit", found.durationMs), sound: found };
+  const lands = (id: string) =>
+    piece(id, 6000, {
+      graphic: {
+        ...{ template: "number", theme: "newsprint" },
+        ...{ content: { value: 40, label: "bends" }, beats: [2000] },
+      },
+      hit,
+    });
+  const doc = emptyProject();
+  const pieces = [lands("s01"), piece("s02", 6000)];
+  let now = applyOps(doc, assemble(doc, "run_1", pieces, look));
+  const effects = now.tracks.find((t) => t.role === "sfx")!;
+  expect(effects.clips.map((c) => c.id)).toEqual(["run_1_s01_hit"]);
+  const lock: Op = { type: "track.update", trackId: effects.id, patch: { locked: true } };
+  now = applyOps(now, [lock]);
+  expect(blockedScene(now, "run_1", "s01", false)).toBe("is on a locked track");
+  expect(blockedScene(now, "run_1", "s02", false)).toBeNull();
+  // A sound that is new gets a track that is not locked.
+  const after = applyOps(now, replaceScenes(now, "run_1", [lands("s02")], look).ops);
+  expect(clipsOn(after, "sfx").map((c) => c.id)).toEqual(["run_1_s01_hit", "run_1_s02_hit"]);
+});
+
+test("the picture stays longer when a person's clip leaves no room for a shorter scene", () => {
+  const captions = three().tracks.find((t) => t.role === "captions")!;
+  const [, , third] = captions.clips;
+  const own = { type: "caption" as const, id: "mine", name: "", startMs: 9000 };
+  const words = [{ text: "Mine", startMs: 0, endMs: 500 }];
+  const now = applyOps(three(), [
+    { type: "clip.remove", clipIds: ["run_1_s02_caption1"], ripple: "none" },
+    {
+      type: "clip.add",
+      trackId: captions.id,
+      clip: { ...own, durationMs: third!.startMs - 9000, words },
+      ripple: "none",
+      overwrite: false,
+    },
+  ]);
+  const { ops } = replaceScenes(now, "run_1", [piece("s02", 2000)], look, ["s02"]);
+  const after = applyOps(now, ops);
+  expect(findClip(after, "mine")!.clip).toEqual(findClip(now, "mine")!.clip);
+  expect(clipsOn(after, "main").map((c) => c.startMs)).toEqual([0, 4350, 10_700]);
+  expect(clipsOn(after, "main")[1]!.durationMs).toBe(6350);
+});
+
+test("longer words away from their picture push the rest, and nothing goes black", () => {
+  const start = three();
+  const main = start.tracks.find((t) => t.role === "main")!;
+  const now = applyOps(start, [
+    {
+      type: "clip.move",
+      overwrite: false,
+      moves: [
+        { clipId: "run_1_s01_picture", trackId: main.id, startMs: 6350 },
+        { clipId: "run_1_s02_picture", trackId: main.id, startMs: 0 },
+      ],
+    },
+  ]);
+  const { ops } = replaceScenes(now, "run_1", [piece("s01", 7000)], look, ["s01"]);
+  const after = applyOps(now, ops);
+  const pictures = clipsOn(after, "main");
+  expect(pictures.map((c) => c.id)).toEqual(
+    ["s02", "s01", "s03"].map((id) => `run_1_${id}_picture`),
+  );
+  for (const [i, clip] of pictures.slice(1).entries())
+    expect(clip.startMs).toBe(clipEnd(pictures[i]!));
+  const [first, second] = clipsOn(after, "voice");
+  expect(first).toMatchObject({ startMs: 100, durationMs: 7000 });
+  expect(second!.startMs).toBe(4450 + 3000);
+});
+
+test("whatever a person moved or added, a scene can be made again and their clips stay", () => {
+  // The same numbers each time.
+  let seed = 7;
+  const random = (below: number) => {
+    seed = (seed * 48_271) % 2_147_483_647;
+    return seed % below;
+  };
+  const scenes = ["s01", "s02", "s03", "s04", "s05"];
+  let edits = 0;
+  for (let round = 0; round < 300; round++) {
+    const empty = emptyProject();
+    const pieces = scenes.map((id) => piece(id, 2000 + random(5000)));
+    let doc = applyOps(empty, assemble(empty, "run_1", pieces, look));
+    for (let i = 0; i < 8; i++) {
+      const track = doc.tracks[random(doc.tracks.length)]!;
+      const clip = track.clips[random(track.clips.length || 1)];
+      const at = random(30_000);
+      const mine = { id: `mine${i}`, startMs: at, durationMs: 200 + random(3000) };
+      const words = [{ text: "Mine", startMs: 0, endMs: 200 }];
+      const added =
+        track.role === "captions"
+          ? { ...mine, type: "caption", words }
+          : track.kind === "audio"
+            ? { ...mine, type: "audio", assetId: pieces[0]!.voiced.asset!.id, durationMs: 1000 }
+            : { ...mine, type: "graphic", graphic: pieces[0]!.graphic };
+      const choices = [
+        clip && { type: "clip.move", moves: [{ clipId: clip.id, trackId: track.id, startMs: at }] },
+        clip && { type: "clip.trim", clipId: clip.id, edge: random(2) ? "end" : "start", toMs: at },
+        clip && { type: "clip.remove", clipIds: [clip.id] },
+        { type: "clip.add", trackId: track.id, clip: added },
+      ];
+      try {
+        doc = applyOps(doc, [Op.parse(choices[random(4)])]);
+        edits++;
+      } catch {
+        // Not every edit is possible.
+      }
+    }
+    const chosen = scenes.filter(() => random(2));
+    const spoken = chosen.filter(() => random(2));
+    const again = chosen.map((id) => piece(id, 500 + random(9000)));
+    const { ops } = replaceScenes(doc, "run_1", again, look, spoken);
+    const after = applyOps(doc, ops);
+    for (const { id, durationMs } of doc.tracks.flatMap((t) => t.clips))
+      if (id.startsWith("mine"))
+        expect([round, findClip(after, id)?.clip.durationMs]).toEqual([round, durationMs]);
+  }
+  expect(edits).toBeGreaterThan(800);
 });
 
 test("captions break after sentences, and inside very long ones", () => {

@@ -33,9 +33,14 @@ export function captionFile(
     .map(({ from, to, words }) => ({
       from: Math.max(from, startMs),
       to: Math.min(to, endMs),
-      text: words.map((w) => w.text.trim()).join(" "),
+      // A blank line would end the subtitle.
+      text: words
+        .map((w) => w.text)
+        .join(" ")
+        .replace(/\s+/g, " ")
+        .trim(),
     }))
-    .filter((cue) => cue.to > cue.from)
+    .filter((cue) => cue.to > cue.from && cue.text)
     .sort((a, b) => a.from - b.from);
   const mark = format === "srt" ? "," : ".";
   const time = (ms: number) => new Date(ms).toISOString().slice(11, 23).replace(".", mark);

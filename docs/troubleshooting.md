@@ -12,8 +12,8 @@ A healthy server answers:
 {"ok":true,"database":true,"storage":true,"worker":true,"ffmpeg":true}
 ```
 
-A `false` shows which part to fix. The server's messages are in the terminal, or in
-`docker compose logs`.
+A `false` shows which part to fix. With Docker Compose, `ffmpeg` is not in the answer. The server's
+messages are in the terminal, or in `docker compose logs`.
 
 ## `"ffmpeg":false`, or "We could not process this file"
 
@@ -34,8 +34,8 @@ With Docker Compose, set `WEB_PORT` and `APP_URL` in `.env`.
 
 ## "Add a key for ... in Settings"
 
-You cannot add a key in **Settings** yet. The person who runs the server adds the
-[provider key](keys-and-limits.md#keys-for-ai-providers) and restarts.
+**Settings** has no place for keys yet. See
+[keys for AI providers](keys-and-limits.md#keys-for-ai-providers).
 
 ## Signing in does not work
 

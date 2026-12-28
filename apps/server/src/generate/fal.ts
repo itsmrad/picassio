@@ -3,6 +3,7 @@ import type { ReadableStream } from "node:stream/web";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createFalClient } from "@fal-ai/client";
 import { callProvider, ProviderError, providerError } from "../ai/http.ts";
+import { AppError } from "../errors.ts";
 import { IMAGE_SIZES } from "./catalog.ts";
 import type { Maker, Reference } from "./maker.ts";
 import type { FinalRequest } from "./request.ts";
@@ -123,12 +124,19 @@ export function falRequest(request: FinalRequest, links: Links): [endpoint: stri
 /** How long to look for a result. Can be shorter in tests. */
 export const PATIENCE = { longestMs: 30 * 60_000, firstWaitMs: 1000 };
 
+/** Its documents promise fal.media. The bucket is also fal's, and some models show results there. */
+const FILE_PLACES =
+  /^(([\w-]+\.)*fal\.media|([\w-]+\.)*fal\.(ai|run)|storage\.googleapis\.com\/falserverless)\//;
+
 /** An address that fal gave us. Anything but fal's own is refused, so nothing else gets the key. */
 export function falAddress(address: unknown, what: "queue" | "file"): string {
   const url = URL.parse(String(address));
-  const host = what === "queue" ? /^queue\.fal\.run$/ : /(^|\.)fal\.(media|ai|run)$/;
-  if (url?.protocol !== "https:" || url.port || url.username || !host.test(url.hostname)) {
-    throw new ProviderError("invalid", "fal answered with an address that is not its own.", true);
+  const place = `${url?.hostname}${url?.pathname}`;
+  const own = what === "queue" ? /^queue\.fal\.run\// : FILE_PLACES;
+  if (url?.protocol !== "https:" || url.port || url.username || !own.test(place)) {
+    const where = url?.hostname ? ` (${url.hostname})` : "";
+    const message = `fal answered with an address that is not its own${where}, so we did not open it.`;
+    throw new ProviderError("invalid", message, true);
   }
   return url.href;
 }
@@ -151,7 +159,12 @@ export async function openFalFile(
       continue;
     }
     if (!response.ok || !response.body) {
-      throw providerError("fal", response.status, await response.text(), "");
+      await response.body?.cancel();
+      const { status } = response;
+      const message = `fal finished this, but its file did not arrive (${status}). Try again to look once more.`;
+      // A plain error is tried again soon. The others are left to the person.
+      if (status === 408 || status === 429 || status >= 500) throw new Error(message);
+      throw new AppError(502, "file_missing", message);
     }
     const told = response.headers.get("content-type")?.split(";")[0] ?? OCTETS;
     const mime = told === OCTETS ? (file.mime ?? OCTETS) : told;
@@ -172,19 +185,21 @@ export const falMaker: Maker = {
 
     /**
      * Asks about a request that fal has taken. It goes on working when it cannot be reached, so
-     * keep asking. Only its own "this failed", in `result`, means that it does not charge.
+     * keep asking. Only its own "this failed" means that it does not charge: 422 for a `result`.
      */
     const ask = async <T>(address: string, result = false): Promise<T> => {
       const url = falAddress(address, "queue");
-      for (;;) {
+      for (let unknown = 0; ; ) {
         try {
           return (await (await callProvider("fal", url, { headers, signal })).json()) as T;
         } catch (error) {
           signal.throwIfAborted();
           if (error instanceof ProviderError) {
-            const { reason, message } = error;
-            if (result && (reason === "invalid" || reason === "refused")) throw error;
-            if (reason !== "unavailable" && reason !== "rate_limit") {
+            const { reason, message, answered } = error;
+            if (result && answered === 422) throw error;
+            const away = reason === "unavailable" || reason === "rate_limit";
+            // One 404 can be a hiccup, so ask a few more times.
+            if (!away && !(reason === "invalid" && ++unknown < 5)) {
               throw new ProviderError(reason, message, true);
             }
           }
@@ -317,8 +332,10 @@ async function upload(key: string, references: Reference[]): Promise<Links> {
       else links[role] = url;
     }
   } catch (error) {
-    const { status = 502, body } = error as { status?: number; body?: unknown };
-    throw providerError("fal", status, JSON.stringify(body ?? ""), key);
+    const { status = 500, body } = error as { status?: number; body?: unknown };
+    const { reason, message } = providerError("fal", status, JSON.stringify(body ?? ""), key);
+    // Nothing has been asked for yet, so nothing can be charged.
+    throw new ProviderError(reason, message);
   }
   return links;
 }

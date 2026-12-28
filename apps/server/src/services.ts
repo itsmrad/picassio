@@ -52,9 +52,9 @@ export interface Services {
 
 export async function createServices(
   config: Config,
-  options: { database?: Database } = {},
+  options: { database?: Database; log?: Logger } = {},
 ): Promise<Services> {
-  const log = createLog(config);
+  const log = options.log ?? createLog(config);
   const database =
     options.database ??
     (await openDatabase({
@@ -72,9 +72,14 @@ export async function createServices(
   const models = new Models(config);
   const smartThread = new SmartThread(config);
   const spending = new Spending(database, config);
-  const ai = new Ai(config, spending);
+  const ai = new Ai(database, config, spending);
   const access = new Access(database, events, projects);
-  const auth = createAuth(database.db, config, log);
+  const auth = createAuth(database.db, config, log, async (userId) => {
+    await access.revokeAll(userId);
+    await webhooks.pauseAll(userId);
+    // Its address may be a thief's, who would go on reading prompts.
+    await ai.keys.remove(userId, "custom");
+  });
   const generate = new Generate({
     ai,
     assets,
@@ -92,7 +97,7 @@ export async function createServices(
   // Styles belong to a person, not to a project, so a key for one project cannot name them.
   for (const kind of ["sty", "exm"]) access.kinds.set(kind, async () => []);
   const webhooks = new Webhooks(database, events, log, jobs, runs, config);
-  const studio = new Studio({ ai, assets, database, generate, projects, runs, speech });
+  const studio = new Studio({ ai, assets, generate, projects, runs, speech });
   const parts = {
     config,
     log,

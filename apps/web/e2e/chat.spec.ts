@@ -1,4 +1,4 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "./base.ts";
 
 let projectId: string;
 test.beforeEach(async ({ page, baseURL }) => {
@@ -97,7 +97,7 @@ test("a message sent again undoes what it did first", async ({ page }) => {
 test("a refused key says so, with the way to Settings next to it", async ({ page }) => {
   await say(page, "Use the broken key");
   const failed = turn(page, "failed");
-  await expect(failed.getByText("refused the key")).toBeVisible();
+  await expect(failed.getByText("did not accept the key")).toBeVisible();
   await expect(failed.getByRole("button", { name: "Open Settings" })).toBeVisible();
   await expect(failed.getByRole("button", { name: "Try again" })).toBeVisible();
 });

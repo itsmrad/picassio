@@ -1,8 +1,9 @@
 import { mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { Logger } from "pino";
 import { createApp } from "../src/app.ts";
-import { openDatabase } from "../src/db/client.ts";
+import { type Database, openDatabase } from "../src/db/client.ts";
 import { loadConfig } from "../src/env.ts";
 import { createServices } from "../src/services.ts";
 
@@ -20,7 +21,10 @@ for (const name of readdirSync(tmpdir())) {
 }
 
 /** A complete server on an in-memory database. Set TEST_DATABASE_URL to use a real, empty one. */
-export async function testServer(settings: Record<string, string> = {}) {
+export async function testServer(
+  settings: Record<string, string> = {},
+  options: { log?: Logger; database?: Database } = {},
+) {
   const url = process.env.TEST_DATABASE_URL;
   const config = loadConfig({
     NODE_ENV: "test",
@@ -28,7 +32,10 @@ export async function testServer(settings: Record<string, string> = {}) {
     DATA_DIR: mkdtempSync(join(tmpdir(), "picassio-test-")),
     ...settings,
   });
-  const services = await createServices(config, { database: await openDatabase({ url }) });
+  const services = await createServices(config, {
+    ...options,
+    database: options.database ?? (await openDatabase({ url })),
+  });
   const app = createApp(services);
 
   const request =
@@ -97,3 +104,9 @@ export async function until<T>(check: () => Promise<T | false | null | undefined
   }
   throw new Error("Timed out waiting.");
 }
+
+const buzz = [1, 2, 3, 4, 5, 6, 8, 10, 13, 17, 21]
+  .map((n) => `sin(${n}*(2*PI*130*t+6*sin(2*PI*0.7*t)))/${n}`)
+  .join("+");
+/** For FFmpeg's `aevalsrc`: a buzz at a changing pitch, in syllables, which passes for a voice. */
+export const VOICE = `0.12*(${buzz})*max(0,sin(2*PI*2*t))`;

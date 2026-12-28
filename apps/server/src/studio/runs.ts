@@ -6,16 +6,18 @@ import {
   DrizzleQueryError,
   desc,
   eq,
+  exists,
   getTableColumns,
   inArray,
   isNull,
   like,
+  ne,
   sql,
 } from "drizzle-orm";
 import type { Logger } from "pino";
 import { currentKeyId } from "../access/current.ts";
 import type { SpendContext, Spending } from "../ai/spending.ts";
-import type { Database, Tx } from "../db/client.ts";
+import { type Database, lockOwner, type Tx } from "../db/client.ts";
 import { olderThan, PAGE } from "../db/page.ts";
 import { jobs as jobRows, projects, runs, runTasks } from "../db/schema.ts";
 import { AppError, notFound } from "../errors.ts";
@@ -63,12 +65,23 @@ export interface TaskContext {
   task: RunTask;
   signal: AbortSignal;
   progress: JobContext["progress"];
+  /**
+   * Saves something before the step is done, such as what it is about to order. Whoever does this
+   * step after a crash, a stop, or a failure finds it in `task.output`.
+   */
+  keep(output: Data): Promise<void>;
   /** Pass to every paid call, so that it counts towards this run's budget. */
   spend(purpose: string): SpendContext;
   /** Saved results of finished tasks whose key starts with `prefix`, in order. */
   outputs<T>(prefix: string): Promise<Array<{ key: string; output: T }>>;
 }
 export type TaskHandler = (ctx: TaskContext) => Promise<TaskResult | undefined>;
+interface Kind {
+  handler: TaskHandler;
+  heavy?: boolean;
+  /** Tasks of this kind need each other only so that few run at once. They use no results. */
+  takesTurns?: boolean;
+}
 
 /** Most tasks wait for a provider. Heavy ones use this machine, so fewer run at once. */
 const WAITING = "run.task";
@@ -80,10 +93,15 @@ const MAX_TASKS = 1500;
 const MAX_DEPTH = 10;
 const SAVE_TRIES = 6;
 const MAX_RESULT_BYTES = 1_000_000;
+/** Of 16 places for steps that wait, so that one person's videos do not hold up everyone's. */
+const STEPS_PER_PERSON = 8;
+const RUNS_PER_PERSON = 3;
+/** Stands in `spawnedBy` for steps that change a finished run. The run stays finished without them. */
+const LATER = "later";
 
 export class Runs {
   private readonly finishListeners: ((run: Run, tx: Tx) => Promise<void>)[] = [];
-  private readonly handlers = new Map<string, { handler: TaskHandler; heavy: boolean }>();
+  private readonly handlers = new Map<string, Kind>();
   private readonly deps: {
     database: Database;
     events: Events;
@@ -97,7 +115,7 @@ export class Runs {
     this.deps = deps;
     const work = (ctx: JobContext) => this.work(ctx);
     const stopped = (job: Job) => this.settle(job);
-    deps.jobs.handle(WAITING, work, { waits: true, stopped });
+    deps.jobs.handle(WAITING, work, { waits: true, perPerson: STEPS_PER_PERSON, stopped });
     deps.jobs.handle(HEAVY, work, { stopped });
   }
 
@@ -110,8 +128,8 @@ export class Runs {
     this.finishListeners.push(listener);
   }
 
-  handle(kind: string, handler: TaskHandler, { heavy = false } = {}) {
-    this.handlers.set(kind, { handler, heavy });
+  handle(kind: string, handler: TaskHandler, options: Omit<Kind, "handler"> = {}) {
+    this.handlers.set(kind, { handler, ...options });
   }
 
   /** Regularly looks for jobs that ended while the process that should notice was dying. */
@@ -163,6 +181,7 @@ export class Runs {
         .onConflictDoNothing()
         .returning();
       if (made[0]) {
+        await this.checkRoom(tx, made[0]);
         await this.add(tx, made[0].id, [], tasks);
         await this.changeIn(tx, made[0].id, async () => ({}));
       }
@@ -276,11 +295,11 @@ export class Runs {
       // Here too, so that no step goes on paying if this server dies before it stops them below.
       if (stopped.length)
         await tx.update(jobRows).set({ cancelRequested: true }).where(inArray(jobRows.id, stopped));
+      if (tasks.some(isLater)) return this.dropLater(tx, runId, "Stopped. The video is as it was.");
       return {
         patch: {
           status: "cancelled",
           message: "Stopped. Finished steps are kept.",
-          reviewSteps: [],
         },
       };
     });
@@ -304,8 +323,12 @@ export class Runs {
       if (run.status === "succeeded")
         throw new AppError(409, "finished", "This run has already finished.");
       const newest = run.plan?.version;
-      if (run.status === "review" && newest !== undefined && version === undefined)
-        throw new AppError(422, "version_needed", "Send the version of the script you read.");
+      if (run.reviewSteps.length && newest !== undefined && version === undefined) {
+        if (run.status === "review")
+          throw new AppError(422, "version_needed", "Send the version of the script you read.");
+        // It was stopped before the person had read it.
+        return { patch: { status: "review", message: READ_FIRST, finishedAt: null } };
+      }
       if (version !== undefined && version !== newest)
         throw new AppError(409, "changed_meanwhile", "The script changed. Load it again.");
       await this.checkBudget(tx, run, budgetUsd);
@@ -323,11 +346,16 @@ export class Runs {
   /**
    * Does chosen tasks again, and whatever used their results. Everything else keeps its result.
    * Tasks that a chosen task added are removed: it will add them again. While the person is reading
-   * a result, the run keeps waiting for them unless that result is made again.
+   * a result, the run keeps waiting for them unless that result is made again. `input` is added to
+   * what the chosen tasks are given.
    */
-  async redo(runId: string, ownerId: string, options: { tasks: string[]; budgetUsd?: number }) {
+  async redo(
+    runId: string,
+    ownerId: string,
+    options: { tasks: string[]; budgetUsd?: number; input?: Data },
+  ) {
     await this.owned(runId, ownerId);
-    const { budgetUsd } = options;
+    const { budgetUsd, input } = options;
     await this.change(runId, async (tx, run, tasks) => {
       // A run that waits for its person can still have steps in progress.
       if (run.status === "active" || tasks.some((t) => t.status === "started"))
@@ -335,7 +363,12 @@ export class Runs {
       await this.checkBudget(tx, run, budgetUsd);
       for (const key of options.tasks)
         if (!tasks.some((t) => t.key === key)) throw notFound(`Task ${key}`);
-      const { again, gone } = affected(tasks, options.tasks);
+      const uses = tasks.map((task) => {
+        if (!this.handlers.get(task.kind)?.takesTurns) return task;
+        const turns = tasks.filter((t) => t.kind === task.kind).map((t) => t.key);
+        return { ...task, needs: task.needs.filter((key) => !turns.includes(key)) };
+      });
+      const { again, gone } = affected(uses, options.tasks);
       const unfinished = tasks.filter((t) => t.status === "failed" || t.status === "refused");
       const reset = [...again, ...unfinished.map((t) => t.key)];
       const among = (keys: string[]) => and(eq(runTasks.runId, runId), inArray(runTasks.key, keys));
@@ -343,12 +376,19 @@ export class Runs {
         .update(runTasks)
         .set({ status: "pending", jobId: null, error: null, finishedAt: null })
         .where(among(reset));
+      // Otherwise they would find what they made before, and use it again.
+      await tx.update(runTasks).set({ output: null }).where(among(again));
+      if (input)
+        await tx
+          .update(runTasks)
+          .set({ input: sql`${runTasks.input} || ${JSON.stringify(input)}::jsonb` })
+          .where(among(options.tasks));
       if (gone.length) await tx.delete(runTasks).where(among(gone));
       // The person has still not read it, so the steps wait until they continue the run.
       const reviewSteps = run.reviewSteps.filter((key) => ![...reset, ...gone].includes(key));
       return {
         patch: {
-          ...(reviewSteps.length ? { reviewSteps } : REOPENED),
+          ...(reviewSteps.length ? { status: "review" as const, reviewSteps } : REOPENED),
           keyId: currentKeyId() ?? null,
           ...(budgetUsd && { budgetUsd }),
         },
@@ -357,7 +397,10 @@ export class Runs {
     return this.get(runId, ownerId);
   }
 
-  /** Adds tasks to a run that has stopped, such as making one scene again. */
+  /**
+   * Adds steps to a run that has done its work, such as making one scene again. Steps that did not
+   * finish are left out. If the new ones do not work, the run is as finished as before.
+   */
   async extend(
     runId: string,
     ownerId: string,
@@ -365,11 +408,13 @@ export class Runs {
   ) {
     await this.owned(runId, ownerId);
     await this.change(runId, async (tx, run, tasks) => {
-      if (run.status !== "succeeded")
-        throw new AppError(409, "not_finished", "Wait until this run has finished.");
+      if (!["succeeded", "failed", "cancelled"].includes(run.status))
+        throw new AppError(409, "not_finished", "Wait until this run has finished, or stop it.");
       const { budgetUsd, plan } = options;
       await this.checkBudget(tx, run, budgetUsd);
-      await this.add(tx, runId, tasks, options.tasks);
+      await tx.delete(runTasks).where(unfinished(runId));
+      const kept = tasks.filter((t) => t.status === "succeeded");
+      await this.add(tx, runId, kept, options.tasks, LATER);
       return {
         patch: {
           ...REOPENED,
@@ -382,6 +427,16 @@ export class Runs {
     return this.get(runId, ownerId);
   }
 
+  /** Ends a change to a finished run. What was paid for is kept for the next one. */
+  private async dropLater(
+    tx: Tx,
+    runId: string,
+    message: string,
+  ): Promise<{ patch: Partial<Run> }> {
+    await tx.delete(runTasks).where(unfinished(runId));
+    return { patch: { status: "succeeded", message, finishedAt: new Date() } };
+  }
+
   /** Saves the person's edits to the script and scenes. `edit` gets the newest version. */
   async savePlan(runId: string, ownerId: string, edit: (now: Data | null) => Data) {
     await this.owned(runId, ownerId);
@@ -391,6 +446,18 @@ export class Runs {
       return { patch: { plan: edit(run.plan) } };
     });
     return this.get(runId, ownerId);
+  }
+
+  private async checkRoom(tx: Tx, { id, ownerId }: Run) {
+    // One at a time, or two starts could each see room for only one.
+    await lockOwner(tx, ownerId);
+    const others = and(eq(runs.ownerId, ownerId), eq(runs.status, "active"), ne(runs.id, id));
+    if ((await tx.$count(runs, others)) < RUNS_PER_PERSON) return;
+    throw new AppError(
+      429,
+      "too_many_runs",
+      "You are making three videos already. Wait until one is finished, or stop one.",
+    );
   }
 
   private async checkBudget(tx: Tx, run: Run, budgetUsd = run.budgetUsd) {
@@ -457,6 +524,7 @@ export class Runs {
     if (!run) return;
     const before = await this.tasksOf(tx, runId);
     const { patch } = await edit(tx, run, before);
+    if (patch?.status === "active" && run.status !== "active") await this.checkRoom(tx, run);
     const next = await this.advance(tx, { ...run, ...patch });
     const [after] = await tx
       .update(runs)
@@ -477,11 +545,9 @@ export class Runs {
     const failed = tasks.find((t) => t.status === "failed");
     if (failed) {
       if (started) return {};
-      return {
-        status: "failed",
-        message: `${failed.title} did not work: ${failed.error}`,
-        finishedAt: new Date(),
-      };
+      const message = `${failed.title} did not work: ${failed.error}`;
+      if (isLater(failed)) return (await this.dropLater(tx, run.id, message)).patch;
+      return { status: "failed", message, finishedAt: new Date() };
     }
     const done = new Set(tasks.filter((t) => t.status === "succeeded").map((t) => t.key));
     if (done.size === tasks.length) return { status: "succeeded", finishedAt: new Date() };
@@ -575,6 +641,7 @@ export class Runs {
         task,
         signal,
         progress,
+        keep: (output) => this.keep(job, output),
         spend: (purpose) => ({
           ownerId: run!.ownerId,
           projectId: run!.projectId,
@@ -596,6 +663,19 @@ export class Runs {
     }
     await this.save(signal, () => this.complete(job.id, task.runId, clean(result ?? {})));
     return {};
+  }
+
+  private async keep(job: Job, output: Data) {
+    const mine = this.db
+      .select()
+      .from(jobRows)
+      .where(and(eq(jobRows.id, job.id), eq(jobRows.workerId, job.workerId!)));
+    const kept = await this.db
+      .update(runTasks)
+      .set({ output })
+      .where(and(eq(runTasks.jobId, job.id), eq(runTasks.status, "started"), exists(mine)))
+      .returning({ key: runTasks.key });
+    if (!kept.length) throw new AppError(409, "stopped", "This step was stopped.");
   }
 
   /** Keeps trying while the database cannot be reached, because the work behind it was paid for. */
@@ -700,6 +780,14 @@ export class Runs {
     });
   }
 }
+
+const isLater = (task: Pick<RunTask, "spawnedBy" | "status">) =>
+  task.spawnedBy === LATER && task.status !== "succeeded";
+
+const unfinished = (runId: string) =>
+  and(eq(runTasks.runId, runId), ne(runTasks.status, "succeeded"));
+
+const READ_FIRST = "Read the script and change what you like. Then continue.";
 
 /** How many tasks had to add tasks before this one existed. */
 function depthOf(tasks: TaskState[], key: string): number {

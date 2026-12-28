@@ -1,9 +1,9 @@
 import { SOUNDS } from "@picassio/core";
-import { afterAll, beforeAll, expect, test } from "vitest";
+import { afterAll, afterEach, beforeAll, expect, test } from "vitest";
 import { actAs, currentKeyId } from "../src/access/current.ts";
 import { scopeNeeded } from "../src/access/scope.ts";
 import { type Scope, Scope as ScopeList } from "../src/access/service.ts";
-import { apiKeys } from "../src/db/schema.ts";
+import { apiKeys, runs } from "../src/db/schema.ts";
 import { testServer, until } from "./helpers.ts";
 
 type Server = Awaited<ReturnType<typeof testServer>>;
@@ -12,6 +12,10 @@ let ana: Awaited<ReturnType<Server["signUp"]>>;
 beforeAll(async () => {
   server = await testServer();
   ana = await server.signUp("ana");
+});
+// One person can have three runs going.
+afterEach(async () => {
+  await server.services.database.db.update(runs).set({ status: "cancelled" });
 });
 afterAll(() => server.close());
 
@@ -111,6 +115,27 @@ test("the forgery check still applies to cookies", async () => {
   expect((await post({ authorization: "Basic abc" })).status).toBe(403);
 });
 
+test("another website cannot write with a person's cookie, whatever it says it sends", async () => {
+  const project = (await ana("POST", "/api/projects", { name: "p" })).body.id;
+  const send = async (method: string, headers: Record<string, string>) => {
+    const init = { method, headers, ...(method !== "GET" && { body: '{"name":"new"}' }) };
+    return (await server.app.request(`/api/projects/${project}`, init)).status;
+  };
+  const { key } = (await ana("POST", "/api/api-keys", { name: "k", scopes: ["edit"] })).body;
+  const json = { "content-type": "application/json" };
+  for (const origin of ["https://elsewhere.example", "http://localhost:5174", "null"]) {
+    for (const type of ["application/json", "application/x-unknown", "text/plain"]) {
+      const headers = { cookie: ana.cookie, origin, "content-type": type };
+      expect(await send("PATCH", headers), `${origin} ${type}`).toBe(403);
+    }
+    expect(await send("DELETE", { cookie: ana.cookie, origin })).toBe(403);
+    expect(await send("PATCH", { authorization: `Bearer ${key}`, origin, ...json })).toBe(200);
+  }
+  const ours = { cookie: ana.cookie, origin: "http://localhost:5173" };
+  expect(await send("PATCH", { ...ours, ...json })).toBe(200);
+  expect(await send("GET", { cookie: ana.cookie, origin: "https://elsewhere.example" })).toBe(200);
+});
+
 /** Every route behind sign-in, with ids filled in. */
 const routes = (ids: { project: string; asset: string; job: string; run: string }) => {
   const seen = new Map<
@@ -184,7 +209,12 @@ test("each route takes only the scope it was given, and none without one", async
     expect([name, (await send(without)).body.error.code]).toEqual([name, "missing_scope"]);
   }
   const closed = all.filter(([, r]) => !r.scope).map(([name]) => name);
-  expect(closed.filter((name) => !/api-keys|webhooks/.test(name))).toEqual(["POST /api/live/jobs"]);
+  // An API key must not read, change, or use up the keys a person has saved.
+  const people = /\/(api-keys|providers|webhooks)/;
+  expect(closed.filter((name) => !people.test(name))).toEqual([
+    "POST /api/live/jobs",
+    "GET /api/connections",
+  ]);
 });
 
 test("a route nobody gave a scope is closed to keys", async () => {
@@ -228,7 +258,7 @@ test("a key for one project cannot reach another through any route", async () =>
 test("a key for one project follows and stops the runs of that project", async () => {
   const mine = await makeProject("mine");
   const [inside, outside] = [await makeRun(mine), await makeRun(await makeProject("other"))];
-  const key = await makeKey({ scopes: ["read", "generate"], projectId: mine });
+  const key = await makeKey({ scopes: ["read", "edit", "generate"], projectId: mine });
   expect((await key("GET", `/api/runs?projectId=${mine}`)).body).toHaveLength(1);
   expect((await key("GET", `/api/runs/${inside}`)).body.id).toBe(inside);
   expect((await key("GET", `/api/runs/${inside}/tasks/a`)).status).toBe(200);

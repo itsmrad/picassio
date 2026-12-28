@@ -15,7 +15,8 @@ packages/graphics  animated graphic templates, drawn by packages/render
 ## The project document
 
 A project is one JSON document (`ProjectDoc` in `packages/core/src/schema.ts`): canvas, tracks,
-clips, markers. Time is whole milliseconds.
+clips, markers. Time on the timeline is whole milliseconds. Where a clip starts in its file (`inMs`)
+can lie between two, so that cutting a fast or slow clip does not move its picture.
 
 **Only operations change it.** The timeline, the inspector, the chat agent, the creative engine,
 and outside agents all send the same `Op`s to `Projects.commit`. `applyOps` checks and applies them.
@@ -31,12 +32,32 @@ The browser applies operations at once and sends them. Each edit has a `commitId
 after a lost answer is saved once. The server is the judge: if it refuses, the browser goes back to
 the server's document.
 
+Each server process remembers the projects it used last (`projects/recent.ts`), because reading and
+checking a project costs far more than an edit. The locked row still decides: if its revision or time
+differs, the content is read again. So nothing may write to `projects.doc` without a new `updatedAt`.
+
 ## Drawing
 
 `drawFrame(ctx, doc, timeMs, media)` in `packages/render` is the only code that draws a project.
 The browser calls it for the preview and the worker calls it for the export, so both show the same
 picture. It must depend only on its arguments: no clock, no random numbers, no network.
-`clipGain(doc, clip, timeMs)` does the same for sound.
+For sound, both take the volume of a clip from `clipGain`. What is heard is decided twice, by the
+same rules: `soundRuns(doc)` for the preview, and `apps/server/src/media/mix.ts` for the export.
+
+`Player` in `apps/web/src/preview` draws the preview. While it plays, the clock of the sound card
+decides the time and the picture follows; while it stands still, it draws exactly the frame asked for.
+It reads the small `proxy` files, keeps a few open, and closes the rest. `currentFrame()` gives the
+picture at the playhead as a PNG.
+
+## Loading
+
+The build writes a compressed copy beside each text file, and `apps/server/src/web-app.ts` sends it.
+Files in `/assets` have their content in their name and are kept for a year; the page is asked for each
+time. `index.html` asks for the session, and at a project's address for the editor, before the app runs.
+The side panels follow once the project is open, so import a panel in `dock.tsx` as the others are.
+
+`npm run size --workspace @picassio/web` fails when a page is more than a tenth over
+`apps/web/scripts/sizes.json`. Add `-- --write` to agree to a new size.
 
 ## Sound library
 
@@ -52,6 +73,8 @@ row with `for update skip locked`, holds it with a lease, and renews the lease w
 worker dies, another takes over when the lease ends. Handlers must therefore be safe to run twice.
 A handler registered with `waits: true` mostly waits for an outside service; those run many at a time
 and do not take a place from renders. `stopped` cleans up after a job that failed or was cancelled.
+
+Of jobs with the same priority, first comes that of whoever was served longest ago.
 
 A handler that mostly waits for a provider says `waits`, and up to 16 of those run at a time. The rest
 use this machine, so `WORKER_CONCURRENCY` limits them.
@@ -69,7 +92,10 @@ run changes: it locks the run's row, makes the edit, starts what is ready, and p
 - `resume` continues after a review, a pause, a failure, or a cancellation. `redo` repeats chosen
   tasks and what used their results, and keeps everything else.
 - A handler can run twice if its worker dies, so it must not change a project or pay twice for the
-  same media without checking first.
+  same media without checking first. `ctx.keep` saves what it is about to order before it does so.
+- `extend` adds steps to a run that has done its work. When they fail or are stopped they are dropped,
+  and the run stays as finished as it was.
+- One person can have three runs going, and eight steps at a time.
 
 ## Studio: from a brief to a video
 
@@ -89,12 +115,21 @@ length, names and figures that the script does not have, text that is too small 
 model gets the exact problems back. A scene that stays wrong goes to the strong model once, and then
 becomes a plain title, which the run says.
 
-A person approves a script by its version, so a change made in another tab is never approved unread.
+A person approves a script by its version, so a change made in another tab is never approved unread,
+and a run that was stopped before anyone read its script goes back to that script.
 When a limit stops a run, `pausedBy` says whose limit it was.
 
-Only `assemble` and `update` change the project, each in one commit, so one undo takes it all back. Clip
-ids are `<run>_<scene>_picture`, `_voice`, and `_caption1`, which is how a scene is found again after a
-person has moved it. `docs/benchmarks` has the measurements behind these choices.
+Voices and generated pictures are paid for by the piece. The step saves the id of the asset before it
+orders one, and `Generate.pickUp` finds what became of it, so nothing is ordered twice. One that failed
+after it may have been charged is ordered again only when the person continues the run.
+
+Only `assemble` and `update` change the project, each in one commit made from the newest revision. What
+the reviewer changes has the same `groupId` as the video, so one undo takes back both; scenes that a
+person has made again are an undo of their own. Once the video is on the timeline, a step can be done
+again only if its result can still be put in. A scene keeps the place that its person gave it, and
+their own clips stay where they are. Clip ids are `<run>_<scene>_picture`, `_voice`, and `_caption1`,
+which is how a scene is found again after a person has moved it. `docs/benchmarks` has the measurements
+behind these choices.
 
 ## Media files
 
@@ -110,7 +145,11 @@ and in the export.
 An export is a job that works on the project as it was when asked. Pictures are rendered in parts of
 up to 20 seconds, in parallel threads, with `drawFrame`. Sound is mixed once for the whole length. The
 parts are then joined without encoding them again. Finished parts stay on disk, so a second try goes on
-from them. The result is an asset with the source `export`.
+from them. Exports of one person run one after the other. The result is an asset with the source `export`.
+
+A project can also leave as a zip (`projects/package.ts`): its document, timeline files for other
+editors, captions, and the original media. It is written while it is sent, so it needs no disk. The
+document can be read back into a new project. Media is then found by `assets.sha256`, not by id.
 
 ## Styles
 
@@ -128,7 +167,8 @@ whether an example may be learned from.
 
 ## Events
 
-`Events.publish` stores an event and tells every server process with Postgres `notify`. Browsers read
+`Events.publish` stores an event and tells every server process with Postgres `notify`. The message
+holds the event itself when it fits, so that no process has to read it. Browsers read
 `/api/events` (server-sent events) and catch up after a disconnect. On Neon, the job list is also a
 live query through Neon Realtime.
 
@@ -159,6 +199,21 @@ closes. Text arrives as `chat.typing` events; every step is saved and sent as `c
   marked part it sees only short ids. Tools take no project, owner, address, or command, so a hostile
   video can at worst spoil the open project.
 
+## Pages
+
+`apps/server/src/page-policy.ts` lists what a page may load. Anything from another address, such as a
+picture of a stock library, is refused by the browser until it is added there. The browser tests fail
+when a page asks for something that is not allowed.
+
+## Connected programs
+
+`/mcp` (`agent/mcp.ts`) gives the chat's tools to a program that a person connects with an API key, such
+as Claude Code or Codex. `GET /api/connections` has the setup commands. Every request stands alone, so
+an edit must name the `revision` that the last `read_project` or edit answered with. If the project has
+changed since, the edit is refused until the program reads again. Each edit is its own undo, and the
+history shows the program's name. Its `undo` takes back only edits made under that name. A key sees
+only the tools and projects that its scopes allow. One request holds one call, so that limits count.
+
 ## API keys
 
 A person can make keys (`pcs_live_...`) for their own programs. `services.access.verify` is the only
@@ -172,6 +227,10 @@ in it; without it, keys limited to one project are refused. A new kind of id is 
 
 The key behind the work in progress travels with it (`access/current.ts`), also into jobs, so
 `services.spending` applies the key's limit without being told.
+
+A person's own key (`ai/keys.ts`) comes before this server's, and a broken one never falls back to it.
+If a model cannot answer, the person's fallback models are tried, but never once it has begun to.
+Addresses that people type go through `public-fetch.ts`, which reaches only the public internet.
 
 `services.generate` makes pictures, video, voices, music, and sounds. `generate/catalog.ts` lists the
 models with their limits and prices. The asset exists at once as "processing"; `assets.generation`
@@ -214,6 +273,13 @@ Without Neon, the same code runs on embedded Postgres and a local folder, with n
 
 - API keys are stored as SHA-256 hashes. A key cannot manage keys, provider keys, or the account.
 - Every query for a user's data filters by owner. Another person's object answers 404.
+- Links in emails last an hour. A reset link works once, and only its hash is stored. A reset ends every
+  session and API key, pauses webhooks, and removes an AI service at an address of their own. Public links
+  to videos stay. Whatever outlives a request, such as a new key, is saved under `lockAsker`, because a
+  request can be held open until after the reset. Opening a confirm link changes nothing until its button is
+  pressed, because programs that check email open links. Google never joins an account that has a password,
+  because whoever made it may not own the address. Asking for a link gets the same answer with and without
+  an account.
 - Users' provider keys are encrypted at rest and never sent to a browser, a log, or a model.
 - FFmpeg only opens local files, with time and size limits. Playlists and SVG are refused.
 - The server does not run code written by a model. Anything that must goes to an outside sandbox.

@@ -1,171 +1,11 @@
-import { clipEnd, type ProjectDoc, projectDurationMs } from "@picassio/core";
-import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest";
+import { clipEnd, projectDurationMs } from "@picassio/core";
+import { expect, test } from "vitest";
 import { usage } from "../src/db/schema.ts";
-import { registerMediaJobs } from "../src/media/index.ts";
 import type { Plan } from "../src/studio/plan.ts";
-import { testServer, until } from "./helpers.ts";
-import { streamed } from "./provider.ts";
+import { good, idsIn, OWN, script, studioWorld, titles } from "./studio-world.ts";
 
-/** Whole runs of the studio. Only the provider is replaced, by one that answers from here. */
-
-type Asked = { model: string; system: string; messages: { role: string; content: unknown }[] };
-type Reply = (asked: Asked, request: string) => unknown;
-
-let server: Awaited<ReturnType<typeof testServer>>;
-let ana: Awaited<ReturnType<typeof server.signUp>>;
-let asked: { who: Who; model: string; request: string }[] = [];
-type Who = "lead" | "artist" | "reviewer";
-const usual: Record<Who, Reply> = {
-  lead: () => script(4),
-  artist: (_, request) => ({ scenes: idsIn(request).map((id) => good(id, planned(request, id))) }),
-  reviewer: () => ({ scenes: [] }),
-};
-let replies = { ...usual };
-/** The provider wants to be paid first. */
-let empty = false;
-const LOW = "Your credit balance is too low to access the API.";
-
-const WORDS = [
-  "Rivers never run straight for very long and there is a good reason",
-  "One bank is a little softer so the water slowly eats into it",
-  "The far side fills with sand and the curve grows every single year",
-  "Come back in a century and the whole river will have moved away",
-];
-/** 52 words, which is what 30 seconds with pauses need within the limits. */
-const script = (scenes: number, extra: object[] = []) => ({
-  title: "Why rivers bend",
-  bible: {
-    message: "Rivers bend because banks differ",
-    audience: "Curious adults",
-    tone: ["calm"],
-    arc: "Question, cause, result",
-    theme: "newsprint",
-    cast: [],
-    facts: [],
-    avoid: [],
-    say: [],
-    pace: "steady",
-    music: "Soft piano",
-  },
-  chapters: [
-    {
-      title: "Bends",
-      goal: "Explain bends",
-      scenes: Array.from({ length: scenes }, (_, i) => ({
-        narration: `${WORDS[i]}.`,
-        headline: `Point number ${i + 1}`,
-        show: "A river that bends",
-        templates: [["title", "list"][i % 2]],
-        ...extra[i],
-      })),
-    },
-  ],
-});
-const BANKS = [{ text: "The soft bank" }, { text: "The hard bank" }];
-const good = (id: string, template = "title") => ({
-  ...{ id, template },
-  content:
-    template === "list" ? { heading: `Bend in ${id}`, items: BANKS } : { title: `Bend in ${id}` },
-});
-const planned = (request: string, id: string) =>
-  request.split(`## ${id},`)[1]!.match(/Suggested templates: (\w+)/)![1];
-const idsIn = (request: string) => [...request.matchAll(/^## (s\d+)/gm)].map((m) => m[1]!);
-
-const textOf = (content: unknown): string =>
-  typeof content === "string"
-    ? content
-    : (content as { text?: string }[]).map((part) => part.text ?? "").join("");
-
-beforeAll(async () => {
-  server = await testServer();
-  const { config, jobs, runs } = server.services;
-  config.ANTHROPIC_API_KEY = "test-key";
-  config.FAL_KEY = "test-key";
-  config.ELEVENLABS_API_KEY = "test-key";
-  registerMediaJobs(server.services);
-  ana = await server.signUp("ana");
-  vi.stubGlobal("fetch", async (url: string | URL, init: RequestInit = {}) => {
-    if (String(url).startsWith("https://api.elevenlabs.io"))
-      return say(JSON.parse(String(init.body)));
-    if (!String(url).startsWith("https://api.anthropic.com"))
-      return Response.json({ detail: "Exhausted balance" }, { status: 403 });
-    if (empty)
-      return Response.json(
-        { type: "error", error: { type: "invalid_request_error", message: LOW } },
-        { status: 400 },
-      );
-    const body = JSON.parse(String(init.body));
-    const system = textOf(body.system);
-    const who: Who = system.startsWith("You are the lead")
-      ? "lead"
-      : system.startsWith("You make the pictures")
-        ? "artist"
-        : "reviewer";
-    const request = textOf(body.messages.at(-1).content);
-    asked.push({ who, model: body.model, request });
-    const text = JSON.stringify(await replies[who]({ ...body, system }, request));
-    return streamed(text);
-  });
-  runs.start();
-  await jobs.start(4);
-}, 30_000);
-afterEach(() => {
-  empty = false;
-  replies = { ...usual };
-  asked = [];
-});
-afterAll(async () => {
-  vi.unstubAllGlobals();
-  server.services.runs.stop();
-  await server.close();
-});
-
-/** Two seconds of sound, whatever the text. The last word ends too late. */
-async function say({ text }: { text: string }) {
-  const { stdout: sound } = await server.services.ffmpeg.run([
-    ...["-f", "lavfi", "-i", "sine=duration=2", "-f", "mp3", "-"],
-  ]);
-  const characters = [...text];
-  const at = (i: number) => (i / characters.length) * 2.5;
-  return Response.json({
-    audio_base64: sound.toString("base64"),
-    alignment: {
-      characters,
-      character_start_times_seconds: characters.map((_, i) => at(i)),
-      character_end_times_seconds: characters.map((_, i) => at(i + 1)),
-    },
-  });
-}
-
-async function start(extra = {}) {
-  const projectId: string = (await ana("POST", "/api/projects", { name: "Rivers" })).body.id;
-  const request = { projectId, brief: "Why rivers bend", durationMs: 22_000, voice: "none" };
-  const { status, body } = await ana("POST", "/api/runs", {
-    ...request,
-    justMakeIt: true,
-    ...extra,
-  });
-  expect(status, JSON.stringify(body)).toBe(201);
-  return { projectId, runId: body.id as string };
-}
-const reach = (runId: string, wanted: string) =>
-  until(async () => {
-    const { body } = await ana("GET", `/api/runs/${runId}`);
-    if (body.status !== wanted && ["failed", "succeeded", "paused"].includes(body.status))
-      throw new Error(`It is ${body.status}: ${body.message} ${JSON.stringify(body.tasks)}`);
-    return body.status === wanted && body;
-  }, 20_000);
-const project = async (id: string) =>
-  (await ana("GET", `/api/projects/${id}`)).body as { doc: ProjectDoc; revision: number };
-const headingOf = (content: unknown) => {
-  const { title, heading } = content as { title?: string; heading?: string };
-  return title ?? heading;
-};
-const titles = ({ doc }: { doc: ProjectDoc }) =>
-  doc.tracks
-    .find((t) => t.role === "main")!
-    .clips.map((c) => (c.type === "graphic" ? headingOf(c.graphic.content) : c.type));
-const count = (who: Who) => asked.filter((a) => a.who === who).length;
+const world = studioWorld();
+const { ana, asked, count, project, provider, reach, replies, start } = world;
 
 test("a brief becomes a timed project in one commit", async () => {
   const { projectId, runId } = await start();
@@ -206,6 +46,63 @@ test("a person can read and change the script before anything is drawn", async (
   const captions = (await project(projectId)).doc.tracks.find((t) => t.role === "captions")!;
   const [first] = captions.clips;
   expect(first!.type === "caption" && first!.words.map((w) => w.text)).toEqual(["Rivers", "bend."]);
+});
+
+test("stopping a run does not approve its script", async () => {
+  const { runId } = await start({ justMakeIt: false });
+  const { plan } = await reach(runId, "review");
+  const resume = (body: object) => ana("POST", `/api/runs/${runId}/resume`, body);
+  expect((await ana("POST", `/api/runs/${runId}/cancel`)).body.status).toBe("cancelled");
+  // It goes back to the script, and only its version lets it go on.
+  expect((await resume({})).body).toMatchObject({ status: "review", reviewSteps: ["plan"] });
+  expect((await resume({})).body.error.code).toBe("version_needed");
+  await ana("POST", `/api/runs/${runId}/cancel`);
+  expect(count("artist")).toBe(0);
+  expect((await resume({ version: plan.version })).body.status).toBe("active");
+  await reach(runId, "succeeded");
+});
+
+test("a script that a person changed is checked before anything is made from it", async () => {
+  const { runId } = await start({ justMakeIt: false, media: "images" });
+  const { plan } = await reach(runId, "review");
+  const wrong: [string, (plan: Plan) => void][] = [
+    ["clips", (p) => Object.assign(p.scenes[0]!, { picture: "video" })],
+    ["theme", (p) => Object.assign(p.bible, { theme: "nowhere" })],
+    ["template", (p) => Object.assign(p.scenes[1]!, { templates: ["nothing"] })],
+    ["chapter", (p) => Object.assign(p.scenes[1]!, { chapter: 7 })],
+  ];
+  for (const [word, spoil] of wrong) {
+    const changed = structuredClone(plan);
+    spoil(changed);
+    const { status, body } = await ana("PUT", `/api/runs/${runId}/plan`, changed);
+    expect([word, status]).toEqual([word, 422]);
+    expect(body.error.message).toContain(word);
+  }
+  plan.scenes[0].picture = "image";
+  expect((await ana("PUT", `/api/runs/${runId}/plan`, plan)).status).toBe(200);
+});
+
+test("making a video needs a key that may edit the project and spend money", async () => {
+  const { projectId, runId } = await start({ justMakeIt: false });
+  const { plan } = await reach(runId, "review");
+  const requests: [string, unknown][] = [
+    ["/api/runs", { projectId, brief: "Rivers" }],
+    [`/api/runs/${runId}/resume`, { version: plan.version }],
+    [`/api/runs/${runId}/redo`, { tasks: ["plan"] }],
+    [`/api/runs/${runId}/scenes`, { scenes: [{ id: "s01" }] }],
+  ];
+  for (const scope of ["generate", "edit"]) {
+    const { key } = (await ana("POST", "/api/api-keys", { name: scope, scopes: [scope] })).body;
+    const asked = requests.map(async ([path, body]) => {
+      const response = await world.request(path, {
+        method: "POST",
+        headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      return response.status;
+    });
+    expect(await Promise.all(asked), scope).toEqual([403, 403, 403, 403]);
+  }
 });
 
 test("a script that is written again is not the one that was read", async () => {
@@ -308,10 +205,60 @@ test("tells the likely price before anything is spent", async () => {
   const long = (await price({ durationMs: 1_200_000 })).body;
   expect(long.highUsd).toBeGreaterThan(minute.highUsd * 5);
   expect(long.highUsd).toBeLessThan(long.budgetUsd);
+  // Eight clips are ordered at their full length, without sound.
+  const clips = (await price({ durationMs: 60_000, media: "video" })).body;
+  const clip = await world.services.generate.estimate({
+    ...{ kind: "video", prompt: "a", referenceAssetIds: [] },
+    ...{ durationMs: 7500, params: { sound: false } },
+  });
+  expect(clips.lowUsd - minute.lowUsd).toBeCloseTo(2 * clip.usd, 1);
   const spoken = (await price({ durationMs: 60_000, voice: undefined })).body;
   expect(spoken.lowUsd).toBeGreaterThan(minute.lowUsd);
-  expect((await price({}, await server.signUp("eve"))).status).toBe(404);
+  expect((await price({}, await world.signUp("eve"))).status).toBe(404);
   expect(asked).toEqual([]);
+});
+
+test("a budget that is too low for the script is refused, and the estimate says the least", async () => {
+  const projectId = (await ana("POST", "/api/projects", { name: "Least" })).body.id;
+  const request = { projectId, brief: "Why rivers bend", durationMs: 22_000, voice: "none" };
+  const { leastUsd, highUsd } = (await ana("POST", "/api/runs/estimate", request)).body;
+  expect(highUsd).toBeGreaterThanOrEqual(leastUsd);
+  const refused = await ana("POST", "/api/runs", { ...request, budgetUsd: leastUsd - 0.01 });
+  expect(refused.status).toBe(422);
+  expect(refused.body.error.message).toContain(`$${leastUsd.toFixed(2)}`);
+  const { runId } = await start({ justMakeIt: false, budgetUsd: leastUsd });
+  await reach(runId, "review");
+  // A long one is written in chapters, each with a script of its own.
+  const long = (await ana("POST", "/api/runs/estimate", { ...request, durationMs: 900_000 })).body;
+  expect(long.leastUsd).toBeLessThan(long.budgetUsd);
+});
+
+test("one model from elsewhere can make the whole video, without a key for ours", async () => {
+  const { config } = world.services;
+  const { ANTHROPIC_API_KEY, OPENROUTER_API_KEY, ALLOW_LOCAL_MODELS } = config;
+  Object.assign(config, { OPENROUTER_API_KEY: "test-key", ALLOW_LOCAL_MODELS: true });
+  config.ANTHROPIC_API_KEY = undefined;
+  try {
+    const own = { key: "local", baseUrl: OWN, models: [{ name: "local" }] };
+    expect((await ana("PUT", "/api/providers/custom/key", own)).status).toBe(200);
+    for (const [lead, name, priceUnknown] of [
+      ["openrouter/maker/model", "maker/model", false],
+      ["custom/local", "local", true],
+    ]) {
+      asked.length = 0;
+      const request = { mode: "team", models: { lead } };
+      const { projectId, runId } = await start(request);
+      await reach(runId, "succeeded");
+      expect(titles(await project(projectId))).toHaveLength(4);
+      expect(new Set(asked.map((a) => a.model))).toEqual(new Set([name]));
+      expect([count("lead"), count("artist"), count("reviewer")]).toEqual([1, 2, 0]);
+      const price = { projectId, brief: "Rivers", voice: "none", ...request };
+      const estimate = await ana("POST", "/api/runs/estimate", price);
+      expect([estimate.status, estimate.body.priceUnknown]).toEqual([200, priceUnknown]);
+    }
+  } finally {
+    Object.assign(config, { ANTHROPIC_API_KEY, OPENROUTER_API_KEY, ALLOW_LOCAL_MODELS });
+  }
 });
 
 test("a person can have one scene made again", async () => {
@@ -336,20 +283,13 @@ test("a picture that cannot be made becomes motion graphics, and the run says so
   replies.artist = (_, request) => ({
     scenes: idsIn(request).map((id) => ({ ...good(id), prompt: "A wide river at dawn" })),
   });
+  provider.picture = () => Response.json({ detail: "content_policy_violation" }, { status: 422 });
   const { projectId, runId } = await start({ media: "images" });
   const run = await reach(runId, "succeeded");
   expect(titles(await project(projectId))[0]).toBe("Bend in s01");
   expect(run.message).toContain(
     "1 scene uses motion graphics because the picture could not be made",
   );
-});
-
-test("assembling twice after a crash commits once", async () => {
-  const { projectId, runId } = await start();
-  await reach(runId, "succeeded");
-  await ana("POST", `/api/runs/${runId}/redo`, { tasks: ["assemble"] });
-  await reach(runId, "succeeded");
-  expect((await project(projectId)).revision).toBe(1);
 });
 
 test("a long video is written chapter by chapter, each knowing the ones before", async () => {
@@ -381,12 +321,17 @@ test("a long video is written chapter by chapter, each knowing the ones before",
 });
 
 test("a run stays inside its budget and belongs to one person", async () => {
-  const { projectId, runId } = await start({ budgetUsd: 0.01 });
+  const { projectId, runId } = await start({ justMakeIt: false });
+  const { plan, spentUsd } = await reach(runId, "review");
+  await ana("POST", `/api/runs/${runId}/resume`, {
+    version: plan.version,
+    budgetUsd: spentUsd + 0.0001,
+  });
   const run = await reach(runId, "paused");
-  expect(run.message).toContain("Stopped at the budget of $0.01");
+  expect(run.message).toContain("Stopped at the budget of $");
   expect(run.pausedBy).toBe("run_limit");
-  expect(asked).toEqual([]);
-  const bob = await server.signUp("bob");
+  expect(count("artist")).toBe(0);
+  const bob = await world.signUp("bob");
   const requests: [string, string, unknown][] = [
     ["POST", "/api/runs", { projectId, brief: "Mine now" }],
     ["PUT", `/api/runs/${runId}/plan`, { version: 1, title: "x", ...fullPlan() }],
@@ -394,17 +339,17 @@ test("a run stays inside its budget and belongs to one person", async () => {
   ];
   for (const [method, path, body] of requests)
     expect((await bob(method, path, body)).status, path).toBe(404);
-  const rows = await server.services.database.db.select().from(usage);
-  expect(rows.every((r) => r.runId !== runId)).toBe(true);
+  const rows = await world.services.database.db.select().from(usage);
+  expect(rows.filter((r) => r.runId === runId)).toHaveLength(1);
 });
 
 test("a paused run says whose limit it was", async () => {
-  empty = true;
+  provider.empty = true;
   const { runId } = await start();
   const run = await reach(runId, "paused");
   expect(run.pausedBy).toBe("no_credit");
   expect(run.message).toContain("balance is empty");
-  empty = false;
+  provider.empty = false;
   expect((await ana("POST", `/api/runs/${runId}/resume`, {})).body.pausedBy).toBeNull();
   await reach(runId, "succeeded");
 });
