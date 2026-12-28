@@ -45,11 +45,14 @@ export interface MediaModel {
   atOnce?: number;
 }
 
+/** How many times longer than short each picture is, by its id. */
+export type Shapes = ReadonlyMap<string, number>;
+
 interface PricedModel extends MediaModel {
   /** Dollars for one request. On the high side where the provider's own rounding is not known. */
-  cost(request: FinalRequest): number;
+  cost(request: FinalRequest, shapes?: Shapes): number;
   /** The most it can cost, set aside until the answer says more. The same as `cost` when left out. */
-  mostCost?(request: FinalRequest): number;
+  mostCost?(request: FinalRequest, shapes?: Shapes): number;
   /** What it cost, from the provider's answer. Undefined when the answer does not say. */
   realCost?(request: FinalRequest, answer: Record<string, unknown>): number | undefined;
 }
@@ -97,22 +100,37 @@ const geminiPicture = (r: FinalRequest) =>
 const FAL_FOR_GOOGLE = 1 / 0.85;
 
 const H3_PRICES = { "480p": 0.05, "768p": 0.08, "1080p": 0.16 };
-/** For pictures to keep to. A square one is 1024 tokens, a 16:9 one 1824, and the widest 2560. */
+/** For pictures to keep to. `usual` is 16:9 and `most` the widest, for shapes that are not known. */
 const H3_TOKENS = { free: 4096, usd: 0.02 / 1000, usual: 1824, most: 2560 };
+/** Gives the numbers of its price list: 1024 for a square one, 1376 for 4:3, 1824 for 16:9. */
+const h3Picture = (shape: number) => Math.min(H3_TOKENS.most, 32 * Math.ceil(32 * shape));
 /** For a first or last frame next to those, in the widest shape. */
 const H3_FRAME = { "480p": 560, "768p": 1344, "1080p": 2720 };
 const h3Cost = (r: FinalRequest, tokens: number) =>
   pick(H3_PRICES, r) * seconds(r) + H3_TOKENS.usd * Math.max(0, tokens - H3_TOKENS.free);
-function h3Tokens(r: FinalRequest, each: number) {
-  const kept = keptPictures(r).length;
-  const frames = (r.references?.length ?? 0) - kept;
-  return kept && each * kept + pick(H3_FRAME, r) * frames;
+function h3Tokens(r: FinalRequest, unknown: number, shapes?: Shapes) {
+  const kept = keptPictures(r).map(({ assetId }) => {
+    const shape = shapes?.get(assetId);
+    return shape ? h3Picture(shape) : unknown;
+  });
+  const frames = (r.references?.length ?? 0) - kept.length;
+  return kept.length && kept.reduce((sum, n) => sum + n, pick(H3_FRAME, r) * frames);
 }
 
 function numberIn(from: unknown, name: string): number | undefined {
   const value = (from as Record<string, unknown> | null | undefined)?.[name];
   return typeof value === "number" && value >= 0 ? value : undefined;
 }
+
+/** One second of the machine in deploy/modal/video.py: graphics card, memory, and processors. */
+const USD_PER_SECOND = 0.001;
+/** It waits this long for another clip before it stops. */
+const STOP_SECONDS = 30;
+
+/** What it costs when it ran for so many seconds. */
+export const modalCost = (seconds: number) => USD_PER_SECOND * (seconds + STOP_SECONDS);
+/** A minute to start, which only the first of several clips needs, and the work. A little more than we measured. */
+export const modalSeconds = (request: FinalRequest) => 60 + 18 * seconds(request);
 
 /** Prices checked on 2026-12-28. */
 export const MEDIA_MODELS: PricedModel[] = [
@@ -261,8 +279,8 @@ export const MEDIA_MODELS: PricedModel[] = [
     price:
       "$0.08 a second, $0.05 in 480p, $0.16 in 1080p. Characters and places: 2 to 4 are free, then up to $0.05 each",
     seconds: 60,
-    cost: (r) => h3Cost(r, h3Tokens(r, H3_TOKENS.usual)),
-    mostCost: (r) => h3Cost(r, h3Tokens(r, H3_TOKENS.most)),
+    cost: (r, shapes) => h3Cost(r, h3Tokens(r, H3_TOKENS.usual, shapes)),
+    mostCost: (r, shapes) => h3Cost(r, h3Tokens(r, H3_TOKENS.most, shapes)),
     realCost: (r, answer) => {
       const tokens = numberIn(answer, "reference_tokens");
       return tokens === undefined ? undefined : h3Cost(r, tokens);
@@ -334,6 +352,21 @@ export const MEDIA_MODELS: PricedModel[] = [
     seconds: 180,
     cost: (r) =>
       pick({ "480p": 0.2205, "720p": 0.473, "1080p": 1.164, "4k": 1.84 }, r) * seconds(r),
+  },
+  {
+    id: "modal/ltx-2.3",
+    kind: "video",
+    provider: "modal",
+    label: "LTX-2.3",
+    note: "Talks, with sound, on your own Modal account. Write what is said in quotes, and its language.",
+    maxPrompt: 5000,
+    aspects: ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"],
+    durationMs: { min: 2000, max: 10_000, default: 5000, whole: true },
+    references: { image: { min: 0, max: 1 } },
+    sound: true,
+    price: "About $0.18 for 5 seconds, less for several at once. Modal gives $30 a month for free",
+    seconds: 180,
+    cost: (r) => modalCost(modalSeconds(r)),
   },
   {
     id: "fal/wan-2.7-edit",

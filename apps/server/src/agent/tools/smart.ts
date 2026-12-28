@@ -109,7 +109,7 @@ export async function smartEdit(
     if (error instanceof PermanentError) throw new AppError(422, "not_possible", error.message);
     throw error;
   });
-  if (!ops.length) return { text: summary };
+  if (!ops.length) return { text: [summary, note].filter(Boolean).join(" ") };
   const change = await session.edit(title, ops);
   // A clip may play another copy of its file now, and what is said in it is stored with the copy.
   await session.reloadFiles();

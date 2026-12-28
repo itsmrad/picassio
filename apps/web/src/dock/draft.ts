@@ -109,11 +109,28 @@ export function requestOf(draft: Draft, model: MediaModel, projectId: string): G
 // the model when a second one does.
 export const loops = (model: MediaModel) => model.kind === "sfx" && model.provider === "elevenlabs";
 
+type Given = NonNullable<GenerateRequest["references"]>[number];
+const startsIt = ({ role }: Given) => role === "firstFrame" || role === "base";
+
+/**
+ * What the form has no field for, in words. Empty when it can show everything.
+ * shortcut: characters, places, styles, and voices are left out. Until the form can show them.
+ */
+export function leftOut({ references = [], params }: GenerateRequest): string {
+  const names = references.flatMap((given) => {
+    if (startsIt(given)) return [];
+    // The form takes a picture to end on only next to one to start from.
+    if (given.role === "lastFrame") return references.some(startsIt) ? [] : ["the last picture"];
+    return [given.name ?? `a ${given.role}`];
+  });
+  return [...names, ...(params?.soundAssetId ? ["the voice"] : [])].join(", ");
+}
+
 /** The form, filled in with the settings something was made with. */
 export function draftFrom(request: GenerateRequest, assets: Reference[]): Partial<Draft> {
   const { kind, prompt, model, aspect, resolution, durationMs, voice } = request;
   const { params = {}, referenceAssetIds = [], references = [] } = request;
-  const first = references.filter((r) => r.role !== "lastFrame").map((r) => r.assetId);
+  const first = references.filter(startsIt).map((r) => r.assetId);
   const last = params.endFrameAssetId ?? references.find((r) => r.role === "lastFrame")?.assetId;
   const find = (id: string): Reference =>
     assets.find((a) => a.id === id) ?? { id, kind: "image", name: "Removed file" };
@@ -121,7 +138,6 @@ export function draftFrom(request: GenerateRequest, assets: Reference[]): Partia
     kind,
     prompt,
     models: { ...useDraft.getState().models, [kind]: model },
-    // shortcut: the form knows no roles, so they are lost here. Until it can show them.
     references: [...referenceAssetIds, ...first].map(find),
     endFrame: last ? find(last) : null,
     aspect,

@@ -31,6 +31,12 @@ export const PROVIDERS = {
     makes: ["image", "video", "music", "sfx"],
     keyUrl: "https://fal.ai/dashboard/keys",
   },
+  modal: {
+    label: "Modal",
+    envKey: "MODAL_KEY",
+    makes: ["video"],
+    keyUrl: "https://modal.com/settings/proxy-auth-tokens",
+  },
   elevenlabs: {
     label: "ElevenLabs",
     envKey: "ELEVENLABS_API_KEY",

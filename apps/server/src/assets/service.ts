@@ -29,7 +29,7 @@ import type { Events } from "../events.ts";
 import type { Jobs } from "../jobs/queue.ts";
 import { KEEP_REMOVED_DAYS, keptSince } from "../keep.ts";
 import { shownAsset } from "../shown.ts";
-import { lookKeys } from "../smart/stored.ts";
+import { COPIES, lookKeys, samePictureAs, type Transcript, wordsIn } from "../smart/stored.ts";
 import type { Storage } from "../storage.ts";
 import { plainName } from "../text.ts";
 
@@ -402,22 +402,27 @@ export class Assets {
     return asset;
   }
 
-  /** Copies with a cleaned voice say the same, so nobody has to pay for their words again. */
-  async giveWordsToCopies({ id, ownerId }: Asset, transcript: NonNullable<Asset["transcript"]>) {
-    const copies = await this.db
-      .update(assets)
-      .set({ transcript })
-      .where(
-        and(
-          eq(assets.ownerId, ownerId),
-          eq(assets.source, "edited"),
-          sql`${assets.generation}->>'from' = ${id}`,
-          isNull(assets.transcript),
-          isNull(assets.deletedAt),
-        ),
-      )
-      .returning();
-    for (const copy of copies) await this.announce(copy);
+  /** Copies that an edit made say the same, so nobody has to pay for their words again. */
+  async giveWordsToCopies({ id, ownerId }: Asset, transcript: Transcript) {
+    const wordless = and(
+      eq(assets.ownerId, ownerId),
+      eq(assets.source, "edited"),
+      sql`${assets.generation}->>'from' = ${id}`,
+      isNull(assets.transcript),
+      isNull(assets.deletedAt),
+    );
+    for (const copy of await this.db.select().from(assets).where(wordless)) {
+      const words = wordsIn(copy, transcript);
+      const [given] = await this.db
+        .update(assets)
+        .set({ transcript: words })
+        .where(and(eq(assets.id, copy.id), wordless))
+        .returning();
+      if (!given) continue;
+      await this.announce(given);
+      // A cut-out may be made from a copy with a cleaned voice.
+      await this.giveWordsToCopies(given, words);
+    }
   }
 
   /**
@@ -447,7 +452,9 @@ export class Assets {
   async removeUnusedCopies() {
     const isOldCopy = and(
       eq(assets.source, "edited"),
-      sql`${assets.generation}->>'how' like 'clean-voice-%'`,
+      or(
+        ...Object.values(COPIES).map((how) => sql`${assets.generation}->>'how' like ${`${how}%`}`),
+      ),
       isNull(assets.deletedAt),
       lt(assets.createdAt, new Date(Date.now() - ABANDONED_MS)),
       sql`not exists (select 1 from shares s where s.asset_id = ${assets.id})`,
@@ -477,8 +484,8 @@ export class Assets {
   /** Deletes an asset and its files at once, for one that no project can be using. */
   async erase(asset: Asset) {
     const { id } = asset;
-    // What was seen in a copy is stored with its original, which may have gone before the copy.
-    const from = asset.source === "edited" && (asset.generation?.from as string | undefined);
+    // What was seen in such a copy is stored with its original, which may have gone before the copy.
+    const from = samePictureAs(asset);
     const last = from && !(await this.db.$count(assets, eq(assets.id, from)));
     const seen = lookKeys(last ? { id: from, durationMs: asset.durationMs } : asset);
     // Files first: while the row is there, they still count and can be deleted later.

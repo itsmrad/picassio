@@ -28,7 +28,7 @@ that provider.
 | Call | Does |
 |---|---|
 | `POST /generate` with the same body as `estimate` | Makes it. Answers with an asset to wait for, as after an upload |
-| `POST /generate/:assetId/vary` | Makes another from one you made |
+| `POST /generate/:assetId/vary` | Makes another from one you made. With another first picture, send `aspect` again, or that picture sets the shape |
 | `POST /generate/:assetId/retry` | Tries a failed one again |
 | `POST /generate/:assetId/transcript` | Writes down the speech. `{"language":"en"}` is optional with a key. A transcript that is there already is not paid for again, unless you send `"again":true` |
 
@@ -79,6 +79,11 @@ person, or to speak as one, is refused with `real_person`: describe an invented 
 speak about people, as in news and history, and show or play someone who died more than a hundred years
 ago. The check needs a key for Anthropic, OpenAI, or Google
 Gemini, on the server or your own. Without one, nothing is made. A model decides, so it can be wrong.
+
+Your server keeps a record of each request, also after you delete the media: the time, the words, the
+model, the voice, the provider's number for the request, and a fingerprint (SHA-256) of the files it
+started from and of the new file. Only the owner of the server can read it. It goes when your account is
+deleted.
 
 ## Voices
 

@@ -5,6 +5,7 @@ import type { Database } from "../db/client.ts";
 import { type CustomModel, providerKeys } from "../db/schema.ts";
 import type { Config } from "../env.ts";
 import { AppError, notFound } from "../errors.ts";
+import { callModal } from "../generate/modal.ts";
 import { checkPublicUrl, publicFetch } from "../public-fetch.ts";
 import { callProvider, cutShort, ProviderError } from "./http.ts";
 import { type KeyProviderId, PROVIDER_IDS, PROVIDERS, type ProviderId } from "./providers.ts";
@@ -193,6 +194,9 @@ export class ProviderKeys {
         await get("https://api.fal.ai/v1/models/pricing?endpoint_id=fal-ai/flux/schnell", {
           authorization: `Key ${key}`,
         });
+        return {};
+      case "modal":
+        await callModal(key, "/");
         return {};
       case "elevenlabs":
         return checkElevenlabs(() =>

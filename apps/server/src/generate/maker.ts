@@ -25,6 +25,8 @@ export interface Made {
   mime: string;
   source: Uint8Array | { url: string; mime?: string };
   transcript?: Transcript;
+  /** What the provider calls this request. fal says it earlier, in what is saved. */
+  requestId?: string;
   /** What it really cost, when the provider says so. */
   costUsd?: number;
 }

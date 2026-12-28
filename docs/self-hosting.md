@@ -81,6 +81,19 @@ and the server says so when it starts.
 
 For AI work, also add [provider keys](keys-and-limits.md#keys-for-ai-providers) to `.env`.
 
+## Free pictures
+
+On Linux with an Intel or AMD processor, the server can make pictures itself, for free:
+
+```sh
+scripts/install-pictures
+```
+
+It downloads 5.5 GB, and says what to add to `.env.local`. One picture takes about 3 minutes on 8 processor
+cores, and 13 GB of free memory. The next one waits. Each person can make 20 in 24 hours: change that with
+`LOCAL_PICTURES_A_DAY`. The check for real people still needs a key for Anthropic, OpenAI, or Google Gemini,
+and costs less than a cent. This does not work in the Docker image yet.
+
 ## More workers
 
 When the machine has free processor cores:

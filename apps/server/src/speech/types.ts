@@ -17,6 +17,8 @@ export interface SpeakInput {
 export interface Spoken extends Transcript {
   bytes: Uint8Array;
   mime: string;
+  /** What the provider calls this request, or several with spaces between. */
+  requestId?: string;
 }
 
 export interface Voicer {

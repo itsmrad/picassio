@@ -160,6 +160,55 @@ test("signing up and signing in never tell whether an address had an account", a
   expect(await signIn(sly.email, NEXT)).toBe(401);
 });
 
+test("text the database cannot keep is refused before the address is looked up", async () => {
+  const { email } = await emailOf((await server.signUp("moe")).userId);
+  const fresh = `fresh-${crypto.randomUUID()}@example.com`;
+  const bad = [
+    ...["a\0b", "a\ud800b", "a".repeat(2001)].flatMap((text) => [{ name: text }, { image: text }]),
+    { callbackURL: "/\ud800" },
+  ];
+  for (const field of bad) {
+    const seen = [];
+    for (const address of [email, fresh]) {
+      const typed = { name: "x", email: address, password: NEXT, ...field };
+      const { status, body } = await post("sign-up/email", typed);
+      seen.push({ status, body });
+    }
+    expect(seen[0]!.status).toBe(400);
+    expect(seen[0]).toEqual(seen[1]);
+  }
+  // Letters of any language, and pictures made of several characters, are plain text.
+  const typed = { name: "Zoë 李 👩‍👩‍👧", email: fresh, password: NEXT };
+  expect((await post("sign-up/email", typed)).status).toBe(200);
+});
+
+test("two sign-ups at the same moment get the same answer for a new and a known address", async () => {
+  const { email } = await emailOf((await server.signUp("ned")).userId);
+  for (const address of [email, `fresh-${crypto.randomUUID()}@example.com`]) {
+    const typed = { name: "x", email: address, password: NEXT };
+    const both = await Promise.all([post("sign-up/email", typed), post("sign-up/email", typed)]);
+    expect(both.map(({ status }) => status)).toEqual([200, 200]);
+    const [one, two] = both.map(({ body }) => ({ ...body, user: Object.keys(body.user) }));
+    expect(one).toEqual(two);
+    const { db } = server.services.database;
+    expect(await db.$count(users, eq(users.email, address))).toBe(1);
+  }
+});
+
+test("signing up again and again sends the owner a few emails, and the answer stays", async () => {
+  const { email } = await emailOf((await server.signUp("oli")).userId);
+  await linkFor(email, 1);
+  for (let i = 0; i < 6; i++) {
+    const typed = { name: "x", email, password: NEXT };
+    expect((await post("sign-up/email", typed)).status).toBe(200);
+  }
+  await linkFor(email, 4);
+  // Sent after all the others would have been.
+  await ask(email);
+  await until(async () => mailbox.links(email).some((link) => link.includes("reset-password")));
+  expect(mailbox.links(email)).toHaveLength(5);
+});
+
 test("a reset confirms the address too", async () => {
   const { email } = await emailOf((await server.signUp("joe")).userId);
   await linkFor(email, 1);

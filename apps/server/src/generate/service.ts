@@ -1,5 +1,5 @@
 import { createHmac } from "node:crypto";
-import { createWriteStream } from "node:fs";
+import { createReadStream, createWriteStream } from "node:fs";
 import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -13,7 +13,7 @@ import { currentAsker } from "../access/current.ts";
 import type { Ai } from "../ai/ai.ts";
 import { ProviderError, wasFree } from "../ai/http.ts";
 import { checkJob, type SpendContext, type Spending } from "../ai/spending.ts";
-import type { Asset, Assets } from "../assets/service.ts";
+import { type Asset, type Assets, hashOf } from "../assets/service.ts";
 import type { Database, Tx } from "../db/client.ts";
 import { assets as assetTable } from "../db/schema.ts";
 import type { Config } from "../env.ts";
@@ -31,10 +31,12 @@ import { MEDIA_MODELS, type MediaModel } from "./catalog.ts";
 import { elevenlabsMaker } from "./elevenlabs.ts";
 import { falMaker, openFalFile, PATIENCE } from "./fal.ts";
 import type { Made, Maker, Making, Reference } from "./maker.ts";
+import { modalMaker } from "./modal.ts";
 import { serverMaker } from "./on-server.ts";
 import { tryFor } from "./once.ts";
 import { priceOfCheck, refuseRealPeople, type StartsFrom } from "./people.ts";
 import { googleMaker, openaiMaker } from "./pictures.ts";
+import { recordRefusal, recordResult, recordSending } from "./records.ts";
 import {
   type FinalRequest,
   fullPrompt,
@@ -74,6 +76,7 @@ const TICKET_LASTS_MS = 23 * 3600_000;
 
 const MAKERS: Partial<Record<string, Maker>> = {
   fal: falMaker,
+  modal: modalMaker,
   elevenlabs: elevenlabsMaker,
   openai: openaiMaker,
   google: googleMaker,
@@ -134,17 +137,40 @@ export class Generate {
   /** The same, with the price of the check by itself. */
   async price(input: GenerateRequest, ownerId?: string) {
     const { model, request } = await this.check(input, ownerId);
+    await this.checkVoice(model, request, ownerId);
     const from = ownerId ? await this.startsFrom(request, ownerId) : undefined;
     const check = await priceOfCheck(this.deps.ai, { ...request, from }, ownerId);
-    return { model: model.id, usd: model.cost(request), seconds: model.seconds, check };
+    const { usd } = await this.costs(model, request, ownerId);
+    return { model: model.id, usd, seconds: model.seconds, check };
+  }
+
+  /** What a request costs, and the most it can cost, with the shapes of the pictures that are there. */
+  private async costs(model: PricedModel, request: FinalRequest, ownerId?: string) {
+    const ids = keptPictures(request).map((r) => r.assetId);
+    const found = ownerId ? await this.deps.assets.getMany(ids, ownerId, { words: false }) : [];
+    const shapes = new Map<string, number>();
+    for (const { id, width, height } of found) {
+      if (width && height) shapes.set(id, Math.max(width, height) / Math.min(width, height));
+    }
+    const usd = model.cost(request, shapes);
+    return { usd, mostUsd: model.mostCost?.(request, shapes) ?? usd };
   }
 
   /**
    * Refuses a script in which the narrator speaks as a real person. Its parts can then be spoken as
    * `checked`: read alone, a quote does not say whose words it is.
    */
-  async checkScript(context: SpendContext, prompt: string) {
-    await refuseRealPeople(this.deps.ai, context, { kind: "voice", prompt, params: {} });
+  async checkScript(
+    context: SpendContext,
+    voice: Pick<GenerateRequest, "model" | "voice">,
+    prompt: string,
+  ) {
+    const { ai, database } = this.deps;
+    const { ownerId } = context;
+    // A whole script may be longer than one voice call, so only the choice of the voice is checked.
+    const { request } = await this.check({ ...voice, kind: "voice", prompt: "a" }, ownerId);
+    const script = { ...request, prompt };
+    await recordRefusal(database.db, ownerId, script, refuseRealPeople(ai, context, script));
   }
 
   /** Starts making something. The asset is "processing" until its file has arrived. */
@@ -328,10 +354,14 @@ export class Generate {
   ): Promise<Asset> {
     const { request, context } = generationOf(await this.deps.assets.get(assetId, ownerId));
     const { seed, ...params } = request.params;
+    const next = { ...request, ...changes, params: { ...params, ...changes.params } };
+    // The stored shape can come from the picture that was there before.
+    const from = shapeFrom(next);
+    if (from && from !== shapeFrom(request)) next.aspect = changes.aspect;
     return this.start(
       // A new wish of the person, so it is not held to the budget of the run that came first.
       { ownerId, projectId: context.projectId, purpose: request.kind },
-      { ...request, ...changes, params: { ...params, ...changes.params } },
+      next,
       order,
     );
   }
@@ -347,20 +377,20 @@ export class Generate {
     const projectId = input.projectId ?? context.projectId ?? undefined;
     const canvas = projectId && (await this.deps.projects.get(projectId, ownerId)).doc.canvas;
     const { request, model } = await this.check({ ...input, projectId }, ownerId);
-    if (canvas && model.aspects && !input.aspect && !hasShape(request)) {
+    if (canvas && model.aspects && !input.aspect && !shapeFrom(request)) {
       request.aspect = nearestAspect(model.aspects, canvas.width / canvas.height);
     }
     return this.reserve({ ...context, projectId }, request, enqueue, order, checked);
   }
 
-  /** Checks one try for real people, and sets its money aside. */
+  /** Checks the voice and the words of one try, and sets its money aside. */
   private async setAside(
     context: SpendContext,
     request: FinalRequest,
     tryId: string,
     checked = false,
   ): Promise<Generation> {
-    const { ai, assets, config, spending } = this.deps;
+    const { ai, assets, config, database, spending } = this.deps;
     const { ownerId, jobId, workerId, ...rest } = context;
     // The size is not known yet. Refused only when nothing fits, because a paid file is always kept.
     await assets.checkRoom(ownerId, 1);
@@ -368,17 +398,20 @@ export class Generate {
     const { paidBy } = await ai.keyFor(ownerId, model.provider);
     // The check costs money too, so whoever holds a request open is asked for here already.
     const asker = currentAsker();
-    if (asker) await this.deps.database.db.transaction((tx) => lockAsker(tx, asker));
-    if (!checked) {
+    if (asker) await database.db.transaction((tx) => lockAsker(tx, asker));
+    const check = async () => {
+      await this.checkVoice(model, request, ownerId);
+      if (checked) return;
       const from = await this.startsFrom(request, ownerId);
       await refuseRealPeople(ai, context, { ...request, from });
-    }
-    const costUsd = model.cost(request);
+    };
+    await recordRefusal(database.db, ownerId, request, check());
+    const { usd: costUsd, mostUsd } = await this.costs(model, request, ownerId);
     const { id: usageId } = await spending.reserve(context, {
       provider: model.provider,
       model: nameOf(model),
       paidBy,
-      maxUsd: model.mostCost?.(request) ?? costUsd,
+      maxUsd: mostUsd,
       mostPerDay: model.provider === "server" ? config.LOCAL_PICTURES_A_DAY : undefined,
     });
     const about = { request, ...(checked && { checked }), context: rest };
@@ -482,9 +515,11 @@ export class Generate {
     if (!generation.sent) {
       generation.sentWith = this.markOf(key);
       // Again, because it can have waited in the queue since it was asked for.
-      await this.checkVoice(model, request, asset.ownerId);
+      const check = this.checkVoice(model, request, asset.ownerId);
+      await recordRefusal(database.db, asset.ownerId, request, check);
     }
-    const reservation = spending.resume(generation.usageId);
+    const { usageId } = generation;
+    const reservation = spending.resume(usageId);
     const save = async (sent: Generation["sent"]) => {
       if (sent && !generation.sent) await reservation.sent();
       if (!sent) {
@@ -500,15 +535,25 @@ export class Generate {
         .where(and(eq(assetTable.id, asset.id), sameTry))
         .returning();
       if (!rows.length) throw new Error("Another try has taken over.");
+      if (sent?.id) await recordResult(database.db, usageId, { requestId: sent.id });
     };
 
     const folder = await mkdtemp(join(tmpdir(), "picassio-make-"));
     try {
+      const sending = { ...request, prompt: fullPrompt(request) };
       const making = {
         key,
-        request: { ...request, prompt: fullPrompt(request) },
+        request: sending,
         seconds: model.seconds,
-        references: () => this.localReferences(request, model, asset.ownerId, folder, signal),
+        // Asked for once, right before the request is sent.
+        references: async () => {
+          const { id: assetId, ownerId } = asset;
+          const given = await this.localReferences(request, model, ownerId, folder, signal);
+          const givenSha256 = given.map((file) => file.sha256);
+          const about = { id: usageId, ownerId, assetId, givenSha256 };
+          await recordSending(database.db, sending, about);
+          return given;
+        },
         sent: generation.sent,
         save,
         signal,
@@ -530,6 +575,8 @@ export class Generate {
               await save({});
             }
           }
+          const reason = error instanceof AppError ? error.message : "It was stopped.";
+          await recordResult(database.db, usageId, { outcome: "failed", reason });
           throw error;
         },
       );
@@ -544,11 +591,13 @@ export class Generate {
       // Refuses when another try has taken over, or both would hand in the file.
       await save(generation.sent);
       const { size: sizeBytes } = await stat(path);
-      const { transcript } = made;
+      const { transcript, requestId } = made;
+      const madeSha256 = await hashOf(createReadStream(path));
       // Together, or a file could be there that nobody ever reads.
       return await database.db.transaction(async (tx) => {
         const file = { mime: mime ?? made.mime, sizeBytes, ...(transcript && { transcript }) };
         await assets.update(asset.id, file, tx);
+        await recordResult(tx, usageId, { outcome: "made", reason: null, madeSha256, requestId });
         return assets.ingest(asset, path, tx);
       });
     } finally {
@@ -662,7 +711,7 @@ export class Generate {
     request.resolution = choose(label, "size", input.resolution, model.resolutions);
     // A picture to start from already has a shape, so only a wish for another one counts.
     const shape = choose(label, "shape", input.aspect, model.aspects);
-    request.aspect = hasShape(request) ? input.aspect && shape : shape;
+    request.aspect = shapeFrom(request) ? input.aspect && shape : shape;
     // Next to other files, some models must be told the shape of the first frame.
     const first = cast[roles.findIndex((r) => r.role === "firstFrame")] ?? (sound && given[0]);
     if (first?.width && first.height && model.aspects) {
@@ -670,7 +719,6 @@ export class Generate {
     }
     request.durationMs = length && fitLength(label, length, input, video, sound);
     request.voice = model.voices && (input.voice ?? model.voices[0]!.id);
-    await this.checkVoice(model, request, ownerId);
     return { model, request };
   }
 
@@ -680,7 +728,8 @@ export class Generate {
     const mayHaveOwn = model.provider === "elevenlabs" && ownerId;
     const found = mayHaveOwn ? await this.deps.ai.keyFor(ownerId, model.provider) : null;
     if (found?.paidBy !== "user") {
-      return refuse(`${model.label} has no voice called ${voice}.`);
+      const message = `${model.label} has no voice called ${voice}.`;
+      throw new AppError(422, "voice_not_listed", message);
     }
     if (await isVerifiedOwnVoice(found.key, voice)) return;
     const message =
@@ -733,7 +782,9 @@ export class Generate {
       ...(pictures.length && { pictures }),
       ...(soundAssetId && {
         sound: madeFrom(soundAssetId),
-        soundFromScript: (found.get(soundAssetId)?.generation as Partial<Generation>)?.checked,
+        ...(given.every(({ role }) => role === "place" || role === "style") && {
+          soundFromScript: (found.get(soundAssetId)?.generation as Partial<Generation>)?.checked,
+        }),
       }),
     };
   }
@@ -761,9 +812,13 @@ export class Generate {
       return !m.old && fits && !problemWithRoles(m, input);
     });
     if (!fitting.length) {
-      // The usual model says what is wrong.
-      const usual = MEDIA_MODELS.find((m) => m.kind === input.kind)!;
-      refuse(problemWithRoles(usual, input) ?? "No model can start from these files together.");
+      // One that takes this many pictures says what else is wrong, or the one that takes the most.
+      const most = (m: MediaModel) => m.references?.roles ?? 0;
+      const kept = keptPictures(input).length;
+      const able = MEDIA_MODELS.filter((m) => m.kind === input.kind && !m.old);
+      const nearest =
+        able.find((m) => most(m) >= kept) ?? able.reduce((a, b) => (most(b) > most(a) ? b : a));
+      refuse(problemWithRoles(nearest, input) ?? "No model can start from these files together.");
     }
     if (!ownerId) return fitting[0]!;
     for (const model of fitting) {
@@ -772,21 +827,21 @@ export class Generate {
     return fitting[0]!;
   }
 
-  /** Copies of the references in a format and size that every model accepts. */
+  /** Copies of the references in a format and size that every model accepts, and what they were. */
   private async localReferences(
     request: FinalRequest,
     model: MediaModel,
     ownerId: string,
     folder: string,
     signal: AbortSignal,
-  ): Promise<Reference[]> {
+  ): Promise<(Reference & { sha256: string })[]> {
     const { startMs = 0 } = request.params;
     const files = filesOf(request, model);
     const given = await this.references(
       files.map((file) => file.assetId),
       ownerId,
     );
-    const made: Reference[] = [];
+    const made: (Reference & { sha256: string })[] = [];
     const sound = await this.voiceTrack(request.params.soundAssetId, ownerId);
     if (sound) {
       const { storage, assets, ffmpeg } = this.deps;
@@ -796,12 +851,14 @@ export class Generate {
       // As long as the clip, with silence at the end: very short sounds are refused.
       const length = ["-af", "apad", "-t", String(request.durationMs! / 1000)];
       await convert(ffmpeg, ["-i", original, "-vn", ...length, "-b:a", "192k", path], signal);
-      made.push({ role: "sound", path, mime: "audio/mpeg" });
+      const sha256 = await hashOf(createReadStream(original));
+      made.push({ role: "sound", path, mime: "audio/mpeg", sha256 });
     }
     for (const [index, asset] of given.entries()) {
       const original = join(folder, `${index}-original`);
       const { storage, assets, ffmpeg } = this.deps;
       await storage.getFile(assets.fileKey(asset, "original"), original, signal);
+      const sha256 = await hashOf(createReadStream(original));
       if (asset.kind === "video") {
         const path = join(folder, `${index}.mp4`);
         const at = ["-ss", String(startMs / 1000), "-t", String(request.durationMs! / 1000)];
@@ -809,7 +866,7 @@ export class Generate {
           "scale=w='if(lt(iw,ih),clip(iw,720,1080),-2)':h='if(lt(iw,ih),-2,clip(ih,720,1080))'";
         const format = ["-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "aac"];
         await convert(ffmpeg, [...at, "-i", original, "-vf", size, ...format, path], signal);
-        made.push({ role: "video", path, mime: "video/mp4" });
+        made.push({ role: "video", path, mime: "video/mp4", sha256 });
       } else {
         // Without see-through parts, a JPEG is many times smaller.
         const seeThrough = await isSeeThrough(ffmpeg, original, asset.mime, signal);
@@ -819,7 +876,7 @@ export class Generate {
         const still = ["-frames:v", "1", "-q:v", "2", "-update", "1", path];
         await convert(ffmpeg, ["-i", original, "-vf", size, ...still], signal);
         const { role } = files[index]!;
-        made.push({ role, path, mime: seeThrough ? "image/png" : "image/jpeg" });
+        made.push({ role, path, mime: seeThrough ? "image/png" : "image/jpeg", sha256 });
       }
     }
     return made;
@@ -846,9 +903,11 @@ function filesOf(
   ];
 }
 
-/** Whether a picture already decides the shape of what is made. */
-const hasShape = ({ referenceAssetIds, references = [] }: FinalRequest) =>
-  !!referenceAssetIds.length || references.some((r) => r.role === "base" || isFrame(r));
+/** The picture that decides the shape of what is made, if there is one. */
+const shapeFrom = ({ referenceAssetIds, references = [] }: FinalRequest) =>
+  referenceAssetIds[0] ??
+  references.find((r) => r.role === "base" || r.role === "firstFrame")?.assetId ??
+  references.find((r) => r.role === "lastFrame")?.assetId;
 
 /** Why a model cannot take pictures with these roles, or this sound. */
 function problemWithRoles(
@@ -895,7 +954,7 @@ async function runMaker(making: Making, model: MediaModel, maker?: Maker): Promi
     const message = "The server stopped while making this. Try again.";
     throw new ProviderError("unavailable", message, true);
   }
-  if (model.provider !== "fal") {
+  if (!making.sent && model.provider !== "fal") {
     // Made ready first, so that a picture we cannot read is not taken for one that was sent.
     const ready = await making.references();
     making.references = async () => ready;
@@ -904,14 +963,14 @@ async function runMaker(making: Making, model: MediaModel, maker?: Maker): Promi
   if (model.kind !== "voice") return maker!.make(making);
 
   const { key, request } = making;
-  const { bytes, mime, ...transcript } = await VOICERS[model.provider]!.speak(key, {
+  const { bytes, mime, requestId, ...transcript } = await VOICERS[model.provider]!.speak(key, {
     text: request.prompt,
     voice: request.voice!,
     model: nameOf(model),
     language: request.params.language,
     speed: request.params.speed,
   });
-  return { mime, source: bytes, transcript };
+  return { mime, source: bytes, transcript, requestId };
 }
 
 function refuse(message: string): never {

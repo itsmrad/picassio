@@ -61,6 +61,8 @@ const Env = z.object({
   /** Used when a user has not saved a key of their own. */
   ANTHROPIC_API_KEY: z.string().optional(),
   FAL_KEY: z.string().optional(),
+  /** The address of deploy/modal/video.py with its token: https://wk-…:ws-…@name--picassio-video.modal.run */
+  MODAL_KEY: z.string().optional(),
   ELEVENLABS_API_KEY: z.string().optional(),
   SARVAM_API_KEY: z.string().optional(),
   OPENAI_API_KEY: z.string().optional(),
