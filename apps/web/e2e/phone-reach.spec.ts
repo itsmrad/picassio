@@ -55,15 +55,14 @@ test("on a phone an export that was just started is on the screen", async ({ pag
   await expect(started).toBeInViewport({ ratio: 0.9 });
 });
 
-test("on a phone a message leaves the composer free, and sounds are easy to add", async ({
-  page,
-  project,
-}) => {
+test("on a phone the button that adds a sound fits a finger", async ({ page, project: _ }) => {
   await page.getByRole("tab", { name: "Library" }).tap();
   await page.getByRole("radio", { name: "Music" }).tap();
   const add = page.getByRole("button", { name: /^Add .* to the timeline$/ }).first();
   expect((await add.boundingBox())!.width).toBeGreaterThanOrEqual(44);
+});
 
+test("on a phone a message leaves the composer free", async ({ page, project }) => {
   await page.route(`**/api/projects/${project.id}`, (route) =>
     route.request().method() === "PATCH"
       ? route.fulfill({ status: 400, json: { error: "That did not work" } })
