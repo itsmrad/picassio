@@ -117,7 +117,8 @@ test("captions and the chat lead to the missing key too", async ({ page, project
   await page.getByRole("menuitem", { name: "Add as voice" }).click();
   await page.getByRole("tab", { name: "Captions" }).click();
   await page.getByRole("combobox", { name: "Spoken language" }).click();
-  await page.getByRole("option", { name: "English" }).first().click();
+  // English needs no key.
+  await page.getByRole("option", { name: "French" }).click();
   await page.getByRole("button", { name: "Transcribe" }).click();
   const open = page.getByRole("button", { name: "Open Settings" });
   expect(await opened(open.click())).toBe("/settings/your-keys#elevenlabs");
