@@ -218,9 +218,13 @@ export function registerSmartJobs(services: Services) {
   const { jobs } = services;
   for (const name of Object.keys(SMART_EDITS)) {
     const { waits } = find(name);
-    jobs.handle(jobType(name), (context) => runSmartEdit(services, name, context), { waits });
+    jobs.handle(jobType(name), (context) => runSmartEdit(services, name, context), {
+      waits,
+      perPerson: 1,
+    });
   }
   jobs.handle(CLEAN_FILE, (context) => cleanFileJob(services, context), {
+    perPerson: 1,
     stopped: (job) => cleanFileStopped(services, job),
   });
 }

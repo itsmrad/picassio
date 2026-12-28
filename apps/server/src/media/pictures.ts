@@ -163,8 +163,6 @@ export class FrameRenderer {
       return pictures[0]!.pixels;
     }
     const byClip = new Map(wanted.map((w, i) => [w.clip.id, pictures[i]!]));
-    // A see-through background would let the frame before shine through.
-    this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
     drawFrame(this.ctx, doc, timeMs, {
       picture: (clip) => {
         const picture = byClip.get(clip.id) ?? null;
@@ -241,7 +239,10 @@ export class FrameRenderer {
     if (!picture) {
       const args = ["-i", path, "-map", `0:${info.video!.index}`, "-frames:v", "1"].concat([
         "-vf",
-        `scale=${width}:${height},format=rgba`,
+        // A graphic can hold a video, whose colours need more care.
+        info.kind === "video"
+          ? drawable(info.video!, { width, height })
+          : `scale=${width}:${height},format=rgba`,
         "-f",
         "rawvideo",
         "pipe:1",
