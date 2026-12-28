@@ -13,6 +13,8 @@ export interface Question<T> {
   ai: Ai;
   spend: SpendContext;
   model: string;
+  /** False: nobody else may answer. */
+  fallbacks?: boolean;
   effort: Effort;
   /** The same for every call of its kind, so providers can cache it. Nothing about one scene. */
   rules: string;
@@ -43,14 +45,14 @@ export interface Answer<T> {
   tries: string[][];
 }
 
-const CACHED = { anthropic: { cacheControl: { type: "ephemeral" } } } as const;
+export const CACHED = { anthropic: { cacheControl: { type: "ephemeral" } } } as const;
 
 /**
  * Asks a model for JSON, checks it, and sends the exact problems back up to `repairs` times.
  * The conversation only grows, so the provider's cache covers all of it but the new part.
  */
 export async function ask<T>(question: Question<T>, repairs = 1): Promise<Answer<T>> {
-  const { ai, spend, model, rules, context, request, images = [], signal } = question;
+  const { ai, spend, model, fallbacks, rules, context, request, images = [], signal } = question;
   const messages: ModelMessage[] = [
     { role: "system", content: rules, providerOptions: CACHED },
     {
@@ -68,7 +70,7 @@ export async function ask<T>(question: Question<T>, repairs = 1): Promise<Answer
     let answer: Awaited<ReturnType<typeof stream>>;
     try {
       answer = await stream({
-        model: await ai.model(spend, model),
+        model: await ai.model(spend, model, { fallbacks }),
         messages,
         allowSystemInMessages: true,
         maxOutputTokens: question.maxOutputTokens,

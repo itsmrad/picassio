@@ -12,6 +12,7 @@ import { open, seal } from "../src/ai/seal.ts";
 import { providerKeys, usage } from "../src/db/schema.ts";
 import { isPublicAddress, publicFetch, publicFetchVia } from "../src/public-fetch.ts";
 import { testServer, until } from "./helpers.ts";
+import { streamed } from "./provider.ts";
 
 const realFetch = fetch;
 const KEY = "sk-ant-test-0123456789-WXYZ";
@@ -684,6 +685,8 @@ test("voices a person made themselves need their own ElevenLabs key", async () =
   // It fails, and then the person removes their key: retry must not use the voice on ours.
   const cut = "https://api.elevenlabs.io/v1/text-to-speech/myOwnVoice/with-timestamps";
   answers[cut] = () => json({ detail: "no" }, 422);
+  config.ANTHROPIC_API_KEY = "server-key";
+  answers[MESSAGES] = () => streamed('{"realPerson": false, "who": ""}');
   await server.services.jobs.start(1);
   const { body } = await ana("POST", "/api/generate", request);
   await until(async () => (await ana("GET", `/api/assets/${body.id}`)).body.status === "failed");

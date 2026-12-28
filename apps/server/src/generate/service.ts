@@ -8,6 +8,8 @@ import { pipeline } from "node:stream/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import { newId } from "@picassio/core";
 import { and, eq, sql } from "drizzle-orm";
+import { lockAsker } from "../access/asker.ts";
+import { currentAsker } from "../access/current.ts";
 import type { Ai } from "../ai/ai.ts";
 import { ProviderError, wasFree } from "../ai/http.ts";
 import type { SpendContext, Spending } from "../ai/spending.ts";
@@ -29,6 +31,7 @@ import { MEDIA_MODELS, type MediaModel } from "./catalog.ts";
 import { elevenlabsMaker } from "./elevenlabs.ts";
 import { falMaker, openFalFile, PATIENCE } from "./fal.ts";
 import type { Made, Maker, Making, Reference } from "./maker.ts";
+import { priceOfCheck, refuseRealPeople } from "./people.ts";
 import { googleMaker, openaiMaker } from "./pictures.ts";
 import type { FinalRequest, GenerateRequest, MediaKind } from "./request.ts";
 
@@ -93,10 +96,11 @@ export class Generate {
     );
   }
 
-  /** What a request would cost, and how long it usually takes. */
+  /** The most a request would cost with its check, and how long it usually takes. */
   async estimate(input: GenerateRequest, ownerId?: string) {
     const { model, request } = await this.check(input, ownerId);
-    return { model: model.id, usd: model.cost(request), seconds: model.seconds };
+    const usd = model.cost(request) + (await priceOfCheck(this.deps.ai, request, ownerId));
+    return { model: model.id, usd, seconds: model.seconds };
   }
 
   /** Starts making something. The asset is "processing" until its file has arrived. */
@@ -276,7 +280,7 @@ export class Generate {
     return this.reserve({ ...context, projectId }, request, enqueue, id);
   }
 
-  /** Sets the money aside for one try. */
+  /** Checks one try for real people, and sets its money aside. */
   private async setAside(
     context: SpendContext,
     request: FinalRequest,
@@ -286,6 +290,10 @@ export class Generate {
     const { ownerId, jobId, workerId, ...rest } = context;
     const model = findModel(request.model);
     const { paidBy } = await ai.keyFor(ownerId, model.provider);
+    // The check costs money too, so whoever holds a request open is asked for here already.
+    const asker = currentAsker();
+    if (asker) await this.deps.database.db.transaction((tx) => lockAsker(tx, asker));
+    await refuseRealPeople(ai, context, request);
     const costUsd = model.cost(request);
     const { id: usageId } = await spending.reserve(context, {
       provider: model.provider,
