@@ -17,18 +17,6 @@ import {
 } from "@picassio/core";
 import { MOST_WORDS, rewordCue } from "./clip-edits.ts";
 
-/** The text to read and edit: captions, with their corrected spelling, and what no caption shows. */
-export function shownWords(spoken: SpokenWord[], captions: SpokenWord[]): SpokenWord[] {
-  if (!captions.length) return spoken;
-  let next = 0;
-  const uncovered = spoken.filter((word) => {
-    const middle = (word.startMs + word.endMs) / 2;
-    while (next < captions.length && captions[next]!.endMs <= middle) next++;
-    return !(next < captions.length && captions[next]!.startMs <= middle);
-  });
-  return [...captions, ...uncovered].sort((a, b) => a.startMs - b.startMs);
-}
-
 /** Where something is said. Without a match of whole words, the words that contain it. */
 export function search(words: SpokenWord[], text: string): SpokenWord[][] {
   const whole = findWords(words, text);
