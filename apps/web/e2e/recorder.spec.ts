@@ -163,7 +163,7 @@ test("the camera is recorded with its sound, and goes to the library only", asyn
   expect((await project.doc()).tracks.flatMap((t) => t.clips)).toEqual([]);
 });
 
-/** A browser without a screen has nothing to share, so a drawing stands in for it. */
+/** A browser without a screen has nothing to share, so a drawing with a tone stands in for it. */
 const shareDrawing = (page: Page) =>
   page.evaluate(() => {
     navigator.mediaDevices.getDisplayMedia = async () => {
@@ -175,9 +175,24 @@ const shareDrawing = (page: Page) =>
         context.fillRect(0, 0, 300, 150);
       }, 50);
       const stream = canvas.captureStream(30);
-      Object.assign(window, { shared: stream.getVideoTracks()[0] });
+      const audio = new AudioContext();
+      const sound = audio.createMediaStreamDestination();
+      const tone = audio.createOscillator();
+      tone.connect(sound);
+      tone.start();
+      stream.addTrack(sound.stream.getAudioTracks()[0]!);
+      Object.assign(window, { shared: stream });
       return stream;
     };
+  });
+/** What the browser does when the person stops sharing: the sound ends before the picture. */
+const stopSharing = (page: Page) =>
+  page.evaluate(() => {
+    const { shared } = window as unknown as { shared: MediaStream };
+    for (const track of [...shared.getAudioTracks(), ...shared.getVideoTracks()]) {
+      track.stop();
+      track.dispatchEvent(new Event("ended"));
+    }
   });
 
 test("the screen is recorded with and without the voice", async ({ page, project }) => {
@@ -189,12 +204,47 @@ test("the screen is recorded with and without the voice", async ({ page, project
   await startRecording(page, "Your screen");
   await expect(page.getByRole("meter")).toHaveCount(0);
   await recordFor(page, "0:01");
-  await page.evaluate(() => {
-    const { shared } = window as unknown as { shared: MediaStreamTrack };
-    shared.stop();
-    shared.dispatchEvent(new Event("ended"));
-  });
+  await stopSharing(page);
   await expect(button(page, "Keep")).toBeVisible();
+});
+
+test("the end of the sharing is not taken for a lost microphone", async ({ page, project }) => {
+  expect(project.id).toBeTruthy();
+  await shareDrawing(page);
+  await startRecording(page, "Your screen and voice");
+  await recordFor(page, "0:01");
+  await stopSharing(page);
+  await expect(button(page, "Keep")).toBeVisible();
+  await expect(page.getByText(/disconnected/)).toHaveCount(0);
+  await button(page, "Discard").click();
+
+  await choose(page, "Your screen and voice");
+  await expect(button(page, "Start recording")).toBeVisible();
+  await stopSharing(page);
+  await expect(recorder(page)).toHaveCount(0);
+});
+
+test("cancelling at the question about the microphone ends the sharing", async ({
+  page,
+  project,
+}) => {
+  expect(project.id).toBeTruthy();
+  await shareDrawing(page);
+  await page.evaluate(() => {
+    // The question stays open.
+    navigator.mediaDevices.getUserMedia = () => {
+      Object.assign(window, { asked: true });
+      return new Promise(() => {});
+    };
+  });
+  await choose(page, "Your screen and voice");
+  await page.waitForFunction(() => "asked" in window);
+  await button(page, "Cancel").click();
+  const states = () =>
+    page.evaluate(() =>
+      (window as unknown as { shared: MediaStream }).shared.getTracks().map((t) => t.readyState),
+    );
+  await expect.poll(states).toEqual(["ended", "ended"]);
 });
 
 test("says what to do when the microphone is not allowed", async ({ page, project }) => {

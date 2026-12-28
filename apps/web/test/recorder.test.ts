@@ -22,3 +22,7 @@ test("a screen that is not shared says what to choose", () => {
     /choose a screen, a window, or a tab/,
   );
 });
+
+test("a refused camera also names the microphone, which may be the one refused", () => {
+  expect(whyNot({ name: "NotAllowedError" }, "camera")).toMatch(/the camera or the microphone/);
+});

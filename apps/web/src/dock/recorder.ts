@@ -88,6 +88,9 @@ export function whyNot({ name }: { name: string }, kind: Kind = "voice"): string
       ? `Nothing was shared. Try again, and choose a screen, a window, or a tab. ${SETTINGS}`
       : "The screen could not be recorded. Choose another window, or try again.";
   const what = kind === "camera" ? "camera" : "microphone";
+  // The browser does not say which of the two it refused.
+  if (name === "NotAllowedError" && kind === "camera")
+    return `Your browser does not allow the camera or the microphone. Allow both for this page, next to the address, then try again. ${SETTINGS}`;
   if (name === "NotAllowedError")
     return `Your browser does not allow the ${what}. Allow it for this page, next to the address, then try again. ${SETTINGS}`;
   if (name === "NotFoundError") return `No ${what} was found. Connect one, then try again.`;
@@ -103,7 +106,10 @@ function letGo() {
 }
 
 /** Everything the browser hands over for this, the microphone apart from the sound of a screen. */
-async function ask(kind: Kind): Promise<{ main: MediaStream; microphone: MediaStream | null }> {
+async function ask(
+  kind: Kind,
+  nobodyWaits: () => boolean,
+): Promise<{ main: MediaStream; microphone: MediaStream | null }> {
   const { mediaDevices } = navigator;
   if (kind === "voice") {
     const main = await mediaDevices.getUserMedia({ audio: true });
@@ -121,13 +127,21 @@ async function ask(kind: Kind): Promise<{ main: MediaStream; microphone: MediaSt
     return { main, microphone: main.getAudioTracks().length ? main : null };
   }
   // The sound of the screen, when the person shares it and the browser can.
-  const main = await mediaDevices.getDisplayMedia({ video: true, audio: true });
-  if (kind === "screen") return { main, microphone: null };
+  const size = { width: { max: 1920 }, height: { max: 1080 } };
+  const main = await mediaDevices.getDisplayMedia({ video: size, audio: true });
+  if (kind === "screen" || nobodyWaits()) return { main, microphone: null };
+  const stopSharing = () => {
+    for (const track of main.getTracks()) track.stop();
+  };
+  // Whoever cancels at the question about the microphone shares nothing from then on.
+  const unsubscribe = useRecorder.subscribe(stopSharing);
   try {
     return { main, microphone: await mediaDevices.getUserMedia({ audio: true }) };
   } catch (error) {
-    for (const track of main.getTracks()) track.stop();
+    stopSharing();
     throw new MicrophoneError(error as Error);
+  } finally {
+    unsubscribe();
   }
 }
 /** The screen was shared, but the microphone was not. */
@@ -162,7 +176,7 @@ export async function openRecorder(kind: Kind) {
   const asked = useRecorder.getState();
   const nobodyWaits = () => useRecorder.getState() !== asked;
   try {
-    const { main, microphone } = await ask(kind);
+    const { main, microphone } = await ask(kind, nobodyWaits);
     const tracks = [...new Set([...main.getTracks(), ...(microphone?.getTracks() ?? [])])];
     if (nobodyWaits()) {
       for (const track of tracks) track.stop();
@@ -172,7 +186,10 @@ export async function openRecorder(kind: Kind) {
     open = { tracks, audio, stream: joined(audio, main, microphone) };
     const input = microphone && audio.createAnalyser();
     if (input) audio.createMediaStreamSource(microphone!).connect(input);
-    for (const track of tracks) track.onended = () => ended(kind, track);
+    // A shared tab can lose its sound while its picture goes on.
+    const mayEnd: MediaStreamTrack[] = kind.startsWith("screen") ? main.getAudioTracks() : [];
+    for (const track of tracks)
+      if (!mayEnd.includes(track)) track.onended = () => ended(kind, track);
     show({ step: "ready", kind, input, picture: kind === "voice" ? null : main });
   } catch (error) {
     letGo();
@@ -186,8 +203,6 @@ function ended(kind: Kind, { kind: sort }: MediaStreamTrack) {
   const what = sort === "video" ? "camera" : "microphone";
   const { step } = useRecorder.getState();
   const shared = kind.startsWith("screen") && sort === "video";
-  // A shared tab can lose its sound while its picture goes on.
-  if (kind === "screen" && !shared) return;
   if (step === "recording")
     return stop(shared ? undefined : `The ${what} was disconnected. This is what was recorded.`);
   if (shared) return closeRecorder();
