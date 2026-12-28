@@ -88,7 +88,8 @@ function useServerEdit(name: ServerEdit) {
       editor.getState().say((error as Error).message, "error");
     }
     setAsking(false);
-    // A button that waits loses the focus.
+    // The pressed button keeps the focus until the list, told one tick later, puts another in its place.
+    await new Promise((done) => setTimeout(done));
     if (document.activeElement === document.body) useDock.setState({ wanted: name });
     return now;
   };
