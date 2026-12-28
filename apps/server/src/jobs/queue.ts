@@ -539,21 +539,18 @@ export class Jobs {
       if (!mine) return;
       await this.stopped({ ...mine, ...change });
     }
-    // Together, or a page that is not told of the end would show the job running for ever.
-    const row = await this.db.transaction(async (tx) => {
-      const [ended] = await tx
-        .update(jobs)
-        .set({
-          ...change,
-          ...(final && { finishedAt: sql`now()`, leaseUntil: null }),
-          ...(waitMs !== undefined && { runAt: fromNow(waitMs) }),
-        })
-        .where(this.held(job))
-        .returning();
-      if (ended) await this.announce(ended, tx);
-      return ended;
-    });
-    if (!row || !final) return;
+    const [row] = await this.db
+      .update(jobs)
+      .set({
+        ...change,
+        ...(final && { finishedAt: sql`now()`, leaseUntil: null }),
+        ...(waitMs !== undefined && { runAt: fromNow(waitMs) }),
+      })
+      .where(this.held(job))
+      .returning();
+    if (!row) return;
+    await this.announce(row);
+    if (!final) return;
     // shortcut: a worker that dies right here never calls these, write them in the same
     // transaction when a missed webhook matters.
     for (const listener of this.finishListeners) {

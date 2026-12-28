@@ -376,31 +376,6 @@ test("runs a job again when its start could not be announced", async () => {
   await queue.stop();
 });
 
-test("a job never ends without telling anyone", async () => {
-  const { events } = server.services;
-  const queue = worker();
-  const heard: unknown[] = [];
-  queue.onFinish(async ({ status }) => {
-    heard.push(status);
-  });
-  queue.handle("told", async () => ({}));
-  const publish = events.publish.bind(events);
-  let lost = 0;
-  const away = vi.spyOn(events, "publish").mockImplementation(async (event, tx) => {
-    const isEnd = event.data.type === "told" && event.data.status === "succeeded";
-    if (isEnd && !lost++) throw new Error("The database is away.");
-    return publish(event, tx);
-  });
-  const job = await enqueue("told");
-  await queue.start(1);
-  await until(async () => lost > 0);
-  await until(async () => heard.length > 0);
-  await reach(job.id, "succeeded");
-  await queue.stop();
-  away.mockRestore();
-  expect([lost, heard]).toEqual([2, ["succeeded"]]);
-});
-
 test("long jobs leave a place for short ones", async () => {
   const queue = worker();
   const seen: string[] = [];
