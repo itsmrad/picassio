@@ -120,6 +120,69 @@ test("what goes over the video is never under another picture", async () => {
   expect(overlays.map((t) => t.clips.map((c) => c.startMs))).toEqual([[8000], [9000], [11_000]]);
 });
 
+test("closing a gap tells what went, what was cut out, and what stayed behind", async () => {
+  const { session, use, files } = await talkingProject();
+  const video = { type: "video", assetId: files.talk.id } as const;
+  const title = { type: "text", text: "Hi" } as const;
+  const ops: OpInput[] = [
+    {
+      type: "clip.move",
+      moves: [{ clipId: "clip_bbb222", trackId: "trk_main", startMs: 10_000 }],
+    },
+    { type: "clip.remove", clipIds: ["clip_ttt555"], ripple: "none" },
+    {
+      type: "clip.add",
+      trackId: "trk_overlay",
+      clip: { ...video, id: "clip_ooo333", startMs: 7000, durationMs: 5000 },
+    },
+    {
+      type: "track.add",
+      track: {
+        id: "trk_titles",
+        kind: "visual",
+        role: "overlay",
+        name: "Titles",
+        clips: [{ ...title, id: "clip_ggg444", startMs: 8500, durationMs: 1000 }],
+      },
+    },
+    {
+      type: "captions.set",
+      trackId: "trk_captions",
+      clips: [
+        {
+          type: "caption",
+          id: "clip_ccc777",
+          startMs: 11_000,
+          durationMs: 500,
+          words: [{ text: "rice", startMs: 0, endMs: 500 }],
+        },
+      ],
+    },
+    { type: "track.update", trackId: "trk_captions", patch: { locked: true } },
+  ];
+  await session.edit(
+    "Set up",
+    ops.map((op) => Op.parse(op)),
+  );
+  const said = await use("cut", { ranges: [{ from: 8, to: 10 }] });
+  expect(said).toContain(
+    'Tell the user: 1 clip over the gap went too. The middle of "talk.mp4" was over the gap and is cut out. "Captions" stayed behind',
+  );
+  // Over a picture, only the locked track is news.
+  const plain = await use("cut", { ranges: [{ from: 1, to: 2 }] });
+  expect(plain).toContain('Tell the user: "Captions" stayed behind');
+  expect(await use("arrange", { action: "delete", clips: ["aaa"] })).toContain('"Captions" stayed');
+});
+
+test("a title deleted together with its time is not counted as one that went too", async () => {
+  const { session, use } = await talkingProject();
+  const apart = { clipId: "clip_bbb222", trackId: "trk_main", startMs: 10_000 };
+  await session.edit("Set up", [Op.parse({ type: "clip.move", moves: [apart] })]);
+  const said = await use("arrange", { action: "delete", clips: ["ttt"], close_gap: true });
+  expect(said).toContain("Deleted ttt.");
+  expect(said).not.toContain("Tell the user");
+});
+
 test("words are cut by quoting them, and an unclear quote asks which one", async () => {
   const { use, spoken } = await talkingProject();
   await expect(use("cut", { words: ["you wash"] })).rejects.toThrow("said 2 times: at 8.5s, 10.5s");

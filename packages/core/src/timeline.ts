@@ -86,6 +86,24 @@ export const freeOnTop = ({ tracks }: ProjectDoc, startMs: number, durationMs: n
         ),
   );
 
+/** A span of time that is about to be removed from every track. */
+type Span = { startMs: number; endMs: number };
+
+/** Locked tracks with clips that would have moved along or lost their middle. Music plays on. */
+export const leftBehind = (doc: ProjectDoc, { startMs, endMs }: Span) =>
+  doc.tracks.filter(
+    (t) =>
+      t.locked &&
+      t.clips.some((c) => clipEnd(c) > endMs && (c.startMs >= startMs || t.role !== "music")),
+  );
+
+/** Videos and sounds that go on after the span, without the part that lay in it. */
+export const cutThrough = (doc: ProjectDoc, { startMs, endMs }: Span) =>
+  doc.tracks
+    .filter((t) => !t.locked && t.role !== "music")
+    .flatMap((t) => t.clips)
+    .filter((c) => isSourced(c) && c.startMs < startMs && clipEnd(c) > endMs);
+
 /** First start time at or after `fromMs` where a clip of this length fits. */
 export function nextFreeStart(track: Track, fromMs: number, durationMs: number): number {
   let start = fromMs;
