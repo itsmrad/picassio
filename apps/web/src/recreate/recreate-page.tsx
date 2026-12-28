@@ -73,13 +73,24 @@ export function RecreatePage({ id, step = "" }: { id: string; step?: string }) {
     );
   }
   if (video && recipe) return <Steps style={data} video={video} recipe={recipe} step={step} />;
-  const loading = video?.hasRecipe && !analysis;
+  const loading = video?.hasRecipe && analysis.isPending;
   return (
     <Page>
       <h1 tabIndex={-1} className="mb-6 truncate font-semibold text-xl">
         {data.name}
       </h1>
-      {loading ? <Loading /> : <Reading styleId={id} video={video} />}
+      {video?.hasRecipe && analysis.error ? (
+        <EmptyState
+          isError
+          title="The shots did not load"
+          hint={analysis.error.message}
+          action={<Button onClick={() => void analysis.refetch()}>Try again</Button>}
+        />
+      ) : loading ? (
+        <Loading />
+      ) : (
+        <Reading styleId={id} video={video} onRetry={() => style.refetch()} />
+      )}
     </Page>
   );
 }
@@ -195,7 +206,15 @@ function useName({ id, name }: Style, kind: string) {
   }, [id, name]);
 }
 
-function Reading({ styleId, video }: { styleId: string; video: Example | undefined }) {
+function Reading({
+  styleId,
+  video,
+  onRetry,
+}: {
+  styleId: string;
+  video: Example | undefined;
+  onRetry(): Promise<unknown>;
+}) {
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
   const [, go] = useLocation();
@@ -247,9 +266,12 @@ function Reading({ styleId, video }: { styleId: string; video: Example | undefin
               onClick={async () => {
                 setBusy(true);
                 setRefused(null);
-                await retryExample(styleId, video.id).catch((error: Error) =>
-                  setRefused(error.message),
-                );
+                try {
+                  await retryExample(styleId, video.id);
+                  await onRetry();
+                } catch (error) {
+                  setRefused((error as Error).message);
+                }
                 setBusy(false);
               }}
             >

@@ -5,11 +5,11 @@ import { makeImage, makeVideo } from "./media.ts";
 import { check } from "./readable.ts";
 
 const LINK = "https://youtube.com/shorts/abcdefghijk";
-/** A style with a video that has been read, or could not be. Answers the address of its page. */
-async function read(page: Page, how: { error?: string } = {}) {
+/** A style with a video that has been read. Answers the address of its page. */
+async function read(page: Page) {
   const made = await page.request.post("/api/styles", { data: { name: "Like a video I found" } });
   const { id } = await made.json();
-  expect((await page.request.post(`/test/read/${id}`, { data: how })).ok()).toBe(true);
+  expect((await page.request.post(`/test/read/${id}`, { data: {} })).ok()).toBe(true);
   return `/recreate/${id}`;
 }
 
@@ -50,7 +50,18 @@ test("a video becomes a project of one's own, first a part and then the rest", a
   await page.getByRole("button", { name: "Next: see the price" }).click();
   const whole = page.getByRole("heading", { name: /^The whole video: \$[\d.]+ to \$[\d.]+$/ });
   const still = await whole.innerText();
-  await page.getByRole("switch", { name: /move/ }).click();
+  const motion = page.getByRole("switch", { name: "Make the shots move" });
+  await expect(motion).not.toBeChecked();
+  const parts = page.getByLabel("Estimated cost by part");
+  await expect(parts.getByText("clips").locator("..")).toHaveText("clips$0");
+  const estimate = page.waitForResponse("**/make/estimate");
+  await motion.click();
+  const costs = await (await estimate).json();
+  expect(costs.parts.clips).toBeGreaterThan(0);
+  await expect(parts.getByText("clips").locator("..")).toHaveText(
+    `clips$${costs.parts.clips.toFixed(2)}`,
+  );
+  await expect(page.getByText(`Ready in about ${costs.minutes} min.`)).toBeVisible();
   await expect(whole).toBeVisible();
   await expect(whole).not.toHaveText(still);
   await check(page);
@@ -77,14 +88,21 @@ test("a video becomes a project of one's own, first a part and then the rest", a
   await page.reload();
   // It is as it was asked for, or the same button would pay for a second video.
   await expect(page.getByRole("switch", { name: /move/ })).toBeChecked();
+  // Another tab gets the answer first and clears the saved request.
+  const other = await page.context().newPage();
+  await other.goto(page.url());
+  await other.getByRole("button", { name: /^Write the script, usually/ }).click();
+  await expect(other).toHaveURL(/\/project\/\w+/);
+  const project = other.url();
+  await other.close();
   await start.click();
-  await expect(page).toHaveURL(/\/project\/\w+/);
+  await expect(page).toHaveURL(project);
   expect(asked[1]).toEqual(asked[0]);
   expect(asked[0]!.body).toMatchObject({
     ...{ first: "pictures", clips: true, justMakeIt: false },
     mine: { about: "Two bakers argue", cast: { boaster: { words: "A tall baker" } } },
   });
-  // Asked twice, and still one project and one payment.
+  // Three presses, one project and one payment.
   const projects = await (await page.request.get("/api/projects")).json();
   expect(projects).toHaveLength(1);
 
@@ -166,7 +184,7 @@ test("whatever was chosen, asking again after a lost answer asks for the same vi
   const at = await read(page);
   await page.goto(at);
   // The page has a corrected recipe in another order than the server sends it after a reload.
-  const saved = page.waitForResponse((answer) => answer.request().method() === "PATCH");
+  const saved = page.waitForResponse("**/examples/*/recipe");
   const look = page.getByLabel("What Boaster looks like");
   await look.fill("Tall, in a yellow raincoat");
   await look.blur();
@@ -244,11 +262,13 @@ test("a guess says why, and correcting it ends the doubt, also after a reload", 
   const doubt = page.getByText("The music is very quiet, so its tempo may be wrong.");
   const music = page.getByLabel("How the music sounds");
   await expect(doubt).toBeVisible();
-  const saved = page.waitForResponse((answer) => answer.request().method() === "PATCH");
+  const saved = page.waitForResponse("**/examples/*/recipe");
   await music.fill("Fast drums");
   await music.blur();
   await expect(doubt).toBeHidden();
-  expect((await saved).ok()).toBe(true);
+  const correction = await saved;
+  expect(correction.ok()).toBe(true);
+  expect(Object.keys(correction.request().postDataJSON())).toEqual(["music"]);
   await page.reload();
   await expect(music).toHaveValue("Fast drums");
   await expect(doubt).toBeHidden();
@@ -322,10 +342,30 @@ test("the whole path works with the keyboard alone", async ({ page }) => {
 
 test("a video that could not be read says why and can be tried again", async ({ page }) => {
   await signUp(page);
-  await page.goto(await read(page, { error: "This video is private." }));
-  await expect(page.getByRole("alert")).toContainText("This video is private.");
+  test.slow();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/recreate");
+  await page.getByLabel("Link to a video").fill("https://youtube.com/shorts/retry123456");
+  await page.getByRole("button", { name: /^Look at it/ }).click();
+  await expect(page.getByRole("alert")).toContainText("private", { timeout: 20_000 });
   await check(page);
   const again = page.waitForResponse(/\/retry$/);
   await page.getByRole("button", { name: "Try again" }).click();
   expect((await again).status()).toBe(202);
+  await expect(heading(page)).toBeVisible({ timeout: 40_000 });
+  await check(page);
+});
+
+test("loading the shots again does not pay for a new reading", async ({ page }) => {
+  await signUp(page);
+  const at = await read(page);
+  const path = /\/styles\/\w+\/examples\/\w+$/;
+  await page.route(path, (route) => route.abort());
+  await page.goto(at);
+  await expect(page.getByRole("alert")).toContainText("The shots did not load");
+  await page.unroute(path);
+  const request = page.waitForRequest(path);
+  await page.getByRole("button", { name: "Try again" }).click();
+  expect((await request).method()).toBe("GET");
+  await expect(heading(page)).toBeVisible();
 });

@@ -2,12 +2,11 @@ import type { Recipe, RecipeChange } from "@picassio/server/recipe";
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, read } from "../lib/api.ts";
 import {
-  type Analysis,
   addExample,
+  analysisOf,
   createStyle,
   type Example,
   removeStyle,
-  useAnalyses,
   useStyle,
   useStyles,
 } from "../styles-ui/server.ts";
@@ -78,20 +77,18 @@ export const isUnnamed = (name: string) => name === FIRST_NAME;
 /** The style, and the video in it to make one like. */
 export function useRecreation(id: string) {
   const style = useStyle(id);
-  const analyses = useAnalyses(style.data ?? NO_EXAMPLES);
   const examples = style.data?.examples ?? [];
   const video = examples.find((e) => e.hasRecipe) ?? examples.at(-1);
-  const analysis = video && analyses.get(video.id);
-  return { style, video, analysis, recipe: analysis?.recipe };
+  const analysis = useQuery(analysisOf(id, video));
+  return { style, video, analysis, recipe: analysis.data?.analysis?.recipe };
 }
-const NO_EXAMPLES = { id: "", examples: [] as Example[] };
 
 /** Corrects a recipe. It shows at once, and the changes are saved one after another. */
 export function useCorrect(styleId: string, video: Example) {
   const queries = useQueryClient();
-  const key = ["style-example", video.id, video.canRetry];
+  const key = analysisOf(styleId, video).queryKey;
   const show = (recipe: Partial<Recipe>) =>
-    queries.setQueryData<{ analysis: Analysis | null }>(
+    queries.setQueryData(
       key,
       (old) =>
         old?.analysis?.recipe && {

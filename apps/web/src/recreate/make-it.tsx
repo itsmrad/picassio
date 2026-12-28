@@ -69,8 +69,8 @@ export function MakeIt({ item }: StepProps) {
     const wanted: Asked = { mine, clips, first, justMakeIt, budgetUsd: most! };
     // The fields of a recipe come in another order after a correction than after a reload.
     const of = hashKey([wanted, recipe]);
-    // Another tab may have asked since this one was opened.
-    const kept = readKept<string>(attemptKey, "");
+    // A second tab can receive the answer and clear storage while this tab still needs it.
+    const kept = readKept<string>(attemptKey, "") || attempt;
     const before = kept && (JSON.parse(kept) as { of: string; key: string });
     const key = before && before.of === of ? before.key : crypto.randomUUID();
     keepAttempt(JSON.stringify({ of, key }));
@@ -106,22 +106,25 @@ export function MakeIt({ item }: StepProps) {
       </div>
       {moving > 0 && (
         <div>
-          <Switch
-            label={
-              moving === count
-                ? "Make every shot move"
-                : moving === 1
-                  ? "Make the shot move that does in the video"
-                  : `Make the ${moving} shots move that do in the video`
-            }
-            checked={clips}
-            disabled={busy}
-            onChange={setClips}
-          />
+          <Switch label="Make the shots move" checked={clips} disabled={busy} onChange={setClips} />
           <p className="text-sm text-text-2">
-            It costs more. Without it, the camera moves over still pictures.
+            {moving < count && `Only ${moving} of the ${count} shots move in the original. `}
+            Moving shots cost more. Otherwise the camera moves over still pictures.
           </p>
         </div>
+      )}
+      {costs && price.current && (
+        <dl
+          aria-label="Estimated cost by part"
+          className="grid grid-cols-2 gap-x-8 gap-y-1.5 sm:gap-x-12"
+        >
+          {Object.entries(costs.parts).map(([part, usd]) => (
+            <div key={part} className="flex justify-between gap-2">
+              <dt className="text-text-2 capitalize">{part}</dt>
+              <dd className="tabular-nums">{dollars(usd)}</dd>
+            </div>
+          ))}
+        </dl>
       )}
       <fieldset disabled={busy} className="flex flex-col gap-2">
         <legend className="sr-only">What to make first</legend>
@@ -191,6 +194,7 @@ export function MakeIt({ item }: StepProps) {
           look="primary"
           size="lg"
           busy={busy}
+          className="max-sm:h-auto max-sm:min-h-11 max-sm:whitespace-normal max-sm:py-2"
           disabled={!saysWhat || !price.current || most === undefined}
           onClick={() => void start()}
         >

@@ -36,7 +36,15 @@ const fetchLinks = join(dataDir, "fetch-links");
 const film = "-f lavfi -i testsrc2=s=320x180:r=10:d=62 -f lavfi -i sine=220:d=62 -pix_fmt yuv420p";
 writeFileSync(
   fetchLinks,
-  `#!/bin/sh\n"${FFMPEG}" -loglevel error ${film} -shortest video.mp4 && echo "Talk from a link"\n`,
+  `#!/bin/sh
+case "$*" in
+  *retry123456*)
+    if mkdir "${dataDir}/first-try" 2>/dev/null; then echo private >&2; exit 1; fi
+    "${FFMPEG}" -loglevel error -f lavfi -i testsrc2=s=320x180:r=10:d=8 -pix_fmt yuv420p video.mp4
+    exit $?
+    ;;
+esac
+"${FFMPEG}" -loglevel error ${film} -shortest video.mp4 && echo "Talk from a link"\n`,
   { mode: 0o755 },
 );
 const services = await createServices(
@@ -146,12 +154,11 @@ app.post("/test/transcript/:id", async (c) => {
   await endListening(services, c.req.param("id"), await c.req.json());
   return c.json({});
 });
-/** A video in a style, as if it had been read, or could not be. Reading costs money. */
+/** A video in a style, as if it had been read. Reading costs money. */
 app.post("/test/read/:styleId", async (c) => {
   const session = await services.auth.api.getSession({ headers: c.req.raw.headers });
   const ownerId = session!.user.id;
   const { id: styleId } = await services.styles.get(c.req.param("styleId"), ownerId);
-  const { error } = await c.req.json<{ error?: string }>();
   const recipe = BLOCKY_JOKE;
   const shotPictures = [];
   // The last shot has no picture, as can happen.
@@ -178,9 +185,8 @@ app.post("/test/read/:styleId", async (c) => {
   await services.database.db.insert(styleExamples).values({
     ...{ id: newId("exm"), ownerId, styleId, name: "YouTube video", keep: false },
     sourceUrl: "https://www.youtube.com/watch?v=abcdefghijk",
-    status: error ? "failed" : "ready",
-    error,
-    analysis: error ? null : analysis,
+    status: "ready",
+    analysis,
   });
   return c.json({});
 });

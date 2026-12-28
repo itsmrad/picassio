@@ -95,16 +95,18 @@ export const useJob = (id: string) =>
     },
   });
 
+export const analysisOf = (styleId: string, video?: Example) =>
+  queryOptions({
+    queryKey: ["style-example", video?.id, video?.canRetry, video?.hasRecipe],
+    enabled: video?.status === "ready",
+    queryFn: () => read(example.$get({ param: { id: styleId, exampleId: video!.id } })),
+    staleTime: Number.POSITIVE_INFINITY,
+  });
+
 /** The shots and small pictures of each video that has been watched. */
 export function useAnalyses(style: Pick<Style, "id" | "examples">): Map<string, Analysis> {
   return useQueries({
-    queries: style.examples
-      .filter((e) => e.status === "ready")
-      .map((e) => ({
-        queryKey: ["style-example", e.id, e.canRetry],
-        queryFn: () => read(example.$get({ param: { id: style.id, exampleId: e.id } })),
-        staleTime: Number.POSITIVE_INFINITY,
-      })),
+    queries: style.examples.filter((e) => e.status === "ready").map((e) => analysisOf(style.id, e)),
     combine: (results) =>
       new Map(results.flatMap(({ data }) => (data?.analysis ? [[data.id, data.analysis]] : []))),
   });

@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { CircleAlert, Upload } from "lucide-react";
 import { useRef, useState } from "react";
 import { Link, useLocation } from "wouter";
@@ -14,6 +15,7 @@ import { begin, useLimits, useMakesPictures, useReadingPrice, useStarted } from 
 
 export function RecreateStartPage() {
   const [, go] = useLocation();
+  const queries = useQueryClient();
   const earlier = useStarted();
   const limits = useLimits();
   const makesPictures = useMakesPictures();
@@ -28,11 +30,16 @@ export function RecreateStartPage() {
   const chooser = useRef<HTMLInputElement>(null);
 
   const open = async (from: () => Promise<Parameters<typeof begin>[0] | null>) => {
+    if (adding || !limits.data) return;
     setAdding(true);
     setRefused(null);
     try {
       const video = await from();
-      if (video) go(`/recreate/${await begin(video)}`);
+      if (video) {
+        const id = await begin(video);
+        void queries.invalidateQueries({ queryKey: ["styles"] });
+        go(`/recreate/${id}`);
+      }
     } catch (error) {
       setRefused((error as Error).message);
     }
@@ -106,7 +113,7 @@ export function RecreateStartPage() {
             size="lg"
             look="primary"
             // The price is always seen before money is spent.
-            disabled={!link.trim() || !linkPrice.data}
+            disabled={adding || !link.trim() || !limits.data || !linkPrice.data}
             busy={adding && !upload}
           >
             Look at it{linkPrice.data && `, ${linkPrice.data}`}
@@ -136,7 +143,7 @@ export function RecreateStartPage() {
                 ref={(button) => button?.focus()}
                 size="lg"
                 look="primary"
-                disabled={adding || !filePrice.data}
+                disabled={adding || !limits.data || !filePrice.data}
                 onClick={() => send(file.file)}
               >
                 Look at this video{filePrice.data && `, ${filePrice.data}`}
