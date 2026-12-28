@@ -16,7 +16,6 @@ import { Handles } from "./handles.tsx";
 import { previewChoices, shortcuts, toggleFullScreen, toggleLoop } from "./keys.ts";
 import { options, startAfresh, useOptions, useStatus } from "./options.ts";
 import { frameAt, Player } from "./player.ts";
-import { useStopped } from "./stopped.ts";
 
 const MARGIN = 16;
 const LEAST_ZOOM = 0.1;
@@ -44,11 +43,7 @@ export function Preview() {
 
   const projectId = useEditor((s) => s.projectId);
   const { data, isPending } = useAssets(projectId);
-  const stopped = useStopped(projectId, data);
-  useEffect(
-    () => player.current!.know({ data, isPending, stopped }),
-    [editor, data, isPending, stopped],
-  );
+  useEffect(() => player.current!.know({ data, isPending }), [editor, data, isPending]);
 
   useEffect(() => {
     const watch = new ResizeObserver(([entry]) => {
