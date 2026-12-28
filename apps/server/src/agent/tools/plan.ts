@@ -72,9 +72,9 @@ export const showPlan = defineTool({
         }),
       )
       .max(8)
-      .default([])
+      .optional()
       .describe(
-        "Each character and place that more than one clip shows. This and the style go into every request word for word, also in later answers",
+        "Each character and place that more than one clip shows. This and the style go into every request word for word, also in later answers. Without them, those of the plan before stay. Give [] when nobody of it is left",
       ),
     has: z
       .array(z.enum(PLAN_PARTS))
@@ -84,7 +84,14 @@ export const showPlan = defineTool({
       ),
   }),
   does: "read",
-  async run(session, { name, lines, make: wanted, style, shared, has }) {
+  async run(session, { name, lines, make: wanted, has, ...told }) {
+    const { looksBefore } = session.options;
+    const style = told.style || looksBefore?.style;
+    const shared = told.shared ?? looksBefore?.who ?? [];
+    const kept = [
+      ...(!told.style && style ? ["the style"] : []),
+      ...(told.shared ? [] : shared.map((who) => who.name)),
+    ];
     const ready = await whatIsReady(session.services, session.options.ownerId);
     const hasPictures = !ready.image.problem;
     const make = [...wanted];
@@ -137,7 +144,7 @@ export const showPlan = defineTool({
       });
     }
     return {
-      text: `The user sees the plan, with its price: ${price}. ${notes.join(" ")}\nEnd your answer now, in one short sentence. Nothing can be made before they press the button.`,
+      text: `The user sees the plan, with its price: ${price}. ${notes.join(" ")}${kept.length ? `\nKept from the plan before, word for word: ${kept.join(", ")}.` : ""}\nEnd your answer now, in one short sentence. Nothing can be made before they press the button.`,
       said: "Wrote the plan",
       offer,
     };

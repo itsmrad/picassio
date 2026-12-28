@@ -20,6 +20,7 @@ import type { Translated } from "../smart/translate.ts";
 import { orRefuse } from "./draft.ts";
 import { clipRefs, Refs } from "./refs.ts";
 import { clock, sec, type Time, toMs } from "./time.ts";
+import { isBeingMade } from "./tools/waiting.ts";
 import { quoted } from "./view.ts";
 
 export interface SessionOptions {
@@ -51,7 +52,9 @@ export interface SessionOptions {
   budget?: { id: string; limitUsd: number; items: OfferItem[]; createdAt: Date };
   /** How everything made for the newest plan has to look. */
   looks?: Looks;
-  /** The groups of the answers before this one. */
+  /** The same for the plan that is on the screen or was declined, for one that changes it. */
+  looksBefore?: Looks;
+  /** The groups of the answers before this one, with every try. */
   earlierAnswers?: string[];
   /** Files that earlier answers looked at, and that the person was shown. */
   seenBefore?: string[];
@@ -104,6 +107,9 @@ export class EditSession {
   private wasRead = false;
   private queue: Promise<unknown> = Promise.resolve();
 
+  /** Ordered for this message by a worker that died. */
+  private orderedBefore: string[] = [];
+
   private constructor(services: Services, options: SessionOptions) {
     this.services = services;
     this.options = options;
@@ -115,6 +121,7 @@ export class EditSession {
   static async open(services: Services, options: SessionOptions) {
     const session = new EditSession(services, options);
     await session.reload();
+    session.orderedBefore = session.startedMedia.map(({ id }) => id);
     return session;
   }
 
@@ -225,6 +232,7 @@ export class EditSession {
     const mine = new Set([
       ...before,
       ...this.startedMedia.map((a) => a.id),
+      ...this.mediaOfEarlierTries.filter(isBeingMade).map((a) => a.id),
       ...this.followed.keys(),
     ]);
     const left = this.library.filter(({ id }) => {
@@ -237,6 +245,15 @@ export class EditSession {
   /** What was started for this message, also before an interruption. */
   get startedMedia() {
     return this.mediaOf([this.options.groupId]);
+  }
+
+  /** The same order from before an interruption, which a model that starts again would repeat. */
+  orderedAlready({ name, prompt }: { name?: string; prompt: string }) {
+    return this.startedMedia.find((a) => {
+      const { request } = (a.generation ?? {}) as { request?: { prompt?: string } };
+      const isSame = a.name === name && request?.prompt === prompt;
+      return isSame && a.status !== "failed" && this.orderedBefore.includes(a.id);
+    });
   }
 
   /** What earlier tries at this message made or are still making. It is paid for. */

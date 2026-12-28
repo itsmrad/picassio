@@ -14,6 +14,7 @@ import {
   jobs,
 } from "../db/schema.ts";
 import { AppError, notFound } from "../errors.ts";
+import type { Job } from "../jobs/queue.ts";
 import type { Services } from "../services.ts";
 import { storable } from "../text.ts";
 import { findProgram } from "./programs.ts";
@@ -29,6 +30,8 @@ const BUSY = ["queued", "running"] as const;
 const MAX_AT_ONCE = 3;
 /** Tries whose files an answer is told about. */
 const MAX_TRIES_KNOWN = 20;
+/** Answers in a row that no person asked for. Each costs a little, also when nothing is made. */
+export const MOST_BY_ITSELF = 10;
 const notOpen = () => new AppError(409, "not_open", "There is nothing waiting for review here.");
 const offerGone = () =>
   new AppError(409, "not_open", "This price is out of date. Look at the newest message.");
@@ -40,6 +43,10 @@ const isNewest = sql`not exists (select 1 from chat_messages newer
 /** The wait was over before the chat could go on. */
 class Ended extends Error {}
 const stillWriting = () => new AppError(409, "busy", "This answer is still being written.");
+
+/** No person wrote this message. */
+export const isByItself = (context: ChatContext | null) =>
+  !!(context?.missing || context?.finished);
 
 /** These begin the ids that only this server gives. A key could otherwise take the place of a press. */
 export const YES = "yes_";
@@ -111,12 +118,14 @@ export class Chats {
   }
 
   async remove(chatId: string, ownerId: string) {
-    await this.get(chatId, ownerId);
+    const chat = await this.get(chatId, ownerId);
     const [busy] = await this.db
       .select()
       .from(chatMessages)
       .where(and(eq(chatMessages.chatId, chatId), inArray(chatMessages.status, [...BUSY])));
     if (busy) await this.stop(chatId, busy.id, ownerId);
+    // Nobody could stop it afterwards.
+    await stopMaking(this.services, chat, await this.groupsOf(chat));
     await this.db.delete(chats).where(eq(chats.id, chatId));
   }
 
@@ -529,15 +538,80 @@ export class Chats {
       .returning();
     if (!stopped) {
       const [ended] = await this.endWait(eq(chatMessages.id, messageId));
-      if (!ended) return this.message(chatId, messageId, ownerId);
-      const text = await stopMaking(this.services, chat);
-      if (text)
-        return this.save(chat, ended.id, { parts: [...ended.parts, { type: "text", text }] });
-      await this.announce(chat, ended);
-      return ended;
+      return ended ? this.closeWork(chat, ended) : this.message(chatId, messageId, ownerId);
     }
-    await this.announce(chat, stopped);
-    return stopped;
+    return this.closeWork(chat, stopped);
+  }
+
+  /** Ends the spending after a stop, and says under the answer what became of the files. */
+  private async closeWork(chat: Chat, message: ChatMessage) {
+    const text = await stopMaking(this.services, chat, await this.groupsOf(chat));
+    if (text) {
+      return this.save(chat, message.id, { parts: [...message.parts, { type: "text", text }] });
+    }
+    await this.announce(chat, message);
+    return message;
+  }
+
+  /**
+   * The groups of all answers, or of these, with every try. A new try gives the message a new group,
+   * and what the earlier ones ordered is still being made.
+   */
+  async groupsOf(chat: Chat, messageIds?: string[]): Promise<string[]> {
+    const ofChat = and(
+      eq(chatMessages.chatId, chat.id),
+      messageIds && inArray(chatMessages.id, messageIds),
+    );
+    const messageId = sql`${jobs.payload} ->> 'messageId'`;
+    const [answers, tries] = await Promise.all([
+      this.db.select({ groupId: chatMessages.groupId }).from(chatMessages).where(ofChat),
+      this.db
+        .select({ groupId: sql<string | null>`${jobs.payload} ->> 'groupId'` })
+        .from(jobs)
+        .where(
+          and(
+            eq(jobs.projectId, chat.projectId),
+            eq(jobs.type, TURN_JOB),
+            sql`${jobs.payload} ->> 'chatId' = ${chat.id}`,
+            messageIds && inArray(messageId, messageIds),
+          ),
+        ),
+    ]);
+    return [...new Set([...answers, ...tries].flatMap(({ groupId }) => groupId || []))];
+  }
+
+  /** The job of an answer was cancelled, also when nobody had begun it, or its worker had died. */
+  async cancelled({ id, ownerId, payload, status }: Job) {
+    if (status !== "cancelled") return;
+    const [stopped] = await this.db
+      .update(chatMessages)
+      .set({ status: "stopped" })
+      .where(and(eq(chatMessages.jobId, id), inArray(chatMessages.status, [...BUSY])))
+      .returning();
+    if (stopped) await this.closeWork(await this.get(payload.chatId as string, ownerId), stopped);
+  }
+
+  /** After an answer: what it could not do itself, because a stop can come until its job is over. */
+  async answered({ type, status, ownerId, payload, result, cancelRequested }: Job) {
+    const missing = result?.missing as string | undefined;
+    if (type !== TURN_JOB || status !== "succeeded" || !(cancelRequested || missing)) return;
+    const { chatId, messageId } = payload as Record<string, string>;
+    const chat = await this.get(chatId!, ownerId);
+    const message = await this.message(chatId!, messageId!, ownerId);
+    if (!cancelRequested) return this.goOnUnfinished(chat, message, missing!);
+    const [ended] = await this.endWait(eq(chatMessages.id, message.id));
+    await this.closeWork(chat, ended ?? message);
+  }
+
+  /** Whether the chat went on so often that a person has to say something first. */
+  private async wentOnTooOften(chatId: string) {
+    const asked = await this.db
+      .select({ context: chatMessages.context })
+      .from(chatMessages)
+      .where(and(eq(chatMessages.chatId, chatId), eq(chatMessages.role, "user")))
+      .orderBy(desc(chatMessages.seq))
+      .limit(MOST_BY_ITSELF);
+    return asked.length === MOST_BY_ITSELF && asked.every(({ context }) => isByItself(context));
   }
 
   private endWait(which: SQL | undefined, tx: Db | Tx = this.db) {
@@ -600,6 +674,10 @@ export class Chats {
     if (!mayGoOn || (await spending.budgetTotal(budget.id)) >= budget.limitUsd) {
       return this.giveUp(chat, message, 'It is ready. Say "go on", and I use it.');
     }
+    if (await this.wentOnTooOften(chat.id)) {
+      const why = `It is ready. I went on ${MOST_BY_ITSELF} times without you, so I ask first. Say "go on", and I use it.`;
+      return this.giveUp(chat, message, why);
+    }
     const input = {
       ...{ text: "The files are ready.", model: message.model!, mode: "apply" as const },
       ...{ context: { finished: ids }, id: READY + message.id },
@@ -616,12 +694,17 @@ export class Chats {
   }
 
   /** The answer ended before the plan was done, and nothing is being made that it could wait for. */
-  async goOnUnfinished(chat: Chat, message: ChatMessage, missing: string) {
+  private async goOnUnfinished(chat: Chat, message: ChatMessage, missing: string) {
     const input = {
       ...{ text: "It is not finished yet.", model: message.model!, mode: "apply" as const },
       ...{ context: { missing }, id: READY + message.id },
     };
-    await this.send(chat.id, chat.ownerId, input).catch(async (error) => {
+    const goOn = async () => {
+      if (!(await this.wentOnTooOften(chat.id))) return this.send(chat.id, chat.ownerId, input);
+      const text = `I went on ${MOST_BY_ITSELF} times without you, so I ask first.`;
+      throw new AppError(409, "too_often", text);
+    };
+    await goOn().catch(async (error) => {
       if (!(error instanceof AppError)) throw error;
       // The person wrote something at this moment.
       if (error.code === "busy") return;

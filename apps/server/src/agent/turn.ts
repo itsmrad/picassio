@@ -14,7 +14,7 @@ import { whatIsReady } from "../generate/ready.ts";
 import { type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
 import type { ExportSettings } from "../media/export-settings.ts";
 import type { Services } from "../services.ts";
-import { type Chat, type ChatMessage, YES } from "./chats.ts";
+import { type Chat, type ChatMessage, isByItself, YES } from "./chats.ts";
 import { causeOf, forLog } from "./errors.ts";
 import { findProgram, type Program, runProgram } from "./programs.ts";
 import { asOneText, INSTRUCTIONS, PROGRAM_INSTRUCTIONS, turnMessages } from "./prompt.ts";
@@ -86,7 +86,11 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
       earlierTries: job.payload.earlierTries as string[] | undefined,
       budget,
       looks: plan?.status === "declined" ? undefined : plan?.looks,
-      earlierAnswers: older.flatMap((m) => (m.role === "assistant" && m.groupId) || []),
+      looksBefore: plan?.looks,
+      earlierAnswers: await chats.groupsOf(
+        chat,
+        older.map(({ id }) => id),
+      ),
       seenBefore: older.flatMap((m) => m.parts.flatMap((p) => (p.type === "tool" && p.file) || [])),
       isBuilding: isBuilding(services, plan, newestFirst),
       waitsForYes: plan?.status === "open",
@@ -123,6 +127,8 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
       const stopped = await converse(model, session, answer, messages, results, signal);
       ranOut = stopped === "steps";
     }
+    // A model can end its answer at the moment of the stop.
+    signal.throwIfAborted();
     const proposal = session.proposed.length
       ? {
           labels: session.proposedLabels,
@@ -150,9 +156,9 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
       answer.say(`I stopped after ${MAX_STEPS} steps. Say "go on" and I will continue.`);
     }
     await answer.finish({ status: "done", proposal, waitsFor, ...(await cost()) });
-    if (goesOn) await chats.goOnUnfinished(chat, message, missing);
     if (isOver && !missing && !ranOut && session.durationMs) await chats.completePlan(chat);
-    return {};
+    // The chat goes on after this job, when no stop can come any more.
+    return goesOn ? { missing } : {};
   } catch (error) {
     await session?.settled();
     // Another worker will go on with it, or already has.
@@ -165,7 +171,7 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
       await answer.toolEnded(id, "done", result);
     }
     if (signal.aborted) {
-      const stopped = await stopMaking(services, chat);
+      const stopped = await stopMaking(services, chat, await chats.groupsOf(chat));
       if (stopped) answer.say(stopped);
       await answer.finish({ status: "stopped", ...(await cost()) });
       throw error;
@@ -182,9 +188,13 @@ const MOST_GOING_ON = 2;
 /** `messages` are the newest first, with the one that is answered now. */
 function timesGoneOn(messages: ChatMessage[]) {
   const asked = messages.filter((m) => m.role === "user");
-  const last = asked.findIndex((m) => !m.context?.missing && !m.context?.finished);
+  const last = asked.findIndex((m) => !isByItself(m.context));
   return asked.slice(0, last < 0 ? undefined : last).filter((m) => m.context?.missing).length;
 }
+
+/** With any other word, such as "but no music", they want something else than the plan. */
+export const asksToGoOn = (text: string) =>
+  /^\W*(please )?(continue|go on)( please)?\W*$/i.test(text);
 
 /** Until the person changes something, because then the plan may no longer be what they want. */
 function isBuilding(services: Services, plan: ChatOffer | undefined, messages: ChatMessage[]) {
@@ -193,11 +203,10 @@ function isBuilding(services: Services, plan: ChatOffer | undefined, messages: C
   const didSomething = (m?: ChatMessage) =>
     !m || m.parts.some((p) => p.type === "tool" && p.status === "done" && !reads.includes(p.name));
   for (const [i, m] of messages.entries()) {
-    if (m.role !== "user" || m.context?.missing || m.context?.finished) continue;
+    if (m.role !== "user" || isByItself(m.context)) continue;
     if (m.sentId?.startsWith(YES)) return true;
-    const isSame = /^(continue|go on)\b.{0,20}$/i.test(textOf(m).trim());
     // A question that was only answered leaves the plan as it is.
-    if (!isSame && didSomething(messages[i - 1])) return false;
+    if (!asksToGoOn(textOf(m)) && didSomething(messages[i - 1])) return false;
   }
   return false;
 }
