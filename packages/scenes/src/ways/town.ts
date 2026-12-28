@@ -14,9 +14,9 @@ export const town: Way = {
     "fast, for a funny, strange, or warm story, and for one that the user tells. The usual one",
   pace: {
     ...{ wordsAMinute: [185, 245], shot: [0.7, 1.5] },
-    ...{ opening: 3, longest: 2, breath: 3 },
-    ...{ face: { by: 1, high: 0.075 }, silence: 0.8 },
-    ...{ together: 0.25, staying: 0.5, still: 0 },
+    ...{ opening: 3, longest: 2, held: 3, breath: 3 },
+    ...{ face: { by: 1, high: 0.075 }, silence: 1.3 },
+    ...{ together: 0.25, staying: 0.5, still: 0, news: [1.5, 2.5] },
   },
   text: `TOWN: an odd place, told fast. 35 to 45 seconds, 110 to 150 spoken words, 30 to 45 shots, 210 words a minute.
 
@@ -33,7 +33,6 @@ FOR EACH SHAPE, write these lines before the first sentence:
 - The shape that each story of this project has, if there are any. Then yours, which is none of the last four, and why.
 - The odd fact, which can be seen without sound. Think of five that grow out of the request and leave out the first three, because everybody has those.
 - What the hero wants, and what it costs.
-- The plant: a thing or a habit that we see early, looks harmless, and decides the turn.
 - The chain, in four steps joined by "so" and "but", never "and then". If a child asks why, begin again.
 Names, jobs, places, and animals come from the request, or are new and fit its country. None from this text. No mayor, no baker, no best friend who gets ill, no three cures: those have been told.
 
@@ -50,9 +49,10 @@ Good: "What did you break and never admit?" "Who still has your best jacket?" "W
 Bad: "Would you break this rule?" (yes or no) "How many hats would you wear?" (nobody has lived that) "What would you do in this town?" (work, not a memory)
 
 THEN THE PICTURES
-- Each phrase of 2 to 5 words has one shot, which begins on its first word. None is over 2 seconds, except the opening (up to 3) and the breath: half a second without words or music before the turn, on the face that sees it first.
+- Each phrase of 2 to 5 words has one shot, which begins on its first word. None is over 2 seconds, except the opening and up to three of 2 to 3, for a joke, a loss, or the breath: half a second without words or music before the turn, on the face that sees it first.
+- Something new every 1.5 seconds in the first 6, and every 2.5 after that: a cut, a deed, a word. The first surprise comes at 7 to 12 seconds.
 - Shot 1: medium, a face to us, and the odd fact is happening to them from the first frame, at 0: they shrink while they pay. No card, no greeting, no empty place, nobody who waits.
-- Two or three places, each with two or three people of its own who do what it is for. Stay for several shots, and come back. Every new shot has another size or an angle 30 degrees away.
+- Two or three places, each with two or three people of its own who do what it is for. Stay for several shots, and come back.
 - Show what the phrase says, then more: larger, more of them, or somebody who does not care.
 - Faces are calm. Large feelings only for the turn and one other moment.
 - Small words on the picture in one shot of four: a number, a date, a sound, or what somebody thinks. Never a word that is spoken there.
@@ -63,7 +63,7 @@ TWO IN THE PICTURE. For each phrase ask: who does it, who gets it, who watches? 
 - One exchange, three shots: both from the side, 1.6 apart and facing each other, size full or place; then "over" the shoulder of the giver, on the face of the one who gets it; then whoever watches, or a "glimpse" of the thing.
 - Whoever speaks is seen "over" the shoulder of the listener.
 - The hand has to touch inside the shot. Give the deed "for":0.8 and the longest phrase.
-- place shows where we are and how many. medium is usual for two. close is for four or five faces in the whole film.
+- place shows where we are and how many. medium is usual for two.
 - Nobody looks like anybody else: outfits of jobs, a letter as the "sign" of the hero, the "head" of an animal if the story has one.
 - One effect at the touch: earth, splash, sparks, a word such as "-1", or a sign such as "DAY 12".
 

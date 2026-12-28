@@ -27,15 +27,27 @@ test("a slow film is told what to change", () => {
   const text = found.join("\n");
   expect(text).toMatch(/It says \d+ words a minute, and this way needs 185 to 245/);
   expect(text).toContain("Give each phrase a shot of its own");
-  expect(text).toMatch(/shot s\d+[a-z]: it lasts .* Only one shot, the breath/);
+  expect(text).toMatch(/shot s\d+[a-z]: it lasts .* Only 3 shots may be longer/);
   expect(text).toContain("Nobody speaks for");
 });
 
-test("one breath may be longer than the other shots, two may not", () => {
+test("three shots may be held, four may not", () => {
   const long = (...ids: string[]) =>
     checkPace(planOf(changed((shot) => (ids.includes(shot.id) ? { seconds: 2.6 } : {}))), "town");
   expect(long("s14a").join()).not.toContain("it lasts");
-  expect(long("s14a", "s8b").join()).toContain("it lasts 2.6s");
+  expect(long("s14a", "s8b", "s10c").join()).not.toContain("it lasts");
+  expect(long("s14a", "s8b", "s10c", "s5a").join()).toContain("it lasts 2.6s");
+});
+
+test("something new has to happen often, most of all at the start", () => {
+  const idle = (from: number, to: number) =>
+    changed((_, i) =>
+      i >= from && i < to ? { seconds: 2.9, does: [], effects: [], sounds: [] } : {},
+    );
+  const found = (film: FilmInput) => checkPace(planOf(film), "town").join("\n");
+  expect(found(idle(1, 2))).toMatch(/Nothing new happens for 2.9s .* In the first 6s let there be/);
+  expect(found(idle(12, 13))).toMatch(/Nothing new happens for 2.9s .* every 2.5s/);
+  expect(found(yawn.film)).not.toContain("Nothing new");
 });
 
 test("finds a late face, people alone, and a new place at every cut", () => {

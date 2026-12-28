@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { directed, MOMENT_NAMES } from "./moments.ts";
 
 /**
  * A film as data. Nothing in it is ever run: the stage reads it and draws. Lengths are in blocks: a
@@ -480,9 +481,11 @@ export const Effect = z.strictObject({
 });
 export type Effect = z.infer<typeof Effect>;
 
-export const Shot = z.strictObject({
+const ShotParts = z.strictObject({
   id: Name,
   place: Name,
+  /** What happens in the story here. It sets the camera where the shot says nothing about it. */
+  moment: z.enum(MOMENT_NAMES).optional(),
   /** The words of the narration that it begins with. It lasts until the next shot that has some. */
   on: On.optional(),
   /** Without it, as long as what is said. */
@@ -497,6 +500,7 @@ export const Shot = z.strictObject({
   ...Look,
   effects: z.array(Effect).max(6).default([]),
 });
+export const Shot = z.preprocess((shot: z.input<typeof ShotParts>) => directed(shot), ShotParts);
 export type Shot = z.infer<typeof Shot>;
 
 export const INSTRUMENTS = [

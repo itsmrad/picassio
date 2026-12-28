@@ -9,12 +9,14 @@ import { wordsIn } from "./words.ts";
 export interface Pace {
   wordsAMinute: number;
   shot: number;
-  /** The longest one after the opening, without the breath before the turn. */
+  /** The longest one after the opening, without those that may be held. */
   longest: { id: string; seconds: number };
   /** The first moment at which a face can be read, and its height in the picture. */
   face?: { at: number; high: number };
   /** The longest the voice is silent before the end, and when that begins. */
   silence: { at: number; seconds: number };
+  /** The longest that nothing new happens, in the first seconds and after them. */
+  news: { at: number; seconds: number }[];
   /** Shots in which two or more people can be seen. */
   together: number;
   /** Cuts that stay in the place. */
@@ -32,11 +34,15 @@ export interface Range {
   shot: [number, number];
   opening: number;
   longest: number;
-  /** Of the one shot that may be longer than all others. */
+  /** So many shots may be longer than that. */
+  held: number;
+  /** Of the longest of those. */
   breath: number;
   /** Until when a face can be read, and how large it is then. */
   face: { by: number; high: number };
   silence: number;
+  /** How long nothing new may happen, in the first seconds and after them. */
+  news: [number, number];
   together: number;
   staying: number;
   /** How many sentences may pass without a change in the picture. */
@@ -45,6 +51,10 @@ export interface Range {
 
 /** Fewer shots than this are a try, not a film. */
 const FEWEST = 4;
+/** Until then somebody decides whether to stay. */
+const START = 6;
+/** Times are never exact to the frame. */
+const SLACK = 0.15;
 /** A change may come this much before or after the words it belongs to. */
 const NEAR = 0.4;
 const TOO_SMALL_TO_SEE = ["blink", "stare"];
@@ -59,8 +69,8 @@ const MOST_IDLE = 0.6;
 /** What is out of range for the way the film is told. Each line says what to change. */
 export function checkPace(plan: FilmPlan, way: WayName): string[] {
   if (plan.shots.length < FEWEST) return [];
-  const is = paceOf(plan);
   const { pace: range } = WAYS[way];
+  const is = paceOf(plan, range.held);
   const found: string[] = [];
   const say = (wrong: boolean, what: string) => wrong && found.push(what);
   const [slow, fast] = range.wordsAMinute;
@@ -94,7 +104,7 @@ export function checkPace(plan: FilmPlan, way: WayName): string[] {
   );
   say(
     is.longest.seconds > range.longest,
-    `shot ${is.longest.id}: it lasts ${tenth(is.longest.seconds)}s. Only one shot, the breath before the turn, may be longer than ${range.longest}s. Cut to another size or person in between.`,
+    `shot ${is.longest.id}: it lasts ${tenth(is.longest.seconds)}s. ${range.held > 1 ? `Only ${range.held} shots` : "Only one shot, the breath before the turn,"} may be longer than ${range.longest}s. Cut to another size or person in between.`,
   );
   const breath = Math.max(...plan.shots.slice(1).map((shot) => shot.seconds));
   say(
@@ -115,6 +125,11 @@ export function checkPace(plan: FilmPlan, way: WayName): string[] {
     isSpoken && is.silence.seconds > range.silence,
     `Nobody speaks for ${tenth(is.silence.seconds)}s from ${tenth(is.silence.at)}s on. Keep silence under ${range.silence}s: shorten those shots, or say something there.`,
   );
+  for (const [i, { at, seconds }] of is.news.entries())
+    say(
+      seconds > range.news[i]! + SLACK,
+      `Nothing new happens for ${tenth(seconds)}s from ${tenth(at)}s on. ${i ? "Let" : `In the first ${START}s let`} there be something every ${range.news[i]}s: a cut, a deed, or a word on the picture.`,
+    );
   say(
     is.together < range.together,
     `Only ${percent(is.together)} of the shots show two or more people. Make it ${percent(range.together)}: let the people of the place be seen behind, or react.`,
@@ -158,12 +173,13 @@ export function tooSlow(plan: FilmPlan, way: WayName): string | undefined {
   return `The film is told too slowly: ${Math.round(words)} words a minute, and this way needs ${slow} or more. Its words are enough for ${most} seconds, and it lasts ${Math.round(plan.seconds)}. Tell it in narration and hang the shots on its words, without "seconds" and long pauses, or take shots out. If the user wants it slow, choose the way quiet.`;
 }
 
-export function paceOf(plan: FilmPlan): Pace {
+/** `held` is how many long shots are meant, and so not counted. */
+export function paceOf(plan: FilmPlan, held = 1): Pace {
   const { shots, seconds, shape, sound } = plan;
   const lines = [...sound.lines].sort((a, b) => a.from - b.from);
   const words = lines.reduce((sum, line) => sum + countWords(line.text), 0);
   const later = shots.slice(1).sort((a, b) => b.seconds - a.seconds);
-  const { id, seconds: long } = later[1] ?? later[0] ?? shots[0]!;
+  const { id, seconds: long } = later[held] ?? later.at(-1) ?? shots[0]!;
   const cuts = shots.slice(1).map((shot, i) => shot.placeId === shots[i]!.placeId);
   const face = firstFace(plan);
   return {
@@ -172,6 +188,7 @@ export function paceOf(plan: FilmPlan): Pace {
     longest: { id, seconds: long },
     ...(face && { face }),
     silence: longestSilence(lines, seconds),
+    news: longestWithoutNews(plan),
     together: share(
       shots.map((shot) => {
         const seen = facesAt(shot, new Acting(shot), shape, shot.seconds / 2);
@@ -216,16 +233,34 @@ function longestSilence(lines: SpokenLine[], seconds: number): Pace["silence"] {
   return lines.length ? longest : { at: 0, seconds };
 }
 
-function stillSentences({ shots, sound }: FilmPlan): string[] {
+function longestWithoutNews(plan: FilmPlan): Pace["news"] {
+  const all = [...changesOf(plan), plan.seconds].sort((a, b) => a - b);
+  const none = { at: 0, seconds: 0 };
+  const longest = [none, none];
+  for (const [i, to] of all.slice(1).entries()) {
+    const at = all[i]!;
+    const part = at < START ? 0 : 1;
+    if (to - at > longest[part]!.seconds) longest[part] = { at, seconds: to - at };
+  }
+  return longest;
+}
+
+/** When something new is seen: a cut, a deed, or a drawn word. */
+function changesOf({ shots, sound }: FilmPlan): number[] {
   let from = 0;
   const changes = shots.flatMap((shot) => {
     const start = from;
     from += shot.seconds;
     const deeds = shot.does.filter((deed) => !TOO_SMALL_TO_SEE.includes(deed.do));
-    return [start, ...deeds.map((deed) => start + deed.at)];
+    const drawn = shot.effects ?? [];
+    return [start, ...[...deeds, ...drawn].map(({ at }) => start + at)];
   });
-  changes.push(...sound.noises.filter((noise) => noise.word).map((noise) => noise.from));
-  return sound.lines
+  return [...changes, ...sound.noises.filter((noise) => noise.word).map((noise) => noise.from)];
+}
+
+function stillSentences(plan: FilmPlan): string[] {
+  const changes = changesOf(plan);
+  return plan.sound.lines
     .flatMap(sentencesOf)
     .filter(({ from, to }) => !changes.some((at) => at > from - NEAR && at < to))
     .map(({ text }) => text);

@@ -9,6 +9,7 @@ import { videoFromLink } from "./links.ts";
 import { lookUp } from "./look-up.ts";
 import { exportVideo, generateMedia, look, progress, transcribe } from "./making.ts";
 import { makeClips } from "./many-clips.ts";
+import { planOpening } from "./opening.ts";
 import { showPlan } from "./plan.ts";
 import { readProject, readTranscript } from "./reading.ts";
 import { filmScene, scene, sceneKit, sceneLook, sceneVoices } from "./scenes.ts";
@@ -43,6 +44,7 @@ export function agentTools(_services: Services): AgentTool[] {
     projectSettings,
     reframe,
     markers,
+    planOpening,
     showPlan,
     sceneKit,
     scene,
