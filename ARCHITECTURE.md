@@ -287,6 +287,12 @@ answers with everything that is wrong at once.
   `apps/server/scripts/mix-scene.ts` mixes a film as the export does, without its pictures, and measures it.
 - The project keeps the cast and places in `scenes`, for the next scene.
 
+A film can also have shots that are web pages, which the assistant writes with `agent/tools/shots.ts`. They
+are kept in `web_films`. `shot_guide` reads `packages/shots/GUIDE.md`, `web_shots` writes and changes pages,
+`shot_look` shows eight pictures of each, and `film_shots` films only what was seen as it is now. The voice of
+its line decides how long a shot is. `shots/film.ts` is the job: each shot becomes a video of its own in a
+browser of its own, and an ordinary clip on the timeline. Only shots that changed are filmed again.
+
 ## Styles
 
 `apps/server/src/style` learns how a video is edited. `fields.ts` is the one table of everything a
@@ -700,6 +706,7 @@ Without Neon, the same code runs on embedded Postgres and a local folder, with n
   exception: a shot that is a web page, in `apps/server/src/shots`. It runs only in a locked Chromium that is
   started for one film and ended after it, with no network, no keys, and limits for time and memory. Node
   only changes its text from JSX to JavaScript. The browser takes the pictures, not the page, and nothing
-  that the page says is believed. Without Chromium's own sandbox it refuses. Nothing in the app uses it
-  yet, and a hosted server may not until its security has been reviewed: `shot-browser.test.ts` holds what
-  such a page could try.
+  that the page says is believed. Without Chromium's own sandbox it refuses, unless a developer set
+  `SCENES_SANDBOX=false` on their own machine. The chat has the tools for it only on a person's own computer
+  (`mayFilmPages`), and a hosted server may not until its security has been reviewed: `shot-browser.test.ts`
+  holds what such a page could try.
