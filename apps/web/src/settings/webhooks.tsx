@@ -19,6 +19,7 @@ import { Confirm, CopyText, Facts, Loaded, Problem, Rows, Section, TextLink } fr
 const EVENTS = [
   { value: "export.finished", label: "An export has finished", short: "Exports" },
   { value: "run.finished", label: "A whole video is ready", short: "Whole videos" },
+  { value: "run.waiting", label: "A whole video waits for you", short: "Waiting for you" },
 ] as const;
 type Event = (typeof EVENTS)[number]["value"];
 
@@ -42,7 +43,7 @@ export function Webhooks() {
   return (
     <Section
       title="Webhooks"
-      intro="Picassio sends a message to your server when slow work has finished."
+      intro="Picassio sends a message to your server when slow work has finished or waits for you."
       action={!!webhooks.data?.length && add}
     >
       <Loaded query={webhooks} what="webhooks">
@@ -174,6 +175,7 @@ const NAMES = {
   test: "Test",
   "export.finished": "Export finished",
   "run.finished": "Whole video ready",
+  "run.waiting": "Video waits for you",
 };
 
 const time = new Intl.DateTimeFormat("en", { timeStyle: "medium" });
