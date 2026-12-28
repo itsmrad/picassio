@@ -490,6 +490,19 @@ describe("when something goes wrong with a call", () => {
     expect(calls.map((c) => new URL(c.url).host)).toEqual(["api.anthropic.com", "api.openai.com"]);
   });
 
+  test("a model that somebody's own service does not list is pointed out", async () => {
+    server.services.config.ALLOW_LOCAL_MODELS = true;
+    answers[`${OWN}/models`] = () => json({ data: [{ id: "org/local" }] });
+    const note = "This service does not list org/lokal. Check the spelling.";
+    const models = [{ name: "org/local" }, { name: "org/lokal" }];
+    const saved = await save(ana, { key: "local", baseUrl: OWN, models }, "custom");
+    expect(saved).toMatchObject({ status: 200, body: { note } });
+    expect((await ana("POST", "/api/providers/custom/test")).body.note).toBe(note);
+
+    answers[`${OWN}/models`] = () => json({ data: [] });
+    expect((await ana("POST", "/api/providers/custom/test")).body.note).toBeUndefined();
+  });
+
   test("one key that cannot be read hides nothing else, and is named", async () => {
     await connectOwn();
     const { db } = server.services.database;
