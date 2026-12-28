@@ -448,7 +448,8 @@ test.runIf(process.env.TEST_DATABASE_URL)(
     const { ai, assets } = server.services;
     const { userId: ownerId } = ana;
     await saveKey(server.services, ownerId, "anthropic", "key");
-    const model = vi.spyOn(ai, "model").mockRejectedValue(new Error("Nobody is asked here."));
+    // It stays, because the jobs go on after this test.
+    vi.spyOn(ai, "model").mockRejectedValue(new Error("Nobody is asked here."));
     const words = [{ text: "Hello.", startMs: 0, endMs: 500 }];
     for (let i = 0; i < 20; i++) {
       const asset = await assets.create({
@@ -461,7 +462,6 @@ test.runIf(process.env.TEST_DATABASE_URL)(
       ]);
       expect(both.map(({ status }) => status)).toEqual([202, 201]);
     }
-    model.mockRestore();
   },
   60_000,
 );
