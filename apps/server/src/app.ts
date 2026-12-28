@@ -89,7 +89,7 @@ export function createApp(services: Services) {
     !config.TRUSTED_PROXY
   ) {
     log.warn(
-      "TRUSTED_PROXY is not set, so everyone counts as one caller, and one of them can use up the sign-in limit for all. Set it to the address of the HTTPS proxy in front of this server.",
+      "TRUSTED_PROXY is not set, so everyone counts as one caller, and one of them can use up the limits for signing in and signing up for all. Set it to the address of the HTTPS proxy in front of this server.",
     );
   }
   if (config.NODE_ENV === "production" && !config.SMTP_URL) {
