@@ -25,6 +25,8 @@ const notes = ({ page }: TestProject) =>
 
 test("the frame at the playhead is the one the export draws", async ({ project }, info) => {
   const { page, assets, open, saved } = project;
+  // Many digits: a font can have two widths of them, and the page's own text uses the other one.
+  const digits = "On 11.11.1911 at 11:11 the 1,111 people of 1171 Main Street left";
   await open([
     video(project, {
       inMs: 3000,
@@ -34,7 +36,7 @@ test("the frame at the playhead is the one the export draws", async ({ project }
     {
       type: "clip.add",
       trackId: "trk_overlay",
-      clip: { type: "text", id: "t", text: "धीमी कॉफ़ी", startMs: 0, durationMs: 4000 },
+      clip: { type: "text", id: "t", text: `धीमी कॉफ़ी ${digits}`, startMs: 0, durationMs: 4000 },
     },
     {
       type: "clip.add",
@@ -44,10 +46,9 @@ test("the frame at the playhead is the one the export draws", async ({ project }
         id: "c",
         startMs: 0,
         durationMs: 3000,
-        words: [
-          { text: "Pour", startMs: 0, endMs: 900 },
-          { text: "slowly", startMs: 900, endMs: 3000 },
-        ],
+        words: digits
+          .split(" ")
+          .map((text, i) => ({ text, startMs: i * 200, endMs: (i + 1) * 200 })),
       },
     },
   ]);
@@ -141,6 +142,36 @@ test("a file that does not load is named, and shows once it does", async ({ proj
   await expect(notes(project)).toContainText('"counter.mp4" did not load. Trying again.');
   await page.unroute(proxyOf(project));
   await expect.poll(async () => (await readNumber(page)).number, { timeout: 15_000 }).toBe(FPS);
+  await expect(notes(project)).toBeEmpty();
+});
+
+test("a file still being made is not asked for, and shows as soon as it is made", async ({
+  project,
+}) => {
+  const { page, assets, open } = project;
+  const { id } = assets.counter;
+  const asset = await (await page.request.get(`/api/assets/${id}`)).json();
+  // The list as it was before the preview was made. The event that follows is a real one.
+  await page.route(/\/api\/assets\?projectId=/, (route) =>
+    route.fulfill({ json: [{ ...asset, files: ["original", "thumb"] }] }),
+  );
+  const asked: string[] = [];
+  page.on("request", (r) => {
+    if (/files\/(proxy|strip|peaks)/.test(r.url())) asked.push(r.url());
+  });
+  await open([video(project, { inMs: 1000 })]);
+  await expect(notes(project)).toContainText('"counter.mp4" is getting ready.');
+  await page.keyboard.press("Space");
+  await expect.poll(async () => (await readNumber(page)).frame).toBeGreaterThan(5);
+  await page.keyboard.press("Space");
+  await page.keyboard.press("Home");
+  expect(asked).toEqual([]);
+
+  await page.request.patch(`/api/assets/${id}`, {
+    headers: { origin: new URL(page.url()).origin },
+    data: { tags: ["ready"] },
+  });
+  await expect.poll(async () => (await readNumber(page)).number, { timeout: 3000 }).toBe(FPS);
   await expect(notes(project)).toBeEmpty();
 });
 

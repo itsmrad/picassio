@@ -309,6 +309,7 @@ export function lintGraphic(
     problems.push(
       `durationMs: ${template.id} needs at least ${template.minMs} ms, this has ${durationMs}`,
     );
+  problems.push(...(template.thin?.(spec.content) ?? []));
   const items = template.items?.(spec.content).length ?? 0;
   const { beats } = spec;
   if (beats?.length && items && beats.length !== items)

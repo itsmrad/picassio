@@ -51,11 +51,55 @@ test("a change in one window reaches the other", async ({ page }) => {
   await expect(other.getByLabel("Project name")).toHaveValue("Coffee");
 });
 
-test("the sample opens with something to play", async ({ page }) => {
+test("the sample opens, and history and versions bring earlier states back", async ({ page }) => {
   await signUp(page);
   await page.getByRole("button", { name: "Open the sample" }).click();
   await expect(page.getByLabel("Project name")).toHaveValue("Your first video");
-  expect(await savedTitles(page)).toHaveLength(4);
+  const clips = async () => (await savedTitles(page)).length;
+  expect(await clips()).toBe(4);
+
+  await page.getByRole("button", { name: "History" }).click();
+  await expect(page.getByText("Add the sample")).toBeVisible();
+  await page.getByRole("tab", { name: "Versions" }).click();
+  await page.getByLabel("Version name").fill("As it was");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Restore As it was" })).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect.poll(clips).toBe(0);
+  await page.getByRole("button", { name: "History" }).click();
+  await page.getByRole("button", { name: "Restore As it was" }).click();
+  await expect(page.getByText("Undo brings back what you had.").first()).toBeVisible();
+  await expect.poll(clips).toBe(4);
+  await page.getByRole("button", { name: "Restore As it was" }).click();
+  await expect(page.getByText("Nothing changed.").first()).toBeVisible();
+});
+
+test("a version name typed while another one is being saved stays", async ({ page }) => {
+  await signUp(page);
+  await newProject(page);
+  await page.getByRole("button", { name: "History" }).click();
+  await page.getByRole("tab", { name: "Versions" }).click();
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  await page.route("**/versions", async (route) => {
+    if (route.request().method() === "POST") await held;
+    await route.continue();
+  });
+  const name = page.getByLabel("Version name");
+  const save = page.getByRole("button", { name: "Save", exact: true });
+  await name.fill("First");
+  await save.click();
+  await name.fill("Second");
+  answer();
+  await expect(page.getByRole("button", { name: "Restore First" })).toBeVisible();
+  await expect(name).toHaveValue("Second");
+  await save.click();
+  await expect(page.getByRole("button", { name: "Restore Second" })).toBeVisible();
+  await expect(name).toHaveValue("");
 });
 
 test("on a phone the offline warning can be read, and buttons fit a finger", async ({ page }) => {

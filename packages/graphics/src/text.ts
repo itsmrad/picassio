@@ -31,6 +31,8 @@ export interface TextOptions {
   /** The colour behind the text, when it is not the ground. */
   on?: string;
   align?: "left" | "center" | "right";
+  /** Arabic and Hebrew start at the right of their box, unless they must line up with other texts. */
+  keepAlign?: boolean;
   valign?: "top" | "middle" | "bottom";
   maxLines?: number;
   /** Overrides the role's largest size, in pixels on a 1080 px short side. */
@@ -160,7 +162,8 @@ function fit(s: Stage, text: string, room: Box, options: TextOptions, font: Font
 
   const lineHeight = size * lineScale;
   const rtl = RTL.test(text);
-  const align = rtl && options.align !== "center" ? "right" : (options.align ?? "left");
+  const turned = rtl && options.align !== "center" && !options.keepAlign;
+  const align = turned ? "right" : (options.align ?? "left");
   const placed: PlacedWord[] = [];
   const lines = rows.map((row, line) => {
     const total = (lineWidth(row, space) * size) / MEASURE;
