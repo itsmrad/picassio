@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { type AssetKind, PEAKS_PER_SECOND, stripLayout } from "@picassio/core";
 import { type Asset, hashOf } from "../assets/service.ts";
+import type { Tx } from "../db/client.ts";
 import type { AssetFiles } from "../db/schema.ts";
 import { PlainError } from "../errors.ts";
 import { canRetry, type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
@@ -234,6 +235,14 @@ async function onAsset<T>(
 async function together<const Work extends readonly unknown[]>(work: Work) {
   await Promise.allSettled(work);
   return Promise.all(work);
+}
+
+/** The next try can wait for its turn, and until then the file has not failed. */
+export async function ingestAgain({ assets }: Services, job: Job, tx: Tx) {
+  const { assetId } = job.payload as { assetId: string };
+  const asset = await assets.forCleanUp(assetId, tx);
+  if (asset?.status !== "failed" || asset.deletedAt) return;
+  await assets.update(assetId, { status: "processing", error: null }, tx);
 }
 
 /** Tidies up after an import that will not run again, whether or not it ever started. */

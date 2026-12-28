@@ -81,12 +81,13 @@ export class Mixer {
       const open = failedMs >= 0 ? this.files.get(assetId) : null;
       // Its file may be there by now, for example when an upload has finished. Nobody has to wait
       // when another one is open, such as the copy once a part of it is gone.
-      const again = failedMs > RETRY_MS || (open && open !== voice!.file);
-      if (again) voice!.stop();
-      if (!voice || again) {
+      const silent = failedMs > RETRY_MS;
+      if (silent) voice!.stop();
+      if (!voice || silent || (open && open !== voice.file)) {
         const file = this.files.ready(assetId);
         if (!file) continue;
-        voice = new Voice(this.context, this.out, this.timing, run, file, nowMs, endMs);
+        const before = silent ? undefined : voice;
+        voice = new Voice(this.context, this.out, this.timing, run, file, nowMs, endMs, before);
         this.voices.set(key, voice);
       }
       voice.run = run;
@@ -122,6 +123,8 @@ class Voice {
   private readonly endMs: number;
   private sound: Samples | null = null;
   private closed = false;
+  /** The one whose place this takes. What it has already read is heard until this one begins. */
+  private before: Voice | undefined;
   /** Volume is planned up to here. */
   private planned: { ms: number; value: number } | null = null;
 
@@ -133,7 +136,9 @@ class Voice {
     file: Promise<SourceFile>,
     fromMs: number,
     endMs: number,
+    before?: Voice,
   ) {
+    this.before = before;
     this.context = context;
     this.timing = timing;
     this.run = run;
@@ -195,11 +200,17 @@ class Voice {
     node.start(when + late / RATE);
     this.nodes.add(node);
     node.onended = () => this.nodes.delete(node);
+    this.before?.stop();
+    this.before = undefined;
   }
 
   /** Plans the volume for the next moment. After an edit, everything planned is worked out again. */
   follow(doc: ProjectDoc, edited: boolean) {
     const { timing, run } = this;
+    if (this.before) {
+      this.before.run = run;
+      this.before.follow(doc, edited);
+    }
     const { gain } = this.gain;
     const nowMs =
       timing.startMs + (this.context.currentTime - timing.startAt!) * 1000 * timing.rate;
@@ -247,6 +258,7 @@ class Voice {
 
   stop() {
     this.closed = true;
+    this.before?.stop();
     this.sound?.close();
     const now = this.context.currentTime;
     this.gain.gain.cancelScheduledValues(now);

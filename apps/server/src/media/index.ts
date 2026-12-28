@@ -5,7 +5,7 @@ import { GoOnAs, type Job, type JobContext } from "../jobs/queue.ts";
 import type { Services } from "../services.ts";
 import { exportStopped, forgetSnapshots, forgetUnasked, runExport } from "./export.ts";
 import { findChip } from "./hardware.ts";
-import { FILM_MS, ingestStopped, makePreviews, makeReady } from "./ingest.ts";
+import { FILM_MS, ingestAgain, ingestStopped, makePreviews, makeReady } from "./ingest.ts";
 
 const PREVIEWS = "asset.ingest.previews";
 const FILM = "asset.ingest.film";
@@ -30,7 +30,10 @@ export function registerMediaJobs(services: Services) {
       return new GoOnAs(durationMs > FILM_MS ? FILM : PREVIEWS, { limitMs });
     },
     // Takes seconds, and people wait for it before they can begin.
-    { places: 4, perPerson: 2, stopped },
+    {
+      ...{ places: 4, perPerson: 2, stopped },
+      retried: (job, tx) => ingestAgain(services, job, tx),
+    },
   );
   jobs.handle(PREVIEWS, previews, { perPerson: 2, stopped });
   // These take many minutes. A short file, or an export, must not wait behind them, and gets the
