@@ -361,3 +361,20 @@ test("a project lists the files it uses from elsewhere, and only its owner's", a
   await ana("DELETE", `/api/assets/${used.id}`);
   expect(await listed(ana, second)).toEqual([own.id]);
 });
+
+test("the jobs of a file are listed for its owner, also without a project", async () => {
+  const { id } = (await start()).body.asset;
+  const { userId: ownerId } = ana;
+  const add = (type: string, assetId: string) =>
+    server.services.jobs.enqueue({ type, ownerId, payload: { assetId } });
+  const find = await add("highlights.find", id);
+  const listen = await add("asset.transcribe.local", id);
+  await add("highlights.find", "another");
+  const listed = async (query = "") =>
+    (await ana("GET", `/api/assets/${id}/jobs${query}`)).body.map((job: { id: string }) => job.id);
+  expect(await listed()).toEqual([listen.id, find.id]);
+  expect(await listed("?type=highlights.find")).toEqual([find.id]);
+  expect(await listed("?type=asset.transcribe")).toEqual([listen.id]);
+  const eve = await server.signUp("eve");
+  expect((await eve("GET", `/api/assets/${id}/jobs`)).status).toBe(404);
+});

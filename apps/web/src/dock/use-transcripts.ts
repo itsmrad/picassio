@@ -11,10 +11,42 @@ type Job = InferResponseType<(typeof api.jobs)[":id"]["$get"], 200>;
 
 const isActive = (job: Job) => job.status === "queued" || job.status === "running";
 
+const query = { type: "asset.transcribe" };
+const listOf = (projectId: string) => ["jobs", projectId, query.type];
+
 /** What is said in the project's files, and the work of writing it down. */
 export function useTranscripts(projectId: string, doc: ProjectDoc) {
   const queries = useQueryClient();
-  const assetIds = talkingAssets(doc);
+  const jobsKey = listOf(projectId);
+  return useSaid(projectId, talkingAssets(doc), jobsKey, async () => {
+    const here = await read(api.projects[":id"].jobs.$get({ param: { id: projectId }, query }));
+    // A file of another project has its job there.
+    const known = queries.getQueryData<Job[]>(jobsKey) ?? [];
+    const elsewhere = known.filter(({ id }) => !here.some((job) => job.id === id));
+    const others = elsewhere.map((job) =>
+      isActive(job) ? read(api.jobs[":id"].$get({ param: { id: job.id } })) : job,
+    );
+    return [...(await Promise.all(others)), ...here];
+  });
+}
+
+/**
+ * The same for one file, which may belong to another project or to none. Looks again each time it is
+ * shown, so that nobody pays for words that arrived meanwhile.
+ */
+export function useTranscriptOf(projectId: string, assetId: string) {
+  const readJobs = () => read(api.assets[":id"].jobs.$get({ param: { id: assetId }, query }));
+  return useSaid(projectId, [assetId], ["asset-jobs", assetId, query.type], readJobs, true);
+}
+
+function useSaid(
+  projectId: string,
+  assetIds: string[],
+  jobsKey: string[],
+  readJobs: () => Promise<Job[]>,
+  fresh = false,
+) {
+  const queries = useQueryClient();
   const key = assetIds.join();
 
   const answers = useQueries({
@@ -22,6 +54,7 @@ export function useTranscripts(projectId: string, doc: ProjectDoc) {
       queryKey: ["transcript", id],
       queryFn: async () => (await read(api.assets[":id"].$get({ param: { id } }))).transcript,
       staleTime: Number.POSITIVE_INFINITY,
+      refetchOnMount: fresh ? ("always" as const) : true,
     })),
   });
   const loaded = answers.map((a) => a.data);
@@ -32,22 +65,14 @@ export function useTranscripts(projectId: string, doc: ProjectDoc) {
   );
 
   // Files that belong to another project send no events here, so ask while something is running.
-  const jobsKey = ["jobs", projectId, "asset.transcribe"];
-  const { data: jobs = [] } = useQuery({
+  const {
+    data: jobs = [],
+    isPending,
+    error: unread,
+  } = useQuery({
     queryKey: jobsKey,
-    queryFn: async () => {
-      const here = await read(
-        api.projects[":id"].jobs.$get({
-          param: { id: projectId },
-          query: { type: "asset.transcribe" },
-        }),
-      );
-      const known = queries.getQueryData<Job[]>(jobsKey) ?? [];
-      const others = known
-        .filter(({ id, assetId }) => !here.some((j) => j.id === id || j.assetId === assetId))
-        .map(({ id }) => read(api.jobs[":id"].$get({ param: { id } })));
-      return [...(await Promise.all(others)), ...here];
-    },
+    queryFn: readJobs,
+    refetchOnMount: fresh ? "always" : true,
     refetchInterval: (query) => (query.state.data?.some(isActive) ? 1500 : false),
   });
 
@@ -75,8 +100,14 @@ export function useTranscripts(projectId: string, doc: ProjectDoc) {
 
   return {
     transcripts,
-    loading: answers.some((a) => a.isPending),
-    error: answers.find((a) => a.error)?.error,
+    loading:
+      answers.some((a) => a.isPending || (fresh && !a.data && a.isFetching)) ||
+      (fresh && isPending),
+    error: answers.find((a) => a.error)?.error ?? (fresh && isPending ? unread : undefined),
+    refetch: () =>
+      Promise.all(
+        [["transcript"], jobsKey].map((queryKey) => queries.refetchQueries({ queryKey })),
+      ),
     files: assetIds.map((assetId, i) => ({
       assetId,
       loading: answers[i]!.isPending,
@@ -101,12 +132,17 @@ export function useTranscripts(projectId: string, doc: ProjectDoc) {
       const job = await read(
         api.generate[":assetId"].transcript.$post({ param: { assetId }, json: { language } }),
       );
-      // A list asked for earlier does not know this one.
-      await queries.cancelQueries({ queryKey: jobsKey });
-      queries.setQueryData<Job[]>(jobsKey, (known = []) => [
-        job,
-        ...known.filter((k) => k.id !== job.id),
-      ]);
+      // Captions follows it in the project's list, also for a file of another project.
+      for (const queryKey of fresh ? [jobsKey, listOf(projectId)] : [jobsKey]) {
+        // An answer still on its way does not know this one.
+        await queries.cancelQueries({ queryKey });
+        queries.setQueryData<Job[]>(queryKey, (known = []) => [
+          job,
+          ...known.filter((k) => k.id !== job.id),
+        ]);
+        // The list may not have been read yet, and then this is not all of it.
+        queries.invalidateQueries({ queryKey });
+      }
     },
   };
 }

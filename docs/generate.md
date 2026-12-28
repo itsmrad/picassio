@@ -30,7 +30,7 @@ that provider.
 | `POST /generate` with the same body as `estimate` | Makes it. Answers with an asset to wait for, as after an upload |
 | `POST /generate/:assetId/vary` | Makes another from one you made |
 | `POST /generate/:assetId/retry` | Tries a failed one again |
-| `POST /generate/:assetId/transcript` | Writes down the speech. `{"language":"en"}` is optional |
+| `POST /generate/:assetId/transcript` | Writes down the speech. `{"language":"en"}` is optional. A transcript that is there already is not paid for again, unless you send `"again":true` |
 
 Without a key they are refused, and nothing is charged:
 
