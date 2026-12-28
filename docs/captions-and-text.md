@@ -16,8 +16,10 @@ selected, **Inspect** shows the settings of the whole video, such as its format.
 
 ## Captions from speech
 
-This needs a key for ElevenLabs or Sarvam on the server, and it **costs money**. See
-[keys](keys-and-limits.md#keys-for-ai-providers).
+With a [key](keys-and-limits.md#keys-for-ai-providers) for ElevenLabs or Sarvam this works in many
+languages and **costs money**. Without one, English is free: your server writes it down itself. Choose
+**English** as the spoken language, not **Detect the language**. The first time, the server downloads a
+speech model (210 MB), and while it listens it needs about 1.5 GB of memory.
 
 1. Put a video with speech, or a voice recording, on the timeline.
 2. Open **Captions**, choose the spoken language, and press **Transcribe**.
