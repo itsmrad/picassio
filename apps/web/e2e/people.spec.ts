@@ -50,6 +50,8 @@ test("an invited editor works on the same project, until the owner removes them"
   await renameTo(page, "Coffee");
   const { guest, email, dialog } = await invite(page, browser, "Can edit");
   await dialog.getByRole("button", { name: "Close" }).click();
+  const errors: Error[] = [];
+  guest.on("pageerror", (error) => errors.push(error));
 
   await addTitle(guest, "FromGuest");
   await expect.poll(() => titles(page)).toEqual(["FromGuest"]);
@@ -61,6 +63,8 @@ test("an invited editor works on the same project, until the owner removes them"
   await dialog.getByRole("button", { name: "Remove guest-" }).click();
   await page.getByRole("button", { name: "Remove", exact: true }).click();
   await expect(guest.getByText("You can't open this project any more")).toBeVisible();
+  // The page would also look again when its stream reconnects, seconds later.
+  expect(errors).toEqual([]);
   await guest.getByRole("button", { name: "All projects" }).click();
   await expect(guest.getByText("Make your first video")).toBeVisible();
   await guest.context().close();
