@@ -266,6 +266,39 @@ inProject("a button that goes off or away leaves the focus near it", async ({ pa
   await expectFocusIn(page, "Timeline");
 });
 
+inProject("a popover stays open when another one has just closed", async ({ page, project }) => {
+  await page.getByRole("tab", { name: "Library" }).click();
+  await page.getByRole("radio", { name: "Effects" }).click();
+  await page.getByRole("button", { name: "Add Pop to the timeline" }).click();
+  await expect
+    .poll(async () => (await project.doc()).tracks.some((t) => t.role === "sfx"))
+    .toBe(true);
+  const { name } = (await project.doc()).tracks.find((t) => t.role === "sfx")!;
+  const settings = page.getByRole("button", { name, exact: true });
+  await expect(settings).toBeVisible();
+
+  await page.getByRole("button", { name: "History" }).press("Enter");
+  const history = page.getByRole("dialog", { name: "History" });
+  await expect(history.locator(":focus")).toBeVisible();
+  // At once, as on a busy computer: the first is gone, but gives the focus back only after this.
+  await settings.evaluate((button: HTMLElement) => {
+    const first = document.querySelector("[role=dialog]")!;
+    new MutationObserver((_, observer) => {
+      if (first.isConnected) return;
+      observer.disconnect();
+      button.focus();
+      button.click();
+    }).observe(document.body, { childList: true, subtree: true });
+  });
+  await page.keyboard.press("Escape");
+  await expect(history).toBeHidden();
+  const opened = page.getByRole("dialog", { name: `${name} settings` });
+  await expect(opened.locator(":focus")).toBeVisible();
+  // Long enough for the first to have given the focus back.
+  await page.waitForTimeout(300);
+  await expect(opened.locator(":focus")).toBeVisible();
+});
+
 inProject(
   "one Escape closes a dialog, also while a tooltip shows",
   async ({ page, project: _ }) => {

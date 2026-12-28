@@ -1,0 +1,273 @@
+import { expect, type Page, test } from "@playwright/test";
+
+/** The studio is real. Only its model follows a script: see `script-studio.ts`. */
+let projectId: string;
+test.beforeEach(async ({ page, baseURL }) => {
+  const headers = { origin: baseURL! };
+  await page.request.post("/api/auth/sign-up/email", {
+    headers,
+    data: {
+      name: "Ana",
+      email: `ana-${crypto.randomUUID()}@example.com`,
+      password: "correct horse battery",
+    },
+  });
+  const made = await page.request.post("/api/projects", { headers, data: { name: "Rivers" } });
+  projectId = (await made.json()).id;
+  await page.goto(`/project/${projectId}`);
+  await page.getByRole("button", { name: "Make a whole video from a brief" }).click();
+});
+// The page may still be asking when a test ends.
+test.afterEach(({ page }) => page.unrouteAll({ behavior: "ignoreErrors" }));
+
+const scene = (page: Page, n: number) => page.getByRole("listitem", { name: `Scene ${n}` });
+const limit = (page: Page) => page.getByLabel("Spending limit in dollars");
+const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
+
+/** What the pictures on the main track say, in order. */
+const titles = async (page: Page): Promise<string[]> => {
+  const { doc } = await (await page.request.get(`/api/projects/${projectId}`)).json();
+  return doc.tracks
+    .filter((t: { role: string }) => t.role === "main")
+    .flatMap((t: { clips: { graphic: { content: { title: string } } }[] }) => t.clips)
+    .map((c: { graphic: { content: { title: string } } }) => c.graphic.content.title);
+};
+async function fillBrief(page: Page, text: string) {
+  await page.getByLabel("What is the video about?").fill(text);
+  await page.getByRole("combobox", { name: "Length" }).click();
+  await page.getByRole("option", { name: "30 seconds" }).click();
+  await page.getByRole("switch", { name: "A narrator speaks" }).click();
+  await expect(page.getByText(/^Usually \$/)).toBeVisible();
+}
+const writeScript = async (page: Page) => {
+  await button(page, "Write the script").click();
+  await expect(page.getByLabel("Title")).toHaveValue("Why rivers bend", { timeout: 15_000 });
+};
+
+test("a brief becomes a script, the script is changed, and its scenes land on the timeline", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  await expect(button(page, "Write the script")).toBeDisabled();
+  await fillBrief(page, "Why rivers bend");
+  await writeScript(page);
+
+  await page.getByRole("button", { name: "Move scene 2 up" }).click();
+  // Now the first, so it cannot go up. The keyboard stays in its row.
+  await expect(page.getByRole("button", { name: "Move scene 1 down" })).toBeFocused();
+  await scene(page, 1).getByLabel("Headline").fill("The soft bank");
+  await page.getByRole("button", { name: "Remove scene 3" }).click();
+  await expect(page.getByText("3 scenes")).toBeVisible();
+  // Not the one of the editor.
+  await page.getByText("Undo", { exact: true }).click();
+  await expect(scene(page, 3).getByLabel("Headline")).toHaveValue("Point number 3");
+  const saved = page.waitForResponse(
+    async (r) => r.url().endsWith("/plan") && r.ok() && (await r.json()).plan.scenes.length === 3,
+  );
+  await page.getByRole("button", { name: "Remove scene 3" }).click();
+  await saved;
+  await expect(scene(page, 3).getByRole("button", { name: "Remove scene 3" })).toBeFocused();
+
+  await page.reload();
+  await page.getByRole("button", { name: /Your script is ready/ }).click();
+  await expect(scene(page, 1).getByLabel("Headline")).toHaveValue("The soft bank");
+  await expect(page.getByText("3 scenes")).toBeVisible();
+  await button(page, "Make the video").click();
+  await expect(page.getByText("Your video is ready")).toBeVisible({ timeout: 40_000 });
+  expect(await titles(page)).toEqual(["Bend in s02", "Bend in s01", "Bend in s04"]);
+  await expect(scene(page, 1).getByText("Done")).toBeVisible();
+
+  await page.getByRole("button", { name: "Make scene 2 again" }).click();
+  await page.getByLabel("What should change?").fill("Show a map");
+  const message = "You are making three videos already.";
+  const full = { status: 429, json: { error: { code: "too_many_runs", message } } };
+  await page.route("**/scenes", (route) => route.fulfill(full), { times: 1 });
+  await button(page, "Make this scene again").click();
+  await expect(page.getByText(message)).toBeVisible();
+  await page.getByRole("button", { name: "Make scene 2 again" }).click();
+  await expect(page.getByLabel("What should change?")).toHaveValue("Show a map");
+  await button(page, "Make this scene again").click();
+  await expect
+    .poll(() => titles(page), { timeout: 20_000 })
+    .toEqual(["Bend in s02", "A map of s01", "Bend in s04"]);
+  await expect(page.getByText("Your video is ready")).toBeVisible();
+
+  await page.getByRole("button", { name: "Make scene 2 again" }).click();
+  await page.getByLabel("What should change?").fill("Refuse this");
+  await button(page, "Make this scene again").click();
+  await button(page, "Back to chat").click();
+  await page.getByRole("button", { name: /^Redo .* did not work/ }).click({ timeout: 20_000 });
+  await expect(page.getByRole("alert").filter({ hasText: "did not work" })).toBeVisible();
+  await expect(page.getByText("Your video is ready")).toBeVisible();
+});
+
+test("an empty account at the model's company pauses the work, and asks for no higher limit", async ({
+  page,
+}) => {
+  await fillBrief(page, `Rivers from an empty account ${crypto.randomUUID().slice(0, 8)}`);
+  await button(page, "Write the script").click();
+  const now = page.getByRole("region", { name: "Video in progress" });
+  await expect(now.getByRole("status")).toHaveText("Your balance at a provider is empty", {
+    timeout: 15_000,
+  });
+  await expect(now.getByRole("alert")).toBeVisible();
+  await expect(button(page, "Continue")).toBeVisible();
+  await expect(limit(page)).toHaveCount(0);
+  await button(page, "Continue").click();
+  await expect(page.getByLabel("Title")).toHaveValue("Why rivers bend", { timeout: 15_000 });
+});
+
+test("a script that is much too short is not made without a person, and says why", async ({
+  page,
+  baseURL,
+}) => {
+  await fillBrief(page, "Why rivers bend");
+  await page.getByRole("combobox", { name: "Length" }).click();
+  await page.getByRole("option", { name: "3 minutes" }).click();
+  await page.getByRole("switch", { name: "Show me the script first" }).click();
+  await button(page, "Make the video").click();
+  const doubt = page.getByText(/^The script has \d+ words, and a video of this length/);
+  await expect(doubt).toBeVisible({ timeout: 15_000 });
+  await page.getByLabel("Title").fill("Rivers move");
+  await page.getByLabel("Title").press("Tab");
+  await expect(doubt).toHaveCount(0);
+
+  // Written again by another program, while it is open here.
+  const [{ id }] = await (await page.request.get(`/api/runs?projectId=${projectId}`)).json();
+  const headers = { origin: baseURL! };
+  await page.request.post(`/api/runs/${id}/redo`, { headers, data: { tasks: ["plan"] } });
+  await expect(page.getByLabel("Title")).toHaveValue("Why rivers bend", { timeout: 15_000 });
+  await expect(doubt).toBeVisible();
+});
+
+test("stop keeps what is finished, and continue goes on from there", async ({ page }) => {
+  await fillBrief(page, "Rivers, drawn slowly");
+  await writeScript(page);
+  await button(page, "Make the video").click();
+  const now = page.getByRole("region", { name: "Video in progress" });
+  await expect(now.getByRole("status")).toHaveText(/^Making your video/);
+  await expect(scene(page, 1)).toHaveAttribute("data-state", "working");
+  await button(page, "Stop").click();
+  await expect(now.getByRole("status")).toHaveText("Stopped");
+  await button(page, "Continue").click();
+  await expect(now.getByRole("status")).toHaveText("Your video is ready", { timeout: 20_000 });
+  expect(await titles(page)).toHaveLength(4);
+});
+
+test("a scene that failed says why, and can be tried again", async ({ page }) => {
+  await fillBrief(page, `Rivers with broken pictures ${crypto.randomUUID().slice(0, 8)}`);
+  await writeScript(page);
+  await button(page, "Make the video").click();
+  await button(page, "Back to chat").click();
+  await page
+    .getByRole("button", { name: /Your video could not be finished/ })
+    .click({ timeout: 15_000 });
+  await expect(scene(page, 2)).toHaveAttribute("data-state", "failed");
+  const now = page.getByRole("region", { name: "Video in progress" });
+  await expect(now.getByRole("status")).toHaveText("Something did not work");
+  await scene(page, 2).getByRole("button", { name: "Try again" }).click();
+  await button(page, "Back to chat").click();
+  const ready = page.getByRole("button", { name: /Your video is ready/ });
+  await ready.click({ timeout: 20_000 });
+  await expect(now.getByRole("status")).toHaveText("Your video is ready");
+  await button(page, "Back to chat").click();
+  await expect(page.getByRole("button", { name: "Make a whole video", exact: true })).toBeVisible();
+  await expect(ready).toHaveCount(0);
+  expect(await titles(page)).toHaveLength(4);
+});
+
+test("the spending limit is raised when work stopped at it", async ({ page }) => {
+  await fillBrief(page, "Why rivers bend");
+  await writeScript(page);
+  await page.route(/\/api\/runs\/[^/]+$/, async (route) => {
+    const response = await route.fetch();
+    const run = await response.json();
+    const stopped = { status: "paused", pausedBy: "run_limit", message: "It reached your limit." };
+    await route.fulfill({ response, json: { ...run, ...stopped, budgetUsd: 2 } });
+  });
+  let sent: unknown;
+  await page.route("**/resume", (route) => {
+    sent = route.request().postDataJSON();
+    const message = "You are making three videos already.";
+    return route.fulfill({ status: 429, json: { error: { code: "too_many_runs", message } } });
+  });
+  await page.reload();
+  await page.getByRole("button", { name: /Stopped at your spending limit/ }).click();
+  await expect(limit(page)).toHaveValue("3");
+  await button(page, "Continue").click();
+  await expect(page.getByText("You are making three videos already.")).toBeVisible();
+  expect(sent).toEqual({ budgetUsd: 3 });
+});
+
+test("a limit that is too low, or too many videos at once, is said before anything is lost", async ({
+  page,
+}) => {
+  await page.route("**/api/runs/estimate", async (route) => {
+    const response = await route.fetch();
+    const json = { ...(await response.json()), leastUsd: 0.42, priceUnknown: true };
+    await route.fulfill({ response, json });
+  });
+  const message = "You are making three videos already. Wait until one is finished, or stop one.";
+  await page.route("**/api/runs", (route) =>
+    route.request().method() === "POST"
+      ? route.fulfill({ status: 429, json: { error: { code: "too_many_runs", message } } })
+      : route.continue(),
+  );
+  await fillBrief(page, "Why rivers bend");
+  await expect(page.getByText("The price of a chosen model is not known")).toBeVisible();
+  await limit(page).fill("0.4");
+  await limit(page).press("Enter");
+  await expect(page.getByText("can cost up to $0.42. Set a limit of at least that.")).toBeVisible();
+  await expect(button(page, "Write the script")).toBeDisabled();
+  await limit(page).fill("0.42");
+  await limit(page).press("Enter");
+  await button(page, "Write the script").click();
+  await expect(page.getByText(message)).toBeVisible();
+  await expect(page.getByLabel("What is the video about?")).toHaveValue("Why rivers bend");
+});
+
+test("a change that was not saved stays, and a video that did not load is not a new brief", async ({
+  page,
+  baseURL,
+}) => {
+  await fillBrief(page, "Why rivers bend");
+  await writeScript(page);
+  const broken = { status: 500, json: { error: { code: "internal", message: "It broke." } } };
+  await page.route("**/plan", (route) => route.fulfill(broken), { times: 1 });
+  await page.getByLabel("Title").fill("Rivers move");
+  await page.getByLabel("Title").press("Tab");
+  await expect(page.getByText("Not saved: It broke.")).toBeVisible();
+  await button(page, "Back to chat").click();
+  await expect(page.getByRole("textbox", { name: "Message" })).toBeFocused();
+  await page.getByRole("button", { name: /Your script is ready/ }).click();
+  await expect(page.getByText("Not saved: It broke.")).toBeVisible();
+  await expect(page.getByLabel("Title")).toHaveValue("Rivers move");
+  // The browser asks before a reload, and staying keeps the change.
+  const asked = page.waitForEvent("dialog");
+  // Not `page.reload()`, which would wait for a page that never comes.
+  await page.evaluate(() => void setTimeout(() => location.reload()));
+  await (await asked).dismiss();
+  await expect(page.getByLabel("Title")).toHaveValue("Rivers move");
+  await button(page, "Try again").click();
+  await expect(page.getByText("Not saved")).toHaveCount(0);
+
+  const [{ id }] = await (await page.request.get(`/api/runs?projectId=${projectId}`)).json();
+  const { plan } = await (await page.request.get(`/api/runs/${id}`)).json();
+  const elsewhere = { ...plan, title: "Written in another window" };
+  const headers = { origin: baseURL! };
+  await page.request.put(`/api/runs/${id}/plan`, { headers, data: elsewhere });
+  await page.getByLabel("Title").fill("Too late");
+  await page.getByLabel("Title").press("Tab");
+  await expect(
+    page.getByText(/This is the newest one, without your last change/).first(),
+  ).toBeVisible();
+  await expect(page.getByLabel("Title")).toHaveValue("Written in another window");
+
+  await page.route(/\/api\/runs\?/, (route) => route.fulfill(broken));
+  await page.reload();
+  await page.getByRole("button", { name: "Make a whole video from a brief" }).click();
+  await expect(page.getByText("Your video could not be loaded")).toBeVisible();
+  await page.unroute(/\/api\/runs\?/);
+  await button(page, "Try again").click();
+  await expect(page.getByLabel("Title")).toHaveValue("Written in another window");
+});

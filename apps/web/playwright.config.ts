@@ -14,7 +14,7 @@ const env = {
 process.env.SCRIPTED_PORT ??= String(await freePort());
 const scripted = `http://localhost:${process.env.SCRIPTED_PORT}`;
 /** These need a language model, so they use a second server whose model follows a script. */
-const needsModel = /(chat|styles)\.spec/;
+const needsModel = /(chat|runs|styles)\.spec/;
 
 /** E2E_BROWSER picks another browser: webkit or firefox. */
 const browserName = (process.env.E2E_BROWSER ||

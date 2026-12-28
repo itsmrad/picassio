@@ -33,7 +33,10 @@ test("a person can read and change the script before anything is drawn", async (
   expect(count("artist")).toBe(0);
   const plan = run.plan as Plan;
   plan.scenes[0]!.narration = "Rivers bend.";
-  expect((await ana("PUT", `/api/runs/${runId}/plan`, plan)).status).toBe(200);
+  expect(run.message).toContain("Read the script");
+  const saved = await ana("PUT", `/api/runs/${runId}/plan`, plan);
+  // What it said was about the script before the change.
+  expect([saved.status, saved.body.message]).toEqual([200, null]);
   const stale = await ana("PUT", `/api/runs/${runId}/plan`, plan);
   expect(stale.body.error.code).toBe("changed_meanwhile");
   const approve = (body: object) => ana("POST", `/api/runs/${runId}/resume`, body);
