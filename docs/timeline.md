@@ -69,7 +69,9 @@ With **Close gaps** on, the clips on the main track stay together: when you dele
 the later clips move left. Turn it off to leave an empty space.
 
 To close an empty space later, right-click it and choose **Close this gap**. Titles, captions, and
-sounds of the later clips move with them. What stands over the space stays if there is room.
+sounds of the later clips move with them. What stands over the space stays if there is room. A video or
+sound that runs across the whole space loses the part over it. Locked tracks do not move. A message
+says when any of this happened.
 
 ## Tracks
 

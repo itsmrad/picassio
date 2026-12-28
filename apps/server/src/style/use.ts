@@ -130,6 +130,8 @@ export class StyleUse {
         const { revision } = await projects.commit({
           ...{ projectId, ownerId, ops, baseRevision: project.revision, commitId: job.id },
           ...{ label: `Style "${style.name}"`, author: "user" },
+          // By this name it can be undone also after later edits.
+          groupId: job.id,
           // Without it, the style's own work would later look like the person's.
           together: (tx) =>
             tx
