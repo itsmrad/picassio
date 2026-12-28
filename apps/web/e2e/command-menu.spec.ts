@@ -9,7 +9,8 @@ const picked = (page: Page) => page.getByRole("option", { selected: true });
 async function find(page: Page, typed: string) {
   await page.keyboard.press("ControlOrMeta+k");
   await expect(field(page)).toBeFocused();
-  await page.keyboard.insertText(typed);
+  // Firefox cannot be sent an empty text.
+  if (typed) await page.keyboard.insertText(typed);
 }
 const ready = (page: Page) => page.getByRole("grid", { name: "Tracks" }).waitFor();
 
