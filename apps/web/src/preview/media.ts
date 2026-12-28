@@ -9,7 +9,7 @@ import {
   VideoSampleSink,
 } from "mediabunny";
 import { openInElement } from "./element-media.ts";
-import { playsAsIs } from "./original.ts";
+import { CACHE_BYTES, playsAsIs, type ReadBytes } from "./original.ts";
 
 /** Reads pictures and sound out of preview files. Times are milliseconds inside the file. */
 
@@ -52,9 +52,6 @@ export interface Stream {
 /** Clip edges are rounded to whole milliseconds, so a frame may be asked for up to 1 ms early. */
 const seconds = (ms: number) => (ms + 1) / 1000;
 
-/** About 45 seconds of preview video. The browser keeps the rest on disk. */
-const CACHE_BYTES = 8 << 20;
-
 /** Told why a part of a file could not be read, and `null` once reading works again. */
 export type OnFault = (error: unknown) => void;
 
@@ -68,14 +65,17 @@ export async function openFile(url: string, onFault: OnFault, asIs = false): Pro
       }),
       formats: ALL_FORMATS,
     });
+    if (asIs && !((await input.canRead()) && (await playsAsIs(input, bytesOf(url))))) {
+      input.dispose();
+      throw new UnplayableError();
+    }
     const [video, audio] = await Promise.all([
       input.getPrimaryVideoTrack(),
       input.getPrimaryAudioTrack(),
     ]);
     const plays = async (track: InputVideoTrack | InputAudioTrack | null) =>
       !track || (await track.canDecode());
-    const same = !asIs || (await playsAsIs(input));
-    if (same && (await plays(video)) && (await plays(audio))) {
+    if ((await plays(video)) && (await plays(audio))) {
       return new DecodedFile(input, video, audio, onFault);
     }
     input.dispose();
@@ -84,6 +84,18 @@ export async function openFile(url: string, onFault: OnFault, asIs = false): Pro
   if (asIs) throw new UnplayableError();
   return openInElement(url, onFault);
 }
+
+const bytesOf =
+  (url: string): ReadBytes =>
+  async (from, length) => {
+    const headers = { range: `bytes=${from}-${from + length - 1}` };
+    const response = await fetch(url, { headers });
+    if (response.status !== 206) {
+      await response.body?.cancel();
+      throw new Error(`Part of a file did not load: ${response.status}`);
+    }
+    return new Uint8Array(await response.arrayBuffer());
+  };
 
 const pictureOf = (sample: VideoSample): Picture => ({
   image: sample.toCanvasImageSource(),

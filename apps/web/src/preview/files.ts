@@ -158,7 +158,7 @@ export class Files {
           try {
             return await openFile(fileUrl(id, file), (error) => void onFault(id, error), asIs);
           } catch (error) {
-            if (asIs) this.needCopy.add(id);
+            if (error instanceof UnplayableError && asIs) this.needCopy.add(id);
             throw error;
           }
         }),

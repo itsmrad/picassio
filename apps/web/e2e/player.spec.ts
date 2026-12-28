@@ -322,6 +322,53 @@ test("a video plays from the original until its copy is made", async ({ project 
   await expect.poll(async () => (await readNumber(page)).number).toBe(FPS + 21);
 });
 
+test("a clip stays in the picture when its copy is made while another loads", async ({
+  project,
+}) => {
+  const { page, assets, open } = project;
+  const { asked, made } = await beforeCopy(project);
+  /** Keeps a file back until the function it returns is called. */
+  const hold = async (url: string) => {
+    let arrive = () => {};
+    const arrived = new Promise<void>((resolve) => {
+      arrive = resolve;
+    });
+    await page.route(url, async (route) => {
+      await arrived;
+      await route.continue();
+    });
+    return arrive;
+  };
+  const copyArrives = await hold(proxyOf(project));
+  const otherArrives = await hold(`**/api/assets/${assets.tall.id}/files/proxy`);
+  const transform = { y: 0.2, scale: 0.2 };
+  const clip = { type: "video", id: "t", assetId: assets.tall.id, startMs: 200, transform };
+  await open([
+    video(project, { inMs: 1000 }),
+    { type: "clip.add", trackId: "trk_overlay", clip: { ...clip, durationMs: 4000 } } as OpInput,
+  ]);
+  await expect.poll(async () => (await readNumber(page)).number).toBe(FPS);
+  expect(asked).not.toContain("proxy");
+  await made();
+  // The page knows of the copy once it asks for the other files made with it.
+  await expect.poll(() => asked).toContain("strip");
+  // Ten frames on, where the other clip shows too.
+  await page.keyboard.press("Shift+ArrowRight");
+  await expect.poll(() => asked).toContain("proxy");
+  // The original has been read by then, and the copy has time to take over.
+  await page.waitForTimeout(700);
+  copyArrives();
+  await page.waitForTimeout(1000);
+  // What is drawn first counts: the next change would draw it again, and hide a missing clip.
+  const watching = record(page, 3000);
+  otherArrives();
+  const { seen } = await watching;
+  expect(seen.map(({ frame, number }) => [frame, number])).toEqual([
+    [0, FPS],
+    [10, FPS + 10],
+  ]);
+});
+
 test("a file that needs a copy says how far that is, and shows once it is made", async ({
   project,
 }) => {

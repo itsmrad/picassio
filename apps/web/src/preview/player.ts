@@ -278,10 +278,10 @@ export class Player {
       this.stale = false;
       const { doc } = this;
       const { frame, ms } = this.frameOn(view.getState().peekMs ?? playback.getState().timeMs);
-      const missing = picturesAt(doc, ms).filter((w) => !this.stillOf(w.clip, w.sourceMs));
-      if (missing.length) {
+      const wanted = picturesAt(doc, ms);
+      if (wanted.some((w) => !this.stillOf(w.clip, w.sourceMs))) {
         const slow = setTimeout(() => status.setState({ waiting: true }), 300);
-        const loads = await Promise.allSettled(missing.map((w) => this.loadStill(w)));
+        const loads = await this.loadStills(wanted);
         clearTimeout(slow);
         if (this.closed || this.round) break;
         status.setState({ waiting: false });
@@ -308,7 +308,8 @@ export class Player {
     const { ms } = this.frameOn(playback.getState().timeMs);
     await loadFonts(fontsUsed(doc));
     const pictures = picturesAt(doc, ms);
-    await Promise.all(pictures.map((w) => this.loadStill(w)));
+    const failed = (await this.loadStills(pictures)).find((l) => l.status === "rejected");
+    if (failed) throw failed.reason;
     if (pictures.some((w) => !this.stillOf(w.clip, w.sourceMs))) {
       throw new Error("A file for this picture is not here yet");
     }
@@ -317,9 +318,27 @@ export class Player {
     return canvas.convertToBlob({ type: "image/png" });
   }
 
-  private async loadStill({ clip, sourceMs }: Wanted) {
-    if (clip.type === "image") return this.files.stills.ready(clip.assetId);
-    await (await this.files.media.ready(clip.assetId))?.load(sourceMs);
+  /**
+   * While one file loads, the copy of another can take over from its original, and has no picture
+   * yet. Then this loads them again.
+   */
+  private async loadStills(wanted: Wanted[]) {
+    const { stills, media } = this.files;
+    const load = async ({ clip, sourceMs }: Wanted) => {
+      if (clip.type === "image") return stills.ready(clip.assetId);
+      const file = await media.ready(clip.assetId);
+      await file?.load(sourceMs);
+      return file;
+    };
+    for (;;) {
+      const loads = await Promise.allSettled(wanted.map(load));
+      const replaced = wanted.some(({ clip }, i) => {
+        const now = (clip.type === "image" ? stills : media).get(clip.assetId);
+        const load = loads[i]!;
+        return load.status === "fulfilled" && load.value && now && load.value !== now;
+      });
+      if (!replaced || this.closed) return loads;
+    }
   }
 
   /** A file is not there yet. It may still be on its way from an upload. */

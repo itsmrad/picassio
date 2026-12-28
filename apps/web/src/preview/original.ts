@@ -3,15 +3,22 @@ import { RATE } from "./samples.ts";
 
 /** Full HD in either direction. Larger pictures play too slowly without a copy. */
 const MOST_PIXELS = 1920 * 1088;
-const FASTEST = 60.5;
+const FASTEST = 60.01;
+/** What the browser keeps of a file in memory. For one of our copies that is about 45 seconds. */
+export const CACHE_BYTES = 8 << 20;
+/** With more than this between whole pictures, stepping reads the same part again and again. */
+const MOST_BETWEEN = CACHE_BYTES / 2;
 /** Looking at every frame of a file in pieces can take long. The copy is then the quicker way. */
 const LOOK_MS = 3000;
+
+/** Bytes of a file from a place on. Fewer than asked for at its end. */
+export type ReadBytes = (from: number, length: number) => Promise<Uint8Array>;
 
 /**
  * Whether a person's own file shows and sounds the same as the copy the server makes of it, moment
  * for moment. When in doubt it does not, because the export goes by what the copy shows.
  */
-export async function playsAsIs(input: Input): Promise<boolean> {
+export async function playsAsIs(input: Input, read: ReadBytes): Promise<boolean> {
   if (!["MP4", "QuickTime File Format"].includes((await input.getFormat()).name)) return false;
   const [videos, sounds] = await Promise.all([input.getVideoTracks(), input.getAudioTracks()]);
   // The server and the browser could choose another one.
@@ -28,7 +35,44 @@ export async function playsAsIs(input: Input): Promise<boolean> {
       return false;
     }
   }
-  return !video || ((await hasPlainPictures(video)) && (await isSteady(video)));
+  if (video && !((await hasPlainPictures(video)) && (await isSteady(video)))) return false;
+  return isInOnePiece(read);
+}
+
+/**
+ * Whether every track plays from one place to another. An editor can leave a list of several pieces
+ * instead, which the server follows and the reader here does not.
+ */
+async function isInOnePiece(read: ReadBytes) {
+  const box = (bytes: Uint8Array, at: number) => {
+    const view = new DataView(bytes.buffer, bytes.byteOffset + at, bytes.length - at);
+    const long = view.getUint32(0) === 1;
+    return {
+      name: String.fromCharCode(...bytes.subarray(at + 4, at + 8)),
+      size: long ? Number(view.getBigUint64(8)) : view.getUint32(0),
+      head: long ? 16 : 8,
+    };
+  };
+  const pieces = (bytes: Uint8Array): number => {
+    let most = 0;
+    for (let at = 0; at + 16 <= bytes.length; ) {
+      const { name, size, head } = box(bytes, at);
+      if (size < head) break;
+      const inside = bytes.subarray(at + head, at + size);
+      if (name === "trak" || name === "edts") most = Math.max(most, pieces(inside));
+      if (name === "elst") return new DataView(inside.buffer, inside.byteOffset).getUint32(4);
+      at += size;
+    }
+    return most;
+  };
+  for (let at = 0; ; ) {
+    const start = await read(at, 16);
+    if (start.length < 16) return false;
+    const { name, size, head } = box(start, 0);
+    if (size < head) return false;
+    if (name === "moov") return pieces(await read(at + head, size - head)) <= 1;
+    at += size;
+  }
 }
 
 async function hasPlainPictures(video: InputVideoTrack) {
@@ -97,16 +141,21 @@ function isInterlaced(description: AllowSharedBufferSource): boolean {
   return !bit();
 }
 
-/** Phones and screen recorders vary their frame rate. The copy and the export do not. */
+/**
+ * Phones and screen recorders vary their frame rate. The copy and the export do not. And to show one
+ * picture, everything since the last whole one is read, so that has to stay in memory.
+ */
 async function isSteady(video: InputVideoTrack) {
   const until = performance.now() + LOOK_MS;
   const times: number[] = [];
+  let stretch = 0;
   const packets = new EncodedPacketSink(video).packets(undefined, undefined, {
     metadataOnly: true,
   });
-  for await (const { timestamp } of packets) {
+  for await (const { timestamp, type, byteLength } of packets) {
     times.push(timestamp);
-    if (performance.now() > until) return false;
+    stretch = type === "key" ? byteLength : stretch + byteLength;
+    if (stretch > MOST_BETWEEN || performance.now() > until) return false;
   }
   times.sort((a, b) => a - b);
   const [first = 0] = times;
