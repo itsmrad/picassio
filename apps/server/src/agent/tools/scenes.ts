@@ -272,8 +272,8 @@ export const sceneVoices = defineTool({
     };
     await limited(requests, check);
     const usd = requests.reduce((all, one) => all + one.price.usd, 0);
-    // A free voice is free, although reading its words can cost a part of a cent.
-    const price = forPrice(usd && usd + check);
+    // Free voices cost nothing, but a paid model that reads their words does.
+    const price = forPrice(usd + check);
     const spend = { ownerId, projectId, purpose: "voice", ...session.mediaSpend };
     await generate.checkScript(spend, requests[0]!.request, whole.prompt);
     try {
