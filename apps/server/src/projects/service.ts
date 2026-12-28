@@ -199,22 +199,24 @@ export class Projects {
   /** Completes a saved document with the revisions it lacks. */
   private async newest(
     db: Db | Tx,
-    { id, revision, docBehind }: Pick<Project, "id" | "revision" | "docBehind">,
+    { id, revision, docRevision }: Pick<Project, "id" | "revision" | "docRevision">,
     doc: ProjectDoc,
   ) {
-    if (!docBehind) return doc;
+    if (docRevision === null) return doc;
     const missing = await db
       .select({ effects: revisions.effects })
       .from(revisions)
       .where(
         and(
           eq(revisions.projectId, id),
-          gt(revisions.revision, revision - docBehind),
+          gt(revisions.revision, docRevision),
           lte(revisions.revision, revision),
         ),
       )
       .orderBy(asc(revisions.revision));
-    if (missing.length !== docBehind) throw new Error(`Project ${id} lacks some of its revisions.`);
+    if (missing.length !== revision - docRevision) {
+      throw new Error(`Project ${id} lacks some of its revisions.`);
+    }
     const effects = missing.flatMap((r) => r.effects);
     return ProjectDoc.parse(applyEffects(doc, effects));
   }
@@ -288,7 +290,7 @@ export class Projects {
       .update(projects)
       .set({
         doc,
-        docBehind: 0,
+        docRevision: null,
         revision,
         durationMs: projectDurationMs(doc),
         coverAssetId: coverOf(doc),

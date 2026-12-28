@@ -5,6 +5,7 @@ import {
   applyEffects,
   applyOps,
   type ClipOf,
+  diffDocs,
   emptyProject,
   findClip,
   Op,
@@ -374,12 +375,12 @@ test("a project that lacks its newest edits reads and edits like one that is sav
     (await db.select().from(projects).where(eq(projects.id, id)))[0]!;
   /** What was in the database after each revision. */
   const saved = [(await rowOf(behind)).doc];
-  /** Saves it the way a later version will: an older document, and how many revisions it lacks. */
+  /** Saves it the way a later version will: an older document, and which revision that is. */
   const leaveBehind = async () => {
-    const docBehind = Math.min(saved.length - 1, 4);
-    const doc = saved[saved.length - 1 - docBehind]!;
+    const docRevision = Math.max(saved.length - 5, 0);
+    const doc = saved[docRevision]!;
     const updatedAt = new Date(Date.now() + saved.length);
-    await db.update(projects).set({ doc, docBehind, updatedAt }).where(eq(projects.id, behind));
+    await db.update(projects).set({ doc, docRevision, updatedAt }).where(eq(projects.id, behind));
   };
   const add = (id: string, clip: string, at: number, groupId?: string) =>
     service.commit({
@@ -432,10 +433,10 @@ test("a project that lacks its newest edits reads and edits like one that is sav
   for (const step of steps) {
     await leaveBehind();
     expect(await step(behind)).toEqual(await step(whole));
-    const { revision, doc, docBehind } = await rowOf(behind);
+    const { revision, doc, docRevision } = await rowOf(behind);
     if (revision === saved.length) {
       // Whoever saves it now saves it whole, so that nothing is applied twice.
-      expect(docBehind).toBe(0);
+      expect(docRevision).toBeNull();
       expect(doc).toEqual((await rowOf(whole)).doc);
       saved.push(doc);
     }
@@ -448,14 +449,52 @@ test("a project that lacks its newest edits reads and edits like one that is sav
   expect(taken.body).toEqual(expected.body);
 });
 
+test("an older server that saves over a project lacking its newest edits loses none", async () => {
+  const id = await newProject();
+  const { db } = server.services.database;
+  const mine = eq(projects.id, id);
+  await commit(id, [text("clp_0", 0)]);
+  const [old] = await db.select().from(projects).where(mine);
+  for (const n of [1, 2, 3]) await commit(id, [text(`clp_${n}`, n * 2000)]);
+  await commit(id, [{ type: "clip.update", clipId: "clp_0", patch: { text: "Newer" } }]);
+  let { doc } = old!;
+  // It knows nothing of `doc_revision`: it takes `doc` for the newest, and leaves the column alone.
+  for (const revision of [6, 7]) {
+    const ops = [Op.parse(text(`clp_${revision}`, revision * 2000))];
+    const next = applyOps(doc, ops);
+    const effects = diffDocs(doc, next);
+    doc = next;
+    await db.insert(revisions).values({
+      projectId: id,
+      revision,
+      ops,
+      effects,
+      kind: "edit",
+      author: "user",
+      label: "Old",
+    });
+    const updatedAt = new Date(Date.now() + revision);
+    await db.update(projects).set({ doc, docRevision: 1, revision, updatedAt }).where(mine);
+  }
+  const all = [0, 1, 2, 3, 6, 7].map((n) => `clp_${n}`);
+  const opened = await open(id);
+  expect(clipIds(opened)).toEqual(all);
+  expect(findClip(opened.doc, "clp_0")!.clip).toMatchObject({ text: "Newer" });
+  expect((await commit(id, [text("clp_8", 16_000)])).status).toBe(200);
+  const [row] = await db.select().from(projects).where(mine);
+  expect(row!.docRevision).toBeNull();
+  expect(clipIds(row!)).toEqual([...all, "clp_8"]);
+});
+
 test("a project whose newest edits are gone is refused, not opened without them", async () => {
   const id = await newProject();
   await commit(id, [text("clp_a", 0)]);
   const { db } = server.services.database;
   await db
     .update(projects)
-    .set({ docBehind: 2, updatedAt: new Date(Date.now() + 1000) })
+    .set({ docRevision: 0, updatedAt: new Date(Date.now() + 1000) })
     .where(eq(projects.id, id));
+  await db.delete(revisions).where(eq(revisions.projectId, id));
   expect((await ana("GET", `/api/projects/${id}`)).status).toBe(500);
   expect((await commit(id, [text("clp_b", 2000)])).status).toBe(500);
 });

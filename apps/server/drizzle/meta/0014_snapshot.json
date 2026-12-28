@@ -1,5 +1,5 @@
 {
-  "id": "6c006d93-34ec-4d1b-814b-b0ec673480eb",
+  "id": "08bd0fa1-6f13-41a3-a978-87dc07cbf172",
   "prevId": "9c37d693-6822-46ff-8d62-154628e4907e",
   "version": "7",
   "dialect": "postgresql",
@@ -1159,12 +1159,11 @@
           "notNull": true,
           "default": 0
         },
-        "doc_behind": {
-          "name": "doc_behind",
+        "doc_revision": {
+          "name": "doc_revision",
           "type": "integer",
           "primaryKey": false,
-          "notNull": true,
-          "default": 0
+          "notNull": false
         },
         "duration_ms": {
           "name": "duration_ms",
