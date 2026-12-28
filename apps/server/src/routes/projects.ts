@@ -2,6 +2,7 @@ import { Canvas, MAX_OPS, Op, TOO_MANY_OPS } from "@picassio/core";
 import { Hono } from "hono";
 import { z } from "zod";
 import { requireScope } from "../access/scope.ts";
+import { notFound } from "../errors.ts";
 import { checkEdit } from "../projects/check-edit.ts";
 import type { Services } from "../services.ts";
 import { shownCommit, shownJob, shownProject } from "../shown.ts";
@@ -14,7 +15,7 @@ const clientId = z.string().max(64).optional();
 /** Stays the same when a request is sent again, so that it is done once. */
 const commitId = z.string().min(1).max(64).optional();
 
-export const projectRoutes = ({ assets, projects, jobs }: Services) =>
+export const projectRoutes = ({ assets, projects, jobs, scenes }: Services) =>
   new Hono<AppEnv>()
     .get("/", requireScope("read", "filtered"), async (c) => {
       const only = c.get("grant")?.projectId;
@@ -189,10 +190,26 @@ export const projectRoutes = ({ assets, projects, jobs }: Services) =>
     .get(
       "/:id/jobs",
       requireScope("read", { param: "id" }),
-      valid("query", z.object({ type: z.string().optional(), before })),
+      valid(
+        "query",
+        z.object({
+          type: z.string().optional(),
+          unfinished: z.enum(["true", "false"]).optional(),
+          before,
+        }),
+      ),
       async (c) => {
-        const { type, before } = c.req.valid("query");
-        const rows = await jobs.list(c.get("userId"), c.req.param("id"), type, before);
+        const { type, unfinished, before } = c.req.valid("query");
+        const only = unfinished === "true";
+        const rows = await jobs.list(c.get("userId"), c.req.param("id"), type, before, only);
         return c.json(rows.map(shownJob));
       },
-    );
+    )
+    .get("/:id/stills/:scene/:shot", requireScope("read", { param: "id" }), async (c) => {
+      const { id, scene, shot } = c.req.param();
+      const picture = await scenes.still(c.get("userId"), id, scene, shot);
+      if (!picture) throw notFound("Picture");
+      // The address of a newer picture has another end. See `Scenes.keepStill`.
+      const headers = { "content-type": "image/jpeg", "cache-control": "private, max-age=3600" };
+      return c.body(new Uint8Array(Buffer.from(picture, "base64")), 200, headers);
+    });

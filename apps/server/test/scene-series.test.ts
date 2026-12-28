@@ -60,6 +60,33 @@ const open = async (person: Person, projectId: string) => {
   };
 };
 
+test("the picture of a shot is for the people of the project, and goes with its shot", async () => {
+  const { projectId, episodeId } = await newEpisode();
+  await letIn(projectId, vic, "viewer");
+  const store = server.services.scenes;
+  await store.save(ana.userId, episodeId, "film", FIRST);
+  const shot = FIRST.shots[0]!.id;
+  const keep = (person: Person, text: string) =>
+    store.keepStill(
+      ...([person.userId, episodeId, "film", shot] as const),
+      Buffer.from(text).toString("base64"),
+    );
+  expect(await keep(vic, "of a viewer")).toBe(undefined);
+  await keep(ana, "first");
+  const still = await keep(ana, "newer");
+  expect([...(await store.stills(episodeId, "film"))]).toEqual([[shot, still]]);
+
+  const url = `/api/projects/${episodeId}/stills/${still}`;
+  for (const person of [ana, vic]) expect((await person("GET", url)).status).toBe(200);
+  expect((await eve("GET", url)).status).toBe(404);
+  expect(await store.still(ana.userId, episodeId, "film", shot)).toBe(
+    Buffer.from("newer").toString("base64"),
+  );
+  const others = { ...FIRST, shots: FIRST.shots.slice(1) };
+  await store.save(ana.userId, episodeId, "film", others);
+  expect((await ana("GET", url)).status).toBe(404);
+});
+
 test("a scene in an episode is for the people of the project that its series is in", async () => {
   const { projectId, seriesId, episodeId } = await newEpisode();
   await letIn(projectId, ed, "editor");

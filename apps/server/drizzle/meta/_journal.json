@@ -169,6 +169,13 @@
       "when": 1798466335182,
       "tag": "0023_scenes",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1798467641764,
+      "tag": "0024_show_the_making",
+      "breakpoints": true
     }
   ]
 }

@@ -35,6 +35,8 @@ export async function storySheets(
   film: { title: string; label?: string },
   heard: Heard[][],
   chosen: number[],
+  /** Called for each shot with its middle frame as a JPEG in base64, without words on it. */
+  onShot: (shot: number, jpeg: string) => Promise<void> = async () => {},
 ): Promise<Looked> {
   const { shots, shape } = plan;
   const finish = finisher(plan, film);
@@ -70,15 +72,18 @@ export async function storySheets(
       const shown = lines.length > 2 ? [lines[0]!, `${lines[1]} ...`] : lines;
       for (const [k, line] of shown.entries()) pen.fillText(line, x + indent, y + 6 + k * LINE);
       const dark: string[] = [];
+      let middle = "";
       for (const [k, frame] of momentsOf(shot).entries()) {
         const one = await camera.sheet([{ shot: i, frame }], 1);
         for (const note of one.notes) notes.add(note);
         dark.push(...one.dark.map(({ why }) => why));
+        if (k === 1) middle = one.picture;
         const picture = await finish(Buffer.from(one.picture, "base64"), shot.from + frame, size);
         const { width, height } = size;
         const at = [x + k * (width + GAP), y + HEAD] as const;
         pen.drawImage(picture, 0, 0, width, height, ...at, width, height);
       }
+      await onShot(i, middle);
       // A lamp may go out in a shot, but most of it has to be seen.
       if (dark.length > 1) looked.dark.set(shot.id, dark[0]!);
     }

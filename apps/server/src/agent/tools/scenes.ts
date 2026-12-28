@@ -10,6 +10,7 @@ import { z } from "zod";
 import type { Asset } from "../../assets/service.ts";
 import { AppError } from "../../errors.ts";
 import { GenerateRequest } from "../../generate/request.ts";
+import { Pace } from "../../jobs/pace.ts";
 import { openCamera, requireCamera } from "../../scenes/browser.ts";
 import { type Change, type Checked, changed, check } from "../../scenes/change.ts";
 import { FILM_JOB, isFilmed, sceneOf, startFilming } from "../../scenes/film.ts";
@@ -38,7 +39,7 @@ import { type EditSession, MEDIA_LIMIT_USD, mediaRun } from "../session.ts";
 import { sec } from "../time.ts";
 import { contained, cutTo, quoted } from "../view.ts";
 import { findVoice } from "./making.ts";
-import { defineTool, refuseInReview } from "./tool.ts";
+import { defineTool, refuseInReview, type Tell } from "./tool.ts";
 import { ASK_EVERY_MS, dollars, patienceMs } from "./waiting.ts";
 
 const NEVER = new AbortController().signal;
@@ -73,6 +74,7 @@ const MAX_TOLD = 700;
 export const sceneKit = defineTool({
   name: "scene_kit",
   title: "Looking at what scenes are made of",
+  after: "Writing the story",
   description:
     "How to write a scene: the people, animals, places, props, actions, cameras, and music there are, the ways to tell a story, and who and what this project knows already. Read it once before scene, then again with the way you chose. With a scene it answers with that scene as it is now instead.",
   input: z.object({
@@ -120,7 +122,8 @@ export const sceneKit = defineTool({
 
 export const scene = defineTool({
   name: "scene",
-  title: "Writing the scene",
+  title: "Writing the story",
+  after: "Working on the story",
   description:
     "Write a film with blocky 3D toy figures, or change it. Free, and no video service is needed. Read scene_kit first. Send only what is new or different: cast, places, and shots are kept by name, and a shot by its id. It answers with everything that is wrong. Send a new story in parts, or it gets too long: first cast, places, and score, then five or six shots in each call.",
   input: z.object({
@@ -258,6 +261,7 @@ const looking = new Set<string>();
 export const sceneLook = defineTool({
   name: "scene_look",
   title: "Looking at the scene",
+  after: "Judging the pictures",
   description:
     "See each shot of a scene before it is filmed: three frames, before, at, and after what happens, under the words that are spoken in it. Always look after writing or changing it. Would somebody without sound know the sentence from the picture? Is each face whole, does the thing that is told really happen, is anything cut off, empty, or strange? Then answer for each shot in saw of your next scene or film_scene. It shows all new and changed shots in one call.",
   input: z.object({
@@ -270,7 +274,7 @@ export const sceneLook = defineTool({
     saw,
   }),
   does: "read",
-  async run(session, input, signal = NEVER) {
+  async run(session, input, signal = NEVER, tell = () => {}) {
     const { config, scenes } = session.services;
     const { ownerId, projectId } = session.options;
     const found = await sceneCalled(session, input.scene);
@@ -297,7 +301,15 @@ export const sceneLook = defineTool({
       throw new AppError(429, "busy", "The server is drawing for others. Try again in 20 seconds.");
     }
     looking.add(ownerId);
+    const pace = new Pace();
+    const stills: string[] = [];
+    const sayHow = (done: number) =>
+      tell(
+        `Looking at ${chosen.length > 1 ? `shot ${Math.min(done + 1, chosen.length)} of ${chosen.length}` : "one shot"}`,
+        { leftMs: pace.left(done / chosen.length), ...(stills.length && { result: { stills } }) },
+      );
     try {
+      sayHow(0);
       const camera = await openCamera(config, signal);
       const drawn = await storySheets(
         camera,
@@ -305,6 +317,12 @@ export const sceneLook = defineTool({
         film,
         toSee.map((shot) => shot.heard),
         chosen,
+        async (i, jpeg) => {
+          const shot = plan.shots[i]!.id;
+          const still = await scenes.keepStill(ownerId, projectId, name, shot, jpeg);
+          if (still) stills.push(still);
+          sayHow(chosen.indexOf(i) + 1);
+        },
       ).finally(camera.close);
       const now = chosen.map((i) => toSee[i]!);
       const seen: SeenShots = Object.fromEntries(
@@ -347,7 +365,7 @@ export const filmScene = defineTool({
     captions_only: z.boolean().default(false).describe("Only if the user wants no voices"),
   }),
   does: "edit",
-  async run(session, input, signal = NEVER) {
+  async run(session, input, signal = NEVER, tell = () => {}) {
     refuseInReview(session);
     const { services } = session;
     const { scenes } = services;
@@ -360,7 +378,7 @@ export const filmScene = defineTool({
       const text = `${mute} lines have no voice yet, and a voice service is connected. Make them with scene_voices.`;
       throw new AppError(409, "no_voice", text);
     }
-    if (!(await voicesReady(session, found, signal))) {
+    if (!(await voicesReady(session, found, signal, tell))) {
       return { text: "The voices are still being made. Call film_scene again." };
     }
     const heard = await voicesOf(session, film);
@@ -377,6 +395,7 @@ export const filmScene = defineTool({
     const state = standing(seen, toSee);
     refuseUnlessSeen(seen, toSee, state, answers?.problems ?? []);
     const [before] = found.assetId ? await services.assets.getMany([found.assetId], ownerId) : [];
+    tell("Making the music and the sounds");
     const place = { ownerId, projectId, library: session.library };
     const sounds = await soundsOf(session, film);
     const music = film.music
@@ -557,7 +576,12 @@ async function listen(
 }
 
 /** Waits until the voices are made. One that failed is left out, and its line is made again. */
-async function voicesReady(session: EditSession, { name, film }: Scene, signal: AbortSignal) {
+async function voicesReady(
+  session: EditSession,
+  { name, film }: Scene,
+  signal: AbortSignal,
+  tell: Tell,
+) {
   const ids = voiceIds(film);
   const until = Date.now() + patienceMs(session.options) / 2;
   for (;;) {
@@ -572,7 +596,9 @@ async function voicesReady(session: EditSession, { name, film }: Scene, signal: 
       const text = `The voices of ${failed.length} lines could not be made or were deleted. Call scene_voices to make them again, or film_scene to go on with captions only.`;
       throw new AppError(422, "no_voice", text);
     }
-    if (files.every((a) => a.status === "ready")) break;
+    const ready = files.filter((a) => a.status === "ready").length;
+    if (ready === files.length) break;
+    tell(`Making the voices, ${ready} of ${files.length} are there`);
     if (Date.now() > until) return false;
     await sleep(ASK_EVERY_MS, undefined, { signal });
   }

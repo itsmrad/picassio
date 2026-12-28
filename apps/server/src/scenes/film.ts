@@ -42,6 +42,8 @@ export interface FilmedScene {
   voices: Voices;
   /** For each shot, what it was drawn from. The same again needs no drawing. */
   shots: { hash: string; frames: number }[];
+  /** Where a picture of each shot is, to look at until the film is there. */
+  stills?: { atMs: number; still: string }[];
   /** The video from before a change. Shots that are the same are taken from it. */
   before?: string;
   /** Only the small one is there yet. */
@@ -77,7 +79,7 @@ export async function startFilming(
   place: { ownerId: string; projectId: string },
   scene: { name: string; film: FilmInput; voices: Voices; before?: Asset },
 ): Promise<Asset> {
-  const { assets, config, database, jobs } = services;
+  const { assets, config, database, jobs, scenes } = services;
   const { ownerId, projectId } = place;
   const { plan } = planFilm(Film.parse(scene.film), scene.voices);
   const going = await jobs.unfinished({ type: FILM_JOB, ownerId, payload: {} });
@@ -96,9 +98,14 @@ export async function startFilming(
     throw new AppError(429, "enough_today", text);
   }
   const before = scene.before && sceneOf(scene.before);
+  const stills = await scenes.stills(projectId, scene.name);
   const about: FilmedScene = {
     ...{ name: scene.name, film: scene.film, voices: scene.voices },
     shots: plan.shots.map((shot) => ({ hash: hashOfShot(shot, plan.shape), frames: shot.frames })),
+    stills: plan.shots.flatMap(({ id, from }) => {
+      const still = stills.get(id);
+      return still ? [{ atMs: Math.round((from * 1000) / FPS), still }] : [];
+    }),
     // A draft is small, so nothing can be taken from it.
     ...(before &&
       !before.draft &&
@@ -171,23 +178,22 @@ export async function filmScene(
         undefined,
         2,
       );
+      progress(DRAFT_PART, "Checking the draft");
       early = await watch(services, path, plan, signal);
       const now = { ...about, draft: true, broken: early.map(({ what }) => what) };
       await assets.update(assetId, { generation: { scene: now } });
       await store(path, false);
     }
     const size = sizeAt(plan.shape, height * DRAWN);
-    const inFull = (name: string, from?: Kept) =>
+    const inFull = (name: string, said: string, from?: Kept) =>
       draw(
         ...([services, plan, size, { ...size, width, height }, join(work, name), signal] as const),
-        (part) =>
-          progress(
-            DRAFT_PART + part * (0.97 - DRAFT_PART),
-            from ? "Filming what changed" : "Filming in full size. You can watch the draft",
-          ),
+        (part) => progress(DRAFT_PART + part * (0.97 - DRAFT_PART), said),
         from,
       );
-    let path = await inFull("full", kept);
+    let path = kept
+      ? await inFull("full", "Filming what changed", kept)
+      : await inFull("full", "Filming in full size. You can watch the draft");
     let broken = await watch(services, path, plan, signal);
     const again = broken.filter(({ shot }) => !early.some((one) => one.shot === shot));
     if (again.length) {
@@ -195,9 +201,14 @@ export async function filmScene(
       const bad = new Set(again.map(({ shot }) => shot));
       const good = plan.shots.filter(({ id }) => !bad.has(id) && !bad.has(undefined));
       const at = new Map(good.map((shot) => [hashOfShot(shot, plan.shape), shot.from]));
-      path = await inFull("again", at.size ? { path, at } : undefined);
+      path = await inFull(
+        "again",
+        "Filming some shots once more",
+        at.size ? { path, at } : undefined,
+      );
       broken = await watch(services, path, plan, signal);
     }
+    progress(0.97, "Saving the film");
     await store(path, !kept || !!asset.files.original);
     const done = { ...about, draft: undefined, broken: broken.map(({ what }) => what) };
     await assets.update(assetId, { generation: { scene: done } });
@@ -300,7 +311,11 @@ export async function draw(
     return Array.from({ length: count }, (_, n) => ({ i, from: cut(n), to: cut(n + 1) }));
   });
   const files = pieces.map((_, n) => `${path}-${n}.mp4`);
-  const total = pieces.reduce((sum, { from, to }) => sum + to - from, 0);
+  // What is copied takes no time, so it says nothing about how fast it goes.
+  const total = pieces.reduce(
+    (sum, { from, to, old }) => sum + (old === undefined ? to - from : 0),
+    0,
+  );
   let done = 0;
   const say = (frames: number) => {
     done += frames;
@@ -369,7 +384,6 @@ export async function draw(
         [...cut, "-an", "-c", "copy", "-video_track_timescale", "12288", files[n]!],
         { signal },
       );
-      say(to);
     }
   };
   const browsers = Math.min(config.SCENES_BROWSERS, toDraw.length);
