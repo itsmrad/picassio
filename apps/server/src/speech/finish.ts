@@ -15,9 +15,9 @@ const TREATMENT = [
   // No voice is that low: it is rumble, and it takes room from the rest.
   "highpass=f=80",
   // Brings loud and soft words nearer to each other: speech this loud comes out 2 to 4 dB lower.
-  "acompressor=threshold=-24dB:ratio=3:knee=6:attack=15:release=100",
-  // Takes the edge off a sharp "s", only while it sounds.
-  "adynamicequalizer=dfrequency=6500:dqfactor=0.8:tfrequency=6500:tqfactor=0.7:tftype=bell:mode=cutabove:threshold=1.2:ratio=2.5:range=6:attack=2:release=40",
+  "acompressor=threshold=-17dB:ratio=3:knee=6:attack=15:release=100",
+  // Takes up to 6 dB off a sharp "s", only while it sounds. Few of our voices have one.
+  "adynamicequalizer=dfrequency=6500:dqfactor=0.8:tfrequency=6500:tqfactor=0.7:tftype=bell:mode=cutabove:threshold=0.02:ratio=0.3:range=3:attack=2:release=40",
 ].join(",");
 /** Works at four times the rate, because peaks can lie between two samples. */
 const LIMIT =

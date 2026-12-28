@@ -428,7 +428,8 @@ describe("on a server", () => {
     const list = await use("scene_voices", { voices: {} });
     expect(list).toMatch(/^Voices:\nNell: .*, speaks en$/m);
     const made = await use("scene_voices", { voices: { narrator: "Stanley", ivy: "nell" } });
-    expect(made).toContain("Making 2 voices for free.");
+    expect(made).toContain("Making 2 voices for less than $0.01.");
+    // That is the check for real people. The voices are free.
     expect(read).toHaveLength(1);
     expect(read[0]).toContain("narrator: The fox digs up a golden bone.");
     expect(read[0]).toContain("ivy: That bone is mine!");
