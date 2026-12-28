@@ -46,6 +46,8 @@ export const MakeLike = z.strictObject({
   first: z.enum(["pictures", "shot", "all"]).default("pictures"),
   /** Makes the shots that move in the reference with a service for clips, which costs money. */
   clips: z.boolean().default(false),
+  /** Goes on without stopping for the person to read the script. */
+  justMakeIt: z.boolean().default(false),
   budgetUsd: z.number().min(0.01).max(1000).optional(),
 });
 export type MakeLike = z.infer<typeof MakeLike>;

@@ -1080,7 +1080,7 @@ export const NOTES: Record<string, Note> = {
     title: "Make a video like this one",
     once: true,
     about:
-      "The example needs a recipe. first says what is made before you look and continue the run: every picture, one whole shot, or everything. This costs money, never more than budgetUsd.",
+      "The example needs a recipe. It stops for you to read the script unless justMakeIt is true. first says what is made before you look and continue the run: every picture, one whole shot, or everything. This costs money, never more than budgetUsd.",
     answer: z.strictObject({ projectId: z.string(), runId: z.string() }),
   },
   "POST /styles/:id/examples/:exampleId/make/estimate": {

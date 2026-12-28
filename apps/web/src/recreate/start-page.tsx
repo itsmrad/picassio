@@ -1,20 +1,22 @@
-import { Upload } from "lucide-react";
+import { CircleAlert, Upload } from "lucide-react";
 import { useRef, useState } from "react";
 import { Link, useLocation } from "wouter";
 import { dollars } from "../chat/words.ts";
 import { ago, length } from "../lib/format.ts";
 import { DropToStart } from "../pages/drop-to-start.tsx";
 import { Page } from "../pages/page.tsx";
+import { KeyMessage } from "../settings/key-link.tsx";
 import { uploadReference } from "../styles-ui/server.ts";
 import { Button } from "../ui/button.tsx";
 import { Input } from "../ui/input.tsx";
 import { Progress } from "../ui/progress.tsx";
-import { begin, useLimits, useReadingPrice, useStarted } from "./server.ts";
+import { begin, useLimits, useMakesPictures, useReadingPrice, useStarted } from "./server.ts";
 
 export function RecreateStartPage() {
   const [, go] = useLocation();
   const earlier = useStarted();
   const limits = useLimits();
+  const makesPictures = useMakesPictures();
   const [file, setFile] = useState<{ file: File; durationMs?: number } | null>(null);
   const linkPrice = useReadingPrice();
   const filePrice = useReadingPrice(file ?? {});
@@ -73,6 +75,17 @@ export function RecreateStartPage() {
         your own with the same feel.
       </p>
       <div className="flex max-w-140 flex-col gap-3">
+        {makesPictures === false && (
+          <p className="flex gap-2 rounded-dialog bg-bg-2 p-3 outline outline-line">
+            <CircleAlert size={16} className="mt-0.5 flex-none text-danger" aria-hidden />
+            <span>
+              <KeyMessage>
+                No service that makes pictures is connected. You can look at a video, but not make
+                yours. Add a key in Settings first.
+              </KeyMessage>
+            </span>
+          </p>
+        )}
         <form
           className="flex gap-2 max-sm:flex-col"
           onSubmit={(event) => {

@@ -23,6 +23,7 @@ import {
   madeBy,
   type Request,
   type Run,
+  redoPicture,
   redoScene,
   resume,
   runKey,
@@ -116,7 +117,13 @@ export function RunView({ run, onNew }: { run: Run; onNew(): void }) {
                 busy={busy}
                 onRetry={again}
                 onRedo={(note, limitUsd) =>
-                  act(() => redoScene(run.id, { id: scene.id, ...(note && { note }) }, limitUsd))
+                  act(() =>
+                    (looks ? redoPicture : redoScene)(
+                      run.id,
+                      { id: scene.id, ...(note && { note }) },
+                      limitUsd,
+                    ),
+                  )
                 }
               />
             ))}
@@ -281,25 +288,31 @@ function SceneRow({ run, scene, number, busy, onRetry, onRedo }: RowProps) {
         </Button>
       )}
       {state === "done" && run.status === "succeeded" && (
-        <Redo run={run} number={number} busy={busy} onRedo={onRedo} />
+        <Redo what="scene" run={run} number={number} busy={busy} onRedo={onRedo} />
+      )}
+      {frame && run.pausedBy === "first_part" && (
+        <Redo what="picture" run={run} number={number} busy={busy} onRedo={onRedo} />
       )}
     </li>
   );
 }
 
-function Redo({ run, number, busy, onRedo }: Omit<RowProps, "scene" | "onRetry">) {
+interface RedoProps extends Omit<RowProps, "scene" | "onRetry"> {
+  what: "scene" | "picture";
+}
+function Redo({ what, run, number, busy, onRedo }: RedoProps) {
   const [open, setOpen] = useState(false);
   const [note, setNote] = useState("");
   const [limit, setLimit] = useState<number | null>(null);
   const limitUsd = limit ?? roomyLimit(run);
   return (
     <Popover
-      label={`Make scene ${number} again`}
+      label={`Make ${what} ${number} again`}
       align="end"
       open={open}
       onOpenChange={setOpen}
       trigger={
-        <IconButton size="sm" label={`Make scene ${number} again`} disabled={busy}>
+        <IconButton size="sm" label={`Make ${what} ${number} again`} disabled={busy}>
           <RotateCcw aria-hidden />
         </IconButton>
       }
@@ -324,7 +337,9 @@ function Redo({ run, number, busy, onRedo }: Omit<RowProps, "scene" | "onRetry">
             onRedo(note.trim(), limitUsd);
           }}
         >
-          Make this scene again
+          {what === "scene"
+            ? "Make this scene again"
+            : `Make this picture again, up to ${dollars(Math.max(0, limitUsd - run.spentUsd))}`}
         </Button>
       </div>
     </Popover>

@@ -390,9 +390,17 @@ test("a video that was read is made anew, once its first part was seen", async (
   expect([one!.status, two!.status]).toEqual([201, 201]);
   expect(two!.body).toEqual(one!.body);
   expect(await projects()).toBe(before + 2);
+  // The person reads the script before anything is made, unless they do not want to.
+  const read = await reach(body.runId, "review");
+  expect(read.message).toContain("You see one finished shot first");
+  expect(orders).toHaveLength(0);
+  const { version } = read.plan as Plan;
+  expect((await ana("POST", `/api/runs/${body.runId}/resume`, { version })).status).toBe(200);
   const run = await reach(body.runId, "paused");
   expect(run.pausedBy).toBe("first_part");
   expect(run.message).toContain("the rest usually costs");
+  const sure = await ana("POST", at, { ...asked, justMakeIt: true });
+  expect((await reach(sure.body.runId, "paused")).pausedBy).toBe("first_part");
   await goOn(body.runId);
   await reach(body.runId, "succeeded");
   expect(clipsOf(await project(body.projectId), "main")[0]!.id).toBe(`${body.runId}_s01_picture`);

@@ -42,6 +42,17 @@ export const useReadingPrice = (known: { durationMs?: number } = {}) =>
     },
   });
 
+/** Whether anything here can make pictures for this person. Undefined until that is known. */
+export function useMakesPictures() {
+  const { data } = useQuery({
+    queryKey: ["picture-models"],
+    queryFn: () => read(api.generate.models.$get({ query: { kind: "image" } })),
+    // The person may be back from adding a key in another tab.
+    refetchOnWindowFocus: "always",
+  });
+  return data?.some((model) => model.available && !model.references?.image?.min);
+}
+
 /** The videos that were begun before, newest first. */
 export function useStarted() {
   const { data } = useStyles();
@@ -139,14 +150,26 @@ export function usePrice(styleId: string, exampleId: string, wanted: Wanted, rea
   return { ...price, current: !saving && !price.isFetching && !price.error };
 }
 
+interface Start {
+  first: First;
+  /** Without a stop to read the script. */
+  justMakeIt: boolean;
+  budgetUsd: number;
+}
+/** What is asked for when the person presses the button. */
+export type Asked = Wanted & Start;
+
 export const make = (
   styleId: string,
   exampleId: string,
-  { key, first, budgetUsd, ...wanted }: Wanted & { first: First; budgetUsd: number; key: string },
+  { key, first, justMakeIt, budgetUsd, ...wanted }: Asked & { key: string },
 ) =>
   read(
     example.make.$post(
-      { param: { id: styleId, exampleId }, json: { ...asked(wanted), first, budgetUsd } },
+      {
+        param: { id: styleId, exampleId },
+        json: { ...asked(wanted), first, justMakeIt, budgetUsd },
+      },
       // Pressing twice, or again after a lost answer, starts one video.
       { headers: { "idempotency-key": key } },
     ),

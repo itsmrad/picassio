@@ -182,7 +182,8 @@ export class Studio {
     const { language } = recipe.narrator;
     return {
       brief: about.length < 3 ? `The same story again. ${about}` : about,
-      ...{ media: asked.clips ? "video" : "images", justMakeIt: true, budgetUsd: asked.budgetUsd },
+      ...{ media: asked.clips ? "video" : "images", justMakeIt: asked.justMakeIt },
+      budgetUsd: asked.budgetUsd,
       ...(language.length > 1 && { language }),
       recreate: { recipe, sameStory, cast, first: asked.first, styleId },
     };

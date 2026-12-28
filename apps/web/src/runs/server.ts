@@ -84,6 +84,18 @@ export const redoScene = async (
   budgetUsd: number,
 ) => asRun(await read(one.scenes.$post({ param: { id }, json: { scenes: [scene], budgetUsd } })));
 
+/** Makes the picture of a shot again while the person looks at the first part. */
+export const redoPicture = async (
+  id: string,
+  { id: scene, note }: { id: string; note?: string },
+  budgetUsd: number,
+) =>
+  asRun(
+    await read(
+      one.redo.$post({ param: { id }, json: { tasks: [`frame:${scene}`], note, budgetUsd } }),
+    ),
+  );
+
 /** The id of the file that a step made, if it made one. */
 export async function madeBy(id: string, key: string): Promise<string | null> {
   const { output } = await read(one.tasks[":key"].$get({ param: { id, key } }));

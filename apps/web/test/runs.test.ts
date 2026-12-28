@@ -8,6 +8,8 @@ import {
   planMs,
   removeScene,
   restoreScene,
+  type Scene,
+  sayInstead,
   sceneMs,
 } from "../src/runs/plan.ts";
 import type { Run, Task } from "../src/runs/server.ts";
@@ -111,6 +113,22 @@ test("a scene lasts as long as its words take to say", () => {
   // A figure takes as long as its words, as on the server.
   expect(sceneMs({ narration: "$17,300" })).toBe(sceneMs({ narration: "one two three four five" }));
   expect(planMs(plan)).toBe(3 * sceneMs(plan.scenes[0]!));
+  const shot = { leastMs: 4200 } as Scene["shot"];
+  expect(sceneMs({ narration: "", shot })).toBe(4200);
+});
+
+test("other words in a shot stay with who says them", () => {
+  const says = [
+    { who: "boaster", words: "Look at me." },
+    { who: "friend", words: "Why?" },
+  ];
+  const before = { ...plan.scenes[0]!, shot: { says } as Scene["shot"] } as Scene;
+  const after = { ...before, ...sayInstead(before, 1, "No.") };
+  expect(after.shot!.says).toEqual([says[0], { who: "friend", words: "No." }]);
+  expect(after.narration).toBe("Look at me. No.");
+  expect(sayInstead(after, 0, "").narration).toBe("No.");
+  const silent = { ...before, narration: "", shot: { ...before.shot!, says: [] } };
+  expect(sayInstead(silent, 0, "Rain.").shot!.says).toEqual([{ who: "narrator", words: "Rain." }]);
 });
 
 test("the limit follows the length until the person sets one, and is always sent", () => {

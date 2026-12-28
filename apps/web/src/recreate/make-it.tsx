@@ -10,19 +10,25 @@ import { cx } from "../ui/cx.ts";
 import { Switch } from "../ui/switch.tsx";
 import type { First } from "./recipe.ts";
 import type { StepProps } from "./recreate-page.tsx";
-import { make, usePrice } from "./server.ts";
+import { type Asked, make, usePrice } from "./server.ts";
 
 /** The price of everything, and a cheap way to begin. The work itself shows in the editor. */
 export function MakeIt({ item }: StepProps) {
   const { styleId, videoId, recipe, mine } = item;
   const [, go] = useLocation();
   const queries = useQueryClient();
-  const [first, setFirst] = useState<First>("pictures");
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
   // Kept until the server answers, so that asking again after a reload is not paid for twice.
   const [attempt, keepAttempt] = useKept<string>(`picassio.recreate.${videoId}.attempt`, "");
-  const [clips, setClips] = useState(false);
+  // Begins with what was asked for then, or the same button would ask for another video.
+  const [asked] = useState(() => {
+    const [before] = attempt ? JSON.parse(JSON.parse(attempt).of) : [];
+    return before as Asked | undefined;
+  });
+  const [first, setFirst] = useState<First>(asked?.first ?? "pictures");
+  const [clips, setClips] = useState(asked?.clips ?? false);
+  const [justMakeIt, setJustMakeIt] = useState(asked?.justMakeIt ?? false);
   // shortcut: known only on this device, until the server says which project came from a video.
   const [made, keepMade] = useKept<string>(`picassio.recreate.${videoId}.project`, "");
   const saysWhat = mine.sameStory || !!mine.about;
@@ -59,7 +65,7 @@ export function MakeIt({ item }: StepProps) {
   const { most } = chosen;
 
   const start = async () => {
-    const wanted = { mine, clips, first, budgetUsd: most! };
+    const wanted: Asked = { mine, clips, first, justMakeIt, budgetUsd: most! };
     const of = JSON.stringify([wanted, recipe]);
     const before = attempt && (JSON.parse(attempt) as { of: string; key: string });
     const key = before && before.of === of ? before.key : crypto.randomUUID();
@@ -143,6 +149,17 @@ export function MakeIt({ item }: StepProps) {
           </label>
         ))}
       </fieldset>
+      <div>
+        <Switch
+          label="Just make it"
+          checked={justMakeIt}
+          disabled={busy}
+          onChange={setJustMakeIt}
+        />
+        <p className="text-sm text-text-2">
+          Without it, you read the script and change what you like before any picture is made.
+        </p>
+      </div>
       <div className="flex flex-col items-start gap-2">
         {!saysWhat && (
           <p role="alert" className="flex flex-wrap items-center gap-2">
@@ -173,11 +190,15 @@ export function MakeIt({ item }: StepProps) {
           disabled={!saysWhat || !price.current || most === undefined}
           onClick={() => void start()}
         >
-          {chosen.button}
-          {most !== undefined && `, up to ${dollars(most)}`}
+          {justMakeIt ? chosen.button : "Write the script"}
+          {costs &&
+            most !== undefined &&
+            (justMakeIt ? `, up to ${dollars(most)}` : `, about ${dollars(costs.parts.script)}`)}
         </Button>
         <p className="text-sm text-text-2">
-          {first !== "all" &&
+          {!justMakeIt && "Then it stops and asks you to read it. "}
+          {justMakeIt &&
+            first !== "all" &&
             `It stops when the ${first === "shot" ? "shot is" : "pictures are"} ready and asks you. `}
           It opens as a project, where every shot, voice, sound and caption is its own clip.
         </p>
