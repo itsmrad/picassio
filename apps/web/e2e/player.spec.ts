@@ -170,25 +170,23 @@ test("a file that does not load is named, and shows once it does", async ({ proj
 
 test("a file that will never have a preview says why", async ({ project }) => {
   const { page, assets, open } = project;
-  const url = `/api/assets/${assets.counter.id}`;
-  const details = await (await page.request.get(url)).json();
-  let imported = { assetId: assets.counter.id, status: "running", error: null as string | null };
-  await page.route(`**${url}`, (route) =>
-    route.fulfill({
-      json: { ...details, files: ["original", "thumb"], projectId: "prj_first" },
-    }),
+  const { id } = assets.counter;
+  const asset = await (await page.request.get(`/api/assets/${id}`)).json();
+  await page.route(/\/api\/assets\?projectId=/, (route) =>
+    route.fulfill({ json: [{ ...asset, files: ["original", "thumb"] }] }),
   );
-  await page.route(/\/projects\/prj_first\/jobs\?type=asset\.ingest$/, (route) =>
-    route.fulfill({ json: [imported] }),
+  let job = { assetId: id, status: "running", error: null as string | null };
+  await page.route(/\/jobs\?type=asset\.ingest$/, (route) => route.fulfill({ json: [job] }));
+  // Each of these streams ends at once, so the page connects again and hears what is new.
+  const stream = { contentType: "text/event-stream" };
+  await page.route("**/api/events?*", (route) =>
+    route.fulfill({ ...stream, body: "retry: 500\n\n" }),
   );
-  await page.route(proxyOf(project), (route) => route.fulfill({ status: 404 }));
   await open([video(project)]);
-  await expect(notes(project)).toContainText('"counter.mp4" is still being prepared.');
+  await expect(notes(project)).toContainText('"counter.mp4" is getting ready.');
   const error = "The previews took too long to make. You can still use the file.";
-  imported = { ...imported, status: "failed", error };
-  await expect(notes(project)).toContainText(`"counter.mp4" has no preview. ${error}`, {
-    timeout: 15_000,
-  });
+  job = { ...job, status: "failed", error };
+  await expect(notes(project)).toContainText(`"counter.mp4" has no preview. ${error}`);
 });
 
 test("the current frame is a picture at the size of the project, without handles", async ({
@@ -231,6 +229,36 @@ test("the current frame is a picture at the size of the project, without handles
   } finally {
     await vite.close();
   }
+});
+
+test("a file still being made is not asked for, and shows as soon as it is made", async ({
+  project,
+}) => {
+  const { page, assets, open } = project;
+  const { id } = assets.counter;
+  const asset = await (await page.request.get(`/api/assets/${id}`)).json();
+  // The list as it was before the preview was made. The event that follows is a real one.
+  await page.route(/\/api\/assets\?projectId=/, (route) =>
+    route.fulfill({ json: [{ ...asset, files: ["original", "thumb"] }] }),
+  );
+  const asked: string[] = [];
+  page.on("request", (r) => {
+    if (/files\/(proxy|strip|peaks)/.test(r.url())) asked.push(r.url());
+  });
+  await open([video(project, { inMs: 1000 })]);
+  await expect(notes(project)).toContainText('"counter.mp4" is getting ready.');
+  await page.keyboard.press("Space");
+  await expect.poll(async () => (await readNumber(page)).frame).toBeGreaterThan(5);
+  await page.keyboard.press("Space");
+  await page.keyboard.press("Home");
+  expect(asked).toEqual([]);
+
+  await page.request.patch(`/api/assets/${id}`, {
+    headers: { origin: new URL(page.url()).origin },
+    data: { tags: ["ready"] },
+  });
+  await expect.poll(async () => (await readNumber(page)).number, { timeout: 3000 }).toBe(FPS);
+  await expect(notes(project)).toBeEmpty();
 });
 
 test("a deleted file and one the browser cannot play say so", async ({ project }) => {

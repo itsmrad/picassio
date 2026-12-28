@@ -101,7 +101,7 @@ export function CaptionLook({ track }: { track: Track }) {
         }}
       />
       <SliderRow
-        label="Distance from bottom"
+        label="From bottom"
         value={Math.round((1 - style.y) * 100)}
         min={0}
         max={100}

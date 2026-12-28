@@ -11,7 +11,7 @@ import { captionStyleOf, loadFonts } from "@picassio/render";
 import { drawCaption } from "@picassio/render/captions";
 import { fontsFor } from "@picassio/render/fonts";
 import { useEffect, useRef, useState } from "react";
-import { labelOf } from "./graphic-content.ts";
+import { labelOf } from "../lib/format.ts";
 
 const SAMPLE = CaptionClip.parse({
   type: "caption",

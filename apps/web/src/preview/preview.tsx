@@ -1,6 +1,7 @@
 import { isTall, projectDurationMs } from "@picassio/core";
 import { Maximize, Minimize, Pause, Play, Repeat, SkipBack, SkipForward } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useAssets } from "../dock/assets.ts";
 import { playback, usePlayback } from "../editor/playback.ts";
 import { useEditor, useEditorStore } from "../editor/store.ts";
 import { jumpToCut } from "../timeline/commands.ts";
@@ -14,6 +15,7 @@ import { Handles } from "./handles.tsx";
 import { shortcuts, toggleFullScreen, toggleLoop } from "./keys.ts";
 import { options, startAfresh, useOptions, useStatus } from "./options.ts";
 import { frameAt, Player } from "./player.ts";
+import { useStopped } from "./stopped.ts";
 
 const MARGIN = 16;
 const SPEEDS = [0.5, 1, 1.5, 2];
@@ -40,6 +42,14 @@ export function Preview() {
     player.current = new Player(editor, canvas.current!);
     return () => player.current!.close();
   }, [editor]);
+
+  const projectId = useEditor((s) => s.projectId);
+  const { data, isPending } = useAssets(projectId);
+  const stopped = useStopped(projectId, data);
+  useEffect(
+    () => player.current!.know({ data, isPending, stopped }),
+    [editor, data, isPending, stopped],
+  );
 
   useEffect(() => {
     const watch = new ResizeObserver(([entry]) => {

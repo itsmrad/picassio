@@ -625,7 +625,16 @@ function suitPicture(doc: ProjectDoc, track: Track) {
 function apply(doc: ProjectDoc, op: Op): void {
   switch (op.type) {
     case "project.update": {
-      if (op.canvas) Object.assign(doc.canvas, op.canvas);
+      if (op.canvas) {
+        const { width, height, auto, ...rest } = op.canvas;
+        const sized = width !== undefined || height !== undefined;
+        // A shape taken from a video never replaces one that someone chose meanwhile.
+        if (sized && auto && !doc.canvas.auto) Object.assign(doc.canvas, rest);
+        else {
+          if (sized && doc.canvas.auto) doc.canvas.auto = false;
+          Object.assign(doc.canvas, op.canvas);
+        }
+      }
       if (op.masterGainDb !== undefined) doc.audio.masterGainDb = op.masterGainDb;
       if (op.ducking) Object.assign(doc.audio.ducking, op.ducking);
       return;
