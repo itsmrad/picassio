@@ -254,3 +254,25 @@ test("an empty project opens on the library, any other on the last tab", async (
   await expect(page.locator("[data-clip]")).toHaveCount(1);
   await expect(inspect).toHaveAttribute("aria-selected", "true");
 });
+
+test.describe("on a phone", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+
+  test("an empty library does not ask for a drop, and no field zooms the page in", async ({
+    page,
+    project: _,
+  }) => {
+    await page.getByRole("tab", { name: "Library" }).click();
+    await expect(page.getByText("Add videos, pictures or sound.")).toBeVisible();
+    await expect(page.getByText(/^Drop videos/)).toBeHidden();
+
+    await page.getByRole("tab", { name: "Inspect" }).click();
+    const fields = page.getByRole("tabpanel", { name: "Inspect" }).locator("input:visible");
+    await expect(fields.first()).toBeVisible();
+    const sizes = await fields.evaluateAll((all) =>
+      all.map((e) => Number.parseFloat(getComputedStyle(e).fontSize)),
+    );
+    // An iPhone zooms in on a field with smaller text.
+    expect(Math.min(...sizes)).toBeGreaterThanOrEqual(16);
+  });
+});
