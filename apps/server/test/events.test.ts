@@ -1,4 +1,5 @@
 import { type AddressInfo, connect, createServer, type Socket } from "node:net";
+import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { type Database, openDatabase } from "../src/db/client.ts";
 import { events as rows } from "../src/db/schema.ts";
@@ -230,4 +231,21 @@ test.runIf(url)(
     proxy.close();
   },
   30_000,
+);
+
+test.skipIf(!process.env.TEST_DATABASE_URL)(
+  "a connection lost in the middle of a change fails that change, not the server",
+  async () => {
+    const { db } = server.services.database;
+    const change = db.transaction(async (tx) => {
+      const { rows } = (await tx.execute(sql`select pg_backend_pid() as pid`)) as unknown as {
+        rows: { pid: number }[];
+      };
+      await db.execute(sql`select pg_terminate_backend(${rows[0]!.pid})`);
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      await tx.execute(sql`select 1`);
+    });
+    await expect(change).rejects.toThrow();
+    await db.execute(sql`select 1`);
+  },
 );

@@ -68,6 +68,8 @@ async function openServer(url: string, directUrl: string): Promise<Database> {
   });
   // Without a handler, an idle connection dropped by the server would crash the process.
   pool.on("error", () => {});
+  // So would one dropped in the middle of a transaction. The transaction's own query still fails.
+  pool.on("connect", (client) => client.on("error", () => {}));
   const db = drizzlePg(pool, { schema });
   // Two processes starting together must not both migrate.
   const direct = new pg.Client({ connectionString: directUrl });
