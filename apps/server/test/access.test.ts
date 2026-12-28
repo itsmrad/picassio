@@ -209,10 +209,12 @@ test("each route takes only the scope it was given, and none without one", async
     expect([name, (await send(without)).body.error.code]).toEqual([name, "missing_scope"]);
   }
   const closed = all.filter(([, r]) => !r.scope).map(([name]) => name);
-  // An API key must not read, change, or use up the keys a person has saved.
+  // An API key must not read, change, or use up the keys a person has saved, or end the account.
   const people = /\/(api-keys|providers|webhooks)/;
   expect(closed.filter((name) => !people.test(name))).toEqual([
     "POST /api/live/jobs",
+    "GET /api/account",
+    "POST /api/account/delete",
     "GET /api/connections",
   ]);
 });
@@ -242,7 +244,7 @@ test("another account reaches nothing of ours through any route, signed in or wi
   const { key } = (await bob("POST", "/api/api-keys", { name: "k", scopes: everything })).body;
   // Lists without an id show only what is theirs. These need no id of ours to answer.
   const own =
-    /\/(sounds|providers|usage|api-keys|connections|webhooks|styles|smart|imports|models|estimate|removed)|^(GET|POST) \/api\/projects$|^GET \/api\/(assets|runs|shares)$|\/import$|\/jobs$/;
+    /\/(sounds|providers|usage|api-keys|connections|webhooks|styles|smart|imports|models|estimate|removed)|^(GET|POST) \/api\/projects$|^GET \/api\/(account|assets|runs|shares)$|\/import$|\/jobs$/;
   for (const [name, { method, path }] of routes(ids)) {
     for (const send of [bob, withKey(key)]) {
       const { status, body } = await send(method, path, bodyFor(method, ids));

@@ -245,7 +245,7 @@ test("everything of a person goes, and nothing of anybody else", async () => {
   ]);
 
   // Everything of the other person still works, also what had the same content.
-  const file = await max("GET", `/api/assets/${his.assetId}/file/original`);
+  const file = await max("GET", `/api/assets/${his.assetId}/files/original`);
   expect(file.status).toBe(200);
   expect((await server.anonymous("GET", `${his.link}/video`)).status).toBe(200);
   expect((await max("GET", `/api/sounds/${SOUNDS[0]!.id}/file`)).status).toBe(200);
