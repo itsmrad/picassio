@@ -32,10 +32,10 @@ test("a graphic is added from the gallery and gets its own words", async ({ page
   expect(added!.graphic).not.toHaveProperty("captions");
 
   await expect(page.getByText(/can't be shown yet/)).toBeHidden();
-  await heading.fill("ひらがな");
+  await heading.fill("㐀㐁");
   await expect(page.getByRole("alert")).toContainText("letter or number that our fonts can draw");
-  await heading.fill("Tea ひらがな");
-  await expect(page.getByText("Some Japanese text can't be shown yet")).toBeVisible();
+  await heading.fill("Tea 㐀㐁");
+  await expect(page.getByText("Some Chinese text can't be shown yet")).toBeVisible();
 });
 
 test("a field that is not accepted holds back no other, nor someone else's change", async ({

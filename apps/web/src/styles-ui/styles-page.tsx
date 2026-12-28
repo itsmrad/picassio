@@ -25,7 +25,7 @@ export function StylesPage() {
   return (
     <Page>
       <div className="flex flex-col gap-8">
-        <header className="flex items-center gap-2 max-md:-mt-2">
+        <header className="flex items-center gap-2 touch:-mt-2">
           <h1 className="flex-1 font-semibold text-xl">Styles</h1>
           <Button
             look="primary"

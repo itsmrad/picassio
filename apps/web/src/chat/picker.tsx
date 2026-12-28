@@ -30,7 +30,7 @@ export function Picker({
     <DropdownMenu.Root>
       <DropdownMenu.Trigger
         aria-label={`${label}: ${current?.label ?? "choose"}`}
-        className="flex h-7 min-w-0 max-w-44 items-center gap-1 rounded-control px-1.5 text-sm text-text-2 hover:bg-bg-3 hover:text-text-1"
+        className="flex h-7 touch:h-11 min-w-0 max-w-44 items-center gap-1 rounded-control px-1.5 text-sm text-text-2 hover:bg-bg-3 hover:text-text-1"
       >
         <span className="truncate">{current?.label ?? label}</span>
         <ChevronDown size={12} className="flex-none" aria-hidden />
