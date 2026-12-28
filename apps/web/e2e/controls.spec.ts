@@ -38,6 +38,33 @@ test("a slider ends its drag when it stops where it began, or is interrupted", a
   await expect(slider).toHaveAttribute("aria-valuenow", "10");
 });
 
+test("a slider follows moves that come faster than the page draws", async ({ page }) => {
+  const slider = page.getByRole("slider", { name: "Volume" });
+  const box = (await slider.boundingBox())!;
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+  await page.mouse.move(x, y);
+  // Browsers number the mouse differently, and the slider follows only the pointer that pressed it.
+  await slider.evaluate((thumb: HTMLElement) => {
+    thumb.addEventListener("pointerdown", (e) => {
+      thumb.dataset.pointer = String(e.pointerId);
+    });
+  });
+  await page.mouse.down();
+  await slider.evaluate(
+    (thumb, [x, y]) => {
+      const pointerId = Number(thumb.dataset.pointer);
+      for (const clientX of [x! + 60, x!]) {
+        const at = { bubbles: true, pointerId, clientX, clientY: y! };
+        thumb.dispatchEvent(new PointerEvent("pointermove", at));
+      }
+    },
+    [x, y],
+  );
+  await page.mouse.up();
+  await expect(calls(page)).toHaveText("volume drag 72, volume drag 50, volume drag null");
+  await expect(slider).toHaveAttribute("aria-valuenow", "50");
+});
+
 test("a slider saves once per key press and still follows its value", async ({ page }) => {
   const slider = page.getByRole("slider", { name: "Volume" });
   await slider.focus();
@@ -110,7 +137,7 @@ test("in a popover, Delete is left alone and undo still works", async ({ page })
   await page.getByRole("button", { name: "Open popover" }).click();
   await page.getByRole("button", { name: "Plain button" }).focus();
   await page.keyboard.press("Delete");
-  await page.keyboard.press("Control+z");
+  await page.keyboard.press("ControlOrMeta+z");
   await expect(calls(page)).toHaveText("undo");
 });
 

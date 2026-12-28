@@ -18,11 +18,11 @@ test("a hidden panel stays hidden after a reload, and comes back at its own size
   await page.mouse.move(divider.x + 60, 300, { steps: 4 });
   await page.mouse.up();
   expect(await widthOf(page, "Chat")).toBe(before + 60);
-  await page.keyboard.press("Control+j");
+  await page.keyboard.press("ControlOrMeta+j");
   await expect.poll(() => widthOf(page, "Chat")).toBe(0);
   await page.reload();
   await expect.poll(() => widthOf(page, "Chat")).toBe(0);
-  await page.keyboard.press("Control+j");
+  await page.keyboard.press("ControlOrMeta+j");
   await expect.poll(() => widthOf(page, "Chat")).toBe(before + 60);
 });
 
@@ -238,7 +238,8 @@ test("on a phone the offline warning can be read, and buttons fit a finger", asy
   await addTitle(page, "Kept");
   const text = page.getByText("Not saved. No connection, keep this tab open.");
   await expect(text).toBeVisible();
-  expect(await text.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
+  // Its line, because text itself has no width to measure.
+  expect(await text.locator("..").evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
   expect(await tooSmall(page.getByRole("banner"))).toEqual([]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
 });
@@ -340,11 +341,11 @@ test("an undo that is refused says how to skip it, and the next one does", async
   await page.route("**/undo", (route) =>
     route.fulfill({ status: 409, json: { error: { code: "undo_blocked", message } } }),
   );
-  await page.keyboard.press("Control+z");
+  await page.keyboard.press("ControlOrMeta+z");
   await expect(page.getByText(`${message} Undo again to skip it.`).first()).toBeVisible();
   await page.unroute("**/undo");
   const again = page.waitForRequest("**/undo");
-  await page.keyboard.press("Control+z");
+  await page.keyboard.press("ControlOrMeta+z");
   expect((await again).postDataJSON()).toMatchObject({ skip: true });
   await expect.poll(() => savedTitles(page)).toEqual([]);
 });
