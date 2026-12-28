@@ -29,6 +29,12 @@ const script = (show: string) => ({
   ],
 });
 
+/** The lines are those of the talk in `moments.spec.ts`. */
+const MOMENTS = [
+  { firstLine: 1, lastLine: 2, firstWords: "Nobody", title: "The one rule nobody tells you" },
+  { firstLine: 4, lastLine: 5, firstWords: "Here", title: "Two pans are enough" },
+].map((clip, i) => ({ ...clip, reason: "It opens on a surprising claim.", score: 90 - i }));
+
 /** Words with an id that a brief can hold. The first request with them is refused. */
 const TROUBLE = /(empty account|broken pictures) \w+/;
 const refused = new Set<string>();
@@ -62,6 +68,8 @@ export async function answerForStudio(system: string, request: string): Promise<
     }));
     return streamed(JSON.stringify({ scenes }));
   }
+  if (system.startsWith("You pick the parts of a long recording"))
+    return streamed(JSON.stringify({ clips: MOMENTS }));
   if (system.startsWith("You see a finished video"))
     return streamed(JSON.stringify({ scenes: [] }));
   return null;

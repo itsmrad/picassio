@@ -125,6 +125,11 @@ test("a double click makes one run", async () => {
   const [one, two] = await Promise.all([click(), click()]);
   expect([one.status, two.status]).toEqual([201, 201]);
   expect(two.body.id).toBe(one.body.id);
+  const other = await ana(
+    ...(["POST", "/api/runs", { ...request, brief: "Why hills roll" }] as const),
+    { "idempotency-key": "click-1" },
+  );
+  expect([other.status, other.body.error.code]).toEqual([409, "key_used"]);
   await reach(one.body.id, "review");
   expect(count("lead")).toBe(1);
 });
@@ -247,6 +252,27 @@ test("a budget that is too low for the script is refused, and the estimate says 
   // A long one is written in chapters, each with a script of its own.
   const long = (await ana("POST", "/api/runs/estimate", { ...request, durationMs: 900_000 })).body;
   expect(long.leastUsd).toBeLessThan(long.budgetUsd);
+});
+
+test("a narrator without a key is refused before the script is paid for", async () => {
+  const { config } = world.services;
+  const { ELEVENLABS_API_KEY } = config;
+  config.ELEVENLABS_API_KEY = undefined;
+  try {
+    const projectId = (await ana("POST", "/api/projects", { name: "Mute" })).body.id;
+    const request = { projectId, brief: "Why rivers bend", durationMs: 22_000, budgetUsd: 2 };
+    for (const path of ["/api/runs/estimate", "/api/runs"]) {
+      const { status, body } = await ana("POST", path, request);
+      expect([status, body.error.code]).toEqual([422, "no_key"]);
+      expect(body.error.message).toContain("Settings, or turn the narrator off.");
+    }
+    expect((await ana("GET", `/api/runs?projectId=${projectId}`)).body).toEqual([]);
+    expect(asked).toEqual([]);
+    const silent = await ana("POST", "/api/runs/estimate", { ...request, voice: "none" });
+    expect(silent.status).toBe(200);
+  } finally {
+    config.ELEVENLABS_API_KEY = ELEVENLABS_API_KEY;
+  }
 });
 
 test("one model from elsewhere can make the whole video, without a key for ours", async () => {

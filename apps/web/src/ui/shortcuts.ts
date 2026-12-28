@@ -154,7 +154,11 @@ export function listenForShortcuts(): () => void {
     if (event.key === "Tab") usingKeyboard = true;
     if (event.defaultPrevented || event.isComposing) return;
     const target = event.target instanceof Element ? event.target : null;
-    if (target?.closest("[role=menu], [role=listbox], [role=separator]")) return;
+    // A list to choose one thing from takes all keys. The transcript handles its own first.
+    if (
+      target?.closest("[role=menu], [role=listbox]:not([aria-multiselectable]), [role=separator]")
+    )
+      return;
     const typing = target?.closest(TYPING);
     if (document.querySelector("[data-modal]")) return;
     if (target?.closest("[role=dialog]") && !event.ctrlKey && !event.metaKey) return;

@@ -2,16 +2,26 @@ import {
   type AnimatableProp,
   ColorAdjust,
   clipEnd,
+  RemoveColor,
   same,
   Transform,
   type TransitionType,
 } from "@picassio/core";
 import { animated } from "@picassio/render";
-import { ChevronLeft, ChevronRight, Diamond, FlipHorizontal2, FlipVertical2 } from "lucide-react";
-import { useRef } from "react";
+import {
+  ChevronLeft,
+  ChevronRight,
+  Diamond,
+  FlipHorizontal2,
+  FlipVertical2,
+  Pipette,
+} from "lucide-react";
+import { useEffect, useRef } from "react";
 import { playback, usePlayback } from "../editor/playback.ts";
 import { useEditor } from "../editor/store.ts";
+import { options, useOptions } from "../preview/options.ts";
 import { Button } from "../ui/button.tsx";
+import { ColorField } from "../ui/color-field.tsx";
 import { IconButton } from "../ui/icon-button.tsx";
 import {
   type AnimatedClip,
@@ -21,7 +31,16 @@ import {
   setValues,
   toggleKeyframe,
 } from "./clip-edits.ts";
-import { ChoiceRow, NumberCell, Row, Section, SliderRow, shared, useClipEdit } from "./fields.tsx";
+import {
+  ChoiceRow,
+  NumberCell,
+  Row,
+  Section,
+  SliderRow,
+  shared,
+  Toggle,
+  useClipEdit,
+} from "./fields.tsx";
 
 const PROPS: AnimatableProp[] = ["x", "y", "scale", "rotation", "opacity"];
 /** How many canvases away from the middle a clip can be. */
@@ -43,12 +62,17 @@ function useMovingTime(moves: boolean) {
   });
 }
 
+type PictureClip = Extract<AnimatedClip, { type: "video" | "image" }>;
+const isPicture = (clip: AnimatedClip): clip is PictureClip =>
+  clip.type === "video" || clip.type === "image";
+
 export function FrameSections({ clips }: { clips: AnimatedClip[] }) {
-  const pictures = clips.every((c) => c.type === "video" || c.type === "image");
+  const pictures = clips.every(isPicture);
   return (
     <>
       <PlaceSection clips={clips} pictures={pictures} />
       {pictures && <CropSection clips={clips} />}
+      {pictures && <RemoveColorSection clips={clips} />}
       <TransitionSection clips={clips} />
       <LookSection clips={clips} />
     </>
@@ -369,6 +393,100 @@ function CropSection({ clips }: { clips: AnimatedClip[] }) {
         {cell("top", "T")}
         {cell("bottom", "B")}
       </Row>
+    </Section>
+  );
+}
+
+type RemovedColor = NonNullable<PictureClip["removeColor"]>;
+const REMOVED: { name: "amount" | "softness" | "spill"; label: string }[] = [
+  { name: "amount", label: "Amount" },
+  { name: "softness", label: "Soft edge" },
+  { name: "spill", label: "Less shine" },
+];
+const USUAL = RemoveColor.parse({});
+
+function RemoveColorSection({ clips: all }: { clips: AnimatedClip[] }) {
+  const clips = all.filter(isPicture);
+  const { show, save } = useClipEdit(clips);
+  const picking = useOptions((s) => s.picking);
+  const here = usePlayback((s) => clips.find((c) => isUnder(c, s.timeMs))?.id);
+  // Another selection, or another tab, ends it.
+  useEffect(
+    () => () => {
+      options.setState({ picking: null });
+    },
+    [],
+  );
+  // So does moving the playhead off the clip.
+  const left = usePlayback(
+    (s) => picking !== null && !clips.some((c) => c.id === picking && isUnder(c, s.timeMs)),
+  );
+  useEffect(() => {
+    if (left) options.setState({ picking: null });
+  }, [left]);
+  const on = shared(clips, (c) => c.removeColor !== null);
+  const patch = (change: Partial<RemovedColor>) => () => ({ removeColor: change });
+  const value = <K extends keyof RemovedColor>(name: K) =>
+    shared(clips, (c) => c.removeColor?.[name] ?? USUAL[name]);
+  return (
+    <Section title="Remove a colour" folds>
+      <Toggle
+        label="Make one colour see-through"
+        value={on}
+        onSave={(next) => {
+          options.setState({ picking: null });
+          save(next ? "Remove a colour" : "Put the colour back", (c) => ({
+            removeColor: next ? (c.removeColor ?? {}) : null,
+          }));
+        }}
+      />
+      {on && (
+        <>
+          <Row label="Colour">
+            <ColorField
+              label="Colour to remove"
+              className="flex-1"
+              value={value("color")}
+              onDrag={(color) => show(color === null ? null : patch({ color }))}
+              onChange={(color) => save("Change the removed colour", patch({ color }))}
+            />
+            <IconButton
+              size="sm"
+              label="Pick it on the picture"
+              pressed={picking !== null}
+              disabled={!here}
+              onClick={() => {
+                playback.getState().pause();
+                options.setState({ picking: picking ? null : here });
+              }}
+            >
+              <Pipette />
+            </IconButton>
+          </Row>
+          {!here && (
+            <p className="text-sm text-text-3">
+              Move the playhead over {clips.length > 1 ? "one of these clips" : "this clip"} to pick
+              the colour from the picture.
+            </p>
+          )}
+          {REMOVED.map(({ name, label }) => {
+            const now = value(name);
+            return (
+              <SliderRow
+                key={name}
+                label={label}
+                value={now === null ? null : Math.round(now * 100)}
+                min={0}
+                max={100}
+                reset={USUAL[name] * 100}
+                unit="%"
+                onShow={(v) => show(v === null ? null : patch({ [name]: v / 100 }))}
+                onSave={(v) => save(`Change ${label.toLowerCase()}`, patch({ [name]: v / 100 }))}
+              />
+            );
+          })}
+        </>
+      )}
     </Section>
   );
 }

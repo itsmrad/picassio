@@ -224,7 +224,7 @@ test("the same request twice makes one run, and only its owner sees it", async (
     ["POST", "/resume"],
     ["POST", "/redo"],
   ] as const) {
-    const body = method === "POST" ? { tasks: ["plan"] } : undefined;
+    const body = path === "/redo" ? { tasks: ["plan"] } : method === "POST" ? {} : undefined;
     expect((await bob(method, `/api/runs/${first.id}${path}`, body)).status).toBe(404);
   }
   expect((await bob("GET", `/api/runs?projectId=${projectId}`)).body).toEqual([]);

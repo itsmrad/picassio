@@ -39,6 +39,8 @@ export class Shelf<T> {
   /** Longest unused first. */
   private readonly open = new Map<string, { value: T; file: PreviewFile; usedAt: number }>();
   private readonly opening = new Map<string, Opening<T>>();
+  /** Replaced while they were still being read. */
+  private readonly leaving = new Set<T>();
   private closed = false;
 
   constructor(kind: Kind<T>, onProblem: (assetId: string, error: unknown) => void) {
@@ -61,9 +63,9 @@ export class Shelf<T> {
     const file = this.kind.made(assetId);
     this.takeOver(assetId);
     const open = this.get(assetId);
+    const from = this.open.get(assetId)?.file;
     // Another file is better than the open one: it takes over once it is open too.
-    const settled =
-      !file || this.open.get(assetId)?.file === file || (open && this.kind.busy(open));
+    const settled = !file || from === file || (open && from !== "parts" && this.kind.busy(open));
     if (open && settled) return Promise.resolve(open);
     if (!file) return null;
     let opening = this.opening.get(assetId);
@@ -91,13 +93,29 @@ export class Shelf<T> {
     return open ? Promise.resolve(open) : opening.value;
   }
 
-  /** Puts a file that has opened in place of the one before it, unless that is being read. */
+  /** The server deletes parts some time after the copy is whole, so nobody may stay on them. */
+  leaveParts() {
+    const old = [...this.open].filter(([, { file }]) => file === "parts");
+    for (const [assetId] of old) this.ready(assetId)?.catch(() => {});
+  }
+
+  /**
+   * Puts a file that has opened in place of the one before it, unless that is being read. Parts
+   * are replaced even then, and closed later: whatever starts from now on reads the copy.
+   */
   private takeOver(assetId: string) {
+    for (const value of this.leaving) {
+      if (this.kind.busy(value)) continue;
+      this.leaving.delete(value);
+      this.kind.close(value);
+    }
     const { waiting, file } = this.opening.get(assetId) ?? {};
-    const before = this.open.get(assetId)?.value;
-    if (!waiting || !file || (before && this.kind.busy(before))) return;
+    const before = this.open.get(assetId);
+    const isRead = before && this.kind.busy(before.value);
+    if (!waiting || !file || (isRead && before.file !== "parts")) return;
     this.opening.delete(assetId);
-    if (before) this.kind.close(before);
+    if (isRead) this.leaving.add(before.value);
+    else if (before) this.kind.close(before.value);
     this.open.set(assetId, { value: waiting, file, usedAt: performance.now() });
     this.tidy();
   }
@@ -119,6 +137,8 @@ export class Shelf<T> {
     this.closed = true;
     for (const { value } of this.open.values()) this.kind.close(value);
     for (const { waiting } of this.opening.values()) if (waiting) this.kind.close(waiting);
+    for (const value of this.leaving) this.kind.close(value);
+    this.leaving.clear();
     this.open.clear();
     this.opening.clear();
   }
@@ -127,8 +147,8 @@ export class Shelf<T> {
 export class Files {
   /** Set this again whenever it changes: files are opened once they are made. */
   known: Known & { preparing?: Preparing } = { isPending: true };
-  /** Originals that need a copy before they can play here. */
-  private readonly needCopy = new Set<string>();
+  /** Addresses of files that cannot play here, so that the next best one is taken. */
+  private readonly unplayable = new Set<string>();
   private readonly problems = new Map<string, string>();
   /** Video and sound. */
   readonly media: Shelf<SourceFile>;
@@ -164,14 +184,18 @@ export class Files {
       };
     this.media = new Shelf<SourceFile>(
       {
-        // Making a copy can take minutes. Until then the original plays, where it can.
-        made: (id) => madeFile(this.known, id, this.needCopy.has(id) ? ["proxy"] : PLAYABLE),
+        // Making a copy can take minutes. Until then the original plays, or what is made so far.
+        made: (id) => {
+          const plays = PLAYABLE.filter((file) => !this.unplayable.has(urlOf(id, file)));
+          return madeFile(this.known, id, plays);
+        },
         open: open(async (id, file) => {
-          const asIs = file === "original";
+          const url = urlOf(id, file);
+          const kind = file === "original" || file === "parts" ? file : "copy";
           try {
-            return await openFile(fileUrl(id, file), (error) => void onFault(id, error), asIs);
+            return await openFile(url, (error) => void onFault(id, error), kind);
           } catch (error) {
-            if (error instanceof UnplayableError && asIs) this.needCopy.add(id);
+            if (error instanceof UnplayableError && kind !== "copy") this.unplayable.add(url);
             throw error;
           }
         }),
@@ -200,11 +224,11 @@ export class Files {
     return this.known.data?.find((a) => a.id === assetId)?.kind === "video";
   }
 
-  /** Why a file cannot be shown or heard, for people. */
-  problemOf(assetId: string): string | null {
+  /** Why a file cannot be shown or heard, for people. `missing`: its picture is not here. */
+  problemOf(assetId: string, missing = false): string | null {
     const asset = this.known.data?.find((a) => a.id === assetId);
     const preparing = this.known.preparing?.[assetId];
-    const waits = asset && !this.media.has(assetId) && unfinished(asset, preparing);
+    const waits = asset && (missing || !this.media.has(assetId)) && unfinished(asset, preparing);
     return waits || (this.problems.get(assetId) ?? null);
   }
 
@@ -214,7 +238,10 @@ export class Files {
   }
 }
 
-const PLAYABLE: PreviewFile[] = ["proxy", "original"];
+const PLAYABLE: PreviewFile[] = ["proxy", "original", "parts"];
+
+const urlOf = (assetId: string, file: PreviewFile) =>
+  file === "parts" ? `/api/assets/${assetId}/parts/parts.m3u8` : fileUrl(assetId, file);
 
 /** A file opened, but a part of it cannot be read. */
 class PartError extends Error {}

@@ -7,6 +7,7 @@ import {
   Marker,
   Op,
   ProjectDoc,
+  RemoveColor,
   TextStyle,
   Track,
   Transform,
@@ -114,8 +115,10 @@ const Asset = z.strictObject({
   hasAudio: z.boolean(),
   tags: z.array(z.string()),
   files: z
-    .array(z.enum(["original", "proxy", "thumb", "strip", "peaks"]))
-    .describe("What can be read now, with Read a file made from the media."),
+    .array(z.enum(["original", "proxy", "parts", "thumb", "strip", "peaks"]))
+    .describe(
+      "What can be read now, with Read a file made from the media. parts has its own address: Read a preview that is still being made.",
+    ),
   hasTranscript: z.boolean(),
   generation: z
     .strictObject({ request: z.record(z.string(), z.unknown()), costUsd: z.number() })
@@ -471,6 +474,7 @@ export const PARTS = {
   Clip,
   Transform,
   ColorAdjust,
+  RemoveColor,
   Transition,
   TextStyle,
   CaptionStyle,
@@ -506,6 +510,8 @@ export interface Note {
   /** For requests or answers that are a file instead of JSON. */
   sends?: "file";
   answers?: "file" | "events";
+  /** Takes an Idempotency-Key. */
+  once?: true;
 }
 
 /** Words for each route open to API keys. A route without an entry is still listed. */
@@ -617,6 +623,12 @@ export const NOTES: Record<string, Note> = {
     about: "After an upload, wait until status is ready.",
     answer: AssetDetails,
   },
+  "GET /assets/:id/jobs": {
+    title: "List the jobs of one file",
+    about:
+      "The newest 100, from every project the key can reach. For example, type=highlights.find.",
+    answer: z.array(Job),
+  },
   "GET /assets/:id/upload": {
     title: "See how much has arrived",
     about: "Continue an interrupted upload from here.",
@@ -646,6 +658,12 @@ export const NOTES: Record<string, Note> = {
   "GET /assets/:id/files/:file": {
     title: "Read a file made from the media",
     about: "file is original, proxy, thumb, strip, or peaks.",
+    answers: "file",
+  },
+  "GET /assets/:id/parts/:name": {
+    title: "Read a preview that is still being made",
+    about:
+      "While files lists parts. name is parts.m3u8, a playlist that grows, or a file named in it. They go away an hour or two after the proxy file is made.",
     answers: "file",
   },
   "GET /smart": {
@@ -700,16 +718,19 @@ export const NOTES: Record<string, Note> = {
   },
   "POST /generate": {
     title: "Generate media",
+    once: true,
     about: "This costs money. Wait until the status of the media is ready.",
     answer: Asset,
   },
   "POST /generate/:assetId/retry": {
     title: "Try again after a failure",
+    once: true,
     about: "This costs money.",
     answer: Asset,
   },
   "POST /generate/:assetId/vary": {
     title: "Make another version",
+    once: true,
     about: "Uses the same settings, except for those you send. This costs money.",
     answer: Asset,
   },
@@ -728,7 +749,7 @@ export const NOTES: Record<string, Note> = {
   "POST /generate/:assetId/transcript": {
     title: "Write down what is said",
     about:
-      "This can cost money. Without a key for it, English is written down for free: send language en, or it is refused with choose_language. The words are in the media details when the job is done.",
+      "This can cost money. Without a key for it, English is written down for free: send language en, or it is refused with choose_language. A transcript that is there already is not paid for again, unless again is true. The words are in the media details when the job is done.",
     answer: Job,
   },
   "GET /usage": {
@@ -771,6 +792,7 @@ export const NOTES: Record<string, Note> = {
   },
   "POST /runs": {
     title: "Make a video from a brief",
+    once: true,
     about:
       "Writes a script, then voices, pictures, captions, and music, and puts them in the project. It stops for you to read the script unless justMakeIt is true. This costs money, up to budgetUsd.",
     answer: Run,

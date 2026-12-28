@@ -8,7 +8,7 @@ export const ExportSettings = z.object({
   resolution: z
     .number()
     .int()
-    .min(100)
+    .min(16)
     .max(4320)
     .optional()
     .describe("The shorter side in pixels, such as 1080, or 2160 for 4K. Else the project's."),
@@ -42,6 +42,8 @@ export const FORMATS: Record<ExportFormat, { kind: "video" | "audio" | "image"; 
 };
 
 const MAX_PIXELS = 8192 * 4352;
+/** The H.264 encoder refuses more. */
+const MAX_SIDE = 16_384;
 const GIF_FPS = 15;
 const GIF_SIZE = 480;
 const GIF_MAX_SECONDS = 60;
@@ -68,7 +70,11 @@ export function planExport(doc: ProjectDoc, settings: ExportSettings): ExportPla
   }
   const gif = settings.format === "gif";
   const fps = gif ? GIF_FPS : (settings.fps ?? doc.canvas.fps);
-  const from = Math.round((settings.startMs * fps) / 1000);
+  // A picture is the frame that the preview shows at that moment. See `frameAt` there.
+  const from =
+    settings.format === "png"
+      ? Math.floor(((settings.startMs + 0.6) * fps) / 1000)
+      : Math.round((settings.startMs * fps) / 1000);
   // A clip's end is rounded to whole milliseconds, which must not add a frame.
   const to = Math.max(from + 1, Math.ceil(((endMs - 0.5) * fps) / 1000));
 
@@ -85,8 +91,8 @@ export function planExport(doc: ProjectDoc, settings: ExportSettings): ExportPla
   const wanted = settings.resolution ?? (gif ? Math.min(GIF_SIZE, short) : short);
   const even = (side: number) => 2 * Math.round((side * wanted) / short / 2);
   const size = { width: even(width), height: even(height) };
-  if (size.width * size.height > MAX_PIXELS) {
-    throw new AppError(422, "too_large", "That is larger than 8K. Pick a smaller size.");
+  if (size.width * size.height > MAX_PIXELS || Math.max(size.width, size.height) > MAX_SIDE) {
+    throw new AppError(422, "too_large", "That is too large. Pick a smaller size.");
   }
   return { size, fps, from, to };
 }

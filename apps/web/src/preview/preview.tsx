@@ -17,6 +17,7 @@ import { Handles } from "./handles.tsx";
 import { previewChoices, shortcuts, toggleFullScreen, toggleLoop } from "./keys.ts";
 import { options, startAfresh, useOptions, useStatus } from "./options.ts";
 import { PhoneBar } from "./phone-bar.tsx";
+import { PickColor } from "./pick-color.tsx";
 import { frameAt, Player } from "./player.ts";
 import { usePreparing } from "./preparing.ts";
 
@@ -29,6 +30,7 @@ export function Preview({ phone = false }: { phone?: boolean }) {
   const project = useEditor((s) => s.doc.canvas);
   const empty = useEditor((s) => projectDurationMs(s.doc) === 0);
   const guides = useOptions((s) => s.guides);
+  const picking = useOptions((s) => s.picking);
   const zoom = useOptions((s) => s.zoom);
   const root = useRef<HTMLDivElement>(null);
   const space = useRef<HTMLDivElement>(null);
@@ -100,7 +102,11 @@ export function Preview({ phone = false }: { phone?: boolean }) {
                 aria-label="Picture at the playhead"
                 className="block size-full"
               />
-              {!full && <Handles scale={scale} guides={guides} />}
+              {picking ? (
+                <PickColor clipId={picking} />
+              ) : (
+                !full && <Handles scale={scale} guides={guides} />
+              )}
               {empty && (
                 <p
                   style={{ color: inkOn(project.background) }}

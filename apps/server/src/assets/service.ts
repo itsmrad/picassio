@@ -31,6 +31,7 @@ import { KEEP_REMOVED_DAYS, keptSince } from "../keep.ts";
 import { shownAsset } from "../shown.ts";
 import { lookKeys } from "../smart/stored.ts";
 import type { Storage } from "../storage.ts";
+import { plainName } from "../text.ts";
 
 export async function hashOf(content: Readable): Promise<string> {
   const hash = createHash("sha256");
@@ -74,8 +75,10 @@ const TYPES: Record<string, AssetKind> = {
 };
 export const ACCEPTED_TYPES = Object.keys(TYPES);
 export const MAX_PART_BYTES = 16 * 1024 * 1024;
-/** What an import stores for an asset. */
-const FILES = ["original", "proxy.mp4", "proxy.webm", "thumb", "strip", "peaks"];
+const FILES: (keyof AssetFiles)[] = ["original", "proxy", "thumb", "strip", "peaks"];
+/** All that an import can have stored. When it stops halfway, the row does not name them yet. */
+const importedKeys = (assetId: string) =>
+  [...FILES, "proxy.mp4", "proxy.webm"].map((name) => `assets/${assetId}/${name}`);
 const ABANDONED_MS = 3 * 24 * 3600_000;
 
 export const SOUND_MIME = "audio/webm";
@@ -190,6 +193,8 @@ export class Assets {
   }
 
   uploadPath = (assetId: string) => join(this.config.DATA_DIR, "uploads", assetId);
+  /** The parts of a preview copy that is still being made. Here, because they are not kept. */
+  partsPath = (assetId: string) => join(this.config.DATA_DIR, "parts", assetId);
 
   async startUpload(
     ownerId: string,
@@ -202,7 +207,7 @@ export class Assets {
     },
   ): Promise<Asset> {
     const { reference, ...file } = input;
-    const kind = TYPES[input.mime];
+    const kind = Object.hasOwn(TYPES, input.mime) ? TYPES[input.mime] : undefined;
     if (!kind) {
       throw new AppError(
         422,
@@ -216,7 +221,8 @@ export class Assets {
     }
     await mkdir(join(this.config.DATA_DIR, "uploads"), { recursive: true });
     const source = reference ? "reference" : "upload";
-    return this.createIfItFits({ ...file, ownerId, kind, status: "uploading", source });
+    const name = plainName(input.name);
+    return this.createIfItFits({ ...file, name, ownerId, kind, status: "uploading", source });
   }
 
   /** Refuses a file for which the person has no space left. */
@@ -465,19 +471,20 @@ export class Assets {
     });
   }
 
+  /** Deletes what an import stored before it was refused or stopped. */
+  removeImported = (assetId: string) => this.storage.remove(importedKeys(assetId));
+
   /** Deletes an asset and its files at once, for one that no project can be using. */
   async erase(asset: Asset) {
     const { id } = asset;
-    // An import that stopped halfway may have stored files that the row does not name yet.
-    const names = [...FILES, "proxy.mp4", "proxy.webm"];
-    const files = names.map((name) => `assets/${id}/${name}`);
     // What was seen in a copy is stored with its original, which may have gone before the copy.
     const from = asset.source === "edited" && (asset.generation?.from as string | undefined);
     const last = from && !(await this.db.$count(assets, eq(assets.id, from)));
     const seen = lookKeys(last ? { id: from, durationMs: asset.durationMs } : asset);
     // Files first: while the row is there, they still count and can be deleted later.
     await rm(this.uploadPath(id), { force: true });
-    await this.storage.remove([...Object.values(asset.files), ...files, ...seen]);
+    await rm(this.partsPath(id), { recursive: true, force: true });
+    await this.storage.remove([...Object.values(asset.files), ...importedKeys(id), ...seen]);
     await this.db.delete(assets).where(eq(assets.id, id));
     await this.announce({ ...asset, deletedAt: asset.deletedAt ?? new Date() });
   }

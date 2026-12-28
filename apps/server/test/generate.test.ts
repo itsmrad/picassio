@@ -1500,7 +1500,7 @@ test("a transcript that may have been made is counted, and never made twice", as
   expect(calls).toHaveLength(0);
   expect(await books()).toMatchObject([{ status: "unknown" }]);
 
-  // Trying again starts afresh.
+  // Trying again starts afresh, until the words are there.
   answers[url] = () =>
     json({ language_code: "eng", words: [{ text: "Hi", start: 0, end: 0.5, type: "word" }] });
   for (const again of [job.id, failed.id]) {
@@ -1508,7 +1508,7 @@ test("a transcript that may have been made is counted, and never made twice", as
     expect((await end(again)).status).toBe("succeeded");
   }
   const paid = (await books()).filter((row) => row.status === "spent");
-  expect(paid).toHaveLength(2);
+  expect(paid).toHaveLength(1);
   expect(price.usd).toBeGreaterThan(0);
   for (const { costUsd } of paid) expect(costUsd).toBeCloseTo(price.usd, 6);
   expect((await assets.get(id, ana.userId)).transcript!.words).toHaveLength(1);
@@ -1608,10 +1608,26 @@ test("asking for the same transcript many times at once is paid for once", async
   answer();
   await done(all[0]!.body.id);
   expect(await database.db.select().from(usage)).toHaveLength(1);
-  // Once it is over, it can be done again.
-  const again = (await ask()).body.id;
-  expect(ids.has(again)).toBe(false);
-  await done(again);
+  // Once it is over, asking again is free, in its language or in none.
+  const price = async (body: object) =>
+    (await ana("POST", `/api/generate/${id}/transcript/estimate`, body)).body.usd;
+  const books = () => database.db.$count(usage);
+  for (const body of [{}, { language: "en" }]) {
+    expect(await price(body)).toBe(0);
+    const { body: free } = await ask(body);
+    await done(free.id);
+    expect(await jobs.get(free.id, ana.userId)).toMatchObject({
+      status: "succeeded",
+      result: { assetId: id, language: "en", words: 1 },
+    });
+  }
+  expect(await books()).toBe(1);
+  // Unless the person wants it to listen again, or wants another language.
+  for (const [i, body] of [{ again: true }, { language: "hi" }].entries()) {
+    expect(await price(body)).toBeGreaterThan(0);
+    await done((await ask(body)).body.id);
+    expect(await books()).toBe(i + 2);
+  }
 }, 60_000);
 
 test("one person's slow videos do not hold up what others wait for", async () => {
@@ -1699,3 +1715,87 @@ test.each(["before it is written down", "right before sending"])(
   },
   30_000,
 );
+
+test("a request sent again with its key makes and pays for one picture", async () => {
+  const { database, config } = server.services;
+  await database.db.delete(usage);
+  const wish = { kind: "image", prompt: "a blue door" };
+  const send = (body: object, key: string, who = ana) =>
+    who("POST", "/api/generate", body, { "idempotency-key": key });
+  const all = await Promise.all(Array.from({ length: 5 }, () => send(wish, "door")));
+  expect(all.map((r) => r.status)).toEqual([201, 201, 201, 201, 201]);
+  const [id, ...others] = new Set(all.map((r) => r.body.id));
+  expect(others).toEqual([]);
+  await settled(id);
+  expect((await send(wish, "door")).body).toMatchObject({ id, status: "ready" });
+  expect(calls.filter((c) => c.method === "POST")).toHaveLength(1);
+  // Requests that arrive together may each be checked for real people first.
+  const paid = (await database.db.select().from(usage)).filter((row) => row.purpose !== "check");
+  expect(paid).toHaveLength(1);
+
+  // The key belongs to this request, and to this person.
+  const changes: object[] = [
+    ...[{ prompt: "a red door" }, { model: "fal/flux-2-pro" }, { aspect: "9:16" }, { name: "x" }],
+    ...[{ kind: "voice" }, { kind: "voice", voice: "a" }, { params: { seed: 1 } }],
+  ];
+  for (const change of changes) {
+    const other = await send({ ...wish, ...change }, "door");
+    expect([change, other.status, other.body.error?.code]).toEqual([change, 409, "key_used"]);
+  }
+  expect((await send(wish, "x".repeat(201))).status).toBe(400);
+  expect((await send(wish, "")).status).toBe(400);
+  const bob = await server.signUp("bob");
+  expect((await send(wish, "door", bob)).body.id).not.toBe(id);
+
+  // One that was refused before it started can be sent again.
+  config.FAL_KEY = undefined;
+  expect((await send(wish, "later")).status).toBe(422);
+  config.FAL_KEY = "fal-secret";
+  expect((await send(wish, "later")).status).toBe(201);
+});
+
+test("another version ordered twice with one key is made once", async () => {
+  const first = await settled((await generate({ kind: "image", prompt: "a hill" })).body.id);
+  calls = [];
+  const vary = (key: string, changes = {}) =>
+    ana("POST", `/api/generate/${first.id}/vary`, changes, { "idempotency-key": key });
+  const all = await Promise.all([vary("again"), vary("again"), vary("again")]);
+  expect(all.map((r) => r.status)).toEqual([201, 201, 201]);
+  const [id, ...others] = new Set(all.map((r) => r.body.id));
+  expect(others).toEqual([]);
+  expect(id).not.toBe(first.id);
+  await settled(id);
+  expect(posts()).toHaveLength(1);
+  expect((await vary("again", { prompt: "a lake" })).status).toBe(409);
+  expect((await vary("more")).body.id).not.toBe(id);
+
+  // An answer must not be something that is no longer there.
+  await ana("DELETE", `/api/assets/${id}`);
+  const gone = await vary("again");
+  expect([gone.status, gone.body.error.code]).toEqual([409, "key_used"]);
+});
+
+test("a retry sent again with its key is one try, however that ended", async () => {
+  const picture = `POST ${FAL}/fal-ai/flux/schnell`;
+  answers[picture] = () => json({ detail: "no" }, 422);
+  const wish = { kind: "image", prompt: "x" };
+  const start = () => ana("POST", "/api/generate", wish, { "idempotency-key": "start" });
+  const { id } = await settled((await start()).body.id);
+  calls = [];
+  const retry = (key: string) =>
+    ana("POST", `/api/generate/${id}/retry`, undefined, { "idempotency-key": key });
+  const tries = await Promise.all([retry("one"), retry("one"), retry("one")]);
+  expect(tries.map((t) => t.status)).toEqual([200, 200, 200]);
+  await settled(id);
+  expect((await retry("one")).body.status).toBe("failed");
+  expect(posts()).toHaveLength(1);
+
+  answers = falPicture();
+  expect((await retry("two")).status).toBe(200);
+  await settled(id);
+  expect((await retry("two")).body.status).toBe("ready");
+  expect((await retry("three")).status).toBe(409);
+  expect(posts()).toHaveLength(2);
+  // The first request still knows its own.
+  expect((await start()).body).toMatchObject({ id, status: "ready" });
+});
