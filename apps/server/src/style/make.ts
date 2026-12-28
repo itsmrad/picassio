@@ -140,7 +140,7 @@ const strength = (hex: string) => {
 };
 
 /** Colours, lettering, texture, and movement for titles, charts, and characters. */
-export function themeFor(style: StyleValues, name = "Learned style"): Theme {
+export function themeFor(style: StyleValues): Theme {
   const { title, text } = lettering(style);
   const face = style["text.face"] ?? "sans";
   const palette = style["color.palette"] ?? ["#14161a", "#f4f1ea", "#ffd84d"];
@@ -171,7 +171,7 @@ export function themeFor(style: StyleValues, name = "Learned style"): Theme {
     spring: "spring",
   } as const;
   return Theme.parse({
-    name: name.slice(0, 40),
+    name: "Learned style",
     colors: { base: { bg: bg.slice(0, 7), ink: ink.slice(0, 7), accent, accent2 } },
     fonts: { display: { ...title, uppercase: style["captions.uppercase"] ?? false }, text },
     shape: {

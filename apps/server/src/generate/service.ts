@@ -21,7 +21,7 @@ import { PermanentError } from "../jobs/queue.ts";
 import { convert } from "../media/convert.ts";
 import type { Ffmpeg } from "../media/ffmpeg.ts";
 import type { Projects } from "../projects/service.ts";
-import { elevenlabsVoice } from "../speech/elevenlabs.ts";
+import { elevenlabsVoice, isVerifiedOwnVoice } from "../speech/elevenlabs.ts";
 import { sarvamVoice } from "../speech/sarvam.ts";
 import type { Voicer } from "../speech/types.ts";
 import type { Storage } from "../storage.ts";
@@ -221,14 +221,15 @@ export class Generate {
       this.markOf(key) === old.sentWith &&
       Date.now() - Date.parse(sent.at!) < TICKET_LASTS_MS;
     if (!reuse && !mayPay) return null;
-    // Checked again, because a voice or a picture may not be theirs to use any more.
-    const generation = reuse
-      ? { ...old, tryId }
-      : await this.setAside(
-          { ...old.context, ownerId },
-          (await this.check(old.request, ownerId)).request,
-          tryId,
-        );
+    let generation: Generation = { ...old, tryId };
+    if (!reuse) {
+      // Checked again, because a voice or a picture may not be theirs to use any more.
+      const { request } = await this.check(old.request, ownerId);
+      // The person asks for it now, so it is not held to the budget of the message or run before.
+      const { projectId, purpose } = old.context;
+      const paid = await this.setAside({ ownerId, projectId, purpose }, request, tryId);
+      generation = { ...paid, context: old.context };
+    }
     let claimed: Asset | null = null;
     try {
       claimed = await database.db.transaction(async (tx) => {
@@ -282,8 +283,10 @@ export class Generate {
     request: FinalRequest,
     tryId: string,
   ): Promise<Generation> {
-    const { ai, spending } = this.deps;
+    const { ai, assets, spending } = this.deps;
     const { ownerId, jobId, workerId, ...rest } = context;
+    // The size is not known yet. Refused only when nothing fits, because a paid file is always kept.
+    await assets.checkRoom(ownerId, 1);
     const model = findModel(request.model);
     const { paidBy } = await ai.keyFor(ownerId, model.provider);
     const costUsd = model.cost(request);
@@ -382,7 +385,11 @@ export class Generate {
     if (paidBy !== generation.paidBy) {
       throw new AppError(409, "key_changed", "The key for this model changed. Try again.");
     }
-    if (!generation.sent) generation.sentWith = this.markOf(key);
+    if (!generation.sent) {
+      generation.sentWith = this.markOf(key);
+      // Again, because it can have waited in the queue since it was asked for.
+      await this.checkVoice(model, request, asset.ownerId);
+    }
     const reservation = spending.resume(generation.usageId);
     const save = async (sent: Generation["sent"]) => {
       if (sent && !generation.sent) await reservation.sent();
@@ -548,15 +555,22 @@ export class Generate {
     request.aspect = ids.length ? input.aspect && shape : shape;
     request.durationMs = length && fitLength(label, length, input, video);
     request.voice = model.voices && (input.voice ?? model.voices[0]!.id);
-    if (model.voices && !model.voices.some((v) => v.id === request.voice)) {
-      // People can use voices they made themselves, but only with their own key.
-      const own =
-        model.provider === "elevenlabs" &&
-        ownerId &&
-        (await this.deps.ai.keyFor(ownerId, model.provider)).paidBy === "user";
-      if (!own) refuse(`${label} has no voice called ${request.voice}.`);
-    }
+    await this.checkVoice(model, request, ownerId);
     return { model, request };
+  }
+
+  /** Allows the voices we list, and with a person's own key their own voice. */
+  private async checkVoice(model: MediaModel, { voice }: FinalRequest, ownerId?: string) {
+    if (!model.voices || !voice || model.voices.some((v) => v.id === voice)) return;
+    const mayHaveOwn = model.provider === "elevenlabs" && ownerId;
+    const found = mayHaveOwn ? await this.deps.ai.keyFor(ownerId, model.provider) : null;
+    if (found?.paidBy !== "user") {
+      return refuse(`${model.label} has no voice called ${voice}.`);
+    }
+    if (await isVerifiedOwnVoice(found.key, voice)) return;
+    const message =
+      "This voice cannot be used. Choose one from the list, or a professional clone of your own voice that ElevenLabs has verified.";
+    throw new AppError(422, "voice_not_verified", message);
   }
 
   private async references(ids: string[], ownerId: string): Promise<Asset[]> {

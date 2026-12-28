@@ -45,7 +45,7 @@ const plan = Plan.parse({
   })),
 });
 const title = (id: string, words: string) => ({ id, template: "title", content: { title: words } });
-const draw = (replies: Reply[], signal = AbortSignal.timeout(10_000)) => {
+const draw = (replies: Reply[], other: object = {}) => {
   asked = [];
   answers = replies;
   return drawScenes(["s01", "s02"], {
@@ -58,9 +58,10 @@ const draw = (replies: Reply[], signal = AbortSignal.timeout(10_000)) => {
       earlier: [],
     },
     spend: { ownerId, projectId: null, purpose: "draw" },
-    signal,
+    signal: AbortSignal.timeout(10_000),
     canvas: { width: 1920, height: 1080 },
     timings: new Map(plan.scenes.map((s) => [s.id, { words: [], durationMs: 5000 }])),
+    ...other,
   });
 };
 
@@ -86,6 +87,17 @@ test("a scene is repaired, then given to the strong model, and is a plain title 
   });
 });
 
+test("a drawn thing that the scene does not name never reaches the screen", async () => {
+  const stops = [{ label: "Outer bank" }, { label: "Inner bank" }];
+  const ship = { id: "s01", template: "travel", content: { thing: "ship", stops } };
+  const [one, two] = [title("s01", "Outside"), title("s02", "Inside")];
+  const { drawn, tries } = await draw([{ scenes: [ship, two] }, { scenes: [one] }]);
+  expect(tries[0]!.join()).toContain(
+    's01: it draws a ship, which the scene does not name. Use "title"',
+  );
+  expect(drawn[0]).toMatchObject({ by: "repair", graphic: { template: "title" } });
+});
+
 test("what is right is kept when the strong model does not answer", async () => {
   const right = title("s01", "Outside");
   const wrong = { id: "s02", template: "pie", content: {} };
@@ -96,7 +108,7 @@ test("what is right is kept when the strong model does not answer", async () => 
     expect(asked.at(-1)).toBe(STRONG);
   }
   const stop = new AbortController();
-  const stopped = draw([...tries, () => stop.abort(new Error("Stopped"))], stop.signal);
+  const stopped = draw([...tries, () => stop.abort(new Error("Stopped"))], { signal: stop.signal });
   await expect(stopped).rejects.toThrow();
 });
 
@@ -136,15 +148,24 @@ test("nobody waits in front of an empty picture", () => {
   expect(fillEarly(soon, shot)).toEqual(soon);
 });
 
-test("a figure that nothing explains comes at once, and an explained one waits for its word", () => {
-  const shot = { width: 1920, height: 1080, durationMs: 11_000 };
-  const lone = {
-    ...{ template: "number", theme: "storybook", beats: [7400] },
-    content: { value: 18000, prefix: "$", label: "or more, in a single year" },
-  };
-  expect(fillEarly(lone, shot).beats![0]).toBeLessThan(2000);
-  const explained = { ...lone, content: { ...lone.content, context: "7% of $262,000" } };
-  expect(fillEarly(explained, shot)).toEqual(explained);
+test("a lone figure waits for its word, and is not asked for again", async () => {
+  const words = "Because of all that, seven percent of it comes to more than $18,000."
+    .split(" ")
+    .map((text, i) => ({ text, startMs: i * 600, endMs: i * 600 + 500 }));
+  const said = { ...plan.scenes[0]!, narration: words.map((w) => w.text).join(" ") };
+  const content = { value: 18, prefix: "$", label: "in one year, in thousands", cue: "Because" };
+  const { drawn } = await draw([{ scenes: [{ id: "s01", template: "number", content }] }], {
+    plan: { ...plan, scenes: [said] },
+    timings: new Map([["s01", { words, durationMs: 9000 }]]),
+    // The emptiest picture there is.
+    canvas: { width: 1080, height: 1080 },
+    theme: "inkwell",
+  });
+  expect(asked).toEqual([SMALL]);
+  expect(drawn[0]!.graphic).toMatchObject({
+    content: { value: 18000, label: "in one year" },
+    beats: [words.at(-1)!.startMs],
+  });
 });
 
 test("a ring never shows one part's figure while another is said", () => {

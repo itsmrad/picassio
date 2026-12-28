@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useLocation } from "wouter";
 import { useProjects } from "../pages/use-projects.ts";
 import { Button } from "../ui/button.tsx";
@@ -7,24 +7,42 @@ import { Dialog } from "../ui/dialog.tsx";
 import { Field } from "../ui/field.tsx";
 import { Progress } from "../ui/progress.tsx";
 import { Select } from "../ui/select.tsx";
-import { applyStyle, type Part, type PartReport, type Style, stopJob, useApply } from "./server.ts";
+import { type Applying, forget, hasEnded, useApplying } from "./apply-news.tsx";
+import {
+  applyStyle,
+  type Part,
+  type PartReport,
+  type Saved,
+  type Style,
+  stopJob,
+  useApply,
+} from "./server.ts";
 
 interface Props {
   style: Style;
   open: boolean;
   onClose(): void;
+  onSaved: Saved;
 }
 
 /** Edits a project in this style, then says what became of each part. */
-export function ApplyDialog({ style, open, onClose }: Props) {
+export function ApplyDialog({ style, open, onClose, onSaved }: Props) {
   const [, go] = useLocation();
   const { data: projects, error: noProjects, refetch } = useProjects(open);
   const [chosen, setChosen] = useState<string | null>(null);
   const [changed, setChanged] = useState<Partial<Record<Part, boolean>>>({});
-  const [work, setWork] = useState<{ jobId: string; projectId: string } | null>(null);
+  const [work, setWork] = useState<Applying | null>(null);
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
   const job = useApply(work);
+  const ended = hasEnded(job.data?.status);
+  // While this is closed, a message says how it ended.
+  useEffect(() => {
+    if (!work || !open) return;
+    if (ended) forget(work.jobId);
+    useApplying.setState({ shown: work.jobId });
+    return () => useApplying.setState({ shown: null });
+  }, [work, open, ended]);
 
   // One that was deleted since is not in the list any more.
   const known = projects?.find((p) => p.id === chosen) ?? (projects?.length === 1 && projects[0]);
@@ -44,8 +62,11 @@ export function ApplyDialog({ style, open, onClose }: Props) {
   };
   const start = () =>
     attempt(async () => {
-      const { id } = await applyStyle(style.id, project!.id, parts);
-      setWork({ jobId: id, projectId: project!.id });
+      const { id } = await onSaved((id) => applyStyle(id, project!.id, parts));
+      const { id: projectId, name } = project!;
+      const started = { jobId: id, projectId, project: name, style: style.name };
+      useApplying.setState((s) => ({ running: [...s.running, started] }));
+      setWork(started);
     });
   const problem = refused && (
     <p role="alert" className="text-danger text-sm">

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
@@ -8,7 +8,7 @@ import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { jobs, assets as rows } from "../src/db/schema.ts";
 import { parseRange } from "../src/routes/send-file.ts";
-import { S3Storage } from "../src/storage.ts";
+import { DiskStorage, S3Storage } from "../src/storage.ts";
 import { testServer, until } from "./helpers.ts";
 
 let server: Awaited<ReturnType<typeof testServer>>;
@@ -42,6 +42,27 @@ test("uploads in parts, and continues after an interruption", async () => {
   const done = await ana("POST", `/api/assets/${id}/upload/finish`);
   expect(done.body.status).toBe("processing");
   expect((await put(0, "01234")).status).toBe(409);
+});
+
+test("an upload that breaks off before it is read does not stop the server", async () => {
+  const { id } = (await start()).body.asset;
+  let breakOff = () => {};
+  const body = new ReadableStream({
+    start(controller) {
+      breakOff = () => controller.error(new Error("aborted"));
+    },
+  });
+  // Refused without a look at the body. An error nobody handles fails the whole test run.
+  // Without a length, the size check would wait for the end of the body first.
+  const origin = "http://localhost:5173";
+  const headers = { cookie: ana.cookie, origin, "content-length": "2" };
+  const answer = await server.app.request(`/api/assets/${id}/upload?offset=8`, {
+    ...({ method: "PUT", headers, body, duplex: "half" } as RequestInit),
+  });
+  expect(answer.status).toBe(409);
+  breakOff();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect((await ana("GET", `/api/assets/${id}/upload`)).body.received).toBe(0);
 });
 
 test("a repeated first part does not destroy the parts after it", async () => {
@@ -138,6 +159,25 @@ test("does not clear away an upload that is finished at that moment", async () =
   const shown = (await ana("GET", `/api/assets/${id}`)).status;
   expect(shown).toBe(there ? 200 : 404);
   vi.restoreAllMocks();
+});
+
+test("deleting a file for good also deletes previews that its import never got to name", async () => {
+  const { assets, config, storage } = server.services;
+  const { id } = (await start()).body.asset;
+  const file = join(config.DATA_DIR, "preview");
+  writeFileSync(file, "preview");
+  const stored = ["proxy.mp4", "proxy.webm", "thumb"].map((name) => `assets/${id}/${name}`);
+  for (const key of stored) await storage.putFile(key, file, "video/mp4");
+  await assets.erase(await assets.get(id, ana.userId));
+  expect(await Promise.all(stored.map((key) => storage.size(key)))).toEqual([null, null, null]);
+});
+
+test("a file that could not be stored leaves nothing on the disk", async () => {
+  const root = join(server.services.config.DATA_DIR, "disk");
+  const disk = new DiskStorage(root);
+  // Opening a folder works, and reading it fails, like a disk that fills up halfway.
+  await expect(disk.putFile("film/original", server.services.config.DATA_DIR)).rejects.toThrow();
+  expect(readdirSync(join(root, "film"))).toEqual([]);
 });
 
 test("an exported file is not shown as one that can be generated again", async () => {

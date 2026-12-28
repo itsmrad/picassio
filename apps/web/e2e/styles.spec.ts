@@ -70,6 +70,34 @@ test("a ready-made style can be started from, renamed, and deleted", async ({ pa
   await expect(page.getByText("No styles yet")).toBeVisible();
 });
 
+test("only looking at a style saves nothing", async ({ page }) => {
+  const saved: string[] = [];
+  page.on("request", (r) => r.method() === "POST" && saved.push(new URL(r.url()).pathname));
+  for (const style of [/Paper explainer/, "Copy a style"]) {
+    await page.getByRole("button", { name: style }).click();
+    await expect(page.getByRole("textbox", { name: "Name of this style" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Delete" })).toHaveCount(0);
+    await page.reload();
+    await page.getByRole("button", { name: "All styles" }).click();
+    await expect(page.getByText("No styles yet")).toBeVisible();
+  }
+  expect(saved.filter((path) => path.startsWith("/api/styles"))).toEqual([]);
+
+  // The first change saves it, once, and Back does not lead to the unsaved one.
+  await page.getByRole("button", { name: /Calm talking head/ }).click();
+  const length = page
+    .getByRole("listitem")
+    .filter({ hasText: "Typical shot length" })
+    .getByRole("spinbutton");
+  await length.fill("4");
+  await length.press("Enter");
+  await expect(page).toHaveURL(/\/styles\/sty_/);
+  await expect(length).toHaveValue("4");
+  await page.goBack();
+  await expect(page.getByRole("link", { name: /Calm talking head/ })).toHaveCount(1);
+  expect(saved.filter((path) => path === "/api/styles")).toHaveLength(1);
+});
+
 test("a link that is not one video is refused, and says what to paste", async ({ page }) => {
   await page.getByRole("button", { name: "Copy a style" }).click();
   await page.getByRole("textbox", { name: "Link to a video" }).fill("https://example.com/video");
@@ -77,6 +105,9 @@ test("a link that is not one video is refused, and says what to paste", async ({
   await expect(
     page.getByText("Paste the link of one YouTube or Instagram video.", { exact: true }),
   ).toBeVisible();
+  // No empty style is left behind.
+  await page.getByRole("button", { name: "All styles" }).click();
+  await expect(page.getByText("No styles yet")).toBeVisible();
 });
 
 test("values stay readable beside a wide picture, and a removed one can come back", async ({
@@ -190,12 +221,68 @@ test("a style edits a project, says what became of each part, and one undo takes
   await expect.poll(captions).toBe(0);
 });
 
+test("after its window is closed, a message on any page says a style was applied", async ({
+  page,
+  baseURL,
+}) => {
+  const headers = { origin: baseURL! };
+  const { id } = await (await page.request.post("/test/project", { headers })).json();
+  const captions = async () => {
+    const { doc } = await (await page.request.get(`/api/projects/${id}`)).json();
+    const track = doc.tracks.find((t: { role: string }) => t.role === "captions");
+    return track.clips.length > 0 && !track.hidden;
+  };
+  const apply = async (style: RegExp) => {
+    await page.goto("/styles");
+    await page.getByRole("button", { name: style }).click();
+    await page.getByRole("button", { name: "Use on a project" }).click();
+    const dialog = page.getByRole("dialog");
+    // It ends only after the window is closed.
+    let closed = () => {};
+    const held = new Promise<void>((done) => {
+      closed = done;
+    });
+    await page.route("**/api/jobs/*", async (route) => {
+      await held;
+      await route.continue();
+    });
+    await dialog.getByRole("button", { name: "Edit the project" }).click();
+    await expect(dialog.getByText("You can close this.")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "All styles" }).click();
+    closed();
+  };
+  const message = page.getByRole("listitem").filter({ hasText: "now has the style" });
+
+  await apply(/Fast talking head/);
+  await expect(message).toContainText('"Kitchen tour" now has the style', { timeout: 20_000 });
+  await message.getByRole("button", { name: "Open" }).click();
+  await expect(page.getByLabel("Project name")).toHaveValue("Kitchen tour");
+  expect(await captions()).toBe(true);
+
+  await apply(/Quiet documentary/);
+  await expect(message).toContainText("Your captions are hidden", { timeout: 20_000 });
+  expect(await captions()).toBe(false);
+  await message.getByRole("button", { name: "Undo" }).click();
+  await expect(page.getByText('The style is undone in "Kitchen tour".').first()).toBeVisible();
+  expect(await captions()).toBe(true);
+});
+
 test("a part the style says nothing about starts off, and a failed edit can be tried again", async ({
   page,
   baseURL,
 }) => {
-  await page.request.post("/test/project", { headers: { origin: baseURL! } });
-  await page.getByRole("button", { name: "Copy a style" }).click();
+  const headers = { origin: baseURL! };
+  await page.request.post("/test/project", { headers });
+  const made = await page.request.post("/api/styles", { headers, data: { name: "By hand" } });
+  const { id } = await made.json();
+  await page.goto(`/styles/${id}`);
+  await expect(page.getByRole("button", { name: "Upload videos" })).toBeVisible();
+  // There is nothing in it to use yet.
+  await expect(page.getByRole("button", { name: "Use on a project" })).toHaveCount(0);
+  const chosen = { "story.energy": 3 };
+  await page.request.patch(`/api/styles/${id}`, { headers, data: { chosen } });
+  await page.reload();
   await page.getByRole("button", { name: "Use on a project" }).click();
   const dialog = page.getByRole("dialog");
   const pauses = dialog.getByRole("checkbox", { name: /Pauses/ });
@@ -249,10 +336,14 @@ test("when it cannot see how an edit is going, it looks again and does not start
 
 test("a failed video is tried again in its place, also when the style is full", async ({
   page,
+  baseURL,
 }) => {
-  await page.getByRole("button", { name: /Calm talking head/ }).click();
-  await expect(page.getByRole("textbox", { name: "Name of this style" })).toBeVisible();
-  const url = `/api/styles/${page.url().split("/").at(-1)}`;
+  const made = await page.request.post("/api/styles", {
+    headers: { origin: baseURL! },
+    data: { name: "Mine", preset: "calm-talking-head" },
+  });
+  const { id } = await made.json();
+  const url = `/api/styles/${id}`;
   const examples = Array.from({ length: 10 }, (_, i) => ({
     ...{
       id: `exm_${i}`,
@@ -284,7 +375,7 @@ test("a failed video is tried again in its place, also when the style is full", 
     asked.push(`${route.request().method()} ${new URL(route.request().url()).pathname}`);
     return route.fulfill({ status: 202, json: examples[3] });
   });
-  await page.reload();
+  await page.goto(`/styles/${id}`);
   const row = page.getByRole("listitem").filter({ hasText: "Video 3" });
   await expect(row).toContainText("It has cost $0.020.");
   await row.getByRole("button", { name: "Try again" }).click();

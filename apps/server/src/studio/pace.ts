@@ -1,6 +1,7 @@
 import { type Canvas, createCanvas } from "@napi-rs/canvas";
 import { drawGraphic, type GraphicSpec, paletteFor, resolveTheme } from "@picassio/graphics";
 import { registerFonts } from "@picassio/render/node";
+import { fromHex } from "../style/measure/color.ts";
 import { isSaid } from "./facts.ts";
 
 /** Something must be on screen by now, whatever the narrator is saying. */
@@ -10,8 +11,6 @@ const EMPTY = 0.4;
 /** From one item to the next while the picture is empty. */
 const HURRY_MS = 750;
 const STEP_MS = 250;
-/** A figure that nothing explains counts up right away. */
-const LONE_FIGURE_MS = 1700;
 /** Draws the empty places of its items from the start, so there is something to look at. */
 const SHOWS_ITS_PLACES = new Set(["bars"]);
 /** How long after its last part a ring shows its first part again. */
@@ -37,7 +36,7 @@ export function fullness(graphic: GraphicSpec, shot: Shot, times: number[]): num
   registerFonts();
   const scale = WIDTH / Math.max(shot.width, shot.height);
   const canvas = createCanvas(Math.round(shot.width * scale), Math.round(shot.height * scale));
-  const ground = hex(paletteFor(resolveTheme(graphic.theme), graphic.ground ?? "base").bg);
+  const ground = fromHex(paletteFor(resolveTheme(graphic.theme), graphic.ground ?? "base").bg);
   const count = (localMs: number) => {
     const ctx = canvas.getContext("2d");
     ctx.save();
@@ -71,8 +70,6 @@ function filledCells(canvas: Canvas, ground: number[]): number {
   return filled;
 }
 
-const hex = (color: string) => [1, 3, 5].map((i) => Number.parseInt(color.slice(i, i + 2), 16));
-
 /**
  * Items appear as the narrator names them, but nobody waits in front of an empty picture: they come early
  * while most of the picture is missing.
@@ -80,9 +77,7 @@ const hex = (color: string) => [1, 3, 5].map((i) => Number.parseInt(color.slice(
 export function fillEarly(graphic: GraphicSpec, shot: Shot): GraphicSpec {
   if (!graphic.beats || SHOWS_ITS_PLACES.has(graphic.template)) return graphic;
   const beats = [...graphic.beats];
-  if (graphic.template === "number" && !graphic.content.context)
-    return { ...graphic, beats: beats.map((ms) => Math.min(ms, LONE_FIGURE_MS)) };
-  // A single item fills the frame until its word.
+  // A single item fills the frame until its word. The label of a lone figure stands there.
   if (beats.length < 2) return graphic;
   for (let next = 0; next < beats.length; next++) {
     const early = next ? beats[next - 1]! + HURRY_MS : FIRST_ITEM_MS;

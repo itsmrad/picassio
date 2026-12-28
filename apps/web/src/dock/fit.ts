@@ -14,7 +14,7 @@ const NEAR_END_MS = 1000;
 /** Sound is never cut shorter than this. A sliver could not be heard, seen, or grabbed. */
 const LEAST_SOUND_MS = 1000;
 
-const picturesEnd = (doc: ProjectDoc) =>
+export const picturesEnd = (doc: ProjectDoc) =>
   Math.max(
     0,
     ...doc.tracks

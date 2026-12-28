@@ -106,7 +106,7 @@ export function useLibrary(projectId: string) {
     void readAgain(queries, ["assets", projectId]);
   }, [saved, used, queries, projectId]);
 
-  // Another project starts afresh.
+  // Another project starts afresh, and so does another person who signs in on this page.
   useEffect(
     () => () => {
       show(START);
@@ -312,7 +312,14 @@ function YourMedia({ onUpload }: { onUpload(): void }) {
           <EmptyState
             className="h-full"
             title="Nothing here yet"
-            hint="Drop videos, pictures or sound here, or paste them."
+            hint={
+              <>
+                <span className="touch:hidden">
+                  Drop videos, pictures or sound here, or paste them.
+                </span>
+                <span className="hidden touch:inline">Add videos, pictures or sound.</span>
+              </>
+            }
             action={
               <Button
                 onClick={() => {
