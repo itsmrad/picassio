@@ -93,6 +93,32 @@ test.each(PROGRAMS)("%s edits through the chat, and its answer is one undo", asy
   expect(await seconds()).toBe(10);
 });
 
+test("a new film is looked at before the user reads that it is ready, a small cut is not", async () => {
+  const { ask, answered, byHand } = await newChat();
+  await byHand([{ type: "clip.remove", clipIds: ["clip_aaa111"] }]);
+  const title = (words: string) => ({
+    tool: "graphic",
+    input: { template: "title", content: { title: words }, how: "insert", seconds: 4 },
+  });
+  await ask(PROGRAMS[0]!, [title("Bread at home"), title("Start tonight"), { say: "Ready!" }]);
+  const film = await answered();
+  expect(film).toMatchObject({ status: "done", error: null });
+  expect(film.parts.map((p: { name?: string }) => p.name).filter(Boolean)).toEqual([
+    "graphic",
+    "graphic",
+    "check_film",
+  ]);
+  expect(textOf(film)).toContain("Now it is ready.");
+  expect(textOf(film)).not.toContain("Ready!");
+  // It did not repair it, so the user hears what is wrong.
+  expect(textOf(film)).toMatch(/Not right yet: at 0:00, the film opens on words over a background/);
+  await ask(PROGRAMS[0]!, [cut(0, 1), { say: "Cut." }]);
+  expect((await answered()).parts).toMatchObject([
+    { type: "tool", name: "cut" },
+    { type: "text", text: "Cut." },
+  ]);
+});
+
 test.each(PROGRAMS)("%s gets none of our secrets, and none of its own tools", async (model) => {
   const { ask, answered } = await newChat();
   await ask(model, [{ say: "Hello." }]);
