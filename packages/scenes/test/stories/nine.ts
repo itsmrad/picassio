@@ -242,7 +242,7 @@ export const nine = tell(
         see("street", "lio", "medium", {
           angle: 0,
           people: { lio: { feeling: "happy" } },
-          does: [act("lio", "jump")],
+          does: [act("lio", "wave")],
         }),
         see("street", "lio", "close", {
           ...blue,

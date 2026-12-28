@@ -145,7 +145,7 @@ export const height = tell(
           angle: 0,
           does: [act("mayor", "raise-arms")],
         }),
-        see("square", "mayor baker gran nilo", "wide", {
+        see("square", "mayor baker gran", "wide", {
           on: "mayor",
           height: "low",
           angle: 0,
@@ -224,7 +224,7 @@ export const height = tell(
         see("square", "pia-small", "full", {
           angle: 0,
           people: { "pia-small": { holds: "gift", feeling: "happy" } },
-          does: [act("pia-small", "jump")],
+          does: [act("pia-small", "nod")],
         }),
         see("square", "nilo", "medium", {
           angle: 25,
@@ -335,9 +335,10 @@ export const height = tell(
           angle: 10,
           move: "push",
           people: { nilo: { feeling: "sad" } },
-          does: [act("nilo", "look", { to: "three" })],
+          does: [act("nilo", "look", { to: "camera" })],
         }),
         see("room", "nilo", "wide", {
+          brightness: 1.8,
           angle: -20,
           height: "high",
           does: [act("nilo", "walk", { to: [-0.5, 1.8] })],
@@ -382,12 +383,12 @@ export const height = tell(
       "narrator",
       "And Pia grew, | and grew, | until something went...",
       [
-        see("square", "pia-tiny", "full", {
+        see("square", "pia-tiny", "wide", {
           angle: 0,
           word: "+3",
           does: [act("pia-tiny", "grow", { times: 1.7 })],
         }),
-        see("square", "pia-small", "full", {
+        see("square", "pia-small", "wide", {
           angle: -20,
           height: "low",
           word: "+9",
