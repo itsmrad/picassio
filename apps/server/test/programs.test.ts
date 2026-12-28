@@ -115,6 +115,28 @@ test.each(PROGRAMS)("%s gets none of our secrets, and none of its own tools", as
   expect(prompt).toMatch(/<conversation>\nUser: Do this[\s\S]*You: Hello\.\n<\/conversation>/);
 });
 
+test("a plan with nothing to pay says who does the work, and a long one is not cut short", async () => {
+  const { chat, ask, answered } = await newChat();
+  const lines = [{ label: "Story", text: "Drawn scenes about rice." }];
+  await ask(PROGRAMS[0]!, [{ tool: "show_plan", input: { lines, make: [] } }]);
+  const first = await answered();
+  const { offer, id: partId } = first.parts[0];
+  expect(offer).toMatchObject({ kind: "plan", items: [], usd: 0, upToUsd: 0 });
+  expect(offer.free).toBe("Script, scenes, captions, and library music: your Claude Code plan");
+  const yes = { accept: true, partId, upToUsd: 0 };
+  const url = `/api/chats/${chat.id}/messages/${first.id}/offer`;
+  expect((await ana("POST", url, yes)).status).toBe(200);
+  await answered();
+  const { messages } = (await ana("GET", `/api/chats/${chat.id}`)).body;
+  expect(messages.at(-2).parts[0].text).toBe("Yes, make it.");
+
+  const read = { tool: "read_project", input: {} };
+  await ask(PROGRAMS[0]!, [...Array(60).fill(read), { say: "All of it is done." }]);
+  const long = await answered();
+  expect(long).toMatchObject({ status: "done", error: null });
+  expect(long.parts.filter((p: { status?: string }) => p.status === "done")).toHaveLength(60);
+}, 60_000);
+
 test("stopping ends the program, even one that does not listen, and keeps its edits", async () => {
   const { ask, last, answered, seconds, url } = await newChat();
   const { answer } = (await ask(PROGRAMS[0]!, [cut(0, 3), { show: true }, { hangs: true }])).body;

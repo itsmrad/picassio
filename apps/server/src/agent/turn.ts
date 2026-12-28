@@ -26,8 +26,11 @@ import { clipsPaidIn } from "./tools/many-clips.ts";
 import { LimitReached } from "./tools/plan.ts";
 
 const MAX_STEPS = 16;
-/** For programs, whose steps we do not see. */
-const MAX_CALLS = 40;
+/**
+ * For programs. Their steps cost nothing, so this only ends one that goes round in circles: a whole
+ * video of drawn scenes takes a hundred or more.
+ */
+const MAX_CALLS = 1000;
 /** Most one answer may cost, whatever it does. */
 const TURN_LIMIT_USD = 0.5;
 const MAX_OUTPUT_TOKENS = 8000;
@@ -71,6 +74,7 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
       versionName: `Before "${textOf(request!).slice(0, 60)}"`,
       propose: message.mode === "propose",
       isProgram: !!program,
+      subscription: program?.name,
       undoable: job.payload.undoable as number[],
       hasUndone: done.some((r) => r.kind === "undo"),
       earlierTries: job.payload.earlierTries as string[] | undefined,

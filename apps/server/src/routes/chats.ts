@@ -150,7 +150,7 @@ export const chatRoutes = ({ chats, config, ai, programTokens }: Services) => {
             z.strictObject({
               accept: z.literal(true),
               partId: z.string().max(100),
-              upToUsd: z.number().positive(),
+              upToUsd: z.number().min(0),
               model: model.optional(),
             }),
             z.strictObject({ accept: z.literal(false), partId: z.string().max(100) }),

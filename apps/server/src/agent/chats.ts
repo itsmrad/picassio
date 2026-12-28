@@ -272,13 +272,13 @@ export class Chats {
     const part = message.parts.find((p) => p.type === "tool" && p.id === partId);
     // They agree to the number that they saw.
     if (part?.type !== "tool" || part.offer?.upToUsd !== upToUsd) throw offerGone();
-    const { kind } = part.offer;
-    const price = `$${upToUsd.toFixed(2)}`;
+    const price = upToUsd ? `, up to $${upToUsd.toFixed(2)}` : "";
+    const text = part.offer.kind === "plan" ? `Yes, make it${price}.` : `Continue${price} more.`;
     return this.send(
       chatId,
       ownerId,
       {
-        text: kind === "plan" ? `Yes, make it, up to ${price}.` : `Continue, up to ${price} more.`,
+        text,
         model: model ?? message.model!,
         mode: "apply",
         id: `yes_${partId}`.slice(0, 64),

@@ -13,11 +13,30 @@ interface Props {
   onAnswer(accept: boolean): Promise<boolean>;
 }
 
-/** A plan with its price, or work that stopped at its limit. The number on the button is the limit. */
+/** What each kind of price says. The number on the button becomes the limit. */
+function wordsFor({ kind, items, usd, upToUsd }: Offer) {
+  const [about, most] = [dollars(usd), dollars(upToUsd)];
+  if (kind === "more") {
+    return {
+      name: "More money needed",
+      items: "Left to make",
+      price: `About ${about}, never more than ${most} more. What is made so far is kept.`,
+      yes: `Continue, up to ${most} more`,
+    };
+  }
+  return {
+    name: "Plan",
+    items: "To make",
+    price: items.length ? `About ${about}, never more than ${most}.` : "Nothing to pay.",
+    yes: items.length ? `Yes, make it, up to ${most}` : "Yes, make it",
+  };
+}
+
+/** A plan with its price, or work that stopped at its limit. */
 export function OfferCard({ offer, open, onAnswer }: Props) {
   const [sending, setSending] = useState(false);
-  const { kind, lines, items, notes, usd, upToUsd, status } = offer;
-  const isPlan = kind === "plan";
+  const { lines, items, free, notes, status } = offer;
+  const words = wordsFor(offer);
   const answer = async (accept: boolean) => {
     setSending(true);
     await onAnswer(accept);
@@ -25,10 +44,11 @@ export function OfferCard({ offer, open, onAnswer }: Props) {
   };
   return (
     <section
-      aria-label={isPlan ? "Plan" : "More money needed"}
+      aria-label={words.name}
       className="flex flex-col gap-3 rounded-dialog border border-line bg-bg-2 p-3"
     >
-      {isPlan ? (
+      {offer.kind === "more" && <h3 className="font-semibold">Stopped at the limit</h3>}
+      {lines.length > 0 && (
         <dl className="flex flex-col gap-2">
           {lines.map(({ label, text }) => (
             <div key={label}>
@@ -37,12 +57,11 @@ export function OfferCard({ offer, open, onAnswer }: Props) {
             </div>
           ))}
         </dl>
-      ) : (
-        <h3 className="font-semibold">Stopped at the limit</h3>
       )}
       <div>
-        <h4 className="text-sm text-text-2">{isPlan ? "To make" : "Left to make"}</h4>
-        <ul className="flex flex-col">
+        <h4 className="text-sm text-text-2">{words.items}</h4>
+        <ul className="flex flex-col gap-1">
+          {free && <li>{free}</li>}
           {items.map((item) => (
             <li key={item.what} className="flex justify-between gap-3">
               <span className="min-w-0 break-words">{item.what}</span>
@@ -56,16 +75,11 @@ export function OfferCard({ offer, open, onAnswer }: Props) {
           <KeyMessage>{note}</KeyMessage>
         </p>
       ))}
-      <p className="font-medium">
-        About {dollars(usd)}, never more than {dollars(upToUsd)}
-        {!isPlan && " more. What is made so far is kept"}.
-      </p>
+      <p className="font-medium">{words.price}</p>
       {status === "open" && open && (
         <div className="flex flex-wrap gap-2">
           <Button look="primary" disabled={sending} onClick={() => void answer(true)}>
-            {isPlan
-              ? `Yes, make it, up to ${dollars(upToUsd)}`
-              : `Continue, up to ${dollars(upToUsd)} more`}
+            {words.yes}
           </Button>
           <Button disabled={sending} onClick={() => void answer(false)}>
             Not now

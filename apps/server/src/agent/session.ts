@@ -32,6 +32,8 @@ export interface SessionOptions {
   actor?: string;
   /** Used by a program, whose tools have to answer within a minute. */
   isProgram?: boolean;
+  /** Whose subscription pays for the thinking, such as "Claude Code". */
+  subscription?: string;
   /** Lets it use the owner's files from outside the project too, when it asks for one. */
   ownLibrary?: boolean;
   /** Name of the automatic version saved before the first edit. Without it, none is saved. */

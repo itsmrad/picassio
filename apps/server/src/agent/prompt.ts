@@ -185,8 +185,10 @@ function planOf({ plan: shown, limitUsd, spentUsd }: Work) {
     return `${plan}The user has not agreed to this yet. Only the button under the plan does that. If they say yes in words, ask them to press it.`;
   }
   if (limitUsd !== undefined) {
-    const used = `${dollars(spentUsd)} of ${dollars(limitUsd)} is used`;
-    return `${plan}The user agreed to pay for this work: ${used}. Go on with it, and do not ask about the price again. Files that were made for it are in the project.`;
+    const used = limitUsd
+      ? `They pay up to ${dollars(limitUsd)} for what services make, and ${dollars(spentUsd)} of it is used.`
+      : "Nothing in it costs money.";
+    return `${plan}The user agreed to this. ${used} Go on until the whole plan is done, and do not ask about the price again. Files that were made for it are in the project.`;
   }
   return `${plan}Nothing is agreed, so new media for this message may cost ${dollars(MEDIA_LIMIT_USD)}. For more, call show_plan.`;
 }

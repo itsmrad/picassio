@@ -33,10 +33,9 @@ test("a program that closes its call is no error of ours", async () => {
       ...{ jsonrpc: "2.0", id: 1, method: "tools/call" },
       params: { name: "progress", arguments: {} },
     }),
-  }).then(
-    (response) => response.text(),
-    () => "closed",
-  );
+  })
+    .then((response) => response.text())
+    .catch(() => "closed");
   setTimeout(() => leaving.abort(), 500);
   expect(await call).toBe("closed");
   await until(async () => stopped);

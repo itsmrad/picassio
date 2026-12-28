@@ -594,6 +594,8 @@ export interface ChatOffer {
   kind: "plan" | "more";
   lines: { label: string; text: string }[];
   items: OfferItem[];
+  /** The parts that cost nothing. */
+  free?: string;
   /** What cannot be made now, and what may go wrong. */
   notes: string[];
   usd: number;

@@ -26,6 +26,8 @@ export interface Offer {
   kind: "plan" | "more";
   lines: { label: string; text: string }[];
   items: { what: string; usd: number }[];
+  /** The parts that cost nothing. */
+  free?: string;
   notes: string[];
   usd: number;
   upToUsd: number;

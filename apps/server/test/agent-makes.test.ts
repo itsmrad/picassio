@@ -34,7 +34,15 @@ let falRefuses: number | undefined;
 let falIsSlow = false;
 /** What the model does in each step of an answer, and everything it was sent. */
 let steps: Parameters<typeof stream>[0]["blocks"][] = [];
-let asked: { messages: { role: string }[] }[] = [];
+type Sent = { role: string; content: string | { type: string }[] };
+let asked: { messages: Sent[] }[] = [];
+/** How many steps the answer to the last thing a person said already has. */
+function stepOf(messages: Sent[]) {
+  const isTold = ({ role, content }: Sent) =>
+    role === "user" && (typeof content === "string" || content[0]?.type !== "tool_result");
+  return messages.slice(messages.findLastIndex(isTold)).filter((m) => m.role === "assistant")
+    .length;
+}
 /** The model says nothing before this many answers have asked it. */
 let answersTogether = 0;
 
@@ -85,7 +93,7 @@ beforeAll(async () => {
       const request = JSON.parse(String(init?.body)) as (typeof asked)[number];
       asked.push(request);
       await until(async () => asked.length >= answersTogether, 30_000);
-      const blocks = steps[request.messages.filter((m) => m.role === "assistant").length];
+      const blocks = steps[stepOf(request.messages)];
       const headers = { "content-type": "text/event-stream" };
       return new Response(stream({ blocks: blocks ?? ["Done."] }), { headers });
     }

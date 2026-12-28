@@ -37,7 +37,12 @@ export const showPlan = defineTool({
       .min(1)
       .max(8)
       .describe("Such as First line, Story, Who, Look, Length, and I assumed. Short and plain"),
-    make: z.array(Item).min(1).max(12).describe("Everything new that has to be made"),
+    make: z
+      .array(Item)
+      .max(12)
+      .describe(
+        "Everything that a service has to make. Empty when drawn or 3D scenes and library sounds are enough",
+      ),
   }),
   does: "read",
   async run(session, { lines, make }) {
@@ -46,7 +51,7 @@ export const showPlan = defineTool({
     const missing = [...new Set(make.map(({ kind }) => ready[kind].problem))].filter(
       (problem) => problem !== undefined,
     );
-    if (!possible.length) throw new AppError(422, "no_key", missing[0]!);
+    if (!possible.length && missing.length) throw new AppError(422, "no_key", missing[0]!);
     const items = await Promise.all(possible.map((item) => priced(session, item, ready)));
     const usd = items.reduce((sum, item) => sum + item.usd, 0);
     const upToUsd = roundUp(usd * ROOM);
@@ -55,8 +60,15 @@ export const showPlan = defineTool({
       throw new AppError(402, "too_expensive", text);
     }
     const notes = [...missing.map((problem) => `Not possible now. ${problem}`), ...risks(items)];
-    const offer: ChatOffer = { kind: "plan", lines, items, notes, usd, upToUsd, status: "open" };
-    const price = `about ${dollars(usd)}, never more than ${dollars(upToUsd)}`;
+    const { subscription } = session.options;
+    const free = subscription
+      ? `Script, scenes, captions, and library music: your ${subscription} plan`
+      : undefined;
+    const about = { lines, items, free, notes };
+    const offer: ChatOffer = { kind: "plan", ...about, usd, upToUsd, status: "open" };
+    const price = items.length
+      ? `about ${dollars(usd)}, never more than ${dollars(upToUsd)}`
+      : "nothing to pay";
     if (session.options.actor) {
       const each = `Each call of generate_media may spend ${dollars(MEDIA_LIMIT_USD)}.`;
       return { text: [...planLines(offer), `Price: ${price}. ${each}`].join("\n") };
@@ -109,9 +121,10 @@ function risks(items: OfferItem[]) {
     : [];
 }
 
-export const planLines = ({ lines, items, notes }: ChatOffer) => [
+export const planLines = ({ lines, items, free, notes }: ChatOffer) => [
   ...lines.map(({ label, text }) => `${label}: ${text}`),
   ...items.map(({ what, usd }) => `To make: ${what}, about ${dollars(usd)}`),
+  ...(free ? [free] : []),
   ...notes,
 ];
 
@@ -119,11 +132,10 @@ export const planLines = ({ lines, items, notes }: ChatOffer) => [
 export class LimitReached extends AppError {
   readonly offer: ChatOffer;
   constructor(limitUsd: number, offer: ChatOffer) {
-    super(
-      402,
-      "run_limit",
-      `Stopped at the limit of ${dollars(limitUsd)}. What is made so far is kept.\n${AFTER_LIMIT}`,
-    );
+    const why = limitUsd
+      ? `Stopped at the limit of ${dollars(limitUsd)}.`
+      : "This costs money, and the plan did not.";
+    super(402, "run_limit", `${why} What is made so far is kept.\n${AFTER_LIMIT}`);
     this.offer = offer;
   }
 }
