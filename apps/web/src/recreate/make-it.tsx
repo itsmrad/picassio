@@ -20,6 +20,8 @@ export function MakeIt({ item }: StepProps) {
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
   // Kept until the server answers, so that asking again after a reload is not paid for twice.
+  // shortcut: one attempt per video on a device, so a tab whose attempt another tab wrote over loses
+  // it on a reload. Keep a list when people ask for two versions of a video at once.
   const attemptKey = `picassio.recreate.${videoId}.attempt`;
   const [attempt, keepAttempt] = useKept<string>(attemptKey, "");
   // Begins with what was asked for then, or the same button would ask for another video.
