@@ -303,6 +303,10 @@ test("a journey keeps all its signs, and its words stay off them and off the sun
               .filter(({ label }) => texts.some((r) => r.role === "label" && r.text === label));
             if (signs.length < content.stops.length - 1)
               bad.push(`${where}: ${signs.length} of ${content.stops.length - 1} signs`);
+            const small =
+              signs.length && texts.find((r) => r.role === "label" && r.size < r.minSize);
+            if (small && variant === "down" && width > height)
+              bad.push(`${where}: ${small.text} is too small to read`);
             // The words of the story are drawn last.
             const words = texts.slice(texts.findIndex((r) => r.role === "heading"));
             if (content.stops.every((stop) => "value" in stop)) {
@@ -412,6 +416,11 @@ test("every theme has room for all signs of a journey down, also in a square wit
         const shown = textsIn(context(270, 270).ctx, spec, frame).map((r) => r.text);
         const lost = labels.filter((label) => !shown.includes(label));
         if (lost.length) bad.push(`${theme} ${thing} of ${labels.length}: ${lost}`);
+        // A wide frame has room beside the words too, so nothing there has to be tiny.
+        const wide = { width: 1920, height: 1080, durationMs: 10000, captions: true };
+        for (const said of lintGraphic(spec, wide))
+          if (/to read/.test(said))
+            bad.push(`${theme} ${thing} of ${labels.length}, wide: ${said}`);
       }
   expect(bad).toEqual([]);
 }, 60_000);
