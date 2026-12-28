@@ -2,8 +2,8 @@ import { expect, type Page, test } from "@playwright/test";
 
 /** The studio is real. Only its model follows a script: see `script-studio.ts`. */
 let projectId: string;
-test.beforeEach(async ({ page, baseURL }) => {
-  const headers = { origin: baseURL! };
+async function signUp(page: Page, baseURL: string) {
+  const headers = { origin: baseURL };
   await page.request.post("/api/auth/sign-up/email", {
     headers,
     data: {
@@ -12,6 +12,10 @@ test.beforeEach(async ({ page, baseURL }) => {
       password: "correct horse battery",
     },
   });
+  return headers;
+}
+test.beforeEach(async ({ page, baseURL }) => {
+  const headers = await signUp(page, baseURL!);
   const made = await page.request.post("/api/projects", { headers, data: { name: "Rivers" } });
   projectId = (await made.json()).id;
   await page.goto(`/project/${projectId}`);
@@ -108,6 +112,32 @@ test("a brief becomes a script, the script is changed, and its scenes land on th
   await page.getByRole("button", { name: /^Redo .* did not work/ }).click({ timeout: 20_000 });
   await expect(page.getByRole("alert").filter({ hasText: "did not work" })).toBeVisible();
   await expect(page.getByText("Your video is ready")).toBeVisible();
+});
+
+test("a new person starts from words, and hears about a missing voice key before paying", async ({
+  page,
+  baseURL,
+}) => {
+  await signUp(page, baseURL!);
+  await page.goto("/");
+  await button(page, "Start from words").click();
+  const about = page.getByLabel("What is the video about?");
+  await about.fill("Why rivers bend");
+  await expect(page.getByText(/The narrator needs a key for ElevenLabs/)).toBeVisible();
+  await expect(page.getByRole("link", { name: /^Settings/ })).toHaveAttribute(
+    "href",
+    "/settings/your-keys#elevenlabs",
+  );
+  await expect(button(page, "Write the script")).toBeDisabled();
+  await page.getByRole("switch", { name: "A narrator speaks" }).click();
+  await writeScript(page);
+
+  // On a phone, where one tab shows at a time, it is the one that opens.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  await button(page, "New project").click();
+  await page.getByRole("menuitem", { name: "From words" }).click();
+  await expect(about).toBeInViewport();
 });
 
 test("an empty account at the model's company pauses the work, and asks for no higher limit", async ({
