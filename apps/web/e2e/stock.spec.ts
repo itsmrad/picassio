@@ -167,7 +167,8 @@ test("clips need a free key, and say where to add it", async ({ page, project: _
     page.waitForRequest("https://videos.pexels.com/7.mp4"),
     page.getByRole("button", { name: "Watch Clip by Joey" }).click(),
   ]);
-  expect(asked.resourceType()).toBe("media");
+  // Safari's engine does not say what a video is asked for.
+  expect(asked.resourceType()).toMatch(/^(media|other)$/);
 });
 
 test("a stock sound is found and copied", async ({ page, project: _ }) => {

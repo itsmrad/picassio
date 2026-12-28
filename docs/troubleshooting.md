@@ -17,7 +17,7 @@ messages are in the terminal, or in `docker compose logs`.
 
 ## `"ffmpeg":false`, or "We could not process this file"
 
-Picassio cannot run FFmpeg. Run `scripts/install-ffmpeg` on Linux, or
+Picassio cannot run FFmpeg. Run `scripts/install-ffmpeg`, or
 [install it yourself](getting-started.md#1-install), and start again. Then upload the file again.
 
 If `ffmpeg` is `true`, the file itself may be damaged. Try playing it in another player.

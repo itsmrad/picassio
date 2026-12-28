@@ -42,7 +42,8 @@ test("a video is exported, survives a reload, and can be downloaded and shared",
   await dialog.getByRole("spinbutton", { name: "To" }).fill("3");
   await page.keyboard.press("Enter");
   await expect(dialog).toContainText("1280 x 720, 0:02, about");
-  await start.click();
+  // Safari on a Mac gives a clicked button no focus.
+  await start.press("Enter");
   const item = dialog.getByRole("listitem").filter({ hasText: "MP4 video, 720p, 0:01 to 0:03" });
   await expect(item).toBeVisible();
   await expect(dialog.getByRole("status").filter({ hasText: "Export started" })).toBeAttached();
