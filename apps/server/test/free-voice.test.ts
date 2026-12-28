@@ -3,6 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import { EditSession } from "../src/agent/session.ts";
+import { agentTools } from "../src/agent/tools/index.ts";
 import { assets, usage } from "../src/db/schema.ts";
 import { loadConfig } from "../src/env.ts";
 import type { Making } from "../src/generate/maker.ts";
@@ -145,9 +147,21 @@ describe("a voice", () => {
   });
 
   test("is made again after a slip, and the best try counts", async () => {
-    const { transcript } = await say("one slip here").made;
+    const { transcript } = await say("one more slip here").made;
     expect(wishes.map((w) => w.seed)).toEqual([1, 2]);
-    expect(transcript!.words).toHaveLength(3);
+    expect(transcript!.words).toHaveLength(4);
+  });
+
+  test("a word that stands alone is said after others, which are cut off again", async () => {
+    const { source, transcript } = await say("Run away!").made;
+    expect(wishes.map((w) => w.text)).toEqual(["Listen to me now. Run away!"]);
+    const { words } = transcript!;
+    expect(words.map((w) => w.text)).toEqual(["Run", "away!"]);
+    // Seven letters, a space, and what stays of the quiet at both ends.
+    expect(words[0]!.startMs).toBeLessThan(100);
+    const lengthMs = (samplesOf(source as Uint8Array).length / RATE) * 1000;
+    expect(lengthMs).toBeGreaterThan(7 * 40 + 100);
+    expect(lengthMs).toBeLessThan(7 * 40 + 100 + 60 + 140 + 50);
   });
 
   test("a long text is spoken in parts, with a pause between them", async () => {
@@ -218,12 +232,17 @@ describe("on a server", () => {
   let ana: Awaited<ReturnType<typeof server.signUp>>;
   const FREE = "server-voice/phonon";
   let calls: string[] = [];
+  /** What was read for real people. */
+  let read: string[] = [];
 
   beforeAll(async () => {
     server = await testServer({ LOCAL_VOICES: "true", LOCAL_VOICES_A_DAY: "3" });
     vi.stubGlobal("fetch", async (input: string | URL, init: RequestInit = {}) => {
       const checked = findsNobody(String(input), init);
-      if (checked) return checked;
+      if (checked) {
+        read.push(String(init.body));
+        return checked;
+      }
       calls.push(String(input));
       throw new Error("Unexpected call");
     });
@@ -242,6 +261,7 @@ describe("on a server", () => {
       ...{ ANTHROPIC_API_KEY: "test", ELEVENLABS_API_KEY: undefined, LOCAL_VOICES: true },
     });
     calls = [];
+    read = [];
     ana = await server.signUp("ana");
   });
 
@@ -303,6 +323,54 @@ describe("on a server", () => {
     const asked = await ana("POST", "/api/generate/estimate", { kind: "voice", prompt: "Hi" });
     expect(asked.body.error.message).toBe(nothing);
     expect(wishes).toEqual([]);
+  });
+
+  test("the characters of a story each speak in a voice of their own, after one check of all words", async () => {
+    const { services } = server;
+    const { body: project } = await ana("POST", "/api/projects", { name: "Story" });
+    const about = { ownerId: ana.userId, projectId: project.id, groupId: crypto.randomUUID() };
+    const session = await EditSession.open(services, about);
+    const use = async (name: string, input: object) => {
+      const tool = agentTools(services).find((t) => t.name === name)!;
+      return (await tool.run(session, tool.input.parse(input), new AbortController().signal)).text;
+    };
+    const line = (who: string, text: string) => ({ who, text });
+    const story = (told: string) => ({
+      title: "The bone",
+      cast: { rex: { kind: "animal", animal: "fox" }, ivy: { kind: "person" } },
+      places: {
+        yard: {
+          ground: "grass",
+          people: { rex: { at: [-1.4, 0], facing: 0 }, ivy: { at: [1.4, 0], facing: 0 } },
+        },
+      },
+      shots: [
+        {
+          ...{ id: "dig", place: "yard", only: ["rex"], camera: { on: "rex", size: "medium" } },
+          ...{ does: [{ who: "rex", do: "shiver" }], says: [line("narrator", told)] },
+        },
+        {
+          ...{ id: "end", place: "yard", only: ["ivy"], camera: { on: "ivy", size: "close" } },
+          ...{ does: [{ who: "ivy", do: "wave" }], says: [line("ivy", "That bone is mine!")] },
+        },
+      ],
+      score: { parts: [{ shot: "dig", chords: "C F", tune: "E5 G5 C5 G5" }] },
+    });
+    // Nobody can speak this here, and the chat is told what would help.
+    const hindi = await use("scene", { ...story("लोमड़ी को हड्डी मिली।"), scene: "hindi" });
+    expect(hindi).toContain("captions only. Tell the user why: Add a key for ElevenLabs");
+
+    expect(await use("scene", story("The fox digs up a golden bone."))).toContain("scene_voices");
+    const list = await use("scene_voices", { voices: {} });
+    expect(list).toMatch(/^Voices:\nNell: .*, speaks en$/m);
+    const made = await use("scene_voices", { voices: { narrator: "Stanley", ivy: "nell" } });
+    expect(made).toContain("Making 2 voices for free.");
+    expect(read).toHaveLength(1);
+    expect(read[0]).toContain("narrator: The fox digs up a golden bone.");
+    expect(read[0]).toContain("ivy: That bone is mine!");
+    await until(async () => wishes.length === 2);
+    expect(new Set(wishes.map((w) => w.voice)).size).toBe(2);
+    expect(calls).toEqual([]);
   });
 
   test("each person has a number for a day", async () => {
