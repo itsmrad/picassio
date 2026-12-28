@@ -210,13 +210,13 @@ describe("applying a style", () => {
     const near = (doc: ProjectDoc) => main(doc).filter((c) => widest(c) > 1.001);
     const zooms = (doc: ProjectDoc) =>
       main(doc).filter((c) => "transform" in c && c.transform.keyframes.scale?.length).length;
-    const zooming: StyleValues = { "zoom.driftShare": 0.5, "zoom.drift": 2 };
+    const zooming: StyleValues = { "zoom.driftShare": 0.2, "zoom.drift": 2 };
     const first = planStyle(project(), { ...fast, ...zooming }, { ...context, parts });
     const count = near(first.doc).length;
     expect(count).toBeGreaterThan(3);
 
     // The same pace and zooms, but whole takes again would be further from it, so the cuts stay.
-    const wide: StyleValues = { "pace.shotMs": fast["pace.shotMs"], ...zooming };
+    const { "zoom.punchesPerMin": _, "cuts.jump": __, ...wide } = { ...fast, ...zooming };
     const next = planStyle(first.doc, wide, { ...context, parts, made: first.made });
     expect(near(next.doc)).toEqual([]);
     expect(zooms(next.doc)).toBe(zooms(first.doc));
