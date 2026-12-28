@@ -802,7 +802,7 @@ test("every clip of a very long video is found at once", async () => {
 
 test("words are checked against what the user wrote and what is said on the timeline", async () => {
   const { session, use } = await talkingProject();
-  expect(await use("script", { kind: "ad" })).toContain("ONE PROMISE");
+  expect(await use("script", { kind: "ad" })).toContain("AD: one thing");
   session.options.asked = "an ad for my rice, 80 rupees";
   const ad = { kind: "ad", said: ["This rice costs eighty rupees.", "It cooks for 40 minutes."] };
   const said = await use("script", ad);
