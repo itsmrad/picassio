@@ -1,5 +1,6 @@
 import {
   type AssetRef,
+  type ClipInput,
   clipEnd,
   isFree,
   newId,
@@ -8,7 +9,9 @@ import {
   type Sound,
   snapToFrame,
   soundClips,
+  type TrackRole,
 } from "@picassio/core";
+import { withoutEnding } from "../lib/format.ts";
 import { newTrack } from "../timeline/edit.ts";
 
 const FADE_MS = 1500;
@@ -24,6 +27,31 @@ const videoEnd = (doc: ProjectDoc) =>
       .flatMap((t) => t.clips.map(clipEnd)),
   );
 
+/** A track of this kind with room at that time: one that is there, or a new one with the edit for it. */
+function trackFor(doc: ProjectDoc, role: TrackRole, from: number, durationMs: number) {
+  const known = doc.tracks.find((t) => t.role === role && !t.locked && isFree(t, from, durationMs));
+  return known ? { id: known.id, op: null } : newTrack(doc, role);
+}
+
+/**
+ * Edits that put a recorded voice exactly at `atMs`, because it was spoken to what shows there. It
+ * goes on a new track when others are taken at that time.
+ */
+export function placeTake(doc: ProjectDoc, asset: AssetRef, atMs: number): { ops: OpInput[] } {
+  const startMs = snapToFrame(atMs, doc.canvas);
+  const durationMs = Math.max(1, asset.durationMs ?? 1);
+  const track = trackFor(doc, "voice", startMs, durationMs);
+  const name = withoutEnding(asset.name);
+  const clip = { type: "audio", id: newId("clip"), name, assetId: asset.id, startMs, durationMs };
+  return {
+    ops: [
+      ...(doc.assets[asset.id] ? [] : [{ type: "asset.add" as const, asset }]),
+      ...(track.op ? [track.op] : []),
+      { type: "clip.add", trackId: track.id, clip: clip as ClipInput },
+    ],
+  };
+}
+
 /**
  * Edits that start a sound at `atMs`. One that can loop plays until the video ends and fades out
  * there. It goes on a new track when others are taken at that time.
@@ -36,8 +64,7 @@ export function placeSound(doc: ProjectDoc, sound: Sound, asset: AssetRef, atMs:
   const total = clips.reduce((sum, clip) => sum + clip.durationMs, 0);
 
   const role = sound.kind === "music" ? "music" : "sfx";
-  const known = doc.tracks.find((t) => t.role === role && !t.locked && isFree(t, from, total));
-  const track = known ? { id: known.id, op: null } : newTrack(doc, role);
+  const track = trackFor(doc, role, from, total);
   const ids = clips.map(() => newId("clip"));
   const ops: OpInput[] = [
     ...(doc.assets[asset.id] ? [] : [{ type: "asset.add" as const, asset }]),

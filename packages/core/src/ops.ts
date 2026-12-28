@@ -51,6 +51,13 @@ const Overwrite = z
   .default(false)
   .describe("Cut away whatever is in the way. Otherwise a collision is an error");
 
+/**
+ * One edit must not keep the server busy for long. An hour with captions needs about 5000 operations,
+ * and the pauses of a talk of two hours about 2400.
+ */
+export const MAX_OPS = 10_000;
+export const TOO_MANY_OPS = "That is too much for one edit. Do it in smaller parts.";
+
 export const Op = z.discriminatedUnion("type", [
   z.strictObject({
     type: z.literal("project.update"),
@@ -177,6 +184,7 @@ export class OpError extends Error {
 
 /** Checks an edit that a person makes. Throws OpError with a message that can be shown to them. */
 export function readOps(input: readonly OpInput[]): Op[] {
+  if (input.length > MAX_OPS) throw new OpError("invalid", TOO_MANY_OPS);
   try {
     return input.map((op) => Op.parse(op));
   } catch (error) {

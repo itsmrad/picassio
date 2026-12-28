@@ -370,7 +370,7 @@ function Start({
       for (; mine.done < draft.versions; mine.done++) {
         const headers = { "idempotency-key": `${mine.key}-${mine.done}` };
         const asset = await read(api.generate.$post({ json: request }, { headers }));
-        if (draft.place && mine.done === 0) placeWhenReady(projectId, asset.id, atMs);
+        if (draft.place && mine.done === 0) placeWhenReady(projectId, asset.id, { atMs });
         applyStarted(queries, asset as unknown as Asset);
       }
       if (order === mine) order = { of: "", key: "", done: 0 };

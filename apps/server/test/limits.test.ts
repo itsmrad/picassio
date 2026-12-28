@@ -1,6 +1,6 @@
 import { chmodSync, existsSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { eq, sql } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { Limits, network, PER_MINUTE } from "../src/access/limits.ts";
 import { requireScope } from "../src/access/scope.ts";
@@ -289,6 +289,56 @@ test("media stays as long as a project that people can open or restore uses it",
   failing.mockRestore();
   expect(await assets.purge()).toBe(1);
   expect(Object.values(media).map(stored)).toEqual([true, true, true, false, false]);
+});
+
+test("a person whose projects cannot be read holds up nobody else's files", async () => {
+  const { assets, database } = server.services;
+  const { db } = database;
+  const people = [await server.signUp("eve"), await server.signUp("bob")];
+  const media: string[] = [];
+  for (const person of people) {
+    const { id } = await assets.create({
+      ...{ ownerId: person.userId, kind: "video", name: "a", mime: "video/mp4" },
+      ...{ status: "ready", source: "upload", deletedAt: new Date(Date.now() - 8 * DAY) },
+    });
+    media.push(id);
+  }
+  const { id: broken } = (await people[0]!("POST", "/api/projects", { name: "p" })).body;
+  await db
+    .update(projectTable)
+    .set({ doc: sql`jsonb_set(${projectTable.doc}, '{assets}', '5')` })
+    .where(eq(projectTable.id, broken));
+  await expect(assets.purge()).rejects.toThrow("could not go");
+  const left = async () =>
+    (await db.select().from(assetTable).where(inArray(assetTable.id, media))).map((a) => a.id);
+  expect(await left()).toEqual([media[0]]);
+  await db.delete(projectTable).where(eq(projectTable.id, broken));
+  await assets.purge();
+  expect(await left()).toEqual([]);
+});
+
+test("lists say that there is a transcript without reading its words", async () => {
+  const { assets } = server.services;
+  const eve = await server.signUp("eve");
+  const words = [{ text: "Hello.", startMs: 0, endMs: 500 }];
+  const add = (name: string, transcript: { language: string; words: typeof words } | null) =>
+    assets.create({
+      ...{ ownerId: eve.userId, kind: "video", name, mime: "video/mp4", transcript },
+      ...{ status: "ready", source: "upload" },
+    });
+  const talk = await add("talk", { language: "en", words });
+  await add("silent", null);
+  const listed = (await eve("GET", "/api/assets")).body;
+  const said = listed.map((a: { name: string; hasTranscript: boolean }) => [
+    a.name,
+    a.hasTranscript,
+  ]);
+  expect(Object.fromEntries(said)).toEqual({ talk: true, silent: false });
+  const light = await assets.getKept(talk.id, eve.userId, { words: false });
+  expect(light).toEqual({ ...talk, transcript: { language: "", words: [] } });
+  // The chat reads the words from the whole list.
+  const whole = await assets.list(eve.userId, {});
+  expect(whole.find((a) => a.id === talk.id)?.transcript?.words).toEqual(words);
 });
 
 test("ready says what is missing, and health answers regardless", async () => {

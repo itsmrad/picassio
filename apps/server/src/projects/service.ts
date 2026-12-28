@@ -85,6 +85,8 @@ type Written = CommitResult & Pick<Known, "updatedAt">;
 const MAX_AUTO_VERSIONS = 50;
 /** Most edits that one undo passes over because later ones are in the way. */
 const MAX_SKIPPED = 100;
+/** An edit by hand that takes out so many parts is saved with a version from before it. */
+const MANY_CUTS = 50;
 
 export class Projects {
   private readonly database: Database;
@@ -372,6 +374,18 @@ export class Projects {
         await this.refuseClash(tx, project.id, input, effects);
       }
       await input.together?.(tx);
+      const cuts = ops.filter((op) => op.type === "range.delete").length;
+      if (input.author === "user" && cuts >= MANY_CUTS) {
+        await tx.insert(versions).values({
+          id: newId("op"),
+          projectId: project.id,
+          revision: project.revision,
+          name: `Before "${label}"`.slice(0, 200),
+          auto: true,
+          doc: project.doc,
+        });
+        await this.dropOldVersions(tx, project.id);
+      }
       return this.write(tx, project, doc, {
         kind: "edit",
         author: input.author,
@@ -731,22 +745,24 @@ export class Projects {
         auto: versions.auto,
         createdAt: versions.createdAt,
       });
-    if (auto) {
-      const old = await this.db
-        .select({ id: versions.id })
-        .from(versions)
-        .where(and(eq(versions.projectId, projectId), eq(versions.auto, true)))
-        .orderBy(desc(versions.createdAt))
-        .offset(MAX_AUTO_VERSIONS);
-      if (old.length)
-        await this.db.delete(versions).where(
-          inArray(
-            versions.id,
-            old.map((v) => v.id),
-          ),
-        );
-    }
+    if (auto) await this.dropOldVersions(this.db, projectId);
     return row!;
+  }
+
+  private async dropOldVersions(db: Db | Tx, projectId: string) {
+    const old = await db
+      .select({ id: versions.id })
+      .from(versions)
+      .where(and(eq(versions.projectId, projectId), eq(versions.auto, true)))
+      .orderBy(desc(versions.createdAt))
+      .offset(MAX_AUTO_VERSIONS);
+    if (old.length)
+      await db.delete(versions).where(
+        inArray(
+          versions.id,
+          old.map((v) => v.id),
+        ),
+      );
   }
 
   /** Goes back to a version as a new edit, so it can itself be undone. */

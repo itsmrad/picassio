@@ -3,7 +3,9 @@ import { copyFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { usage } from "../src/db/schema.ts";
+import { refuseRealPeople } from "../src/generate/people.ts";
 import { openRecording } from "../src/speech/pcm.ts";
+import { REAL_PEOPLE } from "./fixtures/real-people.ts";
 import { testServer, until } from "./helpers.ts";
 
 /*
@@ -35,6 +37,7 @@ beforeAll(async () => {
   const { config, jobs, assets, storage } = server.services;
   // Money is set aside before each call, so no call can start that would go past this.
   Object.assign(config, {
+    ANTHROPIC_API_KEY,
     FAL_KEY,
     ELEVENLABS_API_KEY,
     SARVAM_API_KEY,
@@ -148,6 +151,30 @@ describe.runIf(LIVE_AI && FAL_KEY)("fal", { timeout: 900_000, concurrent: true }
   test("sound effect", async () => {
     const model = "fal/cassette-sfx";
     await make("whoosh.wav", { kind: "sfx", model, prompt: "whoosh", durationMs: 1000 });
+  });
+});
+
+/** Not run yet when it was written, so nobody knows how often the model is wrong. */
+describe.runIf(LIVE_AI && ANTHROPIC_API_KEY)("The check for real people", () => {
+  test("decides the whole test set right", { timeout: 300_000 }, async () => {
+    const wrong: string[] = [];
+    for (const { kind, prompt, who } of REAL_PEOPLE) {
+      const request = { kind, prompt, model: "any", referenceAssetIds: [], params: {} };
+      const refused = await refuseRealPeople(
+        server.services.ai,
+        { ownerId: ana.userId, purpose: "live" },
+        request,
+      ).then(
+        () => false,
+        (error) => {
+          if (error.code !== "real_person") throw error;
+          return true;
+        },
+      );
+      if (refused !== !!who) wrong.push(`${who ? "missed" : "refused for nothing"}: ${prompt}`);
+    }
+    console.log(`${wrong.length} of ${REAL_PEOPLE.length} wrong`);
+    expect(wrong).toEqual([]);
   });
 });
 

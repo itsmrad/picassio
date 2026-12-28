@@ -1,4 +1,4 @@
-import { Canvas, Op } from "@picassio/core";
+import { Canvas, MAX_OPS, Op, TOO_MANY_OPS } from "@picassio/core";
 import { Hono } from "hono";
 import { z } from "zod";
 import { requireScope } from "../access/scope.ts";
@@ -64,7 +64,7 @@ export const projectRoutes = ({ assets, projects, jobs }: Services) =>
         "json",
         z
           .strictObject({
-            ops: z.array(Op).min(1).max(2000),
+            ops: z.array(Op).min(1).max(MAX_OPS, TOO_MANY_OPS),
             label: z.string().min(1).max(200),
             clientId,
             commitId,
