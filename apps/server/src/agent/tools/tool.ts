@@ -1,5 +1,6 @@
 import type { z } from "zod";
 import { AppError } from "../../errors.ts";
+import { openingNote } from "../opening.ts";
 import type { EditSession } from "../session.ts";
 import { mainClipsSince, mainTrack } from "../view.ts";
 
@@ -51,9 +52,14 @@ export function defineTool<Input extends z.ZodObject>(tool: AgentTool<Input>): A
   const run: typeof tool.run = async (session, input, signal) => {
     if (tool.does === "generate" || tool.does === "export") refuseInReview(session);
     const before = mainTrack(session);
+    const { doc } = session;
     const result = await tool.run(session, input, signal);
     if (tool.does !== "edit") return result;
-    return { ...result, text: result.text + mainClipsSince(before, session) };
+    const text =
+      result.text +
+      (tool.name === "undo" ? "" : openingNote(doc, session)) +
+      mainClipsSince(before, session);
+    return { ...result, text };
   };
   return { ...tool, run } as unknown as AgentTool;
 }

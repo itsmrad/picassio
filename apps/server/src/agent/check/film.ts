@@ -54,6 +54,8 @@ export interface Film {
   named: Named;
   /** Everything that may be stated as a fact. Undefined when nobody knows what the user gave. */
   known: string | undefined;
+  /** The user wants it to open on words alone. */
+  opensAsAsked: boolean;
   /** What a made voice says. */
   voice: { text: string; atMs: number }[];
 }
@@ -86,7 +88,7 @@ export async function checkFilm(
   film: Film,
   signal: AbortSignal,
 ): Promise<Checked> {
-  const { doc, ownerId, projectId, words, transcripts, named, known, voice } = film;
+  const { doc, ownerId, projectId, words, transcripts, named, known, voice, opensAsAsked } = film;
   const moments = momentsOf(doc);
   const work = await newWork(services, "check", { ownerId, projectId });
   try {
@@ -105,7 +107,7 @@ export async function checkFilm(
       ...textFaults(doc, named),
       ...looks.faults,
       ...endFaults(doc, words),
-      ...openingFaults(doc),
+      ...(opensAsAsked ? [] : openingFaults(doc)),
       ...wordsFaults(doc),
       ...(known === undefined ? [] : unknownFigures(doc, voice, known, named)),
     ];

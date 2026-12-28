@@ -86,6 +86,7 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
     });
     const asked = [...older, request!].filter((m) => m.role === "user").map(textOf);
     const written = session.doc.tracks.flatMap((t) => t.clips.map(wordsOn));
+    session.asked = asked.join("\n");
     session.given = [...asked, ...written].filter(Boolean).join("\n");
     await answer.start();
     const exportsOf = (exports: Job[]) =>

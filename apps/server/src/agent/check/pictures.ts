@@ -3,7 +3,7 @@ import { imagesIn, readGraphic } from "@picassio/graphics";
 import { inventedFigures, textsOf } from "../../studio/facts.ts";
 import { sec } from "../time.ts";
 import { type Fault, type Named, shownClips } from "./faults.ts";
-import { isOver, OPENING_MS } from "./moments.ts";
+import { isOpening, isOver } from "./moments.ts";
 
 /** Whether the pictures of a film show what it says, and whether what it says is known. */
 
@@ -114,7 +114,6 @@ const MOST_WEAK = 1 / 3;
 export function judgedFaults(judged: Judged[], sources: number): Fault[] {
   const weak = judged.filter(({ onlyWords, verdict: v }) => onlyWords || !v.fits || !v.only_here);
   const isWeakFilm = weak.length > judged.length * MOST_WEAK;
-  const opens = (atMs: number) => atMs <= OPENING_MS.at(-1)!;
   const known = (source: string) => {
     const [, n] = /^S(\d+)$/i.exec(source) ?? [];
     return n ? Number(n) >= 1 && Number(n) <= sources : /^(user|no fact)$/i.test(source);
@@ -128,7 +127,7 @@ export function judgedFaults(judged: Judged[], sources: number): Fault[] {
           ? `The picture at ${sec(atMs)}s (${shows}) could be in a film about anything.`
           : `The picture at ${sec(atMs)}s (${shows}) does not show what is said there.`,
       fix: "Show the thing itself: a real picture with find_pictures if you have it, or a drawn one with graphic.",
-      isSure: isWeakFilm || opens(atMs),
+      isSure: isWeakFilm || isOpening(atMs),
     })),
     ...judged
       .filter(({ verdict }) => !known(verdict.source))

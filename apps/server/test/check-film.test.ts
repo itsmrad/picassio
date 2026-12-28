@@ -270,6 +270,103 @@ test("a film that opens on words, or is mostly words, fails", async () => {
   );
 });
 
+/** Words alone, as each kind of film would open on them. */
+const ON_COLOUR: Record<string, [string, object]> = {
+  "a plain title": ["text", { text: "5 facts about the sea" }],
+  "a hook": [
+    "graphic",
+    { template: "hook", content: { phrases: [{ text: "Sharks are" }, { text: "older" }] } },
+  ],
+  "a title card": ["graphic", { template: "title", content: { title: "Why we dream" } }],
+  "a list of facts": [
+    "graphic",
+    {
+      template: "list",
+      content: { heading: "Three tips", items: [{ text: "Dark" }, { text: "Cold" }] },
+    },
+  ],
+  "a price": [
+    "graphic",
+    { template: "number", content: { value: 499, prefix: "₹", label: "a candle" } },
+  ],
+  "a chapter": ["graphic", { template: "chapter", content: { number: 1, title: "The start" } }],
+};
+const drawn = {
+  template: "crowd",
+  content: { headline: "1 in 4 of us", count: 1, of: 4 },
+  seconds: 5,
+};
+
+test.each(Object.entries(ON_COLOUR))("no film opens on %s", async (_, [tool, input]) => {
+  const { session, use } = await film({});
+  await expect(use(tool, input)).rejects.toThrow("would open on words over a background");
+  expect(session.durationMs).toBe(0);
+  // The same words stand on a picture, or come after it.
+  await use("graphic", drawn);
+  const over = tool === "graphic" ? { ...input, ground: "none", at: 0, seconds: 3 } : input;
+  await use(tool, over);
+  expect(openingFaults(session.doc)).toEqual([]);
+});
+
+test("the person's own wish to open on words wins, but only if it is theirs", async () => {
+  const { session, use } = await film({});
+  const input = { text: "My summer" };
+  session.asked = "Make a video of my holiday. Start with my title, please!";
+  await expect(use("text", { ...input, opening_asked: "open on a black screen" })).rejects.toThrow(
+    "The user did not write that",
+  );
+  await use("text", { ...input, opening_asked: "start with my title" });
+  expect(session.durationMs).toBe(3000);
+  await use("graphic", { ...drawn, how: "insert" });
+  const checked = await use("check_film");
+  expect(checked.text).not.toContain("opens on words");
+  // What the picture shows is still asked, but nobody has to repair it.
+  const verdict = { shows: "nothing", fits: false, only_here: false, source: "no fact" };
+  const pictures = Array.from({ length: 16 }, (_, i) => ({ n: i + 1, ...verdict }));
+  await use("check_film", { pictures });
+  expect(session.check!.faults.filter((f) => f.atMs < 2500 && /only words/.test(f.what))).toEqual(
+    [],
+  );
+});
+
+test("a cut that leaves words at the start is told, and a film that was so before is left alone", async () => {
+  const words = { type: "graphic", graphic: { template: "title", content: { title: "Sharks" } } };
+  const people = { type: "graphic", graphic: { template: "crowd", content: drawn.content } };
+  const main = [
+    { ...people, startMs: 0, durationMs: 4000 },
+    { ...words, startMs: 4000, durationMs: 4000 },
+  ];
+  const { use } = await film({ main });
+  const cut = await use("cut", { remove: [{ from: 0, to: 4 }] });
+  expect(cut.text).toContain("opens on words over a background now");
+  const next = await use("text", { text: "Hello" });
+  expect(next.text).not.toContain("opens on words");
+});
+
+test("something has to happen in the first second", async () => {
+  const face = await importFile("still.png", "image/png", ["-i", PAINTING]);
+  const image = (startMs: number, durationMs: number, more: object = {}) => ({
+    ...{ type: "image", assetId: face, startMs, durationMs },
+    transform: { fit: "cover", ...more },
+  });
+  const zoom = (to: number) => ({
+    keyframes: {
+      scale: [
+        { atMs: 0, value: 1, ease: "linear" },
+        { atMs: 4000, value: to, ease: "linear" },
+      ],
+    },
+  });
+  const wrongWith = async (main: object[]) =>
+    openingFaults((await film({ main }, [face])).session.doc)[0]?.what;
+  expect(await wrongWith([image(0, 4000)])).toContain("Nothing happens in the first second");
+  expect(await wrongWith([image(0, 4000, zoom(1.15))])).toContain("a slow zoom is not enough");
+  expect(await wrongWith([image(0, 4000, zoom(1.5))])).toBeUndefined();
+  expect(await wrongWith([image(0, 700), image(700, 3000)])).toBeUndefined();
+  const faded = { ...image(0, 700), transitionIn: { type: "fadeBlack", durationMs: 600 } };
+  expect(await wrongWith([faded, image(700, 3000)])).toContain("fades in slowly");
+});
+
 test("a figure needs somebody who gave it", async () => {
   const main = [
     {

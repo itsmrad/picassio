@@ -3,6 +3,7 @@ import { z } from "zod";
 import { AppError } from "../../errors.ts";
 import type { Fault } from "../check/faults.ts";
 import { A_SHEET, checkFilm, type Film, type Seen, sheetOf } from "../check/film.ts";
+import { isOpening } from "../check/moments.ts";
 import { judgedFaults, type Verdict } from "../check/pictures.ts";
 import type { EditSession } from "../session.ts";
 import { clock, sec } from "../time.ts";
@@ -93,7 +94,7 @@ export const checkFilmTool = defineTool({
     );
     const check: FilmCheck = {
       ...{ rounds: (before?.rounds ?? 0) + 1, revision, measured, verdicts },
-      moments: seen.map(({ atMs, hash, onlyWords }) => ({ atMs, hash, onlyWords })),
+      moments: toJudge(session, seen),
       ...{ waiting: isNew.map(({ hash }) => hash), faults: measured },
     };
     check.faults = allFaults(check, session.opened.length);
@@ -216,7 +217,7 @@ export async function stillWrong(session: EditSession, signal: AbortSignal): Pro
   let sure = check?.faults.filter((f) => f.isSure) ?? [];
   if (sure.length && check!.revision !== revision && session.durationMs) {
     const { faults, seen } = await checkFilm(services, filmOf(session), signal);
-    const now = { ...check!, measured: faults, moments: seen };
+    const now = { ...check!, measured: faults, moments: toJudge(session, seen) };
     sure = allFaults(now, session.opened.length).filter((f) => f.isSure);
   }
   if (!sure.length) return "";
@@ -226,6 +227,12 @@ export async function stillWrong(session: EditSession, signal: AbortSignal): Pro
 }
 const lower = (text: string) =>
   /^(The|There|Nobody|Nothing) /.test(text) ? text[0]!.toLowerCase() + text.slice(1) : text;
+
+/** What opens as the user asked for is no fault, and is not judged. */
+const toJudge = ({ opensAsAsked }: EditSession, seen: Seen[]): Moment[] =>
+  seen
+    .filter(({ atMs, onlyWords }) => !(opensAsAsked && onlyWords && isOpening(atMs)))
+    .map(({ atMs, hash, onlyWords }) => ({ atMs, hash, onlyWords }));
 
 function filmOf(session: EditSession): Film {
   const { doc, library, opened, given, spoken, options, clips } = session;
@@ -240,6 +247,7 @@ function filmOf(session: EditSession): Film {
   return {
     ...{ doc, words, transcripts: spoken },
     ...{ ownerId: options.ownerId, projectId: options.projectId },
+    opensAsAsked: !!session.opensAsAsked,
     named: (clip) => clips.of(clip.id),
     known:
       given &&

@@ -69,7 +69,8 @@ function drawStack(s: Stage, block: ReturnType<typeof stack>, top: number, accen
 export const title = template({
   id: "title",
   title: "Title",
-  useFor: "Open a video or a big idea. Stress one phrase with *stars*.",
+  useFor:
+    "The name of a big idea, in the middle of a video or over a picture, never by itself at the start. Stress one phrase with *stars*.",
   variants: {
     side: "text on one side, artwork on the other",
     poster: "huge centred words",

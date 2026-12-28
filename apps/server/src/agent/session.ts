@@ -73,6 +73,10 @@ export class EditSession {
   check: FilmCheck | undefined;
   /** The articles that were read for this answer. */
   readonly opened: Article[] = [];
+  /** What the user wrote in this chat. */
+  asked: string | undefined;
+  /** The user's own words, if they want the film to open on words alone. */
+  opensAsAsked: string | undefined;
   /** What the user wrote, and what the film said before. Without it, nobody knows which facts are the user's. */
   given: string | undefined;
   /** Every edit so far, in words for people. */

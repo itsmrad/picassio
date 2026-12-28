@@ -11,6 +11,7 @@ export interface Moment {
 
 /** When a viewer decides whether to stay. */
 export const OPENING_MS = [0, 1000, 2500];
+export const isOpening = (atMs: number) => atMs <= OPENING_MS.at(-1)!;
 /** More of them cost more to look at than they tell. */
 const MOST = 16;
 /** Closer than this, two pictures show the same. */

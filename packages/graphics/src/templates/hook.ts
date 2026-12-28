@@ -18,7 +18,8 @@ type Content = z.infer<typeof Content>;
 export const hook = template({
   id: "hook",
   title: "Hook",
-  useFor: "The first seconds: one sentence in huge type, piece by piece, in time with the voice.",
+  useFor:
+    "One short sentence in huge type, piece by piece, in time with the voice, over a moving picture (ground none). Never by itself at the start.",
   variants: {
     punch: "each piece fills the frame, the colours flip on every cut",
     stack: "pieces pile up into a poster",

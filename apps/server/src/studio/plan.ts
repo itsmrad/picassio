@@ -289,6 +289,8 @@ export const mostOfOne = (scenes: number) => Math.max(2, Math.ceil(scenes / 5));
 export const DRAWN = ["travel", "fill", "crowd"];
 /** People in a place count as something to look at as well. */
 const SHOWS = [...DRAWN, "dialogue"];
+/** A video opens on one of these, never on words. */
+const OPENS = [...SHOWS, "map"];
 
 /** What a script calls each thing that "travel" draws. A coin may also stand for money. */
 const CALLED: Record<(typeof THING_NAMES)[number], RegExp> = {
@@ -355,6 +357,8 @@ export function checkScenes(
     media: StudioRequest["media"];
     /** Not one chapter of a longer video. */
     whole?: boolean;
+    /** The first of these scenes is the first of the video. */
+    opens?: boolean;
   },
 ): string[] {
   const problems: string[] = [];
@@ -380,6 +384,17 @@ export function checkScenes(
   if (showing.length && drawn.length < wanted)
     problems.push(
       `Only ${drawn.length} scenes show a thing or a place. Give at least ${wanted} of them ${showing.map((t) => `"${t}"`).join(" or ")} first, where it can draw what the scene names.`,
+    );
+  const first = scenes[0]!;
+  const good = OPENS.filter((t) => options.templates.has(t));
+  if (
+    options.opens &&
+    good.length &&
+    first.picture === "graphic" &&
+    !good.includes(first.templates[0]!)
+  )
+    problems.push(
+      `Scene 1 opens the video on words. Give it ${good.map((t) => `"${t}"`).join(" or ")} first, and let its subject do something at once.`,
     );
   const shows = (s: SceneDraft) => showing.includes(s.templates[0]!);
   const long = options.whole && scenes.length >= DRAWN_FROM;

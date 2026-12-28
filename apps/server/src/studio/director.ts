@@ -38,7 +38,7 @@ const RULES = `You are the lead of a small video studio. You turn a brief into a
 
 # The script
 - Write for the ear: short sentences, everyday words, one voice from the first line to the last. Speak to one viewer.
-- Open with the most interesting true thing you have: a surprise, a question, or a consequence. Never open with a greeting, "in this video", or "have you ever wondered".
+- Open on a thing, a person, or a place that does something at once, never on a title. Open with the most interesting true thing you have: a surprise, a question, or a consequence. Never open with a greeting, "in this video", or "have you ever wondered".
 - Each scene makes one point and hands over to the next. Raise a question before you answer it. Come back at the end to how you opened.
 - Prefer a concrete example, a comparison, or a number to a general statement. If you are not sure that a fact is true, leave it out.
 - Cut filler: "let's dive in", "it's important to note", "game-changer", "in today's world", "not just X, but Y". No lists of three out of habit.
@@ -235,7 +235,7 @@ export async function writePlan(direction: Direction): Promise<Script & { tries:
           templates: menu.templateIds,
           avoid: bible.avoid,
           media: request.media,
-          whole: true,
+          ...{ whole: true, opens: true },
         },
       ),
     ],
@@ -323,6 +323,7 @@ export async function writeChapter(
         templates: menu.templateIds,
         avoid: outline.bible.avoid,
         media: request.media,
+        opens: index === 0,
       }),
     again: CHANGES,
     merge: (before, part) =>
