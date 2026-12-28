@@ -139,6 +139,6 @@ test("a failed video is tried again in its place, also when the style is full", 
   await row.getByRole("button", { name: "Try again" }).click();
   await expect.poll(() => asked).toEqual([`POST ${url}/examples/exm_3/retry`]);
   await row.getByRole("button", { name: "Remove Video 3" }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "Keep it" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
   expect(asked).toHaveLength(1);
 });

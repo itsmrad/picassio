@@ -25,7 +25,7 @@ export function Page({ children, wide }: { children: ReactNode; wide?: boolean }
         <span className="flex-1" />
         <Link
           href="/styles"
-          className="inline-flex h-7 items-center rounded-control px-3 font-medium text-text-2 hover:bg-bg-3 hover:text-text-1"
+          className="inline-flex h-7 items-center max-md:h-11 rounded-control px-3 font-medium text-text-2 hover:bg-bg-3 hover:text-text-1"
         >
           Styles
         </Link>
