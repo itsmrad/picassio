@@ -44,6 +44,7 @@ import { styleRoutes } from "./routes/styles.ts";
 import { usageRoutes } from "./routes/usage.ts";
 import { webhookRoutes } from "./routes/webhooks.ts";
 import type { Services } from "./services.ts";
+import { linkComments } from "./share/comments.ts";
 import { sharePages } from "./share/pages.ts";
 import { shownJob } from "./shown.ts";
 import { STOCK_HOSTS } from "./stock/sources.ts";
@@ -170,7 +171,9 @@ export function createApp(services: Services) {
   );
   app.get("/docs/api", (c) => c.html(describe().page));
 
-  app.route("/s", sharePages(database.db, storage));
+  app.use("/s/*", bodyUpTo(16 * 1024));
+  app.route("/s", linkComments(services, limits, addressOf));
+  app.route("/s", sharePages(database.db, storage, true));
   app.use("/mcp", bodyUpTo(1024 ** 2));
   app.route("/mcp", mcpRoutes(services, limits));
 

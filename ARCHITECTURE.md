@@ -138,6 +138,8 @@ becomes a plain title, which the run says.
 
 A person approves a script by its version, so a change made in another tab is never approved unread,
 and a run that was stopped before anyone read its script goes back to that script.
+`cast` first has the whole narration read for real people, once, because a quote alone does not say whose
+words it is. A script that speaks as one goes back to its reader before a voice is paid for.
 When a limit stops a run, `pausedBy` says whose limit it was.
 
 Voices and generated pictures are paid for by the piece. The step saves the id of the asset before it
@@ -168,6 +170,11 @@ and in the export.
 Until `proxy` is made, the preview plays the original, but only one that looks and sounds the same as
 its copy will, and has whole pictures often enough to step through it: `playsAsIs` in
 `apps/web/src/preview/original.ts`. For other files it says how far the copy is.
+
+A voice-over, the camera, or the screen is recorded in the browser (`apps/web/src/dock/recorder.ts`), and
+then is an ordinary upload.
+Each second is kept in IndexedDB while it records. A lock says which tab has a take, so that another
+tab, or the next visit, only offers one whose page is gone.
 
 An export is a job that works on the project as it was when asked. Pictures are rendered in parts of
 up to 20 seconds, in parallel threads, with `drawFrame`. Sound is mixed once for the whole length. The
@@ -254,6 +261,10 @@ closes. Text arrives as `chat.typing` events; every step is saved and sent as `c
 - One answer can start two exports. Trying it again allows two more, because the edits may differ, and the
   new try is told what was exported before.
 - `look` draws frames as an export does, from the small copies of videos, and sends them as pictures.
+- `reframe` and `clean_voice` (`agent/tools/smart.ts`) are the one-click edits of `smart/`, as a part of the
+  answer and its undo. They can take longer than a tool may, so the work goes on by itself, and calling
+  the tool again waits for the rest. Stopping the answer during such a call stops the work. Between two
+  calls it goes on to its end, and what was found is kept for the next time. Each person has one at a time.
 - What a tool `does` is the scope that a key needs for it.
 
 ## Pages
@@ -322,6 +333,14 @@ again. Money goes back only when the provider cannot have charged.
 
 A voice must be on our list, or, with a person's own key, be a professional clone that ElevenLabs says
 is theirs and verified. `Generate` asks when the voice is ordered, and again right before it is paid for.
+
+Before each paid try, a cheap model reads the words of the request (`generate/people.ts`) and refuses
+those that ask to show, or speak as, a real person. Only Anthropic, OpenAI, or Google may answer, each
+when the one before it cannot, never a service of the person's own or one of their fallback models.
+Without a clear answer nothing is made. `estimate` includes the most that one answer can cost. Without a
+key for the check it refuses, and so does a run with a voice or media, before its script is paid for.
+Faces in the pictures a request starts from are not looked at yet; that check belongs in
+`refuseRealPeople`. Film characters are allowed, although a model may give them the actor's face.
 
 `services.speech` says a text aloud and writes down what is said, both with the time of every word.
 Without a key for a provider, English is written down on this machine. The model for that (Whisper
