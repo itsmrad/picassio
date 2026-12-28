@@ -65,7 +65,8 @@ test("on a phone a tap beside a chosen title goes to what is there", async ({ pa
   };
   const partAt = (y: number) =>
     page.evaluate(
-      ([x, y]) => (document.elementFromPoint(x!, y!) as HTMLElement).dataset.part,
+      ([x, y]) =>
+        document.elementFromPoint(x!, y!)?.closest("[data-part]")?.getAttribute("data-part"),
       [x, y],
     );
   const frame = page.getByTestId("stage-frame");
