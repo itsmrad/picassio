@@ -46,7 +46,7 @@ export function RecreateStartPage() {
 
   return (
     <Page>
-      <DropToStart onFiles={addFile} says="Drop the video you like" />
+      <DropToStart onFiles={addFile} label="Drop the video you like" />
       <h1 tabIndex={-1} className="mb-1 font-semibold text-xl">
         Make a video like this one
       </h1>

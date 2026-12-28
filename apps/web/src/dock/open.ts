@@ -30,9 +30,14 @@ export const useDock = create<DockState>()(() => ({
   cutting: null,
 }));
 
+/** A page that starts a video opens the project at this address, to show the work. */
+export const VIDEO_WORK = "#video";
+export const showsVideoWork = () => location.hash === VIDEO_WORK;
+
 /** For a project that opens. One without clips starts where they come from. */
 export const startDock = (empty: boolean) =>
-  useDock.setState({ tab: empty ? "library" : lastTab() });
+  // On a phone the work is in the chat's tab. A wide window has no such tab and shows the library.
+  useDock.setState({ tab: showsVideoWork() ? "chat" : empty ? "library" : lastTab() });
 
 export function openTab(tab: Tab) {
   localStorage.setItem(KEY, tab);

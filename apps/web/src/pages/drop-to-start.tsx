@@ -4,11 +4,11 @@ const hasFiles = (event: DragEvent) => !!event.dataTransfer?.types.includes("Fil
 
 interface Props {
   onFiles(files: File[]): void;
-  /** What letting go does. */
-  says?: string;
+  /** What dropping them here does. */
+  label?: string;
 }
 /** Takes files dropped anywhere on the page, and says so while they are above it. */
-export function DropToStart({ onFiles, says = "Drop to start a project" }: Props) {
+export function DropToStart({ onFiles, label = "Drop to start a project" }: Props) {
   const [over, setOver] = useState(false);
   const latest = useRef(onFiles);
   latest.current = onFiles;
@@ -39,7 +39,7 @@ export function DropToStart({ onFiles, says = "Drop to start a project" }: Props
   if (!over) return null;
   return (
     <div className="pointer-events-none fixed inset-0 z-50 grid place-items-center bg-bg-1/90">
-      <p className="rounded-control bg-bg-3 px-4 py-2 font-medium">{says}</p>
+      <p className="rounded-control bg-bg-3 px-4 py-2 font-medium">{label}</p>
     </div>
   );
 }

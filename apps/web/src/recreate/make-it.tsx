@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useLocation } from "wouter";
 import { dollars } from "../chat/words.ts";
+import { VIDEO_WORK } from "../dock/open.ts";
 import { KeyMessage } from "../settings/key-link.tsx";
 import { Button } from "../ui/button.tsx";
 import { cx } from "../ui/cx.ts";
@@ -46,7 +47,7 @@ export function MakeIt({ item }: StepProps) {
     setBusy(true);
     setRefused(null);
     try {
-      go(`/project/${(await make(id, { first, budgetUsd: chosen.most })).projectId}#video`);
+      go(`/project/${(await make(id, { first, budgetUsd: chosen.most })).projectId}${VIDEO_WORK}`);
     } catch (error) {
       setRefused((error as Error).message);
       setBusy(false);
@@ -104,7 +105,7 @@ export function MakeIt({ item }: StepProps) {
           voice, sound and caption is its own clip.
         </p>
         {projectId && (
-          <Button look="quiet" onClick={() => go(`/project/${projectId}#video`)}>
+          <Button look="quiet" onClick={() => go(`/project/${projectId}${VIDEO_WORK}`)}>
             Open the project you made from this
           </Button>
         )}

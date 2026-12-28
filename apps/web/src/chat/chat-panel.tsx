@@ -3,6 +3,7 @@ import { DropdownMenu } from "radix-ui";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
+import { showsVideoWork } from "../dock/open.ts";
 import { useEditor, useEditorStore } from "../editor/store.ts";
 import { useKept } from "../lib/kept.ts";
 import { RunLine, useRunNews } from "../runs/run-line.tsx";
@@ -32,8 +33,7 @@ const NO_EDITS: Edit[] = [];
 export function ChatPanel() {
   const projectId = useEditor((s) => s.projectId);
   const [chat, setChat] = useState<ChatStore | null>(null);
-  // A page that starts a video opens the editor at its work.
-  const [video, setVideo] = useState(location.hash === "#video");
+  const [video, setVideo] = useState(showsVideoWork);
   const [wasOpen, setWasOpen] = useState(false);
   const newest = useRun(projectId);
   const { run } = newest;

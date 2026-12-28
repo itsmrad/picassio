@@ -157,9 +157,9 @@ export function ProjectsPage() {
         <li>
           <Link
             href="/recreate"
-            className="flex h-full items-center gap-3 rounded-dialog bg-bg-2 p-3 hover:bg-bg-3"
+            className="flex h-full items-center gap-3 rounded-control bg-bg-2 px-4 py-3 hover:bg-bg-3"
           >
-            <Clapperboard aria-hidden className="size-5 shrink-0 text-text-2" strokeWidth={1.5} />
+            <Clapperboard aria-hidden className="size-4 shrink-0 text-text-2" />
             <span className="min-w-0">
               <span className="block font-medium">Make a video like this one</span>
               <span className="block text-sm text-text-2">
