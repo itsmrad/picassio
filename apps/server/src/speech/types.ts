@@ -8,11 +8,15 @@ export interface Transcript {
 }
 
 export interface SpeakInput {
+  /** Can hold directions, see `directions.ts`. */
   text: string;
   voice: string;
   model: string;
   language?: string;
   speed?: number;
+  /** What the same voice says around it, so that several requests sound like one reading. */
+  before?: string;
+  after?: string;
 }
 export interface Spoken extends Transcript {
   bytes: Uint8Array;

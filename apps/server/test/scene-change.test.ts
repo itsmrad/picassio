@@ -40,6 +40,25 @@ test("changes one thing and keeps the rest", () => {
   });
 });
 
+test("a line said in another way needs another voice, and a forgotten feeling is as it was", () => {
+  const sad = withVoice();
+  Object.assign(sad.shots[0]!.says![0]!, { feeling: "sad", pace: "slow" });
+  const again = (how: object) => {
+    const says = [{ who: "ivy", text: "Hello.", ...how }];
+    return changed(sad, { shots: [{ id: "a", says }] }, nobody).film.shots[0]!.says![0]!;
+  };
+  expect(again({})).toMatchObject({ feeling: "sad", pace: "slow", voice: "voice-1" });
+  expect(again({ feeling: "sad" }).voice).toBe("voice-1");
+  expect(again({ feeling: "happy" })).toMatchObject({ feeling: "happy", pace: "slow" });
+  expect(again({ feeling: "happy" }).voice).toBeUndefined();
+});
+
+test("an unknown feeling of a voice is refused with those that there are", () => {
+  const says = [{ who: "ivy", text: "Hello.", feeling: "sadd" }];
+  const { problems } = changed(written(), { shots: [{ id: "a", says }] } as Change, nobody);
+  expect(problems.join()).toContain("feeling: use one of calm, warm, happy, excited, laughing");
+});
+
 test("other words need another voice", () => {
   const says = [{ who: "ivy", text: "Come in." }];
   const { film } = changed(withVoice(), { shots: [{ id: "a", says }] }, nobody);

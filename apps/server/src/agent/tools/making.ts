@@ -1,4 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
+import { VOICE_FEELINGS } from "@picassio/scenes";
 import { z } from "zod";
 import { currentKeyId } from "../../access/current.ts";
 import { PROVIDERS } from "../../ai/providers.ts";
@@ -11,6 +12,7 @@ import type { Job } from "../../jobs/queue.ts";
 import { lookAt, requestExport } from "../../media/export.ts";
 import { ExportSettings, FORMATS } from "../../media/export-settings.ts";
 import { stretchOf } from "../../smart/stored.ts";
+import { refuseUnknownDirections } from "../../speech/directions.ts";
 import type { EditSession } from "../session.ts";
 import { sec, span, Time } from "../time.ts";
 import { quoted } from "../view.ts";
@@ -148,7 +150,7 @@ export const generateMedia = defineTool({
       .min(1)
       .max(10_000)
       .describe(
-        'What to see or hear, in detail. Say what is there and never what is not: "no text" can bring letters into a clip. For a voice: exactly the words to say',
+        `What to see or hear, in detail. Say what is there and never what is not: "no text" can bring letters into a clip. For a voice: exactly the words to say. How stands before a sentence, only where it changes: [sad, slow, pause 0.5]. There are ${VOICE_FEELINGS.join(", ")}; slow, fast; pause with seconds`,
       ),
     name: z.string().min(1).max(80).describe("A short name for the file"),
     seconds: z.number().min(0.5).max(600).optional().describe("For video, music, and effects"),
@@ -192,6 +194,7 @@ export const generateMedia = defineTool({
     if (input.kind === "video" && input.shows?.length && !input.from.length) {
       await refuseWithoutPicture(session);
     }
+    if (input.kind === "voice") refuseUnknownDirections(input.prompt);
     if (input.kind === "video" && input.shows?.length) refuseUnseen(session, input.from);
     // One by one, so that the same moment is taken only once.
     const startsFrom = async (files: string[]) => {

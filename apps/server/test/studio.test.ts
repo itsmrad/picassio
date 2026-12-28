@@ -484,3 +484,16 @@ const fullPlan = () => {
   const scenes = chapters[0]!.scenes.map((s) => ({ ...s, id: "s01", chapter: 0 }));
   return { bible, chapters: [{ title: "Bends", goal: "Explain" }], scenes };
 };
+
+test("the lead says how a scene is spoken, and no word of that is on the screen", async () => {
+  replies.lead = () => script(4, [{}, { feeling: "sad", pause: 0.5 }, { feeling: "sadd" }]);
+  const { runId, projectId } = await start({ voice: undefined });
+  const { plan } = await reach(runId, "succeeded");
+  const said = plan.scenes.map((s: { narration: string }) => s.narration) as string[];
+  // A feeling that there is not counts as none.
+  expect(provider.voices.toSorted()).toEqual(
+    [said[0], `[sad] ${said[1]}`, said[2], said[3]].toSorted(),
+  );
+  const { doc } = await project(projectId);
+  expect(JSON.stringify(doc.tracks)).not.toContain("[sad");
+});

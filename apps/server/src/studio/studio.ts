@@ -3,6 +3,7 @@ import { type AssetRef, type Op, OpError, type ProjectDoc, SOUNDS, UNTITLED } fr
 import { TEMPLATES, THEMES } from "@picassio/graphics";
 import { PLACES } from "@picassio/graphics/scenery";
 import { THING_NAMES } from "@picassio/graphics/things";
+import { directed } from "@picassio/scenes";
 import type { Logger } from "pino";
 import { z } from "zod";
 import type { Ai } from "../ai/ai.ts";
@@ -610,10 +611,17 @@ export class Studio {
       return { output: { asset: null, words, durationMs, said: narration } };
     }
     const { voice } = request;
+    const at = plan.scenes.indexOf(scene);
+    const around = (step: number) => {
+      const next = plan.scenes[at + step];
+      return next && spokenText(plan, next);
+    };
     const asset = await this.orders.order(ctx, async (id) => {
       const input = {
         ...voice,
-        text: spokenText(plan, scene),
+        text: directed(spokenText(plan, scene), scene),
+        before: around(-1),
+        after: around(1),
         language: request.language,
         name: `${scene.id} ${scene.headline}`,
       };

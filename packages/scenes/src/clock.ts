@@ -1,5 +1,6 @@
 import type { Shot, Told } from "./schema.ts";
 import { FPS } from "./shapes.ts";
+import { PACE_SPEED } from "./voice.ts";
 import { findWords, guessTimes, type Span, spokenText, wordsIn } from "./words.ts";
 
 /** What a sound file tells about one line. */
@@ -44,20 +45,30 @@ const USUAL_PACE = 165;
 /** How much faster the voice of each speaker is played. */
 export type Speeds = Map<string, number>;
 
-/** One speed for each speaker, from all that they say, so that a short line is not hurried. */
+/** How fast a line is meant to be said, next to the others. */
+const rateOf = ({ pace }: Pick<Told, "pace">) => (pace ? PACE_SPEED[pace] : 1);
+
+/**
+ * One speed for each speaker, from all that they say, so that a short line is not hurried. A line that
+ * is meant to be slow does not make its speaker a slow one.
+ */
 export function speedsOf(
-  lines: { who: string; text: string; voice?: string | undefined }[],
+  lines: Pick<Told, "who" | "text" | "voice" | "pace">[],
   voices: Voices,
   pace?: number,
 ): Speeds {
   const speeds: Speeds = new Map();
   if (!pace) return speeds;
   const all = new Map<string, { words: number; seconds: number }>();
-  for (const { who, text, voice } of lines) {
+  for (const line of lines) {
+    const { who, text, voice } = line;
     const heard = voice && voices[voice];
     if (!heard) continue;
     const { words, seconds } = all.get(who) ?? { words: 0, seconds: 0 };
-    all.set(who, { words: words + wordsIn(text).length, seconds: seconds + heard.seconds });
+    all.set(who, {
+      words: words + wordsIn(text).length,
+      seconds: seconds + heard.seconds * rateOf(line),
+    });
   }
   for (const [who, { words, seconds }] of all) {
     const faster = (pace * seconds) / (words * 60);
@@ -68,7 +79,7 @@ export function speedsOf(
 
 /** Puts one line on the time of the film, with every word of it. */
 export function sayAt(
-  line: { who: string; text: string; unseen: boolean; voice?: string | undefined },
+  line: Pick<Told, "who" | "text" | "unseen" | "voice" | "pace">,
   from: number,
   voices: Voices,
   guess: (words: number) => number,
@@ -76,7 +87,7 @@ export function sayAt(
 ): Said {
   const written = wordsIn(line.text);
   const voice = line.voice ? voices[line.voice] : undefined;
-  const seconds = voice?.seconds ?? guess(written.length);
+  const seconds = voice?.seconds ?? guess(written.length) / rateOf(line);
   const speed = (voice && speeds?.get(line.who)) || 1;
   const told = voice?.words?.length === written.length ? voice.words : undefined;
   const times = told ?? guessTimes(written, seconds, voice?.loud);

@@ -22,10 +22,13 @@ import { AppError, inQuotes } from "../errors.ts";
 import type { Job, JobContext, Jobs } from "../jobs/queue.ts";
 import { PermanentError } from "../jobs/queue.ts";
 import { convert, isSeeThrough } from "../media/convert.ts";
-import type { Ffmpeg } from "../media/ffmpeg.ts";
+import { type Ffmpeg, FfmpegError } from "../media/ffmpeg.ts";
 import type { Projects } from "../projects/service.ts";
+import { directedLines, wordsHeard } from "../speech/directions.ts";
 import { elevenlabsVoice, isVerifiedOwnVoice } from "../speech/elevenlabs.ts";
 import { voiceMaker } from "../speech/free-voice.ts";
+import { addPauses } from "../speech/pauses.ts";
+import { fromBytes, toWav } from "../speech/pcm.ts";
 import { sarvamVoice } from "../speech/sarvam.ts";
 import type { Voicer } from "../speech/types.ts";
 import type { Storage } from "../storage.ts";
@@ -517,7 +520,7 @@ export class Generate {
             ownerId: context.ownerId,
             projectId: context.projectId,
             kind: request.kind === "image" || request.kind === "video" ? request.kind : "audio",
-            name: request.name ?? shorten(request.prompt),
+            name: request.name ?? shorten(titleOf(request)),
             status: "processing",
             source: "generated",
             mime: "application/octet-stream",
@@ -660,6 +663,8 @@ export class Generate {
         },
       );
       await settle(made.costUsd);
+      if (model.kind === "voice")
+        Object.assign(made, await this.withPauses(made, request, folder, signal));
       if (signal.reason === "cancelled") signal.throwIfAborted();
       // From here on it is paid for, so no error may lose the request that leads to the file.
       progress(0.92, "Saving");
@@ -682,6 +687,33 @@ export class Generate {
     } finally {
       await rm(own, { force: true });
       await rm(folder, { recursive: true, force: true });
+    }
+  }
+
+  /** The voice with the silence that its text asks for. It is paid for, so a fault here never loses it. */
+  private async withPauses(
+    { source, transcript }: Made,
+    { prompt }: FinalRequest,
+    folder: string,
+    signal: AbortSignal,
+  ): Promise<Partial<Made>> {
+    const lines = directedLines(prompt);
+    if (!(source instanceof Uint8Array) || !transcript || !lines.some((line) => line.pause)) {
+      return {};
+    }
+    const { ffmpeg } = this.deps;
+    try {
+      const path = join(folder, "voice");
+      await writeFile(path, source);
+      const { audio } = await ffmpeg.probe(path, { signal });
+      const rate = audio!.sampleRate;
+      const args = ["-i", path, "-map", "0:a:0", "-ac", "1", "-f", "s16le", "pipe:1"];
+      const { stdout } = await ffmpeg.run(args, { signal });
+      const { sound, words } = addPauses(fromBytes(stdout, rate), transcript.words, lines);
+      return { source: toWav(sound), mime: "audio/wav", transcript: { ...transcript, words } };
+    } catch (error) {
+      if (!(error instanceof FfmpegError)) throw error;
+      return {};
     }
   }
 
@@ -776,6 +808,9 @@ export class Generate {
 
     if (fullPrompt(request).length > model.maxPrompt) {
       refuse(`${label} takes up to ${model.maxPrompt.toLocaleString("en")} characters.`);
+    }
+    if (model.kind === "voice" && !directedLines(input.prompt).length) {
+      refuse("There are no words to say.");
     }
     const problem = problemWithRoles(model, input);
     if (problem) refuse(problem);
@@ -1078,6 +1113,8 @@ async function runMaker(making: Making, model: MediaModel, maker?: Maker): Promi
     model: nameOf(model),
     language: request.params.language,
     speed: request.params.speed,
+    before: request.params.before,
+    after: request.params.after,
   });
   return { mime, source: bytes, transcript, requestId };
 }
@@ -1147,6 +1184,10 @@ export const nearestAspect = (aspects: string[], wanted: number) => {
   };
   return aspects.toSorted((a, b) => distance(a) - distance(b))[0]!;
 };
+
+/** What it was made from, in words that a person may read. */
+const titleOf = ({ kind, prompt }: FinalRequest) =>
+  kind === "voice" ? wordsHeard(prompt).join(" ") : prompt;
 
 const shorten = (text: string) => (text.length > 60 ? `${text.slice(0, 59).trimEnd()}…` : text);
 

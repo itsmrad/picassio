@@ -266,7 +266,8 @@ answers with everything that is wrong at once.
   `pace` lets a slow voice play up to a quarter faster, and each speaker has one speed for all their lines.
   A cut is never inside a word. A film without a narration is as long as its lines.
   A way of telling (`ways/`) has a usual speed. `film_scene` refuses a film that is told more slowly than that
-  because of its words or shots, and lets a slow voice pass.
+  because of its words or shots, and lets a slow voice pass. A line can have a `feeling` and a `pace` of its
+  own, which are for the voice, and need a new one when they change.
 - `scenes/captions.ts` shows groups of one to three words, each word when it is said, never over a cut, and for each shot at a
   height where they hide no face (`y` of a caption). `scenes/finished.ts` lays captions, label, and title over a
   drawn picture, so that `scene_look` shows what the viewer sees. `Acting.faceNow` knows where a face is, also
@@ -622,6 +623,13 @@ language.
 
 `speech.estimate` tells the price of a transcript before it starts, and `speech.sample` plays a voice
 before anything is paid for.
+
+How a line is performed is one set of words for all services, in `packages/scenes/src/voice.ts`: feelings,
+slow and fast, and a pause. A text carries them in brackets, `[sad, pause 0.5]`. `speech/directions.ts` turns
+them into what each service takes and drops the rest, so a new service gets its own function there.
+`speech/pauses.ts` cuts pauses into the finished sound and moves the word times, for every service alike.
+The assistant is told when it uses a feeling that there is not. Anybody else's unknown brackets are passed
+to the service that reads them, and dropped for the others.
 
 `services.stock` finds free pictures, clips, and sounds from Pexels, Pixabay, and Openverse. Only what
 may be changed and sold is shown. Title, author, and licence in `assets.attribution` come from the

@@ -1,30 +1,44 @@
 import { openAsBlob } from "node:fs";
 import { callProvider, cutShort, ProviderError } from "../ai/http.ts";
 import { AppError } from "../errors.ts";
+import { forEleven } from "./directions.ts";
 import { type Recording, wavHeader } from "./pcm.ts";
 import type { Listener, SpeakInput, Voicer } from "./types.ts";
 import { wordsFromCharacters } from "./words.ts";
 
 const BASE = "https://api.elevenlabs.io/v1";
 const TIMEOUT_MS = 300_000;
+/** Letters of the words before and after. A few sentences set the tone. */
+const MOST_AROUND = 500;
 
 export const elevenlabsVoice: Voicer = {
-  async speak(key, { text, voice, model, speed, language }: SpeakInput) {
-    const response = await callProvider(
-      "elevenlabs",
-      `${BASE}/text-to-speech/${encodeURIComponent(voice)}/with-timestamps?output_format=mp3_44100_128`,
-      {
-        method: "POST",
-        headers: { "xi-api-key": key, "content-type": "application/json" },
-        body: JSON.stringify({
-          text,
-          model_id: model,
-          ...(language && { language_code: language }),
-          ...(speed && { voice_settings: { speed } }),
-        }),
-        timeoutMs: TIMEOUT_MS,
-      },
-    );
+  async speak(key, { text, voice, model, speed, language, before, after }: SpeakInput) {
+    const send = (around: object) =>
+      callProvider(
+        "elevenlabs",
+        `${BASE}/text-to-speech/${encodeURIComponent(voice)}/with-timestamps?output_format=mp3_44100_128`,
+        {
+          method: "POST",
+          headers: { "xi-api-key": key, "content-type": "application/json" },
+          body: JSON.stringify({
+            text: forEleven(text, speed),
+            model_id: model,
+            ...(language && { language_code: language }),
+            ...around,
+          }),
+          timeoutMs: TIMEOUT_MS,
+        },
+      );
+    const around = {
+      ...(before && { previous_text: before.slice(-MOST_AROUND) }),
+      ...(after && { next_text: after.slice(0, MOST_AROUND) }),
+    };
+    const response = await send(around).catch((error) => {
+      // An earlier model refused these two fields. A line without them is better than no line.
+      const isRefused = error instanceof ProviderError && error.reason === "invalid";
+      if (!isRefused || !(before || after)) throw error;
+      return send({});
+    });
     const { audio_base64, alignment } = (await response.json()) as {
       audio_base64: string;
       alignment: {

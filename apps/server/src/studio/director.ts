@@ -1,3 +1,4 @@
+import { VOICE_FEELINGS } from "@picassio/scenes";
 import { z } from "zod";
 import { AppError } from "../errors.ts";
 import { PermanentError } from "../jobs/queue.ts";
@@ -42,6 +43,7 @@ const RULES = `You are the lead of a small video studio. You turn a brief into a
 - Each scene makes one point and hands over to the next. Raise a question before you answer it. Come back at the end to how you opened.
 - Prefer a concrete example, a comparison, or a number to a general statement. If you are not sure that a fact is true, leave it out.
 - Cut filler: "let's dive in", "it's important to note", "game-changer", "in today's world", "not just X, but Y". No lists of three out of habit.
+- "feeling" says how the narrator feels in a scene: ${VOICE_FEELINGS.join(", ")}. Give it only where the story turns, and leave it out in most scenes. "pause" is silence before the first word, 0.3 to 0.6 seconds before a reveal, and otherwise left out.
 - Write numbers and names the way they should appear on screen: "7%", "$1,000", "Marie Curie".
 - The narrator never speaks as a real person, even if the brief asks for it, unless that person died more than a hundred years ago. Tell about them, and say who said a quote.
 - Do what the brief says. If it gives exact words, facts, an order, or things to avoid, follow them to the letter.
@@ -69,7 +71,7 @@ It stands between <brief> tags and says what the video is about and how it shoul
 Answer with one JSON object and nothing else.`;
 
 const BIBLE_SHAPE = `"bible": {"message": "", "audience": "", "tone": [""], "arc": "", "theme": "one of the themes", "motif": "", "cast": [{"name": "", "look": ""}], "facts": [{"text": "", "given": true}], "avoid": [""], "say": [{"word": "", "as": ""}], "pace": "calm | steady | fast", "music": "${MOODS.join(" | ")}"}`;
-const SCENE_SHAPE = `{"narration": "", "headline": "", "show": "", "templates": [""], "mustShow": [""], "picture": "graphic", "continues": false}`;
+const SCENE_SHAPE = `{"narration": "", "feeling": "(or left out)", "pause": 0, "headline": "", "show": "", "templates": [""], "mustShow": [""], "picture": "graphic", "continues": false}`;
 
 const describeMenu = (menu: Menu) => `# Templates\n${menu.templates}\n\n# Themes\n${menu.themes}`;
 
