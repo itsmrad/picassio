@@ -389,7 +389,7 @@ test("a green wall is gone from the export, also when the film fills the frame",
   const clip = { type: "video", assetId: film, startMs: 0, durationMs: 1000 } as const;
   const canvas = { width: 320, height: 180, fps: 30 as const, background: "#c02080" };
   const id = await project([{ role: "main", clips: [{ ...clip, removeColor: {} }] }], canvas);
-  const { path } = await exported(id, { resolution: "source" });
+  const { path } = await exported(id, { format: "mp4", quality: "high" });
   const { stdout } = await server.services.ffmpeg.run([
     ...["-i", path, "-vf", "scale=320:180:out_range=pc,format=rgb24", "-frames:v", "1"],
     ...["-f", "rawvideo", "pipe:1"],
