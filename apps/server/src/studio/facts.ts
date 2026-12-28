@@ -20,7 +20,7 @@ export function textsOf(content: unknown, field = ""): { field: string; text: st
 }
 
 /** The figures that a chart draws, each with the unit that is written next to it. */
-function drawnFigures(content: unknown): Figure[] {
+export function drawnFigures(content: unknown): Figure[] {
   const { prefix = "", suffix = "", label } = content as Record<string, string | undefined>;
   // "1.5" above "million people" is 1.5 million.
   const after = `${suffix} ${label ?? ""}`;
@@ -167,16 +167,23 @@ export function isSaid(
 }
 
 /**
- * The one big figure of a "number" lands as it is said, whatever words the model chose for its cue. When
- * the same figure is said twice, or counts something else, the cue of the model is the better guess.
+ * A figure lands as it is said, whatever words the model chose for its cue: the big one of a "number", and
+ * those of a chart after the first, which opens the picture. When the same figure is said twice, or counts
+ * something else, the cue of the model is the better guess.
  */
-export function cueOnFigure(
-  template: string,
-  content: Fields,
-  narration: string,
-  language: string,
-): Fields {
-  if (template !== "number") return content;
+export function cueOnFigure(content: Fields, narration: string, language: string): Fields {
+  const { prefix, suffix } = content;
+  const lists = Object.entries(content).filter(([, items]) => Array.isArray(items));
+  for (const [name, items] of lists)
+    content = {
+      ...content,
+      [name]: (items as Fields[]).map((item, i) =>
+        i && typeof item?.value === "number"
+          ? { ...item, cue: cueOnFigure({ ...item, prefix, suffix }, narration, language).cue }
+          : item,
+      ),
+    };
+  if (typeof content.value !== "number") return content;
   const { from: _, ...now } = content;
   const [big] = drawnFigures(now);
   if (!big) return content;

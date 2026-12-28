@@ -26,7 +26,7 @@ import {
 import { fillEarly, keepWithVoice, longestEmptyMs } from "./pace.ts";
 import { DRAWN, mostOfOne, type Plan, type Scene } from "./plan.ts";
 import { appErrorIn } from "./runs.ts";
-import { tidy } from "./tidy.ts";
+import { inSaidSize, tidy } from "./tidy.ts";
 
 /** When things are said in a scene, from the start of its clip. */
 export interface Timing {
@@ -319,8 +319,12 @@ function checkScene(
   // A source that nobody named is made up.
   const honest =
     typeof source === "string" && !shows({ said }, source, language) ? rest : parsed.spec.content;
-  const cued = cueOnFigure(answer.template, honest, scene.narration, language);
-  const timed = timeToNarration({ ...parsed.spec, content: cued }, words, durationMs);
+  const sized = inSaidSize(honest, said, language);
+  const [own, cued] = [sized, cueOnFigure(sized, scene.narration, language)].map((content) =>
+    timeToNarration({ ...parsed.spec, content }, words, durationMs),
+  );
+  // Items come in their order, and the narrator may say their figures in another.
+  const timed = cued!.missedCues.length > own!.missedCues.length ? own! : cued!;
   const { missedCues } = timed;
   const shot = { ...canvas, durationMs };
   const spec = keepWithVoice(fillEarly(timed.spec, shot), scene.narration, language);
@@ -370,7 +374,8 @@ function checkScene(
     ...canvas,
     durationMs: Math.max(durationMs, shortestMs(spec)),
   });
-  if (emptyMs > LONGEST_EMPTY_MS)
+  // The label of a figure stands there until its word.
+  if (emptyMs > LONGEST_EMPTY_MS && spec.template !== "number")
     small.push(
       `most of the picture is missing for ${(emptyMs / 1000).toFixed(1)} seconds. Use fewer items or another template`,
     );

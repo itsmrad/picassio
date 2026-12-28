@@ -11,7 +11,7 @@ import {
   thinProblems,
 } from "../src/studio/facts.ts";
 import { figuresIn } from "../src/studio/numbers.ts";
-import { labelWithoutValue, tidy } from "../src/studio/tidy.ts";
+import { inSaidSize, labelWithoutValue, tidy } from "../src/studio/tidy.ts";
 
 /** One big figure, as the "number" template takes it. */
 const big = (value: number, suffix = "", prefix = "", label = "In all") => ({
@@ -243,17 +243,67 @@ test("a big figure lands as it is said, whatever its cue", () => {
   const content = { value: 18000, prefix: "$", label: "in one year", cue: "7% of $262,000" };
   const beatOf = (given: Record<string, unknown>) =>
     timeToNarration({ template: "number", theme: "bench", content: given }, words, 9000).spec.beats;
-  const cued = cueOnFigure("number", content, narration, "en");
+  const cued = cueOnFigure(content, narration, "en");
   expect(beatOf(cued)![0]! - beatOf(content)![0]!).toBe(6 * 500);
-  expect(cueOnFigure("number", { ...content, value: 5 }, narration, "en")).toHaveProperty(
+  expect(cueOnFigure({ ...content, value: 5 }, narration, "en")).toHaveProperty(
     "cue",
     "7% of $262,000",
   );
   // The same number counts two things here, so the words of the model decide.
   const twice = "After 30 years, it is 30 percent.";
   const share = { value: 30, suffix: "%", label: "of it", cue: "30 percent" };
-  expect(cueOnFigure("number", share, twice, "en")).toBe(share);
-  expect(cueOnFigure("number", share, "It took 30 years.", "en")).toBe(share);
+  expect(cueOnFigure(share, twice, "en")).toBe(share);
+  expect(cueOnFigure(share, "It took 30 years.", "en")).toBe(share);
+});
+
+test("a chart opens with its first item, and then each figure lands as it is said", () => {
+  const content = {
+    prefix: "$",
+    bars: [
+      { label: "Paid in", value: 36000, cue: "you've paid in" },
+      { label: "After 30 years", value: 122000, cue: "After 30 years" },
+      { label: "Not said", value: 5, cue: "Keep going" },
+    ],
+  };
+  const narration =
+    "Keep going. After 30 years, you've paid in $36,000. The total is about $122,000.";
+  const cued = cueOnFigure(content, narration, "en").bars as { cue: string }[];
+  expect(cued.map((bar) => bar.cue)).toEqual(["you've paid in", "122,000", "Keep going"]);
+});
+
+test("a figure stands on screen in the size in which it is said", () => {
+  const cases: [string, object, object][] = [
+    [
+      "She saved $24,000.",
+      { value: 24, prefix: "$", label: "Savings, in thousands", decimals: 0 },
+      { value: 24000, prefix: "$", label: "Savings" },
+    ],
+    [
+      "It cost $1.5 million.",
+      { value: 1.5, prefix: "$", label: "Cost (in millions of dollars)" },
+      { value: 1.5, prefix: "$", label: "Cost (in dollars)", suffix: " million" },
+    ],
+    [
+      "From 1.2 billion it grew to 8.2 billion people.",
+      { title: "People", bars: [{ value: 1.2 }, { value: 8.2 }] },
+      { title: "People", bars: [{ value: 1.2 }, { value: 8.2 }], suffix: " billion" },
+    ],
+    [
+      "First 800,000 came, then 1.2 million.",
+      { title: "Guests, in thousands", bars: [{ value: 800 }, { value: 1200 }] },
+      { title: "Guests", bars: [{ value: 800000 }, { value: 1200000 }] },
+    ],
+  ];
+  for (const [said, shown, right] of cases) expect(inSaidSize(shown, said, "en")).toEqual(right);
+  // Nothing changes when the size is there, when the figure itself was said, or when nobody said it.
+  const kept: [string, object][] = [
+    ["1.5 million people live here.", { value: 1.5, label: "Million people" }],
+    ["1.5 million people live here.", { value: 1.5, suffix: "M", label: "People" }],
+    ["It took 3 years and $3 million.", { value: 3, suffix: " years", label: "To build" }],
+    ["24 lamps in millions of homes.", { value: 24, label: "Lamps in millions of homes" }],
+  ];
+  for (const [said, shown] of kept)
+    expect(inSaidSize({ ...shown }, said, "en"), said).toEqual(shown);
 });
 
 test("a label does not say its own figure again", () => {
