@@ -46,7 +46,7 @@ export function MakeIt({ item }: StepProps) {
     setBusy(true);
     setRefused(null);
     try {
-      go(`/project/${(await make(id, { first, budgetUsd: chosen.most })).projectId}`);
+      go(`/project/${(await make(id, { first, budgetUsd: chosen.most })).projectId}#video`);
     } catch (error) {
       setRefused((error as Error).message);
       setBusy(false);
@@ -104,7 +104,7 @@ export function MakeIt({ item }: StepProps) {
           voice, sound and caption is its own clip.
         </p>
         {projectId && (
-          <Button look="quiet" onClick={() => go(`/project/${projectId}`)}>
+          <Button look="quiet" onClick={() => go(`/project/${projectId}#video`)}>
             Open the project you made from this
           </Button>
         )}

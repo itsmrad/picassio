@@ -32,7 +32,8 @@ const NO_EDITS: Edit[] = [];
 export function ChatPanel() {
   const projectId = useEditor((s) => s.projectId);
   const [chat, setChat] = useState<ChatStore | null>(null);
-  const [video, setVideo] = useState(false);
+  // A page that starts a video opens the editor at its work.
+  const [video, setVideo] = useState(location.hash === "#video");
   const [wasOpen, setWasOpen] = useState(false);
   const newest = useRun(projectId);
   const { run } = newest;

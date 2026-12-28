@@ -6,7 +6,7 @@ import type { ServerResponse } from "node:http";
 import tailwind from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
-import { emptyProject } from "../../../packages/core/src/ops.ts";
+import { applyOps, emptyProject, Op } from "../../../packages/core/src/ops.ts";
 import { ANIME_SCENE, BLOCKY_JOKE } from "../../server/src/style/recipe-examples.ts";
 import type { First, Recreation } from "../src/recreate/recipe.ts";
 
@@ -68,6 +68,37 @@ function picture(id: string, shot: number) {
           .filter(Boolean)
           .join("");
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 320" width="180" height="320"><rect width="180" height="210" fill="${sky[0]}"/><rect y="190" width="180" height="130" fill="${sky[1]}"/><rect x="${10 + shot * 9}" y="130" width="46" height="62" fill="#c9564a"/><rect x="${100 + shot * 6}" y="110" width="50" height="82" fill="#d9c9a3"/>${people}</svg>`;
+}
+
+/** The project, with its shots once they are made. */
+function projectOf(projectId: string) {
+  const doc = emptyProject({ width: 1080, height: 1920 });
+  const from = projectId.split("_")[0]!;
+  const { tasks } = runOf(projectId);
+  if (tasks.some((t) => t.status !== "succeeded")) return doc;
+  const size = { width: 1080, height: 1920, durationMs: null, hasAudio: false };
+  const ops = kept
+    .get(from)!
+    .recipe!.shots.slice(0, tasks.length)
+    .flatMap((shot) => {
+      const assetId = `ast_${from}_${shot.id}`;
+      const clip = {
+        type: "image",
+        id: `run_${projectId}_${shot.id}_picture`,
+        name: shot.action,
+        assetId,
+        startMs: shot.startMs,
+        durationMs: shot.endMs - shot.startMs,
+      };
+      return [
+        { type: "asset.add", asset: { id: assetId, kind: "image", name: shot.id, ...size } },
+        { type: "clip.add", trackId: "trk_main", clip },
+      ];
+    });
+  return applyOps(
+    doc,
+    ops.map((op) => Op.parse(op)),
+  );
 }
 
 /** A run whose pictures come first, then waits for a yes. */
@@ -194,7 +225,7 @@ function answers(): Plugin {
             id,
             name: "Blocky jokes",
             version: 1,
-            doc: emptyProject({ width: 1080, height: 1920 }),
+            doc: projectOf(id),
             createdAt: now(),
             updatedAt: now(),
           });
@@ -203,7 +234,15 @@ function answers(): Plugin {
           return json(res, started.has(project) ? [runOf(project)] : []);
         }
         if (what === "runs") return json(res, runOf(id.replace("run_", "")));
+        if (what === "assets" && more === "files") {
+          const [, from, shot] = id.split("_");
+          res.writeHead(200, { "content-type": "image/svg+xml" });
+          return void res.end(picture(from!, Number(shot!.slice(1))));
+        }
+        if (what === "chats" && id === "models") return json(res, { models: [], default: null });
         if (
+          more === "exports" ||
+          more === "comments" ||
           what === "chats" ||
           what === "assets" ||
           more === "jobs" ||
