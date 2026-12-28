@@ -1,3 +1,4 @@
+import { MADE } from "./foley/sounds.ts";
 import { MOOD } from "./moods.ts";
 import { PLACES, PROPS } from "./ready.ts";
 import {
@@ -17,7 +18,6 @@ import {
   SIZES,
   WEATHER,
 } from "./schema.ts";
-import { MADE } from "./score.ts";
 
 /** What a scene can be made of, for a model that writes one. Kept short, because it is read each time. */
 export function kitText(): string {
@@ -53,7 +53,7 @@ people, mood, weather, brightness here change only this shot. "only" names who i
 camera: on (a name, names, or a prop's id; without it everybody), size (${list(SIZES)}; close is head and chest, full is head to foot), angle (0 before the face as they stand when the shot begins, 90 at its left side, 180 behind; for somebody who turns round to us, let them face "away" and use 180), height (low, eye, high, top, or degrees), move (${list(MOVES)}), much (1 is usual), lens (24 to 85), lean, shake, blur. It finds a free view by itself.
 does: do is ${list(DEEDS)}. walk and run need "to": [x,z] or a name. point, reach, look, turn take "to". feel takes "feeling". Doors: try-handle, open ("times":0.15 is a crack; "colour" is what is seen behind it, such as "#05060a" for darkness, so put nothing there yourself), close. Lamps: light, dark, flicker.
 says: who is one of the cast or narrator. unseen: true when they are heard but not there.
-sounds, one for each thing that touches or hits something: ${about(MADE).replaceAll("\n", "; ")}; whoosh-soft, whoosh-fast, riser, pop, click, tick, thud-soft, hit-deep, bell, chime, page-turn, paper; or a file. word is drawn large. hit makes the picture shake and everybody jump, and the music is silent before it: use it for the one or two big moments.
+sounds: what people and things do in the picture sounds by itself, at the moment of contact (steps, knocks, claps, doors, handles, falls, lamps), and so does each place. Write only what is not shown, and what needs a word: ${about(MADE).replaceAll("\n", "; ")}; whoosh-soft, whoosh-fast, riser, pop, click, tick, thud-soft, hit-deep, bell, chime, page-turn, paper; or a file. word is drawn large. hit makes the picture shake and everybody jump, and the music is silent before it: use it for the one or two big moments.
 film: title, label (small at the top, such as PART 1), shape (9:16, which is right for a short story; 16:9, 1:1, 4:5 when asked), score. At most ${MAX_SECONDS}s.
 
 SCORE, music that is played exactly to the pictures

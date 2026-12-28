@@ -3,7 +3,9 @@ import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setImmediate as breathe } from "node:timers/promises";
 import type { FilmPlan } from "@picassio/scenes";
-import { makeSound, playScore, type Sound, waveFile } from "@picassio/scenes/score";
+import { airOf, playRooms } from "@picassio/scenes/foley/rooms";
+import { heardIn, playFoley } from "@picassio/scenes/foley/track";
+import { playScore, type Sound, waveFile } from "@picassio/scenes/score";
 import type { Asset } from "../assets/service.ts";
 import { ingest } from "../media/ingest.ts";
 import type { Services } from "../services.ts";
@@ -28,27 +30,56 @@ export async function musicFor(
   const { score, seconds, sound } = plan;
   const starts = plan.shots.map(({ id, from }) => [id, from]);
   const hits = sound.noises.filter((n) => n.hit).map((n) => n.from);
-  return keep(
-    services,
-    place,
-    `Music for ${title}`,
-    [score, seconds, starts, hits],
-    signal,
-    async () => {
-      const playing = playScore(plan);
-      let next = playing.next();
-      while (!next.done) {
-        await breathe(undefined, { signal });
-        next = playing.next();
-      }
-      return next.value;
-    },
+  return keep(services, place, `Music for ${title}`, [score, seconds, starts, hits], signal, () =>
+    played(playScore(plan), signal),
   );
 }
 
-/** A sound that our code makes, such as a knock, as a file of the project. */
-export const madeSound = (services: Services, place: Place, name: string, signal: AbortSignal) =>
-  keep(services, place, name, ["sound", name], signal, async () => makeSound(name));
+/** Steps, knocks, doors, and all other contacts of a film, each at its moment, as one file. */
+export const contactsFor = (
+  services: Services,
+  place: Place,
+  title: string,
+  plan: FilmPlan,
+  signal: AbortSignal,
+) =>
+  keep(
+    services,
+    place,
+    `Sounds of ${title}`,
+    ["contacts", heardIn(plan), plan.seconds],
+    signal,
+    () => played(playFoley(plan), signal),
+  );
+
+/** The quiet sound of the places of a film, as one file. */
+export const roomsFor = (
+  services: Services,
+  place: Place,
+  title: string,
+  plan: FilmPlan,
+  signal: AbortSignal,
+) => {
+  const airs = plan.shots.map((shot) => [shot.from, airOf(shot)]);
+  const hits = plan.sound.noises.filter((n) => n.hit).map((n) => n.from);
+  return keep(
+    services,
+    place,
+    `Places of ${title}`,
+    ["places", airs, hits, plan.seconds],
+    signal,
+    () => played(playRooms(plan), signal),
+  );
+};
+
+async function played(playing: Generator<undefined, Sound | undefined>, signal: AbortSignal) {
+  let next = playing.next();
+  while (!next.done) {
+    await breathe(undefined, { signal });
+    next = playing.next();
+  }
+  return next.value;
+}
 
 const VERSION = 1;
 async function keep(

@@ -1,3 +1,4 @@
+import { RATE } from "./foley/make.ts";
 import type { FilmPlan } from "./plan.ts";
 import type { Score } from "./schema.ts";
 import { clamp, seeded } from "./sums.ts";
@@ -7,7 +8,7 @@ import { clamp, seeded } from "./sums.ts";
  * fits the pictures to the moment, and has no noise in it. It is quiet before each big moment.
  */
 
-export const RATE = 48_000;
+export { RATE };
 /** Left and right. */
 export type Sound = [Float32Array, Float32Array];
 
@@ -67,7 +68,8 @@ const BOWED = Float32Array.from({ length: TABLE }, (_, i) => {
   return sum;
 });
 
-class Desk {
+/** Where sounds are laid down, each at its place between left and right, and in one room. */
+export class Desk {
   readonly dry: Sound;
   readonly wet: Sound;
   private readonly random = seeded("score");
@@ -225,7 +227,7 @@ class Desk {
       }
       for (let i = 0; i < out.length; i++) dry[i] = (dry[i]! + out[i]! * 0.55) * gate(i / RATE);
     }
-    return loudest(this.dry, 0.8);
+    return this.dry;
   }
 }
 
@@ -322,83 +324,13 @@ export function* playScore({
     ...hits.map((hit) => [hit - 0.35, hit + HUSH.after] as const),
     ...quiet.map((p) => [p.from, p.to] as const),
   ];
-  return desk.finish((at) => {
+  const played = desk.finish((at) => {
     let gate = clamp((seconds - at) / 0.4);
     for (const [from, to] of stops)
       if (at > from && at < to) gate = Math.min(gate, clamp(1 - (at - from) / 0.16));
     return gate;
   });
-}
-
-/** Sounds that are made here, for what the library has none for. Each is one hit on one thing. */
-export const MADE: Record<
-  string,
-  { about: string; seconds: number; tones: [number, number, number][]; at?: [number, number][] }
-> = {
-  knock: {
-    about: "one knock on a wooden door",
-    seconds: 0.4,
-    tones: [
-      [172, 1, 22],
-      [318, 0.8, 30],
-      [523, 0.55, 42],
-      [811, 0.35, 60],
-      [1390, 0.2, 95],
-      [2300, 0.1, 160],
-    ],
-  },
-  step: {
-    about: "one step on wood",
-    seconds: 0.25,
-    tones: [
-      [118, 1, 34],
-      [233, 0.7, 48],
-      [410, 0.35, 80],
-      [905, 0.1, 140],
-    ],
-  },
-  rattle: {
-    about: "a door handle that is tried",
-    seconds: 0.8,
-    tones: [
-      [1180, 0.5, 55],
-      [1960, 0.4, 80],
-      [2870, 0.3, 90],
-      [420, 0.7, 60],
-    ],
-    at: [
-      [0, 0.7],
-      [0.11, 0.5],
-      [0.2, 0.9],
-      [0.42, 0.6],
-      [0.5, 1],
-    ],
-  },
-  tap: {
-    about: "a spoon on a bowl",
-    seconds: 0.7,
-    tones: [
-      [2140, 1, 11],
-      [3870, 0.5, 18],
-      [5630, 0.22, 30],
-    ],
-  },
-};
-
-export function makeSound(name: string): Sound | undefined {
-  const made = Object.hasOwn(MADE, name) ? MADE[name]! : undefined;
-  if (!made) return;
-  const one = new Float32Array(Math.round(made.seconds * RATE));
-  for (const [late, loud] of made.at ?? [[0, 1]]) {
-    for (let i = Math.round(late * RATE); i < one.length; i++) {
-      const x = i / RATE - late;
-      for (const [f, gain, fade] of made.tones)
-        one[i]! +=
-          loud * gain * Math.sin(2 * Math.PI * f * x) * Math.exp(-x * fade) * Math.min(1, x * 2000);
-    }
-  }
-  for (let i = 0; i < 480; i++) one[one.length - 1 - i]! *= i / 480;
-  return loudest([one, one.slice()], 0.8);
+  return loudest(played, 0.8);
 }
 
 /** Two channels as a sound file with 16 bits. */

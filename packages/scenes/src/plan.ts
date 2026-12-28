@@ -1,3 +1,4 @@
+import { onContacts } from "./foley/contacts.ts";
 import { PLACES, PROPS } from "./ready.ts";
 import type { Camera, Deed, Figure, Film, Line, Score, Shot, Standing } from "./schema.ts";
 import { MAX_SECONDS, Place } from "./schema.ts";
@@ -231,10 +232,18 @@ export function planFilm(film: Film, voices: Voices = {}): { plan: FilmPlan; pro
     seconds: line.seconds,
     ...(line.voice && { voice: line.voice }),
   }));
-  const noises = film.shots.flatMap((shot) => {
+  const written = film.shots.flatMap((shot) => {
     const start = (shots.find((s) => s.id === shot.id)?.from ?? 0) / FPS;
     return shot.sounds.map(({ at, ...noise }) => ({ ...noise, from: start + at }));
   });
+  const noises = onContacts(written, shots);
+  // The picture trembles at the moment that is heard.
+  for (const shot of shots) {
+    const at = noises
+      .filter((n) => n.hit)
+      .map((n) => Math.round((n.from - shot.from / FPS) * 1000));
+    shot.hits = at.filter((t) => t >= 0 && t < shot.seconds * 1000).map((t) => t / 1000);
+  }
   return {
     plan: {
       shape: film.shape,
