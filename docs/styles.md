@@ -16,7 +16,13 @@ value, or lock it so that new videos do not change it.
 
 ## Edit a project in a style
 
-There is no button for this in the app yet. Use the [API](api.md) with a key that may read and edit.
+1. Open the style and choose **Use on a project**.
+2. Pick the project, and untick what should stay as it is.
+3. Choose **Edit the project**. You can close the window: the work goes on.
+
+![Choosing the project and what to change, and the list of what became of each part](images/styles/apply.jpg)
+
+A program can do the same through the [API](api.md) with a key that may read and edit.
 `$API`, `$AUTH`, and `$PROJECT` are as on that page. Take the style's id from the list:
 
 ```sh
@@ -28,22 +34,23 @@ while curl -s $API/jobs/$JOB -H "$AUTH" > job.json; jq -e '.status == "queued" o
 jq '.result | {parts: [.parts[] | {name, result, done, why}], notes}' job.json
 ```
 
-It can change pauses, shots and zooms, transitions, colours, captions, titles, and the music's level. To
-change only some, add for example `"parts":["color","captions"]`. For pauses and captions, make a transcript
-first. All of it is one edit, so one undo takes it back.
+It can change pauses, shots and zooms, transitions, colours, captions, titles, and the music's level. In the
+API, name parts to change only those: `"parts":["color","captions"]`. For pauses and captions, make a
+transcript first. All of it is one edit, so one undo takes it back.
 
 **What to expect.** Most videos come a little closer to the style, and some do not. In
 [our tests](benchmarks/style.md) with nine videos, five came clearly closer and four hardly changed.
 Colours, transitions, and the music's level follow a style best. Its rhythm needs enough different shots:
 Picassio does not invent footage, and says when there is too little.
 
-For each part you read what happened. **closer** goes by the project's settings. **changed** says what was
-done, such as "12 cuts added", without a promise that it is closer. **left** was not touched, and says why.
-What you set by hand stays, and a note counts it: colours, zooms, transitions, muted or hidden tracks, the
-look of captions, titles, and graphics, and the music's level. Only a graphic's built-in theme is replaced
-the first time, because every graphic starts with one. Captions that a style hid, or music it muted, go off
-again with the next style that has none, also when you turned them on in between. Choose only the other parts
-to keep them.
+For each part you read what happened. **Closer to the style** goes by the project's settings. **Changed** says
+what was done, such as "12 cuts added", without a promise that it is closer. **Left alone** was not touched,
+and says why. The API calls these `closer`, `changed`, and `left`.
+What you set by hand, or the agent for you in the chat, stays, and a note counts it: colours, zooms,
+transitions, muted or hidden tracks, the look of captions, titles, and graphics, and the music's level. Only
+a graphic's built-in theme is replaced the first time, because every graphic starts with one. Captions that
+a style hid, or music it muted, go off again with the next style that has none, also when you turned them on
+in between. Choose only the other parts to keep them.
 
 ## What it learns
 
