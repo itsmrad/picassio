@@ -8,6 +8,7 @@ export interface Option {
   note: string;
   /** Shown at the right, such as a price. */
   aside?: string;
+  disabled?: boolean;
 }
 
 export const menuRow =
@@ -30,7 +31,7 @@ export function Picker({
     <DropdownMenu.Root>
       <DropdownMenu.Trigger
         aria-label={`${label}: ${current?.label ?? "choose"}`}
-        className="flex h-7 min-w-0 max-w-44 items-center gap-1 rounded-control px-1.5 text-sm text-text-2 hover:bg-bg-3 hover:text-text-1"
+        className="flex h-7 touch:h-11 min-w-0 max-w-44 items-center gap-1 rounded-control px-1.5 text-sm text-text-2 hover:bg-bg-3 hover:text-text-1"
       >
         <span className="truncate">{current?.label ?? label}</span>
         <ChevronDown size={12} className="flex-none" aria-hidden />
@@ -48,6 +49,7 @@ export function Picker({
               <DropdownMenu.RadioItem
                 key={o.value}
                 value={o.value}
+                disabled={o.disabled}
                 className={`${menuRow} grid grid-cols-[16px_1fr] gap-2`}
               >
                 <DropdownMenu.ItemIndicator className="col-start-1 row-start-1 mt-0.5">

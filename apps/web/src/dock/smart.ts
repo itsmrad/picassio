@@ -4,6 +4,10 @@ import type { MenuEntry } from "../ui/menu.tsx";
 import { openTab, useDock } from "./open.ts";
 import { type Found, speaks } from "./transcript.ts";
 
+/** Whether the voice in a clip can be cleaned. Sounds count only on a voice track. */
+export const hasVoice = (doc: ProjectDoc, found: Found) =>
+  speaks(doc, found) && (found.clip.type === "video" || found.track.role === "voice");
+
 /** Edits that take one press. `fits` says whether one is offered for what is selected. */
 export const SMART = {
   reframe: {
@@ -15,6 +19,10 @@ export const SMART = {
           !track.hidden &&
           (clip.type === "video" || clip.type === "image"),
       ),
+  },
+  cleanVoice: {
+    title: "Clean voice",
+    fits: (doc: ProjectDoc, found: Found[]) => found.some((f) => hasVoice(doc, f)),
   },
   cut: {
     title: "Cut pauses and filler words",

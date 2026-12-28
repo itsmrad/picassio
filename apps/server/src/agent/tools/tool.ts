@@ -23,6 +23,14 @@ export interface AgentTool<Input extends z.ZodObject = z.ZodObject> {
   run(session: EditSession, input: z.output<Input>, signal?: AbortSignal): Promise<ToolResult>;
 }
 
+/** For programs, which have to name the revision an edit was planned on. */
+export function withRevision(session: EditSession, tool: AgentTool, result: ToolResult) {
+  const goOn = tool.does === "edit" || tool.name === "read_project";
+  // Without a revision to go on with, the program has to read the project again.
+  if (!goOn || session.isOutdated) return result;
+  return { ...result, text: `${result.text}\nRevision: ${session.revision}` };
+}
+
 const mainTimes = ({ doc }: EditSession) =>
   doc.tracks
     .find((t) => t.role === "main")
