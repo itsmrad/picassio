@@ -624,7 +624,7 @@ function refuseSameVoice(
     const { name, choice } = voiceNamed(session, made);
     const before = cast.get(who);
     if (before && before !== name) {
-      const text = `${who} would speak as ${before} and as ${name} in one film. Use the same voice, or send all lines of ${who} again with "voice":"" and then make them anew.`;
+      const text = `${who} would speak as ${before} and as ${name} in one film. Use the same voice, or send again: true to speak all lines of ${who} anew.`;
       throw new AppError(422, "two_voices", text);
     }
     const [twin] = [...cast].find(([other, theirs]) => other !== who && theirs === name) ?? [];
