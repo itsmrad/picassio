@@ -332,9 +332,10 @@ async function start(program: string, args: string[], options: RunOptions) {
         reject(new FfmpegError(`Could not start ${program}.`, "not-started"));
       else if (killedBy) reject(new FfmpegError(`FFmpeg was killed by ${killedBy}.`, "killed"));
       else {
+        // Too many tracks also end in "Cannot allocate memory".
         const reason = log.includes("No space left on device")
           ? "disk-full"
-          : log.includes("Cannot allocate memory")
+          : log.includes("Cannot allocate memory") && !log.includes("max_streams")
             ? "no-memory"
             : "failed";
         reject(new FfmpegError(lastErrors(log) || `FFmpeg ended with code ${code}.`, reason));

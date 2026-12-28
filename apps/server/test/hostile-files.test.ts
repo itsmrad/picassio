@@ -318,7 +318,9 @@ test("a small picture that states a huge size", async () => {
   await refused(patch(jpeg, size + 5, huge), /./, "image/jpeg");
   const gif = await make("big.gif", ...PICTURE, "-frames:v", "1");
   await refused(patch(gif, 6, huge), /./, "image/gif");
-  await refused(movie(jpeg, { width: 65_000, height: 65_000 }), /./);
+  // Only the film claims it. The picture inside says what it is.
+  const film = await upload(movie(jpeg, { width: 65_000, height: 65_000 }));
+  expect(film).toMatchObject({ status: "ready", width: 64, height: 36 });
 }, 60_000);
 
 test("a picture with absurd pixels keeps a size that can be saved", async () => {
