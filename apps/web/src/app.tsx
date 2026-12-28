@@ -44,6 +44,12 @@ const StylesPage = framed(async () => ({
 const StylePage = framed(async () => ({
   default: (await import("./styles-ui/style-page.tsx")).StylePage,
 }));
+const ClipsPage = framed(async () => ({
+  default: (await import("./clips/clips-page.tsx")).ClipsPage,
+}));
+const RunPage = framed(async () => ({
+  default: (await import("./clips/run-page.tsx")).RunPage,
+}));
 // Without its messages the app still works, so a failed download must not take the page away.
 const ApplyNews = lazy(() =>
   import("./styles-ui/apply-news.tsx").then(
@@ -120,6 +126,8 @@ function SignedIn() {
           {({ section }) => <SettingsPage section={section} />}
         </Route>
         <Route path="/project/:id">{({ id }) => <EditorPage key={id} projectId={id} />}</Route>
+        <Route path="/clips" component={ClipsPage} />
+        <Route path="/clips/:id">{({ id }) => <RunPage key={id} id={id} />}</Route>
         <Route path="/styles" component={StylesPage} />
         <Route path="/styles/:id">{({ id }) => <StylePage id={id} />}</Route>
         <Route>

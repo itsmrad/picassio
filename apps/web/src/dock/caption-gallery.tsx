@@ -1,13 +1,5 @@
-import {
-  CaptionClip,
-  type CaptionLook,
-  captionLook,
-  CaptionLook as Looks,
-  type ProjectDoc,
-  same,
-  type Track,
-} from "@picassio/core";
-import { captionStyleOf, loadFonts } from "@picassio/render";
+import { CaptionClip, type CaptionLook, captionLook, CaptionLook as Looks } from "@picassio/core";
+import { loadFonts } from "@picassio/render";
 import { drawCaption } from "@picassio/render/captions";
 import { fontNeeds } from "@picassio/render/fonts";
 import { useEffect, useRef, useState } from "react";
@@ -31,25 +23,19 @@ const SETTLED_MS = 1100;
 
 /** Ready-made looks, drawn by the code that draws the video. */
 export function CaptionGallery({
-  doc,
-  track,
+  isChosen,
   onChoose,
+  className = "",
 }: {
-  doc: ProjectDoc;
-  track: Track;
+  isChosen(look: CaptionLook): boolean;
   onChoose(look: CaptionLook): void;
+  className?: string;
 }) {
-  const now = captionStyleOf(track);
   return (
-    <fieldset className="grid grid-cols-2 gap-2 px-4 pt-1 pb-3">
+    <fieldset className={`grid grid-cols-2 gap-2 ${className}`}>
       <legend className="sr-only">Ready-made looks</legend>
       {Looks.options.map((look) => (
-        <Sample
-          key={look}
-          look={look}
-          pressed={same(captionLook(doc, look), now)}
-          onChoose={() => onChoose(look)}
-        />
+        <Sample key={look} look={look} pressed={isChosen(look)} onChoose={() => onChoose(look)} />
       ))}
     </fieldset>
   );

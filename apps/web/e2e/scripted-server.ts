@@ -19,6 +19,7 @@ import { shownJob } from "../../server/src/shown.ts";
 import { registerSmartJobs } from "../../server/src/smart/index.ts";
 import { endListening, startListening } from "../../server/test/listening.ts";
 import { scriptModel } from "./script-model.ts";
+import { standInClips } from "./stand-in-clips.ts";
 
 const port = Number(process.env.PORT);
 /** `LIVE_AI=1` asks the real model, which costs money. */
@@ -42,6 +43,7 @@ if (!liveKey) scriptModel();
 registerMediaJobs(services);
 services.styles.registerJobs();
 registerSmartJobs(services);
+const clips = standInClips(services);
 await services.jobs.start(4);
 services.runs.start();
 
@@ -120,7 +122,8 @@ app.post("/test/transcript/:id", async (c) => {
 const dist = fileURLToPath(new URL("../dist", import.meta.url));
 app.use("/*", serveStatic({ root: dist }));
 app.get("/*", serveStatic({ root: dist, path: "index.html" }));
-const server = serve({ fetch: app.fetch, port }, () => console.log(`listening on ${port}`));
+const fetch = (request: Request, env: object) => clips(request) ?? app.fetch(request, env);
+const server = serve({ fetch, port }, () => console.log(`listening on ${port}`));
 
 process.on("SIGTERM", async () => {
   server.close();

@@ -59,6 +59,7 @@ function AccountMenu() {
   const leave = { label: "Sign out", group: "Account", run: () => void signOut() };
   useActions([
     { label: "All projects", group: "Projects", run: () => go("/") },
+    { label: "Make clips from a long video", group: "Projects", run: () => go("/clips") },
     { label: "Bin", group: "Projects", run: () => go("/bin") },
     { label: "Styles", group: "Projects", run: () => go("/styles") },
     settings,

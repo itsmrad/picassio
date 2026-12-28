@@ -5,6 +5,7 @@ import {
   captionWords,
   newCaptionStyle,
   type SpokenWord,
+  same,
   shownWords,
   spokenWords,
 } from "@picassio/core";
@@ -27,6 +28,7 @@ import { CaptionLook as LookFields } from "./caption-sections.tsx";
 import { CleanUp, cutVideo } from "./clean-up.tsx";
 import { cuesThatFit, TOO_MANY_CUES } from "./clip-edits.ts";
 import { aboutHowLong, dollars } from "./draft.ts";
+import { AUTOMATIC, LANGUAGES } from "./languages.ts";
 import { MissingLetters } from "./missing-letters.tsx";
 import { readSubtitles, writeSrt } from "./subtitles.ts";
 import {
@@ -40,16 +42,6 @@ import {
 } from "./transcript.ts";
 import { TranscriptText } from "./transcript-text.tsx";
 import { useTranscripts } from "./use-transcripts.ts";
-
-const names = new Intl.DisplayNames("en", { type: "language" });
-const AUTOMATIC = "auto";
-const LANGUAGES = [
-  { value: AUTOMATIC, label: "Detect the language" },
-  ..."ar bn de en es fr gu hi id it ja kn ko ml mr nl pa pl pt ru ta te tr uk ur vi zh"
-    .split(" ")
-    .map((value) => ({ value, label: names.of(value) ?? value }))
-    .sort((a, b) => a.label.localeCompare(b.label)),
-];
 
 /** The video as text: read it, cut it, correct it, and choose how captions look. */
 export function CaptionsPanel() {
@@ -186,7 +178,11 @@ export function CaptionsPanel() {
       {view === "style" ? (
         track && cues.length ? (
           <>
-            <CaptionGallery doc={doc} track={track} onChoose={choose} />
+            <CaptionGallery
+              className="px-4 pt-1 pb-3"
+              isChosen={(look) => same(captionLook(doc, look), captionStyleOf(track))}
+              onChoose={choose}
+            />
             <LookFields track={track} />
           </>
         ) : (

@@ -57,6 +57,20 @@ export function sizesFor(format: Format, canvas: Canvas): number[] {
 export const usualSize = (format: Format, canvas: Canvas) =>
   format === "gif" ? 480 : shortSide(canvas);
 
+/** The size that was chosen, or the project's own when it does not fit this project. */
+export const sizeOf = ({ format, resolution }: Choice, canvas: Canvas) =>
+  sizesFor(format, canvas).find((size) => size === resolution) ?? usualSize(format, canvas);
+
+/** What to ask the server for, for a whole project. */
+export function requestOf(choice: Choice, canvas: Canvas): ExportSettings {
+  const { format, quality, evenLoudness, fps = canvas.fps } = choice;
+  return {
+    ...{ format, quality, evenLoudness },
+    ...(!isSound(format) && { resolution: sizeOf(choice, canvas) }),
+    ...(isMoving(format) && format !== "gif" && { fps: fps as Choice["fps"] }),
+  };
+}
+
 /** The same sum as the server does, so that the promise is kept to the pixel. */
 export function pixels(canvas: Canvas, short: number): { width: number; height: number } {
   const even = (side: number) => 2 * Math.round((side * short) / shortSide(canvas) / 2);
