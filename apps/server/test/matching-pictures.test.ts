@@ -178,6 +178,23 @@ test("when they ask to wait, nothing is asked meanwhile", async () => {
   expect(asked).toHaveLength(1);
 }, 20_000);
 
+test("a script is answered in time, with what was found until then", async () => {
+  files = { crow: [{ id: 31, name: "Crow" }], swan: [{ id: 32, name: "Swan" }] };
+  const { stock } = server.services;
+  const find = (ms: number) =>
+    stock.forShots(ana.userId, [{ see: ["crow"], kind: "image" }], {
+      ...{ frame: { ...TALL, fps: 30, background: "#000000" }, taken: new Set<string>() },
+      signal: AbortSignal.timeout(ms),
+    });
+  refusals = 1;
+  waitFor = "3";
+  const started = Date.now();
+  expect(await find(500)).toEqual([undefined]);
+  expect(Date.now() - started).toBeLessThan(3000);
+  const [found] = await find(20_000);
+  expect(found!.offers.map(({ item }) => item.title)).toEqual(["Crow"]);
+}, 30_000);
+
 test("ranking: words, shape, and size", () => {
   expect(sharedWords("great white sharks", "The Great White Shark (2)")).toBe(1);
   expect(sharedWords("shark", "Harbour")).toBe(0);

@@ -453,7 +453,7 @@ const REST_MS = 30_000;
 /** The least they ask to wait before the same question is asked again. */
 const BUSY_MS = 5000;
 /** When they ask to wait longer than this, somebody is told instead of kept waiting. */
-const LONGEST_WAIT_MS = 15_000;
+const LONGEST_WAIT_MS = 30_000;
 const noAnswer = () =>
   new AppError(502, "unavailable", "Wikimedia Commons did not answer. Try again in a minute.");
 

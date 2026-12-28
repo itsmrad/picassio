@@ -140,7 +140,14 @@ export class Stock {
         if (!signal.aborted) found[at] = all;
       }
     };
-    await Promise.all(Array.from({ length: AT_ONCE }, work));
+    const all = Promise.all(Array.from({ length: AT_ONCE }, work));
+    // A source can ask us to wait for longer than there is time. What it then answers is remembered.
+    const ended = new Promise<void>((resolve) => {
+      if (signal.aborted) resolve();
+      signal.addEventListener("abort", () => resolve(), { once: true });
+    });
+    await Promise.race([all, ended]);
+    all.catch(() => {});
     // In the order of the script, so that the same question has the same answer.
     const shown: Offer[] = [];
     return found.map((all) => {
