@@ -156,11 +156,15 @@ export class Assets {
   /** The asset, if this person may change the file itself, and not only use it in a project. */
   async getToEdit(assetId: string, ownerId: string): Promise<Asset> {
     const asset = await this.get(assetId, ownerId);
+    await this.checkMayChange(asset, ownerId);
+    return asset;
+  }
+
+  async checkMayChange(asset: Asset, ownerId: string) {
     if ((await this.placeToEdit(asset, ownerId)) !== asset.projectId) {
       const text = "This file is from another project of its owner. Only they can change it.";
       throw new AppError(403, "view_only", text);
     }
-    return asset;
   }
 
   /** See `placeToEdit` in access/project.ts. */
@@ -435,6 +439,20 @@ export class Assets {
     await this.announce({ ...asset, deletedAt: asset.deletedAt ?? new Date() });
   }
 
+  /**
+   * Gives files a home again that their person could not reach: from a project that is gone for
+   * good, and from one that they are not in any more, if the server stopped while removing them.
+   */
+  async rehome() {
+    const gone = sql`exists (select 1 from projects p where p.id = ${assets.projectId}
+      and p.owner_id <> ${assets.ownerId} and p.deleted_at < ${keptSince().toISOString()})`;
+    await this.db.update(assets).set({ projectId: null }).where(gone);
+    const stranded = sql`exists (select 1 from projects p where p.id = ${assets.projectId}
+      and p.owner_id <> ${assets.ownerId} and not exists (select 1 from project_members m
+        where m.project_id = p.id and m.user_id = ${assets.ownerId}))`;
+    await this.db.update(assets).set(HANDED_OVER).where(stranded);
+  }
+
   /** Deletes media removed a while ago that no project or saved version uses. */
   async purge() {
     const now = Date.now();
@@ -525,12 +543,19 @@ export class Assets {
         ownerId: asset.ownerId,
         projectId: asset.projectId,
         type: "asset",
-        data: { ...shownAsset(asset), deletedAt: asset.deletedAt },
+        // As its owner sees it. `routes/events.ts` leaves out what others may not see.
+        data: { ...shownAsset(asset, asset.ownerId), deletedAt: asset.deletedAt },
       },
       tx,
     );
   }
 }
+
+/** The file goes to the owner of its project. Trying it again is not part of the old run any more. */
+export const HANDED_OVER = {
+  ownerId: sql`(select p.owner_id from projects p where p.id = ${assets.projectId})`,
+  generation: sql`${assets.generation} #- '{context,runId}'`,
+};
 
 /** True in the database while a project that people can open or restore needs the asset. */
 function usedInProject(now: number, { orHistory = false } = {}) {

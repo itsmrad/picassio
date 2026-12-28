@@ -65,7 +65,7 @@ export const shareRoutes = ({ assets, config, database: { db } }: Services) => {
         .where(eq(shares.id, c.req.param("id")));
       const [asset] = share ? await assets.getMany([share.assetId], c.get("userId")) : [];
       if (!share || !asset) throw notFound("Link");
-      await assets.placeToEdit(asset, c.get("userId"));
+      await assets.checkMayChange(asset, c.get("userId"));
       await db.delete(shares).where(eq(shares.id, share.id));
       return c.json({ ok: true });
     });

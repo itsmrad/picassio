@@ -110,7 +110,10 @@ const Asset = z.strictObject({
     .describe("What can be read now, with Read a file made from the media."),
   hasTranscript: z.boolean(),
   generation: z
-    .strictObject({ request: z.record(z.string(), z.unknown()), costUsd: z.number() })
+    .strictObject({
+      request: z.record(z.string(), z.unknown()),
+      costUsd: z.number().nullable().describe("Null for a file that another person made."),
+    })
     .nullable()
     .describe("How it was made here, or null."),
   attribution: z

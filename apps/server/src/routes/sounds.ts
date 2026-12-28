@@ -33,6 +33,6 @@ export const soundRoutes = ({ assets, projects, storage }: Services) =>
         const { projectId } = c.req.valid("json");
         if (projectId) await projects.get(projectId, c.get("userId"), "edit");
         const sound = await assets.addSound(c.get("userId"), c.req.param("id"), projectId);
-        return c.json(shownAsset(sound));
+        return c.json(shownAsset(sound, c.get("userId")));
       },
     );

@@ -23,7 +23,8 @@ export function shownCommit({ revision, effects, kept }: CommitResult) {
   return { revision, effects, kept };
 }
 
-export function shownAsset(asset: typeof assets.$inferSelect) {
+/** `userId` is who sees it. What a file cost is only for the person who has it. */
+export function shownAsset(asset: typeof assets.$inferSelect, userId: string | null) {
   const { id, projectId, kind, name, status, error, source, mime, sizeBytes, durationMs } = asset;
   const { width, height, fps, hasAudio, files, transcript, tags, createdAt, generation } = asset;
   return {
@@ -35,7 +36,7 @@ export function shownAsset(asset: typeof assets.$inferSelect) {
     generation: generation?.request
       ? {
           request: generation.request as GenerateRequest,
-          costUsd: generation.costUsd as number,
+          costUsd: asset.ownerId === userId ? (generation.costUsd as number) : null,
         }
       : null,
     /** Who made it, for stock media. */

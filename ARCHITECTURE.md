@@ -217,11 +217,16 @@ A project has one owner. Others join it by an invitation, as an editor or a view
 - Undo and redo go through one's own edits (`revisions.user_id`). Another person's can be taken back
   only by choosing it in the history.
 - A file can be read by those who can see the project it was added in. A file from elsewhere is shared
-  through `project_assets`, only by its owner. The id of a file in a project's document opens nothing.
+  through `project_assets`, only by its owner. The id of a file in a project's document opens nothing,
+  and a member can only add files of their own or ones that are in the project already.
 - Without a role, a project answers 404. A viewer who edits gets 403 `view_only`, and anyone but the
   owner gets 403 `owner_only` for the owner's things. A project in the bin is there only for its owner.
 - Removing a person cancels their jobs and runs in the project and closes their pages. What they added
-  goes to the owner. A write holds the member's row, so a request held open cannot outlast the removal.
+  goes to the owner, and their own projects keep the files of theirs that they use. If the server stops
+  halfway, `assets.rehome` finishes it within the hour.
+- A write to a project holds the member's row, so a request held open cannot outlast the removal.
+  Changing a file's name or tags, making a public link, and sending a part of an upload look only
+  before they start.
 
 ## AI and money
 
@@ -373,8 +378,9 @@ Without Neon, the same code runs on embedded Postgres and a local folder, with n
 - API keys are stored as SHA-256 hashes. A key cannot manage keys, provider keys, or the account.
 - Every query for a user's data filters by owner, or by role with `may`. An object that a person may not
   see answers 404.
-- An invitation works once, for seven days, and only for the address it was sent to. Only its hash is
-  stored. API keys cannot see or invite people.
+- An invitation works once, for seven days, and only for the address it was sent to, which must be
+  confirmed. A server without `SMTP_URL` cannot confirm addresses, so there whoever has the link can sign
+  up with that address and use it. Only the hash of the link is stored. API keys cannot see or invite people.
 - Links in emails last an hour. A reset link works once, and only its hash is stored. A reset ends every
   session, API key, and open invitation, pauses webhooks, removes an AI service at an address of their own, and cancels work
   that may spend money. Public links to videos stay. Whatever outlives a request, such as a new key or a

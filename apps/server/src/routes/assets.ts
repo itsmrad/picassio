@@ -37,7 +37,7 @@ export const assetRoutes = ({ assets, projects, storage }: Services) =>
       async (c) => {
         const rows = await assets.list(c.get("userId"), c.req.valid("query"));
         // Transcripts can be long; they are read one at a time.
-        return c.json(rows.map(shownAsset));
+        return c.json(rows.map((row) => shownAsset(row, c.get("userId"))));
       },
     )
     .post(
@@ -58,12 +58,15 @@ export const assetRoutes = ({ assets, projects, storage }: Services) =>
         const input = c.req.valid("json");
         if (input.projectId) await projects.get(input.projectId, c.get("userId"), "edit");
         const asset = await assets.startUpload(c.get("userId"), input);
-        return c.json({ asset: shownAsset(asset), partBytes: MAX_PART_BYTES }, 201);
+        return c.json(
+          { asset: shownAsset(asset, c.get("userId")), partBytes: MAX_PART_BYTES },
+          201,
+        );
       },
     )
     .get("/:id", requireScope("read", { param: "id" }), async (c) => {
       const asset = await assets.get(c.req.param("id"), c.get("userId"));
-      return c.json({ ...shownAsset(asset), transcript: asset.transcript });
+      return c.json({ ...shownAsset(asset, c.get("userId")), transcript: asset.transcript });
     })
     .get("/:id/upload", requireScope("read", { param: "id" }), async (c) => {
       const asset = await assets.get(c.req.param("id"), c.get("userId"));
@@ -91,7 +94,7 @@ export const assetRoutes = ({ assets, projects, storage }: Services) =>
     )
     .post("/:id/upload/finish", requireScope("edit", { param: "id" }), async (c) => {
       const asset = await assets.getToEdit(c.req.param("id"), c.get("userId"));
-      return c.json(shownAsset(await assets.finishUpload(asset)));
+      return c.json(shownAsset(await assets.finishUpload(asset), c.get("userId")));
     })
     .patch(
       "/:id",
@@ -107,7 +110,9 @@ export const assetRoutes = ({ assets, projects, storage }: Services) =>
       ),
       async (c) => {
         await assets.getToEdit(c.req.param("id"), c.get("userId"));
-        return c.json(shownAsset(await assets.update(c.req.param("id"), c.req.valid("json"))));
+        return c.json(
+          shownAsset(await assets.update(c.req.param("id"), c.req.valid("json")), c.get("userId")),
+        );
       },
     )
     .delete("/:id", requireScope("edit", { param: "id" }), async (c) => {

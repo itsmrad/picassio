@@ -5,7 +5,6 @@ import { pipeline } from "node:stream/promises";
 import { type AssetKind, PEAKS_PER_SECOND, stripLayout } from "@picassio/core";
 import { type Asset, hashOf } from "../assets/service.ts";
 import type { AssetFiles } from "../db/schema.ts";
-import { AppError } from "../errors.ts";
 import { type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
 import type { Services } from "../services.ts";
 import { type Ffmpeg, FfmpegError, FROM_ZERO, plainSound, seconds, TO_JPEG } from "./ffmpeg.ts";
@@ -37,18 +36,13 @@ const UNREADABLE = "This is not a video, picture, or sound file we can read.";
  */
 export async function ingest(
   services: Services,
-  {
-    job,
-    signal: jobSignal,
-    progress,
-  }: Omit<JobContext, "job"> & { job: Pick<Job, "ownerId" | "payload"> },
+  { job, signal: jobSignal, progress }: Omit<JobContext, "job"> & { job: Pick<Job, "payload"> },
 ) {
   const { assets, storage, ffmpeg, config } = services;
   const { assetId, path: upload } = job.payload as { assetId: string; path: string };
-  const asset = await assets.get(assetId, job.ownerId).catch((error) => {
-    if (!(error instanceof AppError)) throw error;
-    throw new PermanentError("This file was deleted.");
-  });
+  // For whoever has it now: the person who added it may have left the project meanwhile.
+  const asset = await assets.forCleanUp(assetId);
+  if (!asset || asset.deletedAt) throw new PermanentError("This file was deleted.");
   await mkdir(join(config.DATA_DIR, "work"), { recursive: true });
   const work = await mkdtemp(join(config.DATA_DIR, "work", "ingest-"));
   // Without a usable original there is no point in making previews.

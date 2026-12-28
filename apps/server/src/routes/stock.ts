@@ -30,5 +30,5 @@ export const stockRoutes = ({ projects, stock }: Services) =>
     .post("/", requireScope("edit", { body: "projectId" }), valid("json", Choice), async (c) => {
       const choice = c.req.valid("json");
       if (choice.projectId) await projects.get(choice.projectId, c.get("userId"), "edit");
-      return c.json(shownAsset(await stock.add(c.get("userId"), choice)), 201);
+      return c.json(shownAsset(await stock.add(c.get("userId"), choice), c.get("userId")), 201);
     });
