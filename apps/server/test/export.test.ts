@@ -196,7 +196,34 @@ test("every cut lands on its frame, and sound stays with the picture", async () 
   expect(Math.abs(info.durationMs - 12_000)).toBeLessThan(25);
   expect(asset).toMatchObject({ name: "Trip.mp4", source: "export", status: "ready" });
   expect(await frameNumbers(path)).toEqual(cutFrames);
-  inSync(await beepsOff(path, cutBeeps), 10);
+  // The first 21 ms are silent, see `EARLY`.
+  inSync(await beepsOff(path, cutBeeps.slice(1)), 10);
+}, 60_000);
+
+test("the file is one that the apps take", async () => {
+  const id = await project([cuts(film)], { width: 1080, height: 1920 });
+  const { info, path, asset } = await exported(id, { format: "mp4", endMs: 4000 });
+  // From the pages of Instagram for its Reels, and of YouTube for uploads, on 28 December 2026.
+  const file = readFileSync(path);
+  expect(file.indexOf("moov")).toBeLessThan(file.indexOf("mdat"));
+  expect(file.indexOf("elst")).toBe(-1);
+  const entries = "stream=codec_name,profile,pix_fmt,field_order,start_time:format=bit_rate";
+  const args = ["-v", "error", "-show_entries", entries, "-of", "json", path];
+  const { streams, format } = JSON.parse(
+    execFileSync(server.services.config.FFPROBE_PATH, args).toString(),
+  );
+  expect(streams).toMatchObject([
+    { codec_name: "h264", profile: "High", pix_fmt: "yuv420p", field_order: "progressive" },
+    { codec_name: "aac", profile: "LC" },
+  ]);
+  for (const { start_time } of streams) expect(Number(start_time)).toBe(0);
+  expect(info.video).toMatchObject({ width: 1080, height: 1920, fps: 30 });
+  expect(info.audio).toMatchObject({ channels: 2, sampleRate: 48_000 });
+  expect(Number(format.bit_rate)).toBeLessThan(25_000_000);
+  expect(asset.sizeBytes).toBeLessThan(300_000_000);
+  const { lufs, truePeakDb } = await server.services.ffmpeg.loudness(path);
+  expect(truePeakDb).toBeLessThanOrEqual(-0.9);
+  expect(lufs).toBeLessThan(-13);
 }, 60_000);
 
 test("two buffers take turns, and a frame stays whole while the next is read", async () => {
