@@ -119,6 +119,31 @@ export type Source = {
   height: number;
 };
 
+/** Draws the chosen part of a picture into a box. */
+export function drawPart(ctx: Ctx, from: Source, x: number, y: number, w: number, h: number) {
+  const { image } = from;
+  const isFrame = "VideoFrame" in globalThis && image instanceof VideoFrame;
+  if (!isFrame || (from.width === image.displayWidth && from.height === image.displayHeight)) {
+    ctx.drawImage(image, from.x, from.y, from.width, from.height, x, y, w, h);
+    return;
+  }
+  // WebKit draws all of a video frame, whatever part it is asked for. So place all of it, and let
+  // only that part show.
+  const [scaleX, scaleY] = [w / from.width, h / from.height];
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x, y, w, h);
+  ctx.clip();
+  ctx.drawImage(
+    image,
+    x - from.x * scaleX,
+    y - from.y * scaleY,
+    image.displayWidth * scaleX,
+    image.displayHeight * scaleY,
+  );
+  ctx.restore();
+}
+
 /**
  * Draws a blurred picture into a box centred on the origin. The blur runs on a small copy, so its
  * cost does not grow with the radius or the canvas.
@@ -133,7 +158,7 @@ export function drawBlurred(ctx: Ctx, from: Source, width: number, height: numbe
   const size = { width: w + 2 * margin, height: h + 2 * margin };
   borrowCanvas(ctx, size, (sharp, sharpCanvas) => {
     sharp.imageSmoothingQuality = smoothingFor(w / from.width);
-    sharp.drawImage(from.image, from.x, from.y, from.width, from.height, margin, margin, w, h);
+    drawPart(sharp, from, margin, margin, w, h);
     // Stretch the outermost pixels into the margin, so the edges do not fade to nothing.
     const [W, H] = [size.width, size.height];
     sharp.drawImage(sharpCanvas, margin, margin, 1, h, 0, margin, margin, h);

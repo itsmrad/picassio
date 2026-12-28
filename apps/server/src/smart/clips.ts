@@ -74,7 +74,7 @@ async function check({ assets, speech }: Services, ownerId: string, request: Cli
   }
   const listening = asset.transcript
     ? undefined
-    : await speech.estimate(assetId, ownerId, language ?? undefined);
+    : await speech.estimate(assetId, ownerId, { language: language ?? undefined });
   return { asset, listening };
 }
 

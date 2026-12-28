@@ -9,7 +9,7 @@ import { Picker } from "./picker.tsx";
 import type { Engine } from "./server.ts";
 import type { ChatStore } from "./store.ts";
 import type { Attachment, Mode } from "./types.ts";
-import { dollars, tooLong } from "./words.ts";
+import { dollars, tooLong, tooMany } from "./words.ts";
 
 interface Props {
   chat: ChatStore;
@@ -57,7 +57,7 @@ export function Composer(props: Props) {
   const selected: Attachment[] =
     selection.length && selection !== ignored ? [{ type: "clips", clipIds: selection }] : [];
   const attachments = [...selected, ...added];
-  const problem = tooLong(text);
+  const problem = tooLong(text) ?? tooMany(attachments);
 
   const send = async () => {
     if (!text.trim() || problem || sending) return;

@@ -8,7 +8,7 @@ import { and, eq, isNull, sql } from "drizzle-orm";
 import type { Asset } from "../assets/service.ts";
 import { type Db, lockOwner, type Tx } from "../db/client.ts";
 import { assets as assetTable } from "../db/schema.ts";
-import { AppError } from "../errors.ts";
+import { AppError, PlainError } from "../errors.ts";
 import { type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
 import { type Ffmpeg, FfmpegError, FROM_ZERO, seconds } from "../media/ffmpeg.ts";
 import { DISK_FULL, ingest } from "../media/ingest.ts";
@@ -187,8 +187,8 @@ function inPlainWords(error: unknown): unknown {
   if (error instanceof AppError) return new PermanentError(error.message);
   const { code } = error as NodeJS.ErrnoException;
   const failed = error instanceof FfmpegError ? error.reason : code;
-  if (failed === "disk-full" || failed === "ENOSPC") return new Error(DISK_FULL);
-  return failed ? new Error(FAILED, { cause: error }) : error;
+  if (failed === "disk-full" || failed === "ENOSPC") return new PlainError(DISK_FULL);
+  return failed ? new PlainError(FAILED, { cause: error }) : error;
 }
 
 /** Deletes a copy that will not be finished. */
@@ -402,7 +402,7 @@ function runDenoiser(program: string, args: string[], signal: AbortSignal): Prom
       if (code === 0) return resolve();
       const full = log.includes("No space left on device");
       const cause = new Error(`The voice cleaner failed (${code}). ${log}`);
-      reject(new Error(full ? DISK_FULL : FAILED, { cause }));
+      reject(new PlainError(full ? DISK_FULL : FAILED, { cause }));
     });
   });
 }

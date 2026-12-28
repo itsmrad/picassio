@@ -15,6 +15,8 @@ import { type Asset, applyAsset, fileUrl } from "./assets.ts";
 import { clock } from "./clock.ts";
 import { FilePicker, useAddOnTop, useAddToTimeline } from "./library.tsx";
 import { Listen } from "./listen.tsx";
+import { useDock } from "./open.ts";
+import { isLongTalk, SMART } from "./smart.ts";
 import { cancelUpload, continueWith, retryUpload, type Upload, useUploads } from "./uploads.ts";
 import { Waveform } from "./waveform.tsx";
 
@@ -144,6 +146,10 @@ function ReadyCard({ asset, uses }: { asset: Asset; uses: number }) {
                   { label: "Add to timeline", onSelect: () => add(asset) },
                   { label: "Add on top", onSelect: () => void addOnTop(asset) },
                 ]),
+            isLongTalk(asset) && {
+              label: SMART.moments.title,
+              onSelect: () => useDock.setState({ moments: { id: asset.id, name: asset.name } }),
+            },
             "separator",
             { label: "Rename", onSelect: () => setDialog("rename") },
             { label: "Tags", onSelect: () => setDialog("tags") },
@@ -229,7 +235,9 @@ export function Picture({ asset }: { asset: Asset }) {
   const tile = strip && at !== null ? Math.min(strip.tiles - 1, Math.floor(at * strip.tiles)) : 0;
   return (
     <div
-      className="grid h-full place-items-center"
+      // What is drawn changes under the pointer. In Safari's engine a double click whose first
+      // click hit something that is gone by the second one is lost.
+      className="grid h-full place-items-center *:pointer-events-none"
       onPointerMove={(event) => {
         const box = event.currentTarget.getBoundingClientRect();
         setAt(Math.min(0.999, Math.max(0, (event.clientX - box.left) / box.width)));

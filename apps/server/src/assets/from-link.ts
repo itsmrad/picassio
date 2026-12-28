@@ -7,6 +7,7 @@ import { AppError } from "../errors.ts";
 import { type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
 import type { Services } from "../services.ts";
 import { importLink, readLink } from "../style/import-link.ts";
+import { plainName } from "../text.ts";
 import { newWork } from "../work.ts";
 import type { Asset } from "./service.ts";
 
@@ -76,7 +77,7 @@ export async function fetchLink(services: Services, { job, signal, progress }: J
       await lockOwner(tx, ownerId);
       await assets.checkRoom(ownerId, sizeBytes, tx);
       const mime = MIMES[extname(path)] ?? asset.mime;
-      const known = await assets.update(assetId, { name: title, mime, sizeBytes }, tx);
+      const known = await assets.update(assetId, { name: plainName(title), mime, sizeBytes }, tx);
       await assets.ingest(known, upload, tx);
     });
     return { assetId };
