@@ -1,9 +1,11 @@
-import { CircleAlert, History, Plus, X } from "lucide-react";
+import { CircleAlert, Clapperboard, History, Plus, X } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 import { useEditor, useEditorStore } from "../editor/store.ts";
+import { RunLine } from "../runs/run-line.tsx";
+import { useRun } from "../runs/server.ts";
 import { openKeys } from "../settings/key-link.tsx";
 import { Button } from "../ui/button.tsx";
 import { Dialog } from "../ui/dialog.tsx";
@@ -19,12 +21,23 @@ import { suggestions } from "./suggestions.ts";
 import { type TurnActions, TurnView } from "./turn.tsx";
 import { type Chat, type Edit, isActive, type Mode, type Turn } from "./types.ts";
 
+/** Loaded when it is first opened. Most visits only need the conversation. */
+const MakeVideo = lazy(async () => ({
+  default: (await import("../runs/make-video.tsx")).MakeVideo,
+}));
 const NO_EDITS: Edit[] = [];
 
 /** The conversation about the open project. */
 export function ChatPanel() {
   const projectId = useEditor((s) => s.projectId);
   const [chat, setChat] = useState<ChatStore | null>(null);
+  const [video, setVideo] = useState(false);
+  const [wasOpen, setWasOpen] = useState(false);
+  const newest = useRun(projectId);
+  const { run } = newest;
+  const state = run && `${run.id} ${run.status} ${run.message ?? ""}`;
+  const [seen, setSeen] = useKept<string>(`picassio.video.seen.${projectId}`, "");
+  if (video && state && state !== seen) setSeen(state);
   useEffect(() => {
     const store = createChat(serverChat(projectId), projectId);
     setChat(store);
@@ -32,12 +45,49 @@ export function ChatPanel() {
   }, [projectId]);
   return (
     <aside aria-label="Chat" className="flex h-full min-h-0 flex-col bg-bg-1">
-      {chat && <Conversation chat={chat} />}
+      {video ? (
+        <>
+          <header className="flex h-9 flex-none items-center gap-0.5 pr-2 pl-4">
+            <h2 className="flex-1 font-semibold">A whole video</h2>
+            <Button
+              size="sm"
+              look="quiet"
+              onClick={() => {
+                setVideo(false);
+                setWasOpen(true);
+              }}
+            >
+              Back to chat
+            </Button>
+          </header>
+          <Suspense fallback={null}>
+            <MakeVideo {...newest} />
+          </Suspense>
+        </>
+      ) : (
+        chat && (
+          <Conversation
+            chat={chat}
+            focused={wasOpen}
+            line={<RunLine run={run} seen={state === seen} onOpen={() => setVideo(true)} />}
+            onVideo={() => setVideo(true)}
+          />
+        )
+      )}
     </aside>
   );
 }
 
-function Conversation({ chat }: { chat: ChatStore }) {
+interface ConversationProps {
+  chat: ChatStore;
+  /** Starts with the keyboard in the message field. */
+  focused: boolean;
+  /** About the video that is being made. */
+  line: React.ReactNode;
+  /** Opens the screen that makes a whole video. */
+  onVideo(): void;
+}
+function Conversation({ chat, focused, line, onVideo }: ConversationProps) {
   // Not the draft: a key press would draw the whole conversation again.
   const { messages, older, loading, error, chatId } = useStore(
     chat,
@@ -59,6 +109,9 @@ function Conversation({ chat }: { chat: ChatStore }) {
   const field = useRef<HTMLTextAreaElement>(null);
   const model = engines.models.some((e) => e.id === chosen) ? chosen : engines.default;
   const busy = turns.some(isActive);
+  useEffect(() => {
+    if (focused) field.current?.focus();
+  }, [focused]);
 
   const latest = useRef({ edits, model });
   latest.current = { edits, model };
@@ -91,6 +144,9 @@ function Conversation({ chat }: { chat: ChatStore }) {
     <>
       <header className="flex h-9 flex-none items-center gap-0.5 pr-2 pl-4">
         <h2 className="flex-1 font-semibold">Chat</h2>
+        <IconButton label="Make a whole video" onClick={onVideo}>
+          <Clapperboard aria-hidden />
+        </IconButton>
         <PastChats chat={chat} />
         <IconButton
           label="New chat"
@@ -118,6 +174,7 @@ function Conversation({ chat }: { chat: ChatStore }) {
         ))}
         {!turns.length && !loading && !error && (
           <Suggestions
+            onVideo={onVideo}
             onPick={(idea) => {
               write({ text: idea });
               field.current?.focus();
@@ -125,6 +182,7 @@ function Conversation({ chat }: { chat: ChatStore }) {
           />
         )}
       </Log>
+      {line}
       <Finished turn={turns.at(-1)} />
       <Waiting chat={chat} busy={busy} />
       {error && (
@@ -251,15 +309,16 @@ function Log({ count, children }: { count: number; children: React.ReactNode }) 
   );
 }
 
-function Suggestions({ onPick }: { onPick(idea: string): void }) {
+function Suggestions({ onPick, onVideo }: { onPick(idea: string): void; onVideo(): void }) {
   const doc = useEditor((s) => s.doc);
   const ideas = suggestions(doc);
+  const empty = doc.tracks.every((t) => !t.clips.length);
   return (
     <section aria-label="Suggestions" className="flex flex-col gap-2">
       <p className="text-text-2">
         {ideas.length
           ? "Ask for a cut, captions, music, or a new look. For example:"
-          : "Add footage to the timeline, then ask for a change here."}
+          : "Add footage to the timeline, then ask for a change here. Or start from words:"}
       </p>
       <ul className="-mx-2 flex flex-col">
         {ideas.map((idea) => (
@@ -273,6 +332,18 @@ function Suggestions({ onPick }: { onPick(idea: string): void }) {
             </button>
           </li>
         ))}
+        {empty && (
+          <li>
+            <button
+              type="button"
+              className="flex w-full items-center gap-2 rounded-control px-2 py-1.5 text-left hover:bg-bg-3"
+              onClick={onVideo}
+            >
+              <Clapperboard size={16} strokeWidth={1.5} aria-hidden /> Make a whole video from a
+              brief
+            </button>
+          </li>
+        )}
       </ul>
     </section>
   );

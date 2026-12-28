@@ -6,7 +6,7 @@ import type { Edit } from "./types.ts";
 import { whereIs } from "./words.ts";
 
 /** Selects clips and moves the playhead to them, unless it is already there. */
-function useMarkClips() {
+export function useMarkClips() {
   const editor = useEditorStore();
   return (clipIds: string[]) => {
     const { doc, select, say } = editor.getState();

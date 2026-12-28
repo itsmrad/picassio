@@ -1,0 +1,64 @@
+import { streamed } from "../../server/test/provider.ts";
+
+/** What the scripted model answers while it makes a whole video. The brief chooses what goes wrong. */
+
+const LINES = [
+  "Rivers never run straight for very long, and there is a good reason for every bend",
+  "One bank is a little softer than the other, so the water slowly eats into it",
+  "The far side fills with sand, and the curve grows a little wider every single year",
+  "Come back in a century, and the whole river will have moved to another place",
+];
+const script = (show: string) => ({
+  title: "Why rivers bend",
+  bible: {
+    ...{ message: "Rivers bend because banks differ", audience: "Curious adults", tone: ["calm"] },
+    ...{ arc: "Question, cause, result", theme: "newsprint", pace: "steady", music: "Soft piano" },
+    ...{ cast: [], facts: [], avoid: [], say: [] },
+  },
+  chapters: [
+    {
+      title: "Bends",
+      goal: "Explain bends",
+      scenes: LINES.map((line, i) => ({
+        narration: `${line}.`,
+        headline: `Point number ${i + 1}`,
+        show,
+        templates: ["title"],
+      })),
+    },
+  ],
+});
+
+/** Words with an id that a brief can hold. The first request with them is refused. */
+const TROUBLE = /(empty account|broken pictures) \w+/;
+const refused = new Set<string>();
+const isFirst = (words = "") => !!words && !refused.has(words) && !!refused.add(words);
+const refuse = (message: string) => {
+  const error = { type: "invalid_request_error", message };
+  return Response.json({ type: "error", error }, { status: 400 });
+};
+
+/** null when the request is not for the studio. */
+export async function answerForStudio(system: string, request: string): Promise<Response | null> {
+  const trouble = request.match(TROUBLE)?.[0];
+  if (system.startsWith("You are the lead")) {
+    if (trouble?.startsWith("empty") && isFirst(trouble))
+      return refuse("Your credit balance is too low to access the API.");
+    // The artist does not see the brief, only what each scene should show.
+    const show = trouble ?? request.match(/drawn slowly/)?.[0] ?? "A river that bends";
+    return streamed(JSON.stringify(script(show)));
+  }
+  if (system.startsWith("You make the pictures")) {
+    if (request.includes("Refuse this")) return refuse("Not like this.");
+    if (trouble?.startsWith("broken") && isFirst(trouble)) return refuse("Not like this.");
+    if (request.includes("drawn slowly")) await new Promise((done) => setTimeout(done, 4000));
+    const title = request.includes("Show a map") ? "A map of" : "Bend in";
+    const scenes = [...request.matchAll(/^## (s\d+)/gm)].map(([, id]) => ({
+      ...{ id, template: "title", content: { title: `${title} ${id}` } },
+    }));
+    return streamed(JSON.stringify({ scenes }));
+  }
+  if (system.startsWith("You see a finished video"))
+    return streamed(JSON.stringify({ scenes: [] }));
+  return null;
+}
