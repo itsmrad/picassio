@@ -8,6 +8,7 @@ import { Dialog } from "../ui/dialog.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
 import { Field } from "../ui/field.tsx";
 import { Input } from "../ui/input.tsx";
+import { Loading } from "../ui/loading.tsx";
 import { Textarea } from "../ui/textarea.tsx";
 import { type Provider, useProviders } from "./key-link.tsx";
 import { useUsage } from "./spending.tsx";
@@ -61,9 +62,7 @@ export function ProviderKeys() {
           action={<Button onClick={() => refetch()}>Try again</Button>}
         />
       ) : (
-        <p role="status" className="text-text-2">
-          Loading your keys
-        </p>
+        <Loading what="your keys" />
       )}
     </section>
   );
