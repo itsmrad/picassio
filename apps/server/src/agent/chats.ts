@@ -178,7 +178,14 @@ export class Chats {
 
   /** Refuses a model that this person does not have, or a program that is not offered here. */
   private async checkModel(ownerId: string, id: string) {
-    if (!findProgram(this.services.config, id)) await this.services.ai.describe(ownerId, id);
+    const { ai, config } = this.services;
+    if (findProgram(config, id)) return;
+    await ai.describe(ownerId, id);
+    if (await ai.canUse(ownerId, id)) return;
+    // Nobody is sent for a key while the program they linked can answer.
+    if ((await ai.linkedProblem(ownerId)) !== null) return;
+    const message = "This model is not connected, but Claude Code is. Pick Claude Code instead.";
+    throw new AppError(422, "not_connected", message);
   }
 
   private chatsOf(ownerId: string) {
@@ -434,7 +441,7 @@ export class Chats {
       throw new AppError(409, "not_last", "Only the last answer can be tried again.");
     }
     if (BUSY.some((s) => s === message.status)) throw stillWriting();
-    if (model) await this.checkModel(ownerId, model);
+    await this.checkModel(ownerId, model ?? message.model!);
     const { projects, jobs: queue } = this.services;
     await this.closeAbandoned(ownerId);
     // Asked first, so that a refusal leaves the project alone.
@@ -461,6 +468,7 @@ export class Chats {
           proposal: null,
           waitsFor: null,
           costUsd: null,
+          durationMs: null,
           groupId: newId("run"),
           ...(model && { model }),
         })

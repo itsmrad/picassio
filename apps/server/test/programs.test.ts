@@ -3,10 +3,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { AssetRef, Op, type OpInput, projectDurationMs } from "@picassio/core";
+import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { PER_MINUTE } from "../src/access/limits.ts";
 import { harmless } from "../src/agent/programs.ts";
 import { Assets } from "../src/assets/service.ts";
+import { chatMessages } from "../src/db/schema.ts";
 import { loadConfig } from "../src/env.ts";
 import { whatIsReady } from "../src/generate/ready.ts";
 import { GenerateRequest } from "../src/generate/request.ts";
@@ -396,6 +398,53 @@ test("the list says how much of the subscription is left, until it begins again"
   await ask(PROGRAMS[0]!, [{ used: 0.99, more: { resetsAt: 1 } }]);
   await answered();
   expect((await limits()).windows).toMatchObject([{ id: "week" }]);
+});
+
+test("the usual model is one that works now, Claude Code first, and nobody is sent for a key", async () => {
+  const { config } = server.services;
+  const { chat, ask, answered, url } = await newChat();
+  const haiku = "anthropic/claude-haiku-5-5";
+  const usual = async (headers = {}) =>
+    (await ana("GET", "/api/chats/models", undefined, headers)).body.default;
+  const elsewhere = { "x-forwarded-for": "203.0.113.7" };
+  const key = config.ANTHROPIC_API_KEY;
+  try {
+    expect(await usual()).toBe(PROGRAMS[0]);
+    expect(await usual(elsewhere)).toBe(haiku);
+    config.CLAUDE_PATH = "false";
+    expect(await usual()).toBe(haiku);
+
+    config.ANTHROPIC_API_KEY = undefined;
+    expect(await usual()).toBe(PROGRAMS[1]);
+    config.CODEX_PATH = "/nowhere/codex";
+    // Signed out, it says how to sign in. Without it, there is only the key to ask for.
+    expect(await usual()).toBe(PROGRAMS[0]);
+    config.CLAUDE_PATH = "/nowhere/claude";
+    expect(await usual()).toBe(haiku);
+
+    config.CLAUDE_PATH = FAKE;
+    // The first message, sent before the list of models has loaded.
+    const messages = `/api/chats/${chat.id}/messages`;
+    const sent = await ana("POST", messages, { text: "Do this: PLAN[]" });
+    expect(sent.body.answer.model).toBe(PROGRAMS[0]);
+    expect(await answered()).toMatchObject({ status: "done", error: null });
+    const refused = await ask(haiku, []);
+    expect(refused.status).toBe(422);
+    expect(refused.body.error).toMatchObject({
+      code: "not_connected",
+      message: "This model is not connected, but Claude Code is. Pick Claude Code instead.",
+    });
+    // The same for an answer of a model whose key is gone since.
+    const { db } = server.services.database;
+    await db
+      .update(chatMessages)
+      .set({ model: haiku })
+      .where(eq(chatMessages.id, sent.body.answer.id));
+    const again = await ana("POST", url(sent.body.answer.id, "retry"), {});
+    expect(again.body.error).toMatchObject({ code: "not_connected" });
+  } finally {
+    Object.assign(config, { ANTHROPIC_API_KEY: key, CLAUDE_PATH: FAKE, CODEX_PATH: FAKE });
+  }
 });
 
 test("nobody else on the network can use the subscription", async () => {

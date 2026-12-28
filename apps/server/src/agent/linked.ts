@@ -1,9 +1,8 @@
 import type { Linked } from "../ai/linked.ts";
 import type { Config } from "../env.ts";
 import type { ProgramTokens } from "./program-tokens.ts";
-import { findProgram, isMissing, runProgram, whyUnavailable } from "./programs.ts";
+import { CLAUDE_CODE, findProgram, isMissing, runProgram, whyUnavailable } from "./programs.ts";
 
-const PROGRAM = "local/claude-code";
 const FREE = { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 };
 const TIERS = { opus: "strong", sonnet: "balanced", haiku: "fast" } as const;
 /** Below what each of them reads at once, with room for its own words around ours. */
@@ -14,11 +13,11 @@ const CONTEXT_TOKENS = 150_000;
  * a run of its own, without our tools and without the chat, so the chat cannot answer for it.
  */
 export function linkedClaude(config: Config, tokens: ProgramTokens): Linked | undefined {
-  const usual = findProgram(config, PROGRAM);
+  const usual = findProgram(config, CLAUDE_CODE);
   if (!usual) return undefined;
   return {
     models: (usual.models ?? []).map(({ id, name }) => ({
-      id: `${PROGRAM}/${id}`,
+      id: `${CLAUDE_CODE}/${id}`,
       label: `${usual.name}: ${name}`,
       tier: TIERS[id as keyof typeof TIERS],
       contextTokens: CONTEXT_TOKENS,

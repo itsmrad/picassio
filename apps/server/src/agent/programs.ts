@@ -92,9 +92,10 @@ export interface Program {
   hear(printed: Printed): Heard | undefined;
 }
 
+export const CLAUDE_CODE = "local/claude-code";
 const PROGRAMS: Program[] = [
   {
-    id: "local/claude-code",
+    id: CLAUDE_CODE,
     name: "Claude Code",
     path: "CLAUDE_PATH",
     // Its own short names, which always mean the newest of each.

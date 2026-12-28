@@ -272,6 +272,8 @@ test("an answer can be stopped, keeps what it did, and can be tried again from t
 
   claude.will([cut(0, 1)], ["Cut one second."]);
   const again = await ana("POST", url(answer.id, "retry"), { model: "anthropic/claude-haiku-5-5" });
+  // The time of the first try is over, so the page counts from the start again.
+  expect(again.body.durationMs).toBeNull();
   expect(again.status).toBe(200);
   expect(await answered()).toMatchObject({ status: "done", model: "anthropic/claude-haiku-5-5" });
   // The first try was taken back: 10 - 1, not 7 - 1.

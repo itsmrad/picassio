@@ -473,6 +473,8 @@ sign-in of the computer.
   because it has no setting for that.
 - `agent/tool-server.ts` gives it the chat's tools, on this computer only, with a token that ends with
   the answer. So its edits are the same as the chat's: one undo, suggestions, and stopping all work.
+- The chat's usual model is one that works for this person now: Claude Code, then a model with a key, then
+  Codex. The server chooses it for each message sent without a model (`usualModel` in `routes/chats.ts`).
 - Without a key for Anthropic, Claude Code also answers our own questions: scripts, translations, clips from
   long videos, texts to publish with, and what a style or recipe shows (`ai/linked.ts`). `Ai.standIn` picks
   its model of the same size, and `Ai.ready` says at once what is missing. Call one of them when the person
