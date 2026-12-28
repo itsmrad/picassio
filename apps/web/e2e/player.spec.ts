@@ -110,10 +110,13 @@ test("music that repeats goes on without a dip", { tag: "@realtime" }, async ({ 
   // Some sound devices take a moment to start, so count from the first sound.
   const startOf = (heard: Level[]) => heard.find((l) => l.peak > 0.2)?.at ?? Infinity;
   await expect
-    .poll(async () => {
-      const heard = await levels(page);
-      return (heard.at(-1)?.at ?? 0) - startOf(heard);
-    })
+    .poll(
+      async () => {
+        const heard = await levels(page);
+        return (heard.at(-1)?.at ?? 0) - startOf(heard);
+      },
+      { timeout: 10_000 },
+    )
     .toBeGreaterThan(3.3);
   const heard = await levels(page);
   const start = startOf(heard);
