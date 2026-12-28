@@ -1,6 +1,7 @@
 import { type Context, Hono } from "hono";
 import { z } from "zod";
 import { madeHere } from "../access/address.ts";
+import { currentKeyId } from "../access/current.ts";
 import { requireScope } from "../access/scope.ts";
 import { findProgram, lastLimits, programs, whyUnavailable } from "../agent/programs.ts";
 import { tokenCost } from "../ai/catalog.ts";
@@ -51,7 +52,8 @@ export const chatRoutes = ({ chats, config, ai, programTokens }: Services) => {
             paidBy: "subscription",
             unavailable: here ? await whyUnavailable(program, config, tokenOf) : OTHER_COMPUTER,
             note: program.models ? "The usual model of your plan." : null,
-            limits: here ? lastLimits(program, tokenOf) : null,
+            // How much somebody works is not for an API key to read.
+            limits: here && !currentKeyId() ? lastLimits(program, tokenOf) : null,
           };
           const { id, name, models = [] } = program;
           const choices = models.map((m) => ({
