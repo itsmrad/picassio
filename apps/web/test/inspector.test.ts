@@ -291,6 +291,22 @@ test("a video over the main track gets its new speed together with the main trac
     [0, 10_000],
     [10_000, 20_000],
   ]);
+  // A title that touches the slower video makes room for it, and the next one stays with its clip.
+  const title = (id: string, startMs: number, durationMs: number): OpInput => ({
+    type: "clip.add",
+    trackId,
+    clip: { type: "text", id, text: id, startMs, durationMs },
+  });
+  const mixed = run(before, [over("x", 0), title("a", 5000, 3000), title("b", 14_000, 1000)]);
+  expect(titlesAt(mixed, [first, "x"], 0.5)).toEqual([
+    [0, 10_000],
+    [10_000, 13_000],
+    [24_000, 25_000],
+  ]);
+  // It went past the end of the video before, so it may still.
+  const past = run(before, [over("x", 17_000)]);
+  const all = past.tracks[0]!.clips.map((c) => c.id);
+  expect(titlesAt(past, [...all, "x"], 2)).toEqual([[8500, 11_000]]);
 });
 
 test("a new speed for hundreds of clips with captions is small enough to save", () => {
