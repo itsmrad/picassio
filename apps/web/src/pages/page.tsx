@@ -2,11 +2,14 @@ import { ChevronDown } from "lucide-react";
 import { type ReactNode, useEffect } from "react";
 import { Link, useLocation } from "wouter";
 import { auth } from "../lib/api.ts";
-import { setTheme, THEMES, useTheme } from "../lib/theme.ts";
+import { themeActions, useTheme } from "../lib/theme.ts";
+import { settingsActions } from "../settings/names.ts";
 import { Button } from "../ui/button.tsx";
 import { focusHeading } from "../ui/focus-heading.ts";
-import { Menu } from "../ui/menu.tsx";
+import { Menu, menuItem } from "../ui/menu.tsx";
+import { useActions } from "../ui/shortcuts.ts";
 import { toast } from "../ui/toast.tsx";
+import { useProjectFinder } from "./project-finder.ts";
 
 export async function signOut() {
   const { error } = await auth.signOut().catch(() => ({ error: true }));
@@ -23,14 +26,14 @@ export function Page({ children, wide }: { children: ReactNode; wide?: boolean }
       <header className="flex h-11 shrink-0 items-center gap-1 border-line border-b px-4">
         <Link
           href="/"
-          className="inline-flex h-7 items-center rounded-clip font-semibold max-md:h-11"
+          className="inline-flex h-7 items-center rounded-clip font-semibold touch:h-11"
         >
           Picassio
         </Link>
         <span className="flex-1" />
         <Link
           href="/styles"
-          className="inline-flex h-7 items-center max-md:h-11 rounded-control px-3 font-medium text-text-2 hover:bg-bg-3 hover:text-text-1"
+          className="inline-flex h-7 items-center touch:h-11 rounded-control px-3 font-medium text-text-2 hover:bg-bg-3 hover:text-text-1"
         >
           Styles
         </Link>
@@ -49,23 +52,28 @@ export function Page({ children, wide }: { children: ReactNode; wide?: boolean }
 function AccountMenu() {
   const [, go] = useLocation();
   const { data } = auth.useSession();
-  const theme = useTheme((s) => s.theme);
+  // The menu shows which theme is on.
+  useTheme((s) => s.theme);
+  const settings = { label: "Settings", group: "Account", run: () => go("/settings") };
+  const leave = { label: "Sign out", group: "Account", run: () => void signOut() };
+  useActions([
+    { label: "All projects", group: "Projects", run: () => go("/") },
+    { label: "Bin", group: "Projects", run: () => go("/bin") },
+    { label: "Styles", group: "Projects", run: () => go("/styles") },
+    settings,
+    ...settingsActions(go),
+    leave,
+  ]);
+  useProjectFinder(go);
   return (
     <Menu
       align="end"
       items={[
         { heading: data?.user.email ?? "" },
-        { label: "Settings", onSelect: () => go("/settings") },
-        {
-          label: "Theme",
-          items: THEMES.map(({ value, label }) => ({
-            label,
-            checked: theme === value,
-            onSelect: () => setTheme(value),
-          })),
-        },
+        menuItem(settings),
+        { label: "Theme", items: themeActions.map(menuItem) },
         "separator",
-        { label: "Sign out", onSelect: () => void signOut() },
+        menuItem(leave),
       ]}
     >
       <Button look="quiet">

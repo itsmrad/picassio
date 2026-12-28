@@ -35,13 +35,17 @@ account, and choose **Open the sample**. Next: [your first video](docs/first-vid
 To add AI, copy `.env.example` to `.env.local`, fill in what you have, and start again.
 [Which keys do what](CREDENTIALS_REQUIRED.md).
 
+On your own computer, the chat can also answer with Claude Code or Codex on your own subscription.
+This is off until you set `LOCAL_AGENTS=true`. Check first that your provider's terms allow it.
+
 ## Guides
 
 - **[Your first video](docs/first-video.md)**: from sign-up to the downloaded file
 - [Getting started](docs/getting-started.md) · [Timeline](docs/timeline.md) ·
   [Captions and text](docs/captions-and-text.md) · [Media](docs/media.md) · [Sharing](docs/sharing.md)
 - [Keys and spending limits](docs/keys-and-limits.md) ·
-  [Connect your own program](docs/connect.md)
+  [Connect your own program](docs/connect.md) ·
+  [Copy a style from videos](docs/styles.md)
 - [Your own server](docs/self-hosting.md) · [Backup and restore](docs/backup-and-restore.md) ·
   [Updating](docs/updating.md) · [Troubleshooting](docs/troubleshooting.md)
 - For programmers: [first API call](docs/api.md) · [with fetch](docs/api-fetch.md) ·

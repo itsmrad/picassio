@@ -15,6 +15,7 @@ import {
 import { z } from "zod";
 import { ExportSettings } from "../media/export-settings.ts";
 import { FIELD_KEYS, FIELDS } from "../style/fields.ts";
+import { PARTS as STYLE_PARTS } from "../style/parts.ts";
 
 /** What the API answers. Tests hold real answers against these. */
 const date = z.iso.datetime();
@@ -83,7 +84,9 @@ const Asset = z.strictObject({
   kind: z.enum(["video", "image", "audio"]),
   name: z.string(),
   status: z.enum(["uploading", "processing", "ready", "failed"]),
-  error: nullableText,
+  error: nullableText.describe(
+    "Why it failed. On a file that is ready: what is missing, such as its preview or its sound.",
+  ),
   source: z
     .enum(["upload", "generated", "stock", "export", "edited", "reference"])
     .describe("reference is a video to learn a style from. Projects cannot use it."),
@@ -250,14 +253,33 @@ const Run = RunSummary.extend({
   plan: data.nullable(),
   spentUsd: z.number(),
   reviewSteps: z.array(z.string()).describe("Keys of the steps to read before you continue."),
+  pausedBy: z
+    .enum(["run_limit", "key_limit", "platform_limit", "no_credit"])
+    .nullable()
+    .describe(
+      "Which limit paused it: the run's own budget, the API key's monthly limit, the server's allowance, or an empty balance at a provider. Only a higher budgetUsd helps with run_limit.",
+    ),
   updatedAt: date,
   tasks: z.array(
     Task.extend({
+      scenes: z.array(z.string()).describe("Ids of the scenes in the plan that it is about."),
       progress: z.number().nullable().describe("0 to 1."),
       message: nullableText,
       attempts: z.int().nullable(),
     }),
   ),
+});
+const VideoEstimate = z.strictObject({
+  mode: z.enum(["single", "team"]),
+  reason: z.string().describe("Why one model or a team makes it."),
+  lowUsd: z.number(),
+  highUsd: z.number(),
+  minutes: z.number(),
+  budgetUsd: z.number().describe("The limit the run gets when you name none."),
+  leastUsd: z.number().describe("A lower limit is refused: the script could not be written."),
+  priceUnknown: z
+    .boolean()
+    .describe("One of the models is your own and has no price, so its cost is not counted here."),
 });
 const TaskDetails = Task.extend({ input: data, output: data.nullable() });
 const Share = z.strictObject({
@@ -288,9 +310,22 @@ const Measures = z.record(
 const Style = z.strictObject({
   id: z.string(),
   name: z.string(),
-  values: StyleValues.describe("What counts: your values, and the measured ones for the rest."),
+  preset: nullableText.describe("The built-in style it started from."),
+  values: StyleValues.describe(
+    "What counts: your values, then the measured ones, then those of the preset.",
+  ),
   measured: Measures.describe("What the videos show, and where."),
   chosen: StyleValues.describe("Values you set. New videos do not change them."),
+  parts: z
+    .array(
+      z.strictObject({
+        part: z.enum(STYLE_PARTS),
+        name: z.string(),
+        ready: z.boolean().describe("Whether the style says clearly enough what to do."),
+        why: nullableText.describe("Why it is not ready."),
+      }),
+    )
+    .describe("What this style can change in a project."),
   createdAt: date,
   updatedAt: date,
 });
@@ -369,7 +404,13 @@ const ChatModels = z.strictObject({
       typicalUsd: z
         .number()
         .nullable()
-        .describe("What an ordinary answer costs. null when you gave no price for your own model."),
+        .describe(
+          "What an ordinary answer costs. null for a subscription, and when you gave no price for your own model.",
+        ),
+      paidBy: z
+        .enum(["key", "subscription"])
+        .describe("subscription: a program on your own computer, with your own sign-in."),
+      unavailable: nullableText.describe("Why it cannot answer now."),
     }),
   ),
 });
@@ -401,6 +442,7 @@ export const ANSWERS = {
   RunSummary,
   Run,
   Share,
+  StyleValues,
   Style,
   StyleExample,
   Chat,
@@ -478,10 +520,16 @@ export const NOTES: Record<string, Note> = {
       "A zip with the project as project.json, its timeline as timeline.otio and timeline.fcpxml, captions.srt, the original media, and notes.txt, which says what the timeline files leave out.",
     answers: "file",
   },
+  "GET /projects/:id/package/:file": {
+    title: "Download a project or its timeline without the media",
+    about:
+      "file is project.json, timeline.otio, or timeline.fcpxml. The timeline files look for their media in a folder named media beside them.",
+    answers: "file",
+  },
   "POST /projects/import": {
     title: "Make a project from a file",
     about:
-      "Send the content of project.json. The media must be in your account, with any name: it is found by its content. Answers 422 missing_media with the names of files to upload first.",
+      "Send the content of project.json. The media must be in your account, with any name: it is found by its content. Answers 422 missing_media with the names of files to upload first, in error.files.",
     answer: Project,
   },
   "GET /projects/:id/captions/:format": {
@@ -595,6 +643,29 @@ export const NOTES: Record<string, Note> = {
     about: "A run makes a video in steps.",
     answer: z.array(RunSummary),
   },
+  "POST /runs": {
+    title: "Make a video from a brief",
+    about:
+      "Writes a script, then voices, pictures, captions, and music, and puts them in the project. It stops for you to read the script unless justMakeIt is true. This costs money, up to budgetUsd.",
+    answer: Run,
+  },
+  "POST /runs/estimate": {
+    title: "Estimate the cost of a video",
+    about: "Send what you would send to make it. Nothing is spent.",
+    answer: VideoEstimate,
+  },
+  "PUT /runs/:id/plan": {
+    title: "Change the script",
+    about:
+      "Send the whole plan, with the version you read. Only while the run's status is review. Then continue the run.",
+    answer: Run,
+  },
+  "POST /runs/:id/scenes": {
+    title: "Make scenes again",
+    about:
+      "Once the video is on the timeline. Send new words for the narrator, or a note about the picture. Clips you moved or added stay where they are. If it does not work, the video stays as it was. This costs money.",
+    answer: Run,
+  },
   "GET /runs/:id": { title: "Read a run and its steps", answer: Run },
   "GET /runs/:id/tasks/:key": {
     title: "Read a step",
@@ -609,12 +680,13 @@ export const NOTES: Record<string, Note> = {
   "POST /runs/:id/resume": {
     title: "Continue a run",
     about:
-      "After a review, a spending limit, a failure, or a stop. Send budgetUsd to change the limit for the whole run.",
+      "After a review, a spending limit, a failure, or a stop. You can have three runs going at a time. After a review, send the version of the plan you read: it is refused if the plan has changed since. Send budgetUsd to change the limit for the whole run.",
     answer: Run,
   },
   "POST /runs/:id/redo": {
     title: "Do steps again",
-    about: "Name them by key. Steps that build on them are done again too. This can cost money.",
+    about:
+      "Name them by key. Steps that build on them are done again too. Once the video is on the timeline, only voices, drawings, pictures, or the review can be done again. This can cost money.",
     answer: Run,
   },
   "GET /chats/models": { title: "List models for chats", answer: ChatModels },
@@ -661,7 +733,7 @@ export const NOTES: Record<string, Note> = {
   "GET /styles": {
     title: "List styles",
     answer: z.array(
-      Style.pick({ id: true, name: true, createdAt: true, updatedAt: true }).extend({
+      Style.pick({ id: true, name: true, preset: true, createdAt: true, updatedAt: true }).extend({
         examples: z.int().describe("How many videos it learned from."),
       }),
     ),
@@ -671,9 +743,15 @@ export const NOTES: Record<string, Note> = {
     about: "accepts is the JSON Schema of the value.",
     answer: z.array(z.strictObject({ key: z.string(), label: z.string(), accepts: data })),
   },
+  "GET /styles/presets": {
+    title: "List built-in styles",
+    answer: z.array(
+      z.strictObject({ id: z.string(), name: z.string(), about: z.string(), values: StyleValues }),
+    ),
+  },
   "POST /styles": {
     title: "Create a style",
-    about: "It is empty until you add a video or set values.",
+    about: "Start from a preset, or from nothing and add videos or set values.",
     answer: Style,
   },
   "GET /styles/:id": {
@@ -686,6 +764,23 @@ export const NOTES: Record<string, Note> = {
     answer: Style,
   },
   "DELETE /styles/:id": { title: "Remove a style and its videos", answer: Ok },
+  "POST /styles/:id/apply": {
+    title: "Edit a project in a style",
+    about:
+      "One edit that can be undone. The job's result has the new revision, and for each part what happened: closer to the style by the project's settings, changed (what was done, without a claim that it is closer), the same, or left alone and why. Without parts, all parts that are ready are changed. A part you name is changed even when the style is unsure of it.",
+    answer: Job,
+  },
+  "GET /styles/:id/corrections": {
+    title: "Learn from what a person changed",
+    about:
+      "Values that fit the project better after edits by hand. Send the ones to keep as chosen.",
+    answer: StyleValues,
+  },
+  "POST /styles/:id/compare": {
+    title: "See how close a video comes to a style",
+    about: "The job's result has the distance, from 0 for the same to 1, and the fields behind it.",
+    answer: Job,
+  },
   "POST /styles/:id/examples": {
     title: "Learn from a video",
     about:

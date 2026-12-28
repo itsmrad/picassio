@@ -84,7 +84,10 @@ async function slowGrowth(
   return growth;
 }
 
-/** Jumps in scale of 5% or more that take at most half a second. */
+/** Less than this is somebody leaning towards the camera. */
+export const SMALLEST_PUNCH = 1.075;
+
+/** Jumps in scale that take at most half a second. */
 function findPunches(scales: number[], scan: Scan, from: number, step: number) {
   const punches: ShotMotion["punches"] = [];
   const reach = Math.max(2, Math.round((0.5 * scan.fps) / step));
@@ -97,7 +100,7 @@ function findPunches(scales: number[], scan: Scan, from: number, step: number) {
     const end = Math.min(scales.length - 1, i + reach);
     const change = changeFrom(i);
     const slow = Math.abs(scales[Math.min(scales.length - 1, i + 2 * reach)]! - scales[end]!);
-    if (Math.abs(change) > 0.05 && slow < Math.abs(change) * 0.6) {
+    if (Math.abs(change) > Math.log(SMALLEST_PUNCH) && slow < Math.abs(change) * 0.6) {
       const window = scales.slice(i, end + 1).map((s) => (s - scales[i]!) / change);
       punches.push({
         atMs: Math.round(scan.startMs + ((from + i * step) * 1000) / scan.fps),

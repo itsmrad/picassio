@@ -1,5 +1,6 @@
 import type { CutKind } from "../fields.ts";
 import { breathe } from "./breathe.ts";
+import { SMALLEST_PUNCH } from "./motion.ts";
 import { mean, median, quantile } from "./numbers.ts";
 import { register } from "./register.ts";
 import type { Scan, Size } from "./scan.ts";
@@ -211,7 +212,7 @@ function compare(scan: Scan, i: number): Pick<Cut, "punch" | "jump"> {
     .map((guess) => register(a, b, scan.greySize, guess))
     .reduce((x, y) => (y.match > x.match + 0.01 ? y : x));
   if (best.match < 0.8) return { punch: null, jump: false };
-  const closer = Math.abs(best.scale - 1) > 0.05;
+  const closer = Math.abs(Math.log(best.scale)) > Math.log(SMALLEST_PUNCH);
   return { punch: closer ? best.scale : null, jump: true };
 }
 

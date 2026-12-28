@@ -62,6 +62,9 @@ TRUSTED_PROXY=172.16.0.0/12,192.168.0.0/16
 Then run `docker compose up --detach --wait` again. The proxy must add the caller's address to
 `X-Forwarded-For`, let requests of 16 MB through, and not hold back answers from `/api/events`.
 
+`APP_URL` must start with `https`. With `http`, sign-in cookies can be read on the way, and the server
+warns about it when it starts.
+
 **Anyone who can open the page can sign up**, and email addresses are not checked.
 
 ## Useful settings
@@ -69,7 +72,7 @@ Then run `docker compose up --detach --wait` again. The proxy must add the calle
 | Setting | Meaning |
 |---|---|
 | `STORAGE_LIMIT_GB` | Media one person may keep. Default 100, `0` for no limit |
-| `WORKER_CONCURRENCY` | Jobs a worker does at a time. Default 2 |
+| `WORKER_CONCURRENCY` | Jobs a worker does at a time. Exports leave one place free for shorter jobs. Default 3 |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Adds "Continue with Google" |
 | `WEBHOOK_ALLOW_PRIVATE` | `true` lets [webhooks](webhooks.md) call your own network. Keep it off if strangers can sign up |
 
@@ -82,6 +85,10 @@ When the machine has free processor cores:
 ```sh
 docker compose up --detach --wait --scale worker=3
 ```
+
+More web processes on the same machine hardly help: give the database its own machine, or add cores.
+Request limits count per web process, so three processes allow three times as many. See
+[how many people one server can serve](performance.md).
 
 ## Next
 

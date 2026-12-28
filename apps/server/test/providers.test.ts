@@ -1,3 +1,5 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { generateText, streamText } from "ai";
 import { eq } from "drizzle-orm";
 import { pino } from "pino";
@@ -11,6 +13,7 @@ import { providerKeys, usage } from "../src/db/schema.ts";
 import { isPublicAddress, publicFetch, publicFetchVia } from "../src/public-fetch.ts";
 import { testServer, until } from "./helpers.ts";
 
+const realFetch = fetch;
 const KEY = "sk-ant-test-0123456789-WXYZ";
 const CLAUDE = "anthropic/claude-haiku-5-5";
 const MESSAGES = "https://api.anthropic.com/v1/messages";
@@ -230,6 +233,30 @@ describe("addresses that users type", () => {
     await expect(publicFetch("https://localhost/v1")).rejects.toMatchObject({
       code: "private_address",
     });
+  });
+  test("a service on this machine cannot pass a prompt on to another address", async () => {
+    const got: string[] = [];
+    const service = createServer((request, response) => {
+      got.push(request.url!);
+      response.writeHead(307, { location: "/elsewhere" }).end();
+    });
+    await new Promise<void>((resolve) => service.listen(0, "127.0.0.1", resolve));
+    const { port } = service.address() as AddressInfo;
+    const { ai, config } = server.services;
+    config.ALLOW_LOCAL_MODELS = true;
+    const stub = fetch;
+    vi.stubGlobal("fetch", realFetch);
+    try {
+      const send = ai.keys.customFetch(`http://127.0.0.1:${port}/chat`, {
+        method: "POST",
+        body: "a prompt",
+      });
+      await expect(send).rejects.toThrow("fetch failed");
+    } finally {
+      vi.stubGlobal("fetch", stub);
+      service.close();
+    }
+    expect(got).toEqual(["/chat"]);
   });
   test("a redirect is not followed", async () => {
     const agent = new MockAgent();
@@ -461,6 +488,19 @@ describe("when something goes wrong with a call", () => {
     server.services.config.OPENAI_API_KEY = undefined;
     vi.unstubAllEnvs();
     expect(calls.map((c) => new URL(c.url).host)).toEqual(["api.anthropic.com", "api.openai.com"]);
+  });
+
+  test("a model that somebody's own service does not list is pointed out", async () => {
+    server.services.config.ALLOW_LOCAL_MODELS = true;
+    answers[`${OWN}/models`] = () => json({ data: [{ id: "org/local" }] });
+    const note = "This service does not list org/lokal. Check the spelling.";
+    const models = [{ name: "org/local" }, { name: "org/lokal" }];
+    const saved = await save(ana, { key: "local", baseUrl: OWN, models }, "custom");
+    expect(saved).toMatchObject({ status: 200, body: { note } });
+    expect((await ana("POST", "/api/providers/custom/test")).body.note).toBe(note);
+
+    answers[`${OWN}/models`] = () => json({ data: [] });
+    expect((await ana("POST", "/api/providers/custom/test")).body.note).toBeUndefined();
   });
 
   test("one key that cannot be read hides nothing else, and is named", async () => {

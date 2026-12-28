@@ -1,5 +1,12 @@
 import { cssFont, drawableText } from "@picassio/render/fonts";
-import { characters, lineWidth, splitWords, type Word, wrapWords } from "@picassio/render/lines";
+import {
+  characters,
+  lineWidth,
+  splitWords,
+  UNSPACED,
+  type Word,
+  wrapWords,
+} from "@picassio/render/lines";
 import { textCache } from "@picassio/render/text-cache";
 import { alpha, mix, textOn } from "./color.ts";
 import { clamp01, EASE } from "./ease.ts";
@@ -83,11 +90,21 @@ function fontWith(s: Stage, options: TextOptions): FontStyle {
 /** `*Starred*` words are the ones to stress. */
 function readWords(text: string): (Word & { strong?: boolean })[] {
   let strong = false;
-  return splitWords(text).flatMap((word) => {
-    if (word.text.startsWith("*")) strong = true;
-    const read = { ...word, text: word.text.replaceAll("*", ""), strong };
-    if (/\*[^\p{L}\p{N}]*$/u.test(word.text)) strong = false;
-    return read.text ? [read] : [];
+  return [...text.matchAll(/\S+/g)].flatMap(({ 0: word, index: at }, index) => {
+    if (!UNSPACED.test(word)) {
+      if (word.startsWith("*")) strong = true;
+      const read = { text: word.replaceAll("*", ""), spaceBefore: index > 0, index, strong };
+      if (/\*[^\p{L}\p{N}]*$/u.test(word)) strong = false;
+      return read.text ? [read] : [];
+    }
+    // Without spaces, a star can stand anywhere. One that is never closed stresses nothing.
+    return [...word.matchAll(/\*|[^*]+/g)]
+      .flatMap(({ 0: part, index: from }) => {
+        if (part !== "*") return splitWords(part).map((w) => ({ ...w, index, strong }));
+        strong = !strong && text.includes("*", at + from + 1);
+        return [];
+      })
+      .map((w, i) => ({ ...w, spaceBefore: i === 0 && index > 0 }));
   });
 }
 
@@ -103,7 +120,7 @@ export function layout(s: Stage, value: string, room: Box, options: TextOptions)
   const font = fontWith(s, options);
   // Lint guesses widths, and its guesses must not reach a real canvas.
   const guessed = guessesWidths(s.ctx);
-  const key = JSON.stringify([text, room, options, font, s.u, guessed]);
+  const key = JSON.stringify([text, room, options, font, s.u, s.region, guessed]);
   return layouts(key, () => fit(s, text, room, options, font));
 }
 
@@ -113,7 +130,7 @@ function fit(s: Stage, text: string, room: Box, options: TextOptions, font: Font
   if (isJoinedScript(text)) Object.assign(font, { tracking: 0, uppercase: false });
   const words = readWords(font.uppercase ? text.toUpperCase() : text);
   ctx.save();
-  ctx.font = cssFont(text, font.family, font.weight, MEASURE);
+  ctx.font = cssFont(text, font.family, font.weight, MEASURE, s.region);
   ctx.letterSpacing = `${font.tracking * MEASURE}px`;
   ctx.textRendering = "geometricPrecision";
   const widths = new Map<string, number>();
@@ -242,7 +259,7 @@ export function drawLayout(s: Stage, l: TextLayout, motion: Motion = {}): TextLa
   if (opacity <= 0.01) return l;
 
   ctx.save();
-  ctx.font = cssFont(l.source, l.font.family, l.font.weight, l.size);
+  ctx.font = cssFont(l.source, l.font.family, l.font.weight, l.size, s.region);
   ctx.letterSpacing = `${l.font.tracking * l.size}px`;
   ctx.textRendering = "geometricPrecision";
   ctx.textBaseline = "alphabetic";

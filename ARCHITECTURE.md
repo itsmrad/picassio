@@ -49,6 +49,14 @@ decides the time and the picture follows; while it stands still, it draws exactl
 It reads the small `proxy` files, keeps a few open, and closes the rest. `currentFrame()` gives the
 picture at the playhead as a PNG.
 
+Fonts are files in `packages/render/fonts`, each with its licence. The browser fetches only those that
+`fontsUsed(doc)` names; the server and the Docker image have them all, so neither needs a network.
+Simplified Chinese (2.4 MB), Traditional Chinese (3.9 MB), Japanese (2.1 MB), and Korean (1.3 MB)
+have one file each, made by `scripts/east-fonts.py`. `src/east.ts` picks the one that fits the clip,
+or the project when the clip could be either, because the same letter looks different in each region.
+Rare letters are left out to keep the files small, and `missingFonts(doc)` names them.
+The script pins its sources by checksum, and `fonts/noto-sans-east.sha256` says what it must make.
+
 ## Loading
 
 The build writes a compressed copy beside each text file, and `apps/server/src/web-app.ts` sends it.
@@ -77,7 +85,8 @@ and do not take a place from renders. `stopped` cleans up after a job that faile
 Of jobs with the same priority, first comes that of whoever was served longest ago.
 
 A handler that mostly waits for a provider says `waits`, and up to 16 of those run at a time. The rest
-use this machine, so `WORKER_CONCURRENCY` limits them.
+use this machine, so `WORKER_CONCURRENCY` limits them. `perPerson` limits how many jobs of one type a
+person runs at once. A handler with it must never wait for another job of its own type.
 
 ## Runs
 
@@ -92,7 +101,44 @@ run changes: it locks the run's row, makes the edit, starts what is ready, and p
 - `resume` continues after a review, a pause, a failure, or a cancellation. `redo` repeats chosen
   tasks and what used their results, and keeps everything else.
 - A handler can run twice if its worker dies, so it must not change a project or pay twice for the
-  same media without checking first.
+  same media without checking first. `ctx.keep` saves what it is about to order before it does so.
+- `extend` adds steps to a run that has done its work. When they fail or are stopped they are dropped,
+  and the run stays as finished as it was.
+- One person can have three runs going, and eight steps at a time.
+
+## Studio: from a brief to a video
+
+`services.studio` turns a brief into a finished, editable project. Models write the script and choose
+what each scene shows. Code sets the timing, checks everything, and puts it on the timeline.
+
+    plan -> (the person reads it) -> cast -> voice for each scene -> draw a few scenes at a time
+         -> assemble -> review -> draw what the reviewer named -> update
+
+Each step is a task of a run (`studio/runs.ts`), so its result is kept: a run can stop, continue, or do
+one scene again without paying for the rest. `mode.ts` decides between one model and a team. Both
+take the same steps, only with other models.
+
+Scripts longer than about five minutes are written in chapters, each by someone who has read the ones
+before. Everything a model answers is checked by code (`ask.ts`, `facts.ts`, `artist.ts`): the shape, the
+length, names and figures that the script does not have, text that is too small or too fast to read. The
+model gets the exact problems back. A scene that stays wrong goes to the strong model once, and then
+becomes a plain title, which the run says.
+
+A person approves a script by its version, so a change made in another tab is never approved unread,
+and a run that was stopped before anyone read its script goes back to that script.
+When a limit stops a run, `pausedBy` says whose limit it was.
+
+Voices and generated pictures are paid for by the piece. The step saves the id of the asset before it
+orders one, and `Generate.pickUp` finds what became of it, so nothing is ordered twice. One that failed
+after it may have been charged is ordered again only when the person continues the run.
+
+Only `assemble` and `update` change the project, each in one commit made from the newest revision. What
+the reviewer changes has the same `groupId` as the video, so one undo takes back both; scenes that a
+person has made again are an undo of their own. Once the video is on the timeline, a step can be done
+again only if its result can still be put in. A scene keeps the place that its person gave it, and
+their own clips stay where they are. Clip ids are `<run>_<scene>_picture`, `_voice`, and `_caption1`,
+which is how a scene is found again after a person has moved it. `docs/benchmarks` has the measurements
+behind these choices.
 
 ## Media files
 
@@ -127,6 +173,18 @@ the library, and are deleted once measured unless the user keeps them. Links are
 separate program (`YTDLP_PATH`), whose only way out is a proxy that connects to those two sites on
 public addresses. Both sites refuse many data centres; an upload always works. `gate.ts` decides
 whether an example may be learned from.
+
+A style can also start from a built-in one (`presets.ts`). `planStyle` (`apply.ts`) turns a project
+and a style into `Op`s for the parts asked for: pauses, shots, transitions, colours, captions, titles,
+and music. It needs to know the footage first: the words in the transcript, and what `footage.ts`
+measures. `parts.ts` reads each part back from the project: a part that did not come closer to the
+style is undone, and a part the videos do not show clearly is left alone, each with the reason.
+`use.ts` does this in a job and commits one edit, so one undo takes it back. `styleForRun`
+gives the same style to a run that makes a video from nothing.
+
+After a style is applied, `readCorrections` finds what the person changed by hand, as values the style
+could take. `distance` says how far apart two styles are, from 0 to 1. `docs/benchmarks/style.md` shows
+how close edited footage comes to its reference.
 
 ## Events
 
@@ -176,6 +234,31 @@ an edit must name the `revision` that the last `read_project` or edit answered w
 changed since, the edit is refused until the program reads again. Each edit is its own undo, and the
 history shows the program's name. Its `undo` takes back only edits made under that name. A key sees
 only the tools and projects that its scopes allow. One request holds one call, so that limits count.
+
+## Programs on your own computer
+
+With `LOCAL_AGENTS=true` the chat can also be answered by Claude Code or Codex, installed and signed in
+on the computer that runs the server (`agent/programs.ts`). They appear in the list of models, and use
+the person's own subscription. We never read or keep the sign-in: we only ask the program whether
+somebody is signed in.
+
+- The server refuses to start with it in production, or when `APP_URL` is not on this computer. It then
+  listens on 127.0.0.1 only, and the chat refuses requests that a proxy or tunnel passed on. It cannot
+  see what does not say so: with `vite --host`, or a tunnel that adds no headers (`ssh -R`), signed-in
+  people on other computers can use the subscription too. So do not use those together with it.
+- The program runs in an empty folder, with a short list of environment variables and none of our
+  keys. Its own tools, settings, and memory are off. If Claude Code reports another tool, or Codex
+  uses one, it is stopped. Codex keeps a patch tool that its read-only sandbox blocks: through its
+  errors it could learn whether a file has a line that it guessed.
+- Both programs take some words in a request as commands: `@/some/file` reads a file, and `$name` loads
+  a skill. Names and transcripts come from others, so a space goes after such signs (`harmless`), and
+  reading files this way is off in Claude Code. Codex still reads the person's own global `AGENTS.md`,
+  because it has no setting for that.
+- `agent/tool-server.ts` gives it the chat's tools, on this computer only, with a token that ends with
+  the answer. So its edits are the same as the chat's: one undo, suggestions, and stopping all work.
+- It remembers nothing. Each message brings the conversation with it, so a chat can change models, and
+  an answer that was interrupted goes on.
+- Codex sends each paragraph when it is finished, so its text does not appear word by word.
 
 ## API keys
 
