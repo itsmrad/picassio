@@ -46,12 +46,15 @@ export function PlanEditor({ run, first, onNew }: { run: Run; first: Plan; onNew
   const guesses = plan.bible.facts.filter((f) => !f.given);
 
   const approve = async () => {
+    // Taken now: the button can go down again while this runs.
+    const before = seen.current;
+    seen.current = undefined;
     setStarting(true);
     setRefused(null);
     const changed =
       "The script was changed in another window. This is the newest one: read it, then make the video.";
     try {
-      if (await save(seen.current)) {
+      if (await save(before)) {
         await resume(run.id, { version: version(), budgetUsd: limit });
         await readAgain(queries, runKey(run.id));
       } else if (!draft.store.getState().unsaved) setRefused(changed);
@@ -60,7 +63,6 @@ export function PlanEditor({ run, first, onNew }: { run: Run; first: Plan; onNew
       setRefused(code === "changed_meanwhile" ? changed : message);
       if (isOutdated(error)) await takeNewest().catch(() => {});
     }
-    seen.current = undefined;
     setStarting(false);
   };
   const remove = (scene: Scene, index: number) => {
@@ -151,7 +153,8 @@ export function PlanEditor({ run, first, onNew }: { run: Run; first: Plan; onNew
           look="primary"
           busy={starting}
           onPointerDown={press}
-          onKeyDown={press}
+          // A held key goes down many times, and Space only presses when it comes up.
+          onKeyDown={(event) => event.repeat || press()}
           onClick={() => void approve()}
         >
           Make the video
