@@ -31,6 +31,7 @@ import { MEDIA_MODELS, type MediaModel } from "./catalog.ts";
 import { elevenlabsMaker } from "./elevenlabs.ts";
 import { falMaker, openFalFile, PATIENCE } from "./fal.ts";
 import type { Made, Maker, Making, Reference } from "./maker.ts";
+import { modalMaker } from "./modal.ts";
 import { tryFor } from "./once.ts";
 import { priceOfCheck, refuseRealPeople, type StartsFrom } from "./people.ts";
 import { googleMaker, openaiMaker } from "./pictures.ts";
@@ -74,6 +75,7 @@ const TICKET_LASTS_MS = 23 * 3600_000;
 
 const MAKERS: Partial<Record<string, Maker>> = {
   fal: falMaker,
+  modal: modalMaker,
   elevenlabs: elevenlabsMaker,
   openai: openaiMaker,
   google: googleMaker,
@@ -929,7 +931,7 @@ async function runMaker(making: Making, model: MediaModel): Promise<Made> {
     const message = "The server stopped while making this. Try again.";
     throw new ProviderError("unavailable", message, true);
   }
-  if (model.provider !== "fal") {
+  if (!making.sent && model.provider !== "fal") {
     // Made ready first, so that a picture we cannot read is not taken for one that was sent.
     const ready = await making.references();
     making.references = async () => ready;

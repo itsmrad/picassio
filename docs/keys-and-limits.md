@@ -36,6 +36,8 @@ want to make. A saved key is stored encrypted and never shown again. You pay the
 
 **Spending**, on the same settings pages, shows what was spent by company and by project.
 
+No money for video? [Modal gives $30 a month for free](video-on-modal.md).
+
 The person who runs the server can also share a key with everyone who can sign in: add it to
 `.env.local` (`npm run dev`) or `.env` (Docker Compose), then restart.
 [Which keys do what](../CREDENTIALS_REQUIRED.md).
@@ -45,5 +47,6 @@ ANTHROPIC_API_KEY=
 ELEVENLABS_API_KEY=
 SARVAM_API_KEY=
 FAL_KEY=
+MODAL_KEY=
 PLATFORM_LIMIT_USD=5
 ```

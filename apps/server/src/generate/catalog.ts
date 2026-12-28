@@ -120,6 +120,16 @@ function numberIn(from: unknown, name: string): number | undefined {
   return typeof value === "number" && value >= 0 ? value : undefined;
 }
 
+/** One second of the machine in deploy/modal/video.py: graphics card, memory, and processors. */
+const USD_PER_SECOND = 0.001;
+/** It starts for the first clip, and waits a little for the next one. */
+const START_AND_STOP_SECONDS = 90;
+
+/** What so many seconds of work on a clip cost at Modal. */
+export const modalCost = (seconds: number) => USD_PER_SECOND * (START_AND_STOP_SECONDS + seconds);
+/** Its work grows with the length. A little more than we measured. */
+export const modalSeconds = (request: FinalRequest) => 18 * seconds(request);
+
 /** Prices checked on 2026-12-28. */
 export const MEDIA_MODELS: PricedModel[] = [
   // Pictures -------------------------------------------------------------------------------------
@@ -324,6 +334,21 @@ export const MEDIA_MODELS: PricedModel[] = [
     seconds: 180,
     cost: (r) =>
       pick({ "480p": 0.2205, "720p": 0.473, "1080p": 1.164, "4k": 1.84 }, r) * seconds(r),
+  },
+  {
+    id: "modal/ltx-2.3",
+    kind: "video",
+    provider: "modal",
+    label: "LTX-2.3",
+    note: "Talks, with sound, on your own Modal account. Write what is said in quotes, and its language.",
+    maxPrompt: 5000,
+    aspects: ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"],
+    durationMs: { min: 2000, max: 10_000, default: 5000, whole: true },
+    references: { image: { min: 0, max: 1 } },
+    sound: true,
+    price: "About $0.18 for 5 seconds, less for several at once. Modal gives $30 a month for free",
+    seconds: 180,
+    cost: (r) => modalCost(modalSeconds(r)),
   },
   {
     id: "fal/wan-2.7-edit",

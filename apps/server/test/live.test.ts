@@ -6,7 +6,7 @@ import { usage } from "../src/db/schema.ts";
 import { refuseRealPeople } from "../src/generate/people.ts";
 import { openRecording } from "../src/speech/pcm.ts";
 import { REAL_PEOPLE } from "./fixtures/real-people.ts";
-import { testServer, until } from "./helpers.ts";
+import { PAINTING, testServer, until } from "./helpers.ts";
 
 /*
  * Real calls that cost real money, about $1.20 in all. Run them with `npm run test:live`, or
@@ -17,6 +17,7 @@ const LIMIT_USD = 2;
 const OUT = "data/live";
 const { LIVE_AI, ANTHROPIC_API_KEY, FAL_KEY, ELEVENLABS_API_KEY, SARVAM_API_KEY, FFPROBE_PATH } =
   process.env;
+const { MODAL_KEY } = process.env;
 
 let server: Awaited<ReturnType<typeof testServer>>;
 let ana: Awaited<ReturnType<typeof server.signUp>>;
@@ -39,6 +40,7 @@ beforeAll(async () => {
   Object.assign(config, {
     ANTHROPIC_API_KEY,
     FAL_KEY,
+    MODAL_KEY,
     ELEVENLABS_API_KEY,
     SARVAM_API_KEY,
     PLATFORM_LIMIT_USD: LIMIT_USD,
@@ -91,6 +93,7 @@ const { PEXELS_API_KEY, PIXABAY_API_KEY } = process.env;
 const keys = Object.entries({
   anthropic: ANTHROPIC_API_KEY,
   fal: FAL_KEY,
+  modal: MODAL_KEY,
   elevenlabs: ELEVENLABS_API_KEY,
   sarvam: SARVAM_API_KEY,
   pexels: PEXELS_API_KEY,
@@ -106,6 +109,32 @@ describe.runIf(LIVE_AI && keys.length)("saving a key", { timeout: 60_000 }, () =
     expect(right.status, right.body.error?.message).toBe(200);
     expect(JSON.stringify(right.body)).not.toContain(key!);
     await ana("DELETE", `/api/providers/${provider}/key`);
+  });
+});
+
+describe.runIf(LIVE_AI && MODAL_KEY)("Modal, $0.35", { timeout: 900_000, concurrent: true }, () => {
+  const clip = { kind: "video", model: "modal/ltx-2.3" };
+
+  test("a fox speaks Hindi, from words", async () => {
+    const made = await make("modal-hindi.mp4", {
+      ...{ ...clip, aspect: "9:16", durationMs: 5000 },
+      prompt:
+        'A cartoon fox in a sunny forest looks at the camera and says in Hindi: "नमस्ते दोस्तों, आज हम एक नई कहानी सुनेंगे।" Birds sing.',
+    });
+    expect(types(made)).toEqual(["audio", "video"]);
+    const { width, height } = made.streams.find((s: { width?: number }) => s.width)!;
+    expect(width / height).toBeCloseTo(9 / 16, 1);
+  });
+  test("a painting moves, without sound", async () => {
+    const { assets, storage } = server.services;
+    await storage.putFile("live/painting", PAINTING, "image/jpeg");
+    const { id } = await assets.create({
+      ...{ ownerId: ana.userId, kind: "image", name: "painting", mime: "image/jpeg" },
+      ...{ sizeBytes: 1, status: "ready", source: "upload", files: { original: "live/painting" } },
+    });
+    const request = { ...clip, durationMs: 2000, prompt: "slow push in", referenceAssetIds: [id] };
+    const made = await make("modal-painting.mp4", { ...request, params: { sound: false } });
+    expect(types(made)).toEqual(["video"]);
   });
 });
 

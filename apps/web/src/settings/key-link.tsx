@@ -20,6 +20,7 @@ export const PROVIDER_NAMES: Record<string, string> = {
   openrouter: "OpenRouter",
   custom: "Your own service",
   fal: "fal",
+  modal: "Modal",
   elevenlabs: "ElevenLabs",
   sarvam: "Sarvam",
   pexels: "Pexels",
