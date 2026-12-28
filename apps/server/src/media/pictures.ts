@@ -11,7 +11,7 @@ import {
 import { type Ctx, drawFrame, picturesAt } from "@picassio/render";
 import { type Ffmpeg, FfmpegError, type Output } from "./ffmpeg.ts";
 import type { SourceFile } from "./mix.ts";
-import { decoder, drawable, type Size, steady } from "./picture.ts";
+import { decoder, drawable, type Size, steady, still } from "./picture.ts";
 
 type PictureClip = ClipOf<"video"> | ClipOf<"image">;
 
@@ -186,7 +186,7 @@ export class FrameRenderer {
   /** True when drawing would only copy the picture, pixel for pixel. */
   private isUntouched(clip: PictureClip, picture: Picture, timeMs: number): boolean {
     const { doc, size } = this.project;
-    if (clip.type !== "video" || !picture.opaque) return false;
+    if (clip.type !== "video" || !picture.opaque || clip.removeColor) return false;
     if (picture.data.width !== size.width) return false;
     if (picture.data.height !== size.height) return false;
     if (clip.transitionIn && timeMs < clip.startMs + clip.transitionIn.durationMs) return false;
@@ -235,32 +235,31 @@ export class FrameRenderer {
 
   private image(clip: ClipOf<"image">): Promise<Picture> {
     const { width, height } = this.decodeSize(clip);
-    const { path, info } = this.file(clip);
     const key = `${clip.assetId} ${width}`;
     let picture = this.images.get(key);
     if (!picture) {
-      const args = [
-        ...(info.kind === "video" ? decoder(info.video!) : []),
-        ...["-i", path, "-map", `0:${info.video!.index}`, "-frames:v", "1"],
-      ].concat([
-        "-vf",
-        // A graphic can hold a video, whose colours need more care.
-        info.kind === "video"
-          ? drawable(info.video!, { width, height })
-          : `scale=${width}:${height},format=rgba`,
-        "-f",
-        "rawvideo",
-        "pipe:1",
-      ]);
-      picture = this.project.ffmpeg
-        .run(args, { signal: this.project.signal })
-        .then(({ stdout }) => {
-          const bytes = new Uint8ClampedArray(stdout.buffer, stdout.byteOffset, stdout.length);
-          return new Picture(new ImageData(bytes, width, height), !info.video!.transparent);
-        });
+      picture = this.readImage(this.file(clip), { width, height });
       this.images.set(key, picture);
     }
     return picture;
+  }
+
+  private async readImage({ path, info }: SourceFile, size: Size): Promise<Picture> {
+    const { ffmpeg, signal } = this.project;
+    const video = info.video!;
+    // A graphic can hold a video, whose colours need more care.
+    const isVideo = info.kind === "video";
+    const filters = isVideo
+      ? drawable(video, size)
+      : still(video, size, await ffmpeg.readsProfiles());
+    const args = [
+      ...(isVideo ? decoder(video) : []),
+      ...["-i", path, "-map", `0:${video.index}`, "-frames:v", "1"],
+      ...["-vf", filters, "-f", "rawvideo", "pipe:1"],
+    ];
+    const { stdout } = await ffmpeg.run(args, { signal });
+    const bytes = new Uint8ClampedArray(stdout.buffer, stdout.byteOffset, stdout.length);
+    return new Picture(new ImageData(bytes, size.width, size.height), !video.transparent);
   }
 
   /**

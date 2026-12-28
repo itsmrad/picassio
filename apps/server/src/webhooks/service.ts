@@ -10,7 +10,7 @@ import { type Asker, lockAsker } from "../access/asker.ts";
 import { type Database, type Db, lockOwner, type Tx } from "../db/client.ts";
 import { jobs, webhooks } from "../db/schema.ts";
 import type { Config } from "../env.ts";
-import { AppError, notFound } from "../errors.ts";
+import { AppError, notFound, PlainError } from "../errors.ts";
 import type { Events } from "../events.ts";
 import { type Job, Jobs, PermanentError } from "../jobs/queue.ts";
 import type { Runs } from "../studio/runs.ts";
@@ -271,7 +271,7 @@ export class Webhooks {
       .set({ lastSentAt: new Date(), lastError: error })
       .where(eq(webhooks.id, webhookId));
     if (error?.includes("private")) throw new PermanentError(error);
-    if (error) throw new Error(error);
+    if (error) throw new PlainError(error);
     return undefined;
   }
 

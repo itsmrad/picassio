@@ -193,11 +193,16 @@ export function sayProblem(shape: Shape, value: unknown, problem: string): strin
   if (value === undefined || String(value).trim() === "") {
     return number ? "Write a number here." : "Write something here.";
   }
+  const inFull = `${problem.charAt(0).toUpperCase()}${problem.slice(1)}.`;
+  if (shape.type === "array") return inFull;
   if (!number) return `${labelOf(problem)}.`;
   if (shape.type === "integer" && !Number.isInteger(value)) return "Use a whole number.";
   const [least, most] = [shape.minimum, shape.maximum].map((n) =>
     Math.abs(n ?? Number.MAX_SAFE_INTEGER) < Number.MAX_SAFE_INTEGER ? n : undefined,
   );
+  // Fine by itself, but not next to the other fields.
+  if ((value as number) >= (least ?? -Infinity) && (value as number) <= (most ?? Infinity))
+    return inFull;
   if (least !== undefined && most !== undefined) return `Use a number from ${least} to ${most}.`;
   return least !== undefined ? `Use ${least} or more.` : `Use ${most} or less.`;
 }
@@ -211,6 +216,12 @@ export function readable(problem: string, template = ""): string {
       .map((part) => (/^\d+$/.test(part) ? `${Number(part) + 1},` : fieldLabel(template, part)))
       .join(" "),
   ).replace(/,$/, "");
-  const text = message.replaceAll("variant", "layout");
+  const text = message
+    .replaceAll("variant", "layout")
+    .replace(
+      /(\d+) ms, this has (\d+)/,
+      (_, least, now) =>
+        `${least / 1000} seconds, this has ${Math.round(now / 100) / 10}. Make the clip longer`,
+    );
   return where ? `${where}: ${text}` : text.charAt(0).toUpperCase() + text.slice(1);
 }

@@ -1,4 +1,4 @@
-import { clipEnd, findClip, type ProjectDoc } from "@picassio/core";
+import { type Canvas, clipEnd, findClip, framesToDecimals, type ProjectDoc } from "@picassio/core";
 import type { Attachment } from "./types.ts";
 
 /** `1:05.2`. Tenths only when they say something. */
@@ -9,11 +9,16 @@ export function clock(ms: number): string {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}${rest}`;
 }
 
-/** The other way round. Also takes plain seconds, such as `12.5`. null when it is not a time. */
-export function readClock(text: string): number | null {
-  const match = /^(?:(\d+):)?(\d+(?:\.\d+)?)$/.exec(text.trim());
+/**
+ * The other way round. Also takes plain seconds, such as `12.5`, and the preview's times, with two
+ * digits for the frame. null when it is not a time.
+ */
+export function readClock(text: string, canvas: Pick<Canvas, "fps">): number | null {
+  const time = framesToDecimals(text.trim(), canvas);
+  const match = /^(?:(?:(\d+):)?(\d+):)?(\d+(?:\.\d+)?)$/.exec(time);
   if (!match) return null;
-  return Math.round((Number(match[1] ?? 0) * 60 + Number(match[2])) * 1000);
+  const [, hours = 0, minutes = 0, seconds] = match;
+  return Math.round((Number(hours) * 3600 + Number(minutes) * 60 + Number(seconds)) * 1000);
 }
 
 export function lasted(ms: number): string {
@@ -30,6 +35,14 @@ export function dollars(usd: number): string {
 }
 
 const MOST_LETTERS = 8000;
+const MOST_CLIPS = 500;
+/** What to say about more clips than the server takes with a message, or null. */
+export function tooMany(attachments: Attachment[]): string | null {
+  const clips = attachments.reduce((n, a) => n + (a.type === "clips" ? a.clipIds.length : 0), 0);
+  if (clips <= MOST_CLIPS) return null;
+  return `Select up to ${MOST_CLIPS} clips, or attach a part of the video instead.`;
+}
+
 /** What to say about a message the server would refuse for its length, or null. */
 export function tooLong(text: string): string | null {
   const over = text.trim().length - MOST_LETTERS;
@@ -81,4 +94,10 @@ export function whereIs(doc: ProjectDoc, clipIds: string[]) {
     startMs: Math.min(...clips.map((c) => c.startMs)),
     endMs: Math.max(...clips.map(clipEnd)),
   };
+}
+
+/** Where a link leads. Its words can come from somebody's file and name another site. */
+export function siteOf(href = "") {
+  const url = URL.canParse(href, location.href) ? new URL(href, location.href) : null;
+  return url?.host || href;
 }

@@ -2,15 +2,24 @@ import { Readable } from "node:stream";
 import type { Context } from "hono";
 import type { Storage } from "../storage.ts";
 
+/** Whether the browser's copy, named by its etag, is still the right one. */
+export const hasCopy = (c: Context, etag: string) =>
+  !!c.req
+    .header("if-none-match")
+    ?.split(",")
+    .some((known) => known.trim().replace(/^W\//, "") === etag);
+
 /** Streams a stored file. Players ask for ranges, so that seeking does not load everything. */
 export function sendFile(
   c: Context,
-  storage: Storage,
+  storage: Pick<Storage, "read">,
   key: string,
   size: number,
   headers: Record<string, string>,
 ): Response {
-  const range = parseRange(c.req.header("range"), size);
+  // Half a file goes on only with the rest of the same one.
+  const partOf = c.req.header("if-range");
+  const range = partOf && partOf !== headers.etag ? null : parseRange(c.req.header("range"), size);
   if (range === "invalid") return c.body(null, 416, { "content-range": `bytes */${size}` });
   const { start, end } = range ?? { start: 0, end: size - 1 };
   const all: Record<string, string> = {

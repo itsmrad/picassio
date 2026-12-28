@@ -7,6 +7,7 @@ import {
   Marker,
   Op,
   ProjectDoc,
+  RemoveColor,
   TextStyle,
   Track,
   Transform,
@@ -114,8 +115,10 @@ const Asset = z.strictObject({
   hasAudio: z.boolean(),
   tags: z.array(z.string()),
   files: z
-    .array(z.enum(["original", "proxy", "thumb", "strip", "peaks"]))
-    .describe("What can be read now, with Read a file made from the media."),
+    .array(z.enum(["original", "proxy", "parts", "thumb", "strip", "peaks"]))
+    .describe(
+      "What can be read now, with Read a file made from the media. parts has its own address: Read a preview that is still being made.",
+    ),
   hasTranscript: z.boolean(),
   generation: z
     .strictObject({ request: z.record(z.string(), z.unknown()), costUsd: z.number() })
@@ -466,6 +469,7 @@ export const PARTS = {
   Clip,
   Transform,
   ColorAdjust,
+  RemoveColor,
   Transition,
   TextStyle,
   CaptionStyle,
@@ -501,6 +505,8 @@ export interface Note {
   /** For requests or answers that are a file instead of JSON. */
   sends?: "file";
   answers?: "file" | "events";
+  /** Takes an Idempotency-Key. */
+  once?: true;
 }
 
 /** Words for each route open to API keys. A route without an entry is still listed. */
@@ -577,7 +583,7 @@ export const NOTES: Record<string, Note> = {
   "GET /projects/:id/package": {
     title: "Download a project with its files",
     about:
-      "A zip with the project as project.json, its timeline as timeline.otio and timeline.fcpxml, captions.srt, the original media, and notes.txt, which says what the timeline files leave out.",
+      "A zip with the project as project.json, its timeline as timeline.otio and timeline.fcpxml, captions.srt, a file such as captions.hi.srt for a translation that is shown beside them, the original media, and notes.txt, which says what the timeline files leave out.",
     answers: "file",
   },
   "GET /projects/:id/package/:file": {
@@ -592,9 +598,28 @@ export const NOTES: Record<string, Note> = {
       "Send the content of project.json. The media must be in your account, with any name: it is found by its content. Answers 422 missing_media with the names of files to upload first, in error.files.",
     answer: Project,
   },
+  "POST /projects/:id/captions/translate": {
+    title: "Translate captions",
+    about:
+      "This costs money. language is a code such as hi or ur. The times stay as they are. With show: replace or both, the project changes when the job succeeds, and undo takes it back in one step. With file, the project stays as it is, and the job's result has the subtitles as srt. A note in the result names times where a number needs a look.",
+    answer: Job,
+  },
+  "POST /projects/:id/captions/translate/estimate": {
+    title: "Ask what translating captions would cost",
+    about: "About what it costs in dollars, and how many seconds it takes. Nothing is charged.",
+    answer: Estimate.extend({
+      mostUsd: z
+        .number()
+        .describe("About the most: mistakes are sent back to be corrected up to twice."),
+      priceUnknown: z
+        .boolean()
+        .describe("The model is your own and has no price, so its cost is not known here."),
+    }),
+  },
   "GET /projects/:id/captions/:format": {
     title: "Download captions",
-    about: "format is srt or vtt.",
+    about:
+      "format is srt or vtt. One file has one language: the original, or with language, such as hi, the translation that is shown beside it.",
     answers: "file",
   },
   "GET /assets": {
@@ -611,6 +636,12 @@ export const NOTES: Record<string, Note> = {
     title: "Read media details",
     about: "After an upload, wait until status is ready.",
     answer: AssetDetails,
+  },
+  "GET /assets/:id/jobs": {
+    title: "List the jobs of one file",
+    about:
+      "The newest 100, from every project the key can reach. For example, type=highlights.find.",
+    answer: z.array(Job),
   },
   "GET /assets/:id/upload": {
     title: "See how much has arrived",
@@ -641,6 +672,12 @@ export const NOTES: Record<string, Note> = {
   "GET /assets/:id/files/:file": {
     title: "Read a file made from the media",
     about: "file is original, proxy, thumb, strip, or peaks.",
+    answers: "file",
+  },
+  "GET /assets/:id/parts/:name": {
+    title: "Read a preview that is still being made",
+    about:
+      "While files lists parts. name is parts.m3u8, a playlist that grows, or a file named in it. They go away an hour or two after the proxy file is made.",
     answers: "file",
   },
   "GET /smart": {
@@ -695,16 +732,19 @@ export const NOTES: Record<string, Note> = {
   },
   "POST /generate": {
     title: "Generate media",
+    once: true,
     about: "This costs money. Wait until the status of the media is ready.",
     answer: Asset,
   },
   "POST /generate/:assetId/retry": {
     title: "Try again after a failure",
+    once: true,
     about: "This costs money.",
     answer: Asset,
   },
   "POST /generate/:assetId/vary": {
     title: "Make another version",
+    once: true,
     about: "Uses the same settings, except for those you send. This costs money.",
     answer: Asset,
   },
@@ -723,7 +763,7 @@ export const NOTES: Record<string, Note> = {
   "POST /generate/:assetId/transcript": {
     title: "Write down what is said",
     about:
-      "This can cost money. Without a key for it, English is written down for free: send language en, or it is refused with choose_language. The words are in the media details when the job is done.",
+      "This can cost money. Without a key for it, English is written down for free: send language en, or it is refused with choose_language. A transcript that is there already is not paid for again, unless again is true. The words are in the media details when the job is done.",
     answer: Job,
   },
   "GET /usage": {
@@ -766,6 +806,7 @@ export const NOTES: Record<string, Note> = {
   },
   "POST /runs": {
     title: "Make a video from a brief",
+    once: true,
     about:
       "Writes a script, then voices, pictures, captions, and music, and puts them in the project. It stops for you to read the script unless justMakeIt is true. This costs money, up to budgetUsd.",
     answer: Run,

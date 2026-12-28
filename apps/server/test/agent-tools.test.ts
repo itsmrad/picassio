@@ -1,4 +1,12 @@
-import { AssetRef, Clip, captionLook, Op, type OpInput, projectDurationMs } from "@picassio/core";
+import {
+  AssetRef,
+  Clip,
+  captionLook,
+  Op,
+  type OpInput,
+  projectDurationMs,
+  Track,
+} from "@picassio/core";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { EditSession } from "../src/agent/session.ts";
 import { agentTools } from "../src/agent/tools/index.ts";
@@ -386,6 +394,19 @@ test("transitions, colour, fades, and markers", async () => {
   expect(projectView(session)).toContain('Markers: 8 "Wash"');
 });
 
+test("a green screen is removed from pictures only, changed in parts, and put back", async () => {
+  const { session, use, track } = await talkingProject();
+  const removed = () => track("main").map((c) => "removeColor" in c && c.removeColor);
+  await use("change_clips", { clips: ["track:main"], remove_color: { color: "#12a53d" } });
+  const usual = { color: "#12a53d", amount: 0.4, softness: 0.5, spill: 1 };
+  expect(removed()).toEqual([usual, usual]);
+  await use("change_clips", { clips: ["track:main"], remove_color: { amount: 0.6 } });
+  expect(removed()[0]).toEqual({ ...usual, amount: 0.6 });
+  expect(projectView(session)).toContain("#12a53d is see-through (amount 0.6");
+  await use("change_clips", { clips: ["track:main"], remove_color: null });
+  expect(removed()).toEqual([null, null]);
+});
+
 test("a fade out darkens the picture and its sound, and only at the very end", async () => {
   const { use, track } = await talkingProject();
   await use("change_clips", { clips: ["track:main"], slow_zoom: "in", fade_out: 2 });
@@ -532,6 +553,19 @@ test("captions made again keep the look that was chosen", async () => {
   await use("captions", { action: "remove" });
   await use("captions", { action: "create" });
   expect(style()).toEqual(chosen);
+});
+
+test("captions made again replace a translation of the old ones", async () => {
+  const { use, session } = await talkingProject();
+  await use("captions", { action: "create" });
+  const { clips } = session.doc.tracks.find((t) => t.role === "captions")!;
+  const hindi = { id: "trk_hindi", kind: "visual", role: "captions", name: "Hindi captions" };
+  const track = Track.parse({ ...hindi, clips: clips.map((c) => ({ ...c, id: `${c.id}_hi` })) });
+  await session.edit("Translate", [Op.parse({ type: "track.add", track })]);
+  await use("captions", { action: "create", words_at_once: 2 });
+  expect(session.doc.tracks.filter((t) => t.role === "captions").map((t) => t.name)).toEqual([
+    "Captions",
+  ]);
 });
 
 test("a shape tried before there are captions leaves nothing behind", async () => {

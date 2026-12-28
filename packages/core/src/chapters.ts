@@ -15,11 +15,19 @@ const SHORTEST_CHAPTER_MS = 10_000;
  * comes too soon after another, or too close to the end, is left out. Empty when too few are left.
  */
 export function chaptersFrom(marks: Chapter[], lengthMs: number): Chapter[] {
+  const { chapters } = fit(marks, lengthMs);
+  return chapters.length >= FEWEST_CHAPTERS ? chapters : [];
+}
+
+function fit(marks: Chapter[], lengthMs: number) {
   const chapters: Chapter[] = [];
+  let leftOut = marks.length;
   const add = (atMs: number, title: string) => {
     const before = chapters.at(-1);
-    const fits = !before || atMs - before.atMs >= SHORTEST_CHAPTER_MS;
-    if (fits && lengthMs - atMs >= SHORTEST_CHAPTER_MS) chapters.push({ atMs, title });
+    const early = before && atMs - before.atMs < SHORTEST_CHAPTER_MS;
+    if (early || lengthMs - atMs < SHORTEST_CHAPTER_MS) return;
+    chapters.push({ atMs, title });
+    leftOut--;
   };
   for (const mark of marks.toSorted((a, b) => a.atMs - b.atMs)) {
     const atMs = Math.floor(mark.atMs / 1000) * 1000;
@@ -28,15 +36,19 @@ export function chaptersFrom(marks: Chapter[], lengthMs: number): Chapter[] {
     if (chapters.length) add(atMs, title);
     else if (atMs < SHORTEST_CHAPTER_MS) add(0, title);
     else {
-      add(0, "Start");
+      chapters.push({ atMs: 0, title: "Start" });
       add(atMs, title);
     }
   }
-  return chapters.length >= FEWEST_CHAPTERS ? chapters : [];
+  return { chapters, leftOut };
 }
 
+const marksOf = (doc: ProjectDoc): Chapter[] =>
+  doc.markers.map(({ atMs, name }) => ({ atMs, title: name }));
+
 export const markerChapters = (doc: ProjectDoc, lengthMs: number): Chapter[] =>
-  chaptersFrom(
-    doc.markers.map(({ atMs, name }) => ({ atMs, title: name })),
-    lengthMs,
-  );
+  chaptersFrom(marksOf(doc), lengthMs);
+
+/** How many markers have no name, or leave a chapter too short. */
+export const markersLeftOut = (doc: ProjectDoc, lengthMs: number): number =>
+  fit(marksOf(doc), lengthMs).leftOut;
