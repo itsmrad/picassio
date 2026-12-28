@@ -9,7 +9,7 @@ import { exportVideo, generateMedia, look, progress, transcribe } from "./making
 import { makeClips } from "./many-clips.ts";
 import { readProject, readTranscript } from "./reading.ts";
 import { cleanVoice, reframe } from "./smart.ts";
-import { librarySound } from "./sounds.ts";
+import { cutsToMusic, librarySound } from "./sounds.ts";
 import type { AgentTool } from "./tool.ts";
 
 /** What helpers can do on this server. The order is fixed, because prompt caches depend on it. */
@@ -42,6 +42,7 @@ export function agentTools(_services: Services): AgentTool[] {
     progress,
     exportVideo,
     undo,
+    cutsToMusic,
   ];
 }
 
