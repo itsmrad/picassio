@@ -85,10 +85,16 @@ export function findTakes(
       last = word;
     }
   }
+  const hearing = new Map(
+    [...Map.groupBy(words, (word) => word.clipId)].map(([clipId, own]) => [
+      clipId,
+      listenTo(clips.get(clipId)!, own, loudness),
+    ]),
+  );
   const takes = groups.map((group, i): Take => {
     const [first, last] = [group[0]!, group.at(-1)!];
     const [before, after] = [words[place.get(first)! - 1], words[place.get(last)! + 1]];
-    const heard = listenTo(clips.get(first.clipId)!, loudness);
+    const heard = hearing.get(first.clipId)!;
     const tail =
       i === groups.length - 1
         ? LAST_TAIL_MS
@@ -111,13 +117,15 @@ interface Heard {
   at?: (ms: number) => number;
 }
 
-function listenTo(clip: SourcedClip, loudness: Loudness): Heard {
+function listenTo(clip: SourcedClip, words: SpokenWord[], loudness: Loudness): Heard {
   const peaks = loudness.get(clip.assetId);
   if (!peaks?.length) return { clip };
   const bucket = (ms: number) =>
     Math.floor((clip.inMs + (ms - clip.startMs) * clip.speed) / BUCKET_MS);
-  const said = peaks.slice(Math.max(0, bucket(clip.startMs)), bucket(clipEnd(clip)) + 1).sort();
-  const loud = said[Math.floor(said.length * 0.9)] || 1;
+  const said = words
+    .flatMap((word) => [...peaks.slice(bucket(word.startMs), bucket(word.endMs))])
+    .sort((a, b) => a - b);
+  const loud = said[Math.floor(said.length * 0.8)] || 1;
   return { clip, at: (ms) => (peaks[bucket(ms)] ?? 0) / loud };
 }
 

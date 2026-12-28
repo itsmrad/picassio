@@ -1,16 +1,16 @@
 import {
   type AnimatableProp,
+  CHOSEN_SOUNDS,
+  type Clip,
   captionCues,
   captionLook,
-  type Clip,
-  CHOSEN_SOUNDS,
   clipEnd,
   findWords,
   newId,
   type OpInput,
+  type ProjectDoc,
   phrases,
   plain,
-  type ProjectDoc,
   type Range,
   SAFE,
   type SpokenWord,
@@ -67,13 +67,17 @@ export const talkingVideo = defineTool({
       .array(z.string().min(1).max(200))
       .max(6)
       .default([])
-      .describe("The first words of the one to three sentences that matter most: the camera is closest there"),
+      .describe(
+        "The first words of the one to three sentences that matter most: the camera is closest there",
+      ),
     title: z
       .string()
       .min(1)
       .max(60)
       .optional()
-      .describe("3 to 7 words over the first seconds that make a stranger stay. Only what the talk really says"),
+      .describe(
+        "3 to 7 words over the first seconds that make a stranger stay. Only what the talk really says",
+      ),
     corrections: z
       .array(z.object({ heard: z.string().min(1).max(100), write: z.string().min(1).max(100) }))
       .max(30)
@@ -97,7 +101,11 @@ export const talkingVideo = defineTool({
         name,
         wish,
         signal,
-      );
+      ).catch((error: unknown) => {
+        // A recording that cannot be cleaned, or without a face, can still be cut.
+        if (!(error instanceof AppError && error.code === "not_possible")) throw error;
+        return { text: error.message };
+      });
       if (step.unfinished) return step;
     }
 
@@ -105,7 +113,11 @@ export const talkingVideo = defineTool({
     const ranges = input.parts.map(({ from, to }): Range => [session.at(from), session.at(to)]);
     const takes = findTakes(session.doc, words, ranges, await listen(session, signal));
     if (!takes.length) {
-      throw new AppError(422, "not_said", "Nobody speaks in these parts. Use the times of the transcript.");
+      throw new AppError(
+        422,
+        "not_said",
+        "Nobody speaks in these parts. Use the times of the transcript.",
+      );
     }
     const draft = new Draft(session.doc);
     draft.removeTime(between(takes, session.durationMs));
@@ -122,15 +134,22 @@ export const talkingVideo = defineTool({
     moveCamera(draft, said, points);
     soften(draft);
 
-    const key = new Set(input.key_words.flatMap((quote) => (find(quote) ? marked(said, quote) : [])));
+    const key = new Set(
+      input.key_words.flatMap((quote) => (find(quote) ? marked(said, quote) : [])),
+    );
     writeCaptions(draft, said, key, input.corrections);
     if (input.title) writeTitle(draft, input.title);
     const change = await session.edit("Edit the talk", draft.ops);
     const heard =
       input.music === "none"
         ? ""
-        : (await librarySound.run(session, librarySound.input.parse({ sound: input.music }), signal))
-            .text;
+        : (
+            await librarySound.run(
+              session,
+              librarySound.input.parse({ sound: input.music }),
+              signal,
+            )
+          ).text;
     return { text: report(session, change, heard, missing), said: "Edited the talk" };
   },
 });
@@ -161,8 +180,10 @@ function moveCamera(draft: Draft, said: SpokenWord[], points: SpokenWord[]) {
   const closeUntil = new Map<number, number>();
   for (const word of points) {
     const line = lines.find((l) => l.words.includes(word))!;
-    const from = Math.max(0, word.startMs - 40);
-    split(from);
+    const start = mainOf(draft.doc).findLast((clip) => clip.startMs <= word.startMs)!.startMs;
+    // At the beginning of a shot there is a cut already.
+    const from = word.startMs - start < SHORTEST_SHOT_MS / 4 ? start : word.startMs - 40;
+    if (from !== start) split(from);
     closeUntil.set(from, line.endMs);
   }
   for (const clip of mainOf(draft.doc)) {
@@ -307,7 +328,10 @@ function report(session: EditSession, change: string, sound: string, missing: st
     (l) => `[${span(l.startMs, l.endMs)}] ${oneLine(l.text)}`,
   );
   const lost = missing.length
-    ? ` Not said in what stayed, so not marked: ${missing.slice(0, 8).map((m) => quoted(m, 80)).join(", ")}.`
+    ? ` Not said in what stayed, so not marked: ${missing
+        .slice(0, 8)
+        .map((m) => quoted(m, 80))
+        .join(", ")}.`
     : "";
   return `The talk is ${sec(session.durationMs)}s long now, with a clean voice, the face in the frame, captions, and closer shots at the cuts. ${change}${sound ? ` ${sound}` : ""}${lost}
 What is said now:
