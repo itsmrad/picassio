@@ -1,4 +1,4 @@
-import type { ClipOf } from "@picassio/core";
+import { type ClipOf, stripTileAt } from "@picassio/core";
 import { useLayoutEffect, useRef } from "react";
 import { useTheme } from "../lib/theme.ts";
 import { usePeaks, useStill, useStrip } from "./media.ts";
@@ -61,7 +61,7 @@ function Picture(props: {
 }
 
 /** Draws tiles of one frame each, left to right, asking `source` what each tile shows. */
-function tiles(
+function row(
   span: Span,
   height: number,
   ratio: number,
@@ -90,13 +90,14 @@ export function Filmstrip(props: {
   const strip = useStrip(clip.assetId);
   if (!strip) return null;
   const tileWidth = 2 * Math.round((strip.height * Math.min(8, Math.max(1 / 8, ratio))) / 2);
-  const count = Math.max(1, Math.round(strip.width / tileWidth));
-  const draw = tiles(span, height, ratio, (centre) => {
+  const tiles = Math.max(1, Math.round(strip.width / tileWidth));
+  const layout = { tiles, tileMs: sourceMs / tiles };
+  const played = { fromMs: clip.inMs, toMs: clip.inMs + clip.durationMs * clip.speed };
+  const draw = row(span, height, ratio, (centre) => {
     const at = clip.inMs + (centre / pxPerMs) * clip.speed;
-    const tile = Math.min(count - 1, Math.max(0, Math.floor((at / sourceMs) * count)));
-    return [strip, tile * tileWidth, 0, tileWidth, strip.height];
+    return [strip, stripTileAt(at, played, layout) * tileWidth, 0, tileWidth, strip.height];
   });
-  const of = [strip, ratio, clip.inMs, clip.speed];
+  const of = [strip, ratio, clip.inMs, clip.speed, clip.durationMs];
   return (
     <Picture span={span} height={height} bottom={bottom} pxPerMs={pxPerMs} of={of} draw={draw} />
   );
@@ -106,7 +107,7 @@ export function Still(props: { assetId: string; span: Span; height: number; pxPe
   const { assetId, span, height, pxPerMs } = props;
   const still = useStill(assetId);
   if (!still) return null;
-  const draw = tiles(span, height, still.width / still.height, () => [
+  const draw = row(span, height, still.width / still.height, () => [
     still,
     0,
     0,
