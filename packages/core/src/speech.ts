@@ -25,8 +25,27 @@ export type Range = [startMs: number, endMs: number];
 export interface SpokenWord extends TranscriptWord {
   clipId: string;
   clipEndMs: number;
+  /** Two people who are recorded apart are on two tracks. Words of a caption have none. */
+  trackId?: string;
   /** A key word of a caption. */
   emphasis?: boolean;
+}
+
+/** The words of each person apart. */
+export const byTrack = (words: SpokenWord[]): SpokenWord[][] => [
+  ...Map.groupBy(words, (word) => word.trackId).values(),
+];
+
+const LONGEST_WORD_MS = 60_000;
+/** The place of the first word that starts at `ms` or later. A transcript is in order. */
+function firstFrom(words: TranscriptWord[], ms: number): number {
+  let [low, high] = [0, words.length];
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (words[middle]!.startMs < ms) low = middle + 1;
+    else high = middle;
+  }
+  return low;
 }
 
 /** What is heard, in order. Clips that are muted, and music, say nothing. */
@@ -37,7 +56,12 @@ export function spokenWords(doc: ProjectDoc, transcripts: Transcripts): SpokenWo
     for (const clip of track.clips) {
       if (!isSourced(clip) || clip.muted) continue;
       const onTimeline = (ms: number) => clip.startMs + (ms - clip.inMs) / clip.speed;
-      for (const word of transcripts.get(clip.assetId) ?? []) {
+      const said = transcripts.get(clip.assetId) ?? [];
+      const until = clip.inMs + clip.durationMs * clip.speed;
+      // A long talk can be in thousands of clips, so each looks only at its own part.
+      for (let i = firstFrom(said, clip.inMs - LONGEST_WORD_MS); i < said.length; i++) {
+        const word = said[i]!;
+        if (word.startMs > until) break;
         const startMs = Math.round(onTimeline(word.startMs));
         const endMs = Math.round(onTimeline(word.endMs));
         const middle = (startMs + endMs) / 2;
@@ -49,6 +73,7 @@ export function spokenWords(doc: ProjectDoc, transcripts: Transcripts): SpokenWo
           endMs: Math.min(clipEnd(clip), endMs),
           clipId: clip.id,
           clipEndMs: clipEnd(clip),
+          trackId: track.id,
         });
       }
     }
@@ -104,10 +129,36 @@ export const plain = (text: string) =>
     .replace(/^'+|'+$/g, "")
     .trim();
 
-/** Every place where these words are said one after another. */
+/** Scripts that put no spaces between words. */
+const UNSPACED =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+
+/** Every place where one person says these words one after another. */
 export function findWords(words: SpokenWord[], quote: string): SpokenWord[][] {
   const wanted = quote.split(/\s+/).map(plain).filter(Boolean);
   if (!wanted.length) return [];
+  const people = byTrack(words);
+  let found = people.flatMap((said) => findWhole(said, wanted));
+  if (!found.length && UNSPACED.test(quote)) {
+    found = people.flatMap((said) => findLetters(said, wanted.join("")));
+  }
+  return found.sort((a, b) => a[0]!.startMs - b[0]!.startMs);
+}
+
+/** The words that these letters lie in, wherever the transcript splits them. */
+function findLetters(words: SpokenWord[], letters: string): SpokenWord[][] {
+  const wordAt = words.flatMap((w, i) => Array<number>(plain(w.text).length).fill(i));
+  const text = words.map((w) => plain(w.text)).join("");
+  const found: SpokenWord[][] = [];
+  for (let at = text.indexOf(letters); at >= 0; ) {
+    const last = wordAt[at + letters.length - 1]!;
+    found.push(words.slice(wordAt[at], last + 1));
+    at = text.indexOf(letters, wordAt.lastIndexOf(last) + 1);
+  }
+  return found;
+}
+
+function findWhole(words: SpokenWord[], wanted: string[]): SpokenWord[][] {
   const said = words.map((w) => plain(w.text));
   const found: SpokenWord[][] = [];
   for (let i = 0; i + wanted.length <= said.length; i++) {

@@ -4,9 +4,11 @@ import {
   type CleanUp,
   emptyProject,
   findCleanUp,
+  findWords,
   Op,
   phrases,
   rangeOfWords,
+  type SpokenWord,
   spokenWords,
   wordsOf,
 } from "../src/index.ts";
@@ -158,4 +160,51 @@ it("leaves words that are fillers only in English", () => {
     "filler",
     "filler",
   ]);
+});
+
+/** Words of 200 ms, one after another. */
+const saidOn = (trackId: string, text: string, startMs = 0): SpokenWord[] =>
+  text.split(" ").map((word, i) => ({
+    ...{ text: word, startMs: startMs + i * 200, endMs: startMs + i * 200 + 200 },
+    ...{ clipId: trackId, clipEndMs: 60_000, trackId },
+  }));
+const textOf = (words: SpokenWord[]) => words.map((w) => w.text).join(" ");
+
+it("finds what one person says while another talks", () => {
+  const words = [...saidOn("ana", "I think we should"), ...saidOn("ben", "no way", 250)];
+  words.sort((a, b) => a.startMs - b.startMs);
+  expect(findWords(words, "I think we should").map(textOf)).toEqual(["I think we should"]);
+  const [noWay] = findWords(words, "no way");
+  const [from, to] = rangeOfWords(words, noWay!);
+  expect(from).toBeLessThan(to);
+});
+
+it("finds words of a script without spaces, however they are split", () => {
+  const words = saidOn("ana", "我 喜 欢 剪辑 喜 欢 你");
+  expect(findWords(words, "喜欢").map(textOf)).toEqual(["喜 欢", "喜 欢"]);
+  expect(findWords(words, "欢剪").map(textOf)).toEqual(["欢 剪辑"]);
+  expect(findWords(words, "讨厌")).toEqual([]);
+  expect(findWords(saidOn("ana", "a part"), "apart")).toEqual([]);
+});
+
+it("gives each of many clips of a long talk its own words", () => {
+  const words = Array.from({ length: 27_000 }, (_, i) => {
+    return { text: `w${i}`, startMs: i * 400, endMs: i * 400 + 300 };
+  });
+  const size = { durationMs: 10_800_000, width: null, height: null, hasAudio: true };
+  const clips = Array.from({ length: 2500 }, (_, i) => {
+    const place = { startMs: i * 2000, inMs: i * 4000, durationMs: 1000, speed: 2 };
+    return { id: `c${i}`, type: "audio", assetId: "talk", ...place };
+  });
+  const track = { id: "voice", kind: "audio", role: "voice", name: "Voice" };
+  const doc = applyOps(emptyProject(), [
+    Op.parse({ type: "asset.add", asset: { id: "talk", kind: "audio", name: "Talk", ...size } }),
+    Op.parse({ type: "track.add", track }),
+    ...clips.map((clip) => Op.parse({ type: "clip.add", trackId: "voice", clip })),
+  ]);
+  const found = spokenWords(doc, new Map([["talk", words]]));
+  // Each clip plays two seconds of the talk, which hold five words, and starts at the tenth after it.
+  expect(found).toHaveLength(2500 * 5);
+  expect(textOf(found.slice(5, 10))).toBe("w10 w11 w12 w13 w14");
+  expect(found[5]).toMatchObject({ startMs: 2000, endMs: 2150, clipId: "c1", trackId: "voice" });
 });
