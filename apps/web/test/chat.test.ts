@@ -1,5 +1,6 @@
 import { emptyProject } from "@picassio/core";
 import { afterEach, expect, test, vi } from "vitest";
+import { drafts } from "../src/chat/drafts.ts";
 import { addTyping, mergeLoaded, putMessage } from "../src/chat/live.ts";
 import { type ChatRemote, type Message, toTurns } from "../src/chat/server.ts";
 import { createChat, type Request } from "../src/chat/store.ts";
@@ -365,6 +366,23 @@ test("a waiting message whose reply was lost is not sent again", async () => {
   await settled();
   expect(server.asked()).toEqual(["one", "two"]);
   expect(chat.getState().queue).toEqual([]);
+});
+
+test("the first words of somebody new are there at once, and gone once they are sent", async () => {
+  memoryStorage();
+  drafts.writeFirst("prj_1", "A fox");
+  const server = fakeServer();
+  const chat = createChat(server.remote, "prj_1");
+  expect(chat.getState().draft.text).toBe("A fox");
+  chat.getState().write({ text: "A fox digs" });
+  await settled();
+  expect(chat.getState().draft.text).toBe("A fox digs");
+  expect(drafts.isFirst("prj_1")).toBe(true);
+  expect(server.asked()).toEqual([]);
+  await chat.getState().sendDraft(ask("A fox digs"));
+  expect(server.asked()).toEqual(["A fox digs"]);
+  expect(chat.getState().draft.text).toBe("");
+  expect(drafts.isFirst("prj_1")).toBe(false);
 });
 
 test("a refused first message stays in the box of the chat it started", async () => {
