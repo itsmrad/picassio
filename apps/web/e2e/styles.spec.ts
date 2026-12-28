@@ -217,6 +217,36 @@ test("a part the style says nothing about starts off, and a failed edit can be t
   await expect(edit).toBeEnabled();
 });
 
+test("when it cannot see how an edit is going, it looks again and does not start another", async ({
+  page,
+  baseURL,
+}) => {
+  await page.request.post("/test/project", { headers: { origin: baseURL! } });
+  await page.getByRole("button", { name: /Fast talking head/ }).click();
+  await page.getByRole("button", { name: "Use on a project" }).click();
+  const dialog = page.getByRole("dialog");
+  let lost = true;
+  await page.route("**/api/jobs/*", async (route) => {
+    if (lost) return route.fulfill({ status: 502, json: {} });
+    const response = await route.fetch();
+    const running = { status: "running", message: null, result: null };
+    await route.fulfill({ response, json: { ...(await response.json()), ...running } });
+  });
+  // Without the news, only the stubbed answers count.
+  await page.route("**/api/events*", (route) => route.abort());
+  let started = 0;
+  page.on("request", (request) => {
+    if (request.method() === "POST" && request.url().endsWith("/apply")) started++;
+  });
+  await dialog.getByRole("button", { name: "Edit the project" }).click();
+  const status = dialog.getByRole("status");
+  await expect(status).toContainText("Can't see how it is going");
+  await expect(dialog.getByRole("button", { name: "Try again" })).toHaveCount(0);
+  lost = false;
+  await expect(status).toHaveText("Watching your footage", { timeout: 10_000 });
+  expect(started).toBe(1);
+});
+
 test("a failed video is tried again in its place, also when the style is full", async ({
   page,
 }) => {
