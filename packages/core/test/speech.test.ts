@@ -1,9 +1,18 @@
 import { expect, it } from "vitest";
-import { applyOps, emptyProject, findCleanUp, Op, spokenWords } from "../src/index.ts";
+import {
+  applyOps,
+  type CleanUp,
+  emptyProject,
+  findCleanUp,
+  Op,
+  phrases,
+  spokenWords,
+} from "../src/index.ts";
 
 /** Two people, each recorded on a track of their own. Words are [text, startMs, endMs]. */
 type Said = [text: string, startMs: number, endMs: number][];
-function cuts(ana: Said, ben: Said) {
+const usual: CleanUp = { pausesOverMs: 500, leaveMs: 200, fillers: true };
+function cuts(ana: Said, ben: Said, options = usual) {
   const people = { ana, ben };
   const ops = Object.keys(people).flatMap((id) => [
     {
@@ -27,7 +36,6 @@ function cuts(ana: Said, ben: Said) {
   const heard = Object.entries(people).map(([id, said]) => {
     return [id, said.map(([text, startMs, endMs]) => ({ text, startMs, endMs }))] as const;
   });
-  const options = { pausesOverMs: 500, leaveMs: 200, fillers: true };
   return findCleanUp(doc, spokenWords(doc, new Map(heard)), options)
     .filter((cut) => cut.endMs < 4000)
     .map((cut) => [cut.reason, cut.startMs, cut.endMs]);
@@ -57,4 +65,30 @@ it("still cuts a filler that nobody talks over", () => {
     ["goes.", 1400, 4900],
   ];
   expect(cuts(ana, [["yes", 100, 400]])).toEqual([["filler", 975, 1325]]);
+});
+
+it("cuts a repeated take, but not what the other person says in between", () => {
+  const ana: Said = [
+    ["I", 0, 100],
+    ["like", 100, 300],
+    ["the", 300, 400],
+    ["red", 400, 600],
+    ["one.", 600, 900],
+    ["I", 2000, 2100],
+    ["like", 2100, 2300],
+    ["the", 2300, 2400],
+    ["red", 2400, 2600],
+    ["car.", 2600, 4900],
+  ];
+  const found = cuts(ana, [["Why?", 1200, 1600]], { repeats: true });
+  expect(found.map(([reason]) => reason)).toEqual(["repeat"]);
+  expect(found[0]![2]).toBeLessThanOrEqual(1200);
+});
+
+it("ends a sentence at a full-width mark", () => {
+  const words = ["你好。", "真的？", "好！", "再见"].map((text, i) => ({
+    ...{ text, startMs: i * 400, endMs: i * 400 + 390 },
+    ...{ clipId: "a", clipEndMs: 2000 },
+  }));
+  expect(phrases(words).map((p) => p.text)).toEqual(["你好。", "真的？", "好！", "再见"]);
 });

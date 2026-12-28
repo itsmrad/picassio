@@ -73,7 +73,7 @@ export function phrases(words: SpokenWord[], pauseMs = 500): Phrase[] {
   for (const word of words) {
     const line = lines.at(-1);
     const before = line?.at(-1);
-    if (!before || /[.?!।]$/.test(before.text) || word.startMs - before.endMs > pauseMs) {
+    if (!before || /[.?!।。！？]$/.test(before.text) || word.startMs - before.endMs > pauseMs) {
       lines.push([word]);
     } else line!.push(word);
   }
@@ -152,7 +152,14 @@ export interface CleanUp {
 export function findCleanUp(doc: ProjectDoc, words: SpokenWord[], options: CleanUp): Cut[] {
   const leave = options.leaveMs ?? 300;
   const reasons = new Map<SpokenWord, "filler" | "repeat">();
-  if (options.repeats) for (const w of repeatedWords(words)) reasons.set(w, "repeat");
+  if (options.repeats) {
+    // What someone else says in between is not part of the repeat.
+    for (const track of doc.tracks) {
+      const clipIds = new Set(track.clips.map((clip) => clip.id));
+      const own = words.filter((w) => clipIds.has(w.clipId));
+      for (const w of repeatedWords(own)) reasons.set(w, "repeat");
+    }
+  }
   if (options.fillers)
     for (const w of words) if (FILLERS.has(plain(w.text))) reasons.set(w, "filler");
   // A cut goes through every track, so it would take a piece of what someone else says meanwhile.
