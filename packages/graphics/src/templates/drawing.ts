@@ -256,9 +256,8 @@ function keepMoving(
 const HOW = { smooth: EASE.inOut, snap: EASE.back, fall: EASE.in };
 
 /** Where a thing is after the acts that have begun. */
-function actedOut(s: Stage, { x, y, size, turn, acts }: Thing) {
+function actedOut(part: number, { x, y, size, turn, acts }: Thing) {
   const now = { x, y, size, turn };
-  const part = s.realMs / s.durationMs;
   for (const act of [...acts].sort((a, b) => a.at - b.at)) {
     const p = HOW[act.how ?? "smooth"](clamp01((part - act.at) / act.for));
     for (const key of ["x", "y", "size", "turn"] as const) {
@@ -299,7 +298,7 @@ function drawThing(s: Stage, thing: Thing, index: number, frame: readonly [numbe
   if (s.realMs < startMs) return;
   const p = thing.enter ? clamp01((s.realMs - startMs) / ENTER_MS) : 1;
   const come = thing.enter === "pop" || thing.enter === "drop" ? EASE.back(p) : EASE.out(p);
-  const { x, y, size, turn } = actedOut(s, thing);
+  const { x, y, size, turn } = actedOut(s.realMs / s.durationMs, thing);
   const away = 1 - come;
   ctx.save();
   if (thing.enter === "left") ctx.translate(-frame[0] * away, 0);
@@ -313,24 +312,75 @@ function drawThing(s: Stage, thing: Thing, index: number, frame: readonly [numbe
   ctx.scale(thing.flip ? -grown : grown, grown);
   keepMoving(s, thing, thing.pivot ?? [0, 0], index + 1);
   thing.pieces.forEach((piece, i) => {
-    const named = (list?: string[]) => !!piece.name && !!list?.includes(piece.name);
-    if (named(thing.hide) || (piece.spare && !named(thing.show))) return;
-    drawPiece(s, piece, index * 7 + i, thing.shadow ?? false);
+    if (isDrawn(thing, piece)) drawPiece(s, piece, index * 7 + i, thing.shadow ?? false);
   });
   ctx.restore();
 }
 
-function lookThrough(s: Stage, { from, to }: Content, [w, h]: readonly [number, number]) {
-  if (!from && !to) return;
+/** What the camera has in its middle, and how near it is. */
+function viewAt(part: number, { from, to }: Content, [w, h]: readonly [number, number]) {
+  if (!from && !to) return { x: w / 2, y: h / 2, zoom: 1 };
   const [a, b] = [from ?? to!, to ?? from!];
-  const p = EASE.inOut(s.realMs / s.durationMs);
+  const p = EASE.inOut(part);
   const zoom = lerp(a.zoom, b.zoom, p);
   // Never past the edge of the frame.
   const inside = (at: number, length: number) =>
     Math.max(length / zoom / 2, Math.min(length - length / zoom / 2, at));
-  s.ctx.translate(w / 2, h / 2);
-  s.ctx.scale(zoom, zoom);
-  s.ctx.translate(-inside(lerp(a.x, b.x, p), w), -inside(lerp(a.y, b.y, p), h));
+  return { x: inside(lerp(a.x, b.x, p), w), y: inside(lerp(a.y, b.y, p), h), zoom };
+}
+
+const isDrawn = ({ hide, show }: Thing, { name, spare }: Piece) =>
+  spare ? !!name && !!show?.includes(name) : !name || !hide?.includes(name);
+
+const FACE = /\b(head|face|ears?|eyes?|mouth|nose|beak|muzzle|snout)\b/i;
+
+export interface Seen {
+  name?: string;
+  /** In pixels of the drawing's own frame, as the camera shows it. */
+  box: Box;
+  /** Around its head, eyes, and mouth, when its pieces have such names. */
+  face?: Box;
+}
+
+/** Where everything in a drawing is at a part of its time, the furthest first. Small movements are left out. */
+export function whereThings(value: unknown, part: number): Seen[] {
+  const content = Content.parse(value);
+  const frame = FRAMES[content.frame];
+  const view = viewAt(part, content, frame);
+  return content.things.flatMap((thing) => {
+    if (part < (thing.at ?? 0)) return [];
+    const { x, y, size, turn } = actedOut(part, thing);
+    const angle = (turn * Math.PI) / 180;
+    const around = (pieces: Piece[]): Box | undefined => {
+      const boxes = pieces.flatMap((piece) => piece.shapes.map(boundsOf));
+      if (!boxes.length) return undefined;
+      const corners = boxes.flatMap((b) =>
+        [
+          [b.x, b.y],
+          [b.x + b.w, b.y],
+          [b.x, b.y + b.h],
+          [b.x + b.w, b.y + b.h],
+        ].map(([cx, cy]) => {
+          const [px, py] = [cx! * size * (thing.flip ? -1 : 1), cy! * size];
+          const [wx, wy] = [
+            x + px * Math.cos(angle) - py * Math.sin(angle),
+            y + px * Math.sin(angle) + py * Math.cos(angle),
+          ];
+          return [
+            (wx - view.x) * view.zoom + frame[0] / 2,
+            (wy - view.y) * view.zoom + frame[1] / 2,
+          ] as const;
+        }),
+      );
+      const [xs, ys] = [corners.map((c) => c[0]), corners.map((c) => c[1])];
+      const [left, top] = [Math.min(...xs), Math.min(...ys)];
+      return { x: left, y: top, w: Math.max(...xs) - left, h: Math.max(...ys) - top };
+    };
+    const drawn = thing.pieces.filter((piece) => isDrawn(thing, piece));
+    const box = around(drawn);
+    const face = around(drawn.filter(({ name }) => name && FACE.test(name)));
+    return box ? [{ name: thing.name, box, face }] : [];
+  });
 }
 
 const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(high, value));
@@ -342,13 +392,12 @@ function drawLetters(s: Stage, letters: Lettering, scale: number, left: number, 
   const [x, y, w, h] = letters.box as [number, number, number, number];
   // Kept clear of the edges, the captions, and what phone apps draw over a video.
   const { safe } = s;
-  const least = { w: safe.w * 0.15, h: safe.h * 0.04 };
-  const x0 = clamp(left + x * scale, safe.x, safe.x + safe.w - least.w);
-  const y0 = clamp(top + y * scale, safe.y, safe.y + safe.h - least.h);
   const free = {
-    w: clamp(left + (x + w) * scale - x0, least.w, safe.x + safe.w - x0),
-    h: clamp(top + (y + h) * scale - y0, least.h, safe.y + safe.h - y0),
+    w: clamp(w * scale, safe.w * 0.15, safe.w),
+    h: clamp(h * scale, safe.h * 0.04, safe.h),
   };
+  const x0 = clamp(left + x * scale, safe.x, safe.x + safe.w - free.w);
+  const y0 = clamp(top + y * scale, safe.y, safe.y + safe.h - free.h);
   // Turned words need more room, so they get smaller.
   const angle = (Math.abs(letters.turn) * Math.PI) / 180;
   const [cos, sin] = [Math.cos(angle), Math.sin(angle)];
@@ -534,7 +583,10 @@ export const drawing = template({
     ctx.save();
     ctx.translate(left, top);
     ctx.scale(scale, scale);
-    lookThrough(s, c, frame);
+    const view = viewAt(s.realMs / s.durationMs, c, frame);
+    ctx.translate(frame[0] / 2, frame[1] / 2);
+    ctx.scale(view.zoom, view.zoom);
+    ctx.translate(-view.x, -view.y);
     c.things.forEach((thing, i) => {
       drawThing(s, thing, i, frame);
     });

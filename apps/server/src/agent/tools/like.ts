@@ -21,6 +21,7 @@ import { FIELDS, type StyleValues } from "../../style/fields.ts";
 import { captionStyleFor, lettering, themeFor } from "../../style/make.ts";
 import { type MeasuredShot, splitLines } from "../../style/read-recipe.ts";
 import { usable } from "../../style/service.ts";
+import { fitted, missedIn, placeWords, withCamera } from "../../style/staging.ts";
 import { Draft } from "../draft.ts";
 import type { EditSession } from "../session.ts";
 import { sec, span } from "../time.ts";
@@ -42,13 +43,15 @@ const HOW_TO_DRAW = `How to draw a shot
 - Put a thing's own 0,0 where it touches the ground, and draw it upwards from there with negative y. A figure is 600 to 900 high in a medium shot. Close shots use from and to with a zoom on the face.
 - Build a figure from 8 to 14 pieces of smooth curves (C and Q in path data): body, belly, head, ears, face, eyes, mouth, arms, legs, tail. Give large shapes a shade. Name the eyes, mouth, and arms, and add spare ones for other moods ("eyes angry", "mouth shout", "arm up"), so that hide and show change the acting.
 - Every shot has a full background: sky or wall, ground, and two or three things that tell where we are. Never an empty colour, unless the example does that.
-- Something moves in every shot: acts for what happens, moves for life (breathe, blink, sway), from and to for the camera.
-- Leave the place of the words free: no face there.
+- In every shot something happens that one can see: acts bring a thing in, knock it over, let a paw hit it. It happens in free space in front, never behind the figure. In shot 1 it begins at once. moves are only for life (breathe, blink, sway).
+- Words are written in the upper quarter (in a tall drawing from y 290 to 500) or between y 1040 and 1250, where they cover least. Keep one of them free. Let the main figure stand large and low, with its feet at y 1500 to 1750, and put nothing that has to be read under the words. Apps cover the part below y 1250 in part, so it has ground, feet, and large things.
+- Change how near we are from shot to shot: a face that fills the picture, a whole body, a small figure in a large place.
+- Rooms, places, and things that return go in the cast too, so that they stay the same. A figure that lies or runs needs its own entry: "cat asleep".
 - So much work is a good figure. This one is a penguin, only to learn from: ${FIGURE}`;
 
 const HOW_TO_TELL = `How to make it your own
 - Take from the example: what each shot is for (opening, turn, surprise, end), how close the camera is, the pace, the lettering, the colours' mood. Take nothing else: not its people, animals, objects, names, jokes, or sentences.
-- Write one small story about what the user asked for, with a beginning, something that goes wrong, and an end that surprises. Each shot shows one new thing that happens. A stranger must follow it without sound.
+- Write one small story about what the user asked for, with a beginning, something that goes wrong, and an end that surprises. Each shot shows one new thing that happens, because of the one before it. A stranger must follow it without sound.
 - Shot 1 decides who stays: show the main figure large, in the middle of its problem, with words that make one curious.
 - Words are short and say what the picture does not. The last shot ends the story.`;
 
@@ -121,6 +124,10 @@ export const makeLike = defineTool({
       .default({})
       .describe("Pieces of each figure that returns, by its name. Kept for later calls"),
     face: z.enum(FACES).optional().describe("The kind of letters that the example shows"),
+    headline: z
+      .boolean()
+      .optional()
+      .describe("True if the words in the example are as large as on a poster"),
     music: z.string().max(64).optional().describe('From library_sound, or "none". Chosen for you'),
     shots: z.array(Shot).min(1).max(12),
   }),
@@ -128,7 +135,7 @@ export const makeLike = defineTool({
   async run(session, input, signal = new AbortController().signal) {
     const asset = await exampleFile(session, input.file);
     const { facts, measures } = await factsOf(session, asset, signal);
-    const film = filmFrom(session, asset, facts, measures, input.face);
+    const film = filmFrom(session, asset, facts, measures, input);
     const draft = new Draft(session.doc);
     setUp(draft, film);
     const cast = { ...castIn(draft.doc, film), ...input.cast };
@@ -154,7 +161,7 @@ export const makeLike = defineTool({
     const text = [
       `Made ${made.length === 1 ? "shot" : "shots"} ${made.join(", ")}. ${change}${music}`,
       ...problems,
-      hints.length ? `This could be better:\n${hints.join("\n")}` : "",
+      hints.length ? `Repair this:\n${hints.join("\n")}` : "",
       missing.length
         ? `Still to make: ${missing.join(", ")}. They are black now, so make them before you answer.`
         : "All shots are there.",
@@ -243,7 +250,7 @@ function wayOf(values: StyleValues, { music, words }: ExampleFacts["facts"]) {
     `- Letters: ${letters}. Say in face which kind they are. make_like sets the rest.`,
     `- Colours: ${values["color.palette"]?.join(", ") ?? "see the pictures"}.`,
     `- Made with: ${values["look.kind"] ?? "see the pictures"}.`,
-    `- Music: ${music.present ? `yes${music.bpm ? `, about ${Math.round(music.bpm)} beats a minute` : ""}` : "none was heard"}.`,
+    `- Music: ${music.present ? `yes${music.bpm ? `, about ${Math.round(music.bpm)} beats a minute` : ""}` : "none was heard, but yours gets some, because a silent video seems broken"}. Name one in music whose mood fits your story.`,
     words === null
       ? "- Whether somebody speaks is not known."
       : words.length
@@ -285,10 +292,11 @@ function filmFrom(
   asset: Asset,
   facts: ExampleFacts["facts"],
   measures: ExampleFacts["measures"],
-  face: StyleValues["text.face"],
+  { face, headline }: { face?: StyleValues["text.face"]; headline?: boolean },
 ): Film {
   const id = `like_${asset.id.slice(-12)}`;
-  const earlier = faceIn(session.doc, id);
+  const before = wordsIn(session.doc, id);
+  const earlier = before && FACES.find((f) => fontOf(f) === before.font);
   const { values } = usable({
     preset: null,
     measured: measures,
@@ -301,8 +309,10 @@ function filmFrom(
   // Small lettering of a film for large screens cannot be read on a phone.
   const least = (tall ? 0.026 : 0.045) / capital;
   const most = (tall ? 0.05 : 0.09) / capital;
-  const size = Math.min(most, Math.max(least, captions.text.size));
-  const text = { ...captions.text, size, maxWidth: tall ? 0.72 : 0.8 };
+  const poster = (tall ? 0.075 : 0.14) / capital;
+  const usual = Math.min(most, Math.max(least, captions.text.size));
+  const size = headline ? poster : headline === undefined && before ? before.size : usual;
+  const text = { ...captions.text, size, maxWidth: tall ? 0.66 : 0.8 };
   const others = session.doc.tracks
     .filter((t) => t.role === "main")
     .flatMap((t) => t.clips.filter((c) => !isMine(c, id) && !isExample(c, asset)));
@@ -323,11 +333,14 @@ const nameOf = (film: Film, n: number) => `${film.id}_s${String(n).padStart(2, "
 const clipsOf = (doc: ProjectDoc, film: Film, n: number) =>
   doc.tracks.flatMap((t) => t.clips.filter((c) => c.id.startsWith(nameOf(film, n))));
 
+const fontOf = (face: (typeof FACES)[number]) => lettering({ "text.face": face }).caption.font;
+
 /** The lettering of an earlier call, so that a repaired shot has the same. */
-function faceIn(doc: ProjectDoc, film: string) {
-  const clip = doc.tracks.flatMap((t) => t.clips).find((c) => c.type === "text" && isMine(c, film));
-  if (clip?.type !== "text") return undefined;
-  return FACES.find((f) => lettering({ "text.face": f }).caption.font === clip.style.font);
+function wordsIn(doc: ProjectDoc, film: string): TextStyle | undefined {
+  const mine = doc.tracks.flatMap((t) => t.clips).filter((c) => isMine(c, film));
+  const styles = mine.flatMap((c) => (c.type === "text" ? [c.style] : []));
+  // Long words are made smaller, so the largest is the one that was chosen.
+  return styles.sort((a, b) => b.size - a.size)[0];
 }
 
 type Pieces = Record<string, unknown>[];
@@ -352,16 +365,6 @@ function setUp(draft: Draft, film: Film) {
   const examples = all.filter((c) => isExample(c, film.asset)).map((c) => c.id);
   if (examples.length) draft.do({ type: "clip.remove", clipIds: examples, ripple: "none" });
   if (all.length === examples.length) draft.do({ type: "project.update", canvas: film.canvas });
-}
-
-/** Without a move of its own, a drawn shot looks like a photo. */
-function alive(content: Record<string, unknown>, isLong: boolean) {
-  const things = (content.things ?? []) as { acts?: unknown[] }[];
-  const acts = Array.isArray(things) && things.some((t) => t.acts?.length);
-  if (!isLong || acts || content.from || content.to) return content;
-  const [w, h] = FRAMES[content.frame as keyof typeof FRAMES];
-  const middle = { x: w / 2, y: h / 2 };
-  return { ...content, from: { ...middle, zoom: 1 }, to: { ...middle, zoom: 1.08 } };
 }
 
 function withCast(drawing: Record<string, unknown>, cast: Record<string, Pieces>) {
@@ -409,7 +412,7 @@ async function place(
   if (shot.sound && sound?.kind !== "effect") {
     throw new AppError(422, "no_sound", `There is no effect ${quoted(shot.sound)}.`);
   }
-  const { picture, hints, file } = await pictureOf(session, film, shot, cast, durationMs);
+  const { picture, hints, file, drawing } = await pictureOf(session, film, shot, cast, durationMs);
 
   // Everything was good, so the old shot can go.
   const old = clipsOf(draft.doc, film, shot.n).map((c) => c.id);
@@ -439,7 +442,10 @@ async function place(
     },
     ripple: "none",
   } as Parameters<Draft["do"]>[0]);
-  write(draft, film, shot, { id, startMs, durationMs });
+  const { wordsY: y, canvas } = film;
+  const style = fitted(shot.words, film.words, canvas);
+  const wordsY = drawing ? placeWords(drawing, shot.words, { style, y, canvas }) : y;
+  write(draft, film, shot, { id, startMs, durationMs, wordsY, style });
   if (sound) await playEffect(session, draft, sound, { id, startMs, durationMs });
   // An impossible one is refused here, with the number of its shot.
   void draft.doc;
@@ -452,7 +458,12 @@ async function pictureOf(
   shot: Shot,
   cast: Record<string, Pieces>,
   durationMs: number,
-): Promise<{ picture: Record<string, unknown>; hints: string[]; file?: Asset }> {
+): Promise<{
+  picture: Record<string, unknown>;
+  hints: string[];
+  file?: Asset;
+  drawing?: Record<string, unknown>;
+}> {
   if (shot.file) {
     const file = await exampleFile(session, shot.file);
     if (file.id === film.asset.id) {
@@ -482,15 +493,22 @@ async function pictureOf(
   const template = shot.graphic?.template ?? "drawing";
   const content = shot.graphic
     ? shot.graphic.content
-    : alive({ frame: frameOf(film.asset), ...withCast(shot.drawing!, cast) }, durationMs > 700);
+    : { frame: frameOf(film.asset), ...withCast(shot.drawing!, cast) };
   const parsed = parseGraphic({ template, theme: film.theme, content });
   if (!parsed.ok) {
     const known = Object.hasOwn(TEMPLATES, template);
     const takes = known && template !== "drawing" ? ` It takes ${describeContent(template)}` : "";
     throw new AppError(422, "bad_graphic", `${parsed.problems.slice(0, 6).join(" ")}${takes}`);
   }
-  const hints = lintGraphic(parsed.spec, { ...film.canvas, durationMs }).slice(0, 3);
-  return { picture: { type: "graphic", graphic: { ...parsed.spec } }, hints };
+  const { spec } = parsed;
+  const hints = lintGraphic(spec, { ...film.canvas, durationMs }).slice(0, 3);
+  if (template !== "drawing") return { picture: { type: "graphic", graphic: { ...spec } }, hints };
+  const drawing = withCamera(spec.content, durationMs);
+  return {
+    picture: { type: "graphic", graphic: { ...spec, content: drawing } },
+    hints: [...missedIn(drawing, durationMs, shot.n === 1), ...hints],
+    drawing,
+  };
 }
 
 function addFile(draft: Draft, file: Asset) {
@@ -505,7 +523,13 @@ interface Where {
 }
 
 /** Each line shows for as long as its words need, in the lettering of the example. */
-function write(draft: Draft, film: Film, shot: Shot, { id, startMs, durationMs }: Where) {
+function write(
+  draft: Draft,
+  film: Film,
+  shot: Shot,
+  where: Where & { wordsY: number; style: TextStyle },
+) {
+  const { id, startMs, durationMs, wordsY, style } = where;
   const weights = shot.words.map((line) => line.split(/\s+/).length + 1);
   const total = weights.reduce((a, b) => a + b, 0);
   let at = startMs;
@@ -524,9 +548,10 @@ function write(draft: Draft, film: Film, shot: Shot, { id, startMs, durationMs }
         startMs: at,
         durationMs: end - at,
         text: line,
-        style: film.words,
-        transform: { x: isTall(film.canvas) ? 0.46 : 0.5, y: film.wordsY },
-        animateIn: "pop",
+        style,
+        transform: { x: 0.5, y: wordsY },
+        // The first picture is also the one that stands for the video before it plays.
+        animateIn: at === film.startMs ? "none" : "pop",
       },
       ripple: "none",
     } as Parameters<Draft["do"]>[0]);
@@ -574,12 +599,12 @@ export function musicLike(bpm: number | null): Sound {
   return music.reduce((best, s) => (off(s) < off(best) ? s : best));
 }
 
-/** Music from the first shot to the last one. It stays when it is there and nobody asks for other. */
+/** Music from the first shot to the last one, also when the example is silent. */
 async function playMusic(session: EditSession, draft: Draft, film: Film, wanted?: string) {
   const id = `${film.id}_music`;
   const old = draft.doc.tracks.flatMap((t) => t.clips.filter((c) => c.id.startsWith(id)));
   const others = draft.doc.tracks.some((t) => t.role === "music" && t.clips.length > old.length);
-  if (!wanted && (old.length || others || !film.facts.music.present)) return "";
+  if (!wanted && (old.length || others)) return "";
   if (old.length) draft.do({ type: "clip.remove", clipIds: old.map((c) => c.id), ripple: "none" });
   if (wanted === "none") return "";
   const sound = wanted ? findSound(wanted.trim().toLowerCase()) : musicLike(film.facts.music.bpm);
