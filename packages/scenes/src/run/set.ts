@@ -214,7 +214,8 @@ function stretch(name: string, i: number): Stretch {
   const near = new THREE.Group();
   near.add(...ground(name, i).map((piece) => pieceMesh(piece)));
   const things = new THREE.Group();
-  things.add(...obstacle(name, i).map((piece) => pieceMesh(piece)));
+  // One by one: to add nothing at all counts as a mistake there.
+  for (const piece of obstacle(name, i)) things.add(pieceMesh(piece));
   const stands = joined(things);
   root.add(joined(near), stands);
   const away = new THREE.Group();
@@ -293,7 +294,7 @@ export function buildCourse(shot: PlannedShot): StageSet {
       if (hammer) hammer.rotation.z = swingAt(i, t);
       course.add(root);
     }
-    course.add(...blocks);
+    for (const block of blocks) course.add(block);
   };
   return set;
 }

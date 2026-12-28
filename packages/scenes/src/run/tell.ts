@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { type Camera, FEELINGS, type FilmInput, type MOODS } from "../schema.ts";
 import { phrasesOf, startsOn } from "../two/phrases.ts";
+import { SPEED } from "./course.ts";
 
 /** Makes a film of a story that is told over an endless run. Code chooses the shots, not the model. */
 
@@ -86,16 +87,35 @@ const TUNE = {
   tune: "A4 - C5 E5 - D5 C5 - A4 - F4 A4 - C5 - - G4 - C5 E5 - G5 E5 - D5 - B4 D5 - B4 G4 -",
 };
 
+/** Which phrase names somebody, and how many of its words come before that. Without a name, the first. */
+function namedIn(phrases: string[], who: string) {
+  const name = who.toLowerCase();
+  const plain = (word: string) => word.toLowerCase().replace(/^[^\p{L}\p{N}]+/u, "");
+  const places = phrases.map((phrase) =>
+    phrase.split(/\s+/).findIndex((word) => plain(word).startsWith(name)),
+  );
+  const phrase = Math.max(
+    0,
+    places.findIndex((before) => before >= 0),
+  );
+  return { phrase, before: Math.max(0, places[phrase]!) };
+}
+/** Blocks that somebody runs while one word is spoken, and the farthest that a face still counts. */
+const EACH_WORD = SPEED / 2.7;
+const FARTHEST = 26;
+
 export function runFilm({ title, from, runner, cast = {}, lines, mood = "day" }: RunStory) {
   const last = lines.length - 1;
   const taken = { behind: 0, front: 0, side: 0 };
   const next = (of: View[], name: keyof typeof taken) => of[taken[name]++ % of.length]!;
   let turn = 0;
   const shots = lines.flatMap(({ text, shows = [], feeling }, i) =>
-    phrasesOf(text, SENTENCE).map((phrase, n) => {
+    phrasesOf(text, SENTENCE).map((phrase, n, all) => {
       const id = `s${i + 1}${n ? String.fromCharCode(97 + n) : ""}`;
-      // Whoever is passed is passed once, and whoever runs along stays for the whole line.
-      const there = shows.filter(({ how }) => how === "runs" || !n);
+      // Whoever runs along stays for the whole line. Whoever is passed is passed once, right after they are named.
+      const there = shows.filter(
+        ({ who, how }) => how === "runs" || namedIn(all, who).phrase === n,
+      );
       const isPassing = there.some(({ how }) => how === "stands");
       const kind = isPassing
         ? BEHIND
@@ -115,10 +135,13 @@ export function runFilm({ title, from, runner, cast = {}, lines, mood = "day" }:
       const count = { runs: 0, stands: 0 };
       const people = Object.fromEntries(
         there.map(({ who, how, holds, feeling: own }) => {
-          const at = (how === "runs" ? ALONG[kind === FRONT ? "front" : "behind"] : PASSED)[
-            count[how]++ % 2
-          ]!;
-          const own_ = { at: [...at], ...(holds && { holds }), ...(own && { feeling: own }) };
+          const place = count[how]++ % 2;
+          const [beside, ahead] = (
+            how === "runs" ? ALONG[kind === FRONT ? "front" : "behind"] : PASSED
+          )[place]!;
+          const later = how === "runs" ? 0 : namedIn(all, who).before * EACH_WORD;
+          const at = [beside, Math.min(FARTHEST, ahead + later)];
+          const own_ = { at, ...(holds && { holds }), ...(own && { feeling: own }) };
           return [who, how === "runs" ? own_ : { ...own_, facing: RUNNER }];
         }),
       );
@@ -127,7 +150,10 @@ export function runFilm({ title, from, runner, cast = {}, lines, mood = "day" }:
         only: [RUNNER, ...Object.keys(people)],
         people: { [RUNNER]: feeling ? { at: [0, 0], feeling } : { at: [0, 0] }, ...people },
         camera: { on: RUNNER, move: "still", ...view },
-        does: there.flatMap(({ who, does }) => (does ? [{ who, do: does, at: 0, for: 2.2 }] : [])),
+        does: there.flatMap(({ who, how, does }) => {
+          const at = how === "runs" ? 0 : (namedIn(all, who).before * EACH_WORD) / SPEED;
+          return does ? [{ who, do: does, at, for: 2.2 }] : [];
+        }),
         effects: [],
       };
     }),

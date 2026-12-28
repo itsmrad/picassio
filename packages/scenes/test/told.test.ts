@@ -1,4 +1,5 @@
-import { expect, test } from "vitest";
+import * as THREE from "three";
+import { expect, test, vi } from "vitest";
 import { checkFilm } from "../src/check.ts";
 import { contactsOf } from "../src/foley/contacts.ts";
 import { Film, type FilmInput, planFilm } from "../src/index.ts";
@@ -10,8 +11,10 @@ import {
   OBSTACLES,
   obstacleAt,
   onCourse,
+  SPEED,
   startOf,
 } from "../src/run/course.ts";
+import { buildCourse } from "../src/run/set.ts";
 import { RUNNER, runFilm } from "../src/run/tell.ts";
 import { shown } from "../src/two/board.ts";
 import { phrasesOf } from "../src/two/phrases.ts";
@@ -121,6 +124,34 @@ test("the run opens with the first sentence as a post, and brings in whom the wo
   // The course goes on over the cuts.
   const [a, b] = plan.shots;
   expect(b!.course!.start).toBeCloseTo(a!.course!.start + a!.seconds, 5);
+});
+
+test("whoever stands beside the course is passed after the words name them", () => {
+  const { shots } = runFilm({
+    ...{ title: "Late", runner: {}, cast: { vet: { kind: "person" } } },
+    lines: [
+      {
+        text: "He got heavier every single month. So I went and asked the vet about it.",
+        shows: [{ who: "vet", how: "stands" }],
+      },
+    ],
+  });
+  expect(shots.map(({ people }) => !!people?.vet)).toEqual([false, true]);
+  const [, ahead] = shots[1]!.people!.vet!.at!;
+  // "the vet" are the sixth and seventh word, more than two seconds in.
+  expect(ahead / SPEED).toBeGreaterThan(2.2);
+  expect(ahead / SPEED).toBeLessThan(4);
+});
+
+test("the course is built without a word of complaint, also where nothing stands on it", () => {
+  // A film is refused when its browser complains.
+  const complained = vi.spyOn(console, "error").mockImplementation(() => {});
+  const [shot] = planOf(cat).plan.shots;
+  const { root } = buildCourse(shot!);
+  for (const t of [0, 6, 12, 18])
+    root.userData.live(t, new THREE.Vector3(0, 4, 7), new THREE.Vector3(), new THREE.Scene());
+  expect(complained).not.toHaveBeenCalled();
+  complained.mockRestore();
 });
 
 test("a run is heard: steps, and a landing for each jump", () => {
