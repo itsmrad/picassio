@@ -9,10 +9,12 @@ interface DockState {
   /** A text clip that was just added. Its text field takes focus as soon as it is there. */
   typing: string | null;
 }
-export const useDock = create<DockState>()(() => ({
-  tab: TABS.find((t) => t === localStorage.getItem(KEY)) ?? "library",
-  typing: null,
-}));
+const lastTab = () => TABS.find((t) => t === localStorage.getItem(KEY)) ?? "library";
+export const useDock = create<DockState>()(() => ({ tab: lastTab(), typing: null }));
+
+/** For a project that opens. One without clips starts where they come from. */
+export const startDock = (empty: boolean) =>
+  useDock.setState({ tab: empty ? "library" : lastTab() });
 
 export function openTab(tab: Tab) {
   localStorage.setItem(KEY, tab);

@@ -94,3 +94,17 @@ test("a place is added to a map", async ({ page, project }) => {
     })
     .toEqual({ label: "Cairo", at: { lat: 30, lon: 31.2 } });
 });
+
+test("the example picture of a graphic is not asked for", async ({ page, project }) => {
+  const asked: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().includes("/api/assets/example")) asked.push(request.url());
+  });
+  await page.getByRole("tab", { name: "Graphics" }).click();
+  const photo = page.getByRole("button", { name: "Add Photo", exact: true });
+  // It gets its size when it is drawn, after its pictures were looked for.
+  await expect(photo.locator("canvas")).toHaveAttribute("width");
+  await photo.click();
+  await expect.poll(async () => (await project.doc()).tracks[0]!.clips.length).toBe(1);
+  expect(asked).toEqual([]);
+});

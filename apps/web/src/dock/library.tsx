@@ -20,7 +20,7 @@ import { Segmented } from "../ui/segmented.tsx";
 import { type Option, Select } from "../ui/select.tsx";
 import { AssetCard } from "./asset-card.tsx";
 import { type Asset, applyAssetEvent, refOf, useAssets } from "./assets.ts";
-import { fitIn, musicStart } from "./fit.ts";
+import { fitIn, musicStart, takeShape } from "./fit.ts";
 import { placeAsset, roleOf } from "./place.ts";
 import { Sounds } from "./sounds.tsx";
 import { ACCEPT, addFiles, resumeUploads, sayProblems } from "./uploads.ts";
@@ -101,6 +101,17 @@ export function useLibrary(projectId: string) {
     before.current = data ?? [];
     if (arrived?.length)
       editor.getState().tell(arrived.map((a) => `${a.name} is ready.`).join(" "));
+  }, [data, editor]);
+
+  // The first picture gives an empty project its shape. Once, so that it can be undone.
+  const shaped = useRef(false);
+  useEffect(() => {
+    const first = data?.findLast((a) => a.status === "ready" && a.width);
+    if (!first || shaped.current) return;
+    shaped.current = true;
+    const { doc, commit, say } = editor.getState();
+    const { ops, notice } = takeShape(doc, first);
+    if (ops.length && commit("Match the first file", ops) && notice) say(notice);
   }, [data, editor]);
 
   // Files dropped or pasted anywhere that no other panel wants.
