@@ -3,6 +3,7 @@ import {
   applyEffects,
   applyOps,
   type ClipOf,
+  captionLook,
   clipEnd,
   diffDocs,
   emptyProject,
@@ -14,6 +15,8 @@ import {
   type ProjectDoc,
   projectDurationMs,
   revertEffects,
+  SAFE,
+  safeCaptionY,
 } from "../src/index.ts";
 
 const run = (doc: ProjectDoc, ...ops: OpInput[]) =>
@@ -1011,5 +1014,67 @@ describe("graphics", () => {
     expect(timing(set)).toEqual([[0, 4000, 4000]]);
     const longer = run(doc, { type: "clip.trim", clipId: "g", edge: "end", toMs: 8000 });
     expect(timing(longer)).toEqual([[0, 8000, 8000]]);
+  });
+});
+
+describe("the first captions of a track", () => {
+  const TALL = { width: 1080, height: 1920 };
+  const clip = (id: string, startMs = 0) => ({
+    type: "caption" as const,
+    id,
+    startMs,
+    durationMs: 500,
+    words: [{ text: "Hello", startMs: 0, endMs: 400 }],
+  });
+  const set: OpInput = { type: "captions.set", trackId: "trk_captions", clips: [clip("c")] };
+  const add: OpInput = { type: "clip.add", trackId: "trk_captions", clip: clip("c") };
+  const style = (doc: ProjectDoc) => track(doc, "trk_captions").captionStyle!;
+
+  it("get a place that phone apps leave free, whoever adds them", () => {
+    const suited = captionLook({ canvas: TALL }, "classic");
+    expect(suited.y).toBeLessThan(0.65);
+    for (const op of [set, add]) expect(style(run(emptyProject(TALL), op))).toEqual(suited);
+    // The shape that counts is the one it has by then.
+    const canvas: OpInput = { type: "project.update", canvas: TALL };
+    expect(style(run(emptyProject(), canvas, set))).toEqual(suited);
+    expect(style(run(emptyProject(), set)).y).toBe(0.8);
+  });
+
+  it("keep a style that was chosen, and captions that are there stay in place", () => {
+    const captionStyle = { ...captionLook({ canvas: TALL }, "bold"), y: 0.9 };
+    const chosen: OpInput = {
+      type: "track.update",
+      trackId: "trk_captions",
+      patch: { captionStyle },
+    };
+    expect(style(run(emptyProject(TALL), chosen, set))).toEqual(captionStyle);
+
+    const placed = run(emptyProject(), set, { type: "project.update", canvas: TALL });
+    const more: OpInput = { type: "clip.add", trackId: "trk_captions", clip: clip("d", 500) };
+    const again: OpInput = { ...set, clips: [clip("e")] };
+    for (const op of [more, again]) expect(style(run(placed, op)).y).toBe(0.8);
+  });
+
+  it("suit the picture again after its shape changed while there were none", () => {
+    const shape = (width: number, height: number): OpInput => ({
+      type: "project.update",
+      canvas: { width, height },
+    });
+    const none: OpInput = { ...set, clips: [] };
+    const wide = run(emptyProject(TALL), set, none, shape(1920, 1080), set);
+    expect(style(wide)).toEqual(captionLook({ canvas: wide.canvas }, "classic"));
+    const tall = run(emptyProject(), set, none, shape(1080, 1920), set);
+    expect(style(tall)).toEqual(captionLook({ canvas: TALL }, "classic"));
+  });
+
+  it("move into the free area, also when they are too large for it", () => {
+    const large = { ...captionLook({ canvas: TALL }, "classic").text, size: 0.6 };
+    expect(safeCaptionY({ y: 0.8, text: large })).toBe(SAFE.top);
+  });
+
+  it("give the old style back when they are undone", () => {
+    const before = emptyProject(TALL);
+    const after = run(before, set);
+    expect(revertEffects(after, diffDocs(before, after)).doc).toEqual(before);
   });
 });

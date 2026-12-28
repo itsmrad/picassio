@@ -15,17 +15,25 @@ export interface Samples {
 
 type Pieces = AsyncGenerator<{ atMs: number; buffer: AudioBuffer }>;
 
-/** Joins decoded pieces into one unbroken run of samples that starts exactly at `fromMs`. */
+/** 5 ms, so that sound which opens in the middle of a wave does not click. */
+const OPENING = 240;
+
+/**
+ * Joins decoded pieces into one unbroken run of samples that starts exactly at `fromMs`. What lies
+ * before `opensMs` is silent: it was cut off.
+ */
 export class Joined implements Samples {
   private readonly pieces: Pieces;
   /** Place in the file of the next sample to hand out. */
   private at: number;
   private piece: { at: number; channels: Stereo } | null = null;
   private done = false;
+  private readonly opensAt: number;
 
-  constructor(pieces: Pieces, fromMs: number) {
+  constructor(pieces: Pieces, fromMs: number, opensMs = Number.NEGATIVE_INFINITY) {
     this.pieces = pieces;
     this.at = Math.round((fromMs * RATE) / 1000);
+    this.opensAt = Math.round((opensMs * RATE) / 1000);
   }
 
   async read(count: number) {
@@ -47,6 +55,10 @@ export class Joined implements Samples {
         found = true;
       }
       this.at = Math.min(to, Math.max(start, end));
+    }
+    for (let at = from; at < Math.min(to, this.opensAt + OPENING); at++) {
+      const gain = Math.max(0, at - this.opensAt) / OPENING;
+      for (const channel of out) channel[at - from]! *= gain;
     }
     this.at = to;
     return found || !this.done ? out : null;
@@ -81,6 +93,12 @@ const FADE = Float32Array.from(
   { length: HOP },
   (_, i) => 0.5 - 0.5 * Math.cos((Math.PI * i) / HOP),
 );
+
+/**
+ * How much earlier in the file to begin when a sound is slowed down. Slices repeat then, and the
+ * first copy comes too soon. Measured with short bursts of noise.
+ */
+export const earlierMs = (speed: number) => 21 * Math.max(0, 1 - speed);
 
 /** Plays `speed` times as fast without changing the pitch. */
 export class Stretched implements Samples {
