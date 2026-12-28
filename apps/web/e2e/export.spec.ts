@@ -178,7 +178,10 @@ test("what a person needs to publish: text with its price first, chapters, and a
     },
     {
       type: "markers.set",
-      markers: [16_000, 31_000].map((atMs, i) => ({ id: newId("mrk"), atMs, name: `Part ${i}` })),
+      markers: [
+        ...[16_000, 31_000].map((atMs, i) => ({ id: newId("mrk"), atMs, name: `Part ${i}` })),
+        { id: newId("mrk"), atMs: 20_000, name: "Too close" },
+      ],
     },
   );
   await page.getByRole("button", { name: "Export", exact: true }).click();
@@ -189,6 +192,7 @@ test("what a person needs to publish: text with its price first, chapters, and a
   // Markers and the picture need no model.
   await kit.getByRole("button", { name: "Copy chapters" }).click();
   expect(await pasted()).toBe("0:00 Start\n0:16 Part 0\n0:31 Part 1");
+  await expect(kit.getByText(/^1 marker is left out\./)).toBeVisible();
   const title = kit.getByRole("textbox", { name: "Title on the cover" });
   await expect(title).toHaveValue("Test");
   const canvas = kit.getByRole("img", { name: "The cover at 0:00" });
@@ -209,6 +213,17 @@ test("what a person needs to publish: text with its price first, chapters, and a
   await expect(picture.getByRole("button", { name: "Download" })).toBeVisible({ timeout: 30_000 });
   await expect(save).toBeFocused();
 
+  const model = kit.getByRole("combobox", { name: "Model" });
+  const own = (await model.textContent())!;
+  await model.click();
+  await page
+    .getByRole("option", { name: /Add a key for OpenAI in Settings\./ })
+    .first()
+    .click();
+  await expect(kit.getByText(/^Add a key for OpenAI in Settings/)).toBeVisible();
+  await expect(kit.getByRole("button", { name: "Write the text" })).toBeDisabled();
+  await model.click();
+  await page.getByRole("option", { name: own }).first().click();
   await expect(kit.getByText(/^Costs about \$0\.00\d\.$/)).toBeVisible();
   await kit.getByRole("button", { name: "Write the text" }).click();
   await kit.getByRole("button", { name: "Copy title 2" }).click({ timeout: 30_000 });
@@ -222,4 +237,26 @@ test("what a person needs to publish: text with its price first, chapters, and a
   expect(await pasted()).toBe("0:00 The door\n0:15 The sink\n0:30 The oven");
   await kit.getByText("From your markers").click();
   await expect(kit.getByRole("textbox", { name: "chapters", exact: true })).toHaveValue(/Part 0/);
+});
+
+test("a cover whose file never loads says so, and is not tried for ever", async ({
+  page,
+  project,
+}) => {
+  test.setTimeout(90_000);
+  await page.route("**/api/assets/*/files/original*", (route) => route.abort());
+  await upload(page, media("lost.png", "testsrc2=s=640x360:d=1:r=1"));
+  await page.getByRole("button", { name: /^Add .*lost\.png to the timeline$/ }).dblclick();
+  await expect
+    .poll(async () => (await project.doc()).tracks.flatMap((t) => t.clips).length)
+    .toBe(1);
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  const kit = page
+    .getByRole("dialog", { name: "Export" })
+    .getByRole("region", { name: "To publish" });
+  await kit.getByRole("button", { name: "To publish" }).click();
+  await expect(kit.getByRole("alert")).toHaveText(/^This picture is not ready yet\./);
+  await expect(kit.getByRole("alert")).toHaveText(/^This picture does not load\./, {
+    timeout: 40_000,
+  });
 });

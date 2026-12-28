@@ -30,7 +30,9 @@ export function describe(settings: ExportSettings): string {
   const { format, resolution, cover, startMs = 0, endMs } = settings;
   const part = format !== "png" && endMs !== undefined;
   return [
-    cover === undefined ? FORMATS.find((f) => f.value === format)!.label : "Cover picture",
+    format === "png" && cover !== undefined
+      ? "Cover picture"
+      : FORMATS.find((f) => f.value === format)!.label,
     resolution && `${resolution}p`,
     part && `${clock(startMs)} to ${clock(endMs)}`,
   ]

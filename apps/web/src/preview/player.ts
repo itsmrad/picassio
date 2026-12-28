@@ -329,7 +329,7 @@ export class Player {
     const failed = (await this.loadStills(pictures)).find((l) => l.status === "rejected");
     if (failed) throw failed.reason;
     if (pictures.some((w) => !this.stillOf(w.clip, w.sourceMs))) {
-      throw new Error("A file for this picture is not here yet");
+      throw new NotHereYet();
     }
     const canvas = new OffscreenCanvas(doc.canvas.width, doc.canvas.height);
     drawFrame(canvas.getContext("2d")!, doc, ms, { picture: this.stillOf });
@@ -617,6 +617,9 @@ let onScreen: Player | null = null;
  * `null` when the project is empty. Fails when a file for it cannot be opened.
  */
 export const currentFrame = async (): Promise<Blob | null> => onScreen?.snapshot() ?? null;
+
+/** A file is still being uploaded or prepared. */
+export class NotHereYet extends Error {}
 
 /** The same for another moment, and for a project made from the open one. */
 export const stillAt = async (doc: ProjectDoc, atMs: number) =>
