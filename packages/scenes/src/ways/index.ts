@@ -29,7 +29,7 @@ export const usualPace = (name: WayName) => {
 export function wayText(name: WayName, by = Math.random()): string {
   const { text, shapes } = WAYS[name];
   if (!shapes) return text;
-  return `${text}\n\nIf the request fits several shapes, take ${shapes[Math.floor(by * shapes.length)]}.`;
+  return `${text}\n\nIf the request fits several shapes, take ${shapes[Math.floor(by * shapes.length)]}, unless one of the last four has it.`;
 }
 
 interface Spoken {

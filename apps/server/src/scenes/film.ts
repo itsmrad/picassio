@@ -241,7 +241,8 @@ export async function filmStopped({ assets }: Services, job: Job) {
   }
   if (!about.draft) return;
   const error = `${why} Only the small draft is there. Film the scene again for the full size.`;
-  await assets.update(assetId, { error, generation: { scene: { ...about, draft: undefined } } });
+  // It stays a draft, so that the next film takes no small pictures from it.
+  await assets.update(assetId, { error });
 }
 
 interface Piece {

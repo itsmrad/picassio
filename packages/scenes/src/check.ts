@@ -4,13 +4,14 @@ import { faceOf } from "./animals.ts";
 import { personBetween, propBetween, propBounds, type View, viewAt } from "./camera.ts";
 import { thingOf } from "./deeds/table.ts";
 import { isWith, letteringOf } from "./effects/room.ts";
-import { areTogether } from "./fit.ts";
+import { areTogether, FAR_DEEDS, project } from "./fit.ts";
 import { type FilmPlan, FPS, type PlannedDeed, type PlannedShot } from "./plan.ts";
 import type { Way } from "./pose.ts";
 import { PROPS } from "./ready.ts";
 import { seenOf } from "./seen.ts";
 import { SHAPES } from "./shapes.ts";
 import { radians } from "./sums.ts";
+import { checkTold } from "./told.ts";
 
 /** What is wrong with a film. It is not filmed while it has faults. The rest may be on purpose. */
 export interface Found {
@@ -68,7 +69,11 @@ export function checkFilm({ shape, shots, sound, score, hasMusic }: FilmPlan): F
         `it looks almost like shot ${last.id} before it, so the cut is a jump. Change the size or the angle.`,
       );
   }
-  if (shots.length > 3 && !shots[0]!.course) found!.push(...checkPace(shots, sound));
+  // Code chose the shots of a course.
+  if (!shots[0]!.course) {
+    found!.push(...checkTold({ shots, sound }));
+    if (shots.length > 3) found!.push(...checkPace(shots, sound));
+  }
   if (!score && !hasMusic) found!.push("There is no music. Write a score, or put music in it.");
   return { faults: faults!, flaws: found! };
 }
@@ -228,7 +233,7 @@ export function facesAt(
           kind: "flat",
           text: `${id} lies and looks up, and the camera is too low to see the face. Use the height "high", or let them sit.`,
         };
-      if (turned > 1.75)
+      if (turned > (isFaced(acting, id, t) ? SIDE_OF_A_PAIR : 1.75))
         return {
           kind: "back",
           text: `the camera sees ${id} from behind ${at}. Use an angle between -60 and 60, or let them turn.`,
@@ -271,6 +276,7 @@ export function clearOfFaces<B extends Box>(
       isWith(effect, { at: t, for: 0.01 }),
     );
     return [
+      ...thingsAt(shot, acting, shape, t),
       ...facesAt(shot, acting, shape, t).filter(
         ({ fault }) => !["out", "back", "hidden"].includes(fault?.kind ?? ""),
       ),
@@ -285,6 +291,44 @@ export function clearOfFaces<B extends Box>(
       0,
     );
   return boxes.reduce((best, box) => (hides(box) < hides(best) - gain ? box : best));
+}
+
+/** Larger than this, of the width, words can lie on a thing and it is still seen. */
+const SMALL_THING = 0.45;
+/** Where the things are that somebody uses in this shot. The joke often rests on them. */
+function thingsAt(shot: PlannedShot, acting: Acting, shape: FilmPlan["shape"], t: number) {
+  const used = new Set(
+    shot.does
+      .filter((d) => !FAR_DEEDS.includes(d.do) && t > d.at - 0.3 && t < d.at + d.for + 0.3)
+      .flatMap((d) => [thingOf(d), d.to]),
+  );
+  return shot.place.props.flatMap((prop) => {
+    if (!prop.id || !used.has(prop.id)) return [];
+    const { at, size: now } = acting.prop(prop.id, t);
+    const { size, middle } = propBounds(prop);
+    const seen = project(viewAt(acting, t, shape), SHAPES[shape].width / SHAPES[shape].height, [
+      at[0],
+      at[1] + middle[1] * now,
+      at[2],
+    ]);
+    const high = size[1] * now * seen.size;
+    const wide =
+      (Math.max(size[0], size[2]) * now * seen.size * SHAPES[shape].height) / SHAPES[shape].width;
+    if (seen.away <= 0 || wide > SMALL_THING) return [];
+    return [{ box: { x: seen.x, y: seen.y, wide, high } }];
+  });
+}
+
+/** Two who talk to each other are seen from the side, and from a little behind one of them. */
+const SIDE_OF_A_PAIR = 2.1;
+const isFaced = (acting: Acting, id: string, t: number) =>
+  Object.keys(acting.shot.cast).some(
+    (other) => other !== id && looksAt(acting, id, other, t) && looksAt(acting, other, id, t),
+  );
+function looksAt(acting: Acting, id: string, other: string, t: number) {
+  const [from, to] = [acting.stand(id, t), acting.stand(other, t)];
+  const way = Math.atan2(to.x - from.x, to.z - from.z) - acting.pose(id, t).yaw;
+  return Math.abs(Math.atan2(Math.sin(way), Math.cos(way))) < 0.5;
 }
 
 /** Who or what stands between the lens and a face. Whoever steps out of the shot does not count. */

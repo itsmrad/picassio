@@ -152,8 +152,9 @@ export const height = tell(
           ...{ height: "low", angle: 0 },
           does: [act("mayor", "feel", { feeling: "grinning" })],
         }),
-        see("square", "mayor gran", "wide", {
+        see("square", "mayor", "wide", {
           ...{ on: "mayor", height: "low", angle: 0 },
+          people: { mayor: { at: [1.2, 0.6], facing: 10, feeling: "happy" } },
           does: [act("mayor", "point", { to: "castle" })],
           effects: [show("word", "castle", { text: "-60" })],
         }),
@@ -476,15 +477,18 @@ export const height = tell(
       "narrator",
       "What present of yours | would you give back?",
       [
+        see("room", "nilo", "medium", {
+          angle: 0,
+          people: { nilo: { holds: "gift", feeling: "happy" } },
+          does: [act("nilo", "look", { to: "camera" }), act("nilo", "shrug", { at: 0.3 })],
+        }),
         see("room", "nilo pia", "full", {
           angle: 0,
-          people: { nilo: { feeling: "happy" }, pia: { feeling: "happy" } },
-          does: [act("pia", "laugh")],
-        }),
-        see("room", "nilo", "close", {
-          angle: 0,
-          people: { nilo: { facing: "camera", holds: "gift" } },
-          does: [act("nilo", "look", { to: "camera" })],
+          people: {
+            nilo: { at: [-0.5, 1.2], facing: "pia", feeling: "happy" },
+            pia: { at: [0.9, 1.2], facing: "nilo", feeling: "happy" },
+          },
+          does: [act("pia", "hug", { to: "nilo" })],
         }),
       ],
       0.7,

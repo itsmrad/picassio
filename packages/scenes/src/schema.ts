@@ -249,6 +249,8 @@ const Standing = z.strictObject({
   /** Eyes that shine in this colour. */
   glow: Colour.optional(),
   hidden: z.boolean().optional(),
+  /** How many times as large as in the cast. It stays so, as after a "grow". */
+  size: z.number().min(0.1).max(8).optional(),
 });
 export type Standing = z.infer<typeof Standing>;
 

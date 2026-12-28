@@ -18,7 +18,7 @@ import { signsOf } from "./worlds/all.ts";
 
 export type { Said, SaidWord, Voice, Voices } from "./clock.ts";
 export { FPS } from "./shapes.ts";
-export { type Span, spokenText, wordsIn } from "./words.ts";
+export { plainWord, type Span, spokenText, wordsIn } from "./words.ts";
 /** Raise it when the same scene looks different, so that kept shots are filmed again. */
 export const LOOK_VERSION = 2;
 

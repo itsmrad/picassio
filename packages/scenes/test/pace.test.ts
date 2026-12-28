@@ -108,11 +108,45 @@ test("arms that go up all the time and people who only look are told", () => {
 test("a request that leaves all open gets any of the shapes", () => {
   const { text, shapes } = WAYS.town;
   const taken = [0, 0.3, 0.5, 0.7, 0.99].map((by) => wayText("town", by).slice(text.length));
-  expect(taken).toEqual(shapes!.map((shape) => expect.stringContaining(`take ${shape}.`)));
+  expect(taken).toEqual(shapes!.map((shape) => expect.stringContaining(`take ${shape},`)));
   expect(wayText("quiet")).toBe(WAYS.quiet.text);
 });
 
 test("what was told is read from the lines and from the narration", () => {
   const shots = [{ says: [{ text: "Not the cake." }] }, {}];
   expect(toldIn({ narration: [{ text: "It rained." }], shots })).toBe("It rained. Not the cake.");
+});
+
+test("a film without a word can be filmed, also the usual way", () => {
+  const { narration, ...rest } = yawn.film;
+  const mute = planOf(
+    {
+      ...rest,
+      shots: rest.shots.map(({ says, ...shot }) => ({ ...shot, seconds: 1 })),
+    } as FilmInput,
+    {},
+  );
+  expect(mute.sound.lines).toEqual([]);
+  expect(tooSlow(mute, "town")).toBeUndefined();
+  expect(tooSlow(mute, "quiet")).toBeUndefined();
+  expect(checkPace(mute, "town").join(" ")).not.toMatch(/words a minute|Nobody speaks/);
+});
+
+test("words are counted also where no space stands between them", () => {
+  const told = (text: string) =>
+    paceOf(
+      planFilm(
+        Film.parse({
+          title: "Cat",
+          cast: { neko: { kind: "person" } },
+          places: { yard: { from: "village" } },
+          narration: [{ text }],
+          shots: [{ id: "a", place: "yard", seconds: 10, people: { neko: { at: [0, 0] } } }],
+        }),
+      ).plan,
+    ).wordsAMinute;
+  expect(
+    told("\u732b\u304c\u6bce\u65e5\u5e97\u3067\u9b5a\u3092\u8cb7\u3046\u3002"),
+  ).toBeGreaterThan(36);
+  expect(told("My cat's well-known fish, 24 of them.")).toBeCloseTo(42);
 });
