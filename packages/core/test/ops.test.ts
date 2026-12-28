@@ -149,6 +149,19 @@ describe("range.delete", () => {
     expect(after(pause, title("t", 1000, 9000))).toEqual([["t", 1000, 8000]]);
     // Cut at an edge, it belongs partly to what is gone.
     expect(after(pause, title("t", 4000, 3000))).toEqual([["t", 3000, 5000]]);
+    // A voice with no pictures has an end too.
+    const voiceOnly = run(
+      base(),
+      { type: "clip.remove", clipIds: ["a", "b"] },
+      {
+        type: "clip.add",
+        trackId: "trk_voice",
+        clip: { type: "audio", id: "v", assetId: "ast_m", startMs: 0, durationMs: 60_000 },
+      },
+      title("t", 5000, 3000),
+      { type: "range.delete", startMs: 6000, endMs: 7900 },
+    );
+    expect(spans(voiceOnly, "trk_overlay")).toEqual([["t", 5000, 8000]]);
   });
 
   it("leaves locked tracks alone", () => {

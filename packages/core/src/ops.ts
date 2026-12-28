@@ -601,8 +601,12 @@ const isStill = (clip: Clip) =>
 function deleteRange(doc: ProjectDoc, from: number, to: number) {
   const length = to - from;
   const main = doc.tracks.find((t) => t.role === "main");
-  const last = main?.clips.at(-1);
-  const videoEnd = last && !main.locked ? clipEnd(last) : 0;
+  const videoEnd = Math.max(
+    0,
+    ...doc.tracks
+      .filter((t) => !t.locked && t.role !== "music")
+      .flatMap((t) => t.clips.slice(-1).map(clipEnd)),
+  );
   for (const track of doc.tracks) {
     if (track.locked) continue;
     const first = firstEndingAfter(track.clips, from);
