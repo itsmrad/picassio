@@ -96,6 +96,56 @@ test("a move by one frame never swaps main clips, and says why", () => {
   }
 });
 
+test("closing a gap says what was cut out and what stayed behind", () => {
+  const editor = open();
+  const film = (id: string, startMs: number, durationMs: number) =>
+    ({ type: "video", id, assetId: "film", startMs, durationMs }) as const;
+  editor.getState().commit("Add", [
+    { type: "clip.add", trackId: "trk_main", clip: film("w", 4000, 2000) },
+    { type: "clip.remove", clipIds: ["b"], ripple: "none" },
+    { type: "clip.add", trackId: "trk_overlay", clip: film("over", 1000, 5000) },
+    {
+      type: "captions.set",
+      trackId: "trk_captions",
+      clips: [
+        {
+          type: "caption",
+          id: "said",
+          startMs: 4500,
+          durationMs: 500,
+          words: [{ text: "said", startMs: 0, endMs: 500 }],
+        },
+      ],
+    },
+    { type: "track.update", trackId: "trk_captions", patch: { locked: true } },
+  ]);
+  playback.getState().seek(3000);
+  timelineActions(editor).remove.run({} as KeyboardEvent);
+  const { doc, notice } = editor.getState();
+  expect(doc.tracks.find((t) => t.role === "main")!.clips[1]!.startMs).toBe(2000);
+  expect(notice?.text).toBe(
+    "Gap closed. The middle of 1 clip over it was cut out. Locked tracks stayed behind: Captions. To move them too, undo, unlock them, and close the gap again.",
+  );
+});
+
+test("a clip that touches the next one says why it cannot move by a frame", () => {
+  const editor = open();
+  editor
+    .getState()
+    .commit("Move", [
+      { type: "clip.move", moves: [{ clipId: "b", trackId: "trk_overlay", startMs: 1000 }] },
+    ]);
+  const can = timelineActions(editor);
+  editor.getState().select(["a"]);
+  can.frameLater.run({} as KeyboardEvent);
+  expect(editor.getState().notice?.text).toBe(
+    "It touches the clip after it. Move or trim that one first.",
+  );
+  editor.getState().select(["b"]);
+  expect(can.frameEarlier.blocked?.()).toMatch(/^It touches the clip before it/);
+  expect(can.frameLater.blocked?.()).toBeFalsy();
+});
+
 test("a right-click never splits or trims another clip than the one clicked on", () => {
   const editor = open();
   const off = () =>

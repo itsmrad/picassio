@@ -173,7 +173,8 @@ export class People {
         ),
       );
     if (!found) {
-      const text = "This invitation has ended or was used already. Ask for a new one.";
+      const text =
+        "This invitation has ended or was used already. If you joined, the project is in your list. If not, ask for a new one.";
       throw new AppError(404, "no_invite", text);
     }
     return found;

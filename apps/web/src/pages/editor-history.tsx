@@ -115,6 +115,7 @@ function Versions() {
   const saving = useEditor((s) => s.status !== "saved");
   const queries = useQueryClient();
   const [name, setName] = useState("");
+  const [told, setTold] = useState("");
   const key = ["versions", id];
   const versions = useQuery({
     queryKey: key,
@@ -128,6 +129,7 @@ function Versions() {
     onSuccess: (_, saved) => {
       // Another name may have been typed while this one was being saved.
       setName((typed) => (typed.trim() === saved.name ? "" : typed));
+      setTold(`Saved "${saved.name}".`);
       void queries.invalidateQueries({ queryKey: key });
     },
     onError: complain,
@@ -139,7 +141,7 @@ function Versions() {
         api.projects[":id"].versions[":versionId"].restore.$post({ param, json: {} }),
       );
       await catchUp();
-      toast(
+      setTold(
         effects.length
           ? `Back to "${version.name}". Undo brings back what you had.`
           : `Nothing changed. The project is the same as "${version.name}".`,
@@ -167,8 +169,8 @@ function Versions() {
         </Button>
       </form>
       {/* Not a toast, which would take the Escape that closes this panel. */}
-      <p role="status" className="sr-only">
-        {save.isSuccess && `Saved "${save.variables.name}".`}
+      <p role="status" className={told ? "px-4 pb-2 text-sm text-text-2" : "sr-only"}>
+        {told}
       </p>
       {versions.error && (
         <EmptyState
@@ -199,7 +201,8 @@ function Versions() {
             </div>
             <Button
               size="sm"
-              disabled={restore.isPending || saving}
+              busy={restore.isPending}
+              disabled={saving}
               aria-label={`Restore ${version.name}`}
               onClick={() => restore.mutate(version)}
             >

@@ -490,7 +490,7 @@ export class Projects {
         }
         wanted.push(
           groupId
-            ? or(isNull(revisions.groupId), ne(revisions.groupId, groupId))
+            ? or(isNull(revisions.groupId), ne(revisions.groupId, groupId))!
             : ne(revisions.revision, newest.revision),
         );
       }

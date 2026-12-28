@@ -1,7 +1,4 @@
-import type { InferResponseType } from "hono/client";
-import type { api } from "../lib/api.ts";
-
-export type Revision = InferResponseType<(typeof api.projects)[":id"]["history"]["$get"]>[number];
+import type { Revision } from "../editor/history.ts";
 
 export interface HistoryRow {
   /** The newest revision in the row. */

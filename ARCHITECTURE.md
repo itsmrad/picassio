@@ -331,6 +331,9 @@ keeps the request, so it can be repeated or varied. Once a provider has taken a 
 written down before anything else happens, so a second worker asks for the result instead of paying
 again. Money goes back only when the provider cannot have charged.
 
+A voice must be on our list, or, with a person's own key, be a professional clone that ElevenLabs says
+is theirs and verified. `Generate` asks when the voice is ordered, and again right before it is paid for.
+
 `services.speech` says a text aloud and writes down what is said, both with the time of every word.
 Without a key for a provider, English is written down on this machine. The model for that (Whisper
 base, Apache 2.0) is downloaded to `MODELS_DIR` when somebody first needs it, about 210 MB, and every
