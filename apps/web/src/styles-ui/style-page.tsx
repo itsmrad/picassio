@@ -162,7 +162,15 @@ function Profile({ style, onSaved }: { style: Style; onSaved: Saved }) {
               Delete
             </Button>
           )}
-          {isSaved(style.id) && <Button onClick={() => setSharing(true)}>Share</Button>}
+          <Button
+            onClick={() =>
+              void onSaved(async () => setSharing(true)).catch((error) =>
+                toast(error.message, { kind: "error" }),
+              )
+            }
+          >
+            Share
+          </Button>
           {Object.keys(style.values).length > 0 && (
             <Button look="primary" onClick={() => setApplying(true)}>
               Use on a project

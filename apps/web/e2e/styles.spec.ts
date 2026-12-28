@@ -391,6 +391,17 @@ test("a failed video is tried again in its place, also when the style is full", 
   expect(asked).toHaveLength(2);
 });
 
+test("a ready-made style is saved before it is shared with a link", async ({ page }) => {
+  await page.getByRole("button", { name: /Vertical short/ }).click();
+  await page.getByRole("button", { name: "Share", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Share this style" });
+  await expect(page).toHaveURL(/\/styles\/sty_/);
+  await dialog.getByRole("button", { name: /^Create a public link/ }).click();
+  await expect(dialog.getByRole("textbox", { name: /^Public link to/ })).toHaveValue(
+    /\/shared-style\/.+/,
+  );
+});
+
 test("a style is shared with a link, copied by somebody else, and the link ends", async ({
   page,
   browser,
