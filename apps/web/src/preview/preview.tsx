@@ -16,6 +16,7 @@ import { Spinner } from "../ui/spinner.tsx";
 import { Handles } from "./handles.tsx";
 import { previewChoices, shortcuts, toggleFullScreen, toggleLoop } from "./keys.ts";
 import { options, startAfresh, useOptions, useStatus } from "./options.ts";
+import { PhoneBar } from "./phone-bar.tsx";
 import { PickColor } from "./pick-color.tsx";
 import { frameAt, Player } from "./player.ts";
 import { usePreparing } from "./preparing.ts";
@@ -24,7 +25,7 @@ const MARGIN = 16;
 const LEAST_ZOOM = 0.1;
 const MOST_ZOOM = 8;
 
-export function Preview() {
+export function Preview({ phone = false }: { phone?: boolean }) {
   const editor = useEditorStore();
   const project = useEditor((s) => s.doc.canvas);
   const empty = useEditor((s) => projectDurationMs(s.doc) === 0);
@@ -119,6 +120,7 @@ export function Preview() {
         </div>
         <Notes />
       </div>
+      {phone && !full && <PhoneBar />}
       <Transport vertical={isTall(project)} full={full} />
     </div>
   );
