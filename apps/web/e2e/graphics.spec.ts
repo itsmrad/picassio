@@ -79,6 +79,7 @@ test("a place is added to a map", async ({ page, project }) => {
   await page.getByRole("tab", { name: "Graphics" }).click();
   await page.getByRole("button", { name: "Add Map" }).click();
   const places = page.getByRole("group", { name: /^Places \d$/ });
+  await expect(places.first()).toBeVisible();
   const before = await places.count();
   await page.getByRole("button", { name: "Add", exact: true }).click();
   await expect(places).toHaveCount(before + 1);
