@@ -1,5 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readdirSync, statSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { Clip, type ClipInput, newId, type Op, type ProjectDoc, Track } from "@picassio/core";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
@@ -7,7 +14,7 @@ import { PER_MINUTE } from "../src/access/limits.ts";
 import { forgetSnapshots } from "../src/media/export.ts";
 import { ExportSettings, expectedBytes, planExport } from "../src/media/export-settings.ts";
 import { FfmpegError } from "../src/media/ffmpeg.ts";
-import { registerMediaJobs } from "../src/media/index.ts";
+import { registerMediaJobs, sweep } from "../src/media/index.ts";
 import { mostThreads, renderThreads, threadsWhenFree } from "../src/media/render-pool.ts";
 import { testServer, until } from "./helpers.ts";
 
@@ -653,6 +660,82 @@ test("a cancelled export can run again, until its saved project is swept away", 
     return now.finishedAt && now;
   });
   expect([late.status, late.error]).toEqual(["failed", "This export is too old. Start a new one."]);
+}, 60_000);
+
+test("a file that was stored but never became an asset goes, and a finished export stays", async () => {
+  const { services } = server;
+  const { storage, projects, jobs } = services;
+  const id = await project([cuts(film)], { width: 480, height: 270 });
+  const { path } = await exported(id, { format: "png" });
+
+  const putFile = storage.putFile;
+  const stored: string[] = [];
+  const saving = vi.spyOn(storage, "putFile").mockImplementation(async (key, file, mime) => {
+    await putFile(key, file, mime);
+    if (!key.startsWith("exports/")) return;
+    stored.push(key);
+    if (key.endsWith("/original")) await projects.remove(id, ana.userId);
+  });
+  const { body: job } = await ana("POST", `/api/projects/${id}/exports`, { format: "png" });
+  const ended = await until(async () => {
+    const now = await jobs.get(job.id, ana.userId);
+    return now.finishedAt && now;
+  }, 30_000);
+  saving.mockRestore();
+  expect(ended.status).toBe("failed");
+  expect(stored).toEqual([
+    ended.payload.snapshot,
+    `exports/${job.id}/original`,
+    `exports/${job.id}/thumb`,
+  ]);
+
+  // The server stops in the middle of tidying up. The next round goes on.
+  const remove = storage.remove;
+  let stops = 1;
+  const removing = vi.spyOn(storage, "remove").mockImplementation(async (keys) => {
+    if (keys.includes(stored[0]!) && stops-- > 0) throw new Error("The server stopped here.");
+    await remove(keys);
+  });
+  const later = new Date(Date.now() + 60_000);
+  await expect(forgetSnapshots(services, later)).rejects.toThrow("stopped here");
+  await forgetSnapshots(services, later);
+  removing.mockRestore();
+  expect(await Promise.all(stored.map((key) => storage.size(key)))).toEqual([null, null, null]);
+  expect(existsSync(path)).toBe(true);
+}, 60_000);
+
+test("a project saved for an export goes when the server stopped before it made the job", async () => {
+  const { services } = server;
+  const { storage, jobs, config } = services;
+  const id = await project([cuts(film)], { width: 480, height: 270 });
+  const putFile = storage.putFile;
+  let lost = "";
+  const saving = vi.spyOn(storage, "putFile").mockImplementation(async (key, file, mime) => {
+    await putFile(key, file, mime);
+    if (!/^exports\/tsk_\w+\.json$/.test(key)) return;
+    lost = key;
+    // The server stops here: nothing after this ever happens.
+    await new Promise(() => {});
+  });
+  void ana("POST", `/api/projects/${id}/exports`, { format: "png" });
+  await until(async () => lost);
+  saving.mockRestore();
+
+  // Another one stopped a moment later, when its job was there.
+  const { body: job } = await ana("POST", `/api/projects/${id}/exports`, { format: "png" });
+  const used = (await jobs.get(job.id, ana.userId)).payload.snapshot as string;
+  const copyOf = (key: string) => join(config.DATA_DIR, "work", key.replace("/", "-"));
+  expect(existsSync(copyOf(used))).toBe(false);
+  writeFileSync(copyOf(used), "{}");
+
+  await sweep(services);
+  expect(await storage.size(lost)).not.toBeNull();
+  const old = new Date(Date.now() - 2 * 24 * 3600_000);
+  for (const key of [lost, used]) utimesSync(copyOf(key), old, old);
+  await sweep(services);
+  expect(await storage.size(lost)).toBeNull();
+  expect(await storage.size(used)).not.toBeNull();
+  expect([lost, used].map((key) => existsSync(copyOf(key)))).toEqual([false, false]);
 }, 60_000);
 
 test("an error of the server is told in plain words, without its paths", async () => {

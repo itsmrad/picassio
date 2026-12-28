@@ -1,12 +1,12 @@
 import { readdir, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { Services } from "../services.ts";
-import { exportStopped, forgetSnapshots, runExport } from "./export.ts";
+import { exportStopped, forgetSnapshots, forgetUnasked, runExport } from "./export.ts";
 import { ingest, ingestStopped } from "./ingest.ts";
 
 /** Registers the jobs that work on media files. */
 export function registerMediaJobs(services: Services) {
-  const { jobs, config, log } = services;
+  const { jobs, log } = services;
   jobs.handle("asset.ingest", (context) => ingest(services, context), {
     // A long film takes many minutes, and other people's files wait in the same queue.
     perPerson: 2,
@@ -19,7 +19,7 @@ export function registerMediaJobs(services: Services) {
   });
   const tidy = () => {
     const old = new Date(Date.now() - KEEP_SNAPSHOTS_MS);
-    for (const clean of [sweep(config.DATA_DIR), forgetSnapshots(services, old)]) {
+    for (const clean of [sweep(services), forgetSnapshots(services, old)]) {
       clean.catch((err) => log.warn({ err }, "sweep failed"));
     }
   };
@@ -33,13 +33,15 @@ const KEEP_MS = { uploads: 3 * DAY, work: DAY };
 const KEEP_SNAPSHOTS_MS = 3 * DAY;
 
 /** Deletes uploads and work that nobody has touched for days: given up, or left by a crash. */
-async function sweep(dataDir: string) {
+export async function sweep(services: Services) {
   for (const [kind, keepMs] of Object.entries(KEEP_MS)) {
-    const folder = join(dataDir, kind);
+    const folder = join(services.config.DATA_DIR, kind);
     for (const name of await readdir(folder).catch(() => [])) {
       const path = join(folder, name);
       const { mtimeMs } = await stat(path).catch(() => ({ mtimeMs: Date.now() }));
-      if (Date.now() - mtimeMs > keepMs) await rm(path, { recursive: true, force: true });
+      if (Date.now() - mtimeMs <= keepMs) continue;
+      if (kind === "work") await forgetUnasked(services, name);
+      await rm(path, { recursive: true, force: true });
     }
   }
 }

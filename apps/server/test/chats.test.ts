@@ -244,6 +244,45 @@ test("proposed edits wait for a yes, and cannot be made twice", async () => {
   expect(await seconds()).toBe(6);
 });
 
+test("a proposal is accepted together with its edits, wherever the server stops", async () => {
+  const { ask, answered, last, seconds, url } = await newChat();
+  const { projects, events } = server.services;
+  claude.will([cut(0, 3)], ["I propose a cut."]);
+  await ask("Trim it", { mode: "propose" });
+  const { id } = await answered();
+  const accept = () => ana("POST", url(id, "proposal"), { accept: true });
+  const untouched = async () => {
+    expect((await last()).proposal.status).toBe("open");
+    expect(await seconds()).toBe(10);
+  };
+
+  // It stops right before the edits: nothing after this ever happens.
+  const commit = vi.spyOn(projects, "commit").mockImplementationOnce(() => new Promise(() => {}));
+  void accept();
+  await until(async () => commit.mock.calls.length > 0);
+  commit.mockRestore();
+  await untouched();
+
+  // It stops while they are being saved.
+  const publish = events.publish.bind(events);
+  const seen: string[] = [];
+  const news = vi.spyOn(events, "publish").mockImplementation(async (event, tx) => {
+    seen.push(event.type);
+    if (event.type === "project.revision") throw new Error("The server stopped here.");
+    return publish(event, tx);
+  });
+  expect((await accept()).status).toBe(500);
+  news.mockRestore();
+  expect(seen).toContain("chat.message");
+  await untouched();
+
+  const accepted = await accept();
+  expect([accepted.status, accepted.body.proposal.status]).toEqual([200, "applied"]);
+  expect(await seconds()).toBe(7);
+  expect((await accept()).body.error.code).toBe("not_open");
+  expect(await seconds()).toBe(7);
+});
+
 test("a proposal that no longer fits is refused and stays open", async () => {
   const { ask, answered, url, quieter } = await newChat();
   claude.will([louder], ["Proposed."]);
