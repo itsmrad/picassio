@@ -1,7 +1,7 @@
 import { type Asset, fileUrl, type Known, madeFile, type PreviewFile } from "../dock/assets.ts";
-import type { Preparing } from "../dock/preparing.ts";
 import { ApiError, api, read } from "../lib/api.ts";
 import { openFile, type Picture, type SourceFile, UnplayableError } from "./media.ts";
+import { lacksPreview, type Preparing } from "./preparing.ts";
 
 /** The files a project uses: opened when they are first needed, closed when there are too many. */
 
@@ -113,8 +113,7 @@ class Shelf<T> {
 
 export class Files {
   /** Set this again whenever it changes: files are opened once they are made. */
-  known: Known = { isPending: true };
-  preparing: Preparing = {};
+  known: Known & { preparing?: Preparing } = { isPending: true };
   /** Originals that need a copy before they can play here. */
   private readonly needCopy = new Set<string>();
   private readonly problems = new Map<string, string>();
@@ -186,7 +185,8 @@ export class Files {
   /** Why a file cannot be shown or heard, for people. */
   problemOf(assetId: string): string | null {
     const asset = this.known.data?.find((a) => a.id === assetId);
-    const waits = asset && !this.media.has(assetId) && unfinished(asset, this.preparing[assetId]);
+    const preparing = this.known.preparing?.[assetId];
+    const waits = asset && !this.media.has(assetId) && unfinished(asset, preparing);
     return waits || (this.problems.get(assetId) ?? null);
   }
 
@@ -202,13 +202,11 @@ const PLAYABLE: PreviewFile[] = ["proxy", "original"];
 class PartError extends Error {}
 
 /** What to say about a file that the server has not made, or cannot make. */
-function unfinished(
-  { name, status, error, kind, files }: Asset,
-  preparing?: number | string,
-): string | null {
+function unfinished(asset: Asset, preparing?: number | string): string | null {
+  const { name, status, error } = asset;
   if (status === "failed") return `"${name}" cannot be used. ${error ?? "Upload it again."}`;
-  if (files.includes(kind === "image" ? "original" : "proxy")) return null;
-  if (typeof preparing === "string") return `"${name}" cannot play here. ${preparing}`;
+  if (!lacksPreview(asset)) return null;
+  if (typeof preparing === "string") return `"${name}" has no preview. ${preparing}`;
   const share = preparing ? `, ${preparing}% done` : "";
   return `"${name}" is getting ready${share}. It plays here as soon as it is.`;
 }

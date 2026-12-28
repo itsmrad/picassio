@@ -65,9 +65,12 @@ export const steady = (video: VideoInfo, first = 0) =>
 export const normalise = (video: VideoInfo, size: Size) =>
   `${upright(video, size, "out_color_matrix=bt709:out_range=tv")},format=${video.transparent ? "yuva420p" : "yuv420p"}`;
 
-/** For drawing: RGBA pixels. */
+/**
+ * For drawing: RGBA pixels. By way of separate colour planes, which gives the same pixels for less
+ * than half of the work.
+ */
 export const drawable = (video: VideoInfo, size: Size) =>
-  `${upright(video, size, "flags=bicubic+accurate_rnd+full_chroma_int")},format=rgba`;
+  `${upright(video, size, "flags=bicubic+accurate_rnd+full_chroma_int")},format=${video.transparent ? "" : "gbrp,format="}rgba`;
 
 /** Transparent pictures are shown on white where a file has no transparency. */
 export const ON_WHITE =
