@@ -343,10 +343,12 @@ export class Jobs {
         eq(
           jobs.id,
           sql`(select id from jobs
+               left join unnest(${sql.param(served)}::text[]) with ordinality as turn(person, place)
+                 on turn.person = owner_id
                where type in (${list})
                  and ((status = 'queued' and run_at <= now()) or (status = 'running' and lease_until < now()))${sql.join(busy)}
-               order by priority desc, coalesce(array_position(${sql.param(served)}::text[], owner_id), 0), run_at
-               limit 1 for update skip locked)`,
+               order by priority desc, coalesce(turn.place, 0), run_at
+               limit 1 for update of jobs skip locked)`,
         ),
       )
       .returning();
