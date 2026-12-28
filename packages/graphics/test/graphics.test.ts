@@ -13,6 +13,7 @@ import {
   textsIn,
   timeToNarration,
 } from "../src/index.ts";
+import { judge } from "../src/lint.ts";
 import { context, SHAPES } from "./templates.ts";
 
 const themes = Object.keys(THEMES);
@@ -180,6 +181,21 @@ describe("lintGraphic", () => {
       });
     expect(judged(64).join()).toMatch(/lines.0: too long to read at this size/);
     expect(judged(30)).toEqual([]);
+  });
+
+  test("asks for fewer items where a text is too short to cut", () => {
+    const box = { x: 100, y: 100, w: 80, h: 30 };
+    const look = { role: "label", color: "#000000", on: "#ffffff", opacity: 1 } as const;
+    const small = { text: "$100", size: 20, minSize: 26, broken: false, prop: false };
+    const frame = { width: 1080, height: 1080, durationMs: 6000 };
+    const safe = { x: 0, y: 0, w: 1080, h: 1080 };
+    const said = judge(
+      [{ atMs: 3000, records: [{ ...small, ...look, box, ink: box }] }],
+      {},
+      { ...frame, safe },
+    ).join();
+    expect(said).toContain("too small to read. Use fewer items");
+    expect(said).not.toContain("characters");
   });
 
   test("names the field that is too long", () => {

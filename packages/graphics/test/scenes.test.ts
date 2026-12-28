@@ -129,6 +129,10 @@ test("a journey keeps all its signs, and its words stay off them and off the sun
               .filter(({ label }) => texts.some((r) => r.role === "label" && r.text === label));
             if (signs.length < content.stops.length - 1)
               bad.push(`${where}: ${signs.length} of ${content.stops.length - 1} signs`);
+            const small =
+              signs.length && texts.find((r) => r.role === "label" && r.size < r.minSize);
+            if (small && variant === "down" && width > height)
+              bad.push(`${where}: ${small.text} is too small to read`);
             // The words of the story are drawn last.
             const words = texts.slice(texts.findIndex((r) => r.role === "heading"));
             if (content.stops.every((stop) => "value" in stop)) {
