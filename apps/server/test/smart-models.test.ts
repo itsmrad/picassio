@@ -69,6 +69,8 @@ it("stops waiting for a hanging download when the edit is cancelled, and gives i
 });
 
 it("knows what is stored about a picture, which has no length", () => {
-  expect(lookKeys({ id: "a", durationMs: null })).toHaveLength(1);
-  expect(lookKeys({ id: "a", durationMs: 60_001 })).toHaveLength(2);
+  // Also what older versions stored, which has to go with the picture.
+  const all = [4, 3, 2, 1].map((version) => `assets/a/look${version}-0`);
+  expect(lookKeys({ id: "a", durationMs: null })).toEqual(all);
+  expect(lookKeys({ id: "a", durationMs: 60_001 })).toHaveLength(8);
 });

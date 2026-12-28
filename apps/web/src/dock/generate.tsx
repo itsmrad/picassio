@@ -2,11 +2,12 @@ import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-quer
 import { useEffect, useState } from "react";
 import { playback } from "../editor/playback.ts";
 import { useEditor } from "../editor/store.ts";
-import { api, read } from "../lib/api.ts";
+import { api, needsNewKey, read } from "../lib/api.ts";
 import { KeyMessage, providerName } from "../settings/key-link.tsx";
 import { Button } from "../ui/button.tsx";
 import { Checkbox } from "../ui/checkbox.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
+import { Loading } from "../ui/loading.tsx";
 import { Segmented } from "../ui/segmented.tsx";
 import { Select } from "../ui/select.tsx";
 import { Textarea } from "../ui/textarea.tsx";
@@ -58,7 +59,7 @@ export function Generate() {
         action={<Button onClick={() => models.refetch()}>Try again</Button>}
       />
     );
-  if (!models.data) return null;
+  if (!models.data) return <Loading what="models" className="px-4 py-1.5" />;
   return (
     <div className="flex flex-col">
       <Form models={models.data} projectId={projectId} />
@@ -75,12 +76,11 @@ function Form({ models, projectId }: { models: MediaModel[]; projectId: string }
   return (
     <form
       aria-label="Generate"
-      className="flex flex-col gap-3 px-4 pt-1 pb-4"
+      className="flex flex-col gap-3 px-4 pt-1.5 pb-4"
       onSubmit={(event) => event.preventDefault()}
     >
       <Segmented
         label="What to make"
-        size="md"
         value={draft.kind}
         onChange={(kind) => change({ kind })}
         options={KINDS}
@@ -234,6 +234,7 @@ function Settings({ draft, model }: { draft: Draft; model: MediaModel }) {
           aria-label="Words to sing"
           className="mt-1 max-h-40"
           placeholder="Words to sing. Leave empty for music without singing."
+          maxLength={3500}
           value={draft.lyrics}
           onChange={(event) => change({ lyrics: event.target.value })}
         />
@@ -314,6 +315,12 @@ function useSettled<T>(value: T, ms: number): T {
   return settled;
 }
 
+/**
+ * The versions that were asked for last, kept until all are ordered. Pressing again after a lost
+ * answer then goes on with the same ones and pays once, also when the panel was closed meanwhile.
+ */
+let order = { of: "", key: "", done: 0 };
+
 /** The price, and the button that spends it. */
 function Start({
   draft,
@@ -357,13 +364,19 @@ function Start({
   const start = async () => {
     setBusy(true);
     const atMs = playback.getState().timeMs;
+    const of = `${draft.versions} ${asked}`;
+    if (order.of !== of) order = { of, key: crypto.randomUUID(), done: 0 };
+    const mine = order;
     try {
-      for (let version = 0; version < draft.versions; version++) {
-        const asset = await read(api.generate.$post({ json: request }));
-        if (draft.place && version === 0) placeWhenReady(projectId, asset.id, atMs);
+      for (; mine.done < draft.versions; mine.done++) {
+        const headers = { "idempotency-key": `${mine.key}-${mine.done}` };
+        const asset = await read(api.generate.$post({ json: request }, { headers }));
+        if (draft.place && mine.done === 0) placeWhenReady(projectId, asset.id, { atMs });
         applyStarted(queries, asset as unknown as Asset);
       }
+      if (order === mine) order = { of: "", key: "", done: 0 };
     } catch (error) {
+      if (needsNewKey(error)) mine.key = crypto.randomUUID();
       setProblem((error as Error).message);
     }
     setBusy(false);

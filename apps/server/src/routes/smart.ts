@@ -5,14 +5,18 @@ import type { Services } from "../services.ts";
 import { shownJob } from "../shown.ts";
 import {
   estimateHighlights,
+  estimatePublishText,
   HighlightProjects,
   SMART_EDITS,
   startHighlightProjects,
   startHighlights,
+  startPublishText,
   startSmartEdit,
 } from "../smart/index.ts";
 import type { AppEnv } from "./context.ts";
 import { valid } from "./valid.ts";
+
+const Publish = z.object({ projectId: z.string().max(64), model: z.string().max(220) });
 
 export const smartRoutes = (services: Services) =>
   new Hono<AppEnv>()
@@ -59,6 +63,22 @@ export const smartRoutes = (services: Services) =>
           c.req.valid("json"),
         );
         return c.json(started.map(shownJob), 202);
+      },
+    )
+    .post(
+      "/publish/estimate",
+      requireScope("read", { body: "projectId" }),
+      valid("json", Publish),
+      async (c) =>
+        c.json(await estimatePublishText(services, c.get("userId"), c.req.valid("json"))),
+    )
+    .post(
+      "/publish",
+      requireScope("generate", { body: "projectId" }),
+      valid("json", Publish),
+      async (c) => {
+        const job = await startPublishText(services, c.get("userId"), c.req.valid("json"));
+        return c.json(shownJob(job), 202);
       },
     )
     .post(

@@ -1,5 +1,4 @@
-import type { ProjectDoc } from "@picassio/core";
-import { type GraphicSpec, parseGraphic, TEMPLATES, THEMES } from "@picassio/graphics";
+import { parseGraphic, TEMPLATES } from "@picassio/graphics";
 import { z } from "zod";
 import { labelOf } from "../lib/format.ts";
 
@@ -38,6 +37,42 @@ export function shapeOf(template: string): Shape {
 /** A choice as people read it. One that is a name already, such as a country, stays as it is. */
 export const choiceLabel = (value: string) => (/^[A-Z]/.test(value) ? value : labelOf(value));
 
+/** Fields whose own names say too little. The name alone, or after the template it is meant for. */
+const FIELD_NAMES: Record<string, string> = {
+  at: "Pin",
+  by: "Who says it",
+  x: "From the left (0 to 1)",
+  y: "From the top (0 to 1)",
+  of: "Out of",
+  "fill.of": "Filled with",
+  "code.from": "First line",
+  "code.to": "Last line",
+  "trend.x": "Label",
+  "trend.y": "Value",
+  "trend.y2": "Second value",
+  "trend.name": "Line name",
+  "trend.name2": "Second line name",
+};
+
+/** What the form calls a field of a template. */
+export const fieldLabel = (template: string, name: string): string =>
+  FIELD_NAMES[`${template}.${name}`] ?? FIELD_NAMES[name] ?? labelOf(name);
+
+/** The people of a dialogue as its form names them, in order. Empty for other graphics. */
+export function peopleIn(content: Content): string[] {
+  if (!Array.isArray(content.people)) return [];
+  const names = (content.people as { look: string; name?: string }[]).map(
+    ({ look, name }) => name?.trim() || choiceLabel(look),
+  );
+  return names.map((name, i) =>
+    names.indexOf(name) === names.lastIndexOf(name) ? name : `${name} (${i + 1})`,
+  );
+}
+
+/** Whether a graphic is still complete without one of its values. */
+export const canLeaveOut = (graphic: Content, path: string): boolean =>
+  parseGraphic(withContent(graphic, setAt(graphic.content as Content, path, undefined))).ok;
+
 /** The least a shape asks for, named after its fields. */
 export function fillIn(shape: Shape, name = "text"): unknown {
   if (shape.const !== undefined) return shape.const;
@@ -64,13 +99,6 @@ export const startingContent = (template: string) => TEMPLATES[template]!.exampl
 
 /** Belongs over other pictures, instead of filling the frame by itself. */
 export const goesOver = (template: string): boolean => TEMPLATES[template]?.ground === "none";
-
-/** The look of the graphics already in the project, so that new ones match. */
-export function themeOf(doc: ProjectDoc): GraphicSpec["theme"] {
-  const graphics = doc.tracks.flatMap((t) => t.clips.filter((c) => c.type === "graphic"));
-  const theme = graphics.at(-1)?.graphic.theme as GraphicSpec["theme"] | undefined;
-  return theme ?? Object.keys(THEMES)[0]!;
-}
 
 /** A graphic with other content. Times set for each item no longer fit when their number changes. */
 export function withContent(graphic: Content, content: Content): Content {
@@ -121,12 +149,23 @@ export function onlyField(item: Shape): string | null {
   return fields.length === 1 ? fields[0]! : null;
 }
 
+/** Lines of a dialogue count its people, so they follow them. The first person takes over the lines of one who is gone. */
+function followPeople(content: Content, order: Order): Content {
+  if (!Array.isArray(content.lines)) return content;
+  const lines = (content.lines as { by?: number }[]).map((line) => ({
+    ...line,
+    by: Math.max(0, order.indexOf(line.by ?? 0)),
+  }));
+  return { ...content, lines };
+}
+
 /**
  * The content with a list in a new order. Some rows need more than the form can know, as a place
  * on a map needs a pin or a country. When a new one is refused, it becomes a copy of the last row.
  */
 export function withOrder(graphic: Content, path: string, order: Order): Content {
-  const content = graphic.content as Content;
+  const before = graphic.content as Content;
+  const content = path === "content.people" ? followPeople(before, order) : before;
   const list = (valueAt(content, path) as unknown[] | undefined) ?? [];
   const next = setAt(content, path, arrange(list, order));
   const last = list.at(-1);
@@ -154,22 +193,35 @@ export function sayProblem(shape: Shape, value: unknown, problem: string): strin
   if (value === undefined || String(value).trim() === "") {
     return number ? "Write a number here." : "Write something here.";
   }
+  const inFull = `${problem.charAt(0).toUpperCase()}${problem.slice(1)}.`;
+  if (shape.type === "array") return inFull;
   if (!number) return `${labelOf(problem)}.`;
   if (shape.type === "integer" && !Number.isInteger(value)) return "Use a whole number.";
   const [least, most] = [shape.minimum, shape.maximum].map((n) =>
     Math.abs(n ?? Number.MAX_SAFE_INTEGER) < Number.MAX_SAFE_INTEGER ? n : undefined,
   );
+  // Fine by itself, but not next to the other fields.
+  if ((value as number) >= (least ?? -Infinity) && (value as number) <= (most ?? Infinity))
+    return inFull;
   if (least !== undefined && most !== undefined) return `Use a number from ${least} to ${most}.`;
   return least !== undefined ? `Use ${least} or more.` : `Use ${most} or less.`;
 }
 
 /** "content.items.0.text: too long" becomes "Items 1, text: too long". */
-export function readable(problem: string): string {
+export function readable(problem: string, template = ""): string {
   const [, path = "", message = problem] = /^([\w.]+): (.*)$/s.exec(problem) ?? [];
   const parts = path.split(".").filter((part) => part !== "content" && part !== "durationMs");
   const where = labelOf(
-    parts.map((part) => (/^\d+$/.test(part) ? `${Number(part) + 1},` : part)).join(" "),
+    parts
+      .map((part) => (/^\d+$/.test(part) ? `${Number(part) + 1},` : fieldLabel(template, part)))
+      .join(" "),
   ).replace(/,$/, "");
-  const text = message.replaceAll("variant", "layout");
+  const text = message
+    .replaceAll("variant", "layout")
+    .replace(
+      /(\d+) ms, this has (\d+)/,
+      (_, least, now) =>
+        `${least / 1000} seconds, this has ${Math.round(now / 100) / 10}. Make the clip longer`,
+    );
   return where ? `${where}: ${text}` : text.charAt(0).toUpperCase() + text.slice(1);
 }

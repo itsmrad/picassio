@@ -1,4 +1,5 @@
 import { basename } from "node:path";
+import { tabKey } from "./helpers.ts";
 import { expect, media, test, upload } from "./setup.ts";
 
 const GOOD = "sk_made_up_for_this_test_9f3c";
@@ -74,11 +75,11 @@ test("a problem with the address of an own service is shown there", async ({
   await address.fill("https://localhost/v1");
   await form.getByRole("textbox", { name: "Key", exact: true }).fill("made-up");
   await names.fill("x".repeat(201));
-  await names.press("Tab");
+  await names.press(tabKey(page));
   await page.keyboard.press("Enter");
   await expect(names).toHaveAccessibleDescription(/at most 200 letters/);
   await names.fill("local");
-  await names.press("Tab");
+  await names.press(tabKey(page));
   await page.keyboard.press("Enter");
   await expect(address).toHaveAccessibleDescription(
     "Use an https address that is open to the internet.",
@@ -100,8 +101,9 @@ test("spending shows what was made, by company and project", async ({ page, proj
     const companies = page.getByRole("table", { name: "By company" });
     await expect(companies.getByRole("row", { name: /fal 1 call/ })).toBeVisible({ timeout: 1000 });
   }).toPass();
+  // The picture, and the check that comes before it.
   const projects = page.getByRole("table", { name: "By project" });
-  await expect(projects.getByRole("row", { name: /Test 1 call under \$0\.01/ })).toBeVisible();
+  await expect(projects.getByRole("row", { name: /Test 2 calls under \$0\.01/ })).toBeVisible();
 });
 
 test("captions and the chat lead to the missing key too", async ({ page, project: _, context }) => {

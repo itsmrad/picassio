@@ -62,4 +62,4 @@ bun install
 npm run dev
 ```
 
-On Linux, run `scripts/install-ffmpeg` before `npm run dev`: the tested FFmpeg version may have changed.
+Run `scripts/install-ffmpeg` before `npm run dev`: the tested FFmpeg version may have changed.

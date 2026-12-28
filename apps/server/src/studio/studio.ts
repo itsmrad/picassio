@@ -1,4 +1,5 @@
 import { setTimeout } from "node:timers/promises";
+import { isDeepStrictEqual } from "node:util";
 import {
   type AssetRef,
   findSound,
@@ -8,12 +9,18 @@ import {
   type ProjectDoc,
   SOUNDS,
   type Sound,
+  UNTITLED,
 } from "@picassio/core";
 import { TEMPLATES, THEMES } from "@picassio/graphics";
+import { PLACES } from "@picassio/graphics/scenery";
+import { THING_NAMES } from "@picassio/graphics/things";
+import type { Logger } from "pino";
 import { z } from "zod";
 import type { Ai } from "../ai/ai.ts";
+import { PROVIDERS, type ProviderId } from "../ai/providers.ts";
 import { type Asset, Assets } from "../assets/service.ts";
-import { AppError } from "../errors.ts";
+import { AppError, reasonFor } from "../errors.ts";
+import { findCheckers } from "../generate/people.ts";
 import type { Generate } from "../generate/service.ts";
 import { PermanentError } from "../jobs/queue.ts";
 import type { Projects } from "../projects/service.ts";
@@ -30,7 +37,7 @@ import {
   replaceScenes,
   timingOf,
   type Voiced,
-  varyArt,
+  varyLooks,
   withHits,
 } from "./assemble.ts";
 import {
@@ -97,6 +104,7 @@ export class Studio {
     ai: Ai;
     assets: Assets;
     generate: Generate;
+    log: Logger;
     projects: Projects;
     runs: Runs;
     speech: Speech;
@@ -141,7 +149,12 @@ export class Studio {
         : [{ key: "plan", kind: "plan", title: "Script" }],
       idempotencyKey,
     });
-    return this.deps.runs.get(id, ownerId);
+    const run = await this.deps.runs.get(id, ownerId);
+    // As the database keeps it: without the fields that are undefined.
+    if (!isDeepStrictEqual(inputOf(run).request, JSON.parse(JSON.stringify(request)))) {
+      throw new AppError(409, "key_used", "This idempotency key belongs to another video.");
+    }
+    return run;
   }
 
   /** What `create` would probably cost, and how long it would take. Spends nothing. */
@@ -152,7 +165,26 @@ export class Studio {
   private async setup(ownerId: string, request: StudioRequest): Promise<Setup> {
     await this.deps.projects.get(request.projectId, ownerId);
     checkRequest(request, MENU);
+    // Otherwise the script would be paid for before anybody hears of it.
+    if (request.voice !== "none" || request.media !== "none")
+      await findCheckers(this.deps.ai, ownerId);
+    await this.checkNarrator(ownerId, request);
     return chooseSetup(request, ownerId, this.deps.ai);
+  }
+
+  /** Before the script is paid for: without its key the video could never be finished. */
+  private async checkNarrator(ownerId: string, { voice }: StudioRequest) {
+    if (voice === "none") return;
+    const { ai, generate } = this.deps;
+    const { model } = await generate.estimate({ kind: "voice", prompt: "a", ...voice }, ownerId);
+    const provider = model.split("/")[0] as ProviderId;
+    if (await ai.hasKey(ownerId, provider)) return;
+    const { label } = PROVIDERS[provider];
+    throw new AppError(
+      422,
+      "no_key",
+      `The narrator needs a key for ${label}. Add it in Settings, or turn the narrator off.`,
+    );
   }
 
   /** Saves a script that a person edited, before the scenes are made. */
@@ -354,15 +386,24 @@ export class Studio {
   }
 
   /** Splits the work, once the person is happy with the script. */
-  private async cast({ run }: TaskContext): Promise<TaskResult> {
-    const { setup } = inputOf(run);
+  private async cast({ run, spend }: TaskContext): Promise<TaskResult> {
+    const { request, setup } = inputOf(run);
     const plan = Plan.parse(run.plan);
+    if (request.voice !== "none") {
+      const script = plan.scenes.map((scene) => spokenText(plan, scene)).join("\n\n");
+      try {
+        await this.deps.generate.checkScript(spend("voice"), script);
+      } catch (error) {
+        if (!(error instanceof AppError && error.code === "real_person")) throw error;
+        return { review: `${error.message} Change the script, then continue.`, unfinished: true };
+      }
+    }
     const voices: NewTask[] = plan.scenes.map(({ id }, index, all) => ({
       key: `voice:${id}`,
       kind: "voice",
       title: `Voice, ${sceneTitle(plan, id)}`,
       needs: index < VOICES_AT_ONCE ? [] : [`voice:${all[index - VOICES_AT_ONCE]!.id}`],
-      input: { scene: id },
+      input: { scene: id, checked: true },
     }));
     const draws: NewTask[] = shareOut(plan.scenes, setup.scenesPerCall).map((ids, index, all) => ({
       key: `draw:${ids[0]}`,
@@ -413,11 +454,12 @@ export class Studio {
     const asset = await this.order(ctx, async (id) => {
       const input = {
         ...voice,
-        text: pronounce(narration, plan.bible.say),
+        text: spokenText(plan, scene),
         language: request.language,
         name: `${scene.id} ${scene.headline}`,
       };
-      return (await this.deps.speech.say(ctx.spend("voice"), input, id)).asset;
+      const checked = ctx.task.input.checked === true;
+      return (await this.deps.speech.say(ctx.spend("voice"), input, id, checked)).asset;
     });
     const heard = asset.transcript?.words ?? [];
     const durationMs = asset.durationMs!;
@@ -550,7 +592,8 @@ export class Studio {
       // Money is for the person to decide about, and a step that was stopped has no result.
       if (error instanceof AppError && (error.status === 402 || error.code === "stopped"))
         throw error;
-      return { output: { failed: (error as Error).message } };
+      this.deps.log.warn({ err: error, run: ctx.run.id }, "a picture or sound was left out");
+      return { output: { failed: reasonFor(error) } };
     }
   }
 
@@ -571,7 +614,7 @@ export class Studio {
       // One that could not be made leaves the one from before.
       pictures.set(id, { ...pictures.get(id), failed: undefined, ...output });
     }
-    const varied: Piece[] = varyArt(
+    const varied: Piece[] = varyLooks(
       plan.scenes.map((scene) => ({
         scene,
         graphic: drawn.get(scene.id)!.graphic,
@@ -594,6 +637,9 @@ export class Studio {
     const { plan, pieces, drawn, pictures, look } = await this.gather(ctx);
     const music = await this.music(ctx, plan.bible.music);
     const { run } = ctx;
+    await this.deps.projects.rename(run.projectId, run.ownerId, plan.title, {
+      only: UNTITLED,
+    });
     const revision = await this.commitOnce(
       ctx,
       () => run.id,
@@ -756,7 +802,13 @@ const updateTask = (
 const NEED_FILES = ["lowerThird", "photo", "album", "callouts", "beforeAfter"];
 const CHOICE = Object.values(TEMPLATES).filter((t) => !NEED_FILES.includes(t.id));
 const MENU: Menu = {
-  templates: CHOICE.map((t) => `- ${t.id}: ${t.useFor}`).join("\n"),
+  templates: `${CHOICE.map((t) => `- ${t.id}: ${t.useFor}`).join("\n")}
+
+# What can be drawn
+- "travel" moves one of these and nothing else: ${THING_NAMES.join(", ")}.
+- "fill" has water or coins in a jar. "crowd" and "dialogue" have people.
+- The places behind them are ${PLACES.join(", ")}, and a room for "dialogue".
+- The others draw words, figures, and boxes, some with a small icon.`,
   templateIds: new Set(CHOICE.map((t) => t.id)),
   themes: Object.values(THEMES)
     .map((t) => `- ${t.name}: ${t.goodFor}`)
@@ -774,6 +826,9 @@ function sceneOf(plan: Plan, id: string): Scene {
   if (!scene) throw new AppError(404, "not_found", `There is no scene ${id}.`);
   return scene;
 }
+
+/** What the voice is given to read. */
+const spokenText = (plan: Plan, { narration }: Scene) => pronounce(narration, plan.bible.say);
 
 /** Groups of neighbouring scenes. A scene that continues another goes to the same person. */
 export function shareOut(scenes: Scene[], size: number): string[][] {

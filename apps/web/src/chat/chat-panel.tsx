@@ -3,7 +3,10 @@ import { DropdownMenu } from "radix-ui";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
+import { useAssets } from "../dock/assets.ts";
+import { startsWithBrief } from "../dock/open.ts";
 import { useEditor, useEditorStore } from "../editor/store.ts";
+import { useKept } from "../lib/kept.ts";
 import { RunLine, useRunNews } from "../runs/run-line.tsx";
 import { useRun } from "../runs/server.ts";
 import { openKeys } from "../settings/key-link.tsx";
@@ -31,7 +34,7 @@ const NO_EDITS: Edit[] = [];
 export function ChatPanel() {
   const projectId = useEditor((s) => s.projectId);
   const [chat, setChat] = useState<ChatStore | null>(null);
-  const [video, setVideo] = useState(false);
+  const [video, setVideo] = useState(startsWithBrief);
   const [wasOpen, setWasOpen] = useState(false);
   const newest = useRun(projectId);
   const { run } = newest;
@@ -54,6 +57,8 @@ export function ChatPanel() {
               size="sm"
               look="quiet"
               onClick={() => {
+                // Or a reload would open the brief again.
+                history.replaceState(null, "");
                 setVideo(false);
                 setWasOpen(true);
               }}
@@ -312,21 +317,23 @@ function Log({ count, children }: { count: number; children: React.ReactNode }) 
 
 function Suggestions({ onPick, onVideo }: { onPick(idea: string): void; onVideo(): void }) {
   const doc = useEditor((s) => s.doc);
-  const ideas = suggestions(doc);
+  // The project itself only knows the files on its timeline.
+  const { data: files } = useAssets(useEditor((s) => s.projectId));
+  const ideas = suggestions(doc, !!files?.some((file) => file.status === "ready"));
   const empty = doc.tracks.every((t) => !t.clips.length);
   return (
     <section aria-label="Suggestions" className="flex flex-col gap-2">
       <p className="text-text-2">
         {ideas.length
           ? "Ask for a cut, captions, music, or a new look. For example:"
-          : "Add footage to the timeline, then ask for a change here. Or start from words:"}
+          : "Upload footage, then ask for a cut here. Or start from words:"}
       </p>
-      <ul className="-mx-2 flex flex-col">
+      <ul className="flex flex-col gap-1.5">
         {ideas.map((idea) => (
           <li key={idea}>
             <button
               type="button"
-              className="w-full rounded-control px-2 py-1.5 touch:min-h-11 text-left hover:bg-bg-3"
+              className="w-full rounded-control bg-bg-2 px-3 py-1.5 touch:min-h-11 text-left hover:bg-bg-3"
               onClick={() => onPick(idea)}
             >
               {idea}
@@ -337,7 +344,7 @@ function Suggestions({ onPick, onVideo }: { onPick(idea: string): void; onVideo(
           <li>
             <button
               type="button"
-              className="flex w-full items-center gap-2 rounded-control px-2 py-1.5 text-left hover:bg-bg-3"
+              className="flex w-full items-center gap-2 rounded-control bg-bg-2 px-3 py-1.5 text-left hover:bg-bg-3"
               onClick={onVideo}
             >
               <Clapperboard size={16} strokeWidth={1.5} aria-hidden /> Make a whole video from a
@@ -416,24 +423,4 @@ function PastChats({ chat }: { chat: ChatStore }) {
       />
     </>
   );
-}
-
-/** Remembered on this device. Works without storage, for example in a private window. */
-function useKept<T extends string>(key: string, first: T): [T, (value: T) => void] {
-  const [value, setValue] = useState<T>(() => {
-    try {
-      return (localStorage.getItem(key) as T) ?? first;
-    } catch {
-      return first;
-    }
-  });
-  return [
-    value,
-    (next) => {
-      setValue(next);
-      try {
-        localStorage.setItem(key, next);
-      } catch {}
-    },
-  ];
 }

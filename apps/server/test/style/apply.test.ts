@@ -147,6 +147,120 @@ describe("applying a style", () => {
     expect(midWord).toHaveLength(0);
   });
 
+  test("cuts that are there already get the closer framing, also when no shot is long", () => {
+    // Somebody who pauses after every two seconds.
+    const talk = Array.from({ length: 70 }, (_, i) => {
+      const startMs = i * 300 + Math.floor(i / 7) * 700;
+      return { text: "word", startMs, endMs: startMs + 280 };
+    });
+    const about = { ...context, transcripts: new Map([["talk", talk]]) };
+    const doc = project();
+    track(doc, "trk_main").clips = [{ ...main(doc)[0]!, durationMs: 27_300 }];
+    track(doc, "trk_overlay").clips = [];
+    const { doc: once, made, parts } = planStyle(doc, fast, about);
+    const scales = main(once).map(scaleOf);
+    expect(scales.length).toBeGreaterThan(8);
+    expect(scales).toEqual(scales.map((_, i) => (i % 2 ? 1.18 : 1)));
+    const shots = parts.find((p) => p.part === "shots");
+    const near = scales.filter((s) => s > 1).length;
+    expect(shots).toMatchObject({ result: "changed", done: `${near} closer framings added` });
+
+    // Again, it does not get closer still. A style without them takes them back.
+    expect(planStyle(once, fast, { ...about, made }).ops).toEqual([]);
+    const after = main(planStyle(once, calm, { ...about, made }).doc);
+    expect(after.map(scaleOf)).toEqual(after.map(() => 1));
+
+    // One that someone framed by hand stays.
+    const { id } = main(once)[3]!;
+    const edited = applyOps(once, [
+      { type: "clip.update", clipId: id, patch: { transform: { scale: 1.4 } } },
+    ]);
+    for (const { id: name, values } of PRESETS) {
+      const later = main(planStyle(edited, values, { ...about, made, parts: ["shots"] }).doc);
+      expect(scaleOf(later.find((c) => c.id === id)!), name).toBe(1.4);
+    }
+  });
+
+  test("closer framings of an earlier style go when the next one says nothing about them", () => {
+    const parts = ["shots"] as const;
+    const near = (doc: ProjectDoc) => main(doc).filter((c) => scaleOf(c) > 1).length;
+    const stayed: string[] = [];
+    let tried = 0;
+    for (const { id, values } of PRESETS) {
+      const first = planStyle(project(), values, { ...context, parts });
+      if (!near(first.doc)) continue;
+      for (const { id: name, values: next } of PRESETS) {
+        const { "zoom.punchesPerMin": _, "cuts.jump": __, ...silent } = next;
+        tried++;
+        const { doc } = planStyle(first.doc, silent, { ...context, parts, made: first.made });
+        if (near(doc)) stayed.push(`${id}, then ${name}`);
+      }
+    }
+    expect(tried).toBeGreaterThan(10);
+    expect(stayed).toEqual([]);
+  });
+
+  test("a closer framing also goes from under a slow zoom that stays", () => {
+    const parts = ["shots"] as const;
+    // What shows: the keyframes of a zoom replace the size of the shot.
+    const widest = (clip: Clip) => {
+      const zoom = "transform" in clip ? (clip.transform.keyframes.scale ?? []) : [];
+      return zoom.length ? Math.min(...zoom.map((k) => k.value)) : scaleOf(clip);
+    };
+    const near = (doc: ProjectDoc) => main(doc).filter((c) => widest(c) > 1.001);
+    const zooms = (doc: ProjectDoc) =>
+      main(doc).filter((c) => "transform" in c && c.transform.keyframes.scale?.length).length;
+    const zooming: StyleValues = { "zoom.driftShare": 0.2, "zoom.drift": 2 };
+    const first = planStyle(project(), { ...fast, ...zooming }, { ...context, parts });
+    const count = near(first.doc).length;
+    expect(count).toBeGreaterThan(3);
+
+    // The same pace and zooms, but whole takes again would be further from it, so the cuts stay.
+    const { "zoom.punchesPerMin": _, "cuts.jump": __, ...wide } = { ...fast, ...zooming };
+    const next = planStyle(first.doc, wide, { ...context, parts, made: first.made });
+    expect(near(next.doc)).toEqual([]);
+    expect(zooms(next.doc)).toBe(zooms(first.doc));
+    expect(next.parts[0]!.done).toBe(`${count} closer framings removed`);
+
+    // The zooms are still known as the style's, and one set by hand stays as it was.
+    const none = { ...wide, "zoom.driftShare": 0 };
+    expect(zooms(planStyle(next.doc, none, { ...context, parts, made: next.made }).doc)).toBe(0);
+    const mine = near(first.doc)[0]!;
+    const scale = [
+      { atMs: 0, value: 1.5, ease: "linear" as const },
+      { atMs: mine.durationMs, value: 2, ease: "linear" as const },
+    ];
+    const patch = { transform: { keyframes: { scale } } };
+    const edited = applyOps(first.doc, [{ type: "clip.update", clipId: mine.id, patch }]);
+    const after = planStyle(edited, wide, { ...context, parts, made: first.made });
+    expect(near(after.doc)).toEqual([main(edited).find((c) => c.id === mine.id)]);
+    expect(after.parts[0]!.done).toBe(`${count - 1} closer framings removed`);
+  });
+
+  test("cuts by hand do not bring more closer framings than the style has", () => {
+    const values: StyleValues = { "pace.shotMs": 2000, "zoom.punchesPerMin": 2, "cuts.jump": 0.1 };
+    const cuts = Array.from({ length: 19 }, (_, i) => ({
+      ...{ type: "clip.split" as const, clipId: "a", atMs: TALK - (i + 1) * 2000 },
+      newClipId: `cut${i}`,
+    }));
+    const { doc } = planStyle(applyOps(project(), cuts), values, { ...context, parts: ["shots"] });
+    const near = main(doc).filter((c) => scaleOf(c) > 1);
+    const talk = main(doc).filter((c) => c.type === "video" && c.assetId === "talk");
+    const changes = talk.filter((c, i) => i && scaleOf(c) !== scaleOf(talk[i - 1]!));
+    expect(near.length).toBeGreaterThan(0);
+    expect(changes.length).toBeLessThanOrEqual(3);
+  });
+
+  test("a part that is not measured is never said to be like the style", () => {
+    for (const { id, values } of PRESETS) {
+      const { doc, made } = planStyle(project(), values, context);
+      for (const p of planStyle(doc, values, { ...context, made }).parts) {
+        if (p.result === "same") expect(p.before, `${id} ${p.part}`).not.toBeNull();
+        else expect(p.why, `${id} ${p.part}`).toBeTruthy();
+      }
+    }
+  });
+
   test("a take is not split more often than the style itself jumps", () => {
     const values: StyleValues = { "pace.shotMs": 2000, "zoom.punchesPerMin": 2, "cuts.jump": 0.1 };
     const { doc, notes } = planStyle(project(), values, { ...context, parts: ["shots"] });
@@ -271,9 +385,10 @@ describe("applying a style", () => {
   });
 
   test("filler words that came back are not said to be gone", () => {
-    const um = spoken.map((w, i) => (i % 5 === 2 && i < 40 ? { ...w, text: "um" } : w));
+    const filler = { text: "um", language: "en" };
+    const um = spoken.map((w, i) => (i % 5 === 2 && i < 40 ? { ...w, ...filler } : w));
     const cut = { ...context, transcripts: new Map([["talk", um]]), parts: ["pauses"] as const };
-    expect(planStyle(project(), fast, cut).notes.join(" ")).toContain('such as "um" went too');
+    expect(planStyle(project(), fast, cut).notes.join(" ")).toContain('such as "uh" went too');
 
     const even = um.map((w, i) => ({ ...w, startMs: i * 500, endMs: i * 500 + 350 }));
     const same = { ...cut, transcripts: new Map([["talk", even]]) };
@@ -578,13 +693,21 @@ describe("applying a style", () => {
     const parts = ["shots", "titles"] as const;
     const first = planStyle(project(), fast, { ...context, parts });
     const added = main(first.doc).length - main(project()).length;
+    const near = main(first.doc).filter((c) => scaleOf(c) > 1).length;
     expect(first.parts).toMatchObject([
-      { result: "changed", done: `${added} cuts added`, before: null, after: null },
+      {
+        result: "changed",
+        done: `${added} cuts added, ${near} closer framings added`,
+        before: null,
+        after: null,
+      },
       { result: "changed", done: "1 title changed, 1 graphic changed", before: null },
     ]);
     const { made } = first;
     const [next] = planStyle(first.doc, calm, { ...context, parts: ["shots"], made }).parts;
-    expect(next!.done).toBe(`${added} cuts removed, 3 slow zooms added`);
+    expect(next!.done).toBe(
+      `${added} cuts removed, ${near} closer framings removed, 3 slow zooms added`,
+    );
   });
 
   test("captions and music that a style turns off are named, with the way back", () => {

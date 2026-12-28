@@ -1,3 +1,4 @@
+import { CAPTION_LANGUAGES } from "@picassio/core";
 import { Hono } from "hono";
 import { z } from "zod";
 import { requireScope } from "../access/scope.ts";
@@ -7,6 +8,12 @@ import { requestExport } from "../media/export.ts";
 import { ExportSettings } from "../media/export-settings.ts";
 import type { Services } from "../services.ts";
 import { shownJob } from "../shown.ts";
+import {
+  estimateTranslation,
+  startTranslation,
+  Translation,
+  TranslationPrice,
+} from "../smart/translate.ts";
 import { contentDisposition } from "../storage.ts";
 import type { AppEnv } from "./context.ts";
 import { before, valid } from "./valid.ts";
@@ -49,21 +56,51 @@ export const exportRoutes = (services: Services) =>
         );
       },
     )
+    .post(
+      "/:id/captions/translate/estimate",
+      requireScope("read", { param: "id" }),
+      valid("json", TranslationPrice),
+      async (c) => {
+        const userId = c.get("userId");
+        const { doc } = await services.projects.get(c.req.param("id"), userId);
+        return c.json(await estimateTranslation(services, userId, doc, c.req.valid("json")));
+      },
+    )
+    .post(
+      "/:id/captions/translate",
+      // It edits the project and costs money, so a key needs both.
+      requireScope(["edit", "generate"], { param: "id" }),
+      valid("json", Translation),
+      async (c) => {
+        const input = c.req.valid("json");
+        const job = await startTranslation(services, c.get("userId"), c.req.param("id"), input);
+        return c.json(shownJob(job), 202);
+      },
+    )
     .get(
       "/:id/captions/:format",
       requireScope("export", { param: "id" }),
       valid("param", z.object({ id: z.string(), format: z.enum(["srt", "vtt"]) })),
-      valid("query", z.object({ startMs: optionalMs, endMs: optionalMs })),
+      valid(
+        "query",
+        z.object({
+          ...{ startMs: optionalMs, endMs: optionalMs },
+          language: z.enum(CAPTION_LANGUAGES).optional(),
+        }),
+      ),
       async (c) => {
         const { id, format } = c.req.valid("param");
         const project = await services.projects.get(id, c.get("userId"));
-        const text = captionFile(project.doc, format, c.req.valid("query"));
+        const query = c.req.valid("query");
+        const text = captionFile(project.doc, format, query);
         if (!text.includes("-->")) {
           throw new AppError(422, "no_captions", "There are no captions here. Add captions first.");
         }
         return c.body(text, 200, {
           "content-type": `${format === "srt" ? "application/x-subrip" : "text/vtt"}; charset=utf-8`,
-          "content-disposition": contentDisposition(`${project.name}.${format}`),
+          "content-disposition": contentDisposition(
+            [project.name, query.language, format].filter(Boolean).join("."),
+          ),
         });
       },
     );

@@ -237,14 +237,70 @@ test("zooming keeps the time under the pointer", async ({ project }) => {
   const { page, open } = project;
   await open(three(project));
   const c = (await project.clip("c").boundingBox())!;
-  await page.mouse.move(c.x, c.y + 10);
+  // Some browsers give the pointer in whole pixels.
+  const at = Math.ceil(c.x);
+  await page.mouse.move(at, c.y + 10);
   await page.keyboard.down("Control");
   for (let i = 0; i < 6; i++) await page.mouse.wheel(0, -100);
   await page.keyboard.up("Control");
   await page.waitForTimeout(200);
   const zoomed = (await project.clip("c").boundingBox())!;
   expect(zoomed.width).toBeGreaterThan(c.width * 3);
-  expect(Math.abs(zoomed.x - c.x)).toBeLessThan(2);
+  const same = at - ((at - c.x) * zoomed.width) / c.width;
+  expect(Math.abs(zoomed.x - same)).toBeLessThan(2);
+});
+
+test("pinching in Safari zooms the timeline, not the page", async ({ project }) => {
+  await project.open(three(project));
+  const c = (await project.clip("c").boundingBox())!;
+  const pageKept = await project.clip("c").evaluate((clip, clientX) => {
+    const pinch = (type: string, scale: number) => {
+      const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX });
+      return clip.dispatchEvent(Object.assign(event, { scale }));
+    };
+    return pinch("gesturestart", 1) || pinch("gesturechange", 1.5) || pinch("gesturechange", 2);
+  }, c.x);
+  expect(pageKept).toBe(false);
+  await expect
+    .poll(async () => (await project.clip("c").boundingBox())!.width / c.width)
+    .toBeCloseTo(2, 1);
+  expect(Math.abs((await project.clip("c").boundingBox())!.x - c.x)).toBeLessThan(2);
+});
+
+test("two fingers in Safari zoom once, though it reports them twice", async ({ project }) => {
+  await project.open(three(project));
+  const c = (await project.clip("c").boundingBox())!;
+  const wider = async () => (await project.clip("c").boundingBox())!.width / c.width;
+  const send = (events: { type: string; fingers?: number[]; scale?: number }[]) =>
+    project.clip("c").evaluate(
+      (clip, { events, x }) =>
+        events.map(({ type, fingers, scale }) => {
+          const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x });
+          const touches = fingers?.map((clientX) => ({ clientX: x + clientX }));
+          return clip.dispatchEvent(Object.assign(event, touches ? { touches } : { scale }));
+        }),
+      { events, x: c.x },
+    );
+  const pageKept = await send([
+    { type: "touchstart", fingers: [-50, 50] },
+    { type: "gesturestart", scale: 1 },
+    { type: "touchmove", fingers: [-75, 75] },
+    { type: "gesturechange", scale: 1.5 },
+    { type: "touchmove", fingers: [-100, 100] },
+    { type: "gesturechange", scale: 2 },
+  ]);
+  expect(pageKept).not.toContain(true);
+  await expect.poll(wider).toBeCloseTo(2, 1);
+  await project.page.waitForTimeout(200);
+  expect(await wider()).toBeCloseTo(2, 1);
+
+  // With the fingers up, a trackpad on the same tablet zooms again.
+  await send([
+    { type: "touchend", fingers: [] },
+    { type: "gesturestart", scale: 1 },
+    { type: "gesturechange", scale: 1.5 },
+  ]);
+  await expect.poll(wider).toBeCloseTo(3, 1);
 });
 
 test("a drag goes on from what someone else changed meanwhile", async ({ project }) => {
@@ -676,6 +732,10 @@ test("keys nudge what is selected by exactly one frame", async ({ project }) => 
 });
 
 test.describe("with a finger", () => {
+  test.skip(
+    ({ browserName }) => browserName !== "chromium",
+    "only Chromium lets a test move a finger",
+  );
   test.use({ hasTouch: true, viewport: { width: 1024, height: 768 } });
 
   test("scroll, select, move, trim, and pinch", async ({ project }) => {
@@ -781,4 +841,78 @@ test("the menu of a clip out of sight opens at the clip, and gives the focus bac
   await expect(project.clip("long")).toHaveCount(0);
   await page.waitForTimeout(100);
   await expect(menu).toBeVisible();
+});
+
+test("a comment is written at the playhead, shown by a pin, marked as done, and deleted", async ({
+  project,
+}) => {
+  const { page, open, saved } = project;
+  await open(three(project));
+  const before = await saved();
+  const timeline = page.getByRole("region", { name: "Timeline" });
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("c");
+  const field = page.getByRole("textbox", { name: "New comment at 0:04.00" });
+  await expect(field).toBeFocused();
+  await page.keyboard.type("Shorter, please");
+  // Closing it by accident loses nothing.
+  await page.keyboard.press("Escape");
+  await expect(field).toBeHidden();
+  const add = timeline.getByRole("button", { name: "Add comment" });
+  await add.click();
+  await expect(field).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(add).toBeFocused();
+  await add.click();
+  await field.click();
+  await expect(field).toHaveValue("Shorter, please");
+  await page.keyboard.press(`${mod}+Enter`);
+  await expect(field).toBeHidden();
+  const told = page.locator("[data-told]");
+  await expect(told).toHaveText("Comment added");
+
+  await page.keyboard.press("End");
+  await page.reload();
+  await timeline.getByRole("button", { name: "Comment at 0:04.00: Shorter, please" }).click();
+  const popover = page.getByRole("dialog", { name: "Comments at 0:04.00" });
+  await popover.getByRole("button", { name: "Mark as done" }).click();
+  await expect(
+    timeline.getByRole("button", { name: "Comment at 0:04.00, done: Shorter, please" }),
+  ).toBeVisible();
+  const pins = timeline.getByRole("button", { name: /^Comment at/ });
+  await popover.getByRole("button", { name: "Delete" }).click();
+  await expect(told).toHaveText("Press again to delete for good");
+  await expect(pins).toBeVisible();
+  await popover.getByRole("button", { name: "Delete for good" }).click();
+  await expect(pins).toBeHidden();
+  await expect(told).toHaveText("Comment deleted");
+
+  // Three at one moment share a pin. Deleting one leaves the others open.
+  for (const text of ["Louder", "Slower", "Faster"]) {
+    await page.keyboard.press("c");
+    await field.fill(text);
+    await page.keyboard.press(`${mod}+Enter`);
+    await expect(field).toBeHidden();
+  }
+  await timeline.getByRole("button", { name: "3 comments at 0:04.00" }).click();
+  const first = popover.getByRole("listitem").filter({ hasText: "Louder" });
+  await first.getByRole("button", { name: "Delete" }).click();
+  await first.getByRole("button", { name: "Delete for good" }).click();
+  await expect(first).toBeHidden();
+  await expect(popover).toContainText("Slower");
+  // With the keyboard, the focus stays near what is gone: in the popover, then on the timeline.
+  const deleteByKey = async (text: string) => {
+    const comment = popover.getByRole("listitem").filter({ hasText: text });
+    await comment.getByRole("button", { name: "Delete" }).focus();
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Enter");
+    await expect(comment).toBeHidden();
+  };
+  await deleteByKey("Faster");
+  await expect(popover).toBeFocused();
+  await deleteByKey("Slower");
+  await expect(popover).toBeHidden();
+  await expect(timeline).toBeFocused();
+  // Not one edit of the project.
+  expect(await saved()).toEqual(before);
 });

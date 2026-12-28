@@ -7,16 +7,24 @@ import {
   phrases,
   type Track,
 } from "@picassio/core";
-import { readGraphic } from "@picassio/graphics";
+import { readGraphic, TEMPLATES } from "@picassio/graphics";
 import type { EditSession } from "./session.ts";
 import { sec, span } from "./time.ts";
 
 /** A project as short text. Only what differs from normal is mentioned, to keep it cheap to read. */
 
 /** Names are written by people. In quotes and on one line, they cannot pass for anything else. */
-export const quoted = (name: string) => JSON.stringify(name.replace(/[\u0085\u2028\u2029]/g, " "));
+export const quoted = (name: string, most = 500) =>
+  JSON.stringify(cutTo(name, most).replace(/[\u0085\u2028\u2029]/g, " "));
+
+export const oneLine = (text: string) => text.replace(/[\s\u0085]+/g, " ");
+export const cutTo = (text: string, most: number) =>
+  text.length > most ? `${text.slice(0, most)}...` : text;
 
 const MAX_CLIPS = 60;
+const MAX_MARKERS = 200;
+/** In characters. Far more than an ordinary project needs, but a project can come from anybody. */
+const MAX_PROJECT = 60_000;
 /** Sent with every message, so it is short. `read_transcript` gives far more. */
 const FIRST_TRANSCRIPT = 6000;
 /** Most main clips to list after an edit. More cost more to read than they save. */
@@ -41,7 +49,14 @@ export function projectView(session: EditSession, from = 0, to = Number.POSITIVE
     }
   }
   if (doc.markers.length) {
-    lines.push(`Markers: ${doc.markers.map((m) => `${sec(m.atMs)} ${quoted(m.name)}`).join(", ")}`);
+    const markers =
+      doc.markers.length > MAX_MARKERS
+        ? doc.markers.filter((m) => m.atMs >= from && m.atMs <= to)
+        : doc.markers;
+    const names = markers.slice(0, MAX_MARKERS).map((m) => `${sec(m.atMs)} ${quoted(m.name)}`);
+    const more = markers.length - names.length;
+    if (more > 0) names.push(`... ${more} more. Read a time range to see them.`);
+    lines.push(`Markers: ${names.join(", ")}`);
   }
   const { ducking, masterGainDb } = doc.audio;
   lines.push(
@@ -59,7 +74,10 @@ export function projectView(session: EditSession, from = 0, to = Number.POSITIVE
       );
     }
   }
-  return lines.join("\n");
+  const text = lines.join("\n");
+  if (text.length <= MAX_PROJECT) return text;
+  const whole = text.slice(0, text.lastIndexOf("\n", MAX_PROJECT));
+  return `${whole}\n... This is not all. Read a time range to see the rest.`;
 }
 
 function trackLine(session: EditSession, track: Track, count: number) {
@@ -72,7 +90,7 @@ function trackLine(session: EditSession, track: Track, count: number) {
   const label = `${session.tracks.of(track.id)} (${track.role}${notes.length ? `, ${notes.join(", ")}` : ""})`;
   if (track.role === "captions" && track.captionStyle && count) {
     const { text, highlight, highlightColor, y, wordsPerCue } = track.captionStyle;
-    return `${label}: ${count} captions, ${wordsPerCue} words each, ${text.font} ${text.color} size ${text.size}, highlight ${highlight} ${highlightColor}, height ${y}`;
+    return `${label}: ${count} captions, ${wordsPerCue} words each, font ${quoted(text.font)} ${text.color} size ${text.size}, highlight ${highlight} ${highlightColor}, height ${y}`;
   }
   return `${label}:${count ? "" : " empty"}`;
 }
@@ -92,7 +110,10 @@ export function clipLine(session: EditSession, clip: Clip): string {
   if (clip.type === "text") parts.push(quoted(clip.text.slice(0, 80)));
   else if (clip.type === "graphic") {
     const { template, content } = clip.graphic;
-    parts.push(String(template), quoted(wordsIn(content).join(" / ").slice(0, 80)));
+    const name = String(template);
+    // One that we do not know can be any text.
+    parts.push(Object.hasOwn(TEMPLATES, name) ? name : quoted(name, 40));
+    parts.push(quoted(wordsIn(content).join(" / ").slice(0, 80)));
     if (!readGraphic(clip.graphic)) parts.push("(CANNOT BE SHOWN, stays empty: replace it)");
   } else if ("assetId" in clip) {
     parts.push(quoted(session.doc.assets[clip.assetId]?.name ?? clip.name));
@@ -119,6 +140,12 @@ export function clipLine(session: EditSession, clip: Clip): string {
     if (Object.keys(keyframes).length) parts.push(`animated ${Object.keys(keyframes).join(",")}`);
     const looks = Object.entries(clip.color).filter(([, v]) => v !== 0);
     if (looks.length) parts.push(looks.map(([k, v]) => `${k} ${v}`).join(", "));
+    if ("removeColor" in clip && clip.removeColor) {
+      const { color, amount, softness, spill } = clip.removeColor;
+      parts.push(
+        `${color} is see-through (amount ${amount}, softness ${softness}, spill ${spill})`,
+      );
+    }
   }
   return parts.join(" ");
 }
@@ -191,5 +218,5 @@ export function transcriptView(
 
 /** Always one line, whatever a transcript holds. */
 const phraseLine = ({ startMs, endMs, text }: Phrase) =>
-  `[${span(startMs, endMs)}] ${text.replace(/[\s\u0085]+/g, " ")}`;
+  `[${span(startMs, endMs)}] ${oneLine(text)}`;
 export const signed = (n: number) => (n > 0 ? `+${n}` : String(n));

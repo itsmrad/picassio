@@ -10,11 +10,13 @@ import {
   emptyProject,
   findClip,
   graphicLengthMs,
+  MAX_OPS,
   Op,
   OpError,
   type OpInput,
   type ProjectDoc,
   projectDurationMs,
+  readOps,
   revertEffects,
   SAFE,
   safeCaptionY,
@@ -122,6 +124,46 @@ describe("range.delete", () => {
     ]);
     expect(findClip(doc, "a_2")!.clip).toMatchObject({ inMs: 6000 });
     expect(spans(doc, "trk_music")).toEqual([["m", 0, 18_000]]);
+  });
+
+  it("keeps a title whole, and as long as before while there is room", () => {
+    const title = (id: string, startMs: number, durationMs: number): OpInput => ({
+      type: "clip.add",
+      trackId: "trk_overlay",
+      clip: { type: "text", id, text: id, startMs, durationMs },
+    });
+    const after = (cut: [number, number], ...titles: OpInput[]) =>
+      spans(
+        run(base(), ...titles, { type: "range.delete", startMs: cut[0], endMs: cut[1] }),
+        "trk_overlay",
+      );
+    const pause: [number, number] = [3000, 5000];
+    expect(after(pause, title("t", 2000, 3500))).toEqual([["t", 2000, 5500]]);
+    // The next title, and the end of the video, are in the way.
+    expect(after(pause, title("t", 2000, 3500), title("u", 6000, 1000))).toEqual([
+      ["t", 2000, 4000],
+      ["u", 4000, 5000],
+    ]);
+    expect(after([18_000, 19_500], title("t", 17_000, 3000))).toEqual([["t", 17_000, 18_500]]);
+    // One that already ran past the end of the video does not run further past it.
+    expect(after([18_000, 19_500], title("t", 17_500, 3000))).toEqual([["t", 17_500, 19_000]]);
+    // A long one stays in step with its scene.
+    expect(after(pause, title("t", 1000, 9000))).toEqual([["t", 1000, 8000]]);
+    // Cut at an edge, it belongs partly to what is gone.
+    expect(after(pause, title("t", 4000, 3000))).toEqual([["t", 3000, 5000]]);
+    // A voice with no pictures has an end too.
+    const voiceOnly = run(
+      base(),
+      { type: "clip.remove", clipIds: ["a", "b"] },
+      {
+        type: "clip.add",
+        trackId: "trk_voice",
+        clip: { type: "audio", id: "v", assetId: "ast_m", startMs: 0, durationMs: 60_000 },
+      },
+      title("t", 5000, 3000),
+      { type: "range.delete", startMs: 6000, endMs: 7900 },
+    );
+    expect(spans(voiceOnly, "trk_overlay")).toEqual([["t", 5000, 8000]]);
   });
 
   it("leaves locked tracks alone", () => {
@@ -356,6 +398,21 @@ describe("other operations", () => {
         run(base(), { type: "clip.update", clipId: "a", patch: { transform: { scale: 999 } } }),
       ),
     ).toBe("invalid");
+  });
+
+  it("removes a colour with the usual settings, changes one of them, and puts it back", () => {
+    const before = base();
+    const set = (doc: ProjectDoc, removeColor: object | null) =>
+      run(doc, { type: "clip.update", clipId: "a", patch: { removeColor } });
+    const removed = (doc: ProjectDoc) => (findClip(doc, "a")!.clip as ClipOf<"video">).removeColor;
+    expect(removed(before)).toBeNull();
+    const on = set(before, { color: "#1020ff" });
+    expect(removed(on)).toEqual({ color: "#1020ff", amount: 0.4, softness: 0.5, spill: 1 });
+    const softer = set(on, { softness: 0.9 });
+    expect(removed(softer)).toEqual({ color: "#1020ff", amount: 0.4, softness: 0.9, spill: 1 });
+    expect(() => set(on, { amount: 2 })).toThrow(OpError);
+    expect(removed(set(softer, null))).toBeNull();
+    expect(revertEffects(on, diffDocs(before, on)).doc).toEqual(before);
   });
 
   it("accepts keyframes on a clip that had none", () => {
@@ -779,11 +836,22 @@ it("undo takes 0 and -0 as the same, because storing as JSON loses the sign", ()
   expect(revertEffects(after, stored)).toEqual({ doc: before, kept: 0 });
 });
 
+/** A title with keyframes is still cut in two when time inside it is deleted. */
+const animated = { keyframes: { opacity: [{ atMs: 0, value: 0.5 }] } };
+
 describe("a title cut in two plays its exit once, at the end of the second piece", () => {
   const title: OpInput = {
     type: "clip.add",
     trackId: "trk_overlay",
-    clip: { type: "text", id: "t", text: "Hi", startMs: 0, durationMs: 4000, animateOut: "fade" },
+    clip: {
+      type: "text",
+      id: "t",
+      text: "Hi",
+      startMs: 0,
+      durationMs: 4000,
+      animateOut: "fade",
+      transform: animated,
+    },
   };
   const cover: OpInput = {
     type: "clip.add",
@@ -1097,7 +1165,10 @@ describe("a project that can always be read again", () => {
     }) satisfies OpInput;
 
   it("refuses the clip, the track, and the hour that would be too many", () => {
-    const clips = Array.from({ length: 5000 }, (_, i) => title(`t${i}`, i * 10, 10).clip);
+    const clips = Array.from({ length: 5000 }, (_, i) => ({
+      ...title(`t${i}`, i * 10, 10).clip,
+      transform: animated,
+    }));
     const more = { id: "more", kind: "visual", role: "overlay", name: "More" } as const;
     const full = run(emptyProject(), { type: "track.add", track: { ...more, clips } });
     expect(code(() => run(full, title("last", 90_000, 10, "more")))).toBe("invalid");
@@ -1112,6 +1183,17 @@ describe("a project that can always be read again", () => {
     expect(code(() => run(day, again))).toBe("invalid");
   });
 
+  it("refuses an undo that would bring back too many markers", () => {
+    const set = (doc: ProjectDoc, name: string, count: number) => {
+      const markers = Array.from({ length: count }, (_, i) => ({ id: name + i, atMs: i, name }));
+      return run(doc, { type: "markers.set", markers });
+    };
+    const before = set(emptyProject(), "a", 600);
+    const removed = set(before, "a", 0);
+    const effects = diffDocs(before, removed);
+    expect(code(() => revertEffects(set(removed, "b", 600), effects))).toBe("invalid");
+  });
+
   it("refuses a whole project with clips that overlap or share an id", () => {
     const restore = (...clips: ReturnType<typeof title>[]) => {
       const doc = structuredClone(emptyProject());
@@ -1120,6 +1202,33 @@ describe("a project that can always be read again", () => {
     };
     expect(restore(title("a", 0, 1000), title("b", 500, 1000))).toBe("overlap");
     expect(restore(title("a", 0, 1000), title("a", 1000, 1000))).toBe("duplicate_id");
+  });
+
+  it("says in plain words why it cannot read an edit", () => {
+    const clips = Array.from({ length: 5001 }, (_, i) => ({
+      ...{ type: "caption" as const, id: `c${i}`, startMs: i * 10, durationMs: 10 },
+      words: [{ text: "so", startMs: 0, endMs: 10 }],
+    }));
+    const captions = (count: number): OpInput[] => [
+      { type: "captions.set", trackId: "trk_captions", clips: clips.slice(0, count) },
+    ];
+    expect(readOps(captions(5000))).toHaveLength(1);
+    expect(() => readOps(captions(5001))).toThrow("One edit can hold 5000 parts");
+    expect(code(() => readOps(captions(5001)))).toBe("invalid");
+
+    const [cue] = clips;
+    const words = Array.from({ length: 1000 }, () => cue!.words[0]!);
+    const long: OpInput = { type: "captions.set", trackId: "t", clips: [{ ...cue!, words }] };
+    expect(() => readOps([long])).toThrow("One of the values is not possible");
+    expect(() => readOps([title("a", -1, 1000)])).toThrow("One of the values is not possible");
+  });
+
+  it("says when one edit has too many operations", () => {
+    const cuts = (count: number): OpInput[] =>
+      Array(count).fill({ type: "range.delete", startMs: 0, endMs: 100 });
+    expect(readOps(cuts(MAX_OPS))).toHaveLength(MAX_OPS);
+    expect(() => readOps(cuts(MAX_OPS + 1))).toThrow("Do it in smaller parts.");
+    expect(code(() => readOps(cuts(MAX_OPS + 1)))).toBe("invalid");
   });
 });
 
@@ -1139,6 +1248,46 @@ it("moves the later scenes when something is inserted at the very start", () => 
     },
   );
   expect(doc.markers.map((m) => m.atMs)).toEqual([0, 8000]);
+});
+
+it("takes the marker of a scene away with the scene, and brings it back on undo", () => {
+  const markers = [
+    { id: "one", atMs: 0, name: "Start" },
+    { id: "two", atMs: 10_000, name: "Middle" },
+    { id: "three", atMs: 20_000, name: "End" },
+  ];
+  const before = run(base(), video("c", 20_000, 5000), { type: "markers.set", markers });
+  const left = (...ops: OpInput[]) => run(before, ...ops).markers.map((m) => [m.id, m.atMs]);
+  const remove = (...clipIds: string[]): OpInput => ({
+    type: "clip.remove",
+    clipIds,
+    ripple: "all",
+  });
+  const cut = (startMs: number, endMs: number): OpInput => ({
+    type: "range.delete",
+    startMs,
+    endMs,
+  });
+
+  const [one, two, three] = [
+    ["one", 0],
+    ["two", 10_000],
+    ["three", 20_000],
+  ];
+  expect(left(remove("a"))).toEqual([
+    ["two", 0],
+    ["three", 10_000],
+  ]);
+  expect(left(remove("b"))).toEqual([one, ["three", 10_000]]);
+  expect(left(remove("c"))).toEqual([one, two]);
+  expect(left(remove("a", "b"))).toEqual([["three", 0]]);
+  // A scene of which something is left keeps its marker.
+  expect(left(cut(10_000, 12_000))).toEqual([one, two, ["three", 18_000]]);
+  expect(left(cut(8000, 12_000))).toEqual([one, ["two", 8000], ["three", 16_000]]);
+  expect(left(cut(20_000, 21_000))).toEqual([one, two, three]);
+
+  const after = run(before, remove("b"));
+  expect(revertEffects(after, diffDocs(before, after)).doc.markers).toEqual(before.markers);
 });
 
 it("undo puts a removed track back in its place, also after another was added", () => {

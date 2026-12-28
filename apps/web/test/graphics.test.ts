@@ -1,18 +1,21 @@
 import { applyOps, clipEnd, emptyProject, Op, type OpInput, type ProjectDoc } from "@picassio/core";
 import { parseGraphic, TEMPLATES } from "@picassio/graphics";
+import { themeOf } from "@picassio/render";
 import { expect, test } from "vitest";
 import {
   arrange,
   type Content,
+  canLeaveOut,
   choiceLabel,
+  fieldLabel,
   followRows,
   newRow,
+  peopleIn,
   readable,
   sayProblem,
   setAt,
   shapeOf,
   startingContent,
-  themeOf,
   withContent,
   withOrder,
 } from "../src/dock/graphic-content.ts";
@@ -60,6 +63,59 @@ test("a new place on the map starts where the last one is", () => {
   expect(choiceLabel("international")).toBe("International");
 });
 
+test("a pin can be removed from a place that has a country, and from no other", () => {
+  const at = { lat: 33.3, lon: 44.4 };
+  const places = [
+    { label: "Rome", at, country: "Italy" },
+    { label: "Baghdad", at },
+  ];
+  const start = graphic("map", { content: { places } });
+  expect(canLeaveOut(start, "content.places.0.at")).toBe(true);
+  expect(canLeaveOut(start, "content.places.1.at")).toBe(false);
+});
+
+test("the people of a dialogue are offered by name", () => {
+  expect(peopleIn({ people: [{ look: "maya" }, { look: "leo", name: "Dr Rao" }] })).toEqual([
+    "Maya",
+    "Dr Rao",
+  ]);
+  expect(peopleIn({ people: [{ look: "maya" }, { look: "maya" }] })).toEqual([
+    "Maya (1)",
+    "Maya (2)",
+  ]);
+  expect(peopleIn(startingContent("list"))).toEqual([]);
+});
+
+test("each line of a dialogue stays with who says it when people move", () => {
+  const people = [{ look: "maya" }, { look: "leo" }];
+  const lines = [{ text: "Why?" }, { by: 1, text: "Because." }];
+  const start = graphic("dialogue", { content: { people, lines } });
+  const after = (order: number[]) => {
+    const content = withOrder(start, "content.people", order);
+    expect(parseGraphic({ ...start, content })).toMatchObject({ ok: true });
+    return (content.lines as { by: number }[]).map((line) => line.by);
+  };
+  expect(after([1, 0])).toEqual([1, 0]);
+  expect(after([1])).toEqual([0, 0]);
+  expect(after([0])).toEqual([0, 0]);
+});
+
+test("no field is named by a letter or a number", () => {
+  const labels = (id: string, shape = shapeOf(id)): string[] => [
+    ...Object.entries(shape.properties ?? {}).flatMap(([name, field]) => [
+      ...(name === "cue" ? [] : [fieldLabel(id, name)]),
+      ...labels(id, field),
+    ]),
+    ...(shape.items ? labels(id, shape.items) : []),
+  ];
+  for (const id of Object.keys(TEMPLATES)) {
+    for (const label of labels(id)) expect(label, id).toMatch(/^[A-Z][a-z]{2}[^\d]*(\(0 to 1\))?$/);
+  }
+  expect(readable("content.points.1.y2: too long", "trend")).toBe(
+    "Points 2, second value: too long",
+  );
+});
+
 test("a full graphic joins the main track, one for footage starts at the playhead above it", () => {
   let doc = emptyProject();
   const add = (template: string, role: "main" | "overlay", atMs: number) => {
@@ -76,8 +132,10 @@ test("a full graphic joins the main track, one for footage starts at the playhea
     .map((t) => [t.role, ...t.clips.map((c) => [c.startMs, clipEnd(c)])]);
   expect(spans).toEqual([
     ["main", [0, 3000], [3000, 6000]],
-    ["overlay", [1000, 4000], [4000, 7000]],
+    ["overlay", [1000, 4000]],
     ["overlay", [2000, 5000]],
+    // The first track is free at 4 s, but the clip above it plays until 5 s.
+    ["overlay", [4000, 7000]],
   ]);
   expect(themeOf(doc)).toBe("signal");
 });
@@ -126,4 +184,23 @@ test("a refused value is explained in plain words", () => {
   expect(sayProblem({ type: "integer" }, 1.5, raw)).toBe("Use a whole number.");
   expect(sayProblem({ type: "number", minimum: 0 }, -1, raw)).toBe("Use 0 or more.");
   expect(sayProblem({ type: "string" }, " ", raw)).toBe("Write something here.");
+  // Within its limits, but wrong next to another field.
+  expect(sayProblem(percent, 50, "more than the total")).toBe("More than the total.");
+});
+
+test("a list that is refused as a whole says why, in words from the form", () => {
+  const start = startingContent("trend") as { points: { x: string }[] };
+  const mixed = start.points.with(1, { ...start.points[1]!, x: "1900" });
+  const checked = parseGraphic(graphic("trend", { content: { ...start, points: mixed } }));
+  const problem = checked.ok ? "" : checked.problems[0]!;
+  expect(problem).toMatch(/^content\.points: /);
+  const said = sayProblem(shapeOf("trend").properties!.points!, mixed, problem.slice(16));
+  expect(said).toMatch(/^The numbers along the bottom must grow .* like "Jan"\.$/);
+});
+
+test("a clip that is too short is told in seconds, with the name people see", () => {
+  const { minMs, title } = TEMPLATES.trend!;
+  expect(readable(`durationMs: ${title} needs at least ${minMs} ms, this has 2000`)).toBe(
+    `${title} needs at least ${minMs / 1000} seconds, this has 2. Make the clip longer`,
+  );
 });

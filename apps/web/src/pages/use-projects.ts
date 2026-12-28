@@ -1,3 +1,4 @@
+import { UNTITLED } from "@picassio/core/ids";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { InferResponseType } from "hono/client";
 import { useLocation } from "wouter";
@@ -33,6 +34,8 @@ interface NewProject {
   height: number;
   auto?: boolean;
   sample?: boolean;
+  /** Opens the screen that asks what the video is about. */
+  brief?: boolean;
   files?: File[];
 }
 
@@ -48,7 +51,7 @@ export function useCreateProject() {
       }
       // A video says more about the project than the song dropped with it.
       const first = usable.find((f) => !mediaType(f)!.startsWith("audio")) ?? usable[0];
-      const name = first ? withoutEnding(first.name).slice(0, 200) : "Untitled project";
+      const name = first ? withoutEnding(first.name).slice(0, 200) : UNTITLED;
       const project = await read(
         api.projects.$post({
           json: { name: sample ? "Your first video" : name, canvas: { width, height, auto } },
@@ -64,10 +67,10 @@ export function useCreateProject() {
       }
       return project;
     },
-    onSuccess: (project) => {
+    onSuccess: (project, { brief }) => {
       void queries.invalidateQueries({ queryKey: LIST });
       // Someone who went elsewhere meanwhile finds it in the list.
-      if (location.pathname === "/") go(`/project/${project.id}`);
+      if (location.pathname === "/") go(`/project/${project.id}`, { state: { brief } });
     },
     onError: complain,
   });

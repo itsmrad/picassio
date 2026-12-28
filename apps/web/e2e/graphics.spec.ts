@@ -99,6 +99,41 @@ test("a place is added to a map", async ({ page, project }) => {
     .toEqual({ label: "Cairo", at: { lat: 30, lon: 31.2 } });
 });
 
+test("a place on a map can be a country without a pin", async ({ page, project }) => {
+  await page.getByRole("tab", { name: "Graphics" }).click();
+  await page.getByRole("button", { name: "Add Map" }).click();
+  const place = page.getByRole("group", { name: "Places 1", exact: true });
+  const remove = place.getByRole("button", { name: "Remove pin" });
+  await expect(remove).toHaveAttribute("aria-disabled", "true");
+  await place.getByRole("combobox", { name: "Country" }).click();
+  await page.getByRole("option", { name: "Italy", exact: true }).click();
+  await place.getByRole("spinbutton", { name: "Latitude" }).fill("");
+  await remove.click();
+  await expect(place.getByRole("button", { name: "Pin", exact: true })).toBeVisible();
+  await expect
+    .poll(async () => {
+      const [clip] = (await project.doc()).tracks[0]!.clips as ClipOf<"graphic">[];
+      return (clip!.graphic.content as { places: object[] }).places[0];
+    })
+    .toEqual({ label: "Xi'an", country: "Italy" });
+});
+
+test("who says a line is chosen by name", async ({ page, project }) => {
+  await page.getByRole("tab", { name: "Graphics" }).click();
+  await page.getByRole("button", { name: "Add Dialogue" }).click();
+  const line = page.getByRole("group", { name: "Lines 1", exact: true });
+  const who = line.getByRole("combobox", { name: "Who says it" });
+  await expect(who).toContainText("Maya");
+  await who.click();
+  await page.getByRole("option", { name: "Leo", exact: true }).click();
+  await expect
+    .poll(async () => {
+      const [clip] = (await project.doc()).tracks[0]!.clips as ClipOf<"graphic">[];
+      return (clip!.graphic.content as { lines: { by: number }[] }).lines[0]!.by;
+    })
+    .toBe(1);
+});
+
 test("the example picture of a graphic is not asked for", async ({ page, project }) => {
   const asked: string[] = [];
   page.on("request", (request) => {
@@ -111,6 +146,32 @@ test("the example picture of a graphic is not asked for", async ({ page, project
   await photo.click();
   await expect.poll(async () => (await project.doc()).tracks[0]!.clips.length).toBe(1);
   expect(asked).toEqual([]);
+});
+
+test("the gallery leaves room between its cards for a click or a key", async ({
+  page,
+  project: _,
+}) => {
+  const count = await page.evaluateHandle(() => {
+    const count = { drawn: new Set<HTMLCanvasElement>(), most: 0 };
+    const atOnce = new Set<HTMLCanvasElement>();
+    const { clearRect } = CanvasRenderingContext2D.prototype;
+    CanvasRenderingContext2D.prototype.clearRect = function (...area) {
+      const { canvas } = this;
+      if (canvas instanceof HTMLCanvasElement && canvas.closest("[role=tabpanel]")) {
+        count.drawn.add(canvas);
+        if (!atOnce.size) setTimeout(() => atOnce.clear());
+        atOnce.add(canvas);
+        count.most = Math.max(count.most, atOnce.size);
+      }
+      return clearRect.apply(this, area);
+    };
+    return count;
+  });
+  await page.getByRole("tab", { name: "Graphics" }).click();
+  await expect.poll(() => count.evaluate((c) => c.drawn.size)).toBeGreaterThan(20);
+  // A frame draws for a few milliseconds, so how many fit in one depends on the computer.
+  expect(await count.evaluate((c) => c.most)).toBeLessThanOrEqual(14);
 });
 
 test("a graphic of a newer version is named on its clip and before an export", async ({

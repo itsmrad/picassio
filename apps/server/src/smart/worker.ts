@@ -1,4 +1,5 @@
 import { parentPort, workerData } from "node:worker_threads";
+import { PlainError } from "../errors.ts";
 import { Ffmpeg } from "../media/ffmpeg.ts";
 import { examine } from "./look.ts";
 import { Models } from "./models.ts";
@@ -30,7 +31,7 @@ parentPort!.on("message", async ({ id, task, input }: Request) => {
     const run = tasks[task] as (input: unknown, signal: AbortSignal) => unknown;
     parentPort!.postMessage({ id, result: await run(input, controller.signal) });
   } catch (error) {
-    parentPort!.postMessage({ id, error });
+    parentPort!.postMessage({ id, error, plain: error instanceof PlainError });
   } finally {
     running.delete(id);
   }

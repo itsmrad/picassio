@@ -1,7 +1,7 @@
 import { type AssetRef, emptyProject, type ProjectDoc } from "@picassio/core";
 import { expect, test } from "vitest";
 import { fitIn, musicStart } from "../src/dock/fit.ts";
-import { placeAsset, roleOf } from "../src/dock/place.ts";
+import { placeAsset, placeOnTop, roleOf } from "../src/dock/place.ts";
 import { add, run, spans, talk } from "./placing.ts";
 
 const beep: AssetRef = {
@@ -11,6 +11,47 @@ const beep: AssetRef = {
   name: "beep.wav",
   durationMs: 800,
 };
+
+test("on top goes over the talk from the playhead, and never plays alone after it", () => {
+  const { doc } = add(emptyProject(), talk, 0);
+  const still: AssetRef = { ...talk, id: "ast_still", kind: "image", durationMs: null };
+  const onTop = (atMs: number, isSticker = false, to = doc) =>
+    run(to, placeOnTop(to, still, atMs, isSticker).ops);
+  const sticker = onTop(3000, true);
+  expect(spans(sticker, "main")).toEqual([[0, 10_000]]);
+  expect(spans(sticker, "overlay")).toEqual([[3000, 7000]]);
+  const look = (from: ProjectDoc) => from.tracks.find((t) => t.role === "overlay")!.clips[0];
+  expect(look(sticker)).toMatchObject({ transform: { scale: 0.35, fit: "contain" } });
+  expect(look(onTop(3000))).toMatchObject({ transform: { scale: 1 } });
+  expect(spans(onTop(8000), "overlay")).toEqual([[8000, 10_000]]);
+  expect(spans(onTop(10_000), "overlay")).toEqual([[9000, 10_000]]);
+  expect(spans(onTop(0, false, emptyProject()), "overlay")).toEqual([[0, 4000]]);
+
+  // The lower overlay track is free at 6 s, but a picture on a track above it plays then.
+  const lower = onTop(1000);
+  const upper = onTop(4000, false, lower);
+  const top = onTop(6000, false, upper);
+  const pictures = top.tracks.filter((t) => t.role === "overlay").map((t) => t.clips[0]!.startMs);
+  expect(pictures).toEqual([1000, 4000, 6000]);
+  // Where nothing plays over it, a lower track is used again.
+  expect(onTop(8000, false, upper).tracks).toHaveLength(upper.tracks.length);
+  // A hidden track would hide the picture too.
+  const hidden = {
+    ...doc,
+    tracks: doc.tracks.map((t) => ({ ...t, hidden: t.role === "overlay" })),
+  };
+  const seen = onTop(3000, false, hidden).tracks.filter((t) => t.clips.length);
+  expect(seen.map((t) => [t.role, t.hidden])).toEqual([
+    ["main", false],
+    ["overlay", false],
+  ]);
+});
+
+test("the first file added on top gives a new project its shape", () => {
+  const { ops, notice } = placeOnTop(undecided, talk, 0, false);
+  expect(size(run(undecided, ops))).toBe("1920x1080");
+  expect(notice).toBe("Project set to 16:9 to match your video.");
+});
 
 test("video goes into the nearest cut and makes room, sound to a free place at the playhead", () => {
   let { doc } = add(emptyProject(), talk, 0);

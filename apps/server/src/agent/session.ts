@@ -1,5 +1,6 @@
 import {
   applyOps,
+  type CaptionLanguage,
   clipEnd,
   isSourced,
   type Op,
@@ -9,10 +10,12 @@ import {
   spokenWords,
   type Track,
   type Transcripts,
+  wordsOf,
 } from "@picassio/core";
 import type { Asset } from "../assets/service.ts";
 import { AppError } from "../errors.ts";
 import type { Services } from "../services.ts";
+import type { Translated } from "../smart/translate.ts";
 import { orRefuse } from "./draft.ts";
 import { clipRefs, Refs } from "./refs.ts";
 import { clock, sec, type Time, toMs } from "./time.ts";
@@ -22,10 +25,14 @@ export interface SessionOptions {
   projectId: string;
   /** Edits with the same group are undone together. */
   groupId: string;
+  /** The job that writes the answer, so that money it set aside is given back if it dies. */
+  jobId?: string;
   /** Put before each entry in the history, for programs that connect from outside. */
   actor?: string;
   /** Used by a program, whose tools have to answer within a minute. */
   isProgram?: boolean;
+  /** Lets it use the owner's files from outside the project too, when it asks for one. */
+  ownLibrary?: boolean;
   /** Name of the automatic version saved before the first edit. Without it, none is saved. */
   versionName?: string;
   /** Collect the edits for review instead of making them. */
@@ -38,6 +45,8 @@ export interface SessionOptions {
   earlierTries?: string[];
 }
 
+/** Most that media may cost for one message, besides the answer itself. */
+export const MEDIA_LIMIT_USD = 1;
 /** What is made for an answer is counted apart from the answer, which has a limit of its own. */
 export const mediaRun = (groupId: string) => `${groupId}-media`;
 
@@ -56,6 +65,8 @@ export class EditSession {
   /** Edits waiting for review. Only filled when proposing. */
   proposed: Op[] = [];
   proposedLabels: string[] = [];
+  /** Translated captions that are paid for, also when the edit with them clashed. */
+  readonly translated = new Map<CaptionLanguage, Translated>();
   /** Every edit so far, in words for people. */
   readonly made: string[] = [];
   private transcripts: Transcripts = new Map();
@@ -101,7 +112,7 @@ export class EditSession {
     const byId = new Map([...added, ...used].map((a) => [a.id, a]));
     this.library = [...byId.values()];
     this.transcripts = new Map(
-      this.library.flatMap((a) => (a.transcript ? [[a.id, a.transcript.words]] : [])),
+      this.library.flatMap((a) => (a.transcript ? [[a.id, wordsOf(a.transcript)]] : [])),
     );
   }
 
@@ -206,6 +217,34 @@ export class EditSession {
     );
   }
 
+  /** A file of the project, or else one of the owner's library if this helper may use that. */
+  async file(ref: string): Promise<Asset> {
+    try {
+      const id = this.assets.find(ref);
+      return this.library.find((a) => a.id === id)!;
+    } catch (error) {
+      if (!this.options.ownLibrary || !(error instanceof AppError)) throw error;
+      const found = await this.inLibrary(ref.trim());
+      if (found) return found;
+      const more = "Call list_files for the user's other files.";
+      throw new AppError(422, "unknown_ref", `${error.message} ${more}`);
+    }
+  }
+
+  private async inLibrary(ref: string): Promise<Asset | undefined> {
+    const { assets } = this.services;
+    const { ownerId } = this.options;
+    const [byId] = await assets.getMany([ref], ownerId);
+    const named = byId ? [byId] : await assets.list(ownerId, { search: ref });
+    const usable = named.filter((a) => (byId || a.name === ref) && isUsable(a));
+    if (usable.length < 2) return usable[0];
+    throw new AppError(
+      422,
+      "unknown_ref",
+      `${usable.length} files have the name "${ref}". Use the id from list_files.`,
+    );
+  }
+
   clip(ref: string) {
     const id = this.clips.find(ref);
     for (const track of this.doc.tracks) {
@@ -256,7 +295,7 @@ export class EditSession {
     if (!ops.length) return "Nothing changed: it was already like that.";
     const before = this.durationMs;
     const { projects } = this.services;
-    const { projectId, ownerId, groupId, actor, versionName } = this.options;
+    const { projectId, ownerId, groupId, actor } = this.options;
     if (this.options.propose) {
       const draft = this.tryOut(ops);
       if (draft === this.doc) return "Nothing changed: it was already like that.";
@@ -268,10 +307,7 @@ export class EditSession {
     if (!this.edited) {
       // Refuse a bad edit before saving a version for it.
       this.tryOut(ops);
-      if (versionName && !(await this.ownEdits()).length) {
-        await projects.saveVersion(projectId, ownerId, versionName.slice(0, 200), true);
-      }
-      this.edited = true;
+      await this.keepVersion();
     }
     const base = this.revision;
     try {
@@ -304,6 +340,17 @@ export class EditSession {
     return orRefuse(() => applyOps(this.doc, ops));
   }
 
+  /** Saves the project as it was before this answer, once, so that all of it can be taken back. */
+  private async keepVersion() {
+    if (this.edited) return;
+    const { projectId, ownerId, groupId, versionName } = this.options;
+    const { projects } = this.services;
+    if (versionName && !(await projects.editsInGroup(projectId, ownerId, groupId)).length) {
+      await projects.saveVersion(projectId, ownerId, versionName.slice(0, 200), true);
+    }
+    this.edited = true;
+  }
+
   private async ownEdits() {
     const { projectId, ownerId, groupId } = this.options;
     const done = await this.services.projects.editsInGroup(projectId, ownerId, groupId);
@@ -333,6 +380,8 @@ export class EditSession {
         : "There is nothing to undo.";
       throw new AppError(409, "nothing_to_undo", text);
     }
+    // An edit after an undo ends the chance to redo, so the version is the only way back.
+    await this.keepVersion();
     const base = this.revision;
     let kept = 0;
     try {
@@ -407,6 +456,10 @@ export class EditSession {
     return [...new Set(chosen)].map((id) => all.get(id)!);
   }
 }
+
+/** Whether any project of its owner can use it now. */
+export const isUsable = (asset: Asset) =>
+  asset.status === "ready" && !asset.deletedAt && asset.source !== "reference";
 
 const OTHERS_CHANGED =
   "The user or another answer also changed the project just now. Call read_project before the next edit, because times may have moved.";

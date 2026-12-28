@@ -7,6 +7,7 @@ import {
   Marker,
   Op,
   ProjectDoc,
+  RemoveColor,
   TextStyle,
   Track,
   Transform,
@@ -26,6 +27,10 @@ export const Problem = z.strictObject({
   error: z.object({
     code: z.string().describe("For programs. Does not change."),
     message: z.string().describe("For people. May change."),
+    files: z
+      .array(z.string())
+      .optional()
+      .describe("Importing a project: names of the files to upload first."),
   }),
 });
 const Ok = z.strictObject({ ok: z.literal(true) });
@@ -79,6 +84,16 @@ const Version = z.strictObject({
   auto: z.boolean().describe("Saved by Picassio. The newest 50 of these are kept."),
   createdAt: date,
 });
+const Comment = z.strictObject({
+  id: z.string(),
+  name: nullableText.describe(
+    "What somebody who watched through a public link calls themselves. null: the owner wrote it.",
+  ),
+  atMs: z.int().describe("Where on the timeline."),
+  text: z.string(),
+  done: z.boolean(),
+  createdAt: date,
+});
 const Asset = z.strictObject({
   id: z.string(),
   projectId: nullableText,
@@ -100,8 +115,10 @@ const Asset = z.strictObject({
   hasAudio: z.boolean(),
   tags: z.array(z.string()),
   files: z
-    .array(z.enum(["original", "proxy", "thumb", "strip", "peaks"]))
-    .describe("What can be read now, with Read a file made from the media."),
+    .array(z.enum(["original", "proxy", "parts", "thumb", "strip", "peaks"]))
+    .describe(
+      "What can be read now, with Read a file made from the media. parts has its own address: Read a preview that is still being made.",
+    ),
   hasTranscript: z.boolean(),
   generation: z
     .strictObject({ request: z.record(z.string(), z.unknown()), costUsd: z.number() })
@@ -314,6 +331,7 @@ const Share = z.strictObject({
   id: z.string(),
   assetId: z.string(),
   title: z.string(),
+  comments: z.boolean().describe("Whether whoever watches may leave a comment."),
   url: z.url(),
 });
 const StyleValues = z.strictObject(
@@ -451,6 +469,7 @@ export const PARTS = {
   Clip,
   Transform,
   ColorAdjust,
+  RemoveColor,
   Transition,
   TextStyle,
   CaptionStyle,
@@ -464,6 +483,7 @@ export const ANSWERS = {
   Commit,
   Revision,
   Version,
+  Comment,
   Asset,
   Job,
   Export,
@@ -485,6 +505,8 @@ export interface Note {
   /** For requests or answers that are a file instead of JSON. */
   sends?: "file";
   answers?: "file" | "events";
+  /** Takes an Idempotency-Key. */
+  once?: true;
 }
 
 /** Words for each route open to API keys. A route without an entry is still listed. */
@@ -522,10 +544,15 @@ export const NOTES: Record<string, Note> = {
   "POST /projects/:id/undo": {
     title: "Undo",
     about:
-      "Reverses the last edit, or the group of edits you name. Answers 409 undo_blocked when later edits are in the way. Send skip to pass over those.",
+      "Reverses the edit whose revision you send, or the group of edits you name. Without either, it reverses the last edit made by a program or the chat, never one a person made by hand. Answers 409 undo_blocked when later edits are in the way. Send skip to pass over those. Send a new commitId, not that of the edit, and the same one again if no answer came: the undo is then done once.",
     answer: Commit,
   },
-  "POST /projects/:id/redo": { title: "Redo", answer: Commit },
+  "POST /projects/:id/redo": {
+    title: "Redo",
+    about:
+      "Brings back what a program undid last, unless a program or the chat has made an edit since. Send a new commitId, and the same one again if no answer came: the redo is then done once.",
+    answer: Commit,
+  },
   "GET /projects/:id/history": { title: "Read the history", answer: z.array(Revision) },
   "GET /projects/:id/versions": { title: "List saved versions", answer: z.array(Version) },
   "POST /projects/:id/versions": { title: "Save a version", answer: Version },
@@ -534,6 +561,17 @@ export const NOTES: Record<string, Note> = {
     about: "This is a new edit, so it can be undone.",
     answer: Commit,
   },
+  "GET /projects/:id/comments": {
+    title: "List comments",
+    about: "By their time. They are not part of the project document, so no export has them.",
+    answer: z.array(Comment),
+  },
+  "POST /projects/:id/comments": { title: "Write a comment", answer: Comment },
+  "PATCH /projects/:id/comments/:commentId": {
+    title: "Mark a comment as done or not done",
+    answer: Comment,
+  },
+  "DELETE /projects/:id/comments/:commentId": { title: "Delete a comment", answer: Ok },
   "GET /projects/:id/jobs": { title: "List a project's jobs", answer: z.array(Job) },
   "POST /projects/:id/exports": {
     title: "Export a project",
@@ -545,7 +583,7 @@ export const NOTES: Record<string, Note> = {
   "GET /projects/:id/package": {
     title: "Download a project with its files",
     about:
-      "A zip with the project as project.json, its timeline as timeline.otio and timeline.fcpxml, captions.srt, the original media, and notes.txt, which says what the timeline files leave out.",
+      "A zip with the project as project.json, its timeline as timeline.otio and timeline.fcpxml, captions.srt, a file such as captions.hi.srt for a translation that is shown beside them, the original media, and notes.txt, which says what the timeline files leave out.",
     answers: "file",
   },
   "GET /projects/:id/package/:file": {
@@ -560,9 +598,28 @@ export const NOTES: Record<string, Note> = {
       "Send the content of project.json. The media must be in your account, with any name: it is found by its content. Answers 422 missing_media with the names of files to upload first, in error.files.",
     answer: Project,
   },
+  "POST /projects/:id/captions/translate": {
+    title: "Translate captions",
+    about:
+      "This costs money. language is a code such as hi or ur. The times stay as they are. With show: replace or both, the project changes when the job succeeds, and undo takes it back in one step. With file, the project stays as it is, and the job's result has the subtitles as srt. A note in the result names times where a number needs a look.",
+    answer: Job,
+  },
+  "POST /projects/:id/captions/translate/estimate": {
+    title: "Ask what translating captions would cost",
+    about: "About what it costs in dollars, and how many seconds it takes. Nothing is charged.",
+    answer: Estimate.extend({
+      mostUsd: z
+        .number()
+        .describe("About the most: mistakes are sent back to be corrected up to twice."),
+      priceUnknown: z
+        .boolean()
+        .describe("The model is your own and has no price, so its cost is not known here."),
+    }),
+  },
   "GET /projects/:id/captions/:format": {
     title: "Download captions",
-    about: "format is srt or vtt.",
+    about:
+      "format is srt or vtt. One file has one language: the original, or with language, such as hi, the translation that is shown beside it.",
     answers: "file",
   },
   "GET /assets": {
@@ -579,6 +636,12 @@ export const NOTES: Record<string, Note> = {
     title: "Read media details",
     about: "After an upload, wait until status is ready.",
     answer: AssetDetails,
+  },
+  "GET /assets/:id/jobs": {
+    title: "List the jobs of one file",
+    about:
+      "The newest 100, from every project the key can reach. For example, type=highlights.find.",
+    answer: z.array(Job),
   },
   "GET /assets/:id/upload": {
     title: "See how much has arrived",
@@ -611,6 +674,12 @@ export const NOTES: Record<string, Note> = {
     about: "file is original, proxy, thumb, strip, or peaks.",
     answers: "file",
   },
+  "GET /assets/:id/parts/:name": {
+    title: "Read a preview that is still being made",
+    about:
+      "While files lists parts. name is parts.m3u8, a playlist that grows, or a file named in it. They go away an hour or two after the proxy file is made.",
+    answers: "file",
+  },
   "GET /smart": {
     title: "List the one-click edits",
     about: "A key limited to one project has to name it as projectId.",
@@ -633,6 +702,22 @@ export const NOTES: Record<string, Note> = {
       "One job for each clip. Each makes a project in the new shape, with captions, and has its projectId in the result, and a note when nobody was found to keep in view.",
     answer: z.array(Job),
   },
+  "POST /smart/publish/estimate": {
+    title: "Ask what the text to publish with would cost",
+    about:
+      "usd is null when the price of the model is not known. unheard counts the files without a transcript: what is said there is left out. Nothing is charged.",
+    answer: z.strictObject({
+      model: z.string(),
+      usd: z.number().nullable(),
+      unheard: z.number(),
+    }),
+  },
+  "POST /smart/publish": {
+    title: "Write the text to publish a video with",
+    about:
+      "The video needs a transcript or captions. This can cost money. When the job is done, its result has titles, description, tags, chapters (atMs and title), and the revision it was written from. chapters is empty when the video is too short for them. Nothing is posted anywhere.",
+    answer: Job,
+  },
   "POST /smart/:name": {
     title: "Run a one-click edit",
     about:
@@ -647,16 +732,19 @@ export const NOTES: Record<string, Note> = {
   },
   "POST /generate": {
     title: "Generate media",
+    once: true,
     about: "This costs money. Wait until the status of the media is ready.",
     answer: Asset,
   },
   "POST /generate/:assetId/retry": {
     title: "Try again after a failure",
+    once: true,
     about: "This costs money.",
     answer: Asset,
   },
   "POST /generate/:assetId/vary": {
     title: "Make another version",
+    once: true,
     about: "Uses the same settings, except for those you send. This costs money.",
     answer: Asset,
   },
@@ -675,7 +763,7 @@ export const NOTES: Record<string, Note> = {
   "POST /generate/:assetId/transcript": {
     title: "Write down what is said",
     about:
-      "This can cost money. Without a key for it, English is written down for free. The words are in the media details when the job is done.",
+      "This can cost money. Without a key for it, English is written down for free: send language en, or it is refused with choose_language. A transcript that is there already is not paid for again, unless again is true. The words are in the media details when the job is done.",
     answer: Job,
   },
   "GET /usage": {
@@ -718,6 +806,7 @@ export const NOTES: Record<string, Note> = {
   },
   "POST /runs": {
     title: "Make a video from a brief",
+    once: true,
     about:
       "Writes a script, then voices, pictures, captions, and music, and puts them in the project. It stops for you to read the script unless justMakeIt is true. This costs money, up to budgetUsd.",
     answer: Run,
@@ -799,7 +888,8 @@ export const NOTES: Record<string, Note> = {
   "GET /shares": { title: "Read a video's public link", answer: Share.nullable() },
   "POST /shares": {
     title: "Make a public link to a video",
-    about: "Anyone with the link can watch.",
+    about:
+      "Anyone with the link can watch. With comments: true they can also leave a comment, for a video exported from a project. Ask again to change either; without comments, that stays as it is.",
     answer: Share,
   },
   "DELETE /shares/:id": { title: "Remove a public link", answer: Ok },
@@ -819,7 +909,7 @@ export const NOTES: Record<string, Note> = {
   "GET /styles/presets": {
     title: "List built-in styles",
     answer: z.array(
-      z.strictObject({ id: z.string(), name: z.string(), about: z.string(), values: StyleValues }),
+      Style.pick({ id: true, name: true, values: true, parts: true }).extend({ about: z.string() }),
     ),
   },
   "POST /styles": {

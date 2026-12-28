@@ -1,10 +1,19 @@
-import { clipEnd, findClip, frameMs, projectDurationMs } from "@picassio/core";
+import {
+  type CaptionLanguage,
+  clipEnd,
+  findClip,
+  frameMs,
+  projectDurationMs,
+  translationName,
+  translationOn,
+} from "@picassio/core";
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { clock } from "../dock/clock.ts";
 import { ChoiceRow, NumberCell, Row } from "../dock/fields.tsx";
 import { LostGraphics } from "../dock/lost-graphics.tsx";
 import { MissingLetters } from "../dock/missing-letters.tsx";
+import { UploadMedia } from "../dock/upload-media.tsx";
 import { usePlayback } from "../editor/playback.ts";
 import { useEditor } from "../editor/store.ts";
 import { api, read } from "../lib/api.ts";
@@ -15,6 +24,7 @@ import { Menu } from "../ui/menu.tsx";
 import { Segmented } from "../ui/segmented.tsx";
 import { ExportList } from "./export-list.tsx";
 import { projectDownloads } from "./project-downloads.ts";
+import { PublishKit } from "./publish-kit.tsx";
 import { saveFile } from "./save-file.ts";
 import {
   type Choice,
@@ -64,7 +74,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   const [chosenPart, setPart] = useState<[startMs: number, endMs: number] | null>(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const [started, setStarted] = useState(false);
+  const [startedId, setStartedId] = useState<string | null>(null);
 
   const change = (some: Partial<Choice>) => {
     setChoice({ ...choice, ...some });
@@ -83,7 +93,10 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   const size = pixels(canvas, short);
   const fps = choice.fps ?? canvas.fps;
   const bytes = likelyBytes(choice, size, fps, (endMs - startMs) / 1000);
-  const captions = doc.tracks.some((t) => t.role === "captions" && !t.hidden && t.clips.length > 0);
+  const captions = doc.tracks.filter((t) => t.role === "captions" && !t.hidden && t.clips.length);
+  const translated = [...new Set(captions.flatMap((t) => translationOn(t) ?? []))];
+  // One file has one language: the original, if it is shown, and each translation.
+  const files = captions.some((t) => !translationOn(t)) ? [undefined, ...translated] : translated;
   // After playing, the playhead rests at the very end, where there is no picture.
   const lastFrameMs = Math.max(0, lengthMs - frameMs(canvas));
   const stillMs = Math.round(Math.min(playheadMs, lastFrameMs));
@@ -96,10 +109,10 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
 
   const start = async () => {
     setBusy(true);
-    setStarted(false);
+    setStartedId(null);
     try {
       const still = format === "png" ? { startMs: stillMs } : null;
-      await read(
+      const { id } = await read(
         api.projects[":id"].exports.$post({
           param: { id: projectId },
           json: {
@@ -112,7 +125,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
           },
         }),
       );
-      setStarted(true);
+      setStartedId(id);
       await queries.invalidateQueries({ queryKey: ["exports", projectId] });
     } catch (error) {
       setProblem((error as Error).message);
@@ -120,9 +133,10 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
     setBusy(false);
   };
 
-  const saveCaptions = async (kind: "srt" | "vtt") => {
+  const saveCaptions = async (kind: "srt" | "vtt", language?: CaptionLanguage) => {
     try {
-      const query = part ? { startMs: String(startMs), endMs: String(endMs) } : {};
+      const times = part ? { startMs: String(startMs), endMs: String(endMs) } : {};
+      const query = { ...times, ...(language && { language }) };
       const param = { id: projectId, format: kind };
       const request = api.projects[":id"].captions[":format"].$get({ param, query });
       const file = await read(
@@ -132,7 +146,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
           json: () => (answer.ok ? answer.blob() : answer.json()) as Promise<Blob>,
         })),
       );
-      saveFile(`${name}.${kind}`, file);
+      saveFile([name, language, kind].filter(Boolean).join("."), file);
     } catch (error) {
       setProblem((error as Error).message);
     }
@@ -147,7 +161,12 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   return (
     <Dialog open onClose={onClose} title="Export" width={480}>
       {lengthMs === 0 ? (
-        <p className="text-text-2">The timeline is empty. Add something to it first.</p>
+        <div className="flex flex-col items-start gap-3">
+          <p className="text-text-2">
+            The timeline is empty. Upload media, then add it to the timeline.
+          </p>
+          <UploadMedia onClick={onClose} />
+        </div>
       ) : (
         <form
           aria-label="Export settings"
@@ -264,15 +283,25 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
               onChange={(evenLoudness) => change({ evenLoudness })}
             />
           )}
-          {captions && (
-            <Row label="Captions file">
+          {files.map((language) => (
+            <Row
+              key={language ?? "original"}
+              label={language ? translationName(language) : "Captions file"}
+            >
               {(["srt", "vtt"] as const).map((kind) => (
-                <Button key={kind} size="sm" onClick={() => saveCaptions(kind)}>
+                <Button
+                  key={kind}
+                  size="sm"
+                  aria-label={
+                    language && `Download ${translationName(language)} as ${kind.toUpperCase()}`
+                  }
+                  onClick={() => saveCaptions(kind, language)}
+                >
                   Download {kind.toUpperCase()}
                 </Button>
               ))}
             </Row>
-          )}
+          ))}
           {!isSound(format) && <MissingLetters doc={doc} clipIds={exported} />}
           {!isSound(format) && <LostGraphics doc={doc} clipIds={exported} id="lost-graphics" />}
           <div className="mt-2 flex items-center gap-3">
@@ -288,7 +317,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
             </Button>
           </div>
           <p role="status" className="sr-only">
-            {started && "Export started. It is in the list below."}
+            {startedId && "Export started. It is in the list below."}
           </p>
           {problem && (
             <p role="alert" className="text-danger text-sm">
@@ -304,7 +333,8 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
           </div>
         </form>
       )}
-      <ExportList projectId={projectId} />
+      {lengthMs > 0 && <PublishKit />}
+      <ExportList projectId={projectId} startedId={startedId} />
     </Dialog>
   );
 }

@@ -1,6 +1,6 @@
 import type { ProjectDoc } from "@picassio/core";
 import { expect, type Locator, type Page, test } from "@playwright/test";
-import { PASSWORD } from "./helpers.ts";
+import { PASSWORD, tabKey } from "./helpers.ts";
 import { makeImage, makeVideo } from "./media.ts";
 import { test as inProject, media, upload } from "./setup.ts";
 
@@ -10,7 +10,7 @@ const mod = process.platform === "darwin" ? "Meta" : "Control";
 async function tabTo(page: Page, control: Locator, key = "Tab") {
   for (let i = 0; i < 60; i++) {
     if (await control.evaluate((e) => e === document.activeElement).catch(() => false)) return;
-    await page.keyboard.press(key);
+    await page.keyboard.press(key.replace("Tab", tabKey(page)));
     const hidden = await page.evaluate(() => {
       const at = document.activeElement!;
       const shown = (e: Element | null): boolean => {
@@ -30,6 +30,9 @@ async function tabTo(page: Page, control: Locator, key = "Tab") {
 async function typeTo(page: Page, name: string | RegExp, word: string, role = "menuitem") {
   await expect(page.locator(`[role=${role}]:focus`)).toBeVisible();
   await page.keyboard.type(word);
+  // Each letter moves the focus a moment later. One that is still to come would take the focus back
+  // from a menu that the next key opens. Nobody types that fast, but a test does.
+  await page.evaluate(() => new Promise((done) => setTimeout(done)));
   await expect(page.getByRole(role as "menuitem", { name })).toBeFocused();
 }
 
@@ -56,7 +59,7 @@ test("a video is made with the keyboard alone, from signing up to undo", async (
   await keyboard.press("Enter");
   await tabTo(page, page.getByLabel("Email"), "Shift+Tab");
   await keyboard.type(`e2e-${crypto.randomUUID()}@example.com`);
-  await keyboard.press("Tab");
+  await keyboard.press(tabKey(page));
   await keyboard.type("short");
   await tabTo(page, button("Create account"));
   await keyboard.press("Enter");
@@ -84,7 +87,7 @@ test("a video is made with the keyboard alone, from signing up to undo", async (
   // Rename, and choose a theme in a menu inside a menu.
   await tabTo(page, page.getByLabel("Project name"));
   await keyboard.type("Keys only");
-  await keyboard.press("Tab");
+  await keyboard.press(tabKey(page));
   await expect(page).toHaveTitle("Keys only - Picassio");
   await expect(button("View options")).toBeFocused();
   await keyboard.press("Enter");
@@ -172,8 +175,13 @@ test("a video is made with the keyboard alone, from signing up to undo", async (
   await keyboard.press("?");
   const dialog = page.getByRole("dialog", { name: "Keyboard shortcuts" });
   await expect(dialog.getByText("Open the menu of the clip you are on")).toBeVisible();
-  for (let i = 0; i < 3; i++) await keyboard.press("Tab");
-  await expect(dialog.getByRole("button", { name: "Close" })).toBeFocused();
+  // Firefox also stops at the part that scrolls, so the number of stops differs.
+  for (let i = 0; i < 4; i++) {
+    await keyboard.press(tabKey(page));
+    await expect(dialog.locator(":focus")).toBeVisible();
+  }
+  // Backwards, because in Safari on a Mac the stops do not start over after the last one.
+  await tabTo(page, dialog.getByRole("button", { name: "Close" }), "Shift+Tab");
   await keyboard.press("Enter");
   await expect(button("Delete").first()).toBeFocused();
 

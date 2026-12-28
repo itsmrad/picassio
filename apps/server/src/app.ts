@@ -14,14 +14,17 @@ import type { Scope } from "./access/service.ts";
 import { TURN_JOB } from "./agent/chats.ts";
 import { mcpRoutes } from "./agent/mcp.ts";
 import { MAX_PART_BYTES } from "./assets/service.ts";
+import { isAtHome } from "./env.ts";
 import { AppError, notFound } from "./errors.ts";
 import { createHealth } from "./health.ts";
 import { inlineScripts, pagePolicy } from "./page-policy.ts";
 import { referencePage } from "./reference/page.ts";
 import { describeApi } from "./reference/spec.ts";
+import { accountRoutes } from "./routes/account.ts";
 import { apiKeyRoutes } from "./routes/api-keys.ts";
 import { assetRoutes } from "./routes/assets.ts";
 import { chatRoutes } from "./routes/chats.ts";
+import { commentRoutes } from "./routes/comments.ts";
 import { connectionRoutes } from "./routes/connections.ts";
 import type { AppEnv } from "./routes/context.ts";
 import { eventRoutes } from "./routes/events.ts";
@@ -42,8 +45,10 @@ import { styleRoutes } from "./routes/styles.ts";
 import { usageRoutes } from "./routes/usage.ts";
 import { webhookRoutes } from "./routes/webhooks.ts";
 import type { Services } from "./services.ts";
+import { linkComments } from "./share/comments.ts";
 import { sharePages } from "./share/pages.ts";
 import { shownJob } from "./shown.ts";
+import { TRANSLATE } from "./smart/translate.ts";
 import { STOCK_HOSTS } from "./stock/sources.ts";
 
 const bodyUpTo = (maxSize: number) =>
@@ -60,12 +65,37 @@ const jsonBody = bodyUpTo(10 * 1024 ** 2);
 /** Whoever has the id of a public link can watch, so logs do not hold it. */
 const loggedPath = (path: string) => path.replace(/^(\/s|\/api\/shares)\/[^/]+/, "$1/[link]");
 
+/** Postgres refused a row for a person who deleted their account while the request was under way. */
+function isOwnerGone(error: unknown) {
+  for (let e = error; e instanceof Error; e = e.cause) {
+    const { code, constraint } = e as { code?: unknown; constraint?: unknown };
+    if (code === "23503" && String(constraint).endsWith("_user_id_fk")) return true;
+  }
+  return false;
+}
+
 export function createApp(services: Services) {
   const { config, log, auth, jobs, database, storage } = services;
 
   if (config.NODE_ENV === "production" && new URL(config.APP_URL).protocol === "http:") {
     log.warn(
       "APP_URL starts with http, so sign-in cookies can be read on the way. Before other people use this server, put HTTPS in front of it and set APP_URL to the https address.",
+    );
+  }
+
+  if (
+    config.NODE_ENV === "production" &&
+    config.APP_URL.startsWith("https:") &&
+    !config.TRUSTED_PROXY
+  ) {
+    log.warn(
+      "TRUSTED_PROXY is not set, so everyone counts as one caller, and one of them can use up the sign-in limit for all. Set it to the address of the HTTPS proxy in front of this server.",
+    );
+  }
+  for (const name of ["ALLOW_LOCAL_MODELS", "WEBHOOK_ALLOW_PRIVATE"] as const) {
+    if (!config[name] || isAtHome(config.APP_URL)) continue;
+    log.warn(
+      `${name} is on, so anyone who signs up can make this server call addresses in its own network. Turn it off unless only you use this server.`,
     );
   }
 
@@ -112,6 +142,8 @@ export function createApp(services: Services) {
       const message = error.message || "This request was refused.";
       return c.json({ error: { code: "invalid", message } }, error.status);
     }
+    if (isOwnerGone(error))
+      return c.json({ error: { code: "signed_out", message: "Please sign in." } }, 401);
     c.get("log").error({ err: error }, "unhandled error");
     return c.json(
       {
@@ -152,7 +184,9 @@ export function createApp(services: Services) {
   );
   app.get("/docs/api", (c) => c.html(describe().page));
 
-  app.route("/s", sharePages(database.db, storage));
+  app.use("/s/*", bodyUpTo(16 * 1024));
+  app.route("/s", linkComments(services, limits, addressOf));
+  app.route("/s", sharePages(database.db, storage, true));
   app.use("/mcp", bodyUpTo(1024 ** 2));
   app.route("/mcp", mcpRoutes(services, limits));
 
@@ -160,9 +194,12 @@ export function createApp(services: Services) {
   const jobScope = async (c: Context<AppEnv>): Promise<Scope[]> => {
     // From the address, because the limits ask before the route has read its parameters.
     const { type } = await jobs.get(c.req.path.split("/")[3]!, c.get("userId"));
-    if (type === TURN_JOB) return ["edit", "generate"];
-    if (type.startsWith("asset.transcribe")) return ["generate"];
-    if (/^(asset|smart)\./.test(type)) return ["edit"];
+    if (type === TURN_JOB || type === TRANSLATE) return ["edit", "generate"];
+    if (type.startsWith("webhook.") && c.get("grant")) {
+      throw new AppError(403, "not_for_keys", "API keys cannot do this. Sign in to the website.");
+    }
+    if (type.startsWith("asset.transcribe") || type === "style.example") return ["generate"];
+    if (/^(asset|smart|style)\./.test(type)) return ["edit"];
     return [type.startsWith("export") ? "export" : "generate"];
   };
 
@@ -202,6 +239,7 @@ export function createApp(services: Services) {
     .use((c, next) => (isUpload(c) ? partBody : jsonBody)(c, next))
     .route("/projects", projectRoutes(services))
     .route("/projects", exportRoutes(services))
+    .route("/projects", commentRoutes(services))
     .route("/projects", projectFileRoutes(services))
     .route("/assets", assetRoutes(services))
     .route("/chats", chatRoutes(services))
@@ -217,6 +255,7 @@ export function createApp(services: Services) {
     .route("/styles", styleRoutes(services))
     .route("/imports", importRoutes())
     .route("/smart", smartRoutes(services))
+    .route("/account", accountRoutes(services))
     .route("/api-keys", apiKeyRoutes(services))
     .route("/connections", connectionRoutes(services))
     .route("/webhooks", webhookRoutes(services))

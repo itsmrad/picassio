@@ -352,6 +352,34 @@ test("figures count as they are spoken", () => {
   for (const [text, words] of counted) expect(spokenWords(text), text).toBe(words);
 });
 
+test("a journey is kept only for a scene that names something it can draw", () => {
+  const templates = ["travel", "process"];
+  const first = (show: string, { motif = "", language = "en" } = {}) => {
+    const { plan } = assemblePlan(
+      { title: "Tides", bible: { ...bible, motif }, chapters: [{ title: "One", goal: "Tell" }] },
+      [[draft("The sea comes in.", { show, templates })]],
+      {
+        menu: { ...menu, templateIds: new Set([...menu.templateIds, "travel"]) },
+        request: StudioRequest.parse({ projectId: "p", brief: "Tides", language }),
+      },
+    );
+    return plan.scenes[0]!.templates[0];
+  };
+  expect(first("A red hut on a beach is carried through the water.")).toBe("process");
+  expect(first("A relationship grows on a carpet.")).toBe("process");
+  expect(first("Two boats leave the harbour.")).toBe("travel");
+  expect(first("It rolls on.", { motif: "A snowball on a hill" })).toBe("travel");
+  // Names in other languages are not known.
+  expect(first("Eine Hütte am Strand", { language: "de" })).toBe("travel");
+});
+
+test("people in a place count as something to look at", () => {
+  const templates = new Set([...menu.templateIds, "travel", "dialogue"]);
+  const options = { words: 400, templates, avoid: [], media: "none" as const };
+  const talking = scenes(16).map((s, i) => (i % 7 ? s : { ...s, templates: ["dialogue"] }));
+  expect(checkScenes(talking, options)).toEqual([]);
+});
+
 test("a video that opens on a picture comes back to it", () => {
   const templates = new Set([...menu.templateIds, "travel"]);
   const options = { words: 400, templates, avoid: [], media: "none" as const, whole: true };

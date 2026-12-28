@@ -15,7 +15,7 @@ import {
 import { currentKeyId } from "../access/current.ts";
 import { startOfMonth } from "../access/service.ts";
 import type { Database, Tx } from "../db/client.ts";
-import { apiKeys, jobs, runs, usage } from "../db/schema.ts";
+import { apiKeys, jobs, runs, usage, user } from "../db/schema.ts";
 import { AppError } from "../errors.ts";
 
 /** Who a call is for, and what it may cost. Passed to everything that spends money. */
@@ -52,7 +52,9 @@ export interface Reservation {
   close(): Promise<void>;
 }
 
-const LOCK = 727002;
+/** Calls that share a limit wait for each other until the end of the transaction. */
+const lock = (tx: Tx, limitOf: string) =>
+  tx.execute(sql`select pg_advisory_xact_lock(727003, hashtext(${limitOf}))`);
 
 export class Spending {
   private readonly database: Database;
@@ -80,9 +82,12 @@ export class Spending {
             .for("share")
         : [];
       if (context.jobId) await checkJob(tx, context.jobId, context.workerId);
-      // One at a time, or two calls could each see room for only one of them.
-      await tx.execute(sql`select pg_advisory_xact_lock(${LOCK})`);
+      await checkOwner(tx, context.ownerId);
+      // One at a time, or two calls could each see room for only one of them. A run and a key belong
+      // to one person, and the server's own limit to a provider. Always in this order.
+      await lock(tx, context.ownerId);
       if (call.paidBy === "platform") {
+        await lock(tx, call.provider);
         const spent = await total(tx, onServerKey(call.provider));
         if (!fits(spent, call.maxUsd, this.platformLimit)) {
           throw new AppError(
@@ -178,13 +183,17 @@ export class Spending {
    */
   async closeJobs(jobId?: string) {
     const { db } = this.database;
-    const over = db
-      .select({ id: jobs.id })
-      .from(jobs)
-      .where(inArray(jobs.status, ["succeeded", "failed", "cancelled"]));
+    const ended = inArray(jobs.status, ["succeeded", "failed", "cancelled"]);
+    // Looks up the job of each open call. A list of all jobs that ended would only grow.
+    const over = exists(
+      db
+        .select()
+        .from(jobs)
+        .where(and(eq(jobs.id, usage.jobId), ended)),
+    );
     const itsJob = db.select().from(jobs).where(eq(jobs.id, usage.jobId));
     const forgotten = and(lt(usage.createdAt, sql`now() - interval '1 day'`), notExists(itsJob));
-    await this.close(jobId ? eq(usage.jobId, jobId) : or(inArray(usage.jobId, over), forgotten));
+    await this.close(jobId ? eq(usage.jobId, jobId) : or(over, forgotten));
   }
 
   private async close(mine: SQL | undefined) {
@@ -216,11 +225,17 @@ const onServerKey = (provider: string) =>
   and(eq(usage.provider, provider), eq(usage.paidBy, "platform"));
 
 /** A step may miss that it was stopped, and its run may already have started another in its place. */
-async function checkJob(tx: Tx, jobId: string, workerId?: string | null) {
+export async function checkJob(tx: Tx, jobId: string, workerId?: string | null) {
   const [job] = await tx.select().from(jobs).where(eq(jobs.id, jobId)).for("share");
   const lost = workerId && job?.workerId !== workerId;
   if (job?.status !== "running" || job.cancelRequested || lost)
     throw new AppError(409, "stopped", "This step was stopped.");
+}
+
+/** Their own keys went with their account, so what is still going on would be paid by this server. */
+async function checkOwner(tx: Tx, ownerId: string) {
+  if (!(await tx.$count(user, and(eq(user.id, ownerId), isNull(user.deletedAt)))))
+    throw new AppError(409, "stopped", "This account was deleted.");
 }
 
 /** Checked here too, so that no route or job can spend for a key that may not. */

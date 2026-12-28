@@ -119,17 +119,20 @@ test("two tabs keep each other's waiting messages, and send each once", async ({
   page,
   context,
 }) => {
-  await say(page, "Answer briefly");
+  // Long enough to open the second tab and write in both before it ends.
+  await say(page, "Explain it slowly");
   await expect(turn(page, "running")).toBeVisible();
   const other = await context.newPage();
   await other.goto(`/project/${projectId}`);
   await expect(turn(other, "running")).toBeVisible();
   await say(page, "This is from the first tab");
   await say(other, "This is from the second tab");
-  for (const tab of [page, other]) await expect(turn(tab, "done")).toHaveCount(3);
+  for (const tab of [page, other]) {
+    await expect(turn(tab, "done")).toHaveCount(3, { timeout: 20_000 });
+  }
   await expect(page.getByRole("region", { name: "Next" })).toHaveCount(0);
   expect(await asked(page)).toEqual([
-    "Answer briefly",
+    "Explain it slowly",
     "This is from the first tab",
     "This is from the second tab",
   ]);

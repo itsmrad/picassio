@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
-import { jobs, assets as rows } from "../src/db/schema.ts";
+import { jobs, assets as rows, styleExamples, styles } from "../src/db/schema.ts";
 import { parseRange } from "../src/routes/send-file.ts";
 import { DiskStorage, S3Storage } from "../src/storage.ts";
 import { testServer, until } from "./helpers.ts";
@@ -42,6 +42,27 @@ test("uploads in parts, and continues after an interruption", async () => {
   const done = await ana("POST", `/api/assets/${id}/upload/finish`);
   expect(done.body.status).toBe("processing");
   expect((await put(0, "01234")).status).toBe(409);
+});
+
+test("an upload that breaks off before it is read does not stop the server", async () => {
+  const { id } = (await start()).body.asset;
+  let breakOff = () => {};
+  const body = new ReadableStream({
+    start(controller) {
+      breakOff = () => controller.error(new Error("aborted"));
+    },
+  });
+  // Refused without a look at the body. An error nobody handles fails the whole test run.
+  // Without a length, the size check would wait for the end of the body first.
+  const origin = "http://localhost:5173";
+  const headers = { cookie: ana.cookie, origin, "content-length": "2" };
+  const answer = await server.app.request(`/api/assets/${id}/upload?offset=8`, {
+    ...({ method: "PUT", headers, body, duplex: "half" } as RequestInit),
+  });
+  expect(answer.status).toBe(409);
+  breakOff();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect((await ana("GET", `/api/assets/${id}/upload`)).body.received).toBe(0);
 });
 
 test("a repeated first part does not destroy the parts after it", async () => {
@@ -117,6 +138,52 @@ test("clears away uploads nobody finished", async () => {
   expect(existsSync(assets.uploadPath(old.id))).toBe(false);
   expect(existsSync(assets.uploadPath(fresh.id))).toBe(true);
   expect((await ana("GET", `/api/assets/${old.id}`)).status).toBe(404);
+});
+
+test("clears away videos that no style learned from, which nobody can see or remove", async () => {
+  const { assets, database, storage } = server.services;
+  const cleo = await server.signUp("cleo");
+  const upload = async () => {
+    const about = { name: "a.mp4", mime: "video/mp4", sizeBytes: 10, reference: true };
+    const { id } = (await cleo("POST", "/api/assets", about)).body.asset;
+    await cleo("PUT", `/api/assets/${id}/upload?offset=0`, bytes("0123456789"));
+    const done = await cleo("POST", `/api/assets/${id}/upload/finish`);
+    expect(done.body.status).toBe("ready");
+    return id as string;
+  };
+  const [forgotten, another] = [await upload(), await upload()];
+  const [used, fresh] = [await upload(), await upload()];
+  const ownerId = cleo.userId;
+  await database.db.insert(styles).values({ id: "sty_kept", ownerId, name: "Kept" });
+  await database.db.insert(styleExamples).values({
+    ...{ id: "exm_kept", ownerId, styleId: "sty_kept", name: "a.mp4", assetId: used },
+    ...{ keep: true, status: "ready" },
+  });
+  const createdAt = new Date(Date.now() - 7 * 24 * 3600_000);
+  for (const id of [forgotten, another, used])
+    await database.db.update(rows).set({ createdAt }).where(eq(rows.id, id));
+  // One that cannot go yet does not hold up the others, and goes the next time.
+  vi.spyOn(storage, "remove").mockRejectedValueOnce(new Error("The storage is away."));
+  await expect(assets.removeAbandoned()).rejects.toThrow("Some style videos could not go yet.");
+  expect(await assets.getMany([forgotten, another], ownerId)).toHaveLength(1);
+  await assets.removeAbandoned();
+  const left = await assets.getMany([forgotten, another, used, fresh], ownerId);
+  expect(left.map(({ id }) => id).sort()).toEqual([used, fresh].sort());
+  expect(existsSync(assets.uploadPath(forgotten))).toBe(false);
+  expect(await assets.usedBytes(ownerId)).toBe(20);
+});
+
+test("a style video goes for good, also when the server stopped just after storing it", async () => {
+  const { assets, storage, config } = server.services;
+  const file = join(config.DATA_DIR, "stored");
+  writeFileSync(file, "0123456789");
+  const about = { ownerId: ana.userId, kind: "video", name: "a", mime: "video/mp4" } as const;
+  const learned = await assets.create({ ...about, status: "processing", source: "reference" });
+  // The row does not name it yet.
+  const key = `assets/${learned.id}/original`;
+  await storage.putFile(key, file, "video/mp4");
+  await assets.discardReference(learned);
+  expect(await storage.size(key)).toBeNull();
 });
 
 test("does not clear away an upload that is finished at that moment", async () => {
@@ -237,6 +304,19 @@ test("serves files whole and in ranges", async () => {
   expect((await ana("GET", `/api/assets/${id}/files/proxy`)).status).toBe(404);
   expect((await ana("GET", `/api/assets/${id}/files/constructor`)).status).toBe(404);
 
+  // A browser keeps its copy, and asks each time whether this person may still use it.
+  const etag = whole.headers.get("etag")!;
+  expect(whole.headers.get("cache-control")).toBe("private, no-cache");
+  const ask = (cookie: string, headers: Record<string, string>) =>
+    server.app.request(`/api/assets/${id}/files/original`, { headers: { cookie, ...headers } });
+  expect((await ask(ana.cookie, { "if-none-match": `"other", W/${etag}` })).status).toBe(304);
+  expect((await ask(ana.cookie, { "if-none-match": '"other"' })).status).toBe(200);
+  const bob = await server.signUp("bob");
+  expect((await ask(bob.cookie, { "if-none-match": etag })).status).toBe(404);
+  const rest = { range: "bytes=2-4", "if-range": etag };
+  expect((await ask(ana.cookie, rest)).status).toBe(206);
+  expect((await ask(ana.cookie, { ...rest, "if-range": '"other"' })).status).toBe(200);
+
   await ana("DELETE", `/api/assets/${id}`);
   expect((await ana("GET", `/api/assets/${id}`)).status).toBe(404);
   expect((await get()).status, "clips made with it still play").toBe(200);
@@ -339,4 +419,21 @@ test("a project lists the files it uses from elsewhere, and only its owner's", a
 
   await ana("DELETE", `/api/assets/${used.id}`);
   expect(await listed(ana, second)).toEqual([own.id]);
+});
+
+test("the jobs of a file are listed for its owner, also without a project", async () => {
+  const { id } = (await start()).body.asset;
+  const { userId: ownerId } = ana;
+  const add = (type: string, assetId: string) =>
+    server.services.jobs.enqueue({ type, ownerId, payload: { assetId } });
+  const find = await add("highlights.find", id);
+  const listen = await add("asset.transcribe.local", id);
+  await add("highlights.find", "another");
+  const listed = async (query = "") =>
+    (await ana("GET", `/api/assets/${id}/jobs${query}`)).body.map((job: { id: string }) => job.id);
+  expect(await listed()).toEqual([listen.id, find.id]);
+  expect(await listed("?type=highlights.find")).toEqual([find.id]);
+  expect(await listed("?type=asset.transcribe")).toEqual([listen.id]);
+  const eve = await server.signUp("eve");
+  expect((await eve("GET", `/api/assets/${id}/jobs`)).status).toBe(404);
 });

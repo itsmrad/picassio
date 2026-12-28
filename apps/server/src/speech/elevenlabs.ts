@@ -104,7 +104,8 @@ export const elevenlabsListener: Listener = {
       words: { text: string; start: number; end: number; type: string }[];
     };
     return {
-      language: shortCode(result.language_code),
+      // As it was asked for, so that asking for it again finds it.
+      language: language ?? shortCode(result.language_code),
       words: result.words
         .filter((word) => word.type === "word")
         .map((word) => ({
@@ -141,6 +142,6 @@ const SCRIPTS: [RegExp, string][] = [
   [/\p{Script=Han}/u, "zh"],
   [/\p{Script=Cyrillic}/u, "ru"],
 ];
-// shortcut: any text in Latin letters counts as English, until captions need to know better.
+/** From the letters alone. Many languages share the Latin ones, so those are "und": undetermined. */
 export const guessLanguage = (text: string) =>
-  SCRIPTS.find(([script]) => script.test(text))?.[1] ?? "en";
+  SCRIPTS.find(([script]) => script.test(text))?.[1] ?? "und";

@@ -1,6 +1,8 @@
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { Readable } from "node:stream";
 import type { ReadableStream } from "node:stream/web";
-
 import { AssetKind } from "@picassio/core";
 import { Hono } from "hono";
 import { z } from "zod";
@@ -8,9 +10,10 @@ import { requireScope } from "../access/scope.ts";
 import { MAX_PART_BYTES } from "../assets/service.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { Services } from "../services.ts";
-import { shownAsset } from "../shown.ts";
+import { shownAsset, shownJob } from "../shown.ts";
+import { plainName } from "../text.ts";
 import type { AppEnv } from "./context.ts";
-import { sendFile } from "./send-file.ts";
+import { hasCopy, sendFile } from "./send-file.ts";
 import { before, valid } from "./valid.ts";
 
 const DERIVED_TYPES = {
@@ -20,7 +23,7 @@ const DERIVED_TYPES = {
   peaks: "application/octet-stream",
 };
 
-export const assetRoutes = ({ assets, projects, storage }: Services) =>
+export const assetRoutes = ({ assets, jobs, projects, storage }: Services) =>
   new Hono<AppEnv>()
     .get(
       "/",
@@ -35,7 +38,7 @@ export const assetRoutes = ({ assets, projects, storage }: Services) =>
         }),
       ),
       async (c) => {
-        const rows = await assets.list(c.get("userId"), c.req.valid("query"));
+        const rows = await assets.list(c.get("userId"), c.req.valid("query"), { words: false });
         // Transcripts can be long; they are read one at a time.
         return c.json(rows.map(shownAsset));
       },
@@ -65,6 +68,19 @@ export const assetRoutes = ({ assets, projects, storage }: Services) =>
       const asset = await assets.get(c.req.param("id"), c.get("userId"));
       return c.json({ ...shownAsset(asset), transcript: asset.transcript });
     })
+    .get(
+      "/:id/jobs",
+      requireScope("read", { param: "id" }),
+      valid("query", z.object({ type: z.string().optional() })),
+      async (c) => {
+        const { id } = await assets.get(c.req.param("id"), c.get("userId"));
+        const { type } = c.req.valid("query");
+        // A key for one project may read a file of another that is used there, but not its work.
+        const projectId = c.get("grant")?.projectId;
+        const rows = await jobs.ofAsset(c.get("userId"), id, { type, projectId });
+        return c.json(rows.map(shownJob));
+      },
+    )
     .get("/:id/upload", requireScope("read", { param: "id" }), async (c) => {
       const asset = await assets.get(c.req.param("id"), c.get("userId"));
       return c.json({ received: await assets.received(asset), partBytes: MAX_PART_BYTES });
@@ -83,7 +99,7 @@ export const assetRoutes = ({ assets, projects, storage }: Services) =>
           throw new AppError(413, "part_too_large", `Send parts of up to ${MAX_PART_BYTES} bytes.`);
         }
         if (!c.req.raw.body) throw new AppError(400, "empty", "The part has no data.");
-        const body = Readable.fromWeb(c.req.raw.body as ReadableStream);
+        const body = c.req.raw.body as ReadableStream;
         return c.json({
           received: await assets.appendPart(asset, c.req.valid("query").offset, body),
         });
@@ -107,7 +123,9 @@ export const assetRoutes = ({ assets, projects, storage }: Services) =>
       ),
       async (c) => {
         await assets.get(c.req.param("id"), c.get("userId"));
-        return c.json(shownAsset(await assets.update(c.req.param("id"), c.req.valid("json"))));
+        const { name, tags } = c.req.valid("json");
+        const change = { ...(name && { name: plainName(name) }), ...(tags && { tags }) };
+        return c.json(shownAsset(await assets.update(c.req.param("id"), change)));
       },
     )
     .delete("/:id", requireScope("edit", { param: "id" }), async (c) => {
@@ -127,8 +145,16 @@ export const assetRoutes = ({ assets, projects, storage }: Services) =>
       const file = c.req.param("file");
       if (file !== "original" && !Object.hasOwn(DERIVED_TYPES, file)) throw notFound("File");
       const name = file as "original" | keyof typeof DERIVED_TYPES;
-      const asset = await assets.getKept(c.req.param("id"), c.get("userId"));
+      // Asked for each piece of a video while it plays.
+      const asset = await assets.getKept(c.req.param("id"), c.get("userId"), { words: false });
       const key = assets.fileKey(asset, name);
+      const kept = {
+        // Files never change under a key.
+        etag: `"${createHash("sha256").update(key).digest("base64url")}"`,
+        // The browser keeps a copy, but asks before each use: the next person at it may not see it.
+        "cache-control": "private, no-cache",
+      };
+      if (hasCopy(c, kept.etag)) return c.body(null, 304, kept);
       const size = await storage.size(key);
       if (size === null) throw notFound("File");
 
@@ -138,8 +164,7 @@ export const assetRoutes = ({ assets, projects, storage }: Services) =>
       const type = derived ?? `${asset.kind}/${container}`;
       const headers: Record<string, string> = {
         "content-type": type,
-        // Files never change under a key, and only the owner may keep a copy.
-        "cache-control": "private, max-age=31536000, immutable",
+        ...kept,
         "content-security-policy": "sandbox; default-src 'none'",
         "x-content-type-options": "nosniff",
       };
@@ -148,4 +173,21 @@ export const assetRoutes = ({ assets, projects, storage }: Services) =>
           `attachment; filename*=UTF-8''${encodeURIComponent(asset.name)}`;
       }
       return sendFile(c, storage, key, size, headers);
+    })
+    .get("/:id/parts/:name", requireScope("read", { param: "id" }), async (c) => {
+      const name = c.req.param("name");
+      if (!/^(parts\.m3u8|init\.mp4|parts\d+\.m4s)$/.test(name)) throw notFound("File");
+      const asset = await assets.getKept(c.req.param("id"), c.get("userId"));
+      // Read at once, because the list is replaced while the copy is made. A part has a few seconds.
+      const data = await readFile(join(assets.partsPath(asset.id), name)).catch(() => null);
+      if (!data) throw notFound("File");
+      const read = (_: string, range = { start: 0, end: data.length - 1 }) =>
+        Readable.from([data.subarray(range.start, range.end + 1)]);
+      return sendFile(c, { read }, name, data.length, {
+        "content-type": name.endsWith("u8") ? "application/vnd.apple.mpegurl" : "video/mp4",
+        // Another try makes them again under the same names.
+        "cache-control": "no-store",
+        "content-security-policy": "sandbox; default-src 'none'",
+        "x-content-type-options": "nosniff",
+      });
     });

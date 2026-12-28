@@ -18,12 +18,23 @@ test("a hidden panel stays hidden after a reload, and comes back at its own size
   await page.mouse.move(divider.x + 60, 300, { steps: 4 });
   await page.mouse.up();
   expect(await widthOf(page, "Chat")).toBe(before + 60);
-  await page.keyboard.press("Control+j");
+  await page.keyboard.press("ControlOrMeta+j");
   await expect.poll(() => widthOf(page, "Chat")).toBe(0);
   await page.reload();
   await expect.poll(() => widthOf(page, "Chat")).toBe(0);
-  await page.keyboard.press("Control+j");
+  await page.keyboard.press("ControlOrMeta+j");
   await expect.poll(() => widthOf(page, "Chat")).toBe(before + 60);
+});
+
+test("a small laptop shows every track and the total length", async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await signUp(page);
+  await newProject(page);
+  const music = page.getByRole("row", { name: "Music" });
+  await expect(music).toBeVisible();
+  const { y, height } = (await music.boundingBox())!;
+  expect(y + height).toBeLessThanOrEqual(768);
+  await expect(page.getByTestId("time").locator("xpath=following-sibling::span")).toBeVisible();
 });
 
 test("shortcuts are listed, and stay quiet while typing", async ({ page }) => {
@@ -227,7 +238,8 @@ test("on a phone the offline warning can be read, and buttons fit a finger", asy
   await addTitle(page, "Kept");
   const text = page.getByText("Not saved. No connection, keep this tab open.");
   await expect(text).toBeVisible();
-  expect(await text.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
+  // Its line, because text itself has no width to measure.
+  expect(await text.locator("..").evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
   expect(await tooSmall(page.getByRole("banner"))).toEqual([]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
 });
@@ -237,7 +249,9 @@ test("on the smallest phones the bar is one line, and the time can be read", asy
   await newProject(page);
   for (const width of [360, 320]) {
     await page.setViewportSize({ width, height: 640 });
-    expect((await page.getByRole("banner").boundingBox())!.height).toBe(44);
+    // Only the phone's layout has this tab. The bar of the wide one goes away with it.
+    await expect(page.getByRole("tab", { name: "Chat", exact: true })).toBeVisible();
+    await expect(page.getByRole("banner")).toHaveJSProperty("offsetHeight", 44);
     const time = page.getByTestId("time").locator("..");
     expect(await time.evaluate((e) => e.scrollWidth <= e.clientWidth), `${width}`).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
@@ -327,11 +341,11 @@ test("an undo that is refused says how to skip it, and the next one does", async
   await page.route("**/undo", (route) =>
     route.fulfill({ status: 409, json: { error: { code: "undo_blocked", message } } }),
   );
-  await page.keyboard.press("Control+z");
+  await page.keyboard.press("ControlOrMeta+z");
   await expect(page.getByText(`${message} Undo again to skip it.`).first()).toBeVisible();
   await page.unroute("**/undo");
   const again = page.waitForRequest("**/undo");
-  await page.keyboard.press("Control+z");
+  await page.keyboard.press("ControlOrMeta+z");
   expect((await again).postDataJSON()).toMatchObject({ skip: true });
   await expect.poll(() => savedTitles(page)).toEqual([]);
 });

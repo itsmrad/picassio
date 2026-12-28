@@ -3,7 +3,9 @@ import { type CSSProperties, lazy, type ReactNode, Suspense, useEffect, useState
 import { Group, Panel, type PanelSize, Separator, usePanelRef } from "react-resizable-panels";
 import { useLocation } from "wouter";
 import { Dock } from "../dock/dock.tsx";
-import { startDock, useDock } from "../dock/open.ts";
+import { forgetDraft } from "../dock/draft.ts";
+import { startDock, startsWithBrief, useDock } from "../dock/open.ts";
+import { useRecordings } from "../dock/recorder.ts";
 import { playback } from "../editor/playback.ts";
 import { createEditor, type Editor, EditorContext, useEditor } from "../editor/store.ts";
 import { ApiError, api, auth, read } from "../lib/api.ts";
@@ -11,6 +13,7 @@ import { listen } from "../lib/events.ts";
 import { openKeys, saysSettings } from "../settings/key-link.tsx";
 import { useDroppedFiles } from "../timeline/drop.ts";
 import { Timeline } from "../timeline/timeline.tsx";
+import { NOT_PHONE } from "../timeline/view.ts";
 import { Boundary } from "../ui/boundary.tsx";
 import { Button } from "../ui/button.tsx";
 import { cx } from "../ui/cx.ts";
@@ -123,11 +126,14 @@ const Frame = () => (
 );
 
 function Workspace() {
-  const wide = useWide();
+  const wide = useWindow(WIDE);
   useEffect(focusHeading, []);
+  // Not in the side panel, which also goes away when the window gets narrow.
+  useEffect(() => forgetDraft, []);
   useNotices();
   useRetryAfterSignIn();
   useDroppedFiles();
+  useRecordings();
   const told = useEditor((s) => s.told);
   return (
     <div className="flex h-full flex-col gap-px">
@@ -144,7 +150,7 @@ function sizes() {
   const width = window.innerWidth;
   if (width >= 1920) return { chat: 400, dock: 340, timeline: 336 };
   if (width >= 1440) return { chat: 344, dock: 340, timeline: 320 };
-  return { chat: 320, dock: 336, timeline: 300 };
+  return { chat: 320, dock: 336, timeline: 308 };
 }
 type Sizes = ReturnType<typeof sizes>;
 
@@ -176,7 +182,9 @@ function WideLayout() {
     const { hidden, ...chosen } = savedLayout();
     const start = { ...sizes(), ...chosen };
     for (const panel of ["chat", "dock", "timeline"] as const) {
-      if (hidden?.[panel]) start[panel] = HIDDEN[panel];
+      // The brief is in the chat, so a chat that was hidden opens for it.
+      const asked = panel === "chat" && startsWithBrief();
+      if (hidden?.[panel] && !asked) start[panel] = HIDDEN[panel];
     }
     return start;
   });
@@ -297,24 +305,33 @@ const focusDock = () =>
 
 /**
  * On a phone the preview stays, and every other panel is a tab below it. A wider window is most
- * often a computer zoomed in to 200%, so it scrolls and has the timeline as well.
+ * often a computer zoomed in to 200%, so it scrolls and has the timeline between them.
  */
-const NarrowLayout = () => (
-  <>
-    <TopBar />
-    <main className="flex min-h-0 flex-1 flex-col gap-px sm:overflow-y-auto">
-      <Region name="Preview" className="h-[40%] shrink-0 bg-bg-0 sm:h-60">
-        <Preview />
-      </Region>
-      <Region name="Timeline" className="h-72 shrink-0 bg-bg-1 max-sm:hidden">
-        <Timeline />
-      </Region>
-      <Region name="Side panel" className="flex-1 bg-bg-1 sm:min-h-96 sm:shrink-0">
-        <Dock chat={<ChatPanel />} onShow={focusDock} />
-      </Region>
-    </main>
-  </>
-);
+function NarrowLayout() {
+  const phone = !useWindow(NOT_PHONE);
+  return (
+    <>
+      <TopBar />
+      <main className="flex min-h-0 flex-1 flex-col gap-px sm:overflow-y-auto">
+        <Region name="Preview" className="h-[calc(40%+44px)] shrink-0 bg-bg-0 sm:h-60">
+          <Preview phone={phone} />
+        </Region>
+        {!phone && (
+          <Region name="Timeline" className="h-72 shrink-0 bg-bg-1">
+            <Timeline />
+          </Region>
+        )}
+        <Region name="Side panel" className="flex-1 bg-bg-1 sm:min-h-96 sm:shrink-0">
+          <Dock
+            chat={<ChatPanel />}
+            timeline={phone ? <Timeline /> : undefined}
+            onShow={focusDock}
+          />
+        </Region>
+      </main>
+    </>
+  );
+}
 
 interface RegionProps {
   name: string;
@@ -370,15 +387,16 @@ const Divider = ({ name, across, onReset }: DividerProps) => (
 );
 
 const WIDE = "(min-width: 1024px)";
-function useWide() {
-  const [wide, setWide] = useState(() => matchMedia(WIDE).matches);
+/** Whether the window is at least this wide. */
+function useWindow(width: string) {
+  const [fits, setFits] = useState(() => matchMedia(width).matches);
   useEffect(() => {
-    const query = matchMedia(WIDE);
-    const update = () => setWide(query.matches);
+    const query = matchMedia(width);
+    const update = () => setFits(query.matches);
     query.addEventListener("change", update);
     return () => query.removeEventListener("change", update);
-  }, []);
-  return wide;
+  }, [width]);
+  return fits;
 }
 
 function useRetryAfterSignIn() {

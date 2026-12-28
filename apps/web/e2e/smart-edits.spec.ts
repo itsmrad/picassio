@@ -138,7 +138,8 @@ test("pauses are listed before they are cut, and one can be kept", async ({ page
   await lock(false);
   await project.edit({ type: "clip.move", moves: [{ clipId, trackId, startMs: 0 }] });
   await expect(page.getByText(/^\d\.\d s shorter$/)).toBeVisible();
-  await page.getByRole("button", { name: "Cut 2 parts" }).click();
+  // Safari on a Mac gives a clicked button no focus.
+  await page.getByRole("button", { name: "Cut 2 parts" }).press("Enter");
   const length = async () => (await clips()).reduce((sum, c) => sum + c.durationMs, 0);
   await expect.poll(length).toBeLessThan(6000);
   await expect(page.getByRole("button", { name: "Choose parts" })).toBeFocused();

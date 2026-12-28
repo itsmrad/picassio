@@ -135,6 +135,48 @@ test("an ordinary video gets every preview", async () => {
   expect(peaks[150]).toBeLessThan(3);
 }, 60_000);
 
+test("the parts of a copy can be read while it is made, and hold the same pictures", async () => {
+  const { assets, config, ffmpeg } = server.services;
+  const { body: project } = await ana("POST", "/api/projects", { name: "Parts" });
+  const film = await make(
+    "film.mp4",
+    ...["-f", "lavfi", "-i", "testsrc2=s=1280x720:r=30:d=40", "-f", "lavfi", "-i", "sine=d=40"],
+    ...["-pix_fmt", "yuv420p", "-preset", "ultrafast", "-g", "300"],
+  );
+  const whole = ingest(film, "video/mp4", "video", project.id);
+  const early = await until(async () => {
+    const [asset] = await assets.list(ana.userId, { projectId: project.id });
+    return asset?.files.parts ? asset : null;
+  }, 40_000);
+  expect(early).toMatchObject({ status: "ready", files: { original: expect.any(String) } });
+  expect(early.files.proxy).toBeUndefined();
+  expect((await ana("GET", `/api/assets/${early.id}/parts/parts.m3u8`)).status).toBe(200);
+
+  const { id, stored, files } = await whole;
+  // The copy takes their place, but someone may still be playing them.
+  expect(files).toMatchObject({ proxy: expect.any(String) });
+  expect(files.parts).toBeUndefined();
+  const url = `/api/assets/${id}/parts`;
+  const names = ["init.mp4", ...Array.from({ length: 10 }, (_, i) => `parts${i}.m4s`)];
+  const pieces = names.map((name) => readFileSync(join(assets.partsPath(id), name)));
+  const joined = join(config.DATA_DIR, "joined.mp4");
+  writeFileSync(joined, Buffer.concat(pieces));
+  const pictures = async (path: string) => {
+    const { stdout } = await ffmpeg.run(["-i", path, "-map", "0:v", "-f", "md5", "pipe:1"]);
+    return stdout.toString();
+  };
+  expect(await pictures(joined)).toBe(await pictures(stored("proxy")));
+
+  const some = await server.app.request(`${url}/parts1.m4s`, {
+    headers: { cookie: ana.cookie, range: "bytes=4-7" },
+  });
+  expect(some.status).toBe(206);
+  expect(Buffer.from(await some.arrayBuffer())).toEqual(pieces[2]!.subarray(4, 8));
+  const bob = await server.signUp("bob-parts");
+  expect((await bob("GET", `${url}/parts.m3u8`)).status).toBe(404);
+  expect((await ana("GET", `${url}/..%2f..%2fuploads`)).status).toBe(404);
+}, 90_000);
+
 test("colours survive: a red picture is as red in the preview, thumbnail, and strip", async () => {
   // Coded the old way, as small pictures are, and not labelled.
   const red = await make(
@@ -329,6 +371,27 @@ test("odd but valid files", async () => {
   const peaks = readFileSync(shifted.stored("peaks"));
   expect(Math.max(...peaks.subarray(0, 95))).toBeLessThan(3);
   expect(peaks[110]).toBeGreaterThan(100);
+}, 60_000);
+
+test("the price of a transcript is for the sound, which can end before the picture", async () => {
+  const { config, speech } = server.services;
+  config.ELEVENLABS_API_KEY = "test";
+  const video = await make(
+    "short-sound.mp4",
+    "V",
+    "A",
+    "-af",
+    "atrim=end=1",
+    "-pix_fmt",
+    "yuv420p",
+  );
+  const mixed = await ingest(video, "video/mp4");
+  near(mixed.durationMs, 3000, 100);
+  await until(async () => (await server.services.assets.get(mixed.id, ana.userId)).files.peaks);
+  const { provider, usd } = await speech.estimate(mixed.id, ana.userId);
+  expect(provider).toBe("elevenlabs");
+  // 20 cents an hour, for one second.
+  near(usd, 0.2 / 3600, 0.02 / 3600);
 }, 60_000);
 
 test("files that cannot work say so", async () => {

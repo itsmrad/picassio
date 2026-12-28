@@ -17,7 +17,7 @@ messages are in the terminal, or in `docker compose logs`.
 
 ## `"ffmpeg":false`, or "We could not process this file"
 
-Picassio cannot run FFmpeg. Run `scripts/install-ffmpeg` on Linux, or
+Picassio cannot run FFmpeg. Run `scripts/install-ffmpeg`, or
 [install it yourself](getting-started.md#1-install), and start again. Then upload the file again.
 
 If `ffmpeg` is `true`, the file itself may be damaged. Try playing it in another player.
@@ -62,6 +62,10 @@ key of your own AI service, if you added one. Links you shared still work.
 - **No connection, keep this tab open**: your changes are sent when the server answers again.
 - **Sign in again, keep this tab open**: sign in. Your changes are then saved.
 
+## A graphic says "Can't be shown"
+
+This version cannot draw it. Reload the page, or [replace the graphic](captions-and-text.md#titles-and-graphics).
+
 ## An upload stops
 
 It continues by itself when the connection returns. If Picassio asks for the file again, choose
@@ -79,6 +83,11 @@ Add both to your settings. Make each with `openssl rand -base64 32`. Keep them: 
 ## `ROLE=web and ROLE=worker need DATABASE_URL`
 
 The built-in database works for one process only. Set `DATABASE_URL` to a Postgres server.
+
+## `Another server is using the database`
+
+Picassio already runs with this built-in database. Stop that one first, or set `DATABASE_URL` to a
+Postgres server.
 
 ## API errors
 

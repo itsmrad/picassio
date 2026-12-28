@@ -3,8 +3,10 @@ import { expect, type Page, type Request } from "@playwright/test";
 export const PASSWORD = "correct horse battery";
 
 /** Creates an account through the page and ends on the list of projects. */
-export async function signUp(page: Page): Promise<string> {
-  const email = `e2e-${crypto.randomUUID()}@example.com`;
+export async function signUp(
+  page: Page,
+  email = `e2e-${crypto.randomUUID()}@example.com`,
+): Promise<string> {
   await page.goto("/");
   await page.getByRole("button", { name: "Create an account" }).click();
   await page.getByLabel("Email").fill(email);
@@ -106,3 +108,9 @@ export const savedTitles = async (page: Page): Promise<string[]> => {
   const { doc } = await (await page.request.get(`/api/projects/${id}`)).json();
   return titlesIn(doc);
 };
+
+/** Safari on a Mac stops only at fields with Tab, and at buttons too with Option held. */
+export const tabKey = (page: Page) =>
+  process.platform === "darwin" && page.context().browser()?.browserType().name() === "webkit"
+    ? "Alt+Tab"
+    : "Tab";
