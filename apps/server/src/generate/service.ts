@@ -565,8 +565,9 @@ export class Generate {
     return ids.map((id) => {
       const asset = found.find((a) => a.id === id);
       if (!asset) throw new AppError(404, "not_found", `There is no asset ${id}.`);
-      if (asset.status !== "ready") refuse(`"${asset.name}" is not ready yet.`);
-      if (asset.kind === "audio") refuse(`"${asset.name}" is not a picture or a video.`);
+      if (asset.status !== "ready") refuse(`${JSON.stringify(asset.name)} is not ready yet.`);
+      if (asset.kind === "audio")
+        refuse(`${JSON.stringify(asset.name)} is not a picture or a video.`);
       return asset;
     });
   }

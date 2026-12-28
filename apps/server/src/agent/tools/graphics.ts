@@ -15,7 +15,7 @@ import { AppError } from "../../errors.ts";
 import { Draft } from "../draft.ts";
 import type { EditSession } from "../session.ts";
 import { sec, span, Time } from "../time.ts";
-import { contained, quoted } from "../view.ts";
+import { contained, cutTo, quoted } from "../view.ts";
 import { defineTool } from "./tool.ts";
 
 const uses = Object.values(TEMPLATES)
@@ -24,6 +24,9 @@ const uses = Object.values(TEMPLATES)
 const themes = Object.values(THEMES)
   .map((t) => `${t.name}: ${t.goodFor}`)
   .join(" ");
+
+/** In characters. One that we cannot read has no limits of its own. */
+const MAX_CONTENT = 20_000;
 
 export const graphicTemplates = defineTool({
   name: "graphic_templates",
@@ -43,7 +46,9 @@ export const graphicTemplates = defineTool({
     const says =
       now && `${input.clip} is now ${JSON.stringify({ template, theme, content, ground })}`;
     return {
-      text: [says && contained(says), describeTemplates(names)].filter(Boolean).join("\n\n"),
+      text: [says && contained(cutTo(says, MAX_CONTENT)), describeTemplates(names)]
+        .filter(Boolean)
+        .join("\n\n"),
     };
   },
 });
