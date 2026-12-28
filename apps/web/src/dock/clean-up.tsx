@@ -16,6 +16,7 @@ import { Checkbox } from "../ui/checkbox.tsx";
 import { cx } from "../ui/cx.ts";
 import { NumberField } from "../ui/number-field.tsx";
 import { clock } from "./clock.ts";
+import { SMART } from "./smart.ts";
 import { cutName, cutOps, cutsIn, staysBehind } from "./transcript.ts";
 
 const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
@@ -90,6 +91,7 @@ export function CleanUp({
         >
           <ArrowLeft /> {back}
         </Button>
+        <h3 className="font-semibold text-sm">{SMART.cut.title}</h3>
         <div className="flex items-center gap-2">
           <Checkbox label="Pauses longer than" checked={pauses} onChange={setPauses} />
           <NumberField

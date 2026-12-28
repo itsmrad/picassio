@@ -97,10 +97,13 @@ function Reframe({ job, locked }: { job?: Job; locked: boolean }) {
 
   if (job && isActive(job)) {
     const cancel = () => ask(() => read(api.jobs[":id"].cancel.$post({ param: { id: job.id } })));
+    const now = job.message
+      ? `${job.message}, ${Math.round(job.progress * 100)}%`
+      : "Waiting to start";
     return (
       <Edit
         name="reframe"
-        line={`${job.message ?? "Waiting to start"}. You can go on editing.`}
+        line={`${now}. You can go on editing.`}
         action={
           <EditButton name="reframe" aria-label="Cancel Reframe" busy={asking} onClick={cancel}>
             Cancel

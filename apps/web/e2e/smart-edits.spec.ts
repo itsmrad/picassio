@@ -23,6 +23,7 @@ test("reframe shows its progress, can be cancelled, and is one step to undo", as
   await expect(page.getByRole("region", { name: "Cut pauses and filler words" })).toBeHidden();
   await reframe.getByRole("button", { name: "Reframe" }).click();
   await expect(reframe.getByRole("progressbar")).toBeVisible();
+  await expect(reframe.getByText(/, \d+%\. You can go on editing\.$/)).toBeVisible();
   // It stays in view when nothing is selected.
   await page.keyboard.press("Escape");
   await expect(page.getByRole("combobox", { name: "Format" })).toBeVisible();
@@ -109,6 +110,7 @@ test("pauses are listed before they are cut, and one can be kept", async ({ page
   await expect(page.getByRole("button", { name: "Choose parts" })).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(page.getByRole("button", { name: "Clip", exact: true })).toBeFocused();
+  await expect(page.getByRole("heading", { name: "Cut pauses and filler words" })).toBeVisible();
 
   const parts = page.getByRole("list", { name: "Parts to cut" }).getByRole("listitem");
   await expect(parts).toHaveCount(3);
