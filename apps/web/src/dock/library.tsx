@@ -23,7 +23,6 @@ import { type Option, Select } from "../ui/select.tsx";
 import { useFinder } from "../ui/shortcuts.ts";
 import { AssetCard } from "./asset-card.tsx";
 import { type Asset, applyAssetEvent, refOf, useAssets } from "./assets.ts";
-import { forgetDraft } from "./draft.ts";
 import { fitIn, musicStart, takeShape } from "./fit.ts";
 import { placeAsset, roleOf } from "./place.ts";
 import { Sounds, useAddSound } from "./sounds.tsx";
@@ -112,7 +111,6 @@ export function useLibrary(projectId: string) {
     () => () => {
       show(START);
       forgetStock();
-      forgetDraft();
     },
     [],
   );

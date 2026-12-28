@@ -71,6 +71,14 @@ test("what was typed for one project is gone in the next, also for the next pers
 }) => {
   await page.getByRole("tab", { name: "Generate" }).click();
   await page.getByLabel("Prompt").fill("A secret plan");
+  // The side panel is built anew when the window gets narrow, and again when it gets wide.
+  const size = page.viewportSize()!;
+  await page.setViewportSize({ width: 800, height: 900 });
+  await expect(page.getByRole("tab", { name: "Chat" })).toBeVisible();
+  await expect(page.getByLabel("Prompt")).toHaveValue("A secret plan");
+  await page.setViewportSize(size);
+  await expect(page.getByRole("tab", { name: "Chat" })).toHaveCount(0);
+  await expect(page.getByLabel("Prompt")).toHaveValue("A secret plan");
   const editor = page.url();
   // Without loading the page again, which would forget everything.
   await page.evaluate(() => {
