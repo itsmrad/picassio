@@ -4,7 +4,8 @@ import { madeHere } from "../access/address.ts";
 import { currentKeyId } from "../access/current.ts";
 import { requireScope } from "../access/scope.ts";
 import { findProgram, lastLimits, programs, whyUnavailable } from "../agent/programs.ts";
-import { tokenCost } from "../ai/catalog.ts";
+import { dollars } from "../agent/tools/waiting.ts";
+import { filmCost, type LanguageModelInfo, tokenCost, whyNoFilm } from "../ai/catalog.ts";
 import { PROVIDERS, type ProviderId } from "../ai/providers.ts";
 import { AppError } from "../errors.ts";
 import type { Services } from "../services.ts";
@@ -14,6 +15,8 @@ import { valid } from "./valid.ts";
 
 /** Measured in docs/benchmarks/editing-agent.md. */
 const DEFAULT_MODEL = "anthropic/claude-haiku-5-5";
+/** The same model for people whose only key is one of OpenRouter. */
+const DEFAULT_ROUTED = "openrouter/anthropic/claude-haiku-5.5";
 const OTHER_COMPUTER =
   "This uses a subscription on the computer that runs Picassio, so it works only there.";
 const inChat = { param: "id" };
@@ -27,6 +30,13 @@ const PointedAt = z.strictObject({
   range: z.strictObject({ startMs: at, endMs: at }).optional(),
   playheadMs: at.optional(),
 });
+
+/** What a 3D film costs with this model, or why it cannot make one. Read before the work begins. */
+const aboutFilms = (model: LanguageModelInfo) =>
+  whyNoFilm(model) ??
+  (model.priceUnknown
+    ? null
+    : `A 3D film of 40 seconds costs ${dollars(filmCost(model)).replace(/^\$/, "about $")}.`);
 
 const providerOf = (modelId: string) => modelId.split("/")[0] as ProviderId;
 
@@ -52,6 +62,7 @@ export const chatRoutes = ({ chats, config, ai, programTokens }: Services) => {
             paidBy: "subscription",
             unavailable: here ? await whyUnavailable(program, config, tokenOf) : OTHER_COMPUTER,
             note: program.models ? "The usual model of your plan." : null,
+            film: null,
             // How much somebody works is not for an API key to read.
             limits: here && !currentKeyId() ? lastLimits(program, tokenOf) : null,
           };
@@ -73,9 +84,12 @@ export const chatRoutes = ({ chats, config, ai, programTokens }: Services) => {
           ? null
           : `Add a key for ${PROVIDERS[providerOf(m.id)].label} in Settings.`,
         note: null,
+        film: aboutFilms(m),
         limits: null,
       }));
-      return c.json({ default: DEFAULT_MODEL, models: [...models, ...local.flat()] });
+      const canAnswer = (id: string) => models.some((m) => m.id === id && !m.unavailable);
+      const usual = [DEFAULT_MODEL, DEFAULT_ROUTED].find(canAnswer) ?? DEFAULT_MODEL;
+      return c.json({ default: usual, models: [...models, ...local.flat()] });
     })
     .get(
       "/",
@@ -134,17 +148,28 @@ export const chatRoutes = ({ chats, config, ai, programTokens }: Services) => {
     .post(
       "/:id/messages/:messageId/retry",
       requireScope(["edit", "generate"], inChat),
-      valid("json", z.object({ model: model.optional() })),
+      valid(
+        "json",
+        z
+          .object({
+            model: model.optional(),
+            agree: z
+              .boolean()
+              .optional()
+              .describe("Yes to the price that the answer named, for the model it named"),
+          })
+          .refine((r) => !(r.agree && r.model), "Agree to a price without choosing another model."),
+      ),
       async (c) => {
         const [id, messageId, userId] = [
           c.req.param("id"),
           c.req.param("messageId"),
           c.get("userId"),
         ];
-        const wanted = c.req.valid("json").model;
+        const { model: wanted, agree } = c.req.valid("json");
         const first = wanted ?? (await chats.message(id, messageId, userId)).model ?? undefined;
         requireThisComputer(c, first);
-        return c.json(await chats.retry(id, messageId, userId, wanted));
+        return c.json(await chats.retry(id, messageId, userId, { model: wanted, agreed: agree }));
       },
     )
     .post(

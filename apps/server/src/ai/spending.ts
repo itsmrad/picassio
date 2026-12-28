@@ -28,6 +28,8 @@ export interface SpendContext {
   runId?: string;
   /** The limit for a `runId` that has no saved budget. */
   runLimitUsd?: number;
+  /** The same for calls on this server's own key, when they may cost less. */
+  sharedLimitUsd?: number;
   /** When this job dies or is cancelled, money still set aside is given back or counted. */
   jobId?: string;
   /** Which run of the job this is. A run that lost the job to a later one is refused. */
@@ -113,7 +115,8 @@ export class Spending {
         }
       }
       if (keyId) await checkKey(tx, keyId, call.maxUsd);
-      const limit = run?.budgetUsd ?? context.runLimitUsd;
+      const shared = call.paidBy === "platform" ? context.sharedLimitUsd : undefined;
+      const limit = run?.budgetUsd ?? shared ?? context.runLimitUsd;
       if (context.runId && limit !== undefined) {
         const ofRun = eq(usage.runId, context.runId);
         if (!fits(await total(tx, ofRun), call.maxUsd, limit)) {

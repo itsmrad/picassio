@@ -259,7 +259,12 @@ export class Chats {
   }
 
   /** Starts an answer over. What the first try changed is taken back first. */
-  async retry(chatId: string, messageId: string, ownerId: string, model?: string) {
+  async retry(
+    chatId: string,
+    messageId: string,
+    ownerId: string,
+    { model, agreed }: { model?: string; agreed?: boolean } = {},
+  ) {
     const chat = await this.get(chatId, ownerId, "edit");
     const message = await this.message(chatId, messageId, ownerId);
     const [newer] = await this.db
@@ -308,7 +313,7 @@ export class Chats {
         )
         .returning();
       if (!row) throw stillWriting();
-      return this.enqueue(tx, chat, row, { undoable, earlierTries });
+      return this.enqueue(tx, chat, row, { undoable, earlierTries, agreed });
     });
   }
 
@@ -316,7 +321,7 @@ export class Chats {
     tx: Tx,
     chat: Chat,
     message: ChatMessage,
-    more: { undoable: number[]; earlierTries?: string[] },
+    more: { undoable: number[]; earlierTries?: string[]; agreed?: boolean },
   ) {
     const job = await this.services.jobs.enqueue(
       {

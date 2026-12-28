@@ -505,11 +505,14 @@ test("an answer whose worker is gone for good does not block the chat", async ()
 
 test("an answer stops at its number of steps and at its budget", async () => {
   const steps = await newChat();
-  claude.will(...Array.from({ length: 30 }, () => [cut(0, 0.1)]));
+  claude.will(...Array.from({ length: 100 }, () => [readIt]));
   await steps.ask("Keep going forever");
-  const long = await steps.answered();
-  expect(claude.requests).toHaveLength(16);
-  expect(long.parts.at(-1).text).toContain("I stopped after 16 steps");
+  const long = await until(async () => {
+    const message = await steps.last();
+    return message.status === "done" && message;
+  }, 25_000);
+  expect(claude.requests).toHaveLength(80);
+  expect(long.parts.at(-1).text).toContain("I stopped after 80 steps");
 
   const money = await newChat();
   // Each of these costs 20 cents, and the limit is 50.
@@ -517,7 +520,11 @@ test("an answer stops at its number of steps and at its budget", async () => {
   claude.will(...Array.from({ length: 10 }, () => dear));
   await money.ask("Spend", { model: "anthropic/claude-sonnet-5-6" });
   const stopped = await money.answered();
-  expect(stopped).toMatchObject({ status: "failed", error: "Stopped at the budget of $0.50." });
+  // Not a failure, because trying again would take back what is done.
+  expect(stopped).toMatchObject({ status: "done", error: null, errorCode: "cut_off" });
+  expect(stopped.parts.at(-1).text).toBe(
+    'Stopped at the budget of $0.50. What is done is kept. Say "go on" and I will continue, for at most $0.50 more.',
+  );
   expect(stopped.costUsd).toBeLessThanOrEqual(0.5);
 });
 
@@ -1023,6 +1030,7 @@ test("a model of the person's own service is listed, and edits the project", asy
       paidBy: "key",
       unavailable: null,
       note: null,
+      film: "org/local cannot keep a whole 3D film in mind, so it cannot make one.",
       limits: null,
     });
 

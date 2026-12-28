@@ -132,7 +132,8 @@ function Conversation({ chat, focused, line, onVideo }: ConversationProps) {
     const { stop, retry, decide, send } = chat.getState();
     return {
       stop,
-      retry: (turn) => retry(turn, latest.current.model),
+      retry: (turn) => retry(turn, { model: latest.current.model }),
+      agree: (turn) => retry(turn, { agree: true }),
       decide,
       undo,
       async resend(turn, text, onArrived) {

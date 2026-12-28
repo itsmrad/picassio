@@ -157,7 +157,8 @@ function errorTexts(answer: string, key: string): string[] {
 
 const NEVER_SENT = /ECONNREFUSED|ENOTFOUND|EAI_AGAIN|UND_ERR_CONNECT_TIMEOUT/;
 const LONGEST_TEXT = 1024 * 1024;
-const LONGEST_WAIT_MS = 30_000;
+/** A limit on tokens a minute, as new accounts have, is over after a minute. */
+const LONGEST_WAIT_MS = 60_000;
 const MOST_TRIES = 4;
 
 /** The connection failed. Unless it was never made, the provider may have the request. */

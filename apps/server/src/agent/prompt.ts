@@ -92,7 +92,8 @@ export function turnMessages(
     alreadyDone,
     clipsMade,
     exportedBefore,
-  }: { alreadyDone: string[]; clipsMade: string[]; exportedBefore: string[] },
+    learned,
+  }: { alreadyDone: string[]; clipsMade: string[]; exportedBefore: string[]; learned: string },
 ): ModelMessage[] {
   const messages: ModelMessage[] = [];
   // People copy times from the preview. Tools read what stands after the dot as parts of a second.
@@ -129,6 +130,7 @@ export function turnMessages(
   const parts = [
     editsNote(edits),
     `<project>\n${contained(`${projectView(session)}\n\nWhat is said:\n${words}${pointed.details}`)}\n</project>`,
+    learned,
     pointed.refs,
     alreadyDone.length
       ? `${material("already_done", alreadyDone)}\nYou were interrupted while working on this message. What is in <already_done> is done, so do not do it again.`

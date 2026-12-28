@@ -15,6 +15,8 @@ import { countChanges, dollars, lasted, siteOf, tooLong } from "./words.ts";
 export interface TurnActions {
   stop(turn: Turn): void;
   retry(turn: Turn): void;
+  /** Yes to the price that the answer named. */
+  agree(turn: Turn): void;
   /** False when it was not sent, so that the words stay. `onArrived`: it was sent after all. */
   resend(turn: Turn, text: string, onArrived: () => void): Promise<boolean>;
   /** False when it could not be undone. */
@@ -371,6 +373,11 @@ function Ending({ turn, edits, last, actions }: Props) {
         {fixedThere && (
           <Button size="sm" look="primary" onClick={() => actions.openSettings(turn.error ?? "")}>
             Open Settings
+          </Button>
+        )}
+        {last && turn.errorCode === "needs_agreement" && (
+          <Button size="sm" look="primary" onClick={() => actions.agree(turn)}>
+            Agree and make it
           </Button>
         )}
         {last && (

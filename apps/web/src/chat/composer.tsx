@@ -145,7 +145,7 @@ export function Composer(props: Props) {
           options={engines.map((e) => ({
             value: e.id,
             label: e.label,
-            note: noteOn(e),
+            note: [noteOn(e), !e.unavailable && e.film].filter(Boolean).join(" "),
             // One that cannot answer now can be picked, because the answer then leads to Settings.
             aside: usualCost(e),
           }))}

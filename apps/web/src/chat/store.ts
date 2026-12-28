@@ -3,7 +3,7 @@ import { createStore } from "zustand";
 import { playback } from "../editor/playback.ts";
 import type { ApiError } from "../lib/api.ts";
 import { addTyping, mergeLoaded, putMessage, type Typing } from "./live.ts";
-import type { ChatRemote, Message } from "./server.ts";
+import type { Again, ChatRemote, Message } from "./server.ts";
 import { type Attachment, type Chat, isActive, type NewTurn, type Turn } from "./types.ts";
 
 /** The server gives no more than this at once. */
@@ -46,7 +46,7 @@ export interface ChatState {
   sendNext(): Promise<void>;
   unqueue(id: string): Promise<void>;
   stop(turn: Turn): Promise<void>;
-  retry(turn: Turn, model?: string): Promise<void>;
+  retry(turn: Turn, how: Again): Promise<void>;
   /** False when it no longer fits the project. */
   decide(turn: Turn, accept: boolean): Promise<boolean>;
   remove(chatId: string): Promise<void>;
@@ -385,8 +385,8 @@ export function createChat(remote: ChatRemote, projectId: string) {
       async stop(turn) {
         await attempt(async () => receive(await remote.stop(get().chatId!, turn.id)));
       },
-      async retry(turn, model) {
-        await attempt(async () => receive(await remote.retry(get().chatId!, turn.id, model)));
+      async retry(turn, how) {
+        await attempt(async () => receive(await remote.retry(get().chatId!, turn.id, how)));
       },
       decide: (turn, accept) =>
         attempt(async () => receive(await remote.decide(get().chatId!, turn.id, accept))),

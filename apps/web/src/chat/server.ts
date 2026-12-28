@@ -12,6 +12,9 @@ const message = chat.messages[":messageId"];
 export type Loaded = InferResponseType<typeof chat.$get, 200>;
 export type Message = Loaded["messages"][number];
 
+/** Another try: with a model, or with a yes to the price that the answer named. */
+export type Again = { model?: string } | { agree: true };
+
 /** What the chat needs from the server. Tests replace it. */
 export interface ChatRemote {
   chats(): Promise<Array<{ id: string; title: string; updatedAt: string }>>;
@@ -21,7 +24,7 @@ export interface ChatRemote {
   /** The question and the start of its answer. */
   send(chatId: string, input: NewTurn, playheadMs: number): Promise<Message[]>;
   stop(chatId: string, messageId: string): Promise<Message>;
-  retry(chatId: string, messageId: string, model?: string): Promise<Message>;
+  retry(chatId: string, messageId: string, how: Again): Promise<Message>;
   decide(chatId: string, messageId: string, accept: boolean): Promise<Message>;
   listen(on: {
     message(message: Message): void;
@@ -48,8 +51,7 @@ export const serverChat = (projectId: string): ChatRemote => ({
     return [question, answer];
   },
   stop: (id, messageId) => read(message.stop.$post({ param: { id, messageId } })),
-  retry: (id, messageId, model) =>
-    read(message.retry.$post({ param: { id, messageId }, json: { model } })),
+  retry: (id, messageId, how) => read(message.retry.$post({ param: { id, messageId }, json: how })),
   decide: (id, messageId, accept) =>
     read(message.proposal.$post({ param: { id, messageId }, json: { accept } })),
   listen: (on) =>
