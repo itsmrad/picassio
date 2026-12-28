@@ -41,7 +41,7 @@ export type Example = typeof styleExamples.$inferSelect;
 
 export const MAX_EXAMPLES = 10;
 /** The most that describing one video may cost, however often it is tried. */
-const MAX_LOOK_USD = 0.1;
+export const MAX_LOOK_USD = 0.1;
 /** The same with a recipe, which looks at every shot and listens to the words. */
 export const MAX_RECIPE_USD = 0.8;
 const NO_ANSWER = "The AI model did not answer. Try again in a minute.";
@@ -258,6 +258,28 @@ export class Styles {
       );
     if (!example) throw notFound("Example");
     return example;
+  }
+
+  /** The small picture of one shot. It lives in the example's row, so it goes when that goes. */
+  async shotPicture(styleId: string, exampleId: string, shotId: string, ownerId: string) {
+    const [found] = await this.db
+      .select({
+        // Picked by the database, because the whole analysis is large and a page asks for each shot.
+        jpeg: sql<string | null>`jsonb_path_query_first(
+          ${styleExamples.analysis}, '$.shotPictures[*] ? (@.shot == $shot)',
+          jsonb_build_object('shot', ${shotId}::text)
+        )->>'jpeg'`,
+      })
+      .from(styleExamples)
+      .where(
+        and(
+          eq(styleExamples.id, exampleId),
+          eq(styleExamples.styleId, styleId),
+          eq(styleExamples.ownerId, ownerId),
+        ),
+      );
+    if (!found?.jpeg) throw notFound("Picture");
+    return Buffer.from(found.jpeg, "base64");
   }
 
   /** Adds a video to learn from: one uploaded as a reference, or a link. */

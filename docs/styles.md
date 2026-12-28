@@ -76,6 +76,8 @@ curl -s $API/styles/$STYLE/examples -H "$AUTH" -H 'Content-Type: application/jso
 
 When its status is `ready`, read `analysis.recipe` of the example. `sure` says for each part how sure Picassio is
 and what it could not tell. Send a corrected part to `PATCH /styles/:id/examples/:exampleId/recipe`.
+`GET /styles/:id/examples/:exampleId/shots/:shotId` is a small picture of one shot, for you only.
+`GET /styles/recipe` lists what a recipe is made of, and the limits on this page as numbers.
 
 Nobody listens to voices, music, or sounds: their kind is guessed from the pictures. Without a key for
 transcripts the words are heard as English, so say `"language":"en"` or add a key for other languages.
@@ -89,11 +91,17 @@ or brand. It does not copy the videos' pictures, words, or music into your work.
 
 Most measuring happens on your server and is free. To describe the look, one sheet of small pictures
 from each video goes to an AI model at Anthropic. This **costs money**: up to $0.10 a video, counting
-every try. A recipe sends several pictures of every shot and the words, and costs up to $0.80, mostly a few
-cents. It needs a [key for Anthropic](keys-and-limits.md#keys-for-ai-providers). Without one, the
+every try. A recipe sends several pictures of every shot and the words, and costs up to $0.80. Our two
+test videos, of 8 and 45 seconds, cost $0.03 and $0.06. It needs a [key for Anthropic](keys-and-limits.md#keys-for-ai-providers). Without one, the
 layout and story are left out.
 
 ## Whose videos you may use
 
 Use only videos that you made or may use. A link that works does not give you that right. Picassio
-deletes its copy of a video after measuring it. Videos already in your Library stay.
+deletes its copy of a video as soon as it is read. What stays is what it learned and a few small pictures,
+until you remove the video or the style.
+
+- If reading fails, an uploaded video stays until you try again or remove it. A linked one does not.
+- An upload that you never add to a style goes after three days.
+- With `"keep":true` in the API, the copy stays until you remove the video.
+- Videos already in your Library stay.

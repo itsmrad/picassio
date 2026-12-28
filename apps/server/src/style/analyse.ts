@@ -71,7 +71,7 @@ interface Options {
   language?: () => { code: string; guessed: boolean };
 }
 
-const LONGEST_MS = 60 * 60_000;
+export const LONGEST_MS = 60 * 60_000;
 const STILLS = 16;
 const NOT_READ = "The shots could not be described, so there is no recipe yet.";
 const NOT_DESCRIBED = "The pictures could not be described, so layout and story were left out.";
