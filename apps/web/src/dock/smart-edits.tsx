@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useEditor, useEditorStore } from "../editor/store.ts";
 import { api, read } from "../lib/api.ts";
 import { Button, type ButtonProps } from "../ui/button.tsx";
@@ -88,8 +88,6 @@ function useServerEdit(name: ServerEdit) {
       editor.getState().say((error as Error).message, "error");
     }
     setAsking(false);
-    // A button that waits loses the focus.
-    if (document.activeElement === document.body) useDock.setState({ wanted: name });
     return now;
   };
   return {
@@ -302,7 +300,10 @@ function Edit({
   );
 }
 
-/** Takes the focus when the clip's menu asked for this edit, unless the person has moved on. */
+/**
+ * Takes the focus when the clip's menu asked for this edit, unless the person has moved on. One
+ * that goes away while it has the focus, such as Reframe, leaves it to the next, such as Cancel.
+ */
 function EditButton({ name, ...rest }: ButtonProps & { name: SmartName }) {
   const button = useRef<HTMLButtonElement>(null);
   const wanted = useDock((s) => s.wanted === name);
@@ -311,5 +312,12 @@ function EditButton({ name, ...rest }: ButtonProps & { name: SmartName }) {
     if (document.activeElement === document.body) button.current?.focus();
     useDock.setState({ wanted: null });
   }, [wanted, rest.busy]);
+  useLayoutEffect(() => {
+    const here = button.current;
+    return () => {
+      // The list of parts to cut takes the focus itself.
+      if (name !== "cut" && document.activeElement === here) useDock.setState({ wanted: name });
+    };
+  }, [name]);
   return <Button ref={button} size="sm" {...rest} />;
 }
