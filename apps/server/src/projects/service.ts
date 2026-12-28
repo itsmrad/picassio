@@ -285,7 +285,8 @@ export class Projects {
 
   /**
    * Deletes projects for good that nobody can restore any more, with their history and chats. Files
-   * stay in the library. One project at a time, so that one that fails holds up no other.
+   * stay in the library. One project at a time, and one that fails does not count, so that it holds
+   * up no other.
    * shortcut: 50 each hour, until people delete more than that.
    */
   async purge() {
@@ -309,11 +310,11 @@ export class Projects {
       .select({ id: projects.id })
       .from(projects)
       .where(over)
-      .orderBy(projects.deletedAt)
-      .limit(PURGED_AT_ONCE);
+      .orderBy(projects.deletedAt);
     const problems: unknown[] = [];
     let count = 0;
     for (const { id } of old) {
+      if (count === PURGED_AT_ONCE) break;
       try {
         // Checked again, in case it was restored just now.
         const gone = await this.db

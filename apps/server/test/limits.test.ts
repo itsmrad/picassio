@@ -365,6 +365,44 @@ test("a project that is restored while the bin is emptied stays", async () => {
   expect(left.map((p) => p.id)).toEqual([ids[1]]);
 });
 
+test("projects that cannot leave the bin hold up no other", async () => {
+  const { projects, database } = server.services;
+  const { db } = database;
+  const eve = await server.signUp("eve");
+  const { id } = (await eve("POST", "/api/projects", { name: "free" })).body;
+  const [free] = await db
+    .update(projectTable)
+    .set({ deletedAt: new Date(Date.now() - 8 * DAY) })
+    .where(eq(projectTable.id, id))
+    .returning();
+  // More than leave at a time, and all of them older.
+  const stuck = Array.from({ length: 51 }, (_, i) => ({
+    ...{ ...free!, id: `${id}_${i}`, name: "stuck" },
+    deletedAt: new Date(Date.now() - 9 * DAY),
+  }));
+  await db.insert(projectTable).values(stuck);
+  await db.execute(
+    sql.raw(`create function refuse() returns trigger language plpgsql as
+    $$ begin raise exception 'stuck'; end $$`),
+  );
+  await db.execute(
+    sql.raw(`create trigger refuse before delete on projects
+    for each row when (old.name = 'stuck') execute function refuse()`),
+  );
+  const left = () => db.$count(projectTable, eq(projectTable.ownerId, eve.userId));
+  try {
+    await expect(projects.purge()).rejects.toThrow("could not go");
+    expect(await left()).toBe(51);
+  } finally {
+    await db.execute(sql`drop function refuse cascade`);
+  }
+  // Now 50 at a time.
+  await projects.purge();
+  expect(await left()).toBe(1);
+  await projects.purge();
+  expect(await left()).toBe(0);
+});
+
 test("a person whose projects cannot be read holds up nobody else's files", async () => {
   const { assets, database } = server.services;
   const { db } = database;
