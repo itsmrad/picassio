@@ -244,6 +244,8 @@ export const assets = pgTable(
     fps: real("fps"),
     hasAudio: boolean("has_audio").notNull().default(false),
     files: jsonb("files").$type<AssetFiles>().notNull().default({}),
+    /** Of the original. null for older files until someone asks, see `Assets.contentHash`. */
+    sha256: text("sha256"),
     transcript: jsonb("transcript").$type<{ language: string; words: TranscriptWord[] }>(),
     /** For generated media: what made it, so it can be repeated or varied. */
     generation: jsonb("generation").$type<Record<string, unknown>>(),

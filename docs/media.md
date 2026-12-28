@@ -46,5 +46,6 @@ Files stay on your own server or in your own bucket. Only you can open them, exc
 
 ## Music and sound effects
 
-Picassio comes with a small library of music and effects that you may use in any video. There is no
-screen for it yet; `GET /api/v1/sounds` lists it and `POST /api/v1/sounds/:id` adds one to your media.
+Picassio comes with a small library of music and effects that you may use in any video. In the
+**Library**, choose **Music** or **Effects**, then **Add**. A program uses `GET /api/v1/sounds` and
+`POST /api/v1/sounds/:id`.
