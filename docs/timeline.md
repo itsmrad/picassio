@@ -96,6 +96,20 @@ says when any of this happened.
 Each track has buttons to mute, hide, and lock it. Click the track name to rename it, change its
 volume, move it up or down, or delete it.
 
+## Green screen
+
+Put the new background on the main track and the video with the green wall on a track above it. Select
+the video, open **Inspect**, then **Remove a colour**, and tick **Make one colour see-through**. It starts
+with studio green. Press the dropper and click the wall in the picture to take its exact colour.
+
+- **Amount**: raise it when some of the wall is left, lower it when the person gets holes.
+- **Soft edge**: raise it to keep thin hair, lower it for a harder edge.
+- **Less shine**: takes the wall's colour off the edges of the person.
+
+It works for pictures too. A strong colour such as green, blue, or pink on an even, well-lit wall gives the
+best edges. White, gray, and black can be removed, but leave a thin pale or dark outline that no setting
+takes off. It shows most when the new background is the opposite: a logo cut from white, over black.
+
 ## Comments
 
 Press **C** to write a comment at the playhead. A pin beside the markers shows where it is: click it to

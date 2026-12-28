@@ -5,7 +5,7 @@ import type { ProviderId } from "../ai/providers.ts";
 import { Assets } from "../assets/service.ts";
 import { AppError } from "../errors.ts";
 import { type EnqueueInput, type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
-import type { Project } from "../projects/service.ts";
+import { author, type Project } from "../projects/service.ts";
 import type { Services } from "../services.ts";
 import {
   Cut,
@@ -61,7 +61,7 @@ const reframe = edit({
   title: "Reframe",
   description:
     "Changes the shape of the video, for example from wide to vertical, and keeps the person who is speaking in view. Uses position and scale keyframes, so it can be adjusted or undone.",
-  input: z.object({
+  input: z.strictObject({
     aspect: z.enum(Object.keys(ASPECTS) as [Aspect, ...Aspect[]]).default("9:16"),
     people: z
       .enum(["speaker", "split"])
@@ -131,7 +131,7 @@ const cleanVoiceEdit = edit({
     "Lowers background noise and hum in speech and evens out its loudness. Music and sound effects in the same recording are removed too. Each clip plays a cleaned copy of its file. on: false goes back to the original.",
   note: "Removes music too. People who talk at the same time can get quieter.",
   waits: true,
-  input: z.object({
+  input: z.strictObject({
     on: z.boolean().default(true).describe("false brings the original sound back"),
     clipIds: z.array(z.string()).max(5000).optional().describe("Leave out for every voice"),
   }),
@@ -419,7 +419,7 @@ async function runSmartEdit(
     if (!ops.length) return { summary: summary + left, note, changed: false };
     try {
       const { revision } = await projects.commit({
-        ...{ projectId, ownerId, ops, label: title, author: "user", commitId: job.id },
+        ...{ projectId, ownerId, ops, label: title, author: author(), commitId: job.id },
         onlyAtRevision: project.revision,
       });
       return { summary: summary + left, note, changed: revision !== project.revision, revision };

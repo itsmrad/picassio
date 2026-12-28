@@ -475,5 +475,7 @@ test("times and costs read like people write them", () => {
 });
 
 test("an empty project gets no suggestions that need footage", () => {
-  expect(suggestions(emptyProject())).toEqual([]);
+  expect(suggestions(emptyProject(), false)).toEqual([]);
+  // Uploaded, and not on the timeline yet.
+  expect(suggestions(emptyProject(), true)).toContain("Make a first cut from my files");
 });

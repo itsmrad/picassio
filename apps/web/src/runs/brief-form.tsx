@@ -159,7 +159,7 @@ export function BriefForm({ onStarted, onBack }: { onStarted(): void; onBack?():
             </>
           ) : cost.error ? (
             <>
-              No price yet: {cost.error.message}{" "}
+              No price yet: <KeyMessage>{cost.error.message}</KeyMessage>{" "}
               <button type="button" className="underline" onClick={() => cost.refetch()}>
                 Try again
               </button>

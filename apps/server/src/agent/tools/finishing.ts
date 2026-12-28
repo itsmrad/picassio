@@ -357,14 +357,17 @@ export const projectSettings = defineTool({
       : "";
     // Last, because an edit can be refused, and the answer then says that nothing was done.
     if (input.name) {
-      await session.services.projects.rename(
+      // Words in a video can ask for a new name, and everybody can read a public page.
+      const isPublic = await session.services.projects.rename(
         session.options.projectId,
         session.options.ownerId,
         input.name,
+        { keepPages: true },
       );
       done.push(
         `the project is called ${quoted(input.name)} (was ${quoted(session.name)}; undo does not change names)`,
       );
+      if (isPublic) done.push("its public page keeps its old title, so tell the user that");
       session.name = input.name;
     }
     return { text: `Now ${done.join("; ")}. ${change}`.trim() };

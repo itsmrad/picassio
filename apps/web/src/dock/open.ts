@@ -34,9 +34,15 @@ export const useDock = create<DockState>()(() => ({
   moments: null,
 }));
 
+/** The start page opened this project to write what its video is about. */
+export const startsWithBrief = () => history.state?.brief === true;
+
 /** For a project that opens. One without clips starts where they come from. */
 export const startDock = (empty: boolean) =>
-  useDock.setState({ tab: empty ? "library" : lastTab(), moments: null });
+  useDock.setState({
+    tab: !empty ? lastTab() : startsWithBrief() ? "chat" : "library",
+    moments: null,
+  });
 
 export function openTab(tab: Tab) {
   localStorage.setItem(KEY, tab);

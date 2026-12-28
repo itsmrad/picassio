@@ -19,7 +19,9 @@ export function testMedia(
     picture(clip) {
       let canvas = made.get(clip.assetId);
       if (!canvas) {
-        const [width, height] = clip.assetId === "tall" ? [720, 1280] : [1280, 720];
+        // The green one at full size, because removing a colour takes time for every pixel.
+        const sizes: Record<string, [number, number]> = { tall: [720, 1280], green: [1920, 1080] };
+        const [width, height] = sizes[clip.assetId] ?? [1280, 720];
         canvas = newCanvas(width, height);
         paint(canvas, clip.assetId);
         made.set(clip.assetId, canvas);
@@ -40,6 +42,7 @@ export const places = (ctx: Ctx, content: string) =>
 function paint(canvas: OffscreenCanvas, name: string) {
   const ctx = canvas.getContext("2d")!;
   const { width: w, height: h } = canvas;
+  if (name === "green") return paintGreenScreen(ctx, w, h);
   if (name === "logo") {
     ctx.fillStyle = "#ff5a36";
     ctx.beginPath();
@@ -60,6 +63,37 @@ function paint(canvas: OffscreenCanvas, name: string) {
   ctx.fillStyle = "#1c2230";
   ctx.fillRect(w * 0.6, h * 0.35, w * 0.12, h * 0.65);
   ctx.fillRect(w * 0.75, h * 0.5, w * 0.15, h * 0.5);
+}
+
+/** Hair as thin lines, and a hand that moved while it was filmed, before a green wall. */
+function paintGreenScreen(ctx: OffscreenCanvasRenderingContext2D, w: number, h: number) {
+  ctx.fillStyle = "#12a53d";
+  ctx.fillRect(0, 0, w, h);
+  ctx.strokeStyle = "#3c2619";
+  ctx.lineWidth = 1.5;
+  for (let i = 0; i <= 40; i++) {
+    const turn = Math.PI + (i / 40) * Math.PI;
+    ctx.beginPath();
+    ctx.moveTo(w * 0.4, h * 0.45);
+    ctx.lineTo(w * 0.4 + Math.cos(turn) * h * 0.36, h * 0.45 + Math.sin(turn) * h * 0.36);
+    ctx.stroke();
+  }
+  ctx.fillStyle = "#d6a082";
+  ctx.beginPath();
+  ctx.arc(w * 0.4, h * 0.45, h * 0.2, 0, 7);
+  ctx.fill();
+  ctx.fillStyle = "#828287";
+  ctx.fillRect(w * 0.25, h * 0.7, w * 0.3, h * 0.3);
+  const hand = ctx.createLinearGradient(w * 0.6, 0, w * 0.85, 0);
+  for (const [at, color] of [
+    [0, "#d6a08200"],
+    [0.5, "#d6a082"],
+    [1, "#d6a08200"],
+  ] as const) {
+    hand.addColorStop(at, color);
+  }
+  ctx.fillStyle = hand;
+  ctx.fillRect(w * 0.6, h * 0.4, w * 0.25, h * 0.2);
 }
 
 const asset = (id: string, kind: "video" | "image") =>
@@ -87,6 +121,7 @@ export function project(
     asset("a", "video"),
     asset("b", "video"),
     asset("tall", "video"),
+    asset("green", "video"),
     asset("logo", "image"),
   ];
   for (const [trackId, list] of Object.entries(clips)) {
@@ -435,6 +470,14 @@ export const SCENES: Array<{ name: string; doc: ProjectDoc; timeMs: number }> = 
       },
       VERTICAL,
     ),
+  },
+  {
+    name: "green-screen",
+    timeMs: at,
+    doc: project({
+      trk_main: [video("b")],
+      trk_overlay: [video("green", { removeColor: { color: "#12a53d" } })],
+    }),
   },
   {
     name: "picture-in-picture",

@@ -827,19 +827,32 @@ test("a comment is written at the playhead, shown by a pin, marked as done, and 
   await expect(pins).toBeHidden();
   await expect(told).toHaveText("Comment deleted");
 
-  // Two at one moment share a pin. Deleting the first leaves the other open.
-  for (const text of ["Louder", "Slower"]) {
+  // Three at one moment share a pin. Deleting one leaves the others open.
+  for (const text of ["Louder", "Slower", "Faster"]) {
     await page.keyboard.press("c");
     await field.fill(text);
     await page.keyboard.press(`${mod}+Enter`);
     await expect(field).toBeHidden();
   }
-  await timeline.getByRole("button", { name: "2 comments at 0:04.00" }).click();
+  await timeline.getByRole("button", { name: "3 comments at 0:04.00" }).click();
   const first = popover.getByRole("listitem").filter({ hasText: "Louder" });
   await first.getByRole("button", { name: "Delete" }).click();
   await first.getByRole("button", { name: "Delete for good" }).click();
   await expect(first).toBeHidden();
   await expect(popover).toContainText("Slower");
+  // With the keyboard, the focus stays near what is gone: in the popover, then on the timeline.
+  const deleteByKey = async (text: string) => {
+    const comment = popover.getByRole("listitem").filter({ hasText: text });
+    await comment.getByRole("button", { name: "Delete" }).focus();
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Enter");
+    await expect(comment).toBeHidden();
+  };
+  await deleteByKey("Faster");
+  await expect(popover).toBeFocused();
+  await deleteByKey("Slower");
+  await expect(popover).toBeHidden();
+  await expect(timeline).toBeFocused();
   // Not one edit of the project.
   expect(await saved()).toEqual(before);
 });
