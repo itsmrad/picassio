@@ -325,3 +325,10 @@ test("only a caption sticks to captions", () => {
   expect(at("over-b").lineMs).toBeNull();
   expect(at("two").lineMs).toBe(2500);
 });
+
+test("a song dropped on a row for pictures goes to the music track", () => {
+  const doc = emptyProject();
+  const song = asset("song", "audio", 60_000);
+  const { ops } = placeAsset(doc, song, { trackId: "trk_main", ms: 0, closeGaps: true });
+  expect(ops.find((op) => op.type === "clip.add")).toMatchObject({ trackId: "trk_music" });
+});

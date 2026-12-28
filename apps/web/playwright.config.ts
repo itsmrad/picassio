@@ -7,7 +7,7 @@ process.env.SCRIPTED_PORT ??= String(await freePort());
 const env = serverEnv(process.env.E2E_PORT, "node_modules/.e2e");
 const scripted = `http://localhost:${process.env.SCRIPTED_PORT}`;
 /** These need a language model, so they use a second server whose model follows a script. */
-const needsModel = /chat\.spec/;
+const needsModel = /(chat|styles)\.spec/;
 
 /** The built app on the real server, with an embedded database that starts empty. */
 export default defineConfig({
@@ -37,10 +37,10 @@ export default defineConfig({
   webServer: [
     {
       command:
-        "rm -rf node_modules/.e2e && npx vite build --logLevel warn && cd ../server && npx tsx --import ../web/e2e/stand-in-provider.ts src/main.ts",
+        "rm -rf node_modules/.e2e && npx vite build --logLevel warn && cd ../server && npx tsx --import ../web/e2e/stand-in-provider.ts --import ../web/e2e/stand-in-model.ts src/main.ts",
       url: `${env.APP_URL}/api/health`,
       timeout: 90_000,
-      env: { ...env, FAL_KEY: "stand-in" },
+      env: { ...env, FAL_KEY: "stand-in", ANTHROPIC_API_KEY: "stand-in" },
     },
     {
       command: "npx tsx e2e/scripted-server.ts",

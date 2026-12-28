@@ -31,9 +31,12 @@
 [data-part="marker"] {
   touch-action: none;
 }
-/* Only what is dragged reacts to the pointer, not every clip it passes. */
-.dragging .clip {
-  pointer-events: none;
+/* A cover, so that clips do not react when something is dragged past them. */
+.dragging::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 50;
 }
 .clip:hover .clip-handle {
   background: rgb(255 255 255 / 0.25);

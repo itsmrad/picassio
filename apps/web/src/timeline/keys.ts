@@ -29,6 +29,7 @@ export function shortcuts(editor: Editor): [combo: string, label: string, run: (
     ["down", "Next cut", () => act.jumpToCut(editor, 1)],
     ["home", "Go to the start", () => seek(0)],
     ["end", "Go to the end", () => seek(projectDurationMs(doc()))],
+    ["t", "Add text", () => act.addText(editor)],
     ["s", "Split at the playhead", () => act.split(editor)],
     ["mod+b", "Split at the playhead", () => act.split(editor)],
     ["q", "Trim start to the playhead", () => act.trimToPlayhead(editor, "start")],

@@ -134,7 +134,8 @@ export const assetRoutes = ({ assets, projects, storage }: Services) =>
 
       const derived =
         name === "original" || key === asset.files.original ? asset.mime : DERIVED_TYPES[name];
-      const type = derived ?? (asset.kind === "video" ? "video/mp4" : "audio/mp4");
+      const container = key.endsWith(".webm") ? "webm" : "mp4";
+      const type = derived ?? `${asset.kind}/${container}`;
       const headers: Record<string, string> = {
         "content-type": type,
         // Files never change under a key, and only the owner may keep a copy.
