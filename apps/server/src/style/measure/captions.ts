@@ -25,8 +25,12 @@ export function readCaptions(scans: Scan[], videoFields: { totalMs: number }): M
   const captions = tracks
     .filter((t) => looksLikeCaptions(t.cues, t.seen.length * STEP_MS, videoFields.totalMs))
     .sort((a, b) => b.seen.length - a.seen.length)[0];
-  const titles = tracks.filter((t) => t !== captions).flatMap((t) => t.cues.filter(lasts));
+  const titles = tracks.filter((t) => t !== captions).flatMap((t) => t.cues.filter(isTitle));
+  const opening = [...(captions?.cues.filter(lasts) ?? []), ...titles].filter(
+    (cue) => cue.startMs < 2500,
+  );
   return {
+    "hook.text": measure(opening.length > 0, 0.7, moments(opening).slice(0, 1)),
     ...(captions ? describeCaptions(captions.cues.filter(lasts)) : {}),
     "captions.on": captions ? measure(true, 0.85, moments(captions.cues)) : measure(false, 0.6),
     "text.perMin": measure((titles.length * 60_000) / videoFields.totalMs, 0.4, moments(titles)),
@@ -37,6 +41,20 @@ export function readCaptions(scans: Scan[], videoFields: { totalMs: number }): M
 }
 
 const lasts = (cue: Cue) => cue.endMs - cue.startMs >= 2 * STEP_MS;
+/** Long enough to read, and laid over the picture. */
+const isTitle = (cue: Cue) => cue.endMs - cue.startMs >= 700 && standsStill(cue);
+/**
+ * Lettering that is part of the scene, and texture that looks like it, moves with the picture, if
+ * only a little. Lettering laid over it stands still once it has appeared.
+ */
+function standsStill({ seen }: Cue): boolean {
+  const settled = seen.slice(Math.floor(seen.length / 3)).map(({ block }) => block);
+  const steps = settled.slice(1).map((b, i) => {
+    const a = settled[i]!;
+    return Math.hypot((b.x0 + b.x1 - a.x0 - a.x1) / 2, b.y - a.y);
+  });
+  return steps.length > 0 && median(steps) < 0.0012;
+}
 const middle = (cue: Cue) => cue.seen[Math.floor(cue.seen.length / 2)]!;
 const moments = (cues: Cue[]): Evidence[] =>
   [0.1, 0.4, 0.7].flatMap((q) => {
@@ -97,7 +115,9 @@ function looksLikeCaptions(cues: Cue[], seenMs: number, totalMs: number): boolea
   const typical = median(real.map((c) => c.endMs - c.startMs));
   const centers = real.map((c) => (middle(c).block.x0 + middle(c).block.x1) / 2);
   const steady = quantile(centers, 0.8) - quantile(centers, 0.2) < 0.12;
-  return typical < 4500 && steady;
+  const readable = real.filter((c) => c.seen.length >= 4);
+  const laidOver = readable.filter(standsStill).length >= readable.length * 0.6;
+  return typical < 4500 && steady && laidOver;
 }
 
 function describeCaptions(cues: Cue[]): Measures {

@@ -104,7 +104,7 @@ test("files that cannot be used say why, and can be removed", async ({ page, pro
     timeout: 20_000,
   });
   await page.getByRole("button", { name: "Remove" }).click();
-  await expect(page.getByText("Nothing here yet.")).toBeVisible();
+  await expect(page.getByText("Nothing here yet")).toBeVisible();
   expect(Object.keys((await project.doc()).assets)).toEqual([]);
 });
 
@@ -132,4 +132,27 @@ test("clips added one after another play one after another", async ({ page, proj
   const sounds = async () =>
     (await project.doc()).tracks.find((t) => t.role === "sfx")?.clips.map((c) => c.startMs);
   await expect.poll(sounds).toEqual([0]);
+});
+
+test("a panel that stops working leaves the others, also after a reload", async ({
+  page,
+  project,
+}) => {
+  await expect(page).toHaveURL(new RegExp(project.id));
+  await upload(page, media("hum.wav", "sine=220:d=1"));
+  await expect(
+    page.getByRole("button", { name: /^Add .*hum\.wav to the timeline$/ }),
+  ).toBeVisible();
+  // No real answer looks like this.
+  await page.route("**/api/assets?projectId=*", async (route) => {
+    const assets = await (await route.fetch()).json();
+    await route.fulfill({ json: assets.map((asset: object) => ({ ...asset, generation: {} })) });
+  });
+  await page.getByRole("tab", { name: "Generate" }).click();
+  await page.reload();
+  await expect(page.getByText("This part stopped working")).toBeVisible();
+  await page.getByRole("tab", { name: "Library" }).click();
+  await expect(
+    page.getByRole("button", { name: /^Add .*hum\.wav to the timeline$/ }),
+  ).toBeVisible();
 });

@@ -5,6 +5,7 @@ import {
   findWords,
   isSourced,
   mergeRanges,
+  phrases,
   type Range,
   rangeOfWords,
   totalMs,
@@ -77,8 +78,10 @@ export const cut = defineTool({
       return { text: `Kept ${kept.map((r) => span(...r)).join(", ")}. ${text}` };
     }
     const remove = ranges.map((r) => readRange(session, r));
+    let left = "";
     if (words.length) {
       const said = session.needWords();
+      const gone = new Set<(typeof said)[number]>();
       for (const quote of words) {
         const matches = findWords(said, quote);
         if (!matches.length) {
@@ -103,6 +106,13 @@ export const cut = defineTool({
           chosen = [matches.reduce((best, m) => (distance(m) < distance(best) ? m : best))];
         }
         remove.push(...chosen.map((m) => rangeOfWords(said, m)));
+        for (const word of chosen.flat()) gone.add(word);
+      }
+      const broken = phrases(said)
+        .filter((p) => p.words.some((w) => gone.has(w)) && !p.words.every((w) => gone.has(w)))
+        .map((p) => `"${p.words.flatMap((w) => (gone.has(w) ? [] : [w.text])).join(" ")}"`);
+      if (broken.length) {
+        left = ` These sentences lost only some of their words. Still there: ${broken.slice(0, 5).join(", ")}. If the user meant the whole line, cut that too.`;
       }
     }
     if (!remove.length) {
@@ -111,7 +121,7 @@ export const cut = defineTool({
     const label = words.length
       ? `Cut "${words[0]!.slice(0, 40)}"${words.length > 1 ? " and more" : ""}`
       : `Cut ${clock(remove[0]![0])} to ${clock(remove[0]![1])}${remove.length > 1 ? " and more" : ""}`;
-    return { text: await removeRanges(session, remove, label) };
+    return { text: (await removeRanges(session, remove, label)) + left };
   },
 });
 

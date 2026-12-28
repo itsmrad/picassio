@@ -10,6 +10,7 @@ import { IconButton } from "../ui/icon-button.tsx";
 import { Menu, type MenuEntry } from "../ui/menu.tsx";
 import { useShortcut } from "../ui/shortcuts.ts";
 import { toast } from "../ui/toast.tsx";
+import { History } from "./editor-history.tsx";
 import { useLeave } from "./use-leave.ts";
 
 export function TopBar({ view = [] }: { view?: MenuEntry[] }) {
@@ -50,13 +51,14 @@ export function TopBar({ view = [] }: { view?: MenuEntry[] }) {
         </button>
       </Menu>
       <SaveState />
-      <span aria-hidden className="mx-2 h-4 w-px bg-bg-3" />
+      <span aria-hidden className="mx-2 h-4 w-px bg-bg-3 max-md:hidden" />
       <IconButton label="Undo" shortcut="mod+z" onClick={() => undo()}>
         <Undo2 />
       </IconButton>
       <IconButton label="Redo" shortcut="mod+shift+z" onClick={() => redo()}>
         <Redo2 />
       </IconButton>
+      <History />
       <span className="flex-1" />
       <ExportButton />
     </header>
@@ -77,10 +79,10 @@ const SaveState = () => {
       role="status"
       className={cx(
         "ml-1 text-sm",
-        // On a phone the warning gets its own line, so that all of it can be read.
+        // On a phone there is room for the warning only, on its own line, so that all of it can be read.
         stuck
           ? "text-warn max-md:order-last max-md:ml-0 max-md:w-full max-md:p-3 max-md:pt-0"
-          : "text-text-3",
+          : "text-text-3 max-md:sr-only",
       )}
     >
       {STATES[status]}

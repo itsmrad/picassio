@@ -36,7 +36,23 @@ the server's document.
 `drawFrame(ctx, doc, timeMs, media)` in `packages/render` is the only code that draws a project.
 The browser calls it for the preview and the worker calls it for the export, so both show the same
 picture. It must depend only on its arguments: no clock, no random numbers, no network.
-`clipGain(doc, clip, timeMs)` does the same for sound.
+For sound, both take the volume of a clip from `clipGain`. What is heard is decided twice, by the
+same rules: `soundRuns(doc)` for the preview, and `apps/server/src/media/mix.ts` for the export.
+
+`Player` in `apps/web/src/preview` draws the preview. While it plays, the clock of the sound card
+decides the time and the picture follows; while it stands still, it draws exactly the frame asked for.
+It reads the small `proxy` files, keeps a few open, and closes the rest. `currentFrame()` gives the
+picture at the playhead as a PNG.
+
+## Loading
+
+The build writes a compressed copy beside each text file, and `apps/server/src/web-app.ts` sends it.
+Files in `/assets` have their content in their name and are kept for a year; the page is asked for each
+time. `index.html` asks for the session, and at a project's address for the editor, before the app runs.
+The side panels follow once the project is open, so import a panel in `dock.tsx` as the others are.
+
+`npm run size --workspace @picassio/web` fails when a page is more than a tenth over
+`apps/web/scripts/sizes.json`. Add `-- --write` to agree to a new size.
 
 ## Sound library
 
@@ -85,7 +101,7 @@ and in the export.
 An export is a job that works on the project as it was when asked. Pictures are rendered in parts of
 up to 20 seconds, in parallel threads, with `drawFrame`. Sound is mixed once for the whole length. The
 parts are then joined without encoding them again. Finished parts stay on disk, so a second try goes on
-from them. The result is an asset with the source `export`.
+from them. Exports of one person run one after the other. The result is an asset with the source `export`.
 
 ## Styles
 
@@ -134,6 +150,15 @@ closes. Text arrives as `chat.typing` events; every step is saved and sent as `c
   marked part it sees only short ids. Tools take no project, owner, address, or command, so a hostile
   video can at worst spoil the open project.
 
+## Connected programs
+
+`/mcp` (`agent/mcp.ts`) gives the chat's tools to a program that a person connects with an API key, such
+as Claude Code or Codex. `GET /api/connections` has the setup commands. Every request stands alone, so
+an edit must name the `revision` that the last `read_project` or edit answered with. If the project has
+changed since, the edit is refused until the program reads again. Each edit is its own undo, and the
+history shows the program's name. Its `undo` takes back only edits made under that name. A key sees
+only the tools and projects that its scopes allow. One request holds one call, so that limits count.
+
 ## API keys
 
 A person can make keys (`pcs_live_...`) for their own programs. `services.access.verify` is the only
@@ -147,6 +172,10 @@ in it; without it, keys limited to one project are refused. A new kind of id is 
 
 The key behind the work in progress travels with it (`access/current.ts`), also into jobs, so
 `services.spending` applies the key's limit without being told.
+
+A person's own key (`ai/keys.ts`) comes before this server's, and a broken one never falls back to it.
+If a model cannot answer, the person's fallback models are tried, but never once it has begun to.
+Addresses that people type go through `public-fetch.ts`, which reaches only the public internet.
 
 `services.generate` makes pictures, video, voices, music, and sounds. `generate/catalog.ts` lists the
 models with their limits and prices. The asset exists at once as "processing"; `assets.generation`

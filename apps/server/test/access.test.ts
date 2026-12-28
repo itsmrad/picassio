@@ -184,7 +184,12 @@ test("each route takes only the scope it was given, and none without one", async
     expect([name, (await send(without)).body.error.code]).toEqual([name, "missing_scope"]);
   }
   const closed = all.filter(([, r]) => !r.scope).map(([name]) => name);
-  expect(closed.filter((name) => !/api-keys|webhooks/.test(name))).toEqual(["POST /api/live/jobs"]);
+  // An API key must not read, change, or use up the keys a person has saved.
+  const people = /\/(api-keys|providers|webhooks)/;
+  expect(closed.filter((name) => !people.test(name))).toEqual([
+    "POST /api/live/jobs",
+    "GET /api/connections",
+  ]);
 });
 
 test("a route nobody gave a scope is closed to keys", async () => {
