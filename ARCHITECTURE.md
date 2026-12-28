@@ -285,6 +285,16 @@ written down before anything else happens, so a second worker asks for the resul
 again. Money goes back only when the provider cannot have charged.
 
 `services.speech` says a text aloud and writes down what is said, both with the time of every word.
+Without a key for a provider, English is written down on this machine. The model for that (Whisper
+base, Apache 2.0) is downloaded to `MODELS_DIR` when somebody first needs it, about 210 MB, and every
+file must have the checksum in `speech/whisper.ts`. It runs in its own process, one transcript at a time,
+and that process ends after a minute without work. It writes made-up English for other languages, so
+English has to be chosen, and other languages ask for a provider's key.
+
+`services.stock` finds free pictures, clips, and sounds from Pexels, Pixabay, and Openverse. Only what
+may be changed and sold is shown. Title, author, and licence in `assets.attribution` come from the
+source and never from a browser. Show them wherever results are listed. One person gets so many
+searches a day with a key that everybody shares.
 
 `/api/v1` is the public address of the same routes. `/api/openapi.json` and the page at `/docs/api`
 are built from the schemas that check the requests. Words for them are in `reference/notes.ts`.

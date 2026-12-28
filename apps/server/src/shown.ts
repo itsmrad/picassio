@@ -35,6 +35,8 @@ export function shownAsset(asset: typeof assets.$inferSelect) {
           costUsd: generation.costUsd as number,
         }
       : null,
+    /** Who made it, for stock media. */
+    attribution: asset.attribution,
   };
 }
 
