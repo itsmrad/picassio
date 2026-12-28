@@ -40,7 +40,7 @@ CAST, by a short name such as ivy
 size 0.75 is a child. hair: ${list(HAIR)}. beard: ${list(BEARDS)}. hat (with hatColour): ${list(HATS)}. outfit: ${list(OUTFITS)}. extras: ${list(EXTRAS)}. Also legs, shoes, eyes: colours. look: classic (a small head with a drawn face, the usual one) or big-head (large eyes that stand out).
 {"kind":"animal","animal":"wolf","colour":"#5a6270","belly":"#b8bcc4"} animal: ${list(ANIMALS)}.
 {"kind":"built","parts":[{"shape":"sphere","size":[1,1.2,1],"at":[0,0.8,0],"colour":"#e87a1f"}],"face":{"at":[0,0.9,0.5],"eye":0.2,"apart":0.5}} for robots, ghosts, anything else. Give it at least six parts, such as ears, arms, feet, and a belly, or it looks poor. A toy is a small figure: a teddy is a bear of size 0.4, a doll a person of size 0.35. shape: box, cylinder, cone, sphere, ring. material: ${list(MATERIALS)}. The foot is at y 0.
-Give each one a clear outline and colours of their own. Dress the same person the same way in every scene.
+Give each one a clear outline and colours of their own. A thing is a prop, not one of the cast, also when you build it. Dress the same person the same way in every scene.
 
 PLACES, by a short name such as bakery
 {"from":"shop","mood":"day","people":{"ivy":{"at":[1.4,1.2],"facing":"robot","feeling":"happy"}}}

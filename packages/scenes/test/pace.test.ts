@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import { Film, type FilmInput, planFilm } from "../src/index.ts";
 import { kitText } from "../src/kit.ts";
 import { checkPace, paceOf } from "../src/pace.ts";
-import { WAYS } from "../src/ways/index.ts";
+import { toldIn, WAYS, wayText } from "../src/ways/index.ts";
 import * as stories from "./stories/index.ts";
 
 const { yawn } = stories;
@@ -70,4 +70,16 @@ test("the kit names each way, and leaves its text for whoever chooses it", () =>
     expect(text.length).toBeLessThan(6500);
     for (const shape of shapes ?? []) expect(text).toContain(`- ${shape}.`);
   }
+});
+
+test("a request that leaves all open gets any of the shapes", () => {
+  const { text, shapes } = WAYS.town;
+  const taken = [0, 0.3, 0.5, 0.7, 0.99].map((by) => wayText("town", by).slice(text.length));
+  expect(taken).toEqual(shapes!.map((shape) => expect.stringContaining(`take ${shape}.`)));
+  expect(wayText("quiet")).toBe(WAYS.quiet.text);
+});
+
+test("what was told is read from the lines and from the narration", () => {
+  const shots = [{ says: [{ text: "Not the cake." }] }, {}];
+  expect(toldIn({ narration: [{ text: "It rained." }], shots })).toBe("It rained. Not the cake.");
 });
