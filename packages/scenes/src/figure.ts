@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { ANIMAL_SHAPES } from "./animals.ts";
 import { classic } from "./classic.ts";
+import { type Dressed, dressed } from "./dress.ts";
 import { group, mesh, paint, partMesh } from "./parts.ts";
 import type { Pose, Way } from "./pose.ts";
 import type { Animal, Built, Figure, Person } from "./schema.ts";
@@ -38,7 +39,7 @@ const darker = (colour: string, by: number) =>
 
 export function buildFigure(figure: Figure): Body {
   if (figure.kind === "person")
-    return figure.look === "big-head" ? person(figure) : classic(figure, hatOf(figure), stand);
+    return figure.look === "big-head" ? person(dressed(figure)) : classic(figure, stand);
   return figure.kind === "animal" ? animal(figure) : built(figure);
 }
 
@@ -149,7 +150,7 @@ function mouth(w: number, fangs: boolean) {
   };
 }
 
-function person(p: Person): Body {
+function person(p: Dressed): Body {
   const [skin, hair] = [paint(p.skin), paint(p.hairColour, "plastic")];
   const soft = p.outfit === "robe" || p.outfit === "shawl" || p.outfit === "dress";
   const [top, trim, legs, shoes] = [
@@ -346,7 +347,7 @@ function stand(root: THREE.Group, pose: Pose, size: number) {
   root.visible = !pose.hidden;
 }
 
-function clothes(p: Person, top: THREE.Material, trim: THREE.Material): THREE.Object3D[] {
+function clothes(p: Dressed, top: THREE.Material, trim: THREE.Material): THREE.Object3D[] {
   const chest = box(1.0, 1.0, 0.56, [0, 1.2, 0], top, 0.1);
   const buttons = (m: THREE.Material) =>
     [0, 1, 2].map((i) => box(0.09, 0.09, 0.05, [0, 1.02 + i * 0.22, 0.29], m, 0.03));
@@ -395,7 +396,7 @@ function clothes(p: Person, top: THREE.Material, trim: THREE.Material): THREE.Ob
 }
 
 /** Cloth over the legs, in rows that get wider. */
-function skirt(p: Person, top: THREE.Material, trim: THREE.Material) {
+function skirt(p: Dressed, top: THREE.Material, trim: THREE.Material) {
   const low = p.outfit === "dress" ? 2 : 3;
   const it = at(new THREE.Group(), 0, 0.8, 0);
   for (let i = 0; i < low; i++)
@@ -412,7 +413,7 @@ function skirt(p: Person, top: THREE.Material, trim: THREE.Material) {
   return it;
 }
 
-function hairOf({ hair, hat }: Person, m: THREE.Material): THREE.Object3D[] {
+function hairOf({ hair, hat }: Dressed, m: THREE.Material): THREE.Object3D[] {
   if (hair === "none") return [];
   const covered = hat !== "none" && hat !== "crown";
   const back = box(1.42, 0.95, 0.34, [0, 0.72, -0.5], m, 0.12);
@@ -506,7 +507,7 @@ function hairOf({ hair, hat }: Person, m: THREE.Material): THREE.Object3D[] {
 }
 
 /** Braids hang, and swing a little later than the head. */
-function hairTails({ hair, trim }: Person, m: THREE.Material) {
+function hairTails({ hair, trim }: Dressed, m: THREE.Material) {
   if (hair !== "braids") return null;
   const braids = [-1, 1].map((side) => {
     const it = at(new THREE.Group(), side * 0.74, 0.42, -0.2);
@@ -534,7 +535,7 @@ function hairTails({ hair, trim }: Person, m: THREE.Material) {
   };
 }
 
-function beardOf({ beard, hairColour }: Person): THREE.Object3D[] {
+function beardOf({ beard, hairColour }: Dressed): THREE.Object3D[] {
   if (beard === "none") return [];
   const m = paint(hairColour);
   const lip = [-0.14, 0.14].map((x) => box(0.3, 0.1, 0.12, [x, 0.29, 0.62], m, 0.045));
@@ -554,7 +555,7 @@ function beardOf({ beard, hairColour }: Person): THREE.Object3D[] {
   return [...lip, ...list.map(([x, y, w, h, z]) => box(w!, h!, 0.24, [x!, y!, z!], m, 0.09))];
 }
 
-function hatOf({ hat, hatColour, trim }: Person): THREE.Object3D[] {
+function hatOf({ hat, hatColour, trim }: Dressed): THREE.Object3D[] {
   const m = paint(hatColour, hat === "crown" || hat === "helmet" ? "metal" : "cloth");
   const T = paint(trim);
   switch (hat) {

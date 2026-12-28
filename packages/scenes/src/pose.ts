@@ -13,6 +13,12 @@ export interface Face {
   talk: number;
   /** One brow higher than the other. */
   doubt: number;
+  /** While somebody speaks: 1 is a round mouth, -1 a wide one. */
+  round?: number;
+  /** Tears that run, eyes that go round, and a grin with all teeth: 0 or 1. */
+  tears?: number;
+  spin?: number;
+  teeth?: number;
 }
 export interface Pose {
   at: Way;
