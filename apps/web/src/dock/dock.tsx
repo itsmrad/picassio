@@ -23,9 +23,11 @@ const Moments = lazy(async () => ({ default: (await load.moments()).Moments }));
 
 /**
  * The panel on the right. Selecting a clip never switches tabs, adding something to fill in does.
- * On a phone there is no room beside it, so the chat is its first tab. `onShow` brings it on screen.
+ * On a phone there is no room beside it, so the chat and the timeline are its first tabs. `onShow`
+ * brings it on screen.
  */
-export function Dock({ chat, onShow }: { chat?: ReactNode; onShow(): void }) {
+export function Dock(props: { chat?: ReactNode; timeline?: ReactNode; onShow(): void }) {
+  const { chat, timeline, onShow } = props;
   const projectId = useEditor((s) => s.projectId);
   useLibrary(projectId);
   usePlacing(projectId);
@@ -38,7 +40,9 @@ export function Dock({ chat, onShow }: { chat?: ReactNode; onShow(): void }) {
     pick();
   };
   useActions([{ label: "Upload media", group: "Library", run: uploadMedia }]);
-  const tab = useDock((s) => (s.tab === "chat" && !chat ? "library" : s.tab));
+  const tab = useDock(({ tab }) =>
+    (tab === "chat" && !chat) || (tab === "timeline" && !timeline) ? "library" : tab,
+  );
   const moments = useDock((s) => s.moments);
   // Once the project is open, so that every tab also works when the connection drops later.
   useEffect(() => {
@@ -55,6 +59,9 @@ export function Dock({ chat, onShow }: { chat?: ReactNode; onShow(): void }) {
         tabs={[
           ...(chat
             ? [{ value: "chat" as const, label: "Chat", content: later(chat), keep: true }]
+            : []),
+          ...(timeline
+            ? [{ value: "timeline" as const, label: "Timeline", content: timeline, keep: true }]
             : []),
           { value: "inspect", label: "Inspect", content: later(<Inspector />) },
           { value: "library", label: "Library", content: <Library onUpload={pick} /> },
