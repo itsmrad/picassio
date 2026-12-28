@@ -3,6 +3,7 @@ import { Acting } from "../src/act.ts";
 import { viewAt } from "../src/camera.ts";
 import { checkFilm } from "../src/check.ts";
 import { Film, type FilmInput, planFilm } from "../src/index.ts";
+import { mendCamera } from "../src/mend.ts";
 
 const pair = (apart: number, cast: FilmInput["cast"], camera: object) =>
   planFilm(
@@ -49,4 +50,15 @@ test("two who face each other are seen from the side, also a little from behind 
   for (const angle of [-15, 0, 15])
     expect(JSON.stringify(told(angle))).not.toContain("from behind");
   expect(JSON.stringify(told(60))).toContain("from behind");
+});
+
+test("a camera that shows a back is turned until the face is seen, and a good one stays", () => {
+  const { plan } = pair(1.6, PAIRS[0]!, {
+    ...{ on: "bo", size: "close", from: [4, 2.4, 0.6], look: [0.8, 2.2, 0.6] },
+  });
+  const better = mendCamera(plan, "a")!;
+  expect(better).toBeDefined();
+  const { plan: mended } = pair(1.6, PAIRS[0]!, { on: "bo", ...better });
+  expect(checkFilm(mended).faults.filter((one) => one.startsWith("shot a:"))).toEqual([]);
+  expect(mendCamera(mended, "a")).toBeUndefined();
 });

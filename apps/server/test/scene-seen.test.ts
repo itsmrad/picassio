@@ -106,9 +106,18 @@ test("an answer has to say what is in the picture", () => {
   expect(ask(says("a", "yes", "two people stand"), says("b", "yes", "Two people stand."))).toBe(
     "shot b: you said the same of a. Say what is in this one.",
   );
+  // Nothing of the picture is named, or one sentence is used for two shots.
+  expect(ask(says("a", "yes", "The picture shows shot a very well"))).toContain(
+    "name who and what",
+  );
+  const cheer = (id: string) => says(id, "yes", `Shot ${id} clearly shows ivy, who knocks`);
+  expect(ask(cheer("a"), cheer("b"))).toContain("the same of a");
+  const { seen: later } = answered(seen, toSee(story), [cheer("a")]);
+  expect(answered(later, toSee(story), [cheer("b")]).problems[0]).toContain("the same of a");
+  expect(answered(later, toSee(story), [cheer("a")]).problems).toEqual([]);
   expect(ask({ ...says("a", "no"), fix: undefined })).toContain("what has to change");
   expect(ask(says("z", "yes"))).toContain("no such shot");
-  expect(ask(says("a", "yes"), says("b", "partly"))).toBe("");
+  expect(ask(says("a", "yes"), says("b", "partly", "tom looks at an empty tray"))).toBe("");
 });
 
 test("a shot that does not tell its sentence is repaired twice, and then filmed as a weak one", () => {
