@@ -95,7 +95,6 @@ const SaveState = () => {
   const stuck = status === "offline" || status === "signed-out";
   return (
     <span
-      role="status"
       className={cx(
         // As wide as "Saving", so that the buttons after it stay still.
         "ml-1 min-w-9 text-sm",
@@ -105,7 +104,9 @@ const SaveState = () => {
           : "text-text-3 max-md:sr-only",
       )}
     >
-      {STATES[status]}
+      {/* Only trouble is read out. "Saved" would be, after every edit. */}
+      <span role="status">{stuck && STATES[status]}</span>
+      {!stuck && STATES[status]}
     </span>
   );
 };

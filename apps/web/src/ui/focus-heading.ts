@@ -4,5 +4,8 @@
  */
 export function focusHeading() {
   if (document.querySelector("[data-modal]")) return;
-  document.querySelector<HTMLElement>("h1")?.focus();
+  const heading = document.querySelector("h1");
+  if (!heading) return;
+  heading.tabIndex = -1;
+  heading.focus();
 }
