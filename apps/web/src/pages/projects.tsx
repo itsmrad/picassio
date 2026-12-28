@@ -1,4 +1,4 @@
-import { Ellipsis, Film } from "lucide-react";
+import { Ellipsis, Film, Scissors } from "lucide-react";
 import { lazy, Suspense, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Link } from "wouter";
@@ -155,6 +155,19 @@ export function ProjectsPage() {
         </Link>
         {newProject}
       </div>
+
+      <Link
+        href="/clips"
+        className="mb-6 flex items-center gap-3 rounded-control bg-bg-2 px-4 py-3 hover:bg-bg-3"
+      >
+        <Scissors aria-hidden className="size-4 shrink-0 text-text-2" />
+        <span className="min-w-0">
+          <span className="block font-medium">Make clips from a long video</span>
+          <span className="block text-sm text-text-2">
+            Turn a talk or a stream into short clips with captions.
+          </span>
+        </span>
+      </Link>
 
       {projects.error && !projects.data && (
         <EmptyState

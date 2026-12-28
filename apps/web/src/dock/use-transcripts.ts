@@ -5,6 +5,7 @@ import { useEffect, useMemo } from "react";
 import { useEditorStore } from "../editor/store.ts";
 import { type ApiError, api, read } from "../lib/api.ts";
 import { listen } from "../lib/events.ts";
+import { AUTOMATIC } from "./languages.ts";
 import { talkingAssets } from "./transcript.ts";
 
 type Job = InferResponseType<(typeof api.jobs)[":id"]["$get"], 200>;
@@ -151,8 +152,6 @@ function useSaid(
     },
   };
 }
-
-export const AUTOMATIC = "auto";
 
 /** What it costs to write these files down, before anything is paid. `language` can be `AUTOMATIC`. */
 export function useWriteDown(
