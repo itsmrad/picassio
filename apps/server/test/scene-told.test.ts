@@ -20,7 +20,7 @@ test("a film is made when each shot was seen and shows its sentence", async () =
   expect(seen.images).toHaveLength(1);
 
   // Seen is not enough: it has to say what each shot shows. One that shows nothing goes back.
-  expect(seen.text).toContain('claim: ivy: "This cake is alive."');
+  expect(seen.text).toContain('claim: ivy: "[This cake is] alive."');
   await expect(use("film_scene", {})).rejects.toThrow("Say in saw what you see");
   const shows = [
     saw("claim", "partly", "a woman with curls talks to somebody"),
