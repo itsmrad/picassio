@@ -255,10 +255,8 @@ function Tidy({ found, locked, working }: { found: Found[]; locked: boolean; wor
     talking.some((clip) => "assetId" in clip && clip.assetId === assetId);
   const missing = said.missing.filter(isHere);
   const files = said.files.filter(isHere);
-  const { priced, usd, seconds, refused, asking, start } = useWriteDown(
-    { ...said, missing },
-    language,
-  );
+  const down = useWriteDown({ ...said, missing }, language);
+  const { priced, usd, seconds, refused } = down;
 
   if (working) {
     const listening = missing.find((m) => m.active)?.job;
@@ -271,7 +269,8 @@ function Tidy({ found, locked, working }: { found: Found[]; locked: boolean; wor
   // Said before anything is paid.
   const behind = !locked && staysBehind(doc, Math.min(...talking.map((clip) => clip.startMs)));
   const failed = missing.find((m) => m.job?.status === "failed")?.job?.error;
-  const ready = !missing.length || (priced.length === missing.length && !asking);
+  // One that was already started under Captions is only waited for.
+  const ready = priced.length === down.files.length && !down.asking;
   return (
     <Edit
       name="tidy"
@@ -289,7 +288,7 @@ function Tidy({ found, locked, working }: { found: Found[]; locked: boolean; wor
           onClick={async () => {
             setStarting(true);
             const clipIds = talking.map((clip) => clip.id);
-            if (await start()) useTidy.setState({ asked: { projectId, clipIds } });
+            if (await down.start()) useTidy.setState({ asked: { projectId, clipIds } });
             setStarting(false);
           }}
         >
@@ -298,7 +297,7 @@ function Tidy({ found, locked, working }: { found: Found[]; locked: boolean; wor
         </EditButton>
       }
     >
-      {missing.length > 0 && (
+      {down.files.length > 0 && (
         <div className="flex items-center gap-2">
           <SpokenLanguage value={language} disabled={locked} onChange={setLanguage} />
           {priced.length > 0 && (
