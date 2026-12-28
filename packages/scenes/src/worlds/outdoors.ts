@@ -479,34 +479,44 @@ function beach(): Surroundings {
       {
         ...{ at: [0, 0, -7], turn: 0 },
         pieces: [
-          box([160, 0.1, 60], [0, 0.04, -30.4], "#0f7fc8", "plastic"),
-          box([160, 0.12, 9], [0, 0.05, -4.6], "#1fa8d8", "plastic"),
-          box([160, 0.14, 2.4], [0, 0.06, -0.9], "#5fd4e0", "plastic"),
+          // It rises a little to the back, or a low lens would see only a line of it. It lies in
+          // short pieces, because the haze is worked out at the corners of each.
+          ...["#5fd4e0", "#2fb4d8", "#1f9ccf", "#1488c4", "#0f78b8", "#0c6aa8"].flatMap((tone, k) =>
+            range(8).map((i) =>
+              box(
+                [10.02, 0.1, 8.02],
+                [-35 + i * 10, 0.02 + k * 0.53, -k * 8 - 3.4],
+                tone,
+                "plastic",
+                [3.8, 0, 0],
+              ),
+            ),
+          ),
           ...range(26).map((i) =>
             ball([3.8, 0.3, 0.8], [-40 + i * 3.2, 0.06, 0.3 + (i % 3) * 0.24], "#ffffff", "snow"),
           ),
           ...range(16).map((i) =>
             box(
               [3.4 + (i % 3), 0.06, 0.2],
-              [-34 + ((i * 17) % 68), 0.13, -5 - i * 2.2],
+              [-34 + ((i * 17) % 68), 0.44 + i * 0.146, -5 - i * 2.2],
               "#eafaff",
               "snow",
             ),
           ),
           // A boat, and an island with a light.
-          box([4.4, 0.9, 1.6], [-9, 0.6, -20], "#e0392c", "wood"),
-          tube([0.14, 6, 0.14], [-9, 3.6, -20], CREAM),
-          { ...spire([3.4, 4.6, 0.1], [-8, 3.8, -20], "#fff7ea", "cloth") },
-          ball([15, 5, 8], [9, 0, -34], "#5a9a4a", "grass"),
+          box([4.4, 0.9, 1.6], [-6, 1.7, -20], "#e0392c", "wood"),
+          tube([0.14, 6, 0.14], [-6, 4.7, -20], CREAM),
+          { ...spire([3.4, 4.6, 0.1], [-5, 4.9, -20], "#fff7ea", "cloth") },
+          ball([15, 5, 8], [9, 2, -34], "#5a9a4a", "grass"),
           ...range(4).map((i) =>
             tube(
               [1.9 - i * 0.2, 1.8, 1.9 - i * 0.2],
-              [9, 3.2 + i * 1.8, -34],
+              [9, 5.2 + i * 1.8, -34],
               i % 2 ? "#fff7ea" : "#e0392c",
             ),
           ),
-          tube([1.5, 1, 1.5], [9, 10, -34], "#ffe08a", "glow"),
-          spire([2, 1.2, 2], [9, 11.1, -34], "#e0392c"),
+          tube([1.5, 1, 1.5], [9, 12, -34], "#ffe08a", "glow"),
+          spire([2, 1.2, 2], [9, 13.1, -34], "#e0392c"),
         ],
       },
       ...[90, -90].map((turn) => ({
