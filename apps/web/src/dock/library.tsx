@@ -26,7 +26,7 @@ import { type Asset, applyAssetEvent, refOf, useAssets } from "./assets.ts";
 import { fitIn, musicStart, takeShape } from "./fit.ts";
 import { placeAsset, roleOf } from "./place.ts";
 import { Sounds, useAddSound } from "./sounds.tsx";
-import { Stock } from "./stock.tsx";
+import { forgetStock, Stock } from "./stock.tsx";
 import { ACCEPT, addFiles, resumeUploads, sayProblems } from "./uploads.ts";
 
 type Scope = "project" | "all";
@@ -107,7 +107,13 @@ export function useLibrary(projectId: string) {
   }, [saved, used, queries, projectId]);
 
   // Another project starts afresh.
-  useEffect(() => () => show(START), []);
+  useEffect(
+    () => () => {
+      show(START);
+      forgetStock();
+    },
+    [],
+  );
 
   useEffect(
     () =>

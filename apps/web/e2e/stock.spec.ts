@@ -42,8 +42,12 @@ test("a stock picture is found with its author, copied, and put on the timeline"
   await expect.poll(() => seen).toContain("https://api.openverse.org/thumb/1");
 
   await expect(panel.getByRole("listitem")).toHaveCount(20);
-  await panel.getByRole("button", { name: "Show more" }).click();
+  // The first try to get more fails, and can be repeated.
+  await page.route(/\/api\/stock\?.*page=2/, (route) => route.abort(), { times: 1 });
+  await panel.getByRole("button", { name: "Show more" }).press("Enter");
+  await panel.getByRole("button", { name: "Try again" }).press("Enter");
   await expect(panel.getByRole("listitem")).toHaveCount(21);
+  await expect(panel.getByRole("listitem").last().getByRole("link").first()).toBeFocused();
   await expect(panel.getByRole("button", { name: "Show more" })).toBeHidden();
 
   await hill.getByRole("button", { name: "Add to media: Hill-1" }).press("Enter");
@@ -59,8 +63,52 @@ test("a stock picture is found with its author, copied, and put on the timeline"
   await page.getByRole("menuitem", { name: "Copy credit" }).click();
   await expect(page.getByText("Credit copied.").first()).toBeVisible();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
-    '"Hill-1" by Asha, CC BY 4.0, https://upload.wikimedia.org/about/Hill-1',
+    '"Hill-1" by Asha, https://upload.wikimedia.org/about/Hill-1, CC BY 4.0, https://creativecommons.org/licenses/by/4.0/',
   );
+});
+
+test("two pictures of one page are two pictures", async ({ page, project }) => {
+  await openStock(page);
+  await search(page, "coin");
+  await page.getByRole("button", { name: "Add to media: Front" }).click();
+  await expect(page.getByRole("button", { name: "Add to timeline: Front" })).toBeVisible({
+    timeout: 20_000,
+  });
+  await page.getByRole("button", { name: "Add to media: Back" }).click();
+  await page.getByRole("button", { name: "Add to timeline: Back" }).click({ timeout: 20_000 });
+  const names = async () => Object.values((await project.doc()).assets).map((a) => a.name);
+  await expect.poll(names).toEqual(["Back"]);
+});
+
+test("a search uses a key added later, and does not follow into another project", async ({
+  page,
+  project: _,
+}) => {
+  await openStock(page);
+  await search(page, "hill");
+  await expect(page.getByRole("link", { name: /^Asha, Openverse/ }).first()).toBeVisible();
+  const { request } = page.context();
+  const headers = { origin: new URL(page.url()).origin };
+  const saved = await request.put("/api/providers/pexels/key", {
+    headers,
+    data: { key: "made-up-for-this-test" },
+  });
+  expect(saved.ok(), await saved.text()).toBe(true);
+  await page.evaluate(() =>
+    document.dispatchEvent(new Event("visibilitychange", { bubbles: true })),
+  );
+  await expect(page.getByRole("link", { name: /^Joey, Pexels/ })).toBeVisible();
+
+  await request.post("/api/projects", { headers, data: { name: "Another" } });
+  await page.getByRole("button", { name: "All projects" }).click();
+  await page
+    .getByRole("link", { name: /Another/ })
+    .first()
+    .click();
+  await page.getByRole("tab", { name: "Library" }).click();
+  await page.getByRole("radio", { name: "Stock" }).click();
+  await expect(page.getByRole("searchbox", { name: "Search stock media" })).toHaveValue("");
+  await expect(page.getByText("Free to use in any video")).toBeVisible();
 });
 
 test("clips need a free key, and say where to add it", async ({ page, project: _ }) => {
@@ -68,6 +116,14 @@ test("clips need a free key, and say where to add it", async ({ page, project: _
   await page.getByRole("combobox", { name: "Kind of stock media" }).click();
   await page.getByRole("option", { name: "Video" }).click();
   await search(page, "hill");
+  await page.getByRole("combobox", { name: "Where to search" }).click();
+  await page.getByRole("option", { name: "Pixabay" }).click();
+  await expect(page.getByRole("link", { name: /^Settings/ })).toHaveAttribute(
+    "href",
+    "/settings/your-keys#pixabay",
+  );
+  await page.getByRole("combobox", { name: "Where to search" }).click();
+  await page.getByRole("option", { name: "Any source" }).click();
   const alert = page.getByRole("alert").filter({ hasText: "Pexels" });
   await expect(alert.getByRole("link", { name: /^Settings/ })).toHaveAttribute(
     "href",

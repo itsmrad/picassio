@@ -2,11 +2,11 @@ import type { AssetKind } from "@picassio/core";
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import type { InferResponseType } from "hono/client";
 import { Image, Pause, Play, Search } from "lucide-react";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { create } from "zustand";
 import { useEditor, useEditorStore } from "../editor/store.ts";
 import { type ApiError, api, read } from "../lib/api.ts";
-import { KeyMessage, providerName } from "../settings/key-link.tsx";
+import { KeyMessage, providerName, useProviders } from "../settings/key-link.tsx";
 import { Button } from "../ui/button.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
 import { IconButton } from "../ui/icon-button.tsx";
@@ -41,14 +41,21 @@ interface Asked {
   kind: AssetKind;
   source: Source | typeof ANY;
 }
+const NOTHING: Asked = { query: "", kind: "image", source: ANY };
 /** Kept while another tab is open. */
-const useAsked = create<Asked>(() => ({ query: "", kind: "image", source: ANY }));
+const useAsked = create(() => NOTHING);
+export const forgetStock = () => useAsked.setState(NOTHING);
 
 /** Without a source, the server asks the first one that this person can use. */
-const useFound = ({ query, kind, source }: Asked) =>
-  useInfiniteQuery({
-    queryKey: ["stock", query.toLowerCase(), kind, source],
-    enabled: query !== "",
+function useFound({ query, kind, source }: Asked) {
+  const providers = useProviders();
+  // Another key can open another source, or answer where an old one was refused.
+  const keys = providers.data
+    ?.filter((p) => SOURCES.image.some((id) => id === p.id))
+    .map((p) => p.saved?.updatedAt ?? p.shared);
+  return useInfiniteQuery({
+    queryKey: ["stock", query.toLowerCase(), kind, source, keys],
+    enabled: query !== "" && !providers.isPending,
     initialPageParam: { page: 1, source: source === ANY ? undefined : source },
     queryFn: ({ pageParam: { page, source } }) =>
       read(api.stock.$get({ query: { query, kind, page: String(page), source } })),
@@ -57,10 +64,9 @@ const useFound = ({ query, kind, source }: Asked) =>
     // Every search counts at its source.
     staleTime: Number.POSITIVE_INFINITY,
     retry: false,
-    // The key may have been added in another tab.
-    refetchOnWindowFocus: ({ state }) =>
-      (state.error as ApiError | null)?.code === "no_key" && "always",
+    refetchOnWindowFocus: false,
   });
+}
 
 /** Free pictures, clips and sounds made by others. */
 export function Stock() {
@@ -68,9 +74,22 @@ export function Stock() {
   const { query, kind, source } = asked;
   const { data, error, isFetching, hasNextPage, fetchNextPage, refetch } = useFound(asked);
   const items = data?.pages.flatMap((page) => page.items);
+  const list = useRef<HTMLUListElement>(null);
+  /** How many there were when more were asked for. */
+  const before = useRef<number>(undefined);
+  const pages = data?.pages.length;
+  // The button moves away or is gone, so the first new one takes the focus.
+  useEffect(() => {
+    if (before.current === undefined) return;
+    const { children, lastElementChild } = list.current ?? {};
+    const next = children?.[before.current] ?? lastElementChild;
+    before.current = undefined;
+    next?.querySelector("a")?.focus();
+  }, [pages]);
 
   const search = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    before.current = undefined;
     const typed = String(new FormData(event.currentTarget).get("query")).trim();
     if (typed === query && error) return void refetch();
     useAsked.setState({ query: typed });
@@ -123,32 +142,34 @@ export function Stock() {
               {items.length} found
             </p>
             {kind === "audio" ? (
-              <ul className="flex flex-col gap-3">
+              <ul ref={list} className="flex flex-col gap-3">
                 {items.map((item) => (
                   <Sound key={item.id} item={item} />
                 ))}
               </ul>
             ) : (
-              <ul className="grid grid-cols-2 gap-x-2 gap-y-4">
+              <ul ref={list} className="grid grid-cols-2 gap-x-2 gap-y-4">
                 {items.map((item) => (
                   <Card key={item.id} item={item} />
                 ))}
               </ul>
             )}
-            {error ? (
+            {error && (
               <p role="alert" className="mt-3 text-danger text-sm">
                 <KeyMessage>{error.message}</KeyMessage>
               </p>
-            ) : (
-              hasNextPage && (
-                <Button
-                  className="mt-4 w-full"
-                  busy={isFetching}
-                  onClick={() => void fetchNextPage()}
-                >
-                  Show more
-                </Button>
-              )
+            )}
+            {hasNextPage && (
+              <Button
+                className="mt-4 w-full"
+                busy={isFetching}
+                onClick={() => {
+                  before.current = items.length;
+                  void fetchNextPage();
+                }}
+              >
+                {error ? "Try again" : "Show more"}
+              </Button>
             )}
           </>
         ) : error ? (
@@ -231,7 +252,11 @@ function useTake(item: Item) {
   const [asking, setAsking] = useState(false);
   const { source, kind, id } = item;
   // The newest one, so one that failed counts only until it is tried again.
-  const asset = assets?.find((a) => a.kind === kind && a.attribution?.sourceUrl === item.sourceUrl);
+  const asset = assets?.find(
+    ({ attribution: from, ...a }) =>
+      // Not one with a cleaned voice, which keeps the credit.
+      a.source === "stock" && a.kind === kind && from?.source === source && from.id === id,
+  );
 
   const copy = async () => {
     setAsking(true);

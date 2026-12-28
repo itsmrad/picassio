@@ -48,6 +48,11 @@ const HILLS = Array.from({ length: 21 }, (_, i) =>
     thumbnail: `https://api.openverse.org/thumb/${i + 1}`,
   }),
 );
+/** Two pictures of one thing, on one page. */
+const COIN = ["Front", "Back"].map((side) => ({
+  ...stockItem(side, { url: `${STOCK_FILES}/hill.png`, filetype: "png" }),
+  foreign_landing_url: `${STOCK_FILES}/about/coin`,
+}));
 const RAIN = stockItem("Rain", { url: `${STOCK_FILES}/rain.wav`, filetype: "wav", duration: 2000 });
 const PEXELS_CLIP = {
   ...{ id: 7, width: 640, height: 360, duration: 2, user: { name: "Joey" } },
@@ -56,17 +61,26 @@ const PEXELS_CLIP = {
     { file_type: "video/mp4", width: 640, height: 360, link: "https://videos.pexels.com/7.mp4" },
   ],
 };
+const PEXELS_PHOTO = {
+  ...{ id: 8, width: 640, height: 360, alt: "Green hill", photographer: "Joey" },
+  url: "https://www.pexels.com/photo/8/",
+  src: { original: `${STOCK_FILES}/hill.png`, medium: "https://images.pexels.com/8.png" },
+};
 /** Answers to searches, as each source writes them. */
 function stockAnswer({ hostname, pathname, searchParams }: URL): unknown {
-  if (hostname === "api.pexels.com") return { videos: [PEXELS_CLIP], photos: [] };
+  if (hostname === "api.pexels.com") {
+    return pathname.includes("/videos") ? { videos: [PEXELS_CLIP] } : { photos: [PEXELS_PHOTO] };
+  }
   if (hostname !== "api.openverse.org") return;
   if (pathname.startsWith("/v1/audio")) return { page_count: 1, results: [RAIN] };
+  if (searchParams.get("q") === "coin") return { page_count: 1, results: COIN };
   if (searchParams.get("q") !== "hill") return { page_count: 0, results: [] };
   const page = Number(searchParams.get("page"));
   return { page_count: 2, results: HILLS.slice(page * 20 - 20, page * 20) };
 }
 // Their files are not fetched with `fetch`, because they can be anywhere.
 const files = new MockAgent();
+files.disableNetConnect();
 for (const [path, ending] of [
   ["/hill.png", "png"],
   ["/rain.wav", "wav"],
@@ -79,10 +93,11 @@ for (const [path, ending] of [
 }
 const dispatch = Agent.prototype.dispatch;
 Agent.prototype.dispatch = function (options, handler) {
-  const stands = String(options.origin) === STOCK_FILES;
-  return stands
-    ? files.get(STOCK_FILES).dispatch(options, handler)
-    : dispatch.call(this, options, handler);
+  const { origin, hostname } = new URL(String(options.origin));
+  if (origin === STOCK_FILES) return files.get(STOCK_FILES).dispatch(options, handler);
+  // Whether this machine may be reached is for the app to decide.
+  if (hostname === "localhost") return dispatch.call(this, options, handler);
+  throw new Error(`The test server may not call ${origin}.`);
 };
 
 const real = globalThis.fetch;

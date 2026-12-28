@@ -109,6 +109,8 @@ const Asset = z.strictObject({
     .describe("How it was made here, or null."),
   attribution: z
     .strictObject({
+      source: z.string().optional(),
+      id: z.string().optional().describe("Which item of that source it is."),
       title: z.string().optional(),
       author: z.string().optional(),
       license: z.string(),

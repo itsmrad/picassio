@@ -101,14 +101,16 @@ const pexelsTerms = {
   licenseUrl: "https://www.pexels.com/license/",
 };
 
-function pexelsPhoto(photo: PexelsPhoto): StockFile {
+function pexelsPhoto(photo: PexelsPhoto): StockFile | undefined {
+  const sourceUrl = link(photo.url);
+  if (!sourceUrl) return undefined;
   return {
     ...pexelsTerms,
     id: String(photo.id),
     kind: "image",
     title: photo.alt || `Photo by ${photo.photographer}`,
     author: photo.photographer,
-    sourceUrl: photo.url,
+    sourceUrl,
     thumbUrl: photo.src.medium,
     width: photo.width,
     height: photo.height,
@@ -124,14 +126,15 @@ function pexelsVideo(video: PexelsVideo): StockFile | undefined {
     .sort((a, b) => a.short - b.short);
   // Full HD if there is one: larger files only make everything slower.
   const best = files.findLast((file) => file.short <= 1080) ?? files[0];
-  if (!best) return undefined;
+  const sourceUrl = link(video.url);
+  if (!best || !sourceUrl) return undefined;
   return {
     ...pexelsTerms,
     id: String(video.id),
     kind: "video",
     title: `Clip by ${video.user.name}`,
     author: video.user.name,
-    sourceUrl: video.url,
+    sourceUrl,
     thumbUrl: video.image,
     previewUrl: files[0]!.url,
     width: video.width,
@@ -188,6 +191,8 @@ interface PixabayHit {
 }
 
 function pixabayItem(hit: PixabayHit): StockFile | undefined {
+  const sourceUrl = link(hit.pageURL);
+  if (!sourceUrl) return undefined;
   const about = {
     source: "pixabay" as const,
     license: "Pixabay Content License",
@@ -195,7 +200,7 @@ function pixabayItem(hit: PixabayHit): StockFile | undefined {
     id: String(hit.id),
     title: hit.tags || `By ${hit.user}`,
     author: hit.user,
-    sourceUrl: hit.pageURL,
+    sourceUrl,
   };
   if (hit.videos) {
     // "medium" is Full HD. "large" is often 4K, or empty.

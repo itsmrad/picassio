@@ -67,11 +67,13 @@ function ReadyCard({ asset, uses }: { asset: Asset; uses: number }) {
   const [dialog, setDialog] = useState<"rename" | "tags" | "delete" | null>(null);
   const audio = asset.kind === "audio";
   const close = () => setDialog(null);
-  const copyCredit = async ({ title, author, license, sourceUrl }: Credit) => {
+  const copyCredit = async ({ title, author, license, licenseUrl, sourceUrl }: Credit) => {
     const { say } = editor.getState();
     const by = author ? ` by ${author}` : "";
     try {
-      await navigator.clipboard.writeText(`"${title}"${by}, ${license}, ${sourceUrl}`);
+      await navigator.clipboard.writeText(
+        [`"${title}"${by}, ${sourceUrl}`, license, licenseUrl].filter(Boolean).join(", "),
+      );
       say("Credit copied. Paste it where you publish the video.");
     } catch {
       say("The credit could not be copied. Allow this page to use the clipboard.", "error");
