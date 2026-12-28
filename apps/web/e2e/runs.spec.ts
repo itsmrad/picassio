@@ -136,9 +136,8 @@ test("a new person starts from words, and hears about a missing voice key before
   await writeScript(page);
 
   // A chat that was hidden in another project opens for the brief.
-  const chat = page.getByRole("complementary", { name: "Chat" });
   await page.keyboard.press("ControlOrMeta+j");
-  await expect(chat).not.toBeInViewport();
+  await expect(page.getByLabel("Title")).not.toBeInViewport();
   await page.goto("/");
   await button(page, "New project").click();
   await page.getByRole("menuitem", { name: "From words" }).click();
