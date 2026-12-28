@@ -136,6 +136,24 @@ test("what a request starts from is read too: roles, names, files, and what they
       { role: "place", file: "Sheet", madeFrom: "words of the sheet" },
     ],
   });
+  // A line from a script that was checked can be a quote, but not when a character says it.
+  const line = { request: { kind: "voice", prompt: "I am the king" }, checked: true };
+  const { db } = server.services.database;
+  await db.update(assets).set({ generation: line }).where(eq(assets.id, voice));
+  await generate(request);
+  expect(read()).toMatchObject({ sound: "I am the king" });
+  expect(read()).not.toHaveProperty("soundFromScript");
+  await generate({ ...request, references: request.references.slice(1) });
+  expect(read()).toMatchObject({ sound: "I am the king", soundFromScript: true });
+  // Nor when a first frame may show who says it.
+  for (const opening of [
+    { references: [{ assetId: upload, role: "firstFrame" }] },
+    { references: undefined, referenceAssetIds: [upload] },
+  ]) {
+    await generate({ ...request, ...opening });
+    expect(read()).toMatchObject({ sound: "I am the king" });
+    expect(read()).not.toHaveProperty("soundFromScript");
+  }
   // Also without roles, as programs have always asked.
   const plain = { referenceAssetIds: [upload], params: { endFrameAssetId: made } };
   await generate({ kind: "video", prompt: "She waves", ...plain });

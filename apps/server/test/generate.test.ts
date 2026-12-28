@@ -1389,6 +1389,19 @@ describe("pictures with a role, and a finished voice", () => {
     ]);
     // Filled with silence to the length of the clip.
     expect(stdout.length / 16_000).toBeCloseTo(4, 0);
+
+    // Another first frame brings its own shape, unless the person asks for one.
+    const wide = await drawn("white", "64x36");
+    for (const [more, shape] of [
+      [{}, "16:9"],
+      [{ aspect: "1:1" }, "1:1"],
+    ] as const) {
+      calls = [];
+      const changes = { referenceAssetIds: [wide], ...more };
+      const { body } = await ana("POST", `/api/generate/${asset.id}/vary`, changes);
+      expect((await settled(body.id)).error).toBeNull();
+      expect(sent().aspect_ratio).toBe(shape);
+    }
   }, 30_000);
 
   test("Nano Banana 3 changes one picture to fit the others, and says what it cost", async () => {
@@ -1435,6 +1448,13 @@ describe("pictures with a role, and a finished voice", () => {
       [{ kind: "image", prompt: "x", references: [first] }, "Only a video has"],
       [{ ...h3, references: [last] }, "Add a picture to start from"],
       [{ ...h3, references: Array(10).fill(character) }, "up to 9 pictures"],
+      // Without a model, the one that can keep the most answers.
+      [{ ...video, references: Array(20).fill(character) }, "Muse Video 2 can keep up to 19"],
+      [{ ...video, references: [last] }, "Add a picture to start from"],
+      [
+        { kind: "image", prompt: "x", references: Array(15).fill(character) },
+        "Nano Banana 3 can keep up to 14",
+      ],
       [{ ...muse, references: [first, last] }, "cannot end on"],
       [{ ...kling, references: cast() }, "but not both"],
       [{ ...kling, params: { soundAssetId: voice } }, "cannot use a finished voice"],
@@ -1467,6 +1487,10 @@ describe("pictures with a role, and a finished voice", () => {
     const { generate: service } = server.services;
     const price = await service.price({ kind: "video", prompt: "x", references });
     expect(price).toMatchObject({ model: "fal/h3-max", usd: expect.closeTo(0.42752, 5) });
+    // Square ones that are there are known to be free.
+    const there = references.map((r) => ({ ...r, assetId: mira }));
+    const known = { kind: "video" as const, prompt: "x", references: there };
+    expect((await service.price(known, ana.userId)).usd).toBeCloseTo(0.4, 6);
   });
 });
 

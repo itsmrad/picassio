@@ -43,11 +43,14 @@ export interface MediaModel {
   seconds: number;
 }
 
+/** How many times longer than short each picture is, by its id. */
+export type Shapes = ReadonlyMap<string, number>;
+
 interface PricedModel extends MediaModel {
   /** Dollars for one request. On the high side where the provider's own rounding is not known. */
-  cost(request: FinalRequest): number;
+  cost(request: FinalRequest, shapes?: Shapes): number;
   /** The most it can cost, set aside until the answer says more. The same as `cost` when left out. */
-  mostCost?(request: FinalRequest): number;
+  mostCost?(request: FinalRequest, shapes?: Shapes): number;
   /** What it cost, from the provider's answer. Undefined when the answer does not say. */
   realCost?(request: FinalRequest, answer: Record<string, unknown>): number | undefined;
 }
@@ -95,16 +98,21 @@ const geminiPicture = (r: FinalRequest) =>
 const FAL_FOR_GOOGLE = 1 / 0.85;
 
 const H3_PRICES = { "480p": 0.05, "768p": 0.08, "1080p": 0.16 };
-/** For pictures to keep to. A square one is 1024 tokens, a 16:9 one 1824, and the widest 2560. */
+/** For pictures to keep to. `usual` is 16:9 and `most` the widest, for shapes that are not known. */
 const H3_TOKENS = { free: 4096, usd: 0.02 / 1000, usual: 1824, most: 2560 };
+/** Gives the numbers of its price list: 1024 for a square one, 1376 for 4:3, 1824 for 16:9. */
+const h3Picture = (shape: number) => Math.min(H3_TOKENS.most, 32 * Math.ceil(32 * shape));
 /** For a first or last frame next to those, in the widest shape. */
 const H3_FRAME = { "480p": 560, "768p": 1344, "1080p": 2720 };
 const h3Cost = (r: FinalRequest, tokens: number) =>
   pick(H3_PRICES, r) * seconds(r) + H3_TOKENS.usd * Math.max(0, tokens - H3_TOKENS.free);
-function h3Tokens(r: FinalRequest, each: number) {
-  const kept = keptPictures(r).length;
-  const frames = (r.references?.length ?? 0) - kept;
-  return kept && each * kept + pick(H3_FRAME, r) * frames;
+function h3Tokens(r: FinalRequest, unknown: number, shapes?: Shapes) {
+  const kept = keptPictures(r).map(({ assetId }) => {
+    const shape = shapes?.get(assetId);
+    return shape ? h3Picture(shape) : unknown;
+  });
+  const frames = (r.references?.length ?? 0) - kept.length;
+  return kept.length && kept.reduce((sum, n) => sum + n, pick(H3_FRAME, r) * frames);
 }
 
 function numberIn(from: unknown, name: string): number | undefined {
@@ -243,8 +251,8 @@ export const MEDIA_MODELS: PricedModel[] = [
     price:
       "$0.08 a second, $0.05 in 480p, $0.16 in 1080p. Characters and places: 2 to 4 are free, then up to $0.05 each",
     seconds: 60,
-    cost: (r) => h3Cost(r, h3Tokens(r, H3_TOKENS.usual)),
-    mostCost: (r) => h3Cost(r, h3Tokens(r, H3_TOKENS.most)),
+    cost: (r, shapes) => h3Cost(r, h3Tokens(r, H3_TOKENS.usual, shapes)),
+    mostCost: (r, shapes) => h3Cost(r, h3Tokens(r, H3_TOKENS.most, shapes)),
     realCost: (r, answer) => {
       const tokens = numberIn(answer, "reference_tokens");
       return tokens === undefined ? undefined : h3Cost(r, tokens);

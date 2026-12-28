@@ -3,6 +3,7 @@ import {
   type Draft,
   dollars,
   draftFrom,
+  leftOut,
   type MediaModel,
   modelOf,
   offered,
@@ -91,6 +92,25 @@ test("settings used before fill the form again", () => {
   const before = draft({ kind: "video", references: [picture], sound: false, durationMs: 4000 });
   const again = { ...draft({}), ...draftFrom(requestOf(before, clip, "prj_1"), [picture]) };
   expect(requestOf(again, clip, "prj_1")).toEqual(requestOf(before, clip, "prj_1"));
+});
+
+test("a character never becomes the first frame, and what the form cannot show is named", () => {
+  const made = {
+    ...{ kind: "video" as const, prompt: "Mira sighs.", params: { soundAssetId: "ast_9" } },
+    references: [
+      { assetId: "ast_1", role: "character" as const, name: "Mira" },
+      { assetId: "ast_4", role: "style" as const },
+      { assetId: "ast_5", role: "lastFrame" as const },
+    ],
+  };
+  expect(draftFrom(made, [picture]).references).toEqual([]);
+  expect(leftOut(made)).toBe("Mira, a style, the last picture, the voice");
+  const frames = [{ assetId: "ast_1", role: "firstFrame" as const }, made.references[2]!];
+  const shown = { ...made, params: {}, references: frames };
+  expect(draftFrom(shown, [picture])).toMatchObject({
+    ...{ references: [picture], endFrame: { id: "ast_5" } },
+  });
+  expect(leftOut(shown)).toBe("");
 });
 
 test("small prices are not shown as nothing", () => {
