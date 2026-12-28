@@ -398,6 +398,27 @@ it("saves once when a worker stopped between saving and finishing", async () => 
   expect((await ana("GET", path)).body.revision).toBe(revision);
 }, 90_000);
 
+/** Ten words to a sentence, one word a second. */
+const words = Array.from({ length: 60 }, (_, i) => ({
+  text: `word${i}${i % 10 === 9 ? "." : ""}`,
+  startMs: i * 1000 + 200,
+  endMs: i * 1000 + 700,
+}));
+/** What a stand-in for a model answers. */
+const tokens = {
+  inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 },
+  outputTokens: { total: 1, text: 1, reasoning: 0 },
+};
+type Stream = Awaited<ReturnType<MockLanguageModelV4["doStream"]>>;
+const says = (answer: string, reason: "stop" | "length" | "content-filter" = "stop"): Stream => ({
+  stream: convertArrayToReadableStream([
+    { type: "text-start", id: "1" },
+    { type: "text-delta", id: "1", delta: answer },
+    { type: "text-end", id: "1" },
+    { type: "finish", finishReason: { unified: reason, raw: reason }, usage: tokens },
+  ]),
+});
+
 it("finds clips in a long video and makes each one its own vertical project", async () => {
   const asset = await imported(
     "video",
@@ -414,19 +435,6 @@ it("finds clips in a long video and makes each one its own vertical project", as
     ...{ firstLine: 1, lastLine: 2, firstWords: "word10", title: "The one trick" },
     ...{ reason: "It surprises.", score: 80 },
   };
-  const usage = {
-    inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 },
-    outputTokens: { total: 1, text: 1, reasoning: 0 },
-  };
-  type Stream = Awaited<ReturnType<MockLanguageModelV4["doStream"]>>;
-  const says = (answer: string, reason: "stop" | "length" = "stop"): Stream => ({
-    stream: convertArrayToReadableStream([
-      { type: "text-start", id: "1" },
-      { type: "text-delta", id: "1", delta: answer },
-      { type: "text-end", id: "1" },
-      { type: "finish", finishReason: { unified: reason, raw: reason }, usage },
-    ]),
-  });
   const answers = [
     says("", "length"),
     says("", "length"),
@@ -437,12 +445,6 @@ it("finds clips in a long video and makes each one its own vertical project", as
   const model = new MockLanguageModelV4({ doStream: async () => answers.shift()! });
   vi.spyOn(ai, "model").mockResolvedValue(model);
 
-  // Ten words to a sentence, one word a second.
-  const words = Array.from({ length: 60 }, (_, i) => ({
-    text: `word${i}${i % 10 === 9 ? "." : ""}`,
-    startMs: i * 1000 + 200,
-    endMs: i * 1000 + 700,
-  }));
   await database.db
     .update(assetTable)
     .set({ transcript: { language: "en", words } })
@@ -473,7 +475,10 @@ it("finds clips in a long video and makes each one its own vertical project", as
   });
   expect(made.status).toBe(202);
   const job = await finished(made.body[0].id);
-  expect(job).toMatchObject({ status: "succeeded" });
+  expect(job).toMatchObject({
+    status: "succeeded",
+    result: { note: expect.stringContaining("We found nobody in this clip") },
+  });
   const { name, doc } = (await ana("GET", `/api/projects/${job.result.projectId}`)).body;
   // A worker that stopped at the very end makes no second project.
   const { length } = (await ana("GET", "/api/projects")).body;
@@ -499,6 +504,85 @@ it("finds clips in a long video and makes each one its own vertical project", as
   const theirs = { assetId: asset.id, clips: [highlight] };
   expect((await ben("POST", "/api/smart/highlights/projects", theirs)).status).toBe(404);
 }, 90_000);
+
+describe("looking for clips", () => {
+  /** A talk without files, which is all that finding clips needs, and a model that answers this. */
+  async function talk(...answers: (() => Stream)[]) {
+    const { ai, assets } = server.services;
+    const asset = await assets.create({
+      ...{ ownerId: ana.userId, kind: "video", name: "Talk", mime: "video/mp4", source: "upload" },
+      ...{ status: "ready", durationMs: 65_000, transcript: { language: "en", words } },
+    });
+    const model = new MockLanguageModelV4({ doStream: async () => answers.shift()!() });
+    const chosen = vi.spyOn(ai, "model").mockResolvedValue(model);
+    vi.spyOn(ai, "keyFor").mockResolvedValue({ key: "test", paidBy: "platform" });
+    const find = async () =>
+      (await ana("POST", "/api/smart/highlights", { assetId: asset.id })).body;
+    return { asset, find, model, chosen };
+  }
+
+  it.each([
+    ["was declined", () => says("", "content-filter"), "declined to read this transcript"],
+    [
+      "broke off in the middle",
+      (): Stream => ({
+        stream: convertArrayToReadableStream([
+          { type: "text-start", id: "1" },
+          { type: "error", error: new Error("socket hang up") },
+        ]),
+      }),
+      "did not finish its answer",
+    ],
+    ["found nothing", () => says('{"clips": []}'), "no part that works as a short clip"],
+  ])("fails without asking again when the model's answer %s", async (_, answer, message) => {
+    const { find, model } = await talk(answer, answer, answer);
+    const job = await finished((await find()).id);
+    expect(job).toMatchObject({ status: "failed", error: expect.stringContaining(message) });
+    expect(model.doStreamCalls).toHaveLength(1);
+  });
+
+  it("pays once for two presses, and the payment belongs to the job", async () => {
+    let answer = () => {};
+    const wait = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    const { asset, find, model, chosen } = await talk();
+    model.doStream = async () => {
+      await wait;
+      return says('{"clips": []}');
+    };
+    const [first, second] = await Promise.all([find(), find()]);
+    expect(second.id).toBe(first.id);
+    await until(async () => chosen.mock.calls.length > 0);
+    expect(chosen.mock.lastCall![0]).toMatchObject({
+      ...{ ownerId: ana.userId, jobId: first.id, workerId: expect.any(String) },
+    });
+    answer();
+    await finished(first.id);
+    const clip = { startMs: 1000, endMs: 20_000, title: "One" };
+    const make = (clips: object[]) =>
+      ana("POST", "/api/smart/highlights/projects", { assetId: asset.id, clips });
+    const [one, two] = await Promise.all([make([clip]), make([clip])]);
+    expect(two.body[0].id).toBe(one.body[0].id);
+    expect((await make([{ ...clip, startMs: 64_999, endMs: 70_000 }])).status).toBe(400);
+  });
+
+  it("says when the transcript is still being made", async () => {
+    const { asset, find } = await talk();
+    const { assets, database } = server.services;
+    await assets.update(asset.id, { transcript: null });
+    const [row] = await database.db
+      .insert(jobs)
+      .values({
+        ...{ id: "tsk_listening", type: "asset.transcribe", ownerId: ana.userId },
+        ...{ status: "running", payload: { assetId: asset.id } },
+      })
+      .returning();
+    expect((await find()).error.message).toContain("still being transcribed");
+    await database.db.delete(jobs).where(eq(jobs.id, row!.id));
+    expect((await find()).error.message).toContain("Transcribe this video first");
+  });
+});
 
 it("refuses other people's projects, unknown edits, and wrong options", async () => {
   const project = (await ana("POST", "/api/projects", { name: "Mine" })).body;

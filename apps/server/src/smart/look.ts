@@ -101,6 +101,8 @@ export async function examine(
   const sights: Sight[] = [];
   let last: Seen[] = [];
   let lastShades: Uint8Array | undefined;
+  /** Someone was there when things were last looked for. */
+  let someone = false;
   const before = Math.min(AROUND_MS, startMs);
   const length = before + durationMs + AROUND_MS;
   const { log } = await ffmpeg.run(
@@ -123,19 +125,15 @@ export async function examine(
           const now = faces.map((face) => ({ face, ...patches(picture, face) }));
           const n = sights.length;
           const shades = shadesOf(picture);
-          const plain = isPlain(shades) || (!!lastShades && isStill(shades, lastShades));
+          const things = faces.length || n % THINGS_EVERY ? [] : await findThings(models, picture);
+          if (!(n % THINGS_EVERY)) someone = things.some((thing) => thing.person);
+          const still = !someone && !!lastShades && isStill(shades, lastShades);
+          const plain = isPlain(shades) || still;
           lastShades = shades;
           sights.push({
             atMs: Math.round(startMs + n * EVERY_MS),
             faces: now.map((seen) => ({ ...tidy(seen.face), talk: talking(seen, last) })),
-            things:
-              faces.length || n % THINGS_EVERY
-                ? []
-                : (await findThings(models, picture)).map((t) => ({
-                    ...tidy(t),
-                    person: t.person,
-                    animal: t.animal,
-                  })),
+            things: things.map((t) => ({ ...tidy(t), person: t.person, animal: t.animal })),
             ...(!faces.length && plain && { plain: true }),
           });
           last = now;

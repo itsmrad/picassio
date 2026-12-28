@@ -112,6 +112,25 @@ export class Jobs {
     return existing!;
   }
 
+  /** A job of this kind that has not ended, with at least this in its payload. */
+  async unfinished(
+    { type, ownerId, payload }: Pick<EnqueueInput, "type" | "ownerId" | "payload">,
+    tx: Db | Tx = this.db,
+  ): Promise<Job | undefined> {
+    const [job] = await tx
+      .select()
+      .from(jobs)
+      .where(
+        and(
+          ...[eq(jobs.ownerId, ownerId), eq(jobs.type, type), eq(jobs.cancelRequested, false)],
+          inArray(jobs.status, ["queued", "running"]),
+          sql`${jobs.payload} @> ${JSON.stringify(payload)}::jsonb`,
+        ),
+      )
+      .limit(1);
+    return job;
+  }
+
   async get(jobId: string, ownerId: string): Promise<Job> {
     const [job] = await this.db
       .select()

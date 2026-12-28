@@ -22,6 +22,7 @@ import { type Job, PermanentError } from "../jobs/queue.ts";
 import type { Project } from "../projects/service.ts";
 import type { Services } from "../services.ts";
 import { ask } from "../studio/ask.ts";
+import { appErrorIn } from "../studio/runs.ts";
 
 const MODEL = "anthropic/claude-haiku-5-5";
 const MOST = 8;
@@ -86,18 +87,19 @@ export function mustBeVideo({ kind, status }: Asset): void {
 }
 
 /** Says what is missing before anything is started or paid for. */
-export function checkTalk(asset: Asset): void {
+export async function checkTalk({ jobs }: Services, asset: Asset): Promise<void> {
   mustBeVideo(asset);
   const { durationMs, transcript } = asset;
   if ((durationMs ?? 0) < LONG_ENOUGH_MS) {
     throw new AppError(422, "too_short", "This video is already short. Pick one over a minute.");
   }
   if (!transcript?.words.length) {
-    throw new AppError(
-      409,
-      "no_transcript",
-      "Transcribe this video first. Clips are picked by what is said.",
-    );
+    const { id, ownerId } = asset;
+    const work = { type: "asset.transcribe", ownerId, payload: { assetId: id } };
+    const message = (await jobs.unfinished(work))
+      ? "This video is still being transcribed. Try again when that is done."
+      : "Transcribe this video first. Clips are picked by what is said.";
+    throw new AppError(409, "no_transcript", message);
   }
 }
 
@@ -112,15 +114,21 @@ export function highlightsEstimate({ ai }: Services, asset: Asset) {
   return { model: MODEL, usd, seconds: 30 * all.length };
 }
 
-/** The best short clips in a long recording, best first. */
+/**
+ * The best short clips in a long recording, best first. Every failure is permanent once a model was
+ * asked, so that the queue does not pay again by itself.
+ */
 export async function findHighlights(
   services: Services,
   asset: Asset,
-  { ownerId, signal }: { ownerId: string; signal: AbortSignal },
+  { job, signal }: { job: Job; signal: AbortSignal },
 ): Promise<Highlight[]> {
   const durationMs = asset.durationMs!;
+  const { ownerId, id: jobId, workerId } = job;
+  const peaks = await loudness(services, asset, signal);
   const lines = sentences(asset.transcript!.words);
-  const spend = { ownerId, purpose: "highlights", runId: newId("tsk") };
+  const { projectId } = asset;
+  const spend = { ownerId, projectId, purpose: "highlights", jobId, workerId };
   const picks: Pick[] = [];
   for (const part of parts(lines)) {
     const { value } = await ask({
@@ -132,13 +140,24 @@ export async function findHighlights(
       check: ({ clips }) => clips.flatMap((pick) => problemsWith(pick, lines)),
       // Most of it is thinking.
       maxOutputTokens: 16_000,
+    }).catch((error) => {
+      if (signal.aborted) throw error;
+      const known = appErrorIn(error);
+      const message = known?.code === "declined" ? DECLINED : known?.message;
+      throw new PermanentError(message ?? NO_ANSWER, { cause: error });
     });
-    // Permanent, so that the queue does not pay for the same answer again.
     if (!value) throw new PermanentError("The model gave no usable answer. Try again.");
     picks.push(...value.clips);
   }
-  return chooseHighlights(lines, picks, durationMs, await loudness(services, asset, signal));
+  const chosen = chooseHighlights(lines, picks, durationMs, peaks);
+  if (!chosen.length) throw new PermanentError(NOTHING_FOUND);
+  return chosen;
 }
+
+const DECLINED = "The model declined to read this transcript. Pick the clips yourself.";
+const NO_ANSWER = "The model did not finish its answer. Try again.";
+const NOTHING_FOUND =
+  "We found no part that works as a short clip. Try a video with more talk, or cut one yourself.";
 
 /** One line per sentence, or per pause when the transcript has no punctuation. */
 export function sentences(words: TranscriptWord[]): Phrase[] {
@@ -214,30 +233,39 @@ function cutPoints(
   durationMs: number,
   peaks?: Uint8Array,
 ) {
-  const before = words[words.indexOf(first) - 1]?.endMs ?? 0;
-  const after = words[words.indexOf(last) + 1]?.startMs ?? durationMs;
+  const wordBefore = words[words.indexOf(first) - 1];
+  const wordAfter = words[words.indexOf(last) + 1];
+  const before = wordBefore?.endMs ?? 0;
+  const after = wordAfter?.startMs ?? durationMs;
   const startMs = Math.max(first.startMs - 100, Math.min(before, first.startMs));
   const endMs = Math.min(last.endMs + 350, Math.max(after, last.endMs), durationMs);
   return {
-    startMs: before > 0 ? quietest(startMs, peaks) : startMs,
-    endMs: Math.min(durationMs, quietest(endMs, peaks)),
+    startMs: wordBefore ? quietest(startMs, middle(wordBefore), middle(first), peaks) : startMs,
+    endMs: quietest(endMs, middle(last), wordAfter ? middle(wordAfter) : durationMs, peaks),
   };
 }
 
-/** Words are timed to about a tenth of a second, so the real gap may be just beside the cut. */
-function quietest(ms: number, peaks?: Uint8Array): number {
+const middle = ({ startMs, endMs }: TranscriptWord) => (startMs + endMs) / 2;
+
+/**
+ * Words are timed to about a tenth of a second, so the real gap may be just beside the cut. Never
+ * looks outside `from` and `to`, where another word would come in or be lost.
+ */
+function quietest(ms: number, from: number, to: number, peaks?: Uint8Array): number {
   if (!peaks) return ms;
   const bucket = 1000 / PEAKS_PER_SECOND;
   const centre = Math.round(ms / bucket);
-  let best = centre;
+  const first = Math.max(centre - 12, Math.ceil(from / bucket));
+  const last = Math.min(peaks.length - 1, centre + 12, Math.floor(to / bucket));
+  let best: number | undefined;
   let lowest = Number.POSITIVE_INFINITY;
-  for (let i = Math.max(0, centre - 12); i <= Math.min(peaks.length - 1, centre + 12); i++) {
+  for (let i = first; i <= last; i++) {
     // Three buckets, so that one quiet sample inside a word does not count as a gap.
     const loud = Math.max(peaks[i - 1] ?? 0, peaks[i]!, peaks[i + 1] ?? 0);
     const cost = loud + Math.abs(i - centre) / 4;
     if (cost < lowest) [lowest, best] = [cost, i];
   }
-  return Math.round(best * bucket);
+  return best === undefined ? ms : Math.round(best * bucket);
 }
 
 async function loudness({ storage }: Services, asset: Asset, signal: AbortSignal) {
@@ -250,9 +278,10 @@ async function loudness({ storage }: Services, asset: Asset, signal: AbortSignal
   return Buffer.concat(chunks);
 }
 
+export const SHORTEST_CUT_MS = 1000;
 /** What a highlight needs to become a project: where it is and what to call it. */
 export const Cut = Highlight.pick({ startMs: true, endMs: true, title: true }).refine(
-  ({ startMs, endMs }) => endMs - startMs >= 1000 && endMs - startMs <= 10 * 60_000,
+  ({ startMs, endMs }) => endMs - startMs >= SHORTEST_CUT_MS && endMs - startMs <= 10 * 60_000,
   "A clip is between one second and ten minutes long.",
 );
 export type Cut = z.infer<typeof Cut>;

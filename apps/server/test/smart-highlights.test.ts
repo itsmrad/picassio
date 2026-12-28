@@ -57,6 +57,16 @@ describe("choosing highlights", () => {
     expect(clip!.startMs).toBeLessThanOrEqual(start);
   });
 
+  it("never moves a cut into the word before", () => {
+    // Quiet only in the middle of "um", which is said right before the first word.
+    const um = words[1]!;
+    const peaks = new Uint8Array(total / 10).fill(200);
+    peaks.fill(0, um.startMs / 10, um.startMs / 10 + 14);
+    const picked = [pick(0, 0, { firstWords: "Nobody tells you" })];
+    const [clip] = chooseHighlights(lines, picked, total, peaks);
+    expect(clip!.startMs).toBeGreaterThanOrEqual((um.startMs + um.endMs) / 2);
+  });
+
   it("keeps the better of two that overlap, and drops impossible ones", () => {
     const clips = chooseHighlights(
       lines,

@@ -1,8 +1,10 @@
 import { type AssetRef, findClip, isSourced, type Op, type ProjectDoc } from "@picassio/core";
+import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { Assets } from "../assets/service.ts";
+import { assets as assetTable } from "../db/schema.ts";
 import { AppError } from "../errors.ts";
-import { type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
+import { type EnqueueInput, type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
 import type { Project } from "../projects/service.ts";
 import type { Services } from "../services.ts";
 import {
@@ -12,6 +14,7 @@ import {
   highlightsEstimate,
   makeHighlightProject,
   mustBeVideo,
+  SHORTEST_CUT_MS,
 } from "./highlights.ts";
 import { lookAt } from "./look.ts";
 import { ASPECTS, type Aspect, clipsToReframe, sourceRange } from "./reframe.ts";
@@ -236,43 +239,57 @@ export const HighlightProjects = z.object({
 /** What finding highlights would cost. Nothing is started. */
 export async function estimateHighlights(services: Services, ownerId: string, assetId: string) {
   const asset = await services.assets.get(assetId, ownerId);
-  checkTalk(asset);
+  await checkTalk(services, asset);
   return highlightsEstimate(services, asset);
+}
+
+/** Starts a job, or answers with the one that is already doing the same, so a double click is free. */
+function startOnce({ database, jobs }: Services, assetId: string, input: EnqueueInput) {
+  return database.db.transaction(async (tx) => {
+    // Requests for one file wait for each other here.
+    await tx.select().from(assetTable).where(eq(assetTable.id, assetId)).for("update");
+    return (await jobs.unfinished(input, tx)) ?? jobs.enqueue(input, tx);
+  });
 }
 
 /** Finds the best short clips in a long video. The job's result is `{ highlights }`. */
 export async function startHighlights(
-  { ai, assets, jobs }: Services,
+  services: Services,
   { ownerId, assetId }: { ownerId: string; assetId: string },
 ): Promise<Job> {
+  const { ai, assets } = services;
   const asset = await assets.get(assetId, ownerId);
-  checkTalk(asset);
+  await checkTalk(services, asset);
   // Says at once that a key is missing, instead of in a failed job.
   await ai.keyFor(ownerId, "anthropic");
-  return jobs.enqueue({
+  return startOnce(services, assetId, {
     ...{ type: FIND, ownerId, projectId: asset.projectId },
     payload: { assetId },
+    // The second try is only for a server that stopped in the middle.
+    maxAttempts: 2,
   });
 }
 
-/** Makes each clip its own project, one job per clip. A job's result is `{ projectId }`. */
+/** Makes each clip its own project, one job per clip. A job's result is `{ projectId, note? }`. */
 export async function startHighlightProjects(
-  { assets, jobs }: Services,
+  services: Services,
   ownerId: string,
   { assetId, aspect, clips }: z.output<typeof HighlightProjects>,
 ): Promise<Job[]> {
-  const asset = await assets.get(assetId, ownerId);
+  const asset = await services.assets.get(assetId, ownerId);
   mustBeVideo(asset);
-  if (clips.some((clip) => clip.startMs >= asset.durationMs!)) {
-    throw new AppError(400, "invalid", "A clip starts after the end of the video.");
+  if (clips.some(({ startMs }) => asset.durationMs! - startMs < SHORTEST_CUT_MS)) {
+    throw new AppError(400, "invalid", "A clip has to start at least a second before the end.");
   }
   return Promise.all(
-    clips.map((clip) => jobs.enqueue({ type: MAKE, ownerId, payload: { assetId, aspect, clip } })),
+    clips.map((clip) =>
+      startOnce(services, assetId, { type: MAKE, ownerId, payload: { assetId, aspect, clip } }),
+    ),
   );
 }
 
 export function registerSmartJobs(services: Services) {
-  const { jobs } = services;
+  const { jobs, spending } = services;
   for (const name of Object.keys(SMART_EDITS)) {
     const { waits } = find(name);
     jobs.handle(jobType(name), (context) => runSmartEdit(services, name, context), { waits });
@@ -281,26 +298,40 @@ export function registerSmartJobs(services: Services) {
     stopped: (job) => cleanFileStopped(services, job),
   });
 
-  jobs.handle(FIND, async ({ job, signal, progress }) => {
+  const findClips = async ({ job, signal, progress }: JobContext) => {
+    // The worker that had this job before may have died in the middle of a call.
+    if (job.attempts > 1) await spending.closeJobs(job.id);
     const asset = await services.assets.get(job.payload.assetId as string, job.ownerId);
     progress(0.1, "Reading what is said");
-    return { highlights: await findHighlights(services, asset, { ownerId: job.ownerId, signal }) };
+    return { highlights: await findHighlights(services, asset, { job, signal }) };
+  };
+  jobs.handle(FIND, findClips, {
+    perPerson: 1,
+    stopped: (job) => spending.closeJobs(job.id),
   });
 
-  jobs.handle(MAKE, async ({ job, signal, progress }) => {
+  const makeProject = async ({ job, signal, progress }: JobContext) => {
     const { ownerId } = job;
-    const { assetId, aspect, clip } = job.payload as { assetId: string; aspect: Aspect; clip: Cut };
+    const { assetId, aspect, clip } = job.payload as {
+      assetId: string;
+      aspect: Aspect;
+      clip: Cut;
+    };
     const asset = await services.assets.get(assetId, ownerId);
+    let note: string | undefined;
     const project = await makeHighlightProject(services, asset, clip, {
       job,
       signal,
       reframe: async (doc) => {
         const context = { ownerId, project: { doc }, signal, progress };
-        return (await reframe.plan(services, context, reframe.input.parse({ aspect }))).ops;
+        const plan = await reframe.plan(services, context, reframe.input.parse({ aspect }));
+        note = plan.note;
+        return plan.ops;
       },
     });
-    return { projectId: project.id };
-  });
+    return { projectId: project.id, note };
+  };
+  jobs.handle(MAKE, makeProject, { perPerson: 1 });
 }
 
 const TRIES = 5;

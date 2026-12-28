@@ -546,7 +546,7 @@ export const NOTES: Record<string, Note> = {
   "POST /smart/highlights/projects": {
     title: "Make projects from short clips",
     about:
-      "One job for each clip. Each makes a project in the new shape, with captions, and has its projectId in the result.",
+      "One job for each clip. Each makes a project in the new shape, with captions, and has its projectId in the result, and a note when nobody was found to keep in view.",
     answer: z.array(Job),
   },
   "POST /smart/:name": {
