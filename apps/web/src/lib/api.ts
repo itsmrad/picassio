@@ -25,9 +25,12 @@ interface JsonResponse<T> {
   json(): Promise<T>;
 }
 
-/** The server said no, so nothing was started. After any other error it may have been. */
-export const wasRefused = (error: unknown) =>
-  error instanceof ApiError && error.status >= 400 && error.status < 500;
+/**
+ * The key of a paid request cannot be used again. After any other error it must be: an earlier
+ * attempt may have started, and a refusal speaks only for the last one.
+ */
+export const needsNewKey = (error: unknown) =>
+  error instanceof ApiError && error.code === "key_used";
 
 export const unreachable = () =>
   new ApiError(0, "offline", "Can't reach the server. Check your connection.");

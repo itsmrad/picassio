@@ -85,6 +85,15 @@ test("pressing again after a lost answer pays once", async ({ page, project }) =
   await generate.click();
   await expect(page.getByRole("alert").getByText("Can't reach the server")).toBeVisible();
   expect(await count()).toBe(2);
+  // A refusal of the next press says nothing about the first.
+  await page.route(
+    "**/api/generate",
+    (route) =>
+      route.fulfill({ status: 429, json: { error: { code: "too_many", message: "Slow down." } } }),
+    { times: 1 },
+  );
+  await generate.click();
+  await expect(page.getByRole("alert").getByText("Slow down.")).toBeVisible();
   await generate.click();
   await expect.poll(count).toBe(3);
   await expect(generate).toBeEnabled();

@@ -47,8 +47,9 @@ The edit is saved once, and both answers give the same revision.
 `POST /generate`, its `/vary` and `/retry`, and `POST /runs` cost money. Send them with an
 `Idempotency-Key` header: any text of 1 to 200 characters, a new one for each thing you want. All your
 API keys share them. Sent again with the same key, a request answers with the asset or run that was
-started first, and you pay once. This is so even when that one failed: to try again, use a new key. A
-key used before for another request, or for media you removed since, gets `409` and `key_used`.
+started first, and you pay once. This is so even when that one failed: to try again, use a new key.
+`/retry` knows only the key of the last try. A key used before for another request, or for media you
+removed since, gets `409` and `key_used`.
 
 ```sh
 curl -s $API/generate -H "$AUTH" -H 'Content-Type: application/json' \

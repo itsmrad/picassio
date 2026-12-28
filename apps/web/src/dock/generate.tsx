@@ -2,7 +2,7 @@ import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-quer
 import { useEffect, useState } from "react";
 import { playback } from "../editor/playback.ts";
 import { useEditor } from "../editor/store.ts";
-import { api, read, wasRefused } from "../lib/api.ts";
+import { api, needsNewKey, read } from "../lib/api.ts";
 import { KeyMessage, providerName } from "../settings/key-link.tsx";
 import { Button } from "../ui/button.tsx";
 import { Checkbox } from "../ui/checkbox.tsx";
@@ -375,7 +375,7 @@ function Start({
       }
       if (order === mine) order = { of: "", key: "", done: 0 };
     } catch (error) {
-      if (wasRefused(error)) mine.key = crypto.randomUUID();
+      if (needsNewKey(error)) mine.key = crypto.randomUUID();
       setProblem((error as Error).message);
     }
     setBusy(false);

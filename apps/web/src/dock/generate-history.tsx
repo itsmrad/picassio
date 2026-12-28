@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Ellipsis, Plus } from "lucide-react";
 import { useEditorStore } from "../editor/store.ts";
-import { api, read, wasRefused } from "../lib/api.ts";
+import { api, needsNewKey, read } from "../lib/api.ts";
 import { KeyMessage } from "../settings/key-link.tsx";
 import { Button } from "../ui/button.tsx";
 import { Menu } from "../ui/menu.tsx";
@@ -34,7 +34,7 @@ async function payOnce<T>(
     unanswered.delete(press);
     return answer;
   } catch (error) {
-    if (wasRefused(error)) unanswered.delete(press);
+    if (needsNewKey(error)) unanswered.delete(press);
     throw error;
   }
 }
