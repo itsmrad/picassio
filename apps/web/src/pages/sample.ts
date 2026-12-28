@@ -1,4 +1,6 @@
-import { type ClipInput, newId, type OpInput, type ProjectDoc } from "@picassio/core";
+import type { ClipInput, OpInput, ProjectDoc } from "@picassio/core";
+// All of core would come along to the start page.
+import { newId } from "@picassio/core/ids";
 
 const LINES: [text: string, seconds: number, animateIn: "pop" | "rise" | "words"][] = [
   ["This is a video.\nPress Space to play it.", 3, "pop"],

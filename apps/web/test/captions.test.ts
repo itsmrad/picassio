@@ -93,6 +93,15 @@ test("cleaning up leaves nothing of a filler word, also right before the next wo
   expect(cut.endMs).toBeLessThanOrEqual(words[2]!.startMs);
 });
 
+test("a shortened pause knows how long it was", () => {
+  const { doc } = talk();
+  const words = spokenWords(doc, transcripts);
+  const cuts = findCleanUp(doc, words, { pausesOverMs: 600, leaveMs: 300 });
+  const pauses = cuts.filter((c) => c.reason === "pause");
+  expect(pauses.length).toBeGreaterThan(0);
+  for (const { startMs, endMs, pauseMs } of pauses) expect(pauseMs).toBe(endMs - startMs + 300);
+});
+
 test("a corrected word keeps its time, and an emptied one leaves only the caption", () => {
   const { doc, trackId } = talk();
   const [, um] = shown(doc, trackId);

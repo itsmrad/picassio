@@ -40,6 +40,8 @@ function countUp(s: Stage, c: Content, room: Box, align: "left" | "center", land
   const longest = [show(c.value), show(start)].sort((a, b) => b.length - a.length)[0]!;
   const options = { role: "hero", align, valign: "middle", max: 420, maxLines: 1 } as const;
   const final = text(s, longest, room, options, { at: Number.POSITIVE_INFINITY });
+  // Until the count begins there is nothing true to show, unless an old value is known.
+  if (p <= 0 && c.from === undefined) return final.box;
   const punch = 1 + 0.07 * Math.sin(Math.PI * clamp01((s.realMs - landsAt) / 260));
   const { ctx } = s;
   const cx = final.box.x + final.box.w / 2;
@@ -156,17 +158,14 @@ export const number = template({
       );
     }
     const box = countUp(s, c, big!, align, landsAt);
-    const underline = s.grow(landsAt - 40, 520);
-    fillBox(
-      ctx,
-      {
-        x: box.x + (align === "center" ? (box.w * (1 - underline)) / 2 : 0),
-        y: label!.y - 4 * u,
-        w: box.w * underline,
-        h: 9 * u,
-      },
-      colors.ink,
-    );
+    // A pale rule holds the place of the figure, and turns dark as it lands.
+    for (const [p, color] of [
+      [s.grow(120, 520), mix(colors.bg, colors.ink, 0.2)],
+      [s.grow(landsAt - 40, 520), colors.ink],
+    ] as const) {
+      const x = box.x + (align === "center" ? (box.w * (1 - p)) / 2 : 0);
+      fillBox(ctx, { x, y: label!.y - 4 * u, w: box.w * p, h: 9 * u }, color);
+    }
     text(
       s,
       c.label,

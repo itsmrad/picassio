@@ -186,7 +186,8 @@ export function Timeline() {
                 if (e.key === "Tab" && e.shiftKey && !e.defaultPrevented) skipOnce(e.currentTarget);
               }}
               onBlur={(e) => {
-                view.setState({ focused: clipAt(e.relatedTarget) });
+                // When the whole window loses focus, the clip is still the active element.
+                view.setState({ focused: clipAt(e.relatedTarget ?? document.activeElement) });
                 endKeyMode();
               }}
             >
