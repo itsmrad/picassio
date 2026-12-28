@@ -15,6 +15,7 @@ import {
 import { z } from "zod";
 import { ExportSettings } from "../media/export-settings.ts";
 import { FIELD_KEYS, FIELDS } from "../style/fields.ts";
+import { PARTS as STYLE_PARTS } from "../style/parts.ts";
 
 /** What the API answers. Tests hold real answers against these. */
 const date = z.iso.datetime();
@@ -309,9 +310,22 @@ const Measures = z.record(
 const Style = z.strictObject({
   id: z.string(),
   name: z.string(),
-  values: StyleValues.describe("What counts: your values, and the measured ones for the rest."),
+  preset: nullableText.describe("The built-in style it started from."),
+  values: StyleValues.describe(
+    "What counts: your values, then the measured ones, then those of the preset.",
+  ),
   measured: Measures.describe("What the videos show, and where."),
   chosen: StyleValues.describe("Values you set. New videos do not change them."),
+  parts: z
+    .array(
+      z.strictObject({
+        part: z.enum(STYLE_PARTS),
+        name: z.string(),
+        ready: z.boolean().describe("Whether the style says clearly enough what to do."),
+        why: nullableText.describe("Why it is not ready."),
+      }),
+    )
+    .describe("What this style can change in a project."),
   createdAt: date,
   updatedAt: date,
 });
@@ -428,6 +442,7 @@ export const ANSWERS = {
   RunSummary,
   Run,
   Share,
+  StyleValues,
   Style,
   StyleExample,
   Chat,
@@ -718,7 +733,7 @@ export const NOTES: Record<string, Note> = {
   "GET /styles": {
     title: "List styles",
     answer: z.array(
-      Style.pick({ id: true, name: true, createdAt: true, updatedAt: true }).extend({
+      Style.pick({ id: true, name: true, preset: true, createdAt: true, updatedAt: true }).extend({
         examples: z.int().describe("How many videos it learned from."),
       }),
     ),
@@ -728,9 +743,15 @@ export const NOTES: Record<string, Note> = {
     about: "accepts is the JSON Schema of the value.",
     answer: z.array(z.strictObject({ key: z.string(), label: z.string(), accepts: data })),
   },
+  "GET /styles/presets": {
+    title: "List built-in styles",
+    answer: z.array(
+      z.strictObject({ id: z.string(), name: z.string(), about: z.string(), values: StyleValues }),
+    ),
+  },
   "POST /styles": {
     title: "Create a style",
-    about: "It is empty until you add a video or set values.",
+    about: "Start from a preset, or from nothing and add videos or set values.",
     answer: Style,
   },
   "GET /styles/:id": {
@@ -743,6 +764,23 @@ export const NOTES: Record<string, Note> = {
     answer: Style,
   },
   "DELETE /styles/:id": { title: "Remove a style and its videos", answer: Ok },
+  "POST /styles/:id/apply": {
+    title: "Edit a project in a style",
+    about:
+      "One edit that can be undone. The job's result has the new revision, and for each part what happened: closer to the style by the project's settings, changed (what was done, without a claim that it is closer), the same, or left alone and why. Without parts, all parts that are ready are changed. A part you name is changed even when the style is unsure of it.",
+    answer: Job,
+  },
+  "GET /styles/:id/corrections": {
+    title: "Learn from what a person changed",
+    about:
+      "Values that fit the project better after edits by hand. Send the ones to keep as chosen.",
+    answer: StyleValues,
+  },
+  "POST /styles/:id/compare": {
+    title: "See how close a video comes to a style",
+    about: "The job's result has the distance, from 0 for the same to 1, and the fields behind it.",
+    answer: Job,
+  },
   "POST /styles/:id/examples": {
     title: "Learn from a video",
     about:

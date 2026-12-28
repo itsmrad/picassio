@@ -58,6 +58,8 @@ export interface CommitInput {
   baseRevision?: number;
   /** Commit only while the project is still at this revision, for work planned from all of it. */
   onlyAtRevision?: number;
+  /** Something else to save: either both are saved or neither. Skipped for a repeated attempt. */
+  together?: (tx: Tx) => Promise<unknown>;
 }
 
 export interface CommitResult {
@@ -303,11 +305,13 @@ export class Projects {
       if (effects.length === 0) {
         // What it was about is not there any more.
         if (isStale) throw changedMeanwhile();
+        await input.together?.(tx);
         return unchanged(project);
       }
       if (isStale) {
         await this.refuseClash(tx, project.id, input, effects);
       }
+      await input.together?.(tx);
       return this.write(tx, project, doc, {
         kind: "edit",
         author: input.author,

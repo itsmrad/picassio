@@ -14,7 +14,33 @@ Show Picassio videos you like. It measures how they are edited and keeps that as
 Each value says how sure Picassio is, and often shows the pictures it was read from. You can change a
 value, or lock it so that new videos do not change it.
 
-**A style cannot be applied to a project yet.** For now you can look at it and change it.
+## Edit a project in a style
+
+There is no button for this in the app yet. Use the [API](api.md) with a key that may read and edit.
+`$API`, `$AUTH`, and `$PROJECT` are as on that page. Take the style's id from the list:
+
+```sh
+curl -s $API/styles -H "$AUTH" | jq -r '.[] | "\(.id)  \(.name)"'
+STYLE=the-id
+JOB=$(curl -s $API/styles/$STYLE/apply -H "$AUTH" -H 'Content-Type: application/json' \
+  -d "{\"projectId\":\"$PROJECT\"}" | jq -r .id)
+while curl -s $API/jobs/$JOB -H "$AUTH" > job.json; jq -e '.status == "queued" or .status == "running"' job.json >/dev/null; do sleep 1; done
+jq '.result | {parts: [.parts[] | {name, result, done, why}], notes}' job.json
+```
+
+It can change pauses, shots and zooms, transitions, colours, captions, titles, and the music's level. To
+change only some, add for example `"parts":["color","captions"]`. For pauses and captions, make a transcript
+first. All of it is one edit, so one undo takes it back.
+
+**What to expect.** Most videos come a little closer to the style, and some do not. In
+[our tests](benchmarks/style.md) with nine videos, five came clearly closer and four hardly changed.
+Colours, transitions, and the music's level follow a style best. Its rhythm needs enough different shots:
+Picassio does not invent footage, and says when there is too little.
+
+For each part you read what happened. **closer** goes by the project's settings. **changed** says what was
+done, such as "12 cuts added", without a promise that it is closer. **left** was not touched, and says why.
+Colours, zooms, and transitions that you set by hand stay. The look of captions, the lettering of titles,
+and the music's level are replaced.
 
 ## What it learns
 
