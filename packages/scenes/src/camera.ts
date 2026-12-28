@@ -133,9 +133,16 @@ function subjects(acting: Acting, on: Camera["on"], t: number): Subject[] {
 }
 
 const WITHIN_REACH = 3.4;
+const JUMPS = 1;
 /** Where the hands of those in the picture meet a thing, with a little room around it. */
 function touched(acting: Acting, who: string[]): Way[] {
   return acting.shot.does.flatMap((deed) => {
+    if (who.includes(deed.who) && deed.do === "jump") {
+      // A head that jumps stays in the picture.
+      const { x, z, up } = acting.stand(deed.who, deed.at, false);
+      const figure = acting.shot.cast[deed.who]!;
+      return [[x, up + faceOf(figure).high * figure.size + JUMPS, z]];
+    }
     if (!who.includes(deed.who) || deed.to === undefined || FAR_DEEDS.includes(deed.do)) return [];
     const at = contactOf(deed);
     const spot = acting.spot(deed.to, at);
@@ -230,7 +237,7 @@ function clearView(acting: Acting, shape: Film["shape"], camera: Camera): Clear 
           // Whoever speaks or does something shows us their face.
           const { x, z, yaw } = acting.stand(id, t);
           const turned = Math.acos(Math.cos(Math.atan2(eye[0] - x, eye[2] - z) - yaw));
-          cost += clamp((turned - 1.25) / 0.9) * 0.8;
+          cost += clamp((turned - 1) / 0.7) * 0.8;
         }
       }
       if (cost < best.cost - 0.001) best = { turn, rise, gone: [...gone], others, cost };
