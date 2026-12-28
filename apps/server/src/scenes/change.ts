@@ -121,20 +121,24 @@ export interface Checked {
   plan?: FilmPlan;
   /** It cannot be filmed until these are gone. */
   problems: string[];
-  /** It can be filmed, but a viewer would notice. */
+  /** Mistakes that nobody makes on purpose. It is not filmed while there are any. */
+  faults: string[];
+  /** A viewer would notice, but it may be meant. */
   flaws: string[];
 }
 
+const NONE = { faults: [], flaws: [] };
+
 /** Everything that is wrong with a film, at once. */
 export function check(input: FilmInput, voices: Voices = {}): Checked {
-  if (!input.shots.length) return { problems: ["There are no shots yet."], flaws: [] };
+  if (!input.shots.length) return { ...NONE, problems: ["There are no shots yet."] };
   const { data: film, error } = FilmSchema.safeParse(input);
   if (error)
-    return { problems: error.issues.map((i) => `${i.path.join(".")}: ${plain(i)}`), flaws: [] };
+    return { ...NONE, problems: error.issues.map((i) => `${i.path.join(".")}: ${plain(i)}`) };
   const { plan, problems } = planFilm(film, voices);
   return problems.length
-    ? { film, problems, flaws: [] }
-    : { film, plan, problems, flaws: checkFilm(plan) };
+    ? { ...NONE, film, problems }
+    : { film, plan, problems, ...checkFilm(plan) };
 }
 
 function plain(issue: z.core.$ZodIssue): string {

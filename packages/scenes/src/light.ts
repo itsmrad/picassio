@@ -6,6 +6,9 @@ export interface FaceBox {
   half: number;
 }
 
+/** Below this, a phone in daylight shows black. */
+const SEEN = 60;
+
 /** Finds faces that are too dark or burnt out, and pictures with nothing to see, in a small copy. */
 export function judgeLight(
   pixels: Uint8ClampedArray,
@@ -13,30 +16,32 @@ export function judgeLight(
   height: number,
   faces: FaceBox[],
   isDarkOnPurpose: boolean,
-): string[] {
+): { notes: string[]; dark: string[] } {
   const bright = (x: number, y: number) => {
     const at = (y * width + x) * 4;
     return pixels[at]! * 0.299 + pixels[at + 1]! * 0.587 + pixels[at + 2]! * 0.114;
   };
   const area = (x0: number, y0: number, x1: number, y1: number) => {
-    let [sum, burnt, count] = [0, 0, 0];
+    let [sum, burnt, seen, count] = [0, 0, 0, 0];
     for (let y = Math.max(0, Math.floor(y0)); y < Math.min(height, y1); y++) {
       for (let x = Math.max(0, Math.floor(x0)); x < Math.min(width, x1); x++) {
         const v = bright(x, y);
         sum += v;
         if (v > 246) burnt++;
+        if (v > SEEN) seen++;
         count++;
       }
     }
-    return { mean: sum / Math.max(1, count), burnt: burnt / Math.max(1, count) };
+    const of = (what: number) => what / Math.max(1, count);
+    return { mean: of(sum), burnt: of(burnt), seen: of(seen) };
   };
-  const found: string[] = [];
+  const [found, dark]: string[][] = [[], []];
   const all = area(0, 0, width, height);
-  if (all.mean < (isDarkOnPurpose ? 14 : 24))
-    found.push(
-      'the picture is very dark. Give the shot "brightness" 1.4 or a lamp near the people.',
+  if (all.seen < (isDarkOnPurpose ? 0.1 : 0.2))
+    dark!.push(
+      'the picture is nearly black. Show it closer, with a lamp in it, or give the shot "brightness" 1.8.',
     );
-  if (all.burnt > 0.2) found.push('large parts are burnt out. Give the shot "brightness" 0.8.');
+  if (all.burnt > 0.2) found!.push('large parts are burnt out. Give the shot "brightness" 0.8.');
   for (const { who, x, y, half } of faces) {
     const face = area(
       (x - half) * width,
@@ -45,14 +50,14 @@ export function judgeLight(
       y * height + half * width,
     );
     if (face.mean < 38)
-      found.push(
+      dark!.push(
         `the face of ${who} is too dark. Move them nearer to a lamp, or give the shot "brightness" 1.4.`,
       );
     // Eyes and teeth are white, but not half of a face.
     if (face.burnt > 0.3)
-      found.push(
+      found!.push(
         `the face of ${who} is burnt out. Move them away from the lamp, or give the shot "brightness" 0.8.`,
       );
   }
-  return found;
+  return { notes: found!, dark: dark! };
 }

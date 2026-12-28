@@ -168,7 +168,14 @@ function isBehindWall({ inside, room = [8.4, 5, 10] }: PlannedShot["place"], [x,
 }
 
 /** `wide` is half of the face, which has to be free on both sides. */
-function personBetween(acting: Acting, id: string, t: number, eye: Way, face: Way, wide: number) {
+export function personBetween(
+  acting: Acting,
+  id: string,
+  t: number,
+  eye: Way,
+  face: Way,
+  wide: number,
+) {
   const figure = acting.shot.cast[id]!;
   const { x, z, up } = acting.stand(id, t, false);
   if (acting.isLying(id, t)) return false;
@@ -184,7 +191,7 @@ function personBetween(acting: Acting, id: string, t: number, eye: Way, face: Wa
 }
 
 /** Whether a tall thing stands in the way, seen from its own side. */
-function propBetween(prop: Prop, eye: Way, face: Way) {
+export function propBetween(prop: Prop, eye: Way, face: Way) {
   if (prop.prop === "built" ? false : PROPS[prop.prop]?.soft) return false;
   const { size, middle } = propBounds(prop);
   if (size[1] * prop.size < 1) return false;

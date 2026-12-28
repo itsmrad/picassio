@@ -192,7 +192,8 @@ export function captionWordsOf(
 
 function addCaptions(draft: Draft, words: SpokenWord[], end: number, own: (id: string) => string) {
   if (!words.length) return;
-  const style = { ...captionLook(draft.doc, "bold"), highlight: "reveal" as const };
+  // All words of a group stand still, and the one that is spoken lights up.
+  const style = { ...captionLook(draft.doc, "bold"), highlight: "color" as const };
   const clips = captionCues(words, style.wordsPerCue).filter((clip) => clip.startMs < end);
   const from = clips[0]!.startMs;
   const track = draft.trackFor("captions", from, end - from);

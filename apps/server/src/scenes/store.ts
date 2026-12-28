@@ -14,8 +14,11 @@ const MOST_KEPT = 40;
 /** The scenes of projects, and the people and places in them. */
 export class Scenes {
   private readonly database: Database;
-  /** What the assistant last looked at, by project and scene. After a restart it looks again. */
-  readonly seen = new Map<string, string>();
+  /**
+   * What each shot looked like when the assistant last saw it, by project and scene, and what was
+   * wrong with its light. After a restart it looks again.
+   */
+  readonly seen = new Map<string, Map<string, { look: string; dark?: string }>>();
   constructor(database: Database) {
     this.database = database;
   }

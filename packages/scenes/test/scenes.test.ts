@@ -4,6 +4,7 @@ import { viewAt } from "../src/camera.ts";
 import { checkFilm } from "../src/check.ts";
 import { Figure, Film, type FilmInput, Place, planFilm, Score, Shot } from "../src/index.ts";
 import { kitText } from "../src/kit.ts";
+import { judgeLight } from "../src/light.ts";
 import { chordOf, noteOf, playScore, RATE, type Sound } from "../src/score.ts";
 
 const SHOP: FilmInput = {
@@ -68,7 +69,8 @@ test("a mouth goes on moving after a cut, for as long as the voice speaks", () =
 test("finds a cut that jumps, somebody in a wall, and a film where nothing sounds", () => {
   const same = shot({ id: "again" });
   const far = shot({ id: "wall", people: { ivy: { at: [9, 0] } } });
-  const found = checkFilm(plan({ shots: [SHOP.shots[0]!, same, far] }).plan).join("\n");
+  const all = checkFilm(plan({ shots: [SHOP.shots[0]!, same, far] }).plan);
+  const found = [...all.faults, ...all.flaws].join("\n");
   expect(found).toContain("shot again: it looks almost like shot one");
   expect(found).toContain("shot wall: ivy stands in a wall");
   expect(found).toContain("There is no music");
@@ -90,9 +92,48 @@ test("whoever lies is in the bed, and the camera looks down at the face", () => 
   const [x, y, z] = acting.face("ivy", 1);
   expect(Math.hypot(x - bed.at[0], z - (bed.at[2] - 1.3))).toBeLessThan(0.1);
   expect(viewAt(acting, 1, "9:16").eye[1]).toBeGreaterThan(y + 0.8);
-  const found = checkFilm(film).join("\n");
+  const found = checkFilm(film).faults.join("\n");
   expect(found).not.toContain("shot one: ivy lies");
-  expect(found).toContain("shot low: ivy lies and looks up");
+  expect(found).toContain("cannot be seen: ivy lies and looks up");
+});
+
+test("refuses what nobody does on purpose, and says what to do", () => {
+  const faults = (...shots: object[]) =>
+    checkFilm(plan({ shots: shots as FilmInput["shots"] }).plan).faults.join("\n");
+  const people = (ivy: object, tom = {}) => ({ people: { ivy, tom } });
+  const on = (camera: object) => ({ camera: { on: "ivy", size: "close", ...camera } });
+  expect(faults(...SHOP.shots)).toBe("");
+  expect(faults(shot({ ...people({ at: [0, 4], up: 1.5 }), only: ["ivy"] }))).toContain(
+    "ivy hangs in the air at 1.5",
+  );
+  expect(faults(shot(people({ at: [0, 1] }, { at: [0.2, 1] })))).toContain("stand in each other");
+  // The camera looks at one who hears it, or at nobody who has to do with it.
+  const tells = { says: [{ who: "tom", text: "Not the cake." }] };
+  expect(faults(shot({ ...tells, ...on({}) }))).toBe("");
+  expect(faults(shot({ ...tells, only: ["tom"], camera: { on: [0, 9, 0] } }))).toContain(
+    "tom speaks and cannot be seen: tom is outside the picture",
+  );
+  expect(faults(shot(on({ from: [0, 2, 60], look: [0, 2, 0] })))).toContain("too small to see");
+  const wall = {
+    prop: "built",
+    id: "box",
+    at: [1.4, 0, 3],
+    parts: [{ shape: "box", size: [3, 4, 0.3], at: [0, 2, 0], colour: "#888888" }],
+  };
+  const { film } = {
+    film: plan({
+      places: { bakery: { ...SHOP.places!.bakery, props: [wall] } } as never,
+      shots: [shot(on({ from: [1.4, 2, 6], look: [1.4, 2, 0] }))] as never,
+    }),
+  };
+  expect(checkFilm(film.plan).faults.join("\n")).toContain("the box hides the face of ivy");
+});
+
+test("knows a picture that is nearly black from a dark one with somebody in it", () => {
+  const drawn = (lit: number) =>
+    Uint8ClampedArray.from({ length: 400 * 4 }, (_, i) => (i / 4 < lit * 400 ? 120 : 12));
+  expect(judgeLight(drawn(0.05), 20, 20, [], true).dark).toHaveLength(1);
+  expect(judgeLight(drawn(0.3), 20, 20, [], true).dark).toHaveLength(0);
 });
 
 const played = (music: ReturnType<typeof playScore>) => {

@@ -130,6 +130,7 @@ export const scene = defineTool({
         planText(checked),
         !problems.length &&
           !checked.problems.length &&
+          !checked.faults.length &&
           `Next: ${next(saved, await canSpeak(session))}`,
       ]
         .filter(Boolean)
@@ -254,8 +255,14 @@ export const sceneLook = defineTool({
       } finally {
         await camera.close();
       }
-      scenes.seen.set(`${projectId}/${name}`, lookOf(film));
       const notes = sheets.flatMap((sheet) => sheet.notes);
+      const key = `${projectId}/${name}`;
+      const seen = scenes.seen.get(key) ?? new Map();
+      for (const { id } of chosen.map((i) => plan.shots[i]!)) {
+        const dark = sheets.flatMap((sheet) => sheet.dark).find((one) => one.shot === id)?.why;
+        seen.set(id, { look: lookOf(film, id), dark });
+      }
+      scenes.seen.set(key, seen);
       return {
         text: [
           "Here are the frames, each with its shot and time. Captions come later.",
@@ -294,9 +301,6 @@ export const filmScene = defineTool({
     const { ownerId, projectId } = session.options;
     const found = await sceneCalled(session, input.scene);
     const { film, name } = found;
-    if (scenes.seen.get(`${projectId}/${name}`) !== lookOf(film)) {
-      throw new AppError(409, "look_first", "Look at it with scene_look first, and repair it.");
-    }
     const mute = silentLines(film).length;
     if (mute && !input.captions_only && (await canSpeak(session))) {
       const text = `${mute} lines have no voice yet, and a voice service is connected. Make them with scene_voices.`;
@@ -308,7 +312,19 @@ export const filmScene = defineTool({
     const heard = await voicesOf(session, film);
     const checked = check(film, heard.voices);
     const { plan } = checked;
-    if (!plan) throw new AppError(422, "bad_scene", report(checked));
+    if (!plan || checked.faults.length) throw new AppError(422, "bad_scene", report(checked));
+    const seen = scenes.seen.get(`${projectId}/${name}`);
+    const ids = plan.shots.map((shot) => shot.id);
+    const unseen = ids.filter((id) => seen?.get(id)?.look !== lookOf(film, id));
+    if (unseen.length) {
+      const text = `You have not seen these shots since they last changed: ${unseen.join(", ")}. Look at them with scene_look, and repair what is wrong.`;
+      throw new AppError(409, "look_first", text);
+    }
+    const dark = ids.flatMap((id) => seen?.get(id)?.dark ?? []);
+    if (dark.length) {
+      const text = `It cannot be filmed until this is right:\n${lines(dark)}`;
+      throw new AppError(422, "too_dark", text);
+    }
     const [before] = found.assetId ? await services.assets.getMany([found.assetId], ownerId) : [];
     const place = { ownerId, projectId, library: session.library };
     const sounds = await soundsOf(session, film, signal);
@@ -456,18 +472,24 @@ function forget(film: FilmInput, ids: string[]) {
     for (const line of shot.says ?? []) if (ids.includes(line.voice ?? "")) delete line.voice;
 }
 
-/** What the pictures depend on, to know whether somebody looked at them since the last change. */
-const lookOf = ({ cast, places, shots }: FilmInput) =>
-  createHash("sha256")
-    .update(JSON.stringify([cast, places, shots.map(({ sounds: _, says: __, ...shot }) => shot)]))
+/** What the pictures of a shot depend on, to know whether somebody saw them since the last change. */
+const lookOf = ({ cast, places, shots }: FilmInput, id: string) => {
+  const { sounds: _, says, ...shot } = shots.find((one) => one.id === id)!;
+  const said = says?.map(({ who, text, at, unseen }) => [who, text, at, unseen]);
+  return createHash("sha256")
+    .update(JSON.stringify([cast, places[shot.place], shot, said]))
     .digest("hex");
+};
 
 const lines = (all: string[]) => all.map((one) => `- ${one}`).join("\n");
 
-function report({ problems, flaws }: Checked) {
-  if (problems.length) return `It cannot be filmed until this is right:\n${lines(problems)}`;
-  if (flaws.length) return `A viewer would notice this. Repair what is not meant:\n${lines(flaws)}`;
-  return "The checks found nothing wrong.";
+function report({ problems, faults, flaws }: Checked) {
+  const stops = [...problems, ...faults];
+  const told = [
+    stops.length && `It cannot be filmed until this is right:\n${lines(stops)}`,
+    flaws.length && `A viewer would notice this. Repair what is not meant:\n${lines(flaws)}`,
+  ].filter(Boolean);
+  return told.join("\n\n") || "The checks found nothing wrong.";
 }
 
 function planText({ plan }: Checked) {
