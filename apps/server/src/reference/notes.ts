@@ -315,6 +315,11 @@ const Share = z.strictObject({
   assetId: z.string(),
   title: z.string(),
   url: z.url(),
+  hidden: z
+    .boolean()
+    .describe(
+      "Somebody reported the video, so nobody can watch it unless the server's owner allows it.",
+    ),
 });
 const StyleValues = z.strictObject(
   Object.fromEntries(

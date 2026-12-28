@@ -8,13 +8,15 @@ import { requireScope } from "../access/scope.ts";
 import { shares } from "../db/schema.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { Services } from "../services.ts";
+import { isHidden } from "../share/reports.ts";
 import type { AppEnv } from "./context.ts";
 import { valid } from "./valid.ts";
 
 export const shareRoutes = ({ assets, config, database: { db } }: Services) => {
-  const link = ({ id, assetId, title }: typeof shares.$inferSelect) => ({
+  const link = async ({ id, assetId, title }: typeof shares.$inferSelect) => ({
     ...{ id, assetId, title },
     url: `${config.SHARE_URL ?? `${config.APP_URL}/s`}/${id}`,
+    hidden: await isHidden(db, assetId),
   });
   const find = async (assetId: string, ownerId: string) => {
     const [share] = await db
@@ -30,7 +32,7 @@ export const shareRoutes = ({ assets, config, database: { db } }: Services) => {
       valid("query", z.object({ assetId: z.string() })),
       async (c) => {
         const share = await find(c.req.valid("query").assetId, c.get("userId"));
-        return c.json(share ? link(share) : null);
+        return c.json(share ? await link(share) : null);
       },
     )
     .post(
@@ -56,7 +58,7 @@ export const shareRoutes = ({ assets, config, database: { db } }: Services) => {
             .onConflictDoUpdate({ target: shares.assetId, set: { title } })
             .returning();
         });
-        return c.json(link(share!), 201);
+        return c.json(await link(share!), 201);
       },
     )
     .delete("/:id", requireScope("export"), async (c) => {

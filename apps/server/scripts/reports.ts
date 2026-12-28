@@ -8,7 +8,7 @@
 import { join } from "node:path";
 import { openDatabase } from "../src/db/client.ts";
 import { loadConfig } from "../src/env.ts";
-import { decide, waitingReports } from "../src/share/reports.ts";
+import { decide, oneLine, waitingReports } from "../src/share/reports.ts";
 import { openStorage } from "../src/storage.ts";
 
 const [what, link] = process.argv.slice(2);
@@ -37,11 +37,11 @@ try {
       const video = key && ((await storage.signedUrl(key)) ?? `${key} in the folder of files`);
       console.log(`
 link    ${report.shareId}
-title   ${report.title}
+title   ${oneLine(report.title)}
 since   ${report.createdAt.toISOString()}
 person  ${report.ownerId}
 video   ${video ?? "deleted"}
-reason  ${report.reason}`);
+reason  ${oneLine(report.reason)}`);
     }
     console.log(waiting.length ? "" : "No report is waiting.");
   }

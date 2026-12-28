@@ -111,10 +111,10 @@ function Share({ assetId, which }: { assetId: string; which: string }) {
     queryKey,
     queryFn: () => read(api.shares.$get({ query: { assetId } })),
   });
-  const copy = async (url: string) => {
+  const copy = async ({ url, hidden }: { url: string; hidden: boolean }) => {
     try {
       await navigator.clipboard.writeText(url);
-      toast("Link copied. Anyone who has it can watch.");
+      toast(hidden ? "Link copied." : "Link copied. Anyone who has it can watch.");
     } catch {
       toast("The link could not be copied. Select it and copy it yourself.", { kind: "error" });
     }
@@ -138,7 +138,7 @@ function Share({ assetId, which }: { assetId: string; which: string }) {
               const made = await read(api.shares.$post({ json: { assetId, title } }));
               queries.setQueryData(queryKey, made);
               setStopped(false);
-              await copy(made.url);
+              await copy(made);
             })
           }
         >
@@ -157,7 +157,7 @@ function Share({ assetId, which }: { assetId: string; which: string }) {
           value={share.url}
           onFocus={(event) => event.target.select()}
         />
-        <Button aria-label={`Copy the link to ${which}`} onClick={() => copy(share.url)}>
+        <Button aria-label={`Copy the link to ${which}`} onClick={() => copy(share)}>
           Copy
         </Button>
         <Button
@@ -174,6 +174,12 @@ function Share({ assetId, which }: { assetId: string; which: string }) {
           Stop sharing
         </Button>
       </div>
+      {share.hidden && (
+        <p className="text-danger text-sm">
+          Somebody reported this video. Nobody can watch it unless the owner of this server allows
+          it.
+        </p>
+      )}
       {told}
     </>
   );

@@ -74,7 +74,15 @@ test("a video is exported, survives a reload, and can be downloaded and shared",
   const played = stranger.waitForResponse((response) => response.url().endsWith("/video"));
   await stranger.goto(url);
   expect((await played).ok()).toBe(true);
+  // A stranger who reports it hides it, and the person who shared it can see that.
+  await stranger.getByRole("link", { name: "Report this video" }).click();
+  await stranger.getByLabel("What is wrong with it?").fill("This is my voice");
+  await stranger.getByRole("button", { name: "Report" }).click();
+  await expect(stranger.getByRole("heading", { name: "Thank you" })).toBeVisible();
   await stranger.close();
+  await page.reload();
+  await open();
+  await expect(item.getByText("Somebody reported this video.")).toBeVisible();
   await item.getByRole("button", { name: "Stop sharing" }).click();
   await expect(item.getByRole("button", { name: "Create a public link" })).toBeVisible();
   await expect(item.getByRole("status")).toContainText("Sharing stopped.");
