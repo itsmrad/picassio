@@ -19,8 +19,9 @@ video.addEventListener("timeupdate", () => {
 text.addEventListener("focus", () => video.pause());
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
-  if (send.disabled) return;
-  send.disabled = true;
+  // Not disabled, which would take the focus away.
+  if (send.hasAttribute("aria-disabled")) return;
+  send.setAttribute("aria-disabled", "true");
   const body = { name: name.value, text: text.value, atMs: Math.round(video.currentTime * 1000) };
   try {
     const answer = await fetch(location.pathname.replace(/\\/$/, "") + "/comments", {
@@ -35,7 +36,7 @@ form.addEventListener("submit", async (event) => {
   } catch {
     said.textContent = "Your comment was not sent. Check your connection and try again.";
   }
-  send.disabled = false;
+  send.removeAttribute("aria-disabled");
 });
 `;
 

@@ -99,6 +99,7 @@ test("a video is exported, survives a reload, and can be downloaded and shared",
   await stranger.getByLabel("Comment", { exact: true }).fill("Louder here");
   await send.click();
   await expect(stranger.getByRole("status")).toContainText("Sent.");
+  await expect(send).toBeFocused();
   await stranger.close();
   await dialog.getByRole("button", { name: "Close" }).click();
   await page.getByRole("button", { name: "Comment at 0:02.00: Louder here" }).click();

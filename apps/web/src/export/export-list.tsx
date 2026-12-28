@@ -119,12 +119,14 @@ function Share({ assetId, which, takesComments }: ShareProps) {
     queryKey,
     queryFn: () => read(api.shares.$get({ query: { assetId } })),
   });
-  const copy = async (url: string, said = "Link copied. Anyone who has it can watch.") => {
+  const copy = async (url: string, warning = "") => {
     try {
       await navigator.clipboard.writeText(url);
-      toast(said);
+      toast(`Link copied. ${warning || "Anyone who has it can watch."}`);
     } catch {
-      toast("The link could not be copied. Select it and copy it yourself.", { kind: "error" });
+      toast(`The link could not be copied. Select it and copy it yourself. ${warning}`.trim(), {
+        kind: "error",
+      });
     }
   };
   // Not a toast, which would take the Escape that closes the dialog.
@@ -186,7 +188,11 @@ function Share({ assetId, which, takesComments }: ShareProps) {
       {takesComments && (
         <>
           <Switch
-            label="Viewers can comment"
+            label={
+              <>
+                Viewers can comment<span className="sr-only"> on {which}</span>
+              </>
+            }
             checked={share.comments}
             onChange={(comments) =>
               attempt(async () => {
@@ -194,16 +200,14 @@ function Share({ assetId, which, takesComments }: ShareProps) {
                 const made = await read(api.shares.$post({ json }));
                 queries.setQueryData(queryKey, made);
                 if (comments && made.url !== share.url) {
-                  await copy(
-                    made.url,
-                    "Link copied. Send this one: the old link only plays the video.",
-                  );
+                  await copy(made.url, "Send this one: the old link only plays the video.");
                 }
               })
             }
           />
           <p className="text-sm text-text-2">
-            Their comments show on the timeline. They are deleted when you stop sharing.
+            Their comments show on the timeline<span className="sm:hidden"> in a wider window</span>
+            . They are deleted when you stop sharing.
           </p>
         </>
       )}

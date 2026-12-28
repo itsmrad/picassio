@@ -106,7 +106,7 @@ const page = (title: string, body: unknown, meta: unknown = "") => html`<!doctyp
         textarea { min-height: 88px; resize: vertical; }
         button { justify-self: start; min-height: 44px; padding: 0 18px; border: 0; border-radius: 6px;
           background: #ededed; color: #0f0f0f; font: 600 15px system-ui, sans-serif; }
-        button:disabled { opacity: .5; }
+        button[aria-disabled] { opacity: .5; }
         :focus-visible { outline: 2px solid #8ab4ff; outline-offset: 2px; }
       </style>
     </head>
