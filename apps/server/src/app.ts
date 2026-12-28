@@ -32,6 +32,7 @@ import { exportRoutes } from "./routes/exports.ts";
 import { generateRoutes } from "./routes/generate.ts";
 import { importRoutes } from "./routes/imports.ts";
 import { liveRoutes } from "./routes/live.ts";
+import { inviteRoutes, peopleRoutes } from "./routes/people.ts";
 import { projectFileRoutes } from "./routes/project-files.ts";
 import { projectRoutes } from "./routes/projects.ts";
 import { providerRoutes } from "./routes/providers.ts";
@@ -48,6 +49,7 @@ import type { Services } from "./services.ts";
 import { linkComments } from "./share/comments.ts";
 import { sharePages } from "./share/pages.ts";
 import { shownJob } from "./shown.ts";
+import { CLIPS_JOB } from "./smart/index.ts";
 import { TRANSLATE } from "./smart/translate.ts";
 import { STOCK_HOSTS } from "./stock/sources.ts";
 
@@ -66,13 +68,13 @@ const jsonBody = bodyUpTo(10 * 1024 ** 2);
 const loggedPath = (path: string) =>
   path.replace(/^(\/s|\/shared-style|\/api\/shares|\/api\/shared-styles)\/[^/]+/, "$1/[link]");
 
-/** Postgres refused a row for a person who deleted their account while the request was under way. */
-function isOwnerGone(error: unknown) {
+/** Postgres refused a row that names a person who deleted their account just now. Who it was, if so. */
+function goneOwner(error: unknown) {
   for (let e = error; e instanceof Error; e = e.cause) {
-    const { code, constraint } = e as { code?: unknown; constraint?: unknown };
-    if (code === "23503" && String(constraint).endsWith("_user_id_fk")) return true;
+    const { code, constraint, detail } = e as { [name: string]: unknown } & Error;
+    if (code === "23503" && String(constraint).endsWith("_user_id_fk"))
+      return /=\((.*?)\)/.exec(String(detail))?.[1] ?? "";
   }
-  return false;
 }
 
 export function createApp(services: Services) {
@@ -150,8 +152,13 @@ export function createApp(services: Services) {
       const message = error.message || "This request was refused.";
       return c.json({ error: { code: "invalid", message } }, error.status);
     }
-    if (isOwnerGone(error))
-      return c.json({ error: { code: "signed_out", message: "Please sign in." } }, 401);
+    const gone = goneOwner(error);
+    if (gone !== undefined) {
+      if (gone === c.get("userId"))
+        return c.json({ error: { code: "signed_out", message: "Please sign in." } }, 401);
+      const message = "This person has just deleted their account. Open the project again.";
+      return c.json({ error: { code: "person_gone", message } }, 404);
+    }
     c.get("log").error({ err: error }, "unhandled error");
     return c.json(
       {
@@ -202,7 +209,12 @@ export function createApp(services: Services) {
   const jobScope = async (c: Context<AppEnv>): Promise<Scope[]> => {
     // From the address, because the limits ask before the route has read its parameters.
     const { type } = await jobs.get(c.req.path.split("/")[3]!, c.get("userId"));
-    if (type === TURN_JOB || type === TRANSLATE) return ["edit", "generate"];
+    const only = c.get("grant")?.projectId;
+    if (only && type === CLIPS_JOB) {
+      const text = `This API key works only in project ${only}. Clips become projects of their own, so use a key for all projects.`;
+      throw new AppError(403, "one_project", text);
+    }
+    if ([TURN_JOB, CLIPS_JOB, TRANSLATE].includes(type)) return ["edit", "generate"];
     if (type.startsWith("webhook.") && c.get("grant")) {
       throw new AppError(403, "not_for_keys", "API keys cannot do this. Sign in to the website.");
     }
@@ -249,6 +261,8 @@ export function createApp(services: Services) {
     .route("/projects", exportRoutes(services))
     .route("/projects", commentRoutes(services))
     .route("/projects", projectFileRoutes(services))
+    .route("/projects", peopleRoutes(services))
+    .route("/invites", inviteRoutes(services))
     .route("/assets", assetRoutes(services))
     .route("/chats", chatRoutes(services))
     .route("/generate", generateRoutes(services))

@@ -1,3 +1,4 @@
+export * from "./caption-style.ts";
 export * from "./captions.ts";
 export * from "./chapters.ts";
 export * from "./effects.ts";

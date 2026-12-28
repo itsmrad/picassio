@@ -45,10 +45,15 @@ export type ProjectFile = z.infer<typeof ProjectFile>;
 export const TextFile = z.enum(["project.json", "timeline.otio", "timeline.fcpxml"]);
 
 /** What is written about a project, and the media that goes with it. */
-export async function projectFiles({ assets, storage }: Services, { name, doc, ownerId }: Project) {
+export async function projectFiles(
+  { assets, storage }: Services,
+  { name, doc }: Project,
+  /** Who asks. The document may name files that this person cannot see. */
+  userId: string,
+) {
   const taken = new Set<string>();
   const media: { asset: Asset; key: string; file: string; size: number }[] = [];
-  const held = await assets.getMany(Object.keys(doc.assets), ownerId);
+  const held = await assets.getMany(Object.keys(doc.assets), userId);
   const sizes = await Promise.all(
     held.map(({ files }) => (files.original ? storage.size(files.original) : null)),
   );
@@ -89,8 +94,9 @@ export async function projectFiles({ assets, storage }: Services, { name, doc, o
 export async function projectPackage(
   services: Services,
   project: Project,
+  userId: string,
 ): Promise<{ body: ReadableStream<Uint8Array<ArrayBuffer>>; size: string }> {
-  const { texts, media } = await projectFiles(services, project);
+  const { texts, media } = await projectFiles(services, project, userId);
   const written = Object.entries(texts).map(([name, input]) => ({
     name,
     input,

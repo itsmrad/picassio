@@ -183,7 +183,11 @@ describe("translating captions", () => {
     expect(translated).not.toContain("readers.");
     expect((await ana("GET", `${path}/captions/srt?language=hi`)).status).toBe(422);
     const { projects } = server.services;
-    const { texts } = await projectFiles(server.services, await projects.get(id, ana.userId));
+    const { texts } = await projectFiles(
+      server.services,
+      await projects.get(id, ana.userId),
+      ana.userId,
+    );
     expect(texts).toMatchObject({ "captions.srt": english, "captions.ur.srt": translated });
     await edit({ type: "track.update", trackId: kept!.id, patch: { hidden: true } });
     expect(await file()).toBe(translated);

@@ -6,7 +6,7 @@ import { type MenuEntry, menuItem } from "../ui/menu.tsx";
 import type { Action } from "../ui/shortcuts.ts";
 import type { Asset } from "./assets.ts";
 import { openTab, useDock } from "./open.ts";
-import { type Found, speaks } from "./transcript.ts";
+import { type Found, speaks } from "./speaks.ts";
 
 /** Whether the voice in a clip can be cleaned. Sounds count only on a voice track. */
 export const hasVoice = (doc: ProjectDoc, found: Found) =>

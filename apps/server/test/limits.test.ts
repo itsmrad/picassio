@@ -9,6 +9,7 @@ import {
   assets as assetTable,
   jobs as jobTable,
   projects as projectTable,
+  versions as versionTable,
 } from "../src/db/schema.ts";
 import { loadConfig } from "../src/env.ts";
 import { createLog } from "../src/log.ts";
@@ -289,6 +290,118 @@ test("media stays as long as a project that people can open or restore uses it",
   failing.mockRestore();
   expect(await assets.purge()).toBe(1);
   expect(Object.values(media).map(stored)).toEqual([true, true, true, false, false]);
+});
+
+test("a project is gone for good a while after nobody can restore it", async () => {
+  const { projects, assets, database } = server.services;
+  const { db } = database;
+  const eve = await server.signUp("eve");
+  const make = async (name: string, daysInBin?: number) => {
+    const { id } = (await eve("POST", "/api/projects", { name })).body;
+    await eve("POST", `/api/projects/${id}/versions`, { name: "v" });
+    const deletedAt = daysInBin === undefined ? null : new Date(Date.now() - daysInBin * DAY);
+    await db.update(projectTable).set({ deletedAt }).where(eq(projectTable.id, id));
+    return id as string;
+  };
+  const left = async () =>
+    (await db.select().from(projectTable).where(eq(projectTable.ownerId, eve.userId)))
+      .map((p) => p.name)
+      .sort();
+  await make("open");
+  await make("recent", 6.9);
+  await make("just over", 7.01);
+  const old = await make("old", 8);
+  const exporting = await make("exporting", 9);
+  const back = await make("back", 6.9);
+  expect((await eve("POST", `/api/projects/${back}/restore`)).status).toBe(200);
+  const { id: file } = await assets.create({
+    ...{ ownerId: eve.userId, kind: "video", name: "a", mime: "video/mp4", projectId: old },
+    ...{ status: "ready", source: "upload" },
+  });
+  // Its saved project would stay in storage for ever.
+  const [job] = await db
+    .insert(jobTable)
+    .values({
+      ...{ id: `job_${exporting}`, type: "export", ownerId: eve.userId, projectId: exporting },
+      ...{ status: "failed", payload: { snapshot: "exports/x.json" } },
+    })
+    .returning();
+
+  await projects.purge();
+  expect(await left()).toEqual(["back", "exporting", "just over", "open", "recent"]);
+  expect(await db.$count(versionTable, eq(versionTable.projectId, old))).toBe(0);
+  expect((await assets.get(file, eve.userId)).projectId).toBe(null);
+
+  await db.update(jobTable).set({ payload: {} }).where(eq(jobTable.id, job!.id));
+  await projects.purge();
+  expect(await left()).toEqual(["back", "just over", "open", "recent"]);
+});
+
+test("a project that is restored while the bin is emptied stays", async () => {
+  const { projects, database } = server.services;
+  const { db } = database;
+  const eve = await server.signUp("eve");
+  const ids: string[] = [];
+  for (const name of ["first", "second"]) {
+    const { id } = (await eve("POST", "/api/projects", { name })).body;
+    ids.push(id);
+    const deletedAt = new Date(Date.now() - (9 - ids.length) * DAY);
+    await db.update(projectTable).set({ deletedAt }).where(eq(projectTable.id, id));
+  }
+  // The second comes back after both were found, and before its turn.
+  await db.execute(
+    sql.raw(`create function restore_second() returns trigger language plpgsql as
+    $$ begin update projects set deleted_at = null where id = '${ids[1]}'; return null; end $$`),
+  );
+  await db.execute(
+    sql.raw(`create trigger restore_second after delete on projects
+    for each row when (old.id = '${ids[0]}') execute function restore_second()`),
+  );
+  try {
+    await projects.purge();
+  } finally {
+    await db.execute(sql`drop function restore_second cascade`);
+  }
+  const left = await db.select().from(projectTable).where(inArray(projectTable.id, ids));
+  expect(left.map((p) => p.id)).toEqual([ids[1]]);
+});
+
+test("projects that cannot leave the bin hold up no other", async () => {
+  const { projects, database } = server.services;
+  const { db } = database;
+  const eve = await server.signUp("eve");
+  const { id } = (await eve("POST", "/api/projects", { name: "free" })).body;
+  const [free] = await db
+    .update(projectTable)
+    .set({ deletedAt: new Date(Date.now() - 8 * DAY) })
+    .where(eq(projectTable.id, id))
+    .returning();
+  // More than leave at a time, and all of them older.
+  const stuck = Array.from({ length: 51 }, (_, i) => ({
+    ...{ ...free!, id: `${id}_${i}`, name: "stuck" },
+    deletedAt: new Date(Date.now() - 9 * DAY),
+  }));
+  await db.insert(projectTable).values(stuck);
+  await db.execute(
+    sql.raw(`create function refuse() returns trigger language plpgsql as
+    $$ begin raise exception 'stuck'; end $$`),
+  );
+  await db.execute(
+    sql.raw(`create trigger refuse before delete on projects
+    for each row when (old.name = 'stuck') execute function refuse()`),
+  );
+  const left = () => db.$count(projectTable, eq(projectTable.ownerId, eve.userId));
+  try {
+    await expect(projects.purge()).rejects.toThrow("could not go");
+    expect(await left()).toBe(51);
+  } finally {
+    await db.execute(sql`drop function refuse cascade`);
+  }
+  // Now 50 at a time.
+  await projects.purge();
+  expect(await left()).toBe(1);
+  await projects.purge();
+  expect(await left()).toBe(0);
 });
 
 test("a person whose projects cannot be read holds up nobody else's files", async () => {

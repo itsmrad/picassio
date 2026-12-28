@@ -9,6 +9,12 @@ const TEXTS = {
     after:
       "The link works once, for one hour. Your API keys will stop working too. Make new ones in Settings. Your webhooks will be paused. If this was not you, ignore this email. Your password stays the same.",
   },
+  invite: {
+    subject: "You are invited to a project",
+    before: "Someone invited you to work on their video project in Picassio. See who it is here:",
+    after:
+      "The link works once, for 7 days, with an account that has this email address. If you did not expect it, ignore this email.",
+  },
   exists: {
     subject: "You already have an account",
     before:

@@ -5,6 +5,7 @@ import {
   captionWords,
   newCaptionStyle,
   type SpokenWord,
+  same,
   shownWords,
   spokenWords,
 } from "@picassio/core";
@@ -28,6 +29,7 @@ import { CaptionLook as LookFields } from "./caption-sections.tsx";
 import { bringBack, CleanUp, CutFound, cutVideo } from "./clean-up.tsx";
 import { cuesThatFit, TOO_MANY_CUES } from "./clip-edits.ts";
 import { aboutHowLong, dollars } from "./draft.ts";
+import { LANGUAGES } from "./languages.ts";
 import { MissingLetters } from "./missing-letters.tsx";
 import { readSubtitles, subtitleText, writeSrt } from "./subtitles.ts";
 import { rememberLook } from "./tidy.ts";
@@ -43,16 +45,7 @@ import {
 } from "./transcript.ts";
 import { TranscriptText } from "./transcript-text.tsx";
 import { TranslateCaptions } from "./translate-captions.tsx";
-import { AUTOMATIC, useTranscripts, useWriteDown } from "./use-transcripts.ts";
-
-const languages = new Intl.DisplayNames("en", { type: "language" });
-const LANGUAGES = [
-  { value: AUTOMATIC, label: "Detect the language" },
-  ..."ar bn de en es fr gu hi id it ja kn ko ml mr nl pa pl pt ru ta te tr uk ur vi zh"
-    .split(" ")
-    .map((value) => ({ value, label: languages.of(value) ?? value }))
-    .sort((a, b) => a.label.localeCompare(b.label)),
-];
+import { useTranscripts, useWriteDown } from "./use-transcripts.ts";
 
 /** The video as text: read it, cut it, correct it, and choose how captions look. */
 export function CaptionsPanel() {
@@ -235,8 +228,8 @@ export function CaptionsPanel() {
         track && cues.length ? (
           <>
             <CaptionGallery
-              doc={doc}
-              track={track}
+              className="px-4 pt-1 pb-3"
+              isChosen={(look) => same(captionLook(doc, look), captionStyleOf(track))}
               onChoose={(look) => {
                 rememberLook(look);
                 choose(look);

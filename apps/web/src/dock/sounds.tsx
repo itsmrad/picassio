@@ -1,11 +1,12 @@
 import { SOUNDS, type Sound } from "@picassio/core";
-import { useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { playback } from "../editor/playback.ts";
-import { useEditorStore } from "../editor/store.ts";
+import { type Editor, useEditorStore } from "../editor/store.ts";
 import { api, read } from "../lib/api.ts";
 import { labelOf } from "../lib/format.ts";
 import { Button } from "../ui/button.tsx";
+import type { Action } from "../ui/shortcuts.ts";
 import { applyAsset, refOf } from "./assets.ts";
 import { clock } from "./clock.ts";
 import { Listen } from "./listen.tsx";
@@ -39,31 +40,36 @@ export function Sounds({ kind }: { kind: Sound["kind"] }) {
 }
 
 /** Puts a sound on the timeline at the playhead and selects it. */
-export function useAddSound() {
-  const queries = useQueryClient();
-  const editor = useEditorStore();
-  return async (sound: Sound) => {
-    const { timeMs } = playback.getState();
-    const { projectId } = editor.getState();
-    try {
-      const param = { id: sound.id };
-      const asset = await read(api.sounds[":id"].$post({ param, json: { projectId } }));
-      applyAsset(queries, asset);
-      const { doc, commit, select } = editor.getState();
-      const { ops, ids } = placeSound(doc, sound, refOf(asset), timeMs);
-      if (commit(`Add ${sound.name}`, ops)) select(ids);
-    } catch (error) {
-      editor.getState().say((error as Error).message, "error");
-    }
-  };
+async function addSound(queries: QueryClient, editor: Editor, sound: Sound) {
+  const { timeMs } = playback.getState();
+  const { projectId } = editor.getState();
+  try {
+    const param = { id: sound.id };
+    const asset = await read(api.sounds[":id"].$post({ param, json: { projectId } }));
+    applyAsset(queries, asset);
+    const { doc, commit, select } = editor.getState();
+    const { ops, ids } = placeSound(doc, sound, refOf(asset), timeMs);
+    if (commit(`Add ${sound.name}`, ops)) select(ids);
+  } catch (error) {
+    editor.getState().say((error as Error).message, "error");
+  }
 }
 
+/** For Ctrl+K. */
+export const soundActions = (queries: QueryClient, editor: Editor): Action[] =>
+  SOUNDS.map((sound) => ({
+    label: `${sound.kind === "music" ? "Music" : "Effect"}: ${sound.name}`,
+    group: "Add a sound",
+    run: () => void addSound(queries, editor, sound),
+  }));
+
 function Row({ sound }: { sound: Sound }) {
-  const addSound = useAddSound();
+  const queries = useQueryClient();
+  const editor = useEditorStore();
   const [busy, setBusy] = useState(false);
   const add = async () => {
     setBusy(true);
-    await addSound(sound);
+    await addSound(queries, editor, sound);
     setBusy(false);
   };
   return (

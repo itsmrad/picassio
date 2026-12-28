@@ -156,15 +156,12 @@ const madeBy = (job: Pick<Job, "id">) => ({
   thumb: `exports/${job.id}/thumb`,
 });
 
-/** The asset of what an export made, once there is one. */
+/** The asset of what an export made, once there is one. It may belong to somebody else by now. */
 async function resultOf(db: Db | Tx, job: Job): Promise<Asset | undefined> {
-  const { original } = madeBy(job);
   const [asset] = await db
     .select()
     .from(assetTable)
-    .where(
-      sql`${eq(assetTable.ownerId, job.ownerId)} and ${assetTable.files}->>'original' = ${original}`,
-    );
+    .where(sql`${assetTable.files}->>'original' = ${madeBy(job).original}`);
   return asset;
 }
 
@@ -289,7 +286,17 @@ const LOOK_SIZE = 480;
 /** Small JPEGs of the timeline at some moments, each drawn as an export would. */
 export async function lookAt(
   services: Services,
-  { doc, ownerId, times }: { doc: ProjectDoc; ownerId: string; times: number[] },
+  {
+    doc,
+    ownerId,
+    projectId,
+    times,
+  }: {
+    doc: ProjectDoc;
+    ownerId: string;
+    projectId?: string;
+    times: number[];
+  },
   signal: AbortSignal,
 ): Promise<Buffer[]> {
   const { config, ffmpeg } = services;
@@ -307,7 +314,7 @@ export async function lookAt(
       .filter((t) => t.kind === "visual" && !t.hidden)
       .map((t) => ({ ...t, clips: t.clips.filter(isSeen) })),
   };
-  const work = await newWork(config.DATA_DIR, "look", ownerId);
+  const work = await newWork(services, "look", { ownerId, projectId });
   try {
     const files = await fetchFiles(services, seen, ownerId, work, signal, true);
     const parts = plans.map(({ from }, i) => ({
@@ -394,7 +401,7 @@ export async function eraseExport(
   const { database, storage } = services;
   const { snapshot } = job.payload as Partial<ExportPayload>;
   await rm(workFolder(services, job), { recursive: true, force: true });
-  const made = Object.values(madeBy(job));
+  const made = (await resultOf(database.db, job)) ? [] : Object.values(madeBy(job));
   await storage.remove(snapshot ? [snapshot, ...made] : made);
   await database.db.delete(jobTable).where(eq(jobTable.id, job.id));
 }

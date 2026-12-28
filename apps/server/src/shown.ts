@@ -1,3 +1,4 @@
+import type { Role } from "./access/project.ts";
 import type { assets, comments, jobs, usage } from "./db/schema.ts";
 import type { GenerateRequest } from "./generate/request.ts";
 import type { CommitResult, Project } from "./projects/service.ts";
@@ -12,8 +13,11 @@ import { type Example, effective, type Style, usable } from "./style/service.ts"
  */
 export function shownProject(project: Project) {
   const { id, ownerId, name, revision, doc, durationMs, coverAssetId } = project;
-  const { createdAt, updatedAt } = project;
-  return { id, ownerId, name, revision, doc, durationMs, coverAssetId, createdAt, updatedAt };
+  const { role, createdAt, updatedAt } = project;
+  return {
+    ...{ id, ownerId, role, name, revision, doc, durationMs, coverAssetId },
+    ...{ createdAt, updatedAt },
+  };
 }
 
 /** Without the document: whoever sent the edit has it, and it can be large. */
@@ -21,11 +25,13 @@ export function shownCommit({ revision, effects, kept }: CommitResult) {
   return { revision, effects, kept };
 }
 
-export function shownAsset(asset: typeof assets.$inferSelect) {
-  const { id, projectId, kind, name, status, error, source, mime, sizeBytes, durationMs } = asset;
+/** `userId` is who sees it. What a file cost is only for the person who has it. */
+export function shownAsset(asset: typeof assets.$inferSelect, userId: string | null) {
+  const { id, ownerId, projectId, kind, name, status, error, source, mime, sizeBytes, durationMs } =
+    asset;
   const { width, height, fps, hasAudio, files, transcript, tags, createdAt, generation } = asset;
   return {
-    ...{ id, projectId, kind, name, status, error, source, mime, sizeBytes, durationMs },
+    ...{ id, ownerId, projectId, kind, name, status, error, source, mime, sizeBytes, durationMs },
     ...{ width, height, fps, hasAudio, tags, createdAt },
     files: Object.keys(files) as (keyof typeof files)[],
     hasTranscript: transcript !== null,
@@ -33,7 +39,7 @@ export function shownAsset(asset: typeof assets.$inferSelect) {
     generation: generation?.request
       ? {
           request: generation.request as GenerateRequest,
-          costUsd: generation.costUsd as number,
+          costUsd: asset.ownerId === userId ? (generation.costUsd as number) : null,
         }
       : null,
     copyOf: copyOf(asset),
@@ -42,9 +48,14 @@ export function shownAsset(asset: typeof assets.$inferSelect) {
   };
 }
 
-export function shownComment(comment: typeof comments.$inferSelect) {
+/** For a person with this role in the project. */
+export function shownComment(
+  comment: typeof comments.$inferSelect,
+  { userId, role }: { userId: string; role: Role },
+) {
   const { id, name, atMs, text, done, createdAt } = comment;
-  return { id, name, atMs, text, done, createdAt };
+  const mayDelete = role === "owner" || (role === "editor" && comment.userId === userId);
+  return { id, name, atMs, text, done, createdAt, mayDelete };
 }
 
 export function shownJob(job: typeof jobs.$inferSelect) {

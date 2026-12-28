@@ -23,7 +23,7 @@ export function gridKey(
 ) {
   const clipId = (e.target as HTMLElement).dataset?.clip;
   if (!clipId || e.ctrlKey || e.metaKey || e.altKey) return;
-  const { doc, select, selection } = editor.getState();
+  const { doc, role, select, selection } = editor.getState();
   const rows = rowsOf(doc);
   const row = rows.findIndex((t) => t.clips.some((c) => c.id === clipId));
   const track = rows[row];
@@ -54,8 +54,9 @@ export function gridKey(
     target.dispatchEvent(press);
     return handled();
   }
-  if (e.key === "g") return enter("move");
-  if (e.key === "t") return enter("end");
+  const mayEdit = role !== "viewer";
+  if (mayEdit && e.key === "g") return enter("move");
+  if (mayEdit && e.key === "t") return enter("end");
   if (mode && e.key === "Enter") return enter(null);
   if (mode && e.key === "Escape") return enter(null);
   if (mode && mode !== "move" && e.key === "Tab") return enter(mode === "end" ? "start" : "end");

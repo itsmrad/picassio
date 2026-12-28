@@ -2,6 +2,7 @@ import { type AssetRef, type Clip, isSourced, type Track } from "@picassio/core"
 import type { readGraphic } from "@picassio/graphics";
 import { VolumeX } from "lucide-react";
 import { lazy, memo, Suspense, useEffect, useState } from "react";
+import { useEditor } from "../editor/store.ts";
 import { cx } from "../ui/cx.ts";
 import { Filmstrip, type Span, Still, Waveform } from "./clip-picture.tsx";
 import { gainToY } from "./drag.ts";
@@ -90,7 +91,8 @@ export const ClipView = memo(function ClipView(props: ClipViewProps) {
   const missing = lost || ("assetId" in clip && !asset);
   const sounds = isSourced(clip) && (clip.type === "audio" || !!asset?.hasAudio);
   const off = track.hidden || (sounds && (track.muted || clip.muted) && clip.type === "audio");
-  const grabbable = still && !track.locked && width >= HANDLES_MIN_PX;
+  const isViewer = useEditor((s) => s.role === "viewer");
+  const grabbable = still && !isViewer && !track.locked && width >= HANDLES_MIN_PX;
   const wide = phone && width >= FINGERS_PX && "clip-handle-finger";
   // Speech is cut by its sound, so the main track shows it below the pictures.
   const soundHeight = track.role === "main" && sounds && !clip.muted ? SOUND_PX : 0;

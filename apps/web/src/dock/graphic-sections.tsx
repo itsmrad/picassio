@@ -134,6 +134,8 @@ function OneGraphic({ clip }: { clip: GraphicClip }) {
             onChange={change}
             onLeave={leave}
             onArrange={(path, order) => {
+              // Safari can move the focus without telling the field, and its text would stay unsaved.
+              leaveAll.current();
               const moved = apply((_, graphic) => withOrder(graphic, path, order), true);
               if (moved) setTyped((typed) => followRows(typed, path, order));
             }}

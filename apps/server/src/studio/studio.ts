@@ -134,7 +134,8 @@ export class Studio {
   // What a person can do --------------------------------------------------------------------------
 
   async create(ownerId: string, request: StudioRequest, idempotencyKey?: string) {
-    await this.deps.projects.get(request.projectId, ownerId);
+    // First, so that a viewer is not told to add a key.
+    await this.deps.projects.get(request.projectId, ownerId, "edit");
     const setup = await this.checked(ownerId, request);
     const input: StudioInput = { request, setup };
     const { id } = await this.deps.runs.create({
@@ -265,7 +266,7 @@ export class Studio {
 
   /** Saves a script that a person edited, before the scenes are made. */
   async savePlan(runId: string, ownerId: string, plan: Plan) {
-    const run = await this.deps.runs.get(runId, ownerId);
+    const run = await this.deps.runs.get(runId, ownerId, "edit");
     const { request } = inputOf(run);
     // Whoever makes one shot of such a video move has chosen to pay for it.
     checkEdited(plan, isRecreate(request) ? { media: "video" } : request, MENU);
@@ -284,7 +285,7 @@ export class Studio {
     options: { version?: number; budgetUsd?: number } = {},
   ) {
     const { runs } = this.deps;
-    const input = isAssembled(await runs.get(runId, ownerId)) ? SEEN : undefined;
+    const input = isAssembled(await runs.get(runId, ownerId, "edit")) ? SEEN : undefined;
     return runs.resume(runId, ownerId, { ...options, input });
   }
 
@@ -297,7 +298,7 @@ export class Studio {
     { otherVoice = [], onlyClip = [] }: { otherVoice?: string[]; onlyClip?: string[] } = {},
   ) {
     const { projects, runs } = this.deps;
-    const run = await runs.get(runId, ownerId);
+    const run = await runs.get(runId, ownerId, "edit");
     if (!isAssembled(run))
       throw new AppError(409, "not_finished", "Wait until this video is finished.");
     const plan = Plan.parse(run.plan);
@@ -385,7 +386,7 @@ export class Studio {
     { tasks: keys, budgetUsd, note }: { tasks: string[]; budgetUsd?: number; note?: string },
   ) {
     const { projects, runs } = this.deps;
-    const run = await runs.get(runId, ownerId);
+    const run = await runs.get(runId, ownerId, "edit");
     const kinds = new Set(run.tasks.filter((t) => keys.includes(t.key)).map((t) => t.kind));
     if (note && [...kinds].some((kind) => kind !== "frame" && kind !== "clip"))
       throw new AppError(422, "invalid", "A note is only for the picture or the clip of a shot.");

@@ -104,7 +104,7 @@ type Generation = { from: string; how: string; job?: string } & Partial<Stretch>
 
 type Database = { database: { db: Db | Tx } };
 
-const findCopy = (services: Database, ownerId: string, generation: Generation) =>
+const findCopy = (services: Database, ownerId: string | undefined, generation: Generation) =>
   findAsset(
     services,
     ownerId,
@@ -132,13 +132,20 @@ function findFinished(
 
 async function findAsset(
   { database }: Database,
-  ownerId: string,
+  /** Left out when whoever asked for the copy may have left the project. */
+  ownerId: string | undefined,
   matches: SQL,
 ): Promise<Asset | undefined> {
   const [copy] = await database.db
     .select()
     .from(assetTable)
-    .where(and(eq(assetTable.ownerId, ownerId), isNull(assetTable.deletedAt), matches))
+    .where(
+      and(
+        ownerId ? eq(assetTable.ownerId, ownerId) : undefined,
+        isNull(assetTable.deletedAt),
+        matches,
+      ),
+    )
     .limit(1);
   return copy;
 }
@@ -162,7 +169,7 @@ export async function copyFileJob(
   recipe: Recipe,
   { job, signal, progress }: JobContext,
 ) {
-  const { assets, storage, config } = services;
+  const { assets, storage } = services;
   const [asset] = await assets.getMany([job.payload.assetId as string], job.ownerId);
   if (!asset || asset.deletedAt) throw new PermanentError(FILE_GONE);
   const generation = generationOf(job, recipe.how);
@@ -170,9 +177,10 @@ export async function copyFileJob(
   const { startMs, endMs } = generation;
   const stretch = endMs === undefined ? null : { startMs: startMs!, endMs };
   const durationMs = stretch ? Math.round(endMs! - startMs!) : asset.durationMs;
-  const work = await newWork(config.DATA_DIR, "copy", job.ownerId);
+  const work = await newWork(services, "copy", job);
   try {
-    const { ownerId, projectId, kind, attribution } = asset;
+    const { ownerId, projectId } = job;
+    const { kind, attribution } = asset;
     let path = join(work, "stored");
     // An earlier run of this job may have stopped after storing the copy.
     let copy = await findCopy(services, ownerId, unfinished);
@@ -200,7 +208,7 @@ export async function copyFileJob(
     }
     // Not queued: this job already holds a worker, and waiting for another could take forever.
     await ingest(services, {
-      job: { ownerId, payload: { assetId: copy.id, path } },
+      job: { ownerId, projectId, payload: { assetId: copy.id, path } },
       signal,
       progress: (part) => progress(recipe.making + part * (1 - recipe.making)),
     });
@@ -227,7 +235,7 @@ function inPlainWords(error: unknown, otherwise: string): unknown {
 /** Deletes a copy that will not be finished. */
 export async function copyFileStopped(services: Services, { how }: Recipe, job: Job) {
   const unfinished = { ...generationOf(job, how), job: job.id };
-  const copy = await findCopy(services, job.ownerId, unfinished);
+  const copy = await findCopy(services, undefined, unfinished);
   if (copy) await services.assets.erase(copy);
 }
 

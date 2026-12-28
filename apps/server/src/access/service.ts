@@ -8,6 +8,7 @@ import { AppError, notFound } from "../errors.ts";
 import type { Events } from "../events.ts";
 import type { Projects } from "../projects/service.ts";
 import { type Asker, lockAsker } from "./asker.ts";
+import { mayReadAsset } from "./project.ts";
 
 /** `generate` may spend money. `export` renders and shares finished videos. */
 export const Scope = z.enum(["read", "edit", "generate", "export"]);
@@ -133,12 +134,17 @@ export class Access {
   }
 
   /** For work that a key started, and that goes on without it. */
-  async allows(keyId: string, scope: Scope): Promise<boolean> {
+  async allows(keyId: string, scope: Scope, inAllProjects = false): Promise<boolean> {
     const [key] = await this.db
-      .select({ scopes: apiKeys.scopes, expiresAt: apiKeys.expiresAt })
+      .select({
+        scopes: apiKeys.scopes,
+        expiresAt: apiKeys.expiresAt,
+        projectId: apiKeys.projectId,
+      })
       .from(apiKeys)
       .where(and(eq(apiKeys.id, keyId), isNull(apiKeys.revokedAt)));
     if (!key || (key.expiresAt && key.expiresAt <= new Date())) return false;
+    if (inAllProjects && key.projectId) return false;
     return key.scopes.includes(scope);
   }
 
@@ -200,11 +206,11 @@ export class Access {
   }
 
   /**
-   * Refuses ids outside the one project a key is limited to. Library assets the owner placed in
-   * the project count as part of it when `alsoUsed` is set, which is meant for reading them.
+   * Refuses ids outside the one project a key is limited to. Library assets placed in the
+   * project count as part of it when `alsoUsed` is set, which is meant for reading them.
    */
   async requireInProject(
-    grant: Pick<Grant, "projectId">,
+    grant: Pick<Grant, "projectId" | "userId">,
     ids: Iterable<string>,
     options: { alsoUsed?: boolean } = {},
   ) {
@@ -216,7 +222,7 @@ export class Access {
       const found = new Set(await this.kinds.get(kind)?.(wanted, projectId));
       if (kind === "ast" && options.alsoUsed) {
         const used = sql`exists (select 1 from projects p where p.id = ${projectId}
-          and p.owner_id = ${assets.ownerId} and jsonb_exists(p.doc->'assets', ${assets.id}))`;
+          and jsonb_exists(p.doc->'assets', ${assets.id})) and ${mayReadAsset(grant.userId)}`;
         for (const id of await this.ids(assets, wanted, used)) found.add(id);
       }
       if (wanted.some((id) => !found.has(id))) throw notFound("This");

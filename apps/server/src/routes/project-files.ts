@@ -19,7 +19,7 @@ export const projectFileRoutes = (services: Services) =>
   new Hono<AppEnv>()
     .get("/:id/package", requireScope("export", { param: "id" }), async (c) => {
       const project = await services.projects.get(c.req.param("id"), c.get("userId"));
-      const { body, size } = await projectPackage(services, project);
+      const { body, size } = await projectPackage(services, project, c.get("userId"));
       return c.body(body, 200, {
         "content-type": "application/zip",
         "content-length": size,
@@ -33,7 +33,7 @@ export const projectFileRoutes = (services: Services) =>
       async (c) => {
         const { id, file } = c.req.valid("param");
         const project = await services.projects.get(id, c.get("userId"));
-        const { texts } = await projectFiles(services, project);
+        const { texts } = await projectFiles(services, project, c.get("userId"));
         const ending = file.split(".").pop();
         return c.body(texts[file], 200, {
           "content-type": ending === "fcpxml" ? "application/xml" : "application/json",

@@ -9,7 +9,8 @@ import {
   type ProjectDoc,
 } from "@picassio/core";
 import { expect, test } from "vitest";
-import { placeSound, placeTake } from "../src/dock/place-sound.ts";
+import { placeSound } from "../src/dock/place-sound.ts";
+import { placeTake } from "../src/dock/place-take.ts";
 
 const music = findSound("easy-stroll")!;
 const pop = findSound("pop")!;

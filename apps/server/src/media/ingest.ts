@@ -5,7 +5,7 @@ import { pipeline } from "node:stream/promises";
 import { type AssetKind, PEAKS_PER_SECOND, stripLayout } from "@picassio/core";
 import { type Asset, hashOf } from "../assets/service.ts";
 import type { AssetFiles } from "../db/schema.ts";
-import { AppError, PlainError } from "../errors.ts";
+import { PlainError } from "../errors.ts";
 import { type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
 import type { Services } from "../services.ts";
 import { newWork } from "../work.ts";
@@ -54,15 +54,14 @@ export async function ingest(
     job,
     signal: jobSignal,
     progress,
-  }: Omit<JobContext, "job"> & { job: Pick<Job, "ownerId" | "payload"> },
+  }: Omit<JobContext, "job"> & { job: Pick<Job, "payload" | "ownerId" | "projectId"> },
 ) {
-  const { assets, storage, ffmpeg, config } = services;
+  const { assets, storage, ffmpeg } = services;
   const { assetId, path: upload } = job.payload as { assetId: string; path: string };
-  const asset = await assets.get(assetId, job.ownerId).catch((error) => {
-    if (!(error instanceof AppError)) throw error;
-    throw new PermanentError("This file was deleted.");
-  });
-  const work = await newWork(config.DATA_DIR, "ingest", job.ownerId);
+  // For whoever has it now: the person who added it may have left the project meanwhile.
+  const asset = await assets.forCleanUp(assetId);
+  if (!asset || asset.deletedAt) throw new PermanentError("This file was deleted.");
+  const work = await newWork(services, "ingest", job);
   // Without a usable original there is no point in making previews.
   const failure = new AbortController();
   const signal = AbortSignal.any([jobSignal, failure.signal]);
@@ -205,7 +204,7 @@ async function together<const Work extends readonly unknown[]>(work: Work) {
 /** Tidies up after an import that will not run again, whether or not it ever started. */
 export async function ingestStopped({ assets }: Services, job: Job) {
   const { assetId, path: upload } = job.payload as { assetId: string; path: string };
-  const [asset] = await assets.getMany([assetId], job.ownerId);
+  const asset = await assets.forCleanUp(assetId);
   const cancelled = job.status === "cancelled";
   // When this machine was the problem, the upload waits a while for another try. See `sweep`.
   const canRetry = !cancelled && !asset?.deletedAt && job.attempts >= job.maxAttempts;
