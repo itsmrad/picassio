@@ -418,6 +418,18 @@ describe("applying a style", () => {
     expect(next!.done).toBe(`${added} cuts removed, 3 slow zooms added`);
   });
 
+  test("the same style again changes nothing, and says so", () => {
+    for (const { id, values } of PRESETS) {
+      const { doc, made } = planStyle(project(), values, context);
+      const again = planStyle(doc, values, { ...context, made });
+      expect(again.ops, id).toEqual([]);
+      expect(
+        again.parts.filter((p) => !["same", "left"].includes(p.result)),
+        id,
+      ).toEqual([]);
+    }
+  });
+
   test("locked tracks stay as they are, and notes say what is missing", () => {
     const doc = project();
     track(doc, "trk_main").locked = true;

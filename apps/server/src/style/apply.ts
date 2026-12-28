@@ -1,4 +1,5 @@
 import { setImmediate } from "node:timers/promises";
+import { isDeepStrictEqual } from "node:util";
 import {
   applyOps,
   type Clip,
@@ -164,7 +165,7 @@ function attempt(edit: Edit, part: Part, step: () => void) {
   const after = far();
   const distances = { before: upTo1(before), after: upTo1(after) };
   const closer = before === null || after === null || after < before - 0.005;
-  if (closer && edit.ops.length > done) {
+  if (closer && !isDeepStrictEqual(edit.doc, doc)) {
     edit.notes.push(...edit.did);
     if (!ABOUT[part].unproven && before !== null && after !== null)
       return { result: "closer" as const, why: null, ...distances };
