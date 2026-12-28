@@ -5,7 +5,20 @@ import { join } from "node:path";
 import type { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { type AssetKind, type AssetRef, findSound, newId, type Sound } from "@picassio/core";
-import { and, desc, eq, ilike, inArray, isNull, lt, ne, not, or, sql } from "drizzle-orm";
+import {
+  and,
+  desc,
+  eq,
+  getTableColumns,
+  ilike,
+  inArray,
+  isNull,
+  lt,
+  ne,
+  or,
+  type SQL,
+  sql,
+} from "drizzle-orm";
 import { type Database, type Db, lockOwner, type Tx } from "../db/client.ts";
 import { olderThan, PAGE } from "../db/page.ts";
 import { type AssetFiles, assets, projects } from "../db/schema.ts";
@@ -25,6 +38,13 @@ export async function hashOf(content: Readable): Promise<string> {
 }
 
 export type Asset = typeof assets.$inferSelect;
+
+const whole = getTableColumns(assets);
+/** Says that there is a transcript, but leaves out its words: those of a long talk are half a megabyte. */
+const withoutWords: typeof whole = Object.assign({}, whole, {
+  transcript: sql`case when ${assets.transcript} is null then null
+    else '{"language":"","words":[]}'::jsonb end`,
+});
 
 /** A library sound has one asset for each project it was added in, or for none. */
 export const soundAssetId = (ownerId: string, soundId: string, projectId: string | null = null) =>
@@ -99,6 +119,7 @@ export class Assets {
   async list(
     ownerId: string,
     filter: { projectId?: string; kind?: AssetKind; search?: string; before?: string },
+    { words = true } = {},
   ) {
     const pattern = filter.search && `%${filter.search.replace(/[\\%_]/g, "\\$&")}%`;
     const { projectId } = filter;
@@ -108,7 +129,7 @@ export class Assets {
       .from(projects)
       .where(and(eq(projects.id, projectId ?? ""), eq(projects.ownerId, ownerId)));
     return this.db
-      .select()
+      .select(words ? whole : withoutWords)
       .from(assets)
       .where(
         and(
@@ -132,16 +153,16 @@ export class Assets {
   }
 
   /** Also finds a deleted asset: clips that were made with it still play. */
-  async getKept(assetId: string, ownerId: string): Promise<Asset> {
-    const [asset] = await this.getMany([assetId], ownerId);
+  async getKept(assetId: string, ownerId: string, { words = true } = {}): Promise<Asset> {
+    const [asset] = await this.getMany([assetId], ownerId, { words });
     if (!asset) throw notFound("Asset");
     return asset;
   }
 
-  async getMany(assetIds: string[], ownerId: string): Promise<Asset[]> {
+  async getMany(assetIds: string[], ownerId: string, { words = true } = {}): Promise<Asset[]> {
     if (!assetIds.length) return [];
     return this.db
-      .select()
+      .select(words ? whole : withoutWords)
       .from(assets)
       .where(and(inArray(assets.id, assetIds), eq(assets.ownerId, ownerId)));
   }
@@ -381,21 +402,30 @@ export class Assets {
    * an undo, and nobody can watch them through a link.
    */
   async removeUnusedCopies() {
-    const unused = await this.db
-      .update(assets)
-      .set({ deletedAt: new Date() })
-      .where(
-        and(
-          eq(assets.source, "edited"),
-          sql`${assets.generation}->>'how' like 'clean-voice-%'`,
-          isNull(assets.deletedAt),
-          lt(assets.createdAt, new Date(Date.now() - ABANDONED_MS)),
-          not(usedInProject(Date.now(), { orHistory: true })),
-          sql`not exists (select 1 from shares s where s.asset_id = ${assets.id})`,
-        ),
-      )
-      .returning();
-    for (const asset of unused) await this.announce(asset);
+    const isOldCopy = and(
+      eq(assets.source, "edited"),
+      sql`${assets.generation}->>'how' like 'clean-voice-%'`,
+      isNull(assets.deletedAt),
+      lt(assets.createdAt, new Date(Date.now() - ABANDONED_MS)),
+      sql`not exists (select 1 from shares s where s.asset_id = ${assets.id})`,
+    );
+    await this.forEachOwner(isOldCopy, "Some unused copies could not go yet.", async (ownerId) => {
+      const copies = await this.db
+        .select({ id: assets.id, createdAt: assets.createdAt })
+        .from(assets)
+        .where(and(eq(assets.ownerId, ownerId), isOldCopy))
+        .orderBy(assets.createdAt);
+      if (!copies.length) return;
+      const used = await this.usedBy(ownerId, { historySince: copies[0]!.createdAt });
+      const unused = copies.map((copy) => copy.id).filter((id) => !used.has(id));
+      if (!unused.length) return;
+      const hidden = await this.db
+        .update(assets)
+        .set({ deletedAt: new Date() })
+        .where(and(inArray(assets.id, unused), isOldCopy))
+        .returning();
+      for (const asset of hidden) await this.announce(asset);
+    });
   }
 
   /** Deletes an asset and its files at once, for one that no project can be using. */
@@ -413,21 +443,62 @@ export class Assets {
 
   /** Deletes media removed a while ago that no project or saved version uses. */
   async purge() {
-    const now = Date.now();
-    const old = await this.db
-      .select()
-      .from(assets)
-      .where(and(lt(assets.deletedAt, keptSince(now)), not(usedInProject(now))));
-    const problems: unknown[] = [];
-    for (const asset of old) {
-      try {
-        await this.erase(asset);
-      } catch (error) {
-        problems.push(error);
+    const removed = lt(assets.deletedAt, keptSince());
+    let count = 0;
+    await this.forEachOwner(removed, "Some removed media could not go yet.", async (ownerId) => {
+      const old = await this.db
+        .select(withoutWords)
+        .from(assets)
+        .where(and(eq(assets.ownerId, ownerId), removed));
+      const used = await this.usedBy(ownerId);
+      const problems: unknown[] = [];
+      for (const asset of old) {
+        if (used.has(asset.id)) continue;
+        try {
+          await this.erase(asset);
+          count++;
+        } catch (error) {
+          problems.push(error);
+        }
       }
-    }
-    if (problems.length) throw new AggregateError(problems, "Some removed media could not go yet.");
-    return old.length;
+      if (problems.length) throw new AggregateError(problems, "Some files could not go.");
+    });
+    return count;
+  }
+
+  /** One person at a time, so that somebody with a great deal of work holds up nobody else's files. */
+  private async forEachOwner(
+    which: SQL | undefined,
+    failed: string,
+    work: (ownerId: string) => Promise<void>,
+  ) {
+    const owners = await this.db.selectDistinct({ id: assets.ownerId }).from(assets).where(which);
+    const problems: unknown[] = [];
+    for (const { id } of owners) await work(id).catch((error) => problems.push(error));
+    if (problems.length) throw new AggregateError(problems, failed);
+  }
+
+  /**
+   * Every asset in a project of this person that can be opened or restored, or in its saved versions.
+   * With `historySince`, also those that an undo can bring back, if they were added after that moment.
+   * Reads each document once, because there can be thousands.
+   */
+  private async usedBy(ownerId: string, { historySince }: { historySince?: Date } = {}) {
+    // An hour longer than people can restore a project, so that the two never meet.
+    const since = new Date(keptSince().getTime() - 3600_000).toISOString();
+    const kept = sql`p.owner_id = ${ownerId} and (p.deleted_at is null or p.deleted_at > ${since})`;
+    const inHistory = sql`union
+      select substr(e->>'target', 7) from projects p
+        join revisions r on r.project_id = p.id, jsonb_array_elements(r.effects) e
+      where ${kept} and r.created_at >= ${historySince?.toISOString()}
+        and starts_with(e->>'target', 'asset:')`;
+    const used = sql`(select jsonb_object_keys(p.doc->'assets') as id from projects p where ${kept}
+      union
+      select jsonb_object_keys(v.doc->'assets') from projects p
+        join versions v on v.project_id = p.id
+      where ${kept} ${historySince ? inHistory : sql``}) as used`;
+    const rows = await this.db.select({ id: sql<string>`used.id` }).from(used);
+    return new Set(rows.map((row) => row.id));
   }
 
   /** SHA-256 of the original, by which an imported project finds its media. */
@@ -505,20 +576,4 @@ export class Assets {
       tx,
     );
   }
-}
-
-/** True in the database while a project that people can open or restore needs the asset. */
-function usedInProject(now: number, { orHistory = false } = {}) {
-  // An hour longer than people can restore a project, so that the two never meet.
-  const since = new Date(keptSince(now).getTime() - 3600_000).toISOString();
-  const added = sql`jsonb_build_array(jsonb_build_object('target', 'asset:' || ${assets.id}))`;
-  const inHistory = sql`or exists (select 1 from revisions r
-    where r.project_id = p.id and r.effects @> ${added})`;
-  return sql`exists (select 1 from projects p
-    where p.owner_id = ${assets.ownerId}
-      and (p.deleted_at is null or p.deleted_at > ${since})
-      and (jsonb_exists(p.doc->'assets', ${assets.id}) or exists (
-        select 1 from versions v
-        where v.project_id = p.id and jsonb_exists(v.doc->'assets', ${assets.id}))
-        ${orHistory ? inHistory : sql``}))`;
 }
