@@ -234,6 +234,7 @@ test("a key that may only read cannot edit", async () => {
   const { names, use } = await connect((await newKey(ana, ["read"])).key);
   expect(await names()).toEqual([
     "list_projects",
+    "list_files",
     ...agentTools(server.services).flatMap((t) => (t.does === "read" ? [t.name] : [])),
   ]);
   for (const tool of agentTools(server.services).filter((t) => t.does !== "read")) {
