@@ -8,6 +8,10 @@ const LINES = [
   "The far side fills with sand, and the curve grows a little wider every single year",
   "Come back in a century, and the whole river will have moved to another place",
 ];
+const HEADS =
+  process.env.README_SHOTS === "1"
+    ? ["Why rivers bend", "The soft bank", "Sand on the far side", "A century later"]
+    : undefined;
 const script = (show: string) => ({
   title: "Why rivers bend",
   bible: {
@@ -21,7 +25,7 @@ const script = (show: string) => ({
       goal: "Explain bends",
       scenes: LINES.map((line, i) => ({
         narration: `${line}.`,
-        headline: `Point number ${i + 1}`,
+        headline: HEADS?.[i] ?? `Point number ${i + 1}`,
         show,
         templates: ["title"],
       })),
@@ -75,7 +79,11 @@ export async function answerForStudio(system: string, request: string): Promise<
     if (request.includes("drawn slowly")) await new Promise((done) => setTimeout(done, 4000));
     const title = request.includes("Show a map") ? "A map of" : "Bend in";
     const scenes = [...request.matchAll(/^## (s\d+)/gm)].map(([, id]) => ({
-      ...{ id, template: "title", content: { title: `${title} ${id}` } },
+      ...{
+        id,
+        template: "title",
+        content: { title: HEADS?.[Number(id!.slice(1)) - 1] ?? `${title} ${id}` },
+      },
     }));
     return streamed(JSON.stringify({ scenes }));
   }
