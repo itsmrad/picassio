@@ -15,6 +15,7 @@ import {
   type OpInput,
   type ProjectDoc,
   snapToFrame,
+  sourceAfter,
   Track,
   type TrackRole,
 } from "@picassio/core";
@@ -265,7 +266,7 @@ export function trimClip(
   const earlier = start - toMs;
   const ops: OpInput[] = [];
   if (isSourced(clip)) {
-    const inMs = Math.max(0, Math.round(clip.inMs - earlier * clip.speed));
+    const inMs = sourceAfter(clip, -earlier);
     ops.push({ type: "clip.update", clipId: clip.id, patch: { inMs } });
   }
   ops.push({ type: "clip.trim", clipId: clip.id, edge: "end", toMs: end + earlier, ripple });
