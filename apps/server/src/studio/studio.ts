@@ -696,7 +696,7 @@ export class Studio {
       })),
     );
     const pieces = request.music
-      ? withHits(varied, await this.orders.named(ctx.run, "thud-soft"))
+      ? withHits(varied, await this.orders.named(ctx.run, "hit-deep"))
       : varied;
     const look: Look = {
       captions: request.captions,

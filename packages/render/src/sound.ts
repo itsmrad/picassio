@@ -46,7 +46,8 @@ function trackOf(doc: ProjectDoc, clip: Clip): Track | undefined {
 const fade = (elapsedMs: number, lengthMs: number) =>
   lengthMs > 0 ? Math.sin((clamp01(elapsedMs / lengthMs) * Math.PI) / 2) : 1;
 
-function duckingDb(doc: ProjectDoc, timeMs: number): number {
+/** How much music is turned down at a time because someone speaks: 0 or less. */
+export function duckingDb(doc: ProjectDoc, timeMs: number): number {
   const { enabled, amountDb, attackMs, releaseMs } = doc.audio.ducking;
   if (!enabled) return 0;
   let depth = 0;

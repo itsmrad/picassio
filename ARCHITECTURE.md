@@ -97,6 +97,10 @@ shown as plain text.
 that takes no storage. `soundClips(sound, lengthMs)` gives the clips that repeat it for as long as
 the video needs.
 
+When the assistant adds a sound, `agent/level.ts` measures it and the voice it plays with, then sets the
+volume of the clip: music and ambience 16 LU under the voice, short effects 8 LU, with a fade at both ends.
+Sounds marked `setAside` are never chosen for someone, but people can add them.
+
 ## Jobs
 
 Slow work is a row in `jobs`. `Jobs.handle(type, handler)` registers a handler; a worker takes a
