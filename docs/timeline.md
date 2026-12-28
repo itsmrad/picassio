@@ -48,6 +48,7 @@ On a Mac, use ⌘ where this says Ctrl. Press **?** in the app for the same list
 | Shift+← Shift+→ | Back or forward ten frames |
 | ↑ ↓ | Previous or next cut |
 | Home, End | Go to the start or the end |
+| T | Add text at the playhead |
 | S or Ctrl+B | Split at the playhead |
 | Q, W | Trim the start or the end to the playhead |
 | Delete or Backspace | Delete |
@@ -55,6 +56,7 @@ On a Mac, use ⌘ where this says Ctrl. Press **?** in the app for the same list
 | Ctrl+C, Ctrl+X, Ctrl+V | Copy, cut, paste |
 | Ctrl+D | Duplicate |
 | Ctrl+A | Select all |
+| Shift+A | Select everything from here on |
 | Shift+M | Mute the clip |
 | M | Add a marker (double-click a marker to rename it) |
 | N | Snapping on or off |

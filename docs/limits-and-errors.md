@@ -29,8 +29,6 @@ Real answers, with the status after each:
 {"error":{"code":"overlap","message":"Clips \"clip_1\" (0-5000 ms) and \"clip_3\" (0-1000 ms) would overlap on track \"Main\". Use a free time or another track."}} 422
 ```
 
-(Keys are made with the API, not in a settings screen.)
-
 ## Do not overwrite a person's work
 
 Send `baseRevision`, the revision you read. If someone has changed the same thing, or moved, added, or removed a clip since, you get:
@@ -71,3 +69,4 @@ One person can have 100 [event streams](events.md) open at once. The next one ge
 
 - JSON body: 10 MB. Upload part: 16 MB (`partBytes`). File: 4 GB.
 - One commit: 2000 operations.
+- One project: 100 tracks, 5000 clips on a track, and 24 hours. An edit that goes past this is refused.
