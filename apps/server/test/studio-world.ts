@@ -3,7 +3,7 @@ import { afterAll, afterEach, beforeAll, expect, vi } from "vitest";
 import { PER_MINUTE } from "../src/access/limits.ts";
 import { registerMediaJobs } from "../src/media/index.ts";
 import { testServer, until } from "./helpers.ts";
-import { streamed } from "./provider.ts";
+import { streamed, streamedChat } from "./provider.ts";
 
 /** Whole runs of the studio. Only the providers are replaced, by some that answer from here. */
 
@@ -72,6 +72,17 @@ export const clipsOf = ({ doc }: { doc: ProjectDoc }, role: string) =>
 /** What the main track shows, in order: the words on a graphic, or "image" or "video". */
 export const titles = (made: { doc: ProjectDoc }) =>
   clipsOf(made, "main").map((c) => (c.type === "graphic" ? headingOf(c.graphic.content) : c.type));
+
+const OPENROUTER = "https://openrouter.ai/api/v1";
+/** Where a person runs a model of their own. */
+export const OWN = "http://localhost:11434/v1";
+const LISTED = {
+  id: "maker/model",
+  name: "Listed",
+  context_length: 200_000,
+  supported_parameters: ["tools"],
+  pricing: { prompt: "0.000001", completion: "0.000002" },
+};
 
 export function studioWorld() {
   let server: Awaited<ReturnType<typeof testServer>>;
@@ -154,14 +165,17 @@ export function studioWorld() {
         provider.voices.push(text);
         return provider.voice(text);
       }
-      if (!url.startsWith("https://api.anthropic.com")) return provider.picture(url);
+      if (url === `${OPENROUTER}/models`) return Response.json({ data: [LISTED] });
+      if (url === `${OWN}/models`) return Response.json({ data: [{ id: "local" }] });
+      const chat = [OPENROUTER, OWN].some((at) => url === `${at}/chat/completions`);
+      if (!chat && !url.startsWith("https://api.anthropic.com")) return provider.picture(url);
       if (provider.empty)
         return Response.json(
           { type: "error", error: { type: "invalid_request_error", message: LOW } },
           { status: 400 },
         );
       const body = JSON.parse(String(init.body));
-      const system = textOf(body.system);
+      const system = textOf(chat ? body.messages[0].content : body.system);
       const who: Who = system.startsWith("You are the lead")
         ? "lead"
         : system.startsWith("You make the pictures")
@@ -169,7 +183,8 @@ export function studioWorld() {
           : "reviewer";
       const request = textOf(body.messages.at(-1).content);
       asked.push({ who, model: body.model, request });
-      return streamed(JSON.stringify(await replies[who]({ ...body, system }, request)));
+      const text = JSON.stringify(await replies[who]({ ...body, system }, request));
+      return chat ? streamedChat(text) : streamed(text);
     });
     runs.start();
     await jobs.start(4);

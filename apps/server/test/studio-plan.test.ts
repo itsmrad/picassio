@@ -176,18 +176,20 @@ test("an answer may have text around its JSON, and says what is wrong with it", 
     expect((await read(broken, { schema: list })).value, broken).toEqual(both);
 });
 
-test("the mode follows from the length, and a person can overrule it", () => {
-  const choose = (request: object) => chooseSetup(direction(request).request, server.services.ai);
-  expect(choose({ durationMs: 60_000 }).mode).toBe("single");
-  const team = choose({ durationMs: 180_000 });
+test("the mode follows from the length, and a person can overrule it", async () => {
+  const choose = (request: object) =>
+    chooseSetup(direction(request).request, ownerId, server.services.ai);
+  expect((await choose({ durationMs: 60_000 })).mode).toBe("single");
+  const team = await choose({ durationMs: 180_000 });
   expect(team).toMatchObject({ mode: "team", inOrder: false });
   expect(team.scenes).not.toBe(team.lead);
   const small = "anthropic/claude-haiku-5-5";
-  expect(choose({ durationMs: 180_000, models: { lead: small } }).mode).toBe("single");
-  expect(choose({ durationMs: 180_000, mode: "single" }).scenes).toBe(team.lead);
-  expect(choose({ durationMs: 30_000, mode: "team" }).mode).toBe("team");
-  expect(() => choose({ models: { scenes: "none/such" } })).toThrow("no model called");
-  expect(() => choose({ media: "images", budgetUsd: 0.1 })).toThrow("at least $0.50");
+  expect((await choose({ durationMs: 180_000, models: { lead: small } })).mode).toBe("single");
+  expect((await choose({ durationMs: 180_000, mode: "single" })).scenes).toBe(team.lead);
+  expect((await choose({ durationMs: 30_000, mode: "team" })).mode).toBe("team");
+  const unknown = choose({ models: { scenes: "none/such" } });
+  await expect(unknown).rejects.toThrow("no model called");
+  await expect(choose({ media: "images", budgetUsd: 0.1 })).rejects.toThrow("at least $0.50");
 });
 
 test("the budget grows with the length, unless the person sets one", () => {

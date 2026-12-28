@@ -2,7 +2,7 @@ import { clipEnd, projectDurationMs } from "@picassio/core";
 import { expect, test } from "vitest";
 import { usage } from "../src/db/schema.ts";
 import type { Plan } from "../src/studio/plan.ts";
-import { good, idsIn, script, studioWorld, titles } from "./studio-world.ts";
+import { good, idsIn, OWN, script, studioWorld, titles } from "./studio-world.ts";
 
 const world = studioWorld();
 const { ana, asked, count, project, provider, reach, replies, start } = world;
@@ -230,6 +230,33 @@ test("a budget that is too low for the script is refused, and the estimate says 
   // A long one is written in chapters, each with a script of its own.
   const long = (await ana("POST", "/api/runs/estimate", { ...request, durationMs: 900_000 })).body;
   expect(long.leastUsd).toBeLessThan(long.budgetUsd);
+});
+
+test("one model from elsewhere can make the whole video, without a key for ours", async () => {
+  const { config } = world.services;
+  const { ANTHROPIC_API_KEY, OPENROUTER_API_KEY, ALLOW_LOCAL_MODELS } = config;
+  Object.assign(config, { OPENROUTER_API_KEY: "test-key", ALLOW_LOCAL_MODELS: true });
+  config.ANTHROPIC_API_KEY = undefined;
+  try {
+    const own = { key: "local", baseUrl: OWN, models: [{ name: "local" }] };
+    expect((await ana("PUT", "/api/providers/custom/key", own)).status).toBe(200);
+    for (const [lead, name] of [
+      ["openrouter/maker/model", "maker/model"],
+      ["custom/local", "local"],
+    ]) {
+      asked.length = 0;
+      const request = { mode: "team", models: { lead } };
+      const { projectId, runId } = await start(request);
+      await reach(runId, "succeeded");
+      expect(titles(await project(projectId))).toHaveLength(4);
+      expect(new Set(asked.map((a) => a.model))).toEqual(new Set([name]));
+      expect([count("lead"), count("artist"), count("reviewer")]).toEqual([1, 2, 0]);
+      const price = { projectId, brief: "Rivers", voice: "none", ...request };
+      expect((await ana("POST", "/api/runs/estimate", price)).status).toBe(200);
+    }
+  } finally {
+    Object.assign(config, { ANTHROPIC_API_KEY, OPENROUTER_API_KEY, ALLOW_LOCAL_MODELS });
+  }
 });
 
 test("a person can have one scene made again", async () => {
