@@ -34,16 +34,19 @@ const pictureOf = (video: HTMLVideoElement): Picture | null =>
     ? { image: video, width: video.videoWidth, height: video.videoHeight }
     : null;
 
+/** The picture can come after "seeked", and "loadeddata" comes only once. */
+const NEWS = ["seeked", "loadeddata", "canplay", "error"];
+
 /** Resolves once the element shows the place it was sent to. */
 function settled(video: HTMLVideoElement): Promise<void> {
   if (!video.seeking && video.readyState >= 2) return Promise.resolve();
   return new Promise((resolve) => {
     const check = () => {
       if (!video.error && (video.seeking || video.readyState < 2)) return;
-      for (const name of ["seeked", "loadeddata", "error"]) video.removeEventListener(name, check);
+      for (const name of NEWS) video.removeEventListener(name, check);
       resolve();
     };
-    for (const name of ["seeked", "loadeddata", "error"]) video.addEventListener(name, check);
+    for (const name of NEWS) video.addEventListener(name, check);
   });
 }
 
