@@ -5,7 +5,8 @@
   "type": "module",
   "exports": {
     "./app": "./src/app.ts",
-    "./plan": "./src/studio/plan.ts"
+    "./plan": "./src/studio/plan.ts",
+    "./recipe": "./src/style/recipe.ts"
   },
   "scripts": {
     "dev": "tsx watch --clear-screen=false --env-file-if-exists=../../.env.local src/main.ts",

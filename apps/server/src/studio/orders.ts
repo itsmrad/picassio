@@ -10,6 +10,9 @@ import type { Run, TaskContext, TaskResult } from "./runs.ts";
 
 /** What a step may leave behind: a file, or why there is none. */
 export type Ordered = { asset?: AssetRef; failed?: string };
+/** While a step is done again: what it made last, and whether only a step it needs was asked for. */
+type Again = { before?: Ordered; follows?: boolean };
+export const again = ({ task }: TaskContext) => (task.output ?? {}) as Again;
 
 /** Gets the files that the steps of a run need, and pays for each of them once. */
 export class Orders {
@@ -28,18 +31,19 @@ export class Orders {
     const { made, jobId } = (ctx.task.output ?? {}) as { made?: string; jobId?: string };
     const { signal, task } = ctx;
     // A person who continues the run gives the step a new job. A server that starts again does not.
-    const again = jobId !== task.jobId;
+    const renewed = jobId !== task.jobId;
+    const { before } = again(ctx);
     // They asked once, so this counts for one order, also when the server starts again meanwhile.
-    if (made && again) await ctx.keep({ made, jobId: task.jobId });
+    if (made && renewed) await ctx.keep({ before, made, jobId: task.jobId });
     const earlier =
       made &&
       (await this.deps.generate.pickUp(made, ctx.run.ownerId, {
-        again,
+        again: renewed,
         signal,
       }));
     if (earlier) return this.ready(ctx, earlier);
     const id = newId("ast");
-    await ctx.keep({ made: id, jobId: task.jobId });
+    await ctx.keep({ before, made: id, jobId: task.jobId });
     return this.ready(ctx, await make(id));
   }
 
@@ -56,7 +60,10 @@ export class Orders {
     return asset;
   }
 
-  /** A video is still good without these, so a failure is noted instead of stopping the run. */
+  /**
+   * A video is still good without these, so a failure is noted instead of stopping the run. What was
+   * there before stays.
+   */
   async optional(ctx: TaskContext, make: (id: string) => Promise<Asset>): Promise<TaskResult> {
     try {
       return { output: { asset: Assets.ref(await this.order(ctx, make)) } };
@@ -66,7 +73,7 @@ export class Orders {
       if (error instanceof AppError && (error.status === 402 || error.code === "stopped"))
         throw error;
       this.deps.log.warn({ err: error, run: ctx.run.id }, "a picture or sound was left out");
-      return { output: { failed: reasonFor(error) } };
+      return { output: { ...again(ctx).before, failed: reasonFor(error) } };
     }
   }
 

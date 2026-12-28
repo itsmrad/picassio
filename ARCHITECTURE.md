@@ -97,6 +97,13 @@ shown as plain text.
 that takes no storage. `soundClips(sound, lengthMs)` gives the clips that repeat it for as long as
 the video needs.
 
+When the assistant adds a sound, `agent/level.ts` measures it and the voice it plays with, then sets the
+volume of the clip, with a fade at both ends. Music and ambience end up at least 16 LU under the voice.
+Music is also at least 10 LU under it in the pauses, so with the usual ducking of 14 dB it is 24 LU under
+while someone speaks. Short effects are at least 8 LU under. New captions switch ducking on for a person on
+camera; the answer then names the music to delete and add again, unless a person chose its volume.
+The sounds in `SET_ASIDE` are never chosen for someone, but people can add them.
+
 ## Jobs
 
 Slow work is a row in `jobs`. `Jobs.handle(type, handler)` registers a handler; a worker takes a

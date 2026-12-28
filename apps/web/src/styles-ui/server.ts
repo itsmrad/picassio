@@ -87,6 +87,7 @@ export function useStyle(id: string) {
 export const useJob = (id: string) =>
   useQuery({
     queryKey: ["job", id],
+    enabled: !!id,
     queryFn: async () => {
       const job = await read(api.jobs[":id"].$get({ param: { id } }));
       const { status, progress, message, error } = job;
@@ -94,16 +95,18 @@ export const useJob = (id: string) =>
     },
   });
 
+export const analysisOf = (styleId: string, video?: Example) =>
+  queryOptions({
+    queryKey: ["style-example", video?.id, video?.canRetry, video?.hasRecipe],
+    enabled: video?.status === "ready",
+    queryFn: () => read(example.$get({ param: { id: styleId, exampleId: video!.id } })),
+    staleTime: Number.POSITIVE_INFINITY,
+  });
+
 /** The shots and small pictures of each video that has been watched. */
-export function useAnalyses(style: Style): Map<string, Analysis> {
+export function useAnalyses(style: Pick<Style, "id" | "examples">): Map<string, Analysis> {
   return useQueries({
-    queries: style.examples
-      .filter((e) => e.status === "ready")
-      .map((e) => ({
-        queryKey: ["style-example", e.id, e.canRetry],
-        queryFn: () => read(example.$get({ param: { id: style.id, exampleId: e.id } })),
-        staleTime: Number.POSITIVE_INFINITY,
-      })),
+    queries: style.examples.filter((e) => e.status === "ready").map((e) => analysisOf(style.id, e)),
     combine: (results) =>
       new Map(results.flatMap(({ data }) => (data?.analysis ? [[data.id, data.analysis]] : []))),
   });
@@ -183,8 +186,10 @@ export function useApply(work: { jobId: string; projectId: string } | null) {
   });
 }
 
-export const addExample = (id: string, from: { assetId: string } | { url: string }) =>
-  read(one.examples.$post({ param: { id }, json: from }));
+export const addExample = (
+  id: string,
+  from: ({ assetId: string } | { url: string }) & { recipe?: boolean },
+) => read(one.examples.$post({ param: { id }, json: from }));
 export const retryExample = (id: string, exampleId: string) =>
   read(example.retry.$post({ param: { id, exampleId } }));
 export const removeExample = (id: string, exampleId: string) =>
