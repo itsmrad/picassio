@@ -4,7 +4,7 @@ import { Group, Panel, type PanelSize, Separator, usePanelRef } from "react-resi
 import { useLocation } from "wouter";
 import { Dock } from "../dock/dock.tsx";
 import { forgetDraft } from "../dock/draft.ts";
-import { startDock, useDock } from "../dock/open.ts";
+import { startDock, startsWithBrief, useDock } from "../dock/open.ts";
 import { useRecordings } from "../dock/recorder.ts";
 import { playback } from "../editor/playback.ts";
 import { createEditor, type Editor, EditorContext, useEditor } from "../editor/store.ts";
@@ -182,7 +182,9 @@ function WideLayout() {
     const { hidden, ...chosen } = savedLayout();
     const start = { ...sizes(), ...chosen };
     for (const panel of ["chat", "dock", "timeline"] as const) {
-      if (hidden?.[panel]) start[panel] = HIDDEN[panel];
+      // The brief is in the chat, so a chat that was hidden opens for it.
+      const asked = panel === "chat" && startsWithBrief();
+      if (hidden?.[panel] && !asked) start[panel] = HIDDEN[panel];
     }
     return start;
   });

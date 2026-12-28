@@ -16,6 +16,7 @@ import { PLACES } from "@picassio/graphics/scenery";
 import { THING_NAMES } from "@picassio/graphics/things";
 import { z } from "zod";
 import type { Ai } from "../ai/ai.ts";
+import { PROVIDERS, type ProviderId } from "../ai/providers.ts";
 import { type Asset, Assets } from "../assets/service.ts";
 import { AppError } from "../errors.ts";
 import { findCheckers } from "../generate/people.ts";
@@ -165,7 +166,23 @@ export class Studio {
     // Otherwise the script would be paid for before anybody hears of it.
     if (request.voice !== "none" || request.media !== "none")
       await findCheckers(this.deps.ai, ownerId);
+    await this.checkNarrator(ownerId, request);
     return chooseSetup(request, ownerId, this.deps.ai);
+  }
+
+  /** Before the script is paid for: without its key the video could never be finished. */
+  private async checkNarrator(ownerId: string, { voice }: StudioRequest) {
+    if (voice === "none") return;
+    const { ai, generate } = this.deps;
+    const { model } = await generate.estimate({ kind: "voice", prompt: "a", ...voice }, ownerId);
+    const provider = model.split("/")[0] as ProviderId;
+    if (await ai.hasKey(ownerId, provider)) return;
+    const { label } = PROVIDERS[provider];
+    throw new AppError(
+      422,
+      "no_key",
+      `The narrator needs a key for ${label}. Add it in Settings, or turn the narrator off.`,
+    );
   }
 
   /** Saves a script that a person edited, before the scenes are made. */
