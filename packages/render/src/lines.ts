@@ -147,7 +147,13 @@ function wrap(tokens: MeasuredWord[], maxWidth: number, space: number): Measured
 function balancedLines(tokens: MeasuredWord[], maxWidth: number, space: number): MeasuredWord[][] {
   let best = wrap(tokens, maxWidth, space);
   if (best.length < 2 || best.length > 4) return best;
-  let low = Math.max(...tokens.map((t) => t.width));
+  // A word goes with the signs that must stay beside it, or narrow lines would tear them apart.
+  let low = 0;
+  let together = 0;
+  tokens.forEach((token, i) => {
+    together = token.width + (i > 0 && sticks(tokens[i - 1]!, token) ? together : 0);
+    low = Math.max(low, Math.min(together, maxWidth));
+  });
   let high = maxWidth;
   for (let i = 0; i < 8; i++) {
     const middle = (low + high) / 2;

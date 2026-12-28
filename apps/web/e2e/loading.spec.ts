@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./base.ts";
 import { newProject, signUp } from "./helpers.ts";
 import { test as withProject } from "./project.ts";
 

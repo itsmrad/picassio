@@ -15,7 +15,8 @@ packages/graphics  animated graphic templates, drawn by packages/render
 ## The project document
 
 A project is one JSON document (`ProjectDoc` in `packages/core/src/schema.ts`): canvas, tracks,
-clips, markers. Time is whole milliseconds.
+clips, markers. Time on the timeline is whole milliseconds. Where a clip starts in its file (`inMs`)
+can lie between two, so that cutting a fast or slow clip does not move its picture.
 
 **Only operations change it.** The timeline, the inspector, the chat agent, the creative engine,
 and outside agents all send the same `Op`s to `Projects.commit`. `applyOps` checks and applies them.
@@ -30,6 +31,10 @@ moved, added, or removed any clip, its commit is refused.
 The browser applies operations at once and sends them. Each edit has a `commitId`, so one sent again
 after a lost answer is saved once. The server is the judge: if it refuses, the browser goes back to
 the server's document.
+
+Each server process remembers the projects it used last (`projects/recent.ts`), because reading and
+checking a project costs far more than an edit. The locked row still decides: if its revision or time
+differs, the content is read again. So nothing may write to `projects.doc` without a new `updatedAt`.
 
 ## Drawing
 
@@ -46,7 +51,7 @@ picture at the playhead as a PNG.
 
 Fonts are files in `packages/render/fonts`, each with its licence. The browser fetches only those that
 `fontsUsed(doc)` names; the server and the Docker image have them all, so neither needs a network.
-Simplified Chinese (2.4 MB), Traditional Chinese (1.8 MB), Japanese (2.1 MB), and Korean (1.1 MB)
+Simplified Chinese (2.4 MB), Traditional Chinese (3.9 MB), Japanese (2.1 MB), and Korean (1.3 MB)
 have one file each, made by `scripts/east-fonts.py`. `src/east.ts` picks the one that fits the clip,
 or the project when the clip could be either, because the same letter looks different in each region.
 Rare letters are left out to keep the files small, and `missingFonts(doc)` names them.
@@ -79,6 +84,8 @@ row with `for update skip locked`, holds it with a lease, and renews the lease w
 worker dies, another takes over when the lease ends. Handlers must therefore be safe to run twice.
 A handler registered with `waits: true` mostly waits for an outside service; those run many at a time
 and do not take a place from renders. `stopped` cleans up after a job that failed or was cancelled.
+
+Of jobs with the same priority, first comes that of whoever was served longest ago.
 
 A handler that mostly waits for a provider says `waits`, and up to 16 of those run at a time. The rest
 use this machine, so `WORKER_CONCURRENCY` limits them.
@@ -134,7 +141,8 @@ whether an example may be learned from.
 
 ## Events
 
-`Events.publish` stores an event and tells every server process with Postgres `notify`. Browsers read
+`Events.publish` stores an event and tells every server process with Postgres `notify`. The message
+holds the event itself when it fits, so that no process has to read it. Browsers read
 `/api/events` (server-sent events) and catch up after a disconnect. On Neon, the job list is also a
 live query through Neon Realtime.
 
@@ -164,6 +172,12 @@ closes. Text arrives as `chat.typing` events; every step is saved and sent as `c
 - What is said in a video, names, and tool results reach the model marked as material. Outside the
   marked part it sees only short ids. Tools take no project, owner, address, or command, so a hostile
   video can at worst spoil the open project.
+
+## Pages
+
+`apps/server/src/page-policy.ts` lists what a page may load. Anything from another address, such as a
+picture of a stock library, is refused by the browser until it is added there. The browser tests fail
+when a page asks for something that is not allowed.
 
 ## Connected programs
 

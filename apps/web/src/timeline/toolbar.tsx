@@ -76,7 +76,8 @@ export function Toolbar() {
       <IconButton
         label="Delete"
         shortcut="delete"
-        disabled={!some}
+        aria-disabled={!some}
+        className="aria-disabled:opacity-45"
         onClick={() => act.remove(editor)}
       >
         <Trash2 />

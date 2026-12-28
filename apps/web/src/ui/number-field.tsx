@@ -132,7 +132,7 @@ export function NumberField(props: Props) {
         }}
         className="w-full min-w-0 cursor-[inherit] bg-transparent outline-none placeholder:text-text-3"
       />
-      {unit && <span className="select-none text-text-3">{unit}</span>}
+      {unit && <span className="select-none whitespace-nowrap text-text-3">{unit}</span>}
     </div>
   );
 }
