@@ -94,23 +94,19 @@ no steady difference.
 
 ## Several web processes
 
-Three web processes, one worker, and one database, all on one runner with 4 cores. 50 people each had
-their project open at two processes and edited at both, twice a second together, and listened at the
-third. Each sent a picture whose parts went to all three. After 15 seconds one process was killed, and
-10 seconds later it started again. This ran on 3 runners.
+Three web processes, one worker, and one database, on one runner with 4 cores. 50 people each edited
+twice a second through two of the processes, listened at the third, and sent a picture. One process was
+killed after 15 seconds and started again 10 seconds later. On 3 runners:
 
-- **Edits:** all 12,631 were saved, each once. Afterwards all three processes showed the same projects,
-  with the last edit of every clip.
-- **News:** the other pages heard of every edit. The 32 event streams of the killed process connected
-  again elsewhere, and heard what they had missed within about 6 seconds on the two faster runners.
+- **Edits:** all 12,631 were saved, each once, and all three processes showed the same projects after it.
+- **News:** the other pages heard of every edit. Streams of the killed process connected again elsewhere
+  and caught up within about 6 seconds on the two faster runners.
 - **Jobs:** all 150 pictures were ready at the first attempt.
-- **Requests:** those to the killed process got no answer, 95 to 153 in a run, and worked when sent
-  again. With one process gone, 95 of 100 edits were saved within 155 and 599 ms on the two faster runners.
-- **The slowest processor could not keep up**, also before the kill: 95 of 100 edits took 5 to 9
-  seconds. Still nothing was lost.
+- **Waiting:** with one process gone, 95 of 100 edits were saved within 155 and 599 ms on the two faster
+  runners. The slowest could not keep up, also before the kill: 5 to 9 seconds. Nothing was lost there.
 
-The load table again, one process and then three on the same runner. 95th percentile of all requests
-in ms, middle of 3 runners and the range:
+One process and then three on the same runner. 95th percentile of all requests in ms, middle of 3
+runners and the range:
 
 | People | 1 process | 3 processes | Requests/s, 1 process | Requests/s, 3 processes |
 |---|---|---|---|---|
@@ -118,11 +114,9 @@ in ms, middle of 3 runners and the range:
 | 100 | 5637 (1895 to 7798) | 4055 (748 to 6674) | 174 | 197 |
 | 150 | 12116 (8936 to 12372) | 10361 (8013 to 11377) | 168 | 198 |
 
-With three processes the 4 cores are full: the database takes two of them, the web processes 1.3, and
-the script the rest. So more processes smooth out short waits, but serving many more people needs more
-cores or a database on a machine of its own, which we have not measured. Each web process uses about
-500 MB and up to 11 database connections. Request limits are counted by each process on its own, so
-three processes allow three times as many.
+With three processes the 4 cores are full, so more people need more cores or a database on a machine of
+its own, which we have not measured. Each web process uses about 500 MB and up to 11 database
+connections, and counts request limits on its own.
 
 ## Run it
 

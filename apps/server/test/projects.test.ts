@@ -135,6 +135,19 @@ test("refuses an invalid edit and changes nothing", async () => {
   expect((await ana("GET", `/api/projects/${id}`)).body.revision).toBe(0);
 });
 
+test("undoes an edit that sent -0 through the API", async () => {
+  const id = await newProject();
+  await commit(id, [text("clp_a", 5000)]);
+  // JSON.stringify writes -0 as 0. Other programs do not.
+  const startMs = (JSON as unknown as { rawJSON(text: string): unknown }).rawJSON("-0");
+  const moved = await commit(id, [{ type: "clip.update", clipId: "clp_a", patch: { startMs } }]);
+  expect(moved.status).toBe(200);
+  expect((await ana("POST", `/api/projects/${id}/undo`, {})).status).toBe(200);
+  expect((await open(id)).doc.tracks.flatMap((t: { clips: unknown[] }) => t.clips)).toMatchObject([
+    { id: "clp_a", startMs: 5000 },
+  ]);
+});
+
 test("undoing an agent's turn keeps edits made by hand after it", async () => {
   const id = await newProject();
   const agent = (ops: unknown[], baseRevision?: number) =>
