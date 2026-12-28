@@ -263,6 +263,13 @@ cuts, words, and music in it are measured. `read-recipe.ts` shows a model severa
 for the rest, and fits its answer around them, so a poor answer never changes what was measured. It lives
 in the example's `analysis`, together with what the person corrected.
 
+In the chat, "make one like this" needs no recipe and no paid model. `read_example` starts an
+`asset.example` job (`example.ts`), which only measures, and shows the assistant pictures of every shot.
+`make_like` puts new shots on the same times, in the lettering, colours, and beat that were measured. Its
+clips have ids made of the example and the number of the shot, so a second call replaces a shot. Shots
+are files, any graphic template, or a `drawing`: a scene of simple shapes that the assistant describes.
+`staging.ts` finds where words cover least of a drawing, and says what a viewer would not see.
+
 A style can also start from a built-in one (`presets.ts`). `planStyle` (`apply.ts`) turns a project
 and a style into `Op`s for the parts asked for: pauses, shots, transitions, colours, captions, titles,
 and music. It needs to know the footage first: the words in the transcript, and what `footage.ts`
