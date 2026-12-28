@@ -3,7 +3,7 @@ import type { ReadableStream } from "node:stream/web";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createFalClient } from "@fal-ai/client";
 import { callProvider, ProviderError, providerError } from "../ai/http.ts";
-import { AppError } from "../errors.ts";
+import { AppError, PlainError } from "../errors.ts";
 import { IMAGE_SIZES, imageSize } from "./catalog.ts";
 import type { Maker, Reference } from "./maker.ts";
 import type { FinalRequest } from "./request.ts";
@@ -157,7 +157,7 @@ export async function openFalFile(
       const { status } = response;
       const message = `fal finished this, but its file did not arrive (${status}). Try again to look once more.`;
       // A plain error is tried again soon. The others are left to the person.
-      if (status === 408 || status === 429 || status >= 500) throw new Error(message);
+      if (status === 408 || status === 429 || status >= 500) throw new PlainError(message);
       throw new AppError(502, "file_missing", message);
     }
     const told = response.headers.get("content-type")?.split(";")[0] ?? OCTETS;

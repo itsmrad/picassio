@@ -39,7 +39,7 @@ const Content = z
   // Rounded shares may add up to a little more than 100.
   .refine((c) => !isPercent(c) || sumOf(c) <= 101, {
     path: ["parts"],
-    error: "add up to more than 100 percent. Correct the values, or use the bars template",
+    error: "the values add up to more than 100 percent. Correct them, or use the bars template",
   });
 type Content = z.infer<typeof Content>;
 

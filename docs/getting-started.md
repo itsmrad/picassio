@@ -18,8 +18,8 @@ bun install
 ```
 
 On Linux, `scripts/install-ffmpeg` installs the FFmpeg version we test with, and Picassio finds it by
-itself. The one from `apt` is often too old. On a Mac, run `brew install ffmpeg-full` (you need
-[Homebrew](https://brew.sh)). On Windows, install a full build. If it is not on your `PATH`, set
+itself. The one from `apt` is often too old. On a Mac, the same script installs it
+with [Homebrew](https://brew.sh). On Windows, install a full build. If it is not on your `PATH`, set
 `FFMPEG_PATH` and `FFPROBE_PATH` in a file named `.env.local`.
 
 ## 2. Start
@@ -54,7 +54,8 @@ stay with them, because those do not say which account wrote them.
 
 To take a project out, open its menu in the list, or **Download project** in the export window.
 **Download with media (zip)** holds the project (`project.json`), your original files, the timeline
-for other editors (`.otio` and `.fcpxml`), captions (`captions.srt`, if there are any), and
+for other editors (`.otio` and `.fcpxml`), captions (`captions.srt`, and one more file for a
+translation that is shown beside them), and
 `notes.txt`, which says what the timeline files leave out. **Download project file** is the project
 alone. To open either one again, choose **New project**, then **Open a project file**; media that your
 account does not have must be in the zip, or chosen together with the file.

@@ -7,7 +7,7 @@ import { actAs, currentAsker, currentKeyId } from "../access/current.ts";
 import type { Database, Db, Tx } from "../db/client.ts";
 import { olderThan, PAGE } from "../db/page.ts";
 import { jobs, workers } from "../db/schema.ts";
-import { AppError, notFound } from "../errors.ts";
+import { AppError, notFound, PlainError, reasonFor } from "../errors.ts";
 import type { Events } from "../events.ts";
 
 export type Job = typeof jobs.$inferSelect;
@@ -57,21 +57,8 @@ export interface EnqueueInput {
 const assetOf = ({ payload: { assetId } }: Job) => (typeof assetId === "string" ? { assetId } : {});
 
 /** Throw this from a handler when trying again cannot help. */
-export class PermanentError extends Error {
+export class PermanentError extends PlainError {
   override name = "PermanentError";
-}
-
-const OUR_FAULT = "Something went wrong on our side. Please try again.";
-/** An error that crossed from another thread is a plain one, and only its text tells where it began. */
-const FROM_SYSTEM = /^E[A-Z]+: |\[(error|fatal|panic)\]/;
-/**
- * What a person reads about a failed job. The errors we write are plain ones, or of our own classes.
- * All others name paths, addresses, and queries of this server, and stay in the log.
- */
-function reasonOf(error: unknown): string {
-  if (error instanceof AppError || error instanceof PermanentError) return error.message;
-  const plain = error instanceof Error && error.constructor === Error && !("code" in error);
-  return plain && !FROM_SYSTEM.test(error.message) ? error.message : OUR_FAULT;
 }
 
 const LEASE_MS = 30_000;
@@ -571,7 +558,7 @@ export class Jobs {
       if (reason === "lost") return;
       if (reason === "cancelled") return await this.finish(job, { status: "cancelled" });
       if (reason === "shutdown") return await this.handBack(job);
-      const message = reasonOf(error);
+      const message = reasonFor(error);
       const again = !(error instanceof PermanentError) && job.attempts < job.maxAttempts;
       log.warn({ err: error, again }, "job failed");
       if (again) {

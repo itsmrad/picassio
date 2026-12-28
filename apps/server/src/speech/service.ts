@@ -15,7 +15,7 @@ import { AppError, notFound } from "../errors.ts";
 import type { Generate } from "../generate/service.ts";
 import { type Job, type JobContext, type Jobs, PermanentError } from "../jobs/queue.ts";
 import { convert } from "../media/convert.ts";
-import type { Ffmpeg } from "../media/ffmpeg.ts";
+import { type Ffmpeg, FROM_ZERO } from "../media/ffmpeg.ts";
 import type { Storage } from "../storage.ts";
 import { elevenlabsListener } from "./elevenlabs.ts";
 import { openRecording, type Recording } from "./pcm.ts";
@@ -239,8 +239,9 @@ export class Speech {
       const key = assets.fileKey(asset, asset.files.proxy ? "proxy" : "original");
       await storage.getFile(key, file, signal);
       const plain = join(folder, "sound");
-      const format = ["-vn", "-ac", "1", "-ar", String(RATE), "-f", "s16le", plain];
-      await convert(ffmpeg, ["-i", file, ...format], signal);
+      // Sound that starts after the picture would be written down too early.
+      const mono = ["-vn", "-af", FROM_ZERO, "-ac", "1", "-ar", String(RATE)];
+      await convert(ffmpeg, ["-i", file, ...mono, "-f", "s16le", plain], signal);
       const sound = await openRecording(plain, RATE);
       return await this.listen(job, asset, sound, { signal, progress });
     } catch (error) {

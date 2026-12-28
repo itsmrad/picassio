@@ -9,6 +9,7 @@ const callWith = (page: Page, key: string) =>
 
 test("an API key: make it with the keyboard, use it, see that it was used, revoke it", async ({
   page,
+  browserName,
 }) => {
   await signUp(page);
   await newProject(page);
@@ -33,9 +34,13 @@ test("an API key: make it with the keyboard, use it, see that it was used, revok
   const shown = page.getByRole("dialog", { name: "Copy your key now" });
   const key = await shown.getByLabel("key", { exact: true }).inputValue();
   expect(key).toMatch(/^pcs_live_/);
-  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  // The others have no such permissions, and ask the person at every read.
+  const canReadClipboard = browserName === "chromium";
+  if (canReadClipboard) {
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  }
   await shown.getByRole("button", { name: "Copy key" }).click();
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(key);
+  if (canReadClipboard) expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(key);
   // Escape must not throw away the only copy.
   await page.keyboard.press("Escape");
   await expect(shown).toBeVisible();
