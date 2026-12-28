@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { InferResponseType } from "hono/client";
-import { Check, MessageCircle, Trash2 } from "lucide-react";
+import { Check, MessageCircle } from "lucide-react";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { playback } from "../editor/playback.ts";
 import { useEditor } from "../editor/store.ts";
@@ -9,7 +9,6 @@ import { listen } from "../lib/events.ts";
 import { ago } from "../lib/format.ts";
 import { readAgain } from "../lib/queries.ts";
 import { Button } from "../ui/button.tsx";
-import { IconButton } from "../ui/icon-button.tsx";
 import { Popover } from "../ui/popover.tsx";
 import { useFinder } from "../ui/shortcuts.ts";
 import { Textarea } from "../ui/textarea.tsx";
@@ -55,11 +54,8 @@ function useComments() {
     add,
     setDone: ({ id }: Comment, done: boolean) =>
       save(() => read(route[":commentId"].$patch({ param: param(id), json: { done } }))),
-    remove: async ({ id, atMs, text }: Comment) => {
-      const gone = await save(() => read(route[":commentId"].$delete({ param: param(id) })));
-      const action = { label: "Undo", run: () => void add(atMs, text) };
-      if (gone) toast("Comment deleted.", { action });
-    },
+    remove: ({ id }: Comment) =>
+      save(() => read(route[":commentId"].$delete({ param: param(id) }))),
   };
 }
 
@@ -69,6 +65,8 @@ export function Comments() {
   const fps = useEditor((s) => s.doc.canvas.fps);
   const pxPerMs = useView((s) => s.pxPerMs);
   const open = useView((s) => s.comment);
+  // Not in the next project that is opened.
+  useEffect(() => close, []);
   /** Kept when the popover closes, so that a click beside it loses nothing. */
   const unsent = useRef("");
   useFinder(
@@ -142,13 +140,7 @@ export function Comments() {
                     <Button size="sm" onClick={() => comments.setDone(comment, !comment.done)}>
                       {comment.done ? "Not done" : "Mark as done"}
                     </Button>
-                    <IconButton
-                      size="sm"
-                      label="Delete comment"
-                      onClick={() => comments.remove(comment)}
-                    >
-                      <Trash2 />
-                    </IconButton>
+                    <Delete onDelete={() => comments.remove(comment)} />
                   </div>
                 </li>
               ))}
@@ -203,6 +195,21 @@ const Pin = ({ done }: { done?: boolean }) => (
     {done && <Check aria-hidden className="absolute inset-1 size-2 stroke-3" />}
   </span>
 );
+
+/** Asks by its second press, because a comment cannot be brought back. */
+function Delete({ onDelete }: { onDelete(): void }) {
+  const [asked, setAsked] = useState(false);
+  return (
+    <Button
+      size="sm"
+      look={asked ? "danger" : "quiet"}
+      onClick={asked ? onDelete : () => setAsked(true)}
+      onBlur={() => setAsked(false)}
+    >
+      {asked ? "Delete for good" : "Delete"}
+    </Button>
+  );
+}
 
 interface WriteProps {
   label: string;

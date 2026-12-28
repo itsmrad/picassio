@@ -790,9 +790,9 @@ test("a comment is written at the playhead, shown by a pin, marked as done, and 
   await open(three(project));
   const before = await saved();
   const timeline = page.getByRole("region", { name: "Timeline" });
-  await page.keyboard.press("Down");
+  await page.keyboard.press("ArrowDown");
   await page.keyboard.press("c");
-  const field = page.getByRole("textbox", { name: "New comment at 0:01.00" });
+  const field = page.getByRole("textbox", { name: "New comment at 0:04.00" });
   await expect(field).toBeFocused();
   await page.keyboard.type("Shorter, please");
   // Closing it by accident loses nothing.
@@ -806,17 +806,17 @@ test("a comment is written at the playhead, shown by a pin, marked as done, and 
 
   await page.keyboard.press("End");
   await page.reload();
-  await timeline.getByRole("button", { name: "Comment at 0:01.00: Shorter, please" }).click();
-  const popover = page.getByRole("dialog", { name: "Comments at 0:01.00" });
+  await timeline.getByRole("button", { name: "Comment at 0:04.00: Shorter, please" }).click();
+  const popover = page.getByRole("dialog", { name: "Comments at 0:04.00" });
   await popover.getByRole("button", { name: "Mark as done" }).click();
   await expect(
-    timeline.getByRole("button", { name: "Comment at 0:01.00, done: Shorter, please" }),
+    timeline.getByRole("button", { name: "Comment at 0:04.00, done: Shorter, please" }),
   ).toBeVisible();
-  await popover.getByRole("button", { name: "Delete comment" }).click();
   const pins = timeline.getByRole("button", { name: /^Comment at/ });
-  await expect(pins).toBeHidden();
-  await page.getByRole("button", { name: "Undo" }).last().click();
+  await popover.getByRole("button", { name: "Delete" }).click();
   await expect(pins).toBeVisible();
+  await popover.getByRole("button", { name: "Delete for good" }).click();
+  await expect(pins).toBeHidden();
   // Not one edit of the project.
   expect(await saved()).toEqual(before);
 });
