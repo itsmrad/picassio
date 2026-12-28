@@ -381,6 +381,41 @@ test("long jobs leave a place for short ones", async () => {
   await queue.stop();
 });
 
+test("jobs that wait for other jobs do not take their places, and both stop with the worker", async () => {
+  const queue = worker();
+  queue.handle("part", async () => ({}), { waits: true });
+  queue.handle(
+    "whole",
+    async ({ job, signal }) => {
+      const part = await queue.enqueue({ type: "part", ownerId: job.ownerId, payload: {} });
+      while ((await queue.get(part.id, job.ownerId)).status !== "succeeded") {
+        signal.throwIfAborted();
+        await new Promise((done) => setTimeout(done, 50));
+      }
+      return {};
+    },
+    { waitsForJobs: true },
+  );
+  let started = 0;
+  const untilStopped = ({ signal }: JobContext) => {
+    started++;
+    return new Promise<never>((_, reject) =>
+      signal.addEventListener("abort", () => reject(new Error("stopped"))),
+    );
+  };
+  queue.handle("long part", untilStopped, { waits: true });
+  queue.handle("long whole", untilStopped, { waitsForJobs: true });
+  const wholes = await Promise.all(Array.from({ length: 16 }, () => enqueue("whole")));
+  await queue.start(1);
+  for (const { id } of wholes) await reach(id, "succeeded");
+
+  const long = [await enqueue("long part"), await enqueue("long whole")];
+  await until(async () => started === 2);
+  await queue.stop();
+  for (const { id } of long) expect((await status(id)).status).toBe("queued");
+  for (const { id } of long) await queue.cancel(id, ana.userId);
+});
+
 test("thousands of jobs from one person do not slow down the next person's", async () => {
   const queue = worker();
   queue.handle("crowded", async () => ({}), { waits: true, perPerson: 1 });

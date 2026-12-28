@@ -167,10 +167,21 @@ export class EditSession {
   }
 
   /** Exports started for this message, also before an interruption. */
-  async startedExports() {
-    const { ownerId, projectId, groupId } = this.options;
+  startedExports() {
+    return this.exportsOf([this.options.groupId]);
+  }
+
+  /** What earlier tries at this message exported or are still exporting. */
+  async exportsOfEarlierTries() {
+    const exports = await this.exportsOf(this.options.earlierTries ?? []);
+    return exports.filter((job) => !["failed", "cancelled"].includes(job.status));
+  }
+
+  private async exportsOf(groupIds: string[]) {
+    if (!groupIds.length) return [];
+    const { ownerId, projectId } = this.options;
     const exports = await this.services.jobs.list(ownerId, projectId, "export");
-    return exports.filter((job) => job.payload.runId === groupId);
+    return exports.filter((job) => groupIds.includes(job.payload.runId as string));
   }
 
   get durationMs() {

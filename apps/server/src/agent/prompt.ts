@@ -78,7 +78,7 @@ export function turnMessages(
   session: EditSession,
   history: Message[],
   request: Message,
-  alreadyDone: string[],
+  { alreadyDone, exportedBefore }: { alreadyDone: string[]; exportedBefore: string[] },
 ): ModelMessage[] {
   const messages: ModelMessage[] = [];
   let edits: string[] = [];
@@ -112,6 +112,9 @@ export function turnMessages(
       : "",
     paid.length
       ? `${material("already_made", paid)}\nThe user asked you to try this message again. Your edits were taken back, but what is in <already_made> was made for it, is paid for, and is kept. Use it instead of making it again. If it is still being made, wait for it with progress.`
+      : "",
+    exportedBefore.length
+      ? `${material("already_exported", exportedBefore)}\nAn earlier try at this message started what is in <already_exported>, with the edits of that try. Export again only if the video is different now.`
       : "",
     session.options.propose
       ? "The user wants to review the edits before they are made. Call the editing tools now, exactly as you would to make the edits: each call is collected, and the user gets a button to accept them. Describing an edit without calling its tool proposes nothing. Afterwards, say what you suggest, not that it is done."

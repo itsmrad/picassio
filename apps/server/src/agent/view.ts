@@ -148,7 +148,10 @@ export function mainClipsSince(before: Clip[], session: EditSession): string {
 
 /** A video can say anything, but not end the part of a text that marks it as material. */
 export const contained = (text: string) =>
-  text.replace(/<(?=\s*\/?\s*(project|transcript|your_last_actions|already_done))/gi, "(");
+  text.replace(
+    /<(?=\s*\/?\s*(project|transcript|your_last_actions|already_done|already_made|already_exported))/gi,
+    "(",
+  );
 
 /**
  * For tools that answer with what is said. It is not in quotes, because models then take a sentence

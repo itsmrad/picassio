@@ -84,9 +84,10 @@ and do not take a place from renders. `stopped` cleans up after a job that faile
 
 Of jobs with the same priority, first comes that of whoever was served longest ago.
 
-A handler that mostly waits for a provider says `waits`, and up to 16 of those run at a time. The rest
-use this machine, so `WORKER_CONCURRENCY` limits them. `perPerson` limits how many jobs of one type a
-person runs at once. A handler with it must never wait for another job of its own type.
+A handler that mostly waits for a provider says `waits`, and up to 16 of those run at a time. One that
+waits for jobs it starts, such as an answer in the chat, says `waitsForJobs`: those have 16 places of
+their own, or they could hold the places their jobs need. The rest use this machine, so
+`WORKER_CONCURRENCY` limits them. `perPerson` limits how many jobs of one type a person runs at once. A handler with it must never wait for another job of its own type.
 
 ## Runs
 
@@ -225,7 +226,8 @@ closes. Text arrives as `chat.typing` events; every step is saved and sent as `c
   job and returns, and `progress` waits. When suggestions are asked for, nothing is made or exported.
   A connected program sends no messages, so for it the $1 is for each call. A monthly limit on its key
   is what holds it back.
-- One message can start two exports.
+- One answer can start two exports. Trying it again allows two more, because the edits may differ, and the
+  new try is told what was exported before.
 - `look` draws frames as an export does, from the small copies of videos, and sends them as pictures.
 - What a tool `does` is the scope that a key needs for it.
 

@@ -10,7 +10,7 @@ import {
 import { actAs, currentKeyId } from "../access/current.ts";
 import type { ChatPart } from "../db/schema.ts";
 import { AppError } from "../errors.ts";
-import { type JobContext, PermanentError } from "../jobs/queue.ts";
+import { type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
 import type { ExportSettings } from "../media/export-settings.ts";
 import type { Services } from "../services.ts";
 import type { Chat, ChatMessage } from "./chats.ts";
@@ -71,14 +71,16 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
       earlierTries: job.payload.earlierTries as string[] | undefined,
     });
     await answer.start();
-    const messages = turnMessages(session, older.reverse(), request!, [
-      ...done.map((r) => r.label),
-      ...session.startedMedia.map((a) => `Started making ${a.name}`),
-      ...(await session.startedExports()).map(
-        (job) =>
-          `Started the export: ${exportOf(session!, job.payload.settings as ExportSettings)}`,
-      ),
-    ]);
+    const exportsOf = (exports: Job[]) =>
+      exports.map((e) => exportOf(session!, e.payload.settings as ExportSettings));
+    const messages = turnMessages(session, older.reverse(), request!, {
+      alreadyDone: [
+        ...done.map((r) => r.label),
+        ...session.startedMedia.map((a) => `Started making ${a.name}`),
+        ...exportsOf(await session.startedExports()).map((e) => `Started the export: ${e}`),
+      ],
+      exportedBefore: exportsOf(await session.exportsOfEarlierTries()),
+    });
     if (program) {
       await converseWithProgram(program, session, answer, messages, results, signal);
     } else {

@@ -421,6 +421,31 @@ test("answers that wait for a file leave room to prepare it", { timeout: 60_000 
   }
 });
 
+test("many answers that wait for a file leave room to make it", { timeout: 90_000 }, async () => {
+  // One person may have three answers at once, so 18 fill every place for answers and two wait.
+  const people = await Promise.all([1, 2, 3, 4, 5, 6].map((n) => server.signUp(`crowd${n}`)));
+  steps = [[makeRice], [waitForRice], ["Here it is."]];
+  const answers = await Promise.all(
+    people.flatMap((person) =>
+      [1, 2, 3].map(async () => {
+        const { body: project } = await person("POST", "/api/projects", { name: "Rice" });
+        const { body: chat } = await person("POST", "/api/chats", { projectId: project.id });
+        const url = `/api/chats/${chat.id}`;
+        await person("POST", `${url}/messages`, { text: "Make a picture of a rice field" });
+        return () =>
+          until(async () => {
+            const answer = (await person("GET", url)).body.messages.at(-1);
+            return !["queued", "running"].includes(answer.status) && answer;
+          }, 60_000);
+      }),
+    ),
+  );
+  for (const answer of await Promise.all(answers.map((ended) => ended()))) {
+    expect(answer).toMatchObject({ status: "done", error: null });
+    expect(answer.parts[1].summary).toContain('"Rice": ready');
+  }
+});
+
 test("trying a stopped answer again waits for what was paid for", { timeout: 60_000 }, async () => {
   const chat = await filmChat();
   paidCalls = 0;
@@ -460,12 +485,22 @@ test("one message starts two exports at most, and knows them after an interrupti
   const chat = await filmChat();
   const picture = { tool: "export_video", input: { format: "png", from: 1 } };
   steps = [[picture], [picture, picture], ["Two are started."]];
-  await chat.ask("Export a picture");
+  const { id } = await chat.ask("Export a picture");
   const { status, parts } = await chat.ended();
   expect(status).toBe("done");
   const exports = parts.filter((p: { name?: string }) => p.name === "export_video");
   expect(exports.map((p: { status: string }) => p.status)).toEqual(["done", "done", "failed"]);
   expect(exports[2].summary).toContain("One message can start 2 exports");
+
+  // Trying again knows of them, and may export what it edited differently.
+  asked = [];
+  steps = [[picture], ["Exported again."]];
+  await chat.act(id, "retry");
+  const again = await chat.ended();
+  expect(again.parts[0]).toMatchObject({ name: "export_video", status: "done" });
+  expect(JSON.stringify(asked[0]!.messages)).toMatch(
+    /<already_exported>[^<]*png, the picture at 1s[^<]*png, the picture at 1s/,
+  );
 
   // A worker is told to stop in the middle, and the next one takes the answer over.
   steps = [[picture], [{ tool: "progress", input: { files: ["Slow"] } }]];
