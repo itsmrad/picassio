@@ -12,6 +12,8 @@ export interface EditorState {
   /** The same without the drag in progress. Changes under a drag when someone else edits. */
   settled: ProjectDoc;
   revision: number;
+  /** The revision that the last undo made. Redo is possible while it is the newest. */
+  undoneAt: number | null;
   status: SyncStatus;
   /** Selected clips, in the order they were picked. */
   selection: string[];
@@ -86,6 +88,7 @@ export function createEditor(
       doc: project.doc,
       settled: project.doc,
       revision: project.revision,
+      undoneAt: null,
       status: "saved",
       selection: [],
       notice: null,
@@ -129,7 +132,9 @@ export function createEditor(
       undo: (groupId) =>
         step("Undone.", async () => {
           try {
-            return await sync.undo(groupId, !groupId && skip);
+            const result = await sync.undo(groupId, !groupId && skip);
+            set((s) => ({ undoneAt: s.revision }));
+            return result;
           } catch (error) {
             const { code, message } = error as { code?: string; message: string };
             if (code !== "undo_blocked") throw error;

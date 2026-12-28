@@ -31,21 +31,23 @@ export function StylePage({ id }: { id: string }) {
   if (style.error && !style.data) {
     const missing = style.error instanceof ApiError && style.error.status === 404;
     return (
-      <EmptyState
-        className="h-full"
-        title={missing ? "This style does not exist" : "The style did not open"}
-        hint={missing ? "It may have been deleted." : style.error.message}
-        action={
-          missing ? (
-            <Button onClick={() => go("/styles")}>All styles</Button>
-          ) : (
-            <Button onClick={() => style.refetch()}>Try again</Button>
-          )
-        }
-      />
+      <Page>
+        <EmptyState
+          className="py-24"
+          title={missing ? "This style does not exist" : "The style did not open"}
+          hint={missing ? "It may have been deleted." : style.error.message}
+          action={
+            missing ? (
+              <Button onClick={() => go("/styles")}>All styles</Button>
+            ) : (
+              <Button onClick={() => style.refetch()}>Try again</Button>
+            )
+          }
+        />
+      </Page>
     );
   }
-  return style.data ? <Profile style={style.data} /> : null;
+  return style.data ? <Profile style={style.data} /> : <Page>{null}</Page>;
 }
 
 function Profile({ style }: { style: Style }) {
@@ -74,7 +76,7 @@ function Profile({ style }: { style: Style }) {
     <Page>
       <h1 className="sr-only">{style.name}</h1>
       <div className="flex flex-col gap-8">
-        <header className="flex items-center gap-2">
+        <header className="-my-1 -ml-1.5 max-md:-mt-2 flex items-center gap-2">
           <IconButton label="All styles" onClick={() => go("/styles")}>
             <ArrowLeft aria-hidden />
           </IconButton>
@@ -106,7 +108,7 @@ function Profile({ style }: { style: Style }) {
         description="Projects that were edited in this style stay as they are. This cannot be undone."
         footer={
           <>
-            <Button onClick={() => setRemoving(false)}>Keep it</Button>
+            <Button onClick={() => setRemoving(false)}>Cancel</Button>
             <Button look="danger" busy={remove.isPending} onClick={() => remove.mutate()}>
               Delete style
             </Button>
@@ -152,7 +154,7 @@ function Measured({
               className={cx("flex items-start gap-6 max-md:flex-col", stacked && "flex-col gap-3")}
             >
               {title === "Captions" && <CaptionSample values={values} />}
-              <ul className="w-full min-w-0 flex-1 divide-y divide-bg-3">
+              <ul className="w-full min-w-0 flex-1 divide-y divide-line">
                 {rows.map((field) => (
                   <FieldRow
                     key={field.key}

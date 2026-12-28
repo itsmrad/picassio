@@ -130,7 +130,8 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   const about = [
     !isSound(format) && `${size.width} x ${size.height}`,
     format !== "png" && clock(endMs - startMs),
-    bytes !== null && `${isSound(format) ? "about" : "usually under"} ${fileSize(bytes)}`,
+    bytes && `about ${fileSize(bytes.usual)}`,
+    bytes && !isSound(format) && `up to ${fileSize(bytes.busy)} with a lot of movement`,
   ].filter(Boolean);
   return (
     <Dialog open onClose={onClose} title="Export" width={480}>
