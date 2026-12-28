@@ -251,7 +251,7 @@ export async function estimateHighlights(services: Services, ownerId: string, as
 function startOnce({ database, jobs }: Services, assetId: string, input: EnqueueInput) {
   return database.db.transaction(async (tx) => {
     // Requests for one file wait for each other here.
-    await tx.select().from(assetTable).where(eq(assetTable.id, assetId)).for("update");
+    await tx.select().from(assetTable).where(eq(assetTable.id, assetId)).for("no key update");
     return (await jobs.unfinished(input, tx)) ?? jobs.enqueue(input, tx);
   });
 }

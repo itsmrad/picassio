@@ -442,3 +442,29 @@ test.runIf(process.env.TEST_DATABASE_URL)(
   },
   60_000,
 );
+
+test.runIf(process.env.TEST_DATABASE_URL)(
+  "one video can be searched for clips and shared at once",
+  async () => {
+    const { ai, assets } = server.services;
+    // Someone new, because a person can only share so often in a minute.
+    const eve = await server.signUp("eve");
+    const { userId: ownerId } = eve;
+    await saveKey(server.services, ownerId, "anthropic", "key");
+    // It stays, because the jobs go on after this test.
+    vi.spyOn(ai, "model").mockRejectedValue(new Error("Nobody is asked here."));
+    const words = [{ text: "Hello.", startMs: 0, endMs: 500 }];
+    for (let i = 0; i < 20; i++) {
+      const asset = await assets.create({
+        ...{ ownerId, kind: "video", name: "a", mime: "video/mp4", source: "upload" },
+        ...{ status: "ready", durationMs: 65_000, transcript: { language: "en", words } },
+      });
+      const both = await Promise.all([
+        eve("POST", "/api/smart/highlights", { assetId: asset.id }),
+        eve("POST", "/api/shares", { assetId: asset.id, title: "a" }),
+      ]);
+      expect(both.map(({ status }) => status)).toEqual([202, 201]);
+    }
+  },
+  60_000,
+);
