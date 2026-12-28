@@ -12,6 +12,9 @@ interface Part {
   inMs: number;
 }
 
+/** With the sound device of CI, Firefox stopped answering in 8 of 64 tries of the tests that use this. */
+const FREEZES = "Firefox can freeze here with the sound device of CI";
+
 /** Four-second pieces that jump about in the file, so that every cut can be seen and heard. */
 const pieces = (seconds: number): Part[] =>
   Array.from({ length: Math.ceil(seconds / 4) }, (_, i) => ({
@@ -167,6 +170,7 @@ test("a loop starts again without a hole in picture or sound", { tag: "@realtime
   project,
   browserName,
 }) => {
+  test.skip(browserName === "firefox", FREEZES);
   const { page, open } = project;
   await listenIn(page);
   await open(onMain(project, [{ startMs: 0, durationMs: 2000, inMs: 5000 }]));
@@ -557,7 +561,9 @@ test("a browser without frame decoding still shows and plays the project", {
 
 test("I and O loop a range, and J K L play both ways", { tag: "@realtime" }, async ({
   project,
+  browserName,
 }) => {
+  test.skip(browserName === "firefox", FREEZES);
   const { page, open } = project;
   await open(onMain(project, pieces(12)));
   await page.keyboard.press("ArrowDown");

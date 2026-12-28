@@ -71,3 +71,7 @@ jobs:
           pactl set-default-sink quick
       - run: npm run e2e
         env: { E2E_BROWSER: "${{ matrix.browser }}" }
+      # Opens with `npx playwright show-trace`. Anyone can download it: this job must never have a secret.
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with: { name: "failed-browser-tests-${{ matrix.browser }}", path: apps/web/test-results, retention-days: 5 }
