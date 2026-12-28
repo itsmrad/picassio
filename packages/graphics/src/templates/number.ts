@@ -37,7 +37,8 @@ const labelAt = (s: Stage, c: Content, landsAt: number) =>
 /** Counts up and lands on the value. The room is set by the final figure, so nothing jumps. */
 function countUp(s: Stage, c: Content, room: Box, align: "left" | "center", landsAt: number): Box {
   const show = writerOf(c);
-  const start = c.from ?? 0;
+  // A time such as "12 h 25 min" stands still: "3 h 25 min" was never true.
+  const start = c.from ?? (/\d/.test(c.suffix ?? "") ? c.value : 0);
   const length = countMs(landsAt);
   const p = clamp01((s.realMs - (landsAt - length)) / length);
   const eased = EASE.out(p);

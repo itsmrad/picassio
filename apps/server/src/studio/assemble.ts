@@ -216,7 +216,8 @@ class Draft {
     const { scene, picture } = piece;
     if (picture) this.asset(picture);
     const base = { id: this.id(scene.id, "picture"), name: scene.headline };
-    const clip = { ...pictureClip(piece, at.durationMs), ...base, ...at } as Clip;
+    const shown = pictureClip(at.startMs ? piece : opened(piece), at.durationMs);
+    const clip = { ...shown, ...base, ...at } as Clip;
     this.add({ type: "clip.add", trackId, clip });
   }
 
@@ -297,8 +298,22 @@ class Draft {
   }
 }
 
-function pictureClip({ picture, graphic }: Piece, durationMs: number) {
-  if (!picture) return { type: "graphic", graphic: { ...graphic } };
+/** By then the first item of a graphic is there. */
+const OPENED_MS = 800;
+
+/** The video starts on a picture, not on an empty frame. Items still come as they are said. */
+function opened(piece: Piece): Piece & { offsetMs: number } {
+  const { graphic } = piece;
+  // The first of several is what the first frame shows.
+  const beats = graphic.beats?.map((ms, i, all) => (i || all.length === 1 ? ms + OPENED_MS : ms));
+  return { ...piece, graphic: { ...graphic, ...(beats && { beats }) }, offsetMs: OPENED_MS };
+}
+
+function pictureClip(
+  { picture, graphic, offsetMs }: Piece & { offsetMs?: number },
+  durationMs: number,
+) {
+  if (!picture) return { type: "graphic", graphic: { ...graphic }, offsetMs };
   const transform = { fit: "cover" as const };
   if (picture.kind === "image") {
     // A slow push in keeps a still picture alive.

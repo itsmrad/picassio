@@ -281,6 +281,17 @@ test("a label does not say its own figure again", () => {
   expect(levels).toEqual([{ label: "About $17,300", value: 17300 }]);
 });
 
+test("a time stands in one piece above its label", () => {
+  const time = (suffix: string, label: string) => tidy({ value: 12, suffix, label }, [], "en");
+  const whole = { value: 12, suffix: " h 25 min", label: "from one high tide to the next" };
+  expect(time(" hours 25", "minutes from one high tide to the next")).toEqual(whole);
+  expect(time(" hours", "and 25 minutes from one high tide to the next")).toEqual(whole);
+  expect(time(" min 25", "seconds to boil")).toMatchObject({ suffix: " min 25 s" });
+  // Nothing would be left to say what it is, or it is one figure.
+  expect(time(" hours 25", "minutes")).toMatchObject({ suffix: " hours 25", label: "minutes" });
+  expect(time(" hours", "of 25 are spent asleep")).toMatchObject({ suffix: " hours" });
+});
+
 test("two people keep their sides, whoever speaks first", () => {
   const maya = { name: "Maya, 65", look: "maya" };
   const leo = { name: "Leo, 65", look: "leo" };

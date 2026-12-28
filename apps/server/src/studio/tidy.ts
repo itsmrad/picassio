@@ -30,6 +30,30 @@ export function labelWithoutValue(label: string, value: number, language: string
   return rest ? rest[0]!.toUpperCase() + rest.slice(1) : label;
 }
 
+/** Hours with minutes, and minutes with seconds, after the first of the two figures. */
+const TIMES = [
+  {
+    all: /^\s*(?:hours?|hrs?|h)\b[\s,]*(?:and\s+)?(\d{1,2})\s*(?:minutes?|mins?)\b[\s:,]*(.+)$/i,
+    units: ["h", "min"],
+  },
+  {
+    all: /^\s*(?:minutes?|mins?)\b[\s,]*(?:and\s+)?(\d{1,2})\s*(?:seconds?|secs?|s)\b[\s:,]*(.+)$/i,
+    units: ["min", "s"],
+  },
+];
+
+/** "12 hours 25" above "minutes to the next tide" is one time: "12 h 25 min" above "to the next tide". */
+function wholeTime(content: Content): Content {
+  const { value, suffix = "", label } = content;
+  if (typeof value !== "number" || typeof suffix !== "string" || typeof label !== "string")
+    return content;
+  for (const { all, units } of TIMES) {
+    const [, second, rest] = `${suffix} ${label}`.match(all) ?? [];
+    if (rest) return { ...content, suffix: ` ${units[0]} ${second} ${units[1]}`, label: rest };
+  }
+  return content;
+}
+
 /** Puts right what models often get wrong and code can mend, so that nobody is asked again. */
 export function tidy(content: Content, cast: string[], language: string): Content {
   const entries = Object.entries(content).map(([field, items]) => {
@@ -45,7 +69,7 @@ export function tidy(content: Content, cast: string[], language: string): Conten
       }),
     ];
   });
-  return inCastOrder(Object.fromEntries(entries), cast);
+  return inCastOrder(wholeTime(Object.fromEntries(entries)), cast);
 }
 
 interface Talk {
