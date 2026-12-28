@@ -665,7 +665,7 @@ test("shows how much of this server's keys is used, but not in dollars", async (
 
 test("voices a person made themselves need their own ElevenLabs key", async () => {
   const { config, generate } = server.services;
-  config.ELEVENLABS_API_KEY = "server-key";
+  Object.assign(config, { ELEVENLABS_API_KEY: "server-key", ANTHROPIC_API_KEY: "server-key" });
   const request = { kind: "voice", prompt: "Hi", voice: "myOwnVoice" } as const;
   const refused = { message: expect.stringContaining("no voice called myOwnVoice") };
   await expect(generate.estimate(request, ana.userId)).rejects.toMatchObject(refused);
@@ -685,7 +685,6 @@ test("voices a person made themselves need their own ElevenLabs key", async () =
   // It fails, and then the person removes their key: retry must not use the voice on ours.
   const cut = "https://api.elevenlabs.io/v1/text-to-speech/myOwnVoice/with-timestamps";
   answers[cut] = () => json({ detail: "no" }, 422);
-  config.ANTHROPIC_API_KEY = "server-key";
   answers[MESSAGES] = () => streamed('{"realPerson": false, "who": ""}');
   await server.services.jobs.start(1);
   const { body } = await ana("POST", "/api/generate", request);
