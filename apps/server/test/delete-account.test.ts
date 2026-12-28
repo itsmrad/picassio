@@ -254,6 +254,22 @@ test("everything of a person goes, and nothing of anybody else", async () => {
   expect((await server.anonymous("POST", "/api/auth/sign-up/email", again)).status).toBe(200);
 }, 90_000);
 
+test("a new account does not bring new money for this server's keys", async () => {
+  const { config, spending } = server.services;
+  const call = { provider: "elevenlabs", model: "m", paidBy: "platform" } as const;
+  const spend = (person: Person, maxUsd: number) =>
+    spending.reserve({ ownerId: person.userId, purpose: "voice" }, { ...call, maxUsd });
+  const zoe = await server.signUp("zoe");
+  const paid = await spend(zoe, config.PLATFORM_LIMIT_USD);
+  await paid.sent();
+  await paid.settle(config.PLATFORM_LIMIT_USD, {});
+  expect((await remove(zoe)).status).toBe(200);
+  await until(() => isGone(zoe));
+
+  const again = await server.signUp("zoe");
+  await expect(spend(again, 0.01)).rejects.toMatchObject({ code: "platform_limit" });
+});
+
 test("work and paid calls stop first, and what a stopping job still stores goes too", async () => {
   const { jobs, spending, storage } = server.services;
   const eva = await server.signUp("eva");
