@@ -49,12 +49,20 @@ export function wordsFaults(doc: ProjectDoc): Fault[] {
   ];
 }
 
+/** Of a drawing, only its words: its numbers say where things are, and state nothing. */
+function readable(content: Record<string, unknown> = {}): Record<string, unknown> {
+  const { scene, steps } = content as { scene?: unknown; steps?: { say?: string }[] };
+  if (typeof scene !== "string" || !Array.isArray(steps)) return content;
+  const labels = [...scene.matchAll(/<text\b[^>]*>([^<]+)/g)].map(([, label]) => label!.trim());
+  return { words: [...steps.flatMap(({ say }) => say ?? []), ...labels] };
+}
+
 /** What the viewer reads in a clip. */
 export function wordsOn(clip: Clip): string {
   if (clip.type === "text") return clip.text;
   if (clip.type !== "graphic") return "";
-  const { content } = clip.graphic as { content?: Record<string, unknown> };
-  const { prefix = "", value, suffix = "" } = content ?? {};
+  const content = readable(clip.graphic.content as Record<string, unknown>);
+  const { prefix = "", value, suffix = "" } = content;
   const figure = typeof value === "number" ? [`${prefix}${value}${suffix}`] : [];
   const rest = textsOf(content).filter(({ field }) => !/^(prefix|suffix)$/.test(field));
   return [...figure, ...rest.map(({ text }) => text)].join(" / ");
@@ -74,7 +82,10 @@ export function unknownFigures(
     const isGraphic = clip.type === "graphic";
     if (!isGraphic && clip.type !== "text") return [];
     const { template, content } = isGraphic
-      ? (clip.graphic as { template: string; content: unknown })
+      ? {
+          template: String(clip.graphic.template),
+          content: readable(clip.graphic.content as Record<string, unknown>),
+        }
       : { template: "text", content: { text: clip.text } };
     return [
       { atMs: clip.startMs, who: named(clip), wrong: inventedFigures(template, content, known) },
@@ -127,8 +138,9 @@ export function judgedFaults(judged: Judged[], sources: number): Fault[] {
         : fits
           ? `The picture at ${sec(atMs)}s (${shows}) could be in a film about anything.`
           : `The picture at ${sec(atMs)}s (${shows}) does not show what is said there.`,
-      fix: "Show the thing itself: a real picture with find_pictures if you have it, or a drawn one with graphic.",
-      isSure: isWeakFilm || opens(atMs),
+      fix: "Show the thing itself: a real picture with find_pictures if you have it, or a drawn one with graphic. If it cannot be shown, say something else there that can.",
+      // A picture of something else is wrong anywhere. One that says little may be meant.
+      isSure: isWeakFilm || opens(atMs) || !fits,
     })),
     ...judged
       .filter(({ verdict }) => !known(verdict.source))

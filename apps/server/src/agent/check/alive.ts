@@ -96,8 +96,11 @@ export function stillFaults(doc: ProjectDoc, own: Set<string> = new Set()): Faul
     // Filmed pictures move by themselves, which only the drafts can tell.
     if (!there.length || there.some((c) => c.type === "video")) return [];
     const isPhoto = there.some((c) => "assetId" in c && own.has(c.assetId));
-    const most = isPhoto ? LONGEST.photo : from < OPENING_UNTIL_MS ? LONGEST.opening : LONGEST.rest;
-    return to - from > most + SLACK_MS ? [[from, to]] : [];
+    const isLong = isPhoto
+      ? to - from > LONGEST.photo + SLACK_MS
+      : to - from > LONGEST.rest + SLACK_MS ||
+        Math.min(to, OPENING_UNTIL_MS) - from > LONGEST.opening + SLACK_MS;
+    return isLong ? [[from, to]] : [];
   });
   const main = doc.tracks.find((t) => t.role === "main")?.clips ?? [];
   const alike = main.filter((clip, i) => i > 0 && framingOf(clip) === framingOf(main[i - 1]!));

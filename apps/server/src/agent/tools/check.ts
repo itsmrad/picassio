@@ -40,7 +40,11 @@ const Answers = z.array(
       .min(2)
       .max(160)
       .describe("What there is to see with every word covered: things, not text"),
-    fits: z.boolean().describe("That alone shows what is said or written there"),
+    fits: z
+      .boolean()
+      .describe(
+        "That alone shows what is said or written there, the right kind of it, in its right place",
+      ),
     only_here: z.boolean().describe("false if it could be in a film about something else too"),
     source: z
       .string()
@@ -194,7 +198,7 @@ const pictureList = (seen: Seen[], isAgain: boolean) =>
         .filter(Boolean)
         .join(", "),
     ),
-    "Now call check_film with your answer about each of them. Cover all words with your hand: what is left to see? Does that alone show what is said or written there? Could the same picture be in a film about something else? Plants in a film about the sea do not fit, and neither does a plain background. Answer false as easily as true: nobody else looks at it before the user does. Also look for a head cut off, a text that is doubled or unreadable, and a shot like the one before.",
+    "Now call check_film with your answer about each of them. Cover all words with your hand: what is left to see? Does that alone show what is said or written there? Could the same picture be in a film about something else? Plants in a film about the sea do not fit, and neither does a plain background. The wrong kind of a thing or a thing in the wrong place does not fit either, such as a wolf for a fox, or a ship that crosses land. Answer false as easily as true: nobody else looks at it before the user does. Also look for a head cut off, a text that is doubled or unreadable, and a shot like the one before.",
   ].join("\n");
 
 function toDo({ rounds, faults }: FilmCheck) {
@@ -222,7 +226,9 @@ export async function stillWrong(session: EditSession, signal: AbortSignal): Pro
     sure = allFaults(now, session.opened.length).filter((f) => f.isSure);
   }
   if (!sure.length) return "";
-  const named = sure.slice(0, 3).map((f) => `at ${clock(f.atMs)}, ${lower(f.what)}`);
+  const named = sure
+    .slice(0, 3)
+    .map((f, i) => `${i ? "At" : "at"} ${clock(f.atMs)}, ${lower(f.what)}`);
   const more = sure.length - named.length;
   return `Not right yet: ${named.join(" ")}${more ? ` And ${more} more.` : ""}`;
 }

@@ -287,6 +287,17 @@ test("a figure needs somebody who gave it", async () => {
   const faults = (known: string) => unknownFigures(session.doc, [], known, () => "abc");
   expect(faults("5 facts about the sea")[0]!.what).toMatch(/^Nobody gave 65000 km in abc/);
   expect(faults("The ridge is about 65,000 km long.")).toEqual([]);
+  // Where the parts of a drawing are is no fact, and what stands on it is.
+  const drawing = (label: string) => {
+    const scene = `<circle cx="300" cy="860" r="220"/><text x="500" y="700">${label}</text>`;
+    const content = { scene, steps: [{ say: "Look", look: { x: 5, y: 400, zoom: 2 } }] };
+    const graphic = { template: "drawing", content };
+    const clip = { type: "graphic", id: "clip_drawn1", startMs: 0, durationMs: 4000, graphic };
+    const main = { ...session.doc.tracks[0]!, clips: [Clip.parse(clip)] };
+    return { ...session.doc, tracks: [main] };
+  };
+  expect(unknownFigures(drawing("a lake"), [], "", () => "abc")).toEqual([]);
+  expect(unknownFigures(drawing("900 tons"), [], "", () => "abc")).toHaveLength(1);
   const voice = [{ text: "It weighs 900 tons.", atMs: 700 }];
   const said = unknownFigures((await film({})).session.doc, voice, "", () => "");
   expect(said).toMatchObject([{ atMs: 700, isSure: true }]);
@@ -305,6 +316,8 @@ test("what the assistant says about the pictures decides", () => {
     { atMs: 16_000, isSure: false },
   ]);
   expect(judgedFaults([...fine, at(1000, { fits: false })], 1)).toMatchObject([{ isSure: true }]);
+  // A picture of something else is wrong anywhere.
+  expect(judgedFaults([...fine, at(16_000, { fits: false })], 1)).toMatchObject([{ isSure: true }]);
   // Calling words a picture does not make them one.
   expect(judgedFaults([at(0, {}, true)], 1)).toMatchObject([{ isSure: true }]);
   expect(judgedFaults([at(9000, { source: "S2" })], 1)[0]!.what).toContain("has no source");
