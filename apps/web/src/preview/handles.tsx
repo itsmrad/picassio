@@ -19,6 +19,7 @@ import {
   isPlaced,
   type PlacedClip,
   placeOp,
+  shortestTurn,
   snapAngle,
   snapBox,
   type TextClip,
@@ -323,7 +324,7 @@ function placeDrag(start: Start, ids: string[], part: Part | undefined): Drag {
       label: "Turn",
       change({ x, y, from, shift, alt }) {
         const turned = box.rotation + angle({ x, y }) - angle(from);
-        const near = ((turned + 180) % 360) - 180;
+        const near = shortestTurn(turned);
         const rotation = alt ? Math.round(near * 10) / 10 : snapAngle(near, shift);
         return { ops: [placeOp(first, { rotation }, ms)], guides: [] };
       },

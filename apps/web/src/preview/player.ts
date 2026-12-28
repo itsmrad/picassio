@@ -546,6 +546,8 @@ export class Player {
   }
 
   private tick = (pageMs: number) => {
+    // A hidden tab comes here from a timer, while an older request still waits for the screen.
+    cancelAnimationFrame(this.animation);
     this.animation = requestAnimationFrame(this.tick);
     const { doc } = this;
     const heard = this.heardAt(pageMs + SCREEN_MS);
