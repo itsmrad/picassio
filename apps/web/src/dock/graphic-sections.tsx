@@ -1,4 +1,4 @@
-import { type ClipOf, findClip, type OpInput } from "@picassio/core";
+import { type ClipOf, findClip, type OpInput, same } from "@picassio/core";
 import {
   type GraphicSpec,
   lintGraphic,
@@ -10,7 +10,7 @@ import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { useEditor } from "../editor/store.ts";
 import { Select } from "../ui/select.tsx";
 import { ContentFields } from "./content-fields.tsx";
-import { ChoiceRow, Row, Section, same, shared, useClipEdit, useEdits } from "./fields.tsx";
+import { ChoiceRow, Row, Section, shared, useClipEdit, useEdits } from "./fields.tsx";
 import {
   type Content,
   followRows,
