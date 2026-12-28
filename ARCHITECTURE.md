@@ -169,6 +169,11 @@ Until `proxy` is made, the preview plays the original, but only one that looks a
 its copy will, and has whole pictures often enough to step through it: `playsAsIs` in
 `apps/web/src/preview/original.ts`. For other files it says how far the copy is.
 
+A voice-over, the camera, or the screen is recorded in the browser (`apps/web/src/dock/recorder.ts`), and
+then is an ordinary upload.
+Each second is kept in IndexedDB while it records. A lock says which tab has a take, so that another
+tab, or the next visit, only offers one whose page is gone.
+
 An export is a job that works on the project as it was when asked. Pictures are rendered in parts of
 up to 20 seconds, in parallel threads, with `drawFrame`. Sound is mixed once for the whole length. The
 parts are then joined without encoding them again. Finished parts stay on disk, so a second try goes on
@@ -364,7 +369,7 @@ scope have a lower limit without being told. The password limits are in `auth.ts
 ## Webhooks
 
 `services.webhooks.tell` queues a signed message to each address a person has added, for exports
-and runs that have finished. The address is checked when connecting, after the name is looked up.
+and runs that have finished, and for runs that wait for their person. The address is checked when connecting, after the name is looked up.
 
 ## Neon
 
