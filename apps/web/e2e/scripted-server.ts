@@ -22,6 +22,7 @@ import { shownJob } from "../../server/src/shown.ts";
 import { registerSmartJobs } from "../../server/src/smart/index.ts";
 import type { Analysis } from "../../server/src/style/analyse.ts";
 import { BLOCKY_JOKE } from "../../server/src/style/recipe-examples.ts";
+import { filmNews, films, tellAnswer } from "../../server/test/filming.ts";
 import { endListening, startListening } from "../../server/test/listening.ts";
 import { FFMPEG } from "./ffmpeg.ts";
 import { scriptListening, scriptModel } from "./script-model.ts";
@@ -82,6 +83,7 @@ projects.create = (ownerId, name, ...rest) => {
   refused = true;
   throw new PermanentError("This part of the video could not be read.");
 };
+films(services);
 await services.jobs.start(4);
 services.runs.start();
 
@@ -191,6 +193,16 @@ app.post("/test/read/:styleId", async (c) => {
     status: "ready",
     analysis,
   });
+  return c.json({});
+});
+/** What the answer in the chat does right now, and how many shots it has looked at. */
+app.post("/test/answer/:projectId", async (c) => {
+  await tellAnswer(services, c.req.param("projectId"), await c.req.json());
+  return c.json({});
+});
+/** How far the film of a project is. The first news puts it on the timeline. */
+app.post("/test/film/:projectId", async (c) => {
+  await filmNews(services, c.req.param("projectId"), await c.req.json());
   return c.json({});
 });
 const dist = fileURLToPath(new URL("../dist", import.meta.url));

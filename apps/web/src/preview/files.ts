@@ -265,7 +265,7 @@ export class Files {
         this.standIns.set(url, picture);
         this.onNews();
       },
-      () => {},
+      () => this.standIns.delete(url),
     );
     return null;
   }
