@@ -42,11 +42,53 @@ test("a figure changes its face by the names of its pieces", () => {
   expect(colour({ things: [{ ...figure, hide: ["calm"], show: ["angry"] }] }, at)).toBe(BLUE);
 });
 
+test("an act changes how a thing looks, from its start on", () => {
+  const pieces = [square(RED, { name: "whole" }), square(BLUE, { name: "torn", spare: true })];
+  const acts = [{ at: 0.5, for: 0.1, hide: ["whole"], show: ["torn"] }];
+  const things = [{ x: 500, y: 900, pieces, acts }];
+  expect(colour({ things }, [500, 900], 0.4)).toBe(RED);
+  expect(colour({ things }, [500, 900], 0.6)).toBe(BLUE);
+});
+
+test("an act moves one piece alone, around its pivot", () => {
+  const body = square(BLUE, { name: "body" });
+  const paw = { name: "paw", pivot: [0, 0], shapes: [{ box: [100, -40, 300, 80], fill: RED }] };
+  const acts = [{ piece: "paw", at: 0.2, for: 0.3, turn: 90 }];
+  const things = [{ x: 500, y: 900, pieces: [body, paw], acts }];
+  expect(colour({ things }, [800, 900], 0)).toBe(RED);
+  expect(colour({ things }, [800, 900], 0.9)).not.toBe(RED);
+  expect(colour({ things }, [500, 1200], 0.9)).toBe(RED);
+  expect(colour({ things }, [450, 900], 0.9)).toBe(BLUE);
+});
+
+test("a piece that is not there is refused with the names there are", () => {
+  const thing = { pieces: [square(RED, { name: "eyes open" })] };
+  const content = { things: [{ ...thing, acts: [{ at: 0, for: 1, hide: ["eyes"] }] }] };
+  const parsed = parseGraphic({ template: "drawing", theme: "signal", content });
+  expect(parsed.ok || parsed.problems.join()).toMatch(/no piece "eyes". Its pieces are: eyes open/);
+});
+
 test("the camera never shows what is past the edge of the drawing", () => {
   const things = [{ pieces: [{ shapes: [{ box: [0, 0, 1080, 1920], fill: RED }] }] }];
   const to = { x: 1080, y: 1920, zoom: 1.5 };
   expect(colour({ things, to }, [1070, 1910])).toBe(RED);
   expect(colour({ things, to }, [0, 0])).toBe(RED);
+});
+
+test("a word on a thing goes where the thing goes", () => {
+  const sign = {
+    ...{ x: 300, y: 300, acts: [{ at: 0.2, for: 0.3, y: 1500 }] },
+    pieces: [{ shapes: [{ text: "MMMM", box: [-250, -80, 500, 160], fill: RED }] }],
+  };
+  const wall = { pieces: [{ shapes: [{ box: [0, 0, 1080, 1920], fill: BLUE }] }] };
+  const inked = (y: number, at: number) =>
+    Array.from({ length: 50 }, (_, i) =>
+      colour({ things: [wall, sign] }, [60 + i * 10, y], at),
+    ).filter((found) => found !== BLUE).length;
+  expect(inked(300, 0)).toBeGreaterThan(10);
+  expect(inked(1500, 0)).toBe(0);
+  expect(inked(300, 0.9)).toBe(0);
+  expect(inked(1500, 0.9)).toBeGreaterThan(10);
 });
 
 test("a path that cannot be read is refused with what to write", () => {

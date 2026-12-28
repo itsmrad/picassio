@@ -1,3 +1,4 @@
+import { cssFont, drawableText } from "@picassio/render/fonts";
 import { z } from "zod";
 import { alpha } from "../color.ts";
 import { clamp01, EASE, lerp, noise } from "../ease.ts";
@@ -6,6 +7,7 @@ import { circle, fillBox, roundRect } from "../shapes.ts";
 import type { Box, Stage } from "../stage.ts";
 import { template, words } from "../template.ts";
 import { text } from "../text.ts";
+import { isJoinedScript } from "../type.ts";
 
 /**
  * A picture made of simple shapes, for what no other template draws: a cat, a kitchen, a storm.
@@ -50,6 +52,9 @@ const Shape = z
       .describe("middle x, middle y, half width, half height"),
     box: z.array(place).length(4).optional().describe("left, top, width, height"),
     round: z.number().min(0).max(1000).optional().describe("corners of the box"),
+    text: words(24)
+      .optional()
+      .describe("a word on the thing, as on a sign, in the size of its box and the colour of fill"),
     fill: Hex.optional(),
     shade: Hex.optional().describe("colour at the bottom, for a soft shade"),
     line: Hex.optional(),
@@ -57,7 +62,8 @@ const Shape = z
     soft: z.boolean().optional().describe("oval that fades out to its edge: light, glow, shade"),
     see: share.optional().describe("0 is clear, 1 is solid"),
   })
-  .refine((s) => s.path || s.oval || s.box, "give path, oval, or box");
+  .refine((s) => s.path || s.oval || s.box, "give path, oval, or box")
+  .refine((s) => !s.text || s.box, "give the box that the text fills");
 type Shape = z.infer<typeof Shape>;
 
 /** Small movements that go on for as long as the scene lasts. */
@@ -87,24 +93,48 @@ const Act = z.strictObject({
   size: z.number().min(0).max(10).optional(),
   turn: z.number().min(-1080).max(1080).optional().describe("degrees"),
   how: z.enum(["smooth", "snap", "fall"]).optional(),
+  piece: Name.optional().describe(
+    "moves only this piece, from where it is, around its pivot: a paw that hits, a door that opens",
+  ),
+  show: z.array(Name).max(16).optional().describe("spare pieces to draw from here on"),
+  hide: z.array(Name).max(16).optional().describe("pieces to leave out from here on"),
 });
 
-export const Thing = z.strictObject({
-  name: Name.optional(),
-  hide: z.array(Name).max(16).optional().describe("names of pieces to leave out here"),
-  show: z.array(Name).max(16).optional().describe("names of spare pieces to draw here"),
-  pieces: z.array(Piece).min(1).max(16),
-  x: place.default(0).describe("where its own 0,0 comes"),
-  y: place.default(0),
-  size: z.number().min(0.02).max(10).default(1),
-  turn: z.number().min(-360).max(360).default(0).describe("degrees"),
-  flip: z.boolean().default(false),
-  shadow: z.boolean().optional().describe("a soft shadow, as of cut paper"),
-  enter: z.enum(ENTERS).optional(),
-  at: share.optional().describe("when it comes in, as a part of the scene"),
-  acts: z.array(Act).max(6).default([]).describe("moves to a new place, size, or turn"),
-  ...moving,
-});
+type Act = z.infer<typeof Act>;
+
+export const Thing = z
+  .strictObject({
+    name: Name.optional(),
+    hide: z.array(Name).max(16).optional().describe("names of pieces to leave out here"),
+    show: z.array(Name).max(16).optional().describe("names of spare pieces to draw here"),
+    pieces: z.array(Piece).min(1).max(16),
+    x: place.default(0).describe("where its own 0,0 comes"),
+    y: place.default(0),
+    size: z.number().min(0.02).max(10).default(1),
+    turn: z.number().min(-360).max(360).default(0).describe("degrees"),
+    flip: z.boolean().default(false),
+    shadow: z.boolean().optional().describe("a soft shadow, as of cut paper"),
+    enter: z.enum(ENTERS).optional(),
+    at: share.optional().describe("when it comes in, as a part of the scene"),
+    acts: z
+      .array(Act)
+      .max(8)
+      .default([])
+      .describe("moves to a new place, size, or turn, or changes how it looks"),
+    ...moving,
+  })
+  .superRefine(({ pieces, hide = [], show = [], acts }, context) => {
+    const names = pieces.flatMap(({ name }) => name ?? []);
+    const meant = [
+      ...hide,
+      ...show,
+      ...acts.flatMap((act) => [act.piece ?? [], act.hide ?? [], act.show ?? []].flat()),
+    ];
+    const missing = meant.find((name) => !names.includes(name));
+    if (missing === undefined) return;
+    const there = names.length ? `Its pieces are: ${names.join(", ")}` : "Its pieces have no names";
+    context.addIssue({ code: "custom", message: `there is no piece "${missing}". ${there}` });
+  });
 type Thing = z.infer<typeof Thing>;
 
 const Lettering = z.strictObject({
@@ -167,12 +197,32 @@ function boundsOf({ path, oval, box }: Shape): Box {
   return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
 }
 
-function drawShape(ctx: Ctx, shape: Shape) {
+/** Belongs to its thing, so it moves, turns, and grows with it. */
+function drawText({ ctx, theme, region }: Stage, value: string, box: Box, fill: string) {
+  const { family, weight, uppercase } = theme.fonts.display;
+  const said = drawableText(uppercase && !isJoinedScript(value) ? value.toUpperCase() : value);
+  ctx.font = cssFont(said, family, weight, 100, region);
+  const { width } = ctx.measureText(said);
+  const size = Math.min((box.w / Math.max(1, width)) * 100, box.h * 0.95);
+  ctx.font = cssFont(said, family, weight, size, region);
+  ctx.fillStyle = fill;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(said, box.x + box.w / 2, box.y + box.h / 2);
+}
+
+function drawShape(s: Stage, shape: Shape) {
+  const { ctx } = s;
   const { path, oval, fill, shade, line, width = 8, soft, see = 1 } = shape;
   const box = boundsOf(shape);
   const middle = { x: box.x + box.w / 2, y: box.y + box.h / 2 };
   ctx.save();
   ctx.globalAlpha *= see;
+  if (shape.text && shape.box) {
+    drawText(s, shape.text, box, fill ?? line ?? "#17171a");
+    ctx.restore();
+    return;
+  }
   if (soft && oval) {
     // A round glow, pressed flat into its oval.
     const r = Math.max(1, Math.abs(box.w) / 2);
@@ -257,8 +307,18 @@ const HOW = { smooth: EASE.inOut, snap: EASE.back, fall: EASE.in };
 
 /** Where a thing is after the acts that have begun. */
 function actedOut(part: number, { x, y, size, turn, acts }: Thing) {
-  const now = { x, y, size, turn };
-  for (const act of [...acts].sort((a, b) => a.at - b.at)) {
+  return after(
+    part,
+    { x, y, size, turn },
+    acts.filter((act) => !act.piece),
+  );
+}
+
+const inOrder = (acts: Act[]) => [...acts].sort((a, b) => a.at - b.at);
+
+function after(part: number, start: Record<"x" | "y" | "size" | "turn", number>, acts: Act[]) {
+  const now = { ...start };
+  for (const act of inOrder(acts)) {
     const p = HOW[act.how ?? "smooth"](clamp01((part - act.at) / act.for));
     for (const key of ["x", "y", "size", "turn"] as const) {
       const goal = act[key];
@@ -275,19 +335,28 @@ const isLarge = (shape: Shape) => {
   return Math.max(w, h) > 90;
 };
 
-function drawPiece(s: Stage, piece: Piece, salt: number, shadow: boolean) {
+function drawPiece(s: Stage, piece: Piece, salt: number, { shadow, acts }: Thing) {
   const { ctx } = s;
+  const pivot = piece.pivot ?? middleOf(piece.shapes);
+  const own = acts.filter((act) => act.piece && act.piece === piece.name);
   ctx.save();
-  keepMoving(s, piece, piece.pivot ?? middleOf(piece.shapes), salt);
+  if (own.length) {
+    const now = after(s.realMs / s.durationMs, { x: 0, y: 0, size: 1, turn: 0 }, own);
+    ctx.translate(now.x + pivot[0]!, now.y + pivot[1]!);
+    ctx.rotate((now.turn * Math.PI) / 180);
+    ctx.scale(now.size, now.size);
+    ctx.translate(-pivot[0]!, -pivot[1]!);
+  }
+  keepMoving(s, piece, pivot, salt);
   piece.shapes.forEach((shape, i) => {
     if (shadow && i === 0 && isLarge(shape)) {
       ctx.save();
       ctx.shadowColor = "rgba(0,0,0,0.28)";
       ctx.shadowBlur = 26 * s.u;
       ctx.shadowOffsetY = 10 * s.u;
-      drawShape(ctx, shape);
+      drawShape(s, shape);
       ctx.restore();
-    } else drawShape(ctx, shape);
+    } else drawShape(s, shape);
   });
   ctx.restore();
 }
@@ -312,7 +381,7 @@ function drawThing(s: Stage, thing: Thing, index: number, frame: readonly [numbe
   ctx.scale(thing.flip ? -grown : grown, grown);
   keepMoving(s, thing, thing.pivot ?? [0, 0], index + 1);
   thing.pieces.forEach((piece, i) => {
-    if (isDrawn(thing, piece)) drawPiece(s, piece, index * 7 + i, thing.shadow ?? false);
+    if (isDrawn(s.realMs / s.durationMs, thing, piece)) drawPiece(s, piece, index * 7 + i, thing);
   });
   ctx.restore();
 }
@@ -329,8 +398,16 @@ function viewAt(part: number, { from, to }: Content, [w, h]: readonly [number, n
   return { x: inside(lerp(a.x, b.x, p), w), y: inside(lerp(a.y, b.y, p), h), zoom };
 }
 
-const isDrawn = ({ hide, show }: Thing, { name, spare }: Piece) =>
-  spare ? !!name && !!show?.includes(name) : !name || !hide?.includes(name);
+/** The last word about a piece counts: that of the thing, then that of each act that has begun. */
+function isDrawn(part: number, { hide, show, acts }: Thing, { name, spare }: Piece) {
+  let drawn = !spare;
+  if (!name) return drawn;
+  for (const said of [{ hide, show }, ...inOrder(acts).filter((act) => act.at <= part)]) {
+    if (said.hide?.includes(name)) drawn = false;
+    if (said.show?.includes(name)) drawn = true;
+  }
+  return drawn;
+}
 
 const FACE = /\b(head|face|ears?|eyes?|mouth|nose|beak|muzzle|snout)\b/i;
 
@@ -376,7 +453,7 @@ export function whereThings(value: unknown, part: number): Seen[] {
       const [left, top] = [Math.min(...xs), Math.min(...ys)];
       return { x: left, y: top, w: Math.max(...xs) - left, h: Math.max(...ys) - top };
     };
-    const drawn = thing.pieces.filter((piece) => isDrawn(thing, piece));
+    const drawn = thing.pieces.filter((piece) => isDrawn(part, thing, piece));
     const box = around(drawn);
     const face = around(drawn.filter(({ name }) => name && FACE.test(name)));
     return box ? [{ name: thing.name, box, face }] : [];
@@ -550,8 +627,10 @@ const example: z.input<typeof Content> = {
       enter: "rise",
       pieces: PENGUIN,
       acts: [
-        { at: 0.55, for: 0.12, y: 1430, how: "snap" },
+        { at: 0.55, for: 0.12, y: 1430, how: "snap", hide: ["eyes open"], show: ["eyes happy"] },
+        { at: 0.55, for: 0.12, piece: "wing", turn: 50, how: "snap" },
         { at: 0.7, for: 0.1, y: 1490, how: "fall" },
+        { at: 0.7, for: 0.1, piece: "wing", turn: 0 },
       ],
     },
   ],
