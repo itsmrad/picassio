@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { newId } from "@picassio/core";
@@ -112,6 +112,44 @@ test("starts from a built-in style, edits a project in it, and undoes it in one 
   await ann("POST", `/api/projects/${projectId}/undo`, {});
   await ann("POST", `/api/projects/${projectId}/undo`, {});
   expect((await read()).doc).toEqual(before.doc);
+}, 90_000);
+
+test("an unreadable file does not stop the rest, and a repeated job reports what it did", async () => {
+  const { styles, styleUse, assets, projects, storage } = server.services;
+  const { body: style } = await ann("POST", "/api/styles", {
+    ...{ name: "Broken", preset: "quiet-documentary" },
+  });
+  const project = await projects.get(projectId, (await styles.get(style.id, ann.userId)).ownerId);
+  const [main, music] = [track(project.doc as never, "main"), track(project.doc as never, "music")];
+  const song = (music.clips[0] as never as { assetId: string }).assetId;
+  const asset = await assets.get(song, ann.userId);
+  const file = join(dir, "not-a-video");
+  await writeFile(file, "this is not a video");
+  await storage.putFile("assets/broken", file, "video/mp4");
+  await assets.update(song, { files: { original: "assets/broken" } });
+
+  const started = await ann("POST", `/api/styles/${style.id}/apply`, { projectId });
+  const job = await done(started.body.id);
+  expect(job.result.notes.join(" ")).toContain(`left alone: "${asset.name}"`);
+  expect(JSON.stringify(job.result)).not.toContain(dir);
+  const after = await read();
+  expect(track(after.doc, "main").clips[0]!.color).not.toEqual(main.clips[0]!.color);
+
+  // The server stopped after saving, so the queue runs the same job once more.
+  const again = Reflect.get(styleUse, "runApply").bind(styleUse) as (c: object) => Promise<object>;
+  const context = {
+    job: { ...job, ownerId: ann.userId, projectId, payload: { styleId: style.id } },
+    ...{ signal: new AbortController().signal, progress: () => {} },
+  };
+  expect(await again(context)).toEqual(job.result);
+  expect((await read()).revision).toBe(after.revision);
+
+  const compared = await ann("POST", `/api/styles/${style.id}/compare`, { assetId: song });
+  if (compared.status === 202) {
+    await expect(done(compared.body.id)).rejects.toThrow("This video could not be read.");
+  }
+  await assets.update(song, { files: asset.files });
+  await ann("POST", `/api/projects/${projectId}/undo`, {});
 }, 90_000);
 
 test("applies only the parts asked for", async () => {

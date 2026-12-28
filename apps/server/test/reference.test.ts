@@ -203,6 +203,7 @@ test("real answers match what the reference says", async () => {
   await matches("POST /styles/:id/apply", `/styles/${style.id}/apply`, { projectId: id });
   await server.services.database.db.insert(styleUses).values({
     ...{ styleId: style.id, projectId: id, ownerId: ana.userId, looks: {} },
+    ...{ made: {}, jobId: "job_x", report: { changes: 0, parts: [], notes: [] } },
     values: { "pace.shotMs": 900 },
   });
   const learned = `/styles/${style.id}/corrections?projectId=${id}`;

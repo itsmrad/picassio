@@ -1,3 +1,4 @@
+import { setImmediate } from "node:timers/promises";
 import {
   applyOps,
   type Clip,
@@ -5,7 +6,6 @@ import {
   captionWords,
   clipEnd,
   findCleanUp,
-  findClip,
   frameMs,
   type Keyframe,
   newId,
@@ -21,6 +21,15 @@ import {
 } from "@picassio/core";
 import type { CutKind, StyleValues } from "./fields.ts";
 import { gradeFor, type PictureLook } from "./grade.ts";
+import {
+  byHand,
+  isShot,
+  type Made,
+  remember,
+  type Setting,
+  sizeBefore,
+  untouched,
+} from "./made.ts";
 import { captionStyleFor, lettering, themeFor } from "./make.ts";
 import { FASTEST_ZOOM } from "./measure/motion.ts";
 import { clamp, round } from "./measure/numbers.ts";
@@ -51,24 +60,51 @@ export interface StyleContext {
   parts?: readonly Part[];
   /** What was measured, but not clearly enough to be in the style. */
   guesses?: StyleValues;
+  /** What styles set here before. Any other change to a clip was made by hand, and stays. */
+  made?: Made;
 }
 
-export interface StyleEdit {
-  ops: Op[];
-  doc: ProjectDoc;
+export interface StyleReport {
+  /** How many operations it took. */
+  changes: number;
   parts: PartReport[];
   /** What could not be done, and what would make it possible. For the person. */
   notes: string[];
 }
 
+export interface StyleEdit extends Omit<StyleReport, "changes"> {
+  ops: Op[];
+  doc: ProjectDoc;
+  /** `made` of the context, with what this edit set. */
+  made: Made;
+}
+
 export const applyStyle = (doc: ProjectDoc, style: StyleValues, context: StyleContext = {}): Op[] =>
   planStyle(doc, style, context).ops;
 
-export function planStyle(
+export function planStyle(...about: Parameters<typeof planParts>): StyleEdit {
+  const parts = planParts(...about);
+  for (;;) {
+    const { done, value } = parts.next();
+    if (done) return value;
+  }
+}
+
+/** The same, but a server can answer others between the parts. A long video takes a while. */
+export async function planStyleInTurns(...about: Parameters<typeof planParts>): Promise<StyleEdit> {
+  const parts = planParts(...about);
+  for (;;) {
+    const { done, value } = parts.next();
+    if (done) return value;
+    await setImmediate();
+  }
+}
+
+function* planParts(
   doc: ProjectDoc,
   known: StyleValues,
   context: StyleContext = {},
-): StyleEdit {
+): Generator<void, StyleEdit> {
   const guesses = context.guesses ?? {};
   const style = { ...known };
   for (const part of context.parts ?? []) {
@@ -80,6 +116,7 @@ export function planStyle(
   const steps: Record<Part, () => void> = {
     pauses: () => cutPauses(edit),
     shots: () => {
+      rejoin(edit);
       setShots(edit);
       setSlowZooms(edit);
     },
@@ -91,19 +128,28 @@ export function planStyle(
   };
   const chosen = context.parts ?? PARTS;
   const states = partsOf(style, guesses).filter(({ part }) => chosen.includes(part));
-  if (states.some(({ part, ready }) => part === "shots" && ready)) rejoin(edit);
-  const parts = states.map(({ part, name, ready, why }): PartReport => {
+  const parts: PartReport[] = [];
+  for (const { part, name, ready, why } of states) {
     const about = { part, name, before: null, after: null };
-    return ready
-      ? { ...about, ...attempt(edit, part, steps[part]) }
-      : { ...about, result: "left", why };
-  });
+    if (ready) parts.push({ ...about, ...attempt(edit, part, steps[part]) });
+    else parts.push({ ...about, result: "left", why });
+    yield;
+  }
   const unclear = parts.filter((p) => p.result === "left" && p.after === null);
   if (unclear.length) {
     const names = unclear.map((p) => p.name.toLowerCase()).join(", ");
     edit.notes.push(`Not changed, because the style does not say it clearly: ${names}.`);
   }
-  return { ops: edit.ops, doc: edit.doc, notes: edit.notes, parts };
+  if (edit.kept.size) {
+    const counts = new Map<string, number>();
+    for (const key of edit.kept) {
+      const what = KEPT[key.split(" ")[0] as Kept];
+      counts.set(what, (counts.get(what) ?? 0) + 1);
+    }
+    const list = [...counts].map(([what, n]) => many(n, what)).join(", ");
+    edit.notes.push(`Kept as you set it by hand: ${list}.`);
+  }
+  return { ops: edit.ops, doc: edit.doc, notes: edit.notes, parts, made: edit.made };
 }
 
 /** Changes one part, and takes it back when that did not bring the project closer to the style. */
@@ -112,20 +158,33 @@ function attempt(edit: Edit, part: Part, step: () => void) {
     const { words, context, style } = edit;
     return partDistance(part, style, readProject(edit.doc, style, { ...context, words }));
   };
-  const [doc, done, before] = [edit.doc, edit.ops.length, far()];
+  const [doc, done, made, before] = [edit.doc, edit.ops.length, { ...edit.made }, far()];
   step();
   const after = far();
-  if (before !== null && after !== null && after > before + 0.01) {
-    edit.doc = doc;
-    edit.ops.length = done;
-    const why = "Changing it would have moved your video further from the style.";
-    return { result: "left" as const, why, before: upTo1(before), after: upTo1(after) };
-  }
+  const distances = { before: upTo1(before), after: upTo1(after) };
   const closer = before === null || after === null || after < before - 0.005;
-  const result = closer && edit.ops.length > done ? ("closer" as const) : ("same" as const);
-  return { result, why: null, before: upTo1(before), after: upTo1(after) };
+  if (closer && edit.ops.length > done)
+    return { result: "closer" as const, why: null, ...distances };
+  Object.assign(edit, { doc, made });
+  edit.ops.length = done;
+  if (before === null || after === null || after <= before + 0.01) {
+    return { result: "same" as const, why: null, ...distances, after: distances.before };
+  }
+  const why = "Changing it would have moved your video further from the style.";
+  return { result: "left" as const, why, ...distances };
 }
 const upTo1 = (far: number | null) => far && Math.min(1, far);
+
+type Kept = Exclude<Setting, "framing"> | "piece";
+const KEPT: Record<Kept, string> = {
+  ...{ color: "colour", transition: "transition", zoom: "zoom" },
+  piece: "piece of a take",
+};
+const many = (n: number, what: string) =>
+  `${n} ${n === 1 ? what : what.startsWith("piece") ? what.replace("piece", "pieces") : `${what}s`}`;
+const update = (clip: Clip, patch: Record<string, unknown>): Op => ({
+  ...{ type: "clip.update", clipId: clip.id, patch },
+});
 
 /** Collects operations. Each step sees the project as the steps before it left it. */
 class Edit {
@@ -134,26 +193,55 @@ class Edit {
   readonly context: StyleContext;
   readonly ops: Op[] = [];
   readonly notes: string[] = [];
+  made: Made;
+  private heard: { doc: ProjectDoc; words: SpokenWord[] } | null = null;
+  /** What was left because it was set by hand: the setting and the clip. */
+  readonly kept = new Set<string>();
 
   constructor(doc: ProjectDoc, style: StyleValues, context: StyleContext) {
     this.doc = doc;
     this.style = style;
     this.context = context;
+    this.made = { ...context.made };
   }
+  /** Many at once take far less time than one by one. */
   do(...ops: Op[]) {
-    this.doc = applyOps(this.doc, ops);
+    if (!ops.length) return;
+    const { doc } = this;
+    this.doc = applyOps(doc, ops);
+    if (this.heard?.doc === doc && !ops.some(movesSpeech)) this.heard.doc = this.doc;
     this.ops.push(...ops);
   }
-  update(clip: Clip, patch: Record<string, unknown>) {
-    this.do({ type: "clip.update", clipId: clip.id, patch });
+  /** Changes one setting of clips, and remembers that a style did. */
+  set(setting: Setting, ops: Op[]) {
+    this.do(...ops);
+    const ids = new Set(ops.map((op) => op.type === "clip.update" && op.clipId));
+    for (const clip of this.shots()) if (ids.has(clip.id)) remember(this.made, clip, setting);
+  }
+  shots() {
+    return this.tracks("main").flatMap((t) => t.clips.filter(isShot));
+  }
+  /** Whether a person set this. Then it stays, and the notes say so. */
+  keeps(clip: Clip, setting: Exclude<Setting, "framing">): boolean {
+    if (!isShot(clip) || !byHand(this.made, clip, setting)) return false;
+    this.kept.add(`${setting} ${clip.id}`);
+    return true;
   }
   tracks(...roles: Track["role"][]) {
     return this.doc.tracks.filter((t) => roles.includes(t.role) && !t.locked);
   }
+  /** Looked up again only after a change that moves them, because that is slow in a long video. */
   get words(): SpokenWord[] {
-    return spokenWords(this.doc, this.context.transcripts ?? new Map());
+    if (this.heard?.doc !== this.doc) {
+      const words = spokenWords(this.doc, this.context.transcripts ?? new Map());
+      this.heard = { doc: this.doc, words };
+    }
+    return this.heard.words;
   }
 }
+const movesSpeech = (op: Op) =>
+  !["captions.set", "project.update", "track.update", "track.add"].includes(op.type) &&
+  !(op.type === "clip.update" && !("durationMs" in op.patch));
 
 // Time ----------------------------------------------------------------------------------------
 
@@ -176,43 +264,90 @@ function cutPauses(edit: Edit) {
   const leaveMs = Math.max(100, Math.min(usual ?? 300, longest ?? 1e9));
   const pausesOverMs = Math.max(leaveMs + 100, longest ?? leaveMs * 1.8);
   const quick = pausesOverMs < 600;
-  const cuts = findCleanUp(edit.doc, words, { pausesOverMs, leaveMs, fillers: quick });
-  for (const { startMs, endMs } of cuts.reverse()) {
-    if (endMs - startMs < projectDurationMs(edit.doc)) {
-      edit.do({ type: "range.delete", startMs, endMs });
-    }
+  const placed = edit.doc.tracks
+    .filter((t) => !["main", "captions", "music"].includes(t.role))
+    .flatMap((t) => t.clips);
+  // Cutting where something begins or ends would take a piece of it.
+  const holds = (from: number, to: number) =>
+    placed.some((c) => {
+      const [start, end] = [c.startMs, clipEnd(c)];
+      return (start > from && start < to) || (end > from && end < to);
+    });
+  const [busy, silent] = [{ count: 0 }, { count: 0 }];
+  let fillers = 0;
+  const cuts = findCleanUp(edit.doc, words, { pausesOverMs, leaveMs, fillers: quick }).filter(
+    ({ reason, startMs, endMs, pauseMs }) => {
+      const why = (pauseMs ?? endMs - startMs) > LONGEST_PAUSE_MS ? silent : busy;
+      if (why === silent || holds(startMs, endMs)) {
+        why.count++;
+        return false;
+      }
+      if (reason === "filler") fillers++;
+      return endMs - startMs < projectDurationMs(edit.doc);
+    },
+  );
+  if (silent.count) {
+    edit.notes.push(
+      `${many(silent.count, "silent part")} longer than ${LONGEST_PAUSE_MS / 1000} seconds stayed, because something may be shown there.`,
+    );
   }
+  if (busy.count) {
+    edit.notes.push(
+      `${many(busy.count, "pause")} stayed, because a title, picture, or sound begins or ends there.`,
+    );
+  }
+  if (fillers) edit.notes.push(`${many(fillers, "filler word")} such as "um" went too.`);
+  // From the end, so that the times of the others stay right.
+  edit.do(
+    ...cuts.reverse().map(({ startMs, endMs }): Op => ({ type: "range.delete", startMs, endMs })),
+  );
 }
+/** Nobody stops talking for longer without a reason, such as showing something. */
+const LONGEST_PAUSE_MS = 4000;
 
 // Shots ---------------------------------------------------------------------------------------
 
-type Shot = Extract<Clip, { type: "video" | "image" }>;
-const isShot = (clip: Clip): clip is Shot => clip.type === "video" || clip.type === "image";
-
 /** Marks the pieces a style cut a clip into, so that another style can start from the whole clip. */
 const PIECE = /~\d+$/;
-function pieceId(doc: ProjectDoc, clipId: string, n: number): string {
+function pieceId(taken: Set<string>, clipId: string, n: number): string {
   const stem = clipId.replace(PIECE, "").slice(0, 56);
   let free = n;
-  while (findClip(doc, `${stem}~${free}`)) free++;
+  while (taken.has(`${stem}~${free}`)) free++;
+  taken.add(`${stem}~${free}`);
   return `${stem}~${free}`;
 }
 
-/** Puts back together what an earlier style split. */
+/** Puts back together what an earlier style split, except pieces the person has worked on. */
 function rejoin(edit: Edit) {
-  for (const { id } of edit.tracks("main")) {
-    const track = () => edit.doc.tracks.find((t) => t.id === id)!;
-    for (let i = track().clips.length - 1; i > 0; i--) {
-      const [before, piece] = [track().clips[i - 1]!, track().clips[i]!];
-      if (!PIECE.test(piece.id) || before.type !== "video" || piece.type !== "video") continue;
-      const same = before.assetId === piece.assetId && before.speed === piece.speed;
-      const next = before.inMs + before.durationMs * before.speed;
-      if (!same || Math.abs(next - piece.inMs) > 3 || clipEnd(before) !== piece.startMs) continue;
-      const { fadeOutMs } = piece;
-      edit.do({ type: "clip.remove", clipIds: [piece.id], ripple: "none" });
-      edit.update(before, { durationMs: before.durationMs + piece.durationMs, fadeOutMs });
+  const gone: string[] = [];
+  const longer: Op[] = [];
+  for (const { clips } of edit.tracks("main")) {
+    let first = 0;
+    for (let i = 1; i <= clips.length; i++) {
+      const [before, piece] = [clips[i - 1]!, clips[i]];
+      if (piece && goesOn(edit, before, piece)) {
+        gone.push(piece.id);
+        continue;
+      }
+      if (i - 1 > first && before.type === "video") {
+        const durationMs = clipEnd(before) - clips[first]!.startMs;
+        const { fadeOutMs } = before;
+        longer.push(update(clips[first]!, { durationMs, fadeOutMs }));
+      }
+      first = i;
     }
   }
+  if (gone.length) edit.do({ type: "clip.remove", clipIds: gone, ripple: "none" }, ...longer);
+}
+
+function goesOn(edit: Edit, before: Clip, piece: Clip): boolean {
+  if (!PIECE.test(piece.id) || before.type !== "video" || piece.type !== "video") return false;
+  const next = before.inMs + before.durationMs * before.speed;
+  const joined = Math.abs(next - piece.inMs) <= 3 && clipEnd(before) === piece.startMs;
+  if (!joined || before.assetId !== piece.assetId) return false;
+  if (untouched(edit.made, before, piece)) return true;
+  edit.kept.add(`piece ${piece.id}`);
+  return false;
 }
 
 /**
@@ -221,8 +356,8 @@ function rejoin(edit: Edit) {
  */
 function setShots(edit: Edit) {
   const { style } = edit;
-  const usual = style["pace.shotMs"];
-  if (!usual) return;
+  if (!style["pace.shotMs"]) return;
+  const usual = Math.max(300, style["pace.shotMs"]);
   // Splitting one take makes jump cuts and punch-ins, so there are no more splits than the style has
   // of those. Its other cuts go to another shot, which takes footage that is not here.
   const jumpsPerMin = (style["cuts.jump"] ?? 0) * (60_000 / usual);
@@ -233,21 +368,26 @@ function setShots(edit: Edit) {
   const closer = clamp(style["zoom.punchScale"] ?? 1.18, 1.1, 1.5);
   const totalMs = projectDurationMs(edit.doc);
   const { words } = edit;
-  const beats = (style["pace.onBeat"] ?? 0) > 0.4 ? beatsOf(edit) : [];
+  const gaps = words.slice(1).map((word, i) => {
+    const before = words[i]!;
+    const bonus = /[.?!।,]$/.test(before.text) ? 0.2 : 0;
+    return { atMs: (before.endMs + word.startMs) / 2, bonus };
+  });
+  const onBeat = (style["pace.onBeat"] ?? 0) > 0.4;
+  const beats = onBeat ? beatsOf(edit).map((atMs) => ({ atMs, bonus: 0 })) : [];
+  const taken = new Set(edit.doc.tracks.flatMap((t) => t.clips.map((c) => c.id)));
+  const splits: Op[] = [];
+  const bases = new Map<string, number>();
   let tooLong = 0;
 
   for (const track of edit.tracks("main")) {
     for (const clip of track.clips) {
-      if (clip.type !== "video" || animates(clip) || clip.durationMs < usual * 1.5) continue;
+      if (clip.type !== "video" || clip.durationMs < usual * 1.5) continue;
+      if (edit.keeps(clip, "zoom")) continue;
       if (clip.durationMs > usual * 3 && (!reframes || apart > usual)) tooLong++;
       if (!reframes) continue;
       const inside = (t: number) => t > clip.startMs + 300 && t < clipEnd(clip) - 300;
-      const gaps = words.slice(1).flatMap((word, i) => {
-        const before = words[i]!;
-        const atMs = (before.endMs + word.startMs) / 2;
-        return inside(atMs) ? [{ atMs, bonus: /[.?!।,]$/.test(before.text) ? 0.2 : 0 }] : [];
-      });
-      const places = beats.length ? beats.filter(inside).map((atMs) => ({ atMs, bonus: 0 })) : gaps;
+      const places = (beats.length ? beats : gaps).filter((p) => inside(p.atMs));
       const times: number[] = [];
       let from = clip.startMs;
       for (let n = 0; n < 1000; n++) {
@@ -261,16 +401,22 @@ function setShots(edit: Edit) {
         from = snapToFrame(near?.atMs ?? ideal, edit.doc.canvas);
         times.push(from);
       }
-      const base = clip.transform.scale;
+      const base = sizeBefore(edit.made, clip);
       // From the end, so that the clip being split always keeps its id.
       times.reverse().forEach((atMs, i) => {
         const n = times.length - i;
-        const newClipId = pieceId(edit.doc, clip.id, n);
-        edit.do({ type: "clip.split", clipId: clip.id, atMs, newClipId });
+        const newClipId = pieceId(taken, clip.id, n);
         const scale = n % 2 ? round(base * closer) : base;
-        edit.do({ type: "clip.update", clipId: newClipId, patch: { transform: { scale } } });
+        splits.push({ type: "clip.split", clipId: clip.id, atMs, newClipId });
+        splits.push({ type: "clip.update", clipId: newClipId, patch: { transform: { scale } } });
+        if (n % 2) bases.set(newClipId, base);
       });
     }
+  }
+  edit.do(...splits);
+  for (const clip of edit.shots()) {
+    const base = bases.get(clip.id);
+    if (base) remember(edit.made, clip, "framing", base);
   }
   if (tooLong) {
     edit.notes.push(
@@ -305,51 +451,41 @@ function paceAt(style: StyleValues, part: number): number {
 const vary = (style: StyleValues, n: number) =>
   1 + [0, 1, -0.8, 0.4, -1.1, 0.6][n % 6]! * clamp(style["pace.variety"] ?? 0.2, 0, 0.6);
 
-/** Whether a person or an earlier step already moves this clip's size. */
-const animates = (clip: Shot) => !!clip.transform.keyframes.scale?.length && !isSlowZoom(clip);
-
-function isSlowZoom({ transform }: Shot): boolean {
-  const keys = transform.keyframes.scale ?? [];
-  return (
-    keys.length === 2 &&
-    keys[1]!.ease === "linear" &&
-    keys.some((k) => Math.abs(k.value - transform.scale) < 1e-3)
-  );
-}
-
 function setSlowZooms(edit: Edit) {
   const share = edit.style["zoom.driftShare"];
   if (share === undefined) return;
   const speed = clamp(edit.style["zoom.drift"] ?? 2, -FASTEST_ZOOM, FASTEST_ZOOM);
+  const zooms: Op[] = [];
   let due = 0.5;
-  for (const track of edit.tracks("main")) {
-    for (const clip of track.clips) {
-      if (!isShot(clip) || animates(clip)) continue;
-      due += share;
-      const moves = due >= 1 && clip.durationMs > 800;
-      if (due >= 1) due--;
-      if (!moves) {
-        if (isSlowZoom(clip)) edit.update(clip, { transform: { keyframes: { scale: [] } } });
-        continue;
-      }
-      const base = clip.transform.scale;
-      const most = (1 + Math.abs(speed) / 100) ** (clip.durationMs / 1000);
-      const far = round(base * Math.min(most, 1.4), 4);
-      const [from, to] = speed > 0 ? [base, far] : [far, base];
-      const scale: Keyframe[] = [
-        { atMs: clip.offsetMs, value: from, ease: "linear" },
-        { atMs: clip.offsetMs + clip.durationMs, value: to, ease: "linear" },
-      ];
-      edit.update(clip, { transform: { keyframes: { scale } } });
+  for (const clip of edit.shots()) {
+    if (edit.keeps(clip, "zoom")) continue;
+    due += share;
+    const moves = due >= 1 && clip.durationMs > 800;
+    if (due >= 1) due--;
+    if (!moves) {
+      if (clip.transform.keyframes.scale?.length)
+        zooms.push(update(clip, { transform: { keyframes: { scale: [] } } }));
+      continue;
     }
+    const base = clip.transform.scale;
+    const most = (1 + Math.abs(speed) / 100) ** (clip.durationMs / 1000);
+    const far = round(base * Math.min(most, 1.4), 4);
+    const [from, to] = speed > 0 ? [base, far] : [far, base];
+    const scale: Keyframe[] = [
+      { atMs: clip.offsetMs, value: from, ease: "linear" },
+      { atMs: clip.offsetMs + clip.durationMs, value: to, ease: "linear" },
+    ];
+    zooms.push(update(clip, { transform: { keyframes: { scale } } }));
   }
+  edit.set("zoom", zooms);
 }
 
 /** Shares the style's kinds of cut out evenly over the changes of scene. */
 function setTransitions(edit: Edit) {
   const mix = edit.style["cuts.mix"];
-  if (!mix) return;
-  const kinds = Object.entries(mix) as Array<[CutKind, number]>;
+  const kinds = Object.entries(mix ?? {}) as Array<[CutKind, number]>;
+  if (!mix || !kinds.length) return;
+  const changes: Op[] = [];
   const due = new Map(kinds.map(([kind]) => [kind, 0]));
   let scenes = 0;
   for (const track of edit.tracks("main")) {
@@ -359,6 +495,7 @@ function setTransitions(edit: Edit) {
       if (clip.startMs - clipEnd(before) > frameMs(edit.doc.canvas) || sameTake(before, clip))
         return;
       scenes++;
+      if (edit.keeps(clip, "transition")) return;
       for (const [kind, share] of kinds) due.set(kind, due.get(kind)! + share);
       const [kind] = [...due].sort((a, b) => b[1] - a[1])[0]!;
       due.set(kind, due.get(kind)! - 1);
@@ -366,9 +503,10 @@ function setTransitions(edit: Edit) {
       const room = Math.min(before.durationMs, clip.durationMs) / 2;
       const length = clamp(edit.style["cuts.transitionMs"] ?? 400, 100, Math.min(2000, room));
       const transitionIn = type && room >= 100 ? { type, durationMs: Math.round(length) } : null;
-      if (transitionIn || clip.transitionIn) edit.update(clip, { transitionIn });
+      if (transitionIn || clip.transitionIn) changes.push(update(clip, { transitionIn }));
     });
   }
+  edit.set("transition", changes);
   if (!scenes && (mix.cut ?? 0) < 0.7) {
     edit.notes.push(
       "This style moves between scenes with transitions, and this project has only one scene.",
@@ -388,14 +526,14 @@ function setColors(edit: Edit) {
     return;
   }
   let unknown = 0;
-  for (const track of edit.tracks("main")) {
-    for (const clip of track.clips) {
-      if (!isShot(clip)) continue;
-      const look = context.looks?.get(clip.assetId);
-      if (look) edit.update(clip, { color: gradeFor(look, style) });
-      else unknown++;
-    }
+  const grades: Op[] = [];
+  for (const clip of edit.shots()) {
+    if (edit.keeps(clip, "color")) continue;
+    const look = context.looks?.get(clip.assetId);
+    if (look) grades.push(update(clip, { color: gradeFor(look, style) }));
+    else unknown++;
   }
+  edit.set("color", grades);
   if (unknown)
     edit.notes.push("Some colours were not changed, because the footage was not measured.");
 }
@@ -408,11 +546,6 @@ function setCaptions(edit: Edit) {
   if (!on) {
     if (!track) return;
     if (!track.hidden) hide(edit, track, true);
-    // Hidden captions still tell the renderer when to lower the music.
-    if (!track.clips.length && edit.words.length && (style["music.duckDb"] ?? 0) >= 1) {
-      const clips = captionCues(edit.words, 5);
-      edit.do({ type: "captions.set", trackId: track.id, clips });
-    }
     return;
   }
   if (!track) {
@@ -437,12 +570,22 @@ function setCaptions(edit: Edit) {
   const written = captionWords(edit.doc, track.id);
   const words = written.length ? written : edit.words;
   if (words.length) {
-    const clips = captionCues(words, captionStyle.wordsPerCue);
-    edit.do({ type: "captions.set", trackId: track.id, clips });
+    let { wordsPerCue } = captionStyle;
+    let clips = captionCues(words, wordsPerCue);
+    while (clips.length > MOST_CAPTIONS && wordsPerCue < 12) {
+      clips = captionCues(words, ++wordsPerCue);
+    }
+    if (wordsPerCue > captionStyle.wordsPerCue) {
+      edit.notes.push(`This video is long, so captions show up to ${wordsPerCue} words at a time.`);
+    }
+    edit.do({ type: "captions.set", trackId: track.id, clips: clips.slice(0, MOST_CAPTIONS) });
   } else {
     edit.notes.push("Captions appear once the speech is written down.");
   }
 }
+
+/** As many as one operation takes. */
+const MOST_CAPTIONS = 5000;
 
 const hide = (edit: Edit, track: Track, hidden: boolean) =>
   edit.do({ type: "track.update", trackId: track.id, patch: { hidden } });
@@ -453,14 +596,14 @@ function setTitles(edit: Edit) {
   if (!style["text.face"] && !style["color.palette"]) return;
   const theme = themeFor(style);
   const { family, weight } = lettering(style).title;
-  for (const track of edit.tracks("main", "overlay")) {
-    for (const clip of track.clips) {
-      if (clip.type === "graphic") edit.update(clip, { graphic: { ...clip.graphic, theme } });
-      else if (clip.type === "text" && style["text.face"]) {
-        edit.update(clip, { style: { font: family, weight } });
-      }
-    }
-  }
+  const clips = edit.tracks("main", "overlay").flatMap((t) => t.clips);
+  edit.do(
+    ...clips.flatMap((clip) => {
+      if (clip.type === "graphic") return [update(clip, { graphic: { ...clip.graphic, theme } })];
+      const letters = clip.type === "text" && style["text.face"];
+      return letters ? [update(clip, { style: { font: family, weight } })] : [];
+    }),
+  );
 }
 
 // Sound ---------------------------------------------------------------------------------------
@@ -484,6 +627,13 @@ function setMusic(edit: Edit) {
   if (dip !== undefined) {
     const amountDb = -round(clamp(dip, 0, 40), 1);
     edit.do({ type: "project.update", ducking: { enabled: dip >= 1, amountDb } });
+    // Captions tell the renderer when to lower the music, also when nobody sees them.
+    const [captions] = edit.tracks("captions");
+    if (dip >= 1 && captions && !captions.clips.length && edit.words.length) {
+      if (!captions.hidden) hide(edit, captions, true);
+      const clips = captionCues(edit.words, 5).slice(0, MOST_CAPTIONS);
+      edit.do({ type: "captions.set", trackId: captions.id, clips });
+    }
   }
   const below = style["music.underVoiceDb"];
   if (below === undefined) return;

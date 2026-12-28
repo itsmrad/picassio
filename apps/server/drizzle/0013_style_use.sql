@@ -4,6 +4,9 @@ CREATE TABLE "style_uses" (
 	"owner_id" text NOT NULL,
 	"values" jsonb NOT NULL,
 	"looks" jsonb NOT NULL,
+	"made" jsonb NOT NULL,
+	"job_id" text NOT NULL,
+	"report" jsonb NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "style_uses_project_id_style_id_pk" PRIMARY KEY("project_id","style_id")
 );

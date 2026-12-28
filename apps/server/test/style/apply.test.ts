@@ -153,16 +153,132 @@ describe("applying a style", () => {
   });
 
   test("another style starts from the whole takes again", () => {
-    const once = planStyle(project(), fast, { ...context, parts: ["shots"] }).doc;
-    const twice = planStyle(once, calm, { ...context, parts: ["shots"] }).doc;
+    const parts = ["shots"] as const;
+    const { doc: once, made } = planStyle(project(), fast, { ...context, parts });
+    const twice = planStyle(once, calm, { ...context, parts, made }).doc;
     expect(main(twice).map((c) => [c.id, c.startMs, c.durationMs])).toEqual(
       main(project()).map((c) => [c.id, c.startMs, c.durationMs]),
     );
     expect(
       main(twice).filter((c) => "transform" in c && c.transform.keyframes.scale?.length),
     ).toHaveLength(3);
-    const same = planStyle(once, fast, { ...context, parts: ["shots"] }).doc;
+    const same = planStyle(once, fast, { ...context, parts, made }).doc;
     expect(main(same).length).toBe(main(once).length);
+  });
+
+  test("a silent demonstration stays, and so does what someone placed in a pause", () => {
+    const quiet = spoken.filter((w) => w.endMs < 10_000 || w.startMs > 25_000);
+    const transcripts = new Map([["talk", quiet]]);
+    const doc = project();
+    const [pause] = quiet.flatMap((w, i) =>
+      (quiet[i + 1]?.startMs ?? 0) - w.endMs > 1500 ? [w.endMs + 700] : [],
+    );
+    const title = { ...track(doc, "trk_overlay").clips[0]!, startMs: pause!, durationMs: 400 };
+    const shown = { ...title, id: "shown", startMs: 12_000, durationMs: 9000 };
+    track(doc, "trk_overlay").clips = [title, shown];
+    for (const { id, values } of PRESETS) {
+      const parts = ["pauses"] as const;
+      const { doc: after, notes } = planStyle(doc, values, { transcripts, parts });
+      const titles = track(after, "trk_overlay").clips;
+      expect(
+        titles.map((c) => c.durationMs),
+        id,
+      ).toEqual([400, 9000]);
+      expect(notes.join(" "), id).toContain("1 silent part longer than 4 seconds stayed");
+    }
+    const { notes } = planStyle(doc, fast, { transcripts, parts: ["pauses"] });
+    expect(notes.join(" ")).toContain("1 pause stayed, because a title");
+  });
+
+  test("applying again keeps what was changed by hand since, and says so", () => {
+    const first = planStyle(project(), fast, context);
+    const pieces = main(first.doc).filter((c) => c.id.includes("~"));
+    const [muted, zoomed, graded, faded] = [
+      pieces[1]!,
+      pieces[3]!,
+      pieces[5]!,
+      main(first.doc).at(-1)!,
+    ];
+    const keys = [
+      { atMs: 0, value: 1, ease: "linear" as const },
+      { atMs: 500, value: 1.6, ease: "linear" as const },
+    ];
+    const gray = { saturation: -1, contrast: 0.3 };
+    const edited = applyOps(first.doc, [
+      { type: "clip.update", clipId: muted.id, patch: { muted: true } },
+      {
+        ...{ type: "clip.update", clipId: zoomed.id },
+        patch: { transform: { keyframes: { scale: keys } } },
+      },
+      { type: "clip.update", clipId: graded.id, patch: { color: gray } },
+      {
+        ...{ type: "clip.update", clipId: faded.id },
+        patch: { transitionIn: { type: "fadeBlack", durationMs: 700 } },
+      },
+    ]);
+    // As the database gives it back.
+    const { made } = JSON.parse(JSON.stringify(first));
+    for (const { id, values } of PRESETS) {
+      const { doc, notes } = planStyle(edited, values, { ...context, made });
+      const after = new Map(main(doc).map((c) => [c.id, c]));
+      expect(after.get(muted.id), id).toMatchObject({ muted: true });
+      expect(after.get(zoomed.id), id).toMatchObject({
+        transform: { keyframes: { scale: keys } },
+      });
+      expect(after.get(graded.id), id).toMatchObject({ color: gray });
+      expect(after.get(faded.id), id).toMatchObject({ transitionIn: { type: "fadeBlack" } });
+      expect(notes.join(" "), id).toContain("Kept as you set it by hand: ");
+    }
+  });
+
+  test("zooms do not add up when a piece is cut by hand and the style comes again", () => {
+    const parts = ["shots"] as const;
+    const first = planStyle(project(), fast, { ...context, parts });
+    const near = first.doc.tracks.flatMap((t) => t.clips.filter((c) => scaleOf(c) > 1.05));
+    const [close] = near.sort((a, b) => b.durationMs - a.durationMs);
+    const atMs = Math.round(close!.startMs + close!.durationMs / 2);
+    const cut = applyOps(first.doc, [
+      { type: "clip.split", clipId: close!.id, atMs, newClipId: "mine" },
+    ]);
+    const quicker = { ...fast, "pace.shotMs": 400, "zoom.punchesPerMin": 90 };
+    const again = planStyle(cut, quicker, { ...context, parts, made: first.made }).doc;
+    expect(main(again).length).toBeGreaterThan(main(cut).length);
+    expect(Math.max(...main(again).map(scaleOf))).toBeCloseTo(Math.max(...near.map(scaleOf)), 3);
+  });
+
+  test("odd values and a very long video still give a plan that a project accepts", () => {
+    const odd: StyleValues = { "cuts.mix": {}, "pace.shotMs": 1, "zoom.punchesPerMin": 60 };
+    const plan = planStyle(project(), odd, context);
+    expect(
+      applyOps(
+        project(),
+        plan.ops.map((op) => Op.parse(op)),
+      ),
+    ).toEqual(plan.doc);
+
+    const longMs = 40 * 60_000;
+    const doc = project();
+    doc.assets.talk = { ...doc.assets.talk!, durationMs: longMs };
+    const take = { ...main(doc)[0]!, durationMs: longMs };
+    doc.tracks = doc.tracks.map((t) => (t.role === "main" ? { ...t, clips: [take] } : t));
+    const words = Array.from({ length: 6500 }, (_, i) => ({
+      ...{ text: i % 9 ? "word" : "end.", startMs: i * 360, endMs: i * 360 + 300 },
+    }));
+    const transcripts = new Map([["talk", words]]);
+    const values = { ...loud, "captions.wordsPerCue": 1 };
+    let made = {};
+    let current = doc;
+    for (const _ of ["first", "again"]) {
+      const from = performance.now();
+      const long = planStyle(current, values, { ...context, transcripts, made });
+      const took = performance.now() - from;
+      expect(took).toBeLessThan(5000);
+      for (const op of long.ops) Op.parse(op);
+      const captions = track(long.doc, "trk_captions").clips;
+      expect(captions.length).toBeLessThanOrEqual(5000);
+      expect(captions.at(-1)!.startMs).toBeGreaterThan(longMs * 0.9);
+      ({ made, doc: current } = long);
+    }
   });
 
   test("transitions follow the style's mix, and a jump in one take stays a cut", () => {
@@ -216,7 +332,8 @@ describe("applying a style", () => {
     expect(guesses).toEqual({ "pace.shotMs": 900, "look.kind": "filmed" });
     const { doc, notes, parts } = planStyle(project(), values, { ...context, guesses });
     expect(main(doc)).toEqual(main(project()));
-    expect(track(doc, "trk_captions").hidden).toBe(true);
+    // There are no captions to take away.
+    expect(track(doc, "trk_captions")).toEqual(track(project(), "trk_captions"));
     expect(notes.join(" ")).toContain("not say it clearly:");
     expect(parts.find((p) => p.part === "color")).toMatchObject({
       ...{ result: "left", why: "The videos do not show this clearly.", after: null },

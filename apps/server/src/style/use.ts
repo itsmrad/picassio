@@ -1,7 +1,8 @@
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { Transcripts } from "@picassio/core";
-import { and, eq } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
+import type { Logger } from "pino";
 import type { Asset, Assets } from "../assets/service.ts";
 import type { Database } from "../db/client.ts";
 import { styleUses } from "../db/schema.ts";
@@ -12,7 +13,7 @@ import type { Ffmpeg } from "../media/ffmpeg.ts";
 import type { Projects } from "../projects/service.ts";
 import type { Storage } from "../storage.ts";
 import { analyse } from "./analyse.ts";
-import { planStyle } from "./apply.ts";
+import { planStyleInTurns } from "./apply.ts";
 import { readCorrections } from "./corrections.ts";
 import { distance } from "./distance.ts";
 import type { StyleValues } from "./fields.ts";
@@ -29,9 +30,12 @@ interface Needs {
   storage: Storage;
   ffmpeg: Ffmpeg;
   styles: Styles;
+  log: Logger;
 }
 
 const AT_ONCE = 3;
+/** The parts that depend on how the footage looks and sounds. */
+const WATCHES: Part[] = ["shots", "color", "music"];
 
 /** Puts styles to work: edits a project in one, learns from corrections, compares a finished video. */
 export class StyleUse {
@@ -57,12 +61,22 @@ export class StyleUse {
   }
 
   private async runApply({ job, signal, progress }: JobContext) {
-    const { styles, projects, database } = this.needs;
+    const { styles, projects } = this.needs;
     const { ownerId } = job;
     const { styleId, parts: only } = job.payload as { styleId: string; parts?: Part[] };
     const projectId = job.projectId!;
     const style = await styles.get(styleId, ownerId);
     const { values, guesses } = usable(style);
+    // Another try of this job, after the first one saved its work and stopped.
+    const saved = await projects.savedAs(projectId, job.id);
+    const earlier = await this.uses(projectId, ownerId);
+    const mine = earlier.find((use) => use.jobId === job.id);
+    if (saved !== undefined && mine) return { styleId, revision: saved, ...mine.report };
+
+    const made = Object.assign({}, ...earlier.map((use) => use.made));
+    const looksBefore = earlier.find((use) => use.styleId === styleId)?.looks;
+    const watches = !only || only.some((part) => WATCHES.includes(part));
+    const unread: string[] = [];
     const known = new Map<string, Footage>();
     const transcripts: Transcripts = new Map();
 
@@ -72,31 +86,50 @@ export class StyleUse {
       const assets = await this.needs.assets.getMany(Object.keys(project.doc.assets), ownerId);
       for (const { id, transcript } of assets)
         if (transcript) transcripts.set(id, transcript.words);
-      const missing = assets.filter((a) => a.status === "ready" && !known.has(a.id));
-      await this.withFiles(missing, signal, async (asset, path) => {
+      const missing = assets.filter((a) => watches && a.status === "ready" && !known.has(a.id));
+      await this.withFiles(missing, signal, async (asset, open) => {
         const words = transcripts.get(asset.id) ?? null;
-        known.set(asset.id, await measureFootage(this.needs.ffmpeg, path, words, signal));
+        try {
+          const path = await open();
+          known.set(asset.id, await measureFootage(this.needs.ffmpeg, path, words, signal));
+        } catch (error) {
+          if (signal.aborted) throw error;
+          this.needs.log.warn({ err: error, assetId: asset.id }, "footage could not be measured");
+          known.set(asset.id, { look: null, levelDb: null, beats: [] });
+          unread.push(asset.name);
+        }
         progress((0.9 * known.size) / assets.length, "Watching your footage");
       });
       const looks = new Map([...known].flatMap(([id, f]) => (f.look ? [[id, f.look]] : [])));
-      const { ops, notes, parts } = planStyle(project.doc, values, {
-        ...{ transcripts, looks, parts: only, guesses },
+      const plan = await planStyleInTurns(project.doc, values, {
+        ...{ transcripts, looks, parts: only, guesses, made },
         levels: new Map(
           [...known].flatMap(([id, f]) => (f.levelDb === null ? [] : [[id, f.levelDb]])),
         ),
         beats: new Map([...known].map(([id, f]) => [id, f.beats])),
       });
+      const { ops, parts, notes } = plan;
+      if (unread.length) {
+        const names = unread.map((name) => `"${name}"`).join(", ");
+        notes.push(`Could not be read, so its colours and sound were left alone: ${names}.`);
+      }
+      const report = { changes: ops.length, parts, notes };
+      const use = {
+        ...{ values, looks: { ...looksBefore, ...Object.fromEntries(looks) } },
+        ...{ made: plan.made, jobId: job.id, report, updatedAt: new Date() },
+      };
       try {
         const { revision } = await projects.commit({
-          ...{ projectId, ownerId, ops, baseRevision: project.revision },
+          ...{ projectId, ownerId, ops, baseRevision: project.revision, commitId: job.id },
           ...{ label: `Style "${style.name}"`, author: "user" },
+          // Without it, the style's own work would later look like the person's.
+          together: (tx) =>
+            tx
+              .insert(styleUses)
+              .values({ projectId, styleId, ownerId, ...use })
+              .onConflictDoUpdate({ target: [styleUses.projectId, styleUses.styleId], set: use }),
         });
-        const use = { values, looks: Object.fromEntries(looks), updatedAt: new Date() };
-        await database.db
-          .insert(styleUses)
-          .values({ projectId, styleId, ownerId, ...use })
-          .onConflictDoUpdate({ target: [styleUses.projectId, styleUses.styleId], set: use });
-        return { styleId, revision, changes: ops.length, parts, notes };
+        return { styleId, revision, ...report };
       } catch (error) {
         // Refused, because the project is no longer the one that was planned for.
         if (!(error instanceof AppError && [409, 422].includes(error.status))) throw error;
@@ -107,23 +140,22 @@ export class StyleUse {
     }
   }
 
+  private uses(projectId: string, ownerId: string) {
+    return this.needs.database.db
+      .select()
+      .from(styleUses)
+      .where(and(eq(styleUses.projectId, projectId), eq(styleUses.ownerId, ownerId)))
+      .orderBy(asc(styleUses.updatedAt));
+  }
+
   /** What the person changed by hand since the style was applied, as values the style could take. */
   async corrections(styleId: string, ownerId: string, projectId: string): Promise<StyleValues> {
-    const { styles, projects, database } = this.needs;
+    const { styles, projects } = this.needs;
     const [, project] = await Promise.all([
       styles.get(styleId, ownerId),
       projects.get(projectId, ownerId),
     ]);
-    const [use] = await database.db
-      .select()
-      .from(styleUses)
-      .where(
-        and(
-          eq(styleUses.styleId, styleId),
-          eq(styleUses.projectId, projectId),
-          eq(styleUses.ownerId, ownerId),
-        ),
-      );
+    const use = (await this.uses(projectId, ownerId)).find((u) => u.styleId === styleId);
     if (!use) {
       throw new AppError(409, "not_applied", "Apply this style to the project first.");
     }
@@ -151,10 +183,15 @@ export class StyleUse {
     const asset = await assets.get(assetId, job.ownerId);
     const words = asset.transcript?.words;
     let result: Awaited<ReturnType<typeof analyse>>;
-    await this.withFiles([asset], signal, async (_, path) => {
+    await this.withFiles([asset], signal, async (_, open) => {
+      const path = await open();
       result = await analyse(path, {
         ...{ ffmpeg, signal, transcribe: words && (async () => words) },
         progress: (fraction) => progress(fraction, "Watching the video"),
+      }).catch((error) => {
+        if (signal.aborted) throw error;
+        // The error itself names files on the server.
+        throw new PermanentError("This video could not be read.", { cause: error });
       });
     });
     const measured = effective({ preset: null, chosen: {}, measured: result!.measures });
@@ -165,7 +202,7 @@ export class StyleUse {
   private async withFiles(
     assets: Asset[],
     signal: AbortSignal,
-    use: (asset: Asset, path: string) => Promise<void>,
+    use: (asset: Asset, open: () => Promise<string>) => Promise<void>,
   ) {
     const { config, storage } = this.needs;
     await mkdir(join(config.DATA_DIR, "work"), { recursive: true });
@@ -176,8 +213,10 @@ export class StyleUse {
         const key = asset.files.original ?? asset.files.proxy;
         if (!key) continue;
         const path = join(work, asset.id);
-        await storage.getFile(key, path, signal);
-        await use(asset, path);
+        await use(asset, async () => {
+          await storage.getFile(key, path, signal);
+          return path;
+        });
         await rm(path, { force: true });
       }
     };

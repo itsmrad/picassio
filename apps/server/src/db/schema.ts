@@ -16,8 +16,10 @@ import {
 } from "drizzle-orm/pg-core";
 import type { Scope } from "../access/service.ts";
 import type { Analysis } from "../style/analyse.ts";
+import type { StyleReport } from "../style/apply.ts";
 import type { Measures, StyleValues } from "../style/fields.ts";
 import type { PictureLook } from "../style/grade.ts";
+import type { Made } from "../style/made.ts";
 import type { WebhookEvent } from "../webhooks/service.ts";
 
 const time = (name: string) => timestamp(name, { withTimezone: true });
@@ -330,6 +332,11 @@ export const styleUses = pgTable(
     values: jsonb("values").$type<StyleValues>().notNull(),
     /** How each video and picture looked before, by asset. */
     looks: jsonb("looks").$type<Record<string, PictureLook>>().notNull(),
+    /** What styles set on the project's clips so far, to tell it from what the person set. */
+    made: jsonb("made").$type<Made>().notNull(),
+    /** The job that applied it last, and what it said. */
+    jobId: text("job_id").notNull(),
+    report: jsonb("report").$type<StyleReport>().notNull(),
     updatedAt,
   },
   (t) => [

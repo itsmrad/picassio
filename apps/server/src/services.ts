@@ -90,7 +90,7 @@ export async function createServices(
   const runs = new Runs({ database, events, jobs, spending, log });
   const styles = new Styles({ config, database, events, jobs, assets, storage, ffmpeg, ai, log });
   const styleUse = new StyleUse({
-    ...{ config, database, jobs, projects, assets, storage, ffmpeg, styles },
+    ...{ config, database, jobs, projects, assets, storage, ffmpeg, styles, log },
   });
   // Styles belong to a person, not to a project, so a key for one project cannot name them.
   for (const kind of ["sty", "exm"]) access.kinds.set(kind, async () => []);
