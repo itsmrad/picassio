@@ -23,6 +23,7 @@ import { describeApi } from "./reference/spec.ts";
 import { apiKeyRoutes } from "./routes/api-keys.ts";
 import { assetRoutes } from "./routes/assets.ts";
 import { chatRoutes } from "./routes/chats.ts";
+import { commentRoutes } from "./routes/comments.ts";
 import { connectionRoutes } from "./routes/connections.ts";
 import type { AppEnv } from "./routes/context.ts";
 import { eventRoutes } from "./routes/events.ts";
@@ -43,6 +44,7 @@ import { styleRoutes } from "./routes/styles.ts";
 import { usageRoutes } from "./routes/usage.ts";
 import { webhookRoutes } from "./routes/webhooks.ts";
 import type { Services } from "./services.ts";
+import { linkComments } from "./share/comments.ts";
 import { sharePages } from "./share/pages.ts";
 import { shownJob } from "./shown.ts";
 import { STOCK_HOSTS } from "./stock/sources.ts";
@@ -169,7 +171,9 @@ export function createApp(services: Services) {
   );
   app.get("/docs/api", (c) => c.html(describe().page));
 
-  app.route("/s", sharePages(database.db, storage));
+  app.use("/s/*", bodyUpTo(16 * 1024));
+  app.route("/s", linkComments(services, limits, addressOf));
+  app.route("/s", sharePages(database.db, storage, true));
   app.use("/mcp", bodyUpTo(1024 ** 2));
   app.route("/mcp", mcpRoutes(services, limits));
 
@@ -222,6 +226,7 @@ export function createApp(services: Services) {
     .use((c, next) => (isUpload(c) ? partBody : jsonBody)(c, next))
     .route("/projects", projectRoutes(services))
     .route("/projects", exportRoutes(services))
+    .route("/projects", commentRoutes(services))
     .route("/projects", projectFileRoutes(services))
     .route("/assets", assetRoutes(services))
     .route("/chats", chatRoutes(services))

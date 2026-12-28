@@ -26,6 +26,10 @@ export const Problem = z.strictObject({
   error: z.object({
     code: z.string().describe("For programs. Does not change."),
     message: z.string().describe("For people. May change."),
+    files: z
+      .array(z.string())
+      .optional()
+      .describe("Importing a project: names of the files to upload first."),
   }),
 });
 const Ok = z.strictObject({ ok: z.literal(true) });
@@ -77,6 +81,16 @@ const Version = z.strictObject({
   revision: z.int(),
   name: z.string(),
   auto: z.boolean().describe("Saved by Picassio. The newest 50 of these are kept."),
+  createdAt: date,
+});
+const Comment = z.strictObject({
+  id: z.string(),
+  name: nullableText.describe(
+    "What somebody who watched through a public link calls themselves. null: the owner wrote it.",
+  ),
+  atMs: z.int().describe("Where on the timeline."),
+  text: z.string(),
+  done: z.boolean(),
   createdAt: date,
 });
 const Asset = z.strictObject({
@@ -314,6 +328,7 @@ const Share = z.strictObject({
   id: z.string(),
   assetId: z.string(),
   title: z.string(),
+  comments: z.boolean().describe("Whether whoever watches may leave a comment."),
   url: z.url(),
 });
 const StyleValues = z.strictObject(
@@ -464,6 +479,7 @@ export const ANSWERS = {
   Commit,
   Revision,
   Version,
+  Comment,
   Asset,
   Job,
   Export,
@@ -522,10 +538,15 @@ export const NOTES: Record<string, Note> = {
   "POST /projects/:id/undo": {
     title: "Undo",
     about:
-      "Reverses the last edit, or the group of edits you name. Answers 409 undo_blocked when later edits are in the way. Send skip to pass over those.",
+      "Reverses the last edit, or the group of edits you name. Answers 409 undo_blocked when later edits are in the way. Send skip to pass over those. Send a new commitId, not that of the edit, and the same one again if no answer came: the undo is then done once.",
     answer: Commit,
   },
-  "POST /projects/:id/redo": { title: "Redo", answer: Commit },
+  "POST /projects/:id/redo": {
+    title: "Redo",
+    about:
+      "Takes back the last undo. Send a new commitId, and the same one again if no answer came: the redo is then done once.",
+    answer: Commit,
+  },
   "GET /projects/:id/history": { title: "Read the history", answer: z.array(Revision) },
   "GET /projects/:id/versions": { title: "List saved versions", answer: z.array(Version) },
   "POST /projects/:id/versions": { title: "Save a version", answer: Version },
@@ -534,6 +555,17 @@ export const NOTES: Record<string, Note> = {
     about: "This is a new edit, so it can be undone.",
     answer: Commit,
   },
+  "GET /projects/:id/comments": {
+    title: "List comments",
+    about: "By their time. They are not part of the project document, so no export has them.",
+    answer: z.array(Comment),
+  },
+  "POST /projects/:id/comments": { title: "Write a comment", answer: Comment },
+  "PATCH /projects/:id/comments/:commentId": {
+    title: "Mark a comment as done or not done",
+    answer: Comment,
+  },
+  "DELETE /projects/:id/comments/:commentId": { title: "Delete a comment", answer: Ok },
   "GET /projects/:id/jobs": { title: "List a project's jobs", answer: z.array(Job) },
   "POST /projects/:id/exports": {
     title: "Export a project",
@@ -815,7 +847,8 @@ export const NOTES: Record<string, Note> = {
   "GET /shares": { title: "Read a video's public link", answer: Share.nullable() },
   "POST /shares": {
     title: "Make a public link to a video",
-    about: "Anyone with the link can watch.",
+    about:
+      "Anyone with the link can watch. With comments: true they can also leave a comment, for a video exported from a project. Ask again to change either; without comments, that stays as it is.",
     answer: Share,
   },
   "DELETE /shares/:id": { title: "Remove a public link", answer: Ok },

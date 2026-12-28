@@ -84,6 +84,8 @@ type Written = CommitResult & Pick<Known, "updatedAt">;
 const MAX_AUTO_VERSIONS = 50;
 /** Most edits that one undo passes over because later ones are in the way. */
 const MAX_SKIPPED = 100;
+/** An edit by hand that takes out so many parts is saved with a version from before it. */
+const MANY_CUTS = 50;
 
 export class Projects {
   private readonly database: Database;
@@ -200,8 +202,11 @@ export class Projects {
     return project;
   }
 
-  /** The public pages of its videos follow, except those with a title of their own. */
-  async rename(projectId: string, ownerId: string, name: string) {
+  /**
+   * The public pages of its videos follow, except those with a title of their own.
+   * With `only`, nothing changes when it has another name by now.
+   */
+  async rename(projectId: string, ownerId: string, name: string, only?: string) {
     await this.db.transaction(async (tx) => {
       const mine = and(
         eq(projects.id, projectId),
@@ -214,6 +219,7 @@ export class Projects {
         .where(mine)
         .for("update");
       if (!before) throw notFound("Project");
+      if (only !== undefined && before.name !== only) return;
       await tx.update(projects).set({ name }).where(mine);
       const videos = tx
         .select({ id: assets.id })
@@ -238,7 +244,9 @@ export class Projects {
 
   async duplicate(projectId: string, ownerId: string) {
     const source = await this.get(projectId, ownerId);
-    return this.insert(ownerId, `${source.name} copy`, source.doc);
+    // A name has at most 200 letters. Half an emoji at the cut goes too.
+    const name = source.name.slice(0, 195).replace(/\p{Surrogate}$/u, "");
+    return this.insert(ownerId, `${name} copy`, source.doc);
   }
 
   /** Moves to the bin. `restore` brings it back for 7 days. */
@@ -354,6 +362,18 @@ export class Projects {
         await this.refuseClash(tx, project.id, input, effects);
       }
       await input.together?.(tx);
+      const cuts = ops.filter((op) => op.type === "range.delete").length;
+      if (input.author === "user" && cuts >= MANY_CUTS) {
+        await tx.insert(versions).values({
+          id: newId("op"),
+          projectId: project.id,
+          revision: project.revision,
+          name: `Before "${label}"`.slice(0, 200),
+          auto: true,
+          doc: project.doc,
+        });
+        await this.dropOldVersions(tx, project.id);
+      }
       return this.write(tx, project, doc, {
         kind: "edit",
         author: input.author,
@@ -418,11 +438,16 @@ export class Projects {
       revision?: number;
       skip?: boolean;
       by?: string;
+      /** As for `commit`: the same for every attempt at this one undo. */
+      commitId?: string;
       /** A program that does this for its user. The history names it. */
       actor?: string;
     } = {},
   ): Promise<CommitResult> {
     return this.change(projectId, ownerId, async (tx, project) => {
+      if (options.commitId && (await this.savedAs(projectId, options.commitId, tx))) {
+        return unchanged(project);
+      }
       const undoable = and(
         eq(revisions.projectId, projectId),
         eq(revisions.kind, "edit"),
@@ -459,6 +484,7 @@ export class Projects {
             kind: "undo",
             label: `${by}Undo: ${newest.label.replace(by, "")}`,
             clientId: options.clientId,
+            commitId: options.commitId,
             groupId: options.by,
             targets: group.map((r) => r.revision),
           });
@@ -541,8 +567,13 @@ export class Projects {
   }
 
   /** Brings back what the last undo reversed. A new edit after an undo ends the chance to redo. */
-  async redo(projectId: string, ownerId: string, clientId?: string): Promise<CommitResult> {
+  async redo(
+    projectId: string,
+    ownerId: string,
+    { clientId, commitId }: { clientId?: string; commitId?: string } = {},
+  ): Promise<CommitResult> {
     return this.change(projectId, ownerId, async (tx, project) => {
+      if (commitId && (await this.savedAs(projectId, commitId, tx))) return unchanged(project);
       const rows = await tx
         .select()
         .from(revisions)
@@ -570,6 +601,7 @@ export class Projects {
         kind: "redo",
         label: last.label.replace("Undo", "Redo"),
         clientId,
+        commitId,
         targets: last.targets,
       });
     });
@@ -583,6 +615,7 @@ export class Projects {
       kind: "undo" | "redo";
       label: string;
       clientId?: string;
+      commitId?: string;
       groupId?: string;
       targets: number[];
     },
@@ -593,6 +626,7 @@ export class Projects {
       author: author(),
       label: change.label,
       clientId: change.clientId,
+      commitId: change.commitId,
       groupId: change.groupId,
       ops: [],
       effects: diffDocs(project.doc, doc),
@@ -699,22 +733,24 @@ export class Projects {
         auto: versions.auto,
         createdAt: versions.createdAt,
       });
-    if (auto) {
-      const old = await this.db
-        .select({ id: versions.id })
-        .from(versions)
-        .where(and(eq(versions.projectId, projectId), eq(versions.auto, true)))
-        .orderBy(desc(versions.createdAt))
-        .offset(MAX_AUTO_VERSIONS);
-      if (old.length)
-        await this.db.delete(versions).where(
-          inArray(
-            versions.id,
-            old.map((v) => v.id),
-          ),
-        );
-    }
+    if (auto) await this.dropOldVersions(this.db, projectId);
     return row!;
+  }
+
+  private async dropOldVersions(db: Db | Tx, projectId: string) {
+    const old = await db
+      .select({ id: versions.id })
+      .from(versions)
+      .where(and(eq(versions.projectId, projectId), eq(versions.auto, true)))
+      .orderBy(desc(versions.createdAt))
+      .offset(MAX_AUTO_VERSIONS);
+    if (old.length)
+      await db.delete(versions).where(
+        inArray(
+          versions.id,
+          old.map((v) => v.id),
+        ),
+      );
   }
 
   /** Goes back to a version as a new edit, so it can itself be undone. */

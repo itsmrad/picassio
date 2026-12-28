@@ -141,6 +141,6 @@ const SCRIPTS: [RegExp, string][] = [
   [/\p{Script=Han}/u, "zh"],
   [/\p{Script=Cyrillic}/u, "ru"],
 ];
-// shortcut: any text in Latin letters counts as English, until captions need to know better.
+/** From the letters alone. Many languages share the Latin ones, so those are "und": undetermined. */
 export const guessLanguage = (text: string) =>
-  SCRIPTS.find(([script]) => script.test(text))?.[1] ?? "en";
+  SCRIPTS.find(([script]) => script.test(text))?.[1] ?? "und";

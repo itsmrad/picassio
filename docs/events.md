@@ -27,7 +27,7 @@ id: 19
 ```
 
 `author` is `agent` for edits made with a key, and `user` for edits in the app. Other events you will
-see are `asset` (media changed) and `job` (slow work moved on). Lines starting with `:` only keep the
+see are `asset` (media changed), `job` (slow work moved on), and `comments` (read the list again). Lines starting with `:` only keep the
 connection open.
 
 ## With fetch
@@ -63,5 +63,8 @@ for await (const text of response.body!.pipeThrough(new TextDecoderStream())) {
 ## After a disconnect
 
 Remember the last `id`. Connect again with `&after=<id>`, or the header `Last-Event-ID`, and you get
-what you missed. `GET /api/v1/projects/:id/changes?after=<revision>` gives the edits with their old
+what you missed. Some events from just before that `id` come again, so **skip each `id` you have already
+seen**. Events are kept for 24 hours. After a longer break, read the project again.
+
+`GET /api/v1/projects/:id/changes?after=<revision>` gives the edits with their old
 and new values.

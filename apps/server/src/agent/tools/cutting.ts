@@ -21,7 +21,7 @@ import { Draft } from "../draft.ts";
 import { retime } from "../retime.ts";
 import type { EditSession } from "../session.ts";
 import { clock, sec, span, Time } from "../time.ts";
-import { quoted } from "../view.ts";
+import { oneLine, quoted, spoken } from "../view.ts";
 import { defineTool } from "./tool.ts";
 
 const TimeRange = z.object({ from: Time, to: Time });
@@ -146,9 +146,10 @@ export const cut = defineTool({
       }
       const broken = phrases(said)
         .filter((p) => p.words.some((w) => gone.has(w)) && !p.words.every((w) => gone.has(w)))
-        .map((p) => `"${p.words.flatMap((w) => (gone.has(w) ? [] : [w.text])).join(" ")}"`);
+        .map((p) => p.words.flatMap((w) => (gone.has(w) ? [] : [w.text])).join(" "));
       if (broken.length) {
-        left = ` These sentences lost only some of their words. Still there: ${broken.slice(0, 5).join(", ")}. If the user meant the whole line, cut that too.`;
+        const rest = broken.slice(0, 5).map((line) => quoted(line, 200));
+        left = ` These sentences lost only some of their words. Still there: ${rest.join(", ")}. If the user meant the whole line, cut that too.`;
       }
     }
     if (!remove.length) {
@@ -216,11 +217,11 @@ export const cleanUpSpeech = defineTool({
         .slice(0, 80)
         .map(
           (c, i) =>
-            `${i + 1}. ${NAMES[c.reason]} ${span(c.startMs, c.endMs)}: ${c.text.slice(0, 120)}`,
+            `${i + 1}. ${NAMES[c.reason]} ${span(c.startMs, c.endMs)}: ${oneLine(c.text).slice(0, 120)}`,
         );
       if (cuts.length > 80) list.push(`... and ${cuts.length - 80} more`);
       return {
-        text: `Found ${describeCuts(cuts)}, ${sec(saved)}s in all. Not cut yet.\n${list.join("\n")}`,
+        text: `Found ${describeCuts(cuts)}, ${sec(saved)}s in all. Not cut yet.\n${spoken(list.join("\n"))}`,
         said: `Found ${describeCuts(cuts)}`,
       };
     }

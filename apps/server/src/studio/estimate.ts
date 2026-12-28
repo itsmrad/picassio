@@ -1,5 +1,6 @@
 import type { Ai } from "../ai/ai.ts";
 import { type LanguageModelInfo, tokenCost } from "../ai/catalog.ts";
+import { priceOfCheck } from "../generate/people.ts";
 import type { Generate } from "../generate/service.ts";
 import { needsOutline, SCRIPT_MAX_TOKENS } from "./director.ts";
 import type { Setup } from "./mode.ts";
@@ -21,6 +22,10 @@ const REVIEW = { input: 350, output: 60 };
 const CHARACTERS_PER_WORD = 6;
 /** Of the scenes, when pictures from a model are allowed. */
 const PICTURES = 0.2;
+
+/** Seconds, from three films with a narrator by a team and one by a single model, which draws in turn. */
+const SCRIPT_S = { start: 25, word: 0.16 };
+const REST_S = { single: { start: 20, scene: 8 }, team: { start: 50, scene: 0.5 } };
 
 export async function estimateRun(
   request: StudioRequest,
@@ -56,26 +61,39 @@ export async function estimateRun(
     });
   // These are priced by the piece, so there is little doubt about them.
   let media = 0;
+  // Reading the words for real people nearly always costs far less than it could.
+  const checks = { usual: 0, most: 0 };
+  const addChecks = (price: Awaited<ReturnType<typeof priceOfCheck>>, times = 1) => {
+    checks.usual += price.usualUsd * times;
+    checks.most += price.mostUsd * times;
+  };
   if (request.voice !== "none") {
     const prompt = "a".repeat(Math.round((words / scenes) * CHARACTERS_PER_WORD));
     const input = { kind: "voice" as const, prompt, ...request.voice };
-    media += scenes * (await generate.estimate(input, ownerId)).usd;
+    media += scenes * (await generate.price(input, ownerId)).usd;
+    // The whole script is read once.
+    const script = { kind: "voice" as const, prompt: prompt.repeat(scenes), params: {} };
+    addChecks(await priceOfCheck(ai, script, ownerId));
   }
   if (request.media !== "none") {
     const input =
       request.media === "video"
         ? { kind: "video" as const, ...clipOf(request.durationMs / scenes) }
         : { kind: "image" as const };
-    const each = await generate.estimate({ ...input, prompt: "a" }, ownerId);
-    media += Math.ceil(scenes * PICTURES) * each.usd;
+    const each = await generate.price({ ...input, prompt: "a" }, ownerId);
+    const pictures = Math.ceil(scenes * PICTURES);
+    media += pictures * each.usd;
+    addChecks(each.check, pictures);
   }
   const leastUsd = leastBudget(request, lead);
+  const rest = REST_S[setup.mode];
+  const seconds = SCRIPT_S.start + words * SCRIPT_S.word + rest.start + scenes * rest.scene;
   return {
     mode: setup.mode,
     reason: setup.reason,
-    lowUsd: cents(usd * CHEAPER + media),
-    highUsd: Math.max(leastUsd, cents(usd * DEARER + media)),
-    minutes: Math.max(1, Math.ceil((15 + words * 0.17 + scenes) / 60)),
+    lowUsd: cents(usd * CHEAPER + media + checks.usual),
+    highUsd: Math.max(leastUsd, cents(usd * DEARER + media + checks.most)),
+    minutes: Math.ceil(seconds / 60),
     budgetUsd: request.budgetUsd,
     leastUsd,
     priceUnknown: [lead, artist, reviewer].some((model) => model?.priceUnknown),

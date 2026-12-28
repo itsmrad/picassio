@@ -1,7 +1,6 @@
 import {
   type CaptionLook,
   type ClipOf,
-  captionCues,
   captionLook,
   captionWords,
   newCaptionStyle,
@@ -26,6 +25,7 @@ import { Select } from "../ui/select.tsx";
 import { CaptionGallery } from "./caption-gallery.tsx";
 import { CaptionLook as LookFields } from "./caption-sections.tsx";
 import { CleanUp, cutVideo } from "./clean-up.tsx";
+import { cuesThatFit, TOO_MANY_CUES } from "./clip-edits.ts";
 import { aboutHowLong, dollars } from "./draft.ts";
 import { MissingLetters } from "./missing-letters.tsx";
 import { readSubtitles, writeSrt } from "./subtitles.ts";
@@ -55,9 +55,10 @@ const LANGUAGES = [
 export function CaptionsPanel() {
   const editor = useEditorStore();
   const projectId = useEditor((s) => s.projectId);
-  const doc = useEditor((s) => s.doc);
-  const said = useTranscripts(projectId, doc);
   const [view, setView] = useState<"words" | "style" | "clean">("words");
+  // Finding every word again for each step of a drag would hold it up. A look does show at once.
+  const doc = useEditor((s) => (view === "style" ? s.doc : s.settled));
+  const said = useTranscripts(projectId, doc);
   const file = useRef<HTMLInputElement>(null);
 
   const track = captionsOf(doc);
@@ -81,31 +82,36 @@ export function CaptionsPanel() {
   };
   const addCaptions = () => {
     const { track, ops } = captionTrack(doc);
-    const captionStyle = newCaptionStyle(doc, track);
-    const clips = captionCues(spoken, captionStyle.wordsPerCue);
-    commit("Add captions", [
+    const style = newCaptionStyle(doc, track);
+    const cues = cuesThatFit(spoken, style.wordsPerCue);
+    if (!cues) return say(TOO_MANY_CUES, "error");
+    const { clips, wordsPerCue, notice } = cues;
+    const captionStyle = { ...style, wordsPerCue };
+    const added = commit("Add captions", [
       ...ops,
       { type: "track.update", trackId: track.id, patch: { captionStyle, hidden: false } },
       { type: "captions.set", trackId: track.id, clips },
     ]);
+    if (added && notice) say(notice);
   };
   const choose = (look: CaptionLook) => {
     if (!track) return;
-    const captionStyle = captionLook(doc, look);
-    const { wordsPerCue } = captionStyle;
+    const style = captionLook(doc, look);
     // Grouping again would undo captions that were split or joined by hand.
-    const clips =
-      wordsPerCue !== captionStyleOf(track).wordsPerCue &&
-      captionCues(captionWords(doc, track.id), wordsPerCue);
-    commit("Change caption look", [
+    const regroup = style.wordsPerCue !== captionStyleOf(track).wordsPerCue;
+    const cues = regroup ? cuesThatFit(captionWords(doc, track.id), style.wordsPerCue) : undefined;
+    if (cues === null) return say(TOO_MANY_CUES, "error");
+    const captionStyle = { ...style, wordsPerCue: cues?.wordsPerCue ?? style.wordsPerCue };
+    const changed = commit("Change caption look", [
       { type: "track.update", trackId: track.id, patch: { captionStyle } },
-      ...(clips ? [{ type: "captions.set" as const, trackId: track.id, clips }] : []),
+      ...(cues ? [{ type: "captions.set" as const, trackId: track.id, clips: cues.clips }] : []),
     ]);
+    if (changed && cues?.notice) say(cues.notice);
   };
   const importFile = async (chosen: File) => {
     try {
       const clips = readSubtitles(await chosen.text());
-      setCaptions(`Import ${chosen.name}`, clips);
+      setCaptions(`Import ${chosen.name}`.slice(0, 200), clips);
     } catch (error) {
       say((error as Error).message, "error");
     }
@@ -134,6 +140,7 @@ export function CaptionsPanel() {
       <div className="flex items-center justify-between gap-2 px-4 pt-1.5 pb-2">
         <Segmented
           label="View"
+          className="flex-1"
           value={view}
           onChange={(next: "words" | "style") => setView(next)}
           options={[
@@ -142,7 +149,7 @@ export function CaptionsPanel() {
           ]}
         />
         {view === "words" && spoken.length > 0 && (
-          <Button size="sm" className="ml-auto" onClick={() => setView("clean")}>
+          <Button size="sm" onClick={() => setView("clean")}>
             Cut pauses
           </Button>
         )}
@@ -319,6 +326,21 @@ function ToWriteDown({ said }: { said: ReturnType<typeof useTranscripts> }) {
                     {job.message ?? "Waiting to start"}
                   </p>
                   <Progress value={job.progress} label={`Listening to ${name}`} />
+                  {/* Others are paid for once they have started, so stopping saves nothing. */}
+                  {job.type === "asset.transcribe.local" && (
+                    <Button
+                      size="sm"
+                      className="mt-2"
+                      aria-label={`Stop listening to ${name}`}
+                      onClick={() =>
+                        said
+                          .stop(job.id)
+                          .catch((e: Error) => editor.getState().say(e.message, "error"))
+                      }
+                    >
+                      Stop
+                    </Button>
+                  )}
                 </>
               )}
               {job?.status === "failed" && job.error && (

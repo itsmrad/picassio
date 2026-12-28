@@ -48,6 +48,7 @@ On a Mac, use ⌘ where this says Ctrl. Press **?** in the app for the same list
 | Shift+← Shift+→ | Back or forward ten frames |
 | ↑ ↓ | Previous or next cut |
 | Home, End | Go to the start or the end |
+| T | Add text at the playhead |
 | S or Ctrl+B | Split at the playhead |
 | Q, W | Trim the start or the end to the playhead |
 | Delete or Backspace | Delete |
@@ -55,8 +56,10 @@ On a Mac, use ⌘ where this says Ctrl. Press **?** in the app for the same list
 | Ctrl+C, Ctrl+X, Ctrl+V | Copy, cut, paste |
 | Ctrl+D | Duplicate |
 | Ctrl+A | Select all |
+| Shift+A | Select everything from here on |
 | Shift+M | Mute the clip |
 | M | Add a marker (double-click a marker to rename it) |
+| C | Write a comment at the playhead |
 | N | Snapping on or off |
 | P | Close gaps on or off |
 | , and . | Move the clip one frame earlier or later |
@@ -92,6 +95,14 @@ says when any of this happened.
 
 Each track has buttons to mute, hide, and lock it. Click the track name to rename it, change its
 volume, move it up or down, or delete it.
+
+## Comments
+
+Press **C** to write a comment at the playhead. A pin beside the markers shows where it is: click it to
+read the comment, mark it as done, or delete it. Comments that are close together share a pin until you
+zoom in. People who watch through a [public link](sharing.md#comments-from-viewers) can comment too, if
+you allow it. No export, copy, or saved version of a project has its comments. A comment keeps its time when
+you cut the video before it.
 
 ## One-click edits
 

@@ -117,12 +117,15 @@ export interface SoundRun {
   endMs: number;
 }
 
-const runsOf = new WeakMap<ProjectDoc["tracks"], SoundRun[]>();
+const runsOf = new WeakMap<
+  ProjectDoc["tracks"],
+  { assets: ProjectDoc["assets"]; runs: SoundRun[] }
+>();
 
 /** Everything that is heard, track by track. */
 export function soundRuns(doc: ProjectDoc): SoundRun[] {
   const known = runsOf.get(doc.tracks);
-  if (known) return known;
+  if (known?.assets === doc.assets) return known.runs;
   const runs: SoundRun[] = [];
   for (const track of doc.tracks) {
     if (track.muted) continue;
@@ -144,7 +147,7 @@ export function soundRuns(doc: ProjectDoc): SoundRun[] {
       runs.push(open);
     }
   }
-  runsOf.set(doc.tracks, runs);
+  runsOf.set(doc.tracks, { assets: doc.assets, runs });
   return runs;
 }
 

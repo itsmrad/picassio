@@ -45,8 +45,8 @@ export interface RunOptions {
 }
 
 export interface Output {
-  /** The next `bytes` bytes, fewer at the end, then null. */
-  read(bytes: number): Promise<Buffer | null>;
+  /** Puts the next bytes in `into`. False when they end before it is full. */
+  fill(into: Buffer): Promise<boolean>;
   close(): Promise<void>;
 }
 
@@ -82,7 +82,7 @@ export class Ffmpeg {
   }
 
   /**
-   * Starts FFmpeg and hands out its output (`pipe:1`) in pieces of the size asked for. FFmpeg waits
+   * Starts FFmpeg and hands out its output (`pipe:1`) piece by piece. FFmpeg waits
    * while nobody reads. Always `close` it.
    */
   open(args: string[], signal: AbortSignal): Output {
@@ -101,14 +101,16 @@ export class Ffmpeg {
     });
     done.catch(() => {});
     return {
-      read: async (bytes) => {
+      fill: async (into) => {
+        let at = 0;
         while (stdout && !stdout.readableEnded && !stdout.destroyed) {
-          const piece: Buffer | null = stdout.read(bytes);
-          if (piece) return piece;
-          await change(stdout);
+          const piece = stdout.read(Math.min(stdout.readableLength, into.length - at));
+          if (piece) at += piece.copy(into, at);
+          else await change(stdout);
+          if (at === into.length) return true;
         }
         await done;
-        return null;
+        return false;
       },
       close: async () => {
         closing.abort();

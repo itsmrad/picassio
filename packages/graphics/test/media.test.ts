@@ -93,6 +93,76 @@ describe("Arabic", () => {
       for (const { ink } of texts) expect(strips.some((b) => holds(b, ink))).toBe(true);
     }
   });
+
+  test("a name and a role stay on their block", () => {
+    const content = { name: "منى حداد", role: "مهندسة جسور" };
+    for (const shape of [WIDE, TALL])
+      for (const variant of ["plate", "bar", "tab"]) {
+        const { texts, clips } = watch(spec("lowerThird", variant, content), at(2500, 4000, shape));
+        const blocks = clips.filter((b) => b.w < shape[0] * 0.9);
+        expect(texts).toHaveLength(2);
+        for (const { ink } of texts)
+          expect(
+            blocks.some((b) => holds(b, ink)),
+            variant,
+          ).toBe(true);
+      }
+  });
+
+  test("the words of a button stay on it", () => {
+    const content = { title: "شكرا", action: "اشترك الآن" };
+    for (const shape of [WIDE, TALL])
+      for (const variant of ["sign", "screens"]) {
+        const graphic = spec("end", variant, content, { theme: "riso" });
+        const { texts } = watch(graphic, at(3000, 6000, shape));
+        const { ink, box } = texts.find((r) => r.text === content.action)!;
+        // The button is as wide as its words, from the start of their room.
+        expect(ink.x, variant).toBeCloseTo(box.x);
+      }
+  });
+
+  test("the two labels of a comparison stand at their own ends", () => {
+    const side = (label: string) => ({ image: "example", label });
+    const content = { before: side("قبل"), after: side("بعد") };
+    // The change rests half way here, and shows both.
+    const { texts } = watch(spec("beforeAfter", "wipe", content), at(3600, 6000, WIDE));
+    const ink = (label: string) => texts.find((r) => r.text === label)!.ink;
+    expect(ink("بعد").x + ink("بعد").w).toBeLessThan(WIDE[0] / 2);
+    expect(ink("قبل").x).toBeGreaterThan(WIDE[0] / 2);
+  });
+
+  test("a name in Latin letters keeps the order of its words", () => {
+    // It has one line, so the places of all its words can be compared.
+    const { letters } = watch(
+      spec("lowerThird", "bar", { name: "زرنا North Bay أمس" }),
+      at(2500, 4000, WIDE),
+    );
+    const x = (word: string) => letters.find((w) => w.text === word)!.x;
+    expect(x("North")).toBeLessThan(x("Bay"));
+    expect(x("Bay")).toBeLessThan(x("زرنا"));
+    expect(x("أمس")).toBeLessThan(x("North"));
+  });
+
+  test("a chat of short words is mirrored, whoever writes them", () => {
+    const messages = ["كم؟", "لا", "هل", "لا"].map((text, i) => ({
+      from: i % 2 ? "them" : "me",
+      text,
+    }));
+    const graphic = spec("chat", "phone", { name: "مي", messages }, { theme: "riso" });
+    // The artwork is drawn first, in the corner where lines end.
+    expect(watch(graphic, at(5000, 6000, TALL)).circles[0]!.x).toBeLessThan(TALL[0] / 2);
+  });
+
+  test("a photo id or an English cue does not change where words stand", () => {
+    const places = (unread: object) => {
+      const events = ["قبل", "بعد"].map((text) => ({ when: "عام", text, ...unread }));
+      return watch(spec("timeline", "journey", { events }), at(2500, 6000, WIDE)).letters;
+    };
+    expect(places({ image: "a-long-id-of-a-photo-in-latin-letters" })).toEqual(
+      places({ image: "7" }),
+    );
+    expect(places({ cue: 'they say "before" and after' })).toEqual(places({}));
+  });
 });
 
 describe("callouts", () => {
