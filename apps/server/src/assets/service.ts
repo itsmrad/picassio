@@ -578,10 +578,12 @@ export class Assets {
       union select g.project_id from project_assets g join assets a on a.id = g.asset_id
         where a.owner_id = ${ownerId})`;
     // Whoever can open a project that holds a file may also use the file in projects of their own.
+    // A union and not an "or", so that the index on the owner finds the projects.
     const people = sql`(
-      select o.owner_id from projects o where o.id in ${holding}
+      select ${ownerId}::text
+      union select o.owner_id from projects o where o.id in ${holding}
       union select m.user_id from project_members m where m.project_id in ${holding})`;
-    const kept = sql`(p.owner_id = ${ownerId} or p.owner_id in ${people})
+    const kept = sql`p.owner_id in ${people}
       and (p.deleted_at is null or p.deleted_at > ${since})`;
     const inHistory = sql`union
       select substr(e->>'target', 7) from projects p
