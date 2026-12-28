@@ -4,6 +4,7 @@ import {
   type CaptionWord,
   type Clip,
   type ClipOf,
+  captionCues,
   clipEnd,
   findClip,
   frameMs,
@@ -16,10 +17,12 @@ import {
   type OpInput,
   type ProjectDoc,
   type SourcedClip,
+  type SpokenWord,
   snapToFrame,
   type Track,
   type Transform,
 } from "@picassio/core";
+import { animated } from "@picassio/render/animate";
 
 /** What the inspector's controls do to a project. Kept apart from the controls so it can be tested. */
 
@@ -59,13 +62,8 @@ export function setValues(
   return { transform: { ...transform, ...(Object.keys(keyframes).length && { keyframes }) } };
 }
 
-/** Adds a keyframe at the playhead, or removes the one that is there. */
-export function toggleKeyframe(
-  clip: AnimatedClip,
-  props: AnimatableProp[],
-  current: Record<string, number>,
-  timeMs: number,
-) {
+/** Adds a keyframe at the playhead, or removes the one that is there. The picture stays as it is. */
+export function toggleKeyframe(clip: AnimatedClip, props: AnimatableProp[], timeMs: number) {
   const atMs = animationTime(clip, timeMs);
   const all = clip.transform.keyframes;
   const remove = props.some((p) => keyframeAt(all[p], atMs));
@@ -73,18 +71,22 @@ export function toggleKeyframe(
   const still: Record<string, number> = {};
   for (const prop of props) {
     const keys = all[prop] ?? [];
+    const now = animated(clip.transform, prop, atMs);
     keyframes[prop] = remove
       ? keys.filter((k) => k !== keyframeAt(keys, atMs))
-      : withKeyframe(keys, atMs, current[prop]!);
+      : withKeyframe(keys, atMs, now);
     // Without keyframes the clip rests where it is now.
-    if (!keyframes[prop].length) still[prop] = current[prop]!;
+    if (!keyframes[prop].length) still[prop] = now;
   }
   return { transform: { ...still, keyframes } };
 }
 
-export const clearKeyframes = (props: AnimatableProp[], current: Record<string, number>) => ({
+/** Removes all keyframes. The clip rests where it is at the playhead. */
+export const clearKeyframes = (clip: AnimatedClip, props: AnimatableProp[], timeMs: number) => ({
   transform: {
-    ...Object.fromEntries(props.map((p) => [p, current[p]])),
+    ...Object.fromEntries(
+      props.map((p) => [p, animated(clip.transform, p, animationTime(clip, timeMs))]),
+    ),
     keyframes: Object.fromEntries(props.map((p) => [p, []])),
   },
 });
@@ -248,6 +250,27 @@ function stretched(clip: AnimatedClip, by: number) {
   );
   return { offsetMs: Math.round(clip.offsetMs * by), transform: { keyframes } };
 }
+
+/** What one track can hold. */
+const MOST_CUES = 5000;
+const MOST_AT_ONCE = 12;
+
+/**
+ * Captions that show this many words at once. In a long video that can be more captions than a track
+ * holds: then each shows as few words more as will do, and `notice` says so. null: nothing fits.
+ */
+export function cuesThatFit(words: SpokenWord[], asked: number) {
+  for (let wordsPerCue = asked; wordsPerCue <= MOST_AT_ONCE; wordsPerCue++) {
+    const clips = captionCues(words, wordsPerCue);
+    if (clips.length > MOST_CUES) continue;
+    const notice =
+      wordsPerCue > asked &&
+      `This video is too long to show so few words at once. It shows ${wordsPerCue}.`;
+    return { clips, wordsPerCue, notice };
+  }
+  return null;
+}
+export const TOO_MANY_CUES = "This video is too long for captions. Split it into shorter projects.";
 
 export const MOST_WORDS = 60;
 const MOST_LETTERS = 80;

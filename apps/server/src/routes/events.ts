@@ -11,10 +11,13 @@ import { valid } from "./valid.ts";
 const HEARTBEAT_MS = 15_000;
 /** Events kept for a browser that has stopped reading. It asks for the rest when it returns. */
 const MAX_QUEUE = 1000;
+/** Streams one person can hold open. Nobody has more pages, and each one costs the server a little. */
+export const MAX_STREAMS = 100;
 
 /** One stream per open page. Without a project it carries only account-wide events. */
-export const eventRoutes = ({ access, auth, events, projects }: Services) =>
-  new Hono<AppEnv>().get(
+export const eventRoutes = ({ access, auth, events, projects }: Services) => {
+  const streams = new Map<string, number>();
+  return new Hono<AppEnv>().get(
     "/",
     requireScope("read", { query: "projectId" }),
     valid(
@@ -29,6 +32,15 @@ export const eventRoutes = ({ access, auth, events, projects }: Services) =>
       if (projectId) await projects.get(projectId, userId);
       const header = c.req.header("last-event-id") ?? "";
       const since = /^\d+$/.test(header) ? Number(header) : after;
+      // Nobody reads the stream of a HEAD request, so it would never end.
+      if (c.req.method === "HEAD") {
+        return c.body(null, 200, { "content-type": "text/event-stream" });
+      }
+      const others = streams.get(userId) ?? 0;
+      if (others >= MAX_STREAMS) {
+        throw new AppError(429, "too_many", "Too many pages are open. Close some, then try again.");
+      }
+      streams.set(userId, others + 1);
       return streamSSE(c, async (stream) => {
         const queue: AppEvent[] = [];
         let wake = () => {};
@@ -101,7 +113,11 @@ export const eventRoutes = ({ access, auth, events, projects }: Services) =>
           if (!(error instanceof AppError)) c.get("log").warn({ err: error }, "event stream ended");
         } finally {
           unsubscribe();
+          const left = streams.get(userId)! - 1;
+          if (left) streams.set(userId, left);
+          else streams.delete(userId);
         }
       });
     },
   );
+};
