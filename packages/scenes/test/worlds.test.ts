@@ -4,6 +4,7 @@ import { Film, planFilm } from "../src/index.ts";
 import { PROPS } from "../src/ready.ts";
 import { Person } from "../src/schema.ts";
 import { WORLDS } from "../src/worlds/all.ts";
+import { ball, box, inParts } from "../src/worlds/blocks.ts";
 
 const all = Object.entries(WORLDS);
 const film = (from: string, own: object = {}) =>
@@ -87,4 +88,23 @@ test("somebody who walks stays on the way and never jumps", () => {
     expect(Math.abs(pose.at[0] - last.at[0])).toBeLessThan(0.1);
     last = pose;
   }
+});
+
+test("a long counter cut into parts is as long as before, and loses nothing on it", () => {
+  const parts = inParts(
+    [box([4, 1, 1], [0, 0.5, 0], "#fff"), ball([1, 1, 1], [1.5, 1, 0], "#fff")],
+    [-2, 1, 2],
+    [10, 0, -1],
+  );
+  expect(parts.map((p) => p.at)).toEqual([
+    [9.5, 0, -1],
+    [11.5, 0, -1],
+  ]);
+  expect(parts.map((p) => p.pieces.map((it) => [it.shape, it.size[0], it.at[0]]))).toEqual([
+    [["box", 3, 0]],
+    [
+      ["box", 1, 0],
+      ["sphere", 1, 0],
+    ],
+  ]);
 });

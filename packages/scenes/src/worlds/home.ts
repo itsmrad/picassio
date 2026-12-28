@@ -397,14 +397,14 @@ export const SHOP: World = {
     ...{ inside: true, ground: "tiles", groundColour: "#ecd9b4", room: [12, 5.4, 12] },
     ...{ wall: "plaster", wallColour: "#ffe3b0", mood: "warm" },
     props: [
-      { prop: "counter", id: "counter", at: [0, 0, -0.6], colour: "#2f8f8a" },
+      { prop: "counter", id: "counter", at: [0, 0, -1.1], colour: "#2f8f8a" },
       { prop: "door", id: "door", at: [5.8, 0, -1.2], turn: -90, colour: "#d8573c" },
     ],
   },
   crowd: 6,
   spots: [
     {
-      ...{ at: [0.5, -1.65], facing: 0, doing: "serve" },
+      ...{ at: [0.5, -2], facing: 0, doing: "serve" },
       wears: { outfit: "apron", top: "#d8402c", trim: CREAM },
     },
     { at: [-3.6, 0.2], facing: 200, doing: "watch" },
