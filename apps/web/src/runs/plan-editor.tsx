@@ -4,6 +4,7 @@ import { ArrowDown, ArrowUp, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { clock, dollars } from "../chat/words.ts";
 import { readAgain } from "../lib/queries.ts";
+import { KeyMessage } from "../settings/key-link.tsx";
 import { Button } from "../ui/button.tsx";
 import { IconButton } from "../ui/icon-button.tsx";
 import { Input } from "../ui/input.tsx";
@@ -120,7 +121,7 @@ export function PlanEditor({ run, first, onNew }: { run: Run; first: Plan; onNew
         )}
         {refused && (
           <p role="alert" className="text-danger text-sm">
-            {refused}
+            <KeyMessage>{refused}</KeyMessage>
           </p>
         )}
         <Button look="primary" busy={starting} onClick={() => void approve()}>

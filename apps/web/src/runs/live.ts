@@ -24,10 +24,15 @@ const TITLES: Record<Run["status"], string> = {
   failed: "Something did not work",
   cancelled: "Stopped",
 };
+/** Whose limit it was. The message of the run says what to do. */
+const STOPPED: Record<NonNullable<Run["pausedBy"]>, string> = {
+  run_limit: "Stopped at your spending limit",
+  key_limit: "Stopped at the limit of your API key",
+  platform_limit: "Stopped at this server's allowance",
+  no_credit: "Your balance at a provider is empty",
+};
 export const runTitle = ({ status, pausedBy }: Pick<Run, "status" | "pausedBy">) =>
-  status === "paused" && pausedBy === "run_limit"
-    ? "Stopped at your spending limit"
-    : TITLES[status];
+  status === "paused" && pausedBy ? STOPPED[pausedBy] : TITLES[status];
 
 /** Puts an event into a run. `complete` is false when the run has to be read again. */
 export function applyRun(run: Run, event: RunEvent): { run: Run; complete: boolean } {

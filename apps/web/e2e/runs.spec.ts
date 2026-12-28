@@ -88,7 +88,9 @@ test("an empty account at the model's company pauses the work, and asks for no h
   await fillBrief(page, `Rivers from an empty account ${crypto.randomUUID().slice(0, 8)}`);
   await button(page, "Write the script").click();
   const now = page.getByRole("region", { name: "Video in progress" });
-  await expect(now.getByRole("status")).toHaveText("Paused", { timeout: 15_000 });
+  await expect(now.getByRole("status")).toHaveText("Your balance at a provider is empty", {
+    timeout: 15_000,
+  });
   await expect(now.getByRole("alert")).toBeVisible();
   await expect(button(page, "Continue")).toBeVisible();
   await expect(limit(page)).toHaveCount(0);
@@ -124,7 +126,8 @@ test("a limit that is too low, or too many videos at once, is said before anythi
 }) => {
   await page.route("**/api/runs/estimate", async (route) => {
     const response = await route.fetch();
-    await route.fulfill({ response, json: { ...(await response.json()), leastUsd: 0.42 } });
+    const json = { ...(await response.json()), leastUsd: 0.42, priceUnknown: true };
+    await route.fulfill({ response, json });
   });
   const message = "You are making three videos already. Wait until one is finished, or stop one.";
   await page.route("**/api/runs", (route) =>
@@ -133,6 +136,7 @@ test("a limit that is too low, or too many videos at once, is said before anythi
       : route.continue(),
   );
   await fillBrief(page, "Why rivers bend");
+  await expect(page.getByText("The price of a chosen model is not known")).toBeVisible();
   await limit(page).fill("0.4");
   await limit(page).press("Enter");
   await expect(page.getByText("can cost up to $0.42. Set a limit of at least that.")).toBeVisible();

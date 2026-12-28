@@ -57,11 +57,14 @@ test("a scene is made step by step, and done when it is on the timeline", () => 
   expect(sceneState(run(task("a", "failed", ["s01"])), "s01").state).toBe("failed");
 });
 
-test("a pause is read again for its reason, and only a limit of this video is called one", () => {
+test("a pause is read again for its reason, and then named by whose limit it was", () => {
   const before = run(task("a", "succeeded"), task("b", "pending"));
   const { run: paused, complete } = applyRun(before, event({ status: "paused" }));
   expect(complete).toBe(false);
-  expect(runTitle({ ...paused, pausedBy: "no_credit" })).toBe("Paused");
+  expect(runTitle(paused)).toBe("Paused");
+  expect(runTitle({ ...paused, pausedBy: "no_credit" })).toBe(
+    "Your balance at a provider is empty",
+  );
   const stopped = { ...paused, pausedBy: "run_limit" as const };
   expect(runTitle(stopped)).toBe("Stopped at your spending limit");
   expect(applyRun(stopped, event({})).run.pausedBy).toBeNull();

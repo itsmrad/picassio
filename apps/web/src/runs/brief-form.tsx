@@ -4,6 +4,7 @@ import { useEngines } from "../chat/server.ts";
 import { dollars } from "../chat/words.ts";
 import { useEditor, useEditorStore } from "../editor/store.ts";
 import { readAgain } from "../lib/queries.ts";
+import { KeyMessage } from "../settings/key-link.tsx";
 import { Button } from "../ui/button.tsx";
 import { Field } from "../ui/field.tsx";
 import { NumberField } from "../ui/number-field.tsx";
@@ -141,6 +142,11 @@ export function BriefForm({ onStarted, onBack }: { onStarted(): void; onBack?():
               Usually {dollars(cost.data.lowUsd)} to {dollars(cost.data.highUsd)}, ready in about{" "}
               {Math.max(1, Math.round(cost.data.minutes))} min. It stops at {dollars(limit)} and
               asks you.
+              {cost.data.priceUnknown && (
+                <span className="block text-text-1">
+                  The price of a chosen model is not known, so it is not in this estimate.
+                </span>
+              )}
               {cost.data.highUsd > limit && (
                 <span className="block text-text-1">
                   It may reach your limit before it is finished.
@@ -160,7 +166,7 @@ export function BriefForm({ onStarted, onBack }: { onStarted(): void; onBack?():
         </p>
         {error && (
           <p role="alert" className="text-danger text-sm">
-            {error}
+            <KeyMessage>{error}</KeyMessage>
           </p>
         )}
         <Button

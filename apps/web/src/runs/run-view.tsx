@@ -6,6 +6,7 @@ import { useMarkClips } from "../chat/mark.ts";
 import { dollars } from "../chat/words.ts";
 import { useEditor } from "../editor/store.ts";
 import { readAgain } from "../lib/queries.ts";
+import { KeyMessage } from "../settings/key-link.tsx";
 import { Button } from "../ui/button.tsx";
 import { IconButton } from "../ui/icon-button.tsx";
 import { Popover } from "../ui/popover.tsx";
@@ -68,7 +69,9 @@ export function RunView({ run, onNew }: { run: Run; onNew(): void }) {
           {run.message && (status === "failed" || status === "paused") && (
             <p role="alert" className="flex gap-2">
               <CircleAlert size={16} className="mt-0.5 flex-none text-danger" aria-hidden />
-              {run.message}
+              <span>
+                <KeyMessage>{run.message}</KeyMessage>
+              </span>
             </p>
           )}
         </header>
@@ -94,7 +97,7 @@ export function RunView({ run, onNew }: { run: Run; onNew(): void }) {
       <footer className="flex flex-none flex-col gap-2 border-t border-bg-3 px-4 py-3">
         {refused && (
           <p role="alert" className="text-danger text-sm">
-            {refused}
+            <KeyMessage>{refused}</KeyMessage>
           </p>
         )}
         {status === "active" ? (
