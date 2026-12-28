@@ -25,6 +25,8 @@ RUN --mount=type=cache,target=/root/.bun/install/cache \
 # What runs the models comes with a copy for every system. Only the one for this image stays.
 RUN find node_modules/.bun/onnxruntime-node@*/node_modules/onnxruntime-node/bin/napi-v* \
   -mindepth 2 -maxdepth 2 ! -path "*/linux/$(node -p process.arch)" -exec rm -r {} +
+# Browsers get these from the web build. The server draws with the whole fonts.
+RUN rm -r packages/render/fonts/slices
 
 FROM base
 ENV NODE_ENV=production DATA_DIR=/data MODELS_DIR=/data/models \
