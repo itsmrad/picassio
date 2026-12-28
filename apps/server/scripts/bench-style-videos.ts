@@ -7,12 +7,12 @@
  * With LIVE_AI=1 a model also looks at each reference, as in the app, for about a cent each.
  * The folder holds `references/*.mp4`, and `footage/` with talk.mp4, talk.srt, other.mp4, song.mp4.
  */
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { emptyProject, type TranscriptWord } from "@picassio/core";
 import { type Analysis, analyse } from "../src/style/analyse.ts";
 import { distance } from "../src/style/distance.ts";
-import type { StyleValues } from "../src/style/fields.ts";
+import type { FieldKey, StyleValues } from "../src/style/fields.ts";
 import { type Look, readLook } from "../src/style/measure/look.ts";
 import { ABOUT, PARTS, type PartReport, partDistance } from "../src/style/parts.ts";
 import { testServer } from "../test/helpers.ts";
@@ -24,6 +24,13 @@ const names = readdirSync(join(dir, "references"))
   .map((f) => f.replace(/\.mp4$/, ""));
 const out = join(dir, "results");
 mkdirSync(out, { recursive: true });
+
+/** Values that applying a style never reads or sets, so a change here is not the edit checking itself. */
+const NOT_SET: FieldKey[] = [
+  ...(["pace.longShotMs", "camera.mix", "effects.perMin", "color.palette"] as const),
+  ...(["sound.range", "sound.hitsOnCuts", "text.perMin", "voice.wordsPerMin"] as const),
+  ...(["hook.cuts", "hook.text", "hook.speechAtMs"] as const),
+];
 
 interface Result {
   name: string;
@@ -83,13 +90,22 @@ async function bench(name: string) {
 function table() {
   const results = saved();
   const row = (cells: Array<string | number>) => console.log(`| ${cells.join(" | ")} |`);
-  row(["Edited like", "No style", ...names, "Closest to"]);
-  row(Array(names.length + 3).fill("---"));
+  row(["Edited like", "No style", ...results.map((r) => r.name), "Closest to"]);
+  row(Array(results.length + 3).fill("---"));
   for (const { name, style, before, after } of results) {
     const each = results.map((r) => ({ to: r.name, far: distance(r.style, after).total }));
     const closest = each.reduce((a, b) => (b.far < a.far ? b : a)).to;
     const none = distance(style, before).total;
     row([name, ...[none, ...each.map((e) => e.far)].map((n) => n.toFixed(2)), closest]);
+  }
+  console.log("");
+  row(["Edited like", "Everything", "Only what the edit does not set"]);
+  row(Array(3).fill("---"));
+  for (const { name, style, before, after } of results) {
+    const cells = [undefined, NOT_SET].map((keys) =>
+      [before, after].map((v) => distance(style, v, keys).total.toFixed(2)).join(" to "),
+    );
+    row([name, ...cells]);
   }
   console.log("");
   row(["Edited like", ...PARTS.map((part) => ABOUT[part].name)]);
@@ -107,8 +123,10 @@ function table() {
   }
 }
 
-const saved = () =>
-  names.map((name): Result => JSON.parse(readFileSync(join(out, `${name}.json`), "utf8")));
+function saved(): Result[] {
+  const done = names.map((name) => join(out, `${name}.json`)).filter(existsSync);
+  return done.map((path) => JSON.parse(readFileSync(path, "utf8")));
+}
 
 /** Up to a minute of the reference, and of the footage before and after, as bars of shots. */
 function draw(to: string) {
