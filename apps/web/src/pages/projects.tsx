@@ -2,6 +2,7 @@ import { Ellipsis, Film } from "lucide-react";
 import { lazy, Suspense, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Link } from "wouter";
+import { ACCEPT } from "../dock/uploads.ts";
 import { projectDownloads } from "../export/project-downloads.ts";
 import { ago, length } from "../lib/format.ts";
 import { Boundary } from "../ui/boundary.tsx";
@@ -11,6 +12,7 @@ import { Dialog } from "../ui/dialog.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
 import { Input } from "../ui/input.tsx";
 import { Menu, type MenuEntry } from "../ui/menu.tsx";
+import { DropToStart } from "./drop-to-start.tsx";
 import { Page } from "./page.tsx";
 import {
   FORMATS,
@@ -32,12 +34,21 @@ export function ProjectsPage() {
   const projects = useProjects();
   const create = useCreateProject();
   const picker = useRef<HTMLInputElement>(null);
+  const projectPicker = useRef<HTMLInputElement>(null);
   const [opening, setOpening] = useState<File[] | null>(null);
   const [search, setSearch] = useState("");
   const all = projects.data ?? [];
   const words = search.trim().toLowerCase();
   const found = all.filter((project) => project.name.toLowerCase().includes(words));
 
+  const startFrom = (files: File[]) => {
+    if (files.length && !create.isPending) create.mutate({ ...MATCH_FIRST, files });
+  };
+  const dropped = (files: File[]) => {
+    if (opening) return;
+    if (files.some((file) => /\.(zip|json)$/i.test(file.name))) setOpening(files);
+    else startFrom(files);
+  };
   const newProject = (
     <Menu
       align="end"
@@ -47,7 +58,8 @@ export function ProjectsPage() {
           onSelect: () => create.mutate(format),
         })),
         "separator",
-        { label: "Open a project file", onSelect: () => picker.current?.click() },
+        { label: "From my files", onSelect: () => picker.current?.click() },
+        { label: "Open a project file", onSelect: () => projectPicker.current?.click() },
       ]}
     >
       <Button look={projects.data?.length === 0 ? "secondary" : "primary"} busy={create.isPending}>
@@ -59,7 +71,7 @@ export function ProjectsPage() {
   return (
     <Page wide>
       <input
-        ref={picker}
+        ref={projectPicker}
         type="file"
         multiple
         accept=".zip,.json,video/*,audio/*,image/*"
@@ -75,12 +87,25 @@ export function ProjectsPage() {
           <Suspense>
             <OpenProjectDialog
               files={opening}
-              onChooseAgain={() => picker.current?.click()}
+              onChooseAgain={() => projectPicker.current?.click()}
               onClose={() => setOpening(null)}
             />
           </Suspense>
         </Boundary>
       )}
+      <DropToStart onFiles={dropped} />
+      <input
+        ref={picker}
+        type="file"
+        multiple
+        accept={ACCEPT}
+        aria-label="Files for a new project"
+        className="hidden"
+        onChange={({ target }) => {
+          startFrom([...(target.files ?? [])]);
+          target.value = "";
+        }}
+      />
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <h1 tabIndex={-1} className="flex-1 font-semibold text-xl">
           Projects
@@ -117,7 +142,7 @@ export function ProjectsPage() {
         <EmptyState
           className="py-24"
           title="Make your first video"
-          hint="Open the sample to see how the editor works. It takes a minute, and you can change anything in it."
+          hint="Open the sample to see how the editor works, or drop your videos, pictures, and music here."
           action={
             <Button
               look="primary"
