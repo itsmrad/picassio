@@ -56,7 +56,7 @@ test("a video becomes a project of one's own, first a part and then the rest", a
   await check(page);
 
   const asked: { body: unknown; key?: string }[] = [];
-  await page.route("**/make", async (route) => {
+  await page.route(/\/examples\/\w+\/make$/, async (route) => {
     const { postDataJSON, headers } = route.request();
     asked.push({
       body: postDataJSON.call(route.request()),
@@ -69,6 +69,12 @@ test("a video becomes a project of one's own, first a part and then the rest", a
   const start = page.getByRole("button", { name: /^Make the pictures, up to \$[\d.]+$/ });
   await start.click();
   await expect(page.getByRole("alert")).toBeVisible();
+  // Also after a look at another step and a reload.
+  await page.getByRole("link", { name: "Yours" }).click();
+  await page.getByRole("link", { name: "Make it" }).click();
+  await page.reload();
+  await page.getByRole("switch", { name: /move/ }).click();
+  await expect(whole).toBeVisible();
   await start.click();
   await expect(page).toHaveURL(/\/project\/\w+/);
   expect(asked[1]).toEqual(asked[0]);
@@ -92,7 +98,21 @@ test("a video becomes a project of one's own, first a part and then the rest", a
     .poll(() => first.evaluate((img: HTMLImageElement) => img.naturalWidth))
     .toBeGreaterThan(0);
   await check(page);
+  // The price does not load at first, and a limit is typed. Then the price is there, and counts.
+  const estimates = "**/api/runs/estimate";
+  await page.route(estimates, (route) => route.fulfill({ status: 503, json: {} }));
+  await page.reload();
+  const typed = work.getByLabel("Spending limit in dollars");
+  await typed.fill("50", { timeout: 30_000 });
+  await typed.blur();
+  await page.unroute(estimates);
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  await expect(rest).toBeVisible();
+  const resumed = page.waitForRequest(/\/resume$/);
+  const shown = Number((await rest.innerText()).split("$")[1]);
   await rest.click();
+  const { budgetUsd } = (await resumed).postDataJSON();
+  expect(budgetUsd).toBeLessThan(shown + 1);
   // Its limit now holds the rest, so it does not stop at the price of the pictures.
   await expect(work.getByRole("status")).toContainText("Your video is ready", { timeout: 60_000 });
 
@@ -101,6 +121,12 @@ test("a video becomes a project of one's own, first a part and then the rest", a
   await page.getByRole("link", { name: "Make it" }).click();
   await page.getByRole("button", { name: "Open the project you made from this" }).click();
   await expect(page).toHaveURL(new RegExp(`/project/${projects[0].id}`));
+});
+
+test("an address of no video says so", async ({ page }) => {
+  await signUp(page);
+  await page.goto("/recreate/none");
+  await expect(page.getByText("This video is not here")).toBeVisible();
 });
 
 test("a refused link leaves nothing behind", async ({ page }) => {

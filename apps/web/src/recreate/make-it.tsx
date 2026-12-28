@@ -1,7 +1,8 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { useLocation } from "wouter";
 import { dollars } from "../chat/words.ts";
+import { needsNewKey } from "../lib/api.ts";
 import { useKept } from "../lib/kept.ts";
 import { KeyMessage } from "../settings/key-link.tsx";
 import { Button } from "../ui/button.tsx";
@@ -19,13 +20,15 @@ export function MakeIt({ item }: StepProps) {
   const [first, setFirst] = useState<First>("pictures");
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
-  const attempt = useRef({ of: "", key: "" });
+  // Kept until the server answers, so that asking again after a reload is not paid for twice.
+  const [attempt, keepAttempt] = useKept<string>(`picassio.recreate.${videoId}.attempt`, "");
   const [clips, setClips] = useState(false);
   // shortcut: known only on this device, until the server says which project came from a video.
   const [made, keepMade] = useKept<string>(`picassio.recreate.${videoId}.project`, "");
   const saysWhat = mine.sameStory || !!mine.about;
   const price = usePrice(styleId, videoId, { mine, clips }, saysWhat);
   const costs = price.data;
+  const samePrice = !!costs && costs.pictures >= costs.all[1] && costs.shot >= costs.all[1];
   const count = recipe.shots.length;
   const moving = recipe.shots.filter((shot) => shot.moves).length;
   const shots = count === 1 ? "the only shot" : `each of the ${count} shots`;
@@ -57,18 +60,21 @@ export function MakeIt({ item }: StepProps) {
 
   const start = async () => {
     const wanted = { mine, clips, first, budgetUsd: most! };
-    const of = JSON.stringify(wanted);
-    if (attempt.current.of !== of) attempt.current = { of, key: crypto.randomUUID() };
+    const of = JSON.stringify([wanted, recipe]);
+    const before = attempt && (JSON.parse(attempt) as { of: string; key: string });
+    const key = before && before.of === of ? before.key : crypto.randomUUID();
+    keepAttempt(JSON.stringify({ of, key }));
     setBusy(true);
     setRefused(null);
     try {
-      const { key } = attempt.current;
       const { projectId } = await make(styleId, videoId, { ...wanted, key });
+      keepAttempt("");
       keepMade(projectId);
       void queries.invalidateQueries({ queryKey: ["projects"] });
       // Opens the editor at the work, not at an empty library.
       go(`/project/${projectId}`, { state: { brief: true } });
     } catch (problem) {
+      if (needsNewKey(problem)) keepAttempt("");
       setRefused((problem as Error).message);
       setBusy(false);
     }
@@ -83,7 +89,9 @@ export function MakeIt({ item }: StepProps) {
             : "The price of your video"}
         </h2>
         <p className="text-text-2">
-          Begin with a small part. What you make now is kept and used in the whole video.
+          {samePrice
+            ? "This video is short, so a part can cost as much as all of it. You can still look at a part before the rest is made."
+            : "Begin with a small part. What you make now is kept and used in the whole video."}
         </p>
       </div>
       {moving > 0 && (
@@ -92,7 +100,9 @@ export function MakeIt({ item }: StepProps) {
             label={
               moving === count
                 ? "Make every shot move"
-                : `Make the ${moving} shots move that do in the video`
+                : moving === 1
+                  ? "Make the shot move that does in the video"
+                  : `Make the ${moving} shots move that do in the video`
             }
             checked={clips}
             disabled={busy}
@@ -167,8 +177,9 @@ export function MakeIt({ item }: StepProps) {
           {most !== undefined && `, up to ${dollars(most)}`}
         </Button>
         <p className="text-sm text-text-2">
-          {most !== undefined && first !== "all" && `It stops at ${dollars(most)} and asks you. `}It
-          opens as a project, where every shot, voice, sound and caption is its own clip.
+          {first !== "all" &&
+            `It stops when the ${first === "shot" ? "shot is" : "pictures are"} ready and asks you. `}
+          It opens as a project, where every shot, voice, sound and caption is its own clip.
         </p>
         {made && (
           <Button onClick={() => go(`/project/${made}`, { state: { brief: true } })}>

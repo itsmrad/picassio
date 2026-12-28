@@ -581,7 +581,7 @@ export class Filming {
         ? { low: price.all.low - price.shot.low, high: price.all.high - price.shot.low }
         : price.rest;
     return {
-      pause: `Look at what is made so far. Make a picture again if it is not right. Then continue: the rest costs ${dollars(left)}.`,
+      pause: `Look at what is made so far. Make a picture again if it is not right. Then continue: the rest usually costs ${left.high < 0.01 ? "less than $0.01" : dollars(left)}.`,
     };
   }
 

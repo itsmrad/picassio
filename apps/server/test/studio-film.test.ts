@@ -119,7 +119,7 @@ test("every shot is made from the same pictures, which the person sees first", a
   const { runId, projectId } = await like(BLOCKY_JOKE);
   const seen = await reach(runId, "paused");
   expect(seen.pausedBy).toBe("first_part");
-  expect(seen.message).toContain("the rest costs");
+  expect(seen.message).toContain("the rest usually costs");
   expect(provider.voices).toHaveLength(0);
   expect(ordered("video")).toHaveLength(0);
   // Two characters, one place, and four shots.
@@ -378,9 +378,21 @@ test("a video that was read is made anew, once its first part was seen", async (
   // The answer got lost and it is asked again: the same video, and no empty project.
   expect((await ana("POST", at, asked, once)).body).toEqual(body);
   expect(await projects()).toBe(before + 1);
+  // Twice at once: whoever comes second gets the first one's video, and leaves no project.
+  const { projects: service } = world.services;
+  const create = service.create.bind(service);
+  vi.spyOn(service, "create").mockImplementation(async (...args) => {
+    await new Promise((done) => setTimeout(done, 300));
+    return create(...args);
+  });
+  const twin = { "idempotency-key": "twins" };
+  const [one, two] = await Promise.all([1, 2].map(() => ana("POST", at, asked, twin)));
+  expect([one!.status, two!.status]).toEqual([201, 201]);
+  expect(two!.body).toEqual(one!.body);
+  expect(await projects()).toBe(before + 2);
   const run = await reach(body.runId, "paused");
   expect(run.pausedBy).toBe("first_part");
-  expect(run.message).toContain("the rest costs");
+  expect(run.message).toContain("the rest usually costs");
   await goOn(body.runId);
   await reach(body.runId, "succeeded");
   expect(clipsOf(await project(body.projectId), "main")[0]!.id).toBe(`${body.runId}_s01_picture`);

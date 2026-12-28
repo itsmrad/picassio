@@ -201,9 +201,22 @@ export class Studio {
     // Refused here, it leaves no empty project behind.
     await this.checked(ownerId, whole(""));
     const before = idempotencyKey && (await runs.startedWith(ownerId, idempotencyKey));
-    const projectId = before ? before.projectId : (await projects.create(ownerId, UNTITLED)).id;
-    const run = await this.create(ownerId, whole(projectId), idempotencyKey);
-    return { projectId, runId: run.id };
+    const start = async (projectId: string) => {
+      const run = await this.create(ownerId, whole(projectId), idempotencyKey);
+      return { projectId, runId: run.id };
+    };
+    if (before) return start(before.projectId);
+    const { id } = await projects.create(ownerId, UNTITLED);
+    try {
+      return await start(id);
+    } catch (problem) {
+      const first = idempotencyKey && (await runs.startedWith(ownerId, idempotencyKey));
+      if (first && first.projectId === id) throw problem;
+      await projects.remove(id, ownerId);
+      // The same request came twice at once, and the other one was first.
+      if (first) return start(first.projectId);
+      throw problem;
+    }
   }
 
   async priceLike(ownerId: string, styleId: string, exampleId: string, asked: MakeLike) {

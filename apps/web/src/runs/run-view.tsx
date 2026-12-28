@@ -47,10 +47,12 @@ export function RunView({ run, onNew }: { run: Run; onNew(): void }) {
     enabled: looks,
     queryFn: () => estimate(run.input.request as Request),
   });
-  const wholeUsd = whole.data && Math.max(budgetUsd, spentUsd + 0.01, whole.data.highUsd);
+  const wholeUsd =
+    looks && whole.data ? Math.max(budgetUsd, spentUsd + 0.01, whole.data.highUsd) : undefined;
   // Another limit or an empty account stopped it, so a higher limit here would not help.
   const asksLimit = status !== "paused" || atLimit || (looks && whole.isError);
-  const nextLimit = limit ?? wholeUsd ?? (atLimit ? Math.ceil(budgetUsd * 1.5) : roomyLimit(run));
+  // The price on the button comes before a limit that was typed while there was none.
+  const nextLimit = wholeUsd ?? limit ?? (atLimit ? Math.ceil(budgetUsd * 1.5) : roomyLimit(run));
 
   const act = async (work: () => Promise<unknown>) => {
     setBusy(true);
@@ -147,7 +149,7 @@ export function RunView({ run, onNew }: { run: Run; onNew(): void }) {
                 >
                   {status === "failed"
                     ? "Try again"
-                    : looks && wholeUsd
+                    : wholeUsd
                       ? `Make the rest, up to ${dollars(wholeUsd - spentUsd)}`
                       : "Continue"}
                 </Button>

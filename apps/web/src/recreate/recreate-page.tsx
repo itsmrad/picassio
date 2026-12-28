@@ -8,6 +8,7 @@ import { Page } from "../pages/page.tsx";
 import {
   changeStyle,
   type Example,
+  isSaved,
   retryExample,
   type Style,
   useJob,
@@ -49,14 +50,14 @@ export function RecreatePage({ id, step = "" }: { id: string; step?: string }) {
   const { style, video, analysis, recipe } = useRecreation(id);
   const { data, error } = style;
   if (!data) {
-    const missing = error instanceof ApiError && error.status === 404;
+    const missing = !isSaved(id) || (error instanceof ApiError && error.status === 404);
     return (
       <Page>
-        {error ? (
+        {missing || error ? (
           <EmptyState
             className="py-24"
             title={missing ? "This video is not here" : "The video did not open"}
-            hint={missing ? "It may have been deleted. Start again with a link." : error.message}
+            hint={missing ? "It may have been deleted. Start again with a link." : error?.message}
             action={
               missing ? (
                 <Button onClick={() => go("/recreate")}>Choose a video</Button>
