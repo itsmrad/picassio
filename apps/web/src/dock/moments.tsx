@@ -145,7 +145,7 @@ export function Moments({ video }: { video: Video }) {
  * from inside the padding of the dialog, so 0 would leave them over the last line.
  */
 const Buttons = ({ children }: { children: ReactNode }) => (
-  <div className="sticky -bottom-4 -mx-4 mt-2 -mb-4 flex justify-end gap-2 bg-bg-1 px-4 py-4">
+  <div className="sticky -bottom-4 -mx-4 mt-2 -mb-4 flex justify-end gap-2 rounded-b-dialog bg-bg-1 px-4 py-4">
     {children}
   </div>
 );
