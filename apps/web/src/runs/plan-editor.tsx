@@ -62,7 +62,7 @@ export function PlanEditor({ run, first, onNew }: { run: Run; first: Plan; onNew
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 pt-1 pb-4">
         <Text
           label="Title"
-          className="font-semibold text-lg"
+          className="flex-none font-semibold text-lg"
           value={plan.title}
           max={100}
           onSave={(title) => edit((p) => ({ ...p, title }))}

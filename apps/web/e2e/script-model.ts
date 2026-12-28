@@ -54,7 +54,7 @@ export function scriptModel() {
       messages: Message[];
       system?: Message["content"];
     };
-    const forStudio = answerForStudio(textOf(system ?? ""), textOf(messages.at(-1)!.content));
+    const forStudio = await answerForStudio(textOf(system ?? ""), textOf(messages.at(-1)!.content));
     if (forStudio) return forStudio;
     // The request is the last thing in the last message a person wrote; tool results follow it.
     const asked = messages.findLastIndex(

@@ -98,6 +98,32 @@ test("an empty account at the model's company pauses the work, and asks for no h
   await expect(page.getByLabel("Title")).toHaveValue("Why rivers bend", { timeout: 15_000 });
 });
 
+test("stop keeps what is finished, and continue goes on from there", async ({ page }) => {
+  await fillBrief(page, "Rivers, drawn slowly");
+  await writeScript(page);
+  await button(page, "Make the video").click();
+  const now = page.getByRole("region", { name: "Video in progress" });
+  await expect(now.getByRole("status")).toHaveText(/^Making your video/);
+  await expect(scene(page, 1)).toHaveAttribute("data-state", "working");
+  await button(page, "Stop").click();
+  await expect(now.getByRole("status")).toHaveText("Stopped");
+  await button(page, "Continue").click();
+  await expect(now.getByRole("status")).toHaveText("Your video is ready", { timeout: 20_000 });
+  expect(await titles(page)).toHaveLength(4);
+});
+
+test("a scene that failed says why, and can be tried again", async ({ page }) => {
+  await fillBrief(page, `Rivers with broken pictures ${crypto.randomUUID().slice(0, 8)}`);
+  await writeScript(page);
+  await button(page, "Make the video").click();
+  await expect(scene(page, 2)).toHaveAttribute("data-state", "failed", { timeout: 15_000 });
+  const now = page.getByRole("region", { name: "Video in progress" });
+  await expect(now.getByRole("status")).toHaveText("Something did not work");
+  await scene(page, 2).getByRole("button", { name: "Try again" }).click();
+  await expect(now.getByRole("status")).toHaveText("Your video is ready", { timeout: 20_000 });
+  expect(await titles(page)).toHaveLength(4);
+});
+
 test("the spending limit is raised when work stopped at it", async ({ page }) => {
   await fillBrief(page, "Why rivers bend");
   await writeScript(page);
