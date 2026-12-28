@@ -1,3 +1,17 @@
+/** The same from a service that speaks the common chat format. */
+export function streamedChat(content: string) {
+  const parts = [
+    { choices: [{ index: 0, delta: { role: "assistant", content }, finish_reason: null }] },
+    {
+      choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+      usage: { prompt_tokens: 1000, completion_tokens: 500 },
+    },
+  ].map((part) => `data: ${JSON.stringify({ id: "c", model: "m", ...part })}\n\n`);
+  return new Response(`${parts.join("")}data: [DONE]\n\n`, {
+    headers: { "content-type": "text/event-stream" },
+  });
+}
+
 /** What the provider sends back for an answer, piece by piece. */
 export function streamed(
   text: string,

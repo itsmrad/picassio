@@ -1,3 +1,4 @@
+import { setImmediate } from "node:timers/promises";
 import {
   describeTemplates,
   type GraphicSpec,
@@ -152,10 +153,10 @@ export async function drawScenes(
   const nearly = new Map<string, Drawn>();
   let left = new Map<string, string[]>();
 
-  const check = (
+  const check = async (
     { scenes: answered }: z.infer<typeof Answered>,
     by: Exclude<Drawn["by"], "fallback">,
-  ): string[] => {
+  ): Promise<string[]> => {
     left = new Map();
     for (const scene of scenes) {
       if (done.has(scene.id)) continue;
@@ -165,7 +166,9 @@ export async function drawScenes(
         continue;
       }
       const others = [...earlier, ...done.values(), ...nearly.values()];
-      const { drawn, wrong, small } = checkScene(scene, answer, drawing, others);
+      const { drawn, wrong, small } = await inTurn(() =>
+        checkScene(scene, answer, drawing, others),
+      );
       if (drawn && !wrong.length) {
         const best = nearly.get(scene.id);
         const candidate = { ...drawn, by, problems: small };
@@ -248,6 +251,17 @@ export async function drawScenes(
       },
   );
   return { drawn, tries };
+}
+
+let checking: Promise<unknown> = Promise.resolve();
+/**
+ * A check draws frames for up to 0.1 seconds, on the thread that answers everyone. So all groups
+ * together check one scene at a time, and the server does its other work in between.
+ */
+function inTurn<T>(work: () => T): Promise<T> {
+  const mine = checking.then(() => setImmediate()).then(work);
+  checking = mine.catch(() => {});
+  return mine;
 }
 
 /** Longer than this, a viewer waits for something to look at. */
