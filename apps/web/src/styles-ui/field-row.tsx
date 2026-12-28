@@ -94,7 +94,7 @@ function Value({
   value: unknown;
   onSet(value: unknown): void;
 }) {
-  const { label, accepts, key } = field;
+  const { label, accepts } = field;
   switch (kindOf(field)) {
     case "yes":
       return (
@@ -167,28 +167,53 @@ function Value({
         />
       );
     default:
-      if (key === "color.palette") {
-        return (
-          <span className="flex h-6 overflow-hidden rounded-clip">
-            {(value as string[]).map((color, i) => (
-              <ColorSwatch
-                key={`${i}-${color}`}
-                color={color}
-                onChange={(next) => onSet((value as string[]).map((c, j) => (j === i ? next : c)))}
-              />
-            ))}
-          </span>
-        );
-      }
-      if (Array.isArray(value)) {
-        return (
-          <span className="text-sm">
-            {typeof value[0] === "number" ? <Curve values={value} /> : value.map(nameOf).join(", ")}
-          </span>
-        );
-      }
-      return <MixBar value={value} />;
+      return <ManyParts field={field} value={value} onSet={onSet} />;
   }
+}
+
+/** A value that is drawn. Without `onSet` it can only be looked at. */
+export function ManyParts({
+  field,
+  value,
+  onSet,
+}: {
+  field: FieldInfo;
+  value: unknown;
+  onSet?(value: unknown): void;
+}) {
+  if (field.key === "color.palette") {
+    const colors = value as string[];
+    return (
+      <span className="flex h-6 overflow-hidden rounded-clip">
+        {colors.map((color, i) =>
+          onSet ? (
+            <ColorSwatch
+              key={`${i}-${color}`}
+              color={color}
+              onChange={(next) => onSet(colors.map((c, j) => (j === i ? next : c)))}
+            />
+          ) : (
+            <span
+              key={`${i}-${color}`}
+              role="img"
+              aria-label={`Colour ${color}`}
+              title={color}
+              className="flex-1"
+              style={{ background: color }}
+            />
+          ),
+        )}
+      </span>
+    );
+  }
+  if (Array.isArray(value)) {
+    return (
+      <span className="text-sm">
+        {typeof value[0] === "number" ? <Curve values={value} /> : value.map(nameOf).join(", ")}
+      </span>
+    );
+  }
+  return <MixBar value={value} />;
 }
 
 const ColorSwatch = ({ color, onChange }: { color: string; onChange(color: string): void }) => (

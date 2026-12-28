@@ -168,7 +168,11 @@ export function Timeline() {
           onMouseDown={onMouseDown}
           onContextMenu={onContextMenu}
           onScroll={(e) => {
-            const { scrollLeft } = e.currentTarget;
+            // Safari keeps whole pixels only. Over many small steps of a zoom, the loss would add up.
+            const { scrollLeft: whole } = e.currentTarget;
+            const { scrollLeft: exact } = view.getState();
+            const rounded = Number.isInteger(whole) && Math.abs(whole - exact) < 1;
+            const scrollLeft = rounded ? exact : whole;
             view.setState({ scrollLeft, moreBelow: countBelow(e.currentTarget, doc) });
           }}
           {...drop}
@@ -420,7 +424,12 @@ function useZoomAndScroll(scroller: React.RefObject<HTMLDivElement | null>) {
       zoomBy(Math.exp(Math.max(-100, Math.min(100, -e.deltaY * lines)) * 0.004), e.clientX);
     };
     let apart = 0;
+    let twoFingers = false;
+    const countFingers = (e: TouchEvent) => {
+      twoFingers = e.touches.length > 1;
+    };
     const onFingers = (e: TouchEvent) => {
+      countFingers(e);
       const [a, b] = e.touches;
       if (!a || !b) return;
       if (e.cancelable) e.preventDefault();
@@ -430,14 +439,31 @@ function useZoomAndScroll(scroller: React.RefObject<HTMLDivElement | null>) {
       else zoomBy(now / apart, (a.clientX + b.clientX) / 2);
       apart = now;
     };
+    // Safari reports a pinch on a trackpad as a gesture. Other browsers send a wheel with Ctrl.
+    // On a touch screen Safari sends the gesture as well as the touches, which already zoom.
+    let pinched = 1;
+    const onPinch = (e: Event) => {
+      e.preventDefault();
+      const { scale, clientX } = e as MouseEvent & { scale: number };
+      if (e.type === "gesturechange" && !twoFingers) zoomBy(scale / pinched, clientX);
+      pinched = scale;
+    };
     element.addEventListener("wheel", onWheel, { passive: false });
     element.addEventListener("touchstart", onFingers, { passive: false });
     element.addEventListener("touchmove", onFingers, { passive: false });
+    element.addEventListener("touchend", countFingers);
+    element.addEventListener("touchcancel", countFingers);
+    element.addEventListener("gesturestart", onPinch);
+    element.addEventListener("gesturechange", onPinch);
     return () => {
       cancelAnimationFrame(frame);
       element.removeEventListener("wheel", onWheel);
       element.removeEventListener("touchstart", onFingers);
       element.removeEventListener("touchmove", onFingers);
+      element.removeEventListener("touchend", countFingers);
+      element.removeEventListener("touchcancel", countFingers);
+      element.removeEventListener("gesturestart", onPinch);
+      element.removeEventListener("gesturechange", onPinch);
     };
   }, [editor, scroller]);
 }

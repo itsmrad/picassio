@@ -50,6 +50,11 @@ speak about people, as in news and history, and show or play someone who died mo
 ago. The check needs a key for Anthropic, OpenAI, or Google
 Gemini, on the server or your own. Without one, nothing is made. A model decides, so it can be wrong.
 
+Your server keeps a record of each request, also after you delete the media: the time, the words, the
+model, the voice, the provider's number for the request, and a fingerprint (SHA-256) of the files it
+started from and of the new file. Only the owner of the server can read it. It goes when your account is
+deleted.
+
 ## Voices
 
 `voice` takes an id from the list of models. With your own ElevenLabs key it also takes the id of a

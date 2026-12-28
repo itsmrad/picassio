@@ -7,9 +7,14 @@ import { expect, media, test, upload } from "./setup.ts";
 test("a video is exported, survives a reload, and can be downloaded and shared", async ({
   page,
   project,
+  browserName,
 }) => {
   test.setTimeout(120_000);
-  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  // The others have no such permissions, and ask the person at every read.
+  const canReadClipboard = browserName === "chromium";
+  if (canReadClipboard) {
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  }
   const dialog = page.getByRole("dialog", { name: "Export" });
   const open = () => page.getByRole("button", { name: "Export", exact: true }).click();
   const start = dialog.getByRole("button", { name: "Export", exact: true });
@@ -41,7 +46,8 @@ test("a video is exported, survives a reload, and can be downloaded and shared",
   await dialog.getByRole("spinbutton", { name: "To" }).fill("3");
   await page.keyboard.press("Enter");
   await expect(dialog).toContainText("1280 x 720, 0:02, about");
-  await start.click();
+  // Safari on a Mac gives a clicked button no focus.
+  await start.press("Enter");
   const item = dialog.getByRole("listitem").filter({ hasText: "MP4 video, 720p, 0:01 to 0:03" });
   await expect(item).toBeVisible();
   await expect(dialog.getByRole("status").filter({ hasText: "Export started" })).toBeAttached();
@@ -72,8 +78,8 @@ test("a video is exported, survives a reload, and can be downloaded and shared",
   // In the dialog, not a message that would take the Escape that closes it.
   await expect(item.getByRole("status")).toHaveText("Link copied. Anyone who has it can watch.");
   await expect(item.getByLabel("Public link")).toBeFocused();
-  const url = await page.evaluate(() => navigator.clipboard.readText());
-  await expect(item.getByLabel("Public link")).toHaveValue(url);
+  const url = await item.getByLabel("Public link").inputValue();
+  if (canReadClipboard) expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(url);
   // The message does not take the Escape for itself.
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
@@ -97,7 +103,9 @@ test("a video is exported, survives a reload, and can be downloaded and shared",
   await allow.click();
   await expect(allow).toBeChecked();
   await expect(page.getByText("the old link only plays the video.").first()).toBeVisible();
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`${url}?new`);
+  if (canReadClipboard) {
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`${url}?new`);
+  }
   await page.unroute("**/api/shares");
   await stranger.reload();
   await stranger.locator("video").evaluate((video: HTMLVideoElement) => {
@@ -106,9 +114,14 @@ test("a video is exported, survives a reload, and can be downloaded and shared",
   await expect(stranger.getByRole("heading", { name: "Comment at 0:01" })).toBeVisible();
   await stranger.getByLabel("Your name").fill("Cleo");
   await stranger.getByLabel("Comment", { exact: true }).fill("Louder here");
-  await send.click();
+  await send.press("Enter");
   await expect(stranger.getByRole("status")).toContainText("Sent.");
   await expect(send).toBeFocused();
+  // A stranger who reports it hides it, and the person who shared it can see that.
+  await stranger.getByRole("link", { name: "Report this video" }).click();
+  await stranger.getByLabel("What is wrong with it?").fill("This is my voice");
+  await stranger.getByRole("button", { name: "Report" }).click();
+  await expect(stranger.getByRole("heading", { name: "Thank you" })).toBeVisible();
   await stranger.close();
   await dialog.getByRole("button", { name: "Close" }).click();
   await page.getByRole("button", { name: "Comment at 0:02.00: Louder here" }).click();
@@ -116,7 +129,9 @@ test("a video is exported, survives a reload, and can be downloaded and shared",
     "Cleo through the public link",
   );
   await page.keyboard.press("Escape");
+  await page.reload();
   await open();
+  await expect(item.getByText("Somebody reported this video.")).toBeVisible();
   await item.getByRole("button", { name: "Stop sharing" }).press("Enter");
   await expect(item.getByRole("button", { name: "Create a public link" })).toBeFocused();
   await expect(item.getByRole("status")).toContainText("Sharing stopped.");
@@ -203,10 +218,18 @@ test("an export can be stopped and started again, and captions come as a file", 
 test("what a person needs to publish: text with its price first, chapters, and a cover", async ({
   page,
   project,
+  browserName,
 }) => {
   test.setTimeout(90_000);
-  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
-  const pasted = () => page.evaluate(() => navigator.clipboard.readText());
+  // As above.
+  const canReadClipboard = browserName === "chromium";
+  if (canReadClipboard) {
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  }
+  const expectCopied = async (text: string) => {
+    if (!canReadClipboard) return;
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(text);
+  };
   const { tracks } = await project.doc();
   const lines = ["This is the door.", "Here is the sink.", "And the oven."];
   const cue = (text: string, i: number) => ({
@@ -234,7 +257,7 @@ test("what a person needs to publish: text with its price first, chapters, and a
 
   // Markers and the picture need no model.
   await kit.getByRole("button", { name: "Copy chapters" }).click();
-  expect(await pasted()).toBe("0:00 Start\n0:16 Part 0\n0:31 Part 1");
+  await expectCopied("0:00 Start\n0:16 Part 0\n0:31 Part 1");
   await expect(kit.getByText(/^1 marker is left out\./)).toBeVisible();
   const title = kit.getByRole("textbox", { name: "Title on the cover" });
   await expect(title).toHaveValue("Test");
@@ -247,11 +270,13 @@ test("what a person needs to publish: text with its price first, chapters, and a
   await expect(kit.getByRole("region", { name: "Cover picture" }).getByRole("status")).toHaveText(
     "Copied",
   );
-  expect(await page.evaluate(async () => (await navigator.clipboard.read())[0]!.types)).toContain(
-    "image/png",
-  );
+  if (canReadClipboard) {
+    expect(await page.evaluate(async () => (await navigator.clipboard.read())[0]!.types)).toContain(
+      "image/png",
+    );
+  }
   const save = kit.getByRole("button", { name: "Save picture" });
-  await save.click();
+  await save.press("Enter");
   const picture = dialog.getByRole("listitem").filter({ hasText: "Cover picture" });
   await expect(picture.getByRole("button", { name: "Download" })).toBeVisible({ timeout: 30_000 });
   await expect(save).toBeFocused();
@@ -271,14 +296,14 @@ test("what a person needs to publish: text with its price first, chapters, and a
   await expect(kit.getByText(/^Costs about \$0\.00\d\.$/)).toBeVisible();
   await kit.getByRole("button", { name: "Write the text" }).click();
   await kit.getByRole("button", { name: "Copy title 2" }).click({ timeout: 30_000 });
-  expect(await pasted()).toBe("What we changed");
+  await expectCopied("What we changed");
   await expect(
     kit.getByText(/^The text is ready below\. Writing it again costs about \$0\.00\d\.$/),
   ).toBeVisible();
   await kit.getByRole("button", { name: "Copy tags" }).click();
-  expect(await pasted()).toBe("kitchen, counter tops, home");
+  await expectCopied("kitchen, counter tops, home");
   await kit.getByRole("button", { name: "Copy chapters" }).click();
-  expect(await pasted()).toBe("0:00 The door\n0:15 The sink\n0:30 The oven");
+  await expectCopied("0:00 The door\n0:15 The sink\n0:30 The oven");
   await kit.getByText("From your markers").click();
   await expect(kit.getByRole("textbox", { name: "chapters", exact: true })).toHaveValue(/Part 0/);
 });

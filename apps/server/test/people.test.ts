@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
-import { aiSettings, assets, usage } from "../src/db/schema.ts";
+import { aiSettings, assets, generationRecords, usage } from "../src/db/schema.ts";
 import { RULES } from "../src/generate/people.ts";
 import { REAL_PEOPLE } from "./fixtures/real-people.ts";
 import { saveKey, testServer } from "./helpers.ts";
@@ -67,11 +67,13 @@ beforeEach(() => {
 afterEach(async () => {
   const { db } = server.services.database;
   await db.delete(usage);
+  await db.delete(generationRecords);
   await db.delete(assets);
 });
 
 const generate = (body: object, who = ana) => who("POST", "/api/generate", body);
 const booked = () => server.services.database.db.select().from(usage);
+const recorded = () => server.services.database.db.select().from(generationRecords);
 const made = () => server.services.database.db.select().from(assets);
 
 test.each(REAL_PEOPLE)("$kind: $prompt", async ({ kind, prompt, who }) => {
@@ -89,6 +91,9 @@ test.each(REAL_PEOPLE)("$kind: $prompt", async ({ kind, prompt, who }) => {
   // Only the check was paid for, and nothing was left behind.
   expect((await booked()).map((row) => row.purpose)).toEqual(["check"]);
   expect(await made()).toEqual([]);
+  expect(await recorded()).toMatchObject([
+    { ownerId: eve.userId, kind, prompt, outcome: "refused", requestId: null, assetId: null },
+  ]);
 });
 
 test("words to sing are read too", async () => {
@@ -131,6 +136,10 @@ test("without an answer that makes sense, nothing is made", async () => {
   judge = () => Response.json({ type: "error", error: { message: "no" } }, { status: 401 });
   expect((await generate(request)).body.error.code).toBe("bad_key");
   expect(await made()).toEqual([]);
+  // A key that does not work is no refusal.
+  expect((await recorded()).map((r) => r.reason?.split(":")[0])).toEqual(
+    Array(4).fill("not_checked"),
+  );
 });
 
 test("without a key for the check, nothing is made, and the answer says which key", async () => {
