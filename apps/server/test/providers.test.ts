@@ -538,6 +538,11 @@ test("while OpenRouter does not answer, the list of models asks it once a minute
     vi.setSystemTime(Date.now() + 50 * 60_000);
     expect(await listed()).toBe(true);
     expect(asked()).toBe(2);
+    // After an hour it is asked again. Without an answer the old list stays.
+    answers[url] = cutOff;
+    vi.setSystemTime(Date.now() + 11 * 60_000);
+    expect([await listed(), await listed()]).toEqual([true, true]);
+    expect(asked()).toBe(3);
   } finally {
     vi.useRealTimers();
     config.OPENROUTER_API_KEY = undefined;

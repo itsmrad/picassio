@@ -263,12 +263,15 @@ export class Ai {
   /** Kept for an hour. While it does not answer, it is asked once a minute, so nobody else waits. */
   private openrouterModels(): Promise<LanguageModelInfo[]> {
     if (this.openrouter && Date.now() < this.openrouter.until) return this.openrouter.models;
-    const models = this.askOpenrouter();
+    const before = this.openrouter?.models;
+    const models: Promise<LanguageModelInfo[]> = this.askOpenrouter().catch((error) => {
+      kept.until = Date.now() + 60_000;
+      // An old list is better than none: a model someone chose must not be gone for a minute.
+      if (before) return before;
+      throw error;
+    });
     const kept = { until: Date.now() + 3600_000, models };
     this.openrouter = kept;
-    models.catch(() => {
-      kept.until = Date.now() + 60_000;
-    });
     return models;
   }
 
