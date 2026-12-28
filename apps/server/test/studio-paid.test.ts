@@ -1,6 +1,11 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { expect, test, vi } from "vitest";
-import { jobs as jobTable, runs as runTable, usage } from "../src/db/schema.ts";
+import {
+  assets as assetTable,
+  jobs as jobTable,
+  runs as runTable,
+  usage,
+} from "../src/db/schema.ts";
 import { until } from "./helpers.ts";
 import { clipsOf, good, idsIn, script, studioWorld, titles } from "./studio-world.ts";
 
@@ -116,6 +121,52 @@ test("an empty balance for pictures pauses the run instead of leaving the pictur
   expect(titles(await project(projectId))[0]).toBe("image");
   expect(provider.pictures).toBe(1);
 });
+
+/** The request is on its way for good: the server that waited for the answer is gone. */
+const never = () => new Promise<Response>(() => {});
+
+test("a voice whose server died is given up in the end, and ordered again only when asked", async () => {
+  provider.voice = never;
+  const { runId } = await start({ ...spoken, maxParallel: 1 });
+  await until(async () => provider.voices.length === 1);
+  const { jobId } = await stateOf(runId, "voice:s01");
+  const { output } = (await ana("GET", `/api/runs/${runId}/tasks/voice:s01`)).body;
+  const made = eq(assetTable.id, output.made);
+  await loseWorker(jobId);
+  await until(async () => (await stateOf(runId, "voice:s01")).attempts === 2, 15_000);
+  // Ten minutes later.
+  const at = new Date(Date.now() - 600_000).toISOString();
+  await db()
+    .update(assetTable)
+    .set({
+      generation: sql`jsonb_set(${assetTable.generation}, '{sent,at}', ${JSON.stringify(at)}::jsonb)`,
+    })
+    .where(made);
+  const run = await reach(runId, "failed");
+  expect(run.message).toContain("The server stopped while making this");
+  expect(provider.voices).toHaveLength(1);
+  provider.voice = provider.say;
+  await resume(runId);
+  await reach(runId, "succeeded");
+  expect(provider.voices).toHaveLength(5);
+}, 40_000);
+
+test("a picture whose server died is fetched, not ordered again", async () => {
+  picturesFor("s01");
+  let died = false;
+  provider.picture = (url) => {
+    if (!url.endsWith("/status") || died) return provider.paint(url);
+    died = true;
+    return never();
+  };
+  const { projectId, runId } = await start({ media: "images" });
+  await until(async () => died);
+  await loseWorker((await stateOf(runId, "picture:s01")).jobId);
+  await reach(runId, "succeeded");
+  expect(titles(await project(projectId))[0]).toBe("image");
+  expect(provider.pictures).toBe(1);
+  expect((await booked(runId, "image")).map((c) => c.status)).toEqual(["spent"]);
+}, 40_000);
 
 test("making a scene again also makes its picture again", async () => {
   picturesFor("s01");
