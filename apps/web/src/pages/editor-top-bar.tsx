@@ -1,6 +1,7 @@
 import { ChevronDown, ChevronLeft, Redo2, Undo2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { flushSync } from "react-dom";
+import { usePossibleSteps } from "../editor/history.ts";
 import { useEditor } from "../editor/store.ts";
 import { ExportButton } from "../export/export-button.tsx";
 import { api, read } from "../lib/api.ts";
@@ -19,11 +20,12 @@ export function TopBar({ view = [] }: { view?: MenuEntry[] }) {
   const name = useEditor((s) => s.name);
   const undo = useEditor((s) => s.undo);
   const redo = useEditor((s) => s.redo);
+  const possible = usePossibleSteps();
   useShortcut("mod+z", "Undo", () => void undo());
   useShortcut("mod+shift+z", "Redo", () => void redo());
 
   return (
-    <header className="flex min-h-11 shrink-0 flex-wrap items-center gap-1 bg-bg-1 pr-3 pl-2 max-md:gap-0 max-md:px-0">
+    <header className="flex min-h-11 shrink-0 flex-wrap items-center gap-1 bg-bg-1 pr-4 pl-2 max-md:gap-0 max-md:px-0">
       <h1 tabIndex={-1} className="sr-only">
         {name}
       </h1>
@@ -56,10 +58,20 @@ export function TopBar({ view = [] }: { view?: MenuEntry[] }) {
       </Menu>
       <SaveState />
       <span aria-hidden className="mx-2 h-4 w-px bg-bg-3 max-md:hidden" />
-      <IconButton label="Undo" shortcut="mod+z" onClick={() => undo()}>
+      <IconButton
+        label="Undo"
+        shortcut="mod+z"
+        off={possible.undo ? undefined : "Nothing to undo"}
+        onClick={() => undo()}
+      >
         <Undo2 />
       </IconButton>
-      <IconButton label="Redo" shortcut="mod+shift+z" onClick={() => redo()}>
+      <IconButton
+        label="Redo"
+        shortcut="mod+shift+z"
+        off={possible.redo ? undefined : "Nothing to redo"}
+        onClick={() => redo()}
+      >
         <Redo2 />
       </IconButton>
       <History />
@@ -82,7 +94,8 @@ const SaveState = () => {
     <span
       role="status"
       className={cx(
-        "ml-1 text-sm",
+        // As wide as "Saving", so that the buttons after it stay still.
+        "ml-1 min-w-9 text-sm",
         // On a phone there is room for the warning only, on its own line, so that all of it can be read.
         stuck
           ? "text-warn max-md:order-last max-md:ml-0 max-md:w-full max-md:p-3 max-md:pt-0"
