@@ -5,7 +5,13 @@ import { useLocation } from "wouter";
 import { Dock } from "../dock/dock.tsx";
 import { startDock, useDock } from "../dock/open.ts";
 import { playback } from "../editor/playback.ts";
-import { createEditor, type Editor, EditorContext, useEditor } from "../editor/store.ts";
+import {
+  createEditor,
+  type Editor,
+  EditorContext,
+  isStillHere,
+  useEditor,
+} from "../editor/store.ts";
 import { ApiError, api, auth, read } from "../lib/api.ts";
 import { listen } from "../lib/events.ts";
 import { openKeys, saysSettings } from "../settings/key-link.tsx";
@@ -53,25 +59,41 @@ export default function EditorPage({ projectId }: { projectId: string }) {
     playback.getState().pause();
     playback.getState().seek(0);
     const { catchUp, setName } = opened.getState();
+    /** Null when it answers that there is no such project for whoever is signed in. */
+    const readAgain = () =>
+      read(api.projects[":id"].$get({ param: { id: projectId } })).catch((error) => {
+        if (error instanceof ApiError && error.status === 404) return null;
+        throw error;
+      });
     const checkAccess = async () => {
-      try {
-        const now = await read(api.projects[":id"].$get({ param: { id: projectId } }));
-        // Opens it again, with what they may do from now on.
-        if (now.role !== role) queries.setQueryData(["project", projectId], now);
-      } catch (error) {
-        if (error instanceof ApiError && error.status === 404) setEnded(true);
+      let now = await readAgain();
+      if (!now) {
+        // Someone else signed in: the page asks this person to come back, and keeps their edits.
+        if (!(await isStillHere(userId))) return;
+        now = await readAgain();
       }
+      if (!now) return setEnded(true);
+      if (now.role === role) return;
+      toast(
+        now.role === "viewer"
+          ? "The owner changed what you can do. You can only view this project now."
+          : "The owner changed what you can do. You can edit this project now.",
+      );
+      // Opens it again, with what they may do from now on.
+      queries.setQueryData(["project", projectId], now);
     };
+    // Without an answer the stream of events tries again, and this with it.
+    const check = () => void checkAccess().catch(() => {});
     const stop = listen(
       projectId,
       {
         "project.revision": (event) => void catchUp(event.revision as number),
         "project.renamed": (event) => setName(event.name as string),
-        "project.access": (event) => event.id === projectId && void checkAccess(),
+        "project.access": (event) => event.id === projectId && check(),
       },
       () => void catchUp(),
       // The computer may have slept while the person was removed.
-      () => void checkAccess(),
+      check,
     );
     setEditor(opened);
     return () => {
@@ -89,7 +111,7 @@ export default function EditorPage({ projectId }: { projectId: string }) {
       <EmptyState
         className="h-full bg-bg-1"
         title="You can't open this project any more"
-        hint="Its owner took you out of it or moved it to the bin. Ask them if you need it."
+        hint="You are not in it any more, or it is in the bin. Ask its owner if you need it."
         action={<Button onClick={() => go("/")}>All projects</Button>}
       />
     );

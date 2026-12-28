@@ -38,6 +38,7 @@ export function Handles({ scale, guides }: { scale: number; guides: boolean }) {
   const editor = useEditorStore();
   const doc = useEditor((s) => s.doc);
   const selection = useEditor((s) => s.selection);
+  const isViewer = useEditor((s) => s.role === "viewer");
   const playing = usePlayback((s) => s.playing);
   const timeMs = usePlayback((s) => (s.playing ? 0 : s.timeMs));
   const [lines, setLines] = useState<Guide[]>([]);
@@ -93,7 +94,7 @@ export function Handles({ scale, guides }: { scale: number; guides: boolean }) {
     e.preventDefault();
     if (selection.includes(clip.id)) focus(clip.id);
     else take(clip.id);
-    if (track.locked) return;
+    if (track.locked || isViewer) return;
     const start = { doc, box: clipBox(measuring, doc, clip, ms)!, ms };
     const free = chosen.filter((c) => !c.track.locked);
     const ids = selection.includes(clip.id) ? free.map((c) => c.clip.id) : [clip.id];
@@ -127,7 +128,8 @@ export function Handles({ scale, guides }: { scale: number; guides: boolean }) {
   const onKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
     const { framed } = e.currentTarget.dataset;
     const at = chosen.find(({ clip }) => clip.id === framed);
-    if (!at || !isPlaced(at.clip) || at.track.locked || e.target !== e.currentTarget) return;
+    if (isViewer || !at || !isPlaced(at.clip) || at.track.locked || e.target !== e.currentTarget)
+      return;
     if (e.key === "Enter" && at.clip.type === "text") {
       e.preventDefault();
       return setEditing(at.clip.id);
@@ -159,7 +161,7 @@ export function Handles({ scale, guides }: { scale: number; guides: boolean }) {
       onPointerDown={onPointerDown}
       onDoubleClick={(e) => {
         const top = hit(e)?.clip;
-        if (top?.type === "text") setEditing(top.id);
+        if (top?.type === "text" && !isViewer) setEditing(top.id);
       }}
     >
       {lines.map(({ axis, at }) => (
@@ -186,8 +188,8 @@ export function Handles({ scale, guides }: { scale: number; guides: boolean }) {
             id={clip.id}
             box={clipBox(measuring, doc, clip, ms)!}
             scale={scale}
-            label={`${clip.name || (clip.type === "text" ? clip.text : "Clip")} on the picture.${isPlaced(clip) && !track.locked ? " Arrow keys move it." : ""}`}
-            handles={chosen.length === 1 && isPlaced(clip) && !track.locked}
+            label={`${clip.name || (clip.type === "text" ? clip.text : "Clip")} on the picture.${isPlaced(clip) && !track.locked && !isViewer ? " Arrow keys move it." : ""}`}
+            handles={chosen.length === 1 && isPlaced(clip) && !track.locked && !isViewer}
             onKeyDown={onKeyDown}
           />
         ))

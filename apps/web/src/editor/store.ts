@@ -203,6 +203,18 @@ export function useEditorStore(): Editor {
 export const useEditor = <T>(select: (state: EditorState) => T): T =>
   useStore(useEditorStore(), select);
 
+/**
+ * After a 404: false when another tab has signed in as someone else, who cannot see this project. The
+ * page then asks to sign in again.
+ */
+export async function isStillHere(userId: string) {
+  const session = await auth.getSession().catch(() => ({ data: null, error: true }));
+  if (session.error) throw new ApiError(0, "offline", "The server did not answer.");
+  if (session.data?.user.id === userId) return true;
+  auth.$store.notify("$sessionSignal");
+  return false;
+}
+
 function serverRemote({ id, userId }: { id: string; userId: string }): Remote {
   const project = api.projects[":id"];
   const param = { id };
@@ -213,12 +225,8 @@ function serverRemote({ id, userId }: { id: string; userId: string }): Remote {
         return await send();
       } catch (error) {
         if (!(error instanceof ApiError) || error.status !== 404) throw error;
-        // Another tab may have signed in as someone else, who cannot see this project.
-        const session = await auth.getSession().catch(() => ({ data: null, error: true }));
-        if (session.error) throw new ApiError(0, "offline", error.message);
         // They may have come back since the refusal, so only a second one counts.
-        if (session.data?.user.id === userId) return send();
-        auth.$store.notify("$sessionSignal");
+        if (await isStillHere(userId)) return send();
         throw new ApiError(401, "signed_out", "Sign in again to save this.");
       }
     },

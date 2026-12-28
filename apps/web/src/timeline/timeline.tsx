@@ -284,7 +284,9 @@ export function Timeline() {
                         className="pointer-events-none sticky grid h-full place-items-center text-text-2"
                         style={{ left: HEADER_PX, width: viewWidth }}
                       >
-                        Drag media here, then ask for changes in the chat.
+                        {isViewer
+                          ? "Nothing is here yet."
+                          : "Drag media here, then ask for changes in the chat."}
                       </p>
                     )}
                   </div>

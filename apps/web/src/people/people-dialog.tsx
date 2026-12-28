@@ -39,7 +39,7 @@ export function PeopleDialog({ project: { id, name }, onClose, onLeft }: Props) 
   return (
     <Dialog open onClose={onClose} title={`People in "${name}"`}>
       <div className="grid gap-5">
-        {isOwner && <InviteForm projectId={id} />}
+        {isOwner && <InviteForm projectId={id} invites={people.data?.invites ?? []} />}
         <Loaded query={people} what="list of people">
           {(data) => (
             <>
@@ -71,7 +71,7 @@ export function PeopleDialog({ project: { id, name }, onClose, onLeft }: Props) 
   );
 }
 
-function InviteForm({ projectId }: { projectId: string }) {
+function InviteForm({ projectId, invites }: { projectId: string; invites: Invite[] }) {
   const queries = useQueryClient();
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<InvitedRole>("editor");
@@ -91,7 +91,8 @@ function InviteForm({ projectId }: { projectId: string }) {
     setError(null);
     invite.mutate({ email, role });
   };
-  const sent = invite.data;
+  // Gone from the list means used or cancelled, and then its link is dead.
+  const sent = invites.some(({ id }) => id === invite.data?.id) ? invite.data : null;
   return (
     <form onSubmit={submit} noValidate className="grid gap-3">
       <Field label="Invite by email" error={error}>
@@ -151,7 +152,7 @@ function PersonRow({ projectId, person, isOwner, isMe, onLeft }: PersonProps) {
   const remove = useMutation({
     mutationFn: () => read(one.$delete({ param })),
     onSuccess: async () => {
-      if (isMe) return onLeft();
+      if (isMe) return;
       setAsking(false);
       await readAgain(queries, ["people", projectId]);
     },
@@ -188,7 +189,8 @@ function PersonRow({ projectId, person, isOwner, isMe, onLeft }: PersonProps) {
         action={isMe ? "Leave" : "Remove"}
         busy={remove.isPending}
         error={remove.error}
-        onConfirm={() => remove.mutate()}
+        // Not when the page has changed meanwhile.
+        onConfirm={() => remove.mutate(undefined, { onSuccess: () => isMe && onLeft() })}
         onClose={() => {
           setAsking(false);
           remove.reset();
@@ -204,7 +206,8 @@ function InviteRow({ projectId, invite }: { projectId: string; invite: Invite })
   const cancel = useMutation({
     mutationFn: () =>
       read(project.invites[":inviteId"].$delete({ param: { id: projectId, inviteId } })),
-    onSuccess: () => readAgain(queries, ["people", projectId]),
+    // Also after an error: the person may have joined just before.
+    onSettled: () => readAgain(queries, ["people", projectId]),
   });
   return (
     <li className="grid gap-1 py-2">
