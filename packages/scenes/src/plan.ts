@@ -7,7 +7,7 @@ import { unreadable } from "./score.ts";
 
 export const FPS = 24;
 /** Raise it when the same scene looks different, so that kept shots are filmed again. */
-export const LOOK_VERSION = 1;
+export const LOOK_VERSION = 2;
 
 /** What a sound file tells about one line. */
 export interface Voice {
