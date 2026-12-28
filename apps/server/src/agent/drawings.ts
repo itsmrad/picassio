@@ -11,7 +11,7 @@ export const ALL_FROM_NOTHING = `HOW TO MAKE A WHOLE VIDEO FROM NOTHING
 5. The colours and what stands around come from the subject: the sea has light from above, bubbles, and weed, a city has windows. Take another theme than the last time.
 6. Another template only where a number, a map, or a comparison is the point, once in a film at most, never first, and never a list of points on a page.
 7. You get two pictures of each step with its words. Judge each as a stranger would: do they show what the words say, or the opposite? Can you tell what it is without the words? Is something cut off, small, floating, or behind the wrong thing? Then change it before you go on.
-8. At the end add quiet music that suits it with library_sound. The words are read aloud at about 2.6 a second, so 40 seconds are 95 to 105 words in all, in 11 to 14 lines.`;
+8. When all drawings are there, call speak_drawings: a voice reads the lines and the pictures follow it. A film without a voice is not finished. Then add quiet music that suits it with library_sound. The words are read aloud at about 2.6 a second, so 40 seconds are 95 to 105 words in all, in 11 to 14 lines.`;
 
 const HEIGHT = 380;
 

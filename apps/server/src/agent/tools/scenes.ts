@@ -10,6 +10,7 @@ import { z } from "zod";
 import type { Asset } from "../../assets/service.ts";
 import { AppError } from "../../errors.ts";
 import { priceOfCheck } from "../../generate/people.ts";
+import { whatIsReady } from "../../generate/ready.ts";
 import { GenerateRequest } from "../../generate/request.ts";
 import { openCamera, requireCamera } from "../../scenes/browser.ts";
 import { type Change, type Checked, changed, check } from "../../scenes/change.ts";
@@ -39,7 +40,7 @@ import { Draft } from "../draft.ts";
 import { type EditSession, MEDIA_LIMIT_USD, mediaRun } from "../session.ts";
 import { sec } from "../time.ts";
 import { contained, cutTo, quoted } from "../view.ts";
-import { findVoice } from "./making.ts";
+import { findVoice, voicesOf as voicesReadyIn } from "./making.ts";
 import { defineTool, refuseInReview } from "./tool.ts";
 import { ASK_EVERY_MS, dollars, forPrice, patienceMs } from "./waiting.ts";
 
@@ -221,8 +222,7 @@ export const sceneVoices = defineTool({
     const ask = (prompt: string, title: string) =>
       GenerateRequest.parse({ kind: "voice", prompt, name: title, model: input.model, projectId });
     if (!Object.keys(input.voices).length) {
-      const found = await findVoice(session, ask("Hello", "voice"), "list");
-      return { text: "list" in found ? found.list : "" };
+      return { text: voicesReadyIn(await voicesNow(session), input.model).text };
     }
     const wanted = linesOf(film).filter(
       (line) => (input.again || !line.voice) && Object.hasOwn(input.voices, speakerOf(line)),
@@ -238,14 +238,13 @@ export const sceneVoices = defineTool({
     const whole = { kind: "voice" as const, prompt: script.join("\n\n"), params: {} };
     let usd = (await priceOfCheck(session.services.ai, whole, ownerId)).mostUsd;
     const requests = [];
+    const ready = await voicesNow(session);
     for (const line of wanted) {
       const text = spokenText(line.text);
       const request = ask(text, `${speakerOf(line)}: ${text.slice(0, 60)}`);
       const pace = film.pace ?? (film.way && usualPace(film.way));
       if (pace) request.params = { speed: speedOf(pace) };
-      const found = await findVoice(session, request, input.voices[speakerOf(line)]!);
-      if ("list" in found) return { text: found.list };
-      Object.assign(request, found);
+      Object.assign(request, findVoice(ready, input.model, input.voices[speakerOf(line)]!));
       usd += (await generate.price(request, ownerId)).usd;
       requests.push({ line, request });
     }
@@ -272,6 +271,9 @@ export const sceneVoices = defineTool({
     };
   },
 });
+
+const voicesNow = async ({ services, options }: EditSession) =>
+  (await whatIsReady(services, options.ownerId)).voice;
 
 /** People with a scene being drawn to look at. */
 const looking = new Set<string>();

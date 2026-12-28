@@ -12,6 +12,7 @@ import { readProject, readTranscript } from "./reading.ts";
 import { filmScene, scene, sceneKit, sceneLook, sceneVoices } from "./scenes.ts";
 import { cleanVoice, reframe } from "./smart.ts";
 import { librarySound } from "./sounds.ts";
+import { speakDrawings } from "./speaking.ts";
 import { studyFile } from "./study.ts";
 import type { AgentTool } from "./tool.ts";
 
@@ -34,6 +35,7 @@ export function agentTools(_services: Services): AgentTool[] {
     text,
     graphicTemplates,
     graphic,
+    speakDrawings,
     captions,
     transitions,
     sound,

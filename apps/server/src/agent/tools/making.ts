@@ -16,8 +16,8 @@ import { sec, span, Time } from "../time.ts";
 import { quoted } from "../view.ts";
 import { clipsFrom, clipsState } from "./many-clips.ts";
 import { checkLimit, refuseWhileClosed } from "./plan.ts";
-import { startFrom } from "./study.ts";
 import { filmingState } from "./scenes.ts";
+import { startFrom } from "./study.ts";
 import { defineTool } from "./tool.ts";
 import {
   ASK_EVERY_MS,
