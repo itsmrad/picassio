@@ -1,25 +1,22 @@
+import { cutOnWords, heardDuring, notSaid, type Said, sayAt, tell, type Voices } from "./clock.ts";
 import { PLACES, PROPS } from "./ready.ts";
 import type { Camera, Deed, Figure, Film, Line, Score, Shot, Standing } from "./schema.ts";
 import { MAX_SECONDS, Place } from "./schema.ts";
 import { unreadable } from "./score.ts";
+import { FPS } from "./shapes.ts";
+import { findWords } from "./words.ts";
 
-export const FPS = 24;
+export type { Said, SaidWord, Voice, Voices } from "./clock.ts";
+export { FPS } from "./shapes.ts";
+export { type Span, spokenText, wordsIn } from "./words.ts";
 /** Raise it when the same scene looks different, so that kept shots are filmed again. */
 export const LOOK_VERSION = 1;
-
-/** What a sound file tells about one line. */
-export interface Voice {
-  seconds: number;
-  /** How loud it is, 0 to 9, for each frame. */
-  loud?: string;
-}
-export type Voices = Record<string, Voice>;
 
 export interface PlannedLine extends Line {
   seconds: number;
   loud?: string;
 }
-export interface PlannedDeed extends Deed {
+export interface PlannedDeed extends Omit<Deed, "on"> {
   for: number;
 }
 /** One shot with everything that it shows, and nothing else, so that it can be drawn alone. */
@@ -54,7 +51,7 @@ export interface FilmPlan {
 }
 /** What is heard, in seconds of the film. The pictures do not depend on it. */
 export interface PlannedSound {
-  lines: { who: string; text: string; voice?: string; from: number; seconds: number }[];
+  lines: Said[];
   noises: { sound: string; word?: string; hit: boolean; quieter: number; from: number }[];
 }
 
@@ -119,10 +116,21 @@ export function planFilm(film: Film, voices: Voices = {}): { plan: FilmPlan; pro
   }
 
   const shots: PlannedShot[] = [];
-  const said: { line: PlannedLine; from: number; shot: string }[] = [];
+  const narration = tell(film.narration ?? [], voices, film.pace);
+  /** What the people of a shot say by themselves. */
+  const own: { said: Said; shot: string }[] = [];
+  const noises: PlannedSound["noises"] = [];
   const ids = new Set<string>();
+  const say = (what: string) => problems.push(what);
+  const starts = narration.length ? cutOnWords(film.shots.map(withLength), narration, say) : [];
+  function withLength(shot: Shot) {
+    const ends = shot.says.map(
+      (l) => l.at + sayAt(l, 0, voices, () => guessSeconds(l.text)).seconds,
+    );
+    return ends.length && !shot.seconds ? { ...shot, seconds: Math.max(...ends) + 0.25 } : shot;
+  }
   let from = 0;
-  for (const shot of film.shots) {
+  for (const [i, shot] of film.shots.entries()) {
     const where = `shot ${shot.id}`;
     if (ids.has(shot.id)) problems.push(`${where}: two shots have this id.`);
     ids.add(shot.id);
@@ -134,22 +142,50 @@ export function planFilm(film: Film, voices: Voices = {}): { plan: FilmPlan; pro
       continue;
     }
     checkPeople(where, shot.people);
-    const lines = shot.says.map((line): PlannedLine => {
+    if (!narration.length && shot.on)
+      problems.push(
+        `${where}: "on" needs a narration of the film, with the words "${shot.on}" in it.`,
+      );
+    from = starts[i] ?? from;
+    const lines = shot.says.map((line) => {
       if (line.who !== "narrator" && !film.cast[line.who])
         problems.push(
           `${where}: "${line.who}" speaks but is not in the cast. Use a name from it, or narrator.`,
         );
-      const voice = line.voice ? voices[line.voice] : undefined;
-      return {
-        ...line,
-        seconds: voice?.seconds ?? guessSeconds(line.text),
-        ...(voice?.loud && { loud: voice.loud }),
-      };
+      return sayAt(line, from / FPS + line.at, voices, () => guessSeconds(line.text));
     });
-    const spoken = Math.max(0, ...lines.map((l) => l.at + l.seconds));
-    const frames = Math.max(8, Math.round((shot.seconds ?? Math.max(1.6, spoken + 0.25)) * FPS));
+    const spoken = Math.max(0, ...lines.map((l) => l.from + l.seconds - from / FPS));
+    const alone = Math.max(8, Math.round((shot.seconds ?? Math.max(1.6, spoken + 0.25)) * FPS));
+    const frames = narration.length ? starts[i + 1]! - from : alone;
     const seconds = frames / FPS;
-    for (const line of lines) said.push({ line, from: from / FPS + line.at, shot: shot.id });
+    for (const line of lines) own.push({ said: line, shot: shot.id });
+    const words = [...narration, ...own.map((one) => one.said)]
+      .flatMap((one) => one.words)
+      .sort((a, b) => a.from - b.from);
+    /** Seconds from the start of the shot. What hangs on a word makes that word count. */
+    const timeOf = (what: string, { at, on }: { at: number; on?: string | undefined }) => {
+      if (on === undefined) return at;
+      const [first, end] = [from / FPS, (from + frames) / FPS].map((time) => {
+        const n = words.findIndex((word) => word.from >= time - 0.5 / FPS);
+        return n < 0 ? words.length : n;
+      }) as [number, number];
+      const found = findWords(words, on, first);
+      if (found < 0 || found >= end) {
+        problems.push(`${where}, ${what}: ${notSaid(on, words, first, end)}`);
+        return at;
+      }
+      words[found]!.stress = true;
+      return Math.round(Math.max(0, words[found]!.from - from / FPS + at) * 1000) / 1000;
+    };
+    const does = shot.does.map(({ on, ...deed }) => ({
+      ...deed,
+      at: timeOf(`${deed.who} does ${deed.do}`, { at: deed.at, on }),
+    }));
+    const sounds = shot.sounds.map(({ on, ...noise }) => ({
+      ...noise,
+      at: timeOf(`sound ${noise.sound}`, { at: noise.at, on }),
+    }));
+    for (const { at, ...noise } of sounds) noises.push({ ...noise, from: from / FPS + at });
     const people = peopleOf(place, shot);
     const known = new Set([...Object.keys(people), ...place.props.flatMap((p) => p.id ?? [])]);
     const target = (what: string, name: unknown) => {
@@ -157,7 +193,7 @@ export function planFilm(film: Film, voices: Voices = {}): { plan: FilmPlan; pro
         return;
       problems.push(`${where}: ${what} "${name}" is not there. There are: ${names([...known])}.`);
     };
-    for (const deed of shot.does) {
+    for (const deed of does) {
       target(`${deed.do} by`, deed.who);
       target(`${deed.who} does ${deed.do} to`, deed.to);
       const isWalk = deed.do === "walk" || deed.do === "run";
@@ -178,12 +214,12 @@ export function planFilm(film: Film, voices: Voices = {}): { plan: FilmPlan; pro
       cast: Object.fromEntries(
         Object.keys(people).flatMap((id) => (film.cast[id] ? [[id, film.cast[id]]] : [])),
       ),
-      does: shot.does.map((d) => ({
+      does: does.map((d) => ({
         ...d,
         for: d.for ?? DEED_SECONDS[d.do] ?? Math.max(0.3, seconds - d.at),
       })),
       says: [],
-      hits: shot.sounds.filter((s) => s.hit).map((s) => s.at),
+      hits: sounds.filter((s) => s.hit).map((s) => s.at),
       mood: shot.mood ?? place.mood ?? (place.inside ? "cosy" : "day"),
       weather: shot.weather ?? place.weather ?? "none",
       ...((shot.key ?? place.key) && { key: shot.key ?? place.key }),
@@ -196,23 +232,37 @@ export function planFilm(film: Film, voices: Voices = {}): { plan: FilmPlan; pro
   const seconds = from / FPS;
   if (seconds > MAX_SECONDS)
     problems.push(`The film is ${round(seconds)}s long. It can be ${MAX_SECONDS}s.`);
-  said.sort((a, b) => a.from - b.from);
-  for (const [i, { line, from: start, shot }] of said.entries()) {
-    const end = start + line.seconds;
+  for (const { who } of narration)
+    if (who !== "narrator" && !film.cast[who])
+      problems.push(
+        `narration: "${who}" speaks but is not in the cast. Use a name from it, or narrator.`,
+      );
+  const all = [...narration.map((said) => ({ said, shot: undefined })), ...own];
+  all.sort((a, b) => a.said.from - b.said.from);
+  for (const [i, { said, shot }] of all.entries()) {
+    const end = said.from + said.seconds;
     if (end > seconds + 0.05)
       problems.push(
-        `shot ${shot}: "${start_of(line.text)}" takes ${round(line.seconds)}s and goes on ${round(end - seconds)}s after the film ends. Make the last shot longer.`,
+        `shot ${shot ?? film.shots.at(-1)!.id}: "${start_of(said.text)}" takes ${round(said.seconds)}s and goes on ${round(end - seconds)}s after the film ends. Make the last shot longer.`,
       );
-    const next = said[i + 1];
-    if (next && next.from < end - 0.05)
+    const next = all[i + 1];
+    if (next && next.said.from < end - 0.05)
       problems.push(
-        `shot ${next.shot}: "${start_of(next.line.text)}" starts ${round(end - next.from)}s before "${start_of(line.text)}" is over. Start it later, or make shot ${shot} longer.`,
+        narration.length
+          ? `shot ${next.shot ?? shot}: "${start_of(next.said.text)}" is said while "${start_of(said.text)}" is not over. Put what people say into the narration, each as a part of its own.`
+          : `shot ${next.shot}: "${start_of(next.said.text)}" starts ${round(end - next.said.from)}s before "${start_of(said.text)}" is over. Start it later, or make shot ${shot} longer.`,
       );
     // Whoever is seen while they speak moves their mouth, also after a cut.
     for (const one of shots) {
-      const at = start - one.from / FPS;
-      if (at < one.seconds && at + line.seconds > 0)
-        one.says.push({ ...line, at: Math.round(at * 1000) / 1000 });
+      const start = one.from / FPS;
+      if (!shot) {
+        const heard = heardDuring(said, start, one.seconds);
+        if (heard) one.says.push(heard);
+        continue;
+      }
+      const at = Math.round((said.from - start) * 1000) / 1000;
+      const { from: _, words: _words, speed: _speed, guessed: _guessed, ...line } = said;
+      if (at < one.seconds && at + said.seconds > 0) one.says.push({ ...line, at });
     }
   }
   for (const part of film.score?.parts ?? []) {
@@ -224,23 +274,12 @@ export function planFilm(film: Film, voices: Voices = {}): { plan: FilmPlan; pro
         `score, part ${part.shot}: ${names(wrong)} cannot be played. Chords look like Dm, Bb, or A7, notes like D5 or F#4, and - is a rest.`,
       );
   }
-  const lines = said.map(({ line, from: start }) => ({
-    who: line.who,
-    text: line.text,
-    from: start,
-    seconds: line.seconds,
-    ...(line.voice && { voice: line.voice }),
-  }));
-  const noises = film.shots.flatMap((shot) => {
-    const start = (shots.find((s) => s.id === shot.id)?.from ?? 0) / FPS;
-    return shot.sounds.map(({ at, ...noise }) => ({ ...noise, from: start + at }));
-  });
   return {
     plan: {
       shape: film.shape,
       shots,
       seconds,
-      sound: { lines, noises },
+      sound: { lines: all.map(({ said }) => said), noises },
       ...(film.score && { score: film.score }),
       hasMusic: !!film.music,
     },

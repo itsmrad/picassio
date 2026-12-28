@@ -22,6 +22,8 @@ export interface Change {
   shape?: string;
   music?: string;
   score?: Loose;
+  narration?: Loose[];
+  pace?: number;
   cast?: Named;
   places?: Named;
   shots?: Loose[];
@@ -63,9 +65,10 @@ export function changed(old: FilmInput | undefined, change: Change, known: Known
     title: change.title ?? base?.title ?? "Untitled scene",
     ...{ cast: merged("cast", Figure), places: merged("places", Place), shots },
   };
-  for (const key of ["label", "shape", "music", "score"] as const) {
+  const narration = change.narration && keepVoices(change.narration, base?.narration as Loose[]);
+  for (const key of ["label", "shape", "music", "score", "narration", "pace"] as const) {
     // An empty text takes it away.
-    const value = change[key] ?? base?.[key];
+    const value = (key === "narration" ? narration : change[key]) ?? base?.[key];
     if (!value) continue;
     if (isGood("film", FilmSchema.shape[key], value)) film[key] = value;
     else if (base?.[key]) film[key] = base[key];
@@ -98,12 +101,7 @@ function mergeShots(
     const id = String(shot.id ?? `shot${all.size + i + 1}`);
     const before = all.get(id);
     const camera = { ...(before?.camera as Loose), ...(shot.camera as Loose) };
-    // The same words said again keep the voice that was made for them.
-    const said = (before?.says ?? []) as Loose[];
-    const says = (shot.says as Loose[] | undefined)?.map?.((line) => {
-      const same = said.find((l) => l.who === line?.who && l.text === line?.text);
-      return same?.voice ? { voice: same.voice, ...line } : line;
-    });
+    const says = keepVoices(shot.says as Loose[] | undefined, before?.says as Loose[]);
     const made = {
       ...before,
       ...shot,
@@ -114,6 +112,15 @@ function mergeShots(
     if (isGood(made)) all.set(id, made);
   }
   return order ? order.map((id) => all.get(id)!).filter(Boolean) : [...all.values()];
+}
+
+/** The same words said again keep the voice that was made for them. */
+function keepVoices(lines: Loose[] | undefined, before: Loose[] = []) {
+  const isBy = (one: Loose, who: unknown) => (one.who ?? "narrator") === (who ?? "narrator");
+  return lines?.map?.((line) => {
+    const same = before.find((l) => isBy(l, line?.who) && l.text === line?.text);
+    return same?.voice ? { voice: same.voice, ...line } : line;
+  });
 }
 
 export interface Checked {

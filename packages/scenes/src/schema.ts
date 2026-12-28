@@ -16,6 +16,8 @@ const Point = z.tuple([place, place, place]);
 const Spot = z.tuple([place, place]);
 const time = z.number().min(0).max(MAX_SECONDS);
 const degrees = z.number().min(-360).max(360);
+/** One or more words that are spoken, such as "hat" or "the last hat". It begins on the first of them. */
+const On = z.string().min(1).max(80);
 
 export const MATERIALS = [
   ...(["plastic", "wood", "cloth", "metal", "glass", "glow", "snow"] as const),
@@ -308,8 +310,9 @@ export const Deed = z.strictObject({
   /** A figure, or the id of a prop. */
   who: Name,
   do: z.enum(DEEDS),
-  /** Seconds from the start of the shot. */
+  /** Seconds from the start of the shot, or from the word. */
   at: time.default(0),
+  on: On.optional(),
   for: z.number().min(0.05).max(MAX_SECONDS).optional(),
   /** Where they go or look: a name, "camera", degrees for turn, or a point. */
   to: z.union([Spot, Point, degrees, z.string().max(31)]).optional(),
@@ -373,10 +376,27 @@ export const Line = z.strictObject({
 });
 export type Line = z.infer<typeof Line>;
 
+/**
+ * What is told over the whole film, in whole sentences. Its parts follow each other, one for each
+ * change of speaker, and shots hang on its words, so nobody has to speak in pieces.
+ */
+export const Told = z.strictObject({
+  /** "narrator", or one of the cast. */
+  who: Name.default("narrator"),
+  /** *This* is a stressed word. It stands out in the captions. */
+  text: z.string().min(1).max(1500),
+  /** Silence before it, in seconds. */
+  pause: z.number().min(0).max(10).default(0.1),
+  voice: z.string().max(80).optional(),
+  unseen: z.boolean().default(false),
+});
+export type Told = z.infer<typeof Told>;
+
 export const Noise = z.strictObject({
   /** The name of a sound that is ready, or a file. */
   sound: z.string().min(1).max(80),
   at: time.default(0),
+  on: On.optional(),
   /** Large letters on the picture, such as CRASH. */
   word: z.string().max(14).optional(),
   /** The whole picture trembles with it. */
@@ -387,6 +407,8 @@ export const Noise = z.strictObject({
 export const Shot = z.strictObject({
   id: Name,
   place: Name,
+  /** The words of the narration that it begins with. It lasts until the next shot that has some. */
+  on: On.optional(),
   /** Without it, as long as what is said. */
   seconds: z.number().min(0.3).max(30).optional(),
   camera: Camera.prefault({}),
@@ -441,6 +463,9 @@ export const Film = z.strictObject({
   /** Small at the top of the picture, such as PART 1. */
   label: z.string().max(40).optional(),
   shape: z.enum(["9:16", "16:9", "1:1", "4:5"]).default("9:16"),
+  narration: z.array(Told).max(24).optional(),
+  /** Words a minute of the narration. A voice that is slower is played faster, up to a quarter. */
+  pace: z.number().min(80).max(260).optional(),
   /** Music that our code plays. */
   score: Score.optional(),
   /** A file with music instead. */
