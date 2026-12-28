@@ -1,8 +1,10 @@
-import { contrast, isDark, mix } from "./color.ts";
+import { newCanvas } from "@picassio/render/layers";
+import { alpha, contrast, isDark, mix } from "./color.ts";
 import { clamp01, EASE, lerp, noise } from "./ease.ts";
 import data from "./people.json" with { type: "json" };
 import type { Land } from "./scenery.ts";
 import type { Stage } from "./stage.ts";
+import { guessesWidths } from "./text.ts";
 import { paletteFor } from "./theme.ts";
 
 export type Pose = keyof typeof data.poses;
@@ -174,6 +176,10 @@ export interface Actor {
   talk?: number;
   /** Leans in or nods, from -1 to 1. */
   lean?: number;
+  /** How far the figure sinks into the ground behind it, from 0 to 1. */
+  faded?: number;
+  /** Closed eyes, from 0 to 1. They blink by themselves when missing. */
+  shut?: number;
 }
 
 /** Draws someone standing or sitting at a point on the ground. `size` is the height of someone who stands. */
@@ -195,14 +201,15 @@ export function person(
   const pose: Drawing = data.poses[hips ? look.idle : stance(actor.pose)];
   const hair: Drawing = data.hair[look.hair];
   const mood = data.moods[actor.mood];
-  const [paper, line] = [land.light, lineOn(look.skin, land.dark)];
+  const seen = (color: string) => (actor.faded ? mix(color, land.sky, actor.faded) : color);
+  const [paper, line] = [seen(land.light), seen(lineOn(look.skin, land.dark))];
   const colors: Record<string, string> = {
-    skin: SKIN[look.skin]!,
-    top: actor.top,
+    skin: seen(SKIN[look.skin]!),
+    top: seen(actor.top),
     light: paper,
-    shoe: mix(actor.top, land.dark, 0.35),
-    cloth: mix(actor.top, land.light, 0.45),
-    grey: mix(land.light, land.dark, 0.25),
+    shoe: seen(mix(actor.top, land.dark, 0.35)),
+    cloth: seen(mix(actor.top, land.light, 0.45)),
+    grey: seen(mix(land.light, land.dark, 0.25)),
   };
   const scale = size / 2900;
   const breath = Math.sin(realMs / 620 + own * 2);
@@ -283,7 +290,7 @@ export function person(
   part(mood.rest);
   if (mood.eyes.ink) {
     ctx.save();
-    const shut = blink(realMs, own);
+    const shut = actor.shut ?? blink(realMs, own);
     ctx.translate(0, EYES);
     ctx.scale(1, 1 - shut * 0.88);
     ctx.translate(0, -EYES);
@@ -309,6 +316,45 @@ const EYES = 330;
 /** The upper edge of a laugh. */
 const SMILE = 385;
 const CHEERFUL = new Set<Mood>(["happy", "laughing", "in love"]);
+
+/** Room around a figure of any pose, in the units of the drawings: from its feet up, and to its sides. */
+const AROUND = { side: 1150, up: 3060, down: 90 };
+const kept = new Map<string, CanvasImageSource>();
+
+/**
+ * Someone small in a crowd, drawn once and kept as a picture. They blink and breathe, but do not talk.
+ * `ratio` is how many pixels of the canvas make one of the frame.
+ */
+export function bystander(
+  s: Stage,
+  land: Pick<Land, "light" | "dark" | "sky">,
+  actor: Actor,
+  x: number,
+  y: number,
+  size: number,
+  ratio: number,
+) {
+  const own = NAMES.indexOf(actor.name);
+  const shut = Math.round(blink(s.realMs, own));
+  if (guessesWidths(s.ctx)) return person(s, land, { ...actor, shut }, x, y, size);
+  const unit = size / 2900;
+  const box = { x: AROUND.side * unit, y: AROUND.up * unit };
+  const [w, h] = [box.x * 2, box.y + AROUND.down * unit];
+  const key = JSON.stringify([actor, shut, land.light, land.dark, land.sky, size, ratio]);
+  let picture = kept.get(key);
+  if (!picture) {
+    const canvas = newCanvas(s.ctx, w * ratio, h * ratio);
+    const ctx = canvas.getContext("2d") as unknown as CanvasRenderingContext2D;
+    ctx.scale(ratio, ratio);
+    const still: Stage = Object.assign(Object.create(s), { ctx, realMs: 0 });
+    person(still, land, { ...actor, shut }, box.x, box.y, size);
+    picture = canvas;
+    kept.set(key, picture);
+    if (kept.size > 48) kept.delete(kept.keys().next().value!);
+  }
+  const breath = 1 + Math.sin(s.realMs / 620 + own * 2) * 0.004;
+  s.ctx.drawImage(picture, x - box.x, y - box.y * breath, w, h * breath);
+}
 
 /** 1 while the eyes are closed: a short blink every few seconds, now and then two. */
 function blink(ms: number, own: number): number {
@@ -342,4 +388,13 @@ function murmur(at: number): number {
   // Mouths change about eight times a second.
   const beat = Math.floor(at / 120);
   return clamp01(0.5 + noise(beat * 1.7, 5) * 0.7);
+}
+
+/** A soft patch on the ground, so that feet do not float. */
+export function standing(s: Stage, dark: string, x: number, y: number, size: number) {
+  const { ctx } = s;
+  ctx.fillStyle = alpha(dark, 0.2);
+  ctx.beginPath();
+  ctx.ellipse(x, y, size * 0.2, size * 0.022, 0, 0, Math.PI * 2);
+  ctx.fill();
 }

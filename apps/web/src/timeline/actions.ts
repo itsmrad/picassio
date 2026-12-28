@@ -6,12 +6,14 @@ import {
   projectDurationMs,
   snapToFrame,
   type Track,
+  type TrackRole,
   TransitionType,
 } from "@picassio/core";
 import { playback } from "../editor/playback.ts";
 import type { Editor } from "../editor/store.ts";
 import type { Action } from "../ui/shortcuts.ts";
 import * as act from "./commands.ts";
+import { newTrack } from "./edit.ts";
 import { view, zoomTo, zoomToFit } from "./view.ts";
 
 /**
@@ -58,6 +60,8 @@ export function timelineActions(editor: Editor) {
     zoomTo(doc(), view.getState().pxPerMs * by, undefined, playback.getState().timeMs);
 
   const change = () => cannotChange(editor);
+  // With nothing selected, Delete closes the gap under the playhead.
+  const remove = () => (act.mainGap(editor) ? null : change());
   const select = () => !editor.getState().selection.length && NOTHING;
   const withSound = () =>
     change() ??
@@ -67,6 +71,19 @@ export function timelineActions(editor: Editor) {
       short,
       blocked: () => change() || blocked(),
     });
+  const nudgeFrame = (short: string, direction: 1 | -1) => {
+    const by = () => (direction * 1000) / doc().canvas.fps;
+    return move(
+      short,
+      () => {
+        // A key runs this even when it is blocked.
+        const why = change() || act.cannotNudge(editor, by());
+        if (why) editor.getState().say(why);
+        else act.nudge(editor, by());
+      },
+      () => act.cannotNudge(editor, by()),
+    );
+  };
   const onClip = (label: string, key: string) =>
     action(label, () => editor.getState().say(NO_CLIP), { keys: [key], blocked: () => NO_CLIP });
   const oneClip = () => {
@@ -106,7 +123,7 @@ export function timelineActions(editor: Editor) {
     remove: action("Delete", () => act.remove(editor), {
       keys: ["delete", "backspace"],
       danger: true,
-      blocked: change,
+      blocked: remove,
     }),
     removeOther: {
       ...action("", () => act.remove(editor, true)),
@@ -115,7 +132,8 @@ export function timelineActions(editor: Editor) {
         return main && act.closesGaps() ? "Delete and leave gap" : "Delete and close gap";
       },
       keys: ["shift+delete", "shift+backspace"],
-      blocked: change,
+      danger: true,
+      blocked: remove,
     } as Action,
     copy: action("Copy", () => act.copy(editor), { keys: ["mod+c"], blocked: select }),
     cut: action("Cut", () => act.cut(editor), { keys: ["mod+x"], blocked: change }),
@@ -128,6 +146,9 @@ export function timelineActions(editor: Editor) {
       blocked: select,
     }),
     selectAll: action("Select all", () => act.selectAll(editor), { keys: ["mod+a"] }),
+    selectOnwards: action("Select everything from here on", () => act.selectOnwards(editor), {
+      keys: ["shift+a"],
+    }),
     selectNothing: action("Select nothing", () => editor.getState().select([]), {
       keys: ["escape"],
       blocked: () => !editor.getState().selection.length && "Nothing is selected.",
@@ -175,6 +196,8 @@ export function timelineActions(editor: Editor) {
       onClip("Trim the clip you are on", "t"),
       onClip("Open the menu of the clip you are on", "shift+f10"),
     ],
+    frameEarlier: { ...nudgeFrame("One frame earlier", -1), keys: [","] },
+    frameLater: { ...nudgeFrame("One frame later", 1), keys: ["."] },
     moves: [
       move(
         "Earlier",
@@ -215,6 +238,7 @@ export function timelineActions(editor: Editor) {
       }),
     ),
     transitions: transitionActions(editor, () => oneClip()?.id),
+    addTracks: addTrackActions(editor),
   };
 }
 
@@ -276,6 +300,27 @@ export function transitionActions(editor: Editor, clipId: () => string | undefin
       }),
     ),
   ];
+}
+
+const NEW_TRACKS: [name: string, role: TrackRole][] = [
+  ["Pictures and text", "overlay"],
+  ["Voice", "voice"],
+  ["Music", "music"],
+  ["Sound effects", "sfx"],
+];
+
+export function addTrackActions(editor: Editor): Action[] {
+  const add = (role: TrackRole) => {
+    const { doc, commit } = editor.getState();
+    const { id, op } = newTrack(doc, role);
+    if (!commit("Add track", [op])) return;
+    requestAnimationFrame(() =>
+      document.querySelector(`[data-track="${id}"]`)?.scrollIntoView({ block: "nearest" }),
+    );
+  };
+  return NEW_TRACKS.map(([short, role]) =>
+    action(`Add track: ${short.toLowerCase()}`, () => add(role), { short }),
+  );
 }
 
 type Patch = Extract<OpInput, { type: "track.update" }>["patch"];

@@ -34,6 +34,7 @@ const services = await createServices(
     ...(process.env.FFPROBE_PATH && { FFPROBE_PATH: process.env.FFPROBE_PATH }),
   }),
 );
+services.styleUse.registerJobs();
 if (!liveKey) scriptModel();
 registerMediaJobs(services);
 services.styles.registerJobs();

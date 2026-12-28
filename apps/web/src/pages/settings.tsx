@@ -1,4 +1,4 @@
-import { type ComponentType, type FormEvent, useState } from "react";
+import { type ComponentType, type FormEvent, useEffect, useRef, useState } from "react";
 import { Link, Redirect } from "wouter";
 import { auth } from "../lib/api.ts";
 import { setTheme, THEMES, useTheme } from "../lib/theme.ts";
@@ -29,6 +29,13 @@ const SECTIONS: Record<SettingsId, ComponentType> = {
 
 export function SettingsPage({ section }: { section?: string }) {
   const chosen = SETTINGS.find(({ id }) => id === (section ?? "account"));
+  const nav = useRef<HTMLElement>(null);
+  // On a phone the list is wider than the screen.
+  useEffect(() => {
+    nav.current
+      ?.querySelector(`[href="/settings/${chosen?.id}"]`)
+      ?.scrollIntoView({ block: "nearest", inline: "center" });
+  }, [chosen?.id]);
   usePageTitle(chosen ? `${chosen.label}, Settings` : "Settings");
   if (!chosen) return <Redirect to="/settings" replace />;
   const Section = SECTIONS[chosen.id];
@@ -39,6 +46,7 @@ export function SettingsPage({ section }: { section?: string }) {
       </h1>
       <div className="flex gap-x-10 gap-y-6 max-md:flex-col">
         <nav
+          ref={nav}
           aria-label="Settings"
           className="flex shrink-0 gap-0.5 overflow-x-auto md:w-44 md:flex-col"
         >

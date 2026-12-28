@@ -178,7 +178,7 @@ test("a reset ends API keys and pauses webhooks, and changing the password does 
   for (const { userId } of [lea, max]) await webhooks.tell(userId, "export.finished", "1", {});
   const sent = () => database.db.select().from(jobs).where(eq(jobs.type, "webhook.send"));
   const queued = (await sent()).filter(({ ownerId }) => [lea.userId, max.userId].includes(ownerId));
-  expect(queued.map(({ ownerId }) => ownerId)).toEqual([lea.userId, max.userId]);
+  expect(queued.map(({ ownerId }) => ownerId).sort()).toEqual([lea.userId, max.userId].sort());
   // What was waiting does not go out either.
   await database.db.delete(jobs).where(eq(jobs.ownerId, max.userId));
   await webhooks.start();

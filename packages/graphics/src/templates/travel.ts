@@ -348,11 +348,14 @@ const VALUE = {
 } as const;
 const LABEL = { ...VALUE, max: 36, min: 24, weight: undefined } as const;
 
-/** How large the boards may be, and how far apart they then stand. The first that shows all is used. */
-const SIZES = [
+/** How large the boards may be, and how far apart they then stand. */
+const READABLE = [
   [1, 12],
   [0.85, 12],
   [0.7, 12],
+] as const;
+/** For a crowded journey only, since these are hard to read or stand close. */
+const TIGHT = [
   [0.7, 6],
   [0.6, 6],
 ] as const;
@@ -412,15 +415,16 @@ function signs(
       return [];
     });
   };
-  // Boards stay below the words. Where they do not all fit, they get smaller and stand closer
-  // together, then beside the words.
+  // Boards stay below the words. Where they do not all fit, they get a little smaller, then stand
+  // beside the words, and only then get so small that they are hard to read.
   let posts: ReturnType<typeof settle> = [];
-  for (const roof of [way.words.y + way.words.h, s.safe.y])
-    for (const [scale, gap] of SIZES) {
-      if (posts.length === places.length) break;
-      const tried = settle(scale, gap * u, roof);
-      if (tried.length > posts.length) posts = tried;
-    }
+  for (const sizes of [READABLE, TIGHT])
+    for (const roof of [way.words.y + way.words.h, s.safe.y])
+      for (const [scale, gap] of sizes) {
+        if (posts.length === places.length) break;
+        const tried = settle(scale, gap * u, roof);
+        if (tried.length > posts.length) posts = tried;
+      }
   const raise = 110 * u;
   const standing = posts.toReversed().flatMap((post) => {
     // One that the thing still covers at the end comes up earlier, above it.

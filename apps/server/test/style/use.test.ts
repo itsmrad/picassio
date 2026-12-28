@@ -1,10 +1,10 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { newId } from "@picassio/core";
-import { eq } from "drizzle-orm";
+import { newId, type ProjectDoc } from "@picassio/core";
+import { eq, inArray } from "drizzle-orm";
 import { afterAll, beforeAll, expect, test } from "vitest";
-import { assets as assetTable } from "../../src/db/schema.ts";
+import { assets as assetTable, jobs as jobTable } from "../../src/db/schema.ts";
 import { testServer, until } from "../helpers.ts";
 import { plainFootage } from "./proof.ts";
 
@@ -16,6 +16,7 @@ let ben: Person;
 let dir: string;
 let projectId: string;
 let exported: string;
+let plain: ProjectDoc;
 
 /** A project with a take of somebody talking, three other shots, and music. */
 beforeAll(async () => {
@@ -46,12 +47,12 @@ beforeAll(async () => {
     ids.set(name, asset.id);
   }
   exported = ids.get("broll")!;
-  const renamed = JSON.parse(
+  plain = JSON.parse(
     JSON.stringify(doc).replace(/"(talk|broll|song)"/g, (_, name) => `"${ids.get(name)}"`),
   );
   await projects.commit({
     ...{ projectId, ownerId, label: "Start", author: "user" },
-    ops: [{ type: "doc.restore", doc: renamed }],
+    ops: [{ type: "doc.restore", doc: plain }],
   });
 }, 120_000);
 afterAll(async () => {
@@ -172,6 +173,49 @@ test("says how close a finished video came", async () => {
   const { result } = await done(job.id);
   expect(result.total).toBeGreaterThan(0.2);
   expect(result.fields[0]).toMatchObject({ key: expect.any(String), label: expect.any(String) });
+}, 60_000);
+
+test("one person's styles are applied, and videos compared, one at a time", async () => {
+  const { body: style } = await ann("POST", "/api/styles", { name: "D", preset: "loud-challenge" });
+  for (const [what, body] of [
+    ["apply", { projectId, parts: ["color"] }],
+    ["compare", { assetId: exported }],
+  ] as const) {
+    const ask = () => ann("POST", `/api/styles/${style.id}/${what}`, body);
+    const asked = await Promise.all([ask(), ask()]);
+    const ids = asked.map(({ body }) => body.id as string);
+    await Promise.all(ids.map(done));
+    const rows = await server.services.database.db
+      .select()
+      .from(jobTable)
+      .where(inArray(jobTable.id, ids));
+    const [first, second] = rows.sort((a, b) => +a.startedAt! - +b.startedAt!);
+    expect(+second!.startedAt!, what).toBeGreaterThanOrEqual(+first!.finishedAt!);
+  }
+}, 60_000);
+
+test("two styles applied at the same moment do not take each other's work for yours", async () => {
+  const { styleUse } = server.services;
+  const { body: empty } = await ann("POST", "/api/projects", { name: "Both" });
+  const { ownerId } = (await server.services.database.db.query.projects.findFirst())!;
+  await server.services.projects.commit({
+    ...{ projectId: empty.id, ownerId, label: "Start", author: "user" },
+    ops: [{ type: "doc.restore", doc: plain }],
+  });
+  // As two servers would, past the queue that lets one person's jobs wait for each other.
+  const run = Reflect.get(styleUse, "runApply").bind(styleUse);
+  const apply = async (preset: string) => {
+    const { body: style } = await ann("POST", "/api/styles", { name: preset, preset });
+    const payload = { styleId: style.id };
+    return run({
+      job: { id: newId("tsk"), ownerId, projectId: empty.id, payload },
+      ...{ signal: new AbortController().signal, progress: () => {} },
+    }) as Promise<{ revision: number; notes: string[] }>;
+  };
+  const both = await Promise.all([apply("fast-talking-head"), apply("loud-challenge")]);
+  const [first, second] = both.sort((a, b) => a.revision - b.revision);
+  expect(second!.revision).toBe(first!.revision + 1);
+  for (const { notes } of both) expect(notes.join(" ")).not.toContain("by hand");
 }, 60_000);
 
 test("nobody else can use the style, the project, or the video", async () => {
