@@ -22,7 +22,7 @@ const MAX_EXPORTS = 5;
 const MAX_EXPORTS_PER_MESSAGE = 2;
 
 /** People with a look being drawn. Each one keeps a thread and a decoder busy. */
-const looking = new Set<string>();
+export const looking = new Set<string>();
 
 export const look = defineTool({
   name: "look",

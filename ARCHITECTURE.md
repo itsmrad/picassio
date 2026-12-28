@@ -221,6 +221,10 @@ top. The export window draws its preview from the same. The text to publish with
 (`smart/publish.ts`). The model names lines of what is said, never times, and `chaptersFrom` in
 `packages/core` keeps only chapters that video sites accept.
 
+An MP4 is made as phone apps ask for it: H.264 and AAC, its index at the front, no edit list, and -14 LUFS.
+What the apps cover of a tall picture with their own buttons is in `packages/core/src/covered.ts`, with where the
+numbers come from. Captions, texts, and graphics stay out of it.
+
 A `clips.make` job (`smart/clips.ts`) turns one long video into short projects. It waits for the
 transcript, picks the clips (`smart/highlights.ts`), and starts one `smart.highlight` job for each. What is
 done is kept in the job's payload, so a worker that takes over does not start or pay for a finished step
@@ -403,6 +407,9 @@ closes. Text arrives as `chat.typing` events; every step is saved and sent as `c
   gives the links when it is asked again. A connected program can wait with `progress`.
 - One answer can start two exports. Trying it again allows two more, because the edits may differ, and the
   new try is told what was exported before.
+- `to_post` is the last step of every finished video. The model gives a title, a text, hashtags, and the moment
+  of the cover. Code checks them, shows the cover, and looks at the first second (`media/opening.ts`). All is kept
+  as a `publish.write` job, so the export window shows it too. Nothing is posted.
 - `look` draws frames as an export does, from the small copies of videos, and sends them as pictures.
 - `reframe` and `clean_voice` (`agent/tools/smart.ts`) are the one-click edits of `smart/`, as a part of the
   answer and its undo. They can take longer than a tool may, so the work goes on by itself, and calling

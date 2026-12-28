@@ -2,6 +2,7 @@ import { Check, ChevronRight, CircleAlert, LoaderCircle, Pencil, RotateCcw } fro
 import { memo, type ReactNode, useEffect, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { CopyText } from "../settings/parts.tsx";
 import { Button } from "../ui/button.tsx";
 import { cx } from "../ui/cx.ts";
 import { IconButton } from "../ui/icon-button.tsx";
@@ -178,12 +179,21 @@ const Prose = memo(({ text }: { text: string }) => (
         ),
         // The text comes from a model: a picture in it could call out to any address.
         img: ({ alt }) => <>{alt}</>,
+        // What stands in a block is there to be copied, such as the text to post with a video.
+        pre: ({ node }) => <CopyText prose label="text" text={textIn(node).trimEnd()} />,
       }}
     >
       {text}
     </Markdown>
   </div>
 ));
+
+interface Piece {
+  value?: string;
+  children?: unknown[];
+}
+const textIn = ({ value = "", children = [] }: Piece = {}): string =>
+  value + (children as Piece[]).map(textIn).join("");
 
 function Steps({ steps, open }: { steps: Step[]; open: boolean }) {
   const [shown, setShown] = useState(false);

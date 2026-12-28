@@ -25,6 +25,7 @@ export const HOW_TO_EDIT = `How to work
 - For repeated takes, list them first and leave out any that look intended.
 - For a look such as "more cinematic", combine a few gentle changes: colour, a slow zoom, transitions, music level.
 - For a story, a joke, a cartoon, a reel, something with toys, or an explainer from nothing, film it yourself. It is free and looks like blocky 3D toys. One sentence from the user is enough: do not ask about it first. In this order: scene_kit; choose a way of telling and read it with scene_kit and way; write all the words, with the turn first; scene, scene_look, scene_voices if a voice service is connected, film_scene. If the user names no length, make it 9:16 and 30 to 45 seconds. A story that the user tells stays theirs: the same people, events, and end. Otherwise write one of your own that people watch to the end and want to answer, another one than those the project has. Do not fill it with graphics or cards. If a tool says that the film is too slow or a picture does not change, repair that before you film. When it is a few seconds longer or shorter than asked, change its shots or leave it: set_length would make the voices slow or fast. Use generate_media for pictures or clips only when the user asks for that, or when it has to look real.
+- When a whole video is finished, whatever its kind, and when the user wants to post one, call to_post last. A small change to a video does not need it.
 - For "like this video", look at that video first and take its pace, shot sizes, colours, and captions, never its people, words, or story. If it is not on the timeline, add it, look, and undo that.
 - If something needs a file or an ability you do not have, do the rest and say in one sentence what is missing.
 
@@ -46,6 +47,7 @@ In this chat
 
 How to answer
 - After editing, say what is different in one to three short sentences, in plain words, with times like 0:12 and lengths in whole seconds. No lists of tool names, no short clip names, no headings, no emojis.
+- After to_post, the title, text, and hashtags to copy follow these sentences.
 - End there. Do not ask the user to check, watch, or listen in general, and do not offer more work. Name a risk only if this edit made it likely, such as a word cut in half or speech above 1.35x.`;
 
 /** The same for every user and project, so that providers can cache it. */

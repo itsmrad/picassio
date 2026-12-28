@@ -34,7 +34,7 @@ import {
   Wishes,
 } from "./highlights.ts";
 import { lookAt } from "./look.ts";
-import { publishEstimate, writePublishText } from "./publish.ts";
+import { type PublishText, publishEstimate, writePublishText } from "./publish.ts";
 import { ASPECTS, type Aspect, clipsToReframe, sourceRange } from "./reframe.ts";
 import { MAKE, startOnce } from "./start.ts";
 import { type CopyEdit, type Stretch, stretchOf } from "./stored.ts";
@@ -430,6 +430,15 @@ export async function startPublishText(
   });
 }
 
+/** Keeps a text that was written in the chat where the others are, so that Export shows it. */
+export function keepPublishText(
+  { jobs }: Services,
+  { ownerId, projectId }: { ownerId: string; projectId: string },
+  written: PublishText,
+): Promise<Job> {
+  return jobs.enqueue({ type: PUBLISH, ownerId, projectId, payload: { written }, priority: 20 });
+}
+
 /** Makes each clip its own project, one job per clip. A job's result is `{ projectId, note? }`. */
 export async function startHighlightProjects(
   services: Services,
@@ -484,6 +493,7 @@ export function registerSmartJobs(services: Services) {
   });
 
   const writeText = async ({ job, signal, progress }: JobContext) => {
+    if (job.payload.written) return { ...(job.payload.written as PublishText) };
     if (job.attempts > 1) await spending.closeJobs(job.id);
     const project = await services.projects.get(job.projectId!, job.ownerId);
     progress(0.1, "Writing");
