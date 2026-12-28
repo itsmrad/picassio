@@ -4,7 +4,7 @@ import { and, desc, eq, sql } from "drizzle-orm";
 import { may, requireRight } from "../access/project.ts";
 import type { Database } from "../db/client.ts";
 import { scenes } from "../db/schema.ts";
-import { PACE_TOLD, type SeenShots } from "./seen.ts";
+import { FILM_REPAIRED, PACE_TOLD, type SeenShots } from "./seen.ts";
 
 export type Scene = typeof scenes.$inferSelect;
 type Kept = Scene["kept"];
@@ -54,7 +54,7 @@ export class Scenes {
         cast: without({ ...old?.kept.cast, ...old?.film.cast }, film.cast),
         places: without({ ...old?.kept.places, ...old?.film.places }, film.places),
       };
-      const ids = [PACE_TOLD, ...film.shots.map((shot) => shot.id)];
+      const ids = [PACE_TOLD, FILM_REPAIRED, ...film.shots.map((shot) => shot.id)];
       const before = Object.entries((!isNew && old?.seen) || {});
       const seen = Object.fromEntries(before.filter(([id]) => ids.includes(id)));
       const [saved] = await tx

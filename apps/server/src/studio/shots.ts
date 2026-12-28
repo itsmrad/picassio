@@ -1,4 +1,4 @@
-import { SOUNDS } from "@picassio/core";
+import { CHOSEN_SOUNDS } from "@picassio/core";
 import { VOICE_FEELINGS } from "@picassio/scenes";
 import { z } from "zod";
 import { AppError } from "../errors.ts";
@@ -48,6 +48,8 @@ export const MakeLike = z.strictObject({
   first: z.enum(["pictures", "shot", "all"]).default("pictures"),
   /** Makes the shots that move in the reference with a service for clips, which costs money. */
   clips: z.boolean().default(false),
+  /** Goes on without stopping for the person to read the script. */
+  justMakeIt: z.boolean().default(false),
   budgetUsd: z.number().min(0.01).max(1000).optional(),
 });
 export type MakeLike = z.infer<typeof MakeLike>;
@@ -118,7 +120,7 @@ export const wordsPerMinute = ({ narrator }: Recipe) =>
     Math.max(WORDS_PER_MINUTE * SPEEDS.min, narrator.wordsPerMin ?? WORDS_PER_MINUTE),
   );
 
-const EFFECTS = SOUNDS.filter((s) => s.kind === "effect");
+const EFFECTS = CHOSEN_SOUNDS.filter((s) => s.kind === "effect");
 
 const RULES = `You write short videos. You are given a reference: a description of a video that worked, shot by shot. You write a new one of the same kind, with a story of its own. Pictures are then made from your shots by a model that knows nothing but your words, and voices read what you write.
 

@@ -2,6 +2,7 @@ import type { CaptionLook } from "@picassio/core";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation } from "wouter";
+import { isBeingFetched } from "../dock/assets.ts";
 import { CaptionGallery } from "../dock/caption-gallery.tsx";
 import { clock } from "../dock/clock.ts";
 import { aboutHowLong, dollars } from "../dock/draft.ts";
@@ -11,6 +12,7 @@ import { continueWith, resumeUploads, retryUpload, useUploads } from "../dock/up
 import { ApiError } from "../lib/api.ts";
 import { ago } from "../lib/format.ts";
 import { useKept } from "../lib/kept.ts";
+import { useStuck } from "../lib/stuck.ts";
 import { KeyMessage } from "../settings/key-link.tsx";
 import { Button } from "../ui/button.tsx";
 import { Field } from "../ui/field.tsx";
@@ -246,6 +248,9 @@ function Arriving({ video }: { video: LongVideo }) {
   const upload = useUploads((s) => s.uploads[id]);
   const picker = useRef<HTMLInputElement>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const preparing = status === "processing";
+  // One from a link is fetched first, which can take minutes.
+  const stuck = useStuck(preparing, preparing && sizeBytes ? id : "");
   // A reload stops an upload. This browser may still have the file.
   useEffect(() => {
     if (status === "uploading" && sizeBytes) void resumeUploads([{ id, sizeBytes }]);
@@ -258,11 +263,22 @@ function Arriving({ video }: { video: LongVideo }) {
         {error ?? "This video can't be used. Choose another one."}
       </p>
     );
+  if (stuck.text)
+    return (
+      <div role="alert" className="mt-3 flex flex-wrap items-center gap-2 text-sm">
+        <p className="min-w-48 flex-1 text-danger">{stuck.text}</p>
+        <Button size="sm" onClick={stuck.again}>
+          Try again
+        </Button>
+      </div>
+    );
   if (!upload)
     return (
       <p role="status" className="mt-3 text-sm text-text-2">
-        {status === "uploading" ? "Getting the video" : "Preparing the video"}. You can choose
-        everything below in the meantime.
+        {status === "uploading" || isBeingFetched(video)
+          ? "Getting the video"
+          : "Preparing the video"}
+        . You can choose everything below in the meantime.
       </p>
     );
   const sent = upload.sentBytes / upload.totalBytes;

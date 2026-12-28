@@ -1,6 +1,7 @@
 import { setImmediate } from "node:timers/promises";
 import {
   describeTemplates,
+  EDITION,
   type GraphicSpec,
   lintGraphic,
   parseGraphic,
@@ -68,6 +69,7 @@ const RULES = `You make the pictures for a narrated video. The script is finishe
 - A drawn thing stands only for itself: a ship is never a beach, and a ball is never seaweed. When no template draws what the scene names, explain it with words, figures, or boxes, and leave the drawing out.
 - The bible and "Show" are notes for you. Never put on screen what a colour means, how something is drawn, or what the camera does.
 - The viewer hears the narration, so the screen must not repeat it. Put labels, names, figures, and short phrases on screen that add to what is said. Each must be clear to someone who reads only the screen. Fewer words are better.
+- Only a "sentence" shows the narrator's own words. Copy them letter for letter, at most six words in a line, from the part of the narration that matters most. Let a line keep words of the line before.
 - Numbers and names come from the script, written exactly the same way. Never make up a figure, a date, or a label for something the script does not mention. A chart holds only figures that the narration or the brief gives. If one is missing, use a template that needs none. Never draw an example curve. "source" names where the figures were published, as the script says it; leave it out otherwise.
 - The parts of a "share" add up to the whole, so the whole is never one of them. The notes of a "trend" belong to its first line.
 - In a "compare", every row tells the viewer something that the two names at the top do not. Leave out a row that has nothing true to say about one side.
@@ -289,6 +291,7 @@ export function plainTitle(
     theme: drawing.theme,
     content: { title: scene.headline },
     captions: drawing.captions,
+    edition: EDITION,
   };
 }
 
@@ -313,6 +316,7 @@ function checkScene(
     ),
     captions,
     seed: plan.scenes.indexOf(scene),
+    edition: EDITION,
   });
   if (!parsed.ok) return { wrong: parsed.problems, small: [] };
   if (answer.template === "lowerThird")

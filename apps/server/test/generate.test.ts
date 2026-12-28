@@ -262,7 +262,7 @@ test("a second worker picks up a request that was already sent, without paying a
   };
   await database.db
     .update(assetTable)
-    .set({ status: "processing", generation: { ...asset.generation, sent } })
+    .set({ status: "processing", sizeBytes: 0, generation: { ...asset.generation, sent } })
     .where(eq(assetTable.id, asset.id));
   calls = [];
   await jobs.enqueue({
@@ -314,7 +314,7 @@ test("a crash while sending is counted, and not sent again", async () => {
   const sent = { at: new Date().toISOString() };
   await database.db
     .update(assetTable)
-    .set({ status: "processing", generation: { ...asset.generation, sent } })
+    .set({ status: "processing", sizeBytes: 0, generation: { ...asset.generation, sent } })
     .where(eq(assetTable.id, asset.id));
   calls = [];
   await jobs.enqueue({
@@ -400,7 +400,11 @@ test("a worker that lost its job right after it marked the money cannot make it 
   // It said "sent" and stood still before the asset knew: only the money tells.
   const { tryId, usageId } = asset.generation as { tryId: string; usageId: string };
   await database.db.update(usage).set({ status: "sent" }).where(eq(usage.id, usageId));
-  await assets.update(asset.id, { status: "processing", generation: { ...asset.generation } });
+  await assets.update(asset.id, {
+    status: "processing",
+    sizeBytes: 0,
+    generation: { ...asset.generation },
+  });
   calls = [];
   const payload = { assetId: asset.id, tryId };
   await jobs.enqueue({ type: "generate", ownerId: ana.userId, payload });

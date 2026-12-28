@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { CircleAlert, Clapperboard, History, Plus, X } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
@@ -21,7 +22,7 @@ import { menuRow } from "./picker.tsx";
 import { serverChat, toTurns, useEngines } from "./server.ts";
 import { type ChatStore, createChat } from "./store.ts";
 import { suggestions } from "./suggestions.ts";
-import { type TurnActions, TurnView } from "./turn.tsx";
+import { offerIn, type TurnActions, TurnView } from "./turn.tsx";
 import { type Chat, type Edit, isActive, type Mode, type Turn } from "./types.ts";
 
 /** Loaded when it is first opened. Most visits only need the conversation. */
@@ -113,8 +114,14 @@ function Conversation({ chat, focused, line, onVideo }: ConversationProps) {
   const [chosen, setModel] = useKept("picassio.chat.model", "");
   const [mode, setMode] = useKept<Mode>("picassio.chat.mode", "edit");
   const field = useRef<HTMLTextAreaElement>(null);
-  const model = engines.models.some((e) => e.id === chosen) ? chosen : engines.default;
+  const model = engines.models.some((e) => e.id === chosen) ? chosen : usualModel(engines);
   const busy = turns.some(isActive);
+  const priced = turns.findLastIndex(offerIn);
+  const queries = useQueryClient();
+  useEffect(() => {
+    // An answer can use up a subscription, or show that it works again.
+    if (!busy) void queries.invalidateQueries({ queryKey: ["chat-engines"] });
+  }, [busy, queries]);
   useEffect(() => {
     if (focused) field.current?.focus();
   }, [focused]);
@@ -123,11 +130,12 @@ function Conversation({ chat, focused, line, onVideo }: ConversationProps) {
   latest.current = { edits, model };
   const actions = useMemo<TurnActions>(() => {
     const undo = (turn: Turn) => editor.getState().undo(turn.groupId);
-    const { stop, retry, decide, send } = chat.getState();
+    const { stop, retry, decide, send, answerOffer } = chat.getState();
     return {
       stop,
       retry: (turn) => retry(turn, latest.current.model),
       decide,
+      answerOffer: (turn, step, accept) => answerOffer(turn, step, accept, latest.current.model),
       undo,
       async resend(turn, text, onArrived) {
         const { edits, model } = latest.current;
@@ -175,6 +183,8 @@ function Conversation({ chat, focused, line, onVideo }: ConversationProps) {
             turn={turn}
             edits={edits.get(turn.groupId) ?? NO_EDITS}
             last={i === turns.length - 1}
+            canAgree={i === priced && !busy}
+            outdated={i < priced}
             actions={actions}
           />
         ))}
@@ -215,6 +225,12 @@ function Conversation({ chat, focused, line, onVideo }: ConversationProps) {
       />
     </>
   );
+}
+
+/** The first that can answer, when the usual one has no key. */
+function usualModel({ default: usual, models }: ReturnType<typeof useEngines>) {
+  const able = models.filter((m) => !m.unavailable);
+  return able.some((m) => m.id === usual) ? usual : (able[0]?.id ?? usual);
 }
 
 /** Tells people who cannot see it that the answer they waited for is complete. */

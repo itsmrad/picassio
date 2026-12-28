@@ -1144,6 +1144,20 @@ describe("the first captions of a track", () => {
     expect(style(tall)).toEqual(captionLook({ canvas: TALL }, "classic"));
   });
 
+  it("all move together, also those that had a height of their own", () => {
+    const own = { ...clip("d", 500), y: 0.2 };
+    const placed = run(emptyProject(TALL), { ...set, clips: [clip("c"), own] });
+    const heights = (doc: ProjectDoc) =>
+      track(doc, "trk_captions").clips.map((one) => (one.type === "caption" ? one.y : 0));
+    const styled = (patch: object): OpInput => ({
+      type: "track.update",
+      trackId: "trk_captions",
+      patch: { captionStyle: { ...style(placed), ...patch } },
+    });
+    expect(heights(run(placed, styled({ highlight: "box" })))).toEqual([undefined, 0.2]);
+    expect(heights(run(placed, styled({ y: 0.4 })))).toEqual([undefined, undefined]);
+  });
+
   it("move into the free area, also when they are too large for it", () => {
     const large = { ...captionLook({ canvas: TALL }, "classic").text, size: 0.6 };
     expect(safeCaptionY({ y: 0.8, text: large })).toBe(SAFE.top);

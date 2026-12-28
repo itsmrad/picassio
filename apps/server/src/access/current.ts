@@ -12,7 +12,11 @@ export const actAs = <T>(keyId: string | null | undefined, work: () => T): T =>
   current.run(keyId ?? undefined, work);
 
 /** Who sent the request in progress, or undefined in a job, which nobody can hold open. */
-const asking = new AsyncLocalStorage<Asker>();
+const asking = new AsyncLocalStorage<{ asker: Asker; here: boolean }>();
 
-export const currentAsker = () => asking.getStore();
-export const askedBy = <T>(asker: Asker, work: () => T): T => asking.run(asker, work);
+export const currentAsker = () => asking.getStore()?.asker;
+/** `here`: from the computer that runs this server. */
+export const askedBy = <T>(asker: Asker, here: boolean, work: () => T): T =>
+  asking.run({ asker, here }, work);
+/** Whether the request in progress came from another computer. */
+export const askedElsewhere = () => asking.getStore()?.here === false;

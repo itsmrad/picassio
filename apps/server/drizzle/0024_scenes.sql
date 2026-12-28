@@ -5,6 +5,7 @@ CREATE TABLE "scenes" (
 	"kept" jsonb NOT NULL,
 	"asset_id" text,
 	"placed" jsonb DEFAULT '[]'::jsonb NOT NULL,
+	"seen" jsonb DEFAULT '{}'::jsonb NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "scenes_project_id_name_pk" PRIMARY KEY("project_id","name")

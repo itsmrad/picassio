@@ -503,6 +503,9 @@ const TRANSITIONS: [TransitionType | "none", string][] = [
   ["wipe", "Wipe"],
   ["zoom", "Zoom"],
   ["blur", "Blur"],
+  ["iris", "Opening circle"],
+  ["dots", "Growing dots"],
+  ["ink", "Spreading ink"],
 ];
 
 function TransitionSection({ clips }: { clips: AnimatedClip[] }) {

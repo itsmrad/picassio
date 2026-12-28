@@ -1,113 +1,123 @@
-import type { FilmInput } from "@picassio/scenes";
-import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
-import { EditSession } from "../src/agent/session.ts";
+import { afterAll, beforeAll, expect, test, vi } from "vitest";
+import { EditSession, mediaRun, type SessionOptions } from "../src/agent/session.ts";
 import { agentTools } from "../src/agent/tools/index.ts";
-import { registerMediaJobs } from "../src/media/index.ts";
-import { testServer, until } from "./helpers.ts";
+import { LimitReached } from "../src/agent/tools/plan.ts";
+import { budgets } from "../src/db/schema.ts";
+import { saveKey, testServer } from "./helpers.ts";
 import { findsNobody } from "./provider.ts";
 
-/** Who speaks how in a scene. The voice service is a stand-in: nothing is paid. */
+/** What the voices of a scene may cost, and who agrees to it. Nothing is really spoken here. */
 let server: Awaited<ReturnType<typeof testServer>>;
 let ownerId: string;
-let sent: Record<string, unknown>[] = [];
 
 beforeAll(async () => {
-  server = await testServer({ PLATFORM_LIMIT_USD: "1000" });
-  ownerId = (await server.signUp("ana")).userId;
-  Object.assign(server.services.config, { ELEVENLABS_API_KEY: "test", ANTHROPIC_API_KEY: "test" });
-  registerMediaJobs(server.services);
-  const tone = ["-f", "lavfi", "-i", "sine=duration=1.5", "-f", "mp3", "pipe:1"];
-  const mp3 = (await server.services.ffmpeg.run(tone)).stdout.toString("base64");
-  vi.stubGlobal("fetch", async (url: string | URL, init: RequestInit = {}) => {
-    const checked = findsNobody(String(url), init);
-    if (checked) return checked;
-    if (!String(url).startsWith("https://api.elevenlabs.io/v1/text-to-speech/"))
-      throw new Error(`Unexpected call to ${url}`);
-    const body = JSON.parse(String(init.body));
-    sent.push({ voice: String(url).split(/[/?]/)[5], ...body });
-    const characters = [...body.text];
-    return Response.json({
-      audio_base64: mp3,
-      alignment: {
-        characters,
-        character_start_times_seconds: characters.map((_, i) => i / 40),
-        character_end_times_seconds: characters.map((_, i) => (i + 1) / 40),
-      },
-    });
+  server = await testServer({ ANTHROPIC_API_KEY: "test", PLATFORM_LIMIT_USD: "1000" });
+  ({ userId: ownerId } = await server.signUp("ana"));
+  await saveKey(server.services, ownerId, "sarvam", "anas-own-sarvam-key-0123456789");
+  vi.stubGlobal("fetch", async (input: string | URL, init?: RequestInit) => {
+    const checked = findsNobody(String(input).split("?")[0]!, init);
+    if (!checked) throw new Error(`Unexpected call to ${input}`);
+    return checked;
   });
-  await server.services.jobs.start(2);
-});
+}, 60_000);
 afterAll(async () => {
   vi.unstubAllGlobals();
-  await server.close();
-});
-beforeEach(() => {
-  sent = [];
+  await server?.close();
 });
 
-const GEORGE = "JBFqnCBsd6RMkjVDRZzb";
-const story: FilmInput = {
+const says = (text: string) => ({
+  ...{ place: "yard", camera: { on: "ivy", size: "close" } },
+  says: [{ who: "ivy", text }],
+});
+const STORY = {
   title: "The bone",
   cast: { ivy: { kind: "person" } },
-  places: { yard: { ground: "grass", people: { ivy: { at: [0, 0] } } } },
-  narration: [
-    { text: "The fox left *home*." },
-    { who: "ivy", text: "Come back!", feeling: "scared" },
-    { text: "He never did.", feeling: "sad", pace: "slow", pause: 0.5 },
+  places: { yard: { ground: "grass", people: { ivy: { at: [0, 0], facing: 0 } } } },
+  shots: [
+    { id: "one", ...says("That bone is mine!") },
+    { id: "two", ...says("Give it back to me now.") },
   ],
-  shots: [{ id: "a", place: "yard" }],
 };
 
-async function project(film = story) {
-  const { services } = server;
-  const { id: projectId } = await services.projects.create(ownerId, "Fox");
-  await services.scenes.save(ownerId, projectId, "one", film, true);
-  const session = async () =>
-    EditSession.open(services, { ownerId, projectId, groupId: crypto.randomUUID() });
-  const voices = async (cast: object, scene = "one") => {
-    const tool = agentTools(services).find((one) => one.name === "scene_voices")!;
-    const input = tool.input.parse({ scene, voices: cast });
-    return (await tool.run(await session(), input, new AbortController().signal)).text;
+async function newStory(limitUsd?: number, options: Partial<SessionOptions> = {}) {
+  const { chats, database, projects, scenes, spending } = server.services;
+  const { id: projectId } = await projects.create(ownerId, "Story");
+  const id = `bdg_${crypto.randomUUID()}`;
+  const budget = { id, limitUsd: limitUsd ?? 0, items: [], createdAt: new Date() };
+  if (limitUsd !== undefined) {
+    const { id: chatId } = await chats.create(ownerId, projectId);
+    await database.db.insert(budgets).values({ ...budget, ownerId, chatId });
+  }
+  const groupId = crypto.randomUUID();
+  const session = await EditSession.open(server.services, {
+    ...{ ownerId, projectId, groupId, ...(limitUsd !== undefined && { budget }), ...options },
+  });
+  const use = (name: string, input: object) => {
+    const tool = agentTools(server.services).find((t) => t.name === name)!;
+    return tool.run(session, tool.input.parse(input), new AbortController().signal);
   };
-  return { projectId, voices };
+  await use("scene", STORY);
+  const [name] = /^[^:\n]+(?=: )/m.exec(
+    (await use("scene_voices", { voices: {} })).text.replace(/^Voices:\n/, ""),
+  )!;
+  const speak = () => use("scene_voices", { voices: { ivy: name } });
+  const voiced = async () => {
+    const [scene] = await scenes.list(ownerId, projectId);
+    return scene!.film.shots.filter((shot) => shot.says?.[0]?.voice).length;
+  };
+  return { session, speak, voiced, budget, run: mediaRun(groupId), spending };
 }
 
-test("each line is asked for with its feeling, and knows what its speaker says before and after", async () => {
-  const { projectId, voices } = await project();
-  await voices({ narrator: "George", ivy: "Alice" });
-  await until(async () => sent.length === 3);
-  const line = (text: string) => sent.find((one) => String(one.text).includes(text));
-  expect(line("left home")).toMatchObject({
-    ...{ voice: GEORGE, text: "The fox left home.", next_text: "He never did." },
-  });
-  expect(line("Come back")!.text).toBe("[scared, trembling voice] Come back!");
-  // Another speaker's words would lend their tone.
-  expect(line("Come back")).not.toHaveProperty("previous_text");
-  expect(line("never did")).toMatchObject({
-    ...{ voice: GEORGE, text: "[sad, slow, measured pace] He never did." },
-    previous_text: "The fox left home.",
-  });
-  // The voices are files whose words have no directions, and so do the captions.
-  const [scene] = await server.services.scenes.list(ownerId, projectId);
-  const ids = scene!.film.narration!.map((one) => one.voice!);
-  const last = await until(async () => {
-    const asset = await server.services.assets.get(ids[2]!, ownerId);
-    return asset.status === "ready" && asset;
-  });
-  expect(last.transcript!.words.map((word) => word.text)).toEqual(["He", "never", "did."]);
-  expect(scene!.film.narration![2]!.text).toBe("He never did.");
-
-  // The next film of the series is told who has spoken.
-  expect(await voices({})).toContain("keeps that voice: narrator: George, ivy: Alice");
+test("no voice is made while a plan waits for the yes, and the list can still be read", async () => {
+  const { speak, voiced, run, spending } = await newStory(undefined, { waitsForYes: true });
+  await expect(speak()).rejects.toThrow("waits for a yes");
+  expect(await voiced()).toBe(0);
+  expect(await spending.runTotal(run)).toBe(0);
 });
 
-test("two people do not get one voice, and nobody changes theirs within a film", async () => {
-  const { voices } = await project();
-  await expect(voices({ narrator: "George", ivy: "George" })).rejects.toThrow(
-    "narrator and ivy would both sound like George. Give each a voice of their own",
-  );
-  expect(sent).toHaveLength(0);
-  await voices({ narrator: "George" });
-  await expect(voices({ ivy: "George" })).rejects.toThrow("would both sound like George");
-  await voices({ ivy: "Alice" });
+test("voices are paid from what the person agreed to, also when it is more than one message may spend", async () => {
+  const { speak, voiced, budget, run, spending } = await newStory(3);
+  const before = { ownerId, purpose: "video", runId: run, budgetId: budget.id };
+  const call = { provider: "fal", model: "x", paidBy: "platform", maxUsd: 1.5 } as const;
+  await spending.reserve(before, call);
+  const { text } = await speak();
+  expect(text).toContain("Making 2 voices for less than $0.01");
+  expect(await voiced()).toBe(2);
+  expect(await spending.budgetTotal(budget.id)).toBeGreaterThan(1.5);
+});
+
+test("at the limit all voices are refused together, with a button to go on", async () => {
+  for (const [limitUsd, why] of [
+    [0, "This costs money, and the plan did not."],
+    [undefined, "Stopped at the limit of $1.00."],
+  ] as const) {
+    const { speak, voiced, budget, run, spending } = await newStory(limitUsd);
+    if (limitUsd === undefined) {
+      const call = { provider: "fal", model: "x", paidBy: "platform", maxUsd: 0.9999 } as const;
+      await spending.reserve({ ownerId, purpose: "video", runId: run, runLimitUsd: 1 }, call);
+    }
+    const refused = await speak().catch((error) => error);
+    expect(refused).toBeInstanceOf(LimitReached);
+    expect(refused.message).toContain(why);
+    const { offer } = refused as LimitReached;
+    expect(offer).toMatchObject({ kind: "more", status: "open" });
+    expect(offer.items).toMatchObject([{ kind: "voice", count: 2 }]);
+    expect(offer.upToUsd).toBeGreaterThan(0);
+    await expect(speak()).rejects.toThrow("the limit is reached");
+    expect(await voiced()).toBe(0);
+    expect(await spending.budgetTotal(budget.id)).toBe(0);
+  }
+});
+
+test("without a service that can speak, it says what to add, and the film needs no voice", async () => {
+  const { speak, session } = await newStory();
+  await server.services.ai.keys.remove(ownerId, "sarvam");
+  try {
+    await expect(speak()).rejects.toThrow("Nothing here can make voices yet.");
+    const scene = agentTools(server.services).find((t) => t.name === "scene")!;
+    const { text } = await scene.run(session, scene.input.parse({ title: "Mine" }));
+    expect(text).not.toContain("scene_voices");
+  } finally {
+    await saveKey(server.services, ownerId, "sarvam", "anas-own-sarvam-key-0123456789");
+  }
 });

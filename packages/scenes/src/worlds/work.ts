@@ -295,10 +295,10 @@ export const HOSPITAL: World = {
   },
   crowd: 7,
   spots: [
-    { at: [0.2, -2.25], facing: 0, doing: "serve", wears: NURSE },
+    { at: [0.2, -2.5], facing: 0, doing: "serve", wears: NURSE },
     { at: [5.4, 0.6], facing: -90, doing: "sit" },
     { at: [3.4, -0.6], facing: 220, doing: "wait" },
-    { at: [-2.8, 1.9], facing: -90, doing: "serve", wears: NURSE },
+    { at: [-2.4, 1.9], facing: -90, doing: "serve", wears: NURSE },
     { at: [5.4, 1.9], facing: -90, doing: "read" },
     { at: [5.4, 3.2], facing: -90, doing: "sit", child: true },
     {
