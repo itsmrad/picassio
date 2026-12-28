@@ -98,7 +98,7 @@ export class Stock {
       status: "processing",
       source: "stock",
       mime: item.mime,
-      attribution: { title, author, license, licenseUrl, sourceUrl },
+      attribution: { source, id: item.id, title, author, license, licenseUrl, sourceUrl },
     });
     await jobs.enqueue({
       type: "asset.stock",
@@ -152,11 +152,9 @@ export class Stock {
     if (wanted && !this.sources[wanted].kinds.includes(kind)) {
       throw new AppError(422, "wrong_kind", "This source does not have that kind of file.");
     }
-    throw new AppError(
-      422,
-      "no_key",
-      "Add a free Pexels or Pixabay key in Settings to search there.",
-    );
+    const provider = wanted && this.sources[wanted].provider;
+    const which = provider ? PROVIDERS[provider].label : "Pexels or Pixabay";
+    throw new AppError(422, "no_key", `Add a free ${which} key in Settings to search there.`);
   }
 
   private async runJob({ job, signal, progress }: JobContext) {
