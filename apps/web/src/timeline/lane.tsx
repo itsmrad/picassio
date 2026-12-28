@@ -133,7 +133,7 @@ function Cut({ clip, left }: { clip: Clip; left: number }) {
   const editor = useEditorStore();
   const active = "transitionIn" in clip && clip.transitionIn !== null;
   return (
-    <Menu items={transitionMenu(editor, clip.id)}>
+    <Menu items={() => transitionMenu(editor, clip.id)}>
       <button
         type="button"
         data-cut

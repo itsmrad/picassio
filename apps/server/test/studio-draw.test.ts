@@ -87,6 +87,17 @@ test("a scene is repaired, then given to the strong model, and is a plain title 
   });
 });
 
+test("a drawn thing that the scene does not name never reaches the screen", async () => {
+  const stops = [{ label: "Outer bank" }, { label: "Inner bank" }];
+  const ship = { id: "s01", template: "travel", content: { thing: "ship", stops } };
+  const [one, two] = [title("s01", "Outside"), title("s02", "Inside")];
+  const { drawn, tries } = await draw([{ scenes: [ship, two] }, { scenes: [one] }]);
+  expect(tries[0]!.join()).toContain(
+    's01: it draws a ship, which the scene does not name. Use "title"',
+  );
+  expect(drawn[0]).toMatchObject({ by: "repair", graphic: { template: "title" } });
+});
+
 test("what is right is kept when the strong model does not answer", async () => {
   const right = title("s01", "Outside");
   const wrong = { id: "s02", template: "pie", content: {} };

@@ -1,7 +1,6 @@
 import {
   type CaptionStyle,
   type ClipOf,
-  captionCues,
   captionLook,
   captionWords,
   isTall,
@@ -13,7 +12,7 @@ import { captionStyleOf } from "@picassio/render";
 import { useEditor, useEditorStore } from "../editor/store.ts";
 import { Button } from "../ui/button.tsx";
 import { Textarea } from "../ui/textarea.tsx";
-import { cueProblem, rewordCue } from "./clip-edits.ts";
+import { cueProblem, cuesThatFit, rewordCue, TOO_MANY_CUES } from "./clip-edits.ts";
 import {
   ChoiceRow,
   ColorRow,
@@ -52,6 +51,7 @@ export function CaptionSections({ clips, track }: { clips: CaptionClip[]; track:
 
 export function CaptionLook({ track }: { track: Track }) {
   const canvas = useEditor((s) => s.doc.canvas);
+  const { say } = useEditorStore().getState();
   const { preview, commit, saved } = useEdits();
   const style = captionStyleOf(track);
   const ops = (patch: Partial<CaptionStyle>) => [
@@ -85,19 +85,16 @@ export function CaptionLook({ track }: { track: Track }) {
         min={1}
         max={12}
         onShow={(wordsPerCue) => show(wordsPerCue === null ? null : { wordsPerCue })}
-        onSave={(wordsPerCue) => {
+        onSave={(asked) => {
           const doc = saved();
           const before = doc.tracks.find((t) => t.id === track.id);
           // Grouping again would undo captions that were split or joined by hand.
-          if (!before || captionStyleOf(before).wordsPerCue === wordsPerCue) return;
-          commit("Change words at once", [
-            ...ops({ wordsPerCue }),
-            {
-              type: "captions.set",
-              trackId: track.id,
-              clips: captionCues(captionWords(doc, track.id), wordsPerCue),
-            },
-          ]);
+          if (!before || captionStyleOf(before).wordsPerCue === asked) return;
+          const cues = cuesThatFit(captionWords(doc, track.id), asked);
+          if (!cues) return say(TOO_MANY_CUES, "error");
+          const { clips, wordsPerCue, notice } = cues;
+          const set = { type: "captions.set" as const, trackId: track.id, clips };
+          if (commit("Change words at once", [...ops({ wordsPerCue }), set]) && notice) say(notice);
         }}
       />
       <SliderRow

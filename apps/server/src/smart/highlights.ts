@@ -10,6 +10,7 @@ import {
   type Phrase,
   type ProjectDoc,
   phrases,
+  SENTENCE_END,
   type SpokenWord,
   spokenWords,
   type TranscriptWord,
@@ -168,7 +169,7 @@ export const failForGood =
 /** One line per sentence, or per pause when the transcript has no punctuation. */
 export function sentences(words: TranscriptWord[]): Phrase[] {
   const spoken = words.map((word) => ({ ...word, clipId: "", clipEndMs: Infinity }));
-  const ends = words.filter((word) => /[.?!।]$/.test(word.text)).length;
+  const ends = words.filter((word) => SENTENCE_END.test(word.text)).length;
   return phrases(spoken, ends > words.length / 50 ? 4000 : 500);
 }
 

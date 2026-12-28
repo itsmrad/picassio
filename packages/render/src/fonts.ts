@@ -239,7 +239,19 @@ export function missingFonts(doc: ProjectDoc): MissingFont[] {
   );
 }
 
+const texts = new WeakMap<Clip, string>();
+
+/** What a clip says. Kept, because each step of a drag asks again and changes only a few clips. */
 function textOf(clip: Clip): string {
+  let text = texts.get(clip);
+  if (text === undefined) {
+    text = readText(clip);
+    texts.set(clip, text);
+  }
+  return text;
+}
+
+function readText(clip: Clip): string {
   if (clip.type === "text") return composed(clip.text);
   if (clip.type === "caption") return composed(clip.words.map((w) => w.text).join(" "));
   return clip.type === "graphic" ? composed(JSON.stringify(clip.graphic)) : "";
@@ -278,15 +290,17 @@ export const cssFont = (
 
 /** What to load before drawing a project, for `loadFonts`. */
 export function projectFonts(doc: ProjectDoc): Map<FontFile, string> {
-  const needs = new Map<FontFile, string>();
+  // Looking for a font costs far more than reading the text, so clips that look alike ask once.
+  const alike = new Map<string, { name: string; weight: number; region?: Region; text: string }>();
   for (const track of doc.tracks) {
     for (const clip of track.clips) {
       const text = textOf(clip);
       const region = regionIn(doc, clip);
       const add = (name: string, weight: number) => {
-        for (const [font, letters] of fontNeeds(text, name, weight, region)) {
-          needs.set(font, (needs.get(font) ?? "") + letters);
-        }
+        const key = `${name} ${weight} ${region}`;
+        const group = alike.get(key);
+        if (group) group.text += ` ${text}`;
+        else alike.set(key, { name, weight, region, text });
       };
       if (clip.type === "text") {
         add(clip.style.font, clip.style.weight);
@@ -296,6 +310,12 @@ export function projectFonts(doc: ProjectDoc): Map<FontFile, string> {
       } else if (clip.type === "graphic") {
         for (const name of graphicFonts(clip.graphic)) add(name, 400);
       }
+    }
+  }
+  const needs = new Map<FontFile, string>();
+  for (const { text, name, weight, region } of alike.values()) {
+    for (const [font, letters] of fontNeeds(text, name, weight, region)) {
+      needs.set(font, (needs.get(font) ?? "") + letters);
     }
   }
   return needs;

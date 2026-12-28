@@ -24,7 +24,7 @@ put it in place of the key in the line.
 With `read`, it may list projects and read a project and its transcript. **Edit** also lets it make
 projects, cut, clean up speech, add media, library sounds, text, captions, and transitions, change
 clips, sound, markers, and project settings, and undo. It cannot upload a file from your computer,
-export, share, delete a project, or make media with AI.
+export, share, delete a project, make media with AI, or make a transcript.
 
 ## 4. Undo what it did
 

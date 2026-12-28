@@ -106,7 +106,7 @@ export function useLibrary(projectId: string) {
     void readAgain(queries, ["assets", projectId]);
   }, [saved, used, queries, projectId]);
 
-  // Another project starts afresh.
+  // Another project starts afresh, and so does another person who signs in on this page.
   useEffect(
     () => () => {
       show(START);
