@@ -5,7 +5,7 @@ import { Link } from "wouter";
 import { ACCEPT } from "../dock/uploads.ts";
 import { projectDownloads } from "../export/project-downloads.ts";
 import { ago, length } from "../lib/format.ts";
-import { inkOn } from "../lib/ink.ts";
+import { inkOn, onBlack } from "../lib/ink.ts";
 import { Boundary } from "../ui/boundary.tsx";
 import { Button } from "../ui/button.tsx";
 import { ContextMenu } from "../ui/context-menu.tsx";
@@ -272,7 +272,7 @@ function Frame({ project: { canvas, coverAssetId } }: { project: ProjectItem }) 
         aspectRatio: shape,
         // The cell is 168 pixels high inside its padding.
         width: `min(100%, ${168 * shape}px)`,
-        backgroundColor: canvas.background,
+        backgroundColor: onBlack(canvas.background),
       }}
       className="grid place-items-center overflow-hidden rounded-clip outline outline-line"
     >

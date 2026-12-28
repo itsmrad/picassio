@@ -6,6 +6,7 @@ export type Revision = InferResponseType<(typeof api.projects)[":id"]["history"]
 export interface HistoryRow {
   /** The newest revision in the row. */
   key: number;
+  /** For an agent turn, what it did first. */
   label: string;
   /** How many edits the row stands for. */
   count: number;
@@ -33,6 +34,7 @@ export function historyRows(revisions: Revision[]): HistoryRow[] {
       Date.parse(last.createdAt) - Date.parse(edit.createdAt) < MINUTE;
     if (last && (sameGroup || again)) {
       last.count++;
+      last.label = edit.label;
       // A turn counts as undone only when nothing of it is left.
       last.undone &&= edit.undone;
       continue;
