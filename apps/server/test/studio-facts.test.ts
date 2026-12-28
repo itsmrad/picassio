@@ -287,6 +287,8 @@ test("a time stands in one piece above its label", () => {
   expect(time(" hours 25", "minutes from one high tide to the next")).toEqual(whole);
   expect(time(" hours", "and 25 minutes from one high tide to the next")).toEqual(whole);
   expect(time(" min 25", "seconds to boil")).toMatchObject({ suffix: " min 25 s" });
+  const counts = { value: 12, from: 3, suffix: " hours 25", label: "minutes to the next tide" };
+  expect(tidy({ ...counts }, [], "en")).toEqual(counts);
   // Nothing would be left to say what it is, or it is one figure.
   expect(time(" hours 25", "minutes")).toMatchObject({ suffix: " hours 25", label: "minutes" });
   expect(time(" hours", "of 25 are spent asleep")).toMatchObject({ suffix: " hours" });

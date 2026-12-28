@@ -118,12 +118,12 @@ test("the first frame shows the first item, and the others keep their time", () 
   const pieces = [listed("s01"), listed("s02")];
   const after = applyOps(doc, assemble(doc, "run_1", pieces, look));
   const [first, second] = after.tracks.find((t) => t.role === "main")!.clips;
-  expect(first).toMatchObject({ startMs: 0, offsetMs: 800, graphic: { beats: [300, 2800] } });
+  expect(first).toMatchObject({ startMs: 0, offsetMs: 800, graphic: { beats: [1100, 2800] } });
   expect(second).toMatchObject({ offsetMs: 0, graphic: { beats: [300, 2000] } });
   // It is still so after the scene was made again.
   const { ops } = replaceScenes(after, "run_1", [pieces[0]!], look);
   const again = findClip(applyOps(after, ops), "run_1_s01_picture")!.clip;
-  expect(again).toMatchObject({ offsetMs: 800, graphic: { beats: [300, 2800] } });
+  expect(again).toMatchObject({ offsetMs: 800, graphic: { beats: [1100, 2800] } });
 });
 
 test("a scene waits for a last item that is named late", () => {

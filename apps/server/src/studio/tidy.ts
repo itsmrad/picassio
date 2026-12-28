@@ -44,7 +44,9 @@ const TIMES = [
 
 /** "12 hours 25" above "minutes to the next tide" is one time: "12 h 25 min" above "to the next tide". */
 function wholeTime(content: Content): Content {
-  const { value, suffix = "", label } = content;
+  const { value, from, suffix = "", label } = content;
+  // It counts up, and "3 h 25 min" is a time that nobody said.
+  if (from !== undefined) return content;
   if (typeof value !== "number" || typeof suffix !== "string" || typeof label !== "string")
     return content;
   for (const { all, units } of TIMES) {

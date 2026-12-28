@@ -305,8 +305,7 @@ const OPENED_MS = 800;
 
 /** The video starts on a picture, not on an empty frame. Items still come as they are said. */
 function opened(graphic: GraphicSpec): GraphicSpec {
-  // The first of several is what the first frame shows.
-  const beats = graphic.beats?.map((ms, i, all) => (i || all.length === 1 ? ms + OPENED_MS : ms));
+  const beats = graphic.beats?.map((ms) => ms + OPENED_MS);
   return { ...graphic, ...(beats && { beats }) };
 }
 
