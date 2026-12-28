@@ -70,6 +70,14 @@ test("dropping files starts a project, unless none of them can be used", async (
   await expect(page.getByText("We can't read a.txt.").first()).toBeVisible();
 });
 
+test("a dropped project file is opened, not used as media", async ({ page }) => {
+  await signUp(page);
+  await drag(page, "drop", [["Holiday.json", "not a project"]]);
+  const dialog = page.getByRole("dialog", { name: "Open a project file" });
+  await expect(dialog.getByRole("alert")).toContainText("We can't read Holiday.json.");
+  expect(await (await page.request.get("/api/projects")).json()).toEqual([]);
+});
+
 test("files that are still on their way do not take someone back from another page", async ({
   page,
 }) => {

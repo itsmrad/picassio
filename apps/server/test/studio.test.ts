@@ -308,7 +308,7 @@ test("a long video is written chapter by chapter, each knowing the ones before",
           scenes: Array.from({ length: 14 }, (_, i) => ({
             ...script(1).chapters[0]!.scenes[0],
             narration: line(asked.length * 100 + i),
-            templates: [["title", "list", "number", "quote", "compare", "travel"][i % 6]],
+            templates: [["title", "travel", "number", "quote", "compare"][i % 5]],
           })),
         };
   const { runId } = await start({ durationMs: 450_000, justMakeIt: false });
