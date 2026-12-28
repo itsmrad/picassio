@@ -1,18 +1,18 @@
-import { type CallToolResult, createMcpHandler, McpServer } from "@modelcontextprotocol/server";
+import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { newId } from "@picassio/core";
 import { type Context, Hono } from "hono";
 import { z } from "zod";
 import { actAs } from "../access/current.ts";
 import { type Limits, limitCaller } from "../access/limits.ts";
 import type { Grant, Scope } from "../access/service.ts";
-import { AppError, notFound } from "../errors.ts";
+import { notFound } from "../errors.ts";
 import type { AppEnv } from "../routes/context.ts";
 import type { Services } from "../services.ts";
-import { holdsZero } from "../text.ts";
 import { forLog } from "./errors.ts";
+import { offerTool } from "./mcp-tool.ts";
 import { HOW_TO_EDIT } from "./prompt.ts";
 import { EditSession } from "./session.ts";
-import { type AgentTool, agentTools, type ToolResult } from "./tools/index.ts";
+import { type AgentTool, agentTools, type ToolResult, withRevision } from "./tools/index.ts";
 import { quoted } from "./view.ts";
 
 /** Edits by one program this close together share one automatic version. */
@@ -108,39 +108,14 @@ function serverFor(services: Services, grant: Grant, actor: string) {
     run: (input: z.output<Input>, signal: AbortSignal) => Promise<ToolResult>,
   ) => {
     if (!grant.scopes.has(tool.needs)) return;
-    server.registerTool(
-      tool.name,
-      {
-        title: tool.title,
-        description: tool.description,
-        inputSchema: tool.input as z.ZodObject,
-        annotations: {
-          readOnlyHint: tool.needs === "read",
-          // Everything can be undone, and nothing outside the user's account is touched.
-          destructiveHint: false,
-          openWorldHint: false,
-        },
-      },
-      async (input, { mcpReq }): Promise<CallToolResult> => {
-        try {
-          if (holdsZero(input)) {
-            throw new AppError(
-              422,
-              "zero_character",
-              "Text cannot hold the zero character. Leave it out.",
-            );
-          }
-          // An id can hide anywhere in the input, and none may lead out of the key's project.
-          await access.requireInProject(grant, access.idsIn(input), { alsoUsed: true });
-          return toContent(await run(input as z.output<Input>, mcpReq.signal));
-        } catch (error) {
-          if (!(error instanceof AppError)) {
-            services.log.error(forLog(error), "mcp tool failed");
-          }
-          const text =
-            error instanceof AppError ? error.message : "This tool failed on our side. Try again.";
-          return { isError: true, content: [{ type: "text", text }] };
-        }
+    offerTool(
+      services,
+      server,
+      { ...tool, readOnly: tool.needs === "read" },
+      async (input, signal) => {
+        // An id can hide anywhere in the input, and none may lead out of the key's project.
+        await access.requireInProject(grant, access.idsIn(input), { alsoUsed: true });
+        return run(input as z.output<Input>, signal);
       },
     );
   };
@@ -232,20 +207,5 @@ async function runTool(
     ...(!recent && { versionName }),
   });
   if (tool.does === "edit") session.refuseIfNot(revision);
-  const result = await tool.run(session, tool.input.parse(input), signal);
-  // Without a revision to go on with, the program has to read the project again.
-  const goOn = tool.does === "edit" || tool.name === "read_project";
-  return goOn && !session.isOutdated
-    ? { ...result, text: `${result.text}\nRevision: ${session.revision}` }
-    : result;
+  return withRevision(session, tool, await tool.run(session, tool.input.parse(input), signal));
 }
-
-const toContent = ({ text, images = [] }: ToolResult): CallToolResult => ({
-  content: [
-    { type: "text", text },
-    ...images.flatMap((image) => [
-      { type: "text" as const, text: image.caption },
-      { type: "image" as const, data: image.data.toString("base64"), mimeType: image.mime },
-    ]),
-  ],
-});

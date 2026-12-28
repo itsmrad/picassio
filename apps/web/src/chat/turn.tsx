@@ -325,7 +325,8 @@ function Proposal({ turn, actions }: Props) {
 function Ending({ turn, edits, last, actions }: Props) {
   const elapsed = useElapsed(turn);
   const time = turn.durationMs ?? (isActive(turn) ? elapsed : null);
-  const unknown = turn.status === "done" ? "cost not known" : null;
+  const unpriced = turn.onSubscription ? "on your subscription" : "cost not known";
+  const unknown = turn.status === "done" ? unpriced : null;
   const cost = turn.costUsd === null ? unknown : dollars(turn.costUsd);
   const facts = [time !== null && lasted(time), cost].filter(Boolean).join(", ");
   const spent = turn.retried && turn.costUsd !== null ? `This try: ${facts}` : facts;
