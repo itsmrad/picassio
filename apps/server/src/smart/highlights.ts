@@ -297,7 +297,7 @@ export async function makeHighlightProject(
   const projectId = commitId.replace("tsk_", "prj_");
   const project = await projects.get(projectId, ownerId).catch((error) => {
     if (!(error instanceof AppError)) throw error;
-    return projects.create(ownerId, cut.title, {}, projectId);
+    return projects.create(ownerId, cut.title, wide.canvas, projectId);
   });
   await projects.commit({
     ...{ projectId, ownerId, ops, commitId },

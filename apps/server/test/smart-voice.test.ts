@@ -1,8 +1,8 @@
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { applyOps, emptyProject, type Op, Op as OpSchema, type ProjectDoc } from "@picassio/core";
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import { loadConfig } from "../src/env.ts";
 import { Ffmpeg, FROM_ZERO } from "../src/media/ffmpeg.ts";
 import { Models } from "../src/smart/models.ts";
@@ -71,6 +71,7 @@ function level(sound: Int16Array, from: number, to: number) {
 describe("clean voice on a file", () => {
   const config = loadConfig({ DATA_DIR: mkdtempSync(join(tmpdir(), "picassio-voice-")) });
   const services = { ffmpeg: new Ffmpeg(config), models: new Models(config) };
+  afterAll(() => rmSync(config.DATA_DIR, { recursive: true, force: true }));
   const at = (name: string) => join(config.DATA_DIR, name);
   const pcm = async (path: string) => {
     const raw = ["-f", "s16le", "-ac", "1", "-ar", String(RATE), "pipe:1"];
@@ -179,6 +180,28 @@ describe("clean voice on a file", () => {
     const { lufs } = await services.ffmpeg.loudness(at("heard.flac"));
     expect(Math.abs(lufs + 16)).toBeLessThan(2);
   }, 30_000);
+
+  it.each([
+    ["ends early", "atrim=end=4", [1, 3], [9, 11]],
+    ["starts late", "atrim=start=8", [9, 11], [1, 3]],
+    ["has a hole", "aselect='lt(t,2)+gt(t,10)'", [10.5, 11.5], [4, 8]],
+  ] as const)(
+    "cleans sound that %s",
+    async (name, only, loud, silent) => {
+      const file = at(`${name.replace(" ", "-")}.mkv`);
+      const picture = ["-f", "lavfi", "-i", "color=s=64x64:r=5:d=12"];
+      const sound = ["-f", "lavfi", "-i", `aevalsrc='${VOICE}':s=${RATE}:d=12`];
+      await services.ffmpeg.run([...picture, ...sound, "-af", only, "-c:a", "flac", file]);
+      const { signal } = new AbortController();
+      // Several parts have no sound at all.
+      await removeNoise(services, file, 12_000, `${file}.flac`, { signal, partMs: 2500 });
+      const after = await pcm(`${file}.flac`);
+      expect(after.length / RATE).toBeCloseTo(12, 2);
+      expect(level(after, loud[0], loud[1])).toBeGreaterThan(-40);
+      expect(level(after, silent[0], silent[1])).toBeLessThan(-80);
+    },
+    30_000,
+  );
 
   it.each([
     ["silence", "anullsrc=r=48000:d=2"],

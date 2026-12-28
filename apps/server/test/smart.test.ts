@@ -7,8 +7,11 @@ import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { Assets } from "../src/assets/service.ts";
 import { assets as assetTable, jobs } from "../src/db/schema.ts";
+import type { Job } from "../src/jobs/queue.ts";
+import { FfmpegError } from "../src/media/ffmpeg.ts";
 import { registerMediaJobs } from "../src/media/index.ts";
 import { planSmartEdit, registerSmartJobs } from "../src/smart/index.ts";
+import { cleanFileJob } from "../src/smart/voice.ts";
 import { testServer, until, VOICE } from "./helpers.ts";
 
 let server: Awaited<ReturnType<typeof testServer>>;
@@ -198,7 +201,7 @@ describe("the cleaned copy of a file", () => {
         .select()
         .from(assetTable)
         .where(sql`${assetTable.generation}->>'from' = ${asset.id}`);
-    return { ids, copies };
+    return { ids, copies, asset };
   }
   const playing = async (id: string) =>
     (await ana("GET", `/api/projects/${id}`)).body.doc.tracks[0].clips[0].assetId;
@@ -211,6 +214,33 @@ describe("the cleaned copy of a file", () => {
     expect(more).toEqual([]);
     expect(await Promise.all(ids.map(playing))).toEqual([copy!.id, copy!.id]);
   }, 90_000);
+
+  it("says in plain words why it was not made", async () => {
+    const { services } = server;
+    const { ids, copies, asset } = await recorded(1);
+    const { signal } = new AbortController();
+    const job = { id: "tsk_x", ownerId: ana.userId, payload: { assetId: asset.id } } as unknown;
+    const make = () => cleanFileJob(services, { job: job as Job, signal, progress: () => {} });
+    const read = vi.spyOn(services.storage, "getFile");
+    const full = "ENOSPC: no space left on device, write '/tmp/work/source'";
+    read.mockRejectedValueOnce(Object.assign(new Error(full), { code: "ENOSPC" }));
+    await expect(make()).rejects.toThrow("The server has run out of disk space.");
+    read.mockRejectedValueOnce(new FfmpegError("/tmp/work/0.wav: Input/output error"));
+    await expect(make()).rejects.toThrow(/^We could not clean this voice. Please try again.$/);
+    read.mockRestore();
+
+    const { config } = services;
+    const limit = config.STORAGE_LIMIT_GB;
+    config.STORAGE_LIMIT_GB = 1 / 1024 ** 3;
+    const refused = await run("cleanVoice", ids[0]!).finally(() => {
+      config.STORAGE_LIMIT_GB = limit;
+    });
+    expect(refused).toMatchObject({
+      status: "failed",
+      error: expect.stringContaining("does not fit"),
+    });
+    expect(await copies()).toEqual([]);
+  }, 60_000);
 
   it("is continued when the work stopped just before the end", async () => {
     const { ids, copies } = await recorded(1);

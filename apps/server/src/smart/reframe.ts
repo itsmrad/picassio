@@ -9,7 +9,15 @@ import {
   type ProjectDoc,
   type Track,
 } from "@picassio/core";
-import { findPairs, type Move, type Pair, planCamera, type Size, windowSize } from "./camera.ts";
+import {
+  findPairs,
+  findsNothing,
+  type Move,
+  type Pair,
+  planCamera,
+  type Size,
+  windowSize,
+} from "./camera.ts";
 import type { Look } from "./look.ts";
 
 export const ASPECTS = { "9:16": 9 / 16, "4:5": 4 / 5, "1:1": 1, "4:3": 4 / 3, "16:9": 16 / 9 };
@@ -54,13 +62,14 @@ export const sourceRange = (clip: PictureClip) =>
 
 /**
  * Edits that give a project a new shape and keep the people in it in view. `looks` holds what was
- * seen in each asset; one that is missing is shown from its middle.
+ * seen in each asset; one that is missing is shown from its middle. `nobody` counts the clips that
+ * lose a part of their picture and had nobody and nothing else to follow.
  */
 export function reframeOps(
   original: ProjectDoc,
   looks: Map<string, Look>,
   options: { aspect: Aspect; people: "speaker" | "split" },
-): Op[] {
+): { ops: Op[]; nobody: number } {
   const undoing = undoSplit(original);
   const doc = applyOps(original, undoing);
   const frame = canvasFor(doc.canvas, options.aspect);
@@ -70,6 +79,7 @@ export function reframeOps(
     ...resizeText(doc, frame),
   ];
   const beside: Clip[] = [];
+  let nobody = 0;
   for (const { clip } of clipsToReframe(doc)) {
     const asset = doc.assets[clip.assetId];
     if (!asset?.width || !asset.height) continue;
@@ -87,13 +97,15 @@ export function reframeOps(
       return size(source) / size(upright);
     };
     const look = inside(looks.get(clip.assetId) ?? { sights: [], cuts: [] }, crop);
+    const window = windowSize(source, frame);
     // Filling a wide frame with a tall picture would leave only a slice of it.
-    if (windowSize(source, frame).h < 0.5) {
+    if (window.h < 0.5) {
       const middle = still({ x: 0.5, y: 0.5, zoom: scaleFor("contain") });
       ops.push(update(clip.id, { ...middle, fit: "contain", backdrop: "blur" }));
       continue;
     }
     const range = sourceRange(clip);
+    if (Math.min(window.w, window.h) < 0.99 && findsNothing(look, range)) nobody++;
     const pairs =
       options.people === "split" && clip.type === "video" && !turns
         ? findPairs(look, range, source, frame).filter((p) => p.endMs - p.startMs >= 1000)
@@ -138,7 +150,7 @@ export function reframeOps(
       },
     });
   }
-  return ops;
+  return { ops, nobody };
 }
 
 /**

@@ -1,6 +1,8 @@
 import type { ClipOf, TextAnimation } from "@picassio/core";
+import { useEffect, useRef } from "react";
 import { Textarea } from "../ui/textarea.tsx";
 import { ChoiceRow, Section, shared, useClipEdit, useTyping } from "./fields.tsx";
+import { useDock } from "./open.ts";
 import { StyleFields } from "./style-fields.tsx";
 
 type TextClip = ClipOf<"text">;
@@ -51,8 +53,15 @@ function Words({ clip }: { clip: TextClip }) {
   const { typed, setTyped, end } = useTyping((text) =>
     text.trim() ? save("Change text", () => ({ text })) : show(null),
   );
+  const field = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (useDock.getState().typing !== clip.id) return;
+    useDock.setState({ typing: null });
+    field.current!.select();
+  }, [clip.id]);
   return (
     <Textarea
+      ref={field}
       aria-label="Text"
       className="max-h-48"
       maxLength={2000}

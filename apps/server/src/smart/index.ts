@@ -35,6 +35,8 @@ export interface SmartResult {
   ops: Op[];
   /** One sentence for the person who asked. */
   summary: string;
+  /** What they may not expect about the result. */
+  note?: string;
 }
 export interface SmartEdit<Input extends z.ZodType = z.ZodType> {
   /** Shown on the button and in the project's history. */
@@ -94,8 +96,12 @@ const reframe = edit({
         ),
       });
     }
+    const plan = { doc, looks, options: input };
+    const { ops, nobody } = await services.smartThread.run("planReframe", plan, signal);
+    const where = total === 1 ? "this clip" : `${nobody} of ${total} clips`;
     return {
-      ops: await services.smartThread.run("planReframe", { doc, looks, options: input }, signal),
+      ops,
+      ...(nobody && { note: `We found nobody in ${where}, so the frame stayed in the middle.` }),
       summary: total
         ? `Reframed ${total === 1 ? "1 clip" : `${total} clips`} to ${input.aspect}.`
         : `Changed the shape to ${input.aspect}.`,
@@ -316,7 +322,7 @@ async function runSmartEdit(
   for (let i = 0; i < TRIES; i++) {
     const project = await projects.get(projectId, ownerId);
     const context = { ownerId, project, signal, progress };
-    const { ops, summary } = await plan(services, context, input.parse(job.payload));
+    const { ops, summary, note } = await plan(services, context, input.parse(job.payload));
     signal.throwIfAborted();
     first ??= { doc: project.doc, ops };
     const { some, all } = removedSince(first, project.doc);
@@ -324,13 +330,13 @@ async function runSmartEdit(
     const left = some
       ? ` Left out ${some === 1 ? "1 clip that was" : `${some} clips that were`} removed meanwhile.`
       : "";
-    if (!ops.length) return { summary: summary + left, changed: false };
+    if (!ops.length) return { summary: summary + left, note, changed: false };
     try {
       const { revision } = await projects.commit({
         ...{ projectId, ownerId, ops, label: title, author: "user", commitId: job.id },
         onlyAtRevision: project.revision,
       });
-      return { summary: summary + left, changed: revision !== project.revision, revision };
+      return { summary: summary + left, note, changed: revision !== project.revision, revision };
     } catch (error) {
       // What was found in the files is stored, so planning again is quick.
       if (!(error instanceof AppError) || error.code !== "changed_meanwhile") throw error;
