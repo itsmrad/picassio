@@ -85,12 +85,15 @@ const editorState = (page: Page) =>
   });
 
 /** Adds a title to the open project. */
-export async function addTitle(page: Page, text: string) {
+export async function addTitle(page: Page, text: string, startMs = 0) {
   const state = await editorState(page);
-  await state.evaluate(({ commit }, words) => {
-    const clip = { id: `c_${words}`, type: "text", startMs: 0, durationMs: 1000, text: words };
-    commit("Add title", [{ type: "clip.add", trackId: "trk_overlay", clip }]);
-  }, text);
+  await state.evaluate(
+    ({ commit }, [words, startMs]) => {
+      const clip = { id: `c_${words}`, type: "text", startMs, durationMs: 1000, text: words };
+      commit("Add title", [{ type: "clip.add", trackId: "trk_overlay", clip }]);
+    },
+    [text, startMs] as const,
+  );
 }
 
 const titlesIn = (doc: { tracks: { clips: { text: string }[] }[] }) =>

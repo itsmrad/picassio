@@ -1,4 +1,4 @@
-import { applyOps, Op, OpError, type OpInput, type ProjectDoc } from "@picassio/core";
+import { applyOps, OpError, type OpInput, type ProjectDoc, readOps } from "@picassio/core";
 import { createContext, useContext } from "react";
 import { createStore, useStore } from "zustand";
 import { ApiError, api, auth, read } from "../lib/api.ts";
@@ -146,12 +146,7 @@ export function createEditor(
           return true;
         }
         try {
-          set({
-            doc: applyOps(
-              get().settled,
-              ops.map((op) => Op.parse(op)),
-            ),
-          });
+          set({ doc: applyOps(get().settled, readOps(ops)) });
           return true;
         } catch (error) {
           // Not a valid place. The last valid one stays on screen.

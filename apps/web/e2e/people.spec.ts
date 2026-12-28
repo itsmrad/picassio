@@ -52,7 +52,7 @@ test("an invited editor works on the same project, until the owner removes them"
 
   await addTitle(guest, "FromGuest");
   await expect.poll(() => titles(page)).toEqual(["FromGuest"]);
-  await addTitle(page, "FromOwner");
+  await addTitle(page, "FromOwner", 1000);
   await expect.poll(() => titles(guest)).toEqual(["FromGuest", "FromOwner"]);
 
   await page.getByRole("button", { name: "People", exact: true }).click();

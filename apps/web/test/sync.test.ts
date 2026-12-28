@@ -87,6 +87,24 @@ test("a refused edit goes away and says why, later ones stay", async () => {
   expect(editor.getState().notice?.text).toContain("Track is locked.");
 });
 
+test("an edit with too many clips is not made, and says why", async () => {
+  const server = fakeServer();
+  const editor = createEditor(server.start, server.remote);
+  const { commit, preview } = editor.getState();
+  commit("Add", [text("a", 0)]);
+  await saved(editor);
+  const clipIds = Array.from({ length: 5001 }, (_, i) => `clip_${i}`);
+  const remove: OpInput[] = [{ type: "clip.remove", clipIds }];
+
+  expect(preview(remove)).toBe(false);
+  expect(editor.getState().notice, "a drag says nothing at each step").toBeNull();
+  expect(commit("Remove clips", remove)).toBe(false);
+  expect(editor.getState().notice).toMatchObject({ kind: "error" });
+  expect(editor.getState().notice?.text).toContain("One edit can hold 5000 parts");
+  expect(editor.getState().status).toBe("saved");
+  expect(ids(editor.getState().doc)).toEqual(["a"]);
+});
+
 test("a saved edit stays, and is not called refused, when what came before it cannot be read", async () => {
   const server = fakeServer();
   const editor = createEditor(server.start, server.remote);
