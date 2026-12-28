@@ -13,6 +13,8 @@ export const PROVIDER_NAMES: Record<string, string> = {
   fal: "fal",
   elevenlabs: "ElevenLabs",
   sarvam: "Sarvam",
+  pexels: "Pexels",
+  pixabay: "Pixabay",
 };
 export const providerName = (id: string) => PROVIDER_NAMES[id] ?? id;
 

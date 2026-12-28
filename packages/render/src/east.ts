@@ -30,6 +30,9 @@ function has(region: Region, letter: string): boolean {
 
 export const hasEastLetter = (letter: string) => REGIONS.some((region) => has(region, letter));
 
+/** Everyday letters in Japan. The Traditional Chinese font has them too, but there they are rare. */
+const JAPANESE = /[伝俵唄埼扱捗繰豊銃雰]/u;
+
 /**
  * The region whose font has the most letters of a text. "東京" alone could be Chinese or Japanese:
  * then it is `usual`, the region of the whole project.
@@ -39,7 +42,8 @@ export function regionOf(text: string, usual?: Region): Region | undefined {
   if (!letters) return usual;
   const counts = REGIONS.map((region) => letters.filter((l) => has(region, l)).length);
   const best = REGIONS.filter((_, i) => counts[i] === Math.max(...counts));
-  return usual && best.includes(usual) ? usual : best[0];
+  if (usual && best.includes(usual)) return usual;
+  return best.includes("jp") && JAPANESE.test(text) ? "jp" : best[0];
 }
 
 /** Regions whose fonts are needed for a text, in the order they are tried. */
