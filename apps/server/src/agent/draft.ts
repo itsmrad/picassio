@@ -18,13 +18,17 @@ import {
 } from "@picassio/core";
 import { z } from "zod";
 import { AppError } from "../errors.ts";
+import { cutTo, oneLine } from "./view.ts";
 
 /** Turns an edit that cannot be made into an answer that says what to do differently. */
 export function orRefuse<T>(edit: () => T): T {
   try {
     return edit();
   } catch (error) {
-    if (error instanceof OpError) throw new AppError(422, error.code, error.message);
+    if (error instanceof OpError) {
+      // It can hold the name of a file or a track.
+      throw new AppError(422, error.code, cutTo(oneLine(error.message), 600));
+    }
     if (error instanceof z.ZodError) {
       const issues = error.issues.slice(0, 5).map((i) => `${i.path.join(".")}: ${i.message}`);
       throw new AppError(422, "invalid", `This is not possible. ${issues.join("; ")}`);

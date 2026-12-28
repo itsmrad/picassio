@@ -17,32 +17,30 @@ type PictureClip = ClipOf<"video"> | ClipOf<"image">;
 
 /** Decoded pixels, put on a canvas only when they are drawn. */
 class Picture {
+  readonly data: ImageData;
+  /** The bytes of `data`. */
   readonly pixels: Buffer;
-  readonly size: Size;
   /** Lets the renderer skip the work that see-through pictures need. */
   readonly opaque: boolean;
   private readonly canvas: Canvas;
-  private isDrawn = false;
+  isDrawn = false;
 
   /** `canvas`: of this size, and free to draw on. */
-  constructor(
-    pixels: Buffer,
-    size: Size,
-    opaque: boolean,
-    canvas = createCanvas(size.width, size.height),
-  ) {
-    this.pixels = pixels;
-    this.size = size;
+  constructor(data: ImageData, opaque: boolean, canvas = createCanvas(data.width, data.height)) {
+    const { buffer, byteOffset, length } = data.data;
+    this.data = data;
+    this.pixels = Buffer.from(buffer as ArrayBuffer, byteOffset, length);
     this.opaque = opaque;
     this.canvas = canvas;
   }
 
+  /** An empty one that shares the canvas. Only the last one filled can be drawn. */
+  another = () =>
+    new Picture(new ImageData(this.data.width, this.data.height), this.opaque, this.canvas);
+
   get image(): CanvasImageSource {
     if (!this.isDrawn) {
-      const { width, height } = this.size;
-      const { buffer, byteOffset, length } = this.pixels;
-      const bytes = new Uint8ClampedArray(buffer as ArrayBuffer, byteOffset, length);
-      this.canvas.getContext("2d").putImageData(new ImageData(bytes, width, height), 0, 0);
+      this.canvas.getContext("2d").putImageData(this.data, 0, 0);
       this.isDrawn = true;
     }
     return this.canvas as unknown as CanvasImageSource;
@@ -53,10 +51,11 @@ class Picture {
 class FrameReader {
   current: Picture | null = null;
   private readonly output: Output;
-  private readonly size: Size;
-  private readonly opaque: boolean;
-  /** One for all frames, because making and dropping large ones takes longer than drawing them. */
-  private readonly canvas: Canvas;
+  /**
+   * Takes the next frame, while `current` may still be on its way to the encoder. These two take
+   * turns, because making and dropping large ones takes longer than drawing them.
+   */
+  private spare: Picture;
   private readonly isKept: (n: number) => boolean;
   private next: number;
   private ended = false;
@@ -73,9 +72,7 @@ class FrameReader {
     const first = Math.floor(at.position);
     const offset = at.position - first;
     const { step } = at;
-    this.size = size;
-    this.opaque = !video.transparent;
-    this.canvas = createCanvas(size.width, size.height);
+    this.spare = new Picture(new ImageData(size.width, size.height), !video.transparent);
     this.next = first;
     // A fast clip skips frames. FFmpeg drops them by the same sum.
     this.isKept = (n) =>
@@ -107,16 +104,19 @@ class FrameReader {
 
   /** Moves on to the frame that shows at `frame`. After the last one, that one stays. */
   async advance(frame: number) {
+    let isNew = false;
     while (!this.ended && this.next <= frame) {
       if (this.isKept(this.next)) {
-        const bytes = this.size.width * this.size.height * 4;
-        const pixels = await this.output.read(bytes);
-        if (pixels?.length === bytes)
-          this.current = new Picture(pixels, this.size, this.opaque, this.canvas);
+        if (await this.output.fill(this.spare.pixels)) isNew = true;
         else this.ended = true;
       }
       this.next++;
     }
+    if (!isNew) return;
+    const last = this.current ?? this.spare.another();
+    this.current = this.spare;
+    this.current.isDrawn = false;
+    this.spare = last;
   }
 
   close = () => this.output.close();
@@ -166,7 +166,9 @@ export class FrameRenderer {
     drawFrame(this.ctx, doc, timeMs, {
       picture: (clip) => {
         const picture = byClip.get(clip.id) ?? null;
-        return picture && { image: picture.image, ...picture.size, opaque: picture.opaque };
+        if (!picture) return null;
+        const { width, height } = picture.data;
+        return { image: picture.image, width, height, opaque: picture.opaque };
       },
     });
     return this.canvas.data();
@@ -185,8 +187,8 @@ export class FrameRenderer {
   private isUntouched(clip: PictureClip, picture: Picture, timeMs: number): boolean {
     const { doc, size } = this.project;
     if (clip.type !== "video" || !picture.opaque || clip.removeColor) return false;
-    if (picture.size.width !== size.width) return false;
-    if (picture.size.height !== size.height) return false;
+    if (picture.data.width !== size.width) return false;
+    if (picture.data.height !== size.height) return false;
     if (clip.transitionIn && timeMs < clip.startMs + clip.transitionIn.durationMs) return false;
     const seen = doc.tracks.filter((t) => t.kind === "visual" && !t.hidden && clipAt(t, timeMs));
     const plain = Transform.parse({ fit: clip.transform.fit });
@@ -252,7 +254,10 @@ export class FrameRenderer {
       ]);
       picture = this.project.ffmpeg
         .run(args, { signal: this.project.signal })
-        .then(({ stdout }) => new Picture(stdout, { width, height }, !info.video!.transparent));
+        .then(({ stdout }) => {
+          const bytes = new Uint8ClampedArray(stdout.buffer, stdout.byteOffset, stdout.length);
+          return new Picture(new ImageData(bytes, width, height), !info.video!.transparent);
+        });
       this.images.set(key, picture);
     }
     return picture;

@@ -10,6 +10,8 @@ import { before, MAX_REVISION, valid } from "./valid.ts";
 
 const name = z.string().trim().min(1).max(200);
 const clientId = z.string().max(64).optional();
+/** Stays the same when a request is sent again, so that it is done once. */
+const commitId = z.string().min(1).max(64).optional();
 
 export const projectRoutes = ({ projects, jobs }: Services) =>
   new Hono<AppEnv>()
@@ -64,8 +66,7 @@ export const projectRoutes = ({ projects, jobs }: Services) =>
             ops: z.array(Op).min(1).max(2000),
             label: z.string().min(1).max(200),
             clientId,
-            /** Stays the same when an edit is sent again, so that it is saved once. */
-            commitId: z.string().min(1).max(64).optional(),
+            commitId,
             /** Refuses the edit if a person has changed the same things since this revision. */
             baseRevision: z.number().int().min(0).optional(),
           })
@@ -101,6 +102,7 @@ export const projectRoutes = ({ projects, jobs }: Services) =>
         "json",
         z.object({
           clientId,
+          commitId,
           groupId: z.string().max(64).optional(),
           /** Passes over edits that cannot be undone because later ones are in the way. */
           skip: z.boolean().optional(),
@@ -114,12 +116,10 @@ export const projectRoutes = ({ projects, jobs }: Services) =>
     .post(
       "/:id/redo",
       requireScope("edit", { param: "id" }),
-      valid("json", z.object({ clientId })),
+      valid("json", z.object({ clientId, commitId })),
       async (c) =>
         c.json(
-          shownCommit(
-            await projects.redo(c.req.param("id"), c.get("userId"), c.req.valid("json").clientId),
-          ),
+          shownCommit(await projects.redo(c.req.param("id"), c.get("userId"), c.req.valid("json"))),
         ),
     )
     .get(
