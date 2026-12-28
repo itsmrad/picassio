@@ -45,11 +45,12 @@ export function applyRun(run: Run, event: RunEvent): { run: Run; complete: boole
     const again = change.jobId !== task.jobId && { progress: 0, message: null };
     return { ...task, ...change, ...again };
   });
-  // Steps were added or removed, an event was missed, the plan may be new, or a limit has a reason.
+  // Steps were added or removed, an event was missed, or it stopped: then the plan may be new, a
+  // limit has a reason, and an older answer still on its way would hide the last news.
   const complete =
     tasks.length === total &&
     tasks.filter((t) => t.status === "succeeded").length === done &&
-    (now.status === run.status || !["review", "paused"].includes(now.status));
+    (now.status === run.status || now.status === "active");
   const pausedBy = now.status === "paused" ? run.pausedBy : null;
   return { run: { ...run, ...now, pausedBy, tasks }, complete };
 }

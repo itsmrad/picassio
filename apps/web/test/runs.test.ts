@@ -36,11 +36,13 @@ test("an event updates steps and cost, and keeps which scene a step makes", () =
   expect(sceneState(later, "s02").task).toMatchObject({ progress: 0.7, message: "Checking" });
 });
 
-test("the run is read again when steps were added, an event was missed, or a plan is ready", () => {
+test("the run is read again when steps were added, an event was missed, a plan is ready, or it ended", () => {
   const before = run(task("a", "succeeded"), task("b", "pending"));
   expect(applyRun(before, event({ total: 3 })).complete).toBe(false);
   expect(applyRun(before, event({ done: 2 })).complete).toBe(false);
   expect(applyRun(before, event({ status: "review" })).complete).toBe(false);
+  expect(applyRun(before, event({ status: "succeeded" })).complete).toBe(false);
+  expect(applyRun(before, event({ status: "failed" })).complete).toBe(false);
 });
 
 test("a scene is made step by step, and done when it is on the timeline", () => {
