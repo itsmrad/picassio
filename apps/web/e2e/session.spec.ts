@@ -23,7 +23,7 @@ test("edits made without a connection survive a return to the tab, and are saved
   await expect(page.getByText("Not saved. No connection")).toBeVisible();
   await returnToTab(page);
   await expect(page.getByLabel("Project name")).toBeVisible();
-  await expect(page.getByText("Can't reach the server")).toBeHidden();
+  await expect(page.getByText("Can't reach the server", { exact: true })).toBeHidden();
   await reconnect(page);
   await expect(page.getByText("Saved", { exact: true })).toBeVisible({ timeout: 15_000 });
   expect(await savedTitles(page)).toEqual(["Kept"]);
@@ -186,8 +186,8 @@ test("a new project is in the list after the browser's Back button", async ({ pa
 });
 
 test("an editor that did not load opens on the second try", async ({ page }) => {
-  await signUp(page);
   await page.route("**/assets/editor-*.js", (route) => route.abort());
+  await signUp(page);
   await page.getByRole("button", { name: "New project" }).click();
   await page.getByRole("menuitem", { name: "Vertical, 9:16" }).click();
   await expect(page.getByText("This part did not load")).toBeVisible();

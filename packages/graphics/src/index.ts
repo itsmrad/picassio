@@ -29,6 +29,7 @@ import { rank } from "./templates/rank.ts";
 import { share } from "./templates/share.ts";
 import { timeline } from "./templates/timeline.ts";
 import { title } from "./templates/title.ts";
+import { travel } from "./templates/travel.ts";
 import { trend } from "./templates/trend.ts";
 import { type Ground, paletteFor, resolveTheme, THEMES, Theme, type ThemeRef } from "./theme.ts";
 
@@ -36,7 +37,7 @@ export { beatsFromCues, type SpokenWord } from "./cues.ts";
 export { ICON_NAMES } from "./icons.ts";
 export type { Picture, Speech, TextRecord } from "./stage.ts";
 export type { GraphicTemplate } from "./template.ts";
-export { type Ground, resolveTheme, THEMES, Theme, type ThemeRef } from "./theme.ts";
+export { type Ground, paletteFor, resolveTheme, THEMES, Theme, type ThemeRef } from "./theme.ts";
 
 export const TEMPLATES: Record<string, GraphicTemplate> = Object.fromEntries(
   [
@@ -46,6 +47,7 @@ export const TEMPLATES: Record<string, GraphicTemplate> = Object.fromEntries(
     number,
     bars,
     trend,
+    travel,
     share,
     rank,
     map,
@@ -305,6 +307,7 @@ export function lintGraphic(
     problems.push(
       `durationMs: ${template.id} needs at least ${template.minMs} ms, this has ${durationMs}`,
     );
+  problems.push(...(template.thin?.(spec.content) ?? []));
   const items = template.items?.(spec.content).length ?? 0;
   const { beats } = spec;
   if (beats?.length && items && beats.length !== items)

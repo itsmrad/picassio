@@ -12,6 +12,7 @@ import {
   revertEffects,
 } from "@picassio/core";
 import { and, asc, desc, eq, gt, inArray, isNull, lt, max, ne, or, sql } from "drizzle-orm";
+import { prettifyError } from "zod";
 import { currentKeyId } from "../access/current.ts";
 import type { Database, Db, Tx } from "../db/client.ts";
 import { PAGE } from "../db/page.ts";
@@ -89,9 +90,33 @@ export class Projects {
   }
 
   async create(ownerId: string, name: string, canvas: Partial<Canvas> = {}): Promise<Project> {
-    const doc = emptyProject(canvas);
+    const chosen = canvas.width || canvas.height;
+    const doc = emptyProject(chosen ? canvas : { auto: true, ...canvas });
     Canvas.parse(doc.canvas);
     return this.insert(ownerId, name, doc);
+  }
+
+  /**
+   * Makes a project from a document that came from outside. Every part is added as an operation, so
+   * it is checked like an edit. `whenValid` runs before it is saved, and not for a refused one.
+   */
+  async createFrom(
+    ownerId: string,
+    name: string,
+    doc: ProjectDoc,
+    whenValid: () => Promise<void>,
+  ): Promise<Project> {
+    const checked = explain(() =>
+      applyOps({ ...doc, tracks: [], markers: [] }, [
+        ...doc.tracks.map((track) => ({ type: "track.add" as const, track })),
+        { type: "markers.set", markers: doc.markers },
+      ]),
+    );
+    // Every later read checks this too, so a project that fails could never be opened again.
+    const result = ProjectDoc.safeParse(checked);
+    if (!result.success) throw new AppError(400, "invalid", prettifyError(result.error));
+    await whenValid();
+    return this.insert(ownerId, name, result.data);
   }
 
   private async insert(ownerId: string, name: string, doc: ProjectDoc) {
@@ -299,6 +324,8 @@ export class Projects {
       revision?: number;
       skip?: boolean;
       by?: string;
+      /** A program that does this for its user. The history names it. */
+      actor?: string;
     } = {},
   ): Promise<CommitResult> {
     return this.db.transaction(async (tx) => {
@@ -333,10 +360,11 @@ export class Projects {
           project.doc,
           group.map((r) => r.effects),
         );
+        const by = options.actor ? `${options.actor}: ` : "";
         if (reversed) {
           return this.saveReversed(tx, project, reversed, {
             kind: "undo",
-            label: `Undo: ${newest.label}`,
+            label: `${by}Undo: ${newest.label.replace(by, "")}`,
             clientId: options.clientId,
             groupId: options.by,
             targets: group.map((r) => r.revision),
@@ -354,8 +382,11 @@ export class Projects {
     });
   }
 
-  /** What undo could take back, newest first: the last revision of each change. */
-  async undoable(projectId: string, ownerId: string, limit = 20): Promise<number[]> {
+  /**
+   * What undo could take back, newest first: the last revision of each change. With `actor`, only
+   * what that program did, which is known by its name at the start of the label.
+   */
+  async undoable(projectId: string, ownerId: string, actor?: string): Promise<number[]> {
     await this.get(projectId, ownerId);
     const rows = await this.db
       .select({ revision: max(revisions.revision).mapWith(Number) })
@@ -365,11 +396,17 @@ export class Projects {
           eq(revisions.projectId, projectId),
           eq(revisions.kind, "edit"),
           eq(revisions.undone, false),
+          actor
+            ? and(
+                eq(revisions.author, "agent"),
+                sql`starts_with(${revisions.label}, ${`${actor}: `})`,
+              )
+            : undefined,
         ),
       )
       .groupBy(sql`coalesce(${revisions.groupId}, ${revisions.revision}::text)`)
       .orderBy(desc(max(revisions.revision)))
-      .limit(limit);
+      .limit(20);
     return rows.map((r) => r.revision);
   }
 

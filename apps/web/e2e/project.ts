@@ -40,7 +40,7 @@ async function read(response: APIResponse) {
   return response.json();
 }
 
-/** Uploads a file the way the app does, and waits until the server has prepared it. */
+/** Uploads a file the way the app does, and waits until the server has made its previews too. */
 async function upload(api: APIRequestContext, path: string, mime: string): Promise<AssetRef> {
   const data = await readFile(path);
   const { asset } = await read(
@@ -59,11 +59,12 @@ async function upload(api: APIRequestContext, path: string, mime: string): Promi
     .poll(
       async () => {
         ready = await read(await api.get(url));
-        return ready.status;
+        const { status, kind, files } = ready;
+        return status === "ready" && (kind === "image" || files.includes("proxy"));
       },
       { timeout: 60_000 },
     )
-    .toBe("ready");
+    .toBe(true);
   const { id, kind, name, durationMs, width, height, hasAudio } = ready;
   return { id, kind, name, durationMs, width, height, hasAudio };
 }
@@ -125,6 +126,8 @@ export const test = base.extend<{ project: TestProject }, { account: Account }>(
         await commit(all, "Prepare");
         await page.goto(`/project/${projectId}`);
         await page.getByRole("grid", { name: "Tracks" }).waitFor();
+        // It loads beside the timeline, and answers to Space once it is there.
+        await page.getByTestId("picture").waitFor();
         // The timeline zooms to fit once it knows its size.
         await page.waitForTimeout(200);
       },

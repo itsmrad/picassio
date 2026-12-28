@@ -172,7 +172,7 @@ export const sceneId = (index: number) => `s${String(index + 1).padStart(2, "0")
 export const mostOfOne = (scenes: number) => Math.max(2, Math.ceil(scenes / 5));
 
 /** Templates that draw a thing in a place. The others draw words, figures, and boxes. */
-export const DRAWN = ["travel"];
+export const DRAWN = ["travel", "fill", "crowd"];
 /** From this many scenes on, a video needs something to look at besides words. */
 const DRAWN_FROM = 8;
 

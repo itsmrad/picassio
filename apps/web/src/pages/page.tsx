@@ -23,11 +23,18 @@ export function Page({ children, wide }: { children: ReactNode; wide?: boolean }
           Picassio
         </Link>
         <span className="flex-1" />
+        <Link
+          href="/styles"
+          className="inline-flex h-7 items-center rounded-control px-3 font-medium text-text-2 hover:bg-bg-3 hover:text-text-1"
+        >
+          Styles
+        </Link>
         <AccountMenu />
       </header>
       <main className="min-h-0 flex-1 overflow-y-auto">
-        <div className={`mx-auto px-4 py-8 sm:px-6 ${wide ? "max-w-300" : "max-w-220"}`}>
-          {children}
+        {/* The same left edge on every page, so that the title stays put from one to the next. */}
+        <div className="mx-auto max-w-300 px-4 py-8 sm:px-6 min-[1680px]:max-w-400">
+          <div className={wide ? undefined : "max-w-208"}>{children}</div>
         </div>
       </main>
     </div>

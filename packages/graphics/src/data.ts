@@ -1,6 +1,7 @@
 import { mix } from "./color.ts";
+import { EASE, lerp } from "./ease.ts";
 import type { Box, Stage } from "./stage.ts";
-import { text } from "./text.ts";
+import { layout, type TextOptions, text } from "./text.ts";
 
 /** How a value is written. */
 export interface Unit {
@@ -46,9 +47,9 @@ function format(value: number, digits: number, short = false, padded = !short): 
 
 /**
  * One way of writing for all the values that are seen together, so they line up and never flicker.
- * Values that differ never read the same.
+ * Values that differ never read the same. A `steady` one keeps the zeros it counted with, as in $10.0B.
  */
-export function writer(unit: Unit, values: number[]): (value: number) => string {
+export function writer(unit: Unit, values: number[], steady = false): (value: number) => string {
   const short = unit.decimals === undefined && Math.max(...values.map(Math.abs)) >= 1e7;
   const exact = new Set(values);
   let digits = short ? 3 : (unit.decimals ?? Math.max(0, ...values.map(decimalsIn)));
@@ -56,7 +57,7 @@ export function writer(unit: Unit, values: number[]): (value: number) => string 
     digits++;
   return (value) => {
     // While a short figure counts, its zeros stay, or it would jump from side to side.
-    const written = format(value, digits, short, !short || !exact.has(value));
+    const written = format(value, digits, short, steady || !short || !exact.has(value));
     const minus = written.startsWith("-") ? "-" : "";
     return `${minus}${unit.prefix ?? ""}${written.slice(minus.length)}${unit.suffix ?? ""}`;
   };
@@ -73,6 +74,17 @@ export function ticks(low: number, high: number, count = 3): number[] {
   return Array.from({ length: Math.max(2, last - first + 1) }, (_, i) =>
     Number(((first + i) * step).toPrecision(12)),
   );
+}
+
+/** The largest size at which every text fits its own box, so that texts of one kind look alike. */
+export const sameSize = (s: Stage, texts: [string, Box][], options: TextOptions): number =>
+  Math.min(...texts.map(([value, box]) => layout(s, value, box, options).size)) / s.u;
+
+/** As `sameSize`, but a single long text gets small alone, and the others stay large. */
+export function commonSize(s: Stage, texts: [string, Box][], options: TextOptions): number {
+  const sizes = texts.map((text) => sameSize(s, [text], options)).sort((a, b) => a - b);
+  const [least, next] = sizes;
+  return sizes.length > 2 && least! < next! * 0.8 ? next! : least!;
 }
 
 /** Colours for the parts of a whole: the accent leads and the rest step back. */
@@ -106,4 +118,27 @@ export function chartFrame(s: Stage, title: string, source: string | undefined):
     );
   const top = safe.y + head + 34 * u;
   return { x: safe.x, y: top, w: safe.w, h: safe.y + safe.h - foot - top };
+}
+
+/** The time in which a figure moves to the value of a named stop. */
+export interface Stop {
+  value: number;
+  fromMs: number;
+  untilMs: number;
+}
+
+/**
+ * A figure that goes from stop to stop. `stop` is the one it stands at, and is missing on the way:
+ * then no name may be shown, or anyone who pauses there reads something false.
+ */
+export function figureAt(ms: number, stops: Stop[]): { value: number; stop?: number } {
+  const i = stops.findLastIndex((stop) => ms >= stop.fromMs);
+  if (i < 0) return { value: 0 };
+  const { value, fromMs, untilMs } = stops[i]!;
+  if (ms >= untilMs) return { value, stop: i };
+  const from = stops[i - 1]?.value ?? 0;
+  const between = lerp(from, value, EASE.inOut((ms - fromMs) / (untilMs - fromMs)));
+  // On the way from nothing the first steps are too small to write.
+  const least = from === 0 ? Math.abs(value) / 1000 : 0;
+  return { value: Math.abs(between) < least ? 0 : between };
 }
