@@ -1,7 +1,7 @@
 import type { Clip, ProjectDoc } from "@picassio/core";
 import { graphicFonts } from "@picassio/graphics/theme";
 import { captionStyleOf } from "./captions.ts";
-import { EAST, hasEastLetter, type Region, regionOf, regionsFor } from "./east.ts";
+import { EAST, hasEastLetter, lettersFor, type Region, regionOf } from "./east.ts";
 import { clearTextCaches } from "./text-cache.ts";
 
 export interface FontFile {
@@ -181,15 +181,23 @@ export function designFont(name: string, weight: number): FontFile {
 /** Signs, and anything past plain Western letters. Many designs lack these, and Inter has them. */
 const BEYOND_BASIC = /[\u00a0-\u00bf\u00d7\u00f7\u0100-\u02ff\u0370-\u052f\u1e00-\u2bff]/u;
 
-/** Files needed to draw this text in this font, in the order they are tried. */
-export function fontsFor(text: string, name: string, weight: number, region?: Region): FontFile[] {
-  const fonts = [
-    designFont(name, weight),
-    ...regionsFor(text, region).map((r) => FONTS.find((f) => f.region === r)!),
-    ...FONTS.filter((f) => !f.region && f.script?.test(text)),
-  ];
-  if (BEYOND_BASIC.test(text)) fonts.splice(1, 0, FONTS[0]!);
-  return [...new Set(fonts)];
+/**
+ * Files needed to draw this text in this font, in the order they are tried. Those that a browser
+ * loads in slices come with the letters they draw, the others with "".
+ */
+export function fontNeeds(
+  text: string,
+  name: string,
+  weight: number,
+  region?: Region,
+): [FontFile, string][] {
+  const needs = new Map<FontFile, string>([[designFont(name, weight), ""]]);
+  if (BEYOND_BASIC.test(text)) needs.set(FONTS[0]!, "");
+  for (const [r, letters] of lettersFor(text, region)) {
+    needs.set(FONTS.find((f) => f.region === r)!, letters);
+  }
+  for (const font of FONTS) if (!font.region && font.script?.test(text)) needs.set(font, "");
+  return [...needs];
 }
 
 /** Characters no font has, besides those `hasEastLetter` knows: all that the files were cut down to. */
@@ -264,19 +272,21 @@ export const cssFont = (
   size: number,
   region?: Region,
 ) =>
-  `${weight} ${size}px ${fontsFor(text, name, weight, region)
-    .map((f) => `"${f.family}"`)
+  `${weight} ${size}px ${fontNeeds(text, name, weight, region)
+    .map(([f]) => `"${f.family}"`)
     .join(", ")}, sans-serif`;
 
-/** Files to load before drawing a project. */
-export function fontsUsed(doc: ProjectDoc): FontFile[] {
-  const used = new Set<FontFile>();
+/** What to load before drawing a project, for `loadFonts`. */
+export function projectFonts(doc: ProjectDoc): Map<FontFile, string> {
+  const needs = new Map<FontFile, string>();
   for (const track of doc.tracks) {
     for (const clip of track.clips) {
       const text = textOf(clip);
       const region = regionIn(doc, clip);
       const add = (name: string, weight: number) => {
-        for (const font of fontsFor(text, name, weight, region)) used.add(font);
+        for (const [font, letters] of fontNeeds(text, name, weight, region)) {
+          needs.set(font, (needs.get(font) ?? "") + letters);
+        }
       };
       if (clip.type === "text") {
         add(clip.style.font, clip.style.weight);
@@ -288,34 +298,81 @@ export function fontsUsed(doc: ProjectDoc): FontFile[] {
       }
     }
   }
-  return [...used];
+  return needs;
 }
 
+// A worker has its own set of fonts.
+const available = () =>
+  ("document" in globalThis ? document : (globalThis as unknown as Document)).fonts;
 const loads = new Map<string, Promise<unknown>>();
 
-/** Browser only. Loads fonts once each; draw again when it resolves. In Node use `registerFonts`. */
-export async function loadFonts(fonts: readonly FontFile[] = FONTS): Promise<void> {
-  // A worker has its own set of fonts.
-  const available = ("document" in globalThis ? document : globalThis) as unknown as {
-    fonts: Set<FontFace>;
-  };
-  for (const font of fonts) {
-    if (loads.has(font.family)) continue;
-    const face = new FontFace(font.family, `url(${JSON.stringify(font.url)})`, {
-      weight: font.weight,
-      style: font.style,
+/**
+ * Browser only. Loads fonts once each, and of the large ones only the slices with these letters;
+ * draw again when it resolves. In Node use `registerFonts`.
+ */
+export async function loadFonts(needs: Iterable<readonly [FontFile, string]>): Promise<void> {
+  await Promise.all(
+    Array.from(needs, ([font, letters]) =>
+      font.region ? loadSlices(font, font.region, letters) : loadWhole(font),
+    ),
+  );
+}
+
+const loadWhole = (font: FontFile) => once(font.family, () => addFace(font, font.url));
+
+async function addFace({ family, weight, style }: FontFile, url: string, unicodeRange?: string) {
+  const face = new FontFace(family, `url(${JSON.stringify(url)})`, {
+    weight,
+    style,
+    ...(unicodeRange && { unicodeRange }),
+  });
+  await face.load();
+  available().add(face);
+  clearTextCaches();
+}
+
+/** Runs it the first time only, unless it failed. */
+function once<T>(key: string, load: () => Promise<T>): Promise<T> {
+  let running = loads.get(key) as Promise<T> | undefined;
+  if (!running) {
+    running = load().catch((error) => {
+      loads.delete(key);
+      throw error;
     });
-    const load = face.load().then(
-      () => {
-        available.fonts.add(face);
-        clearTextCaches();
-      },
-      (error) => {
-        loads.delete(font.family);
-        throw error;
-      },
-    );
-    loads.set(font.family, load);
+    loads.set(key, running);
   }
-  await Promise.all(fonts.map((f) => loads.get(f.family)));
+  return running;
+}
+
+type Slice = [letters: string, file: URL];
+// Each list is large, so it has a file of its own that only text in that language brings.
+const SLICES: Record<Region, () => Promise<{ SLICES: Slice[] }>> = {
+  sc: () => import("./slices/sc.ts"),
+  tc: () => import("./slices/tc.ts"),
+  jp: () => import("./slices/jp.ts"),
+  kr: () => import("./slices/kr.ts"),
+};
+
+/** The slice of each letter. */
+async function slicesByLetter(region: Region): Promise<Map<string, Slice>> {
+  const found = new Map<string, Slice>();
+  for (const slice of (await SLICES[region]()).SLICES) {
+    for (const range of slice[0].split(",")) {
+      const [first, last = first] = range.slice(2).split("-") as [string, string?];
+      for (let code = Number.parseInt(first, 16); code <= Number.parseInt(last, 16); code++) {
+        found.set(String.fromCodePoint(code), slice);
+      }
+    }
+  }
+  return found;
+}
+
+async function loadSlices(font: FontFile, region: Region, letters: string) {
+  const byLetter = await once(`slices ${region}`, () => slicesByLetter(region));
+  const needed = new Set(Array.from(letters, (letter) => byLetter.get(letter)!));
+  // All are waited for, so that whoever draws again after a failure draws those that did load.
+  const loaded = await Promise.allSettled(
+    Array.from(needed, ([range, file]) => once(file.href, () => addFace(font, file.href, range))),
+  );
+  for (const slice of loaded) if (slice.status === "rejected") throw slice.reason;
 }

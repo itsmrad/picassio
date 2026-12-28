@@ -40,18 +40,50 @@ export function onLayer(ctx: Ctx, draw: (layer: Ctx) => void, use: (layer: Surfa
   });
 }
 
+/** The same with a layer just large enough for a box. What is drawn outside the box is lost. */
+export function onSmallLayer(
+  ctx: Ctx,
+  box: { x: number; y: number; width: number; height: number },
+  draw: (layer: Ctx) => void,
+  use: (layer: Surface, x: number, y: number) => void,
+) {
+  const { a, b, c, d, e, f } = ctx.getTransform();
+  const corners = [0, 1, 2, 3].map((i) => {
+    const x = box.x + (i & 1 ? box.width : 0);
+    const y = box.y + (i & 2 ? box.height : 0);
+    return [a * x + c * y + e, b * x + d * y + f] as const;
+  });
+  const [xs, ys] = [corners.map(([x]) => x), corners.map(([, y]) => y)];
+  // Whole pixels, so that letters look the same as without a layer.
+  const left = Math.max(0, Math.floor(Math.min(...xs)));
+  const top = Math.max(0, Math.floor(Math.min(...ys)));
+  const right = Math.min(ctx.canvas.width, Math.ceil(Math.max(...xs)));
+  const bottom = Math.min(ctx.canvas.height, Math.ceil(Math.max(...ys)));
+  if (right <= left || bottom <= top) return;
+  // Few different sizes, so that the next frame can use the same canvas.
+  const upTo = (n: number) => Math.ceil(n / 128) * 128;
+  const size = { width: upTo(right - left), height: upTo(bottom - top) };
+  borrowCanvas(ctx, size, (layer, canvas) => {
+    layer.setTransform(a, b, c, d, e - left, f - top);
+    draw(layer);
+    use(canvas, left, top);
+  });
+}
+
 /** Copies a layer back, pixel for pixel, whatever the current transform is. */
 export function stamp(
   ctx: Ctx,
   layer: Surface,
   alpha = 1,
   operation: GlobalCompositeOperation = "source-over",
+  x = 0,
+  y = 0,
 ) {
   ctx.save();
   ctx.resetTransform();
   ctx.globalAlpha = alpha;
   ctx.globalCompositeOperation = operation;
-  ctx.drawImage(layer, 0, 0);
+  ctx.drawImage(layer, x, y);
   ctx.restore();
 }
 

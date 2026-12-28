@@ -80,7 +80,7 @@ export const runRoutes = ({ runs, studio }: Services) =>
       valid("json", z.object({ version: z.int().optional(), budgetUsd: budgetUsd.optional() })),
       async (c) =>
         c.json(
-          shownRun(await runs.resume(c.req.param("id"), c.get("userId"), c.req.valid("json"))),
+          shownRun(await studio.resume(c.req.param("id"), c.get("userId"), c.req.valid("json"))),
         ),
     )
     .post(

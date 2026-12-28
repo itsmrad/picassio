@@ -82,6 +82,53 @@ test("an upload goes on only with the same file, not one of the same size", asyn
   expect(hash(await file.body())).toBe(hash(readFileSync(path)));
 });
 
+test("a file that gets ready while the list is still loading is shown", async ({
+  page,
+  project,
+}) => {
+  const path = media("early.png", "testsrc2=s=640x360:d=1:r=1");
+  let release = () => {};
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  // Every answer is as old as its question, and arrives late.
+  await page.route("**/api/assets?projectId=*", async (route) => {
+    const response = await route.fetch();
+    await released;
+    // The page may have stopped waiting for this one.
+    await route.fulfill({ response }).catch(() => {});
+  });
+  await page.reload();
+  await upload(page, path);
+  const status = async () =>
+    (await (await page.request.get(`/api/assets?projectId=${project.id}`)).json())[0]?.status;
+  await expect.poll(status, { timeout: 15_000 }).toBe("ready");
+  release();
+  await expect(
+    page.getByRole("button", { name: `Add ${basename(path)} to the timeline` }),
+  ).toBeVisible();
+});
+
+test("a file that is uploaded from elsewhere no longer counts as stopped", async ({
+  page,
+  project,
+  baseURL,
+}) => {
+  const headers = { origin: baseURL! };
+  const bytes = readFileSync(media("elsewhere.png", "testsrc2=s=640x360:d=1:r=1"));
+  const file = { name: "elsewhere.png", mime: "image/png", sizeBytes: bytes.length };
+  const data = { ...file, projectId: project.id };
+  const { asset } = await (await page.request.post("/api/assets", { headers, data })).json();
+  await page.reload();
+  await expect(page.getByText(/^Stopped at 0%/)).toBeVisible();
+  const address = `/api/assets/${asset.id}/upload`;
+  await page.request.put(`${address}?offset=0`, { headers, data: bytes });
+  await page.request.post(`${address}/finish`, { headers });
+  await expect(page.getByRole("button", { name: "Add elsewhere.png to the timeline" })).toBeVisible(
+    { timeout: 15_000 },
+  );
+});
+
 test("cancelling without a connection keeps the upload, so it can go on", async ({
   page,
   project,

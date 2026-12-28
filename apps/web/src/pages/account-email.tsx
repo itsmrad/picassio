@@ -25,7 +25,9 @@ export function NewPasswordPage() {
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [state, setState] = useState<"choose" | "expired" | "done">(token ? "choose" : "expired");
+  const [state, setState] = useState<"choose" | "expired" | "unsure" | "done">(
+    token ? "choose" : "expired",
+  );
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -37,6 +39,7 @@ export function NewPasswordPage() {
     setBusy(false);
     if (!refused) setState("done");
     else if (refused.code === "INVALID_TOKEN") setState("expired");
+    else if (refused.status >= 500) setState("unsure");
     else setError(explain(refused).text);
   };
 
@@ -46,7 +49,14 @@ export function NewPasswordPage() {
         <p role="status" className="text-text-2">
           You are signed out everywhere. Your API keys stopped working too. Make new ones in
           Settings. Your webhooks are paused. If you had connected your own AI service, it was
-          removed. Add it again in Settings.
+          removed. Add it again in Settings. Work in progress that costs money was stopped.
+        </p>
+        <p className="text-text-2">
+          Keys for other AI services are still saved. Someone else may have added one, so{" "}
+          <a href="/settings/your-keys" className="font-medium underline underline-offset-3">
+            check your keys
+          </a>
+          .
         </p>
         <p className="text-text-2">
           Links you shared still work. To end one, open its project, choose Export, then Stop
@@ -64,6 +74,20 @@ export function NewPasswordPage() {
           ask={(email) => auth.requestPasswordReset({ email })}
         />
         <ToApp>Back to sign in</ToApp>
+      </Page>
+    );
+  }
+  if (state === "unsure") {
+    return (
+      <Page title="Something went wrong">
+        <p role="alert" className="text-text-2">
+          Your password may already have changed. Try signing in, or get a new link.
+        </p>
+        <ToApp>Sign in</ToApp>
+        <AskForLink
+          hint="We send you a link to choose a new one."
+          ask={(email) => auth.requestPasswordReset({ email })}
+        />
       </Page>
     );
   }

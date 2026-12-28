@@ -20,6 +20,29 @@ const textsOf = (
     middle: r.ink.x + r.ink.w / 2,
   }));
 
+test("a figure is explained first, and its label comes with it, not before", () => {
+  const content = {
+    value: 18000,
+    prefix: "$",
+    label: "or more, a year",
+    context: "7% of $262,000",
+  };
+  for (const ground of ["base", "none"] as const) {
+    const late = spec("number", "figure", content, { beats: [7000], ground });
+    const seen = (graphic: GraphicSpec, ms: number) =>
+      textsOf(graphic, ms, SHAPES[0], 11_000).map((r) => r.text);
+    expect(seen(late, 3000)).toEqual([content.context]);
+    expect(seen(late, 6400)).toHaveLength(3);
+    // It counts until its word is said, also late in the clip.
+    expect(seen(late, 6000)).not.toContain("$18,000");
+    expect(seen({ ...late, beats: [9000] }, 8000)).not.toContain("$18,000");
+    expect(seen(late, 8000)).toEqual(expect.arrayContaining(["$18,000", content.label]));
+    const { context: _, ...lone } = content;
+    // Without that line the frame would be empty, so the label holds the place.
+    expect(seen({ ...late, content: lone }, 3000)).toEqual([content.label]);
+  }
+});
+
 describe("figures", () => {
   test.each([
     [

@@ -1,7 +1,7 @@
 import { drawGraphic, type GraphicSpec, imagesIn } from "@picassio/graphics";
 import { graphicFonts } from "@picassio/graphics/theme";
-import { loadFonts } from "@picassio/render";
-import { fontsFor } from "@picassio/render/fonts";
+import { drawableText, loadFonts } from "@picassio/render";
+import { fontNeeds } from "@picassio/render/fonts";
 import { useEffect, useRef } from "react";
 import { fileUrl } from "./assets.ts";
 
@@ -47,13 +47,13 @@ export function GraphicPreview({ spec, durationMs, canvas, playing }: Props) {
     let frame = 0;
     let gone = false;
     const start = async () => {
-      const text = JSON.stringify(spec.content);
-      const fonts = graphicFonts({ ...spec }).flatMap((name) => fontsFor(text, name, 400));
+      const text = drawableText(JSON.stringify(spec.content));
+      const needs = graphicFonts({ ...spec }).flatMap((name) => fontNeeds(text, name, 400));
       const ids = imagesIn(spec);
       const [images] = await Promise.all([
         Promise.all(ids.map(loadPicture)),
         // A missing font is drawn with another one.
-        loadFonts([...new Set(fonts)]).catch(() => {}),
+        loadFonts(needs).catch(() => {}),
       ]);
       if (gone) return;
       const wide = Math.round(target.clientWidth * devicePixelRatio);

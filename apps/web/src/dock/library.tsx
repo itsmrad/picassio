@@ -14,6 +14,7 @@ import { create } from "zustand";
 import { playback } from "../editor/playback.ts";
 import { useEditor, useEditorStore } from "../editor/store.ts";
 import { listen } from "../lib/events.ts";
+import { readAgain } from "../lib/queries.ts";
 import { Button } from "../ui/button.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
 import { Input } from "../ui/input.tsx";
@@ -100,7 +101,7 @@ export function useLibrary(projectId: string) {
   useEffect(() => {
     if (!saved || listed.current === used) return;
     listed.current = used;
-    void queries.invalidateQueries({ queryKey: ["assets", projectId] });
+    void readAgain(queries, ["assets", projectId]);
   }, [saved, used, queries, projectId]);
 
   // Another project starts afresh.
@@ -111,7 +112,7 @@ export function useLibrary(projectId: string) {
       listen(
         projectId,
         { asset: (event) => applyAssetEvent(queries, event) },
-        () => void queries.invalidateQueries({ queryKey: ["assets"] }),
+        () => void readAgain(queries, ["assets"]),
       ),
     [projectId, queries],
   );

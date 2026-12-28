@@ -12,12 +12,21 @@ export class ProviderError extends AppError {
   readonly maybeCharged: boolean;
   /** What the provider answered with, if it did. */
   readonly answered: number | undefined;
-  constructor(reason: Reason, message: string, maybeCharged = false, answered?: number) {
+  /** What it cost all the same, when the provider says so. */
+  readonly costUsd: number | undefined;
+  constructor(
+    reason: Reason,
+    message: string,
+    maybeCharged = false,
+    answered?: number,
+    costUsd?: number,
+  ) {
     super(STATUS[reason], reason, message);
     this.name = "ProviderError";
     this.reason = reason;
     this.maybeCharged = maybeCharged;
     this.answered = answered;
+    this.costUsd = costUsd;
   }
 }
 
@@ -33,9 +42,11 @@ const STATUS: Record<Reason, AppError["status"]> = {
 };
 const NO_CREDIT =
   /insufficient.{0,3}(quota|credit|fund|balance)|quota_exceeded|credit.balance|exhausted balance|spend_limit|spend_budget|no credits|payment_required/i;
-const PLAN = /paid_plan|missing_permission|limited_access|feature_not_available|subscription/i;
+const PLAN =
+  /paid_plan|missing_permission|limited_access|feature_not_available|subscription|must be verified/i;
 /** In a code, such as "PROHIBITED_CONTENT", one word is enough. In a sentence it could be about anything. */
-const REFUSED_CODE = /content_policy|content_filter|moderation|safety|nsfw|prohibited/i;
+const REFUSED_CODE =
+  /content_policy|content_filter|moderation|safety|nsfw|prohibited|jailbreak|blocklist/i;
 const REFUSED =
   /content.(policy|filter|moderation)|moderation (system|filter|policy)|nsfw|safety (system|filter|check|policy|setting|reason)|prohibited (content|use)|violat\w+ .{0,40}(polic|terms|guideline)/i;
 const BAD_KEY =
