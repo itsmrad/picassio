@@ -6,7 +6,8 @@ import { Filmstrip, type Span, Still, Waveform } from "./clip-picture.tsx";
 import { gainToY } from "./drag.ts";
 import { HEADER_PX, SOUND_PX, spoken, useView } from "./view.ts";
 
-const ClipGraphic = lazy(() => import("./clip-graphic.tsx"));
+// Without its picture a graphic still has its name, so a failed load must not take the timeline away.
+const ClipGraphic = lazy(() => import("./clip-graphic.tsx").catch(() => ({ default: () => null })));
 
 const LABEL_PX = 16;
 const COLORLESS_PX = 24;

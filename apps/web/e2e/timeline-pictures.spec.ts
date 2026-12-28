@@ -54,3 +54,24 @@ test("each graphic on the timeline shows a small picture of itself", async ({ pa
   await expect.poll(async () => (await picture("two")).colors).toBeGreaterThan(5);
   expect((await picture("one")).url).not.toBe((await picture("two")).url);
 });
+
+test("a graphic whose picture does not load leaves the timeline as it is", async ({
+  page,
+  project,
+}) => {
+  let refused = 0;
+  await page.route("**/assets/clip-graphic-*.js", (route) => {
+    refused++;
+    return route.abort();
+  });
+  await page.reload();
+  await page.getByRole("tab", { name: "Graphics" }).click();
+  await page.getByRole("button", { name: "Add List" }).click();
+  await expect.poll(async () => (await project.doc()).tracks[0]!.clips.length).toBe(1);
+  // The clip is there while its picture loads, so give the failure time to arrive.
+  await page.waitForTimeout(500);
+  expect(refused).toBeGreaterThan(0);
+  await expect(page.locator("[data-clip]")).toBeVisible();
+  await expect(page.locator("[data-clip] canvas")).toHaveCount(0);
+  await expect(page.getByText("This part did not load")).toBeHidden();
+});
