@@ -75,7 +75,9 @@ export function useRecordings() {
   useEffect(() => {
     editor = opened;
     load().then(
-      ({ offerUnsaved }) => editor === opened && offerUnsaved(),
+      ({ offerUnsaved }) => {
+        if (editor === opened) void offerUnsaved();
+      },
       () => {},
     );
     // Out of sight, nothing would say that the microphone is on.

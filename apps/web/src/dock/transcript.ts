@@ -12,7 +12,7 @@ import {
   type SpokenWord,
   Track,
 } from "@picassio/core";
-import { MOST_WORDS, rewordCue } from "./clip-edits.ts";
+import { MOST_WORDS, rewordCue } from "./cues.ts";
 import { type Found, speaks } from "./speaks.ts";
 
 export { type Found, speaks };
