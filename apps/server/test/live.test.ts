@@ -11,7 +11,8 @@ import { testServer, until } from "./helpers.ts";
  */
 const LIMIT_USD = 2;
 const OUT = "data/live";
-const { LIVE_AI, FAL_KEY, ELEVENLABS_API_KEY, SARVAM_API_KEY, FFPROBE_PATH } = process.env;
+const { LIVE_AI, ANTHROPIC_API_KEY, FAL_KEY, ELEVENLABS_API_KEY, SARVAM_API_KEY, FFPROBE_PATH } =
+  process.env;
 
 let server: Awaited<ReturnType<typeof testServer>>;
 let ana: Awaited<ReturnType<typeof server.signUp>>;
@@ -79,6 +80,26 @@ async function make(name: string, request: object) {
 }
 const types = (made: { streams: { codec_type: string }[] }) =>
   made.streams.map((s) => s.codec_type).sort();
+
+/** Free: each provider is only asked whether it knows the key. */
+describe.runIf(LIVE_AI)("saving a key", { timeout: 60_000 }, () => {
+  const keys = {
+    anthropic: ANTHROPIC_API_KEY,
+    fal: FAL_KEY,
+    elevenlabs: ELEVENLABS_API_KEY,
+    sarvam: SARVAM_API_KEY,
+  };
+  test.each(Object.entries(keys).filter(([, key]) => key))("%s", async (provider, key) => {
+    const save = (value: string) => ana("PUT", `/api/providers/${provider}/key`, { key: value });
+    // The same shape, but wrong.
+    const wrong = await save(`${key!.slice(0, -6)}000000`);
+    expect(wrong.body.error?.code).toBe("bad_key");
+    const right = await save(key!);
+    expect(right.status, right.body.error?.message).toBe(200);
+    expect(JSON.stringify(right.body)).not.toContain(key!);
+    await ana("DELETE", `/api/providers/${provider}/key`);
+  });
+});
 
 describe.runIf(LIVE_AI && FAL_KEY)("fal", { timeout: 900_000, concurrent: true }, () => {
   let bicycle: Promise<{ id: string; streams: { width?: number; height?: number }[] }> | undefined;

@@ -12,6 +12,7 @@ import { Menu, type MenuEntry } from "../ui/menu.tsx";
 import { Page } from "./page.tsx";
 import {
   FORMATS,
+  MATCH_FIRST,
   type ProjectItem,
   useCreateProject,
   useProjectActions,
@@ -32,7 +33,7 @@ export function ProjectsPage() {
   const newProject = (
     <Menu
       align="end"
-      items={FORMATS.map((format) => ({
+      items={[MATCH_FIRST, ...FORMATS].map((format) => ({
         label: format.label,
         onSelect: () => create.mutate(format),
       }))}

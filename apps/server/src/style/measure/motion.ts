@@ -17,6 +17,9 @@ export interface ShotMotion {
 }
 type Easing = FieldValue<"look.easing">;
 
+/** Percent per second. Faster than this it is no slow zoom: the camera itself travels. */
+export const FASTEST_ZOOM = 6;
+
 export async function readMotion(scan: Scan, from: number, to: number): Promise<ShotMotion> {
   const { fps, grey, greySize } = scan;
   const step = Math.max(1, Math.round(fps / 10));
@@ -36,7 +39,7 @@ export async function readMotion(scan: Scan, from: number, to: number): Promise<
 
   const punches = findPunches(scales, scan, from, step);
   const quick = punches.reduce((total, p) => total + Math.log(p.scale), 0);
-  const growth = scales.at(-1)! - quick;
+  const growth = (await slowGrowth(scan, from, step, scales, punches)) - quick;
   const drift = (Math.exp(growth / seconds) - 1) * 100;
   const path = Math.hypot(mean(moves.map((m) => m.dx)), mean(moves.map((m) => m.dy)));
   const travel = (path * moves.length) / seconds;
@@ -46,12 +49,39 @@ export async function readMotion(scan: Scan, from: number, to: number): Promise<
   );
   const drifts = Math.abs(drift) > 0.7 && Math.abs(growth) > 0.012;
   const kind = drifts ? "zoom" : travel > 0.025 ? "pan" : jitter > 0.0022 ? "shaky" : "still";
-  // Moving this fast, the camera travels through the scene, and a quicker moment is no punch-in.
-  const travels = Math.abs(drift) > 5;
+  // While the camera travels, a quicker moment is no punch-in.
+  const travels = Math.abs(drift) > FASTEST_ZOOM;
   return {
     ...{ kind, drift: drifts ? drift : 0, punches: travels ? [] : punches },
     followed: good / moves.length,
   };
+}
+
+/**
+ * How much the picture grows over the shot. Tenths of a second apart, pictures differ so little that
+ * each step comes out a bit too small, and it adds up. A second apart, the same error hardly counts.
+ */
+async function slowGrowth(
+  { fps, grey, greySize, startMs }: Scan,
+  from: number,
+  step: number,
+  scales: number[],
+  punches: ShotMotion["punches"],
+): Promise<number> {
+  let growth = 0;
+  const far = Math.max(1, Math.round(fps / step));
+  for (let i = 0; i + 1 < scales.length; i += far) {
+    await breathe();
+    const end = Math.min(scales.length - 1, i + far);
+    const steps = scales[end]! - scales[i]!;
+    const [a, b] = [from + i * step, from + end * step];
+    const at = (frame: number) => startMs + (frame * 1000) / fps;
+    const quick = punches.some((p) => p.atMs < at(b) && p.atMs + 600 > at(a));
+    const whole = register(grey[a]!, grey[b]!, greySize, Math.exp(steps));
+    const agrees = Math.abs(Math.log(whole.scale) - steps) < Math.abs(steps) * 0.4 + 0.004;
+    growth += !quick && whole.match > 0.7 && agrees ? Math.log(whole.scale) : steps;
+  }
+  return growth;
 }
 
 /** Jumps in scale of 5% or more that take at most half a second. */

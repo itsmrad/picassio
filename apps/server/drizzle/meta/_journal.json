@@ -71,6 +71,20 @@
       "when": 1798411056053,
       "tag": "0009_styles",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798413513418,
+      "tag": "0010_provider_keys",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1798415243752,
+      "tag": "0011_webhook_pause",
+      "breakpoints": true
     }
   ]
 }

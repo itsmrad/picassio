@@ -18,6 +18,13 @@ export interface VideoInfo {
   transparent: boolean;
 }
 
+export interface AudioInfo {
+  index: number;
+  codec: string;
+  channels: number;
+  sampleRate: number;
+}
+
 export interface MediaInfo {
   /** null when there is nothing to see or hear. */
   kind: AssetKind | null;
@@ -28,7 +35,7 @@ export interface MediaInfo {
   /** 0 when unknown, and for images. */
   durationMs: number;
   video: VideoInfo | null;
-  audio: { index: number; codec: string; channels: number; sampleRate: number } | null;
+  audio: AudioInfo | null;
   /** The first picture that comes with a sound file. */
   cover: { index: number; width: number; height: number } | null;
 }
