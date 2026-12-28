@@ -2,6 +2,7 @@ import type { Plan } from "@picassio/server/plan";
 import { hashKey, type QueryClient } from "@tanstack/react-query";
 import { createStore } from "zustand";
 import type { ApiError } from "../lib/api.ts";
+import { askBeforeLeaving } from "../ui/saved-text.tsx";
 import { toast } from "../ui/toast.tsx";
 import { isRewritten } from "./plan.ts";
 import { getRun, isOutdated, type Run, runKey, savePlan } from "./server.ts";
@@ -28,13 +29,6 @@ export function draftOf(queries: QueryClient, runId: string, plan: Plan): Draft 
 export function dropDraft(queries: QueryClient, runId: string) {
   drafts.get(queries)?.get(runId)?.drop();
   drafts.get(queries)?.delete(runId);
-}
-
-/** The browser asks before it closes or reloads the page, until the returned function is called. */
-export function askBeforeLeaving() {
-  const ask = (event: BeforeUnloadEvent) => event.preventDefault();
-  window.addEventListener("beforeunload", ask);
-  return () => window.removeEventListener("beforeunload", ask);
 }
 
 /** The parts a person can change. The database gives the fields of a scene in another order. */

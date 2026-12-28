@@ -7,14 +7,13 @@ import type { Config } from "../env.ts";
 import { AppError, notFound } from "../errors.ts";
 import {
   findProgram,
-  forgetLimits,
-  forgetRefusal,
-  holdRefusal,
   lastLimits,
   lastRefusal,
   type OwnToken,
   type Program,
   runProgram,
+  tokenChanged,
+  tryAnother,
 } from "./programs.ts";
 
 const CHECK_MS = 90_000;
@@ -81,9 +80,7 @@ export class ProgramTokens {
       throw new AppError(422, "not_a_token", text);
     }
     const ownerId = asker.userId;
-    // The new token can be of another subscription.
-    forgetLimits(program, ownerId);
-    const putBack = holdRefusal(program, ownerId);
+    const putBack = tryAnother(program, ownerId);
     const checked = await this.check(program, { ownerId, token }).catch((error) => {
       // It is not saved, so this says nothing about the one that may be.
       putBack();
@@ -101,8 +98,7 @@ export class ProgramTokens {
         .values({ ownerId, provider: PROGRAM, ...values })
         .onConflictDoUpdate({ target: [providerKeys.ownerId, providerKeys.provider], set: values });
     });
-    // An answer that still uses the earlier token may end after this.
-    if (!checked.note) forgetRefusal(program, ownerId);
+    tokenChanged(program, ownerId, checked);
     return checked;
   }
 
@@ -122,9 +118,7 @@ export class ProgramTokens {
   async remove(ownerId: string) {
     await this.database.db.delete(providerKeys).where(whose(ownerId));
     const program = findProgram(this.config, PROGRAM);
-    if (!program) return;
-    forgetRefusal(program, ownerId);
-    forgetLimits(program, ownerId);
+    if (program) tokenChanged(program, ownerId);
   }
 
   private program(): Program {

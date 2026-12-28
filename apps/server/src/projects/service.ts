@@ -21,6 +21,7 @@ import {
   getTableColumns,
   gt,
   inArray,
+  isNotNull,
   isNull,
   lt,
   lte,
@@ -30,9 +31,12 @@ import {
   or,
   sql,
 } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { prettifyError } from "zod";
 import { currentKeyId } from "../access/current.ts";
 import {
+  goneAt,
+  isThere,
   keepForOwner,
   may,
   type Right,
@@ -40,6 +44,7 @@ import {
   refuseUnless,
   requireRight,
   roleIn,
+  rootOf,
   shareAdded,
 } from "../access/project.ts";
 import type { Database, Db, Tx } from "../db/client.ts";
@@ -51,6 +56,7 @@ import {
   projects,
   type RevisionAuthor,
   revisions,
+  series,
   shares,
   user,
   versions,
@@ -122,7 +128,8 @@ export class Projects {
     return this.database.db;
   }
 
-  async list(ownerId: string) {
+  /** Without episodes, which are listed in their series. With `only`, that one project, whatever it is. */
+  async list(ownerId: string, only?: string) {
     const { projectId, userId } = projectMembers;
     const shared = this.db
       .select({ id: projectId })
@@ -138,14 +145,18 @@ export class Projects {
         canvas: sql<Canvas>`${projects.doc}->'canvas'`,
         createdAt: projects.createdAt,
         updatedAt: projects.updatedAt,
-        role: sql<Role>`coalesce(${projectMembers.role}, 'owner')`,
+        role: sql<Role>`${roleIn(ownerId, projects.id)}`,
       })
       .from(projects)
-      .leftJoin(projectMembers, and(eq(projectId, projects.id), eq(userId, ownerId)))
       .where(
         and(
-          or(eq(projects.ownerId, ownerId), inArray(projects.id, shared)),
-          isNull(projects.deletedAt),
+          only
+            ? and(eq(projects.id, only), may(ownerId, "read", projects.id), isThere(projects.id))
+            : and(
+                or(eq(projects.ownerId, ownerId), inArray(projects.id, shared)),
+                isNull(projects.seriesId),
+                isNull(projects.deletedAt),
+              ),
         ),
       )
       .orderBy(desc(projects.updatedAt));
@@ -213,10 +224,15 @@ export class Projects {
   /** Whether a project this person can open has the file described like this. */
   async uses(ownerId: string, file: AssetRef): Promise<boolean> {
     const described = sql`${projects.doc}->'assets'->${file.id}::text = ${JSON.stringify(file)}::jsonb`;
+    // The file first: asking for the rights in every project there is takes long.
+    const users = sql`(with users as materialized (
+      select ${projects.id} from ${projects} where ${described}) select id from users)`;
     const [found] = await this.db
       .select({ id: projects.id })
       .from(projects)
-      .where(and(may(ownerId, "read", projects.id), isNull(projects.deletedAt), described))
+      .where(
+        and(inArray(projects.id, users), may(ownerId, "read", projects.id), isThere(projects.id)),
+      )
       .limit(1);
     return !!found;
   }
@@ -232,13 +248,7 @@ export class Projects {
         role: sql<Role>`${roleIn(ownerId, projectId)}`,
       })
       .from(projects)
-      .where(
-        and(
-          eq(projects.id, projectId),
-          may(ownerId, "read", projectId),
-          isNull(projects.deletedAt),
-        ),
-      );
+      .where(and(eq(projects.id, projectId), may(ownerId, "read", projectId), isThere(projectId)));
   }
 
   private async complete(
@@ -339,16 +349,38 @@ export class Projects {
     await this.tellMembers(projectId);
   }
 
+  /** Not the episodes of a series or project that is in the bin itself. They come back with that. */
   async listRemoved(ownerId: string) {
-    const rows = await this.db
-      .select({ id: projects.id, name: projects.name, deletedAt: projects.deletedAt })
+    const { season, episodeNo } = projects;
+    return this.db
+      .select({
+        ...{ id: projects.id, name: projects.name, deletedAt: projects.deletedAt },
+        ...{ seriesName: series.name, season, episodeNo },
+      })
       .from(projects)
-      .where(and(eq(projects.ownerId, ownerId), gt(projects.deletedAt, keptSince())))
+      .leftJoin(series, eq(series.id, projects.seriesId))
+      .where(
+        and(
+          eq(projects.ownerId, ownerId),
+          gt(projects.deletedAt, keptSince()),
+          or(isNull(projects.seriesId), and(isNull(series.deletedAt), isThere(series.projectId))),
+        ),
+      )
       .orderBy(desc(projects.deletedAt));
-    return rows;
   }
 
   async restore(projectId: string, ownerId: string) {
+    const [within] = await this.db
+      .select({
+        isThere: sql<boolean>`${series.deletedAt} is null and ${isThere(series.projectId)}`,
+      })
+      .from(projects)
+      .innerJoin(series, eq(series.id, projects.seriesId))
+      .where(and(eq(projects.id, projectId), eq(projects.ownerId, ownerId)));
+    if (within && !within.isThere) {
+      const text = "This episode's series is in the bin. Restore the series or its project first.";
+      throw new AppError(409, "series_removed", text);
+    }
     const [row] = await this.db
       .update(projects)
       .set({ deletedAt: null })
@@ -365,18 +397,20 @@ export class Projects {
   }
 
   /** Has everyone who was invited look again at what they may do. */
-  private async tellMembers(projectId: string) {
+  async tellMembers(projectId: string) {
     const members = await this.db
       .select()
       .from(projectMembers)
-      .where(eq(projectMembers.projectId, projectId));
+      .where(eq(projectMembers.projectId, rootOf(projectId)));
     for (const { userId } of members) await this.events.accessChanged(userId, projectId);
   }
 
   /**
    * Deletes projects for good that nobody can restore any more, with their history and chats. Files
-   * stay in the library of whoever added them. One project at a time, and one that fails does not count, so that it holds
-   * up no other.
+   * stay in the library of whoever added them. Episodes go before their series, and those before their
+   * project, which waits for the last of them. One project at a time, and one that fails does not
+   * count, so that it holds up no other. For the same reason a project with many episodes takes turns
+   * with the rest.
    * shortcut: 50 each hour, until people delete more than that.
    */
   async purge() {
@@ -395,12 +429,27 @@ export class Projects {
           ),
         ),
       );
-    const over = and(lt(projects.deletedAt, since), notExists(busy));
+    const left = alias(projects, "episode");
+    const episodes = this.db
+      .select({ id: left.id })
+      .from(left)
+      .innerJoin(series, eq(series.id, left.seriesId))
+      .where(eq(series.projectId, projects.id));
+    const over = and(
+      // The quick question first: most projects are neither.
+      or(isNotNull(projects.deletedAt), isNotNull(projects.seriesId)),
+      lt(goneAt(projects.id), since),
+      notExists(busy),
+    );
     const old = await this.db
       .select({ id: projects.id })
       .from(projects)
       .where(over)
-      .orderBy(projects.deletedAt);
+      .orderBy(
+        sql`row_number() over (partition by ${rootOf(projects.id)}
+          order by ${isNull(projects.seriesId)}, ${goneAt(projects.id)})`,
+        goneAt(projects.id),
+      );
     const problems: unknown[] = [];
     let count = 0;
     for (const { id } of old) {
@@ -411,7 +460,7 @@ export class Projects {
           // Checked again, in case it was restored just now.
           const gone = await tx
             .delete(projects)
-            .where(and(eq(projects.id, id), over))
+            .where(and(eq(projects.id, id), over, notExists(episodes)))
             .returning({ id: projects.id });
           return gone.length;
         });
@@ -419,6 +468,8 @@ export class Projects {
         problems.push(error);
       }
     }
+    const inSeries = this.db.select().from(projects).where(eq(projects.seriesId, series.id));
+    await this.db.delete(series).where(and(lt(series.deletedAt, since), notExists(inSeries)));
     if (problems.length) throw new AggregateError(problems, "Some projects could not go yet.");
     return count;
   }

@@ -185,6 +185,25 @@ test("a refusal of the earlier token does not count against the new one", async 
   expect((await state(ana)).problem).toBeNull();
 }, 30_000);
 
+test("an answer with the earlier token changes nothing of what the new one said", async () => {
+  await save(ana, GOOD);
+  const late = answerTo(ana, [{ waits: 6000 }, { used: 0.97 }, { fails: "Your plan has ended." }]);
+  await sleep(1500);
+  const { note } = (await save(ana, made("limited"))).body;
+  expect(note).toContain("It resets 3pm");
+  expect(await late).toMatchObject({ status: "failed" });
+  expect(await state(ana)).toMatchObject({ problem: note, limits: null });
+}, 30_000);
+
+test("a token that is refused leaves the numbers of the saved one", async () => {
+  await save(ana, GOOD);
+  expect((await save(ana, made("refused"))).status).toBe(422);
+  expect(await state(ana)).toMatchObject({
+    problem: null,
+    limits: { windows: [{ used: 0.25 }, {}] },
+  });
+});
+
 test("a server that runs no programs takes no token", async () => {
   server.services.config.LOCAL_AGENTS = false;
   try {

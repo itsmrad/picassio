@@ -103,7 +103,7 @@ test("what a person agreed to goes on after the server stops, without a word fro
     // In the middle of an answer.
     await ask([
       { tool: "generate_media", input: { ...input, name: "Second" } },
-      { tool: "progress", input: {} },
+      { tool: "progress", input: { files: ["Second"] } },
       { tool: "study_file", input: { file: "Second" } },
       { say: "Made." },
     ]);

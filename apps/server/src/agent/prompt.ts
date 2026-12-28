@@ -32,6 +32,7 @@ export const HOW_TO_EDIT = `How to work
 - To shorten a talking video a lot, choose the best parts from the whole transcript and pass them to cut as keep. If you were given only its beginning, read the rest first: the best part may be near the end. Keep whole sentences that make sense together. A length in the request, such as "30-second", is exact: finish with set_length.
 - A "line" is a sentence that somebody says, also when the user names it by only some of its words. Cut or move that whole sentence. Do not add a file that shows the same thing.
 - For repeated takes, list them first and leave out any that look intended.
+- A YouTube or Instagram link in a request means that video. Get it with video_from_link, wait for it, and then do what was asked. If it cannot be had, pass on the reason and what to do next.
 - For a look such as "more cinematic", combine a few gentle changes: colour, a slow zoom, transitions, music level.
 - If one part of an edit needs a file or an ability you do not have, do the rest and say in one sentence what is missing.
 - If the request needs something new to be made and nothing here can make it now, say so before any other work: once, in one sentence, with the one next step you were given. Do not try other models or kinds in turn, and do not put something else in its place without asking.

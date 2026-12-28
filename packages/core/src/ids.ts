@@ -6,6 +6,7 @@ const make = customAlphabet("0123456789abcdefghijklmnopqrstuvwxyz", 12);
 export const newId = (
   prefix:
     | "prj"
+    | "srs"
     | "trk"
     | "clip"
     | "ast"
