@@ -4,6 +4,7 @@ import type { Asset } from "../src/assets/service.ts";
 import type { Services } from "../src/services.ts";
 import {
   chooseHighlights,
+  mended,
   parts,
   problemsWith,
   sentences,
@@ -176,5 +177,21 @@ describe("choosing highlights", () => {
     expect(found.map(({ title }) => title)).toEqual(
       [9, 8, 7, 6, 5, 4, 3, 2].map((n) => `Line${n}`),
     );
+  });
+
+  it("puts right what was misheard, in the time of the words it replaces", () => {
+    const heard = said("leave low -orth orbit. Then Jud spoke. Jud left.");
+    const right = mended(heard, [
+      { heard: "low -orth orbit", write: "low Earth orbit" },
+      { heard: "Jud", write: "Judd" },
+      { heard: "never said", write: "nothing" },
+    ]);
+    expect(right.map((w) => w.text).join(" ")).toBe(
+      "leave low Earth orbit. Then Judd spoke. Judd left.",
+    );
+    expect(right[1]!.startMs).toBe(heard[1]!.startMs);
+    expect(right[3]!.endMs).toBe(heard[3]!.endMs);
+    const joined = mended(said("we re -plan now."), [{ heard: "re -plan", write: "replan" }]);
+    expect(joined.map((w) => w.text)).toEqual(["we", "replan", "now."]);
   });
 });

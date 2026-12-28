@@ -68,8 +68,10 @@ export function tighten(
 /** Laughter, applause, and music are nearly as loud as the talk. A breath and a room are not. */
 const LOUD = 0.2;
 const LOUD_SHARE = 0.4;
-/** Hands that show something change more of the picture than somebody who sits and thinks. */
+/** Hands or things that are shown change at least this much of the picture. */
 const MOVES = 0.04;
+/** A large face changes more than that by breathing, so it has to do much more than it usually does. */
+const MORE_THAN_USUAL = 2;
 
 /** Where a file is loud. Without a waveform nobody knows, so nowhere. */
 export function loudIn(peaks: Uint8Array | undefined): Busy {
@@ -84,12 +86,15 @@ export function loudIn(peaks: Uint8Array | undefined): Busy {
   };
 }
 
-/** Where the picture moves. A cut to another picture is one moment, and does not count. */
+/** Where something is shown. A cut to another picture is one moment, and does not count. */
 export function movingIn({ sights }: Look): Busy {
+  const people = sights.filter(({ faces }) => faces.length).map(({ moved = 0 }) => moved);
+  const usual = people.sort((a, b) => a - b)[people.length >> 1] ?? 0;
+  const least = Math.max(MOVES, usual * MORE_THAN_USUAL);
   return (fromMs, toMs) => {
     const part = sights.filter(({ atMs }) => atMs >= fromMs && atMs < toMs);
-    const moving = part.filter(({ moved = 0 }) => moved >= MOVES).length;
-    return moving > 0 && moving >= part.length / 2;
+    const moving = part.filter(({ moved = 0, faces }) => moved >= (faces.length ? least : MOVES));
+    return moving.length > 0 && moving.length >= part.length / 2;
   };
 }
 

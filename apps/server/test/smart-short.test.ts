@@ -176,6 +176,13 @@ test("a pause stays while something is heard or shown, and goes when nothing is"
   }));
   expect(movingIn({ sights, cuts: [] })(0, 5000)).toBe(true);
   expect(movingIn({ sights, cuts: [] })(5000, 10_000)).toBe(false);
+  // Somebody near the camera moves a lot by only sitting there.
+  const near = sights.map(({ atMs }, i) => ({
+    ...{ atMs, faces: [face(0.4)], things: [] },
+    moved: i < 60 ? 0.1 : 0.3,
+  }));
+  expect(movingIn({ sights: near, cuts: [] })(0, 5000)).toBe(false);
+  expect(movingIn({ sights: near, cuts: [] })(7500, 10_000)).toBe(true);
 });
 
 test("captions keep off faces, and the title keeps off the captions", () => {

@@ -31,12 +31,15 @@ export interface Moment {
   endMs: number;
   /** What is left out in between. */
   without?: { startMs: number; endMs: number }[];
+  /** Words that were misheard, and what was said. */
+  fixes?: { heard: string; write: string }[];
   title: string;
 }
 /** What the server needs to make a project of it. Without `without`, what was left out comes back. */
-export const cutOf = ({ startMs, endMs, title, without }: Moment) => ({
+export const cutOf = ({ startMs, endMs, title, without, fixes }: Moment) => ({
   ...{ startMs, endMs, title },
   ...(without && { without }),
+  ...(fixes && { fixes }),
 });
 export const lengthOf = ({ startMs, endMs, without = [] }: Moment) =>
   without.reduce((ms, gone) => ms - (gone.endMs - gone.startMs), endMs - startMs);

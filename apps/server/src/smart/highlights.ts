@@ -90,12 +90,17 @@ const WEIGHTS: Scores = { hook: 0.35, flow: 0.25, value: 0.25, share: 0.15 };
 const Stretch = z.object({ startMs: z.number().int().min(0), endMs: z.number().int().min(1) });
 type Stretch = z.infer<typeof Stretch>;
 
+/** Words that the transcript has wrong, and what was really said. */
+const Said = z.string().trim().min(1).max(80);
+const Fix = z.object({ heard: Said, write: Said });
+
 export const Highlight = z.object({
   /** Where it plays in the source. */
   startMs: z.number().int().min(0),
   endMs: z.number().int().min(1),
   /** What is cut out in between, in order. */
   without: z.array(Stretch).max(40).optional(),
+  fixes: z.array(Fix).max(40).optional(),
   title: z.string().min(1).max(200),
   /** The words it opens with. */
   opening: z.string(),
@@ -114,6 +119,7 @@ export const Pick = z.object({
   lastLine: z.number(),
   /** Lines in between that wander off. */
   leaveOut: z.array(z.number()).max(40).optional(),
+  fixes: z.array(Fix).max(40).optional(),
   title: z.string(),
   reason: z.string(),
   scores: Scores,
@@ -124,11 +130,12 @@ const Picks = z.object({ clips: z.array(Pick) });
 export const FIELDS = `- firstLine, lastLine: the numbers of the lines it starts in and ends with.
 - firstWords: the first four to six words of the clip, copied exactly from its first line.
 - leaveOut: the numbers of lines in between that are cut out, or []. Take out a line that wanders off, repeats, or only agrees. What stays must follow on by itself, and must mean what the speaker meant.
+- fixes: words of the clip that the transcript misheard, such as [{"heard": "low -orth orbit", "write": "low Earth orbit"}], or []. They stand in the captions, so mend names, broken words, and words that make no sense there. Copy heard exactly. Never change what was said.
 - title: it stands large on the picture during the first seconds. Four to seven words in the language of the transcript that make a reader stop: the surprise, the question, or the lesson, in plain words. Name what is in this clip and no other: the number, the thing, the claim. A line that could stand on any clip of this recording is wrong. True to what is said, and not the words the clip opens with.
 - reason: one short sentence on why someone would stop and watch.
 - scores: each 0 to 100, compared with the other clips. hook: how much the first two seconds make a stranger stay. flow: how well a stranger can follow it from its first word to its last. value: what the viewer learns or feels. share: how likely someone is to send it to a friend.`;
 const FORM = `Answer with JSON only:
-{"clips": [{"firstLine": 0, "firstWords": "", "lastLine": 0, "leaveOut": [], "title": "", "reason": "", "scores": {"hook": 0, "flow": 0, "value": 0, "share": 0}}]}
+{"clips": [{"firstLine": 0, "firstWords": "", "lastLine": 0, "leaveOut": [], "fixes": [], "title": "", "reason": "", "scores": {"hook": 0, "flow": 0, "value": 0, "share": 0}}]}
 ${FIELDS}`;
 
 export const pickRules = ({ length, count }: Wishes) => {
@@ -438,6 +445,7 @@ export function chooseHighlights(
     chosen.push({
       ...range,
       ...(without.length && { without }),
+      ...(pick.fixes?.length && { fixes: pick.fixes }),
       title: pick.title.trim().slice(0, 200) || "Clip",
       opening: words
         .slice(from, from + 12)
@@ -534,10 +542,44 @@ export async function loudness({ storage }: Services, asset: Asset, signal: Abor
   return Buffer.concat(chunks);
 }
 
+/** The words with what was really said in place of what was misheard. The new words share its time. */
+export function mended(
+  words: TranscriptWord[],
+  fixes: z.infer<typeof Fix>[] = [],
+): TranscriptWord[] {
+  return fixes.reduce((now, { heard, write }) => {
+    const spoken = now.map((word) => ({ ...word, clipId: "", clipEndMs: Infinity }));
+    const written = write.split(/\s+/).filter(Boolean);
+    const places = new Map(findWords(spoken, heard).map((run) => [spoken.indexOf(run[0]!), run]));
+    const result: TranscriptWord[] = [];
+    for (let i = 0; i < now.length; i++) {
+      const run = places.get(i);
+      if (!run) {
+        result.push(now[i]!);
+        continue;
+      }
+      const { startMs, language } = now[i]!;
+      const each = (run.at(-1)!.endMs - startMs) / written.length;
+      const ending = /[.,?!…]+$/.exec(run.at(-1)!.text)?.[0] ?? "";
+      for (const [n, text] of written.entries()) {
+        const isLast = n === written.length - 1;
+        result.push({
+          text: isLast && !/[.,?!…]$/.test(text) ? text + ending : text,
+          startMs: Math.round(startMs + n * each),
+          endMs: Math.round(startMs + (n + 1) * each),
+          ...(language && { language }),
+        });
+      }
+      i += run.length - 1;
+    }
+    return result;
+  }, words);
+}
+
 export const SHORTEST_CUT_MS = 1000;
 /** What a highlight needs to become a project: where it is and what to call it. */
 export const Cut = Highlight.pick({
-  ...{ startMs: true, endMs: true, title: true, without: true },
+  ...{ startMs: true, endMs: true, title: true, without: true, fixes: true },
 }).refine(
   ({ startMs, endMs }) => endMs - startMs >= SHORTEST_CUT_MS && endMs - startMs <= 10 * 60_000,
   "A clip is between one second and ten minutes long.",
@@ -574,7 +616,10 @@ export async function makeHighlightProject(
   const reshaping = await options.reframe(wide);
   const shaped = applyOps(wide, reshaping);
   const captionStyle = captionLook(shaped, options.captionStyle ?? "bold");
-  const said = new Map([[asset.id, asset.transcript ? wordsOf(asset.transcript) : []]]);
+  const heard = (asset.transcript ? wordsOf(asset.transcript) : []).filter(
+    (word) => word.endMs > cut.startMs && word.startMs < cut.endMs,
+  );
+  const said = new Map([[asset.id, mended(heard, cut.fixes)]]);
   // After the new shape, so that the camera moves on over a cut instead of starting again.
   const gone = (cut.without ?? []).map(
     ({ startMs, endMs }): Range => [
