@@ -141,6 +141,7 @@ function CueText({ clip }: { clip: CaptionClip }) {
   return (
     <Textarea
       aria-label="Caption words"
+      dir="auto"
       value={typed ?? text}
       onChange={(event) => setTyped(event.target.value)}
       onBlur={end}

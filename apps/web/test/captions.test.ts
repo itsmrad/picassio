@@ -14,7 +14,7 @@ import {
   spokenWords,
 } from "@picassio/core";
 import { expect, test } from "vitest";
-import { readSubtitles, writeSrt } from "../src/dock/subtitles.ts";
+import { readSubtitles, srtToVtt, writeSrt } from "../src/dock/subtitles.ts";
 import {
   captionTrack,
   cutName,
@@ -200,6 +200,12 @@ test("subtitle files are read and written with the same times", () => {
     [3000, 1000, "late"],
   ]);
   expect(() => readSubtitles("hello")).toThrow("no subtitles");
+  expect(srtToVtt("1\n00:00:01,000 --> 00:00:02,500\nR&D, <now>\n")).toBe(
+    "WEBVTT\n\n1\n00:00:01.000 --> 00:00:02.500\nR&amp;D, &lt;now&gt;\n",
+  );
+  const [cue] = cues;
+  const words = ["今天", "我们", "学", "，", "iPhone"].map((text) => ({ ...cue!.words[0]!, text }));
+  expect(writeSrt([{ ...cue!, words }])).toContain("\n今天我们学，iPhone\n");
 });
 
 test("words keep their names when the video is cut before them or a word is corrected", () => {

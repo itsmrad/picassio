@@ -18,6 +18,7 @@ import {
 } from "./highlights.ts";
 import { lookAt } from "./look.ts";
 import { ASPECTS, type Aspect, clipsToReframe, sourceRange } from "./reframe.ts";
+import { registerTranslationJobs } from "./translate.ts";
 import {
   CLEAN_FILE,
   cleanFileJob,
@@ -294,6 +295,7 @@ export async function startHighlightProjects(
 
 export function registerSmartJobs(services: Services) {
   const { jobs, spending } = services;
+  registerTranslationJobs(services);
   for (const name of Object.keys(SMART_EDITS)) {
     const { waits } = find(name);
     jobs.handle(jobType(name), (context) => runSmartEdit(services, name, context), {

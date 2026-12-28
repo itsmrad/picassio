@@ -204,7 +204,7 @@ const Phrase = memo(
       <span className="text-sm text-text-3 leading-[inherit] tabular-nums">
         {clock(words[0]!.startMs)}
       </span>
-      <span>
+      <span dir="auto">
         {words.map((word, n) => {
           const i = start + n;
           if (i === fix?.at)
@@ -227,7 +227,7 @@ const Phrase = memo(
               tabIndex={-1}
               aria-selected={i >= first && i <= last}
               data-opens={opens || undefined}
-              className="rounded-clip py-0.5 data-opens:ml-0.5 data-opens:border-line-control data-opens:border-l data-opens:pl-1.5 not-aria-selected:data-spoken:bg-bg-3 aria-selected:bg-primary aria-selected:text-on-primary"
+              className="rounded-clip py-0.5 data-opens:ms-0.5 data-opens:border-line-control data-opens:border-s data-opens:ps-1.5 not-aria-selected:data-spoken:bg-bg-3 aria-selected:bg-primary aria-selected:text-on-primary"
             >
               {word.text}{" "}
             </span>

@@ -62,6 +62,14 @@ export async function answerForStudio(system: string, request: string): Promise<
     }));
     return streamed(JSON.stringify({ scenes }));
   }
+  if (system.startsWith("You translate the captions")) {
+    const urdu = "ہم 2026 میں ایک ساتھ ویڈیو بنائیں گے۔";
+    const hindi = "हम 2026 में एक साथ वीडियो बनाएँगे।";
+    const lines = [...request.matchAll(/^(\d+) \| max/gm)].map(([, n]) => ({
+      ...{ n: Number(n), text: request.includes("into Urdu") ? urdu : hindi },
+    }));
+    return streamed(JSON.stringify({ lines }));
+  }
   if (system.startsWith("You see a finished video"))
     return streamed(JSON.stringify({ scenes: [] }));
   return null;

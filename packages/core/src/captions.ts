@@ -5,12 +5,23 @@ import { CaptionClip, CaptionStyle, type ClipOf, type ProjectDoc, type Track } f
 import type { SpokenWord } from "./speech.ts";
 import { clipEnd } from "./timeline.ts";
 
+/** Languages that captions can be translated into. All of their letters are in our fonts. */
+export const CAPTION_LANGUAGES = [
+  ...(["hi", "ta", "te", "bn", "mr", "gu", "kn", "ml", "pa", "ur", "or"] as const),
+  ...(["en", "ar", "zh-Hans", "zh-Hant", "nl", "fr", "de", "he", "id", "it", "ja", "ko"] as const),
+  ...(["pl", "pt", "ru", "es", "th", "tr", "uk", "vi"] as const),
+] as const;
+export type CaptionLanguage = (typeof CAPTION_LANGUAGES)[number];
+
+const languageNames = new Intl.DisplayNames("en", { type: "language" });
+export const languageName = (code: string) => languageNames.of(code) ?? code;
+
 const MAX_WORD = 80;
 const segmentsOf = (text: string, granularity: "word" | "grapheme") =>
   Array.from(new Intl.Segmenter("en", { granularity }).segment(text), (s) => s.segment);
 
 /** A sentence without spaces can come as one word. In parts it fits, each timed by its length. */
-function fittingParts(word: SpokenWord): SpokenWord[] {
+export function fittingParts(word: SpokenWord): SpokenWord[] {
   if (word.text.length <= MAX_WORD) return [word];
   const parts = [""];
   const pieces = segmentsOf(word.text, "word").flatMap((piece) =>
@@ -42,7 +53,7 @@ export function captionCues(words: SpokenWord[], wordsPerCue: number): ClipOf<"c
       last &&
       group.length < wordsPerCue &&
       word.startMs - last.endMs < 400 &&
-      !/[.?!।。！？]$/.test(last.text);
+      !/[.?!।。！？۔؟]$/.test(last.text);
     if (joins) group.push(word);
     else groups.push([word]);
   }

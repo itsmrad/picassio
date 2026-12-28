@@ -1,4 +1,5 @@
 import type { ClipOf, ProjectDoc } from "@picassio/core";
+import { joinWords } from "@picassio/render";
 
 /** About two lines, the most that players show well. */
 const MOST_WORDS = 10;
@@ -34,9 +35,7 @@ export function captionFile(
       from: Math.max(from, startMs),
       to: Math.min(to, endMs),
       // A blank line would end the subtitle.
-      text: words
-        .map((w) => w.text)
-        .join(" ")
+      text: joinWords(words.map((w) => w.text))
         .replace(/\s+/g, " ")
         .trim(),
     }))

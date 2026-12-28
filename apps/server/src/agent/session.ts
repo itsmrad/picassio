@@ -20,6 +20,8 @@ export interface SessionOptions {
   projectId: string;
   /** Edits with the same group are undone together. */
   groupId: string;
+  /** The job that writes the answer, so that money it set aside is given back if it dies. */
+  jobId?: string;
   /** Put before each entry in the history, for programs that connect from outside. */
   actor?: string;
   /** Used by a program, whose tools have to answer within a minute. */
@@ -36,6 +38,8 @@ export interface SessionOptions {
   earlierTries?: string[];
 }
 
+/** Most that media may cost for one message, besides the answer itself. */
+export const MEDIA_LIMIT_USD = 1;
 /** What is made for an answer is counted apart from the answer, which has a limit of its own. */
 export const mediaRun = (groupId: string) => `${groupId}-media`;
 

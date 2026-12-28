@@ -7,6 +7,12 @@ import { requestExport } from "../media/export.ts";
 import { ExportSettings } from "../media/export-settings.ts";
 import type { Services } from "../services.ts";
 import { shownJob } from "../shown.ts";
+import {
+  estimateTranslation,
+  startTranslation,
+  Translation,
+  TranslationPrice,
+} from "../smart/translate.ts";
 import { contentDisposition } from "../storage.ts";
 import type { AppEnv } from "./context.ts";
 import { before, valid } from "./valid.ts";
@@ -47,6 +53,27 @@ export const exportRoutes = (services: Services) =>
             finishedAt: times.finishedAt,
           })),
         );
+      },
+    )
+    .post(
+      "/:id/captions/translate/estimate",
+      requireScope("read", { param: "id" }),
+      valid("json", TranslationPrice),
+      async (c) => {
+        const userId = c.get("userId");
+        const { doc } = await services.projects.get(c.req.param("id"), userId);
+        return c.json(await estimateTranslation(services, userId, doc, c.req.valid("json")));
+      },
+    )
+    .post(
+      "/:id/captions/translate",
+      // It edits the project and costs money, so a key needs both.
+      requireScope(["edit", "generate"], { param: "id" }),
+      valid("json", Translation),
+      async (c) => {
+        const input = c.req.valid("json");
+        const job = await startTranslation(services, c.get("userId"), c.req.param("id"), input);
+        return c.json(shownJob(job), 202);
       },
     )
     .get(

@@ -39,6 +39,7 @@ import {
   wordNames,
 } from "./transcript.ts";
 import { TranscriptText } from "./transcript-text.tsx";
+import { TranslateCaptions } from "./translate-captions.tsx";
 import { useTranscripts } from "./use-transcripts.ts";
 
 const names = new Intl.DisplayNames("en", { type: "language" });
@@ -57,7 +58,7 @@ export function CaptionsPanel() {
   const projectId = useEditor((s) => s.projectId);
   const doc = useEditor((s) => s.doc);
   const said = useTranscripts(projectId, doc);
-  const [view, setView] = useState<"words" | "style" | "clean">("words");
+  const [view, setView] = useState<"words" | "style" | "clean" | "translate">("words");
   const file = useRef<HTMLInputElement>(null);
 
   const track = captionsOf(doc);
@@ -116,6 +117,13 @@ export function CaptionsPanel() {
 
   if (view === "clean")
     return <CleanUp doc={doc} words={spoken} back="Transcript" onBack={() => setView("words")} />;
+  if (view === "translate")
+    return (
+      <TranslateCaptions
+        version={cues.map((c) => c.words.map((w) => w.text).join(" ")).join("\n")}
+        onBack={() => setView("words")}
+      />
+    );
 
   return (
     <div className="flex min-h-full flex-col">
@@ -141,10 +149,19 @@ export function CaptionsPanel() {
             { value: "style", label: "Style" },
           ]}
         />
-        {view === "words" && spoken.length > 0 && (
-          <Button size="sm" className="ml-auto" onClick={() => setView("clean")}>
-            Cut pauses
-          </Button>
+        {view === "words" && (
+          <div className="ml-auto flex gap-1">
+            {spoken.length > 0 && (
+              <Button size="sm" onClick={() => setView("clean")}>
+                Cut pauses
+              </Button>
+            )}
+            {cues.length > 0 && (
+              <Button size="sm" onClick={() => setView("translate")}>
+                Translate
+              </Button>
+            )}
+          </div>
         )}
         <Menu
           align="end"

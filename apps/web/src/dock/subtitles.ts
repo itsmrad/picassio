@@ -1,4 +1,5 @@
 import { CaptionClip, type ClipOf, clipEnd, newId } from "@picassio/core";
+import { joinWords } from "@picassio/render";
 
 type Cue = ClipOf<"caption">;
 
@@ -80,7 +81,18 @@ const stamp = (ms: number) => new Date(ms).toISOString().slice(11, 23).replace("
 export const writeSrt = (cues: Cue[]) =>
   cues
     .map((cue, i) => {
-      const text = cue.words.map((w) => w.text).join(" ");
+      const text = joinWords(cue.words.map((w) => w.text));
       return `${i + 1}\n${stamp(cue.startMs)} --> ${stamp(clipEnd(cue))}\n${text}\n`;
     })
     .join("\n");
+
+/** The same subtitles in the other common format. */
+export const srtToVtt = (srt: string) =>
+  `WEBVTT\n\n${srt
+    .split("\n")
+    .map((line) =>
+      LINE.test(line)
+        ? line.replaceAll(",", ".")
+        : line.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;"),
+    )
+    .join("\n")}`;

@@ -309,6 +309,12 @@ file must have the checksum in `speech/whisper.ts`. It runs in its own process, 
 and that process ends after a minute without work. It writes made-up English for other languages, so
 English has to be chosen, and other languages ask for a provider's key.
 
+`smart/translate.ts` translates captions. It asks for whole sentences, because words change places
+between languages, and then shares the translation out over the captions the sentence was in, so the
+times stay. Code checks that no line or number is lost and that there is time to read each line. If the
+project changes meanwhile, only new sentences are asked for. With both languages, the translation is on
+a track of its own, called "Hindi captions", which the next translation replaces.
+
 `speech.estimate` tells the price of a transcript before it starts, and `speech.sample` plays a voice
 before anything is paid for.
 

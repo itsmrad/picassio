@@ -560,6 +560,21 @@ export const NOTES: Record<string, Note> = {
       "Send the content of project.json. The media must be in your account, with any name: it is found by its content. Answers 422 missing_media with the names of files to upload first, in error.files.",
     answer: Project,
   },
+  "POST /projects/:id/captions/translate": {
+    title: "Translate captions",
+    about:
+      "This costs money. language is a code such as hi or ur. The times stay as they are. With show: replace or both, the project changes when the job succeeds, and undo takes it back in one step. With file, the project stays as it is, and the job's result has the subtitles as srt. A note in the result names times where a number needs a look.",
+    answer: Job,
+  },
+  "POST /projects/:id/captions/translate/estimate": {
+    title: "Ask what translating captions would cost",
+    about: "About what it costs in dollars, and how many seconds it takes. Nothing is charged.",
+    answer: Estimate.extend({
+      priceUnknown: z
+        .boolean()
+        .describe("The model is your own and has no price, so its cost is not known here."),
+    }),
+  },
   "GET /projects/:id/captions/:format": {
     title: "Download captions",
     about: "format is srt or vtt.",

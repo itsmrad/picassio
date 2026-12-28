@@ -15,5 +15,5 @@ export {
 } from "./fonts.ts";
 export { drawFrame, type FrameMedia, type Picture, picturesAt } from "./frame.ts";
 export type { Ctx } from "./layers.ts";
-export { breakLines, characters } from "./lines.ts";
+export { breakLines, characters, joinWords, splitWords } from "./lines.ts";
 export { clipGain, EDGE_MS, runGain, type SoundRun, soundRuns } from "./sound.ts";
