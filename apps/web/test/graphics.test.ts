@@ -1,5 +1,6 @@
 import { applyOps, clipEnd, emptyProject, Op, type OpInput, type ProjectDoc } from "@picassio/core";
 import { parseGraphic, TEMPLATES } from "@picassio/graphics";
+import { themeOf } from "@picassio/render";
 import { expect, test } from "vitest";
 import {
   arrange,
@@ -12,7 +13,6 @@ import {
   setAt,
   shapeOf,
   startingContent,
-  themeOf,
   withContent,
   withOrder,
 } from "../src/dock/graphic-content.ts";

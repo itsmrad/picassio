@@ -1,5 +1,4 @@
-import type { ProjectDoc } from "@picassio/core";
-import { type GraphicSpec, parseGraphic, TEMPLATES, THEMES } from "@picassio/graphics";
+import { parseGraphic, TEMPLATES } from "@picassio/graphics";
 import { z } from "zod";
 import { labelOf } from "../lib/format.ts";
 
@@ -64,13 +63,6 @@ export const startingContent = (template: string) => TEMPLATES[template]!.exampl
 
 /** Belongs over other pictures, instead of filling the frame by itself. */
 export const goesOver = (template: string): boolean => TEMPLATES[template]?.ground === "none";
-
-/** The look of the graphics already in the project, so that new ones match. */
-export function themeOf(doc: ProjectDoc): GraphicSpec["theme"] {
-  const graphics = doc.tracks.flatMap((t) => t.clips.filter((c) => c.type === "graphic"));
-  const theme = graphics.at(-1)?.graphic.theme as GraphicSpec["theme"] | undefined;
-  return theme ?? Object.keys(THEMES)[0]!;
-}
 
 /** A graphic with other content. Times set for each item no longer fit when their number changes. */
 export function withContent(graphic: Content, content: Content): Content {

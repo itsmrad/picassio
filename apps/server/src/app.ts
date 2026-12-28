@@ -23,6 +23,7 @@ import { describeApi } from "./reference/spec.ts";
 import { apiKeyRoutes } from "./routes/api-keys.ts";
 import { assetRoutes } from "./routes/assets.ts";
 import { chatRoutes } from "./routes/chats.ts";
+import { commentRoutes } from "./routes/comments.ts";
 import { connectionRoutes } from "./routes/connections.ts";
 import type { AppEnv } from "./routes/context.ts";
 import { eventRoutes } from "./routes/events.ts";
@@ -178,8 +179,11 @@ export function createApp(services: Services) {
     // From the address, because the limits ask before the route has read its parameters.
     const { type } = await jobs.get(c.req.path.split("/")[3]!, c.get("userId"));
     if (type === TURN_JOB) return ["edit", "generate"];
-    if (type.startsWith("asset.transcribe")) return ["generate"];
-    if (/^(asset|smart)\./.test(type)) return ["edit"];
+    if (type.startsWith("webhook.") && c.get("grant")) {
+      throw new AppError(403, "not_for_keys", "API keys cannot do this. Sign in to the website.");
+    }
+    if (type.startsWith("asset.transcribe") || type === "style.example") return ["generate"];
+    if (/^(asset|smart|style)\./.test(type)) return ["edit"];
     return [type.startsWith("export") ? "export" : "generate"];
   };
 
@@ -219,6 +223,7 @@ export function createApp(services: Services) {
     .use((c, next) => (isUpload(c) ? partBody : jsonBody)(c, next))
     .route("/projects", projectRoutes(services))
     .route("/projects", exportRoutes(services))
+    .route("/projects", commentRoutes(services))
     .route("/projects", projectFileRoutes(services))
     .route("/assets", assetRoutes(services))
     .route("/chats", chatRoutes(services))

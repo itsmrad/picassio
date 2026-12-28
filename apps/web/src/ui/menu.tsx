@@ -1,13 +1,14 @@
 import { DropdownMenu as Radix } from "radix-ui";
 import type { ReactNode } from "react";
-import { type MenuEntry, MenuItems, menuSurface, useAfterClose } from "./menu-items.tsx";
+import { LateItems, type MenuEntry, menuSurface, useAfterClose } from "./menu-items.tsx";
 
 export { type MenuEntry, menuItem } from "./menu-items.tsx";
 
 interface Props {
   /** The button that opens it: a `Button` or a plain `button`, not an `IconButton`'s parent. */
   children: ReactNode;
-  items: MenuEntry[];
+  /** A function makes them when the menu opens: for a menu that is on the page many times. */
+  items: MenuEntry[] | (() => MenuEntry[]);
   align?: "start" | "center" | "end";
   side?: "top" | "bottom" | "left" | "right";
 }
@@ -27,7 +28,11 @@ export function Menu({ children, items, align = "start", side = "bottom" }: Prop
           onCloseAutoFocus={onCloseAutoFocus}
           className={menuSurface}
         >
-          <MenuItems parts={Radix} items={items} later={later} />
+          <LateItems
+            parts={Radix}
+            items={typeof items === "function" ? items : () => items}
+            later={later}
+          />
         </Radix.Content>
       </Radix.Portal>
     </Radix.Root>

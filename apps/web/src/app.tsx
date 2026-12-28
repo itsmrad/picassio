@@ -2,6 +2,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Redirect, Route, Switch } from "wouter";
 import { useUnsaved } from "./editor/unsaved.ts";
+import { HelpDialog } from "./help/help-dialog.tsx";
 import { auth } from "./lib/api.ts";
 import { createQueries } from "./lib/queries.ts";
 import { BinPage } from "./pages/bin.tsx";
@@ -47,6 +48,7 @@ export function App() {
       </Boundary>
       <CommandMenu />
       <Shortcuts />
+      <HelpDialog />
       <Toasts />
     </TooltipProvider>
   );
