@@ -25,11 +25,10 @@ const names = readdirSync(join(dir, "references"))
 const out = join(dir, "results");
 mkdirSync(out, { recursive: true });
 
-/** Values that applying a style never reads or sets, so a change here is not the edit checking itself. */
+/** Values that applying a style does not set, so a change here is not the edit checking itself. */
 const NOT_SET: FieldKey[] = [
-  ...(["pace.longShotMs", "camera.mix", "effects.perMin", "color.palette"] as const),
-  ...(["sound.range", "sound.hitsOnCuts", "text.perMin", "voice.wordsPerMin"] as const),
-  ...(["hook.cuts", "hook.text", "hook.speechAtMs"] as const),
+  ...(["camera.mix", "effects.perMin", "sound.range", "sound.hitsOnCuts"] as const),
+  ...(["text.perMin", "voice.wordsPerMin", "hook.text", "hook.speechAtMs"] as const),
 ];
 
 interface Result {
