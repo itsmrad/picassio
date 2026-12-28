@@ -80,7 +80,7 @@ export interface Passing {
   every: number;
   after: number;
 }
-/** One side of what stands around. It steps aside when the camera is behind it. */
+/** One side of what stands around, or what hangs on one wall of a room. It steps aside when the camera is behind it. */
 export interface SideOf {
   pieces: Piece[];
   at: Way;
@@ -89,17 +89,28 @@ export interface SideOf {
 }
 
 export type ReadyPlace = Omit<FilmInput["places"][string], "from">;
+export interface Glow {
+  at: Way;
+  colour: string;
+  power: number;
+  reach: number;
+  flame?: boolean;
+}
+export interface Surroundings {
+  sides?: SideOf[];
+  /** What lies on the ground or hangs high, and hides nobody. */
+  floor?: Piece[];
+  /** Single things, each of which steps aside by itself. */
+  loose?: { pieces: Piece[]; at: Way; turn?: number; half: number }[];
+  lights?: Glow[];
+  passing?: Passing[];
+  birds?: number;
+}
 export interface World {
   about: string;
   place: ReadyPlace;
   /** How many extras there are when nobody says. The first spots are the ones seen most. */
   crowd: number;
   spots: Spot[];
-  sides?: SideOf[];
-  /** What lies on the ground and hides nobody. */
-  floor?: Piece[];
-  /** Single things, each of which steps aside by itself. */
-  loose?: { pieces: Piece[]; at: Way; turn?: number; half: number }[];
-  passing?: Passing[];
-  birds?: number;
+  around: (isNight: boolean) => Surroundings;
 }

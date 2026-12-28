@@ -27,11 +27,9 @@ function cloud(
 ) {
   const puffs = Array.from({ length: 26 }, () => {
     const across = random() * 2 - 1;
-    return {
-      x: x + across * size,
-      y: y - (1 - across * across) * size * (0.1 + random() * 0.36),
-      r: size * (0.1 + random() * 0.17) * (1.15 - Math.abs(across) * 0.6),
-    };
+    const r = size * (0.1 + random() * 0.17) * (1.15 - Math.abs(across) * 0.6);
+    // Flat below and heaped above.
+    return { r, x: x + across * size, y: y - r - (1 - across * across) * size * random() * 0.36 };
   });
   const puff = (px: number, py: number, r: number, tone: string, strong: number) => {
     // The picture goes round, so what leaves on one side comes back on the other.
@@ -45,7 +43,7 @@ function cloud(
       pen.fillRect(left - r, py - r, r * 2, r * 2);
     }
   };
-  for (const p of puffs) puff(p.x, p.y + p.r * 0.4, p.r * 1.05, shade, 0.75);
+  for (const p of puffs) puff(p.x, p.y + p.r * 0.2, p.r, shade, 0.75);
   for (const p of puffs) puff(p.x - p.r * 0.12, p.y - p.r * 0.12, p.r * 0.92, light, 0.9);
 }
 

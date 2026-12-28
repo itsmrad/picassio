@@ -2,11 +2,13 @@ import {
   ball,
   box,
   foliage,
+  type Glow,
   type Passing,
   type Piece,
   range,
   type SideOf,
   type Spot,
+  type Surroundings,
   spire,
   tube,
   type Way,
@@ -258,6 +260,9 @@ export const lampPost = (night: boolean): Piece[] => [
   box([0.46, 0.66, 0.46], [0, 4.98, 0], night ? "#ffb347" : "#fff0c4", night ? "glow" : "glass"),
   spire([0.86, 0.5, 0.86], [0, 5.56, 0], "#20344a", "metal"),
 ];
+export const lampLight = ([x, y, z]: Way): Glow => ({
+  ...{ at: [x, y + 4.7, z], colour: "#ffb050", power: 20, reach: 13 },
+});
 export const fountain: Piece[] = [
   tube([5.4, 0.8, 5.4], [0, 0.4, 0], "#d9c9a4", "blocks"),
   tube([5.7, 0.2, 5.7], [0, 0.82, 0], "#fff0d0", "blocks"),
@@ -320,7 +325,7 @@ export const seat: Piece[] = [
     box([0.12, 1.4, 0.12], [x, 0.75, -0.54], "#20344a", "metal"),
   ]),
 ];
-const planter = (tone: string): Piece[] => [
+export const planter = (tone: string): Piece[] => [
   box([1.7, 0.7, 1.7], [0, 0.35, 0], "#cbbfa6", "blocks"),
   foliage([1.7, 0.9, 1.7], [0, 0.95, 0], "#5aa845", "leaves"),
   ...range(9).map((i) =>
@@ -416,7 +421,7 @@ const CARS: Passing[] = [
 ];
 
 /** Hills and trees behind a row of houses, where the streets leave the town. */
-const hills = (z: number): Piece[] =>
+export const hills = (z: number): Piece[] =>
   range(7).flatMap((i) => [
     ball(
       [20, 9 + (i % 3) * 4, 12],
@@ -439,7 +444,7 @@ const hills = (z: number): Piece[] =>
   ]);
 
 /** The town as seen from a spot in it. */
-export function town([x, z]: [number, number], { night = false, isAutumn = true } = {}) {
+export function town([x, z]: [number, number], night: boolean, isAutumn = true): Surroundings {
   const here = ([a, b, c]: Way): Way => [a - x, b, c - z];
   const moved = (pieces: Piece[]) => pieces.map((p) => ({ ...p, at: here(p.at) }));
   const sides: SideOf[] = [
@@ -507,6 +512,7 @@ export function town([x, z]: [number, number], { night = false, isAutumn = true 
     loose: [...loose, ...posts.map((at) => ({ pieces: lampPost(night), at: here(at), half: 0.4 }))],
     floor: moved([...ground, ...(isAutumn ? fallen(170, 11) : []), ...FLAGS]),
     passing: CARS.map((c) => ({ ...c, from: here(c.from), to: here(c.to) })),
+    lights: night ? posts.map((at) => lampLight(here(at))) : [],
     birds: night ? 0 : 7,
   };
 }
@@ -552,5 +558,5 @@ export const SQUARE: World = {
   place: { ground: "paving", groundColour: "#dfc49a", mood: "day", props: [] },
   crowd: 14,
   spots: ON_SQUARE,
-  ...town([0, 0]),
+  around: (isNight) => town([0, 0], isNight),
 };

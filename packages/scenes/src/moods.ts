@@ -104,4 +104,22 @@ export const MOOD: Record<(typeof MOODS)[number], Mood> = {
     rim: { colour: "#3fc0a0", power: 60 },
     ...{ lamps: 1.1, brightness: 1.1, glow: 0.6, corners: 0.7, stars: false, moon: false },
   },
+  evening: {
+    about: "a blue evening with warm lamps and windows",
+    ...{ sky: ["#101c52", "#5a4a86"], far: [22, 80] },
+    sun: { colour: "#7f9cff", power: 0.95, from: [-6, 11, 7] },
+    around: ["#6a86e0", "#3a2c4a", 0.62],
+    key: { colour: "#ffcf9a", power: 30 },
+    rim: { colour: "#7fa8ff", power: 60 },
+    ...{ lamps: 1.25, brightness: 1.15, glow: 0.45, corners: 0.45, stars: true, moon: true },
+  },
+  warm: {
+    about: "a bright room with golden light",
+    ...{ sky: ["#5fa8e8", "#ffe2b0"], far: [24, 80] },
+    sun: { colour: "#ffdca0", power: 2, from: [6, 10, 6] },
+    around: ["#ffd9a8", "#b0744a", 0.78],
+    key: { colour: "#ffe0b4", power: 24 },
+    rim: { colour: "#ffd9a0", power: 40 },
+    ...{ lamps: 0.9, brightness: 1, glow: 0.28, corners: 0.4, stars: false, moon: false },
+  },
 };

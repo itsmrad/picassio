@@ -203,7 +203,7 @@ type Live = (
   look: THREE.Vector3,
   scene: THREE.Object3D | null,
 ) => void;
-interface Around extends Pick<StageSet, "walls" | "loose"> {
+interface Around extends Pick<StageSet, "walls" | "loose" | "lamps"> {
   things: THREE.Object3D[];
   live: Live;
 }
@@ -212,7 +212,7 @@ const forward = new THREE.Vector3(0, 0, 1);
 const known = new Map<string, Around>();
 /** A town takes a second to build, and most stories come back to it. Only one shot is drawn at a time. */
 function surround(world: World, place: Place, name: string): Around {
-  const key = JSON.stringify([name, place.from, place.crowd, place.words]);
+  const key = JSON.stringify([name, place.from, place.crowd, place.words, place.mood]);
   let made = known.get(key);
   if (!made) {
     // Two places are what a story goes to and fro between. More would fill the memory.
@@ -227,6 +227,7 @@ function surround(world: World, place: Place, name: string): Around {
 function around(world: World, place: Place, name: string): Around {
   const [walls, loose, things]: [Around["walls"], Around["loose"], THREE.Object3D[]] = [[], [], []];
   const said = place.words ?? {};
+  const all = world.around(!!place.mood && MOOD[place.mood].sun.power < 1);
   const made = (pieces: Piece[], isFar = false) => {
     const [plain, written] = [
       pieces.filter((p) => p.shape !== "words"),
@@ -243,7 +244,7 @@ function around(world: World, place: Place, name: string): Around {
       : [joined(group(...plain.map((part) => pieceMesh(part))))];
     return group(...things, ...signs);
   };
-  for (const { pieces, at, turn } of world.sides ?? []) {
+  for (const { pieces, at, turn } of all.sides ?? []) {
     const side = made(pieces, true);
     side.position.set(...at);
     side.rotation.y = radians(turn);
@@ -256,13 +257,13 @@ function around(world: World, place: Place, name: string): Around {
       .negate();
     walls.push({ mesh: side, out, at: new THREE.Vector3(...at) });
   }
-  if (world.floor) {
-    const floor = made(world.floor);
+  if (all.floor) {
+    const floor = made(all.floor);
     floor.traverse((m) => (m.castShadow = false));
     floor.userData.isFloor = true;
     things.push(floor);
   }
-  for (const { pieces, at, turn = 0, half } of world.loose ?? []) {
+  for (const { pieces, at, turn = 0, half } of all.loose ?? []) {
     const one = made(pieces);
     one.position.set(...at);
     one.rotation.y = radians(turn);
@@ -275,11 +276,17 @@ function around(world: World, place: Place, name: string): Around {
     name,
     (prop) => buildProp({ prop, at: [0, 0, 0], turn: 0, size: 1 }).root,
   );
-  const cars = (world.passing ?? []).map((way) => passes(way));
-  const birds = world.birds ? flock(world.birds, name) : undefined;
+  const lamps = (all.lights ?? []).map(({ at, flame = false, ...it }): Lamp => {
+    const spot = new THREE.Object3D();
+    spot.position.set(...at);
+    things.push(spot);
+    return { ...it, spot, flame, on: 1 };
+  });
+  const cars = (all.passing ?? []).map((way) => passes(way));
+  const birds = all.birds ? flock(all.birds, name) : undefined;
   things.push(crowd.root, ...cars.map((c) => c.root), ...(birds ? [birds.root] : []));
   return {
-    ...{ walls, loose, things },
+    ...{ walls, loose, things, lamps },
     live(t, eye, look, scene) {
       crowd.show(t, eye, look, scene);
       for (const it of cars) it.show(t);
@@ -330,16 +337,16 @@ function flock(count: number, name: string) {
   const wing = new THREE.BufferGeometry();
   wing.setAttribute(
     "position",
-    new THREE.Float32BufferAttribute([0, 0, 0.16, 0, 0, -0.16, 0.8, 0, -0.1], 3),
+    new THREE.Float32BufferAttribute([0, 0, 0.1, 0, 0, -0.1, 0.46, 0, -0.08], 3),
   );
   const many = new THREE.InstancedMesh(
     wing,
-    new THREE.MeshBasicMaterial({ color: "#2c3550", side: THREE.DoubleSide, fog: false }),
+    new THREE.MeshBasicMaterial({ color: "#5a6a88", side: THREE.DoubleSide, fog: false }),
     count * 2,
   );
   many.frustumCulled = false;
   const each = Array.from({ length: count }, () => ({
-    ...{ far: 9 + random() * 14, up: 13 + random() * 7, from: random() * 6.3 },
+    ...{ far: 16 + random() * 12, up: 15 + random() * 8, from: random() * 6.3 },
     ...{ pace: 0.16 + random() * 0.08, beat: 7 + random() * 3 },
   }));
   const [m, one] = [new THREE.Matrix4(), new THREE.Object3D()];
@@ -438,6 +445,7 @@ export function buildSet(place: Place, name: string): StageSet {
     root.add(...others.things);
     set.walls.push(...others.walls);
     set.loose.push(...others.loose);
+    set.lamps.push(...others.lamps);
   }
   for (const { prop, count, nearest, farthest, size, colour } of place.scatter) {
     const model = buildProp({ prop, colour, at: [0, 0, 0], turn: 0, size: 1 }).root;

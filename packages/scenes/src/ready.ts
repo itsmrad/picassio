@@ -990,30 +990,6 @@ export const PLACES: Record<string, { about: string; place: ReadyPlace }> = {
       ],
     },
   },
-  classroom: {
-    about: "a board that can hold text (id board), desks, a door. Ids: board, door",
-    place: {
-      ...{
-        inside: true,
-        ground: "wood",
-        groundColour: "#a87848",
-        room: [11, 5, 12],
-        wall: "plaster",
-        wallColour: "#d9cfa8",
-        mood: "day",
-      },
-      props: [
-        { prop: "blackboard", id: "board", at: [-0.6, 0, -2.85] },
-        { prop: "door", id: "door", at: [3.9, 0, -2.8], colour: "#4f7a5a" },
-        { prop: "clock", at: [2.2, 0.6, -2.85] },
-        { prop: "desk", at: [-3.4, 0, 0.6] },
-        { prop: "desk", at: [3.4, 0, 0.6] },
-        { prop: "desk", at: [-3.4, 0, 3] },
-        { prop: "desk", at: [3.4, 0, 3] },
-        { prop: "bookcase", at: [-5, 0, -1.4], turn: 90 },
-      ],
-    },
-  },
   shop: {
     about: "a counter with a till, full shelves. Ids: counter, door",
     place: {
@@ -1114,22 +1090,6 @@ export const PLACES: Record<string, { about: string; place: ReadyPlace }> = {
         { prop: "crate", at: [-3.5, 0, -2.7] },
       ],
       scatter: [{ prop: "tree", count: 14, nearest: 12, farthest: 26, size: 1.5 }],
-    },
-  },
-  street: {
-    about: "a town street at night, houses, a lit lamp. Ids: streetlight, car",
-    place: {
-      ...{ ground: "road", mood: "neon", weather: "rain" },
-      props: [
-        { prop: "house", at: [-5.4, 0, -6] },
-        { prop: "house", at: [0, 0, -6], colour: "#6a7f94" },
-        { prop: "house", at: [5.4, 0, -6], colour: "#a88a52" },
-        { prop: "tower", at: [-8, 0, -13] },
-        { prop: "tower", at: [2, 0, -14], colour: "#463a52" },
-        { prop: "tower", at: [9, 0, -13] },
-        { prop: "streetlight", id: "streetlight", at: [-3, 0, -2.6] },
-        { prop: "car", id: "car", at: [3.8, 0, -2.9], turn: 180 },
-      ],
     },
   },
   graveyard: {
