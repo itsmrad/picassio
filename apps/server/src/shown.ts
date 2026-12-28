@@ -41,8 +41,8 @@ export function shownAsset(asset: typeof assets.$inferSelect) {
 }
 
 export function shownComment(comment: typeof comments.$inferSelect) {
-  const { id, atMs, text, done, createdAt } = comment;
-  return { id, atMs, text, done, createdAt };
+  const { id, name, atMs, text, done, createdAt } = comment;
+  return { id, name, atMs, text, done, createdAt };
 }
 
 export function shownJob(job: typeof jobs.$inferSelect) {

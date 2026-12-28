@@ -16,6 +16,7 @@ import { Checkbox } from "../ui/checkbox.tsx";
 import { cx } from "../ui/cx.ts";
 import { NumberField } from "../ui/number-field.tsx";
 import { clock } from "./clock.ts";
+import { afterCuts } from "./cut-time.ts";
 import { SMART } from "./smart.ts";
 import { cutName, cutOps, cutsIn, staysBehind } from "./transcript.ts";
 
@@ -34,7 +35,13 @@ export function cutVideo(editor: Editor, label: string, ops: OpInput[]) {
   const { doc, commit, say } = editor.getState();
   const starts = ops.flatMap((op) => (op.type === "range.delete" ? [op.startMs] : []));
   const locked = staysBehind(doc, Math.min(...starts));
-  if (!locked) return commit(label, ops);
+  if (!locked) {
+    const { timeMs, seek } = playback.getState();
+    if (!commit(label, ops)) return false;
+    // At the same words as before.
+    seek(afterCuts(timeMs, ops));
+    return true;
+  }
   say(unlock(locked.name), "error");
   return false;
 }
@@ -79,6 +86,7 @@ export function CleanUp({
   const label = `Cut ${chosen.length === 1 ? "1 part" : `${chosen.length} parts`}`;
   const ranges = chosen.map((c): [number, number] => [c.startMs, c.endMs]);
   const locked = staysBehind(doc, Math.min(...ranges.map(([start]) => start)));
+  const cutMs = totalMs(ranges);
 
   return (
     <div className="flex min-h-full flex-col">
@@ -144,7 +152,9 @@ export function CleanUp({
       {found.length > 0 && (
         <div className="sticky bottom-0 flex items-center gap-2 border-line border-t bg-bg-1 px-4 py-2">
           <span className={cx("flex-1 text-sm", locked ? "text-warn" : "text-text-2")}>
-            {locked ? unlock(locked.name) : `${seconds(totalMs(ranges))} shorter`}
+            {locked
+              ? unlock(locked.name)
+              : `${cutMs < 60_000 ? seconds(cutMs) : clock(cutMs)} shorter`}
           </span>
           <Button
             size="sm"

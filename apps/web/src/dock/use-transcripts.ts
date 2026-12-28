@@ -87,6 +87,13 @@ export function useTranscripts(projectId: string, doc: ProjectDoc) {
         const job = latest(assetId);
         return { assetId, job, active: !!job && isActive(job) };
       }),
+    /** Rejects with a message for people. */
+    async stop(id: string) {
+      const job = await read(api.jobs[":id"].cancel.$post({ param: { id } }));
+      queries.setQueryData<Job[]>(jobsKey, (known = []) =>
+        known.map((k) => (k.id === id ? job : k)),
+      );
+    },
     /** Starts listening to a file. Rejects with a message for people. */
     async transcribe(assetId: string, language?: string) {
       const job = await read(

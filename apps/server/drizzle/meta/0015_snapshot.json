@@ -1,5 +1,9 @@
 {
+<<<<<<< HEAD
   "id": "7b9f7e9e-d7c7-4535-b302-b481e1c08f4b",
+=======
+  "id": "65efa9af-85a8-4951-a6ea-0663a9985816",
+>>>>>>> origin/main
   "prevId": "e1faa0a6-3152-4f06-9657-4f3681bb4674",
   "version": "7",
   "dialect": "postgresql",
@@ -812,6 +816,21 @@
           "primaryKey": false,
           "notNull": true
         },
+<<<<<<< HEAD
+=======
+        "share_id": {
+          "name": "share_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+>>>>>>> origin/main
         "at_ms": {
           "name": "at_ms",
           "type": "integer",
@@ -860,6 +879,24 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+<<<<<<< HEAD
+=======
+        },
+        "comments_share": {
+          "name": "comments_share",
+          "columns": [
+            {
+              "expression": "share_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+>>>>>>> origin/main
         }
       },
       "foreignKeys": {
@@ -871,6 +908,18 @@
           "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
+<<<<<<< HEAD
+=======
+        },
+        "comments_share_id_shares_id_fk": {
+          "name": "comments_share_id_shares_id_fk",
+          "tableFrom": "comments",
+          "tableTo": "shares",
+          "columnsFrom": ["share_id"],
+          "columnsTo": ["id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+>>>>>>> origin/main
         }
       },
       "compositePrimaryKeys": {},
@@ -1952,6 +2001,16 @@
           "primaryKey": false,
           "notNull": true
         },
+<<<<<<< HEAD
+=======
+        "comments": {
+          "name": "comments",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+>>>>>>> origin/main
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -2409,7 +2468,11 @@
           "name": "owner_id",
           "type": "text",
           "primaryKey": false,
+<<<<<<< HEAD
           "notNull": false
+=======
+          "notNull": true
+>>>>>>> origin/main
         },
         "project_id": {
           "name": "project_id",
@@ -2590,7 +2653,11 @@
           "tableTo": "user",
           "columnsFrom": ["owner_id"],
           "columnsTo": ["id"],
+<<<<<<< HEAD
           "onDelete": "set null",
+=======
+          "onDelete": "cascade",
+>>>>>>> origin/main
           "onUpdate": "no action"
         },
         "usage_project_id_projects_id_fk": {
@@ -2644,12 +2711,15 @@
           "primaryKey": false,
           "notNull": false
         },
+<<<<<<< HEAD
         "deleted_at": {
           "name": "deleted_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
         },
+=======
+>>>>>>> origin/main
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
