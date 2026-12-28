@@ -29,7 +29,12 @@ export function registerMediaJobs(services: Services) {
 
 const DAY = 24 * 3600_000;
 /** Work is large, and only saves time for another try. Without an upload there is no other try. */
-const KEEP_MS = { uploads: 3 * DAY, work: DAY };
+const KEEP_MS = {
+  uploads: 3 * DAY,
+  work: DAY,
+  // Someone may still be playing them when the whole copy is there.
+  parts: 3600_000,
+};
 const KEEP_SNAPSHOTS_MS = 3 * DAY;
 
 /** Deletes uploads and work that nobody has touched for days: given up, or left by a crash. */

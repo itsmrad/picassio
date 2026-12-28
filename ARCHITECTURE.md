@@ -173,7 +173,10 @@ and in the export.
 
 Until `proxy` is made, the preview plays the original, but only one that looks and sounds the same as
 its copy will, and has whole pictures often enough to step through it: `playsAsIs` in
-`apps/web/src/preview/original.ts`. For other files it says how far the copy is.
+`apps/web/src/preview/original.ts`. Of other videos it plays the parts of the copy that are finished:
+the run that makes the copy also writes them, with the same pictures and sound, to `DATA_DIR/parts`.
+An asset lists `parts` from the first one until there is a `proxy`. Where there is no part yet, the
+preview says how far the copy is.
 
 A voice-over, the camera, or the screen is recorded in the browser (`apps/web/src/dock/recorder.ts`), and
 then is an ordinary upload.

@@ -115,8 +115,10 @@ const Asset = z.strictObject({
   hasAudio: z.boolean(),
   tags: z.array(z.string()),
   files: z
-    .array(z.enum(["original", "proxy", "thumb", "strip", "peaks"]))
-    .describe("What can be read now, with Read a file made from the media."),
+    .array(z.enum(["original", "proxy", "parts", "thumb", "strip", "peaks"]))
+    .describe(
+      "What can be read now, with Read a file made from the media. parts has its own address: Read a preview that is still being made.",
+    ),
   hasTranscript: z.boolean(),
   generation: z
     .strictObject({ request: z.record(z.string(), z.unknown()), costUsd: z.number() })
@@ -651,6 +653,12 @@ export const NOTES: Record<string, Note> = {
   "GET /assets/:id/files/:file": {
     title: "Read a file made from the media",
     about: "file is original, proxy, thumb, strip, or peaks.",
+    answers: "file",
+  },
+  "GET /assets/:id/parts/:name": {
+    title: "Read a preview that is still being made",
+    about:
+      "While files lists parts. name is parts.m3u8, a playlist that grows, or a file named in it. They go away an hour or two after the proxy file is made.",
     answers: "file",
   },
   "GET /smart": {

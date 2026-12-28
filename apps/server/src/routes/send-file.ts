@@ -5,7 +5,7 @@ import type { Storage } from "../storage.ts";
 /** Streams a stored file. Players ask for ranges, so that seeking does not load everything. */
 export function sendFile(
   c: Context,
-  storage: Storage,
+  storage: Pick<Storage, "read">,
   key: string,
   size: number,
   headers: Record<string, string>,

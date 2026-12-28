@@ -193,6 +193,8 @@ export class Assets {
   }
 
   uploadPath = (assetId: string) => join(this.config.DATA_DIR, "uploads", assetId);
+  /** The parts of a preview copy that is still being made. Here, because they are not kept. */
+  partsPath = (assetId: string) => join(this.config.DATA_DIR, "parts", assetId);
 
   async startUpload(
     ownerId: string,
@@ -481,6 +483,7 @@ export class Assets {
     const seen = lookKeys(last ? { id: from, durationMs: asset.durationMs } : asset);
     // Files first: while the row is there, they still count and can be deleted later.
     await rm(this.uploadPath(id), { force: true });
+    await rm(this.partsPath(id), { recursive: true, force: true });
     await this.storage.remove([...Object.values(asset.files), ...importedKeys(id), ...seen]);
     await this.db.delete(assets).where(eq(assets.id, id));
     await this.announce({ ...asset, deletedAt: asset.deletedAt ?? new Date() });
