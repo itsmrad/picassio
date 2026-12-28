@@ -1,6 +1,14 @@
 import { type Canvas, emptyProject, newId, type ProjectDoc, UNTITLED } from "@picassio/core";
 import { and, asc, desc, eq, gt, isNull, or, type SQL, sql } from "drizzle-orm";
-import { isThere, may, type Right, type Role, requireRight, roleIn } from "../access/project.ts";
+import {
+  isThere,
+  may,
+  type Right,
+  type Role,
+  requireRight,
+  roleIn,
+  rootOf,
+} from "../access/project.ts";
 import type { Database, Tx } from "../db/client.ts";
 import { projects, series } from "../db/schema.ts";
 import { AppError, notFound } from "../errors.ts";
@@ -57,11 +65,15 @@ export class SeriesStore {
 
   async list(projectId: string, userId: string) {
     const [project] = await this.db
-      .select({ ...{ id: projects.id, name: projects.name }, role: roleIn(userId, projectId) })
+      .select({
+        ...{ id: projects.id, name: projects.name, role: roleIn(userId, projectId) },
+        /** Its own id, or for an episode the project that has the series. */
+        rootId: rootOf(projectId),
+      })
       .from(projects)
       .where(and(eq(projects.id, projectId), may(userId, "read", projectId), isThere(projects.id)));
     if (!project) throw notFound("Project");
-    return { project: project as Parent, series: await this.read(eq(series.projectId, projectId)) };
+    return { project: project as Parent & { rootId: string }, series: await this.read(eq(series.projectId, projectId)) };
   }
 
   async get(seriesId: string, userId: string) {

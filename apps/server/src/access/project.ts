@@ -174,7 +174,6 @@ export async function shareAdded(
   userId: string,
   added: string[],
 ) {
-  if (project.role === "owner") return shareFiles(tx, project.id, userId, sql`${added}`);
   const root = rootOf(project.id);
   const here = await tx
     .select({ id: assets.id })
@@ -196,6 +195,7 @@ export async function shareAdded(
   }
   let fresh = without(added, here);
   if (!fresh.length) return;
+  if (project.role === "owner") return shareFiles(tx, project.id, userId, sql`${fresh}`);
   const before = await tx
     .select({ id: sql<string>`used.id` })
     .from(sql`${filesBefore(project)} as used(id)`)

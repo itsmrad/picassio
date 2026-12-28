@@ -522,6 +522,20 @@ test("files reach the people of the project, whichever episode they are in", asy
   expect(await reads(vic, logo.id)).toBe(true);
 });
 
+test("a file in two episodes stays readable when the one it was added in goes to the bin", async () => {
+  for (const person of [ana, ed]) {
+    limits();
+    const { episodes } = await shared();
+    const [first, second] = episodes;
+    const his = await makeAsset(ed, first);
+    await ok(place(person, second, his));
+    const all = () => Promise.all([ana, ed, vic].map((one) => reads(one, his.id)));
+    expect(await all()).toEqual([true, true, true]);
+    await ok(ana("DELETE", `/api/projects/${first}`));
+    expect(await all()).toEqual([true, true, true]);
+  }
+});
+
 test("a person who joins while episodes are added misses none of the files", async () => {
   for (let round = 0; round < 8; round++) {
     const projectId = await newProject();
@@ -697,6 +711,37 @@ test("emptying the bin takes episodes, then their series, then the project, and 
   expect(row).toMatchObject({ ownerId: ed.userId, projectId: null });
   expect(await reads(ana, his.id)).toBe(true);
   expect(await status(ana, copy)).toBe(200);
+});
+
+test("a project with many episodes does not hold up the bin of others", async () => {
+  const { projects } = server.services;
+  const [large, small] = [await newProject(), await newProject(eve)];
+  const seriesId = await newSeries(large);
+  const [one] = await db()
+    .select()
+    .from(projectTable)
+    .where(eq(projectTable.id, await addEpisode(seriesId)));
+  await db()
+    .insert(projectTable)
+    .values(
+      Array.from({ length: 59 }, (_, i) => ({
+        ...{ ...one!, id: newId("prj"), episodeNo: i + 2 },
+      })),
+    );
+  const remove = (id: string, days: number) =>
+    db()
+      .update(projectTable)
+      .set({ deletedAt: daysAgo(days) })
+      .where(eq(projectTable.id, id));
+  await remove(large, 9);
+  await remove(small, 8);
+  const episodes = () => db().$count(projectTable, eq(projectTable.seriesId, seriesId));
+  await projects.purge();
+  expect([await exists(projectTable, small), await episodes()]).toEqual([false, 11]);
+  await projects.purge();
+  expect([await exists(projectTable, large), await exists(seriesTable, seriesId)]).toEqual([
+    ...[false, false],
+  ]);
 });
 
 test("the clean-up keeps files that an episode uses, and gives back none of a member", async () => {

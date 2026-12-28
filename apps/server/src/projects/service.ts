@@ -224,10 +224,15 @@ export class Projects {
   /** Whether a project this person can open has the file described like this. */
   async uses(ownerId: string, file: AssetRef): Promise<boolean> {
     const described = sql`${projects.doc}->'assets'->${file.id}::text = ${JSON.stringify(file)}::jsonb`;
+    // The file first: asking for the rights in every project there is takes long.
+    const having = sql`(with having as materialized (
+      select ${projects.id} from ${projects} where ${described}) select id from having)`;
     const [found] = await this.db
       .select({ id: projects.id })
       .from(projects)
-      .where(and(may(ownerId, "read", projects.id), isThere(projects.id), described))
+      .where(
+        and(inArray(projects.id, having), may(ownerId, "read", projects.id), isThere(projects.id)),
+      )
       .limit(1);
     return !!found;
   }
@@ -404,7 +409,8 @@ export class Projects {
    * Deletes projects for good that nobody can restore any more, with their history and chats. Files
    * stay in the library of whoever added them. Episodes go before their series, and those before their
    * project, which waits for the last of them. One project at a time, and one that fails does not
-   * count, so that it holds up no other.
+   * count, so that it holds up no other. For the same reason a project with many episodes takes turns
+   * with the rest.
    * shortcut: 50 each hour, until people delete more than that.
    */
   async purge() {
@@ -439,7 +445,11 @@ export class Projects {
       .select({ id: projects.id })
       .from(projects)
       .where(over)
-      .orderBy(isNull(projects.seriesId), projects.deletedAt);
+      .orderBy(
+        sql`row_number() over (partition by ${rootOf(projects.id)}
+          order by ${isNull(projects.seriesId)}, ${goneAt(projects.id)})`,
+        goneAt(projects.id),
+      );
     const problems: unknown[] = [];
     let count = 0;
     for (const { id } of old) {

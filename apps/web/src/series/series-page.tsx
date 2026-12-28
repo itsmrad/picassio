@@ -1,7 +1,7 @@
 import { ChevronLeft, Ellipsis } from "lucide-react";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { Link, useLocation } from "wouter";
+import { Link, Redirect, useLocation } from "wouter";
 import { ApiError } from "../lib/api.ts";
 import { Page } from "../pages/page.tsx";
 import { NameInput } from "../pages/project-parts.tsx";
@@ -15,7 +15,7 @@ import { Loading } from "../ui/loading.tsx";
 import { Menu, type MenuEntry } from "../ui/menu.tsx";
 import { usePageTitle } from "../ui/use-page-title.ts";
 import { EpisodeList } from "./episode-list.tsx";
-import { type Series, useAddEpisode, useSeriesActions, useSeriesOf } from "./server.ts";
+import { type Series, seriesPath, useAddEpisode, useSeriesActions, useSeriesOf } from "./server.ts";
 
 /** The series of a project, with their episodes in the order of the story. */
 export function SeriesPage({ projectId }: { projectId: string }) {
@@ -31,6 +31,11 @@ export function SeriesPage({ projectId }: { projectId: string }) {
     if (!isLoaded || !location.hash) return;
     document.getElementById(location.hash.slice(1))?.scrollIntoView({ block: "center" });
   }, [isLoaded]);
+
+  // An episode has no series of its own. It is in one.
+  if (data && data.project.rootId !== projectId) {
+    return <Redirect replace to={seriesPath(data.project.rootId, projectId)} />;
+  }
 
   const missing = error instanceof ApiError && error.status === 404;
   return (
