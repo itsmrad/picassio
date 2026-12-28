@@ -112,8 +112,9 @@ export function referencePage(spec: Spec) {
           ${table(["Scope", "Allows"], SCOPES)}
           <p>
             A key can also be limited to one project, a date, and an amount of money a month.
-            Requests with a key for one project must name that project, or something in it. Keys
-            cannot manage keys or the account.
+            Requests with a key for one project must name that project, or something in it. Such a
+            key can put the project in a style whose id you give it, but cannot list or change
+            styles. Keys cannot manage keys or the account.
           </p>
 
           <h2 id="problems">Errors</h2>

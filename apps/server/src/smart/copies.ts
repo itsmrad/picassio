@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, stat } from "node:fs/promises";
+import { rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { AssetRef, Clip, ClipOf, Op, ProjectDoc } from "@picassio/core";
@@ -11,6 +11,7 @@ import { type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
 import { FfmpegError } from "../media/ffmpeg.ts";
 import { DISK_FULL, ingest } from "../media/ingest.ts";
 import type { Services } from "../services.ts";
+import { newWork } from "../work.ts";
 import { type CopyEdit, copyOf, type Stretch, wordsIn } from "./stored.ts";
 
 /** Some edits make a changed copy of a file, and clips then play that copy instead. */
@@ -169,8 +170,7 @@ export async function copyFileJob(
   const { startMs, endMs } = generation;
   const stretch = endMs === undefined ? null : { startMs: startMs!, endMs };
   const durationMs = stretch ? Math.round(endMs! - startMs!) : asset.durationMs;
-  await mkdir(join(config.DATA_DIR, "work"), { recursive: true });
-  const work = await mkdtemp(join(config.DATA_DIR, "work", "copy-"));
+  const work = await newWork(config.DATA_DIR, "copy", job.ownerId);
   try {
     const { ownerId, projectId, kind, attribution } = asset;
     let path = join(work, "stored");

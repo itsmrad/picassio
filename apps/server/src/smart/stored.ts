@@ -25,21 +25,24 @@ export function copyOf({ source, generation }: Made): { assetId: string; edit: C
   return edit ? { assetId: generation.from as string, edit } : null;
 }
 
-/** A copy with a cleaned voice has the same picture, so both share what was seen. */
-const original = (asset: Made) => {
+/** A copy with a cleaned voice has the same picture as this file, so both share what was seen. */
+export const samePictureAs = (asset: Made) => {
   const copy = copyOf(asset);
   return copy?.edit === "cleanVoice" ? copy.assetId : null;
 };
-export const lookKey = (asset: Seen, part: number) =>
-  `assets/${original(asset) ?? asset.id}/look${VERSION}-${part}`;
+export const lookKey = (asset: Seen, part: number, version = VERSION) =>
+  `assets/${samePictureAs(asset) ?? asset.id}/look${version}-${part}`;
 
 /** Everything that may be stored about a video, to remove with it. */
 export const lookKeys = (asset: Seen) => {
   // What was seen in such a copy belongs to the original.
-  if (original(asset)) return [];
+  if (samePictureAs(asset)) return [];
   // Pictures have no length and one part.
   const parts = Math.ceil((asset.durationMs || 1) / PART_MS);
-  return Array.from({ length: parts }, (_, n) => lookKey(asset, n));
+  // Also what older versions of the server stored.
+  return Array.from({ length: parts * VERSION }, (_, n) =>
+    lookKey(asset, n % parts, VERSION - Math.floor(n / parts)),
+  );
 };
 
 /** The part of the original that a copy has. Nothing if it has all of it. */
