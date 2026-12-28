@@ -18,6 +18,12 @@ export const ExportSettings = z.object({
   quality: z.enum(["small", "standard", "high"]).default("standard"),
   startMs: z.number().int().min(0).default(0).describe("A png is the picture at this moment."),
   endMs: z.number().int().min(1).optional(),
+  cover: z
+    .string()
+    .trim()
+    .max(60)
+    .optional()
+    .describe("Makes a png the cover of the video: without captions, and with this title on it."),
   evenLoudness: z
     .boolean()
     .default(true)

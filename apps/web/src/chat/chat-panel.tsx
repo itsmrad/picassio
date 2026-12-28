@@ -4,6 +4,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 import { useEditor, useEditorStore } from "../editor/store.ts";
+import { useKept } from "../lib/kept.ts";
 import { RunLine, useRunNews } from "../runs/run-line.tsx";
 import { useRun } from "../runs/server.ts";
 import { openKeys } from "../settings/key-link.tsx";
@@ -416,24 +417,4 @@ function PastChats({ chat }: { chat: ChatStore }) {
       />
     </>
   );
-}
-
-/** Remembered on this device. Works without storage, for example in a private window. */
-function useKept<T extends string>(key: string, first: T): [T, (value: T) => void] {
-  const [value, setValue] = useState<T>(() => {
-    try {
-      return (localStorage.getItem(key) as T) ?? first;
-    } catch {
-      return first;
-    }
-  });
-  return [
-    value,
-    (next) => {
-      setValue(next);
-      try {
-        localStorage.setItem(key, next);
-      } catch {}
-    },
-  ];
 }

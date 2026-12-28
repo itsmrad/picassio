@@ -1,5 +1,5 @@
-import { plain } from "./facts.ts";
-import { figuresIn, overlap } from "./numbers.ts";
+import { drawnFigures, plain } from "./facts.ts";
+import { figuresIn, overlap, SCALES } from "./numbers.ts";
 
 type Content = Record<string, unknown>;
 interface Item {
@@ -46,6 +46,55 @@ export function tidy(content: Content, cast: string[], language: string): Conten
     ];
   });
   return inCastOrder(Object.fromEntries(entries), cast);
+}
+
+const SCALE = String.raw`(thousand|million|billion|trillion|lakh|crore)s?\b`;
+const WRITTEN = new RegExp(String.raw`\b${SCALE}`, "i");
+/** "Cost, in millions", "Cost (in millions)", and "Savings in thousands of dollars". */
+const NOTED = new RegExp(String.raw`\bin ${SCALE}`, "i");
+const NOTED_OF = new RegExp(String.raw`\b(in) ${SCALE} of\b`, "i");
+const NOTED_APART = new RegExp(String.raw`\s*\(in ${SCALE}\)|,?\s*\bin ${SCALE}`, "i");
+const LARGE = ["million", "billion", "trillion", "lakh", "crore"];
+
+/**
+ * A figure stands on screen in the size in which it is said. "$24" under "Savings, in thousands" becomes
+ * "$24,000", and "$1.5" becomes "$1.5 million". Nothing changes unless every figure is then one that was said.
+ */
+export function inSaidSize(content: Content, said: string, language: string): Content {
+  // A unit is there already, and " Cr" or " mn" can be a size.
+  if (/\p{L}/u.test(String(content.suffix ?? ""))) return content;
+  const shown = drawnFigures(content).filter((f) => f.values[0] !== 0);
+  // One that has its size beside it is right already: "1.5 million".
+  if (!shown.length || shown.some((f) => f.values[0] !== f.bare[0])) return content;
+  const values = shown.map((f) => f.bare[0]!);
+  const spoken = figuresIn(said, language);
+  const isSaid = (n: number) => spoken.some((f) => overlap(f.values, [n]));
+  const saidWith = (word: string) =>
+    values.every((n) =>
+      spoken.some((f) => overlap(f.bare, [n]) && overlap(f.values, [n * SCALES[word]!])),
+    );
+  const noted = Object.values(content)
+    .map((text) => typeof text === "string" && text.match(NOTED)?.[1]?.toLowerCase())
+    .find(Boolean);
+  // "Population (billions)" says its size, and a size beside the figure would say it twice.
+  if (!noted && WRITTEN.test(JSON.stringify(content))) return content;
+  const word = noted || (!values.some(isSaid) && LARGE.find(saidWith));
+  if (!word) return content;
+
+  const texts = Object.entries(content).map(([field, text]) => [
+    field,
+    typeof text === "string" ? text.replace(NOTED_OF, "$1").replace(NOTED_APART, "") : text,
+  ]);
+  if (texts.some(([, text]) => text === "")) return content;
+  const plainly = Object.fromEntries(texts);
+  // A chart has no room for " trillion", and writes it short by itself.
+  const fits = LARGE.includes(word) && word.length <= 7 && !content.suffix;
+  if (fits && saidWith(word)) return { ...plainly, suffix: ` ${word}` };
+  const size = SCALES[word]!;
+  if (!values.every((n) => isSaid(n * size))) return content;
+  const inFull = (name: string, value: unknown) =>
+    typeof value === "number" && /^(value|from|full|y2?)$/.test(name) ? value * size : value;
+  return JSON.parse(JSON.stringify({ ...plainly, decimals: undefined }, inFull));
 }
 
 interface Talk {

@@ -6,6 +6,7 @@ import {
   captionWords,
   newCaptionStyle,
   type SpokenWord,
+  shownWords,
   spokenWords,
 } from "@picassio/core";
 import { captionStyleOf } from "@picassio/render";
@@ -34,7 +35,6 @@ import {
   cutOps,
   joinOps,
   rewordOps,
-  shownWords,
   splitOps,
   wordNames,
 } from "./transcript.ts";
