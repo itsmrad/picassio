@@ -105,8 +105,12 @@ const PROGRAMS: Program[] = [
     ],
     signedIn: ["auth", "status"],
     tokenEnv: "CLAUDE_CODE_OAUTH_TOKEN",
-    // It reads files named "@/like/this" in a request, even without any tools.
-    env: { CLAUDE_CODE_DISABLE_ATTACHMENTS: "1" },
+    env: {
+      // It reads files named "@/like/this" in a request, even without any tools.
+      CLAUDE_CODE_DISABLE_ATTACHMENTS: "1",
+      // It gives up on a tool after a minute, and a call that waits for another one counts already.
+      MCP_TOOL_TIMEOUT: String(4 * 60_000),
+    },
     args: (url, instructions, { model, effort = "medium", withPictures } = {}) => [
       "-p",
       ...(withPictures ? ["--input-format", "stream-json"] : []),
