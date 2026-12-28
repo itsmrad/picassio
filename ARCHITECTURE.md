@@ -261,7 +261,8 @@ closes. Text arrives as `chat.typing` events; every step is saved and sent as `c
   open project, and spend what one message may. A new name from the chat leaves public titles alone,
   and a link in an answer shows its site.
 - `generate_media` may spend $1 for one message, counted apart from the answer (`mediaRun`). It starts a
-  job and returns, and `progress` waits. When suggestions are asked for, nothing is made or exported.
+  job and returns, and `progress` waits. When suggestions are asked for, nothing is made, translated,
+  or exported.
   A connected program sends no messages, so for it the $1 is for each call. A monthly limit on its key
   is what holds it back.
 - `transcribe` writes down what is said in a file, because captions and cuts by words need it. What it
@@ -356,6 +357,13 @@ base, Apache 2.0) is downloaded to `MODELS_DIR` when somebody first needs it, ab
 file must have the checksum in `speech/whisper.ts`. It runs in its own process, one transcript at a time,
 and that process ends after a minute without work. It writes made-up English for other languages, so
 English has to be chosen, and other languages ask for a provider's key.
+
+`smart/translate.ts` translates captions. It asks for whole sentences, because words change places
+between languages, and then shares the translation out over the captions the sentence was in, so the
+times stay. Code checks that no line or number is lost and that there is time to read each line. If the
+project changes meanwhile, only new sentences are asked for. With both languages, the translation is on
+a track of its own, called "Hindi captions", which the next translation replaces. A subtitle file has one
+language.
 
 `speech.estimate` tells the price of a transcript before it starts, and `speech.sample` plays a voice
 before anything is paid for.

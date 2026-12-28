@@ -42,6 +42,7 @@ import {
   wordNames,
 } from "./transcript.ts";
 import { TranscriptText } from "./transcript-text.tsx";
+import { TranslateCaptions } from "./translate-captions.tsx";
 import { useTranscripts } from "./use-transcripts.ts";
 
 const languages = new Intl.DisplayNames("en", { type: "language" });
@@ -58,7 +59,7 @@ const LANGUAGES = [
 export function CaptionsPanel() {
   const editor = useEditorStore();
   const projectId = useEditor((s) => s.projectId);
-  const [view, setView] = useState<"words" | "style" | "clean" | "found">("words");
+  const [view, setView] = useState<"words" | "style" | "clean" | "translate" | "found">("words");
   const [find, setFind] = useState("");
   // Finding every word again for each step of a drag would hold it up. A look does show at once.
   const doc = useEditor((s) => (view === "style" ? s.doc : s.settled));
@@ -136,6 +137,13 @@ export function CaptionsPanel() {
 
   if (view === "clean")
     return <CleanUp doc={doc} words={spoken} back="Transcript" onBack={() => setView("words")} />;
+  if (view === "translate")
+    return (
+      <TranslateCaptions
+        version={cues.map((c) => c.words.map((w) => w.text).join(" ")).join("\n")}
+        onBack={() => setView("words")}
+      />
+    );
 
   if (view === "found") return <CutFound doc={doc} words={words} text={find} onBack={backToFind} />;
 
@@ -164,10 +172,19 @@ export function CaptionsPanel() {
             { value: "style", label: "Style" },
           ]}
         />
-        {view === "words" && spoken.length > 0 && (
-          <Button size="sm" onClick={() => setView("clean")}>
-            Cut pauses
-          </Button>
+        {view === "words" && (
+          <div className="flex gap-1">
+            {spoken.length > 0 && (
+              <Button size="sm" onClick={() => setView("clean")}>
+                Cut pauses
+              </Button>
+            )}
+            {cues.length > 0 && (
+              <Button size="sm" onClick={() => setView("translate")}>
+                Translate
+              </Button>
+            )}
+          </div>
         )}
         <Menu
           align="end"

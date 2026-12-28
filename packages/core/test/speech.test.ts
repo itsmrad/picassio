@@ -141,6 +141,14 @@ it("ends a sentence at a full-width mark", () => {
   expect(phrases(words).map((p) => p.text)).toEqual(["你好。", "真的？", "好！", "再见"]);
 });
 
+it("ends a sentence at an Urdu full stop or question mark", () => {
+  const words = ["سلام۔", "کیسے؟", "اچھا"].map((text, i) => ({
+    ...{ text, startMs: i * 400, endMs: i * 400 + 390 },
+    ...{ clipId: "a", clipEndMs: 2000 },
+  }));
+  expect(phrases(words)).toHaveLength(3);
+});
+
 it("leaves words that are fillers only in English", () => {
   const german = inOneBreath("Dann sagte er um neun Uhr dass er kommt");
   expect(cuts(german, [], usual, "de")).toEqual([]);

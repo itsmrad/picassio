@@ -76,7 +76,7 @@ export interface Phrase {
 }
 
 /** What the last word of a sentence ends with. */
-export const SENTENCE_END = /[.?!।。！？]$/;
+export const SENTENCE_END = /[.?!।。！？۔؟]$/;
 
 /** Splits at sentence ends and at pauses, so a line can be read, timed, and pointed at. */
 export function phrases(words: SpokenWord[], pauseMs = 500): Phrase[] {

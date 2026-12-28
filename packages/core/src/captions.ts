@@ -5,12 +5,28 @@ import { CaptionClip, CaptionStyle, type ClipOf, type ProjectDoc, type Track } f
 import { SENTENCE_END, type SpokenWord } from "./speech.ts";
 import { clipEnd } from "./timeline.ts";
 
+/** Languages that captions can be translated into. All of their letters are in our fonts. */
+export const CAPTION_LANGUAGES = [
+  ...(["hi", "ta", "te", "bn", "mr", "gu", "kn", "ml", "pa", "ur", "or"] as const),
+  ...(["en", "ar", "zh-Hans", "zh-Hant", "nl", "fr", "de", "he", "id", "it", "ja", "ko"] as const),
+  ...(["pl", "pt", "ru", "es", "th", "tr", "uk", "vi"] as const),
+] as const;
+export type CaptionLanguage = (typeof CAPTION_LANGUAGES)[number];
+
+const languageNames = new Intl.DisplayNames("en", { type: "language" });
+export const languageName = (code: string) => languageNames.of(code) ?? code;
+
+/** The track that a translation is on when both languages are shown is found again by its name. */
+export const translationName = (language: CaptionLanguage) => `${languageName(language)} captions`;
+export const translationOn = (track: Track): CaptionLanguage | undefined =>
+  CAPTION_LANGUAGES.find((language) => track.name === translationName(language));
+
 const MAX_WORD = 80;
 const segmentsOf = (text: string, granularity: "word" | "grapheme") =>
   Array.from(new Intl.Segmenter("en", { granularity }).segment(text), (s) => s.segment);
 
 /** A sentence without spaces can come as one word. In parts it fits, each timed by its length. */
-function fittingParts(word: SpokenWord): SpokenWord[] {
+export function fittingParts(word: SpokenWord): SpokenWord[] {
   if (word.text.length <= MAX_WORD) return [word];
   const parts = [""];
   const pieces = segmentsOf(word.text, "word").flatMap((piece) =>
