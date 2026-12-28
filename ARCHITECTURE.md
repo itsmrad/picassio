@@ -262,7 +262,7 @@ A project has one owner. Others join it by an invitation, as an editor or a view
 - A file can be read by those who can see the project it was added in. A file from elsewhere is shared
   through `project_assets`, only by its owner. The id of a file in a project's document opens nothing,
   and a member can only add files of their own or ones that are in the project already.
-- A viewer only reads, comments too. An editor deletes their own comments, and the owner any.
+- A viewer only reads, comments too. An editor deletes their own comments and files, and the owner any.
 - Only the owner of a project makes, changes, or ends a public link to a file in it.
 - The clean-up (`Assets.usedBy`) keeps a removed file while a project of anyone who can use it does.
 - Without a role, a project answers 404. A viewer who edits gets 403 `view_only`, and anyone but the
@@ -445,7 +445,9 @@ server goes on with such rows, so a crash or a storage that is away only delays 
    `spending` refuses every call for them. Nothing is deleted while a job runs or is about to,
    because it may store a file.
 3. Files go before the rows that name them.
-4. The `user` row is locked, so that nothing can be added, and goes if no file was added meanwhile.
+4. Edits and comments that the person made in projects of others stay. They have no name any more and
+   count as the owner's, so the owner's undo can take them back.
+5. The `user` row is locked, so that nothing can be added, and goes if no file was added meanwhile.
    Postgres then deletes every row that belongs to it.
 
 | What | How it goes |

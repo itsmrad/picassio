@@ -104,7 +104,7 @@ function Form({ onClose }: { onClose(): void }) {
                 They lose these projects too.
               </p>
             )}
-            {data.joined > 0 && (
+            {data.staying > 0 && (
               <p>What you added to other people's projects stays with them, without your name.</p>
             )}
             <p className="text-text-2">

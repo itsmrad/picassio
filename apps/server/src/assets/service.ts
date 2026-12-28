@@ -20,7 +20,7 @@ import {
   type SQL,
   sql,
 } from "drizzle-orm";
-import { may, mayReadAsset, placeToEdit, requireRight } from "../access/project.ts";
+import { keepForOwner, may, mayReadAsset, placeToEdit, requireRight } from "../access/project.ts";
 import { type Database, type Db, lockOwner, type Tx } from "../db/client.ts";
 import { olderThan, PAGE } from "../db/page.ts";
 import { type AssetFiles, assets, projects, shares, styleExamples } from "../db/schema.ts";
@@ -194,16 +194,16 @@ export class Assets {
   }
 
   /** A public link shows a file to anyone, so only the owner of its project makes or ends one. */
-  async checkMayPublish({ projectId, ownerId }: Asset, userId: string) {
-    const [project] = projectId
-      ? await this.db
-          .select({ id: projects.id })
-          .from(projects)
-          .where(and(eq(projects.id, projectId), may(userId, "own", projects.id)))
-      : [];
-    if (projectId ? project : ownerId === userId) return;
+  async checkMayPublish(asset: Asset, userId: string) {
+    if (asset.projectId ? await this.ownsProjectOf(asset, userId) : asset.ownerId === userId)
+      return;
     const text = "Only the owner of this project can make or end a public link. Ask them to do it.";
     throw new AppError(403, "owner_only", text);
+  }
+
+  private async ownsProjectOf({ projectId }: Asset, userId: string) {
+    const its = and(eq(projects.id, projectId!), may(userId, "own", projects.id));
+    return !!projectId && (await this.db.$count(projects, its)) > 0;
   }
 
   /** See `placeToEdit` in access/project.ts. */
@@ -464,10 +464,15 @@ export class Assets {
 
   /**
    * Hides the asset. Files stay, because projects and older versions may still use them. An upload
-   * that never finished is in no project, so it goes at once.
+   * that never finished is in no project, so it goes at once. An editor deletes only their own files.
    */
   async remove(assetId: string, ownerId: string) {
     const asset = await this.getToEdit(assetId, ownerId);
+    if (asset.ownerId !== ownerId && !(await this.ownsProjectOf(asset, ownerId))) {
+      const text =
+        "Only the person who added this file, or the owner of the project, can delete it.";
+      throw new AppError(403, "not_yours", text);
+    }
     // No project can use a reference, so nothing needs its files.
     if (asset.source === "reference") return this.discardReference(asset);
     // Deleting it would end the link too.
@@ -540,9 +545,21 @@ export class Assets {
    * good, and from one that they are not in any more, if the server stopped while removing them.
    */
   async rehome() {
-    const gone = sql`exists (select 1 from projects p where p.id = ${assets.projectId}
-      and p.owner_id <> ${assets.ownerId} and p.deleted_at < ${keptSince().toISOString()})`;
-    await this.db.update(assets).set({ projectId: null }).where(gone);
+    const gone = await this.db
+      .selectDistinct({ id: projects.id })
+      .from(projects)
+      .innerJoin(assets, eq(assets.projectId, projects.id))
+      .where(and(ne(projects.ownerId, assets.ownerId), lt(projects.deletedAt, keptSince())));
+    for (const { id } of gone) {
+      await this.db.transaction(async (tx) => {
+        await keepForOwner(tx, id);
+        const owner = sql`(select p.owner_id from projects p where p.id = ${id})`;
+        await tx
+          .update(assets)
+          .set({ projectId: null })
+          .where(and(eq(assets.projectId, id), ne(assets.ownerId, owner)));
+      });
+    }
     const stranded = sql`exists (select 1 from projects p where p.id = ${assets.projectId}
       and p.owner_id <> ${assets.ownerId} and not exists (select 1 from project_members m
         where m.project_id = p.id and m.user_id = ${assets.ownerId}))`;
