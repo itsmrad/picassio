@@ -94,6 +94,8 @@ export function useTranscripts(projectId: string, doc: ProjectDoc) {
       const job = await read(
         api.generate[":assetId"].transcript.$post({ param: { assetId }, json: { language } }),
       );
+      // A list asked for earlier does not know this one.
+      await queries.cancelQueries({ queryKey: jobsKey });
       queries.setQueryData<Job[]>(jobsKey, (known = []) => [
         job,
         ...known.filter((k) => k.id !== job.id),

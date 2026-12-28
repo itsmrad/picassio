@@ -31,9 +31,9 @@ function describe(cut: Cut) {
 
 /** Cuts the video, unless a part of it is locked and would get out of step. */
 export function cutVideo(editor: Editor, label: string, ops: OpInput[]) {
-  const { doc, commit, say } = editor.getState();
+  const { settled, commit, say } = editor.getState();
   const starts = ops.flatMap((op) => (op.type === "range.delete" ? [op.startMs] : []));
-  const locked = staysBehind(doc, Math.min(...starts));
+  const locked = staysBehind(settled, Math.min(...starts));
   if (!locked) return commit(label, ops);
   say(unlock(locked.name), "error");
   return false;

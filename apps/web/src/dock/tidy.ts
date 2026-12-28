@@ -16,7 +16,7 @@ import {
   totalMs,
 } from "@picassio/core";
 import { captionStyleOf } from "@picassio/render";
-import { captionTrack, cutOps, cutsIn } from "./transcript.ts";
+import { captionTrack, cutOps, cutsIn, type Found, speaks } from "./transcript.ts";
 
 const LOOK = "picassio.captions.look";
 /** For the first captions of the next project. */
@@ -35,7 +35,8 @@ export const lastLook = (): CaptionLook => {
 
 /**
  * Cuts the pauses and filler words of these clips, and captions those that have no captions yet.
- * Captions that are there keep their corrected words and their look.
+ * Captions that are there keep their corrected words and their look. `left` counts the parts that
+ * stay because another clip, whose words nobody has written down, may be talking there.
  */
 export function tidyOps(
   doc: ProjectDoc,
@@ -46,7 +47,14 @@ export function tidyOps(
   // What "Cut pauses and filler words" starts with.
   const usual = { pausesOverMs: 600, leaveMs: 300, fillers: true };
   const found = cutsIn(clips, findCleanUp(doc, spokenWords(doc, transcripts), usual));
-  const cuts = cutOps(found.map((cut): Range => [cut.startMs, cut.endMs]));
+  // A cut goes through every track.
+  const unread = doc.tracks
+    .flatMap((track) => track.clips.map((clip): Found => ({ clip, track })))
+    .flatMap((f) => (speaks(doc, f) && !transcripts.has(f.clip.assetId) ? [f.clip] : []));
+  const safe = found.filter(
+    (cut) => !unread.some((clip) => clip.startMs < cut.endMs && clipEnd(clip) > cut.startMs),
+  );
+  const cuts = cutOps(safe.map((cut): Range => [cut.startMs, cut.endMs]));
   const ranges = cuts.flatMap((op): Range[] =>
     op.type === "range.delete" ? [[op.startMs, op.endMs]] : [],
   );
@@ -85,6 +93,7 @@ export function tidyOps(
   return {
     ops: [...cuts, ...(cues.length ? captions : [])],
     parts: cuts.length,
+    left: found.length - safe.length,
     savedMs: totalMs(ranges),
     captioned: cues.length > 0,
   };

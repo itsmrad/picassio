@@ -14,7 +14,7 @@ import { aboutHowLong, dollars } from "./draft.ts";
 import { Section } from "./fields.tsx";
 import { openTab, useDock } from "./open.ts";
 import { hasVoice, SMART, type SmartName, useTidy } from "./smart.ts";
-import { type Found, speaks, staysBehind } from "./transcript.ts";
+import { captionsOf, type Found, speaks, staysBehind } from "./transcript.ts";
 import type { Job } from "./use-generated.ts";
 import { isActive, resultOf, type ServerEdit, smartJobs } from "./use-smart-jobs.ts";
 import { useTranscripts, useWriteDown } from "./use-transcripts.ts";
@@ -267,7 +267,11 @@ function Tidy({ found, locked, working }: { found: Found[]; locked: boolean; wor
     );
   }
   // Said before anything is paid.
-  const behind = !locked && staysBehind(doc, Math.min(...talking.map((clip) => clip.startMs)));
+  const captions = captionsOf(doc);
+  const behind =
+    !locked &&
+    (staysBehind(doc, Math.min(...talking.map((clip) => clip.startMs))) ??
+      (captions?.locked && captions));
   const failed = missing.find((m) => m.job?.status === "failed")?.job?.error;
   // One that was already started under Captions is only waited for.
   const ready = priced.length === down.files.length && !down.asking;
