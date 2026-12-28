@@ -186,7 +186,7 @@ export class FrameRenderer {
   /** True when drawing would only copy the picture, pixel for pixel. */
   private isUntouched(clip: PictureClip, picture: Picture, timeMs: number): boolean {
     const { doc, size } = this.project;
-    if (clip.type !== "video" || !picture.opaque) return false;
+    if (clip.type !== "video" || !picture.opaque || clip.removeColor) return false;
     if (picture.data.width !== size.width) return false;
     if (picture.data.height !== size.height) return false;
     if (clip.transitionIn && timeMs < clip.startMs + clip.transitionIn.durationMs) return false;

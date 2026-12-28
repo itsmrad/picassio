@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import type { Logger } from "pino";
+import { Accounts } from "./access/accounts.ts";
 import { Access } from "./access/service.ts";
 import { Chats, TURN_JOB } from "./agent/chats.ts";
 import { runTurn } from "./agent/turn.ts";
@@ -41,6 +42,7 @@ export interface Services {
   smartThread: SmartThread;
   auth: Auth;
   access: Access;
+  accounts: Accounts;
   webhooks: Webhooks;
   spending: Spending;
   ai: Ai;
@@ -121,6 +123,7 @@ export async function createServices(
   for (const kind of ["sty", "exm"]) access.kinds.set(kind, async () => []);
   const webhooks = new Webhooks(database, events, log, jobs, runs, config);
   const studio = new Studio({ ai, assets, generate, projects, runs, speech });
+  const accounts = new Accounts({ config, database, storage, log, runs, jobs, assets });
   const parts = {
     config,
     log,
@@ -135,6 +138,7 @@ export async function createServices(
     smartThread,
     auth,
     access,
+    accounts,
     webhooks,
     spending,
     ai,
