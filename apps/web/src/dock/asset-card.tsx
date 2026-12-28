@@ -49,9 +49,10 @@ function useAssetActions(asset: Asset) {
 
 export function AssetCard({ asset, uses }: { asset: Asset; uses: number }) {
   const upload = useUploads((s) => s.uploads[asset.id]);
+  // First, because it can have been uploaded elsewhere after it stopped here.
+  if (asset.status === "ready") return <ReadyCard asset={asset} uses={uses} />;
   if (asset.status === "failed" || upload?.state === "failed" || upload?.state === "lost")
     return <Problem asset={asset} upload={upload} />;
-  if (asset.status === "ready") return <ReadyCard asset={asset} uses={uses} />;
   return <ArrivingCard asset={asset} upload={upload} />;
 }
 

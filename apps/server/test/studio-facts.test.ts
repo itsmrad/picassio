@@ -1,12 +1,17 @@
+import { timeToNarration } from "@picassio/graphics";
 import { expect, test } from "vitest";
 import {
   chartProblems,
+  cueOnFigure,
+  hiddenFigures,
   inventedFigures,
   misspelledNames,
+  otherFigure,
   shows,
   thinProblems,
 } from "../src/studio/facts.ts";
 import { figuresIn } from "../src/studio/numbers.ts";
+import { labelWithoutValue, tidy } from "../src/studio/tidy.ts";
 
 /** One big figure, as the "number" template takes it. */
 const big = (value: number, suffix = "", prefix = "", label = "In all") => ({
@@ -194,20 +199,109 @@ test("a chart may start from nothing, and has notes on its first line only", () 
   expect(trend({ y: 12000, y2: 17300, note: "Here" })[0]).toContain("first line only");
 });
 
-test("a picture says something new, in words that can be understood", () => {
-  expect(thinProblems("compare", { rows: [{}] })).toHaveLength(1);
+test("words on screen are said once, and a bar has a name", () => {
   const twice = { rows: [{ left: "The smaller part" }, { left: "The smaller part" }] };
-  expect(thinProblems("compare", twice)[0]).toContain("twice");
-  const both = { rows: [{ left: "$100 a month", right: "$100 a month" }, {}] };
-  expect(thinProblems("compare", both)).toEqual([]);
-  const balls = {
-    ...{ left: { name: "Small ball" }, right: { name: "Giant ball" } },
-    rows: [
-      { left: "Small", right: "Giant" },
-      { left: "A handful", right: "A truckload" },
+  expect(thinProblems(twice)[0]).toContain("twice");
+  const both = { rows: [{ left: "$100 a month", right: "$100 a month" }] };
+  expect(thinProblems(both)).toEqual([]);
+  const labels = [{ label: "$17,300" }, { label: "1990" }, { label: "Growth on $262,000" }];
+  expect(thinProblems({ bars: labels })).toEqual([expect.stringContaining('"$17,300"')]);
+});
+
+test("a figure on screen is the figure that is said in its scene", () => {
+  const scene = {
+    narration: "At sixty he has about $122,000. About $86,000 of it is growth.",
+    mustShow: ["$36,000 paid in"],
+  };
+  const number = (value: number, more = {}) =>
+    otherFigure("number", { value, prefix: "$", label: "Growth", ...more }, scene);
+  expect(number(86000)).toEqual([]);
+  expect(number(36000)).toEqual([]);
+  expect(number(17300)[0]).toContain("$17300 while the narrator says 122,000 and 86,000");
+});
+
+test("a figure that may be right is let through", () => {
+  const cases: [string, object][] = [
+    ["Between 1969 and 1972, twelve men walked on the Moon.", { value: 12, label: "men" }],
+    ["It cost $1.5 million.", { value: 1.5, prefix: "$", label: "Cost, in millions" }],
+    ["After 30 years, most of it is growth.", { value: 70, suffix: "%", label: "growth" }],
+    ["He pays in every month.", { value: 17300, prefix: "$", label: "in all" }],
+  ];
+  for (const [narration, content] of cases) {
+    const given = content as Record<string, unknown>;
+    expect(otherFigure("number", given, { narration, mustShow: [] }), narration).toEqual([]);
+  }
+  const hindi = { narration: "उसने $500 दिए।", mustShow: [] };
+  expect(otherFigure("number", { value: 17300, prefix: "$", label: "x" }, hindi, "hi")).toEqual([]);
+});
+
+test("a big figure lands as it is said, whatever its cue", () => {
+  const narration = "Because 7% of $262,000 is more than $18,000 a year.";
+  const words = narration
+    .split(" ")
+    .map((text, i) => ({ text, startMs: i * 500, endMs: i * 500 + 400 }));
+  const content = { value: 18000, prefix: "$", label: "in one year", cue: "7% of $262,000" };
+  const beatOf = (given: Record<string, unknown>) =>
+    timeToNarration({ template: "number", theme: "bench", content: given }, words, 9000).spec.beats;
+  const cued = cueOnFigure("number", content, narration, "en");
+  expect(beatOf(cued)![0]! - beatOf(content)![0]!).toBe(6 * 500);
+  expect(cueOnFigure("number", { ...content, value: 5 }, narration, "en")).toHaveProperty(
+    "cue",
+    "7% of $262,000",
+  );
+  // The same number counts two things here, so the words of the model decide.
+  const twice = "After 30 years, it is 30 percent.";
+  const share = { value: 30, suffix: "%", label: "of it", cue: "30 percent" };
+  expect(cueOnFigure("number", share, twice, "en")).toBe(share);
+  expect(cueOnFigure("number", share, "It took 30 years.", "en")).toBe(share);
+});
+
+test("a label does not say its own figure again", () => {
+  const cases: [string, number, string][] = [
+    ["Paid in: $12,000", 12000, "Paid in"],
+    ["40 years: about", 262000, "40 years"],
+    ["30 years: about $122,000", 122000, "30 years"],
+    ["$5,300 of growth", 5300, "Growth"],
+    ["Fees (2%)", 2, "Fees"],
+    // Figures that say something else stay.
+    ["Under 2%", 2, "Under 2%"],
+    ["Cats: 15 hours", 15, "Cats: 15 hours"],
+    ["At least $5,300", 5300, "At least $5,300"],
+    ["30 years: over $122,000", 122000, "30 years: over $122,000"],
+    ["30% of people", 30, "30% of people"],
+    ["Year 1", 1, "Year 1"],
+    ["First 10 years", 17300, "First 10 years"],
+    ["On $17,300", 1200, "On $17,300"],
+    ["Paid in", 12000, "Paid in"],
+  ];
+  for (const [label, value, left] of cases)
+    expect(labelWithoutValue(label, value, "en"), label).toBe(left);
+  // Nothing would be left, so the label stays and is not empty.
+  const { levels } = tidy({ levels: [{ label: "About $17,300", value: 17300 }] }, [], "en");
+  expect(levels).toEqual([{ label: "About $17,300", value: 17300 }]);
+});
+
+test("two people keep their sides, whoever speaks first", () => {
+  const maya = { name: "Maya, 65", look: "maya" };
+  const leo = { name: "Leo, 65", look: "leo" };
+  const lines = [{ by: 0, text: "It added up." }, { by: 1, text: "Long hill." }, { text: "Yes." }];
+  const right = {
+    people: [maya, leo],
+    lines: [
+      { by: 1, text: "It added up." },
+      { by: 0, text: "Long hill." },
+      { by: 1, text: "Yes." },
     ],
   };
-  expect(thinProblems("compare", balls)).toHaveLength(2);
-  const labels = [{ label: "$17,300" }, { label: "1990" }, { label: "Growth on $262,000" }];
-  expect(thinProblems("bars", { bars: labels })).toEqual([expect.stringContaining('"$17,300"')]);
+  expect(tidy({ people: [leo, maya], lines }, ["Maya Rao", "Leo"], "en")).toEqual(right);
+  expect(tidy(right, ["Maya Rao", "Leo"], "en")).toEqual(right);
+  const strangers = { people: [leo, maya], lines };
+  expect(tidy(strangers, ["Ada"], "en")).toEqual(strangers);
+});
+
+test("a journey gives every stop a figure, or none", () => {
+  const stops = [{ label: "10 years", value: 17300 }, { label: "Paid in: $48,000" }];
+  expect(hiddenFigures("travel", { stops })[0]).toContain('"Paid in: $48,000" has none');
+  expect(hiddenFigures("travel", { stops: [stops[0]] })).toEqual([]);
+  expect(hiddenFigures("travel", { stops: [stops[1]] })).toEqual([]);
 });
