@@ -14,6 +14,7 @@ import type { Scope } from "./access/service.ts";
 import { TURN_JOB } from "./agent/chats.ts";
 import { mcpRoutes } from "./agent/mcp.ts";
 import { MAX_PART_BYTES } from "./assets/service.ts";
+import { isAtHome } from "./env.ts";
 import { AppError, notFound } from "./errors.ts";
 import { createHealth } from "./health.ts";
 import { inlineScripts, pagePolicy } from "./page-policy.ts";
@@ -66,6 +67,22 @@ export function createApp(services: Services) {
   if (config.NODE_ENV === "production" && new URL(config.APP_URL).protocol === "http:") {
     log.warn(
       "APP_URL starts with http, so sign-in cookies can be read on the way. Before other people use this server, put HTTPS in front of it and set APP_URL to the https address.",
+    );
+  }
+
+  if (
+    config.NODE_ENV === "production" &&
+    config.APP_URL.startsWith("https:") &&
+    !config.TRUSTED_PROXY
+  ) {
+    log.warn(
+      "TRUSTED_PROXY is not set, so everyone counts as one caller, and one of them can use up the sign-in limit for all. Set it to the address of the HTTPS proxy in front of this server.",
+    );
+  }
+  for (const name of ["ALLOW_LOCAL_MODELS", "WEBHOOK_ALLOW_PRIVATE"] as const) {
+    if (!config[name] || isAtHome(config.APP_URL)) continue;
+    log.warn(
+      `${name} is on, so anyone who signs up can make this server call addresses in its own network. Turn it off unless only you use this server.`,
     );
   }
 
