@@ -140,6 +140,15 @@ test("what a request starts from is read too: roles, names, files, and what they
   expect(read()).not.toHaveProperty("soundFromScript");
   await generate({ ...request, references: request.references.slice(1) });
   expect(read()).toMatchObject({ sound: "I am the king", soundFromScript: true });
+  // Nor when a first frame may show who says it.
+  for (const opening of [
+    { references: [{ assetId: upload, role: "firstFrame" }] },
+    { references: undefined, referenceAssetIds: [upload] },
+  ]) {
+    await generate({ ...request, ...opening });
+    expect(read()).toMatchObject({ sound: "I am the king" });
+    expect(read()).not.toHaveProperty("soundFromScript");
+  }
   // Also without roles, as programs have always asked.
   const plain = { referenceAssetIds: [upload], params: { endFrameAssetId: made } };
   await generate({ kind: "video", prompt: "She waves", ...plain });

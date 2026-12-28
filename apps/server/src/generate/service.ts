@@ -729,7 +729,7 @@ export class Generate {
       ...(pictures.length && { pictures }),
       ...(soundAssetId && {
         sound: madeFrom(soundAssetId),
-        ...(!references.some((r) => r.role === "character") && {
+        ...(given.every(({ role }) => role === "place" || role === "style") && {
           soundFromScript: (found.get(soundAssetId)?.generation as Partial<Generation>)?.checked,
         }),
       }),

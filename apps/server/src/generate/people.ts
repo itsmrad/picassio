@@ -62,7 +62,7 @@ type Words = Pick<FinalRequest, "kind" | "prompt" | "params"> & { from?: StartsF
 export interface StartsFrom {
   pictures?: (Partial<Pick<GivenPicture, "role" | "name">> & { file: string; madeFrom?: string })[];
   sound?: string;
-  /** Only for a narrator. What a character says is not a quote. */
+  /** Only when no picture can show who speaks. What somebody in the video says is not a quote. */
   soundFromScript?: true;
 }
 const wordsOf = ({ kind, prompt, params, from }: Words) =>
