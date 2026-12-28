@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { setTimeout as sleep } from "node:timers/promises";
 import { newId } from "@picassio/core";
 import { and, eq, sql } from "drizzle-orm";
@@ -84,6 +85,8 @@ const story = (recipe: Recipe) => ({
 
 type Order = GenerateRequest & { made: string };
 const orders: Order[] = [];
+/** What the code that is running now makes. */
+const making = new AsyncLocalStorage<Order["kind"]>();
 const given = (order: Order) => order.references?.map((r) => r.assetId);
 const ordered = (kind: string) => orders.filter((o) => o.kind === kind);
 
@@ -92,7 +95,7 @@ beforeEach(() => {
   const makeNow = generate.makeNow.bind(generate);
   vi.spyOn(generate, "makeNow").mockImplementation(async (context, input, id, checked) => {
     orders.push({ ...input, made: id! });
-    return makeNow(context, input, id, checked);
+    return making.run(input.kind, () => makeNow(context, input, id, checked));
   });
   provider.picture = make;
 });
@@ -344,10 +347,11 @@ test("a try that was about to hand in its picture lets the one that took over do
   const { db } = database;
   const transaction = db.transaction.bind(db);
   vi.spyOn(db, "transaction").mockImplementation(async (work, config) => {
-    // The first shot whose picture is complete stands still right before it is handed in.
+    // The first shot whose picture is complete stands still right before it is handed in. Not a voice:
+    // it cannot be asked for again, so nobody takes it over.
     const { stack = "" } = new Error();
     const handsIn = stack.includes("Generate.make ") && !stack.includes("spending");
-    if (!held && handsIn && ordered("image").length > 3) {
+    if (!held && handsIn && making.getStore() === "image" && ordered("image").length > 3) {
       held = true;
       waiting.resolve();
       await takenOver.promise;

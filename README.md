@@ -44,7 +44,7 @@ The screenshots use a sample project and scripted AI responses.
   as `recreate.recipe` when you [start a run](docs/whole-videos-api.md) to make a new video with a similar structure.
 - **With a consistent cast.** Give characters and places names and reuse their reference pictures
   across shots. [Supported models](docs/generate.md#keeping-characters-and-places-the-same) can also
-  use a starting frame, an ending frame or a voice track.
+  use a starting frame, an ending frame or a voice track. Not yet tried with a real provider.
 
 ## Edit picture and sound
 
@@ -84,7 +84,8 @@ Media stays in the library of the person who added it.
 
 ## Getting started
 
-Install Git, Node.js 24 or newer and Bun. In a terminal, run
+Install Git, Node.js 24 or newer and Bun. A new Ubuntu also needs
+`sudo apt install git curl unzip xz-utils`. In a terminal, run
 
 ```sh
 git clone https://github.com/itsmrad/picassio.git
