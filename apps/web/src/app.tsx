@@ -43,6 +43,13 @@ const StylesPage = framed(async () => ({
 const StylePage = framed(async () => ({
   default: (await import("./styles-ui/style-page.tsx")).StylePage,
 }));
+// Without its messages the app still works, so a failed download must not take the page away.
+const ApplyNews = lazy(() =>
+  import("./styles-ui/apply-news.tsx").then(
+    (m) => ({ default: m.ApplyNews }),
+    () => ({ default: () => [] }),
+  ),
+);
 
 export function App() {
   const [queries] = useState(createQueries);
@@ -117,6 +124,9 @@ function SignedIn() {
           <Redirect to="/" replace />
         </Route>
       </Switch>
+      <Suspense>
+        <ApplyNews />
+      </Suspense>
     </QueryClientProvider>
   );
 }

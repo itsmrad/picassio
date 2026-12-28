@@ -85,16 +85,21 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   const fps = choice.fps ?? canvas.fps;
   const bytes = likelyBytes(choice, size, fps, (endMs - startMs) / 1000);
   const captions = doc.tracks.some((t) => t.role === "captions" && !t.hidden && t.clips.length > 0);
+  // After playing, the playhead rests at the very end, where there is no picture.
+  const lastFrameMs = Math.max(0, lengthMs - frameMs(canvas));
+  const stillMs = Math.round(Math.min(playheadMs, lastFrameMs));
+  const [fromMs, toMs] = format === "png" ? [stillMs, stillMs + 1] : [startMs, endMs];
+  const exported = doc.tracks
+    .flatMap((t) => (t.hidden ? [] : t.clips))
+    .filter((c) => c.startMs < toMs && clipEnd(c) > fromMs)
+    .map((c) => c.id);
   const chosen = selection.flatMap((id) => findClip(doc, id)?.clip ?? []);
 
   const start = async () => {
     setBusy(true);
     setStarted(false);
     try {
-      // After playing, the playhead rests at the very end, where there is no picture.
-      const lastFrameMs = Math.max(0, lengthMs - frameMs(canvas));
-      const still =
-        format === "png" ? { startMs: Math.round(Math.min(playheadMs, lastFrameMs)) } : null;
+      const still = format === "png" ? { startMs: stillMs } : null;
       await read(
         api.projects[":id"].exports.$post({
           param: { id: projectId },
@@ -274,11 +279,17 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
               ))}
             </Row>
           )}
-          {!isSound(format) && <MissingLetters doc={doc} />}
-          {!isSound(format) && <LostGraphics doc={doc} />}
+          {!isSound(format) && <MissingLetters doc={doc} clipIds={exported} />}
+          {!isSound(format) && <LostGraphics doc={doc} clipIds={exported} id="lost-graphics" />}
           <div className="mt-2 flex items-center gap-3">
             <p className="min-w-0 flex-1 text-sm text-text-2">{about.join(", ")}</p>
-            <Button look="primary" busy={busy} disabled={status !== "saved"} onClick={start}>
+            <Button
+              look="primary"
+              busy={busy}
+              disabled={status !== "saved"}
+              aria-describedby="lost-graphics"
+              onClick={start}
+            >
               {status === "saved" || busy ? "Export" : WAITS[status]}
             </Button>
           </div>
