@@ -447,6 +447,27 @@ const Chat = z.strictObject({
   createdAt: date,
   updatedAt: date,
 });
+const Offer = z
+  .strictObject({
+    kind: z.enum(["plan", "more"]).describe("A plan, or more money for one that stopped."),
+    lines: z.array(z.strictObject({ label: z.string(), text: z.string() })),
+    items: z.array(
+      z.strictObject({
+        kind: z.string(),
+        count: z.int(),
+        what: z.string(),
+        usd: z.number(),
+        model: z.string(),
+      }),
+    ),
+    free: z.string().optional().describe("The parts that cost nothing."),
+    notes: z.array(z.string()),
+    usd: z.number(),
+    upToUsd: z.number().describe("The most it will cost."),
+    status: z.enum(["open", "agreed", "declined"]),
+    budgetId: z.string().optional(),
+  })
+  .describe("A price that waits for a yes. Only a person can agree to it, in the chat.");
 const ChatMessage = z.strictObject({
   id: z.string(),
   chatId: z.string(),
@@ -463,6 +484,8 @@ const ChatMessage = z.strictObject({
         status: z.enum(["running", "done", "failed"]),
         summary: z.string().optional(),
         said: z.string().optional().describe("What it did, in one line."),
+        why: z.string().optional().describe("Why it failed, when you can do something about it."),
+        offer: Offer.optional(),
       }),
     ]),
   ),
@@ -505,6 +528,20 @@ const ChatModels = z.strictObject({
         .enum(["key", "subscription"])
         .describe("subscription: a program on your own computer, with your own sign-in."),
       unavailable: nullableText.describe("Why it cannot answer now."),
+      note: nullableText.describe("What it is good for."),
+      limits: z
+        .strictObject({
+          at: z.number().describe("When it said so, in milliseconds since 1970."),
+          windows: z.array(
+            z.strictObject({
+              id: z.enum(["hours", "week"]),
+              used: z.number().describe("0 to 1."),
+              resetsAt: z.number(),
+            }),
+          ),
+        })
+        .nullable()
+        .describe("How much of a subscription was used at its last answer."),
     }),
   ),
 });
