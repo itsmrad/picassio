@@ -1,6 +1,7 @@
 import { WAY_NAMES } from "@picassio/scenes";
 import { kitText } from "@picassio/scenes/kit";
 import { wayText } from "@picassio/scenes/ways";
+import { YOUR_LIMIT } from "../access/usage-limits.ts";
 import type { ChatMessage } from "./chats.ts";
 import type { EditSession } from "./session.ts";
 import { FILM_TOOLS } from "./tools/scenes.ts";
@@ -20,6 +21,7 @@ const stepsOf = ({ parts }: ChatMessage) =>
 const cameToItsEnd = ({ status, errorCode, parts }: ChatMessage) =>
   status === "done" &&
   errorCode !== CUT_OFF &&
+  errorCode !== YOUR_LIMIT &&
   !parts.some((p) => p.type === "tool" && p.offer?.kind === "more");
 
 /**

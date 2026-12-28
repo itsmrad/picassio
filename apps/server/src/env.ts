@@ -43,8 +43,8 @@ const Env = z.object({
     .default(Math.ceil(availableParallelism() / 2)),
   /** Memory for one picture. Reading the model needs more that is free for others, about 5 GB. */
   LOCAL_PICTURES_MEMORY_GB: z.coerce.number().min(1).default(8),
-  /** Free pictures that one person may make in 24 hours. */
-  LOCAL_PICTURES_A_DAY: z.coerce.number().int().min(1).default(20),
+  /** Free pictures that one person may make in 24 hours: 20, or with LOCAL_AGENTS any number. */
+  LOCAL_PICTURES_A_DAY: z.coerce.number().int().min(1).optional(),
   /** The Chromium that films scenes. Empty: the one that Playwright installed, if there is one. */
   SCENES_CHROMIUM: z.string().optional(),
   /** Off only on a developer's own machine, where Chromium may not lock itself in. */
@@ -57,8 +57,8 @@ const Env = z.object({
     .default(Math.max(1, Math.min(4, Math.floor(availableParallelism() / 4)))),
   /** Memory for each of them. */
   SCENES_MEMORY_GB: z.coerce.number().min(0.5).default(1.5),
-  /** Minutes that this server films for one person in 24 hours. */
-  SCENES_MINUTES_A_DAY: z.coerce.number().int().min(1).default(120),
+  /** Minutes that this server films for one person in 24 hours: 120, or with LOCAL_AGENTS any number. */
+  SCENES_MINUTES_A_DAY: z.coerce.number().int().min(1).optional(),
   /** Empty: files are kept in DATA_DIR. Otherwise AWS_* must point at an S3-compatible service. */
   S3_BUCKET: z.string().optional(),
   /** Neon Realtime. Without it, the editor hears about jobs only through /api/events. */
@@ -116,6 +116,11 @@ const Env = z.object({
   CLAUDE_PATH: z.string().default("claude"),
   CODEX_PATH: z.string().default("codex"),
   WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(64).default(3),
+  /**
+   * Answers and other work that only waits, at the same time and for everyone: 16 of each sort, or
+   * with LOCAL_AGENTS any number.
+   */
+  WAITING_JOBS: z.coerce.number().int().min(1).optional(),
   MAX_UPLOAD_BYTES: z.coerce
     .number()
     .int()

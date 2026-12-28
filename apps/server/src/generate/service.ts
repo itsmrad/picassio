@@ -10,6 +10,7 @@ import { newId } from "@picassio/core";
 import { and, eq, sql } from "drizzle-orm";
 import { lockAsker } from "../access/asker.ts";
 import { currentAsker } from "../access/current.ts";
+import { machineLimit } from "../access/usage-limits.ts";
 import type { Ai } from "../ai/ai.ts";
 import { ProviderError, wasFree } from "../ai/http.ts";
 import { checkJob, type SpendContext, type Spending } from "../ai/spending.ts";
@@ -434,7 +435,10 @@ export class Generate {
       model: nameOf(model),
       paidBy,
       maxUsd: mostUsd,
-      mostPerDay: model.provider === "server" ? config.LOCAL_PICTURES_A_DAY : undefined,
+      mostPerDay:
+        model.provider === "server"
+          ? machineLimit(config, config.LOCAL_PICTURES_A_DAY, 20)
+          : undefined,
     });
     const about = { request, ...(checked && { checked }), context: rest };
     return { ...about, costUsd, usageId, paidBy, sent: null, tryId };

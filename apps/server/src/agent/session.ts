@@ -12,6 +12,7 @@ import {
   type Transcripts,
   wordsOf,
 } from "@picassio/core";
+import { splitMessage, type UsageLimits, usageLimitsOf } from "../access/usage-limits.ts";
 import type { Answering } from "../ai/ai.ts";
 import { filmStep } from "../ai/catalog.ts";
 import type { Asset } from "../assets/service.ts";
@@ -56,9 +57,9 @@ export interface SessionOptions {
   waitsForYes?: boolean;
 }
 
-/** Most that the tools may cost for one message without an agreed plan, besides the answer itself. */
-export const MEDIA_LIMIT_USD = 1;
-/** Most that one answer may cost by itself. This server's own key never pays more for one. */
+/** Most that the server's own keys pay for what is made for one message without an agreed plan. */
+const SHARED_MEDIA_USD = 1;
+/** Most that this server's own key pays for one answer. A dearer film is begun only after a yes. */
 export const TURN_LIMIT_USD = 0.5;
 /** What is made for an answer is counted apart from the answer, which has a limit of its own. */
 export const mediaRun = (groupId: string) => `${groupId}-media`;
@@ -75,6 +76,8 @@ export class EditSession {
   library: Asset[] = [];
   readonly options: SessionOptions;
   readonly services: Services;
+  /** As the person set them, read once: a change counts from the next message on. */
+  limits!: UsageLimits;
   /** Nothing is ordered while a plan waits for its yes, or once the money is used. */
   waitsForYes: boolean;
   isOverLimit = false;
@@ -101,6 +104,7 @@ export class EditSession {
 
   static async open(services: Services, options: SessionOptions) {
     const session = new EditSession(services, options);
+    session.limits = await usageLimitsOf(services.database.db, options.ownerId);
     await session.reload();
     return session;
   }
@@ -179,15 +183,22 @@ export class EditSession {
     await this.queue;
   }
 
-  /** What this message may cost, besides the answer itself: what the user agreed to, or the usual limit. */
+  /** What this message may cost, besides the answer itself: what the user agreed to, or their limit. */
   get limitUsd() {
-    return this.options.budget?.limitUsd ?? MEDIA_LIMIT_USD;
+    return this.options.budget?.limitUsd ?? this.mediaUsd ?? Number.POSITIVE_INFINITY;
+  }
+  private get mediaUsd() {
+    return splitMessage(this.limits.money.perMessage).mediaUsd;
+  }
+  /** What the answer itself may cost. undefined: no limit. */
+  get answerUsd() {
+    return splitMessage(this.limits.money.perMessage).answerUsd;
   }
   get mediaSpend() {
     const { budget, groupId } = this.options;
     const limit = budget
       ? { budgetId: budget.id, ...(this.isFor("words") && { sharedLimitUsd: TURN_LIMIT_USD }) }
-      : { runLimitUsd: MEDIA_LIMIT_USD };
+      : { runLimitUsd: this.mediaUsd, sharedLimitUsd: SHARED_MEDIA_USD };
     return { runId: mediaRun(groupId), ...limit };
   }
 

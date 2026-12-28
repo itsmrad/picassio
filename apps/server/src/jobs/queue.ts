@@ -67,7 +67,6 @@ export class PermanentError extends PlainError {
 const LEASE_MS = 30_000;
 const ALIVE_MS = 20_000;
 const POLL_MS = 1000;
-const MAX_WAITING_JOBS = 16;
 /** Waits between tries to save the end of a job, far shorter than what is left of its lease. */
 const END_WAITS_MS = [250, 500, 1000, 2000];
 /** People whose last turn a worker remembers. */
@@ -193,6 +192,11 @@ export class Jobs {
       .where(and(eq(jobs.id, jobId), mayReadJob(ownerId)));
     if (!job) throw notFound("Job");
     return job;
+  }
+
+  /** How much of a person's work has not ended, besides that of one kind. */
+  countGoing(ownerId: string, besides: string): Promise<number> {
+    return this.db.$count(jobs, and(eq(jobs.ownerId, ownerId), UNFINISHED, ne(jobs.type, besides)));
   }
 
   /** A person's newest jobs of one kind, in any project. */
@@ -364,8 +368,8 @@ export class Jobs {
     );
   }
 
-  /** Runs jobs until `stop`. Handlers must be registered first. */
-  async start(concurrency: number) {
+  /** Runs jobs until `stop`, and `waiting` of each sort that only waits. Handlers come first. */
+  async start(concurrency: number, waiting = 16) {
     await this.database.listen(CHANNEL, (message) => {
       if (message.startsWith("cancel:")) {
         for (const [controller, { id }] of this.running) {
@@ -389,10 +393,10 @@ export class Jobs {
           (!handler.long || this.roomForLong(concurrency)),
         concurrency,
       ),
-      this.lane((handler) => !!handler.waits, MAX_WAITING_JOBS),
-      this.lane((handler) => !!handler.waitsForJobs, MAX_WAITING_JOBS),
+      this.lane((handler) => !!handler.waits, waiting),
+      this.lane((handler) => !!handler.waitsForJobs, waiting),
       this.lane((handler) => !!handler.alone, 1),
-      this.lane((handler) => !!handler.inLine, MAX_WAITING_JOBS),
+      this.lane((handler) => !!handler.inLine, waiting),
     ];
   }
 

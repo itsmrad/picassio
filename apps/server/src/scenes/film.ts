@@ -13,6 +13,7 @@ import {
   type Voices,
 } from "@picassio/scenes";
 import { and, eq, gt, sql } from "drizzle-orm";
+import { machineLimit } from "../access/usage-limits.ts";
 import type { Asset } from "../assets/service.ts";
 import { jobs as jobTable } from "../db/schema.ts";
 import { AppError, PlainError } from "../errors.ts";
@@ -91,8 +92,9 @@ export async function startFilming(
     await jobs.cancel(going.id, ownerId).catch(() => {});
   }
   const used = await minutesToday(services, ownerId);
-  if (used >= config.SCENES_MINUTES_A_DAY) {
-    const text = `This server films ${config.SCENES_MINUTES_A_DAY} minutes a day for each person, and today's are used up. Try again tomorrow.`;
+  const most = machineLimit(config, config.SCENES_MINUTES_A_DAY, 120);
+  if (used >= most) {
+    const text = `This server films ${most} minutes a day for each person, and today's are used up. Try again tomorrow.`;
     throw new AppError(429, "enough_today", text);
   }
   const before = scene.before && sceneOf(scene.before);

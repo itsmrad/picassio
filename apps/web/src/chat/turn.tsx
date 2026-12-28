@@ -368,7 +368,21 @@ function Ending({ turn, edits, last, actions }: Props) {
       </Line>
     );
   }
-  if (turn.status === "done") return <Line text={spent} />;
+  const isAtLimit = turn.errorCode === "your_limit";
+  if (turn.status === "done") {
+    return (
+      <>
+        {isAtLimit && <p role="status">{turn.error}</p>}
+        <Line text={spent}>
+          {isAtLimit && (
+            <Button size="sm" onClick={() => actions.openSettings(turn.error ?? "")}>
+              Open Settings
+            </Button>
+          )}
+        </Line>
+      </>
+    );
+  }
   const failed = turn.status === "failed";
   const settings = [
     "no_key",
@@ -377,6 +391,7 @@ function Ending({ turn, edits, last, actions }: Props) {
     "signed_out",
     "unreadable_key",
     "platform_limit",
+    "your_limit",
   ].includes(turn.errorCode ?? "");
   // Codex takes no token, so nothing in Settings signs it in.
   const fixedThere =
