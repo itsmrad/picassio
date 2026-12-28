@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { type ApiError, api, read } from "../lib/api.ts";
 import { ago } from "../lib/format.ts";
@@ -9,7 +9,7 @@ import { EmptyState } from "../ui/empty-state.tsx";
 import { Field } from "../ui/field.tsx";
 import { Input } from "../ui/input.tsx";
 import { Textarea } from "../ui/textarea.tsx";
-import type { Provider } from "./key-link.tsx";
+import { type Provider, useProviders } from "./key-link.tsx";
 import { useUsage } from "./spending.tsx";
 
 const GOOD_FOR: Record<string, string> = {
@@ -27,10 +27,7 @@ const GOOD_FOR: Record<string, string> = {
 
 /** The person's own keys. The address may end in a provider, such as #fal, to start with it. */
 export function ProviderKeys() {
-  const { data, error, refetch } = useQuery({
-    queryKey: ["provider-keys"],
-    queryFn: () => read(api.providers.$get()),
-  });
+  const { data, error, refetch } = useProviders();
   const [open, setOpen] = useState<string | null>(() => location.hash.slice(1));
   return (
     // `relative` keeps what only screen readers see inside the part of the page that scrolls.

@@ -44,6 +44,7 @@ import { webhookRoutes } from "./routes/webhooks.ts";
 import type { Services } from "./services.ts";
 import { sharePages } from "./share/pages.ts";
 import { shownJob } from "./shown.ts";
+import { STOCK_HOSTS } from "./stock/sources.ts";
 
 const bodyUpTo = (maxSize: number) =>
   bodyLimit({
@@ -78,6 +79,7 @@ export function createApp(services: Services) {
   const web = new URL("../../web/dist/index.html", import.meta.url);
   const policy = pagePolicy({
     inline: existsSync(web) ? inlineScripts(readFileSync(web, "utf8")) : [],
+    media: STOCK_HOSTS,
   });
   app.use(async (c, next) => {
     await next();
