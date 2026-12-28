@@ -112,7 +112,7 @@ function heading(s: Stage, side: Content["left"], room: Box, size: number, at: n
 function nameRoom(s: Stage, room: Box) {
   const { u } = s;
   const beside = s.shape === "wide";
-  const radius = Math.min(room.h * (beside ? 0.42 : 0.29), 84 * u);
+  const radius = Math.min(room.h * (beside ? 0.42 : s.fitted ? 0.25 : 0.29), 84 * u);
   const box = beside
     ? { ...room, w: room.w - radius * 2 - 26 * u }
     : { ...room, y: room.y + radius * 2 + 14 * u, h: room.h - radius * 2 - 14 * u };
@@ -139,10 +139,26 @@ function answerSize(s: Stage, c: Content, max: number, boxOf: (k: number, i: num
   return single >= 60 ? single : sizeOn(2);
 }
 
+/** In a row of short answers they may be larger than the size that suits all, but not by much. */
+const rowSize = (
+  s: Stage,
+  row: Content["rows"][number],
+  size: number,
+  boxOf: (k: number) => Box,
+) =>
+  s.fitted
+    ? sameSize(
+        s,
+        [row.left, row.right].map((value, k) => [value, boxOf(k)]),
+        { ...VALUE, max: size * 1.5, min: Math.min(size, 34), maxLines: 1 },
+      )
+    : size;
+
 /** An answer a little too long gets a little smaller. Only a much longer one needs a second line. */
 function answerLook(s: Stage, value: string, box: Box, max: number): TextOptions {
   const single = { ...VALUE, max, maxLines: 1 };
-  return sameSize(s, [[value, box]], single) >= max * 0.7 ? single : { ...single, maxLines: 2 };
+  const enough = max * (s.fitted ? 0.85 : 0.7);
+  return sameSize(s, [[value, box]], single) >= enough ? single : { ...single, maxLines: 2 };
 }
 
 function clash(s: Stage, c: Content) {
@@ -167,7 +183,8 @@ function clash(s: Stage, c: Content) {
   );
   leave(s);
 
-  const top = safe.h * s.pick(0.24, 0.27, 0.28);
+  const icons = c.left.icon || c.right.icon;
+  const top = safe.h * (s.fitted ? s.pick(0.24, icons ? 0.33 : 0.2) : s.pick(0.24, 0.27, 0.28));
   const bodies = split(
     { ...safe, y: safe.y + top, h: safe.h - top },
     "rows",
@@ -182,6 +199,8 @@ function clash(s: Stage, c: Content) {
     w: halfWidth,
     h: top - 28 * u,
   }));
+  // The buttons of a phone app take more of the right side than of the left.
+  if (s.phone) Object.assign(halves[0]!, { x: safe.x, w: s.w / 2 - lean - gap - safe.x });
 
   // One label for both sides, across the seam. It is there before its answers are.
   const names: TextOptions = {
@@ -193,7 +212,7 @@ function clash(s: Stage, c: Content) {
   };
   const row = bodies[0]!.h;
   const chipHeight = Math.min((wide ? 100 : 84) * u, row * (wide ? 0.5 : 0.34));
-  const chipWidth = Math.min(safe.w * 0.62, 440 * u);
+  const chipWidth = Math.min(safe.w * 0.62, (s.fitted && wide ? 520 : 440) * u);
   // The dots under some Arabic letters need room inside the chip.
   const dots = c.rows.some((row) => isJoinedScript(row.label)) ? chipHeight * 0.16 : 0;
   const chipText = { x: 0, y: 0, w: chipWidth - 32 * u, h: chipHeight - dots };
@@ -206,13 +225,15 @@ function clash(s: Stage, c: Content) {
   const cell = (k: number, i: number): Box => {
     const { x, w } = halves[k]!;
     const { y, h } = bodies[i]!;
-    const taken = chipWidth / 2 - gap + 24 * u;
+    const taken = chipWidth / 2 - gap + (s.fitted ? 44 * u + lean / 2 : 24 * u);
     return wide
       ? { x: x + (k ? taken : 0), y, w: w - taken, h }
       : { x, y: y + 14 * u + chipHeight, w, h: h - chipHeight - 18 * u };
   };
-  const nameMax = nameSize(s, c, halves, s.pick(96, 76, 72));
-  const size = answerSize(s, c, s.pick(170, 130, 120), (k, i) => inset(cell(k, i), 0, 10 * u));
+  const nameMax = nameSize(s, c, halves, s.fitted ? s.pick(130, 110, 104) : s.pick(96, 76, 72));
+  const size = answerSize(s, c, s.fitted ? s.pick(180, 160, 150) : s.pick(170, 130, 120), (k, i) =>
+    inset(cell(k, i), 0, 10 * u),
+  );
   sidesOf(c).forEach((side, k) => {
     const stage = sides[k]!;
     const { colors } = stage;
@@ -232,12 +253,16 @@ function clash(s: Stage, c: Content) {
       const lost = win && win > 0 === (k === 1) ? verdict : 0;
       const focus = s.attention(i, count, 900);
       const value = k === 0 ? row.left : row.right;
+      const max = Math.max(
+        size,
+        rowSize(s, row, size, (side) => cell(side, i)),
+      );
       text(
         stage,
         value,
         cell(k, i),
         {
-          ...answerLook(stage, value, cell(k, i), size),
+          ...answerLook(stage, value, cell(k, i), max),
           color: mix(mix(colors.muted, colors.ink, focus), colors.muted, lost),
         },
         { at: at + s.after(100 + k * 140), enter: k ? "slide" : "mask" },
@@ -271,7 +296,17 @@ function table(s: Stage, c: Content) {
   const count = c.rows.length;
   const wide = s.shape === "wide";
   const gap = 20 * u;
-  const [head, body] = split(safe, "rows", [s.pick(0.22, 0.24, 0.3), 1], s.pick(20, 40, 28) * u);
+  const [head, body] = split(
+    safe,
+    "rows",
+    [
+      s.fitted && (c.left.icon || c.right.icon)
+        ? s.pick(0.22, 0.36, 0.38)
+        : s.pick(0.22, 0.24, 0.3),
+      1,
+    ],
+    s.pick(20, s.fitted ? 24 : 40, 28) * u,
+  );
   const rows = split(
     body!,
     "rows",
@@ -309,8 +344,8 @@ function table(s: Stage, c: Content) {
     return { ...box, y: box.y + above, h: box.h - above };
   };
   const heads = columns(head!);
-  const nameMax = nameSize(s, c, heads, s.pick(96, 76, 72));
-  const size = answerSize(s, c, s.pick(150, 116, 104), (k, i) =>
+  const nameMax = nameSize(s, c, heads, s.fitted ? s.pick(130, 110, 104) : s.pick(96, 76, 72));
+  const size = answerSize(s, c, s.fitted ? s.pick(170, 140, 130) : s.pick(150, 116, 104), (k, i) =>
     inset(tile(rows[i]!, k), 26 * u, 14 * u),
   );
   sidesOf(c).forEach((side, k) => {
@@ -326,6 +361,8 @@ function table(s: Stage, c: Content) {
       { ...names, color: mix(colors.muted, colors.ink, focus) },
       { at: s.after(200 + i * 90), enter: "fade" },
     );
+    const spaceOf = (k: number) => inset(tile(rows[i]!, k), 26 * u, 14 * u);
+    const max = Math.max(size, rowSize(s, row, size, spaceOf));
     [row.left, row.right].forEach((value, k) => {
       const box = tile(rows[i]!, k);
       const won =
@@ -334,13 +371,13 @@ function table(s: Stage, c: Content) {
       const shown = s.grow(120 + i * 90 + k * 60, 420);
       if (shown > 0) panel(s, { ...box, h: box.h * shown }, fill);
       if (s.t < at) return;
-      const space = inset(box, 26 * u, 14 * u);
+      const space = spaceOf(k);
       text(
         s,
         value,
         space,
         {
-          ...answerLook(s, value, space, size),
+          ...answerLook(s, value, space, max),
           on: fill,
           color: mix(mix(colors.muted, colors.ink, focus), colors.onAccent, won),
         },
