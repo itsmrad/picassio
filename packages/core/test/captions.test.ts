@@ -32,3 +32,23 @@ it("starts a new cue after a sentence, in any script", () => {
   );
   expect(cues.map((c) => c.words[0]!.text)).toEqual(["学会了。", "很快！", "好"]);
 });
+
+it("keeps the words of two people apart when they talk at once", () => {
+  const says = (trackId: string, text: string, from: number) =>
+    text.split(" ").map((said, i) => ({
+      ...word(said, from + i * 300, from + i * 300 + 300),
+      trackId,
+    }));
+  const cuesOf = (...said: ReturnType<typeof says>[]) =>
+    captionCues(
+      said.flat().sort((a, b) => a.startMs - b.startMs),
+      5,
+    ).map((c) => c.words.map((w) => w.text).join(" "));
+  const ana = says("ana", "I think we should", 0);
+  // Over before Ana is: there is no time to show it alone.
+  expect(cuesOf(ana, says("ben", "no way", 400))).toEqual(["I think we should no way"]);
+  expect(cuesOf(ana, says("ben", "no way at all", 400))).toEqual([
+    "I think we should",
+    "no way at all",
+  ]);
+});

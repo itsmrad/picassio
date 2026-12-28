@@ -122,7 +122,7 @@ export async function createServices(
   // Styles belong to a person, not to a project, so a key for one project cannot name them.
   for (const kind of ["sty", "exm"]) access.kinds.set(kind, async () => []);
   const webhooks = new Webhooks(database, events, log, jobs, runs, config);
-  const studio = new Studio({ ai, assets, generate, projects, runs, speech });
+  const studio = new Studio({ ai, assets, generate, log, projects, runs, speech });
   const accounts = new Accounts({ config, database, storage, log, runs, jobs, assets });
   const parts = {
     config,

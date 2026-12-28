@@ -41,7 +41,7 @@ const Content = z
       .max(5),
   })
   .refine((c) => c.lines.every((l) => (l.by ?? 0) < c.people.length), {
-    error: "`by` must be 0 when there is one person",
+    error: "there is only one person, who must say every line",
     path: ["lines"],
   });
 type Content = z.infer<typeof Content>;
