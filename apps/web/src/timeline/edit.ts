@@ -396,13 +396,11 @@ export function insertClips(
   const group: { clip: Clip; target: Track }[] = [];
   for (const { trackId, role, clip } of items) {
     const usable = now.tracks.filter((t) => accepts(t, clip.type));
-    let target =
-      usable.find((t) => t.id === trackId) ?? usable.find((t) => t.role === role) ?? usable[0];
+    let target = usable.find((t) => t.id === trackId) ?? usable.find((t) => t.role === role);
+    // There is never a second main track.
+    if (role === "main") target ??= usable[0];
     if (!target) {
-      const added = newTrack(
-        now,
-        clip.type === "audio" ? "sfx" : clip.type === "caption" ? "captions" : "overlay",
-      );
+      const added = newTrack(now, role === "main" ? "overlay" : role);
       add(added.op);
       target = now.tracks.find((t) => t.id === added.id)!;
     }

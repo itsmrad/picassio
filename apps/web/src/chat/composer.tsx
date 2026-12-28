@@ -30,14 +30,19 @@ const NOTES: Record<Engine["tier"], string> = {
   own: "Runs on this computer, with your own subscription.",
 };
 
-const usualCost = ({ tier, typicalUsd: usd }: Engine) =>
-  tier === "own"
-    ? "your plan"
-    : usd === null
-      ? "price not known"
-      : usd < 0.001
-        ? dollars(usd)
-        : `about ${dollars(usd)}`;
+/** Nobody has tried these with this app, so only say who runs them. */
+const ELSEWHERE: Record<string, string> = {
+  custom: "From your own service.",
+  openrouter: "Through OpenRouter.",
+};
+const noteOn = ({ id, tier, unavailable }: Engine) =>
+  unavailable ?? ELSEWHERE[id.split("/")[0]!] ?? NOTES[tier];
+
+function usualCost({ tier, typicalUsd: usd }: Engine) {
+  if (tier === "own") return "your plan";
+  if (usd === null) return "price not known";
+  return usd < 0.001 ? dollars(usd) : `about ${dollars(usd)}`;
+}
 
 /** Where a request is written. The clips selected on the timeline go with it unless removed. */
 export function Composer(props: Props) {
@@ -137,7 +142,7 @@ export function Composer(props: Props) {
           options={engines.map((e) => ({
             value: e.id,
             label: e.label,
-            note: e.unavailable ?? NOTES[e.tier],
+            note: noteOn(e),
             disabled: e.unavailable !== null,
             aside: usualCost(e),
           }))}

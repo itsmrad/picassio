@@ -36,4 +36,7 @@ for program in ffmpeg ffprobe; do
   mv "$folder/$program.new" "$folder/$program"
 done
 "$folder/ffmpeg" -version | head -n 1
-echo "Set FFMPEG_PATH=$folder/ffmpeg and FFPROBE_PATH=$folder/ffprobe"
+echo "Installed in $folder"
+if [ "$folder" != "$HOME/.cache/picassio/bin" ]; then
+  echo "Set FFMPEG_PATH=$folder/ffmpeg and FFPROBE_PATH=$folder/ffprobe"
+fi

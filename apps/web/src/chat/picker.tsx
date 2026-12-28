@@ -31,7 +31,7 @@ export function Picker({
     <DropdownMenu.Root>
       <DropdownMenu.Trigger
         aria-label={`${label}: ${current?.label ?? "choose"}`}
-        className="flex h-7 min-w-0 items-center gap-1 rounded-control px-1.5 text-sm text-text-2 hover:bg-bg-3 hover:text-text-1"
+        className="flex h-7 min-w-0 max-w-44 items-center gap-1 rounded-control px-1.5 text-sm text-text-2 hover:bg-bg-3 hover:text-text-1"
       >
         <span className="truncate">{current?.label ?? label}</span>
         <ChevronDown size={12} className="flex-none" aria-hidden />
@@ -57,7 +57,7 @@ export function Picker({
                 </DropdownMenu.ItemIndicator>
                 <span className="col-start-2 row-start-1">
                   <span className="flex justify-between gap-2">
-                    <span>{o.label}</span>
+                    <span className="min-w-0 break-words">{o.label}</span>
                     <span className="flex-none text-sm text-text-2">{o.aside}</span>
                   </span>
                   <span className="block text-sm text-text-2">{o.note}</span>

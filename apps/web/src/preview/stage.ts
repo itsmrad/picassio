@@ -8,17 +8,10 @@ import type {
   ProjectDoc,
   Track,
 } from "@picassio/core";
-import { isActiveAt } from "@picassio/core";
+import { isActiveAt, SAFE } from "@picassio/core";
 import type { ClipBox } from "@picassio/render";
 
 /** Sizes and places on the picture. Everything is in project pixels unless it says otherwise. */
-
-/**
- * The part of a vertical video that stays clear of names, buttons, and descriptions in the big
- * short-video apps, as fractions of the canvas.
- */
-export const SAFE = { left: 0.06, top: 0.15, right: 0.18, bottom: 0.35 };
-export const isVertical = (canvas: Canvas) => canvas.height > canvas.width;
 
 export type PlacedClip = Exclude<Clip, { type: "audio" } | { type: "caption" }>;
 export const isPlaced = (clip: Clip): clip is PlacedClip =>
@@ -61,8 +54,8 @@ export function snapBox(box: ClipBox, canvas: Canvas, reach: number, safe: boole
   const guides: Guide[] = [];
   const along = (axis: "x" | "y") => {
     const length = axis === "x" ? canvas.width : canvas.height;
-    const [before, after] = axis === "x" ? [SAFE.left, SAFE.right] : [SAFE.top, SAFE.bottom];
-    const edges = safe ? [0, length, before * length, (1 - after) * length] : [0, length];
+    const [from, to] = axis === "x" ? [SAFE.left, SAFE.right] : [SAFE.top, SAFE.bottom];
+    const edges = safe ? [0, length, from * length, to * length] : [0, length];
     const middle = box[axis];
     const options = [
       { line: length / 2, by: length / 2 - middle },

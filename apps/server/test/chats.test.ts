@@ -899,3 +899,58 @@ test("an API key needs both scopes to ask for edits, and stays in its project", 
   expect(await full("GET", `/api/chats?projectId=${other.project.id}`)).toBe(404);
   expect(await full("POST", "/api/chats", { projectId: other.project.id })).toBe(404);
 });
+
+test("a model of the person's own service is listed, and edits the project", async () => {
+  const asked: { path?: string; model: string }[] = [];
+  const steps = [
+    { tool_calls: [{ index: 0, id: "c1", function: { name: "cut", arguments: "" } }] },
+    { content: "The first three seconds are gone." },
+  ];
+  steps[0]!.tool_calls![0]!.function.arguments = JSON.stringify(cut(0, 3).input);
+  const service = createServer(async (request, response) => {
+    if (request.url === "/v1/models") return response.end('{"data":[{"id":"org/local"}]}');
+    let body = "";
+    for await (const piece of request) body += piece;
+    asked.push({ path: request.url, model: JSON.parse(body).model });
+    const delta = steps[asked.length - 1]!;
+    const finish_reason = "content" in delta ? "stop" : "tool_calls";
+    response.setHeader("content-type", "text/event-stream");
+    for (const choice of [{ delta }, { delta: {}, finish_reason }])
+      response.write(
+        `data: ${JSON.stringify({ id: "c", choices: [{ index: 0, ...choice }] })}\n\n`,
+      );
+    response.end("data: [DONE]\n\n");
+  });
+  await new Promise<void>((ready) => service.listen(0, "127.0.0.1", ready));
+  server.services.config.ALLOW_LOCAL_MODELS = true;
+  try {
+    const baseUrl = `http://127.0.0.1:${(service.address() as AddressInfo).port}/v1/`;
+    const models = [{ name: "org/local" }];
+    const saved = await ana("PUT", "/api/providers/custom/key", { key: "local", baseUrl, models });
+    expect(saved.body).toMatchObject({ baseUrl: baseUrl.slice(0, -1), models: ["org/local"] });
+    const listed = (await ana("GET", "/api/chats/models")).body.models;
+    const model = "custom/org/local";
+    expect(listed).toContainEqual({
+      id: model,
+      label: "org/local",
+      tier: "balanced",
+      typicalUsd: null,
+      paidBy: "key",
+      unavailable: null,
+    });
+
+    const { ask, answered, seconds } = await newChat();
+    expect((await ask("Remove the first three seconds", { model })).status).toBe(201);
+    expect(await answered()).toMatchObject({ status: "done", error: null, model });
+    expect(await seconds()).toBe(7);
+    expect(asked).toEqual(Array(2).fill({ path: "/v1/chat/completions", model: "org/local" }));
+
+    const eve = await server.signUp("eve-own-service");
+    const hers = (await eve("GET", "/api/chats/models")).body.models;
+    expect(hers.some((m: { id: string }) => m.id === model)).toBe(false);
+  } finally {
+    server.services.config.ALLOW_LOCAL_MODELS = false;
+    await ana("DELETE", "/api/providers/custom/key");
+    service.close();
+  }
+});

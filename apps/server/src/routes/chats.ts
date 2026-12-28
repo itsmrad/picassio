@@ -61,12 +61,7 @@ export const chatRoutes = ({ chats, config, ai }: Services) => {
         })),
       );
       const userId = c.get("userId");
-      const [all, fallbacks] = await Promise.all([ai.models(userId), ai.fallbacks(userId)]);
-      // OpenRouter has hundreds, too many to choose from here. Those the person listed are enough.
-      const offered = all.filter(
-        (m) => providerOf(m.id) !== "openrouter" || fallbacks.includes(m.id),
-      );
-      const models = offered.map((m) => ({
+      const models = (await ai.models(userId)).map((m) => ({
         id: m.id,
         label: m.label,
         tier: m.tier,
