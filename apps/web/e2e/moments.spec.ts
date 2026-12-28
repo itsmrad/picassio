@@ -1,4 +1,5 @@
 import { basename } from "node:path";
+import type { Page } from "@playwright/test";
 import { expect, media, test, upload } from "./setup.ts";
 
 /** Six lines of ten words, one word a second. */
@@ -90,4 +91,68 @@ test("the best moments of a long video are priced, found, played, and made into 
   const made = await (await request.get(`/api/projects/${page.url().split("/").pop()}`)).json();
   expect(made.doc.canvas).toMatchObject({ width: 1080, height: 1920 });
   expect(made.doc.tracks[0].clips[0]).toMatchObject({ assetId: id });
+});
+
+/** Opens it from the library, where files of other projects, and of none, are listed too. */
+async function openFromLibrary(page: Page) {
+  await page.getByRole("tab", { name: "Library" }).click();
+  const from = page.getByRole("combobox", { name: "Show media from" });
+  if (!(await from.textContent())?.includes("Everything")) {
+    await from.click();
+    await page.getByRole("option", { name: "Everything" }).click();
+  }
+  await page.getByRole("button", { name: "More for Talk.mp4" }).click();
+  await page.getByRole("menuitem", { name: "Find the best moments" }).click();
+}
+
+test("moments of a file without a project are not paid for again after a reload", async ({
+  page,
+  project: _,
+}) => {
+  await page.request.post("/test/video", { data: { transcript: { language: "en", words } } });
+  const dialog = page.getByRole("dialog");
+  const found = dialog.getByRole("heading", { name: "2 moments found" });
+  await openFromLibrary(page);
+  await dialog.getByRole("button", { name: /^Find moments/ }).click();
+  await expect(found).toBeVisible({ timeout: 20_000 });
+  await page.reload();
+  await openFromLibrary(page);
+  await expect(found).toBeVisible();
+});
+
+test("a transcript that arrives while the dialog is closed is not paid for again", async ({
+  page,
+  project: _,
+}) => {
+  const made = await page.request.post("/test/video", { data: { elsewhere: true } });
+  const { id } = await made.json();
+  let paid = 0;
+  await page.route(/\/transcript\/estimate$/, (route) =>
+    route.fulfill({ json: { provider: "elevenlabs", model: "m", usd: 0.07, seconds: 10 } }),
+  );
+  await page.route(/\/api\/generate\/ast_\w+\/transcript$/, async (route) => {
+    paid++;
+    await route.fulfill({ response: await page.request.post(`/test/listen/${id}`) });
+  });
+  const dialog = page.getByRole("dialog");
+  const transcribe = dialog.getByRole("button", { name: /^Transcribe/ });
+  await openFromLibrary(page);
+  await dialog.getByRole("combobox", { name: "Spoken language" }).click();
+  await page.getByRole("option", { name: "English" }).click();
+  await expect(transcribe).toHaveText("Transcribe$0.07");
+  await transcribe.click();
+  const working = dialog.getByRole("progressbar", { name: "Listening to Talk.mp4" });
+  await expect(working).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await openFromLibrary(page);
+  await expect(working).toBeVisible();
+  await expect(transcribe).toBeHidden();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await page.request.post(`/test/transcript/${id}`, { data: { language: "en", words } });
+  await openFromLibrary(page);
+  await expect(dialog.getByRole("button", { name: /^Find moments/ })).toBeVisible();
+  await expect(transcribe).toBeHidden();
+  expect(paid).toBe(1);
 });

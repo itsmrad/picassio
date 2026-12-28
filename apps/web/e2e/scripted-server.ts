@@ -9,13 +9,15 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
-import { AssetRef, Op } from "@picassio/core";
+import { AssetRef, Op, type TranscriptWord } from "@picassio/core";
 import { createApp } from "@picassio/server/app";
 import { Assets } from "../../server/src/assets/service.ts";
 import { loadConfig } from "../../server/src/env.ts";
 import { registerMediaJobs } from "../../server/src/media/index.ts";
 import { createServices } from "../../server/src/services.ts";
+import { shownJob } from "../../server/src/shown.ts";
 import { registerSmartJobs } from "../../server/src/smart/index.ts";
+import { endListening, startListening } from "../../server/test/listening.ts";
 import { scriptModel } from "./script-model.ts";
 
 const port = Number(process.env.PORT);
@@ -93,9 +95,26 @@ app.post("/test/project", async (c) => {
   });
   return c.json({ id: project.id });
 });
-/** Listening to a file takes a paid key or a large model, so a test says what it heard. */
+/** A long video without a project, or of another one. */
+app.post("/test/video", async (c) => {
+  const session = await services.auth.api.getSession({ headers: c.req.raw.headers });
+  const ownerId = session!.user.id;
+  const { elsewhere, transcript } = await c.req.json<{
+    elsewhere?: boolean;
+    transcript?: { language: string; words: TranscriptWord[] };
+  }>();
+  const project = elsewhere ? await services.projects.create(ownerId, "Elsewhere") : null;
+  const { id } = await services.assets.create({
+    ...{ ownerId, projectId: project?.id, kind: "video", name: "Talk.mp4", mime: "video/mp4" },
+    ...{ status: "ready", source: "upload", durationMs: 62_000, hasAudio: true, transcript },
+  });
+  return c.json({ id });
+});
+app.post("/test/listen/:id", async (c) =>
+  c.json(shownJob(await startListening(services, c.req.param("id"))), 202),
+);
 app.post("/test/transcript/:id", async (c) => {
-  await services.assets.update(c.req.param("id"), { transcript: await c.req.json() });
+  await endListening(services, c.req.param("id"), await c.req.json());
   return c.json({});
 });
 const dist = fileURLToPath(new URL("../dist", import.meta.url));

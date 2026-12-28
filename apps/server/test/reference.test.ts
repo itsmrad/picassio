@@ -103,6 +103,7 @@ test("real answers match what the reference says", async () => {
   await matches("GET /assets", "/assets");
   await matches("GET /assets/:id", `/assets/${asset.id}`);
   await matches("PATCH /assets/:id", `/assets/${asset.id}`, { tags: ["a"] });
+  await matches("GET /assets/:id/jobs", `/assets/${asset.id}/jobs`);
   await matches("GET /assets/:id/upload", `/assets/${asset.id}/upload`);
   await matches("PUT /assets/:id/upload", `/assets/${asset.id}/upload?offset=0`, new Uint8Array(3));
   await matches("GET /assets/:id/upload/hashes", `/assets/${asset.id}/upload/hashes`);

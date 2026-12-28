@@ -8,7 +8,7 @@ import { requireScope } from "../access/scope.ts";
 import { MAX_PART_BYTES } from "../assets/service.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { Services } from "../services.ts";
-import { shownAsset } from "../shown.ts";
+import { shownAsset, shownJob } from "../shown.ts";
 import type { AppEnv } from "./context.ts";
 import { sendFile } from "./send-file.ts";
 import { before, valid } from "./valid.ts";
@@ -20,7 +20,7 @@ const DERIVED_TYPES = {
   peaks: "application/octet-stream",
 };
 
-export const assetRoutes = ({ assets, projects, storage }: Services) =>
+export const assetRoutes = ({ assets, jobs, projects, storage }: Services) =>
   new Hono<AppEnv>()
     .get(
       "/",
@@ -65,6 +65,16 @@ export const assetRoutes = ({ assets, projects, storage }: Services) =>
       const asset = await assets.get(c.req.param("id"), c.get("userId"));
       return c.json({ ...shownAsset(asset), transcript: asset.transcript });
     })
+    .get(
+      "/:id/jobs",
+      requireScope("read", { param: "id" }),
+      valid("query", z.object({ type: z.string().optional() })),
+      async (c) => {
+        const { id } = await assets.get(c.req.param("id"), c.get("userId"));
+        const rows = await jobs.ofAsset(c.get("userId"), id, c.req.valid("query").type);
+        return c.json(rows.map(shownJob));
+      },
+    )
     .get("/:id/upload", requireScope("read", { param: "id" }), async (c) => {
       const asset = await assets.get(c.req.param("id"), c.get("userId"));
       return c.json({ received: await assets.received(asset), partBytes: MAX_PART_BYTES });

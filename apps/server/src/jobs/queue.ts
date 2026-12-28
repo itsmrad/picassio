@@ -192,6 +192,22 @@ export class Jobs {
       .limit(PAGE.jobs);
   }
 
+  /** The newest work on one file, whichever project it was asked for in. */
+  async ofAsset(ownerId: string, assetId: string, type?: string) {
+    return this.db
+      .select()
+      .from(jobs)
+      .where(
+        and(
+          eq(jobs.ownerId, ownerId),
+          sql`${jobs.payload} ->> 'assetId' = ${assetId}`,
+          type ? ofKind(type) : undefined,
+        ),
+      )
+      .orderBy(desc(jobs.createdAt), desc(jobs.id))
+      .limit(PAGE.jobs);
+  }
+
   async cancel(jobId: string, ownerId: string): Promise<Job> {
     const { type } = await this.get(jobId, ownerId);
     // A job nobody has started ends right here, if this process can clean up after it. Taken first,

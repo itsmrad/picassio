@@ -21,7 +21,7 @@ import { SMART } from "./smart.ts";
 import { SHAPES, type Shape } from "./smart-edits.tsx";
 import type { Job } from "./use-generated.ts";
 import { isActive } from "./use-smart-jobs.ts";
-import { useTranscriptsOf } from "./use-transcripts.ts";
+import { useTranscriptOf } from "./use-transcripts.ts";
 
 interface Moment {
   startMs: number;
@@ -40,7 +40,7 @@ const readJob = (id: string) => read(api.jobs[":id"].$get({ param: { id } }));
 /** Finds the parts of a long video that work as short clips, and makes projects of the chosen ones. */
 export function Moments({ video }: { video: Video }) {
   const projectId = useEditor((s) => s.projectId);
-  const said = useTranscriptsOf(projectId, [video.id]);
+  const said = useTranscriptOf(projectId, video.id);
   const words = said.transcripts.get(video.id);
   const { job, unread, refetch, setJob } = useSearch(video.id);
   const [problem, setProblem] = useState<string | null>(null);
@@ -49,7 +49,7 @@ export function Moments({ video }: { video: Video }) {
     setAsking(true);
     setProblem(null);
     try {
-      setJob(await request());
+      await setJob(await request());
     } catch (error) {
       setProblem((error as Error).message);
     }
@@ -151,14 +151,9 @@ function useSearch(assetId: string) {
   const { data, error, refetch } = useQuery({
     queryKey,
     queryFn: async (): Promise<Job | null> => {
-      const known = queries.getQueryData<Job | null>(queryKey);
-      if (known) return readJob(known.id);
-      const { projectId } = await read(api.assets[":id"].$get({ param: { id: assetId } }));
-      if (!projectId) return null;
       const query = { type: "highlights.find" };
-      const jobs = await read(api.projects[":id"].jobs.$get({ param: { id: projectId }, query }));
-      const here = jobs.filter((job) => job.assetId === assetId);
-      return here.find((job) => isActive(job) || job.status === "succeeded") ?? here[0] ?? null;
+      const jobs = await read(api.assets[":id"].jobs.$get({ param: { id: assetId }, query }));
+      return jobs.find((job) => isActive(job) || job.status === "succeeded") ?? jobs[0] ?? null;
     },
     refetchInterval: ({ state }) => !!state.data && isActive(state.data) && 1500,
   });
@@ -166,7 +161,11 @@ function useSearch(assetId: string) {
     job: data,
     unread: data === undefined ? error : null,
     refetch,
-    setJob: (job: Job) => queries.setQueryData(queryKey, job),
+    async setJob(job: Job) {
+      // An answer still on its way does not know this one.
+      await queries.cancelQueries({ queryKey });
+      queries.setQueryData(queryKey, job);
+    },
   };
 }
 

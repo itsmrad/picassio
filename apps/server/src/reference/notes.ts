@@ -580,6 +580,11 @@ export const NOTES: Record<string, Note> = {
     about: "After an upload, wait until status is ready.",
     answer: AssetDetails,
   },
+  "GET /assets/:id/jobs": {
+    title: "List the jobs of one file",
+    about: "The newest 100, from every project. For example, type=highlights.find.",
+    answer: z.array(Job),
+  },
   "GET /assets/:id/upload": {
     title: "See how much has arrived",
     about: "Continue an interrupted upload from here.",
