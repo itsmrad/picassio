@@ -1,0 +1,385 @@
+import * as THREE from "three";
+import { Acting } from "./act.ts";
+import { faceOf } from "./animals.ts";
+import { personBetween, propBetween, propBounds, type View, viewAt } from "./camera.ts";
+import type { FilmPlan, PlannedShot } from "./plan.ts";
+import type { Way } from "./pose.ts";
+import { PROPS } from "./ready.ts";
+import { SHAPES } from "./shapes.ts";
+import { radians } from "./sums.ts";
+
+/** What is wrong with a film. It is not filmed while it has faults. The rest may be on purpose. */
+export interface Found {
+  faults: string[];
+  flaws: string[];
+}
+type Say = (what: string) => void;
+
+/**
+ * Finds what a viewer would call a mistake, from the numbers alone: nothing is drawn. Each finding
+ * says what to change, because a model reads it.
+ */
+export function checkFilm({ shape, shots, sound, score, hasMusic }: FilmPlan): Found {
+  const [faults, found]: string[][] = [[], []];
+  for (const [i, shot] of shots.entries()) {
+    const say = (what: string) => found!.push(`shot ${shot.id}: ${what}`);
+    const refuse = (what: string) => faults!.push(`shot ${shot.id}: ${what}`);
+    const acting = new Acting(shot);
+    checkFaces(shot, acting, shape, refuse, say);
+    checkRoom(shot, acting, refuse);
+    if (!movesSoon(shot, acting, shape))
+      say(
+        "nothing moves in the first half second. Let somebody act at 0, or the camera move more.",
+      );
+    if (shot.seconds > 4.5 && !shot.says.length)
+      say(
+        `it stands for ${shot.seconds.toFixed(1)}s and nobody speaks. Two seconds hold people better.`,
+      );
+    if (!Object.keys(shot.cast).length && shot.seconds > 2.2)
+      say(
+        `nobody is in it for ${shot.seconds.toFixed(1)}s. Put somebody in it, or make it 1 to 2 seconds.`,
+      );
+    if (!i && shot.seconds > 1.5 && !opensOnFace(shot, acting, shape))
+      refuse("it is the first picture and shows no face. Begin with somebody we can look at.");
+    if (shot.seconds > 7)
+      say(
+        `it is ${shot.seconds.toFixed(1)}s long. Cut to another size or another person in between.`,
+      );
+    const last = shots[i - 1];
+    if (last && last.placeId === shot.placeId && sameView(last, shot, shape))
+      say(
+        `it looks almost like shot ${last.id} before it, so the cut is a jump. Change the size or the angle.`,
+      );
+  }
+  if (shots.length > 3) found!.push(...checkPace(shots, sound));
+  if (!score && !hasMusic) found!.push("There is no music. Write a score, or put music in it.");
+  return { faults: faults!, flaws: found! };
+}
+
+function checkPace(shots: PlannedShot[], { lines, noises }: FilmPlan["sound"]): string[] {
+  const found: string[] = [];
+  const say = (is: boolean, what: string) => is && found.push(what);
+  const pushes = shots.filter((s) => s.camera.move === "push").length;
+  say(
+    pushes > Math.max(2, shots.length / 3),
+    `${pushes} of ${shots.length} shots push in. Keep that for the few where somebody understands something, and let the others be still, pan, or show a detail.`,
+  );
+  const lengths = shots.map((s) => s.seconds);
+  const usual = lengths.reduce((a, b) => a + b, 0) / lengths.length;
+  const spread =
+    Math.sqrt(lengths.reduce((a, l) => a + (l - usual) ** 2, 0) / lengths.length) / usual;
+  say(
+    spread < 0.2,
+    `All shots are about ${usual.toFixed(1)}s long, which feels like a clock. Make some half as long, and hold one.`,
+  );
+  say(
+    usual > 4.5,
+    `Shots are ${usual.toFixed(1)}s long on average. Cut more often: 2 to 4 seconds.`,
+  );
+  const sizes = new Set(shots.map((s) => s.camera.size));
+  say(
+    shots.length > 5 && sizes.size < 3,
+    `All shots are ${[...sizes].join(" or ")}. Use at least three sizes.`,
+  );
+  for (let i = 3; i < shots.length; i++) {
+    const last = shots.slice(i - 3, i + 1);
+    if (last.every((s) => s.camera.size === last[0]!.camera.size))
+      say(true, `From shot ${last[0]!.id} on, four shots have the size ${last[0]!.camera.size}.`);
+  }
+  const first = Math.min(...lines.map((l) => l.from), ...noises.map((n) => n.from));
+  say(
+    first > 0.6,
+    `Nothing is heard until ${Number.isFinite(first) ? `${first.toFixed(1)}s` : "the end"}. Let somebody speak or something happen at once.`,
+  );
+  return found;
+}
+
+/** Where the captions lie, from the top: on a phone they stay above its buttons. */
+const CAPTIONS = { tall: [0.55, 0.66], wide: [0.74, 0.87] } as const;
+const SAMPLES = [0.03, 0.3, 0.6, 0.97];
+
+function lensOf(acting: Acting, t: number, shape: FilmPlan["shape"]) {
+  const { width, height } = SHAPES[shape];
+  const view = viewAt(acting, t, shape);
+  const camera = new THREE.PerspectiveCamera(view.fov, width / height, 0.05, 200);
+  camera.position.set(...view.eye);
+  camera.up.set(Math.sin(view.lean), Math.cos(view.lean), 0);
+  camera.lookAt(...view.look);
+  camera.updateMatrixWorld();
+  camera.updateProjectionMatrix();
+  return { view, camera };
+}
+
+/** Of the height of the picture. A smaller face is a dot on a phone. */
+const SMALLEST_FACE = 0.09;
+
+interface Seen {
+  id: string;
+  /** Why we cannot see the face well, and what to do about it. */
+  fault?: { kind: "out" | "cut" | "small" | "hidden" | "flat" | "back"; text: string };
+  /** The captions lie over the mouth. */
+  isRead: boolean;
+  /** Cut in half by the edge, near and large. */
+  isHalf: boolean;
+}
+
+/** What a viewer sees of the face of each one there at a moment. */
+function facesAt(shot: PlannedShot, acting: Acting, shape: FilmPlan["shape"], t: number): Seen[] {
+  const { view, camera } = lensOf(acting, t, shape);
+  const at = `at ${t.toFixed(1)}s`;
+  return Object.entries(shot.cast).flatMap(([id, figure]): Seen[] => {
+    const pose = acting.pose(id, t);
+    if (pose.hidden || view.gone.includes(id)) return [];
+    const face = acting.face(id, t);
+    const isFlat = acting.isLying(id, t);
+    const [dx, dy, dz] = view.eye.map((v, i) => v - face[i]!) as Way;
+    const way = Math.atan2(dx, dz) - pose.yaw - pose.head[0];
+    const turned = isFlat
+      ? Math.atan2(Math.hypot(dx, dz), dy)
+      : Math.abs(Math.atan2(Math.sin(way), Math.cos(way)));
+    const half = (figure.kind === "person" ? 0.62 : faceOf(figure).half * 0.8) * figure.size;
+    const middle = new THREE.Vector3(...face).project(camera);
+    const edge = new THREE.Vector3(...face)
+      .addScaledVector(new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0), half)
+      .project(camera);
+    const chin = isFlat ? [Math.sin(pose.yaw), 0, Math.cos(pose.yaw)] : [0, -1, 0];
+    const mouth = new THREE.Vector3(...face)
+      .addScaledVector(new THREE.Vector3(...chin), half * 0.6)
+      .project(camera);
+    const [top, foot] = CAPTIONS[shape === "9:16" ? "tall" : "wide"];
+    const down = 0.5 - mouth.y / 2;
+    const isSaid = shot.says.some((l) => t >= l.at && t < l.at + l.seconds);
+    const wide = Math.abs(edge.x - middle.x);
+    const high = wide * camera.aspect;
+    const isOut = middle.z > 1 || Math.abs(middle.x) > 1 || Math.abs(middle.y) > 1;
+    const isCut =
+      Math.max(Math.abs(middle.x) + wide * 0.85, Math.abs(middle.y) + high * 0.7) > 1 &&
+      shot.camera.size !== "eyes";
+    const hider = isOut ? undefined : hiddenBy(acting, id, t, view, half);
+    const fault = (): Seen["fault"] => {
+      if (isOut)
+        return {
+          kind: "out",
+          text: `${id} is outside the picture ${at}. Point the camera at them, or leave them out with "only".`,
+        };
+      if (isCut)
+        return {
+          kind: "cut",
+          text: `the face of ${id} is cut off by the edge ${at}. Use a wider size, or stand them closer together.`,
+        };
+      if (hider)
+        return {
+          kind: "hidden",
+          text: `${hider} hides the face of ${id} ${at}. Move one of them, or look from another angle.`,
+        };
+      if (high < SMALLEST_FACE)
+        return {
+          kind: "small",
+          text: `the face of ${id} is too small to see ${at}. Put the camera "on" them, or use a closer size.`,
+        };
+      if (isFlat && turned > 1.2 && shot.camera.size !== "wide")
+        return {
+          kind: "flat",
+          text: `${id} lies and looks up, and the camera is too low to see the face. Use the height "high", or let them sit.`,
+        };
+      if (turned > 1.75)
+        return {
+          kind: "back",
+          text: `the camera sees ${id} from behind ${at}. Use an angle between -60 and 60, or let them turn.`,
+        };
+      return undefined;
+    };
+    return [
+      {
+        id,
+        fault: fault(),
+        isRead: isSaid && turned < 1.2 && down > top && down < foot && Math.abs(mouth.x) < 0.6,
+        isHalf: !isOut && isCut && wide > 0.12,
+      },
+    ];
+  });
+}
+
+/** Who or what stands between the lens and a face. Whoever steps out of the shot does not count. */
+function hiddenBy(acting: Acting, id: string, t: number, view: View, half: number) {
+  const { people, place } = acting.shot;
+  const face = acting.face(id, t);
+  const person = Object.keys(people).find(
+    (other) =>
+      other !== id &&
+      !view.gone.includes(other) &&
+      acting.shot.cast[other] &&
+      personBetween(acting, other, t, view.eye, face, half * 0.3),
+  );
+  if (person) return person;
+  const prop = place.props.find((one) => {
+    if (one.id && acting.prop(one.id, t).open > 0.4) return false;
+    return propBetween(one, view.eye, face);
+  });
+  return prop && `the ${prop.id ?? prop.prop}`;
+}
+
+function checkFaces(
+  shot: PlannedShot,
+  acting: Acting,
+  shape: FilmPlan["shape"],
+  refuse: Say,
+  say: Say,
+) {
+  const { on } = shot.camera;
+  const names = Object.keys(shot.cast);
+  if (!names.length) return;
+  const main = typeof on === "string" && shot.cast[on] ? on : undefined;
+  const wanted =
+    on === undefined
+      ? names
+      : Array.isArray(on)
+        ? names.filter((id) => on.includes(id as never))
+        : [];
+  const moments = SAMPLES.map((k) => facesAt(shot, acting, shape, k * shot.seconds));
+  const of = (seen: Seen[], id: string) => seen.find((one) => one.id === id);
+
+  // While somebody speaks we see them, or the one whom the picture is about.
+  const told = new Set<string>();
+  for (const { who, at, seconds, unseen } of shot.says) {
+    if (unseen || !shot.cast[who] || at >= shot.seconds || at + seconds <= 0) continue;
+    const middle = (Math.max(0, at) + Math.min(shot.seconds, at + seconds)) / 2;
+    const seen = facesAt(shot, acting, shape, middle);
+    const speaker = of(seen, who);
+    const listener = main && main !== who ? of(seen, main) : undefined;
+    if ((speaker && !speaker.fault) || (listener && !listener.fault) || told.has(who)) continue;
+    told.add(who);
+    const why = speaker?.fault?.text ?? `${who} is not there ${middle.toFixed(1)}s in.`;
+    refuse(
+      `${who} speaks and cannot be seen: ${why} If that is meant, give the line "unseen": true.`,
+    );
+  }
+  if (main && !told.has(main)) {
+    const all = moments.flatMap((seen) => of(seen, main) ?? []);
+    const bad = all.flatMap(({ fault }) => fault ?? []);
+    const first = bad.find(({ kind }) => kind !== "back");
+    // Somebody may walk out of a picture, or turn away. Most of the time we see them.
+    if (first && bad.length >= Math.max(2, all.length / 2)) refuse(first.text);
+    else if (bad[0]) say(bad[0].text);
+  }
+  const said = new Set<string>();
+  for (const seen of moments)
+    for (const { id, fault, isRead, isHalf } of seen) {
+      const once = (kind: string, text: string) => {
+        if (!said.has(id + kind)) say(text);
+        said.add(id + kind);
+      };
+      if (wanted.includes(id) && fault) once(fault.kind, fault.text);
+      if ((wanted.includes(id) || id === main) && !fault && isRead)
+        once("read", `the captions cover the mouth of ${id}. Use another size, or a lower camera.`);
+      if (isHalf && !wanted.includes(id) && id !== main)
+        once(
+          "half",
+          `${id} is cut in half by the edge. Leave them out with "only", or change the angle.`,
+        );
+    }
+  const isSomebodySeen = moments.some((seen) => seen.some(({ fault }) => fault?.kind !== "out"));
+  if (!main && on === undefined && !isSomebodySeen) refuse("nobody can be seen in it.");
+}
+
+/** Where somebody stands inside a thing, a wall, or another person, or in the air. */
+function checkRoom(shot: PlannedShot, acting: Acting, refuse: Say) {
+  const said = new Set<string>();
+  const names = Object.keys(shot.cast).filter((id) => !shot.people[id]?.hidden);
+  const { room, inside, props } = shot.place;
+  const [w, , d] = room ?? [8.4, 5, 10];
+  for (const k of [0, 0.5, 1]) {
+    const t = k * shot.seconds;
+    const at = new Map(names.map((id) => [id, acting.stand(id, t, false)]));
+    for (const id of names) {
+      const { x, z, up } = at.get(id)!;
+      const figure = shot.cast[id]!;
+      const reach = faceOf(figure).half * figure.size * 0.7;
+      const high = faceOf(figure).high * figure.size;
+      const once = (key: string, what: string) => {
+        if (!said.has(`${id}${key}`)) refuse(what);
+        said.add(`${id}${key}`);
+      };
+      if (inside && (Math.abs(x) + reach > w / 2 || z - reach < -2.95 || z + reach > d - 3))
+        once(
+          "wall",
+          `${id} stands in a wall. In this room x goes from ${(-w / 2 + reach).toFixed(1)} to ${(w / 2 - reach).toFixed(1)}, and z from ${(-2.95 + reach).toFixed(1)}.`,
+        );
+      for (const other of names) {
+        if (other <= id) continue;
+        const o = at.get(other)!;
+        const their = shot.cast[other]!;
+        // One may sit on the shoulders of another, or on their bed.
+        if (Math.abs(o.up - up) > 0.6 * Math.min(high, faceOf(their).high * their.size)) continue;
+        if (Math.hypot(o.x - x, o.z - z) < reach + faceOf(their).half * their.size * 0.6)
+          once(other, `${id} and ${other} stand in each other. Put 1.6 between them.`);
+      }
+      let isHeld = up < 0.12 || figure.kind === "built";
+      for (const prop of props) {
+        const { size, middle } = propBounds(prop);
+        const s = prop.size;
+        const turn = radians(prop.turn);
+        const [dx, dz] = [x - prop.at[0], z - prop.at[2]];
+        const own = [
+          dx * Math.cos(turn) - dz * Math.sin(turn) - middle[0] * s,
+          dx * Math.sin(turn) + dz * Math.cos(turn) - middle[2] * s,
+        ].map(Math.abs) as [number, number];
+        const isOver = (more: number) =>
+          own[0] < (size[0] * s) / 2 + more && own[1] < (size[2] * s) / 2 + more;
+        const foot = prop.at[1] + (middle[1] - size[1] / 2) * s;
+        const top = foot + size[1] * s;
+        if (isOver(reach) && top > up - 0.35) isHeld = true;
+        if (PROPS[prop.prop]?.soft || prop.prop === "door" || size[1] * s < 0.5) continue;
+        if (up > top - 0.35 || foot > up + high * 0.9 || !isOver(reach * 0.4)) continue;
+        once(
+          prop.id ?? prop.prop,
+          `${id} stands inside the ${prop.id ?? prop.prop} at ${prop.at[0]}, ${prop.at[2]}. Move one of them.`,
+        );
+      }
+      if (!isHeld)
+        once(
+          "air",
+          `${id} hangs in the air at ${up}. Leave "up" out, or put them where something carries them.`,
+        );
+    }
+  }
+}
+
+function opensOnFace(shot: PlannedShot, acting: Acting, shape: FilmPlan["shape"]) {
+  const t = Math.min(0.5, shot.seconds / 2);
+  const { view, camera } = lensOf(acting, t, shape);
+  return Object.keys(shot.cast).some((id) => {
+    if (view.gone.includes(id) || acting.pose(id, t).hidden) return false;
+    const face = acting.face(id, t);
+    const { x, y, z } = new THREE.Vector3(...face).project(camera);
+    if (z > 1 || Math.abs(x) > 1 || Math.abs(y) > 1) return false;
+    if (acting.isLying(id, t)) return view.eye[1] - face[1] > 0.5;
+    const { yaw } = acting.stand(id, t);
+    const [dx, dz] = [view.eye[0] - face[0], view.eye[2] - face[2]];
+    return Math.sin(yaw) * dx + Math.cos(yaw) * dz > 0;
+  });
+}
+
+/** Whether anything in the picture is somewhere else after half a second. */
+function movesSoon(shot: PlannedShot, acting: Acting, shape: FilmPlan["shape"]) {
+  if (shot.says.some((l) => l.at < 0.4 && l.at + l.seconds > 0) || shot.hits.some((at) => at < 0.5))
+    return true;
+  if (shot.does.some((d) => d.at < 0.45)) return true;
+  const [a, b] = [0, Math.min(0.5, shot.seconds)].map((t) => viewAt(acting, t, shape));
+  const far = Math.hypot(...a!.eye.map((v, i) => v - a!.look[i]!));
+  const moved =
+    Math.hypot(...a!.eye.map((v, i) => v - b!.eye[i]!)) +
+    Math.hypot(...a!.look.map((v, i) => v - b!.look[i]!));
+  return moved / far > 0.008;
+}
+
+function sameView(one: PlannedShot, two: PlannedShot, shape: FilmPlan["shape"]) {
+  const a = viewAt(new Acting(one), one.seconds, shape);
+  const b = viewAt(new Acting(two), 0, shape);
+  const way = (v: typeof a) => new THREE.Vector3(...v.look).sub(new THREE.Vector3(...v.eye));
+  const [p, q] = [way(a), way(b)];
+  const size =
+    (p.length() * Math.tan(radians(a.fov / 2))) / (q.length() * Math.tan(radians(b.fov / 2)));
+  const near = new THREE.Vector3(...a.look).distanceTo(new THREE.Vector3(...b.look));
+  return p.angleTo(q) < 0.32 && size > 0.72 && size < 1.4 && near < 0.9;
+}

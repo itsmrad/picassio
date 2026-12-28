@@ -17,6 +17,7 @@ import { createLog } from "./log.ts";
 import { Ffmpeg } from "./media/ffmpeg.ts";
 import { People } from "./projects/people.ts";
 import { Projects } from "./projects/service.ts";
+import { Scenes } from "./scenes/store.ts";
 import { Models } from "./smart/models.ts";
 import { SmartThread } from "./smart/thread.ts";
 import { Speech } from "./speech/service.ts";
@@ -56,6 +57,7 @@ export interface Services {
   studio: Studio;
   styles: Styles;
   styleUse: StyleUse;
+  scenes: Scenes;
 }
 
 export async function createServices(
@@ -154,6 +156,7 @@ export async function createServices(
     studio,
     styles,
     styleUse,
+    scenes: new Scenes(database),
   };
   const services: Services = { ...parts, chats: new Chats(parts) };
   // Waits for a model and for files being made. `Chats` limits how many a person has.

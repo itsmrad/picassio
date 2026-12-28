@@ -234,6 +234,25 @@ A project can also leave as a zip (`projects/package.ts`): its document, timelin
 editors, captions, and the original media. It is written while it is sent, so it needs no disk. The
 document can be read back into a new project. Media is then found by `assets.sha256`, not by id.
 
+## Scenes with 3D toys
+
+The chat can film a story of its own. A scene is data, never code: cast, places, shots, and a score, in the
+schema of `packages/scenes`. The model sends parts of it, `scenes/change.ts` merges and checks them, and
+answers with everything that is wrong at once.
+
+- `planFilm` puts places, people, voices, and times together. A `PlannedShot` holds all that its pictures
+  show and nothing else, so its hash says whether it has to be filmed again.
+- `Acting` works out where everybody is and what they do at a moment, and `viewAt` where the camera is. Both
+  are sums without chance: the same moment gives the same picture in every browser. `checkFilm` uses them to
+  find faces cut off or people in walls without drawing.
+- `stage.ts` draws a moment with three.js. It runs only in the browser that films, never in the web app.
+- `scenes/browser.ts` starts that Chromium: its own sandbox on, no network, no secrets, a limit for memory. It
+  is ended by its process group. Every file it asks for is answered from this repository.
+- `scenes/film.ts` is the job. A small draft comes first, then the full size, one film at a time per person.
+  Shots that did not change are cut out of the older film.
+- `score.ts` plays the music note by note, so it needs no service and is silent before a big moment.
+- The project keeps the cast and places in `scenes`, for the next scene.
+
 ## Styles
 
 `apps/server/src/style` learns how a video is edited. `fields.ts` is the one table of everything a

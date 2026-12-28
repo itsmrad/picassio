@@ -1,4 +1,5 @@
 import type { Effect, Op, ProjectDoc, TranscriptWord } from "@picassio/core";
+import type { FilmInput } from "@picassio/scenes";
 import { sql } from "drizzle-orm";
 import {
   bigserial,
@@ -293,6 +294,30 @@ export const assets = pgTable(
     index("assets_project").on(t.projectId, t.createdAt),
     index("assets_unfinished").on(t.createdAt).where(sql`${t.status} = 'uploading'`),
   ],
+);
+
+/**
+ * Films in blocky 3D as data, by the name they have in their project. Each stays when its video is
+ * deleted, so the same people and places are there for the next one.
+ */
+export const scenes = pgTable(
+  "scenes",
+  {
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    film: jsonb("film").$type<FilmInput>().notNull(),
+    /** People and places that the film had once and has no more. */
+    kept: jsonb("kept").$type<Pick<FilmInput, "cast" | "places">>().notNull(),
+    /** The newest video of it. */
+    assetId: text("asset_id").references(() => assets.id, { onDelete: "set null" }),
+    /** Clips that were put on the timeline for it. */
+    placed: jsonb("placed").$type<string[]>().notNull().default([]),
+    createdAt,
+    updatedAt,
+  },
+  (t) => [primaryKey({ columns: [t.projectId, t.name] })],
 );
 
 // Working together ------------------------------------------------------------------------------

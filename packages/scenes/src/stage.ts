@@ -1,0 +1,267 @@
+import * as THREE from "three";
+import { Acting } from "./act.ts";
+import { viewAt } from "./camera.ts";
+import { type Body, buildFigure } from "./figure.ts";
+import { buildLens } from "./lens.ts";
+import type { FaceBox } from "./light.ts";
+import { MOOD } from "./moods.ts";
+import type { PlannedShot } from "./plan.ts";
+import type { Way } from "./pose.ts";
+import type { Film } from "./schema.ts";
+import { buildProp, buildSet, buildSky, buildWeather, type Lamp, type StageSet } from "./set.ts";
+import { wander } from "./sums.ts";
+import { FEET, LAMPS, light, SHADOWS } from "./toy.ts";
+
+/** Draws shots in a browser without a window. Each picture depends only on its shot and its time. */
+
+/** What the powers of the moods are measured against. */
+const FULL = { key: 40, rim: 46, lamp: 1.7, sun: 2.4 };
+const SHADE = 1024;
+const WHITE = new THREE.Color("#ffffff");
+const vector = ([x, y, z]: Way) => new THREE.Vector3(x, y, z);
+
+export function openStage(
+  canvas: HTMLCanvasElement,
+  width: number,
+  height: number,
+  shape: Film["shape"],
+) {
+  const renderer = new THREE.WebGLRenderer({
+    canvas,
+    antialias: false,
+    preserveDrawingBuffer: true,
+    alpha: false,
+    stencil: false,
+    depth: false,
+  });
+  renderer.setSize(width, height, false);
+  const shade = new THREE.WebGLRenderTarget(SHADE, SHADE, { depthBuffer: true });
+  shade.depthTexture = new THREE.DepthTexture(SHADE, SHADE, THREE.UnsignedIntType);
+  shade.depthTexture.compareFunction = THREE.LessEqualCompare;
+  shade.depthTexture.minFilter = shade.depthTexture.magFilter = THREE.LinearFilter;
+  const onlyDepth = new THREE.MeshBasicMaterial({ colorWrite: false });
+  const fromKey = new THREE.PerspectiveCamera(74, 1, 0.6, 30);
+  const fromSun = new THREE.OrthographicCamera(-8, 8, 8, -8, 1, 45);
+  for (const it of [fromKey, fromSun]) it.layers.set(SHADOWS);
+  const lens = buildLens(renderer, width, height);
+  const camera = new THREE.PerspectiveCamera(40, width / height, 0.12, 150);
+
+  function build(shot: PlannedShot) {
+    const mood = MOOD[shot.mood];
+    const scene = new THREE.Scene();
+    const set: StageSet = buildSet(shot.place, shot.placeId);
+    scene.add(set.root);
+    const fog = shot.weather === "fog" ? 0.55 : 1;
+    const away = new THREE.Color(mood.sky[1]);
+    if (shot.place.inside) away.multiplyScalar(0.4);
+    scene.background = away.clone();
+    scene.fog = new THREE.Fog(away, mood.far[0] * fog, mood.far[1] * fog);
+    if (!shot.place.inside) scene.add(buildSky(shot.mood));
+    const drops = buildWeather(shot.weather);
+    if (drops) scene.add(drops.root);
+
+    const bodies = new Map<string, Body>();
+    const lamps: Lamp[] = [...set.lamps];
+    for (const [id, figure] of Object.entries(shot.cast)) {
+      const body = buildFigure(figure);
+      const { holds } = shot.people[id]!;
+      if (holds) {
+        const held = buildProp({ prop: holds, at: [0, 0, 0], turn: 0, size: 1 });
+        // A lantern hangs from the hand, and a torch stands in it.
+        held.show({
+          at: holds === "lantern" ? [0, -0.86, 0] : [0, -0.06, 0.1],
+          yaw: 0,
+          size: 1,
+          open: 0,
+          tip: 0,
+          light: 1,
+          handle: 0,
+        });
+        body.hand.add(held.root);
+        if (held.lamp) lamps.push(held.lamp);
+      }
+      bodies.set(id, body);
+      scene.add(body.root);
+    }
+
+    scene.traverse((it) => {
+      if (it instanceof THREE.Mesh && it.castShadow) it.layers.enable(SHADOWS);
+    });
+    return { scene, set, bodies, lamps, drops, mood, acting: new Acting(shot) };
+  }
+
+  let now: { shot: PlannedShot; built: ReturnType<typeof build> } | undefined;
+
+  /** Draws one moment, and answers with the faces in it that look this way. */
+  function draw(shot: PlannedShot, t: number): FaceBox[] {
+    if (now?.shot !== shot) {
+      now?.built.scene.traverse((it) => {
+        if (it instanceof THREE.InstancedMesh) it.dispose();
+      });
+      now = { shot, built: build(shot) };
+    }
+    const { scene, set, bodies, lamps, drops, mood, acting } = now.built;
+    const view = viewAt(acting, t, shape);
+    const [eye, look] = [vector(view.eye), vector(view.look)];
+    camera.position.copy(eye);
+    camera.fov = view.fov;
+    camera.up.set(Math.sin(view.lean), Math.cos(view.lean), 0);
+    camera.lookAt(look);
+    camera.updateProjectionMatrix();
+    for (const [id, body] of bodies) {
+      body.show(acting.pose(id, t, view.eye));
+      if (view.gone.includes(id)) body.root.visible = false;
+    }
+    for (const [id, prop] of set.props) prop.show(acting.prop(id, t));
+    drops?.show(t + shot.from / 24, eye, look);
+
+    // Walls, trees, and lamps between the lens and the people step aside.
+    for (const { mesh, out, at } of set.walls) mesh.visible = eye.clone().sub(at).dot(out) < -0.05;
+    const line = new THREE.Line3(eye, look);
+    const near = new THREE.Vector3();
+    for (const { root, half } of set.loose) {
+      line.closestPointToPoint(near.copy(root.position).setY(look.y), true, near);
+      root.visible = Math.hypot(near.x - root.position.x, near.z - root.position.z) > half + 0.7;
+    }
+
+    // So does a lamp that hangs nearer to the lens than the face. Its light stays.
+    for (const { root, id } of set.hanging)
+      root.visible = id === shot.camera.on || root.position.distanceTo(eye) > view.focus * 0.9;
+
+    scene.updateMatrixWorld();
+    scene.matrixWorldAutoUpdate = false;
+    const shades = shine();
+    const { background } = scene;
+    scene.background = null;
+    scene.overrideMaterial = onlyDepth;
+    renderer.setRenderTarget(shade);
+    renderer.render(scene, shades);
+    scene.overrideMaterial = null;
+    scene.background = background;
+    lens(scene, camera, {
+      focus: view.focus,
+      softness:
+        shot.camera.blur ??
+        (shot.camera.size === "wide" || shot.camera.size === "full" ? 0.35 : 0.9),
+      ...{ glow: mood.glow, corners: mood.corners, light: mood.brightness * shot.brightness },
+    });
+    return facesIn(acting, t, camera, view.gone, view.eye);
+
+    /** Sets all lights for this picture. Answers with where the shadows are seen from. */
+    function shine(): THREE.Camera {
+      const { around, sun } = mood;
+      const { inside } = shot.place;
+      const tone = (to: { value: THREE.Color }, colour: string, power: number) =>
+        to.value.set(colour).lerp(WHITE, 0.3).multiplyScalar(power);
+      const side = eye.clone().sub(look).setY(0).normalize();
+      const right = new THREE.Vector3(side.z, 0, -side.x);
+      // From the side that the nearest lamp is on, so that light has a reason.
+      const near = nearest(look);
+      const lampAt = near.map(({ spot }) =>
+        new THREE.Vector3().setFromMatrixPosition(spot.matrixWorld),
+      );
+      const from = lampAt[0] ? lampAt[0].clone().sub(look).dot(right) : wander(3, shot.placeId);
+      const hand = from >= 0 ? 1 : -1;
+      const reach = Math.min(7, Math.max(3.4, eye.distanceTo(look) * 0.8));
+      tone(light.above, around[0], around[2]);
+      tone(light.below, around[1], around[2]);
+      const withSun = !inside && sun.power > 1;
+      light.sunShade.value = withSun ? 1 : 0;
+      tone(light.sun, sun.colour, inside ? 0 : sun.power / FULL.sun);
+      light.night.value = withSun || mood.sun.power > 1 ? 0 : 1;
+      light.sunWay.value.set(...sun.from).normalize();
+      light.middle.value.copy(look);
+      light.keyAt.value
+        .copy(look)
+        .addScaledVector(side, reach * 0.78)
+        .addScaledVector(right, hand * reach * 0.62);
+      light.keyAt.value.y = look.y + reach * 0.62;
+      // A thing has the light of its room, and people one of their own at night. Neither is ever black.
+      const { on } = shot.camera;
+      const isThing = light.night.value > 0 && typeof on === "string" && !shot.cast[on];
+      if (isThing) light.night.value = 0.35;
+      const front = (isThing ? 0.7 : 1) * (mood.key.power / FULL.key);
+      tone(light.key, shot.key ?? mood.key.colour, front);
+      light.rimWay.value
+        .copy(side)
+        .multiplyScalar(-3.6)
+        .addScaledVector(right, -hand * 2.8)
+        .setY(2.4)
+        .normalize();
+      tone(light.rim, shot.rim ?? mood.rim.colour, mood.rim.power / FULL.rim);
+      light.farColour.value.copy((scene.fog as THREE.Fog).color);
+      light.far.value.set((scene.fog as THREE.Fog).near, (scene.fog as THREE.Fog).far);
+      for (let i = 0; i < LAMPS; i++) {
+        const lamp = near[i];
+        const colour = light.lamp.value[i]!;
+        if (!lamp) {
+          colour.setScalar(0);
+          continue;
+        }
+        const flicker = lamp.flame
+          ? 1 + 0.07 * Math.sin(t * 13 + i) + 0.05 * Math.sin(t * 23.7 + i * 2)
+          : 1;
+        light.lampAt.value[i]!.copy(lampAt[i]!);
+        light.lampReach.value[i] = lamp.reach;
+        colour
+          .set(lamp.colour)
+          .lerp(WHITE, lamp.flame ? 0.06 : 0.02)
+          .multiplyScalar((lamp.power / FULL.lamp) * mood.lamps * lamp.on * flicker);
+      }
+      const stands = [...bodies.values()].filter(({ root }) => root.visible);
+      for (let i = 0; i < FEET; i++) {
+        const body = stands[i];
+        if (body)
+          light.feet.value[i]!.set(
+            body.root.position.x,
+            body.root.position.y,
+            body.root.position.z,
+            body.reach * 1.15 * body.root.scale.x,
+          );
+        else light.feet.value[i]!.set(0, 0, 0, 0);
+      }
+      const shades = withSun ? fromSun : fromKey;
+      if (withSun) shades.position.copy(look).addScaledVector(light.sunWay.value, 22);
+      else shades.position.copy(light.keyAt.value);
+      shades.lookAt(look);
+      shades.updateMatrixWorld();
+      light.shade.value = shade.depthTexture;
+      light.shadeDot.value = 1 / SHADE;
+      light.shadeFrom.value.set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1);
+      light.shadeFrom.value.multiply(shades.projectionMatrix).multiply(shades.matrixWorldInverse);
+      return shades;
+    }
+    function nearest(to: THREE.Vector3) {
+      const at = new THREE.Vector3();
+      return [...lamps].sort(
+        (a, b) =>
+          at.setFromMatrixPosition(a.spot.matrixWorld).distanceTo(to) -
+          at.setFromMatrixPosition(b.spot.matrixWorld).distanceTo(to),
+      );
+    }
+  }
+  return { draw, renderer };
+}
+
+function facesIn(
+  acting: Acting,
+  t: number,
+  camera: THREE.PerspectiveCamera,
+  gone: string[],
+  eye: Way,
+): FaceBox[] {
+  const across = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0);
+  return Object.entries(acting.shot.cast).flatMap(([who, figure]) => {
+    const pose = acting.pose(who, t);
+    const face = acting.face(who, t);
+    const yaw = Math.atan2(eye[0] - face[0], eye[2] - face[2]) - pose.yaw - pose.head[0];
+    if (pose.hidden || gone.includes(who) || Math.cos(yaw) < 0.4) return [];
+    const middle = new THREE.Vector3(...face).project(camera);
+    const side = new THREE.Vector3(...face)
+      .addScaledVector(across, 0.42 * figure.size)
+      .project(camera);
+    const half = Math.abs(side.x - middle.x) / 2;
+    const isIn = middle.z < 1 && Math.abs(middle.x) < 0.95 && Math.abs(middle.y) < 0.95;
+    return isIn && half > 0.03 ? [{ who, x: middle.x / 2 + 0.5, y: 0.5 - middle.y / 2, half }] : [];
+  });
+}

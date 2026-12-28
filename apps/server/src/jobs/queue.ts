@@ -80,6 +80,7 @@ const FREE = [
   "asset.stock",
   "asset.transcribe.local",
   "export",
+  "scene.",
   "smart.",
   "webhook.",
 ];

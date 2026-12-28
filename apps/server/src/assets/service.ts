@@ -77,9 +77,13 @@ const TYPES: Record<string, AssetKind> = {
 export const ACCEPTED_TYPES = Object.keys(TYPES);
 export const MAX_PART_BYTES = 16 * 1024 * 1024;
 const FILES: (keyof AssetFiles)[] = ["original", "proxy", "thumb", "strip", "peaks"];
+/** Behind the name of files that took the place of a draft. */
+export const BETTER = "-full";
 /** All that an import can have stored. When it stops halfway, the row does not name them yet. */
 const importedKeys = (assetId: string) =>
-  [...FILES, "proxy.mp4", "proxy.webm"].map((name) => `assets/${assetId}/${name}`);
+  [...FILES, "proxy.mp4", "proxy.webm", ...FILES.map((name) => `${name}${BETTER}`)]
+    .concat(`proxy${BETTER}.mp4`)
+    .map((name) => `assets/${assetId}/${name}`);
 export const ABANDONED_MS = 3 * 24 * 3600_000;
 
 export const SOUND_MIME = "audio/webm";
@@ -505,9 +509,17 @@ export class Assets {
    */
   async removeUnusedCopies() {
     const isOldCopy = and(
-      eq(assets.source, "edited"),
       or(
-        ...Object.values(COPIES).map((how) => sql`${assets.generation}->>'how' like ${`${how}%`}`),
+        and(
+          eq(assets.source, "edited"),
+          or(
+            ...Object.values(COPIES).map(
+              (how) => sql`${assets.generation}->>'how' like ${`${how}%`}`,
+            ),
+          ),
+        ),
+        // A film of a scene that was changed and filmed again since.
+        sql`${assets.generation}->'scene'->>'old' = 'true'`,
       ),
       isNull(assets.deletedAt),
       lt(assets.createdAt, new Date(Date.now() - ABANDONED_MS)),
