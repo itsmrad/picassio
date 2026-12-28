@@ -5,7 +5,7 @@ import type { Way } from "../pose.ts";
 import { PROPS } from "../ready.ts";
 import type { Prop } from "../schema.ts";
 import { clamp, ease, mix, radians, towards } from "../sums.ts";
-import { aim, sheetAt, slidesTo, tilts, topAt } from "./aims.ts";
+import { aim, sheetAt, slidesTo, tilts, topAt, wallOf } from "./aims.ts";
 import { digAt, digsFrom, SHOVEL_GRIP, shovelAt } from "./dig.ts";
 import { add, beside, between, far, handAt, less } from "./limbs.ts";
 import { contactsOf, isHandDeed, thingOf } from "./table.ts";
@@ -89,6 +89,7 @@ export function gripOf(prop: Prop) {
 }
 
 const FLIES = 9;
+const TAKES: PlannedDeed["do"][] = ["pick-up", "take", "carry"];
 
 /** Follows all things of a shot from hand to hand, and answers where each is at a moment. */
 export class Things {
@@ -116,12 +117,27 @@ export class Things {
       .filter((d) => isHandDeed(d) && cast[d.who])
       .map((d) => ({ d, at: contactsOf(d, isFourLegged(cast[d.who])) }))
       .sort((a, b) => a.at[0]! - b.at[0]!);
-    // Whoever digs has the shovel from the start, or it would come out of nowhere.
-    for (const { d } of deeds)
-      if (d.do === "dig" && usesShovel(this.acting, d) && !this.held(d.who, 0))
-        this.start(`${d.who}/shovel`, ready("shovel"), { by: d.who });
-    for (const { d, at } of deeds) this.change(d, at);
+    // Whoever digs has the shovel from the start, or it would come out of nowhere. The one that lies
+    // there is taken for it, unless they get it in this shot.
+    for (const { d } of deeds) {
+      if (d.do !== "dig" || !usesShovel(this.acting, d) || this.held(d.who, 0)) continue;
+      const gets = deeds.some(({ d: e }) => {
+        if (e.at >= d.at || !this.isShovel(thingOf(e) ?? people[e.who]?.holds)) return false;
+        return e.do === "give" ? e.to === d.who : e.who === d.who && TAKES.includes(e.do);
+      });
+      if (gets) continue;
+      const lying = place.props.find((p) => p.id && p.prop === "shovel" && !this.all.has(p.id));
+      this.start(lying?.id ?? `${d.who}/shovel`, lying ?? ready("shovel"), { by: d.who });
+    }
+    for (const { d, at } of deeds) {
+      this.acting.approach(d);
+      this.change(d, at);
+    }
   }
+
+  private isShovel = (name?: string) =>
+    name === "shovel" ||
+    this.acting.shot.place.props.some((p) => p.id === name && p.prop === "shovel");
 
   private start(id: string, prop: Prop, state: Partial<State>) {
     const first: State = { t: 0, soft: 0, left: 1, ...state };
@@ -178,6 +194,12 @@ export class Things {
     one.states.sort((a, b) => a.t - b.t);
   }
 
+  /** Whatever was in this hand before is put away. */
+  private empty(who: string, t: number, one: Thing) {
+    const old = this.held(who, t);
+    if (old && old !== one) this.push(old, { t: t - 0.05, hidden: true });
+  }
+
   private change(d: PlannedDeed, contacts: number[]) {
     const { acting } = this;
     const { cast } = acting.shot;
@@ -197,10 +219,9 @@ export class Things {
             : this.find(name ?? (typeof d.to === "string" ? d.to : undefined), d.who, d.at, {
                 rest: { at: ahead(acting, d), yaw: 0, tip: 0 },
               });
-        // Whatever was in this hand before is put away.
-        const old = this.held(d.who, c);
-        if (one && old && old !== one) this.push(old, { t: c - 0.05, hidden: true });
-        if (one && old !== one) this.push(one, { t: c, by: d.who });
+        if (!one || this.held(d.who, c) === one) break;
+        this.empty(d.who, c, one);
+        this.push(one, { t: c, by: d.who });
         break;
       }
       case "put-down": {
@@ -210,7 +231,9 @@ export class Things {
       }
       case "give": {
         const one = mine();
-        if (one && whom) this.push(one, { t: c, by: whom, soft: 0.25 });
+        if (!one || !whom) break;
+        this.empty(whom, c, one);
+        this.push(one, { t: c, by: whom, soft: 0.25 });
         break;
       }
       case "throw": {
@@ -226,7 +249,9 @@ export class Things {
       case "pull": {
         if (whom) break;
         const one = target();
-        if (!one || (d.do === "hit" && one.states.at(-1)!.by)) break;
+        const has = one && stateAt(one, c).by;
+        // What somebody has in their arms does not slide over the floor.
+        if (!one || (has && (d.do === "hit" || (d.do !== "kick" && has === d.who)))) break;
         const now = this.where(one, c);
         if (d.do === "kick" && isLight(one.prop)) this.fly(one, c, now.at, d, 10);
         else if (d.do === "push" || d.do === "pull" || d.do === "kick") {
@@ -234,7 +259,18 @@ export class Things {
           const until = d.do === "kick" ? c + 0.4 : d.at + d.for * 0.92;
           const way = { from: now.at, to, until, high: 0, turns: 0, yaw: now.yaw };
           this.push(one, { t: c, soft: 0, way });
-          this.push(one, { t: until, soft: 0, rest: { at: to, yaw: now.yaw, tip: now.tip } });
+          // Past the edge of a table it falls.
+          const edge = Array.from({ length: 20 }, (_, i) => (i + 1) / 20).find((k) => {
+            const [x, y, z] = between(now.at, to, slide(k));
+            return topAt(acting, x, z) < y - 0.15;
+          });
+          if (edge === undefined)
+            this.push(one, { t: until, soft: 0, rest: { at: to, yaw: now.yaw, tip: now.tip } });
+          else {
+            const floor: Way = [to[0], topAt(acting, to[0], to[2]), to[2]];
+            const from = between(now.at, to, slide(edge));
+            this.flyTo(one, mix(c, until, edge), from, floor, 0.35, 1);
+          }
         }
         break;
       }
@@ -243,8 +279,11 @@ export class Things {
         const one = target();
         if (!one) break;
         const isHeld = stateAt(one, d.at).by === d.who;
-        if (!isHeld && !isFourLegged(cast[d.who]) && !isLarge(one.prop))
-          this.push(one, { t: d.at + d.for * 0.17, by: d.who });
+        if (!isHeld && !isFourLegged(cast[d.who]) && !isLarge(one.prop)) {
+          const taken = d.at + d.for * 0.17;
+          this.empty(d.who, taken, one);
+          this.push(one, { t: taken, by: d.who });
+        }
         const whole = stateAt(one, d.at).left;
         if (d.do === "drink") {
           this.push(one, { ...stateAt(one, last), t: last, soft: 0, left: 0 });
@@ -258,7 +297,7 @@ export class Things {
         break;
       }
       case "dig": {
-        if (!name || name === "shovel") break;
+        if (!name || this.isShovel(name)) break;
         const hole = aim(acting, d, d.at);
         const { size } = digAt(acting, d);
         const one = this.find(name, d.who, 0, { rest: { at: hole, yaw: 0, tip: 0 } });
@@ -304,9 +343,18 @@ export class Things {
     const { shot } = this.acting;
     const whom = typeof d.to === "string" && shot.cast[d.to] ? d.to : undefined;
     if (!whom) {
-      const goal = d.do === "kick" ? slidesTo(this.acting, d, from) : aim(this.acting, d, t);
+      const { acting } = this;
+      const floor = ([x, , z]: Way): Way => [x, topAt(acting, x, z), z];
+      const wall = d.do === "throw" ? wallOf(acting, d.to, t) : undefined;
+      const goal =
+        d.do === "kick" ? floor(slidesTo(acting, d, from)) : (wall?.hit ?? aim(acting, d, t));
       const { at } = this.resting(one, goal, d.who, t);
-      this.flyTo(one, t, from, at, clamp(far(from, at) / speed, 0.3, 1.1), 1);
+      const takes = clamp(far(from, at) / speed, 0.3, 1.1);
+      this.flyTo(one, t, from, at, takes, 1);
+      // From a wall, or from a point in the air, it falls.
+      const low = wall?.foot ?? (Array.isArray(d.to) ? floor(goal) : goal);
+      if (low[1] < goal[1] - 0.15)
+        this.flyTo(one, t + takes, at, this.resting(one, low, d.who, t).at, 0.4, 1);
       return;
     }
     const caught = shot.does
@@ -321,6 +369,7 @@ export class Things {
       const to = beside(chest, yaw, [0.2, 0, 0.8 * figure.size]);
       const way = { from, to, until, high: 0.5, turns: 1, yaw: 0 };
       this.push(one, { t, soft: 0, way });
+      this.empty(whom, until, one);
       this.push(one, { t: until, by: whom });
       return;
     }
@@ -363,6 +412,17 @@ export class Things {
     };
   }
 
+  /** Whose pose is being worked out to know where a thing is. */
+  private readonly asked = new Set<string>();
+  /** Nothing when it is asked for within itself: two people reach for what the other one has. */
+  private poseOf(who: string, t: number) {
+    if (this.asked.has(who)) return;
+    this.asked.add(who);
+    const pose = this.acting.pose(who, t);
+    this.asked.delete(who);
+    return pose;
+  }
+
   private of({ prop, id }: Thing, state: State, t: number): HeldNow {
     const { acting } = this;
     const base = acting.shot.place.props.some((p) => p.id === id)
@@ -372,7 +432,13 @@ export class Things {
     if (state.by && acting.shot.cast[state.by]) {
       const who = state.by;
       const figure = acting.shot.cast[who]!;
-      const pose = acting.pose(who, t);
+      const pose = this.poseOf(who, t);
+      if (!pose) {
+        // About there is good enough.
+        const { x, z, up, yaw } = acting.stand(who, t);
+        const { size } = figure;
+        return { ...all, at: beside([x, up, z], yaw, [0, 1.4 * size, 0.8 * size]), yaw, tip: 0 };
+      }
       const out = Math.min(0.12, sizeOf(prop).wide / 3);
       const right = handAt(figure, pose, 1, out);
       const [grip, { yaw }] = [gripOf(prop), pose];
@@ -428,13 +494,15 @@ export class Things {
     return digsFrom(this.acting, t, this.acting.shot.before?.grounds);
   }
 
-  /** What the next shot begins with. */
+  /** What the next shot begins with. Whatever is still on its way has arrived by then. */
   after(t: number): { one: Thing; state: State; now: HeldNow }[] {
-    return [...this.all.values()].map((one) => ({
-      one,
-      state: stateAt(one, t),
-      now: this.where(one, t),
-    }));
+    return [...this.all.values()].map((one) => {
+      const last = stateAt(one, t);
+      const state = last.way
+        ? (one.states.slice(one.states.indexOf(last)).find(({ way }) => !way) ?? last)
+        : last;
+      return { one, state, now: this.where(one, state === last ? t : state.t + 1) };
+    });
   }
 }
 

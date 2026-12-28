@@ -29,6 +29,15 @@ export interface Looks {
   ink?: string;
 }
 
+/** What a drawn face hangs on. It is drawn again when this is different. */
+export function changesOf({ face, eyes, t }: Pose) {
+  const isMoving = !!face.spin || (face.tears ?? 0) > 0.5;
+  return [
+    ...[...Object.values(face), ...eyes].map((n) => Math.round(n * 16)),
+    isMoving && t,
+  ].join();
+}
+
 /** A drawing that is made again only when the face changes. Its middle at the top is 0, 0, and y goes down. */
 export function living(
   shape: THREE.BufferGeometry,
@@ -49,11 +58,7 @@ export function living(
     plate,
     show(pose: Pose) {
       if (!drawing) return;
-      const seen = String(
-        [...Object.values(pose.face), ...pose.eyes, pose.face.spin ? pose.t * 0.7 : 0].map(
-          (n) => Math.round(n * 16) / 16,
-        ),
-      );
+      const seen = changesOf(pose);
       if (seen === last) return;
       last = seen;
       const { pen, picture } = drawing;

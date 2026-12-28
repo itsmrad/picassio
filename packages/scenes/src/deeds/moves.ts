@@ -4,7 +4,7 @@ import type { PlannedDeed } from "../plan.ts";
 import type { Pose, Way } from "../pose.ts";
 import type { Figure } from "../schema.ts";
 import { clamp, during, ease, mix } from "../sums.ts";
-import { aim, sheetAt } from "./aims.ts";
+import { aim, sheetAt, wallOf } from "./aims.ts";
 import { embrace, wholeBody } from "./body.ts";
 import { digAt, shovelAt, strokeAt } from "./dig.ts";
 import { add, beside, between, far, handAt, reachFor, seenBy, swung } from "./limbs.ts";
@@ -36,7 +36,7 @@ export function touch(
   { left, right }: { left?: Way; right?: Way },
 ) {
   if (k <= 0) return;
-  const { size } = figure;
+  const size = figure.size * pose.size;
   const own = (point?: Way) => {
     const [x, y, z] = point ? seenBy(pose.at, pose.yaw, point) : [0, 0, 0];
     return point && ([x / size, y / size, z / size] as Way);
@@ -54,11 +54,10 @@ export function touch(
   }
   // Who bends still looks ahead, and shows a face.
   pose.head[1] -= 0.6 * reach.bend * k;
-  const kneel = reach.kneel * k;
-  if (kneel) {
+  if (reach.kneel) {
     pose.legL = mix(pose.legL, reach.kneel, k);
     pose.legR = mix(pose.legR, -reach.kneel, k);
-    pose.at[1] -= 0.98 * (1 - Math.cos(kneel)) * size;
+    pose.at[1] -= reach.drop * k * size;
   }
   arms(pose, k, l ? reach.left : null, r ? reach.right : null);
 }
@@ -135,7 +134,8 @@ function doing(acting: Acting, pose: Pose, id: string, d: PlannedDeed, t: number
         return arms(pose, own, [0.5, -0.3, 0.8], [-0.35, -0.3, 0.85]);
       }
       const held = acting.things.held(id, d.do === "put-down" ? c - 0.01 : c + 0.01);
-      if (!held) return;
+      // Nobody reaches for what they have already.
+      if (!held || (d.do !== "put-down" && acting.things.held(id, c - 0.01) === held)) return;
       const at = d.do === "put-down" ? aim(acting, d, c) : acting.things.where(held, c - 0.01).at;
       const grip = add(at, [0, gripOf(held.prop), 0]);
       pose.lean -= 0.12 * wind;
@@ -235,7 +235,7 @@ function doing(acting: Acting, pose: Pose, id: string, d: PlannedDeed, t: number
       }
       const pulled = d.do === "pull" && !whom && thingOf(d);
       const one = pulled ? acting.things.all.get(pulled) : undefined;
-      if (one) {
+      if (one && acting.things.held(id, t) !== one) {
         // The hands stay on its upper edge, and the weight hangs back from it.
         const { at } = acting.things.where(one, t);
         const { wide, deep } = sizeOf(one.prop);
@@ -574,7 +574,7 @@ export function eyesOn(acting: Acting, d: PlannedDeed, t: number): Way | undefin
   const one = name ? acting.things.all.get(name) : undefined;
   if (d.do === "dig" || d.do === "bury" || !one) {
     if (d.to === undefined && !["dig", "bury", "put-down", "throw"].includes(d.do)) return;
-    return aim(acting, d, d.at);
+    return (d.do === "throw" && wallOf(acting, d.to, d.at)?.hit) || aim(acting, d, d.at);
   }
   // Not where it is in their own hand: that follows from where they look.
   const taken = ["eat", "drink"].includes(d.do) ? d.at + d.for * 0.17 : c!;

@@ -38,6 +38,23 @@ const isWhom = (acting: Acting, what: unknown): what is string =>
   typeof what === "string" && !!acting.shot.cast[what];
 const chestOf = (figure: Figure) => faceOf(figure).high * figure.size * 0.5;
 
+/**
+ * A door, a tree, or a window: nothing stays on top of it. What is thrown hits it in its middle, and falls
+ * to its foot.
+ */
+export function wallOf(acting: Acting, to: PlannedDeed["to"], t: number) {
+  const prop = acting.shot.place.props.find((p) => p.id && p.id === to);
+  if (!prop) return;
+  const { size, middle } = propBounds(prop);
+  if (middle[1] + size[1] / 2 < 1.9) return;
+  const { at } = acting.prop(prop.id!, t);
+  const front = (middle[2] + size[2] / 2) * prop.size;
+  const before = (more: number) => beside(at, radians(prop.turn), [0, 0, front + more]);
+  const [hit, [x, , z]] = [before(0), before(0.5)];
+  hit[1] += Math.min(middle[1] * prop.size, 2);
+  return { hit, foot: [x, topAt(acting, x, z), z] as Way };
+}
+
 /** The point that a deed goes to. Without one it is on the floor before them. */
 export function aim(acting: Acting, d: PlannedDeed, t: number): Way {
   const { to } = d;
@@ -49,6 +66,8 @@ export function aim(acting: Acting, d: PlannedDeed, t: number): Way {
   }
   const prop = acting.shot.place.props.find((p) => p.id === to);
   if (prop && (d.do === "put-down" || d.do === "throw" || d.do === "pour" || d.do === "write")) {
+    const wall = d.do === "put-down" || d.do === "throw" ? wallOf(acting, to, t) : undefined;
+    if (wall) return wall.foot;
     const [x, y, z] = acting.prop(prop.id!, t).at;
     const { size, middle } = propBounds(prop);
     return [x, y + (middle[1] + size[1] / 2) * prop.size, z];
@@ -66,7 +85,7 @@ export function aim(acting: Acting, d: PlannedDeed, t: number): Way {
   return [point[0], d.do === "put-down" ? topAt(acting, point[0], point[2]) : up, point[2]];
 }
 
-/** Where a thing that is pushed or kicked comes to rest. */
+/** Where a thing that is pushed or kicked goes, as high as it is now. */
 export function slidesTo(acting: Acting, d: PlannedDeed, from: Way): Way {
   if (d.thing !== undefined && d.to !== undefined && typeof d.to !== "number") {
     const goal = aim(acting, d, d.at);
@@ -170,7 +189,8 @@ export function spotFor(acting: Acting, d: PlannedDeed, x: number, z: number): S
     return spotBefore([own.x, 0, own.z], x, z, near + theirFront, side);
   };
   const [mine, theirs] = [size, whom ? cast[whom]!.size : 1];
-  if (acting.isSeated(d.who, d.at) && !["climb", "hide", "sneak", "carry"].includes(d.do)) return;
+  const stays = acting.isSeated(d.who, d.at) || acting.isLying(d.who, d.at);
+  if (stays && !["climb", "hide", "sneak", "carry"].includes(d.do)) return;
   switch (d.do) {
     case "hide":
     case "peek": {
@@ -279,6 +299,8 @@ export function goesAlong(acting: Acting, d: PlannedDeed, t: number): Way | unde
   const state = one?.states.find((s) => s.t === c && s.way);
   if (!state?.way) return;
   const { from, to, until } = state.way;
+  // What stands on a table is pushed with the arm alone.
+  if (from[1] - (acting.shot.people[d.who]?.up ?? 0) > 0.5) return;
   const k = slide(Math.min(1, (t - c!) / (until - c!)));
   return [(to[0] - from[0]) * k, 0, (to[2] - from[2]) * k];
 }

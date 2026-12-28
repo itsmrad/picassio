@@ -6,6 +6,7 @@ import type { Pose } from "../pose.ts";
 import { PROPS } from "../ready.ts";
 import type { GROUNDS, Place, Prop } from "../schema.ts";
 import { clamp, seeded } from "../sums.ts";
+import { tried } from "../tried.ts";
 import { WORLDS } from "../worlds/all.ts";
 import type { Piece } from "../worlds/blocks.ts";
 import type { Stuff } from "./make.ts";
@@ -457,9 +458,13 @@ const NEAR = 0.35;
 const TOUCHES = /^(knock|step|rattle|tap|slam|clatter|splash|munch|click|thud-soft|hit-deep)$/;
 
 /** Brings what is written for a contact to the moment at which it is seen. */
-export function onContacts(noises: Noise[], shots: PlannedShot[]): Noise[] {
+export function onContacts(
+  noises: Noise[],
+  shots: PlannedShot[],
+  say: (problem: string) => void,
+): Noise[] {
   const all = shots.flatMap((shot) =>
-    contactsOf(shot)
+    tried(shot, say, () => contactsOf(shot), [])
       .filter((c) => c.sound !== "rustle")
       .map((c) => ({ ...c, shot, at: c.at + shot.from / 24 })),
   );

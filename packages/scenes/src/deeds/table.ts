@@ -11,6 +11,10 @@ export interface DeedKind {
   seconds: number;
   /** The moments of contact, as parts of its length. The first is the one that matters. */
   contacts(seconds: number, isAnimal?: boolean): number[];
+  /** How short it can be so that people still see what it is. Half its usual length when not said. */
+  least?: number;
+  /** Whether it has to be over when the shot ends. For the others the first contact is enough. */
+  isWhole?: boolean;
   /** Whether `to` names what they do it with, when there is no `thing`. */
   toIsThing?: boolean;
   /** Whether it needs something in the hand, a thing that lies about, or either. */
@@ -19,12 +23,14 @@ export interface DeedKind {
 
 const once = (k: number) => () => [k];
 /** Again and again, from the first to the last. */
-const every = (length: number, from: number, to: number) => (seconds: number) => {
-  const count = Math.max(1, Math.round(((to - from) * seconds) / length));
-  return Array.from({ length: count }, (_, i) =>
-    count === 1 ? (from + to) / 2 : from + ((to - from) * i) / (count - 1),
-  );
-};
+const every =
+  (length: number, from: number, to: number, least = 1) =>
+  (seconds: number) => {
+    const count = Math.max(least, Math.round(((to - from) * seconds) / length));
+    return Array.from({ length: count }, (_, i) =>
+      count === 1 ? (from + to) / 2 : from + ((to - from) * i) / (count - 1),
+    );
+  };
 
 export const DEED_KINDS = {
   dig: {
@@ -38,8 +44,9 @@ export const DEED_KINDS = {
   bury: {
     about: 'puts "thing" into a hole at "to" and closes it. A small mound stays',
     seconds: 3,
-    contacts: every(0.7, 0.22, 0.74),
-    needs: "thing",
+    // The thing goes in, and at least two pushes of earth close it.
+    contacts: every(0.7, 0.22, 0.74, 3),
+    ...{ least: 0.7, isWhole: true, needs: "thing" },
   },
   "pick-up": {
     about: '"thing" is in their hand (an animal: its mouth) from then on, also in the next shots',
@@ -117,6 +124,24 @@ const kindOf = (name: Deed["do"]): DeedKind | undefined =>
   Object.hasOwn(DEED_KINDS, name) ? DEED_KINDS[name as HandDeed] : undefined;
 export const isHandDeed = (deed: Pick<Deed, "do">) => !!kindOf(deed.do);
 export const secondsOf = (name: Deed["do"]) => kindOf(name)?.seconds;
+
+/**
+ * How long a deed of the hands is so that what it changes is seen before the shot ends: it is quicker
+ * when there is less time. Nothing if there is not enough, and `least` says how much that is.
+ */
+export function inTime(
+  deed: Pick<Deed, "do" | "at"> & { for: number },
+  seconds: number,
+  isAnimal = false,
+): { long?: number; least: number } {
+  const kind = kindOf(deed.do);
+  if (!kind) return { long: deed.for, least: 0 };
+  const least = Math.min(kind.least ?? kind.seconds / 2, deed.for);
+  const end = kind.isWhole ? deed.at + deed.for : contactsOf(deed, isAnimal)[0]!;
+  if (end < seconds) return { long: deed.for, least };
+  const room = seconds - deed.at;
+  return room > least - 0.03 ? { long: room, least } : { least };
+}
 
 /** Of the older deeds, where something is touched. */
 const beats = (first: number, step: number) => (seconds: number) =>

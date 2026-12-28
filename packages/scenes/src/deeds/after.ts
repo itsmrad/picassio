@@ -2,6 +2,7 @@ import { Acting } from "../act.ts";
 import type { PlannedShot } from "../plan.ts";
 import { PROPS } from "../ready.ts";
 import type { Prop, Standing } from "../schema.ts";
+import { tried } from "../tried.ts";
 import { isHandDeed, thingOf } from "./table.ts";
 import type { Before, Ground } from "./things.ts";
 
@@ -25,10 +26,15 @@ export function carryOn(
   const given = new Set<string>();
   /** Whoever grew or shrank stays so, everywhere. */
   const sizes = new Map<string, number>();
+  /** What the first place that says it makes of somebody. They are so before they come there too. */
+  const firstSizes = new Map<string, number>();
+  for (const [i, { people }] of shots.entries())
+    for (const [who, { size }] of Object.entries(people))
+      if (size && !own[i]?.[who]?.size && !firstSizes.has(who)) firstSizes.set(who, size);
 
-  for (const [i, shot] of shots.entries()) {
+  const goOn = (shot: PlannedShot, i: number) => {
     for (const who of Object.keys(shot.cast)) {
-      const times = own[i]?.[who]?.size ?? sizes.get(who) ?? shot.people[who]?.size;
+      const times = own[i]?.[who]?.size ?? sizes.get(who) ?? firstSizes.get(who);
       if (times === undefined) continue;
       sizes.set(who, times);
       const figure = shot.cast[who]!;
@@ -67,18 +73,22 @@ export function carryOn(
       // What the shot itself says about their hands is right.
       const { holds } = shot.people[who] ?? {};
       if (holds && holds !== prop.prop) hands.delete(who);
-      else things[id] = { prop, by: who, left };
+      else {
+        things[id] = { prop, by: who, left };
+        looksOn(shot, who, id);
+      }
     }
     shot.place = { ...shot.place, props };
     const holes = grounds.get(shot.placeId) ?? [];
     if (Object.keys(things).length || holes.length) shot.before = { things, grounds: holes };
 
-    const changes = shot.does.some(
-      (d) => isHandDeed(d) || ["move", "tip", "fall", "vanish"].includes(d.do),
-    );
-    if (!changes) continue;
+    const changes =
+      shot.does.some((d) => isHandDeed(d) || ["move", "tip", "fall", "vanish"].includes(d.do)) ||
+      Object.values(things).some(({ by }) => by);
+    if (!changes) return;
     problems.push(...missing(shot));
     const acting = new Acting(shot);
+    problems.push(...acting.rushed);
     const end = shot.seconds;
     for (const prop of shot.place.props) {
       if (!prop.id || acting.things.has(prop.id)) continue;
@@ -111,8 +121,20 @@ export function carryOn(
         });
     }
     grounds.set(shot.placeId, acting.things.grounds(end));
-  }
+  };
+  const say = (what: string) => problems.push(what);
+  for (const [i, shot] of shots.entries()) tried(shot, say, () => goOn(shot, i), undefined);
   return problems;
+}
+
+/** Whoever looked at a thing before they took it looks to where it was, and not after their own hand. */
+function looksOn(shot: PlannedShot, who: string, id: string) {
+  const { facing, ...rest } = shot.people[who] ?? {};
+  if (facing !== id) return;
+  const was = shot.place.props.find((prop) => prop.id === id)?.at;
+  const [x, z] = rest.at ?? [0, 0];
+  const turned = was && { facing: (Math.atan2(was[0] - x, was[2] - z) * 180) / Math.PI };
+  shot.people = { ...shot.people, [who]: { ...rest, ...turned } };
 }
 
 /** Deeds that speak of things that are nowhere. */

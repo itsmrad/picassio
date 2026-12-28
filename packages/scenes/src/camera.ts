@@ -388,11 +388,16 @@ export function personBetween(
 }
 
 /** Where the camera is at a moment. Framing is worked out from who is in the picture, not guessed. */
-export function viewAt(acting: Acting, t: number, shape: Film["shape"]): View {
-  const { camera } = acting.shot;
+export function viewAt(
+  acting: Acting,
+  t: number,
+  shape: Film["shape"],
+  /** Another one than the shot has, to try it. */
+  camera = acting.shot.camera,
+): View {
   const { glimpse } = camera;
   if (glimpse && t >= glimpse.at && t < glimpse.at + glimpse.for)
-    return through(acting, t, shape, glimpseOf(acting));
+    return through(acting, t, shape, glimpseOf(camera));
   return through(acting, t, shape, camera);
 }
 const through = (acting: Acting, t: number, shape: Film["shape"], camera: Camera) =>
@@ -401,7 +406,7 @@ const through = (acting: Acting, t: number, shape: Film["shape"], camera: Camera
     : frame(acting, t, shape, camera, clearView(acting, shape, camera));
 
 const glimpses = new WeakMap<Camera, Camera>();
-function glimpseOf({ shot: { camera } }: Acting): Camera {
+function glimpseOf(camera: Camera): Camera {
   let made = glimpses.get(camera);
   if (!made) {
     const { on, size } = camera.glimpse!;

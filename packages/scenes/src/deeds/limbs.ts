@@ -70,10 +70,22 @@ const CLASSIC = {
   ahead: 0.04,
   sits: 0.2,
   leg: 0.98,
+  /** How far a shoe goes to the front and to the back. */
+  ...{ toe: 0.36, heel: 0.28 },
 };
-const BIG = { hips: 0.78, wide: 0.66, shoulder: 1.58, arm: 0.8, ahead: 0.04, sits: 0, leg: 0.72 };
+const BIG = {
+  ...{ hips: 0.78, wide: 0.66, shoulder: 1.58, arm: 0.8, ahead: 0.04, sits: 0 },
+  ...{ leg: 0.72, toe: 0.34, heel: 0.24 },
+};
 export const bonesOf = (figure: Figure) =>
   figure.kind === "person" && figure.look === "big-head" ? BIG : CLASSIC;
+
+/** How far the hips can come down with the legs like this before a shoe is in the floor, at size 1. */
+export function roomBelow(figure: Figure, ...legs: number[]) {
+  const { leg, toe, heel } = bonesOf(figure);
+  const down = legs.map((a) => leg * Math.cos(a) + (a > 0 ? heel : toe) * Math.abs(Math.sin(a)));
+  return Math.max(0, leg - Math.max(...down));
+}
 
 /** What a pose bends at the hips, and what it leans as a whole. */
 export function bendOf({ lean, bend = 0 }: Pose) {
@@ -189,8 +201,8 @@ export function reachFor(
   let [best, least] = [none, Number.POSITIVE_INFINITY];
   for (let i = 0; i <= 50; i++) {
     const s = i / 50;
-    const [bend, kneel] = [1.05 * s, isLow ? 1.18 * ease(s * 1.2) : 0];
-    const drop = isSeated ? b.sits : b.leg * (1 - Math.cos(kneel));
+    const [bend, kneel] = [1.05 * s, isLow ? 1.5 * ease(s * 1.2) : 0];
+    const drop = isSeated ? b.sits : roomBelow(figure, kneel, -kneel);
     let missing = 0;
     const ways = hands.map(({ at, side }) => {
       const shoulder = add(turnX([side * b.wide, b.shoulder - b.hips, 0], bend), [
