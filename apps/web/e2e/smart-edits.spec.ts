@@ -1,4 +1,4 @@
-import { basename } from "node:path";
+import { basename, join } from "node:path";
 import type { ClipOf } from "@picassio/core";
 import { expect, media, test, upload } from "./setup.ts";
 
@@ -197,4 +197,62 @@ test("a voice is cleaned, and the original comes back", async ({ page, project }
   await select(memo.id);
   await expect(row.getByRole("button", { name: "Clean", exact: true })).toBeEnabled();
   await expect(problem).toBeHidden();
+});
+
+test("the background of a person goes, and comes back", async ({ page, project }) => {
+  test.slow(); // It really looks for people in the picture.
+  const painting = join(import.meta.dirname, "../../server/test/fixtures/painting.jpg");
+  const files = [
+    media("person.mp4", `movie=${painting},loop=-1:1,fps=10,scale=240:358,trim=duration=2`),
+    media("empty.mp4", "testsrc2=s=320x180:r=10:d=2"),
+  ];
+  const clips = async () => (await project.doc()).tracks[0]!.clips as ClipOf<"video">[];
+  for (const [i, file] of files.entries()) {
+    await upload(page, file);
+    await page.getByRole("button", { name: `Add ${basename(file)} to the timeline` }).dblclick();
+    await expect.poll(async () => (await clips()).length).toBe(i + 1);
+  }
+  const [person, empty] = (await clips()) as [ClipOf<"video">, ClipOf<"video">];
+  await project.edit({ type: "project.update", canvas: { background: "#00ff00" } });
+  const playing = async () => (await clips())[0]!.assetId;
+  /** In the picture: a corner of the painting, and the face in the middle of it. */
+  const colours = () =>
+    page.locator("canvas[data-testid=picture]").evaluate((canvas: HTMLCanvasElement) => {
+      const { width, height } = canvas;
+      const top = (height - (width * 358) / 240) / 2;
+      const isGreen = (x: number, y: number) => {
+        const [r, g, b] = canvas.getContext("2d")!.getImageData(x, y, 1, 1).data;
+        return g! > 200 && r! < 60 && b! < 60;
+      };
+      return [isGreen(width * 0.05, top + width * 0.05), isGreen(width / 2, height / 2)];
+    });
+
+  await page.getByRole("tab", { name: "Inspect" }).click();
+  await page.locator(`[data-clip="${person.id}"]`).click();
+  await page.keyboard.press("Home");
+  await expect.poll(colours).toEqual([false, false]);
+  const row = page.getByRole("region", { name: "Remove background" });
+  const remove = row.getByRole("button", { name: "Remove", exact: true });
+  await remove.click();
+  await expect(row.getByRole("progressbar")).toBeVisible();
+  await row.getByRole("button", { name: "Cancel Remove background" }).click();
+  await expect(remove).toBeVisible();
+  expect(await playing()).toBe(person.assetId);
+
+  await remove.click();
+  const original = row.getByRole("button", { name: "Use original" });
+  await expect(original).toBeVisible({ timeout: 60_000 });
+  await expect.poll(colours, { timeout: 20_000 }).toEqual([true, false]);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(playing).toBe(person.assetId);
+  await expect.poll(colours).toEqual([false, false]);
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await original.click();
+  await expect.poll(playing, { timeout: 20_000 }).toBe(person.assetId);
+
+  await page.locator(`[data-clip="${empty.id}"]`).click();
+  await remove.click();
+  await expect(row.getByText("We found nobody in this clip, so it stays as it is.")).toBeVisible({
+    timeout: 60_000,
+  });
 });

@@ -101,8 +101,8 @@ const pictureOf = (sample: VideoSample): Picture => ({
   image: sample.toCanvasImageSource(),
   width: sample.displayWidth,
   height: sample.displayHeight,
-  // Preview files are H.264, which has no transparency.
-  opaque: true,
+  // Previews of see-through videos are VP9 with transparency. The others are H.264.
+  opaque: sample.hasAlpha === false,
 });
 
 interface Held {

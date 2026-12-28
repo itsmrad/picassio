@@ -27,7 +27,7 @@ function element(url: string, ms: number) {
 
 const pictureOf = (video: HTMLVideoElement): Picture | null =>
   video.readyState >= 2 && video.videoWidth
-    ? { image: video, width: video.videoWidth, height: video.videoHeight, opaque: true }
+    ? { image: video, width: video.videoWidth, height: video.videoHeight }
     : null;
 
 /** Resolves once the element shows the place it was sent to. */
