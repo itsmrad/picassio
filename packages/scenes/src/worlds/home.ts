@@ -382,9 +382,9 @@ function shop(isNight: boolean): Surroundings {
     ],
     floor: [
       ...[-2.2, 0, 2.2].flatMap((x) => [
-        box([0.05, 0.9, 0.05], [x, 5, 0.2], DARK, "metal"),
-        tube([0.9, 0.3, 0.9], [x, 4.5, 0.2], "#2f8f8a", "metal"),
-        ball([0.44, 0.36, 0.44], [x, 4.32, 0.2], "#ffe0a0", "glow"),
+        box([0.05, 0.9, 0.05], [x, 5, 3.4], DARK, "metal"),
+        tube([0.9, 0.3, 0.9], [x, 4.6, 3.4], "#2f8f8a", "metal"),
+        ball([0.44, 0.36, 0.44], [x, 4.42, 3.4], "#ffe0a0", "glow"),
       ]),
     ],
     lights: [{ at: [0, 4, 0.6], colour: "#ffd08a", power: 5, reach: 9 }],

@@ -83,7 +83,7 @@ function office(isNight: boolean): Surroundings {
       {
         ...{ at: [0, 0, -2.88], turn: 0 },
         pieces: [
-          ...boards(14, 0.5, "#dfe6ee", CREAM),
+          ...boards(14, 1.2, "#2f8f8a", CREAM),
           ...skyline([2.6, 2.9], [7.4, 3], isNight),
           box([3.7, 2.2, 0.1], [-4, 3, 0.05], STEEL, "metal"),
           box([3.5, 2, 0.1], [-4, 3, 0.08], "#ffffff"),
@@ -106,12 +106,12 @@ function office(isNight: boolean): Surroundings {
       },
       {
         ...{ at: [-6.96, 0, 0], turn: 90 },
-        pieces: [...boards(26, 0.5, "#dfe6ee", CREAM), ...skyline([-4, 2.9], [9, 3], isNight)],
+        pieces: [...boards(26, 1.2, "#2f8f8a", CREAM), ...skyline([-4, 2.9], [9, 3], isNight)],
       },
       {
         ...{ at: [6.96, 0, 0], turn: -90 },
         pieces: [
-          ...boards(26, 0.5, "#dfe6ee", CREAM),
+          ...boards(26, 1.2, "#2f8f8a", CREAM),
           ...poster("TEAM!", "poster", [5.4, 3.2], [2.4, 1.6], ["#ffe04a", "#1d3a5c"]),
           box([3.6, 3, 0.6], [1.4, 1.5, 0.36], "#e8ecf2"),
           ...[0.7, 1.6, 2.5].flatMap((y, k) => [
@@ -122,7 +122,7 @@ function office(isNight: boolean): Surroundings {
       },
       {
         ...{ at: [0, 0, 9.96], turn: 180 },
-        pieces: [...boards(14, 0.5, "#dfe6ee", CREAM), ...skyline([0, 2.9], [11, 3], isNight)],
+        pieces: [...boards(14, 1.2, "#2f8f8a", CREAM), ...skyline([0, 2.9], [11, 3], isNight)],
       },
     ],
     loose: [
@@ -153,8 +153,8 @@ export const OFFICE: World = {
   about:
     "an office high over a city: people at screens, a board, plants. Id: door. Words: board, poster",
   place: {
-    ...{ inside: true, ground: "wood", groundColour: "#d9ac74", room: [14, 5.4, 13] },
-    ...{ wall: "plaster", wallColour: "#f0e6d2", mood: "day" },
+    ...{ inside: true, ground: "wood", groundColour: "#c98a4c", room: [14, 5.4, 13] },
+    ...{ wall: "plaster", wallColour: "#ffcf8a", mood: "warm" },
     props: [{ prop: "door", id: "door", at: [6.8, 0, -1.2], turn: -90, colour: "#2f8f8a" }],
   },
   crowd: 7,
@@ -168,7 +168,7 @@ export const OFFICE: World = {
   around: office,
 };
 
-const MINT = "#8fd0c4";
+const MINT = "#4fb8b0";
 const cross = ([x, y, z]: Way, size: number): Piece[] => [
   tube([size, 0.08, size], [x, y, z], "#ffffff", "plastic", [90, 0, 0]),
   box([size * 0.66, size * 0.22, 0.06], [x, y, z + 0.06], "#e0392c"),
@@ -289,8 +289,8 @@ export const HOSPITAL: World = {
   about:
     "a clean hospital: a desk to ask, beds, people who wait, nurses. Id: door. Words: sign, poster",
   place: {
-    ...{ inside: true, ground: "tiles", groundColour: "#e6f0ea", room: [13, 5.2, 13] },
-    ...{ wall: "plaster", wallColour: "#f2f4e8", mood: "day" },
+    ...{ inside: true, ground: "tiles", groundColour: "#c4ece0", room: [13, 5.2, 13] },
+    ...{ wall: "plaster", wallColour: "#a9e2dc", mood: "warm" },
     props: [{ prop: "door", id: "door", at: [-5.2, 0, -2.76], colour: "#5fb0dc" }],
   },
   crowd: 7,

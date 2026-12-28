@@ -511,7 +511,7 @@ export function town([x, z]: [number, number], night: boolean, isAutumn = true):
     sides,
     loose: [...loose, ...posts.map((at) => ({ pieces: lampPost(night), at: here(at), half: 0.4 }))],
     floor: moved([...ground, ...FLAGS]),
-    litter: isAutumn ? moved(fallen(190, 11)) : [],
+    litter: isAutumn ? moved(fallen(150, 11)) : [],
     passing: CARS.map((c) => ({ ...c, from: here(c.from), to: here(c.to) })),
     lights: night ? posts.map((at) => lampLight(here(at))) : [],
     birds: night ? 0 : 7,
@@ -557,7 +557,7 @@ export const SQUARE: World = {
   about:
     "the square of a town by day: a town hall with a clock, shops, a market, a fountain, people, cars that pass. Words: bakery, books, toys, cafe, flowers, fruit, bread, school",
   place: { ground: "paving", groundColour: "#dfc49a", mood: "day", props: [] },
-  crowd: 14,
+  crowd: 12,
   spots: ON_SQUARE,
   around: (isNight) => town([0, 0], isNight),
 };
