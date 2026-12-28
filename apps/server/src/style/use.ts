@@ -72,12 +72,11 @@ export class StyleUse {
     const { values, guesses } = usable(style);
     // Another try of this job, after the first one saved its work and stopped.
     const saved = await projects.savedAs(projectId, job.id);
-    const earlier = await this.uses(projectId, ownerId);
-    const mine = earlier.find((use) => use.jobId === job.id);
-    if (saved !== undefined && mine) return { styleId, revision: saved, ...mine.report };
+    if (saved !== undefined) {
+      const mine = (await this.uses(projectId, ownerId)).find((use) => use.jobId === job.id);
+      if (mine) return { styleId, revision: saved, ...mine.report };
+    }
 
-    const made = Object.assign({}, ...earlier.map((use) => use.made));
-    const looksBefore = earlier.find((use) => use.styleId === styleId)?.looks;
     const watches = !only || only.some((part) => WATCHES.includes(part));
     const unread: string[] = [];
     const known = new Map<string, Footage>();
@@ -86,6 +85,10 @@ export class StyleUse {
     // The person can go on editing meanwhile. Then the style is planned again for the newer project.
     for (let attempt = 1; ; attempt++) {
       const project = await projects.get(projectId, ownerId);
+      // After the project: a style saved in between makes the commit fail, and this is read again.
+      const earlier = await this.uses(projectId, ownerId);
+      const made = Object.assign({}, ...earlier.map((use) => use.made));
+      const looksBefore = earlier.find((use) => use.styleId === styleId)?.looks;
       const assets = await this.needs.assets.getMany(Object.keys(project.doc.assets), ownerId);
       for (const { id, transcript } of assets)
         if (transcript) transcripts.set(id, transcript.words);
