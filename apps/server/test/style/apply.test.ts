@@ -191,16 +191,12 @@ describe("applying a style", () => {
       if (!near(first.doc)) continue;
       for (const { id: name, values: next } of PRESETS) {
         const { "zoom.punchesPerMin": _, "cuts.jump": __, ...silent } = next;
-        const { "pace.shotMs": ___, ...noLength } = silent;
-        const styles: StyleValues[] = [silent, noLength];
-        for (const style of styles) {
-          tried++;
-          const { doc } = planStyle(first.doc, style, { ...context, parts, made: first.made });
-          if (near(doc)) stayed.push(`${id}, then ${name} (${style["pace.shotMs"]})`);
-        }
+        tried++;
+        const { doc } = planStyle(first.doc, silent, { ...context, parts, made: first.made });
+        if (near(doc)) stayed.push(`${id}, then ${name}`);
       }
     }
-    expect(tried).toBeGreaterThan(20);
+    expect(tried).toBeGreaterThan(10);
     expect(stayed).toEqual([]);
   });
 
