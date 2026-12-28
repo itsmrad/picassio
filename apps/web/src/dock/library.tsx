@@ -23,7 +23,7 @@ import { type Asset, applyAssetEvent, refOf, useAssets } from "./assets.ts";
 import { fitIn, musicStart } from "./fit.ts";
 import { placeAsset, roleOf } from "./place.ts";
 import { Sounds } from "./sounds.tsx";
-import { ACCEPT, addFiles, resumeUploads } from "./uploads.ts";
+import { ACCEPT, addFiles, resumeUploads, sayProblems } from "./uploads.ts";
 
 type Scope = "project" | "all";
 const SCOPES: Option<Scope>[] = [
@@ -59,7 +59,6 @@ const show = (part: Partial<Shown>) => useShown.setState(part);
 /** Uploads and live changes work for as long as the project is open, whichever tab shows. */
 export function useLibrary(projectId: string) {
   const queries = useQueryClient();
-  const editor = useEditorStore();
   const { data } = useAssets(projectId);
   const resumed = useRef(false);
   const used = useEditor((s) => Object.keys(s.doc.assets).join());
@@ -97,8 +96,7 @@ export function useLibrary(projectId: string) {
     const upload = async (files: FileList | undefined, event: Event) => {
       if (!files?.length || event.defaultPrevented) return;
       event.preventDefault();
-      const problems = await addFiles([...files], projectId);
-      if (problems.length) editor.getState().say(problems.join(" "), "error");
+      sayProblems(await addFiles([...files], projectId));
     };
     const onPaste = (event: ClipboardEvent) => upload(event.clipboardData?.files, event);
     const onDrop = (event: DragEvent) => upload(event.dataTransfer?.files, event);
@@ -113,7 +111,7 @@ export function useLibrary(projectId: string) {
       window.removeEventListener("drop", onDrop);
       window.removeEventListener("dragover", onDragOver);
     };
-  }, [projectId, editor]);
+  }, [projectId]);
 }
 
 /**
@@ -175,7 +173,6 @@ export function Library() {
 }
 
 function YourMedia() {
-  const editor = useEditorStore();
   const projectId = useEditor((s) => s.projectId);
   const doc = useEditor((s) => s.doc);
   const { scope, kind, search } = useShown();
@@ -204,10 +201,7 @@ function YourMedia() {
           </Button>
           <FilePicker
             ref={picker}
-            onFiles={async (files) => {
-              const problems = await addFiles(files, projectId);
-              if (problems.length) editor.getState().say(problems.join(" "), "error");
-            }}
+            onFiles={async (files) => sayProblems(await addFiles(files, projectId))}
           />
         </div>
         <div className="flex gap-2">

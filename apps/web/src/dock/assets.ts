@@ -22,8 +22,8 @@ export const useAssets = (projectId: string | null) =>
   });
 
 /**
- * Waits until an asset can be used. null when it was removed or cannot be used, or when `signal`
- * says that nobody waits any more.
+ * Waits until an asset is ready or has failed. null when it was removed, or when `signal` says that
+ * nobody waits any more.
  */
 export function whenReady(
   queries: QueryClient,
@@ -41,9 +41,11 @@ export function whenReady(
     };
     const check = () => {
       if (signal.aborted) return done(null);
-      const asset = queries.getQueryData<Asset[]>(keyOf(projectId))?.find((a) => a.id === assetId);
-      if (asset?.status === "ready") return done(asset);
-      if (asset?.status === "failed" || (listed && !asset)) return done(null);
+      const list = queries.getQueryData<Asset[]>(keyOf(projectId));
+      if (!list) return;
+      const asset = list.find((a) => a.id === assetId);
+      if (asset?.status === "ready" || asset?.status === "failed") return done(asset);
+      if (listed && !asset) return done(null);
       listed ||= !!asset;
     };
     const stop = cache.subscribe(check);

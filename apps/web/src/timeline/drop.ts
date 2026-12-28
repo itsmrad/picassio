@@ -1,12 +1,14 @@
 import { type AssetKind, type AssetRef, clipEnd, findClip } from "@picassio/core";
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { type DragEvent, useEffect, useRef } from "react";
-import { whenReady } from "../dock/assets.ts";
+import { type Asset, whenReady } from "../dock/assets.ts";
 import { fitIn } from "../dock/fit.ts";
-import { addFiles, mediaType } from "../dock/uploads.ts";
+import { addFiles, mediaType, sayProblems, useUploads } from "../dock/uploads.ts";
 import { playback } from "../editor/playback.ts";
 import { type Editor, useEditorStore } from "../editor/store.ts";
 import { api, read } from "../lib/api.ts";
+import { isTyping } from "../ui/shortcuts.ts";
+import { toast } from "../ui/toast.tsx";
 import { rowAt, rowTops, timeAt } from "./drag.ts";
 import { accepts, mainTrack, nearestCut, placeAsset } from "./edit.ts";
 import { createSnapper } from "./snap.ts";
@@ -20,11 +22,15 @@ export interface DropPlace {
   ms: number;
 }
 
-/** Adds media at a place on the timeline and selects it. Returns the end of the new clip. */
-export async function addAsset(
+/**
+ * Adds media at a place on the timeline and selects it. `late`: the person went on with something
+ * else meanwhile, and keeps what they type in or selected. Returns the end of the new clip.
+ */
+async function addAsset(
   editor: Editor,
   assetId: string,
   place: DropPlace,
+  late = false,
 ): Promise<number | undefined> {
   const { say } = editor.getState();
   let asset: AssetRef | undefined = editor.getState().doc.assets[assetId];
@@ -42,31 +48,68 @@ export async function addAsset(
       return;
     }
   }
-  const { doc, commit, select } = editor.getState();
+  const { doc, selection, commit, select } = editor.getState();
   const placed = placeAsset(doc, asset, { ...place, closeGaps: view.getState().closeGaps });
   const { ops, notice } = fitIn(doc, asset, placed.ops);
   if (!commit(`Add ${asset.name}`.slice(0, 200), ops)) return;
-  select(placed.ids);
+  if (!late || (!selection.length && !isTyping())) select(placed.ids);
   if (notice) say(notice);
   const added = findClip(editor.getState().doc, placed.ids[0]!);
   return added ? clipEnd(added.clip) : undefined;
 }
 
+/** Ends when the project is closed. */
+let open = new AbortController();
+
+/** Dropped files find their place for as long as the project is open, also while no timeline shows. */
+export const useDroppedFiles = () =>
+  useEffect(() => {
+    open = new AbortController();
+    return () => {
+      open.abort();
+      view.setState({ arriving: [] });
+    };
+  }, []);
+
+/** Waits for a dropped file. Returns a sentence when it will not come. */
+async function arrival(
+  queries: QueryClient,
+  projectId: string,
+  { assetId, name }: Arriving,
+  closed: AbortSignal,
+): Promise<Asset | string> {
+  const stopped = new AbortController();
+  const forget = useUploads.subscribe(({ uploads }) => {
+    if (uploads[assetId]?.state === "failed") stopped.abort();
+  });
+  const signal = AbortSignal.any([closed, stopped.signal]);
+  const asset = await whenReady(queries, projectId, assetId, signal);
+  forget();
+  if (asset?.status === "ready") return asset;
+  const why = stopped.signal.aborted
+    ? useUploads.getState().uploads[assetId]?.error
+    : asset
+      ? asset.error
+      : "It was deleted.";
+  return `${name} was not added. ${why ?? "Upload it again."}`;
+}
+
 /**
- * Uploads files dropped from the computer and adds each one where it was dropped, in their order:
- * pictures one after another, sound from the same moment on.
+ * Uploads files dropped from the computer and adds each one where it was dropped: first the
+ * pictures, one after another in their order, then sound, which starts there and ends with them.
  */
 async function addDropped(
   editor: Editor,
   queries: QueryClient,
   dropped: File[],
   place: DropPlace,
-  signal: AbortSignal,
+  closed: AbortSignal,
 ) {
   const { projectId, doc } = editor.getState();
-  const started: Arriving[] = [];
+  const files: { assetId: string; arrived: Promise<Asset | string> }[] = [];
   const hovered = doc.tracks.find((t) => t.id === place.trackId);
   const problems = await addFiles(dropped, projectId, (assetId, file) => {
+    if (closed.aborted) return;
     const kind = mediaType(file)!.split("/")[0] as AssetKind;
     // How long it is shows only once it is here. Until then a guess is good enough for the row.
     const track =
@@ -74,26 +117,30 @@ async function addDropped(
         ? hovered
         : doc.tracks.find((t) => t.role === (kind === "audio" ? "music" : "main"));
     const arriving = { assetId, name: file.name, trackId: track?.id ?? "", ms: place.ms };
-    started.push(arriving);
+    files.push({ assetId, arrived: arrival(queries, projectId, arriving, closed) });
     view.setState((s) => ({ arriving: [...s.arriving, arriving] }));
   });
-  if (problems.length) editor.getState().say(problems.join(" "), "error");
+  if (closed.aborted) return;
+  sayProblems(problems);
 
-  let { ms } = place;
-  for (const { assetId, name } of started) {
-    const asset = await whenReady(queries, projectId, assetId, signal);
-    if (signal.aborted) return;
-    if (asset) {
-      const end = await addAsset(
-        editor,
-        assetId,
-        asset.kind === "audio" ? place : { ...place, ms },
-      );
-      if (asset.kind !== "audio") ms = end ?? ms;
-    } else {
-      editor.getState().say(`${name} was not added. The library says why.`, "error");
-    }
+  const landed = (assetId: string) =>
     view.setState((s) => ({ arriving: s.arriving.filter((a) => a.assetId !== assetId) }));
+  const sounds: string[] = [];
+  let { ms } = place;
+  for (const { assetId, arrived } of files) {
+    const asset = await arrived;
+    if (closed.aborted) return;
+    if (typeof asset === "string") toast(asset, { kind: "error" });
+    else if (asset.kind === "audio") {
+      sounds.push(assetId);
+      continue;
+    } else ms = (await addAsset(editor, assetId, { ...place, ms }, true)) ?? ms;
+    landed(assetId);
+  }
+  for (const assetId of sounds) {
+    if (closed.aborted) return;
+    await addAsset(editor, assetId, place, true);
+    landed(assetId);
   }
 }
 
@@ -102,14 +149,6 @@ export function useDrop(scroller: React.RefObject<HTMLDivElement | null>) {
   const editor = useEditorStore();
   const queries = useQueryClient();
   const snap = useRef<ReturnType<typeof createSnapper> | null>(null);
-  const leaving = useRef(new AbortController());
-  useEffect(() => {
-    leaving.current = new AbortController();
-    return () => {
-      leaving.current.abort();
-      view.setState({ arriving: [] });
-    };
-  }, []);
 
   const placeOf = (e: DragEvent): DropPlace => {
     const { doc } = editor.getState();
@@ -149,7 +188,7 @@ export function useDrop(scroller: React.RefObject<HTMLDivElement | null>) {
       const place = placeOf(e);
       stop();
       if (data) void addAsset(editor, JSON.parse(data).assetId, place);
-      else void addDropped(editor, queries, dropped, place, leaving.current.signal);
+      else void addDropped(editor, queries, dropped, place, open.signal);
     },
   };
 }
