@@ -1,5 +1,5 @@
 import { newId } from "./ids.ts";
-import { CaptionClip, type ClipOf, type ProjectDoc } from "./schema.ts";
+import { CaptionClip, type ClipOf, type ProjectDoc, type Track } from "./schema.ts";
 import { byTrack, SENTENCE_END, type SpokenWord } from "./speech.ts";
 import { clipEnd } from "./timeline.ts";
 
