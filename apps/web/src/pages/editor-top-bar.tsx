@@ -4,6 +4,7 @@ import { flushSync } from "react-dom";
 import { usePossibleSteps } from "../editor/history.ts";
 import { useEditor } from "../editor/store.ts";
 import { ExportButton } from "../export/export-button.tsx";
+import { helpAction } from "../help/help-dialog.tsx";
 import { api, read } from "../lib/api.ts";
 import { themeActions, useTheme } from "../lib/theme.ts";
 import { settingsActions } from "../settings/names.ts";
@@ -59,6 +60,7 @@ export function TopBar({ view = [] }: { view?: Action[] }) {
       <Menu
         items={[
           menuItem(findAction),
+          menuItem(helpAction),
           ...view.map(menuItem),
           "separator",
           { label: "Theme", items: themeActions.map(menuItem) },

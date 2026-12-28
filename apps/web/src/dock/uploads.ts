@@ -96,11 +96,7 @@ export async function addFiles(
       continue;
     }
     // A folder can be named like a video. Only reading it tells.
-    const readable = await file
-      .slice(0, 1)
-      .arrayBuffer()
-      .then(Boolean, () => false);
-    if (!readable) {
+    if (!(await canRead(file))) {
       problems.push(`We can't open ${file.name}. If it is a folder, add the files in it.`);
       continue;
     }
@@ -233,6 +229,12 @@ function startNext() {
 const onlyHere = (assetId: string, task: () => Promise<void>) =>
   navigator.locks ? navigator.locks.request(`upload:${assetId}`, task) : task();
 
+const canRead = (file: File) =>
+  file
+    .slice(0, 1)
+    .arrayBuffer()
+    .then(Boolean, () => false);
+
 async function send(assetId: string, file: File, signal: AbortSignal) {
   const param = { id: assetId };
   for (let wait = 1000; !signal.aborted; ) {
@@ -256,6 +258,8 @@ async function send(assetId: string, file: File, signal: AbortSignal) {
       // 409: the server has a different amount than we thought. Ask it again.
       const temporary = status === 0 || status === 409 || status === 429 || status >= 500;
       if (!temporary) return change(assetId, { state: "failed", error: message });
+      // One that was changed, moved, or unplugged fails like a lost connection, but waiting is no use.
+      if (!(await canRead(file))) return change(assetId, { state: "lost" });
       change(assetId, { state: "offline" });
       await connection(wait, signal);
       wait = Math.min(wait * 2, 15_000);

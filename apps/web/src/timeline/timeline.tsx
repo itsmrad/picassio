@@ -11,6 +11,7 @@ import { ContextMenu } from "../ui/context-menu.tsx";
 import { useActions, useFinder } from "../ui/shortcuts.ts";
 import { timelineActions, trackActions } from "./actions.ts";
 import { clipMenu } from "./clip-menu.ts";
+import { Comments } from "./comments.tsx";
 import { cancelDrag, rowAt, rowTops, startDrag, timeAt } from "./drag.ts";
 import { useDrop } from "./drop.ts";
 import { AddTrack, TrackHeader } from "./header.tsx";
@@ -207,6 +208,7 @@ export function Timeline() {
               {/* The ruler is lower than a fingertip, so on a phone this row moves the playhead too. */}
               <div className="relative flex-1" data-part={phone ? "ruler" : "lane"}>
                 <Markers endMs={duration} />
+                <Comments />
               </div>
             </div>
 

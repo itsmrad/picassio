@@ -1,6 +1,7 @@
 import {
   BookmarkPlus,
   Magnet,
+  MessageCirclePlus,
   Minus,
   Plus,
   SquareSplitHorizontal,
@@ -87,6 +88,9 @@ export function Toolbar() {
       </div>
       <IconButton {...asButton(actions.marker)}>
         <BookmarkPlus />
+      </IconButton>
+      <IconButton {...asButton(actions.comment)}>
+        <MessageCirclePlus />
       </IconButton>
       <span className="mx-1 h-4 w-px bg-line" />
       <Toggle
