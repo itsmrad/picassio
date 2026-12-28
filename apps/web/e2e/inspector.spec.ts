@@ -223,8 +223,14 @@ test("a click on the green wall takes it out of the picture", async ({ page, pro
   await expect(page.getByTestId("pick-color")).toBeHidden();
   expect((await clip()).removeColor?.color).toBe("#00b140");
 
-  // So does leaving the clip.
+  // At the end of the project its last picture stays, so its colour can still be picked.
   await dropper.click();
+  await page.keyboard.press("End");
+  await expect.poll(() => shown(0.1, 0.5)).toEqual(green);
+  await expect(page.getByTestId("pick-color")).toBeVisible();
+  // Leaving the clip ends it.
+  await project.edit({ ...title("after", 3000), trackId: "trk_overlay" } as OpInput);
+  await expect(page.locator('[data-clip="after"]')).toBeVisible();
   await expect(page.getByTestId("pick-color")).toBeVisible();
   await page.keyboard.press("End");
   await expect(page.getByTestId("pick-color")).toBeHidden();
