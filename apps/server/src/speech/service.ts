@@ -9,7 +9,7 @@ import type { ProviderId } from "../ai/providers.ts";
 import type { SpendContext, Spending } from "../ai/spending.ts";
 import type { Asset, Assets } from "../assets/service.ts";
 import type { Database } from "../db/client.ts";
-import { jobs as jobTable } from "../db/schema.ts";
+import { assets as assetTable, jobs as jobTable } from "../db/schema.ts";
 import type { Config } from "../env.ts";
 import { AppError } from "../errors.ts";
 import type { Generate } from "../generate/service.ts";
@@ -73,6 +73,7 @@ export class Speech {
     this.local = LOCAL_SPEECH ? localWhisper(MODELS_DIR) : null;
     deps.jobs.handle("asset.transcribe", (job) => this.runJob(job), {
       waits: true,
+      perPerson: 4,
       stopped: (job) => this.jobStopped(job),
     });
     // It uses four cores and over a gigabyte of memory.
@@ -91,8 +92,8 @@ export class Speech {
   }
 
   /**
-   * Writes down what is said in an asset, with the time of every word. Asked twice, it answers with
-   * the job that is already on its way.
+   * Writes down what is said in an asset, with the time of every word. Asked again while that is
+   * still going on, it answers with the same job, so that a double click is not paid for twice.
    */
   async transcribe(
     assetId: string,
@@ -113,8 +114,8 @@ export class Speech {
     const { provider } = await this.chooseListener(ownerId, options.language);
     const paidBy = provider && (await this.deps.ai.keyFor(ownerId, provider)).paidBy;
     return database.db.transaction(async (tx) => {
-      // One request at a time, or two would both see that nothing is on its way.
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`transcript:${assetId}`}))`);
+      // Requests for one file wait for each other here.
+      await tx.select().from(assetTable).where(eq(assetTable.id, assetId)).for("update");
       const [onItsWay] = await tx.select().from(jobTable).where(underWay(assetId, ownerId));
       if (onItsWay) {
         const { language } = onItsWay.payload as { language?: string };
