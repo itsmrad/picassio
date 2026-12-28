@@ -100,15 +100,13 @@ export const projectRoutes = ({ projects, jobs }: Services) =>
       requireScope("edit", { param: "id" }),
       valid(
         "json",
-        z
-          .object({
-            clientId,
-            commitId,
-            groupId: z.string().max(64).optional(),
-            /** Passes over edits that cannot be undone because later ones are in the way. */
-            skip: z.boolean().optional(),
-          })
-          .transform(storable),
+        z.object({
+          clientId,
+          commitId,
+          groupId: z.string().max(64).optional(),
+          /** Passes over edits that cannot be undone because later ones are in the way. */
+          skip: z.boolean().optional(),
+        }),
       ),
       async (c) =>
         c.json(
@@ -118,7 +116,7 @@ export const projectRoutes = ({ projects, jobs }: Services) =>
     .post(
       "/:id/redo",
       requireScope("edit", { param: "id" }),
-      valid("json", z.object({ clientId, commitId }).transform(storable)),
+      valid("json", z.object({ clientId, commitId })),
       async (c) =>
         c.json(
           shownCommit(await projects.redo(c.req.param("id"), c.get("userId"), c.req.valid("json"))),

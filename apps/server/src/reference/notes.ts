@@ -522,10 +522,15 @@ export const NOTES: Record<string, Note> = {
   "POST /projects/:id/undo": {
     title: "Undo",
     about:
-      "Reverses the last edit, or the group of edits you name. Answers 409 undo_blocked when later edits are in the way. Send skip to pass over those. Send a commitId of your own, and the same one again if no answer came: the undo is then done once.",
+      "Reverses the last edit, or the group of edits you name. Answers 409 undo_blocked when later edits are in the way. Send skip to pass over those. Send a new commitId, not that of the edit, and the same one again if no answer came: the undo is then done once.",
     answer: Commit,
   },
-  "POST /projects/:id/redo": { title: "Redo", answer: Commit },
+  "POST /projects/:id/redo": {
+    title: "Redo",
+    about:
+      "Takes back the last undo. Send a new commitId, and the same one again if no answer came: the redo is then done once.",
+    answer: Commit,
+  },
   "GET /projects/:id/history": { title: "Read the history", answer: z.array(Revision) },
   "GET /projects/:id/versions": { title: "List saved versions", answer: z.array(Version) },
   "POST /projects/:id/versions": { title: "Save a version", answer: Version },
