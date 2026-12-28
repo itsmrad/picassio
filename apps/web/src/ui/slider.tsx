@@ -22,6 +22,7 @@ export function Slider(props: Props) {
   const { value, min = 0, max = 100, step = 1, onChange, onDrag, label, disabled } = props;
   const [dragged, setDragged] = useState<number | null>(null);
   const dragging = useRef(false);
+  const cancelled = useRef(false);
   // Not left to `onValueCommit`, which stays silent when the drag ends where it began.
   const endDrag = () => {
     if (!dragging.current) return;
@@ -36,8 +37,14 @@ export function Slider(props: Props) {
       max={max}
       step={step}
       disabled={disabled}
+      // A finger that moves up or down scrolls the panel, and that cancels the drag.
+      style={{ touchAction: "pan-y" }}
       onPointerDown={() => {
         dragging.current = !disabled;
+        cancelled.current = false;
+      }}
+      onKeyDown={() => {
+        cancelled.current = false;
       }}
       onValueChange={([next]) => {
         // A key press is not a drag: `onValueCommit` has already had its value.
@@ -46,10 +53,14 @@ export function Slider(props: Props) {
         onDrag?.(next!);
       }}
       onPointerUp={endDrag}
-      onPointerCancel={endDrag}
-      onValueCommit={([next]) => onChange(next!)}
+      onPointerCancel={() => {
+        cancelled.current = true;
+        endDrag();
+      }}
+      // Also called after a cancelled drag.
+      onValueCommit={([next]) => !cancelled.current && onChange(next!)}
       className={cx(
-        "relative flex h-6 touch:h-11 w-full touch-pan-y select-none items-center data-disabled:opacity-45",
+        "relative flex h-6 touch:h-11 w-full select-none items-center data-disabled:opacity-45",
         props.className,
       )}
     >

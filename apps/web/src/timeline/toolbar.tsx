@@ -123,7 +123,7 @@ export function Toolbar() {
         <Plus />
       </IconButton>
       <Tooltip label="Show the whole video" shortcut="shift+z">
-        <Button look="quiet" onClick={() => zoomToFit(doc)}>
+        <Button look="quiet" className="touch:min-w-11" onClick={() => zoomToFit(doc)}>
           Fit
         </Button>
       </Tooltip>
