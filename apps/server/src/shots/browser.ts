@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 import type { Config } from "../env.ts";
-import { PlainError } from "../errors.ts";
+import { AppError, PlainError } from "../errors.ts";
 import { memoryOf } from "../scenes/browser.ts";
 import { pageCode, shotCode } from "./code.ts";
 
@@ -41,6 +41,7 @@ const LEFT = "tried to leave its page. A shot can only draw";
 const FLOOD = "writes too much to the console";
 const NO_SANDBOX =
   "Web pages cannot be filmed on this server: its system does not let Chromium lock itself in. Whoever runs it finds how in docs/self-hosting.md.";
+const noSandbox = () => new AppError(503, "no_sandbox", NO_SANDBOX);
 
 export interface Size {
   width: number;
@@ -55,7 +56,10 @@ export interface ShotToFilm {
   words: { text: string; from: number; to: number }[];
   captions?: boolean;
 }
-type Settings = Pick<Config, "SCENES_CHROMIUM" | "SCENES_SANDBOX" | "SCENES_MEMORY_GB">;
+type Settings = Pick<
+  Config,
+  "SCENES_CHROMIUM" | "SCENES_SANDBOX" | "SCENES_MEMORY_GB" | "NODE_ENV"
+>;
 
 const FONTS = dirname(
   fileURLToPath(new URL("../fonts/montserrat.woff2", import.meta.resolve("@picassio/render"))),
@@ -85,6 +89,8 @@ html,body{margin:0;overflow:hidden;background:#000;font-family:Montserrat}
 /** Always `close` it. */
 export async function openShots(settings: Settings, size: Size, signal: AbortSignal) {
   signal.throwIfAborted();
+  // Off is for our own toy scenes. A page that a model wrote opens so only in our tests.
+  if (!settings.SCENES_SANDBOX && settings.NODE_ENV !== "test") throw noSandbox();
   const { clock, page } = await pageCode();
   const home = await mkdtemp(join(tmpdir(), "shots-"));
   const server = await chromium
@@ -98,7 +104,7 @@ export async function openShots(settings: Settings, size: Size, signal: AbortSig
     .catch(async (error: Error) => {
       await rm(home, { recursive: true, force: true });
       throw /No usable sandbox|setuid sandbox|sandbox_host/i.test(error.message)
-        ? new PlainError(NO_SANDBOX)
+        ? noSandbox()
         : error;
     });
   let ended: Error | undefined;

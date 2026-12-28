@@ -706,7 +706,7 @@ Without Neon, the same code runs on embedded Postgres and a local folder, with n
   exception: a shot that is a web page, in `apps/server/src/shots`. It runs only in a locked Chromium that is
   started for one film and ended after it, with no network, no keys, and limits for time and memory. Node
   only changes its text from JSX to JavaScript. The browser takes the pictures, not the page, and nothing
-  that the page says is believed. Without Chromium's own sandbox it refuses, unless a developer set
-  `SCENES_SANDBOX=false` on their own machine. The chat has the tools for it only on a person's own computer
+  that the page says is believed. Without Chromium's own sandbox it refuses, also with
+  `SCENES_SANDBOX=false`, which only our tests may use for pages. The chat has the tools for it only on a person's own computer
   (`mayFilmPages`), and a hosted server may not until its security has been reviewed: `shot-browser.test.ts`
   holds what such a page could try.

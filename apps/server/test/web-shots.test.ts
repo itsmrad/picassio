@@ -2,6 +2,7 @@ import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { EditSession } from "../src/agent/session.ts";
 import { agentTools } from "../src/agent/tools/index.ts";
 import { registerMediaJobs } from "../src/media/index.ts";
+import { openShots } from "../src/shots/browser.ts";
 import { mayFilmPages } from "../src/shots/film.ts";
 import { testServer, until, VOICE } from "./helpers.ts";
 
@@ -147,4 +148,14 @@ test("a server that others can reach films no pages", () => {
   );
   expect(mayFilmPages({ APP_URL: "http://localhost:5173", NODE_ENV: "production" })).toBe(false);
   expect(mayFilmPages({ APP_URL: "http://localhost:5173", NODE_ENV: "development" })).toBe(true);
+});
+
+test("without the browser's own sandbox no page opens, except in tests", async () => {
+  for (const NODE_ENV of ["development", "production"] as const) {
+    const settings = { ...server.services.config, NODE_ENV, SCENES_SANDBOX: false };
+    const size = { width: 1080, height: 1920, scale: 0.1 };
+    await expect(openShots(settings, size, new AbortController().signal)).rejects.toThrow(
+      "does not let Chromium lock itself in",
+    );
+  }
 });
