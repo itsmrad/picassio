@@ -8,7 +8,7 @@ import { seeded } from "../sums.ts";
 const [WIDE, HIGH] = [2048, 1024];
 /** Clouds: how many, their light side, and their shaded side. */
 const CLOUDS: Partial<Record<keyof typeof MOOD, [number, string, string]>> = {
-  day: [15, "255,255,255", "176,205,238"],
+  day: [13, "255,255,255", "158,192,232"],
   golden: [13, "255,226,190", "214,128,120"],
   grey: [26, "206,212,220", "150,160,172"],
   moonlight: [9, "92,124,186", "40,62,118"],
@@ -25,12 +25,12 @@ function cloud(
   light: string,
   shade: string,
 ) {
-  const puffs = Array.from({ length: 16 }, () => {
+  const puffs = Array.from({ length: 26 }, () => {
     const across = random() * 2 - 1;
     return {
       x: x + across * size,
       y: y - (1 - across * across) * size * (0.1 + random() * 0.36),
-      r: size * (0.16 + random() * 0.2) * (1.15 - Math.abs(across) * 0.6),
+      r: size * (0.1 + random() * 0.17) * (1.15 - Math.abs(across) * 0.6),
     };
   });
   const puff = (px: number, py: number, r: number, tone: string, strong: number) => {
@@ -39,7 +39,7 @@ function cloud(
       if (left < -r || left > WIDE + r) continue;
       const soft = pen.createRadialGradient(left, py, r * 0.25, left, py, r);
       soft.addColorStop(0, `rgba(${tone},${strong})`);
-      soft.addColorStop(0.62, `rgba(${tone},${strong * 0.75})`);
+      soft.addColorStop(0.74, `rgba(${tone},${strong * 0.86})`);
       soft.addColorStop(1, `rgba(${tone},0)`);
       pen.fillStyle = soft;
       pen.fillRect(left - r, py - r, r * 2, r * 2);
@@ -66,7 +66,7 @@ export function paintedSky(mood: keyof typeof MOOD) {
     for (let i = 0; i < count; i++) {
       const up = random();
       const x = ((i + random() * 0.8) / count) * WIDE;
-      cloud(pen, random, x, HIGH * (0.44 - up * 0.3), 60 + up * 90 + random() * 50, light, shade);
+      cloud(pen, random, x, HIGH * (0.44 - up * 0.3), 70 + up * 60 + random() * 50, light, shade);
     }
     picture.minFilter = THREE.LinearFilter;
     picture.generateMipmaps = false;

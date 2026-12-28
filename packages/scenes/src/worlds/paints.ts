@@ -170,6 +170,9 @@ function picture(own: Own) {
   if (!drawn.has(own)) {
     const { pen, picture: made } = canvasOf(SIDE, SIDE);
     DRAW[own](pen, seeded(own));
+    // The server draws without a graphics card, and finer ways cost a third more time.
+    made.minFilter = THREE.LinearMipmapNearestFilter;
+    made.anisotropy = own === "paving" || own === "cobbles" ? 2 : 1;
     made.wrapS = made.wrapT = THREE.RepeatWrapping;
     drawn.set(own, made);
   }

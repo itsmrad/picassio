@@ -415,15 +415,38 @@ const CARS: Passing[] = [
   },
 ];
 
+/** Hills and trees behind a row of houses, where the streets leave the town. */
+const hills = (z: number): Piece[] =>
+  range(7).flatMap((i) => [
+    ball(
+      [20, 9 + (i % 3) * 4, 12],
+      [-42 + i * 14, 0.5, z - (i % 2) * 5],
+      ["#5f9e4a", "#74ad52", "#4f8f4c"][i % 3]!,
+      "grass",
+    ),
+    ball(
+      [4.6, 4.4, 4.6],
+      [-36 + i * 12.4, 3.4, z + 7],
+      ["#e8782a", "#5a9a3e", "#f0a52c", "#c9502c"][i % 4]!,
+      "grass",
+    ),
+    ball(
+      [3.4, 3.4, 3.4],
+      [-33 + i * 12.4, 2.6, z + 7.4],
+      ["#4f9040", "#e59a2c", "#6aa544"][i % 3]!,
+      "grass",
+    ),
+  ]);
+
 /** The town as seen from a spot in it. */
 export function town([x, z]: [number, number], { night = false, isAutumn = true } = {}) {
   const here = ([a, b, c]: Way): Way => [a - x, b, c - z];
   const moved = (pieces: Piece[]) => pieces.map((p) => ({ ...p, at: here(p.at) }));
   const sides: SideOf[] = [
-    { pieces: backRow(night), at: here([0, 0, BACK]), turn: 0 },
-    { pieces: sideRow(night, true), at: here([-SIDE, 0, 4.6]), turn: 90 },
-    { pieces: sideRow(night, false), at: here([SIDE, 0, 4.6]), turn: -90 },
-    { pieces: school(night), at: here([0, 0, FRONT]), turn: 180 },
+    { pieces: [...backRow(night), ...hills(-18)], at: here([0, 0, BACK]), turn: 0 },
+    { pieces: [...sideRow(night, true), ...hills(-20)], at: here([-SIDE, 0, 4.6]), turn: 90 },
+    { pieces: [...sideRow(night, false), ...hills(-20)], at: here([SIDE, 0, 4.6]), turn: -90 },
+    { pieces: [...school(night), ...hills(-20)], at: here([0, 0, FRONT]), turn: 180 },
   ];
   const tones = isAutumn
     ? ["#e8782a", "#f0a52c", "#d8502c", "#8fae3a"]
@@ -500,7 +523,9 @@ const ON_SQUARE: Spot[] = [
   { at: [6.6, -2.0], facing: 220, doing: "watch", child: true },
   { at: [-2.4, -6.4], facing: 0, doing: "walk", to: [9, -6.3] },
   { at: [1.4, -5.2], facing: 60, doing: "talk" },
-  { at: [2.8, -8.4 + 0.9], facing: 90, doing: "walk", to: [-12, -7.6] },
+  { at: [-1.7, -5.4], facing: 100, doing: "talk" },
+  { at: [-0.3, -5.7], facing: -80, doing: "listen" },
+  { at: [2.8, -7.6], facing: 90, doing: "walk", to: [-12, -7.6] },
   { at: [-4.2, 9.9], facing: 200, doing: "talk" },
   { at: [-2.6, 9.2], facing: 280, doing: "listen" },
   { at: [2.9, -4.4], facing: -100, doing: "listen" },
@@ -524,8 +549,8 @@ const ON_SQUARE: Spot[] = [
 export const SQUARE: World = {
   about:
     "the square of a town by day: a town hall with a clock, shops, a market, a fountain, people, cars that pass. Words: bakery, books, toys, cafe, flowers, fruit, bread, school",
-  place: { ground: "paving", groundColour: "#f3dfba", mood: "day", props: [] },
-  crowd: 10,
+  place: { ground: "paving", groundColour: "#dfc49a", mood: "day", props: [] },
+  crowd: 14,
   spots: ON_SQUARE,
   ...town([0, 0]),
 };

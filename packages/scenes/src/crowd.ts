@@ -6,6 +6,7 @@ import type { Person } from "./schema.ts";
 import { ease, mix, radians, seeded, towards, wander } from "./sums.ts";
 import { toy } from "./toy.ts";
 import type { Spot } from "./worlds/blocks.ts";
+import { paintedFar } from "./worlds/far.ts";
 
 /** The people who belong to a place. They do what one does there, and never get in the way of the story. */
 
@@ -227,6 +228,7 @@ export function buildCrowd(
   propOf: (name: string) => THREE.Object3D,
 ) {
   const root = group();
+  root.userData.isCrowd = true;
   const all = spots.slice(0, count).map((spot, i) => {
     const own = `${name}/${i}`;
     const body = buildFigure(dressed(spot, own));
@@ -235,6 +237,7 @@ export function buildCrowd(
       held.position.set(0, -0.06, 0.1);
       body.hand.add(held);
     }
+    paintedFar(body.root);
     const shade = under();
     root.add(body.root, shade);
     return { spot, own, body, shade };

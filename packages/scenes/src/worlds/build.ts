@@ -134,7 +134,32 @@ function foliageOf(w: number, h: number, d: number) {
 
 /** Surfaces of `parts.ts` lie three blocks wide. */
 const USUAL = 3;
-function shapeOf({ shape, size, material }: Piece): THREE.BufferGeometry | undefined {
+/** Edges that nobody sees from there are left out, because a street has thousands of them. */
+function plain(shape: Piece["shape"], [w, h, d]: Piece["size"], covers: number) {
+  const made =
+    shape === "box"
+      ? new THREE.BoxGeometry(w, h, d)
+      : shape === "cylinder"
+        ? new THREE.CylinderGeometry(0.5, 0.5, 1, 18).scale(w, h, d)
+        : shape === "sphere"
+          ? new THREE.SphereGeometry(0.5, 8, 6).scale(w, h, d)
+          : undefined;
+  if (!made) return;
+  const [at, normal] = [made.getAttribute("position")!, made.getAttribute("normal")!];
+  const uv = made.getAttribute("uv") as THREE.BufferAttribute;
+  for (let i = 0; i < at.count; i++) {
+    const [x, y, z] = [at.getX(i), at.getY(i), at.getZ(i)];
+    const [nx, ny, nz] = [normal.getX(i), normal.getY(i), normal.getZ(i)].map(Math.abs);
+    if (nx! > ny! && nx! > nz!) uv.setXY(i, z / covers, y / covers);
+    else if (ny! > nz!) uv.setXY(i, x / covers, z / covers);
+    else uv.setXY(i, x / covers, y / covers);
+  }
+  return made;
+}
+function shapeOf(
+  { shape, size, material }: Piece,
+  isFar: boolean,
+): THREE.BufferGeometry | undefined {
   const [w, h, d] = size;
   const covers = isOwn(material) ? COVERS[material] : USUAL;
   const key = [shape, ...size, covers].join("/");
@@ -142,9 +167,13 @@ function shapeOf({ shape, size, material }: Piece): THREE.BufferGeometry | undef
   if (shape === "roof") return kept(key, () => roofOf(w, h, d, covers));
   if (shape === "spire") return kept(key, () => spireOf(w, h, d, covers));
   if (shape === "foliage") return kept(key, () => foliageOf(w, h, d));
-  if (shape === "words" || !isOwn(material)) return;
-  return kept(key, () => {
-    const made = geometry(shape, size, material === "pane" ? 0.01 : 0.05).clone();
+  if (shape === "words") return;
+  if (isFar && ["box", "cylinder", "sphere"].includes(shape) && material !== "pane")
+    return kept(`${key}/far`, () => plain(shape, size, covers)!);
+  if (!isOwn(material)) return;
+  return kept(`${key}/${material === "pane"}`, () => {
+    if (material === "pane" && shape === "box") return new THREE.BoxGeometry(w, h, d);
+    const made = geometry(shape, size, 0.05).clone();
     const uv = made.getAttribute("uv") as THREE.BufferAttribute;
     // A pane shows its whole picture once.
     if (material === "pane")
@@ -157,10 +186,11 @@ function shapeOf({ shape, size, material }: Piece): THREE.BufferGeometry | undef
   });
 }
 
-export function pieceMesh(piece: Piece): THREE.Mesh {
+/** `isFar` leaves out what makes a block round. */
+export function pieceMesh(piece: Piece, isFar = false): THREE.Mesh {
   const { shape, size, at, turn, colour, material } = piece;
   const paint = paintOf(colour, material);
-  const own = shapeOf(piece);
+  const own = shapeOf(piece, isFar);
   let made: THREE.Mesh;
   if (own) {
     made = new THREE.Mesh(own, paint);

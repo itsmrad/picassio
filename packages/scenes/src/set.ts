@@ -11,6 +11,7 @@ import { toy } from "./toy.ts";
 import { WORLDS } from "./worlds/all.ts";
 import type { Passing, Piece, Surface, World } from "./worlds/blocks.ts";
 import { pieceMesh } from "./worlds/build.ts";
+import { farAway } from "./worlds/far.ts";
 import { paintOf } from "./worlds/paints.ts";
 import { paintedSky } from "./worlds/sky.ts";
 
@@ -122,11 +123,11 @@ export function buildProp(prop: Prop): PropBody {
   let grip: THREE.Group | undefined;
   if (ready?.door) {
     const { hinge, parts: moving, handle } = ready.door;
-    const it = joined(group(...moving(colour).map(pieceMesh)));
+    const it = joined(group(...moving(colour).map((part) => pieceMesh(part))));
     it.position.set(-hinge[0], -hinge[1], -hinge[2]);
     leaf = group(it);
     if (handle) {
-      grip = joined(group(...handle.parts.map(pieceMesh)));
+      grip = joined(group(...handle.parts.map((part) => pieceMesh(part))));
       grip.position.set(...(handle.at.map((v, i) => v - hinge[i]!) as [number, number, number]));
       leaf.add(grip);
     }
@@ -196,13 +197,37 @@ const GROUND: Record<
   cobbles: { colour: "#a8a39a", material: "cobbles", bumps: 0 },
 };
 
-type Live = (t: number, eye: THREE.Vector3, look: THREE.Vector3) => void;
+type Live = (
+  t: number,
+  eye: THREE.Vector3,
+  look: THREE.Vector3,
+  scene: THREE.Object3D | null,
+) => void;
+interface Around extends Pick<StageSet, "walls" | "loose"> {
+  things: THREE.Object3D[];
+  live: Live;
+}
 const forward = new THREE.Vector3(0, 0, 1);
 
+const known = new Map<string, Around>();
+/** A town takes a second to build, and most stories come back to it. Only one shot is drawn at a time. */
+function surround(world: World, place: Place, name: string): Around {
+  const key = JSON.stringify([name, place.from, place.crowd, place.words]);
+  let made = known.get(key);
+  if (!made) {
+    // Two places are what a story goes to and fro between. More would fill the memory.
+    if (known.size > 2) known.delete(known.keys().next().value!);
+    made = around(world, place, name);
+    known.set(key, made);
+  }
+  return made;
+}
+
 /** Everything around the people: houses on all sides, what stands between them, cars, birds, and a crowd. */
-function surround(world: World, place: Place, name: string, set: StageSet) {
+function around(world: World, place: Place, name: string): Around {
+  const [walls, loose, things]: [Around["walls"], Around["loose"], THREE.Object3D[]] = [[], [], []];
   const said = place.words ?? {};
-  const made = (pieces: Piece[]) => {
+  const made = (pieces: Piece[], isFar = false) => {
     const [plain, written] = [
       pieces.filter((p) => p.shape !== "words"),
       pieces.filter((p) => p.shape === "words"),
@@ -213,32 +238,36 @@ function surround(world: World, place: Place, name: string, set: StageSet) {
       if (p.turn) sign.rotation.set(...(p.turn.map(radians) as [number, number, number]));
       return sign;
     });
-    return group(joined(group(...plain.map(pieceMesh))), ...signs);
+    const things = isFar
+      ? farAway(plain)
+      : [joined(group(...plain.map((part) => pieceMesh(part))))];
+    return group(...things, ...signs);
   };
   for (const { pieces, at, turn } of world.sides ?? []) {
-    const side = made(pieces);
+    const side = made(pieces, true);
     side.position.set(...at);
     side.rotation.y = radians(turn);
     // Too far away for a shadow that anybody sees.
     side.traverse((m) => (m.castShadow = false));
-    set.root.add(side);
+    things.push(side);
     const out = forward
       .clone()
       .applyAxisAngle(new THREE.Vector3(0, 1, 0), radians(turn))
       .negate();
-    set.walls.push({ mesh: side, out, at: new THREE.Vector3(...at) });
+    walls.push({ mesh: side, out, at: new THREE.Vector3(...at) });
   }
   if (world.floor) {
     const floor = made(world.floor);
     floor.traverse((m) => (m.castShadow = false));
-    set.root.add(floor);
+    floor.userData.isFloor = true;
+    things.push(floor);
   }
   for (const { pieces, at, turn = 0, half } of world.loose ?? []) {
     const one = made(pieces);
     one.position.set(...at);
     one.rotation.y = radians(turn);
-    set.root.add(one);
-    set.loose.push({ root: one, half });
+    things.push(one);
+    loose.push({ root: one, half });
   }
   const crowd = buildCrowd(
     world.spots,
@@ -248,13 +277,34 @@ function surround(world: World, place: Place, name: string, set: StageSet) {
   );
   const cars = (world.passing ?? []).map((way) => passes(way));
   const birds = world.birds ? flock(world.birds, name) : undefined;
-  set.root.add(crowd.root, ...cars.map((c) => c.root), ...(birds ? [birds.root] : []));
-  set.root.userData.live = ((t, eye, look) => {
-    crowd.show(t, eye, look, set.root.parent);
-    for (const it of cars) it.show(t);
-    birds?.show(t);
-  }) satisfies Live;
+  things.push(crowd.root, ...cars.map((c) => c.root), ...(birds ? [birds.root] : []));
+  return {
+    ...{ walls, loose, things },
+    live(t, eye, look, scene) {
+      crowd.show(t, eye, look, scene);
+      for (const it of cars) it.show(t);
+      birds?.show(t);
+    },
+  };
 }
+
+/**
+ * What is drawn first hides what comes later, and hidden things cost no time. People come first,
+ * then what is near, the houses, the ground, and the sky at last.
+ */
+function nearestFirst({ root, loose }: StageSet) {
+  const near = loose.map((it) => it.root);
+  for (const it of root.children) if (it.userData.isCrowd) near.push(...it.children);
+  inOrder(root, LAST);
+  for (const it of root.children) if (it.userData.isFloor) inOrder(it, LAST + 1);
+  return (eye: THREE.Vector3) => {
+    const far = near.map((it) => [it.position.distanceTo(eye), it] as const);
+    far.sort((a, b) => a[0] - b[0]);
+    for (const [i, [, it]] of far.entries()) inOrder(it, 1 + i);
+  };
+}
+const LAST = 200;
+const inOrder = (it: THREE.Object3D, n: number) => it.traverse((m) => (m.renderOrder = n));
 
 /** Drives from one side to the other, and comes again after a while. */
 function passes({ prop, colour, from, to, speed, every, after }: Passing) {
@@ -339,6 +389,7 @@ export function buildSet(place: Place, name: string): StageSet {
       ...{ colour: tone, material: ground.material },
     });
     floor.castShadow = false;
+    floor.userData.isFloor = true;
     root.add(floor);
     for (let i = 0; i < ground.bumps; i++) {
       const w = 1 + random() * 2.6;
@@ -382,7 +433,12 @@ export function buildSet(place: Place, name: string): StageSet {
   }
   root.add(joined(still));
   const world = place.from ? WORLDS[place.from] : undefined;
-  if (world) surround(world, place, name, set);
+  const others = world && surround(world, place, name);
+  if (others) {
+    root.add(...others.things);
+    set.walls.push(...others.walls);
+    set.loose.push(...others.loose);
+  }
   for (const { prop, count, nearest, farthest, size, colour } of place.scatter) {
     const model = buildProp({ prop, colour, at: [0, 0, 0], turn: 0, size: 1 }).root;
     for (let i = 0; i < count; i++) {
@@ -406,6 +462,11 @@ export function buildSet(place: Place, name: string): StageSet {
       set.loose.push({ root: one, half: 1.2 * scale });
     }
   }
+  const order = nearestFirst(set);
+  root.userData.live = ((t, eye, look, scene) => {
+    order(eye);
+    others?.live(t, eye, look, scene);
+  }) satisfies Live;
   return set;
 }
 
@@ -422,6 +483,7 @@ function room(
   const z = -3 + long / 2;
   const base = mesh("box", [w + 24, 0.3, long + 1], [0, -0.15, z], floor, 0.02);
   base.castShadow = false;
+  base.userData.isFloor = true;
   set.root.add(base);
   const add = (
     made: THREE.Object3D,
@@ -499,6 +561,7 @@ export function buildSky(mood: keyof typeof MOOD) {
     ),
   );
   root.userData.isAir = true;
+  inOrder(root, LAST + 2);
   const random = seeded(mood);
   const add = (
     shapeOf: THREE.BufferGeometry,
@@ -570,7 +633,7 @@ export function buildWeather(kind: (typeof WEATHER)[number]): Drops {
     show(t, eye, look) {
       air?.show(t, eye, look);
       for (const other of root.parent?.children ?? [])
-        (other.userData.live as Live | undefined)?.(t, eye, look);
+        (other.userData.live as Live | undefined)?.(t, eye, look, root.parent);
     },
   };
 }

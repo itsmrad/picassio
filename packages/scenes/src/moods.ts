@@ -52,12 +52,12 @@ export const MOOD: Record<(typeof MOODS)[number], Mood> = {
   },
   day: {
     about: "sunny and bright",
-    ...{ sky: ["#3f8fe0", "#cfeaff"], far: [24, 80] },
-    sun: { colour: "#fff0d0", power: 2.7, from: [7, 12, 6] },
-    around: ["#cfe6ff", "#8a7a5c", 1.15],
-    key: { colour: "#fff0dc", power: 12 },
-    rim: { colour: "#fff6e0", power: 34 },
-    ...{ lamps: 0.4, brightness: 0.92, glow: 0.22, corners: 0.28, stars: false, moon: false },
+    ...{ sky: ["#1f6fd6", "#b4dcf8"], far: [30, 95] },
+    sun: { colour: "#ffdfa6", power: 2.9, from: [8, 10, 6] },
+    around: ["#a9c8ff", "#a07c58", 0.66],
+    key: { colour: "#ffe9cc", power: 11 },
+    rim: { colour: "#fff0cc", power: 34 },
+    ...{ lamps: 0.4, brightness: 0.95, glow: 0.12, corners: 0.34, stars: false, moon: false },
   },
   golden: {
     about: "low sun, long shadows",
