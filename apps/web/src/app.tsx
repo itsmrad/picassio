@@ -1,12 +1,11 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { lazy, Suspense, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Redirect, Route, Switch } from "wouter";
 import { useUnsaved } from "./editor/unsaved.ts";
 import { auth } from "./lib/api.ts";
 import { createQueries } from "./lib/queries.ts";
 import { BinPage } from "./pages/bin.tsx";
 import { ProjectsPage } from "./pages/projects.tsx";
-import { SettingsPage } from "./pages/settings.tsx";
 import { SignInAgain, SignInPage } from "./pages/sign-in.tsx";
 import { StylePage } from "./styles-ui/style-page.tsx";
 import { StylesPage } from "./styles-ui/styles-page.tsx";
@@ -17,7 +16,11 @@ import { Shortcuts } from "./ui/shortcut-list.tsx";
 import { Toasts } from "./ui/toast.tsx";
 import { TooltipProvider } from "./ui/tooltip.tsx";
 
-const EditorPage = lazy(() => import("./pages/editor.tsx"));
+const loadEditor = () => import("./pages/editor.tsx");
+const EditorPage = lazy(loadEditor);
+const SettingsPage = lazy(async () => ({
+  default: (await import("./pages/settings.tsx")).SettingsPage,
+}));
 
 export function App() {
   const [queries] = useState(createQueries);
@@ -74,6 +77,8 @@ function useSession() {
 
 function SignedIn() {
   const [queries] = useState(createQueries);
+  // From the start page, so that a project opens at once.
+  useEffect(() => void loadEditor().catch(() => {}), []);
   return (
     <QueryClientProvider client={queries}>
       <Switch>
