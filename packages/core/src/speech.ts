@@ -8,10 +8,17 @@ export interface TranscriptWord {
   text: string;
   startMs: number;
   endMs: number;
+  /** Two-letter code of what is spoken in the file, when it is known. */
+  language?: string;
 }
 
 /** Words per asset id, timed in the source file. */
 export type Transcripts = Map<string, TranscriptWord[]>;
+
+/** The words of a transcript for `Transcripts`. Each knows its language, as filler words depend on it. */
+export const wordsOf = (transcript: { language: string; words: TranscriptWord[] }) =>
+  transcript.words.map((word) => ({ ...word, language: transcript.language }));
+
 export type Range = [startMs: number, endMs: number];
 
 /** A word at its place on the timeline. */
@@ -37,6 +44,7 @@ export function spokenWords(doc: ProjectDoc, transcripts: Transcripts): SpokenWo
         if (middle < clip.startMs || middle >= clipEnd(clip)) continue;
         words.push({
           text: word.text,
+          language: word.language,
           startMs: Math.max(clip.startMs, startMs),
           endMs: Math.min(clipEnd(clip), endMs),
           clipId: clip.id,
@@ -124,9 +132,12 @@ export function rangeOfWords(words: SpokenWord[], chosen: SpokenWord[]): Range {
   return [before ? Math.max(before.endMs, start - 40) : start, next];
 }
 
-const FILLERS = new Set(
-  "um umm ummm uh uhh uhhh uhm er err erm ah ahh hm hmm hmmm mm mmm mhm".split(" "),
-);
+const FILLERS = new Set("uh uhh uhhh uhm ah ahh hm hmm hmmm mm mmm mhm".split(" "));
+/** Elsewhere these are words: "er" is "he" in German, and "um" is "a" in Portuguese. */
+const ENGLISH_FILLERS = new Set("um umm ummm er err erm".split(" "));
+const isFiller = ({ text, language }: SpokenWord) =>
+  FILLERS.has(plain(text)) || (language === "en" && ENGLISH_FILLERS.has(plain(text)));
+
 /** Said twice in a row by accident far more often than on purpose. */
 const STUTTERS = new Set("i the a an to and we so it he she they my in of is but you".split(" "));
 
@@ -164,8 +175,7 @@ export function findCleanUp(doc: ProjectDoc, words: SpokenWord[], options: Clean
     }
   }
   if (options.fillers)
-    for (const w of words)
-      if (FILLERS.has(plain(w.text))) parts.push({ reason: "filler", words: [w] });
+    for (const w of words) if (isFiller(w)) parts.push({ reason: "filler", words: [w] });
   // A cut goes through every track, so it would take a piece of what someone else says meanwhile.
   // Then the whole take stays, not half a sentence. It may be said over another part: look again.
   const reasons = new Map<SpokenWord, "filler" | "repeat">();
@@ -256,11 +266,11 @@ function repeatedWords(words: SpokenWord[]): SpokenWord[][] {
   }
   const lines = phrases(words, 350);
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]!.words.map((w) => plain(w.text)).filter((w) => !FILLERS.has(w));
+    const line = lines[i]!.words.filter((w) => !isFiller(w)).map((w) => plain(w.text));
     if (line.length < 3) continue;
     for (const later of lines.slice(i + 1, i + 3)) {
       if (later.startMs - lines[i]!.endMs > 8000) break;
-      const next = later.words.map((w) => plain(w.text)).filter((w) => !FILLERS.has(w));
+      const next = later.words.filter((w) => !isFiller(w)).map((w) => plain(w.text));
       let shared = 0;
       while (shared < line.length && line[shared] === next[shared]) shared++;
       // A broken-off start is all shared. A whole retake may end differently.

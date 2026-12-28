@@ -1,6 +1,6 @@
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
-import type { Transcripts } from "@picassio/core";
+import { type Transcripts, wordsOf } from "@picassio/core";
 import { and, asc, eq } from "drizzle-orm";
 import type { Logger } from "pino";
 import type { Asset, Assets } from "../assets/service.ts";
@@ -92,7 +92,7 @@ export class StyleUse {
       const looksBefore = earlier.find((use) => use.styleId === styleId)?.looks;
       const assets = await this.needs.assets.getMany(Object.keys(project.doc.assets), ownerId);
       for (const { id, transcript } of assets)
-        if (transcript) transcripts.set(id, transcript.words);
+        if (transcript) transcripts.set(id, wordsOf(transcript));
       const missing = assets.filter((a) => watches && a.status === "ready" && !known.has(a.id));
       await this.withFiles(missing, signal, async (asset, open) => {
         const words = transcripts.get(asset.id) ?? null;

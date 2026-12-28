@@ -381,6 +381,24 @@ export class Assets {
     return asset;
   }
 
+  /** Copies with a cleaned voice say the same, so nobody has to pay for their words again. */
+  async giveWordsToCopies({ id, ownerId }: Asset, transcript: NonNullable<Asset["transcript"]>) {
+    const copies = await this.db
+      .update(assets)
+      .set({ transcript })
+      .where(
+        and(
+          eq(assets.ownerId, ownerId),
+          eq(assets.source, "edited"),
+          sql`${assets.generation}->>'from' = ${id}`,
+          isNull(assets.transcript),
+          isNull(assets.deletedAt),
+        ),
+      )
+      .returning();
+    for (const copy of copies) await this.announce(copy);
+  }
+
   /**
    * Hides the asset. Files stay, because projects and older versions may still use them. An upload
    * that never finished is in no project, so it goes at once.

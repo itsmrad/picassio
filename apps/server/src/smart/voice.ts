@@ -46,7 +46,7 @@ interface Options {
 
 /** The work on one file. Edits that need the same file at the same time wait for the same job. */
 export const CLEAN_FILE = "smart.cleanFile";
-const HOW = `clean-voice-${VERSION}`;
+export const HOW = `clean-voice-${VERSION}`;
 const FILE_GONE = "The file was deleted.";
 const FAILED = "We could not clean this voice. Please try again.";
 
@@ -122,7 +122,9 @@ async function findCopy(
 }
 
 /** The words are the same, so nobody has to pay for them twice. */
-async function withWords({ assets }: Services, clean: Asset, { transcript }: Asset) {
+async function withWords({ assets }: Services, clean: Asset, { id, ownerId }: Asset) {
+  // Read again, because they may have been written down while the voice was cleaned.
+  const { transcript } = (await assets.getMany([id], ownerId))[0] ?? {};
   return transcript && !clean.transcript ? assets.update(clean.id, { transcript }) : clean;
 }
 
