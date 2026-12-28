@@ -4,3 +4,7 @@ export function saveFile(name: string, content: Blob) {
   Object.assign(document.createElement("a"), { href: url, download: name }).click();
   URL.revokeObjectURL(url);
 }
+
+/** Leaves the download to the browser. A link with `download` never leaves the page. */
+export const downloadFrom = (href: string) =>
+  Object.assign(document.createElement("a"), { href, download: "" }).click();

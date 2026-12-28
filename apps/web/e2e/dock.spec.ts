@@ -106,8 +106,8 @@ test("cancelling without a connection keeps the upload, so it can go on", async 
 test("files that cannot be used say why, and can be removed", async ({ page, project }) => {
   const broken = media("broken.mp4", "color=s=64x64:d=1");
   writeFileSync(broken, "not a video");
-  await upload(page, broken, "package.json");
-  await expect(page.getByText(/We can't read package.json/).first()).toBeVisible();
+  await upload(page, broken, "index.html");
+  await expect(page.getByText(/We can't read index.html/).first()).toBeVisible();
   await expect(page.getByText(/not a video, picture, or sound file/)).toBeVisible({
     timeout: 20_000,
   });
@@ -156,8 +156,8 @@ test("a panel that stops working leaves the others, also after a reload", async 
     const assets = await (await route.fetch()).json();
     await route.fulfill({ json: assets.map((asset: object) => ({ ...asset, generation: {} })) });
   });
-  await page.getByRole("tab", { name: "Generate" }).click();
   await page.reload();
+  await page.getByRole("tab", { name: "Generate" }).click();
   await expect(page.getByText("This part stopped working")).toBeVisible();
   await page.getByRole("tab", { name: "Library" }).click();
   await expect(
@@ -195,4 +195,23 @@ test("a file from another project is in this one's lists as soon as it is used",
   await page.getByRole("button", { name: "Attach a part of the video or a file" }).click();
   await page.getByRole("button", { name: basename(tone), exact: true }).click();
   await expect(page.getByRole("region", { name: "Chat" }).getByText(basename(tone))).toBeVisible();
+});
+
+test("an empty project opens on the library, any other on the last tab", async ({
+  page,
+  project: _,
+}) => {
+  const inspect = page.getByRole("tab", { name: "Inspect" });
+  await inspect.click();
+  await page.reload();
+  await expect(page.getByRole("tab", { name: "Library" })).toHaveAttribute("aria-selected", "true");
+  const tone = media("first.wav", "sine=440:d=2");
+  await upload(page, tone);
+  await page.getByRole("button", { name: `Add ${basename(tone)} to the timeline` }).dblclick();
+  await expect(page.locator("[data-clip]")).toHaveCount(1);
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  await inspect.click();
+  await page.reload();
+  await expect(page.locator("[data-clip]")).toHaveCount(1);
+  await expect(inspect).toHaveAttribute("aria-selected", "true");
 });

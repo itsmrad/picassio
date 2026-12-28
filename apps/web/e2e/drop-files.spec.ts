@@ -297,7 +297,7 @@ test("a narrow window for a while does not lose dropped files", async ({ page, p
   const still = picture();
   await dropFiles(page, "Main", 200, [file(still)]);
   await expect(page.getByTestId("arriving")).toHaveCount(1);
-  await page.setViewportSize({ width: 800, height: 720 });
+  await page.setViewportSize({ width: 600, height: 720 });
   await expect(page.getByRole("grid", { name: "Tracks" })).toHaveCount(0);
   await page.setViewportSize({ width: 1280, height: 720 });
   await expect(page.getByTestId("arriving")).toHaveCount(1);
