@@ -2,6 +2,7 @@ import { parentPort, workerData } from "node:worker_threads";
 import { PlainError } from "../errors.ts";
 import { Ffmpeg, FfmpegError } from "../media/ffmpeg.ts";
 import { cutOutPeople } from "./cutout.ts";
+import { findFaces, type Picture } from "./detect.ts";
 import { examine } from "./look.ts";
 import { Models } from "./models.ts";
 import { reframeOps } from "./reframe.ts";
@@ -21,6 +22,12 @@ const tasks = {
   ) => cutOutPeople(services, input, signal, progress),
   examine: (input: { path: string; startMs: number; durationMs: number }, signal: AbortSignal) =>
     examine(services, input.path, input.startMs, input.durationMs, signal),
+  /** Faces in single pictures, one list for each. */
+  facesIn: async (pictures: Picture[]) => {
+    const found = [];
+    for (const picture of pictures) found.push(await findFaces(services.models, picture));
+    return found;
+  },
   planReframe: (input: {
     doc: Parameters<typeof reframeOps>[0];
     looks: Parameters<typeof reframeOps>[1];

@@ -392,6 +392,15 @@ closes. Text arrives as `chat.typing` events; every step is saved and sent as `c
 - One answer can start two exports. Trying it again allows two more, because the edits may differ, and the
   new try is told what was exported before.
 - `look` draws frames as an export does, from the small copies of videos, and sends them as pictures.
+- `check_film` (`agent/check`) looks at and listens to the whole film before it is called ready. Code measures
+  what it can alone: black and frozen parts, silence, music over the voice, a word cut in half, text that is
+  too short to read, outside the picture, or on a face. The pictures of the start, each shot, each text,
+  and the end come beside what is said there, as one or two sheets, and later only those that changed.
+  A film is repaired twice at most, and then the answer names what is still wrong.
+  When an answer made most of a film and ends without it, `turn.ts` takes the last text back and asks for the
+  look. `isMuchChanged` decides that, so a small edit stays fast.
+- `<ways>` in each request (`agent/ways.ts`) says which ways of making a film can be done now, with the files
+  and services of this person.
 - `reframe` and `clean_voice` (`agent/tools/smart.ts`) are the one-click edits of `smart/`, as a part of the
   answer and its undo. They can take longer than a tool may, so the work goes on by itself, and calling
   the tool again waits for the rest. Stopping the answer during such a call stops the work. Between two

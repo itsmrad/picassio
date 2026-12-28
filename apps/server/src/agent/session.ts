@@ -19,6 +19,7 @@ import type { Translated } from "../smart/translate.ts";
 import { orRefuse } from "./draft.ts";
 import { clipRefs, Refs } from "./refs.ts";
 import { clock, sec, type Time, toMs } from "./time.ts";
+import type { FilmCheck } from "./tools/check.ts";
 
 export interface SessionOptions {
   ownerId: string;
@@ -67,6 +68,8 @@ export class EditSession {
   proposedLabels: string[] = [];
   /** Translated captions that are paid for, also when the edit with them clashed. */
   readonly translated = new Map<CaptionLanguage, Translated>();
+  /** What was seen when the whole film was looked at last. */
+  check: FilmCheck | undefined;
   /** Every edit so far, in words for people. */
   readonly made: string[] = [];
   private transcripts: Transcripts = new Map();
@@ -267,6 +270,11 @@ export class EditSession {
   tracksCalled(ref: string): Track[] {
     const all = this.doc.tracks.filter((t) => t.role === ref.toLowerCase());
     return all.length ? all : [this.track(ref)];
+  }
+
+  /** Words by file. */
+  get spoken() {
+    return this.transcripts;
   }
 
   /** Words on the timeline as it is now. */

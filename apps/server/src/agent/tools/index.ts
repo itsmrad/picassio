@@ -1,5 +1,6 @@
 import type { Services } from "../../services.ts";
 import { addMedia, text } from "./adding.ts";
+import { checkFilmTool } from "./check.ts";
 import { arrange, changeClips, transitions } from "./clips.ts";
 import { cleanUpSpeech, cut, setLength } from "./cutting.ts";
 import { captions, markers, projectSettings, sound, undo } from "./finishing.ts";
@@ -40,6 +41,7 @@ export function agentTools(_services: Services): AgentTool[] {
     generateMedia,
     makeClips,
     progress,
+    checkFilmTool,
     exportVideo,
     undo,
   ];

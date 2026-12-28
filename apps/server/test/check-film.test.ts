@@ -1,0 +1,230 @@
+import { mkdtempSync } from "node:fs";
+import { join } from "node:path";
+import {
+  AssetRef,
+  Clip,
+  type ClipInput,
+  Op,
+  type OpInput,
+  type ProjectDoc,
+  type SpokenWord,
+} from "@picassio/core";
+import { afterAll, beforeAll, expect, test, vi } from "vitest";
+import { isMuchChanged } from "../src/agent/check/changed.ts";
+import {
+  framesIn,
+  loudIn,
+  pictureFaults,
+  runs,
+  STEP_MS,
+  saidAt,
+  soundFaults,
+} from "../src/agent/check/faults.ts";
+import { momentsOf } from "../src/agent/check/moments.ts";
+import { EditSession } from "../src/agent/session.ts";
+import { agentTools } from "../src/agent/tools/index.ts";
+import { waysNow } from "../src/agent/ways.ts";
+import { Assets } from "../src/assets/service.ts";
+import { registerMediaJobs } from "../src/media/index.ts";
+import { PAINTING, testServer, until, VOICE } from "./helpers.ts";
+
+vi.setConfig({ testTimeout: 60_000 });
+let server: Awaited<ReturnType<typeof testServer>>;
+let ownerId: string;
+let dir: string;
+beforeAll(async () => {
+  server = await testServer();
+  ownerId = (await server.signUp("ana")).userId;
+  dir = mkdtempSync(join(server.services.config.DATA_DIR, "made-"));
+  registerMediaJobs(server.services);
+  await server.services.jobs.start(3);
+});
+afterAll(() => server.close());
+
+const word = (text: string, startMs: number, endMs: number) =>
+  ({ text, startMs, endMs, clipId: "clip_a", clipEndMs: 9000 }) as SpokenWord;
+
+test("black and frozen parts are found, a fade to black at the end is not", () => {
+  const frame = (...pixels: number[]) => pixels;
+  const seen = (n: number) => frame(100 + n * 9, 20, 200, 90);
+  const black = frame(3, 2, 4, 3);
+  const film = [seen(0), seen(1), black, black, black, seen(2), seen(3), black, black];
+  const frames = framesIn(Buffer.from(film.flat()), 4);
+  const [gap, ...rest] = pictureFaults(frames, 4, [word("hello", 600, 900)]);
+  expect(gap).toMatchObject({ atMs: 500, isSure: true });
+  expect(gap!.what).toBe("There is no picture from 0.5-1.25s, while the voice goes on.");
+  expect(rest).toEqual([]);
+  const still = framesIn(Buffer.from(Array(14).fill(seen(1)).flat()), 4);
+  expect(pictureFaults(still, 4, [])).toMatchObject([{ atMs: 0, isSure: false }]);
+  // Only what is empty at the very start can be told from a slow beginning.
+  const late = framesIn(Buffer.from([black, black, seen(0), seen(1)].flat()), 4);
+  expect(pictureFaults(late, 4, [])[0]!.what).toBe("There is no picture for the first 0.5s.");
+});
+
+test("rows of true are found with their ends", () => {
+  expect(runs([true, false, true, true])).toEqual([
+    [0, 1],
+    [2, 4],
+  ]);
+});
+
+test("music over a voice comes with the change that puts it right", () => {
+  const steps = (db: number) => Array(100).fill(db);
+  const voices: [number, number][] = [[0, 100 * STEP_MS]];
+  const [loud] = soundFaults({ rest: steps(-20), music: steps(-22) }, voices);
+  expect(loud!.what).toContain("only 2dB under the voice");
+  expect(loud!.fix).toContain("volume_change_db -10");
+  expect(soundFaults({ rest: steps(-20), music: steps(-32) }, voices)).toEqual([]);
+  expect(soundFaults({ rest: steps(-120), music: steps(-20) }, [])).toEqual([]);
+  expect(soundFaults({ rest: steps(-120), music: steps(-120) }, [])[0]!.what).toContain("no sound");
+  const hole = [...steps(-20).slice(0, 40), ...Array(30).fill(-90), ...steps(-20).slice(0, 30)];
+  expect(soundFaults({ rest: hole, music: steps(-120) }, voices)).toMatchObject([
+    { atMs: 2000, what: "Nothing is heard from 2-3.5s." },
+  ]);
+});
+
+test("loudness is counted in decibels under the loudest a file can hold", () => {
+  const half = Buffer.alloc(12_000 * 2);
+  for (let i = 0; i < 12_000; i++) half.writeInt16LE(16_384, i * 2);
+  const loud = loudIn(half, 12_000);
+  expect(loud).toHaveLength(20);
+  expect(loud[0]).toBeCloseTo(-6.02, 1);
+});
+
+test("what is said at a moment is the sentence around it", () => {
+  const words = [word("Hi.", 0, 300), word("We", 2000, 2200), word("cook.", 2250, 2600)];
+  expect(saidAt(words, 2300)).toBe("We cook.");
+  expect(saidAt(words, 1200)).toBe("");
+});
+
+/** A film of these clips, by the role of their track. */
+async function film(tracks: Record<string, Omit<ClipInput, "id">[]>, files: string[] = []) {
+  const { projects, assets } = server.services;
+  const { id: projectId } = await projects.create(ownerId, "Film");
+  const used = await assets.getMany(files, ownerId);
+  const ops: OpInput[] = [
+    { type: "project.update", canvas: { width: 1080, height: 1920 } },
+    ...used.map((a) => ({ type: "asset.add" as const, asset: AssetRef.parse(Assets.ref(a)) })),
+    ...Object.entries(tracks).flatMap(([role, clips]) =>
+      clips.map((clip, i) => ({
+        type: "clip.add" as const,
+        trackId: `trk_${role}`,
+        clip: Clip.parse({ ...clip, id: `clip_${role}${i}` }),
+      })),
+    ),
+  ];
+  await projects.commit({
+    ...{ projectId, ownerId, author: "user", label: "Set up" },
+    ops: ops.map((op) => Op.parse(op)),
+  });
+  const session = await EditSession.open(server.services, {
+    ...{ ownerId, projectId, groupId: crypto.randomUUID() },
+  });
+  const use = async (name: string, input: object = {}) => {
+    const tool = agentTools(server.services).find((t) => t.name === name)!;
+    return tool.run(session, tool.input.parse(input));
+  };
+  return { session, use };
+}
+
+async function importFile(name: string, mime: string, args: string[]) {
+  const { assets, ffmpeg } = server.services;
+  const path = join(dir, name);
+  await ffmpeg.run([...args, path]);
+  const kind = mime.split("/")[0] as "video" | "audio" | "image";
+  const shared = { ownerId, status: "uploading", source: "upload" } as const;
+  const { id } = await assets.create({ ...shared, kind, name, mime });
+  await assets.ingest(await assets.get(id, ownerId), path);
+  await until(async () => (await assets.get(id, ownerId)).status === "ready", 40_000);
+  return id;
+}
+
+test("the moments are the start, every shot and text, and the end, and long shots more than once", async () => {
+  const text = (startMs: number, durationMs: number) =>
+    ({ type: "text", text: "Hello", startMs, durationMs }) as const;
+  const { session } = await film({ main: [text(0, 4000), text(4000, 16_000)] });
+  const moments = momentsOf(session.doc);
+  expect(moments[0]).toEqual({ atMs: 0, why: "first picture" });
+  expect(moments.at(-1)!.atMs).toBeGreaterThan(19_900);
+  expect(moments.map((m) => m.atMs)).toEqual(expect.arrayContaining([1000, 2000, 12_000]));
+  const gaps = moments.slice(1).map((m, i) => m.atMs - moments[i]!.atMs);
+  expect(Math.max(...gaps)).toBeLessThanOrEqual(6000);
+  const many = await film({ main: Array.from({ length: 60 }, (_, i) => text(i * 1000, 1000)) });
+  const some = momentsOf(many.session.doc);
+  expect(some).toHaveLength(16);
+  // What is left out is spread over the film.
+  expect(some.filter((m) => m.atMs > 30_000).length).toBeGreaterThan(5);
+});
+
+test("a film with faults is seen once, repaired twice at most, and looked at only where it changed", async () => {
+  const [talk, song, face] = await Promise.all([
+    importFile("talk.wav", "audio/wav", ["-f", "lavfi", "-i", `aevalsrc='${VOICE}':d=6`]),
+    importFile("song.wav", "audio/wav", ["-f", "lavfi", "-i", "sine=300:d=8,volume=6dB"]),
+    importFile("face.png", "image/png", ["-i", PAINTING]),
+  ]);
+  const picture = { type: "image", assetId: face, transform: { fit: "cover" } } as const;
+  const { session, use } = await film(
+    {
+      main: [{ ...picture, startMs: 0, durationMs: 3000 }],
+      voice: [{ type: "audio", assetId: talk, startMs: 0, durationMs: 5000 }],
+      music: [{ type: "audio", assetId: song, startMs: 0, durationMs: 6000 }],
+      overlay: [
+        {
+          ...{ type: "text", text: "Who is she, and why is everybody looking at her?" },
+          ...{ startMs: 0, durationMs: 800, transform: { x: 0.5, y: 0.35 } },
+          style: { size: 0.06, background: { color: "#ffffff" } },
+        },
+      ],
+    },
+    [talk, song, face],
+  );
+  const first = await use("check_film");
+  expect(first.text).toMatch(/There is no picture from 3-\d/);
+  expect(first.text).toContain("while the voice goes on");
+  expect(first.text).toMatch(/The music is/);
+  expect(first.text).toMatch(/Nobody can read "Who is she/);
+  expect(first.text).toMatch(/covers a face/);
+  expect(first.text).toContain("Repair what is wrong now");
+  expect(first.images).toHaveLength(1);
+  // Nothing new: no pictures are paid for again.
+  const same = await use("check_film");
+  expect(same.images).toBeUndefined();
+  expect(session.check!.rounds).toBe(1);
+
+  await use("sound", { track: "music", mute: true });
+  const second = await use("check_film");
+  expect(second.text).not.toMatch(/The music is/);
+  expect(second.text).toContain("The pictures are the ones that you saw.");
+  await use("sound", { track: "music", volume_db: -30 });
+  const third = await use("check_film");
+  expect(third.text).toContain("repair nothing more");
+  await use("sound", { track: "music", volume_db: -31 });
+  await expect(use("check_film")).rejects.toThrow("End your answer now");
+});
+
+test("only much new work has to be looked at", async () => {
+  const text = (startMs: number, durationMs: number) =>
+    ({ type: "text", text: "Hello", startMs, durationMs }) as const;
+  const empty = (await film({})).session.doc;
+  const now = (await film({ main: [text(0, 4000), text(4000, 4000)] })).session.doc;
+  const change = (doc: ProjectDoc, ms: number): ProjectDoc => {
+    const copy = structuredClone(doc);
+    for (const track of copy.tracks) for (const clip of track.clips) clip.durationMs -= ms;
+    return copy;
+  };
+  expect(isMuchChanged(empty, now, ["graphic"])).toBe(true);
+  expect(isMuchChanged(now, change(now, 500), ["cut"])).toBe(false);
+  expect(isMuchChanged(now, now, ["cut", "sound", "captions", "text"])).toBe(false);
+  expect(isMuchChanged(now, change(now, 500), ["cut", "sound", "captions", "text"])).toBe(true);
+});
+
+test("the ways say what can be done with what is there", async () => {
+  const { session } = await film({});
+  session.library = session.library.filter((a) => a.name === "talk.wav");
+  const ways = await waysNow(session, ["cut"]);
+  expect(ways).toMatch(/^talk: .*Possible: "talk.wav" 0:06, not written down yet\.$/m);
+  expect(ways).toMatch(/^photos: .*Not now: it needs 3 photos/m);
+  expect(ways).toMatch(/^clips: .*Not now: it needs a key/m);
+  expect(ways).toMatch(/^toys: .*Not now/m);
+  expect(await waysNow(session, ["film_scene"])).toMatch(/^toys: .*Possible/m);
+});
