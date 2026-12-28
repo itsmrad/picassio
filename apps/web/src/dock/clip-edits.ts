@@ -213,8 +213,15 @@ export function speedOps(
       ({ id }): OpInput => ({ type: "track.update", trackId: id, patch: { locked } }),
     );
 
+  /** One that gets longer does so after the titles moved, and needs its room then. */
+  const lengthAfter = (c: Clip) =>
+    chosen.has(c.id) && isSourced(c) && c.speed > speed
+      ? Math.max(wholeFrame(doc), snapToFrame((c.durationMs * c.speed) / speed, doc.canvas))
+      : c.durationMs;
+
   // Clips over the main track have the most room before it gets shorter, or after it got longer.
   const isAbove = (c: (typeof changing)[number]) => over.includes(c.track);
+  const endsBefore = new Map(over.flatMap((t) => t.clips.map((c) => [c.id, clipEnd(c)])));
   try {
     for (const c of changing) if (isAbove(c) && c.clip.speed < speed) change(c);
     // Locked, because a resize would cut what is over the end of the clip.
@@ -222,7 +229,8 @@ export function speedOps(
     for (const c of changing) if (!isAbove(c)) change(c);
     apply(lock(false));
     apply([...cues].map(([trackId, clips]) => ({ type: "captions.set", trackId, clips })));
-    for (const { id } of over) apply(movedAlong(now, id, moments, changingOn("main")));
+    for (const { id } of over)
+      apply(movedAlong(now, id, moments, changingOn("main"), endsBefore, lengthAfter));
     for (const c of changing) if (isAbove(c) && c.clip.speed > speed) change(c);
   } catch (error) {
     // Not possible: saving it says why.
@@ -247,6 +255,8 @@ function movedAlong(
   trackId: string,
   moments: ((ms: number) => number)[],
   changed: Clip[],
+  endsBefore: Map<string, number>,
+  lengthAfter: (clip: Clip) => number,
 ): OpInput[] {
   const { clips } = doc.tracks.find((t) => t.id === trackId)!;
   const videoEnd = Math.max(...doc.tracks.find((t) => t.role === "main")!.clips.map(clipEnd));
@@ -260,14 +270,16 @@ function movedAlong(
       const from = starts[i - 1]!;
       const touched = clip.startMs - clipEnd(before) <= 1;
       const within = changed.some((c) => c.startMs < clip.startMs && clip.startMs < clipEnd(c));
-      if (touched && within) startMs = Math.min(startMs, from + before.durationMs);
+      const longer = lengthAfter(before);
+      if (touched && within)
+        startMs = longer > before.durationMs ? from + longer : Math.min(startMs, from + longer);
       startMs = Math.max(startMs, from + shortest(before));
     }
     starts.push(startMs);
   }
   const shorter = clips.flatMap((clip, i): OpInput[] => {
     const nextMs = starts[i + 1] ?? Number.POSITIVE_INFINITY;
-    const room = Math.min(nextMs, Math.max(videoEnd, moved(clipEnd(clip)))) - starts[i]!;
+    const room = Math.min(nextMs, Math.max(videoEnd, moved(endsBefore.get(clip.id)!))) - starts[i]!;
     if (room >= clip.durationMs) return [];
     const toMs = clip.startMs + Math.max(shortest(clip), room);
     return [{ type: "clip.trim", clipId: clip.id, edge: "end", toMs }];
