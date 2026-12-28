@@ -25,6 +25,7 @@ On a Mac, use ⌘ where this says Ctrl. Press **?** in the app for the same list
 
 | Keys | Action |
 |---|---|
+| Ctrl+K | Find an action by its name |
 | Space | Play or pause |
 | ← → | Back or forward one frame |
 | Shift+← Shift+→ | Back or forward ten frames |
@@ -47,6 +48,11 @@ On a Mac, use ⌘ where this says Ctrl. Press **?** in the app for the same list
 | Ctrl+Z, Ctrl+Shift+Z | Undo, redo |
 | Ctrl+J, Ctrl+I, Shift+T | Show or hide the chat area, side panel, timeline |
 | F6, Shift+F6 | Next or previous panel |
+
+**Ctrl+K** (**⌘K** on a Mac) opens a menu that finds and runs actions by name, such as **Split** or a
+speed. It also finds other projects, markers, and this project's media. Type part of a name, then press
+**Enter**; an action that cannot run now says why. In the editor you can also open it from **View
+options**, the small arrow beside the project name, under **Find an action**.
 
 ## Without a mouse
 
