@@ -191,6 +191,10 @@
     outline: 2px solid var(--focus);
     outline-offset: 1px;
   }
+  /* A new page puts the focus here for screen readers. There is nothing to press. */
+  h1:focus-visible {
+    outline: none;
+  }
   * {
     scrollbar-width: thin;
     scrollbar-color: var(--line-control) transparent;

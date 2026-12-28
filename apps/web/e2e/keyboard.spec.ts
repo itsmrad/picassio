@@ -67,7 +67,9 @@ test("a video is made with the keyboard alone, from signing up to undo", async (
   await keyboard.press("Enter");
 
   // Each new page starts at its heading.
-  await expect(page.getByRole("heading", { name: "Projects" })).toBeFocused();
+  const heading = page.getByRole("heading", { name: "Projects" });
+  await expect(heading).toBeFocused();
+  await expect(heading).toHaveCSS("outline-style", "none");
   await tabTo(page, button("New project"));
   await keyboard.press("Enter");
   await typeTo(page, "Vertical, 9:16", "Vertical");

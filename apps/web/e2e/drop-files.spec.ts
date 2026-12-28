@@ -101,6 +101,29 @@ test("a dropped file that cannot be used says so and leaves nothing behind", asy
 const namesOn = (doc: ProjectDoc, role: string) =>
   doc.tracks.filter((t) => t.role === role).flatMap((t) => t.clips.map((c) => c.name));
 
+test("a short sound gets a row for effects, and undo takes both away", async ({
+  page,
+  project,
+}) => {
+  await page.getByRole("grid", { name: "Tracks" }).waitFor();
+  const { tracks: before } = await project.doc();
+  const video = media("walk.mp4", "testsrc2=s=320x180:r=30:d=2");
+  const sound = media("door.wav", "sine=330:d=1");
+  await dropFiles(page, "Main", 200, [file(video), file(sound)]);
+  await expect
+    .poll(async () => namesOn(await project.doc(), "sfx"), { timeout: 25_000 })
+    .toEqual([basename(sound)]);
+  expect(namesOn(await project.doc(), "main")).toEqual([basename(video)]);
+  await expect(page.getByRole("row", { name: "Effects" })).toBeVisible();
+
+  // Each file is one step.
+  const undo = page.getByRole("button", { name: "Undo", exact: true });
+  await undo.click();
+  await expect.poll(async () => namesOn(await project.doc(), "sfx")).toEqual([]);
+  await undo.click();
+  await expect.poll(async () => (await project.doc()).tracks).toEqual(before);
+});
+
 test("a file that lands does not disturb typing", async ({ page, project }) => {
   await page.getByRole("grid", { name: "Tracks" }).waitFor();
   const release = await holdUploads(page);
