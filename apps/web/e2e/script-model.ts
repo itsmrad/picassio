@@ -102,6 +102,7 @@ export function scriptListening() {
 export function scriptModel() {
   const real = globalThis.fetch;
   globalThis.fetch = async (url, init) => {
+    if (String(url).startsWith("https://api.fal.ai/v1/models/pricing")) return Response.json({});
     if (!String(url).startsWith("https://api.anthropic.com/")) return real(url, init);
     const checked = findsNobody(String(url), init);
     if (checked) return checked;

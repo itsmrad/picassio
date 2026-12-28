@@ -1,4 +1,4 @@
-import { Ellipsis, Scissors } from "lucide-react";
+import { Clapperboard, Ellipsis, Scissors } from "lucide-react";
 import { lazy, Suspense, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Link, useLocation } from "wouter";
@@ -26,6 +26,21 @@ const OpenProjectDialog = lazy(async () => ({
 
 /** With fewer projects than this, looking is quicker than searching. */
 const SEARCH_FROM = 8;
+
+const WAYS = [
+  {
+    href: "/clips",
+    Icon: Scissors,
+    name: "Make clips from a long video",
+    hint: "Turn a talk or a stream into short clips with captions.",
+  },
+  {
+    href: "/recreate",
+    Icon: Clapperboard,
+    name: "Make a video like this one",
+    hint: "Paste a link or drop a video you like, and make your own.",
+  },
+];
 
 export function ProjectsPage() {
   const projects = useProjects();
@@ -151,18 +166,22 @@ export function ProjectsPage() {
         {newProject}
       </div>
 
-      <Link
-        href="/clips"
-        className="mb-6 flex items-center gap-3 rounded-control bg-bg-2 px-4 py-3 hover:bg-bg-3"
-      >
-        <Scissors aria-hidden className="size-4 shrink-0 text-text-2" />
-        <span className="min-w-0">
-          <span className="block font-medium">Make clips from a long video</span>
-          <span className="block text-sm text-text-2">
-            Turn a talk or a stream into short clips with captions.
-          </span>
-        </span>
-      </Link>
+      <ul aria-label="Other ways to start" className="mb-6 grid gap-3 sm:grid-cols-2">
+        {WAYS.map(({ href, Icon, name, hint }) => (
+          <li key={href}>
+            <Link
+              href={href}
+              className="flex h-full items-center gap-3 rounded-control bg-bg-2 px-4 py-3 hover:bg-bg-3"
+            >
+              <Icon aria-hidden className="size-4 shrink-0 text-text-2" />
+              <span className="min-w-0">
+                <span className="block font-medium">{name}</span>
+                <span className="block text-sm text-text-2">{hint}</span>
+              </span>
+            </Link>
+          </li>
+        ))}
+      </ul>
 
       {projects.error && !projects.data && (
         <EmptyState

@@ -52,6 +52,12 @@ const StylesPage = framed(async () => ({
 const StylePage = framed(async () => ({
   default: (await import("./styles-ui/style-page.tsx")).StylePage,
 }));
+const RecreateStartPage = framed(async () => ({
+  default: (await import("./recreate/start-page.tsx")).RecreateStartPage,
+}));
+const RecreatePage = framed(async () => ({
+  default: (await import("./recreate/recreate-page.tsx")).RecreatePage,
+}));
 const SharedStylePage = lazy(async () => ({
   default: (await import("./styles-ui/shared-style-page.tsx")).SharedStylePage,
 }));
@@ -181,6 +187,10 @@ function SignedIn() {
         <Route path="/project/:id">{({ id }) => <EditorPage key={id} projectId={id} />}</Route>
         <Route path="/project/:id/series">
           {({ id }) => <SeriesPage key={id} projectId={id} />}
+        </Route>
+        <Route path="/recreate" component={RecreateStartPage} />
+        <Route path="/recreate/:id/:step?">
+          {({ id, step }) => <RecreatePage key={id} id={id} step={step} />}
         </Route>
         <Route path="/clips" component={ClipsPage} />
         <Route path="/clips/:id">{({ id }) => <RunPage key={id} id={id} />}</Route>
