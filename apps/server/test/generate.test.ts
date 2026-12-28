@@ -435,6 +435,24 @@ test("when looking for a result has to stop, it is counted, and retry finds it w
   expect((await booked(found))!.units).toEqual({ count: 1 });
 });
 
+test("trying again is a new wish, so the budget of the message before does not refuse it", async () => {
+  const { generate: service } = server.services;
+  // It may have been charged, so it goes on counting for the message.
+  answers[`POST ${FAL}/fal-ai/flux/schnell`] = () => json({ detail: "busy" }, 504);
+  const message = { runId: "run_message-media", runLimitUsd: 0.006 };
+  const context = { ownerId: ana.userId, purpose: "image", ...message };
+  const { id } = await service.start(context, { kind: "image", prompt: "x" });
+  expect(await booked(await settled(id))).toMatchObject({ status: "unknown", costUsd: 0.006 });
+
+  answers = falPicture();
+  expect((await ana("POST", `/api/generate/${id}/retry`)).status).toBe(200);
+  const made = await settled(id);
+  expect(made.status).toBe("ready");
+  expect(await booked(made)).toMatchObject({ status: "spent", runId: null });
+  // The chat still finds what it started.
+  expect(made.generation.context).toMatchObject(message);
+});
+
 test("two retries at once start one try and set money aside once", async () => {
   const refused = () => json({ detail: "no" }, 422);
   answers[`POST ${FAL}/fal-ai/flux/schnell`] = refused;
