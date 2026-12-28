@@ -1,7 +1,7 @@
 import type { ProjectDoc } from "@picassio/core";
 import { fontNeeds } from "../src/fonts.ts";
 import { drawFrame, loadFonts, projectFonts } from "../src/index.ts";
-import { around, measuredLines, SCENES, testMedia } from "./scenes.ts";
+import { around, places, SCENES, testMedia } from "./scenes.ts";
 
 const media = testMedia((w, h) => new OffscreenCanvas(w, h));
 
@@ -23,14 +23,9 @@ const page = {
     return canvas.toDataURL("image/png");
   },
 
-  /** The lines of a text and how wide each is. */
-  async lines(content: string, font: string) {
-    await loadFonts(fontNeeds(content, font, 700));
-    return measuredLines(
-      canvasFor({ canvas: { width: 1, height: 1 } } as ProjectDoc, 1).ctx,
-      content,
-      font,
-    );
+  async places(content: string) {
+    await loadFonts(fontNeeds(content, "Inter", 700));
+    return places(document.createElement("canvas").getContext("2d")!, content);
   },
 
   /** Makes this tab like the browsers that have no canvas filters. */

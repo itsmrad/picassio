@@ -5,9 +5,10 @@ import {
   Op,
   type OpInput,
   type ProjectDoc,
+  TextStyle,
 } from "@picassio/core";
-import { cssFont } from "../src/fonts.ts";
-import { breakLines, type Ctx, type FrameMedia } from "../src/index.ts";
+import type { Ctx, FrameMedia } from "../src/index.ts";
+import { layoutText } from "../src/layout.ts";
 
 /** Pictures made with canvas calls, so Node and the browser start from the same pixels. */
 export function testMedia(
@@ -29,12 +30,12 @@ export function testMedia(
   };
 }
 
-/** A text broken into lines, with the width of each. */
-export function measuredLines(ctx: Ctx, content: string, font: string) {
-  ctx.font = cssFont(content, font, 700, 60);
-  const width = (text: string) => ctx.measureText(text).width;
-  return breakLines(content, 700, width).map((text) => ({ text, width: width(text) }));
-}
+/** Where the app puts each word of a text. */
+export const places = (ctx: Ctx, content: string) =>
+  layoutText(ctx, content, TextStyle.parse({ weight: 700, size: 0.0497, maxWidth: 0.36 }), {
+    width: 1920,
+    height: 1080,
+  }).words.map(({ text, x, y, width }) => ({ text, x, y, width }));
 
 function paint(canvas: OffscreenCanvas, name: string) {
   const ctx = canvas.getContext("2d")!;
