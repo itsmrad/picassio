@@ -93,6 +93,54 @@ describe("Arabic", () => {
       for (const { ink } of texts) expect(strips.some((b) => holds(b, ink))).toBe(true);
     }
   });
+
+  test("a name and a role stay on their block", () => {
+    const content = { name: "منى حداد", role: "مهندسة جسور" };
+    for (const shape of [WIDE, TALL])
+      for (const variant of ["plate", "bar", "tab"]) {
+        const { texts, clips } = watch(spec("lowerThird", variant, content), at(2500, 4000, shape));
+        const blocks = clips.filter((b) => b.w < shape[0] * 0.9);
+        expect(texts).toHaveLength(2);
+        for (const { ink } of texts)
+          expect(
+            blocks.some((b) => holds(b, ink)),
+            variant,
+          ).toBe(true);
+      }
+  });
+
+  test("the words of a button stay on it", () => {
+    const content = { title: "شكرا", action: "اشترك الآن" };
+    for (const shape of [WIDE, TALL])
+      for (const variant of ["sign", "screens"]) {
+        const graphic = spec("end", variant, content, { theme: "riso" });
+        const { texts } = watch(graphic, at(3000, 6000, shape));
+        const { ink, box } = texts.find((r) => r.text === content.action)!;
+        // The button is as wide as its words, from the start of their room.
+        expect(ink.x, variant).toBeCloseTo(box.x);
+      }
+  });
+
+  test("the two labels of a comparison stand at their own ends", () => {
+    const side = (label: string) => ({ image: "example", label });
+    const content = { before: side("قبل"), after: side("بعد") };
+    // The change rests half way here, and shows both.
+    const { texts } = watch(spec("beforeAfter", "wipe", content), at(3600, 6000, WIDE));
+    const ink = (label: string) => texts.find((r) => r.text === label)!.ink;
+    expect(ink("بعد").x + ink("بعد").w).toBeLessThan(WIDE[0] / 2);
+    expect(ink("قبل").x).toBeGreaterThan(WIDE[0] / 2);
+  });
+
+  test("a name in Latin letters keeps the order of its words", () => {
+    const { letters } = watch(
+      spec("title", "side", { title: "زرنا North Harbour أمس" }),
+      at(5000, 6000, WIDE),
+    );
+    const x = (word: string) => letters.find((w) => w.text === word)!.x;
+    expect(x("North")).toBeLessThan(x("Harbour"));
+    expect(x("Harbour")).toBeLessThan(x("زرنا"));
+    expect(x("أمس")).toBeLessThan(x("North"));
+  });
 });
 
 describe("callouts", () => {

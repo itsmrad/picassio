@@ -6,7 +6,7 @@ import { hash } from "./ease.ts";
 import { ICON_NAMES } from "./icons.ts";
 import { emptyUntil, judge, measuringCanvas, type Sample } from "./lint.ts";
 import { EXIT_MS, type Picture, type Speech, Stage, type TextRecord } from "./stage.ts";
-import { cut, type GraphicTemplate } from "./template.ts";
+import { cut, type GraphicTemplate, timesSigns } from "./template.ts";
 import { album } from "./templates/album.ts";
 import { bars } from "./templates/bars.ts";
 import { beforeAfter } from "./templates/before-after.ts";
@@ -182,7 +182,7 @@ function parseSaved(graphic: Record<string, unknown>) {
   for (const issue of checked.error.issues) {
     const most = issue.code === "custom" && issue.params?.mostLetters;
     if (!most) continue;
-    const full = at(content, issue.path) as string;
+    const full = timesSigns(at(content, issue.path) as string);
     const cut = full.replaceAll("*", "").trim().slice(0, most).trim();
     put(short, issue.path, cut);
     swapped.push({ path: issue.path, full: full.trim(), cut });

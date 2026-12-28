@@ -94,7 +94,8 @@ test.each([
   ["*東京*、*大阪*で会う", "東京大阪"],
   ["Learn *this today* please", "thistoday"],
   ["今天 *Hello 世界* 你好", "Hello世界"],
-  ["数量是5*3倍", ""],
+  ["数量*很大", ""],
+  ["The *new*-style bridge opens", "new-style"],
 ])("stresses the starred words of %s", (title, strong) => {
   const theme = Object.entries(THEMES).find(([, t]) => t.emphasis === "color")![0];
   const plain = written({
@@ -107,6 +108,18 @@ test.each([
   expect(same(seen)).toBe(same(plain));
   const colors = new Set(plain.map((s) => s.color));
   expect(same(seen.filter((s) => !colors.has(s.color)))).toBe(strong);
+});
+
+test.each([
+  ["3*4 = 12", "3×4 = 12"],
+  ["3 * 4 = 12", "3 × 4 = 12"],
+  ["数量是5*3倍", "数量是5×3倍"],
+  ["In 2024 *3 things* changed", "In 2024 3 things changed"],
+])("a star between two numbers is a times sign: %s", (title, shown) => {
+  const theme = Object.entries(THEMES).find(([, t]) => t.emphasis === "color")![0];
+  const seen = written({ template: "title", theme, content: { title } });
+  const drawn = seen.map((s) => s.text).join("");
+  expect(drawn.toLowerCase()).toBe(shown.replaceAll(" ", "").toLowerCase());
 });
 
 test("problems stay short however long the input is", () => {
