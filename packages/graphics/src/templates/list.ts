@@ -2,6 +2,7 @@ import { z } from "zod";
 import { backdrop } from "../art.ts";
 import { follow } from "../camera.ts";
 import { mix, readable } from "../color.ts";
+import { commonSize } from "../data.ts";
 import { lerp } from "../ease.ts";
 import { fillBox } from "../shapes.ts";
 import { type Box, type Stage, split } from "../stage.ts";
@@ -58,12 +59,12 @@ function rows(s: Stage, c: Content) {
 
   // The heading fills the frame until the first point needs the room.
   const opened = arrived[0]!;
-  const headBottom = safe.y + s.pick(150, 230, 160) * u;
+  const headBottom = safe.y + (s.fitted ? s.pick(180, 240, 200) : s.pick(150, 230, 160)) * u;
   const headRoom = { ...safe, h: headBottom - safe.y - 24 * u };
   const head = layout(s, c.heading, headRoom, {
     role: "title",
     maxLines: 2,
-    max: s.pick(104, 100, 84),
+    max: s.fitted ? s.pick(130, 120, 110) : s.pick(104, 100, 84),
     valign: "middle",
   });
   grown(
@@ -100,7 +101,7 @@ function rows(s: Stage, c: Content) {
     const at = starts[i]! + s.after(160);
     const words = layout(band, c.items[i]!.text, room, {
       role: "heading",
-      max: s.pick(84, 74, 64),
+      max: s.fitted ? s.pick(110, 96, 88) : s.pick(84, 74, 64),
       maxLines: count > 3 ? 2 : 3,
       valign: "middle",
     });
@@ -108,7 +109,10 @@ function rows(s: Stage, c: Content) {
     ctx.beginPath();
     ctx.rect(0, y, s.w, end - y);
     ctx.clip();
-    const zoom = Math.min(tall / each, 1.6);
+    // A band that makes room for the newest keeps its words as large as it can.
+    const zoom = s.fitted
+      ? Math.min(Math.max(tall / each, 1), 1.6, Math.max(0, tall - 20 * u) / words.box.h)
+      : Math.min(tall / each, 1.6);
     const mark = layout(
       band,
       String(i + 1),
@@ -131,7 +135,8 @@ function grown(s: Stage, l: TextLayout, middle: number, zoom: number, motion: Mo
   ctx.translate(box.x, middle);
   ctx.scale(size, size);
   ctx.translate(-box.x, -middle);
-  drawLayout(s, { ...l, box }, motion);
+  const seen = { x: box.x, y: middle - (box.h * size) / 2, w: box.w * size, h: box.h * size };
+  drawLayout(s, { ...l, box }, { ...motion, seen });
   ctx.restore();
 }
 
@@ -172,7 +177,12 @@ function focus(s: Stage, c: Content) {
       s,
       item.text,
       words!,
-      { role: "title", max: 150, maxLines: 5, valign: s.pick("middle", "top") },
+      {
+        role: "title",
+        max: s.fitted ? s.pick(240, 210, 190) : 150,
+        maxLines: 5,
+        valign: s.pick("middle", "top"),
+      },
       { at: at + s.after(80) },
     );
   });
@@ -201,16 +211,35 @@ function steps(s: Stage, c: Content) {
   const { u, colors, safe, ctx } = s;
   const count = c.items.length;
   const [head, body] = split(safe, "rows", [0.2, 1], 26 * u);
-  text(s, c.heading, head!, { role: "title", maxLines: 2, max: 92, valign: "top" }, { at: 60 });
+  text(
+    s,
+    c.heading,
+    head!,
+    { role: "title", maxLines: 2, max: s.fitted ? 120 : 92, valign: "top" },
+    { at: 60 },
+  );
   const bars = split(
     body!,
     "rows",
     c.items.map(() => 1),
     16 * u,
   );
+  const widthOf = (i: number) => bars[i]!.w * lerp(s.phone ? 0.86 : 0.7, 1, (i + 1) / count);
+  const words = { role: "body", max: 54, weight: 600, valign: "middle", maxLines: 4 } as const;
+  const room = (i: number): Box => {
+    const bar = bars[i]!;
+    return { x: bar.x + 116 * u, y: bar.y + 14 * u, w: widthOf(i) - 140 * u, h: bar.h - 28 * u };
+  };
+  const max = s.fitted
+    ? commonSize(
+        s,
+        c.items.map((_, i) => [item(c, i), room(i)]),
+        { ...words, max: 96 },
+      )
+    : words.max;
   bars.forEach((bar, i) => {
     const at = s.beat(i, count);
-    const width = bar.w * (0.7 + (0.3 * (i + 1)) / count);
+    const width = widthOf(i);
     const wait = s.arrive(Math.min(at, s.place(i)), 560);
     fillBox(ctx, { x: 0, y: bar.y, w: (bar.x + width) * wait, h: bar.h }, s.pale);
     if (s.t < at) {
@@ -230,13 +259,7 @@ function steps(s: Stage, c: Content) {
       { role: "title", max: 104, maxLines: 1, valign: "middle", color, on: fill },
       { at: at + s.after(120), enter: "mask" },
     );
-    text(
-      s,
-      item(c, i),
-      { x: bar.x + 116 * u, y: bar.y + 14 * u, w: width - 140 * u, h: bar.h - 28 * u },
-      { role: "body", max: 54, weight: 600, valign: "middle", maxLines: 4, color, on: fill },
-      { at: at + s.after(200) },
-    );
+    text(s, item(c, i), room(i), { ...words, max, color, on: fill }, { at: at + s.after(200) });
   });
 }
 
@@ -253,7 +276,7 @@ function staircase(s: Stage, c: Content) {
     s,
     c.heading,
     { ...safe, w: safe.w * 0.52, h: safe.h * 0.3 },
-    { role: "title", maxLines: 3, max: 104 },
+    { role: "title", maxLines: 3, max: s.fitted ? 130 : 104 },
     { at: 60 },
   );
 
@@ -300,7 +323,7 @@ function staircase(s: Stage, c: Content) {
       { x: left, y: top - 226 * u, w: right - left, h: 204 * u },
       {
         role: "heading",
-        max: 62,
+        max: s.fitted ? 96 : 62,
         min: 34,
         maxLines: 4,
         valign: "bottom",

@@ -57,6 +57,8 @@ export interface Motion {
   /** When each word is spoken. Unspoken words wait in the muted colour. */
   wordTimes?: number[];
   prop?: boolean;
+  /** Where the text is seen, when the canvas is scaled. For lint. */
+  seen?: Box;
 }
 
 export interface TextLayout {
@@ -563,7 +565,7 @@ function record(s: Stage, l: TextLayout, color: string, motion: Motion, opacity:
     size: l.size / s.u,
     minSize: l.options.min ?? roleOf(l.options.role, s.fitted).min,
     box: l.room,
-    ink: l.box,
+    ink: motion.seen ?? l.box,
     color,
     on: l.options.on ?? s.colors.bg,
     opacity: opacity * s.staying,
