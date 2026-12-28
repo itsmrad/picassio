@@ -189,7 +189,7 @@ export const dogs = tell(
         see("park", "post", "medium", {
           angle: 20,
           people: { post: { holds: "ball", feeling: "happy" } },
-          does: [act("post", "jump")],
+          does: [act("post", "raise-arms")],
         }),
       ],
     ],
@@ -225,7 +225,7 @@ export const dogs = tell(
         see("road", "rex", "medium", {
           angle: 0,
           people: { rex: { feeling: "happy" } },
-          does: [act("rex", "jump")],
+          does: [act("rex", "nod")],
         }),
         see("road", "rex ada", "full", {
           angle: 0,
@@ -235,7 +235,7 @@ export const dogs = tell(
         see("road", "rex", "close", { angle: 15, word: "1/2", does: [act("rex", "nod")] }),
         see("road", "rex", "full", {
           angle: -15,
-          does: [act("rex", "jump")],
+          does: [act("rex", "nod")],
           people: { rex: { feeling: "happy" } },
         }),
       ],

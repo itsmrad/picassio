@@ -344,7 +344,7 @@ export const rude = tell(
           angle: 0,
           height: "low",
           people: { wim: { holds: "umbrella" } },
-          does: [act("wim", "jump")],
+          does: [act("wim", "nod")],
         }),
         see("green", "wim", "close", {
           angle: 0,
@@ -391,7 +391,7 @@ export const rude = tell(
           angle: 0,
           word: "9 DAYS",
           people: { wim: { holds: "umbrella", feeling: "happy" }, olga: { feeling: "happy" } },
-          does: [act("olga", "jump"), act("wim", "dance", { at: 0.3 })],
+          does: [act("olga", "raise-arms"), act("wim", "dance", { at: 0.3 })],
         }),
       ],
     ],
