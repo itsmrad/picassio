@@ -1,35 +1,28 @@
-import type { FilmInput, MATERIALS, Part } from "./schema.ts";
+import { WORLDS } from "./worlds/all.ts";
+import {
+  ball,
+  box,
+  cone,
+  each,
+  type Piece,
+  type ReadyPlace,
+  ring,
+  tube,
+  type Way,
+} from "./worlds/blocks.ts";
 
 /** Ready props and places. All are data in the form that a scene uses, so each can be changed. */
-
-type Way = [number, number, number];
-type Material = (typeof MATERIALS)[number];
-const part =
-  (shape: Part["shape"]) =>
-  (size: Way, at: Way, colour: string, material: Material = "plastic", turn?: Way): Part => ({
-    ...{ shape, size, at, colour, material },
-    ...(turn && { turn }),
-  });
-const [box, tube, cone, ball, ring] = [
-  part("box"),
-  part("cylinder"),
-  part("cone"),
-  part("sphere"),
-  part("ring"),
-];
-/** The same part at several places. */
-const each = (places: Way[], make: (at: Way) => Part) => places.map(make);
 
 export interface ReadyProp {
   about: string;
   colour: string;
-  parts: (colour: string) => Part[];
+  parts: (colour: string) => Piece[];
   /** What opens, and around which upright line it turns. */
   door?: {
-    parts: (colour: string) => Part[];
+    parts: (colour: string) => Piece[];
     hinge: Way;
     degrees: number;
-    handle?: { at: Way; parts: Part[] };
+    handle?: { at: Way; parts: Piece[] };
   };
   light?: { at: Way; colour: string; power: number; reach: number; flame?: boolean };
   text?: { at: Way; width: number; colour: string };
@@ -54,7 +47,7 @@ const row = (
   from: number,
   step: number,
   colours: string[],
-  make: (x: number, colour: string, i: number) => Part,
+  make: (x: number, colour: string, i: number) => Piece,
 ) => colours.map((c, i) => make(from + i * step, c, i));
 
 export const PROPS: Record<string, ReadyProp> = {
@@ -290,7 +283,7 @@ export const PROPS: Record<string, ReadyProp> = {
       ...[0, 60, 120].map((d) => tube([0.24, 1.5, 0.24], [0, 0.16, 0], c, "wood", [0, d, 82])),
       ...Array.from(
         { length: 8 },
-        (_, i): Part =>
+        (_, i): Piece =>
           ball(
             [0.38, 0.3, 0.38],
             [Math.cos(i * 0.785) * 0.9, 0.1, Math.sin(i * 0.785) * 0.9],
@@ -397,7 +390,7 @@ export const PROPS: Record<string, ReadyProp> = {
       tube([1.14, 0.18, 1.14], [0, 0.46, 0], c),
       ...Array.from(
         { length: 6 },
-        (_, i): Part =>
+        (_, i): Piece =>
           ball(
             [0.18, 0.18, 0.18],
             [Math.cos(i * 1.047) * 0.42, 0.6, Math.sin(i * 1.047) * 0.42],
@@ -449,6 +442,17 @@ export const PROPS: Record<string, ReadyProp> = {
       box([0.29, 0.54, 0.02], [0, 0.16, 0.095], "#7fb6ff", "glow"),
     ],
     light: { at: [0, 0.3, 0.4], colour: "#7fb6ff", power: 2.5, reach: 4 },
+  },
+  broom: {
+    about: "to sweep with",
+    colour: "#d9a84a",
+    held: true,
+    soft: true,
+    parts: (c) => [
+      tube([0.09, 3, 0.09], [0, 0.5, 0], "#8a5733", "wood"),
+      box([0.62, 0.16, 0.2], [0, -0.96, 0], "#b0432c"),
+      box([0.72, 0.5, 0.26], [0, -1.26, 0], c, "cloth"),
+    ],
   },
   sword: {
     about: "long",
@@ -801,7 +805,7 @@ export const PROPS: Record<string, ReadyProp> = {
       box([5.3, 0.4, 4.3], [0, 14, 0], "#262c37", "stone"),
       ...Array.from(
         { length: 18 },
-        (_, i): Part =>
+        (_, i): Piece =>
           box(
             [0.8, 1, 0.08],
             [-1.5 + (i % 3) * 1.5, 1.8 + Math.floor(i / 3) * 2.1, 2.01],
@@ -880,7 +884,7 @@ export const PROPS: Record<string, ReadyProp> = {
   },
 };
 
-function hut(c: string, snow: boolean): Part[] {
+function hut(c: string, snow: boolean): Piece[] {
   const beam = "#3c2314";
   const white = (size: Way, at: Way) => (snow ? [box(size, at, "#cfe0ff", "snow")] : []);
   return [
@@ -913,9 +917,9 @@ function hut(c: string, snow: boolean): Part[] {
   ];
 }
 
-type ReadyPlace = Omit<FilmInput["places"][string], "from">;
 /** Everything stands clear of the middle, x -2 to 2 and z -1 to 3, where people act. */
 export const PLACES: Record<string, { about: string; place: ReadyPlace }> = {
+  ...WORLDS,
   hut: {
     about:
       "a wooden room with a door, a table with stools at [-1.7,0.75] and [1.7,0.75], a hanging lantern. Ids: door, table, lantern",

@@ -1,12 +1,18 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { PropNow } from "./act.ts";
+import { buildCrowd } from "./crowd.ts";
 import { MOOD } from "./moods.ts";
-import { group, type Material, mesh, paint, partMesh } from "./parts.ts";
+import { group, mesh, paint } from "./parts.ts";
 import { PROPS } from "./ready.ts";
 import type { GROUNDS, Place, Prop, WEATHER } from "./schema.ts";
-import { clamp, radians, seeded } from "./sums.ts";
+import { radians, seeded } from "./sums.ts";
 import { toy } from "./toy.ts";
+import { WORLDS } from "./worlds/all.ts";
+import type { Passing, Piece, Surface, World } from "./worlds/blocks.ts";
+import { pieceMesh } from "./worlds/build.ts";
+import { paintOf } from "./worlds/paints.ts";
+import { paintedSky } from "./worlds/sky.ts";
 
 export interface Lamp {
   /** Where it shines from, in the world. */
@@ -107,18 +113,20 @@ export function buildProp(prop: Prop): PropBody {
   const parts = prop.parts ?? ready?.parts(colour) ?? [];
   // What is seen through an open door can be another in each shot.
   const beyond = prop.prop === "door" ? parts.find((part) => part.material === "glow") : undefined;
-  const view = beyond && partMesh(beyond);
-  const still = joined(group(...parts.filter((part) => part !== beyond).map(partMesh)));
+  const view = beyond && pieceMesh(beyond as Piece);
+  const still = joined(
+    group(...parts.filter((part) => part !== beyond).map((part) => pieceMesh(part as Piece))),
+  );
   const inner = group(still, ...(view ? [view] : []));
   let leaf: THREE.Group | undefined;
   let grip: THREE.Group | undefined;
   if (ready?.door) {
     const { hinge, parts: moving, handle } = ready.door;
-    const it = joined(group(...moving(colour).map(partMesh)));
+    const it = joined(group(...moving(colour).map(pieceMesh)));
     it.position.set(-hinge[0], -hinge[1], -hinge[2]);
     leaf = group(it);
     if (handle) {
-      grip = joined(group(...handle.parts.map(partMesh)));
+      grip = joined(group(...handle.parts.map(pieceMesh)));
       grip.position.set(...(handle.at.map((v, i) => v - hinge[i]!) as [number, number, number]));
       leaf.add(grip);
     }
@@ -173,7 +181,7 @@ export function buildProp(prop: Prop): PropBody {
 
 const GROUND: Record<
   (typeof GROUNDS)[number],
-  { colour: string; material: Material; bumps: number }
+  { colour: string; material: Surface; bumps: number }
 > = {
   grass: { colour: "#5f9a45", material: "grass", bumps: 26 },
   snow: { colour: "#cfe0ff", material: "snow", bumps: 40 },
@@ -184,7 +192,130 @@ const GROUND: Record<
   wood: { colour: "#7a4a2a", material: "wood", bumps: 0 },
   tiles: { colour: "#d8cdb8", material: "tiles", bumps: 0 },
   water: { colour: "#2f7fa8", material: "glass", bumps: 0 },
+  paving: { colour: "#efdcb8", material: "paving", bumps: 0 },
+  cobbles: { colour: "#a8a39a", material: "cobbles", bumps: 0 },
 };
+
+type Live = (t: number, eye: THREE.Vector3, look: THREE.Vector3) => void;
+const forward = new THREE.Vector3(0, 0, 1);
+
+/** Everything around the people: houses on all sides, what stands between them, cars, birds, and a crowd. */
+function surround(world: World, place: Place, name: string, set: StageSet) {
+  const said = place.words ?? {};
+  const made = (pieces: Piece[]) => {
+    const [plain, written] = [
+      pieces.filter((p) => p.shape !== "words"),
+      pieces.filter((p) => p.shape === "words"),
+    ];
+    const signs = written.map((p) => {
+      const sign = words((p.name && said[p.name]) ?? p.text ?? "", p.size[0], p.colour);
+      sign.position.set(...p.at);
+      if (p.turn) sign.rotation.set(...(p.turn.map(radians) as [number, number, number]));
+      return sign;
+    });
+    return group(joined(group(...plain.map(pieceMesh))), ...signs);
+  };
+  for (const { pieces, at, turn } of world.sides ?? []) {
+    const side = made(pieces);
+    side.position.set(...at);
+    side.rotation.y = radians(turn);
+    // Too far away for a shadow that anybody sees.
+    side.traverse((m) => (m.castShadow = false));
+    set.root.add(side);
+    const out = forward
+      .clone()
+      .applyAxisAngle(new THREE.Vector3(0, 1, 0), radians(turn))
+      .negate();
+    set.walls.push({ mesh: side, out, at: new THREE.Vector3(...at) });
+  }
+  if (world.floor) {
+    const floor = made(world.floor);
+    floor.traverse((m) => (m.castShadow = false));
+    set.root.add(floor);
+  }
+  for (const { pieces, at, turn = 0, half } of world.loose ?? []) {
+    const one = made(pieces);
+    one.position.set(...at);
+    one.rotation.y = radians(turn);
+    set.root.add(one);
+    set.loose.push({ root: one, half });
+  }
+  const crowd = buildCrowd(
+    world.spots,
+    place.crowd ?? world.crowd,
+    name,
+    (prop) => buildProp({ prop, at: [0, 0, 0], turn: 0, size: 1 }).root,
+  );
+  const cars = (world.passing ?? []).map((way) => passes(way));
+  const birds = world.birds ? flock(world.birds, name) : undefined;
+  set.root.add(crowd.root, ...cars.map((c) => c.root), ...(birds ? [birds.root] : []));
+  set.root.userData.live = ((t, eye, look) => {
+    crowd.show(t, eye, look, set.root.parent);
+    for (const it of cars) it.show(t);
+    birds?.show(t);
+  }) satisfies Live;
+}
+
+/** Drives from one side to the other, and comes again after a while. */
+function passes({ prop, colour, from, to, speed, every, after }: Passing) {
+  const { root } = buildProp({ prop, colour, at: [0, 0, 0], turn: 0, size: 1 });
+  const [a, b] = [new THREE.Vector3(...from), new THREE.Vector3(...to)];
+  const takes = a.distanceTo(b) / speed;
+  root.rotation.y = Math.atan2(a.z - b.z, b.x - a.x);
+  return {
+    root,
+    show(t: number) {
+      // As if it had been driving before the film began.
+      const now = (t + after) % Math.max(every, takes);
+      root.visible = now < takes;
+      root.position.lerpVectors(a, b, now / takes);
+      root.position.y += Math.sin(t * 17) * 0.012;
+    },
+  };
+}
+
+/** Birds that circle high over the houses. */
+function flock(count: number, name: string) {
+  const random = seeded(`${name}birds`);
+  const wing = new THREE.BufferGeometry();
+  wing.setAttribute(
+    "position",
+    new THREE.Float32BufferAttribute([0, 0, 0.16, 0, 0, -0.16, 0.8, 0, -0.1], 3),
+  );
+  const many = new THREE.InstancedMesh(
+    wing,
+    new THREE.MeshBasicMaterial({ color: "#2c3550", side: THREE.DoubleSide, fog: false }),
+    count * 2,
+  );
+  many.frustumCulled = false;
+  const each = Array.from({ length: count }, () => ({
+    ...{ far: 9 + random() * 14, up: 13 + random() * 7, from: random() * 6.3 },
+    ...{ pace: 0.16 + random() * 0.08, beat: 7 + random() * 3 },
+  }));
+  const [m, one] = [new THREE.Matrix4(), new THREE.Object3D()];
+  one.rotation.order = "YXZ";
+  return {
+    root: many,
+    show(t: number) {
+      for (const [i, b] of each.entries()) {
+        const a = b.from + t * b.pace;
+        one.position.set(
+          Math.sin(a) * b.far,
+          b.up + Math.sin(t + i) * 0.5,
+          Math.cos(a) * b.far - 6,
+        );
+        for (const s of [0, 1]) {
+          one.rotation.set(0, a + Math.PI / 2, 0);
+          one.scale.set(s ? 1 : -1, 1, 1);
+          one.rotation.z = (s ? 1 : -1) * Math.sin(t * b.beat + i) * 0.6;
+          one.updateMatrix();
+          many.setMatrixAt(i * 2 + s, m.copy(one.matrix));
+        }
+      }
+      many.instanceMatrix.needsUpdate = true;
+    },
+  };
+}
 
 export function buildSet(place: Place, name: string): StageSet {
   const root = new THREE.Group();
@@ -201,9 +332,12 @@ export function buildSet(place: Place, name: string): StageSet {
   const ground = GROUND[place.ground ?? (place.inside ? "wood" : "grass")];
   const tone = place.groundColour ?? ground.colour;
   const random = seeded(name);
-  if (place.inside) room(place, set, paint(tone, ground.material));
+  if (place.inside) room(place, set, paintOf(tone, ground.material));
   else {
-    const floor = mesh("box", [80, 0.4, 80], [0, -0.2, 0], paint(tone, ground.material), 0.01);
+    const floor = pieceMesh({
+      ...{ shape: "box", size: [80, 0.4, 80], at: [0, -0.2, 0] },
+      ...{ colour: tone, material: ground.material },
+    });
     floor.castShadow = false;
     root.add(floor);
     for (let i = 0; i < ground.bumps; i++) {
@@ -216,7 +350,7 @@ export function buildSet(place: Place, name: string): StageSet {
         "box",
         [w, high * 2, w * 0.8],
         [x, 0, z],
-        paint(tone, ground.material),
+        paintOf(tone, ground.material),
         0.1,
       );
       bump.castShadow = false;
@@ -247,6 +381,8 @@ export function buildSet(place: Place, name: string): StageSet {
     if (prop.id) set.props.set(prop.id, body);
   }
   root.add(joined(still));
+  const world = place.from ? WORLDS[place.from] : undefined;
+  if (world) surround(world, place, name, set);
   for (const { prop, count, nearest, farthest, size, colour } of place.scatter) {
     const model = buildProp({ prop, colour, at: [0, 0, 0], turn: 0, size: 1 }).root;
     for (let i = 0; i < count; i++) {
@@ -348,27 +484,21 @@ function room(
 
 /** A sky that is light at its foot, with what belongs to the hour. */
 export function buildSky(mood: keyof typeof MOOD) {
-  const { sky, stars, moon, sun } = MOOD[mood];
-  const shape = new THREE.SphereGeometry(70, 24, 16);
-  const [top, low] = sky.map((c) => new THREE.Color(c)) as [THREE.Color, THREE.Color];
-  const colours: number[] = [];
-  const at = shape.getAttribute("position")!;
-  for (let i = 0; i < at.count; i++) {
-    const c = low.clone().lerp(top, clamp((at.getY(i) / 70) * 1.7) ** 0.7);
-    colours.push(c.r, c.g, c.b);
-  }
-  shape.setAttribute("color", new THREE.Float32BufferAttribute(colours, 3));
+  const { stars, moon } = MOOD[mood];
+  // Its middle is a little lower than the ground, so that the foot of the sky is never a line.
+  const shape = new THREE.SphereGeometry(70, 32, 20).rotateY(-Math.PI / 2);
   const root = group(
     new THREE.Mesh(
       shape,
       new THREE.MeshBasicMaterial({
-        vertexColors: true,
+        map: paintedSky(mood),
         side: THREE.BackSide,
         fog: false,
         depthWrite: false,
       }),
     ),
   );
+  root.userData.isAir = true;
   const random = seeded(mood);
   const add = (
     shapeOf: THREE.BufferGeometry,
@@ -419,39 +549,33 @@ export function buildSky(mood: keyof typeof MOOD) {
       () => on(Math.PI + 0.42, 0.5, 60, new THREE.Vector3(4, 4, 1)),
       1,
     );
-  if (mood === "day" || mood === "grey" || mood === "golden") {
-    const tone = new THREE.Color(
-      mood === "day" ? "#ffffff" : mood === "grey" ? "#c2c9d0" : "#ffd9b8",
-    );
-    const clouds = Array.from(
-      { length: 9 },
-      (_, i) => [i * 0.7 + random() * 0.4, 0.2 + random() * 0.4] as const,
-    );
-    add(
-      cube,
-      tone,
-      (i) => {
-        const [yaw, up] = clouds[Math.floor(i / 3)]!;
-        return on(
-          yaw + ((i % 3) - 1) * 0.07,
-          up + (i % 3 === 1 ? 0.02 : 0),
-          62,
-          new THREE.Vector3(6 - (i % 3), i % 3 === 1 ? 3 : 1.8, 2),
-        );
-      },
-      27,
-    );
-  }
-  void sun;
   return root;
 }
 
 interface Drops {
-  root: THREE.InstancedMesh;
+  root: THREE.Object3D;
   show(t: number, eye: THREE.Vector3, look: THREE.Vector3): void;
 }
-/** Things that fall or float in the air. None comes so near to the lens that it covers a face. */
-export function buildWeather(kind: (typeof WEATHER)[number]): Drops | null {
+/**
+ * What moves by itself: things that fall or float in the air, and those who belong to the place.
+ * shortcut: the stage knows only the first, so the others are found through the scene that both are
+ * in. When stage.ts keeps what `buildSet` answers in `live`, it can show them itself.
+ */
+export function buildWeather(kind: (typeof WEATHER)[number]): Drops {
+  const air = buildAir(kind);
+  const root = group(...(air ? [air.root] : []));
+  root.userData.isAir = true;
+  return {
+    root,
+    show(t, eye, look) {
+      air?.show(t, eye, look);
+      for (const other of root.parent?.children ?? [])
+        (other.userData.live as Live | undefined)?.(t, eye, look);
+    },
+  };
+}
+/** None comes so near to the lens that it covers a face. */
+function buildAir(kind: (typeof WEATHER)[number]) {
   const looks = {
     snow: { count: 360, size: [0.05, 0.05, 0.05], colour: "#e6efff", fall: 1.1, drift: 0.35 },
     rain: { count: 520, size: [0.012, 0.42, 0.012], colour: "#a9c4e6", fall: 13, drift: 0 },
@@ -494,7 +618,7 @@ export function buildWeather(kind: (typeof WEATHER)[number]): Drops | null {
   const around = (v: number, middle: number) => middle - w / 2 + ((((v * w - middle) % w) + w) % w);
   return {
     root,
-    show(t, eye, look) {
+    show(t: number, eye: THREE.Vector3, look: THREE.Vector3) {
       const clear = Math.min(4.5, eye.distanceTo(look) * 0.62);
       for (const [i, d] of each.entries()) {
         const y = ((((d.y * h - t * fall * d.v) % h) + h) % h) - 0.1;
