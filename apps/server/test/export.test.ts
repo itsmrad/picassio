@@ -185,11 +185,12 @@ test("every cut lands on its frame, and sound stays with the picture", async () 
 }, 60_000);
 
 test("two buffers take turns, and a frame stays whole while the next is read", async () => {
-  const { ffmpeg, projects } = server.services;
+  const { assets, config, ffmpeg, projects } = server.services;
   const clip = { type: "video", assetId: film, startMs: 0, durationMs: 2000 } as const;
   const id = await project([{ role: "main", clips: [clip] }]);
   const { doc } = await projects.get(id, ana.userId);
-  const path = join(dir, "film.mp4");
+  const { original } = (await assets.get(film, ana.userId)).files;
+  const path = join(config.DATA_DIR, "files", original!);
   const files = { [film]: { path, info: await ffmpeg.probe(path) } };
   const size = { width: 480, height: 270 };
   const { signal } = new AbortController();
