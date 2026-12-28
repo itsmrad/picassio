@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readdirSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { Clip, type ClipInput, newId, type Op, type ProjectDoc, Track } from "@picassio/core";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
@@ -8,7 +8,12 @@ import { forgetSnapshots } from "../src/media/export.ts";
 import { ExportSettings, expectedBytes, planExport } from "../src/media/export-settings.ts";
 import { FfmpegError } from "../src/media/ffmpeg.ts";
 import { registerMediaJobs } from "../src/media/index.ts";
-import { mostThreads, renderThreads, threadsWhenFree } from "../src/media/render-pool.ts";
+import {
+  mostThreads,
+  renderParts,
+  renderThreads,
+  threadsWhenFree,
+} from "../src/media/render-pool.ts";
 import { testServer, until } from "./helpers.ts";
 
 let server: Awaited<ReturnType<typeof testServer>>;
@@ -501,6 +506,46 @@ test("sound files: volume, fades, ducking, and loudness", async () => {
   expect(truePeakDb).toBeLessThanOrEqual(-0.9);
 }, 60_000);
 
+test("a picture is the frame that the preview shows, and no size is refused too late", async () => {
+  const id = await project([cuts(film)], { width: 480, height: 270 });
+  const { doc } = await server.services.projects.get(id, ana.userId);
+  const frame = (startMs: number) =>
+    planExport(doc, ExportSettings.parse({ format: "png", startMs })).from;
+  // Frame 31 begins at 1033.3 ms, and the editor rounds that to 1033.
+  expect([1000, 1020, 1032, 1033, 1034].map(frame)).toEqual([30, 30, 30, 31, 31]);
+
+  const sized = (width: number, height: number, resolution: number) =>
+    planExport(
+      { ...doc, canvas: { ...doc.canvas, width, height } },
+      ExportSettings.parse({ format: "mp4", resolution }),
+    ).size;
+  expect(sized(64, 64, 64)).toEqual({ width: 64, height: 64 });
+  expect(() => sized(1920, 100, 1080)).toThrow("That is too large. Pick a smaller size.");
+});
+
+test("a short part needs only the files near it", async () => {
+  const { assets } = server.services;
+  const lost = await assets.create({
+    ...{ ownerId: ana.userId, status: "failed", source: "upload" },
+    ...{ kind: "video", name: "lost.mp4", mime: "video/mp4" },
+  });
+  const near = { type: "video", assetId: film, startMs: 0, durationMs: 2000 } as const;
+  const far = { type: "video", assetId: lost.id, startMs: 20_000, durationMs: 2000 } as const;
+  const id = await project([{ role: "main", clips: [near, far] }], { width: 480, height: 270 });
+  const { path } = await exported(id, { format: "mp4", endMs: 1000 });
+  expect(await frameNumbers(path)).toEqual(Array.from({ length: 30 }, (_, i) => i));
+  const whole = await ana("POST", `/api/projects/${id}/exports`, { format: "mp4" });
+  expect([whole.status, whole.body.error.code]).toEqual([422, "missing_file"]);
+
+  const music = { type: "audio", assetId: lost.id, startMs: 0, durationMs: 2000 } as const;
+  const silent = { role: "music", kind: "audio", muted: true, clips: [music] };
+  const quiet = await project([{ role: "main", clips: [near] }, silent], {
+    width: 480,
+    height: 270,
+  });
+  await exported(quiet, { format: "png" });
+}, 60_000);
+
 test("a still picture, and captions as files", async () => {
   const words = [
     { text: "Hello", startMs: 0, endMs: 400 },
@@ -599,6 +644,53 @@ test("a second try goes on from the finished parts", async () => {
   expect(seen).toHaveLength(2);
   expect(seen[0]!.length).toBeGreaterThan(1);
   expect(seen[1]).toEqual(seen[0]);
+}, 60_000);
+
+test("an export that fills the disk gives the room back", async () => {
+  const { ffmpeg, config } = server.services;
+  const run = ffmpeg.run.bind(ffmpeg);
+  let work = "";
+  const spy = vi.spyOn(ffmpeg, "run").mockImplementation(async (args, options) => {
+    const list = args.find((arg) => arg.endsWith("parts.txt"));
+    if (!list?.startsWith(config.DATA_DIR)) return run(args, options);
+    work = dirname(list);
+    expect(readdirSync(work).some((name) => name.startsWith("part-"))).toBe(true);
+    throw new FfmpegError("No space left on device", "disk-full");
+  });
+  const id = await project([cuts(film)], { width: 480, height: 270 });
+  const { body: job } = await ana("POST", `/api/projects/${id}/exports`, { format: "mp4" });
+  const error = await until(async () => (await ana("GET", `/api/jobs/${job.id}`)).body.error);
+  const left = existsSync(work);
+  await ana("POST", `/api/jobs/${job.id}/cancel`);
+  spy.mockRestore();
+  expect(error).toBe("The server has run out of disk space. Try again later.");
+  expect([work.includes(job.id), left]).toEqual([true, false]);
+}, 60_000);
+
+test("a part that is not finished leaves no file", async () => {
+  const { config, projects } = server.services;
+  const minute = { type: "text", text: "Hi", startMs: 0, durationMs: 60_000 } as const;
+  const id = await project([{ role: "overlay", clips: [minute] }]);
+  const { doc } = await projects.get(id, ana.userId);
+  const folder = join(dir, "parts");
+  mkdirSync(folder);
+  const stop = new AbortController();
+  let begun = 0;
+  const work = {
+    programs: { FFMPEG_PATH: config.FFMPEG_PATH, FFPROBE_PATH: config.FFPROBE_PATH },
+    ...{ doc, files: {}, size: { width: 320, height: 180 }, fps: 30, encoder: ["-c:v", "mjpeg"] },
+  };
+  const parts = [{ from: 0, to: 1800, path: join(folder, "part.mp4") }];
+  const rendering = renderParts(work, parts, {
+    ...{ signal: stop.signal, threads: 1 },
+    onFrames: () => {
+      begun ||= readdirSync(folder).length;
+      if (begun) stop.abort("cancelled");
+    },
+  });
+  await expect(rendering).rejects.toBe("cancelled");
+  expect(begun).toBe(1);
+  expect(readdirSync(folder)).toEqual([]);
 }, 60_000);
 
 const ffmpegProcesses = () =>

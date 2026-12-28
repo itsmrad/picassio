@@ -77,9 +77,11 @@ export const drawable = (video: VideoInfo, size: Size) =>
 const SRGB = "out_primaries=bt709:out_transfer=iec61966-2-1";
 
 /** A picture file for drawing: RGBA pixels, in the colours a browser shows by its colour profile. */
-export function still({ transparent }: VideoInfo, { width, height }: Size) {
-  if (!transparent) return `iccdetect,scale=${width}:${height}:${SRGB},format=rgba`;
-  return `iccdetect,scale,format=gbrap,${resizeSeeThrough({ width, height })},scale=${SRGB},format=rgba`;
+export function still({ transparent }: VideoInfo, size: Size, readsProfiles: boolean) {
+  const profile = readsProfiles ? "iccdetect," : "";
+  return transparent
+    ? `${profile}scale,format=gbrap,${resizeSeeThrough(size)},scale=${SRGB},format=rgba`
+    : `${profile}scale=${size.width}:${size.height}:${SRGB},format=rgba`;
 }
 
 /** Transparent pictures are shown on white where a file has no transparency. */

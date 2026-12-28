@@ -233,27 +233,30 @@ export class FrameRenderer {
 
   private image(clip: ClipOf<"image">): Promise<Picture> {
     const { width, height } = this.decodeSize(clip);
-    const { path, info } = this.file(clip);
     const key = `${clip.assetId} ${width}`;
     let picture = this.images.get(key);
     if (!picture) {
-      const args = [
-        ...(info.kind === "video" ? decoder(info.video!) : []),
-        ...["-i", path, "-map", `0:${info.video!.index}`, "-frames:v", "1"],
-      ].concat([
-        "-vf",
-        // A graphic can hold a video, whose colours need more care.
-        (info.kind === "video" ? drawable : still)(info.video!, { width, height }),
-        "-f",
-        "rawvideo",
-        "pipe:1",
-      ]);
-      picture = this.project.ffmpeg
-        .run(args, { signal: this.project.signal })
-        .then(({ stdout }) => new Picture(stdout, { width, height }, !info.video!.transparent));
+      picture = this.readImage(this.file(clip), { width, height });
       this.images.set(key, picture);
     }
     return picture;
+  }
+
+  private async readImage({ path, info }: SourceFile, size: Size): Promise<Picture> {
+    const { ffmpeg, signal } = this.project;
+    const video = info.video!;
+    // A graphic can hold a video, whose colours need more care.
+    const isVideo = info.kind === "video";
+    const filters = isVideo
+      ? drawable(video, size)
+      : still(video, size, await ffmpeg.readsProfiles());
+    const args = [
+      ...(isVideo ? decoder(video) : []),
+      ...["-i", path, "-map", `0:${video.index}`, "-frames:v", "1"],
+      ...["-vf", filters, "-f", "rawvideo", "pipe:1"],
+    ];
+    const { stdout } = await ffmpeg.run(args, { signal });
+    return new Picture(stdout, size, !video.transparent);
   }
 
   /**

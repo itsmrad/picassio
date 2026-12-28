@@ -63,6 +63,14 @@ export class Ffmpeg {
     this.ffprobe = config.FFPROBE_PATH;
   }
 
+  private profiles: Promise<boolean> | undefined;
+
+  /** Some builds, such as the one from Homebrew, cannot read colour profiles. */
+  readsProfiles(): Promise<boolean> {
+    this.profiles ??= this.run(["-filters"]).then(({ stdout }) => stdout.includes(" iccdetect "));
+    return this.profiles;
+  }
+
   /** Runs FFmpeg with these arguments. Safety options are added to every `-i`. */
   async run(args: string[], options: RunOptions = {}): Promise<{ stdout: Buffer; log: string }> {
     const common = ["-hide_banner", "-y", "-loglevel", "level+info", "-nostats"];
