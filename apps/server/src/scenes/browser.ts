@@ -1,5 +1,4 @@
 import { execFile } from "node:child_process";
-import { existsSync } from "node:fs";
 import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { createRequire, stripTypeScriptTypes } from "node:module";
 import { tmpdir } from "node:os";
@@ -41,7 +40,7 @@ const START_MS = 60_000;
 const WATCH_MS = 1000;
 
 export const NO_BROWSER =
-  "This server cannot film scenes yet: it has no Chromium. Whoever runs it can install one, see SCENES_CHROMIUM in docs/self-hosting.md.";
+  "Films with 3D toys cannot be made on this server yet: it has no Chromium. Whoever runs it finds how to install one in docs/self-hosting.md.";
 
 export interface Size {
   width: number;
@@ -49,12 +48,6 @@ export interface Size {
   shape: Film["shape"];
 }
 type Settings = Pick<Config, "SCENES_CHROMIUM" | "SCENES_SANDBOX" | "SCENES_MEMORY_GB">;
-
-/** The browser that films, or nothing when this server has none. */
-export function findBrowser({ SCENES_CHROMIUM }: Pick<Settings, "SCENES_CHROMIUM">) {
-  const path = SCENES_CHROMIUM || chromium.executablePath();
-  return path && existsSync(path) ? path : undefined;
-}
 
 async function fileFor(path: string): Promise<{ body: string | Buffer; type: string } | undefined> {
   if (path === "/") return { body: HTML, type: "text/html" };
@@ -74,19 +67,21 @@ async function fileFor(path: string): Promise<{ body: string | Buffer; type: str
  */
 export async function openCamera(settings: Settings, signal: AbortSignal) {
   signal.throwIfAborted();
-  const executablePath = findBrowser(settings);
-  if (!executablePath) throw new AppError(503, "no_browser", NO_BROWSER);
   // It dies at once when it has nowhere to write.
   const home = await mkdtemp(join(tmpdir(), "scenes-"));
   const server = await chromium
     .launchServer({
-      ...{ executablePath, args: ARGUMENTS, timeout: START_MS, host: "127.0.0.1" },
+      // Empty: the one that Playwright installed, if it did.
+      executablePath: settings.SCENES_CHROMIUM,
+      ...{ args: ARGUMENTS, timeout: START_MS, host: "127.0.0.1" },
       chromiumSandbox: settings.SCENES_SANDBOX,
       env: { PATH: process.env.PATH ?? "", HOME: home },
       ...{ handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false },
     })
     .catch(async (error: Error) => {
       await rm(home, { recursive: true, force: true });
+      if (/executable doesn't exist|ENOENT/i.test(error.message))
+        throw new AppError(503, "no_browser", NO_BROWSER);
       throw /No usable sandbox|setuid sandbox|sandbox_host/i.test(error.message)
         ? new PlainError(NO_SANDBOX)
         : error;
@@ -140,12 +135,20 @@ export async function openCamera(settings: Settings, signal: AbortSignal) {
     throw error;
   }
 }
+
+let works = false;
+/** Fails with the reason when this server cannot film, so that nobody writes a story in vain. */
+export async function requireCamera(settings: Settings, signal: AbortSignal) {
+  if (works) return;
+  await (await openCamera(settings, signal)).close();
+  works = true;
+}
 export type SceneCamera = Awaited<ReturnType<typeof openCamera>>;
 
 const TOO_MUCH =
   "This scene needs more memory than the server gives to one. Use fewer props and people in a shot.";
 const NO_SANDBOX =
-  "Chromium cannot lock itself in on this server, so no scenes are filmed. See SCENES_SANDBOX in docs/self-hosting.md.";
+  "Films with 3D toys cannot be made on this server yet: its system does not let Chromium lock itself in. Whoever runs it finds how in docs/self-hosting.md.";
 
 async function openPage(address: string) {
   const browser = await chromium.connect(address);

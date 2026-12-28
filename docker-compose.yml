@@ -7,7 +7,8 @@ x-picassio: &picassio
   read_only: true
   tmpfs: [/tmp]
   cap_drop: [ALL]
-  security_opt: ["no-new-privileges:true"]
+  # Docker's own rules, and three calls more, with which Chromium locks itself in. It films the scenes.
+  security_opt: ["no-new-privileges:true", "seccomp:deploy/seccomp.json"]
   volumes: ["media:/data"]
   env_file: [{ path: .env, required: false }]
   depends_on: { database: { condition: service_healthy } }

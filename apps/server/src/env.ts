@@ -154,6 +154,11 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): Config {
       );
     }
   }
+  if (env.NODE_ENV === "production" && !env.SCENES_SANDBOX) {
+    throw new Error(
+      "SCENES_SANDBOX=false is only for a developer's own machine. Leave it empty, and let Chromium lock itself in: docs/self-hosting.md says how.",
+    );
+  }
   const home = isAtHome(env.APP_URL);
   if (env.LOCAL_AGENTS && (env.NODE_ENV === "production" || !home)) {
     throw new Error(

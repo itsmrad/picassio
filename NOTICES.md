@@ -11,4 +11,6 @@ Parts of Picassio made by others, where the licence asks us to say more than the
 - **MODNet** by Zhanghan Ke and others, Apache 2.0, weights included, in the ONNX format from
   `Xenova/modnet` on Hugging Face. It finds people when a background is removed. It is not in this
   repository: a server downloads it when somebody first needs it. Source: https://github.com/ZHKKKe/MODNet
+- **Rules for system calls** in `deploy/seccomp.json`: those of Docker, from the Moby project, Apache 2.0, with
+  three calls added at the end. Source: https://github.com/moby/profiles
 - **Fonts**: their licences are in `packages/render/fonts/licenses/`.

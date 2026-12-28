@@ -21,7 +21,7 @@ import { seconds } from "../media/ffmpeg.ts";
 import { DISK_FULL, ingest } from "../media/ingest.ts";
 import type { Services } from "../services.ts";
 import { newWork } from "../work.ts";
-import { findBrowser, NO_BROWSER, openCamera, type Size } from "./browser.ts";
+import { openCamera, type Size } from "./browser.ts";
 
 export const FILM_JOB = "scene.film";
 /** Drawn at this part of the full size, then made larger. Blocks lose nothing by it, and time is halved. */
@@ -76,8 +76,6 @@ export async function startFilming(
 ): Promise<Asset> {
   const { assets, config, database, jobs } = services;
   const { ownerId, projectId } = place;
-  if (config.ROLE !== "web" && !findBrowser(config))
-    throw new AppError(503, "no_browser", NO_BROWSER);
   const { plan } = planFilm(Film.parse(scene.film), scene.voices);
   const going = await jobs.unfinished({ type: FILM_JOB, ownerId, payload: {} });
   if (going) {

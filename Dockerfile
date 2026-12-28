@@ -29,6 +29,11 @@ RUN find node_modules/.bun/onnxruntime-node@*/node_modules/onnxruntime-node/bin/
 RUN rm -r packages/render/fonts/slices
 
 FROM base
+# Draws the scenes with 3D toys. Debian keeps it safe with updates.
+RUN apt-get update && \
+  apt-get install --yes --no-install-recommends chromium-headless-shell && \
+  rm -r /var/lib/apt/lists/*
+ENV SCENES_CHROMIUM=/usr/bin/chromium-headless-shell
 ENV NODE_ENV=production DATA_DIR=/data MODELS_DIR=/data/models \
   FFMPEG_PATH=/usr/local/bin/ffmpeg FFPROBE_PATH=/usr/local/bin/ffprobe
 COPY --from=programs /ffmpeg /usr/local/bin

@@ -10,7 +10,7 @@ import { z } from "zod";
 import type { Asset } from "../../assets/service.ts";
 import { AppError } from "../../errors.ts";
 import { GenerateRequest } from "../../generate/request.ts";
-import { openCamera } from "../../scenes/browser.ts";
+import { openCamera, requireCamera } from "../../scenes/browser.ts";
 import { type Change, type Checked, changed, check } from "../../scenes/change.ts";
 import { FILM_JOB, isFilmed, sceneOf, sizeAt, startFilming } from "../../scenes/film.ts";
 import { arrange } from "../../scenes/place.ts";
@@ -54,8 +54,8 @@ export const sceneKit = defineTool({
     shots: z.array(z.string()).max(20).optional().describe("Only these shots of it"),
   }),
   does: "read",
-  async run(session, input) {
-    const { scenes } = session.services;
+  async run(session, input, signal = NEVER) {
+    const { config, scenes } = session.services;
     const { ownerId, projectId } = session.options;
     if (input.scene) {
       const { film } = await sceneCalled(session, input.scene);
@@ -64,6 +64,7 @@ export const sceneKit = defineTool({
         : film;
       return { text: contained(cutTo(JSON.stringify(shown), MAX_SHOWN)) };
     }
+    await requireCamera(config, signal);
     const [known, all] = await Promise.all([
       scenes.known(ownerId, projectId),
       scenes.list(ownerId, projectId),
@@ -87,7 +88,7 @@ export const scene = defineTool({
   name: "scene",
   title: "Writing the scene",
   description:
-    "Write a film with blocky 3D toy figures, or change it. Free, and no video service is needed. Read scene_kit first. Send only what is new or different: cast, places, and shots are kept by name, and a shot by its id. It answers with everything that is wrong. A long film can be sent in several calls.",
+    "Write a film with blocky 3D toy figures, or change it. Free, and no video service is needed. Read scene_kit first. Send only what is new or different: cast, places, and shots are kept by name, and a shot by its id. It answers with everything that is wrong. Send a new story in parts, or it gets too long: first cast, places, and score, then five or six shots in each call.",
   input: z.object({
     scene: SceneName,
     title: z.string().max(80).optional(),

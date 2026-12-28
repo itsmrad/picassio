@@ -38,6 +38,8 @@ jobs:
       # One test compares frames drawn by Node and by a real browser.
       - run: npx playwright install --with-deps --only-shell chromium
         working-directory: packages/render
+      # Ubuntu lets no program lock itself in. The Chromium that films scenes must, also in its tests.
+      - run: sudo sysctl --write kernel.apparmor_restrict_unprivileged_userns=0
       - run: npm test
       # The queue relies on real row locks, which embedded Postgres does not exercise.
       - run: npx vitest run apps/server/test/jobs.test.ts apps/server/test/projects.test.ts apps/server/test/events.test.ts apps/server/test/assets.test.ts apps/server/test/ai.test.ts apps/server/test/access.test.ts apps/server/test/sharing.test.ts apps/server/test/runs.test.ts apps/server/test/runs-limits.test.ts apps/server/test/webhooks.test.ts apps/server/test/limits.test.ts apps/server/test/account-email.test.ts apps/server/test/generate.test.ts apps/server/test/stock.test.ts apps/server/test/comments.test.ts apps/server/test/delete-account.test.ts --no-file-parallelism
