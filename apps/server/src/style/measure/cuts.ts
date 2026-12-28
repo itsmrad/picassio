@@ -73,9 +73,10 @@ export async function findCuts(scan: Scan): Promise<CutScan> {
     spread[i] = s;
   }
   const cuts: Cut[] = [];
+  const dips = findDips(scan);
   const reach = Math.round(scan.fps / 3);
   for (let i = 1; i < frames; i++) {
-    if (change[i]! < 1.5) continue;
+    if (change[i]! < 1.5 || dips.some((d) => i > d.start && i <= d.end)) continue;
     await breathe();
     const near: number[] = [];
     for (let j = Math.max(1, i - reach); j <= Math.min(frames - 1, i + reach); j++) {
@@ -100,13 +101,64 @@ export async function findCuts(scan: Scan): Promise<CutScan> {
       ...jump,
     });
   }
-  const gradual = await findGradual(scan, change, cuts);
-  return { cuts: joinHalves(scan, [...cuts, ...gradual]), change };
+  const gradual = await findGradual(scan, change, [
+    ...cuts.map(({ frame }) => ({ start: frame, end: frame })),
+    ...dips,
+  ]);
+  const through = dips.flatMap((d) => (d.kind ? [gradualCut(scan, d.start, d.end, d.kind)] : []));
+  return { cuts: joinHalves(scan, [...cuts, ...gradual, ...through]), change };
+}
+
+interface Stretch {
+  start: number;
+  end: number;
+}
+
+/**
+ * Where the picture goes to plain black or white and comes back. Going in and coming out can take
+ * very different times, so this looks for the plain pictures between them. Without a kind it is no
+ * change of shot: a flash, or the video fading in at the start or out at the end.
+ */
+function findDips(scan: Scan): Array<Stretch & { kind: CutKind | null }> {
+  const { thumbs, frames, fps } = scan;
+  const light = thumbs.map(brightness);
+  const plain = (i: number, dark: boolean) =>
+    (dark ? light[i]! < 20 : light[i]! > 235) &&
+    thumbs[i]!.filter((v) => Math.abs(v - light[i]!) > 24).length < thumbs[i]!.length * 0.05;
+  const dips: Array<Stretch & { kind: CutKind | null }> = [];
+  for (let i = 0; i < frames; i++) {
+    const dark = light[i]! < 128;
+    if (!plain(i, dark)) continue;
+    let end = i;
+    while (end + 1 < frames && plain(end + 1, dark)) end++;
+    const next = end;
+    // A picture that stays black for longer is a part of the video of its own.
+    if (end - i <= fps * 1.2) {
+      const away = (from: number, step: 1 | -1) => {
+        const last = Math.max(0, Math.min(frames - 1, from + step * Math.round(fps)));
+        let at = from;
+        while (at !== last && (light[at + step]! - light[at]!) * (dark ? 1 : -1) > 0.7) at += step;
+        return at;
+      };
+      const start = away(i, -1);
+      end = away(end, 1);
+      const edge = i === 0 || next === frames - 1;
+      const sides = [light[start]!, light[end]!];
+      const clear = dark ? Math.min(...sides) > 40 : Math.max(...sides) < 215;
+      const changes = difference(thumbs[start]!, thumbs[end]!, null).by >= 8;
+      if (edge || clear) {
+        const kind = edge || !changes ? null : dark ? "fadeBlack" : "fadeWhite";
+        dips.push({ start, end, kind });
+      }
+    }
+    i = Math.max(next, end);
+  }
+  return dips;
 }
 
 /**
  * A dip to black, white, or blur is found as two changes, into it and out of it. When a change right
- * after another one makes such a dip with it, they are one.
+ * after another one makes such a dip with it, they are one. So are two parts of one wipe or slide.
  */
 function joinHalves(scan: Scan, cuts: Cut[]): Cut[] {
   const { fps } = scan;
@@ -119,7 +171,8 @@ function joinHalves(scan: Scan, cuts: Cut[]): Cut[] {
       const start = Math.max(0, last.frame - half(last));
       const end = Math.min(scan.frames - 1, cut.frame + half(cut));
       const kind = classify(scan, start, end);
-      if (kind === "fadeBlack" || kind === "fadeWhite" || kind === "blur") {
+      const dips = kind === "fadeBlack" || kind === "fadeWhite" || kind === "blur";
+      if (kind && (dips || (kind === last.kind && kind === cut.kind))) {
         joined[joined.length - 1] = gradualCut(scan, start, end, kind);
         continue;
       }
@@ -164,13 +217,17 @@ function compare(scan: Scan, i: number): Pick<Cut, "punch" | "jump"> {
 
 // Gradual changes -----------------------------------------------------------------------------
 
-async function findGradual(scan: Scan, change: Float64Array, hard: Cut[]): Promise<Cut[]> {
+async function findGradual(scan: Scan, change: Float64Array, known: Stretch[]): Promise<Cut[]> {
   const { fps, frames, thumbs } = scan;
   const found: Cut[] = [];
-  const edges = [0, ...hard.map((c) => c.frame), frames];
+  const edges = [
+    { start: 0, end: 0 },
+    ...known.sort((a, b) => a.start - b.start),
+    { start: frames, end: frames },
+  ];
   const window = Math.max(4, Math.round(fps * 0.35));
   for (let e = 0; e + 1 < edges.length; e++) {
-    const [from, to] = [edges[e]!, edges[e + 1]!];
+    const [from, to] = [edges[e]!.end, edges[e + 1]!.start];
     let t = from;
     /** End of the last change found, so that none is found twice. */
     let done = from;
@@ -202,12 +259,7 @@ async function findGradual(scan: Scan, change: Float64Array, hard: Cut[]): Promi
  * Whether the picture is calmer before and after a change than during it. When a camera runs
  * through a scene, everything changes all the time, and nothing there is a transition.
  */
-function settles(
-  thumbs: Uint8Array[],
-  { start, end }: { start: number; end: number },
-  from: number,
-  to: number,
-) {
+function settles(thumbs: Uint8Array[], { start, end }: Stretch, from: number, to: number) {
   const length = end - start;
   const [before, after] = [Math.max(from, start - length), Math.min(to - 1, end + length)];
   const during = difference(thumbs[start]!, thumbs[end]!, null).by;

@@ -13,8 +13,10 @@ const YEAR_S = 365 * 24 * 3600;
  * account before carries a cookie and has a count of its own, so guessing does not shut the owner out.
  * An account that does not exist is counted the same, so the answer does not tell which ones do.
  */
-export function slowGuessing(): BetterAuthPlugin {
+export function slowGuessing() {
   const limits = new Limits();
+  /** Requests that just set a new password with an emailed link, and whose account it is. */
+  const resets = new WeakMap<Request, string>();
   type Context = Parameters<Parameters<typeof createAuthMiddleware>[0]>[0];
 
   /** Names no address, because anyone at the browser can read cookie names. */
@@ -31,7 +33,7 @@ export function slowGuessing(): BetterAuthPlugin {
     return browser?.startsWith(`${id}.`) ? browser : id;
   };
 
-  return {
+  const plugin: BetterAuthPlugin = {
     id: "slow-guessing",
     hooks: {
       before: [
@@ -55,12 +57,15 @@ export function slowGuessing(): BetterAuthPlugin {
         {
           matcher: () => true,
           handler: createAuthMiddleware(async (c) => {
-            const { newSession } = c.context;
-            if (!newSession) return;
-            const id = account(c, newSession.user.email);
+            const reset = c.request && resets.get(c.request);
+            const email = reset ?? c.context.newSession?.user.email;
+            if (!email) return;
+            const id = account(c, email);
+            // The link proved who this is, so guesses do not make them wait, also in another browser.
+            if (reset) limits.forget(id);
             const name = await counted(c, id);
             if (c.path === "/sign-in/email") limits.giveBack(name);
-            if (name !== id) return;
+            if (name !== id && !reset) return;
             const cookie = cookieFor(c, id);
             await c.setSignedCookie(
               cookie.name,
@@ -71,6 +76,14 @@ export function slowGuessing(): BetterAuthPlugin {
           }),
         },
       ],
+    },
+  };
+
+  return {
+    plugin,
+    /** For Better Auth's `onPasswordReset`. */
+    passwordReset(email: string, request?: Request) {
+      if (request) resets.set(request, email);
     },
   };
 }

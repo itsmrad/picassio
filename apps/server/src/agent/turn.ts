@@ -1,5 +1,4 @@
 import {
-  APICallError,
   isStepCount,
   type LanguageModel,
   type ModelMessage,
@@ -12,6 +11,7 @@ import { AppError } from "../errors.ts";
 import { type JobContext, PermanentError } from "../jobs/queue.ts";
 import type { Services } from "../services.ts";
 import type { Chat, ChatMessage } from "./chats.ts";
+import { causeOf, forLog } from "./errors.ts";
 import { INSTRUCTIONS, turnMessages } from "./prompt.ts";
 import { EditSession } from "./session.ts";
 import { type AgentTool, agentTools, type ToolResult } from "./tools/index.ts";
@@ -238,9 +238,10 @@ const markLast = (messages: ModelMessage[]): ModelMessage[] =>
     ) as ModelMessage;
   });
 
-/** What went wrong, in words for the person in the chat. */
+/** What went wrong, in words for the person in the chat. `ai/` has already done so for providers. */
 function explain(error: unknown): { code: string; message: string } {
-  if (error instanceof AppError) return error;
+  const cause = causeOf(error);
+  if (cause instanceof AppError) return cause;
   // The SDK tells the model what was wrong with a call, and gives us only that text.
   if (typeof error === "string") {
     return {
@@ -248,45 +249,7 @@ function explain(error: unknown): { code: string; message: string } {
       message: "This step was asked for in a way that does not work, so it changed nothing.",
     };
   }
-  const cause = causeOf(error);
-  if (!APICallError.isInstance(cause)) {
-    return { code: "internal", message: "Something went wrong while answering. Try again." };
-  }
-  switch (cause.statusCode) {
-    case 401:
-    case 403:
-      return {
-        code: "bad_key",
-        message: "The model's provider refused the key. Check it in Settings.",
-      };
-    case 429:
-    case 529:
-      return {
-        code: "busy_provider",
-        message: "The model is very busy right now. Try again in a minute.",
-      };
-    default:
-      return {
-        code: "provider_error",
-        message: "The model could not answer. Try again, or pick another model.",
-      };
-  }
-}
-
-/** After several tries, the error says only that, and holds the real one. */
-const causeOf = (error: unknown) =>
-  error instanceof Error && "lastError" in error ? error.lastError : error;
-
-/** Errors carry whole requests and database rows, so only what cannot hold a user's words is kept. */
-function forLog(error: unknown) {
-  const cause = causeOf(error);
-  if (!(cause instanceof Error)) return { name: typeof cause };
-  return {
-    name: cause.name,
-    ...(APICallError.isInstance(cause) && { status: cause.statusCode }),
-    ...(cause instanceof AppError && { code: cause.code }),
-    at: cause.stack?.match(/^\s+at .*$/gm)?.slice(0, 8),
-  };
+  return { code: "internal", message: "Something went wrong while answering. Try again." };
 }
 
 /** The answer as it grows: saved at every step, and typed out live in between. */

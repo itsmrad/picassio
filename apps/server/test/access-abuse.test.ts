@@ -340,6 +340,49 @@ test("a browser that is known can guess no more often, and signing in is not cou
   expect(await enter("wrong password")).toBe(429);
 }, 60_000);
 
+test("a new password from an emailed link works at once, however many guesses came before", async () => {
+  const email = `reset-${crypto.randomUUID()}@example.com`;
+  const owner = browser();
+  await owner.post("sign-up/email", { name: "O", email, password });
+  await owner.post("sign-out", {});
+  const enter = async (from: ReturnType<typeof browser>, word: string) =>
+    (await from.post("sign-in/email", { email, password: word })).status;
+  const guessAll = async () => {
+    for (let i = 0; i < 10; i++) expect(await enter(browser(), "wrong password")).toBe(401);
+    expect(await enter(browser(), "wrong password")).toBe(429);
+  };
+  // The owner tried what they remembered first.
+  for (let i = 0; i < 10; i++) expect(await enter(owner, "wrong password")).toBe(401);
+  expect(await enter(owner, password)).toBe(429);
+  await guessAll();
+
+  const { internalAdapter } = await server.services.auth.$context;
+  const reset = async (from: ReturnType<typeof browser>, newPassword: string) => {
+    const token = crypto.randomUUID();
+    const { user } = (await internalAdapter.findUserByEmail(email))!;
+    await internalAdapter.createVerificationValue({
+      identifier: `reset-password:${token}`,
+      value: user.id,
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+    expect((await from.post("reset-password", { newPassword, token })).status).toBe(200);
+  };
+  expect(
+    (await owner.post("reset-password", { newPassword: "x".repeat(12), token: "no" })).status,
+  ).toBe(400);
+  expect(await enter(owner, password), "a link that is not good changes nothing").toBe(429);
+
+  await reset(owner, "a second password");
+  expect(await enter(browser(), "a second password"), "another browser").toBe(200);
+  await guessAll();
+  expect(await enter(owner, "a second password"), "the guessing goes on").toBe(200);
+
+  const phone = browser();
+  await reset(phone, "a third password");
+  await guessAll();
+  expect(await enter(phone, "a third password"), "a browser that never signed in").toBe(200);
+}, 60_000);
+
 test("the cookies of a session do nothing after signing out", async () => {
   const person = browser();
   const email = `out-${crypto.randomUUID()}@example.com`;

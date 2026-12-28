@@ -9,6 +9,7 @@ import type { Config } from "./env.ts";
 
 export function createAuth(db: Db, config: Config, log: Logger) {
   const { GOOGLE_CLIENT_ID: clientId, GOOGLE_CLIENT_SECRET: clientSecret } = config;
+  const guessing = slowGuessing();
   return betterAuth({
     appName: "Picassio",
     baseURL: config.APP_URL,
@@ -16,12 +17,16 @@ export function createAuth(db: Db, config: Config, log: Logger) {
     secret: config.AUTH_SECRET,
     database: drizzleAdapter(db, { provider: "pg", schema }),
     // shortcut: no email verification or reset, add both when an email service is configured
-    emailAndPassword: { enabled: true, minPasswordLength: 10 },
+    emailAndPassword: {
+      enabled: true,
+      minPasswordLength: 10,
+      onPasswordReset: async ({ user }, request) => guessing.passwordReset(user.email, request),
+    },
     socialProviders: clientId && clientSecret ? { google: { clientId, clientSecret } } : {},
     // No cookie cache: it would keep a session that was signed out working for minutes.
     session: { expiresIn: 30 * 24 * 3600 },
     rateLimit: { enabled: config.NODE_ENV === "production", window: 60, max: 100 },
-    plugins: [slowGuessing()],
+    plugins: [guessing.plugin],
     // app.ts sets this header itself, so a caller cannot choose their own address.
     advanced: { ipAddress: { ipAddressHeaders: [CLIENT_ADDRESS] } },
     telemetry: { enabled: false },

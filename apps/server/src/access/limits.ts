@@ -36,6 +36,10 @@ export class Limits {
     const window = this.counts.get(name);
     if (window) window.count--;
   }
+
+  forget(name: string) {
+    this.counts.delete(name);
+  }
 }
 
 function hold(c: Context, seconds: number) {

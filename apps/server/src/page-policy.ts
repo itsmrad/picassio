@@ -12,6 +12,8 @@ export function pagePolicy({ inline = [], media = [] }: { inline?: string[]; med
     "default-src 'self'",
     ["script-src 'self'", ...hashes].join(" "),
     "style-src 'self' 'unsafe-inline'",
+    // The build puts small fonts into the style sheet.
+    "font-src 'self' data:",
     ["img-src 'self' data: blob:", ...media].join(" "),
     ["media-src 'self' blob:", ...media].join(" "),
     // The library that reads media files starts its workers this way.
