@@ -5,7 +5,7 @@ import { badge, Icon } from "../icons.ts";
 import { fillBox, line, panel, roundedPoints } from "../shapes.ts";
 import { type Box, inset, type Stage, split } from "../stage.ts";
 import { readingMs, template, words } from "../template.ts";
-import { layout, text } from "../text.ts";
+import { drawLayout, layout, movedTo, type TextLayout, text } from "../text.ts";
 
 const Content = z.strictObject({
   title: words(44),
@@ -78,6 +78,24 @@ function button(s: Stage, label: string, name: Content["icon"], room: Box, at: n
   ctx.restore();
 }
 
+/** Centres the words as one block, with the button and the handle close under them. */
+function gathered(
+  s: Stage,
+  c: Content,
+  room: Box,
+  said: TextLayout,
+  action: Box,
+  handle: Box,
+): TextLayout {
+  const { u } = s;
+  const pressed = c.action ? 156 * u : 0;
+  const signed = c.handle ? 84 * u : 0;
+  const top = room.y + Math.max(0, room.h - said.box.h - pressed - signed) / 2;
+  Object.assign(action, { y: top + said.box.h + 26 * u, h: 120 * u });
+  Object.assign(handle, { y: top + said.box.h + pressed + 24 * u, h: 60 * u });
+  return movedTo(said, top);
+}
+
 function sign(s: Stage, c: Content) {
   const { safe, u, colors } = s;
   const wide = s.shape === "wide";
@@ -94,13 +112,14 @@ function sign(s: Stage, c: Content) {
     [1, c.action ? 0.26 : 0.001, c.handle ? 0.14 : 0.001],
     26 * u,
   );
-  text(
-    s,
-    c.title,
-    title!,
-    { role: "hero", max: s.pick(170, 160, 120), min: 72, maxLines: 5, valign: "bottom" },
-    { at: 80 },
-  );
+  const said = layout(s, c.title, title!, {
+    role: "hero",
+    max: s.fitted ? s.pick(260, 230, 200) : s.pick(170, 160, 120),
+    min: 72,
+    maxLines: 5,
+    valign: "bottom",
+  });
+  drawLayout(s, s.fitted ? gathered(s, c, room, said, action!, handle!) : said, { at: 80 });
   if (c.action) button(s, c.action, c.icon, { ...action!, y: action!.y + 10 * u }, s.after(700));
   if (c.handle)
     text(
@@ -118,12 +137,15 @@ function screens(s: Stage, c: Content) {
   const wide = s.shape === "wide";
   const [words, frames] = wide
     ? split(safe, "columns", [0.8, 1], 90 * u)
-    : split(safe, "rows", [0.72, 1], 50 * u);
-  const slots = split(frames!, "rows", [1, 1], 44 * u).map((slot) => {
-    const w = Math.min(slot.w, (slot.h * 16) / 9);
-    const h = (w * 9) / 16;
-    return { x: slot.x + (slot.w - w) / 2, y: slot.y + (slot.h - h) / 2, w, h };
-  });
+    : split(safe, "rows", s.fitted ? [1, s.phone ? 0.34 : 0.45] : [0.72, 1], 50 * u);
+  // Side by side the frames leave a narrow picture more room for the words.
+  const slots = split(frames!, s.fitted && !wide ? "columns" : "rows", [1, 1], 44 * u).map(
+    (slot) => {
+      const w = Math.min(slot.w, (slot.h * 16) / 9);
+      const h = (w * 9) / 16;
+      return { x: slot.x + (slot.w - w) / 2, y: slot.y + (slot.h - h) / 2, w, h };
+    },
+  );
   slots.forEach((slot, i) => {
     const at = s.after(260 + i * 180);
     const p = s.grow(at, 760);
@@ -141,13 +163,14 @@ function screens(s: Stage, c: Content) {
     [1, c.action ? 0.32 : 0.001, c.handle ? 0.16 : 0.001],
     24 * u,
   );
-  text(
-    s,
-    c.title,
-    title!,
-    { role: "title", max: s.pick(128, 120, 84), min: 48, maxLines: 5, valign: "bottom" },
-    { at: 80 },
-  );
+  const said = layout(s, c.title, title!, {
+    role: "title",
+    max: s.fitted ? s.pick(200, 200, 180) : s.pick(128, 120, 84),
+    min: 48,
+    maxLines: 5,
+    valign: "bottom",
+  });
+  drawLayout(s, s.fitted ? gathered(s, c, words!, said, action!, handle!) : said, { at: 80 });
   if (c.action) button(s, c.action, c.icon, action!, s.after(800));
   if (c.handle)
     text(

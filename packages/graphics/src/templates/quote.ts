@@ -64,7 +64,13 @@ function signature(s: Stage, c: Content, box: Box, at: number) {
     [1, c.role ? 0.8 : 0.001],
     2 * u,
   );
-  text(s, c.who, who!, { role: "heading", max: 58, maxLines: 1 }, { at: at + 80, enter: "mask" });
+  text(
+    s,
+    c.who,
+    who!,
+    { role: "heading", max: s.fitted ? 72 : 58, maxLines: 1 },
+    { at: at + 80, enter: "mask" },
+  );
   if (c.role)
     text(
       s,
@@ -91,9 +97,19 @@ function page(s: Stage, c: Content) {
   const [mark, words, sign] = split(
     body,
     "rows",
-    picture ? [0.001, 1, 0.3] : [s.pick(0.24, 0.2), 1, s.pick(0.26, 0.24)],
+    picture ? [0.001, 1, 0.3] : [s.pick(0.24, 0.2), 1, s.pick(0.26, s.phone ? 0.34 : 0.24)],
     18 * u,
   );
+  const said = layout(s, c.quote, words!, {
+    role: "quote",
+    max: s.fitted ? s.pick(230, 200, 190) : s.pick(112, 104, 92),
+    valign: "middle",
+  });
+  // The mark and the name stay close to a short quote.
+  if (s.fitted) {
+    mark!.y = Math.max(mark!.y, said.box.y - mark!.h);
+    sign!.y = Math.min(sign!.y, said.box.y + said.box.h + 40 * u);
+  }
   if (!picture)
     text(
       s,
@@ -108,13 +124,7 @@ function page(s: Stage, c: Content) {
       },
       { at: 0, enter: "mask", prop: true },
     );
-  text(
-    s,
-    c.quote,
-    words!,
-    { role: "quote", max: s.pick(112, 104, 92), valign: "middle" },
-    { at: 160, enter: "fade", by: "word", stagger: 55 },
-  );
+  drawLayout(s, said, { at: 160, enter: "fade", by: "word", stagger: 55 });
   signature(s, c, sign!, nameAt(s));
 }
 
@@ -129,12 +139,13 @@ function strips(s: Stage, c: Content) {
     { x: words!.x + pad, y: words!.y, w: words!.w - pad * 2, h: words!.h },
     {
       role: "quote",
-      max: s.pick(100, 96, 86),
+      max: s.fitted ? s.pick(190, 170, 160) : s.pick(100, 96, 86),
       valign: "middle",
       on: colors.accent,
       color: colors.onAccent,
     },
   );
+  if (s.fitted) sign!.y = Math.min(sign!.y, l.box.y + l.box.h + 50 * u);
   const { ctx: canvas } = s;
   canvas.save();
   l.lines.forEach((row, i) => {
