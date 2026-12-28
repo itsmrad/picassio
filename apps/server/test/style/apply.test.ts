@@ -169,18 +169,55 @@ describe("applying a style", () => {
     expect(main(same).length).toBe(main(once).length);
   });
 
-  test("slow zooms go when the next style has none", () => {
+  describe("slow zooms of an earlier style", () => {
     const parts = ["shots"] as const;
-    const zooms = (doc: ProjectDoc) =>
-      main(doc).filter((c) => "transform" in c && c.transform.keyframes.scale?.length).length;
-    for (const { id, values } of PRESETS) {
-      const first = planStyle(project(), values, { ...context, parts });
-      const { "zoom.driftShare": _, ...still } = fast;
-      const { made } = first;
-      const next = planStyle(first.doc, still, { ...context, parts, made });
-      expect(next.parts[0]!.result, id).not.toBe("left");
-      expect(zooms(next.doc), id).toBe(0);
-    }
+    const zoomed = (doc: ProjectDoc) =>
+      main(doc).filter((c) => "transform" in c && c.transform.keyframes.scale?.length);
+    const firsts = PRESETS.map(({ id, values }) => ({
+      id,
+      first: planStyle(project(), values, { ...context, parts }),
+    })).filter(({ first }) => zoomed(first.doc).length);
+    const nexts: Array<[string, StyleValues]> = [
+      ...PRESETS.map(({ id, values }): [string, StyleValues] => {
+        const { "zoom.driftShare": _, ...silent } = values;
+        return [id, silent];
+      }),
+      ["only a shot length", { "pace.shotMs": 4000 }],
+    ];
+
+    test("go when the next style says nothing about them, or wants none", () => {
+      expect(firsts.length).toBeGreaterThan(3);
+      const stayed: string[] = [];
+      for (const { id, first } of firsts) {
+        for (const [name, silent] of nexts) {
+          for (const style of [silent, { ...silent, "zoom.driftShare": 0 }]) {
+            const next = planStyle(first.doc, style, { ...context, parts, made: first.made });
+            const { result } = next.parts[0]!;
+            if (zoomed(next.doc).length || result !== "changed")
+              stayed.push(`${id}, then ${name} (${style["zoom.driftShare"]}): ${result}`);
+          }
+        }
+      }
+      expect(stayed).toEqual([]);
+    });
+
+    test("go too when someone set a strong zoom by hand, and that one stays", () => {
+      for (const { id, first } of firsts) {
+        const mine = main(first.doc).at(-1)!;
+        const scale = [
+          { atMs: 0, value: 1, ease: "linear" as const },
+          { atMs: mine.durationMs, value: 3, ease: "linear" as const },
+        ];
+        const patch = { transform: { keyframes: { scale } } };
+        const doc = applyOps(first.doc, [{ type: "clip.update", clipId: mine.id, patch }]);
+        for (const [name, silent] of nexts) {
+          const style = { ...silent, "zoom.driftShare": 0 };
+          const next = planStyle(doc, style, { ...context, parts, made: first.made });
+          const left = zoomed(next.doc).map((c) => c.id);
+          expect(left, `${id}, then ${name}`).toEqual([mine.id]);
+        }
+      }
+    });
   });
 
   test("a silent demonstration stays, and so does what someone placed in a pause", () => {

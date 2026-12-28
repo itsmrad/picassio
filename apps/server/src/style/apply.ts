@@ -175,15 +175,19 @@ function attempt(edit: Edit, part: Part, step: () => void) {
   const after = far();
   const distances = { before: upTo1(before), after: upTo1(after) };
   const closer = before === null || after === null || after < before - 0.005;
-  if (closer && !isDeepStrictEqual(edit.doc, doc)) {
+  if (!closer || isDeepStrictEqual(edit.doc, doc)) {
+    Object.assign(edit, { doc, made });
+    edit.ops.length = done;
+    // Zooms the style never asked for go in any case, also when the distance cannot show it.
+    if (part === "shots" && !edit.style["zoom.driftShare"]) setSlowZooms(edit);
+  }
+  if (!isDeepStrictEqual(edit.doc, doc)) {
     edit.notes.push(...edit.did);
     if (!ABOUT[part].unproven && before !== null && after !== null)
       return { result: "closer" as const, why: null, ...distances };
     const did = whatChanged(doc, edit.doc) || many(edit.ops.length - done, "change");
     return { result: "changed" as const, why: null, done: did, before: null, after: null };
   }
-  Object.assign(edit, { doc, made });
-  edit.ops.length = done;
   if (ABOUT[part].unproven) Object.assign(distances, { before: null, after: null });
   const held =
     edit.stopped ?? (edit.kept.size > kept ? "You set this by hand, so it stays." : null);
