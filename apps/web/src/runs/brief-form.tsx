@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
-import { useEngines } from "../chat/server.ts";
+import { useWriters } from "../chat/server.ts";
 import { dollars } from "../chat/words.ts";
 import { useEditor, useEditorStore } from "../editor/store.ts";
 import { readAgain } from "../lib/queries.ts";
@@ -142,7 +142,9 @@ export function BriefForm({ onStarted, onBack }: { onStarted(): void; onBack?():
               {/* Nothing in it has a known price. */}
               {cost.data.priceUnknown && cost.data.highUsd === 0
                 ? "Ready"
-                : `Usually ${dollars(cost.data.lowUsd)} to ${dollars(cost.data.highUsd)}, ready`}{" "}
+                : cost.data.highUsd === 0
+                  ? "Uses your own plan, ready"
+                  : `Usually ${dollars(cost.data.lowUsd)} to ${dollars(cost.data.highUsd)}, ready`}{" "}
               in about {Math.max(1, Math.round(cost.data.minutes))} min. It stops at{" "}
               {dollars(limit)} and asks you.
               {cost.data.priceUnknown && (
@@ -251,7 +253,7 @@ const MODES = {
 };
 
 function Makers({ brief, onChange }: { brief: Brief; onChange(change: Partial<Brief>): void }) {
-  const engines = useEngines();
+  const { models } = useWriters();
   return (
     <div className="flex flex-col gap-1.5">
       <span className="font-medium">Who makes it</span>
@@ -273,7 +275,7 @@ function Makers({ brief, onChange }: { brief: Brief; onChange(change: Partial<Br
           onChange={(model) => onChange({ model: model === "auto" ? undefined : model })}
           options={[
             { value: "auto", label: "The strongest one" },
-            ...engines.models.map((m) => ({ value: m.id, label: m.label })),
+            ...models.map((m) => ({ value: m.id, label: m.label })),
           ]}
         />
       )}

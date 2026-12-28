@@ -403,7 +403,8 @@ counted in full as `unknown`, so spending is never shown too low.
 ## The chat agent
 
 `apps/server/src/agent`. A message starts a `chat.turn` job, so the answer goes on when the browser
-closes. Text arrives as `chat.typing` events; every step is saved and sent as `chat.message`.
+closes. Text arrives as `chat.typing` events. Every step is saved, and sent as `chat.step`: only that step,
+because a whole answer can have a thousand. `chat.message` has the whole message, when it begins and ends.
 
 - Tools are few and do the arithmetic themselves ("keep these sentences", "make it 30 seconds"). Each
   answers with what changed, or what to do instead. `EditSession` turns them into commits.
@@ -427,15 +428,47 @@ closes. Text arrives as `chat.typing` events; every step is saved and sent as `c
   or exported.
   A connected program sends no messages, so for it the $1 is for each call. A monthly limit on its key
   is what holds it back.
+- What can be made depends on the keys of the person, so `generate/ready.ts` looks it up for each message
+  (`<can_make>`) and for each call. When nothing can make a kind, `generate_media` refuses before any other
+  work, with one message that names the one thing to do. The chat shows it under the step (`why`).
+- For more than that $1, `show_plan` works out the price from what can be made now, and the chat shows it
+  with a button. Pressing it (`chats.agree`, closed to API keys) saves a row in `budgets` together with the
+  message that goes on. From then on that sum is the limit of the work, over all answers of the chat, for a
+  day (`usage.budgetId`). Nothing a model writes can make or raise it. While a plan waits, nothing that
+  costs money is started (`checkLimit` in `tools/plan.ts`, for every tool that does). A no ends the
+  sums that were agreed before in this chat. At a limit the answer orders nothing more, and shows one button for the rest.
+- Inside such an agreement no answer waits long for files. It ends, and keeps in `waitsFor` what is still being
+  made. When all of it is finished, `chats.goOn` (called after each job) starts the next answer, whose
+  question has `context.finished` in place of words of a person. It goes on only while money of the
+  agreement is left and when at least one file is ready, so each time needs something new that was paid
+  for. A stop, a retry, or a password reset ends the wait. What is written meanwhile does not.
+- A plan holds one style and one description of each character and place (`ChatOffer.looks`).
+  `generate_media` puts them word for word before each prompt, also in later answers. A later clip of a
+  character needs a picture to start from, and is looked at before it is placed. The person sees in the chat
+  what is looked at (`file` of a step), so they see the characters before the clips are ordered.
+- A plan also says what the finished video has (`ChatOffer.has`). When an answer ends, the server reads the
+  timeline (`whatIsMissing` in `turn.ts`): a picture as long as the voice, every word of the voice, and
+  each of these parts. For what is missing, the chat goes on by itself, twice at most, with
+  `context.missing`. This ends when nothing is missing (`complete`), or when the person changes something.
+- What a chat had made but did not place is told to each later answer (`mediaNotPlaced`), so that it is
+  not ordered again.
+- A stop ends the spending too (`agent/stopping.ts`): what no service has yet is cancelled and not paid, and
+  the rest is kept. At most as many clips as Modal has machines are sent there at once, so the others can still be cancelled.
+- Calls that only wait (`waits`) do not stand in line, because a program gives up on a call after a minute.
 - `transcribe` writes down what is said in a file, because captions and cuts by words need it. What it
-  costs counts towards the same $1.
-- `make_clips` starts the same job as `POST /smart/clips`, and its price counts towards the same $1. Clips
+  costs counts towards the same limit.
+- `make_clips` starts the same job as `POST /smart/clips`, and its price counts towards the same limit. Clips
   become projects of their own, so a key needs `generate` and `edit`, and may not be limited to one
   project. A long video takes many minutes, so an answer waits only briefly, and
   gives the links when it is asked again. A connected program can wait with `progress`.
 - One answer can start two exports. Trying it again allows two more, because the edits may differ, and the
   new try is told what was exported before.
 - `look` draws frames as an export does, from the small copies of videos, and sends them as pictures.
+- `study_file` sees and measures a file without the timeline. It uses the measuring part of `style/` and no
+  AI service, so it is free (`style/study.ts`). The result stays with its job, so a video is measured once.
+- To keep faces and places the same, clips start from one picture of each. `show_plan` adds these pictures
+  to the price. `from: ["a12@2.5"]` keeps a moment of a clip as a picture and starts from it, for when
+  only clips can be made.
 - `reframe` and `clean_voice` (`agent/tools/smart.ts`) are the one-click edits of `smart/`, as a part of the
   answer and its undo. They can take longer than a tool may, so the work goes on by itself, and calling
   the tool again waits for the rest. Stopping the answer during such a call stops the work. Between two
@@ -484,6 +517,11 @@ sign-in of the computer.
   because it has no setting for that.
 - `agent/tool-server.ts` gives it the chat's tools, on this computer only, with a token that ends with
   the answer. So its edits are the same as the chat's: one undo, suggestions, and stopping all work.
+- Without a key for Anthropic, Claude Code also answers our own questions: scripts, translations, clips from
+  long videos, texts to publish with, and what a style or recipe shows (`ai/linked.ts`). `Ai.standIn` picks
+  its model of the same size, and `Ai.ready` says at once what is missing. Call one of them when the person
+  asks, and keep the answer in the job. It is a run without tools, two at a time, and free. Requests from
+  other computers never use it.
 - It remembers nothing. Each message brings the conversation with it, so a chat can change models, and
   an answer that was interrupted goes on.
 - Codex sends each paragraph when it is finished, so its text does not appear word by word.
@@ -524,8 +562,11 @@ Before each paid try, a cheap model reads the words of the request, and the name
 it starts from (`generate/people.ts`). It refuses those that ask to show, or speak as, a real person.
 Only Anthropic, OpenAI, or Google may answer, each when the one before it cannot, never a service of the
 person's own or one of their fallback models. Without a clear answer nothing is made. `estimate`
-includes the most that one answer can cost. Without a key for the check it refuses, and so does a run
-with a voice or media, before its script is paid for.
+includes the most that one answer can cost. Without a key for one of them, the Claude Code that the person
+linked is asked (`askLinked`): in a run of its own, with the same rules, without tools, and for a minute at
+most, so the assistant in the chat never judges its own words. Its whole answer must be one verdict with a
+code that is new each time, so words copied out of a request do not count. Anything else means no. With
+neither it refuses, and so does a run with a voice or media, before its script is paid for.
 Faces in the pictures a request starts from are not looked at yet; that check belongs in
 `refuseRealPeople`. Film characters are allowed, although a model may give them the actor's face.
 

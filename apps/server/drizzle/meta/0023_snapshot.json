@@ -1,6 +1,11 @@
 {
+<<<<<<< HEAD
   "id": "049242e3-d9f7-421c-a732-1191c6cbd3c0",
   "prevId": "11ac9977-71e6-4dfa-bba5-c7efbdb716b6",
+=======
+  "id": "7bfd9db7-c3af-4b32-8009-e4aeb96edeec",
+  "prevId": "5fd91482-7aec-4915-8da7-abc14d251731",
+>>>>>>> origin/fix/only-claude-code
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -526,6 +531,116 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+<<<<<<< HEAD
+=======
+    "public.budgets": {
+      "name": "budgets",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "owner_id": {
+          "name": "owner_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "chat_id": {
+          "name": "chat_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "limit_usd": {
+          "name": "limit_usd",
+          "type": "numeric(14, 8)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "items": {
+          "name": "items",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "budgets_chat": {
+          "name": "budgets_chat",
+          "columns": [
+            {
+              "expression": "chat_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "budgets_owner": {
+          "name": "budgets_owner",
+          "columns": [
+            {
+              "expression": "owner_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "budgets_owner_id_user_id_fk": {
+          "name": "budgets_owner_id_user_id_fk",
+          "tableFrom": "budgets",
+          "tableTo": "user",
+          "columnsFrom": ["owner_id"],
+          "columnsTo": ["id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "budgets_chat_id_chats_id_fk": {
+          "name": "budgets_chat_id_chats_id_fk",
+          "tableFrom": "budgets",
+          "tableTo": "chats",
+          "columnsFrom": ["chat_id"],
+          "columnsTo": ["id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+>>>>>>> origin/fix/only-claude-code
     "public.chat_messages": {
       "name": "chat_messages",
       "schema": "",
@@ -1809,6 +1924,27 @@
           "primaryKey": false,
           "notNull": false
         },
+<<<<<<< HEAD
+=======
+        "series_id": {
+          "name": "series_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "season": {
+          "name": "season",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "episode_no": {
+          "name": "episode_no",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+>>>>>>> origin/fix/only-claude-code
         "deleted_at": {
           "name": "deleted_at",
           "type": "timestamp with time zone",
@@ -1867,6 +2003,36 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+<<<<<<< HEAD
+=======
+        },
+        "projects_episode": {
+          "name": "projects_episode",
+          "columns": [
+            {
+              "expression": "series_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "season",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "episode_no",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+>>>>>>> origin/fix/only-claude-code
         }
       },
       "foreignKeys": {
@@ -1878,12 +2044,33 @@
           "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
+<<<<<<< HEAD
+=======
+        },
+        "projects_series_id_series_id_fk": {
+          "name": "projects_series_id_series_id_fk",
+          "tableFrom": "projects",
+          "tableTo": "series",
+          "columnsFrom": ["series_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+>>>>>>> origin/fix/only-claude-code
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
+<<<<<<< HEAD
       "checkConstraints": {},
+=======
+      "checkConstraints": {
+        "projects_episode_whole": {
+          "name": "projects_episode_whole",
+          "value": "num_nonnulls(\"projects\".\"series_id\", \"projects\".\"season\", \"projects\".\"episode_no\") in (0, 3)\n        and \"projects\".\"season\" > 0 and \"projects\".\"episode_no\" > 0"
+        }
+      },
+>>>>>>> origin/fix/only-claude-code
       "isRLSEnabled": false
     },
     "public.provider_keys": {
@@ -2517,10 +2704,23 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+<<<<<<< HEAD
     "public.scenes": {
       "name": "scenes",
       "schema": "",
       "columns": {
+=======
+    "public.series": {
+      "name": "series",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+>>>>>>> origin/fix/only-claude-code
         "project_id": {
           "name": "project_id",
           "type": "text",
@@ -2533,6 +2733,7 @@
           "primaryKey": false,
           "notNull": true
         },
+<<<<<<< HEAD
         "film": {
           "name": "film",
           "type": "jsonb",
@@ -2565,6 +2766,14 @@
           "notNull": true,
           "default": "'{}'::jsonb"
         },
+=======
+        "deleted_at": {
+          "name": "deleted_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+>>>>>>> origin/fix/only-claude-code
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -2580,16 +2789,47 @@
           "default": "now()"
         }
       },
+<<<<<<< HEAD
       "indexes": {},
       "foreignKeys": {
         "scenes_project_id_projects_id_fk": {
           "name": "scenes_project_id_projects_id_fk",
           "tableFrom": "scenes",
+=======
+      "indexes": {
+        "series_project": {
+          "name": "series_project",
+          "columns": [
+            {
+              "expression": "project_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "series_project_id_projects_id_fk": {
+          "name": "series_project_id_projects_id_fk",
+          "tableFrom": "series",
+>>>>>>> origin/fix/only-claude-code
           "tableTo": "projects",
           "columnsFrom": ["project_id"],
           "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
+<<<<<<< HEAD
         },
         "scenes_asset_id_assets_id_fk": {
           "name": "scenes_asset_id_assets_id_fk",
@@ -2607,6 +2847,11 @@
           "columns": ["project_id", "name"]
         }
       },
+=======
+        }
+      },
+      "compositePrimaryKeys": {},
+>>>>>>> origin/fix/only-claude-code
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
@@ -3263,6 +3508,15 @@
           "primaryKey": false,
           "notNull": false
         },
+<<<<<<< HEAD
+=======
+        "budget_id": {
+          "name": "budget_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+>>>>>>> origin/fix/only-claude-code
         "job_id": {
           "name": "job_id",
           "type": "text",
@@ -3375,6 +3629,31 @@
           "method": "btree",
           "with": {}
         },
+<<<<<<< HEAD
+=======
+        "usage_budget": {
+          "name": "usage_budget",
+          "columns": [
+            {
+              "expression": "budget_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "cost_usd",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"usage\".\"budget_id\" is not null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+>>>>>>> origin/fix/only-claude-code
         "usage_project": {
           "name": "usage_project",
           "columns": [

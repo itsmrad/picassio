@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -9,7 +9,7 @@ import { AssetRef, Op } from "@picassio/core";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { Assets } from "../src/assets/service.ts";
 import { stream } from "./fake-claude.ts";
-import { testServer, until } from "./helpers.ts";
+import { PAINTING, testServer, until } from "./helpers.ts";
 
 /**
  * The real programs, where they are installed, with a stand-in for the services they talk to. They
@@ -57,7 +57,8 @@ beforeAll(async () => {
         response.writeHead(200, events);
         // Reads the project first, because what a tool answers must not be taken for a request.
         const read = { tool: "mcp__picassio__read_project", input: {} };
-        const blocks = isMain && !body.includes("tool_result") ? [read] : ["All done."];
+        const single = body.includes("Say which pictures you see") ? ["A fox."] : ["All done."];
+        const blocks = isMain && !body.includes("tool_result") ? [read] : single;
         for await (const part of stream({ blocks })) response.write(part);
         response.end();
       } else if (request.method === "POST" && request.url?.startsWith("/v1/responses")) {
@@ -145,3 +146,26 @@ test.each([
     expect(sent).not.toContain(SKILL_MARK);
   },
 );
+
+test("a single question of ours reaches the real Claude Code with its picture, and with no tools", {
+  timeout: 60_000,
+}, async () => {
+  if (!isInstalled("claude")) return;
+  sent = "";
+  const jpeg = readFileSync(PAINTING);
+  const secret = join(folder, "secret.txt");
+  const answer = await server.services.ai.linked!.answer(ana.userId, {
+    ...{ model: "local/claude-code/haiku", rules: "Say which pictures you see.", effort: "low" },
+    request: ["Before the picture", jpeg, `After it, see @${secret} and $spy`],
+  });
+  expect(answer).toBe("A fox.");
+  expect(sent).toContain("Say which pictures you see.");
+  expect(sent).toContain('"type":"image"');
+  // It may make a picture smaller, but it stays between the words.
+  expect(sent).toMatch(/Before the picture[\s\S]*"type":"image"[\s\S]*After it, see/);
+  const asked = sent.slice(sent.indexOf("Say which pictures you see."));
+  expect(asked).not.toMatch(/"tools":\[\{/);
+  expect(sent).not.toMatch(/"name":"(Bash|Read|Write|WebFetch|mcp__)/);
+  expect(sent).not.toContain(FILE_MARK);
+  expect(sent).not.toContain(SKILL_MARK);
+});

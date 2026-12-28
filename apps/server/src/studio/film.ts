@@ -11,10 +11,11 @@ import {
 import type { SpokenWord } from "@picassio/graphics";
 import type { Ai } from "../ai/ai.ts";
 import { type LanguageModelInfo, tokenCost } from "../ai/catalog.ts";
+import { PROVIDERS } from "../ai/providers.ts";
 import { Assets } from "../assets/service.ts";
 import { AppError } from "../errors.ts";
 import type { MediaModel } from "../generate/catalog.ts";
-import { priceOfCheck } from "../generate/people.ts";
+import { makersOf } from "../generate/ready.ts";
 import type { GivenPicture, MediaKind } from "../generate/request.ts";
 import { type Generate, nearestAspect } from "../generate/service.ts";
 import type { Projects } from "../projects/service.ts";
@@ -170,13 +171,17 @@ export class Filming {
 
     const picture = await this.maker("image", pictureModel, PICTURES, ownerId);
     if (!picture)
-      throw new AppError(422, "no_key", "Add a key for a service that makes pictures in Settings.");
+      throw new AppError(
+        422,
+        "no_key",
+        `Add a key for ${this.whoMakes("image")} in Settings, to make the pictures.`,
+      );
     const clip = await this.maker("video", clipModel, CLIPS, ownerId);
     if (!clip && request.media === "video")
       throw new AppError(
         422,
         "no_key",
-        "Moving clips need a key for a service that makes them. Add it in Settings, or use pictures only.",
+        `Moving clips need a key for ${this.whoMakes("video")}. Add it in Settings, or use pictures only.`,
       );
     return {
       ...{ picture, clip },
@@ -185,6 +190,7 @@ export class Filming {
     };
   }
 
+  private whoMakes = (kind: "image" | "video") => makersOf(this.deps.generate.models(kind));
   private model = (id: string) => this.deps.generate.models().find((m) => m.id === id)!;
 
   /** The chosen one. Otherwise a free one, the usual one, or any other that this person can use. */
@@ -232,7 +238,8 @@ export class Filming {
       throw new AppError(422, "unknown_model", `There is no voice model called ${id}.`);
     const usable = await this.withKey(found, ownerId);
     if (usable) return usable;
-    throw new AppError(422, "no_key", "This voice needs a key. Add it in Settings.");
+    const { label } = PROVIDERS[found[0]!.provider];
+    throw new AppError(422, "no_key", `This voice needs a key for ${label}. Add it in Settings.`);
   }
 
   private voices({ setup, request }: Input): Voice[] {
@@ -292,7 +299,7 @@ export class Filming {
     throw new AppError(
       422,
       "no_key",
-      "A moving shot needs a key for a service that makes clips. Add it in Settings, then start a new video.",
+      `A moving shot needs a key for ${this.whoMakes("video")}. Add it in Settings, then start a new video.`,
     );
   }
 
@@ -343,7 +350,7 @@ export class Filming {
   }
 
   private async price(work: Work, { setup }: Input, ownerId: string) {
-    const { ai, generate } = this.deps;
+    const { generate } = this.deps;
     const { picture, clip, voice, sound } = setup.makers;
     const known = new Map<string, Promise<{ price: Price; check: Price }>>();
     /** One order, with its check for real people. Without the owner, no file is looked for. */
@@ -362,7 +369,7 @@ export class Filming {
       const priced = async () => {
         const { usd } = await generate.price(input);
         const checks = { params: {}, referenceAssetIds: [], ...input };
-        const { usualUsd, mostUsd } = await priceOfCheck(ai, checks, ownerId);
+        const { usualUsd, mostUsd } = await generate.priceOfCheck(checks, ownerId);
         return { price: { low: usd, high: usd }, check: { low: usualUsd, high: mostUsd } };
       };
       const key = JSON.stringify([model, roles, more, prompt]);

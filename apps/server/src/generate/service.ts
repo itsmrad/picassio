@@ -138,8 +138,14 @@ export class Generate {
 
   /** The most a request would cost with its check, and how long it usually takes. */
   async estimate(input: GenerateRequest, ownerId?: string) {
-    const { model, usd, seconds, check } = await this.price(input, ownerId);
-    return { model, usd: usd + check.mostUsd, seconds };
+    const { mostUsd, ...estimate } = await this.estimateMost(input, ownerId);
+    return estimate;
+  }
+
+  /** The same, with what is set aside until the real price is known. */
+  async estimateMost(input: GenerateRequest, ownerId?: string) {
+    const { model, usd, mostUsd, seconds, check } = await this.price(input, ownerId);
+    return { model, usd: usd + check.mostUsd, mostUsd: mostUsd + check.mostUsd, seconds };
   }
 
   /** The same, with the price of the check by itself. */
@@ -147,13 +153,17 @@ export class Generate {
     const { model, request } = await this.check(input, ownerId);
     await this.checkVoice(model, request, ownerId);
     const from = ownerId ? await this.startsFrom(request, ownerId) : undefined;
-    const words = { ...request, from };
-    const check = await priceOfCheck(this.deps.ai, words, ownerId).catch(async (error) => {
+    const check = await this.priceOfCheck({ ...request, from }, ownerId).catch(async (error) => {
       const lacking = ownerId && model.kind === "voice" && (await this.lacking(ownerId, model));
       throw lacking ? new AppError(422, "no_key", lacking) : error;
     });
-    const { usd } = await this.costs(model, request, ownerId);
-    return { model: model.id, usd, seconds: model.seconds, check };
+    const { usd, mostUsd } = await this.costs(model, request, ownerId);
+    return { model: model.id, usd, mostUsd, seconds: model.seconds, check };
+  }
+
+  /** What reading a request for real people costs. */
+  priceOfCheck(request: Parameters<typeof priceOfCheck>[1], ownerId?: string) {
+    return priceOfCheck(this.deps.ai, request, ownerId);
   }
 
   /** Everything that this person lacks for a voice that says a text, in words for them. Null: nothing. */
@@ -202,7 +212,8 @@ export class Generate {
     // A whole script may be longer than one voice call, so only the choice of the voice is checked.
     const { request } = await this.check({ ...voice, kind: "voice", prompt: "a" }, ownerId);
     const script = { ...request, prompt };
-    await recordRefusal(database.db, ownerId, script, refuseRealPeople(ai, context, script));
+    const check = refuseRealPeople(ai, context, script);
+    await recordRefusal(database.db, ownerId, script, check);
   }
 
   /**
@@ -1037,6 +1048,9 @@ const speaks = ({ onlyEnglish }: MediaModel, { prompt, params = {} }: GenerateRe
   !onlyEnglish ||
   (!/[^\P{L}\p{Script=Latin}]/u.test(prompt) && /^en\b|^$/.test(params.language ?? ""));
 
+/** Their makers have something to do or to wait for first, and save `sent` right before they send. */
+const MARKS_ITSELF: MediaModel["provider"][] = ["fal", "modal"];
+
 async function runMaker(making: Making, model: MediaModel, maker?: Maker): Promise<Made> {
   // It is free, so there is nothing to remember: after a stop it is simply made again.
   if (isMadeHere(model.provider)) return maker!.make(making);
@@ -1045,7 +1059,7 @@ async function runMaker(making: Making, model: MediaModel, maker?: Maker): Promi
     const message = "The server stopped while making this. Try again.";
     throw new ProviderError("unavailable", message, true);
   }
-  if (!making.sent && model.provider !== "fal") {
+  if (!making.sent && !MARKS_ITSELF.includes(model.provider)) {
     // Made ready first, so that a picture we cannot read is not taken for one that was sent.
     const ready = await making.references();
     making.references = async () => ready;
