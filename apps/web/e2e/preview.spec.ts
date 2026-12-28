@@ -61,34 +61,38 @@ test("a title has its own font while the large font of another clip is on its wa
   project,
 }) => {
   const { page, open } = project;
-  let arrive = () => {};
-  const held = new Promise<void>((done) => {
-    arrive = done;
-  });
-  await page.route("**/noto-color-emoji-*.woff2", async (route) => {
-    await held;
-    await route.continue();
-  });
   const title = (id: string, text: string, startMs: number): OpInput => ({
     type: "clip.add",
     trackId: "trk_overlay",
     clip: { type: "text", id, text, startMs, durationMs: 1000 },
   });
   await open([title("plain", "My day", 0), title("emoji", "\u{1F600}", 1000)]);
-  const loaded = (family: string) =>
-    page.waitForFunction(
-      (name) => [...document.fonts].some((f) => f.family.includes(name) && f.status === "loaded"),
-      family,
-    );
-  const picture = async () => {
-    await page.waitForTimeout(500);
-    return page.getByTestId("picture").evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL());
-  };
-  await loaded("Inter");
-  const before = await picture();
+  const picture = page.getByTestId("picture");
+  const shown = () => picture.evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL());
+  await page.waitForFunction(() => {
+    const loaded = [...document.fonts].filter((f) => f.status === "loaded").map((f) => f.family);
+    return ["Inter", "Noto Color Emoji"].every((name) => loaded.some((f) => f.includes(name)));
+  });
+  // Away and back, so that this picture was surely drawn with the fonts.
+  await page.keyboard.press("ArrowRight");
+  await expect(picture).toHaveAttribute("data-frame", "1");
+  await page.keyboard.press("ArrowLeft");
+  await expect(picture).toHaveAttribute("data-frame", "0");
+  const wanted = await shown();
+
+  let arrive = () => {};
+  const held = new Promise<void>((done) => {
+    arrive = done;
+  });
+  const asked = page.waitForRequest("**/noto-color-emoji-*.woff2");
+  await page.route("**/noto-color-emoji-*.woff2", async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.reload();
+  await asked;
+  await expect.poll(async () => (await shown()) === wanted).toBe(true);
   arrive();
-  await loaded("Noto Color Emoji");
-  expect(before === (await picture())).toBe(true);
 });
 
 test("picture and sound stay together, across cuts", { tag: "@realtime" }, async ({ project }) => {
@@ -235,6 +239,158 @@ test("a title can be dragged, resized, turned, and typed on the picture", async 
   await frame.focus();
   await page.keyboard.press("Shift+ArrowRight");
   await expect.poll(async () => (await title()).transform.x).toBeCloseTo(0.5 + 10 / 1920, 4);
+});
+
+test("playing goes on when the window becomes narrow", { tag: "@realtime" }, async ({
+  project,
+}) => {
+  const { page, open } = project;
+  await open(onMain(project, pieces(16)));
+  const frame = () => page.getByTestId("picture").getAttribute("data-frame").then(Number);
+  await page.keyboard.press("Space");
+  await expect.poll(frame).toBeGreaterThan(5);
+  // The other layout has a picture of its own.
+  await page.setViewportSize({ width: 900, height: 900 });
+  await expect(page.getByRole("tab", { name: "Chat" })).toBeVisible();
+  const before = await frame();
+  await expect.poll(frame).toBeGreaterThan(before + 10);
+  await expect(page.getByRole("button", { name: "Pause", exact: true })).toBeVisible();
+});
+
+test("a graphic can be dragged on the picture, and one undo brings it back", async ({
+  project,
+}) => {
+  const { page, open, saved } = project;
+  await open([
+    {
+      type: "clip.add",
+      trackId: "trk_overlay",
+      clip: {
+        type: "graphic",
+        id: "g",
+        startMs: 0,
+        durationMs: 4000,
+        graphic: { template: "title", theme: "riso", content: { title: "Slow pour" } },
+        transform: { x: 0.4, y: 0.4, scale: 0.5 },
+      },
+    },
+  ]);
+  const place = async () => {
+    const clip = (await saved()).tracks.flatMap((t) => t.clips).find((c) => c.id === "g")!;
+    return "transform" in clip && [clip.transform.x, clip.transform.y];
+  };
+  const picture = (await page.getByTestId("picture").boundingBox())!;
+  const [x, y] = [picture.x + 0.4 * picture.width, picture.y + 0.4 * picture.height];
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 0.17 * picture.width, y + 0.21 * picture.height, { steps: 6 });
+  await page.mouse.up();
+  await expect
+    .poll(async () => ((await place()) as number[]).map((n) => Math.round(n * 100)))
+    .toEqual([57, 61]);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(place).toEqual([0.4, 0.4]);
+});
+
+test("arrow keys and dragging move everything that is selected and not locked", async ({
+  project,
+}) => {
+  const { page, open, saved } = project;
+  const heights = { a: 0.3, b: 0.6, locked: 0.85 };
+  await open([
+    ...Object.entries(heights).flatMap(([id, y]): OpInput[] => [
+      {
+        type: "track.add",
+        track: { id: `trk_${id}`, kind: "visual", role: "overlay", name: id, clips: [] },
+      },
+      {
+        type: "clip.add",
+        trackId: `trk_${id}`,
+        clip: {
+          type: "text",
+          id,
+          text: id,
+          startMs: 0,
+          durationMs: 4000,
+          transform: { x: 0.5, y },
+        },
+      },
+    ]),
+    { type: "track.update", trackId: "trk_locked", patch: { locked: true } },
+  ]);
+  const picture = (await page.getByTestId("picture").boundingBox())!;
+  const at = (y: number) =>
+    [picture.x + picture.width / 2, picture.y + y * picture.height] as const;
+  await page.mouse.click(...at(heights.locked));
+  await page.keyboard.down("Shift");
+  await page.mouse.click(...at(heights.b));
+  await page.mouse.click(...at(heights.a));
+  await page.keyboard.up("Shift");
+  await expect(page.getByTestId("stage-frame")).toHaveCount(3);
+  const places = async () => {
+    const clips = (await saved()).tracks.flatMap((t) => t.clips);
+    const x = (id: string) => {
+      const clip = clips.find((c) => c.id === id)!;
+      return "transform" in clip && Math.round(clip.transform.x * 1920);
+    };
+    return [x("a"), x("b"), x("locked")];
+  };
+  await page.locator('[data-framed="a"]').focus();
+  await page.keyboard.press("Shift+ArrowRight");
+  await expect.poll(places).toEqual([970, 970, 960]);
+
+  const [x, y] = at(heights.a);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 80, y, { steps: 4 });
+  await page.mouse.up();
+  await expect.poll(async () => (await places())[0]).toBeGreaterThan(1000);
+  const [a, b, locked] = await places();
+  expect(b).toBe(a);
+  expect(locked).toBe(960);
+});
+
+test("on a phone the corners of a small title leave it free to drag", async ({ project }) => {
+  const { page, open, saved } = project;
+  await open([
+    {
+      type: "clip.add",
+      trackId: "trk_overlay",
+      clip: {
+        type: "text",
+        id: "t",
+        text: "Hi",
+        style: { size: 0.05 },
+        startMs: 0,
+        durationMs: 4000,
+        transform: { x: 0.5, y: 0.5 },
+      },
+    },
+  ]);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForTimeout(300);
+  const picture = (await page.getByTestId("picture").boundingBox())!;
+  const [x, y] = [picture.x + picture.width / 2, picture.y + picture.height / 2];
+  await page.mouse.click(x, y);
+  const frame = (await page.getByTestId("stage-frame").boundingBox())!;
+  for (const part of await page.getByTestId("stage-frame").locator("[data-part]").all()) {
+    const box = (await part.boundingBox())!;
+    const [across, down] = [
+      Math.min(box.x + box.width, frame.x + frame.width) - Math.max(box.x, frame.x),
+      Math.min(box.y + box.height, frame.y + frame.height) - Math.max(box.y, frame.y),
+    ];
+    expect(Math.min(across, down)).toBeLessThanOrEqual(3);
+  }
+  await page.mouse.move(frame.x + 4, frame.y + 4);
+  await page.mouse.down();
+  await page.mouse.move(frame.x + 64, frame.y + 4, { steps: 5 });
+  await page.mouse.up();
+  await expect
+    .poll(async () => {
+      const clip = (await saved()).tracks.flatMap((t) => t.clips)[0]!;
+      return "transform" in clip && [clip.transform.x > 0.6, clip.transform.scale];
+    })
+    .toEqual([true, 1]);
 });
 
 test("a drag ends when playing starts, and a deleted clip says so", async ({ project }) => {

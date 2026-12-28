@@ -115,6 +115,7 @@ const toTurn = (question: Message, answer: Message): Turn => ({
   groupId: answer.groupId ?? "",
   proposal: answer.proposal as Turn["proposal"],
   costUsd: answer.costUsd,
+  onSubscription: answer.model?.startsWith("local/") ?? false,
   // Both start with one time, and a new try gives the answer its own.
   retried: answer.createdAt !== question.createdAt,
   startedAt: answer.createdAt,
@@ -147,6 +148,8 @@ export function useEngines() {
   const { data } = useQuery({
     queryKey: ["chat-engines"],
     queryFn: () => read(api.chats.models.$get()),
+    // A key added in another tab brings models.
+    refetchOnWindowFocus: "always",
   });
   return data ?? { default: undefined, models: [] };
 }

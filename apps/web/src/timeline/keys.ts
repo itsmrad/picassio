@@ -1,63 +1,7 @@
-import { clipEnd, findClip, projectDurationMs, snapToFrame } from "@picassio/core";
-import { playback } from "../editor/playback.ts";
+import { clipEnd, findClip } from "@picassio/core";
 import type { Editor } from "../editor/store.ts";
 import * as act from "./commands.ts";
-import { rowsOf, spoken, view, zoomTo, zoomToFit } from "./view.ts";
-
-const ZOOM_STEP = 1.4;
-
-/** Keys that work anywhere in the editor, except while typing or in a menu. */
-export function shortcuts(editor: Editor): [combo: string, label: string, run: () => void][] {
-  const doc = () => editor.getState().doc;
-  const { seek, toggle } = playback.getState();
-  const step = (frames: number) => {
-    playback.getState().pause();
-    const { fps } = doc().canvas;
-    const at = Math.round((playback.getState().timeMs * fps) / 1000) + frames;
-    seek(snapToFrame((at * 1000) / fps, doc().canvas));
-  };
-  const zoom = (by: number) =>
-    zoomTo(doc(), view.getState().pxPerMs * by, undefined, playback.getState().timeMs);
-  const noClip = () => editor.getState().say("Go to a clip first, with Tab and the arrow keys.");
-  return [
-    // These three are here to be listed. `gridKey` does the work. They come first, so that away from a
-    // clip T still adds text: the newest shortcut wins.
-    ["g", "Move the clip you are on", noClip],
-    ["t", "Trim the clip you are on", noClip],
-    ["shift+f10", "Open the menu of the clip you are on", noClip],
-    ["space", "Play or pause", toggle],
-    ["left", "Back one frame", () => step(-1)],
-    ["right", "Forward one frame", () => step(1)],
-    ["shift+left", "Back ten frames", () => step(-10)],
-    ["shift+right", "Forward ten frames", () => step(10)],
-    ["up", "Previous cut", () => act.jumpToCut(editor, -1)],
-    ["down", "Next cut", () => act.jumpToCut(editor, 1)],
-    ["home", "Go to the start", () => seek(0)],
-    ["end", "Go to the end", () => seek(projectDurationMs(doc()))],
-    ["t", "Add text", () => act.addText(editor)],
-    ["s", "Split at the playhead", () => act.split(editor)],
-    ["mod+b", "Split at the playhead", () => act.split(editor)],
-    ["q", "Trim start to the playhead", () => act.trimToPlayhead(editor, "start")],
-    ["w", "Trim end to the playhead", () => act.trimToPlayhead(editor, "end")],
-    ["delete", "Delete", () => act.remove(editor)],
-    ["backspace", "Delete", () => act.remove(editor)],
-    ["shift+delete", "Delete, with the opposite gap rule", () => act.remove(editor, true)],
-    ["shift+backspace", "Delete, with the opposite gap rule", () => act.remove(editor, true)],
-    ["mod+c", "Copy", () => act.copy(editor)],
-    ["mod+x", "Cut", () => act.cut(editor)],
-    ["mod+v", "Paste", () => act.paste(editor)],
-    ["mod+d", "Duplicate", () => act.duplicate(editor)],
-    ["mod+a", "Select all", () => act.selectAll(editor)],
-    ["shift+m", "Mute the clip", () => act.toggleMute(editor)],
-    ["m", "Add a marker", () => act.addMarker(editor)],
-    ["n", "Snapping on or off", () => view.setState((s) => ({ snapping: !s.snapping }))],
-    ["p", "Close gaps on or off", () => view.setState((s) => ({ closeGaps: !s.closeGaps }))],
-    ["=", "Zoom in", () => zoom(ZOOM_STEP)],
-    ["-", "Zoom out", () => zoom(1 / ZOOM_STEP)],
-    ["shift+z", "Zoom to fit", () => zoomToFit(doc())],
-    ["escape", "Select nothing", () => editor.getState().select([])],
-  ];
-}
+import { rowsOf, spoken } from "./view.ts";
 
 // While a clip has focus --------------------------------------------------------------------------
 
@@ -99,10 +43,15 @@ export function gridKey(
 
   // A Mac has no key for this, and elsewhere the browser would open it away from the clip.
   if (e.key === "F10" && e.shiftKey) {
-    const { left, bottom } = (e.target as HTMLElement).getBoundingClientRect();
-    const at = { clientX: Math.max(0, left) + 8, clientY: bottom - 4 };
+    const target = e.target as HTMLElement;
+    target.scrollIntoView({ block: "nearest", inline: "nearest" });
+    const { left, bottom } = target.getBoundingClientRect();
+    // A long clip can start behind the track names.
+    const names = target.closest("[role=row]")!.querySelector("[role=rowheader]")!;
+    const from = Math.max(names.getBoundingClientRect().right, left);
+    const at = { clientX: from + 8, clientY: bottom - 4 };
     const press = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, ...at });
-    e.target!.dispatchEvent(press);
+    target.dispatchEvent(press);
     return handled();
   }
   if (e.key === "g") return enter("move");
@@ -147,10 +96,13 @@ export function gridKey(
   }
 }
 
-/** The clip that had the focus when its menu opened. A press of a pointer takes the focus away first. */
+/** The clip that had the focus when the open menu opened. A press of a pointer takes the focus away first. */
 let menuOf: string | undefined;
 export const menuOpens = () => {
   menuOf = (document.activeElement as HTMLElement | null)?.dataset.clip;
+};
+export const menuCloses = () => {
+  menuOf = undefined;
 };
 
 /** When the focused clip is deleted, by anyone, focus goes to the clip that follows, or to the grid. */

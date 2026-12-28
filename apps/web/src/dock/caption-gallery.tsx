@@ -4,14 +4,14 @@ import {
   captionLook,
   CaptionLook as Looks,
   type ProjectDoc,
+  same,
   type Track,
 } from "@picassio/core";
 import { captionStyleOf, loadFonts } from "@picassio/render";
 import { drawCaption } from "@picassio/render/captions";
-import { fontsFor } from "@picassio/render/fonts";
+import { fontNeeds } from "@picassio/render/fonts";
 import { useEffect, useRef, useState } from "react";
 import { labelOf } from "../lib/format.ts";
-import { same } from "./fields.tsx";
 
 const SAMPLE = CaptionClip.parse({
   type: "caption",
@@ -69,14 +69,14 @@ function Sample({
   useEffect(() => {
     let frame = 0;
     let gone = false;
-    const wide = captionLook({ canvas: FRAME } as ProjectDoc, look);
+    const wide = captionLook({ canvas: FRAME }, look);
     const style = {
       ...wide,
       y: 0.5,
       text: { ...wide.text, size: wide.text.size * LARGER, maxWidth: 0.96 },
     };
     const text = SAMPLE.words.map((w) => w.text).join(" ");
-    loadFonts(fontsFor(text, style.text.font, style.text.weight))
+    loadFonts(fontNeeds(text, style.text.font, style.text.weight))
       .catch(() => {})
       .then(() => {
         const target = ref.current;
@@ -115,6 +115,7 @@ function Sample({
     >
       <canvas
         ref={ref}
+        lang="en"
         aria-hidden
         // White letters are read on video, so also here, whatever the theme.
         className="block w-full bg-[#2b2b2b]"

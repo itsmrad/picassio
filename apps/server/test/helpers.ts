@@ -2,10 +2,14 @@ import { mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Logger } from "pino";
+import type { KeyInput } from "../src/ai/keys.ts";
+import type { ProviderId } from "../src/ai/providers.ts";
+import { seal } from "../src/ai/seal.ts";
 import { createApp } from "../src/app.ts";
-import { openDatabase } from "../src/db/client.ts";
+import { type Database, openDatabase } from "../src/db/client.ts";
+import { providerKeys } from "../src/db/schema.ts";
 import { loadConfig } from "../src/env.ts";
-import { createServices } from "../src/services.ts";
+import { createServices, type Services } from "../src/services.ts";
 
 const ORIGIN = "http://localhost:5173";
 
@@ -23,41 +27,47 @@ for (const name of readdirSync(tmpdir())) {
 /** A complete server on an in-memory database. Set TEST_DATABASE_URL to use a real, empty one. */
 export async function testServer(
   settings: Record<string, string> = {},
-  options: { log?: Logger } = {},
+  options: { log?: Logger; database?: Database } = {},
 ) {
   const url = process.env.TEST_DATABASE_URL;
   const config = loadConfig({
     NODE_ENV: "test",
     LOG_LEVEL: "silent",
     DATA_DIR: mkdtempSync(join(tmpdir(), "picassio-test-")),
+    MODELS_DIR: process.env.MODELS_DIR,
     ...settings,
   });
   const services = await createServices(config, {
-    database: await openDatabase({ url }),
     ...options,
+    database: options.database ?? (await openDatabase({ url })),
   });
   const app = createApp(services);
 
-  const request = (cookie: string) => async (method: string, path: string, body?: unknown) => {
-    const raw = body instanceof Uint8Array;
-    const response = await app.request(path, {
-      method,
-      headers: {
-        cookie,
-        origin: ORIGIN,
-        ...(body !== undefined && !raw && { "content-type": "application/json" }),
-      },
-      ...(body !== undefined && { body: raw ? (body as BodyInit) : JSON.stringify(body) }),
-    });
-    const text = await response.text();
-    const json = response.headers.get("content-type")?.includes("json");
-    return {
-      status: response.status,
-      headers: response.headers,
-      // biome-ignore lint/suspicious/noExplicitAny: each test checks the shape it needs
-      body: (json ? JSON.parse(text) : text) as any,
+  const request =
+    (cookie: string) =>
+    async (method: string, path: string, body?: unknown, extra: Record<string, string> = {}) => {
+      const raw = body instanceof Uint8Array;
+      const init = {
+        method,
+        headers: {
+          cookie,
+          origin: ORIGIN,
+          ...extra,
+          ...(body !== undefined && !raw && { "content-type": "application/json" }),
+        },
+        ...(body !== undefined && { body: raw ? (body as BodyInit) : JSON.stringify(body) }),
+      };
+      const here = { incoming: { socket: { remoteAddress: "127.0.0.1" } } };
+      const response = await app.request(path, init, here);
+      const text = await response.text();
+      const json = response.headers.get("content-type")?.includes("json");
+      return {
+        status: response.status,
+        headers: response.headers,
+        // biome-ignore lint/suspicious/noExplicitAny: each test checks the shape it needs
+        body: (json ? JSON.parse(text) : text) as any,
+      };
     };
-  };
 
   /** Creates an account and returns a function that sends requests as that person. */
   const signUp = async (name: string) => {
@@ -92,6 +102,20 @@ export async function testServer(
       rmSync(config.DATA_DIR, { recursive: true, force: true });
     },
   };
+}
+
+/** Gives a person a key without asking its provider whether it works. */
+export async function saveKey(
+  { database, config }: Services,
+  ownerId: string,
+  provider: ProviderId,
+  key: string,
+  more: Omit<KeyInput, "key"> = {},
+) {
+  const sealedKey = seal(key, config.ENCRYPTION_KEY, [ownerId, provider]);
+  await database.db
+    .insert(providerKeys)
+    .values({ ownerId, provider, sealedKey, lastFour: key.slice(-4), ...more });
 }
 
 export async function until<T>(check: () => Promise<T | false | null | undefined>, ms = 10_000) {

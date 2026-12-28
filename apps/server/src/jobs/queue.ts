@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { newId } from "@picassio/core";
-import { and, desc, eq, inArray, lt, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, lt, notLike, or, sql } from "drizzle-orm";
 import type { Logger } from "pino";
-import { actAs, currentKeyId } from "../access/current.ts";
+import { lockAsker } from "../access/asker.ts";
+import { actAs, currentAsker, currentKeyId } from "../access/current.ts";
 import type { Database, Db, Tx } from "../db/client.ts";
 import { olderThan, PAGE } from "../db/page.ts";
 import { jobs, workers } from "../db/schema.ts";
@@ -22,8 +23,17 @@ export type JobHandler = (ctx: JobContext) => Promise<Record<string, unknown> | 
 export interface HandlerOptions {
   /** The handler mostly waits for an outside service, so many can run at once. */
   waits?: boolean;
+  /**
+   * The handler waits for jobs that it starts. These have places of their own, because in the
+   * places of those jobs they would wait for each other.
+   */
+  waitsForJobs?: boolean;
+  /** It takes most of the machine, so these run one at a time, beside the other jobs. */
+  alone?: boolean;
   /** How many of one person's jobs run at once, so that slow ones do not hold up other people. */
   perPerson?: number;
+  /** These can take an hour, so a worker keeps its last place free for shorter jobs. */
+  long?: boolean;
   /**
    * Runs when a job fails for good or is cancelled, even if its handler never started. Others see
    * the new status only afterwards, so use the job given here, not the row in the database.
@@ -52,7 +62,18 @@ const LEASE_MS = 30_000;
 const ALIVE_MS = 20_000;
 const POLL_MS = 1000;
 const MAX_WAITING_JOBS = 16;
+/** People whose last turn a worker remembers. */
+const MAX_SERVED = 1000;
 const CHANNEL = "picassio_jobs";
+/** Beginnings of the types that use no AI service. All others may spend money. */
+const FREE = [
+  "asset.ingest",
+  "asset.stock",
+  "asset.transcribe.local",
+  "export",
+  "smart.",
+  "webhook.",
+];
 /** By the database's clock, which also decides when a lease has ended or a job is due. */
 const fromNow = (ms: number) => sql`now() + ${ms} * interval '1 millisecond'`;
 const lease = fromNow(LEASE_MS);
@@ -64,7 +85,7 @@ export class Jobs {
   private readonly handlers = new Map<string, HandlerOptions & { run: JobHandler }>();
   private readonly finishListeners: ((job: Job) => Promise<void>)[] = [];
   /** With the job each one is for. A job can be here twice, when its first run lost the lease. */
-  private readonly running = new Map<AbortController, string>();
+  private readonly running = new Map<AbortController, Job>();
   private lanes: Promise<void>[] = [];
   private closing = false;
   /** This process among the `workers`. Each run of a job has an id of its own. */
@@ -94,7 +115,9 @@ export class Jobs {
   }
 
   /** Inside a transaction, the job exists only if the transaction commits. */
-  async enqueue(input: EnqueueInput, tx: Db | Tx = this.db): Promise<Job> {
+  async enqueue(input: EnqueueInput, tx?: Tx): Promise<Job> {
+    if (!tx) return this.db.transaction((tx) => this.enqueue(input, tx));
+    await this.checkAsker(input.type, tx);
     const [created] = await tx
       .insert(jobs)
       .values({ id: newId("tsk"), keyId: currentKeyId(), ...input })
@@ -112,6 +135,12 @@ export class Jobs {
     return existing!;
   }
 
+  /** So that a request held open during a password reset cannot start to spend after it. */
+  private async checkAsker(type: string, tx: Tx) {
+    const asker = currentAsker();
+    if (asker && !FREE.some((free) => type.startsWith(free))) await lockAsker(tx, asker);
+  }
+
   async get(jobId: string, ownerId: string): Promise<Job> {
     const [job] = await this.db
       .select()
@@ -121,6 +150,7 @@ export class Jobs {
     return job;
   }
 
+  /** `type` also finds the kinds below it: "asset.transcribe" finds "asset.transcribe.local". */
   async list(ownerId: string, projectId: string, type?: string, before?: string) {
     return this.db
       .select()
@@ -129,7 +159,7 @@ export class Jobs {
         and(
           eq(jobs.ownerId, ownerId),
           eq(jobs.projectId, projectId),
-          type ? eq(jobs.type, type) : undefined,
+          type ? or(eq(jobs.type, type), sql`starts_with(${jobs.type}, ${`${type}.`})`) : undefined,
           await olderThan(this.db, jobs, ownerId, before),
         ),
       )
@@ -169,23 +199,41 @@ export class Jobs {
     return job;
   }
 
+  /** Cancels all of a person's work that may spend money. */
+  async cancelPaid(ownerId: string) {
+    const rows = await this.db
+      .select({ id: jobs.id })
+      .from(jobs)
+      .where(
+        and(
+          eq(jobs.ownerId, ownerId),
+          inArray(jobs.status, ["queued", "running"]),
+          ...FREE.map((free) => notLike(jobs.type, `${free}%`)),
+        ),
+      );
+    await allUnlessFinished(rows.map(({ id }) => this.cancel(id, ownerId)));
+  }
+
   async retry(jobId: string, ownerId: string): Promise<Job> {
-    await this.get(jobId, ownerId);
-    const [job] = await this.db
-      .update(jobs)
-      .set({
-        status: "queued",
-        keyId: currentKeyId() ?? null,
-        attempts: 0,
-        error: null,
-        progress: 0,
-        message: null,
-        cancelRequested: false,
-        runAt: sql`now()`,
-        finishedAt: null,
-      })
-      .where(and(eq(jobs.id, jobId), sql`${jobs.status} in ('failed', 'cancelled')`))
-      .returning();
+    const { type } = await this.get(jobId, ownerId);
+    const [job] = await this.db.transaction(async (tx) => {
+      await this.checkAsker(type, tx);
+      return tx
+        .update(jobs)
+        .set({
+          status: "queued",
+          keyId: currentKeyId() ?? null,
+          attempts: 0,
+          error: null,
+          progress: 0,
+          message: null,
+          cancelRequested: false,
+          runAt: sql`now()`,
+          finishedAt: null,
+        })
+        .where(and(eq(jobs.id, jobId), sql`${jobs.status} in ('failed', 'cancelled')`))
+        .returning();
+    });
     if (!job)
       throw new AppError(409, "not_failed", "Only failed or cancelled jobs can be retried.");
     await this.announce(job);
@@ -210,7 +258,7 @@ export class Jobs {
   async start(concurrency: number) {
     await this.database.listen(CHANNEL, (message) => {
       if (message.startsWith("cancel:")) {
-        for (const [controller, id] of this.running) {
+        for (const [controller, { id }] of this.running) {
           if (id === message.slice(7)) controller.abort("cancelled");
         }
       }
@@ -221,7 +269,19 @@ export class Jobs {
       () => this.sayAlive().catch((err) => this.log.warn({ err }, "could not say alive")),
       ALIVE_MS,
     );
-    this.lanes = [this.lane(false, concurrency), this.lane(true, MAX_WAITING_JOBS)];
+    this.lanes = [
+      this.lane(
+        (handler) =>
+          !handler.waits &&
+          !handler.waitsForJobs &&
+          !handler.alone &&
+          (!handler.long || this.roomForLong(concurrency)),
+        concurrency,
+      ),
+      this.lane((handler) => !!handler.waits, MAX_WAITING_JOBS),
+      this.lane((handler) => !!handler.waitsForJobs, MAX_WAITING_JOBS),
+      this.lane((handler) => !!handler.alone, 1),
+    ];
   }
 
   private async sayAlive() {
@@ -249,23 +309,26 @@ export class Jobs {
   }
 
   /** Takes jobs of one sort and runs up to `limit` of them at a time. */
-  private async lane(waits: boolean, limit: number) {
+  private async lane(takes: (handler: HandlerOptions) => boolean, limit: number) {
     let active = 0;
+    /** Whose jobs this lane took, the latest last. */
+    let served: string[] = [];
     while (!this.closing) {
       const seen = this.wakes;
       try {
-        const job = active < limit ? await this.claim(waits) : null;
+        const job = active < limit ? await this.claim(takes, served) : null;
         if (!job) {
           if (seen === this.wakes) await this.pause();
           continue;
         }
+        served = [...served.filter((id) => id !== job.ownerId), job.ownerId].slice(-MAX_SERVED);
         if (this.closing) {
           await this.handBack(job);
           break;
         }
         active++;
         const controller = new AbortController();
-        this.running.set(controller, job.id);
+        this.running.set(controller, job);
         void this.run(job, controller)
           .catch((error) => this.log.error({ err: error }, "could not finish job"))
           .finally(() => {
@@ -278,6 +341,11 @@ export class Jobs {
         await sleep(POLL_MS);
       }
     }
+  }
+
+  private roomForLong(limit: number): boolean {
+    const long = [...this.running.values()].filter((job) => this.handlers.get(job.type)?.long);
+    return long.length < Math.max(1, limit - 1);
   }
 
   private wakeAll() {
@@ -298,9 +366,16 @@ export class Jobs {
     });
   }
 
-  /** Takes the next job that is due, or one whose worker stopped renewing its lease. */
-  private async claim(waits: boolean): Promise<Job | null> {
-    const types = [...this.handlers].filter(([, h]) => !!h.waits === waits).map(([t]) => t);
+  /**
+   * Takes the next job that is due, or one whose worker stopped renewing its lease. People
+   * take turns: whoever was served longest ago goes first, so that 500 files of one person hold up
+   * nobody. shortcut: each worker keeps its own turns, share them if there are ever many workers.
+   */
+  private async claim(
+    takes: (handler: HandlerOptions) => boolean,
+    served: string[],
+  ): Promise<Job | null> {
+    const types = [...this.handlers].filter(([, h]) => takes(h)).map(([t]) => t);
     if (!types.length) return null;
     const list = sql.join(
       types.map((t) => sql`${t}`),
@@ -328,10 +403,12 @@ export class Jobs {
         eq(
           jobs.id,
           sql`(select id from jobs
+               left join unnest(${sql.param(served)}::text[]) with ordinality as turn(person, place)
+                 on turn.person = owner_id
                where type in (${list})
                  and ((status = 'queued' and run_at <= now()) or (status = 'running' and lease_until < now()))${sql.join(busy)}
-               order by priority desc, run_at
-               limit 1 for update skip locked)`,
+               order by priority desc, coalesce(turn.place, 0), run_at
+               limit 1 for update of jobs skip locked)`,
         ),
       )
       .returning();
@@ -462,6 +539,15 @@ export class Jobs {
     } catch (error) {
       this.log.error({ err: error, job: job.id }, "could not clean up after job");
     }
+  }
+}
+
+/** Waits for all, and passes over what had ended before it could be cancelled. */
+export async function allUnlessFinished(cancelling: Promise<unknown>[]) {
+  for (const done of await Promise.allSettled(cancelling)) {
+    if (done.status === "fulfilled") continue;
+    const { reason } = done;
+    if (!(reason instanceof AppError && reason.code === "finished")) throw reason;
   }
 }
 

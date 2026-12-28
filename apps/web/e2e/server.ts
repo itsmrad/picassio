@@ -17,4 +17,6 @@ export const serverEnv = (port: number | string, data: string) => ({
   DATABASE_URL: "",
   S3_BUCKET: "",
   LOG_LEVEL: "warn",
+  // The tests receive webhooks on this machine.
+  WEBHOOK_ALLOW_PRIVATE: "true",
 });

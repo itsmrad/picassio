@@ -2,9 +2,10 @@ import { existsSync } from "node:fs";
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
-import { assets, jobs, usage } from "../../src/db/schema.ts";
+import { assets, jobs, styleExamples, usage } from "../../src/db/schema.ts";
+import { AppError } from "../../src/errors.ts";
 import { PermanentError } from "../../src/jobs/queue.ts";
 import { type Look, readLook } from "../../src/style/measure/look.ts";
 import { testServer, until } from "../helpers.ts";
@@ -158,6 +159,55 @@ test("a failed video is tried again in its own place, and says what it has cost"
   await ann("DELETE", `/api/styles/${style}`);
 }, 60_000);
 
+test("pictures that were not described are described later, without the video", async () => {
+  vi.mocked(readLook).mockRejectedValue(new AppError(402, "run_limit", "Stopped at the budget."));
+  const style = await newStyle();
+  const { body } = await add(style, { assetId: await upload() });
+  const url = `/api/styles/${style}/examples/${body.id}`;
+  const shown = async () => (await ann("GET", url)).body;
+  const again = () => ann("POST", `${url}/retry`);
+  const ended = (id: string) =>
+    until(async () => {
+      const job = await server.services.jobs.get(id, ann.userId);
+      return ["succeeded", "failed"].includes(job.status) && job;
+    }, 20_000);
+
+  const before = await settled(style);
+  expect(before.examples).toMatchObject([{ status: "ready", canRetry: true }]);
+  expect(before.examples[0].notes.join()).toContain("could not be described");
+  // Large, and of no use to anyone else.
+  expect((await shown()).analysis.unseen).toBeUndefined();
+  await ended(body.jobId);
+  expect(await references()).toHaveLength(0);
+
+  // Refused again: it says why, once, and what was measured stays.
+  const refused = await again();
+  expect(await ended(refused.body.jobId)).toMatchObject({
+    ...{ status: "failed", error: "Stopped at the budget.", attempts: 1 },
+  });
+  expect(await shown()).toMatchObject({ status: "ready", canRetry: true });
+
+  let answer = () => {};
+  vi.mocked(readLook).mockImplementation(() => new Promise((done) => (answer = () => done(LOOK))));
+  const calls = vi.mocked(readLook).mock.calls.length;
+  const tries = await Promise.all([again(), again()]);
+  expect(tries.map((t) => t.status).sort()).toEqual([202, 409]);
+  await until(async () => vi.mocked(readLook).mock.calls.length > calls, 20_000);
+  answer();
+  await ended(tries.find((t) => t.status === 202)!.body.jobId);
+  const [, context, sheet, about] = vi.mocked(readLook).mock.lastCall!;
+  // The same limit as the first time, and the same pictures.
+  expect(context).toMatchObject({ runId: body.id, runLimitUsd: 0.1 });
+  expect(sheet).toEqual(vi.mocked(readLook).mock.calls[0]![2]);
+  expect(about).toEqual(vi.mocked(readLook).mock.calls[0]![3]);
+  const after = (await ann("GET", `/api/styles/${style}`)).body;
+  expect(after.examples).toMatchObject([{ status: "ready", canRetry: false }]);
+  expect(after.examples[0].notes.join()).not.toContain("could not be described");
+  expect(after.values).toMatchObject({ ...before.values, "frame.layout": "drawings" });
+  expect((await again()).status).toBe(409);
+  await ann("DELETE", `/api/styles/${style}`);
+}, 60_000);
+
 test("a job that ended does not stop the next try at its video", async () => {
   const { styles, jobs: queue } = server.services;
   let goOn = () => {};
@@ -232,25 +282,38 @@ test("ready means the video is gone, also when the server stopped in between", a
 test("trying again does what is missing, and says so when the video for it is gone", async () => {
   const { assets: files } = server.services;
   const real = files.discardReference.bind(files);
-  for (const gone of [false, true]) {
+  for (const left of ["the video", "its pictures", "nothing"]) {
     vi.mocked(readLook).mockReset().mockResolvedValue(LOOK).mockRejectedValueOnce(new Error("no"));
     const discard = vi.spyOn(files, "discardReference").mockImplementationOnce(async (asset) => {
-      if (gone) await real(asset);
+      if (left !== "the video") await real(asset);
       throw new PermanentError("The server stopped.");
     });
     const style = await newStyle();
     const { body } = await add(style, { assetId: await upload() });
     expect((await settled(style)).examples[0].status).toBe("failed");
-    const again = await ann("POST", `/api/styles/${style}/examples/${body.id}/retry`);
-    expect(again.status).toBe(202);
+    if (left === "nothing") {
+      const mine = eq(styleExamples.id, body.id);
+      await server.services.database.db.update(styleExamples).set({ analysis: null }).where(mine);
+    }
+    const again = () => ann("POST", `/api/styles/${style}/examples/${body.id}/retry`);
+    expect((await again()).status).toBe(202);
     const { examples, values } = await settled(style);
     expect(examples[0]).toMatchObject(
-      gone
-        ? { status: "failed", error: "The video is gone. Add it again." }
-        : { status: "ready", error: null },
+      {
+        "the video": { status: "ready", error: null, canRetry: false },
+        "its pictures": { status: "ready", error: null, canRetry: true },
+        nothing: { status: "failed", error: "The video is gone. Add it again." },
+      }[left]!,
     );
-    expect(values["frame.layout"]).toBe(gone ? undefined : "drawings");
-    expect(readLook).toHaveBeenCalledTimes(gone ? 1 : 2);
+    expect(values["frame.layout"]).toBe(left === "the video" ? "drawings" : undefined);
+    expect(readLook).toHaveBeenCalledTimes(left === "the video" ? 2 : 1);
+    if (left === "its pictures") {
+      await until(async () => (await again()).status === 202, 20_000);
+      await until(async () => {
+        const { body: now } = await ann("GET", `/api/styles/${style}`);
+        return now.values["frame.layout"] === "drawings";
+      }, 20_000);
+    }
     expect(await references()).toHaveLength(0);
     discard.mockRestore();
     await ann("DELETE", `/api/styles/${style}`);
@@ -313,3 +376,22 @@ test("API keys reach styles only with the right scope, and not when made for one
   const narrow = await withKey(["read", "edit"], project.id);
   expect(await narrow("GET", `/api/styles/${style}`)).toBe(403);
 });
+
+test("one person's videos are watched one at a time, so that others get their turn", async () => {
+  let answer = () => {};
+  const asked = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  vi.mocked(readLook).mockImplementation(() => asked.then(() => LOOK));
+  const style = await newStyle();
+  for (const assetId of [await upload(), await upload()]) await add(style, { assetId });
+  await until(async () => vi.mocked(readLook).mock.calls.length, 40_000);
+  const { db } = server.services.database;
+  const busy = and(eq(jobs.type, "style.example"), eq(jobs.status, "running"));
+  // Time to start the other, if it were allowed.
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  expect(await db.$count(jobs, busy)).toBe(1);
+  answer();
+  const { examples } = await settled(style, 2);
+  expect(examples.map((e: { status: string }) => e.status)).toEqual(["ready", "ready"]);
+}, 90_000);

@@ -3,6 +3,7 @@ import type { InferResponseType } from "hono/client";
 import { useEffect } from "react";
 import { ApiError, api, read } from "../lib/api.ts";
 import { listen } from "../lib/events.ts";
+import { readAgain } from "../lib/queries.ts";
 import type { FieldInfo, Values } from "./fields.ts";
 
 const one = api.styles[":id"];
@@ -27,7 +28,7 @@ export const useFieldList = () =>
 export function useStyle(id: string) {
   const queries = useQueryClient();
   useEffect(() => {
-    const refresh = () => void queries.invalidateQueries({ queryKey: ["style", id] });
+    const refresh = () => void readAgain(queries, ["style", id]);
     return listen(
       null,
       {
@@ -56,8 +57,9 @@ export const useJob = (id: string) =>
   useQuery({
     queryKey: ["job", id],
     queryFn: async () => {
-      const { progress, message } = await read(api.jobs[":id"].$get({ param: { id } }));
-      return { progress, message };
+      const job = await read(api.jobs[":id"].$get({ param: { id } }));
+      const { status, progress, message, error } = job;
+      return { status, progress, message, error };
     },
   });
 
@@ -67,7 +69,7 @@ export function useAnalyses(style: Style): Map<string, Analysis> {
     queries: style.examples
       .filter((e) => e.status === "ready")
       .map((e) => ({
-        queryKey: ["style-example", e.id],
+        queryKey: ["style-example", e.id, e.canRetry],
         queryFn: () => read(example.$get({ param: { id: style.id, exampleId: e.id } })),
         staleTime: Number.POSITIVE_INFINITY,
       })),

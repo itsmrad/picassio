@@ -15,6 +15,7 @@ import {
   type OpInput,
   type ProjectDoc,
   snapToFrame,
+  sourceAfter,
   Track,
   type TrackRole,
 } from "@picassio/core";
@@ -265,7 +266,7 @@ export function trimClip(
   const earlier = start - toMs;
   const ops: OpInput[] = [];
   if (isSourced(clip)) {
-    const inMs = Math.max(0, Math.round(clip.inMs - earlier * clip.speed));
+    const inMs = sourceAfter(clip, -earlier);
     ops.push({ type: "clip.update", clipId: clip.id, patch: { inMs } });
   }
   ops.push({ type: "clip.trim", clipId: clip.id, edge: "end", toMs: end + earlier, ripple });
@@ -287,6 +288,62 @@ export function removeClips(
     ops.push({ type: "clip.remove", clipIds, ripple: close(track) ? reach(doc, track) : "none" });
   }
   return ops;
+}
+
+/** The empty time on a track at `atMs`, when something comes after it. */
+export function gapAt(track: Track, atMs: number): { startMs: number; endMs: number } | null {
+  const next = track.clips.find((c) => clipEnd(c) > atMs);
+  if (!next || next.startMs <= atMs) return null;
+  const before = track.clips[track.clips.indexOf(next) - 1];
+  return { startMs: before ? clipEnd(before) : 0, endMs: next.startMs };
+}
+
+/**
+ * Moves what follows a gap back over it. What belongs to the main clips goes along. What stands over
+ * the gap itself stays, as long as there is room before the next clip; `lost` counts what had none.
+ */
+export function closeGapAt(
+  doc: ProjectDoc,
+  trackId: string,
+  atMs: number,
+): { ops: OpInput[]; lost: number } {
+  const track = doc.tracks.find((t) => t.id === trackId);
+  const gap = track && !track.locked && gapAt(track, atMs);
+  if (!gap) return { ops: [], lost: 0 };
+  if (reach(doc, track) === "track") {
+    const by = gap.startMs - gap.endMs;
+    const later = track.clips.filter((c) => c.startMs >= gap.endMs);
+    const moves = later.map((c) => ({ clipId: c.id, trackId, startMs: c.startMs + by }));
+    return { ops: [{ type: "clip.move", moves }], lost: 0 };
+  }
+  const ops: OpInput[] = [{ type: "range.delete", ...gap }];
+  const closed = tryOps(doc, ops);
+  if (!closed) return { ops: [], lost: 0 };
+  let now: ProjectDoc = closed;
+  let lost = 0;
+  for (const { id, clips } of doc.tracks) {
+    for (const clip of clips) {
+      if (findClip(now, clip.id)) continue;
+      const kept = shortenedToFit(doc, now.tracks.find((t) => t.id === id)!, clip);
+      const back: OpInput[] = kept ? [{ type: "clip.add", trackId: id, clip: kept }] : [];
+      const after = kept && tryOps(now, back);
+      if (after) {
+        ops.push(...back);
+        now = after;
+      } else lost++;
+    }
+  }
+  return { ops, lost };
+}
+
+/** The clip as it was in `doc`, ending where the next one on `track` begins. Null without room. */
+function shortenedToFit(doc: ProjectDoc, track: Track, clip: Clip): Clip | null {
+  const next = track.clips.find((c) => clipEnd(c) > clip.startMs)?.startMs ?? Infinity;
+  if (next >= clipEnd(clip)) return clip;
+  if (next - clip.startMs < frameMs(doc.canvas)) return null;
+  const trim: OpInput = { type: "clip.trim", clipId: clip.id, edge: "end", toMs: next };
+  const cut = tryOps(doc, [trim]);
+  return cut && findClip(cut, clip.id)!.clip;
 }
 
 export function splitClips(doc: ProjectDoc, ids: readonly string[], atMs: number): OpInput[] {
@@ -395,13 +452,11 @@ export function insertClips(
   const group: { clip: Clip; target: Track }[] = [];
   for (const { trackId, role, clip } of items) {
     const usable = now.tracks.filter((t) => accepts(t, clip.type));
-    let target =
-      usable.find((t) => t.id === trackId) ?? usable.find((t) => t.role === role) ?? usable[0];
+    let target = usable.find((t) => t.id === trackId) ?? usable.find((t) => t.role === role);
+    // There is never a second main track.
+    if (role === "main") target ??= usable[0];
     if (!target) {
-      const added = newTrack(
-        now,
-        clip.type === "audio" ? "sfx" : clip.type === "caption" ? "captions" : "overlay",
-      );
+      const added = newTrack(now, role === "main" ? "overlay" : role);
       add(added.op);
       target = now.tracks.find((t) => t.id === added.id)!;
     }

@@ -16,7 +16,10 @@ import {
 } from "drizzle-orm/pg-core";
 import type { Scope } from "../access/service.ts";
 import type { Analysis } from "../style/analyse.ts";
+import type { StyleReport } from "../style/apply.ts";
 import type { Measures, StyleValues } from "../style/fields.ts";
+import type { PictureLook } from "../style/grade.ts";
+import type { Made } from "../style/made.ts";
 import type { WebhookEvent } from "../webhooks/service.ts";
 
 const time = (name: string) => timestamp(name, { withTimezone: true });
@@ -251,6 +254,7 @@ export const assets = pgTable(
     generation: jsonb("generation").$type<Record<string, unknown>>(),
     /** For stock media: who made it and under which licence. */
     attribution: jsonb("attribution").$type<{
+      title?: string;
       author?: string;
       license: string;
       licenseUrl?: string;
@@ -274,6 +278,8 @@ export const styles = pgTable(
     id: text("id").primaryKey(),
     ownerId,
     name: text("name").notNull(),
+    /** A built-in style it starts from. Everything measured or chosen wins over it. */
+    preset: text("preset"),
     /** Combined from the examples. Made again whenever they change. */
     measured: jsonb("measured").$type<Measures>().notNull().default({}),
     /** Set or locked by the user. These always win over `measured`. */
@@ -312,6 +318,34 @@ export const styleExamples = pgTable(
     index("style_examples_style").on(t.styleId, t.createdAt),
     index("style_examples_file").on(t.ownerId, t.fileHash),
     index("style_examples_asset").on(t.assetId),
+  ],
+);
+
+/** The last time a style was applied to a project, to see later what the person changed by hand. */
+export const styleUses = pgTable(
+  "style_uses",
+  {
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    styleId: text("style_id")
+      .notNull()
+      .references(() => styles.id, { onDelete: "cascade" }),
+    ownerId,
+    /** What the style said then. It may have changed since. */
+    values: jsonb("values").$type<StyleValues>().notNull(),
+    /** How each video and picture looked before, by asset. */
+    looks: jsonb("looks").$type<Record<string, PictureLook>>().notNull(),
+    /** What styles set on the project's clips so far, to tell it from what the person set. */
+    made: jsonb("made").$type<Made>().notNull(),
+    /** The job that applied it last, and what it said. */
+    jobId: text("job_id").notNull(),
+    report: jsonb("report").$type<StyleReport>().notNull(),
+    updatedAt,
+  },
+  (t) => [
+    primaryKey({ columns: [t.projectId, t.styleId] }),
+    index("style_uses_style").on(t.styleId),
   ],
 );
 

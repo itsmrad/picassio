@@ -9,8 +9,10 @@ import {
 } from "@picassio/core";
 import { expect, test } from "vitest";
 import {
+  closeGapAt,
   copyClips,
   detachAudio,
+  gapAt,
   insertClips,
   moveClips,
   placeAsset,
@@ -287,9 +289,109 @@ test("snapping catches at 8 pixels, lets go at 12, and prefers clips to seconds"
   expect(snap([4050], at, false)).toEqual({ shiftMs: 0, lineMs: null });
 });
 
+test("closing a gap brings back what follows, with the titles over it", () => {
+  const doc = run(project(), [{ type: "clip.remove", clipIds: ["b"], ripple: "none" }]);
+  const main = doc.tracks.find((t) => t.id === "trk_main")!;
+  expect(gapAt(main, 4000)).toEqual({ startMs: 4000, endMs: 6000 });
+  expect(gapAt(main, 3999)).toBeNull();
+  expect(gapAt(main, 9000)).toBeNull();
+  const { ops, lost } = closeGapAt(doc, "trk_main", 5000);
+  const closed = run(doc, ops);
+  expect(places(closed, "trk_main")).toEqual(["a 0-4000", "c 4000-7000"]);
+  expect(places(closed, "trk_music")).toEqual(["music 0-7000"]);
+  // "over-b" stood over the gap, exactly where "over-c" has to go.
+  expect(places(closed, "trk_overlay")).toEqual(["over-c 4500-5500"]);
+  expect(lost).toBe(1);
+  expect(closeGapAt(doc, "trk_main", 1000).ops).toEqual([]);
+});
+
+test("closing a gap never leaves captions behind, whatever stands over it", () => {
+  const caption = (id: string, startMs: number, durationMs: number) => ({
+    type: "caption" as const,
+    id,
+    startMs,
+    durationMs,
+    words: [0, 1].map((i) => ({
+      text: `${id}${i}`,
+      startMs: (i * durationMs) / 2,
+      endMs: ((i + 1) * durationMs) / 2,
+    })),
+  });
+  const close = (...clips: ReturnType<typeof caption>[]) => {
+    const doc = run(project(), [
+      { type: "clip.remove", clipIds: ["b", "over-b"], ripple: "none" },
+      { type: "captions.set", trackId: "trk_captions", clips },
+    ]);
+    const { ops, lost } = closeGapAt(doc, "trk_main", 5000);
+    return { after: places(run(doc, ops), "trk_captions"), lost };
+  };
+  const later = [caption("two", 6500, 1000), caption("three", 7600, 1000)];
+  const moved = ["two 4500-5500", "three 5600-6600"];
+
+  // Over the gap with room, with less room, with none, and across each of its edges.
+  expect(close(caption("in", 4000, 400), ...later)).toEqual({
+    after: ["in 4000-4400", ...moved],
+    lost: 0,
+  });
+  expect(close(caption("in", 4100, 700), ...later)).toEqual({
+    after: ["in 4100-4500", ...moved],
+    lost: 0,
+  });
+  expect(close(caption("in", 4600, 700), ...later)).toEqual({ after: moved, lost: 1 });
+  expect(close(caption("in", 3000, 2000), ...later).after).toEqual(["in 3000-4000", ...moved]);
+  expect(close(caption("in", 5600, 800), ...later).after).toEqual(["in 4000-4400", ...moved]);
+});
+
+test("with a voice of its own, closing a gap moves the pictures only", () => {
+  const doc = run(withVoice(project()), [{ type: "clip.remove", clipIds: ["b"], ripple: "none" }]);
+  const closed = run(doc, closeGapAt(doc, "trk_main", 5000).ops);
+  expect(places(closed, "trk_main")).toEqual(["a 0-4000", "c 4000-7000"]);
+  expect(places(closed, "trk_overlay")).toEqual(places(doc, "trk_overlay"));
+  expect(places(closed, "trk_voice")).toEqual(["voice 0-9000"]);
+});
+
+test("only a caption sticks to captions", () => {
+  const doc = run(project(), [
+    {
+      type: "captions.set",
+      trackId: "trk_captions",
+      clips: ["one", "two"].map((id, i) => ({
+        type: "caption" as const,
+        id,
+        startMs: 2500 + i * 700,
+        durationMs: 600,
+        words: [{ text: id, startMs: 0, endMs: 600 }],
+      })),
+    },
+  ]);
+  const at = (dragged: string) => createSnapper(doc, new Set([dragged]), null)([2520], 0.02, true);
+  expect(at("over-b").lineMs).toBeNull();
+  expect(at("two").lineMs).toBe(2500);
+});
+
 test("a song dropped on a row for pictures goes to the music track", () => {
   const doc = emptyProject();
   const song = asset("song", "audio", 60_000);
   const { ops } = placeAsset(doc, song, { trackId: "trk_main", ms: 0, closeGaps: true });
   expect(ops.find((op) => op.type === "clip.add")).toMatchObject({ trackId: "trk_music" });
+});
+
+test("a short sound gets a row for effects when there is none, and the next one shares it", () => {
+  const at = { trackId: "trk_main", ms: 0, closeGaps: true };
+  const drop = (doc: ProjectDoc, id: string) =>
+    run(doc, placeAsset(doc, asset(id, "audio", 900), at).ops);
+  const both = drop(drop(emptyProject(), "door"), "bell");
+  const effects = both.tracks.filter((t) => t.role === "sfx");
+  expect(effects.map((t) => [t.name, t.clips.length])).toEqual([["Effects", 2]]);
+  expect(places(both, "trk_voice")).toEqual([]);
+});
+
+test("a picture meant for a locked main track goes above it, never to a second main track", () => {
+  const doc = run(emptyProject(), [
+    { type: "track.update", trackId: "trk_main", patch: { locked: true } },
+  ]);
+  const at = { trackId: "trk_main", ms: 0, closeGaps: true };
+  const after = run(doc, placeAsset(doc, asset("pic", "image", null), at).ops);
+  expect(after.tracks).toHaveLength(doc.tracks.length);
+  expect(places(after, "trk_overlay")).toHaveLength(1);
 });

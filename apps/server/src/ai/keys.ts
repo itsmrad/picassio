@@ -81,8 +81,9 @@ export class ProviderKeys {
   }
 
   /** Checks a key with its provider, then saves it in place of any earlier one. */
-  async save(asker: Asker, provider: ProviderId, input: KeyInput) {
+  async save(asker: Asker, provider: ProviderId, given: KeyInput) {
     const ownerId = asker.userId;
+    const input = { ...given, baseUrl: given.baseUrl?.replace(/\/+$/, "") };
     if (provider === "custom") {
       if (!input.baseUrl || !input.models?.length) {
         throw new AppError(422, "incomplete", "Add the address and at least one model name.");
@@ -96,7 +97,7 @@ export class ProviderKeys {
       sealedKey: seal(key, this.config.ENCRYPTION_KEY, [ownerId, provider]),
       // Four characters of a short key would give too much of it away.
       lastFour: key.length >= 16 ? key.slice(-4) : "",
-      baseUrl: custom ? input.baseUrl!.replace(/\/+$/, "") : null,
+      baseUrl: custom ? input.baseUrl! : null,
       models: custom ? input.models! : null,
       checkedAt: new Date(),
     };
@@ -118,6 +119,7 @@ export class ProviderKeys {
     const checked = await this.check(provider, {
       key: this.unseal(row),
       baseUrl: row.baseUrl ?? undefined,
+      models: row.models ?? undefined,
     });
     await this.database.db
       .update(providerKeys)
@@ -130,11 +132,11 @@ export class ProviderKeys {
     await this.database.db.delete(providerKeys).where(whose(ownerId, provider));
   }
 
-  /** `fetch` for a service at an address the user typed. */
+  /** `fetch` for a service at an address the user typed. A redirect would pass the prompt on. */
   get customFetch(): typeof fetch {
     const get = this.config.ALLOW_LOCAL_MODELS ? fetch : publicFetch;
     return async (input, init) => {
-      const response = await get(input, init);
+      const response = await get(input, { ...init, redirect: "error" });
       return cutShort(response, response.ok ? 50e6 : undefined);
     };
   }
@@ -154,13 +156,13 @@ export class ProviderKeys {
       throw new AppError(
         422,
         "unreadable_key",
-        `Your saved key for ${PROVIDERS[row.provider as ProviderId].label} can no longer be read. Add it again.`,
+        `Your saved key for ${PROVIDERS[row.provider as ProviderId].label} can no longer be read. Add it again in Settings.`,
       );
     }
   }
 
   /** Makes the cheapest call that needs a valid key. None of these cost anything. */
-  private async check(provider: ProviderId, { key, baseUrl }: KeyInput): Promise<Checked> {
+  private async check(provider: ProviderId, { key, baseUrl, models }: KeyInput): Promise<Checked> {
     const bearer = { authorization: `Bearer ${key}` };
     const get = async (url: string, headers: Record<string, string>) =>
       (await callProvider(provider, url, { headers, timeoutMs: 15_000 })).json();
@@ -194,6 +196,14 @@ export class ProviderKeys {
         );
       case "sarvam":
         return checkSarvam(key);
+      case "pexels":
+        await get("https://api.pexels.com/v1/curated?per_page=1", { authorization: key });
+        return {};
+      case "pixabay": {
+        const url = `https://pixabay.com/api/?per_page=3&key=${encodeURIComponent(key)}`;
+        await callProvider(provider, url, { key, timeoutMs: 15_000 });
+        return {};
+      }
       case "custom": {
         const response = await callProvider(provider, `${baseUrl}/models`, {
           headers: bearer,
@@ -201,7 +211,16 @@ export class ProviderKeys {
           fetch: this.customFetch,
         });
         const { data } = (await readList(response)) as { data?: { id: string }[] };
-        return { models: data?.map((model) => model.id).slice(0, 200) };
+        const offered = data?.map((model) => model.id) ?? [];
+        const missing = models?.filter(({ name }) => !offered.includes(name)) ?? [];
+        return {
+          models: data && offered.slice(0, 200),
+          // Only a hint: some services answer to more names than they list.
+          ...(offered.length &&
+            missing.length && {
+              note: `This service does not list ${missing.map((m) => m.name).join(", ")}. Check the spelling.`,
+            }),
+        };
       }
     }
   }

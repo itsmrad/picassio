@@ -84,8 +84,11 @@ export const ROW_GAP_PX = 3;
 /** Above the first track. This part stays in place while the tracks scroll. */
 export const TOP_PX = RULER_PX + MARKERS_PX + ROW_GAP_PX;
 
+/** Height of the sound of a main clip, under its pictures. */
+export const SOUND_PX = 20;
+
 const ROW_PX: Record<Track["role"], number> = {
-  main: 60,
+  main: 72,
   overlay: 36,
   captions: 26,
   voice: 38,

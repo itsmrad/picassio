@@ -27,11 +27,15 @@ test("a graphic is added from the gallery and gets its own words", async ({ page
     })
     .toEqual(["signal", "steps", "Three small habits", count + 1, "Water before coffee"]);
 
+  // Room for captions follows the captions of the video, so the clip keeps no answer of its own.
+  const [added] = (await project.doc()).tracks[0]!.clips as ClipOf<"graphic">[];
+  expect(added!.graphic).not.toHaveProperty("captions");
+
   await expect(page.getByText(/can't be shown yet/)).toBeHidden();
-  await heading.fill("ひらがな");
+  await heading.fill("㐀㐁");
   await expect(page.getByRole("alert")).toContainText("letter or number that our fonts can draw");
-  await heading.fill("Tea ひらがな");
-  await expect(page.getByText("Some Japanese text can't be shown yet")).toBeVisible();
+  await heading.fill("Tea 㐀㐁");
+  await expect(page.getByText("Some Chinese text can't be shown yet")).toBeVisible();
 });
 
 test("a field that is not accepted holds back no other, nor someone else's change", async ({
@@ -93,4 +97,18 @@ test("a place is added to a map", async ({ page, project }) => {
       return (clip!.graphic.content as { places: unknown[] }).places.at(-1);
     })
     .toEqual({ label: "Cairo", at: { lat: 30, lon: 31.2 } });
+});
+
+test("the example picture of a graphic is not asked for", async ({ page, project }) => {
+  const asked: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().includes("/api/assets/example")) asked.push(request.url());
+  });
+  await page.getByRole("tab", { name: "Graphics" }).click();
+  const photo = page.getByRole("button", { name: "Add Photo", exact: true });
+  // It gets its size when it is drawn, after its pictures were looked for.
+  await expect(photo.locator("canvas")).toHaveAttribute("width");
+  await photo.click();
+  await expect.poll(async () => (await project.doc()).tracks[0]!.clips.length).toBe(1);
+  expect(asked).toEqual([]);
 });

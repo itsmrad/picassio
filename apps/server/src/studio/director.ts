@@ -31,6 +31,7 @@ export interface Menu {
 /** Longer scripts are outlined first and then written chapter by chapter. */
 export const CHAPTER_WORDS = 800;
 const MAX_CHAPTER_WORDS = 1500;
+const FIGURES = `counted as they are spoken, so "$17,300" is five`;
 
 const RULES = `You are the lead of a small video studio. You turn a brief into a script and a list of scenes. Other people then draw the scenes from your list, a few each, without seeing the rest. A narrator reads your words aloud, and the pictures are timed to them.
 
@@ -46,7 +47,7 @@ const RULES = `You are the lead of a small video studio. You turn a brief into a
 # The scenes
 - A scene is 5 to 12 seconds, about 12 to 30 words. Vary the length: a short line lands harder after a long one.
 - "show" says what the picture does while the words are spoken: what appears, what it is compared with, what changes. Pictures carry what words cannot: size, order, cause, place. They never repeat the sentence as text. The moment that everything turns on gets the strongest picture, and never a row of small icons.
-- "templates" are the ones that could draw it, best first. Choose by what the scene has to explain. Name two or three that are really different. The same one is never first twice in a row, and first in at most one scene in five.
+- "templates" are the ones that could draw it, best first. Choose by what the scene has to explain. Name two or three that are really different. The first one can draw what "show" says: a scene with a hill, a road, or a thing that moves in it is never a "title" or an "end". The same one is never first twice in a row, and first in at most one scene in five.
 - A chart needs figures that the narration says aloud. Never plan one with figures that nobody gave.
 - A comparison needs at least two questions with different answers. "Small ball: small" says nothing. If there is only one difference, show the thing itself or one figure.
 - "headline" is the point of the scene in at most 8 words, good enough to stand on screen alone.
@@ -134,6 +135,8 @@ export function changeScenes(scenes: SceneDraft[], part: unknown): unknown[] {
   });
 }
 
+export const SCRIPT_MAX_TOKENS = 24_000;
+
 interface Direction extends Pick<Question<unknown>, "ai" | "spend" | "model" | "signal"> {
   menu: Menu;
   request: StudioRequest;
@@ -174,6 +177,28 @@ export function checkRequest(
     throw new AppError(422, "unknown_theme", `There is no theme called ${theme}.`);
 }
 
+/** Problems with a script that a person has changed. The scenes would fail, or cost what was not allowed. */
+export function checkEdited(
+  { bible, chapters, scenes }: Plan,
+  { media }: Pick<StudioRequest, "media">,
+  { themeNames, templateIds }: Menu,
+) {
+  const refuse = (message: string) => {
+    throw new AppError(422, "invalid", message);
+  };
+  if (new Set(scenes.map((s) => s.id)).size < scenes.length) refuse("Two scenes have the same id.");
+  if (!themeNames.has(bible.theme)) refuse(`There is no theme called ${bible.theme}.`);
+  for (const [index, { chapter, picture, templates }] of scenes.entries()) {
+    const unknown = templates.find((t) => !templateIds.has(t));
+    if (unknown) refuse(`Scene ${index + 1}: there is no template called ${unknown}.`);
+    if (chapter >= chapters.length) refuse(`Scene ${index + 1} is in a chapter that is not there.`);
+    if (!mayUse(media, picture))
+      refuse(
+        `Scene ${index + 1} asks for ${picture === "video" ? "clips" : "pictures"} from a model, which this video may not use. Choose "graphic".`,
+      );
+  }
+}
+
 function common({ ai, spend, model, signal, menu, request, canvas }: Direction) {
   checkRequest(request, menu);
   return {
@@ -196,18 +221,24 @@ export async function writePlan(direction: Direction): Promise<Script & { tries:
   const words = wordsFor(request.durationMs);
   const answer = await ask({
     ...common(direction),
-    request: `Write the whole video: about ${words} words of narration. Use one chapter unless the brief asks for more.\n\nShape:\n{"title": "", ${BIBLE_SHAPE}, "chapters": [{"title": "", "goal": "", "scenes": [${SCENE_SHAPE}]}]}`,
+    request: `Write the whole video: about ${words} words of narration, ${FIGURES}. Use one chapter unless the brief asks for more.\n\nShape:\n{"title": "", ${BIBLE_SHAPE}, "chapters": [{"title": "", "goal": "", "scenes": [${SCENE_SHAPE}]}]}`,
     schema: Whole,
     check: ({ bible, chapters }) => [
       ...checkBible(bible, direction),
       ...checkScenes(
         chapters.flatMap((c) => c.scenes),
-        { words, templates: menu.templateIds, avoid: bible.avoid, media: request.media },
+        {
+          words,
+          templates: menu.templateIds,
+          avoid: bible.avoid,
+          media: request.media,
+          whole: true,
+        },
       ),
     ],
     again: CHANGES,
     merge: mergeWhole,
-    maxOutputTokens: 24_000,
+    maxOutputTokens: SCRIPT_MAX_TOKENS,
   });
   const { title, bible, chapters } = usable(answer);
   const scenes = chapters.map((c) => c.scenes);
@@ -238,7 +269,7 @@ export async function writeOutline(direction: Direction): Promise<Outline> {
   const words = wordsFor(request.durationMs);
   const answer = await ask({
     ...common(direction),
-    request: `This video is long, so plan its chapters first. You will write them one by one afterwards. It needs about ${words} words of narration in total; share them out by how much each chapter has to say, 250 to 900 words each. No chapter repeats another's points. Each ends on something that makes the viewer want the next one.\n\nShape:\n{"title": "", ${BIBLE_SHAPE}, "chapters": [{"title": "", "goal": "", "words": 0, "points": [""]}]}`,
+    request: `This video is long, so plan its chapters first. You will write them one by one afterwards. It needs about ${words} words of narration in total, ${FIGURES}; share them out by how much each chapter has to say, 250 to 900 words each. No chapter repeats another's points. Each ends on something that makes the viewer want the next one.\n\nShape:\n{"title": "", ${BIBLE_SHAPE}, "chapters": [{"title": "", "goal": "", "words": 0, "points": [""]}]}`,
     schema: Outline,
     check: ({ bible, chapters }) => [
       ...checkBible(bible, direction),
@@ -277,7 +308,7 @@ export async function writeChapter(
     context: `${base.context}\n\n# Your plan\n${JSON.stringify(outline)}`,
     request: [
       written && `# Script so far\n${written}`,
-      `Write chapter ${index + 1}, "${chapter.title}": about ${chapter.words} words. ${last ? "It ends the video." : "Do not end the video or sum it up; more chapters follow."} Do not say again what earlier chapters said, except to build on it.`,
+      `Write chapter ${index + 1}, "${chapter.title}": about ${chapter.words} words, ${FIGURES}. ${last ? "It ends the video." : "Do not end the video or sum it up; more chapters follow."} Do not say again what earlier chapters said, except to build on it.`,
       `Shape:\n{"scenes": [${SCENE_SHAPE}]}`,
     ]
       .filter(Boolean)
@@ -293,7 +324,7 @@ export async function writeChapter(
     again: CHANGES,
     merge: (before, part) =>
       (part as { scenes?: unknown }).scenes ? part : { scenes: changeScenes(before.scenes, part) },
-    maxOutputTokens: 24_000,
+    maxOutputTokens: SCRIPT_MAX_TOKENS,
   });
   return { scenes: usable(answer).scenes, tries: answer.tries };
 }

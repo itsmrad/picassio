@@ -55,6 +55,10 @@ const reframe = edit({
   }),
   async plan(services, { ownerId, project, signal, progress }, input) {
     const { doc } = project;
+    const main = doc.tracks.find((track) => track.role === "main");
+    if (main?.locked && main.clips.length) {
+      throw new AppError(409, "locked", `${main.name} is locked. Unlock it, then reframe.`);
+    }
     const ranges = new Map<string, { startMs: number; endMs: number }[]>();
     for (const { clip } of clipsToReframe(doc)) {
       ranges.set(clip.assetId, [...(ranges.get(clip.assetId) ?? []), sourceRange(clip)]);
@@ -214,9 +218,13 @@ export function registerSmartJobs(services: Services) {
   const { jobs } = services;
   for (const name of Object.keys(SMART_EDITS)) {
     const { waits } = find(name);
-    jobs.handle(jobType(name), (context) => runSmartEdit(services, name, context), { waits });
+    jobs.handle(jobType(name), (context) => runSmartEdit(services, name, context), {
+      waits,
+      perPerson: 1,
+    });
   }
   jobs.handle(CLEAN_FILE, (context) => cleanFileJob(services, context), {
+    perPerson: 1,
     stopped: (job) => cleanFileStopped(services, job),
   });
 }
@@ -240,7 +248,12 @@ async function runSmartEdit(
   for (let i = 0; i < TRIES; i++) {
     const project = await projects.get(projectId, ownerId);
     const context = { ownerId, project, signal, progress };
-    const { ops, summary } = await plan(services, context, input.parse(job.payload));
+    const { ops, summary } = await plan(services, context, input.parse(job.payload)).catch(
+      (error: unknown) => {
+        const locked = error instanceof AppError && error.code === "locked";
+        throw locked ? new PermanentError(error.message) : error;
+      },
+    );
     signal.throwIfAborted();
     first ??= { doc: project.doc, ops };
     const { some, all } = removedSince(first, project.doc);

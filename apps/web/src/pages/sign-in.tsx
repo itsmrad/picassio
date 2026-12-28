@@ -158,7 +158,7 @@ function SignInForm({ again }: { again?: string }) {
           href="/forgot-password"
           // In a tab of its own, because leaving this page would lose the edits.
           target={again && "_blank"}
-          className="justify-self-start text-text-2 underline underline-offset-3 max-md:py-3"
+          className="justify-self-start text-text-2 underline underline-offset-3 touch:py-3"
         >
           Forgot password?
         </a>
@@ -176,7 +176,7 @@ function SignInForm({ again }: { again?: string }) {
           {isNew ? "Already have an account?" : "New here?"}{" "}
           <button
             type="button"
-            className="font-medium text-text-1 underline underline-offset-3 max-md:py-3"
+            className="font-medium text-text-1 underline underline-offset-3 touch:py-3"
             onClick={() => {
               setNew(!isNew);
               setError(null);

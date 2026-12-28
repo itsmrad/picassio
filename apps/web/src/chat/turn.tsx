@@ -19,7 +19,8 @@ export interface TurnActions {
   /** False when it could not be undone. */
   undo(turn: Turn): Promise<boolean>;
   decide(turn: Turn, accept: boolean): void;
-  openSettings(): void;
+  /** Where the key is that the message is about. */
+  openSettings(message: string): void;
 }
 interface Props {
   turn: Turn;
@@ -208,7 +209,7 @@ function Steps({ steps, open }: { steps: Step[]; open: boolean }) {
       <button
         type="button"
         aria-expanded={shown}
-        className="flex items-center gap-2 self-start rounded-control text-sm text-text-2 hover:text-text-1"
+        className="flex touch:min-h-11 items-center gap-2 self-start rounded-control text-sm text-text-2 hover:text-text-1"
         onClick={() => setShown(!shown)}
       >
         <ChevronRight size={14} className={shown ? "rotate-90" : ""} aria-hidden />
@@ -257,7 +258,7 @@ function Summary({ turn, edits, actions }: Props) {
               <button
                 type="button"
                 title="Show on the timeline"
-                className="-mx-1.5 w-[calc(100%+12px)] rounded-control px-1.5 py-0.5 text-left hover:bg-bg-3 hover:text-text-1"
+                className="-mx-1.5 w-[calc(100%+12px)] rounded-control px-1.5 py-0.5 touch:min-h-11 text-left hover:bg-bg-3 hover:text-text-1"
                 onClick={() => mark(edit)}
               >
                 {edit.label}
@@ -324,7 +325,8 @@ function Proposal({ turn, actions }: Props) {
 function Ending({ turn, edits, last, actions }: Props) {
   const elapsed = useElapsed(turn);
   const time = turn.durationMs ?? (isActive(turn) ? elapsed : null);
-  const unknown = turn.status === "done" ? "cost not known" : null;
+  const unpriced = turn.onSubscription ? "on your subscription" : "cost not known";
+  const unknown = turn.status === "done" ? unpriced : null;
   const cost = turn.costUsd === null ? unknown : dollars(turn.costUsd);
   const facts = [time !== null && lasted(time), cost].filter(Boolean).join(", ");
   const spent = turn.retried && turn.costUsd !== null ? `This try: ${facts}` : facts;
@@ -339,7 +341,9 @@ function Ending({ turn, edits, last, actions }: Props) {
   }
   if (turn.status === "done") return <Line text={spent} />;
   const failed = turn.status === "failed";
-  const settings = ["no_key", "bad_key", "platform_limit"].includes(turn.errorCode ?? "");
+  const settings = ["no_key", "bad_key", "unreadable_key", "platform_limit"].includes(
+    turn.errorCode ?? "",
+  );
   return (
     <>
       <p role="status" className="grid grid-cols-[16px_1fr] gap-2 text-sm">
@@ -356,7 +360,7 @@ function Ending({ turn, edits, last, actions }: Props) {
       </p>
       <Line text={spent}>
         {settings && (
-          <Button size="sm" look="primary" onClick={actions.openSettings}>
+          <Button size="sm" look="primary" onClick={() => actions.openSettings(turn.error ?? "")}>
             Open Settings
           </Button>
         )}

@@ -1,5 +1,6 @@
-import { eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
+import { askedBy } from "../src/access/current.ts";
 import {
   account,
   assets,
@@ -10,6 +11,7 @@ import {
   verification,
 } from "../src/db/schema.ts";
 import { loadConfig } from "../src/env.ts";
+import { fakeClaude } from "./fake-claude.ts";
 import { testServer, until } from "./helpers.ts";
 import { openMailbox } from "./mailbox.ts";
 import { startProcess } from "./process.ts";
@@ -41,13 +43,16 @@ const ask = (email: string) => post("request-password-reset", { email });
 const signIn = async (email: string, password: string) =>
   (await post("sign-in/email", { email, password })).status;
 /** Signs up, confirms the address, and signs in. */
-const join = async (name: string) => {
-  const { userId } = await server.signUp(name);
-  const { email } = await emailOf(userId);
-  await confirm(await linkFor(email, 1));
-  const { headers } = await post("sign-in/email", { email, password: PASSWORD });
+const join = async (name: string, at = server) => {
+  const { userId } = await at.signUp(name);
+  const { db } = at.services.database;
+  const { email } = (await db.select().from(users).where(eq(users.id, userId)))[0]!;
+  const token = new URL(await linkFor(email, 1)).searchParams.get("token");
+  await at.anonymous("POST", "/api/auth/confirm-email", { token });
+  const typed = { email, password: PASSWORD };
+  const { headers } = await at.anonymous("POST", "/api/auth/sign-in/email", typed);
   const cookie = headers.getSetCookie()[0]!.split(";")[0]!;
-  return Object.assign(server.request(cookie), { userId, cookie });
+  return Object.assign(at.request(cookie), { userId, cookie, email });
 };
 /** Presses the button on the page that a confirm link opens. */
 const confirm = (link: string) =>
@@ -240,6 +245,42 @@ test("a reset ends API keys and pauses webhooks, and changing the password does 
   expect(ended.error).toBe("This webhook is paused.");
 });
 
+/** Sends five bytes, waits until the server asks for more, and gives it the rest on `finish`. */
+async function hold(
+  [method, path, body]: readonly [string, string, object],
+  who: Record<string, string>,
+  { app } = server,
+) {
+  const bytes = new TextEncoder().encode(JSON.stringify(body));
+  let finish = () => {};
+  let asked = 0;
+  const stream = new ReadableStream<Uint8Array>(
+    {
+      pull: (controller) => {
+        asked += 1;
+        if (asked === 1) return controller.enqueue(bytes.slice(0, 5));
+        return new Promise<void>((resolve) => {
+          finish = () => {
+            controller.enqueue(bytes.slice(5));
+            controller.close();
+            resolve();
+          };
+        });
+      },
+    },
+    { highWaterMark: 0 },
+  );
+  const answer = app.request(path, {
+    ...{ method, body: stream, duplex: "half" },
+    headers: { "content-type": "application/json", origin: "http://localhost:5173", ...who },
+  } as RequestInit);
+  await until(async () => asked === 2);
+  return async () => {
+    finish();
+    return (await answer).status;
+  };
+}
+
 test("a request held open during a reset leaves nothing behind", async () => {
   const { db } = server.services.database;
   const kit = await join("kit");
@@ -260,51 +301,21 @@ test("a request held open during a reset leaves nothing behind", async () => {
   await ask(email);
   const token = await tokenIn(await linkFor(email, 2));
 
-  /** Sends five bytes, waits until the server asks for more, and gives it the rest on `finish`. */
-  const hold = async (
-    [method, path, body]: readonly [string, string, object],
-    who: Record<string, string> = { cookie: kit.cookie },
-  ) => {
-    const bytes = new TextEncoder().encode(JSON.stringify(body));
-    let finish = () => {};
-    let asked = 0;
-    const stream = new ReadableStream<Uint8Array>(
-      {
-        pull: (controller) => {
-          asked += 1;
-          if (asked === 1) return controller.enqueue(bytes.slice(0, 5));
-          return new Promise<void>((resolve) => {
-            finish = () => {
-              controller.enqueue(bytes.slice(5));
-              controller.close();
-              resolve();
-            };
-          });
-        },
-      },
-      { highWaterMark: 0 },
-    );
-    const answer = server.app.request(path, {
-      ...{ method, body: stream, duplex: "half" },
-      headers: { "content-type": "application/json", origin: "http://localhost:5173", ...who },
-    } as RequestInit);
-    await until(async () => asked === 2);
-    return async () => {
-      finish();
-      return (await answer).status;
-    };
-  };
   const share = ["POST", "/api/shares", { assetId, title: "v" }] as const;
   const password = { currentPassword: PASSWORD, newPassword: "the one of a thief" };
+  const who = { cookie: kit.cookie };
   const held = [
-    await hold(["POST", "/api/api-keys", { name: "k", scopes: ["read"] }]),
-    await hold(["POST", "/api/webhooks", { url, events: ["export.finished"] }]),
-    await hold(["PATCH", `/api/webhooks/${own}`, { paused: false }]),
-    await hold(["PUT", "/api/providers/openai/key", { key: "k".repeat(20) }]),
-    await hold(["PUT", "/api/providers/fallbacks", { models: [] }]),
-    await hold(share),
+    await hold(["POST", "/api/api-keys", { name: "k", scopes: ["read"] }], who),
+    await hold(["POST", "/api/webhooks", { url, events: ["export.finished"] }], who),
+    await hold(["PATCH", `/api/webhooks/${own}`, { paused: false }], who),
+    await hold(["PUT", "/api/providers/openai/key", { key: "k".repeat(20) }], who),
+    await hold(["PUT", "/api/providers/fallbacks", { models: [] }], who),
+    await hold(share, who),
     await hold(share, { authorization: `Bearer ${key}` }),
-    await hold(["POST", "/api/auth/change-password", { ...password, revokeOtherSessions: true }]),
+    await hold(
+      ["POST", "/api/auth/change-password", { ...password, revokeOtherSessions: true }],
+      who,
+    ),
   ];
   expect((await post("reset-password", { token, newPassword: NEXT })).status).toBe(200);
   // The provider says the key is good.
@@ -323,6 +334,243 @@ test("a request held open during a reset leaves nothing behind", async () => {
   expect(kept.map(({ id }) => id)).toEqual(["anthropic"]);
   expect(await db.select().from(shares).where(eq(shares.ownerId, kit.userId))).toEqual([]);
   expect(await signIn(email, NEXT)).toBe(200);
+});
+
+test("signing in with the old password during a reset does not outlive it", async () => {
+  const { password, internalAdapter } = await server.services.auth.$context;
+  const reset = async (name: string) => {
+    const { email } = await join(name);
+    await ask(email);
+    const token = await tokenIn(await linkFor(email, 2));
+    return { email, run: () => post("reset-password", { token, newPassword: NEXT }) };
+  };
+
+  // The whole reset fits between the check of the old password and the new session.
+  const amy = await reset("amy");
+  const check = password.verify;
+  const slow = vi.spyOn(password, "verify").mockImplementationOnce(async (input) => {
+    const good = await check(input);
+    expect((await amy.run()).status).toBe(200);
+    return good;
+  });
+  const late = await post("sign-in/email", { email: amy.email, password: PASSWORD });
+  slow.mockRestore();
+  expect([late.status, late.headers.getSetCookie()]).toEqual([401, []]);
+
+  // Someone signs in after the reset ended the sessions, and before it saves the new password.
+  const abe = await reset("abe");
+  let cookie = "";
+  const save = internalAdapter.updatePassword;
+  const between = vi
+    .spyOn(internalAdapter, "updatePassword")
+    .mockImplementationOnce(async (...args) => {
+      const early = await post("sign-in/email", { email: abe.email, password: PASSWORD });
+      expect(early.status).toBe(200);
+      cookie = early.headers.getSetCookie()[0]!.split(";")[0]!;
+      return save(...args);
+    });
+  expect((await abe.run()).status).toBe(200);
+  between.mockRestore();
+  const answer = await server.app.request("/api/projects", { headers: { cookie } });
+  expect(answer.status).toBe(401);
+  for (const { email } of [amy, abe]) expect(await signIn(email, NEXT)).toBe(200);
+});
+
+test("changing the old password during a reset does not undo it", async () => {
+  const { password, internalAdapter } = await server.services.auth.$context;
+  const thief = "the one of a thief";
+  const start = async (name: string) => {
+    const person = await join(name);
+    const { email } = person;
+    await ask(email);
+    const token = await tokenIn(await linkFor(email, 2));
+    const change = { currentPassword: PASSWORD, newPassword: thief, revokeOtherSessions: true };
+    return {
+      email,
+      change: () => person("POST", "/api/auth/change-password", change),
+      reset: async () =>
+        expect((await post("reset-password", { token, newPassword: NEXT })).status).toBe(200),
+    };
+  };
+
+  // The whole reset fits after the first check of the old password, and then after the second.
+  const check = password.verify;
+  for (const checks of [1, 2]) {
+    const joe = await start(`joe${checks}`);
+    let count = 0;
+    const slow = vi.spyOn(password, "verify").mockImplementation(async (input) => {
+      const good = await check(input);
+      count += 1;
+      if (count === checks) await joe.reset();
+      return good;
+    });
+    const late = await joe.change();
+    slow.mockRestore();
+    expect([late.status, late.body.code]).toEqual([400, "INVALID_PASSWORD"]);
+    expect([await signIn(joe.email, thief), await signIn(joe.email, NEXT)]).toEqual([401, 200]);
+  }
+
+  // The reset comes after the thief's password was saved, and before their new session.
+  const uma = await start("uma");
+  const save = internalAdapter.updateAccount;
+  const after = vi
+    .spyOn(internalAdapter, "updateAccount")
+    .mockImplementationOnce(async (...args) => {
+      const saved = await save(...args);
+      await uma.reset();
+      return saved;
+    });
+  const late = await uma.change();
+  after.mockRestore();
+  expect([late.status, late.headers.getSetCookie()]).toEqual([401, []]);
+  expect([await signIn(uma.email, thief), await signIn(uma.email, NEXT)]).toEqual([401, 200]);
+});
+
+test("clearing expired links signs nobody out", async () => {
+  const [ann, bob] = [await join("ann"), await join("bob")];
+  const emails = [ann.email, bob.email] as const;
+  for (const email of emails) {
+    await ask(email);
+    await linkFor(email, 2);
+  }
+  await bob("POST", "/api/api-keys", { name: "k", scopes: ["read"] });
+  const { db } = server.services.database;
+  const his = eq(verification.value, bob.userId);
+  await db
+    .update(verification)
+    .set({ expiresAt: new Date(Date.now() - 1000) })
+    .where(his);
+  // Any wrong link clears them, at most once a minute.
+  vi.useFakeTimers({ now: Date.now() + 61_000, toFake: ["Date"] });
+  try {
+    const wrong = await post("reset-password", { token: "wrong", newPassword: NEXT });
+    expect(wrong.body.code).toBe("INVALID_TOKEN");
+    expect(await db.select().from(verification).where(his)).toEqual([]);
+    // The same when the link is a good one of somebody else.
+    const old = { id: crypto.randomUUID(), identifier: "old", value: bob.userId };
+    await db.insert(verification).values({ ...old, expiresAt: new Date(Date.now() - 1000) });
+    vi.setSystemTime(Date.now() + 61_000);
+    const token = await tokenIn(mailbox.links(emails[0])[1]!);
+    await db.insert(verification).values({ ...old, id: "again", expiresAt: new Date(0) });
+    vi.setSystemTime(Date.now() + 61_000);
+    expect((await post("reset-password", { token, newPassword: NEXT })).status).toBe(200);
+    expect(await db.select().from(verification).where(his)).toEqual([]);
+  } finally {
+    vi.useRealTimers();
+  }
+  expect((await bob("GET", "/api/projects")).status).toBe(200);
+  expect(await server.services.access.list(bob.userId)).toHaveLength(1);
+  expect((await ann("GET", "/api/projects")).status).toBe(401);
+});
+
+test("a reset that cannot end everything leaves the password and the link as they were", async () => {
+  const pia = await join("pia");
+  const { email } = pia;
+  await pia("POST", "/api/api-keys", { name: "k", scopes: ["read"] });
+  await ask(email);
+  const token = await tokenIn(await linkFor(email, 2));
+  const reset = () => post("reset-password", { token, newPassword: NEXT });
+  const { access } = server.services;
+  const broken = vi.spyOn(access, "revokeAll").mockRejectedValueOnce(new Error("no database"));
+  expect((await reset()).status).toBe(500);
+  broken.mockRestore();
+  expect([await signIn(email, NEXT), await signIn(email, PASSWORD)]).toEqual([401, 200]);
+
+  expect((await reset()).status).toBe(200);
+  expect(await access.list(pia.userId)).toEqual([]);
+  expect([await signIn(email, PASSWORD), await signIn(email, NEXT)]).toEqual([401, 200]);
+});
+
+test("a reset stops work that costs money, and none starts after it", async () => {
+  const busy = await testServer({
+    ...{ SMTP_URL: mailbox.url, MAIL_FROM: "a@example.com" },
+    ...{ ANTHROPIC_API_KEY: "test", FAL_KEY: "test", PLATFORM_LIMIT_USD: "1000" },
+  });
+  const claude = fakeClaude();
+  try {
+    const { jobs: queue, runs, database } = busy.services;
+    const stops: string[] = [];
+    runs.handle("hangs", async ({ signal }) => {
+      await new Promise((_, reject) =>
+        signal.addEventListener("abort", () => {
+          stops.push(signal.reason);
+          reject(signal.reason);
+        }),
+      );
+      return undefined;
+    });
+    await queue.start(4);
+    const zoe = await join("zoe", busy);
+    const other = await join("other", busy);
+    const { email } = zoe;
+    const projectId = (await zoe("POST", "/api/projects", { name: "p" })).body.id;
+    const theirs = (await other("POST", "/api/projects", { name: "p" })).body.id;
+    const chatOf = async () => (await zoe("POST", "/api/chats", { projectId })).body.id;
+    const [chat, idle] = [await chatOf(), await chatOf()];
+    const step = (title: string, needs: string[] = []) => ({
+      key: title,
+      kind: "hangs",
+      title,
+      needs,
+    });
+    const start = (ownerId: string, project: string) =>
+      runs.create({
+        ...{ ownerId, projectId: project, input: {}, budgetUsd: 1, maxParallel: 1 },
+        tasks: [step("one"), step("two", ["one"])],
+      });
+    const run = await start(zoe.userId, projectId);
+    const kept = await start(other.userId, theirs);
+    claude.will({ blocks: ["Let me"], hang: true });
+    expect((await zoe("POST", `/api/chats/${chat}/messages`, { text: "Hi" })).status).toBe(201);
+    await until(async () => claude.requests.length === 1);
+    // One that no worker here can take, and one that costs nothing.
+    const later = { ownerId: zoe.userId, projectId, payload: {} };
+    const waiting = await queue.enqueue({ ...later, type: "style.example" });
+    const free = await queue.enqueue({ ...later, type: "export" });
+    const failed = await queue.enqueue({ ...later, type: "style.example" });
+    const { db } = database;
+    await db.update(jobs).set({ status: "failed" }).where(eq(jobs.id, failed.id));
+
+    await busy.anonymous("POST", "/api/auth/request-password-reset", { email });
+    const link = await linkFor(email, 2);
+    const { headers } = await busy.app.request(link);
+    const token = new URL(headers.get("location")!, "http://localhost").searchParams.get("token");
+    const who = { cookie: zoe.cookie };
+    const held = [
+      await hold(["POST", `/api/chats/${idle}/messages`, { text: "Go on" }], who, busy),
+      await hold(["POST", "/api/generate", { kind: "image", prompt: "x", projectId }], who, busy),
+    ];
+    const body = { token, newPassword: NEXT };
+    expect((await busy.anonymous("POST", "/api/auth/reset-password", body)).status).toBe(200);
+    for (const finish of held) expect(await finish()).toBe(401);
+    const gone = { userId: zoe.userId, sessionId: "ended" };
+    const again = askedBy(gone, () => queue.retry(failed.id, zoe.userId));
+    await expect(again).rejects.toMatchObject({ code: "signed_out" });
+
+    const rowOf = async (id: string) => (await db.select().from(jobs).where(eq(jobs.id, id)))[0]!;
+    await until(async () => stops.length === 1);
+    const left = () =>
+      db
+        .select({ type: jobs.type })
+        .from(jobs)
+        .where(and(eq(jobs.ownerId, zoe.userId), inArray(jobs.status, ["queued", "running"])))
+        .orderBy(jobs.type);
+    await until(async () => (await left()).length === 2);
+    expect(await left()).toEqual([{ type: "export" }, { type: "style.example" }]);
+    expect((await rowOf(free.id)).cancelRequested).toBe(false);
+    expect((await rowOf(waiting.id)).cancelRequested).toBe(true);
+    expect((await runs.get(run.id, zoe.userId)).status).toBe("cancelled");
+    expect((await runs.get(kept.id, other.userId)).status).toBe("active");
+    const [answer] = (await busy.services.chats.messages(chat, zoe.userId)).slice(-1);
+    expect(answer!.status).toBe("stopped");
+    expect(await busy.services.chats.messages(idle, zoe.userId)).toEqual([]);
+    expect(await db.select().from(assets).where(eq(assets.ownerId, zoe.userId))).toEqual([]);
+    expect(claude.requests).toHaveLength(1);
+    expect(stops).toEqual(["cancelled"]);
+  } finally {
+    vi.unstubAllGlobals();
+    await busy.close();
+  }
 });
 
 test("keys and webhooks made at the moment of a reset do not survive it", async () => {

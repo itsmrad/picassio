@@ -5,6 +5,7 @@ import { type ChatContext, type ChatProposal, chatMessages, chats, jobs } from "
 import { AppError, notFound } from "../errors.ts";
 import type { Services } from "../services.ts";
 import { storable } from "../text.ts";
+import { findProgram } from "./programs.ts";
 
 export type Chat = typeof chats.$inferSelect;
 export type ChatMessage = typeof chatMessages.$inferSelect;
@@ -13,6 +14,8 @@ export const TURN_JOB = "chat.turn";
 const BUSY = ["queued", "running"] as const;
 /** Answers written for one person at once, over all their chats. */
 const MAX_AT_ONCE = 3;
+/** Tries whose files an answer is told about. */
+const MAX_TRIES_KNOWN = 20;
 const stillWriting = () => new AppError(409, "busy", "This answer is still being written.");
 
 export interface SendInput {
@@ -141,6 +144,11 @@ export class Chats {
       );
   }
 
+  /** Refuses a model that this person does not have, or a program that is not offered here. */
+  private async checkModel(ownerId: string, id: string) {
+    if (!findProgram(this.services.config, id)) await this.services.ai.describe(ownerId, id);
+  }
+
   private chatsOf(ownerId: string) {
     return this.db.select({ id: chats.id }).from(chats).where(eq(chats.ownerId, ownerId));
   }
@@ -192,7 +200,7 @@ export class Chats {
   async send(chatId: string, ownerId: string, input: SendInput) {
     const chat = await this.get(chatId, ownerId);
     await this.closeAbandoned(ownerId);
-    this.services.ai.info(input.model);
+    await this.checkModel(ownerId, input.model);
     const undoable = await this.services.projects.undoable(chat.projectId, ownerId);
     return this.db.transaction(async (tx) => {
       await this.waitForOthers(tx, ownerId);
@@ -241,7 +249,7 @@ export class Chats {
       await this.announce(chat, question!, tx);
       return {
         question: question!,
-        answer: await this.enqueue(tx, chat, answer, undoable),
+        answer: await this.enqueue(tx, chat, answer, { undoable }),
         isNew: true,
       };
     });
@@ -260,7 +268,7 @@ export class Chats {
       throw new AppError(409, "not_last", "Only the last answer can be tried again.");
     }
     if (BUSY.some((s) => s === message.status)) throw stillWriting();
-    if (model) this.services.ai.info(model);
+    if (model) await this.checkModel(ownerId, model);
     const { projects, jobs: queue } = this.services;
     await this.closeAbandoned(ownerId);
     // Asked first, so that a refusal leaves the project alone.
@@ -271,6 +279,8 @@ export class Chats {
     const undoable =
       (first?.payload.undoable as number[] | undefined) ??
       (await projects.undoable(chat.projectId, ownerId));
+    const before = (first?.payload.earlierTries as string[] | undefined) ?? [];
+    const earlierTries = [...before, message.groupId!].slice(-MAX_TRIES_KNOWN);
     return this.db.transaction(async (tx) => {
       await this.refuseIfTooMany(tx, ownerId);
       const [row] = await tx
@@ -295,17 +305,22 @@ export class Chats {
         )
         .returning();
       if (!row) throw stillWriting();
-      return this.enqueue(tx, chat, row, undoable);
+      return this.enqueue(tx, chat, row, { undoable, earlierTries });
     });
   }
 
-  private async enqueue(tx: Tx, chat: Chat, message: ChatMessage, undoable: number[]) {
+  private async enqueue(
+    tx: Tx,
+    chat: Chat,
+    message: ChatMessage,
+    more: { undoable: number[]; earlierTries?: string[] },
+  ) {
     const job = await this.services.jobs.enqueue(
       {
         type: TURN_JOB,
         ownerId: chat.ownerId,
         projectId: chat.projectId,
-        payload: { chatId: chat.id, messageId: message.id, groupId: message.groupId, undoable },
+        payload: { chatId: chat.id, messageId: message.id, groupId: message.groupId, ...more },
         // Someone is waiting for it.
         priority: 20,
       },

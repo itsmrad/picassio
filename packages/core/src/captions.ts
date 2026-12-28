@@ -1,13 +1,40 @@
 import { z } from "zod";
 import { newId } from "./ids.ts";
-import { CaptionClip, CaptionStyle, type ClipOf, type ProjectDoc } from "./schema.ts";
+import { same } from "./same.ts";
+import { CaptionClip, CaptionStyle, type ClipOf, type ProjectDoc, type Track } from "./schema.ts";
 import type { SpokenWord } from "./speech.ts";
 import { clipEnd } from "./timeline.ts";
+
+const MAX_WORD = 80;
+const segmentsOf = (text: string, granularity: "word" | "grapheme") =>
+  Array.from(new Intl.Segmenter("en", { granularity }).segment(text), (s) => s.segment);
+
+/** A sentence without spaces can come as one word. In parts it fits, each timed by its length. */
+function fittingParts(word: SpokenWord): SpokenWord[] {
+  if (word.text.length <= MAX_WORD) return [word];
+  const parts = [""];
+  const pieces = segmentsOf(word.text, "word").flatMap((piece) =>
+    piece.length > MAX_WORD ? segmentsOf(piece, "grapheme") : [piece],
+  );
+  for (const piece of pieces) {
+    const part = parts.at(-1)!;
+    if (part && part.length + piece.length > MAX_WORD) parts.push("");
+    parts[parts.length - 1] += piece;
+  }
+  let read = 0;
+  const now = () =>
+    Math.round(word.startMs + ((word.endMs - word.startMs) * read) / word.text.length);
+  return parts.map((text) => {
+    const startMs = now();
+    read += text.length;
+    return { ...word, text, startMs, endMs: now() };
+  });
+}
 
 /** Groups words into cues that never run over a pause, a sentence end, or a cut. */
 export function captionCues(words: SpokenWord[], wordsPerCue: number): ClipOf<"caption">[] {
   const groups: SpokenWord[][] = [];
-  for (const word of words) {
+  for (const word of words.flatMap(fittingParts)) {
     const group = groups.at(-1);
     const last = group?.at(-1);
     const joins =
@@ -15,7 +42,7 @@ export function captionCues(words: SpokenWord[], wordsPerCue: number): ClipOf<"c
       last &&
       group.length < wordsPerCue &&
       word.startMs - last.endMs < 400 &&
-      !/[.?!।]$/.test(last.text);
+      !/[.?!।。！？]$/.test(last.text);
     if (joins) group.push(word);
     else groups.push([word]);
   }
@@ -35,7 +62,7 @@ export function captionCues(words: SpokenWord[], wordsPerCue: number): ClipOf<"c
       startMs,
       durationMs: endMs - startMs,
       words: group.map((w) => ({
-        text: w.text.slice(0, 80),
+        text: w.text.slice(0, MAX_WORD),
         startMs: Math.max(0, w.startMs - startMs),
         endMs: Math.max(1, w.endMs - startMs),
         ...(w.emphasis && { emphasis: true }),
@@ -92,7 +119,10 @@ const LOOKS: Record<CaptionLook, z.input<typeof CaptionStyle>> = {
 };
 
 /** A look at the size and place that suit the shape of the picture. */
-export function captionLook(doc: ProjectDoc, look: CaptionLook): CaptionStyle {
+export function captionLook(
+  doc: { canvas: { width: number; height: number } },
+  look: CaptionLook,
+): CaptionStyle {
   const style = CaptionStyle.parse(LOOKS[look]);
   if (!isTall(doc.canvas)) return style;
   return { ...style, ...tallCaptions(style) };
@@ -104,16 +134,40 @@ export const isTall = (canvas: { width: number; height: number }) =>
 /** On a phone, buttons and descriptions cover the bottom third and the right edge. */
 export const SAFE = { top: 0.15, bottom: 0.65, left: 0.08, right: 0.82 };
 
+/** Lines of Hindi, Tamil, and other tall scripts are this much higher. */
+export const TALL_SCRIPT = 1.25;
+
+/** The nearest height at which two lines of captions stay clear of what phone apps show. */
+export function safeCaptionY({ y, text }: Pick<CaptionStyle, "y" | "text">): number {
+  const room = text.size * (text.lineHeight * TALL_SCRIPT + 0.6 * (text.background?.padding ?? 0));
+  // Text too large for the free area starts from its top.
+  const inside = Math.max(SAFE.top, Math.min(SAFE.bottom - room, Math.max(SAFE.top + room, y)));
+  return Math.round(inside * 1000) / 1000;
+}
+
 export function tallCaptions(style: CaptionStyle): Partial<CaptionStyle> {
+  const size = Math.max(0.03, Math.round(style.text.size * 0.75 * 1000) / 1000);
+  // The box around the words has to stay in the free area too. Phones are 9:16.
+  const box = (style.text.background?.padding ?? 0) * size * (16 / 9);
+  const free = Math.floor(2 * (SAFE.right - 0.5 - box) * 1000) / 1000;
+  const text = { ...style.text, size, maxWidth: Math.min(style.text.maxWidth, free) };
   return {
-    y: Math.min(style.y, SAFE.bottom - 0.03),
+    y: safeCaptionY({ y: style.y, text }),
     wordsPerCue: Math.min(style.wordsPerCue, 4),
-    text: {
-      ...style.text,
-      size: Math.max(0.03, Math.round(style.text.size * 0.75 * 1000) / 1000),
-      maxWidth: Math.min(style.text.maxWidth, 2 * (SAFE.right - 0.5)),
-    },
+    text,
   };
+}
+
+/** What captions get when nobody chose a style, on a wide and on a tall picture. */
+const NOT_CHOSEN = [
+  { width: 16, height: 9 },
+  { width: 9, height: 16 },
+].map((canvas) => captionLook({ canvas }, "classic"));
+
+/** The style for the first captions of a track: the chosen one, or one that suits the picture. */
+export function newCaptionStyle(doc: ProjectDoc, { captionStyle }: Track): CaptionStyle {
+  const chosen = captionStyle && !NOT_CHOSEN.some((style) => same(captionStyle, style));
+  return chosen ? captionStyle : captionLook(doc, "classic");
 }
 
 /**

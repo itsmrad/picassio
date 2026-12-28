@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   applyEffects,
   applyOps,
+  type ClipOf,
+  captionLook,
   clipEnd,
   diffDocs,
   emptyProject,
@@ -13,6 +15,8 @@ import {
   type ProjectDoc,
   projectDurationMs,
   revertEffects,
+  SAFE,
+  safeCaptionY,
 } from "../src/index.ts";
 
 const run = (doc: ProjectDoc, ...ops: OpInput[]) =>
@@ -144,6 +148,43 @@ describe("trim and split", () => {
     const fast = run(base(), { type: "clip.update", clipId: "b", patch: { speed: 2 } });
     const doc = run(fast, { type: "clip.trim", clipId: "b", edge: "start", toMs: 11_000 });
     expect(findClip(doc, "b")!.clip).toMatchObject({ startMs: 11_000, inMs: 22_000 });
+  });
+
+  it("does not drift when a fast or slow clip is cut many times", () => {
+    for (const speed of [0.5, 1.5]) {
+      let doc = run(base(), { type: "clip.update", clipId: "b", patch: { speed } });
+      for (let i = 1; i < 30; i++) {
+        const clipId = i === 1 ? "b" : `b${i - 1}`;
+        const atMs = 10_000 + i * 333;
+        doc = run(doc, { type: "clip.split", clipId, atMs, newClipId: `b${i}` });
+        const { clip } = findClip(doc, `b${i}`)!;
+        expect((clip as ClipOf<"video">).inMs).toBeCloseTo(20_000 + i * 333 * speed, 2);
+      }
+      // A piece can grow back over all that was cut from it.
+      const last = findClip(doc, "b29")!.clip;
+      doc = run(doc, { type: "clip.remove", clipIds: ["b28"] });
+      const toMs = last.startMs - 333;
+      doc = run(doc, { type: "clip.trim", clipId: "b29", edge: "start", toMs });
+      expect((findClip(doc, "b29")!.clip as ClipOf<"video">).inMs).toBeCloseTo(
+        20_000 + 28 * 333 * speed,
+        2,
+      );
+    }
+  });
+
+  it("never starts a slow clip before its file does", () => {
+    const patch = { speed: 0.1, inMs: 0 };
+    const doc = run(base(), { type: "clip.update", clipId: "b", patch });
+    const { startMs } = findClip(doc, "b")!.clip;
+    // Four milliseconds here are less than half a millisecond of the file.
+    const trim = { type: "clip.trim", clipId: "b", edge: "start", toMs: startMs - 4 } as const;
+    expect(() => run(doc, { ...trim, ripple: "all" })).toThrow("at most 0 ms earlier");
+  });
+
+  it("says where a clip starts in whole milliseconds", () => {
+    const patch = { speed: 2, inMs: 58_234.5 };
+    const update = { type: "clip.update", clipId: "b", patch } as const;
+    expect(() => run(base(), update)).toThrow(/From 5823[45] ms/);
   });
 
   it("ripples a trim across tracks", () => {
@@ -729,6 +770,14 @@ it("undo removes a field that was not there before, also after storing as JSON",
   expect(revertEffects(after, stored)).toEqual({ doc: before, kept: 0 });
 });
 
+it("undo takes 0 and -0 as the same, because storing as JSON loses the sign", () => {
+  const before = run(base(), { type: "clip.remove", clipIds: ["a"] });
+  const after = run(before, { type: "clip.update", clipId: "b", patch: { startMs: -0 } });
+  expect(findClip(after, "b")!.clip.startMs).toBe(-0);
+  const stored = JSON.parse(JSON.stringify(diffDocs(before, after)));
+  expect(revertEffects(after, stored)).toEqual({ doc: before, kept: 0 });
+});
+
 describe("a title cut in two plays its exit once, at the end of the second piece", () => {
   const title: OpInput = {
     type: "clip.add",
@@ -973,5 +1022,67 @@ describe("graphics", () => {
     expect(timing(set)).toEqual([[0, 4000, 4000]]);
     const longer = run(doc, { type: "clip.trim", clipId: "g", edge: "end", toMs: 8000 });
     expect(timing(longer)).toEqual([[0, 8000, 8000]]);
+  });
+});
+
+describe("the first captions of a track", () => {
+  const TALL = { width: 1080, height: 1920 };
+  const clip = (id: string, startMs = 0) => ({
+    type: "caption" as const,
+    id,
+    startMs,
+    durationMs: 500,
+    words: [{ text: "Hello", startMs: 0, endMs: 400 }],
+  });
+  const set: OpInput = { type: "captions.set", trackId: "trk_captions", clips: [clip("c")] };
+  const add: OpInput = { type: "clip.add", trackId: "trk_captions", clip: clip("c") };
+  const style = (doc: ProjectDoc) => track(doc, "trk_captions").captionStyle!;
+
+  it("get a place that phone apps leave free, whoever adds them", () => {
+    const suited = captionLook({ canvas: TALL }, "classic");
+    expect(suited.y).toBeLessThan(0.65);
+    for (const op of [set, add]) expect(style(run(emptyProject(TALL), op))).toEqual(suited);
+    // The shape that counts is the one it has by then.
+    const canvas: OpInput = { type: "project.update", canvas: TALL };
+    expect(style(run(emptyProject(), canvas, set))).toEqual(suited);
+    expect(style(run(emptyProject(), set)).y).toBe(0.8);
+  });
+
+  it("keep a style that was chosen, and captions that are there stay in place", () => {
+    const captionStyle = { ...captionLook({ canvas: TALL }, "bold"), y: 0.9 };
+    const chosen: OpInput = {
+      type: "track.update",
+      trackId: "trk_captions",
+      patch: { captionStyle },
+    };
+    expect(style(run(emptyProject(TALL), chosen, set))).toEqual(captionStyle);
+
+    const placed = run(emptyProject(), set, { type: "project.update", canvas: TALL });
+    const more: OpInput = { type: "clip.add", trackId: "trk_captions", clip: clip("d", 500) };
+    const again: OpInput = { ...set, clips: [clip("e")] };
+    for (const op of [more, again]) expect(style(run(placed, op)).y).toBe(0.8);
+  });
+
+  it("suit the picture again after its shape changed while there were none", () => {
+    const shape = (width: number, height: number): OpInput => ({
+      type: "project.update",
+      canvas: { width, height },
+    });
+    const none: OpInput = { ...set, clips: [] };
+    const wide = run(emptyProject(TALL), set, none, shape(1920, 1080), set);
+    expect(style(wide)).toEqual(captionLook({ canvas: wide.canvas }, "classic"));
+    const tall = run(emptyProject(), set, none, shape(1080, 1920), set);
+    expect(style(tall)).toEqual(captionLook({ canvas: TALL }, "classic"));
+  });
+
+  it("move into the free area, also when they are too large for it", () => {
+    const large = { ...captionLook({ canvas: TALL }, "classic").text, size: 0.6 };
+    expect(safeCaptionY({ y: 0.8, text: large })).toBe(SAFE.top);
+  });
+
+  it("give the old style back when they are undone", () => {
+    const before = emptyProject(TALL);
+    const after = run(before, set);
+    expect(revertEffects(after, diffDocs(before, after)).doc).toEqual(before);
   });
 });

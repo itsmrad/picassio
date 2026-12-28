@@ -1,4 +1,4 @@
-import { BASE_ERROR_CODES, betterAuth } from "better-auth";
+import { BASE_ERROR_CODES, betterAuth, type GenericEndpointContext } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { APIError, createAuthEndpoint, verifyEmail } from "better-auth/api";
 import { and, eq } from "drizzle-orm";
@@ -27,6 +27,22 @@ export function createAuth(
   /** With a mail server, an answer never tells that an address has an account. Its owner gets an email. */
   const confirmFirst = !!config.SMTP_URL;
   const link = (path: string) => new URL(path, config.APP_URL).href;
+  /** Sessions first, because `lockAsker` lets nobody in without one. */
+  const signOutEverywhere = async (userId: string) => {
+    await db.delete(schema.session).where(eq(schema.session.userId, userId));
+    await endAccess(userId);
+  };
+  const passwordOf = async (userId: string) => {
+    const { userId: owner, providerId, password } = schema.account;
+    const mine = and(eq(owner, userId), eq(providerId, "credential"));
+    return (await db.select({ hash: password }).from(schema.account).where(mine))[0]?.hash;
+  };
+  /** Whether this is the password now. Checking takes a while, so it looks again afterwards. */
+  const isPassword = async (userId: string, password: string, c: GenericEndpointContext) => {
+    const hash = await passwordOf(userId);
+    if (!hash || !(await c.context.password.verify({ hash, password }))) return false;
+    return hash === (await passwordOf(userId));
+  };
   return betterAuth({
     appName: "Picassio",
     baseURL: config.APP_URL,
@@ -53,22 +69,44 @@ export function createAuth(
       onPasswordReset: async ({ user }, request) => {
         // The other links this person asked for must not work either.
         await db.delete(schema.verification).where(eq(schema.verification.value, user.id));
+        // Again, because the old password still worked until the new one was saved.
+        await signOutEverywhere(user.id);
         // The link came by email, so the address is theirs.
         await db
           .update(schema.user)
           .set({ emailVerified: true })
           .where(eq(schema.user.id, user.id));
-        await endAccess(user.id);
         guessing.passwordReset(user.email, request);
       },
     },
     databaseHooks: {
+      verification: {
+        delete: {
+          // Before the link is used up and the password saved. If this fails, neither happens, and
+          // the link still works. Expired links are not used: any reset clears those of everyone.
+          before: async ({ value: userId, expiresAt }, c) => {
+            if (c?.path === "/reset-password" && expiresAt > new Date())
+              await signOutEverywhere(userId);
+          },
+        },
+      },
       account: {
         create: {
           // Accounts made while no email was sent lack this mark, and need not confirm.
           before: async (account) => {
             if (!confirmFirst || account.providerId !== "credential") return;
             return { data: { ...account, scope: CONFIRM_FIRST } };
+          },
+        },
+        update: {
+          // A reset may have saved a new password since the current one was checked.
+          // shortcut: a reset between this look and the save still loses, when the library can save
+          // only over the password it checked.
+          before: async (_, c) => {
+            if (c?.path !== "/change-password") return;
+            const { user } = c.context.session!;
+            if (!(await isPassword(user.id, c.body.currentPassword, c)))
+              throw APIError.from("BAD_REQUEST", BASE_ERROR_CODES.INVALID_PASSWORD);
           },
         },
       },
@@ -93,6 +131,17 @@ export function createAuth(
             if (waiting) {
               throw APIError.from("UNAUTHORIZED", BASE_ERROR_CODES.INVALID_EMAIL_OR_PASSWORD);
             }
+          },
+          // The password may have been changed after it was checked. A reset that saves it only
+          // after this look ends the session itself, in `onPasswordReset`.
+          after: async (session, c) => {
+            const typed =
+              c?.path === "/sign-in/email"
+                ? c.body.password
+                : c?.path === "/change-password" && c.body.newPassword;
+            if (!c || !typed || (await isPassword(session.userId, typed, c))) return;
+            await db.delete(schema.session).where(eq(schema.session.id, session.id));
+            throw APIError.from("UNAUTHORIZED", BASE_ERROR_CODES.INVALID_EMAIL_OR_PASSWORD);
           },
         },
       },

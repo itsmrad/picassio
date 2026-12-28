@@ -136,6 +136,3 @@ export function aboutHowLong(seconds: number): string {
   const minutes = Math.round(seconds / 60);
   return minutes === 1 ? "about a minute" : `about ${minutes} minutes`;
 }
-
-const PROVIDER_NAMES: Record<string, string> = { elevenlabs: "ElevenLabs", sarvam: "Sarvam" };
-export const providerName = (id: string) => PROVIDER_NAMES[id] ?? id;

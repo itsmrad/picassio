@@ -1,6 +1,7 @@
 import type { z } from "zod";
+import { AppError } from "../../errors.ts";
 import type { EditSession } from "../session.ts";
-import { mainClips } from "../view.ts";
+import { mainClipsSince, mainTrack } from "../view.ts";
 
 export interface ToolResult {
   /** What changed, or what was asked for. Written for the model. */
@@ -19,15 +20,18 @@ export interface AgentTool<Input extends z.ZodObject = z.ZodObject> {
   /** Said instead to programs connected from outside, which have no chat messages. */
   outside?: string;
   input: Input;
-  does: "read" | "edit";
+  /** What a key for a program must be allowed to do. "generate" costs the user money. */
+  does: "read" | "edit" | "generate" | "export";
   run(session: EditSession, input: z.output<Input>, signal?: AbortSignal): Promise<ToolResult>;
 }
 
-const mainTimes = ({ doc }: EditSession) =>
-  doc.tracks
-    .find((t) => t.role === "main")
-    ?.clips.map((c) => `${c.id} ${c.startMs} ${c.durationMs}`)
-    .join();
+/** For programs, which have to name the revision an edit was planned on. */
+export function withRevision(session: EditSession, tool: AgentTool, result: ToolResult) {
+  const goOn = tool.does === "edit" || tool.name === "read_project";
+  // Without a revision to go on with, the program has to read the project again.
+  if (!goOn || session.isOutdated) return result;
+  return { ...result, text: `${result.text}\nRevision: ${session.revision}` };
+}
 
 /**
  * Keeps the input's type while writing a tool, then forgets it so tools fit in one list. An edit
@@ -35,10 +39,15 @@ const mainTimes = ({ doc }: EditSession) =>
  */
 export function defineTool<Input extends z.ZodObject>(tool: AgentTool<Input>): AgentTool {
   const run: typeof tool.run = async (session, input, signal) => {
-    const before = mainTimes(session);
+    if (session.options.propose && (tool.does === "generate" || tool.does === "export")) {
+      const text =
+        "The user wants to review first, so nothing is made or exported now. Say what you suggest.";
+      throw new AppError(409, "review_first", text);
+    }
+    const before = mainTrack(session);
     const result = await tool.run(session, input, signal);
-    if (tool.does === "read" || mainTimes(session) === before) return result;
-    return { ...result, text: result.text + mainClips(session) };
+    if (tool.does !== "edit") return result;
+    return { ...result, text: result.text + mainClipsSince(before, session) };
   };
   return { ...tool, run } as unknown as AgentTool;
 }

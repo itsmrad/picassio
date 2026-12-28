@@ -1,4 +1,5 @@
 import { mix } from "./color.ts";
+import { EASE, lerp } from "./ease.ts";
 import type { Box, Stage } from "./stage.ts";
 import { layout, type TextOptions, text } from "./text.ts";
 
@@ -46,17 +47,22 @@ function format(value: number, digits: number, short = false, padded = !short): 
 
 /**
  * One way of writing for all the values that are seen together, so they line up and never flicker.
- * Values that differ never read the same.
+ * Values that differ never read the same. Ten million and more is always short, as in 1.44B.
+ * A `steady` one keeps the zeros it counted with, as in $10.0B.
  */
-export function writer(unit: Unit, values: number[]): (value: number) => string {
-  const short = unit.decimals === undefined && Math.max(...values.map(Math.abs)) >= 1e7;
+export function writer(
+  unit: Unit,
+  values: number[],
+  short = unit.decimals === undefined && Math.max(...values.map(Math.abs)) >= 1e7,
+  steady = false,
+): (value: number) => string {
   const exact = new Set(values);
   let digits = short ? 3 : (unit.decimals ?? Math.max(0, ...values.map(decimalsIn)));
   while (digits < 15 && new Set(values.map((v) => format(v, digits, short))).size < exact.size)
     digits++;
   return (value) => {
     // While a short figure counts, its zeros stay, or it would jump from side to side.
-    const written = format(value, digits, short, !short || !exact.has(value));
+    const written = format(value, digits, short, steady || !short || !exact.has(value));
     const minus = written.startsWith("-") ? "-" : "";
     return `${minus}${unit.prefix ?? ""}${written.slice(minus.length)}${unit.suffix ?? ""}`;
   };
@@ -79,11 +85,12 @@ export function ticks(low: number, high: number, count = 3): number[] {
 export const sameSize = (s: Stage, texts: [string, Box][], options: TextOptions): number =>
   Math.min(...texts.map(([value, box]) => layout(s, value, box, options).size)) / s.u;
 
-/** As `sameSize`, but a single long text gets small alone, and the others stay large. */
+/** As `sameSize`, but fewer than half that are much longer get small alone: the others stay large. */
 export function commonSize(s: Stage, texts: [string, Box][], options: TextOptions): number {
   const sizes = texts.map((text) => sameSize(s, [text], options)).sort((a, b) => a - b);
-  const [least, next] = sizes;
-  return sizes.length > 2 && least! < next! * 0.8 ? next! : least!;
+  for (let few = Math.ceil(sizes.length / 2) - 1; few > 0; few--)
+    if (sizes[few - 1]! < sizes[few]! * 0.8) return sizes[few]!;
+  return sizes[0]!;
 }
 
 /** Colours for the parts of a whole: the accent leads and the rest step back. */
@@ -94,6 +101,13 @@ export function partColors(s: Stage, count: number): string[] {
     count,
   );
 }
+
+/**
+ * Where the numbers come from, as it is written under them.
+ * shortcut: other languages in Latin letters also get the English word, until a graphic knows its language.
+ */
+export const sourceWords = (source: string, beside: string): string =>
+  /[^\p{Script=Latin}\p{Script=Common}\P{L}]/u.test(source + beside) ? source : `Source: ${source}`;
 
 /** The sentence a chart proves, and where its numbers come from. Returns the space left for marks. */
 export function chartFrame(s: Stage, title: string, source: string | undefined): Box {
@@ -110,11 +124,40 @@ export function chartFrame(s: Stage, title: string, source: string | undefined):
   if (source)
     text(
       s,
-      `Source: ${source}`,
+      sourceWords(source, title),
       { ...safe, y: safe.y + safe.h - 40 * u, h: 40 * u },
-      { role: "caption", maxLines: 1, valign: "bottom", color: colors.muted },
+      {
+        role: "caption",
+        maxLines: 1,
+        align: s.rtl ? "right" : "left",
+        valign: "bottom",
+        color: colors.muted,
+      },
       { at: s.after(700), enter: "fade" },
     );
   const top = safe.y + head + 34 * u;
   return { x: safe.x, y: top, w: safe.w, h: safe.y + safe.h - foot - top };
+}
+
+/** The time in which a figure moves to the value of a named stop. */
+export interface Stop {
+  value: number;
+  fromMs: number;
+  untilMs: number;
+}
+
+/**
+ * A figure that goes from stop to stop. `stop` is the one it stands at, and is missing on the way:
+ * then no name may be shown, or anyone who pauses there reads something false.
+ */
+export function figureAt(ms: number, stops: Stop[]): { value: number; stop?: number } {
+  const i = stops.findLastIndex((stop) => ms >= stop.fromMs);
+  if (i < 0) return { value: 0 };
+  const { value, fromMs, untilMs } = stops[i]!;
+  if (ms >= untilMs) return { value, stop: i };
+  const from = stops[i - 1]?.value ?? 0;
+  const between = lerp(from, value, EASE.inOut((ms - fromMs) / (untilMs - fromMs)));
+  // On the way from nothing the first steps are too small to write.
+  const least = from === 0 ? Math.abs(value) / 1000 : 0;
+  return { value: Math.abs(between) < least ? 0 : between };
 }

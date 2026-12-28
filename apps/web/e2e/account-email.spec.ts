@@ -92,6 +92,8 @@ test("a forgotten password is replaced, and other devices are signed out", async
   await expect(elsewhere.getByRole("heading", { name: "Password changed" })).toBeVisible();
   await expect(elsewhere.getByText("Your API keys stopped working too.")).toBeVisible();
   await expect(elsewhere.getByText("Your webhooks are paused.")).toBeVisible();
+  const keys = elsewhere.getByRole("link", { name: "check your keys" });
+  await expect(keys).toHaveAttribute("href", "/settings/your-keys");
 
   await page.reload();
   await expect(page.getByRole("heading", { name: "Sign in to Picassio" })).toBeVisible();
@@ -113,6 +115,16 @@ test("a forgotten password is replaced, and other devices are signed out", async
   await page.goto(await linkFor(email, 3));
   await expect(page.getByRole("heading", { name: "Choose a new password" })).toBeVisible();
   await elsewhere.close();
+});
+
+test("a reset that fails says that the password may have changed", async ({ page }) => {
+  await page.route("**/api/auth/reset-password", (route) => route.fulfill({ status: 500 }));
+  await page.goto("/new-password?token=any");
+  await page.getByLabel("New password").fill(NEXT);
+  await page.getByRole("button", { name: "Change password" }).click();
+  await expect(page.getByText("Your password may already have changed.")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Sign in" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Send link" })).toBeVisible();
 });
 
 test("an address without an account gets the same answer and no email", async ({ page }) => {

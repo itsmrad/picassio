@@ -133,16 +133,6 @@ export function shared<T, V>(items: T[], get: (item: T) => V): V | null {
   return items.every((item) => get(item) === first) ? first : null;
 }
 
-/** Equal values. The database does not keep the order of fields. */
-export function same(a: unknown, b: unknown): boolean {
-  if (typeof a !== "object" || typeof b !== "object" || !a || !b) return a === b;
-  const [left, right] = [Object.entries(a), b as Record<string, unknown>];
-  return (
-    left.length === Object.keys(right).length &&
-    left.every(([key, value]) => same(value, right[key]))
-  );
-}
-
 /** A titled group. `folds` keeps it closed until opened; the choice is remembered. */
 export function Section({
   title,
@@ -165,14 +155,14 @@ export function Section({
   const Chevron = open ? ChevronDown : ChevronRight;
   return (
     <section className="border-line border-t px-4 py-2.5" aria-label={title}>
-      <div className="flex h-6 items-center justify-between">
+      <div className="flex h-6 touch:h-11 items-center justify-between">
         <h3 className="font-semibold text-sm">
           {folds ? (
             <button
               type="button"
               aria-expanded={open}
               onClick={toggle}
-              className="-ml-1 flex h-6 items-center gap-1 rounded-control pr-1"
+              className="-ml-1 flex h-6 touch:h-11 items-center gap-1 rounded-control pr-1"
             >
               <Chevron className="size-3.5 text-text-3" /> {title}
             </button>
