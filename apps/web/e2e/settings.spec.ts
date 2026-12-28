@@ -134,6 +134,14 @@ test("connecting a program puts a new key in the line to paste", async ({ page }
   await signUp(page);
   await page.goto("/settings/connect");
   await page.getByRole("button", { name: "Connect Claude Code" }).click();
+  const limit = page.getByLabel("Most it may spend in a month, in dollars");
+  await limit.fill("some");
+  await page.getByRole("button", { name: "Show the steps" }).click();
+  await expect(page.getByRole("alert")).toContainText("such as 0 or 10");
+  await limit.fill("0");
+  await page.getByRole("button", { name: "Show the steps" }).click();
+  await expect(page.getByRole("dialog").getByRole("listitem")).toHaveCount(3);
+  await expect(page.getByLabel("first sentence", { exact: true })).toHaveValue(/title film/);
   const command = page.getByRole("dialog").getByLabel("command", { exact: true });
   await expect(command).toHaveValue(/^claude mcp add .*Bearer pcs_live_[\w-]+"$/);
   const key = /pcs_live_[\w-]+/.exec(await command.inputValue())![0];
@@ -151,9 +159,9 @@ test("connecting a program puts a new key in the line to paste", async ({ page }
   expect(await hello.text()).toContain("serverInfo");
   await page.getByRole("button", { name: "Done" }).click();
   await page.getByRole("link", { name: "API keys" }).click();
-  await expect(page.getByRole("listitem").filter({ hasText: "Claude Code" })).toContainText(
-    "Read, Edit",
-  );
+  const row = page.getByRole("listitem").filter({ hasText: "Claude Code" });
+  await expect(row).toContainText("Read, Edit, Generate, Export");
+  await expect(row).toContainText("$0.00 of $0.00 this month");
 });
 
 test("on a phone, the open settings page is in view in the list", async ({ page }) => {

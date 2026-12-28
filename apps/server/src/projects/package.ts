@@ -161,6 +161,12 @@ const ENDINGS: Record<string, string[]> = {
   "audio/webm": ["webm"],
 };
 
+/** What a file is by its name. A film comes first where a sound can have the same ending. */
+export function mimeOf(name: string) {
+  const ending = /\.(\w+)$/.exec(name)?.[1]?.toLowerCase();
+  return Object.keys(ENDINGS).find((mime) => ending && ENDINGS[mime]!.includes(ending));
+}
+
 /** A name that every system can store, that stays in the folder, and that no other file has. */
 export function fileName({ name, mime }: Pick<Asset, "name" | "mime">, taken: Set<string>) {
   const endings = ENDINGS[mime] ?? [];

@@ -169,6 +169,13 @@
       "when": 1798462431570,
       "tag": "0023_seen_shots",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1798469168770,
+      "tag": "0024_file_addresses",
+      "breakpoints": true
     }
   ]
 }

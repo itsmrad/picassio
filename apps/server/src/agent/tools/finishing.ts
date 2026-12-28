@@ -46,6 +46,7 @@ export const captions = defineTool({
   title: "Working on captions",
   description:
     'Subtitles of what is said. create: make them from the transcript, replacing any there. style: change how they look. fix: correct a word or name everywhere it appears ("find" to "write"). remove: take them all away. translate: put them into another "language" with the same times. It costs the user a little money, so only when asked. Cutting the video keeps captions in step, so never create them again after a cut.',
+  costs: true,
   input: z.object({
     action: z.enum(["create", "style", "fix", "remove", "translate"]),
     look: CaptionLook.optional(),
@@ -183,6 +184,7 @@ async function translate(
       "These captions are too long to translate here. The user can do it under Captions.";
     throw new AppError(422, "too_long", text);
   }
+  await session.mayPay(mostUsd, "The user can do it under Captions.");
   const done = session.translated.get(language) ?? new Translated();
   session.translated.set(language, done);
   await translateSentences(services, sentencesOf(cues), done, input, {

@@ -99,6 +99,8 @@ for (const theme of ["dark", "light"]) {
 
     await page.goto("/settings/connect");
     await button("Connect Codex").click();
+    await check(page);
+    await button("Show the steps").click();
     await expect(button("Done")).toBeVisible();
     await check(page);
 

@@ -146,6 +146,11 @@ export class Spending {
     return this.resume(id);
   }
 
+  /** Refuses what this key could not pay, before anybody is asked for a yes to the price. */
+  async checkKey(keyId: string, usd: number) {
+    await this.database.db.transaction((tx) => checkKey(tx, keyId, usd));
+  }
+
   /** Picks up a reservation made earlier, by this process or another. */
   resume(id: string): Reservation {
     const { db } = this.database;
@@ -268,6 +273,11 @@ async function checkKey(tx: Tx, keyId: string, maxUsd: number) {
   if (key.monthlyLimitUsd === null) return;
   const spent = await total(tx, and(eq(usage.keyId, keyId), gte(usage.createdAt, startOfMonth())));
   if (!fits(spent, maxUsd, key.monthlyLimitUsd)) {
+    if (!key.monthlyLimitUsd) {
+      const text =
+        "This API key may use only what is free. To spend money, make a key with a higher monthly limit in Settings.";
+      throw new AppError(402, "key_limit", text);
+    }
     throw new AppError(
       402,
       "key_limit",

@@ -12,6 +12,7 @@ import {
   type Transcripts,
   wordsOf,
 } from "@picassio/core";
+import { currentKeyId } from "../access/current.ts";
 import type { Asset } from "../assets/service.ts";
 import { AppError } from "../errors.ts";
 import type { Services } from "../services.ts";
@@ -19,6 +20,7 @@ import type { Translated } from "../smart/translate.ts";
 import { orRefuse } from "./draft.ts";
 import { clipRefs, Refs } from "./refs.ts";
 import { clock, sec, type Time, toMs } from "./time.ts";
+import { dollars } from "./tools/waiting.ts";
 
 export interface SessionOptions {
   ownerId: string;
@@ -31,6 +33,8 @@ export interface SessionOptions {
   actor?: string;
   /** Used by a program, whose tools have to answer within a minute. */
   isProgram?: boolean;
+  /** The price that the user said yes to, as a program from outside tells it. */
+  agreedUsd?: number;
   /** Lets it use the owner's files from outside the project too, when it asks for one. */
   ownLibrary?: boolean;
   /** Name of the automatic version saved before the first edit. Without it, none is saved. */
@@ -195,6 +199,26 @@ export class EditSession {
     const { ownerId, projectId } = this.options;
     const exports = await this.services.jobs.list(ownerId, projectId, "export");
     return exports.filter((job) => groupIds.includes(job.payload.runId as string));
+  }
+
+  /**
+   * Call it before anything that costs money. A program from outside shows no price by itself, so it
+   * first gets only the price, and has to come back with it. `instead` says what to do when it is
+   * too much for one message.
+   */
+  async mayPay(usd: number, instead: string) {
+    if (usd > MEDIA_LIMIT_USD) {
+      const text = `This would cost about ${dollars(usd)}. For one message you may spend ${dollars(MEDIA_LIMIT_USD)}. ${instead}`;
+      throw new AppError(402, "too_expensive", text);
+    }
+    const { actor, agreedUsd = 0 } = this.options;
+    if (!actor || usd <= agreedUsd) return;
+    const keyId = currentKeyId();
+    if (keyId) await this.services.spending.checkKey(keyId, usd);
+    // In whole cents and rounded up, so that the price they agree to is enough.
+    const price = Math.ceil(usd * 100 - 1e-6) / 100;
+    const text = `Nothing was started, because this costs money: about $${price.toFixed(2)}. Tell the user the price and wait for their answer. Only if they say yes, call this again with agreed_usd: ${price}.`;
+    throw new AppError(402, "ask_first", text);
   }
 
   get durationMs() {

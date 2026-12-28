@@ -252,10 +252,7 @@ export const sceneVoices = defineTool({
       usd += (await generate.estimate(request, ownerId)).usd;
       requests.push({ line, request });
     }
-    if (usd > MEDIA_LIMIT_USD) {
-      const text = `These ${wanted.length} lines would cost about ${dollars(usd)}. For one message you may spend ${dollars(MEDIA_LIMIT_USD)}. Make the story shorter.`;
-      throw new AppError(402, "too_expensive", text);
-    }
+    await session.mayPay(usd, "Make the story shorter.");
     try {
       for (const { line, request } of requests) {
         const context = { ownerId, projectId, purpose: "voice" };

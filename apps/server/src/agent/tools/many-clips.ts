@@ -50,10 +50,10 @@ export const makeClips = defineTool({
     const request = ClipsRequest.parse({ ...wish, captionStyle: captions, assetId: video.id });
     const name = quoted(video.name);
     const { usd } = await estimateClips(session.services, ownerId, request);
-    if (usd > MEDIA_LIMIT_USD) {
-      const text = `This would cost about ${dollars(usd)}. For one message you may spend ${dollars(MEDIA_LIMIT_USD)}. Tell the user to use "Make clips from a long video" on the projects page.`;
-      throw new AppError(402, "too_expensive", text);
-    }
+    await session.mayPay(
+      usd,
+      'Tell the user to use "Make clips from a long video" on the projects page.',
+    );
     const run = { runId: mediaRun(groupId), runLimitUsd: MEDIA_LIMIT_USD };
     const { id } = await startClips(session.services, ownerId, request, run);
     const job = await waitFor(session, id, signal);

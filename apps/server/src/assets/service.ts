@@ -239,6 +239,20 @@ export class Assets {
   /** The parts of a preview copy that is still being made. Here, because they are not kept. */
   partsPath = (assetId: string) => join(this.config.DATA_DIR, "parts", assetId);
 
+  /** What an upload will be. Refuses types that we do not take, and files that are too large. */
+  kindToUpload({ mime, sizeBytes }: { mime: string; sizeBytes: number }): AssetKind {
+    const kind = Object.hasOwn(TYPES, mime) ? TYPES[mime] : undefined;
+    if (!kind) {
+      const text = `Files of type ${mime || "unknown"} are not supported.`;
+      throw new AppError(422, "unsupported_type", text);
+    }
+    if (sizeBytes > this.config.MAX_UPLOAD_BYTES) {
+      const limit = Math.floor(this.config.MAX_UPLOAD_BYTES / 1024 ** 3);
+      throw new AppError(413, "too_large", `Files can be up to ${limit} GB.`);
+    }
+    return kind;
+  }
+
   async startUpload(
     ownerId: string,
     input: {
@@ -250,18 +264,7 @@ export class Assets {
     },
   ): Promise<Asset> {
     const { reference, ...file } = input;
-    const kind = Object.hasOwn(TYPES, input.mime) ? TYPES[input.mime] : undefined;
-    if (!kind) {
-      throw new AppError(
-        422,
-        "unsupported_type",
-        `Files of type ${input.mime || "unknown"} are not supported.`,
-      );
-    }
-    if (input.sizeBytes > this.config.MAX_UPLOAD_BYTES) {
-      const limit = Math.floor(this.config.MAX_UPLOAD_BYTES / 1024 ** 3);
-      throw new AppError(413, "too_large", `Files can be up to ${limit} GB.`);
-    }
+    const kind = this.kindToUpload(input);
     await mkdir(join(this.config.DATA_DIR, "uploads"), { recursive: true });
     const source = reference ? "reference" : "upload";
     const name = plainName(input.name);

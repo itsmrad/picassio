@@ -84,6 +84,8 @@ test("a program finds a project, edits it, and its edits carry its name", async 
     ...agentTools(server.services).flatMap((t) =>
       t.does === "read" || t.does === "edit" ? [t.name] : [],
     ),
+    "hand_in_file",
+    "get_file",
   ]);
   expect(client.getInstructions()).toContain("list_projects");
   expect((await use("list_projects")).text).toContain(`${project.id} "rice"`);
@@ -236,6 +238,7 @@ test("a key that may only read cannot edit", async () => {
     "list_projects",
     "list_files",
     ...agentTools(server.services).flatMap((t) => (t.does === "read" ? [t.name] : [])),
+    "get_file",
   ]);
   for (const tool of agentTools(server.services).filter((t) => t.does !== "read")) {
     const result = await use(tool.name, { project: project.id, ...threeSeconds }).catch(
@@ -253,7 +256,7 @@ test("a key for one project cannot reach another, whatever it sends", async () =
   const other = await talk(ana, "cake");
   const { names, use } = await connect((await newKey(ana, ["read", "edit"], mine.id)).key);
   const allowed = agentTools(server.services).filter((t) => ["read", "edit"].includes(t.does));
-  expect(await names()).toEqual(allowed.map((t) => t.name));
+  expect(await names()).toEqual([...allowed.map((t) => t.name), "hand_in_file", "get_file"]);
   // Its own project needs no name.
   expect((await use("cut", threeSeconds)).failed).toBe(false);
   expect(await mine.seconds()).toBe(7);
@@ -328,6 +331,7 @@ test("the setup page gives commands for this server's address", async () => {
   for (const program of body.programs) {
     expect(program.command).toContain(body.url);
     expect(program.command).toContain("YOUR_KEY");
+    expect(program.start).toContain("folder");
   }
   expect((await server.anonymous("GET", "/api/connections")).status).toBe(401);
 });

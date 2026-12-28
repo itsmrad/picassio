@@ -6,7 +6,7 @@ An **API key** lets your own program work with your projects. It starts with `pc
 
 Open **Settings**, then **API keys**, and choose **Create a key**. Give it a name, say what it may do,
 and choose its projects and when it stops working. A key that may spend money starts with a limit of $10
-a month. **Copy the key then**; you cannot see it again.
+a month, and 0 means only what is free. **Copy the key then**; you cannot see it again.
 
 | What it may do | Meaning |
 |---|---|
@@ -22,7 +22,7 @@ A key can never see or make keys, manage webhooks, or change your account.
 
 Every paid AI call first sets money aside, and is refused if it could pass a limit:
 
-- the monthly limit of an API key,
+- the monthly limit of an API key ([a connected program](connect.md) starts with 0),
 - the budget of a run (a video made in steps),
 - `PLATFORM_LIMIT_USD` (5 by default): the most the server's own provider key may ever spend.
 

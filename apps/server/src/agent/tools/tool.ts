@@ -22,6 +22,8 @@ export interface AgentTool<Input extends z.ZodObject = z.ZodObject> {
   input: Input;
   /** What a key for a program must be allowed to do. "generate" costs the user money. */
   does: "read" | "edit" | "generate" | "export";
+  /** An edit that can cost money. What needs "generate" always can. */
+  costs?: boolean;
   /** Also makes projects: a key must be allowed to edit, and not be limited to one project. */
   makesProjects?: boolean;
   run(session: EditSession, input: z.output<Input>, signal?: AbortSignal): Promise<ToolResult>;

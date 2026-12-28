@@ -98,10 +98,7 @@ export const transcribe = defineTool({
       return { text: `${name} has a transcript already.` };
     }
     const { usd, seconds } = await speech.estimate(id, ownerId, { language });
-    if (usd > MEDIA_LIMIT_USD) {
-      const text = `This would cost about ${dollars(usd)}. For one message you may spend ${dollars(MEDIA_LIMIT_USD)}. Tell the user to transcribe it in the editor.`;
-      throw new AppError(402, "too_expensive", text);
-    }
+    await session.mayPay(usd, "Tell the user to transcribe it in the editor.");
     const run = { runId: mediaRun(groupId), runLimitUsd: MEDIA_LIMIT_USD };
     const { id: jobId } = await speech.transcribe(id, ownerId, { language, ...run });
     const job = await waitFor(session, jobId, signal);
@@ -164,13 +161,7 @@ export const generateMedia = defineTool({
       Object.assign(request, found);
     }
     const { usd, seconds } = await generate.estimate(request, ownerId);
-    if (usd > MEDIA_LIMIT_USD) {
-      throw new AppError(
-        402,
-        "too_expensive",
-        `This would cost about ${dollars(usd)}. For one message you may spend ${dollars(MEDIA_LIMIT_USD)}. Make it shorter, or tell the user to make it in the editor.`,
-      );
-    }
+    await session.mayPay(usd, "Make it shorter, or tell the user to make it in the editor.");
     const asset = await generate.start(
       {
         ...{ ownerId, projectId, purpose: input.kind },
@@ -302,10 +293,7 @@ export const progress = defineTool({
     await session.reloadFiles();
     const files = session.library.filter((a) => ids.includes(a.id) || isBusy(a));
     const exports = (await services.jobs.list(ownerId, projectId, "export")).slice(0, MAX_EXPORTS);
-    const link = (id: string) =>
-      actor
-        ? `, download from ${services.config.APP_URL}/api/assets/${id}/download with your key`
-        : "";
+    const link = (id: string) => (actor ? `, get it with get_file and file ${id}` : "");
     const filming = new Map(
       await Promise.all(files.map(async (a) => [a.id, await filmingState(session, a)] as const)),
     );
