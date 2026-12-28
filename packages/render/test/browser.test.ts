@@ -5,7 +5,8 @@ import { render } from "./node.ts";
 import { openBrowser } from "./open-browser.ts";
 import { SCENES } from "./scenes.ts";
 
-const LONGEST = 960;
+/** The edges of letters are smoothed a little differently. Frames full of text need more pixels to judge. */
+const longest = (name: string) => (name.startsWith("script-") ? 1920 : 960);
 const USES_FILTERS = ["lower-third", "title", "reframed", "picture-in-picture", "transition-blur"];
 /** Set to a folder to keep each pair of pictures. */
 const keep = process.env.KEEP_FRAMES;
@@ -36,8 +37,8 @@ describe("a browser without canvas filters still shows", () => {
 });
 
 async function compare({ name, doc, timeMs }: (typeof SCENES)[number], note = "") {
-  const node = render(doc, timeMs, LONGEST);
-  const url = await browser.picture(name, LONGEST);
+  const node = render(doc, timeMs, longest(name));
+  const url = await browser.picture(name, longest(name));
   const image = await loadImage(url);
   const web = createCanvas(image.width, image.height);
   web.getContext("2d").drawImage(image, 0, 0);

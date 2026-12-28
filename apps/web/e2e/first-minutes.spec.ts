@@ -42,7 +42,7 @@ test("text is added at the playhead, ready to type over", async ({ page, project
   expect([first!.clips.length, second!.clips.length]).toEqual([1, 1]);
 });
 
-test("the first video gives a new project its shape, in one step to undo", async ({
+test("the first video gives a new project its shape before it is added, a step of its own to undo", async ({
   page,
   project,
 }) => {
@@ -60,12 +60,15 @@ test("the first video gives a new project its shape, in one step to undo", async
     if (r.status() === 404) missing.push(r.url());
   });
   await upload(page, video);
-  await card(page, video).dblclick();
   await expect(page.getByText("Project set to 16:9 to match your video.").first()).toBeVisible();
+  await expect.poll(shape).toEqual([1920, 1080, 0]);
+  await card(page, video).dblclick();
   await expect.poll(shape).toEqual([1920, 1080, 1]);
   await expect(page.locator("[data-clip] canvas").first()).toBeVisible({ timeout: 20_000 });
   expect(missing, "previews are asked for once they exist").toEqual([]);
 
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(shape).toEqual([1920, 1080, 0]);
   await page.keyboard.press("ControlOrMeta+z");
   await expect.poll(shape).toEqual([1080, 1920, 0]);
   await card(page, video).dragTo(page.getByRole("grid", { name: "Tracks" }));

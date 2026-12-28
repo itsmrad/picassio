@@ -392,6 +392,16 @@ it("says so when the clip was removed meanwhile, and changes nothing", async () 
   expect((await ana("GET", path)).body.doc.canvas).toMatchObject({ width: 1920, height: 1080 });
 }, 90_000);
 
+it("asks to unlock the main track instead of changing only the shape", async () => {
+  const { path, id, meanwhile } = await moving();
+  meanwhile({ type: "track.update", trackId: "trk_main", patch: { locked: true } });
+  expect(await run("reframe", id)).toMatchObject({
+    status: "failed",
+    error: "Main is locked. Unlock it, then reframe.",
+  });
+  expect((await ana("GET", path)).body.doc.canvas).toMatchObject({ width: 1920, height: 1080 });
+}, 90_000);
+
 it("saves once when a worker stopped between saving and finishing", async () => {
   const { path, id } = await moving();
   const { id: jobId, result } = await run("reframe", id);
