@@ -26,6 +26,8 @@ export function Listen({ name, src }: { name: string; src: string }) {
     audio.play().catch((error: Error) => {
       // Stopped before it began.
       if (error.name === "AbortError") return;
+      // Safari and Firefox leave one that failed as playing, and the next press would only stop it.
+      audio.pause();
       setOn(false);
       editor.getState().say(`${name} did not load. Try again.`, "error");
     });
