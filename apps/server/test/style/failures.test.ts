@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { assets, jobs, styleExamples, usage } from "../../src/db/schema.ts";
 import { AppError } from "../../src/errors.ts";
@@ -376,3 +376,22 @@ test("API keys reach styles only with the right scope, and not when made for one
   const narrow = await withKey(["read", "edit"], project.id);
   expect(await narrow("GET", `/api/styles/${style}`)).toBe(403);
 });
+
+test("one person's videos are watched one at a time, so that others get their turn", async () => {
+  let answer = () => {};
+  const asked = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  vi.mocked(readLook).mockImplementation(() => asked.then(() => LOOK));
+  const style = await newStyle();
+  for (const assetId of [await upload(), await upload()]) await add(style, { assetId });
+  await until(async () => vi.mocked(readLook).mock.calls.length, 40_000);
+  const { db } = server.services.database;
+  const busy = and(eq(jobs.type, "style.example"), eq(jobs.status, "running"));
+  // Time to start the other, if it were allowed.
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  expect(await db.$count(jobs, busy)).toBe(1);
+  answer();
+  const { examples } = await settled(style, 2);
+  expect(examples.map((e: { status: string }) => e.status)).toEqual(["ready", "ready"]);
+}, 90_000);

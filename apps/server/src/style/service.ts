@@ -105,6 +105,8 @@ export class Styles {
 
   registerJobs() {
     this.needs.jobs.handle("style.example", (context) => this.runExample(context), {
+      // Each uses many cores for minutes, and a style can have ten.
+      perPerson: 1,
       stopped: (job) => this.stopExample(job),
     });
   }
