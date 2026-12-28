@@ -189,6 +189,31 @@ test("clips added one after another play one after another", async ({ page, proj
   await expect.poll(sounds).toEqual([0]);
 });
 
+test("a picture with a clear background goes on top as a sticker", async ({ page, project }) => {
+  const video = media("talk.mp4", "testsrc2=s=320x180:r=30:d=6", "sine=440:d=6");
+  await upload(page, video);
+  await page.getByRole("button", { name: `Add ${basename(video)} to the timeline` }).dblclick();
+  await expect.poll(async () => (await project.doc()).tracks[0]!.clips.length).toBe(1);
+  // Clear on the left, red on the right.
+  const clear = "color=red:s=64x64:r=1:d=1,format=rgba,geq=r=255:g=0:b=0:a='if(lt(X,32),0,255)'";
+  const pictures = [media("sticker.png", clear), media("photo.png", "color=red:s=64x64:r=1:d=1")];
+  await upload(page, ...pictures);
+  const scales = async () =>
+    (await project.doc()).tracks
+      .filter((t) => t.role === "overlay")
+      .flatMap((t) => t.clips.map((c) => "transform" in c && [c.startMs, c.transform.scale]));
+  for (const [i, picture] of pictures.entries()) {
+    await page.getByRole("button", { name: `More for ${basename(picture)}` }).click();
+    await page.getByRole("menuitem", { name: "Add on top" }).click();
+    await expect.poll(async () => (await scales()).length).toBe(i + 1);
+  }
+  expect(await scales()).toEqual([
+    [0, 0.35],
+    [0, 1],
+  ]);
+  expect((await project.doc()).tracks[0]!.clips).toHaveLength(1);
+});
+
 test("a panel that stops working leaves the others, also after a reload", async ({
   page,
   project,

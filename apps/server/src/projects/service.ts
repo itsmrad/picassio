@@ -30,7 +30,14 @@ import { prettifyError } from "zod";
 import { currentKeyId } from "../access/current.ts";
 import type { Database, Db, Tx } from "../db/client.ts";
 import { PAGE } from "../db/page.ts";
-import { projects, type RevisionAuthor, revisions, versions } from "../db/schema.ts";
+import {
+  assets,
+  projects,
+  type RevisionAuthor,
+  revisions,
+  shares,
+  versions,
+} from "../db/schema.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { Events } from "../events.ts";
 import { keptSince } from "../keep.ts";
@@ -193,15 +200,51 @@ export class Projects {
     return project;
   }
 
-  async rename(projectId: string, ownerId: string, name: string) {
-    await this.get(projectId, ownerId);
-    await this.db.update(projects).set({ name }).where(eq(projects.id, projectId));
-    await this.events.publish({ ownerId, projectId, type: "project.renamed", data: { name } });
+  /**
+   * The public pages of its videos follow, except those with a title of their own.
+   * With `only`, nothing changes when it has another name by now.
+   */
+  async rename(projectId: string, ownerId: string, name: string, only?: string) {
+    await this.db.transaction(async (tx) => {
+      const mine = and(
+        eq(projects.id, projectId),
+        eq(projects.ownerId, ownerId),
+        isNull(projects.deletedAt),
+      );
+      const [before] = await tx
+        .select({ name: projects.name })
+        .from(projects)
+        .where(mine)
+        .for("update");
+      if (!before) throw notFound("Project");
+      if (only !== undefined && before.name !== only) return;
+      await tx.update(projects).set({ name }).where(mine);
+      const videos = tx
+        .select({ id: assets.id })
+        .from(assets)
+        .where(and(eq(assets.projectId, projectId), eq(assets.ownerId, ownerId)));
+      await tx
+        .update(shares)
+        .set({ title: name })
+        .where(
+          and(
+            eq(shares.ownerId, ownerId),
+            eq(shares.title, before.name),
+            inArray(shares.assetId, videos),
+          ),
+        );
+      await this.events.publish(
+        { ownerId, projectId, type: "project.renamed", data: { name } },
+        tx,
+      );
+    });
   }
 
   async duplicate(projectId: string, ownerId: string) {
     const source = await this.get(projectId, ownerId);
-    return this.insert(ownerId, `${source.name} copy`, source.doc);
+    // A name has at most 200 letters. Half an emoji at the cut goes too.
+    const name = source.name.slice(0, 195).replace(/\p{Surrogate}$/u, "");
+    return this.insert(ownerId, `${name} copy`, source.doc);
   }
 
   /** Moves to the bin. `restore` brings it back for 7 days. */
@@ -381,11 +424,16 @@ export class Projects {
       revision?: number;
       skip?: boolean;
       by?: string;
+      /** As for `commit`: the same for every attempt at this one undo. */
+      commitId?: string;
       /** A program that does this for its user. The history names it. */
       actor?: string;
     } = {},
   ): Promise<CommitResult> {
     return this.change(projectId, ownerId, async (tx, project) => {
+      if (options.commitId && (await this.savedAs(projectId, options.commitId, tx))) {
+        return unchanged(project);
+      }
       const undoable = and(
         eq(revisions.projectId, projectId),
         eq(revisions.kind, "edit"),
@@ -422,6 +470,7 @@ export class Projects {
             kind: "undo",
             label: `${by}Undo: ${newest.label.replace(by, "")}`,
             clientId: options.clientId,
+            commitId: options.commitId,
             groupId: options.by,
             targets: group.map((r) => r.revision),
           });
@@ -504,8 +553,13 @@ export class Projects {
   }
 
   /** Brings back what the last undo reversed. A new edit after an undo ends the chance to redo. */
-  async redo(projectId: string, ownerId: string, clientId?: string): Promise<CommitResult> {
+  async redo(
+    projectId: string,
+    ownerId: string,
+    { clientId, commitId }: { clientId?: string; commitId?: string } = {},
+  ): Promise<CommitResult> {
     return this.change(projectId, ownerId, async (tx, project) => {
+      if (commitId && (await this.savedAs(projectId, commitId, tx))) return unchanged(project);
       const rows = await tx
         .select()
         .from(revisions)
@@ -533,6 +587,7 @@ export class Projects {
         kind: "redo",
         label: last.label.replace("Undo", "Redo"),
         clientId,
+        commitId,
         targets: last.targets,
       });
     });
@@ -546,6 +601,7 @@ export class Projects {
       kind: "undo" | "redo";
       label: string;
       clientId?: string;
+      commitId?: string;
       groupId?: string;
       targets: number[];
     },
@@ -556,6 +612,7 @@ export class Projects {
       author: author(),
       label: change.label,
       clientId: change.clientId,
+      commitId: change.commitId,
       groupId: change.groupId,
       ops: [],
       effects: diffDocs(project.doc, doc),

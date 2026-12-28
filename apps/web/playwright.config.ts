@@ -32,7 +32,15 @@ export default defineConfig({
   forbidOnly: !!process.env.CI,
   reporter: "list",
   // No device: it would claim to be Windows, and then Command does nothing on a Mac.
-  use: { baseURL: env.APP_URL, trace: "retain-on-failure", browserName },
+  use: {
+    baseURL: env.APP_URL,
+    trace: "retain-on-failure",
+    browserName,
+    // Without a window Chromium is silent, but Firefox is not. The tests listen before this.
+    ...(browserName === "firefox" && {
+      launchOptions: { firefoxUserPrefs: { "media.volume_scale": "0.0" } },
+    }),
+  },
   projects: [
     { name: "app", testIgnore: needsModel, grepInvert: /@realtime/ },
     {

@@ -1,7 +1,7 @@
 # Running your own server
 
-One machine with Docker and Compose is enough. All settings and larger setups are in
-[DEPLOYMENT.md](../DEPLOYMENT.md).
+One machine with Docker and Compose is enough. All settings are in [.env.example](../.env.example). Email,
+Neon, and more machines are in [DEPLOYMENT.md](../DEPLOYMENT.md).
 
 ## Start
 
@@ -65,7 +65,7 @@ Then run `docker compose up --detach --wait` again. The proxy must add the calle
 `APP_URL` must start with `https`. With `http`, sign-in cookies can be read on the way, and the server
 warns about it when it starts.
 
-**Anyone who can open the page can sign up**, and email addresses are not checked.
+**Anyone who can open the page can sign up**, and can work without confirming their email address.
 
 ## Useful settings
 

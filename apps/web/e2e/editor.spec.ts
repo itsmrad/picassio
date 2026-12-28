@@ -26,6 +26,17 @@ test("a hidden panel stays hidden after a reload, and comes back at its own size
   await expect.poll(() => widthOf(page, "Chat")).toBe(before + 60);
 });
 
+test("a small laptop shows every track and the total length", async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await signUp(page);
+  await newProject(page);
+  const music = page.getByRole("row", { name: "Music" });
+  await expect(music).toBeVisible();
+  const { y, height } = (await music.boundingBox())!;
+  expect(y + height).toBeLessThanOrEqual(768);
+  await expect(page.getByTestId("time").locator("xpath=following-sibling::span")).toBeVisible();
+});
+
 test("shortcuts are listed, and stay quiet while typing", async ({ page }) => {
   await signUp(page);
   await newProject(page);

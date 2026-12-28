@@ -57,6 +57,45 @@ test("voices that were on their way when the run was stopped are used when it go
   expect(clipsOf(await project(projectId), "voice")).toHaveLength(4);
 });
 
+test("a step that is stopped just before it orders does not order beside the one that takes over", async () => {
+  const { spending } = world.services;
+  const reserve = spending.reserve.bind(spending);
+  let open = () => {};
+  const gate = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  let held = false;
+  // The first voice has set its money aside, and its file is not written down yet.
+  const slow = vi.spyOn(spending, "reserve").mockImplementation(async (context, call) => {
+    const money = await reserve(context, call);
+    if (context.purpose === "voice" && !held) {
+      held = true;
+      await gate;
+    }
+    return money;
+  });
+  try {
+    const { runId } = await start({ ...spoken, maxParallel: 1 });
+    await until(async () => held);
+    const { jobId } = await stateOf(runId, "voice:s01");
+    await ana("POST", `/api/runs/${runId}/cancel`);
+    expect((await resume(runId)).status).toBe(200);
+    await until(async () => provider.voices.length === 1);
+    open();
+    await until(async () => {
+      const [job] = await db().select().from(jobTable).where(eq(jobTable.id, jobId));
+      return job!.status === "cancelled";
+    });
+    await reach(runId, "succeeded");
+    expect(new Set(provider.voices).size).toBe(4);
+    expect(provider.voices).toHaveLength(4);
+    expect((await booked(runId, "voice")).map((c) => c.status)).toEqual(Array(4).fill("spent"));
+  } finally {
+    open();
+    slow.mockRestore();
+  }
+}, 30_000);
+
 test("a voice whose worker was lost is waited for, not ordered again", async () => {
   const open = slowVoices();
   const { runId } = await start(spoken);
@@ -194,7 +233,9 @@ test("doing one voice again before the video is put together pays for that one",
     return { scenes: idsIn(request).map((id) => good(id)) };
   };
   const { runId } = await start(spoken);
-  await until(async () => (await stateOf(runId, "voice:s04"))?.status === "succeeded");
+  // All four: one that was not ordered before the stop is rightly ordered after it.
+  for (const id of ["s01", "s02", "s03", "s04"])
+    await until(async () => (await stateOf(runId, `voice:${id}`))?.status === "succeeded");
   await ana("POST", `/api/runs/${runId}/cancel`);
   refuse = false;
   provider.voices.length = 0;

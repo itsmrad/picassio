@@ -26,10 +26,11 @@ export const isMoving = (format: Format) => ["mp4", "webm", "gif"].includes(form
 export const hasQuality = (format: Format) => ["mp4", "webm", "mp3"].includes(format);
 
 /** Tells one export in the list from the next: "MP4 video, 720p, 0:02 to 0:05". */
-export function describe({ format, resolution, startMs = 0, endMs }: ExportSettings): string {
+export function describe(settings: ExportSettings): string {
+  const { format, resolution, cover, startMs = 0, endMs } = settings;
   const part = format !== "png" && endMs !== undefined;
   return [
-    FORMATS.find((f) => f.value === format)!.label,
+    cover === undefined ? FORMATS.find((f) => f.value === format)!.label : "Cover picture",
     resolution && `${resolution}p`,
     part && `${clock(startMs)} to ${clock(endMs)}`,
   ]

@@ -2,6 +2,7 @@ import { X } from "lucide-react";
 import { Dialog as Radix } from "radix-ui";
 import { type ReactNode, useRef } from "react";
 import { cx } from "./cx.ts";
+import { onEscape } from "./escape.ts";
 import { focusHeading } from "./focus-heading.ts";
 import { IconButton } from "./icon-button.tsx";
 
@@ -80,12 +81,7 @@ export function Dialog({
             const dialog = event.currentTarget as HTMLElement;
             if (!dialog.contains(document.activeElement)) dialog.focus();
           }}
-          // An open tooltip takes the first Escape for itself. A menu in the dialog may have it.
-          onKeyDown={(event) => {
-            const inside = event.currentTarget.contains(event.target as Node);
-            const composing = event.nativeEvent.isComposing;
-            if (event.key === "Escape" && inside && !composing) onClose?.();
-          }}
+          onKeyDown={onEscape(onClose)}
           onCloseAutoFocus={(event) => {
             event.preventDefault();
             const back = openedBy.current.find(isStillThere);

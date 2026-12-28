@@ -189,6 +189,41 @@ test("one track can be heard alone", { tag: "@realtime" }, async ({ project }) =
   expect((await record(page, 2500)).beeps.length).toBeGreaterThanOrEqual(2);
 });
 
+test("a project that ends in a hidden tab leaves nothing running", { tag: "@realtime" }, async ({
+  project,
+}) => {
+  const { page, open } = project;
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await open([video(project, { durationMs: 3000 })]);
+  await page.keyboard.press("Space");
+  await expect.poll(async () => (await readNumber(page)).frame).toBeGreaterThan(2);
+  // A hidden tab keeps what asks for the next frame, and runs it once it is seen again.
+  await page.evaluate(() => {
+    const real = window.requestAnimationFrame.bind(window);
+    const cancel = window.cancelAnimationFrame.bind(window);
+    const held = new Map<number, FrameRequestCallback>();
+    let last = 1e9;
+    window.requestAnimationFrame = (run) => {
+      held.set(++last, run);
+      return last;
+    };
+    window.cancelAnimationFrame = (id) => void (held.delete(id) || cancel(id));
+    Object.defineProperty(document, "hidden", { value: true, configurable: true });
+    Object.assign(window, {
+      show() {
+        Object.defineProperty(document, "hidden", { value: false, configurable: true });
+        window.requestAnimationFrame = real;
+        for (const run of held.values()) real(run);
+      },
+    });
+  });
+  await expect(page.getByRole("button", { name: "Play", exact: true })).toBeVisible();
+  await page.evaluate(() => (window as unknown as { show(): void }).show());
+  await page.waitForTimeout(300);
+  expect(errors).toEqual([]);
+});
+
 test("a file that does not load is named, and shows once it does", async ({ project }) => {
   const { page, open } = project;
   await page.route(proxyOf(project), (route) => route.fulfill({ status: 404 }));

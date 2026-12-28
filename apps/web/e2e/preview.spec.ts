@@ -384,7 +384,10 @@ test("on a phone the corners of a small title leave it free to drag", async ({ p
   const [x, y] = [picture.x + picture.width / 2, picture.y + picture.height / 2];
   await page.mouse.click(x, y);
   const frame = (await page.getByTestId("stage-frame").boundingBox())!;
-  for (const part of await page.getByTestId("stage-frame").locator("[data-part]").all()) {
+  for (const part of await page
+    .getByTestId("stage-frame")
+    .locator("[data-part], [data-finger]")
+    .all()) {
     const box = (await part.boundingBox())!;
     const [across, down] = [
       Math.min(box.x + box.width, frame.x + frame.width) - Math.max(box.x, frame.x),

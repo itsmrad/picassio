@@ -179,7 +179,8 @@ test("a video is made with the keyboard alone, from signing up to undo", async (
     await keyboard.press(tabKey(page));
     await expect(dialog.locator(":focus")).toBeVisible();
   }
-  await tabTo(page, dialog.getByRole("button", { name: "Close" }));
+  // Backwards, because in Safari on a Mac the stops do not start over after the last one.
+  await tabTo(page, dialog.getByRole("button", { name: "Close" }), "Shift+Tab");
   await keyboard.press("Enter");
   await expect(button("Delete").first()).toBeFocused();
 
