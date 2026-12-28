@@ -569,6 +569,26 @@ test("a long word gets smaller before it is cut, and lint tells when it is cut",
   );
 });
 
+test("a source has no English word beside other scripts, and stands under its title", () => {
+  const { ctx } = context(480, 270);
+  const draw = (template: string, content: object) => {
+    const spec = { template, theme: "nocturne", seed: 1, content } as GraphicSpec;
+    return textsIn(ctx, spec, { localMs: 5000, durationMs: 6000, width: 480, height: 270 });
+  };
+  const bars = [27, 74, 109].map((value, i) => ({ label: ["شاي", "حليب", "قهوة"][i]!, value }));
+  for (const source of ["لكل فنجان", "WHO 2024"]) {
+    const texts = draw("bars", { title: "كم ماءً يحتاج الفنجان", bars, source });
+    const [title, line] = [texts[0]!, texts.find((r) => r.role === "caption")!];
+    expect(line.text).toBe(source);
+    const right = (r: typeof title) => r.ink.x + r.ink.w;
+    expect(Math.abs(right(line) - right(title))).toBeLessThan(8);
+  }
+  const number = { value: 7, label: "कप पानी", source: "प्रति कप पानी" };
+  expect(draw("number", number).some((r) => r.text === number.source)).toBe(true);
+  const english = { value: 7, label: "5 µg a day", source: "City survey" };
+  expect(draw("number", english).some((r) => r.text === "Source: City survey")).toBe(true);
+});
+
 test("Arabic runs from right to left", () => {
   const events = ["1200", "1500", "1900"].map((when) => ({ when, text: "وصول القطار" }));
   for (const variant of ["journey", "whole"]) {
