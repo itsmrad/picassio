@@ -79,6 +79,8 @@ interface ExampleWork {
   language?: string;
 }
 
+type Wants = Pick<ExampleWork, "recipe" | "language">;
+
 /** What the user chose, over what was measured, over the built-in style it started from. */
 export function effective(style: Pick<Style, "preset" | "measured" | "chosen">): StyleValues {
   const values: Record<string, unknown> = { ...presetValues(style.preset) };
@@ -500,7 +502,7 @@ export class Styles {
       }
       const fileHash = await hashFile(video.path);
       // Saved at once, so that a failure later on does not pay for measuring again.
-      await this.measureOnce(example, fileHash, wants.recipe, () =>
+      await this.measureOnce(example, fileHash, wants, () =>
         this.measure(video.path, wants, job, signal, (fraction) =>
           progress(0.1 + 0.85 * fraction, "Watching the video"),
         ),
@@ -584,7 +586,7 @@ export class Styles {
   private async measureOnce(
     { id, ownerId }: Example,
     fileHash: string,
-    recipe: boolean | undefined,
+    wants: Wants,
     measure: () => Promise<Analysis>,
   ): Promise<void> {
     const key = `${ownerId} ${fileHash}`;
@@ -593,7 +595,7 @@ export class Styles {
     }
     const work = (async () => {
       const analysis =
-        (await this.measuredBefore(ownerId, fileHash, recipe)) ?? storable(await measure());
+        (await this.measuredBefore(ownerId, fileHash, wants)) ?? storable(await measure());
       await this.setExample(id, { fileHash, analysis });
     })();
     this.measuring.set(key, work);
@@ -627,7 +629,7 @@ export class Styles {
     return { path, name: asset.name };
   }
 
-  private async measuredBefore(ownerId: string, fileHash: string, recipe?: boolean) {
+  private async measuredBefore(ownerId: string, fileHash: string, { recipe, language }: Wants) {
     const [same] = await this.db
       .select({ analysis: styleExamples.analysis })
       .from(styleExamples)
@@ -639,6 +641,10 @@ export class Styles {
           // Without the look, it is worth trying again.
           sql`(${styleExamples.analysis}->>'looked')::boolean`,
           recipe ? sql`${styleExamples.analysis} ? 'recipe'` : undefined,
+          // Somebody who names another language wants the words heard again.
+          recipe && language
+            ? sql`${styleExamples.analysis}->'recipe'->'narrator'->>'language' = ${language}`
+            : undefined,
         ),
       )
       .limit(1);
@@ -647,7 +653,7 @@ export class Styles {
 
   private measure(
     path: string,
-    { recipe, language }: Pick<ExampleWork, "recipe" | "language">,
+    { recipe, language }: Wants,
     job: Job,
     signal: AbortSignal,
     progress: (fraction: number) => void,
