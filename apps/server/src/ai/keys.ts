@@ -1,4 +1,5 @@
 import { and, eq } from "drizzle-orm";
+import { type Asker, lockAsker } from "../access/asker.ts";
 import type { Database } from "../db/client.ts";
 import { type CustomModel, providerKeys } from "../db/schema.ts";
 import type { Config } from "../env.ts";
@@ -80,7 +81,8 @@ export class ProviderKeys {
   }
 
   /** Checks a key with its provider, then saves it in place of any earlier one. */
-  async save(ownerId: string, provider: ProviderId, given: KeyInput) {
+  async save(asker: Asker, provider: ProviderId, given: KeyInput) {
+    const ownerId = asker.userId;
     const input = { ...given, baseUrl: given.baseUrl?.replace(/\/+$/, "") };
     if (provider === "custom") {
       if (!input.baseUrl || !input.models?.length) {
@@ -99,11 +101,14 @@ export class ProviderKeys {
       models: custom ? input.models! : null,
       checkedAt: new Date(),
     };
-    const [row] = await this.database.db
-      .insert(providerKeys)
-      .values({ ownerId, provider, ...values })
-      .onConflictDoUpdate({ target: [providerKeys.ownerId, providerKeys.provider], set: values })
-      .returning();
+    const [row] = await this.database.db.transaction(async (tx) => {
+      await lockAsker(tx, asker);
+      return tx
+        .insert(providerKeys)
+        .values({ ownerId, provider, ...values })
+        .onConflictDoUpdate({ target: [providerKeys.ownerId, providerKeys.provider], set: values })
+        .returning();
+    });
     return { ...view(row!), ...checked };
   }
 

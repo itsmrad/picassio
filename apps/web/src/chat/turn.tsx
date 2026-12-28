@@ -194,10 +194,8 @@ function Steps({ steps, open }: { steps: Step[]; open: boolean }) {
           <StepIcon status={step.status} />
           <span className="break-words">
             {step.text}
-            <span className="sr-only">
-              {step.status === "failed" && " (did not work)"}
-              {step.status === "running" && " (in progress)"}
-            </span>
+            {step.status === "failed" && " did not work"}
+            {step.status === "running" && <span className="sr-only"> (in progress)</span>}
           </span>
         </li>
       ))}
