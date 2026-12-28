@@ -3,6 +3,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useEditor, useEditorStore } from "../editor/store.ts";
 import { api, read } from "../lib/api.ts";
 import { Button, type ButtonProps } from "../ui/button.tsx";
+import { isFocusFree } from "../ui/keep-focus.ts";
 import { Progress } from "../ui/progress.tsx";
 import { Select } from "../ui/select.tsx";
 import { useAssets } from "./assets.ts";
@@ -88,8 +89,10 @@ function useServerEdit(name: ServerEdit) {
       editor.getState().say((error as Error).message, "error");
     }
     setAsking(false);
-    // A button that waits loses the focus.
-    if (document.activeElement === document.body) useDock.setState({ wanted: name });
+    // The answer swaps the button for another one, which takes the focus with it. React Query tells
+    // of it in a timer of its own, before this one.
+    await new Promise((swapped) => setTimeout(swapped));
+    if (isFocusFree()) useDock.setState({ wanted: name });
     return now;
   };
   return {
@@ -308,7 +311,7 @@ function EditButton({ name, ...rest }: ButtonProps & { name: SmartName }) {
   const wanted = useDock((s) => s.wanted === name);
   useEffect(() => {
     if (!wanted || rest.busy) return;
-    if (document.activeElement === document.body) button.current?.focus();
+    if (isFocusFree()) button.current?.focus();
     useDock.setState({ wanted: null });
   }, [wanted, rest.busy]);
   return <Button ref={button} size="sm" {...rest} />;
