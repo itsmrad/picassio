@@ -43,7 +43,10 @@ export function anyContent(id: string, seed: number): Record<string, unknown> {
       return Array.from({ length: count }, () => make(schema.items));
     }
     if (schema.type === "boolean") return next() < 0.5;
-    if (schema.type === "string") return schema.pattern ? "#3366cc" : text(schema.maxLength ?? 20);
+    if (schema.type === "string") {
+      if (schema.pattern?.includes("[Mm]")) return "M0 0 C40 0 80 40 80 80 l-40 20 Z";
+      return schema.pattern ? "#3366cc" : text(schema.maxLength ?? 20);
+    }
     const low = Math.max(schema.minimum ?? -1e6, -1e6);
     const high = Math.min(schema.maximum ?? 1e6, 1e6);
     const value = pick([low, high, 0, 1, low + next() * (high - low)]);

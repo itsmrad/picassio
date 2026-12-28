@@ -27,6 +27,8 @@ export interface GraphicTemplate<C = unknown> {
   overlay?: boolean;
   /** Puts its own solid block behind its words over footage. Others get a veil over the frame. */
   ownPlate?: boolean;
+  /** A picture carries it, so it may open without words. */
+  pictured?: boolean;
   draw(s: Stage, content: C): void;
 }
 

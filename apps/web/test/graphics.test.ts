@@ -21,6 +21,9 @@ import {
 } from "../src/dock/graphic-content.ts";
 import { placeClip } from "../src/dock/place.ts";
 
+/** Drawings have no form. */
+const FILLED_IN = Object.keys(TEMPLATES).filter((id) => !TEMPLATES[id]!.pictured);
+
 const run = (doc: ProjectDoc, ops: OpInput[]) =>
   applyOps(
     doc,
@@ -34,13 +37,13 @@ const graphic = (template: string, more: Content = {}): Content => ({
 });
 
 test("every template can be added and filled in without knowing it", () => {
-  for (const id of Object.keys(TEMPLATES)) {
+  for (const id of FILLED_IN) {
     expect(parseGraphic(graphic(id)), id).toMatchObject({ ok: true });
   }
 });
 
 test("a row can be added to any list of any template", () => {
-  for (const id of Object.keys(TEMPLATES)) {
+  for (const id of FILLED_IN) {
     const start = graphic(id);
     for (const [name, field] of Object.entries(shapeOf(id).properties ?? {})) {
       const list = (start.content as Content)[name];
@@ -108,7 +111,7 @@ test("no field is named by a letter or a number", () => {
     ]),
     ...(shape.items ? labels(id, shape.items) : []),
   ];
-  for (const id of Object.keys(TEMPLATES)) {
+  for (const id of FILLED_IN) {
     for (const label of labels(id)) expect(label, id).toMatch(/^[A-Z][a-z]{2}[^\d]*(\(0 to 1\))?$/);
   }
   expect(readable("content.points.1.y2: too long", "trend")).toBe(

@@ -18,6 +18,9 @@ export const THEME_OPTIONS = Object.values(THEMES).map((theme) => ({
   hint: theme.goodFor,
 }));
 
+/** Nobody fills in the curves of a drawing. The assistant makes those. */
+const FILLED_IN = Object.values(TEMPLATES).filter((template) => !template.pictured);
+
 /** Templates for titles, numbers, lists, and more, in the project's shape and theme. */
 export function Graphics({ onAdded }: { onAdded(): void }) {
   const editor = useEditorStore();
@@ -58,7 +61,7 @@ export function Graphics({ onAdded }: { onAdded(): void }) {
       <ul
         className={`mt-3 grid gap-x-2 gap-y-3 ${canvas.width < canvas.height ? "grid-cols-3" : "grid-cols-2"}`}
       >
-        {Object.values(TEMPLATES).map((template) => (
+        {FILLED_IN.map((template) => (
           <Card
             key={template.id}
             template={template}

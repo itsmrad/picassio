@@ -117,6 +117,13 @@ function OneGraphic({ clip }: { clip: GraphicClip }) {
 
   // The dock says above that this version does not know it.
   if (!Object.hasOwn(TEMPLATES, clip.graphic.template as string)) return null;
+  if (TEMPLATES[clip.graphic.template as string]!.pictured) {
+    return (
+      <Section title="Content">
+        <p className="text-sm text-text-2">Ask the assistant in the chat to change this drawing.</p>
+      </Section>
+    );
+  }
 
   return (
     <>

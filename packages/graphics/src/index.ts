@@ -18,6 +18,7 @@ import { code } from "./templates/code.ts";
 import { compare } from "./templates/compare.ts";
 import { crowd } from "./templates/crowd.ts";
 import { dialogue } from "./templates/dialogue.ts";
+import { drawing } from "./templates/drawing.ts";
 import { end } from "./templates/end.ts";
 import { fill } from "./templates/fill.ts";
 import { hook } from "./templates/hook.ts";
@@ -73,6 +74,7 @@ export const TEMPLATES: Record<string, GraphicTemplate> = Object.fromEntries(
     code,
     lowerThird,
     end,
+    drawing,
   ].map((t) => [t.id, t]),
 );
 
@@ -394,7 +396,8 @@ export function lintGraphic(
   }
   const opening = { atMs: Math.min(1000, durationMs / 2), records: [] as TextRecord[] };
   drawInto(ctx, spec, { ...size, localMs: opening.atMs, durationMs }, opening.records);
-  const late = emptyUntil(opening, samples, template.items?.(spec.content) ?? []);
+  const late =
+    !template.pictured && emptyUntil(opening, samples, template.items?.(spec.content) ?? []);
   if (late)
     problems.push(
       `beats: the frame is mostly empty until about ${(late / 1000).toFixed(1)} s. The first item must be there within a second`,
@@ -462,11 +465,15 @@ function shorthand(schema: JsonSchema): string {
   return (schema.type ?? "any") + note;
 }
 
+/** What one template takes, on one line. */
+export const describeContent = (id: string) =>
+  shorthand(z.toJSONSchema(TEMPLATES[id]!.content, { io: "input" }) as JsonSchema);
+
 /** For a model's prompt: what templates are for, and what to fill in. All of them without `only`. */
 export function describeTemplates(only = Object.keys(TEMPLATES)): string {
   const templates = only.map((id) => {
     const t = TEMPLATES[id]!;
-    const content = shorthand(z.toJSONSchema(t.content, { io: "input" }) as JsonSchema);
+    const content = describeContent(id);
     const variants = Object.entries(t.variants).map(([name, what]) => `${name} = ${what}`);
     return `${t.id}: ${t.useFor}\n  content ${content}\n  variants ${variants.join("; ")}`;
   });
