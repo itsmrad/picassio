@@ -50,6 +50,8 @@ test("an invited editor works on the same project, until the owner removes them"
   await renameTo(page, "Coffee");
   const { guest, email, dialog } = await invite(page, browser, "Can edit");
   await dialog.getByRole("button", { name: "Close" }).click();
+  const errors: Error[] = [];
+  guest.on("pageerror", (error) => errors.push(error));
 
   await addTitle(guest, "FromGuest");
   await expect.poll(() => titles(page)).toEqual(["FromGuest"]);
@@ -61,6 +63,8 @@ test("an invited editor works on the same project, until the owner removes them"
   await dialog.getByRole("button", { name: "Remove guest-" }).click();
   await page.getByRole("button", { name: "Remove", exact: true }).click();
   await expect(guest.getByText("You can't open this project any more")).toBeVisible();
+  // The page would also look again when its stream reconnects, seconds later.
+  expect(errors).toEqual([]);
   await guest.getByRole("button", { name: "All projects" }).click();
   await expect(guest.getByText("Make your first video")).toBeVisible();
   await guest.context().close();
@@ -84,8 +88,8 @@ test("a viewer sees every change and makes none, and can leave", async ({ page, 
   expect(await savedTitles(page)).toEqual(["Seen"]);
 
   await page.keyboard.press("Escape");
-  // Until it is closed, the keys belong to the window.
-  await expect(page.getByRole("dialog")).toBeHidden();
+  // It gives the focus back just after it has closed, which would close a comment opened before that.
+  await expect(page.getByRole("button", { name: "People", exact: true })).toBeFocused();
   await page.keyboard.press("c");
   await page.getByRole("textbox", { name: /^New comment/ }).fill("Shorter");
   await page.getByRole("button", { name: "Add comment" }).last().click();

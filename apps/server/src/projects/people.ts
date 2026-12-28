@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { newId } from "@picassio/core";
-import { and, asc, eq, gt, inArray, isNull, lte, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNull, lte, type SQL, sql } from "drizzle-orm";
 import type { Logger } from "pino";
 import { z } from "zod";
 import { type Asker, lockAsker } from "../access/asker.ts";
@@ -8,8 +8,11 @@ import { Limits } from "../access/limits.ts";
 import {
   filesEverIn,
   type InvitedRole,
+  inFamily,
   keepOwnUploads,
+  type Right,
   requireRight,
+  rootOf,
   shareFiles,
 } from "../access/project.ts";
 import { HANDED_OVER } from "../assets/service.ts";
@@ -59,7 +62,10 @@ export class People {
     return this.deps.database.db;
   }
 
-  /** Everyone in the project sees who else is. Only the owner sees who is still invited. */
+  /**
+   * Everyone in the project sees who else is. Only the owner sees who is still invited. An episode
+   * has the people of its project, and is no place to invite or remove any.
+   */
   async list(projectId: string, userId: string) {
     const role = await this.right(projectId, userId, "read");
     const person = { userId: user.id, name: user.name, email: user.email };
@@ -72,7 +78,7 @@ export class People {
       .select({ ...person, role: projectMembers.role })
       .from(projectMembers)
       .innerJoin(user, eq(user.id, projectMembers.userId))
-      .where(eq(projectMembers.projectId, projectId))
+      .where(eq(projectMembers.projectId, rootOf(projectId)))
       .orderBy(asc(projectMembers.createdAt));
     const { id, email, expiresAt } = projectInvites;
     const invites =
@@ -88,7 +94,7 @@ export class People {
 
   /** Inviting an address again makes a new link and ends the old one. */
   async invite(projectId: string, asker: Asker, { email, role }: z.infer<typeof Invited>) {
-    await this.right(projectId, asker.userId, "own");
+    await this.hasPeople(projectId, asker.userId, "own");
     if (this.limits.take(asker.userId, INVITES_AN_HOUR, 3600_000)) {
       throw new AppError(429, "too_many", "You have sent many invitations. Try again in an hour.");
     }
@@ -199,8 +205,17 @@ export class People {
     return this.db.transaction(async (tx) => {
       await lockAsker(tx, asker);
       const { projectId } = (await this.find(token, tx)).invite;
-      // Edits of the owner wait, so that `shareFiles` misses none of the files they add.
-      await tx.select().from(projects).where(eq(projects.id, projectId)).for("update");
+      // Edits of the owner wait, so that `shareFiles` misses none of the files they add. The project
+      // comes first, because a new episode waits for that one. Then all episodes that there are.
+      const lock = (which: SQL) =>
+        tx
+          .select({ id: projects.id })
+          .from(projects)
+          .where(which)
+          .orderBy(projects.id)
+          .for("no key update");
+      await lock(eq(projects.id, projectId));
+      const family = await lock(inFamily(projects.id, projectId));
       const { invite, ownerId } = await this.find(token, tx);
       const [me] = await tx.select().from(user).where(eq(user.id, userId));
       if (me!.email.toLowerCase() !== invite.email) {
@@ -224,14 +239,14 @@ export class People {
           });
       }
       await tx.delete(projectInvites).where(eq(projectInvites.id, invite.id));
-      await shareFiles(tx, projectId, ownerId, filesEverIn(projectId));
+      for (const { id } of family) await shareFiles(tx, id, ownerId, filesEverIn(id));
       await this.deps.events.accessChanged(userId, projectId, tx);
       return { projectId };
     });
   }
 
   async change(projectId: string, asker: Asker, userId: string, role: InvitedRole) {
-    await this.right(projectId, asker.userId, "own");
+    await this.hasPeople(projectId, asker.userId, "own");
     await this.db.transaction(async (tx) => {
       await lockAsker(tx, asker);
       const [member] = await tx
@@ -251,7 +266,7 @@ export class People {
    * remove anyone else, and people can leave. What they added to the project stays with it.
    */
   async remove(projectId: string, askerId: string, userId: string) {
-    await this.right(projectId, askerId, askerId === userId ? "read" : "own");
+    await this.hasPeople(projectId, askerId, askerId === userId ? "read" : "own");
     if (!(await this.takeOut(projectId, userId))) throw notFound("Person");
   }
 
@@ -302,7 +317,7 @@ export class People {
         .set({ ownerId: owner })
         .where(
           and(
-            eq(jobs.projectId, projectId),
+            inFamily(jobs.projectId, projectId),
             eq(jobs.ownerId, userId),
             ofKind("asset.ingest"),
             inArray(jobs.status, ["queued", "running"]),
@@ -319,7 +334,7 @@ export class People {
     await this.db
       .update(assets)
       .set(HANDED_OVER)
-      .where(and(eq(assets.projectId, projectId), eq(assets.ownerId, userId)));
+      .where(and(inFamily(assets.projectId, projectId), eq(assets.ownerId, userId)));
     return true;
   }
 
@@ -329,7 +344,18 @@ export class People {
     await this.deps.jobs.cancelIn(projectId, userId);
   }
 
-  private right(projectId: string, userId: string, right: Parameters<typeof requireRight>[3]) {
+  private async hasPeople(projectId: string, userId: string, right: Right) {
+    const role = await this.right(projectId, userId, right);
+    const [project] = await this.db
+      .select({ seriesId: projects.seriesId })
+      .from(projects)
+      .where(eq(projects.id, projectId));
+    if (!project?.seriesId) return role;
+    const text = "This is an episode. Its people are those of the project that its series is in.";
+    throw new AppError(409, "is_episode", text);
+  }
+
+  private right(projectId: string, userId: string, right: Right) {
     return requireRight(this.db, userId, projectId, right);
   }
 }

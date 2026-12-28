@@ -4,7 +4,7 @@ import { and, desc, eq, inArray, isNull, lt, not, notLike, or, type SQL, sql } f
 import type { Logger } from "pino";
 import { lockAsker } from "../access/asker.ts";
 import { actAs, currentAsker, currentKeyId } from "../access/current.ts";
-import { may, requireRight } from "../access/project.ts";
+import { inFamily, may, requireRight } from "../access/project.ts";
 import type { Database, Db, Tx } from "../db/client.ts";
 import { olderThan, PAGE } from "../db/page.ts";
 import { jobs, workers } from "../db/schema.ts";
@@ -114,9 +114,12 @@ const lease = fromNow(LEASE_MS);
 export const ofKind = (type: string) =>
   or(eq(jobs.type, type), sql`starts_with(${jobs.type}, ${`${type}.`})`)!;
 
-/** All but the import of files, which stay in the project when the person who added them leaves. */
+/**
+ * In a project and its episodes: all but the import of files, which stay there when the person who
+ * added them leaves.
+ */
 const workIn = (projectId: string) =>
-  and(eq(jobs.projectId, projectId), not(ofKind("asset.ingest")));
+  and(inFamily(jobs.projectId, projectId), not(ofKind("asset.ingest")));
 
 /** One's own work, but not what was done in a project that one cannot see any more. */
 const mayReadJob = (userId: string) =>

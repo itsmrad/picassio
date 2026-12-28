@@ -16,7 +16,7 @@ import { MEDIUMS, RecipeChange } from "../style/recipe.ts";
 import { MAX_LOOK_USD, MAX_RECIPE_USD } from "../style/service.ts";
 import type { AppEnv } from "./context.ts";
 import { hasCopy } from "./send-file.ts";
-import { valid } from "./valid.ts";
+import { idempotencyKey, valid } from "./valid.ts";
 
 const Name = z.string().trim().min(1).max(120);
 
@@ -213,7 +213,9 @@ export const styleRoutes = ({ studio, styles, styleUse }: Services) =>
       valid("json", MakeLike),
       async (c) => {
         const { id, exampleId } = c.req.param();
-        const made = await studio.makeLike(c.get("userId"), id, exampleId, c.req.valid("json"));
+        const asked = c.req.valid("json");
+        const key = idempotencyKey(c);
+        const made = await studio.makeLike(c.get("userId"), id, exampleId, asked, key);
         return c.json(made, 201);
       },
     )

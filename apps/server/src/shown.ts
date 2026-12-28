@@ -14,9 +14,9 @@ import { type Example, effective, type Style, usable } from "./style/service.ts"
  */
 export function shownProject(project: Project) {
   const { id, ownerId, name, revision, doc, durationMs, coverAssetId } = project;
-  const { role, createdAt, updatedAt } = project;
+  const { role, seriesId, createdAt, updatedAt } = project;
   return {
-    ...{ id, ownerId, role, name, revision, doc, durationMs, coverAssetId },
+    ...{ id, ownerId, role, name, revision, doc, durationMs, coverAssetId, seriesId },
     ...{ createdAt, updatedAt },
   };
 }
