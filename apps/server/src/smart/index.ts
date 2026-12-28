@@ -1,8 +1,8 @@
 import { findClip, type Op, type ProjectDoc } from "@picassio/core";
-import { eq } from "drizzle-orm";
+import { sql } from "drizzle-orm";
 import { z } from "zod";
+import type { ProviderId } from "../ai/providers.ts";
 import { type Asset, Assets } from "../assets/service.ts";
-import { assets as assetTable } from "../db/schema.ts";
 import { AppError } from "../errors.ts";
 import { type EnqueueInput, type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
 import type { Project } from "../projects/service.ts";
@@ -35,6 +35,7 @@ import {
   SHORTEST_CUT_MS,
 } from "./highlights.ts";
 import { lookAt } from "./look.ts";
+import { publishEstimate, writePublishText } from "./publish.ts";
 import { ASPECTS, type Aspect, clipsToReframe, sourceRange } from "./reframe.ts";
 import type { CopyEdit } from "./stored.ts";
 import { CLEAN_VOICE, clipsToClean } from "./voice.ts";
@@ -285,6 +286,7 @@ export const SMART_EDITS = { reframe, cleanVoice: cleanVoiceEdit, cutOut } satis
 export type SmartEditName = keyof typeof SMART_EDITS;
 
 const FIND = "highlights.find";
+const PUBLISH = "publish.write";
 /** Changes nothing but projects, so it takes the same permission as an edit. */
 const MAKE = "smart.highlight";
 const jobType = (name: string) => `smart.${name}`;
@@ -342,10 +344,11 @@ export async function estimateHighlights(services: Services, ownerId: string, as
 }
 
 /** Starts a job, or answers with the one that is already doing the same, so a double click is free. */
-function startOnce({ database, jobs }: Services, assetId: string, input: EnqueueInput) {
+function startOnce({ database, jobs }: Services, input: EnqueueInput) {
+  const same = JSON.stringify([input.type, input.ownerId, input.payload]);
   return database.db.transaction(async (tx) => {
-    // Requests for one file wait for each other here.
-    await tx.select().from(assetTable).where(eq(assetTable.id, assetId)).for("no key update");
+    // The same requests wait for each other here.
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${same}, 0))`);
     return (await jobs.unfinished(input, tx)) ?? jobs.enqueue(input, tx);
   });
 }
@@ -360,10 +363,35 @@ export async function startHighlights(
   await checkTalk(services, asset);
   // Says at once that a key is missing, instead of in a failed job.
   await ai.keyFor(ownerId, "anthropic");
-  return startOnce(services, assetId, {
+  return startOnce(services, {
     ...{ type: FIND, ownerId, projectId: asset.projectId },
     payload: { assetId },
     // The second try is only for a server that stopped in the middle.
+    maxAttempts: 2,
+  });
+}
+
+/** What writing the text to publish with would cost. Nothing is started. */
+export async function estimatePublishText(
+  services: Services,
+  ownerId: string,
+  { projectId, model }: { projectId: string; model: string },
+) {
+  return publishEstimate(services, await services.projects.get(projectId, ownerId), model);
+}
+
+/** Writes the text to publish a video with. The job's result is a `PublishText`. */
+export async function startPublishText(
+  services: Services,
+  ownerId: string,
+  payload: { projectId: string; model: string },
+): Promise<Job> {
+  await estimatePublishText(services, ownerId, payload);
+  await services.ai.keyFor(ownerId, payload.model.split("/")[0] as ProviderId);
+  return startOnce(services, {
+    ...{ type: PUBLISH, ownerId, projectId: payload.projectId, payload },
+    // Someone is waiting for it.
+    priority: 20,
     maxAttempts: 2,
   });
 }
@@ -381,7 +409,7 @@ export async function startHighlightProjects(
   }
   return Promise.all(
     clips.map((clip) =>
-      startOnce(services, assetId, { type: MAKE, ownerId, payload: { assetId, aspect, clip } }),
+      startOnce(services, { type: MAKE, ownerId, payload: { assetId, aspect, clip } }),
     ),
   );
 }
@@ -411,6 +439,18 @@ export function registerSmartJobs(services: Services) {
     return { highlights: await findHighlights(services, asset, { job, signal }) };
   };
   jobs.handle(FIND, findClips, {
+    perPerson: 1,
+    stopped: (job) => spending.closeJobs(job.id),
+  });
+
+  const writeText = async ({ job, signal, progress }: JobContext) => {
+    if (job.attempts > 1) await spending.closeJobs(job.id);
+    const project = await services.projects.get(job.projectId!, job.ownerId);
+    progress(0.1, "Writing");
+    return { ...(await writePublishText(services, project, { job, signal })) };
+  };
+  jobs.handle(PUBLISH, writeText, {
+    waits: true,
     perPerson: 1,
     stopped: (job) => spending.closeJobs(job.id),
   });

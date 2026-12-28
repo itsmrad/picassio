@@ -20,7 +20,7 @@ export function textsOf(content: unknown, field = ""): { field: string; text: st
 }
 
 /** The figures that a chart draws, each with the unit that is written next to it. */
-function drawnFigures(content: unknown): Figure[] {
+export function drawnFigures(content: unknown): Figure[] {
   const { prefix = "", suffix = "", label } = content as Record<string, string | undefined>;
   // "1.5" above "million people" is 1.5 million.
   const after = `${suffix} ${label ?? ""}`;
@@ -167,16 +167,26 @@ export function isSaid(
 }
 
 /**
- * The one big figure of a "number" lands as it is said, whatever words the model chose for its cue. When
- * the same figure is said twice, or counts something else, the cue of the model is the better guess.
+ * A figure lands as it is said, whatever words the model chose for its cue: the big one of a "number", and
+ * those of a chart after the first, which opens the picture. When the same figure is said twice, or counts
+ * something else, the cue of the model is the better guess. `fits` can refuse the change of one cue.
  */
 export function cueOnFigure(
-  template: string,
   content: Fields,
   narration: string,
   language: string,
+  fits: (changed: Fields) => boolean = () => true,
 ): Fields {
-  if (template !== "number") return content;
+  const { prefix, suffix } = content;
+  const lists = Object.entries(content).filter(([, items]) => Array.isArray(items));
+  for (const [name, items] of lists)
+    for (const [i, item] of (items as Fields[]).entries()) {
+      if (!i || typeof item?.value !== "number") continue;
+      const { cue } = cueOnFigure({ ...item, prefix, suffix }, narration, language);
+      const changed = { ...content, [name]: (content[name] as Fields[]).with(i, { ...item, cue }) };
+      if (cue !== item.cue && fits(changed)) content = changed;
+    }
+  if (typeof content.value !== "number") return content;
   const { from: _, ...now } = content;
   const [big] = drawnFigures(now);
   if (!big) return content;
@@ -184,7 +194,8 @@ export function cueOnFigure(
   const [said] = alike;
   if (!said || alike.length > 1 || differ(said, big)) return content;
   const parts = ` ${plain(narration)} `.split(` ${plain(said.text)} `);
-  return parts.length === 2 ? { ...content, cue: said.text } : content;
+  const changed = { ...content, cue: said.text };
+  return parts.length === 2 && fits(changed) ? changed : content;
 }
 
 /** A journey shows its figures only when every stop has one. */

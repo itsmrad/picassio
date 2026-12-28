@@ -25,6 +25,19 @@
     width: min(22px, 30%);
   }
 }
+/* As wide as a fingertip. The strip that can be seen stays narrow. */
+.clip[aria-selected="true"] .clip-handle-finger::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  width: 44px;
+}
+.clip-handle-finger[data-part="trim-start"]::before {
+  left: 0;
+}
+.clip-handle-finger[data-part="trim-end"]::before {
+  right: 0;
+}
 /* What a finger may drag. Anywhere else it scrolls. */
 .clip[aria-selected="true"],
 [data-part="ruler"],

@@ -183,9 +183,23 @@ test("a graphic goes over the video, its parts appear as they are said, and it c
   expect(await use("graphic_templates", { clip: ref })).toContain('"theme":"riso"');
   await use("graphic", { clip: ref, theme: "signal" });
   expect(graphics()[0]!.graphic).toMatchObject({ theme: "signal", beats: first!.graphic.beats });
+  // One that starts inside its animation starts at its beginning when it is timed again.
+  const at = (atMs: number, value: number) => ({ atMs, value, ease: "linear" as const });
+  const zoom = [at(0, 1), at(1600, 2)];
+  const keyframes = { opacity: [at(800, 0), at(1300, 1)], scale: zoom };
+  const patch = { offsetMs: 800, transform: { keyframes } };
+  await session.edit("Cut", [{ type: "clip.update", clipId: first!.id, patch }]);
+  await use("graphic", { clip: ref, theme: "signal" });
+  expect(graphics()[0]).toMatchObject({ offsetMs: 800, transform: { keyframes } });
   await use("graphic", { clip: ref, content: { ...content, heading: "Rice" } });
   expect(graphics()).toHaveLength(1);
+  expect(graphics()[0]).toMatchObject({ offsetMs: 0, graphic: { beats: first!.graphic.beats } });
   expect(graphics()[0]!.graphic).toMatchObject({ theme: "signal", content: { heading: "Rice" } });
+  // Its fade and its zoom go on as they were.
+  expect(graphics()[0]!.transform.keyframes).toEqual({
+    opacity: [at(0, 0), at(500, 1)],
+    scale: [at(0, 1.5), at(800, 2)],
+  });
 
   expect(projectView(session)).not.toContain("CANNOT BE SHOWN");
   const unknown = { ...first!, graphic: { ...first!.graphic, template: "from-later" } };
