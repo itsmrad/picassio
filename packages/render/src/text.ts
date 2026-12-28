@@ -1,5 +1,6 @@
 import type { ClipOf, TextAnimation, TextStyle } from "@picassio/core";
 import { clamp01, ease } from "./animate.ts";
+import type { Region } from "./east.ts";
 import { type Ctx, newCanvas, onLayer, stamp } from "./layers.ts";
 import { type Layout, layoutText, type PlacedWord } from "./layout.ts";
 import { characters } from "./lines.ts";
@@ -221,8 +222,9 @@ export function drawTextClip(
   canvas: CanvasSize,
   scale: number,
   localMs: number,
+  region?: Region,
 ) {
-  const layout = layoutText(ctx, clip.text, clip.style, canvas);
+  const layout = layoutText(ctx, clip.text, clip.style, canvas, region);
   const totalMs = clip.offsetMs + clip.durationMs;
   const entering = clip.animateIn !== "none";
   const moment = {

@@ -87,7 +87,7 @@ function answering(c: Context) {
  */
 export async function startsWork(c: Context<AppEnv>): Promise<Scope[]> {
   const { method, path } = c.req;
-  if (method === "GET" && !path.endsWith("/package")) return [];
+  if (method === "GET" && !/\/package(\/|$)/.test(path)) return [];
   if (method === "DELETE" || path.endsWith("/cancel")) return [];
   const scope = answering(c)?.scope;
   return typeof scope === "function" ? scope(c) : [scope ?? []].flat();
