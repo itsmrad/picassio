@@ -358,7 +358,7 @@ describe("other operations", () => {
   });
 
   it("removes a colour with the usual settings, changes one of them, and puts it back", () => {
-    const before = run(base(), video("a", 0, 1000));
+    const before = base();
     const set = (doc: ProjectDoc, removeColor: object | null) =>
       run(doc, { type: "clip.update", clipId: "a", patch: { removeColor } });
     const removed = (doc: ProjectDoc) => (findClip(doc, "a")!.clip as ClipOf<"video">).removeColor;

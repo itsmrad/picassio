@@ -19,7 +19,9 @@ export function testMedia(
     picture(clip) {
       let canvas = made.get(clip.assetId);
       if (!canvas) {
-        const [width, height] = clip.assetId === "tall" ? [720, 1280] : [1280, 720];
+        // The green one at full size, because removing a colour takes time for every pixel.
+        const sizes: Record<string, [number, number]> = { tall: [720, 1280], green: [1920, 1080] };
+        const [width, height] = sizes[clip.assetId] ?? [1280, 720];
         canvas = newCanvas(width, height);
         paint(canvas, clip.assetId);
         made.set(clip.assetId, canvas);
