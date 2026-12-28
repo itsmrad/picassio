@@ -146,7 +146,7 @@ export function studioWorld() {
     /** Pictures that were ordered. */
     pictures: 0,
     /** What a test can use for `picture`. */
-    picture: noCredit as (url: string) => Response | Promise<Response>,
+    picture: noCredit as (url: string, init?: RequestInit) => Response | Promise<Response>,
     voice: say,
   };
 
@@ -172,7 +172,7 @@ export function studioWorld() {
       if (url === `${OPENROUTER}/models`) return Response.json({ data: [LISTED] });
       if (url === `${OWN}/models`) return Response.json({ data: [{ id: "local" }] });
       const chat = [OPENROUTER, OWN].some((at) => url === `${at}/chat/completions`);
-      if (!chat && !url.startsWith("https://api.anthropic.com")) return provider.picture(url);
+      if (!chat && !url.startsWith("https://api.anthropic.com")) return provider.picture(url, init);
       if (provider.empty)
         return Response.json(
           { type: "error", error: { type: "invalid_request_error", message: LOW } },
@@ -180,7 +180,7 @@ export function studioWorld() {
         );
       const body = JSON.parse(String(init.body));
       const system = textOf(chat ? body.messages[0].content : body.system);
-      const who: Who = system.startsWith("You are the lead")
+      const who: Who = /^You (are the lead|write short videos)/.test(system)
         ? "lead"
         : system.startsWith("You make the pictures")
           ? "artist"

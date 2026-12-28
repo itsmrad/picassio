@@ -322,6 +322,9 @@ const VideoEstimate = z.strictObject({
   priceUnknown: z
     .boolean()
     .describe("One of the models is your own and has no price, so its cost is not counted here."),
+  shots: z.number().optional().describe("Only for a video made like a reference."),
+  picturesUsd: z.number().optional().describe("The most that only the pictures would cost."),
+  firstShotUsd: z.number().optional().describe("The most that one finished shot would cost."),
 });
 const TaskDetails = Task.extend({ input: data, output: data.nullable() });
 const Share = z.strictObject({

@@ -89,6 +89,11 @@ interface Kind {
   heavy?: boolean;
   /** Tasks of this kind need each other only so that few run at once. They use no results. */
   takesTurns?: boolean;
+  /**
+   * A task where the person looks at results before the rest is made. Once they have continued, doing
+   * one of those results again does not ask them again, or remake what came after.
+   */
+  gate?: boolean;
 }
 
 /** Most tasks wait for a provider. Heavy ones use this machine, so fewer run at once. */
@@ -394,7 +399,10 @@ export class Runs {
       for (const key of options.tasks)
         if (!tasks.some((t) => t.key === key)) throw notFound(`Task ${key}`);
       const uses = tasks.map((task) => {
-        if (!this.handlers.get(task.kind)?.takesTurns) return task;
+        const { takesTurns, gate } = this.handlers.get(task.kind) ?? {};
+        const passed = task.status === "succeeded" && !run.reviewSteps.includes(task.key);
+        if (gate && passed) return { ...task, needs: [] };
+        if (!takesTurns) return task;
         const turns = tasks.filter((t) => t.kind === task.kind).map((t) => t.key);
         return { ...task, needs: task.needs.filter((key) => !turns.includes(key)) };
       });

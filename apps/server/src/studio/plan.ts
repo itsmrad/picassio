@@ -1,6 +1,13 @@
 import { SOUNDS } from "@picassio/core";
 import { THING_NAMES } from "@picassio/graphics/things";
 import { z } from "zod";
+import { CutKind } from "../style/fields.ts";
+import { Medium, NARRATOR, Recipe, RecipeLook } from "../style/recipe.ts";
+
+/** Characters in one shot. Models that make pictures mix up more than a few. */
+export const MOST_SEEN = 4;
+
+export { NARRATOR };
 
 /** Moods of the music that comes with the app. */
 export const MOODS = [...new Set(SOUNDS.filter((s) => s.kind === "music").map((s) => s.group))];
@@ -9,15 +16,32 @@ export const MOODS = [...new Set(SOUNDS.filter((s) => s.kind === "music").map((s
 export const defaultBudgetUsd = (durationMs: number) =>
   2 + 0.2 * Math.max(0, Math.ceil(durationMs / 60_000) - 10);
 
+const LONGEST_MS = 30 * 60_000;
+const SHORTEST_MS = 10_000;
+
+/** Makes a video of the same kind as a reference, instead of a narrated one with graphics. */
+const Recreate = z.strictObject({
+  recipe: Recipe,
+  /** A person's own pictures of characters and places, by their id in the recipe. */
+  pictures: z.record(z.string(), z.string().max(64)).default({}),
+  /** What is made before the person looks and says go on: every picture, one whole shot, or all. */
+  first: z.enum(["pictures", "shot", "all"]).default("pictures"),
+  /** Its captions, lettering, and music level are used. */
+  styleId: z.string().max(64).optional(),
+  pictureModel: z.string().max(100).optional(),
+  clipModel: z.string().max(100).optional(),
+});
+
 const Asked = z.strictObject({
   projectId: z.string().max(64),
   brief: z.string().trim().min(3).max(50_000),
   durationMs: z
     .number()
     .int()
-    .min(10_000)
-    .max(30 * 60_000)
-    .default(60_000),
+    .min(SHORTEST_MS)
+    .max(LONGEST_MS)
+    .optional()
+    .describe("A minute when left out, or as long as the reference."),
   /** `auto` picks one from the length and from how strong the lead is. */
   mode: z.enum(["auto", "single", "team"]).default("auto"),
   /** False stops after the script, so the person can read and change it. */
@@ -44,11 +68,17 @@ const Asked = z.strictObject({
     .default({}),
   /** 1 makes the scenes one after another. */
   maxParallel: z.number().int().min(1).max(16).default(8),
+  recreate: Recreate.optional(),
 });
+type Asked = z.infer<typeof Asked>;
+const lengthOf = ({ durationMs, recreate }: Asked) =>
+  durationMs ??
+  (recreate ? Math.min(LONGEST_MS, Math.max(SHORTEST_MS, recreate.recipe.durationMs)) : 60_000);
 /** What a person asks for. */
 export const StudioRequest = Asked.transform((asked) => ({
   ...asked,
-  budgetUsd: asked.budgetUsd ?? defaultBudgetUsd(asked.durationMs),
+  durationMs: lengthOf(asked),
+  budgetUsd: asked.budgetUsd ?? defaultBudgetUsd(lengthOf(asked)),
 }));
 export type StudioRequest = z.infer<typeof StudioRequest>;
 
@@ -93,12 +123,61 @@ export const Bible = z.object({
 });
 export type Bible = z.infer<typeof Bible>;
 
+const Said = z.object({
+  /** One of the cast, or "narrator". */
+  who: z.string().max(40),
+  words: line(700),
+});
+export type Said = z.infer<typeof Said>;
+
+/** What a scene needs besides, when it is a shot of a video made like a reference. */
+export const Shot = z.object({
+  /** Its length in the reference. Words that take longer make it longer. */
+  leastMs: z.number().int().min(1).max(600_000),
+  /** The part of the story it belongs to. */
+  beat: line(80),
+  framing: line(300),
+  camera: line(200),
+  /** Ids of who is seen. */
+  cast: z.array(z.string().max(40)).max(MOST_SEEN),
+  place: z.string().max(40).nullable(),
+  /** The narration, split by who speaks. */
+  says: z.array(Said).max(8),
+  /** Lettering that is not a caption. */
+  text: z.string().trim().max(120).default(""),
+  /** The id of a sound that comes with the app, or a description of one to make. */
+  sound: z.string().trim().max(200).default(""),
+  into: CutKind,
+});
+export type Shot = z.infer<typeof Shot>;
+
+const Looks = z.object({
+  id: z.string().max(40),
+  look: line(800),
+  /** A person's own picture of it. Otherwise one is made. */
+  picture: z.string().max(64).optional(),
+});
+
+/** What every shot of such a video shares. */
+export const Film = z.object({
+  medium: Medium,
+  look: RecipeLook,
+  cast: z.array(Looks.extend({ role: line(120), voice: z.string().max(100).optional() })).max(12),
+  places: z.array(Looks).max(20),
+  narratorVoice: z.string().max(100).optional(),
+  /** As fast as in the reference. */
+  wordsPerMinute: z.number().min(60).max(300),
+});
+export type Film = z.infer<typeof Film>;
+
+export const wordsOfAll = (says: Said[]) => says.map((s) => s.words).join(" ");
+
 export const Scene = z.object({
   /** `s01`. Keeps its name when scenes around it are added or removed. */
   id: z.string().regex(/^s\d{2,4}$/),
   chapter: z.number().int().min(0),
   /** Exactly what the narrator says. */
-  narration: line(700),
+  narration: z.string().trim().max(2000),
   /** The point, short enough to stand on screen by itself. */
   headline: line(60),
   /** What the picture shows. */
@@ -111,11 +190,13 @@ export const Scene = z.object({
   picture: z.enum(["graphic", "image", "video"]).default("graphic"),
   /** The picture grows out of the one before, such as the next step of one diagram. */
   continues: z.boolean().default(false),
+  shot: Shot.optional(),
 });
 export type Scene = z.infer<typeof Scene>;
 
 /** What the lead writes for a scene. */
-export const SceneDraft = Scene.omit({ id: true, chapter: true }).extend({
+export const SceneDraft = Scene.omit({ id: true, chapter: true, shot: true }).extend({
+  narration: line(700),
   headline: cut(60),
   templates: z
     .array(line(40))
@@ -135,6 +216,8 @@ export const Plan = z.object({
   bible: Bible,
   chapters: z.array(Chapter).min(1).max(40),
   scenes: z.array(Scene).min(1).max(400),
+  /** Only in a video made like a reference. Then every scene has a `shot`. */
+  film: Film.optional(),
 });
 export type Plan = z.infer<typeof Plan>;
 

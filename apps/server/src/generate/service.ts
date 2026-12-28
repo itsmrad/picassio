@@ -747,7 +747,8 @@ function fitLength(
 
 const nameOf = (model: MediaModel) => model.id.slice(model.provider.length + 1);
 
-const nearestAspect = (aspects: string[], wanted: number) => {
+/** The one of these shapes that is closest to a width divided by a height. */
+export const nearestAspect = (aspects: string[], wanted: number) => {
   const distance = (aspect: string) => {
     const [w, h] = aspect.split(":").map(Number) as [number, number];
     return Math.abs(Math.log(w / h / wanted));

@@ -31,15 +31,35 @@ export interface Voiced {
   asset: AssetRef | null;
   words: SpokenWord[];
   durationMs: number;
+  /** Instead of `asset`: pieces of recordings, when several people speak or one goes on over a cut. */
+  parts?: VoicePart[];
+  /** Silence before and after. */
+  headMs?: number;
+  tailMs?: number;
+  /** The scene lasts at least this long. */
+  leastMs?: number;
+}
+export interface VoicePart {
+  asset: AssetRef;
+  /** Where it starts in the recording. */
+  inMs: number;
+  /** When it is heard, from the first word of the scene. */
+  startMs: number;
+  durationMs: number;
 }
 
 /** Everything one scene needs to stand on the timeline. */
 export interface Piece {
   scene: Scene;
-  graphic: GraphicSpec;
+  /** Left out only when there is a picture. */
+  graphic?: GraphicSpec;
   voiced: Voiced;
   /** Used instead of the graphic. */
   picture?: AssetRef;
+  /** Heard from the start of the scene. */
+  sound?: AssetRef;
+  /** How it comes in, when it is not a plain cut. */
+  transitionIn?: Transition;
   /** Heard when the figure of the scene lands. */
   hit?: LibrarySound;
 }
@@ -82,7 +102,7 @@ export function varyLooks(pieces: Piece[]): Piece[] {
   let look = 0;
   return pieces.map((piece, i) => {
     if (i && !piece.scene.continues) look++;
-    return { ...piece, graphic: { ...piece.graphic, look } };
+    return { ...piece, ...(piece.graphic && { graphic: { ...piece.graphic, look } }) };
   });
 }
 
@@ -108,7 +128,7 @@ export function withHits(pieces: Piece[], hit: LibrarySound): Piece[] {
   const chosen = new Set<Piece>();
   for (let i = pieces.length - 1; i >= 0; i--) {
     const piece = pieces[i]!;
-    if (piece.picture || landingMs(piece.graphic, 0) === null) continue;
+    if (piece.picture || !piece.graphic || landingMs(piece.graphic, 0) === null) continue;
     if (after - starts[i]! < HIT_EVERY_MS) continue;
     chosen.add(piece);
     after = starts[i]!;
@@ -119,7 +139,8 @@ export function withHits(pieces: Piece[], hit: LibrarySound): Piece[] {
 /** The narrator sets the length of a scene, unless its picture needs longer. */
 export function timingOf(voiced: Voiced, graphic?: GraphicSpec): Timing {
   // Some providers time the last words after the end of the sound.
-  const at = (ms: number) => Math.min(ms, voiced.durationMs) + HEAD_MS;
+  const { headMs = HEAD_MS, tailMs = TAIL_MS, leastMs = 0 } = voiced;
+  const at = (ms: number) => Math.min(ms, voiced.durationMs) + headMs;
   return {
     words: voiced.words.map((w) => ({
       text: w.text,
@@ -127,7 +148,8 @@ export function timingOf(voiced: Voiced, graphic?: GraphicSpec): Timing {
       endMs: at(w.endMs),
     })),
     durationMs: Math.max(
-      Math.round(voiced.durationMs + HEAD_MS + TAIL_MS),
+      Math.round(voiced.durationMs + headMs + tailMs),
+      leastMs,
       graphic ? shortestMs(graphic) : 0,
     ),
   };
@@ -136,6 +158,7 @@ export function timingOf(voiced: Voiced, graphic?: GraphicSpec): Timing {
 const TRACKS: Partial<Record<TrackRole, { kind: "visual" | "audio"; name: string }>> = {
   main: { kind: "visual", name: "Main" },
   captions: { kind: "visual", name: "Captions" },
+  overlay: { kind: "visual", name: "Text" },
   voice: { kind: "audio", name: "Voice" },
   music: { kind: "audio", name: "Music" },
   sfx: { kind: "audio", name: "Effects" },
@@ -186,6 +209,7 @@ class Draft {
     this.show(piece, this.track("main"), { startMs, durationMs, transitionIn });
     this.speak(piece, startMs, look);
     this.hit(piece, startMs, durationMs);
+    this.extras(piece, startMs, durationMs);
     return durationMs;
   }
 
@@ -198,7 +222,7 @@ class Draft {
     if (picture) this.asset(picture);
     const base = { id: this.id(scene.id, "picture"), name: scene.headline };
     const opens = !picture && !at.startMs;
-    const shown = opens ? { ...piece, graphic: opened(piece.graphic) } : piece;
+    const shown = opens ? { ...piece, graphic: opened(piece.graphic!) } : piece;
     const offsetMs = opens ? OPENED_MS : 0;
     const clip = { ...pictureClip(shown, at.durationMs), offsetMs, ...base, ...at } as Clip;
     this.add({ type: "clip.add", trackId, clip });
@@ -207,19 +231,23 @@ class Draft {
   /** The voice and the captions. A person's own clips that are in the way stay where they are. */
   speak({ scene, voiced, graphic }: Piece, startMs: number, look: Look) {
     const { words, durationMs } = timingOf(voiced, graphic);
-    if (voiced.asset) {
-      this.asset(voiced.asset);
-      const from = startMs + HEAD_MS;
-      const length = Math.max(1, Math.min(durationMs - HEAD_MS, voiced.asset.durationMs!));
+    const { asset, parts, headMs = HEAD_MS } = voiced;
+    const whole = asset && { asset, inMs: 0, startMs: 0, durationMs: asset.durationMs! };
+    for (const [i, part] of (parts ?? (whole ? [whole] : [])).entries()) {
+      this.asset(part.asset);
+      const from = startMs + headMs + part.startMs;
+      const room = durationMs - headMs - part.startMs;
+      const length = Math.max(1, Math.min(room, part.durationMs));
       this.add({
         type: "clip.add",
         trackId: this.trackWithRoom("voice", from, length),
         clip: {
           type: "audio",
-          id: this.id(scene.id, "voice"),
+          id: this.id(scene.id, i ? `voice${i + 1}` : "voice"),
           name: scene.headline,
-          assetId: voiced.asset.id,
+          assetId: part.asset.id,
           startMs: from,
+          inMs: part.inMs,
           durationMs: length,
         },
       });
@@ -245,7 +273,7 @@ class Draft {
   }
 
   hit({ scene, graphic, hit }: Piece, startMs: number, durationMs: number) {
-    const landsAt = hit && landingMs(graphic, durationMs);
+    const landsAt = hit && graphic && landingMs(graphic, durationMs);
     if (!hit || !landsAt) return;
     const { asset, sound } = hit;
     const from = Math.round(startMs + landsAt);
@@ -268,6 +296,43 @@ class Draft {
     });
   }
 
+  /** The sound and the lettering of a shot. */
+  extras({ scene, sound }: Piece, startMs: number, durationMs: number) {
+    const text = scene.shot?.text;
+    if (sound) {
+      this.asset(sound);
+      const length = Math.max(1, sound.durationMs ?? durationMs);
+      this.add({
+        type: "clip.add",
+        trackId: this.trackWithRoom("sfx", startMs, length),
+        clip: {
+          type: "audio",
+          id: this.id(scene.id, "sound"),
+          name: sound.name.slice(0, 200),
+          assetId: sound.id,
+          startMs,
+          durationMs: length,
+          gainDb: SOUND_GAIN_DB,
+        },
+      });
+    }
+    if (text)
+      this.add({
+        type: "clip.add",
+        trackId: this.trackWithRoom("overlay", startMs, durationMs),
+        clip: {
+          type: "text",
+          id: this.id(scene.id, "text"),
+          name: text,
+          startMs,
+          durationMs,
+          text,
+          transform: { y: TEXT_Y },
+          style: { stroke: { color: "#000000", width: 0.1 } },
+        },
+      });
+  }
+
   private isFree(trackId: string, startMs: number, durationMs: number) {
     const { clips } = this.doc.tracks.find((t) => t.id === trackId)!;
     return !clips.some((c) => overlaps(startMs, startMs + durationMs, c.startMs, clipEnd(c)));
@@ -281,6 +346,10 @@ class Draft {
   }
 }
 
+/** Above the middle, away from the captions. */
+const TEXT_Y = 0.2;
+const SOUND_GAIN_DB = -8;
+
 /** By then the first item of a graphic is there. */
 const OPENED_MS = 800;
 
@@ -290,14 +359,16 @@ function opened(graphic: GraphicSpec): GraphicSpec {
   return { ...graphic, ...(beats && { beats }) };
 }
 
-function pictureClip({ picture, graphic }: Piece, durationMs: number) {
+function pictureClip({ picture, graphic, scene }: Piece, durationMs: number) {
   if (!picture) return { type: "graphic", graphic: { ...graphic } };
   const transform = { fit: "cover" as const };
   if (picture.kind === "image") {
-    // A slow push in keeps a still picture alive.
+    // A slow zoom keeps a still picture alive.
+    const out = /\b(out|back|away)\b/i.test(scene.shot?.camera ?? "");
+    const [from, to] = out ? [1.08, 1] : [1, 1.08];
     const scale = [
-      { atMs: 0, value: 1, ease: "linear" as const },
-      { atMs: durationMs, value: 1.08, ease: "linear" as const },
+      { atMs: 0, value: from!, ease: "linear" as const },
+      { atMs: durationMs, value: to!, ease: "linear" as const },
     ];
     return {
       type: "image",
@@ -360,7 +431,13 @@ export function assemble(
       name: scene.headline,
       notes: scene.show,
     });
-    at += draft.place(piece, at, look, newChapter ? look.transition : null);
+    at += draft.place(
+      piece,
+      at,
+      look,
+      // The first scene has nothing to come from.
+      i ? (piece.transitionIn ?? (newChapter ? look.transition : null)) : null,
+    );
   }
   draft.add({ type: "markers.set", markers });
   if (music) layMusic(draft, music, from, at);
@@ -439,18 +516,24 @@ function exchange(draft: Draft, piece: Piece, look: Look, words: boolean) {
   // A person may have moved the picture away from its words. Then each stays in its own place.
   const together = !said[0] || (said[0].startMs >= startMs && said[0].startMs < endMs);
   const whole = words && together;
-  const old = clipsOf(draft.doc, draft.id(id, "")).filter((c) => whole || !said.includes(c));
+  // Sound and lettering do not depend on the picture, so they stay as the person left them.
+  const withPicture = [draft.id(id, "picture"), draft.id(id, "hit")];
+  const old = clipsOf(draft.doc, draft.id(id, "")).filter(
+    (c) => whole || withPicture.includes(c.id),
+  );
   draft.add({ type: "clip.remove", clipIds: old.map((c) => c.id) });
   const wantedMs = whole
     ? timingOf(piece.voiced, piece.graphic).durationMs
-    : Math.max(clip.durationMs, shortestMs(piece.graphic));
+    : Math.max(clip.durationMs, piece.graphic ? shortestMs(piece.graphic) : 0);
   // A clip of the person's can keep the next scene from moving up. Then the picture stays longer.
   const durationMs = endMs - startMs + shift(draft, endMs, startMs + wantedMs - endMs);
   const transitionIn = "transitionIn" in clip ? clip.transitionIn : null;
   draft.show(piece, track.id, { startMs, durationMs, transitionIn });
   draft.hit(piece, startMs, durationMs);
-  if (whole) draft.speak(piece, startMs, look);
-  else if (words) sayAgain(draft, piece, look, track.id);
+  if (whole) {
+    draft.speak(piece, startMs, look);
+    draft.extras(piece, startMs, durationMs);
+  } else if (words) sayAgain(draft, piece, look, track.id);
 }
 
 /** New words where the old ones are, away from their picture. */

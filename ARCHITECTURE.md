@@ -154,6 +154,23 @@ their own clips stay where they are. Clip ids are `<run>_<scene>_picture`, `_voi
 which is how a scene is found again after a person has moved it. `docs/benchmarks` has the measurements
 behind these choices.
 
+### A video like a reference
+
+With `recreate`, a run makes a video of the same kind as a reference. It reads a recipe
+(`style/recipe.ts`), never the reference itself. The scenes of the plan are its shots.
+
+    plan -> (the person reads it) -> cast -> a picture of each character and place
+         -> the first picture of each shot -> (the person looks) -> voices -> clips -> assemble
+
+- `shots.ts`: the recipe fixes the shots, their lengths, and the parts of the story. A model fills them
+  with a new story, and code checks it.
+- `medium.ts` writes the prompts, with words of its own for each medium. Everybody in a shot is made from
+  the same one picture of them, which is why they stay the same.
+- `film.ts` has the steps. `first` says what the person sees before the rest is paid for: all pictures, one
+  whole shot, or nothing. A sentence that runs over a cut is one recording, cut at the next shot.
+- `look` is a gate: once the person has gone on, a picture that is made again does not stop them again.
+- `test/live-film.test.ts` makes two videos of ten seconds with real models, with a limit in dollars.
+
 ## Media files
 
 `services.ffmpeg` is the only code that starts FFmpeg: no shell, local files and pipes only, a time

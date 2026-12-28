@@ -90,6 +90,7 @@ export const runRoutes = ({ runs, studio }: Services) =>
         "json",
         z.object({
           tasks: z.array(z.string().max(100)).min(1).max(200),
+          note: SceneChange.shape.note,
           budgetUsd: budgetUsd.optional(),
         }),
       ),

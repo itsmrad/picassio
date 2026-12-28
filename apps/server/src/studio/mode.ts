@@ -19,6 +19,15 @@ export interface Setup {
   scenesPerCall: number;
   /** Each call sees what earlier ones made, so they cannot run side by side. */
   inOrder: boolean;
+  /** The models that make the parts of a video like a reference. */
+  makers?: Makers;
+}
+export interface Makers {
+  picture: string;
+  /** Null when all pictures stay still. */
+  clip: string | null;
+  /** Null when nobody is heard. */
+  voice: string | null;
 }
 
 const byTier = (tier: "strong" | "balanced" | "fast") =>

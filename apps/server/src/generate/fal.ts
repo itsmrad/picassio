@@ -37,6 +37,14 @@ const ENDPOINTS: Record<string, (r: FinalRequest, links: Links) => [endpoint: st
       output_format: "png",
     },
   ],
+  "fal/muse-image-2": (r, { images }) => [
+    images.length ? "meta/muse-image-2/edit" : "meta/muse-image-2",
+    {
+      ...(r.aspect && { aspect_ratio: r.aspect }),
+      output_format: "png",
+      ...(images.length && { image_urls: images }),
+    },
+  ],
   "fal/nano-banana-2": (r, { images }) => [
     images.length ? "fal-ai/nano-banana-2/edit" : "fal-ai/nano-banana-2",
     {
@@ -48,12 +56,18 @@ const ENDPOINTS: Record<string, (r: FinalRequest, links: Links) => [endpoint: st
     },
   ],
   "fal/h3-max": (r, { images, endFrame }) => [
-    images.length || endFrame ? "minimax/h3-max/image-to-video" : "minimax/h3-max/text-to-video",
+    images.length > 1
+      ? "minimax/h3-max/reference-to-video"
+      : images.length || endFrame
+        ? "minimax/h3-max/image-to-video"
+        : "minimax/h3-max/text-to-video",
     {
       duration: r.durationMs! / 1000,
       resolution: r.resolution!.toUpperCase(),
       generate_audio: r.params.sound ?? true,
       ...(images[0] && { image_url: images[0] }),
+      // The prompt calls these "Image 1", "Image 2", and so on, without the one to start on.
+      ...(images.length > 1 && { reference_image_urls: images.slice(1) }),
       ...(endFrame && { end_image_url: endFrame }),
       ...(!images.length && !endFrame && { aspect_ratio: r.aspect }),
     },
@@ -104,7 +118,7 @@ const ENDPOINTS: Record<string, (r: FinalRequest, links: Links) => [endpoint: st
   "fal/cassette-sfx": (r) => ["cassetteai/sound-effects-generator", { duration: wholeSeconds(r) }],
 };
 
-const SEEDLESS = /kling|seedance|music|sfx/;
+const SEEDLESS = /kling|seedance|music|sfx|muse/;
 
 /** What fal is asked for: which of its models, and with what. */
 export function falRequest(request: FinalRequest, links: Links): [endpoint: string, Input] {
