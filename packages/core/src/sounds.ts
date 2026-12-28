@@ -42,7 +42,6 @@ export const SOUNDS: readonly Sound[] = [
     durationMs: 56857,
     loop: { startMs: 500, endMs: 55357 },
     firstBeatMs: 4,
-    risesMs: [29147],
   },
   {
     id: "small-fair",
