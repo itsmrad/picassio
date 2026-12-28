@@ -55,7 +55,7 @@ THEN THE PICTURES
 - Two or three places, each with two or three people of its own who do what it is for. Stay for several shots, and come back. Every new shot has another size or an angle 30 degrees away.
 - Show what the phrase says, then more: larger, more of them, or somebody who does not care.
 - Faces are calm. Large feelings only for the turn and one other moment.
-- Small words on the picture in one shot of four, never what the captions say.
+- Small words on the picture in one shot of four: a number, a date, a sound, or what somebody thinks. Never a word that is spoken there.
 
 TWO IN THE PICTURE. For each phrase ask: who does it, who gets it, who watches? At least two of them are seen in half of the shots. One person alone in the middle, who talks, is the last choice.
 - Find the deed that goes between them: give, take, throw and catch, push, pull, hug, hit, pour, carry. "She kept me a seat" is: she pushes a chair to me.
