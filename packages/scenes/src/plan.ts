@@ -1,3 +1,5 @@
+import { varied } from "./cuts.ts";
+import { type PlannedEffect, planEffects, wordTime } from "./effects/times.ts";
 import { PLACES, PROPS } from "./ready.ts";
 import type { Camera, Deed, Figure, Film, Line, Score, Shot, Standing } from "./schema.ts";
 import { MAX_SECONDS, Place } from "./schema.ts";
@@ -5,7 +7,7 @@ import { unreadable } from "./score.ts";
 
 export const FPS = 24;
 /** Raise it when the same scene looks different, so that kept shots are filmed again. */
-export const LOOK_VERSION = 1;
+export const LOOK_VERSION = 2;
 
 /** What a sound file tells about one line. */
 export interface Voice {
@@ -43,6 +45,7 @@ export interface PlannedShot {
   key?: string;
   rim?: string;
   brightness: number;
+  effects?: PlannedEffect[];
 }
 export interface FilmPlan {
   shape: Film["shape"];
@@ -172,7 +175,15 @@ export function planFilm(film: Film, voices: Voices = {}): { plan: FilmPlan; pro
     for (const [id, one] of Object.entries(people)) target(`${id} faces`, one.facing);
     const { on } = shot.camera;
     for (const name of typeof on === "string" ? [on] : (on ?? [])) target("the camera is on", name);
+    const tell = (what: string) => problems.push(`${where}: ${what}`);
+    const timeOf = (show: string, when: { at: number; on?: string | undefined }) => {
+      const time = wordTime(lines, when);
+      if (time === undefined) tell(`${show} waits for "${when.on}", which nobody says in it.`);
+      return time ?? when.at;
+    };
+    const effects = planEffects(shot.effects, { seconds, known, timeOf }, tell);
     shots.push({
+      ...(effects.length && { effects }),
       ...{ id: shot.id, from, frames, seconds, placeId: shot.place, people, camera: shot.camera },
       place: { ...place, people: {} },
       cast: Object.fromEntries(
@@ -238,7 +249,7 @@ export function planFilm(film: Film, voices: Voices = {}): { plan: FilmPlan; pro
   return {
     plan: {
       shape: film.shape,
-      shots,
+      shots: varied(shots, film.shape),
       seconds,
       sound: { lines, noises },
       ...(film.score && { score: film.score }),
