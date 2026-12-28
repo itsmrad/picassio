@@ -26,7 +26,9 @@ export const PROVIDER_NAMES: Record<string, string> = {
   pexels: "Pexels",
   pixabay: "Pixabay",
 };
-export const providerName = (id: string) => PROVIDER_NAMES[id] ?? id;
+/** Not in the list above, because messages about keys also say "this server". */
+export const providerName = (id: string) =>
+  id === "server" ? "This server" : (PROVIDER_NAMES[id] ?? id);
 
 /**
  * Where to fix what a message about a key says: at the provider it names first. Read from the words,

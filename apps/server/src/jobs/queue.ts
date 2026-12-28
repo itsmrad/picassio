@@ -30,6 +30,8 @@ export interface HandlerOptions {
   waitsForJobs?: boolean;
   /** It takes most of the machine, so these run one at a time, beside the other jobs. */
   alone?: boolean;
+  /** These wait for each other in the handler, so they have places of their own too. */
+  inLine?: boolean;
   /** How many of one person's jobs run at once, so that slow ones do not hold up other people. */
   perPerson?: number;
   /** These can take an hour, so a worker keeps its last place free for shorter jobs. */
@@ -322,12 +324,14 @@ export class Jobs {
           !handler.waits &&
           !handler.waitsForJobs &&
           !handler.alone &&
+          !handler.inLine &&
           (!handler.long || this.roomForLong(concurrency)),
         concurrency,
       ),
       this.lane((handler) => !!handler.waits, MAX_WAITING_JOBS),
       this.lane((handler) => !!handler.waitsForJobs, MAX_WAITING_JOBS),
       this.lane((handler) => !!handler.alone, 1),
+      this.lane((handler) => !!handler.inLine, MAX_WAITING_JOBS),
     ];
   }
 

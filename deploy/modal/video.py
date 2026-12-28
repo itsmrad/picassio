@@ -54,6 +54,11 @@ app = modal.App("picassio-video")
 class Maker:
     @modal.enter()
     def load(self):
+        import time
+
+        # Modal charges from here on, also while nothing is made.
+        self.counted_until = time.monotonic()
+
         import torch
         from diffusers import LTX2ImageToVideoPipeline, LTX2Pipeline
 
@@ -72,7 +77,6 @@ class Maker:
         from diffusers.utils import encode_video
         from PIL import Image, ImageOps
 
-        begin = time.monotonic()
         still = Image.open(io.BytesIO(picture)).convert("RGB") if picture else None
         wide, high = map(int, shape.split(":")) if shape else still.size if still else (16, 9)
         scale = (PIXELS / (wide * high)) ** 0.5
@@ -104,7 +108,10 @@ class Maker:
         voice = {"audio": audio[0].float().cpu(), "audio_sample_rate": rate} if sound else {}
         encode_video(video[0], fps=FPS, output_path="/tmp/clip.mp4", **voice)
         with open("/tmp/clip.mp4", "rb") as file:
-            return file.read(), time.monotonic() - begin
+            clip = file.read()
+        # Everything since the clip before: the start, the wait, and the work.
+        before, self.counted_until = self.counted_until, time.monotonic()
+        return clip, self.counted_until - before
 
 
 @app.function(image=web_image, max_containers=2)

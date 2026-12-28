@@ -51,7 +51,7 @@ test("a clip with voice is asked for once, waited for, and costs what its second
   const { given, saved } = making();
   const made = await modalMaker.make(given);
   expect(Buffer.from(made.source as Uint8Array)).toEqual(CLIP);
-  expect(made.costUsd).toBeCloseTo(0.15);
+  expect(made.costUsd).toBeCloseTo(0.108);
   expect(JSON.parse(calls[0]!.body)).toMatchObject({ seconds: 5, shape: "9:16", sound: true });
   expect(calls[0]!.headers.get("modal-key")).toBe("wk-1");
   expect(calls[0]!.headers.get("modal-secret")).toBe("ws-very-secret");

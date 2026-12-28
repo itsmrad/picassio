@@ -32,7 +32,7 @@ export function useMaking(projectId: string): Map<string, Job> {
       {
         job: (event) => {
           // The kind of job takes the place of the kind of event.
-          if (event.type !== "generate") return;
+          if (event.type?.split(".")[0] !== "generate") return;
           const known = queries.getQueryData<Job[]>(queryKey);
           if (!known?.some((job) => job.id === event.id))
             // Progress comes often, and must not keep a slow first read from ever arriving.
