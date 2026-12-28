@@ -17,6 +17,20 @@ export type Change = { name?: string; chosen?: Values; release?: string[] };
 export const useStyles = () =>
   useQuery({ queryKey: ["styles"], queryFn: () => read(api.styles.$get()) });
 
+/** Styles to start from. */
+export const usePresets = () =>
+  useQuery({
+    queryKey: ["style-presets"],
+    queryFn: async () => (await read(api.styles.presets.$get())) as unknown as Preset[],
+    staleTime: Number.POSITIVE_INFINITY,
+  });
+interface Preset {
+  id: string;
+  name: string;
+  about: string;
+  values: Values;
+}
+
 export const useFieldList = () =>
   useQuery({
     queryKey: ["style-fields"],
@@ -78,13 +92,63 @@ export function useAnalyses(style: Style): Map<string, Analysis> {
   });
 }
 
-export async function createStyle(name: string, chosen?: Values): Promise<string> {
-  const { id } = await read(api.styles.$post({ json: { name } }));
-  if (chosen) await changeStyle(id, { chosen });
-  return id;
-}
+export const createStyle = (json: { name: string; preset?: string }) =>
+  read(api.styles.$post({ json }));
 export const changeStyle = (id: string, json: Change) => read(one.$patch({ param: { id }, json }));
 export const removeStyle = (id: string) => read(one.$delete({ param: { id } }));
+
+export type Part = Style["parts"][number]["part"];
+/** What an edit did for one part. `why` is said when it was left alone, `done` when it was changed. */
+export interface PartReport {
+  part: Part;
+  name: string;
+  result: "closer" | "changed" | "same" | "left";
+  why: string | null;
+  done: string | null;
+}
+interface Applied {
+  changes: number;
+  parts: PartReport[];
+  notes: string[];
+}
+type Job = InferResponseType<(typeof api.jobs)[":id"]["$get"], 200>;
+
+export const applyStyle = (id: string, projectId: string, parts: Part[]) =>
+  read(one.apply.$post({ param: { id }, json: { projectId, parts } }));
+export const stopJob = async (id: string) => {
+  await read(api.jobs[":id"].cancel.$post({ param: { id } }));
+};
+
+/** The work of `applyStyle`, kept up to date. Its news comes with the project's. */
+export function useApply(work: { jobId: string; projectId: string } | null) {
+  const queries = useQueryClient();
+  const { jobId, projectId } = work ?? {};
+  useEffect(() => {
+    if (!jobId || !projectId) return;
+    const key = ["style-apply", jobId];
+    return listen(
+      projectId,
+      {
+        job(event) {
+          if (event.id !== jobId) return;
+          // An older answer still on its way would hide the end, and no more news follows it.
+          if (event.status !== "queued" && event.status !== "running")
+            return void readAgain(queries, key);
+          queries.setQueryData<Job>(key, (known) => known && { ...known, ...(event as object) });
+        },
+      },
+      () => void readAgain(queries, key),
+    );
+  }, [queries, jobId, projectId]);
+  return useQuery({
+    queryKey: ["style-apply", jobId],
+    enabled: !!jobId,
+    queryFn: async () => {
+      const job = await read(api.jobs[":id"].$get({ param: { id: jobId! } }));
+      return job as Omit<Job, "result"> & { result: Applied | null };
+    },
+  });
+}
 
 export const addExample = (id: string, from: { assetId: string } | { url: string }) =>
   read(one.examples.$post({ param: { id }, json: from }));

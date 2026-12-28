@@ -16,6 +16,9 @@ test.beforeEach(async ({ page, baseURL }) => {
   await page.goto("/styles");
 });
 
+// The page may still be asking when a test ends.
+test.afterEach(({ page }) => page.unrouteAll({ behavior: "ignoreErrors" }));
+
 test("a style is learned from an uploaded video, then changed and locked", async ({ page }) => {
   test.setTimeout(60_000);
   const dir = await mkdtemp(join(tmpdir(), "picassio-e2e-video-"));
@@ -55,9 +58,9 @@ test("a style is learned from an uploaded video, then changed and locked", async
 });
 
 test("a ready-made style can be started from, renamed, and deleted", async ({ page }) => {
-  await page.getByRole("button", { name: /Calm explainer/ }).click();
+  await page.getByRole("button", { name: /Calm talking head/ }).click();
   const name = page.getByRole("textbox", { name: "Name of this style" });
-  await expect(name).toHaveValue("Calm explainer");
+  await expect(name).toHaveValue("Calm talking head");
   await name.fill("House style");
   await name.press("Enter");
   await page.getByRole("button", { name: "All styles" }).click();
@@ -78,9 +81,18 @@ test("a link that is not one video is refused, and says what to paste", async ({
 
 test("values stay readable beside a wide picture, and a removed one can come back", async ({
   page,
+  baseURL,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.getByRole("button", { name: /Calm explainer/ }).click();
+  const headers = { origin: baseURL! };
+  const made = await page.request.post("/api/styles", { headers, data: { name: "By hand" } });
+  const { id } = await made.json();
+  const chosen = {
+    ...{ "format.aspect": "16:9", "captions.on": true, "captions.y": 0.88, "captions.size": 0.05 },
+    ...{ "captions.color": "#ffffff", "captions.box": "#000000", "captions.wordsPerCue": 7 },
+  };
+  await page.request.patch(`/api/styles/${id}`, { headers, data: { chosen } });
+  await page.goto(`/styles/${id}`);
   const rows = page.getByRole("region", { name: "Captions" }).getByRole("listitem");
   await expect(rows.first()).toBeVisible();
   const overlaps = await rows.evaluateAll((all) =>
@@ -120,10 +132,95 @@ test("values stay readable beside a wide picture, and a removed one can come bac
   await expect(words.getByRole("spinbutton")).toHaveValue(before);
 });
 
+test("a value of a ready-made style goes back to where it began", async ({ page }) => {
+  await page.getByRole("button", { name: /Calm talking head/ }).click();
+  const shot = page.getByRole("listitem").filter({ hasText: "Typical shot length" });
+  const length = shot.getByRole("spinbutton");
+  await expect(length).toHaveValue("9");
+  await length.fill("4");
+  await length.press("Enter");
+  await expect(shot.getByText("Yours")).toBeVisible();
+  await shot.getByRole("button", { name: "Unlock, and go back: Typical shot length" }).click();
+  await expect(length).toHaveValue("9");
+});
+
+test("a style edits a project, says what became of each part, and one undo takes it back", async ({
+  page,
+  baseURL,
+}) => {
+  const headers = { origin: baseURL! };
+  const { id } = await (await page.request.post("/test/project", { headers })).json();
+  const captions = async (): Promise<number> => {
+    const { doc } = await (await page.request.get(`/api/projects/${id}`)).json();
+    return doc.tracks.find((t: { role: string }) => t.role === "captions").clips.length;
+  };
+  expect(await captions()).toBe(0);
+  await page.getByRole("button", { name: /Fast talking head/ }).click();
+  await page.getByRole("button", { name: "Use on a project" }).click();
+  const dialog = page.getByRole("dialog");
+  // The only project is chosen already.
+  await expect(dialog.getByRole("combobox", { name: "Project" })).toHaveText("Kitchen tour");
+  await dialog.getByRole("checkbox", { name: "Titles" }).click();
+  // Each answer from before the end arrives after the news of the end.
+  await page.route("**/api/jobs/*", async (route) => {
+    const response = await route.fetch();
+    const ended = async () =>
+      !["queued", "running"].includes(
+        (await (await page.request.get(route.request().url())).json()).status,
+      );
+    if (["queued", "running"].includes((await response.json()).status)) {
+      await expect.poll(ended, { timeout: 20_000 }).toBe(true);
+      await page.waitForTimeout(500);
+    }
+    await route.fulfill({ response }).catch(() => {});
+  });
+  await dialog.getByRole("button", { name: "Edit the project" }).click();
+  await expect(dialog.getByRole("heading", { name: "The project was edited" })).toBeVisible({
+    timeout: 20_000,
+  });
+  const parts = dialog.getByRole("list", { name: "What became of each part" });
+  await expect(parts.getByRole("listitem").filter({ hasText: "Captions" })).toContainText(
+    "Closer to the style",
+  );
+  await expect(parts.getByText("Titles")).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Open the project" }).click();
+  await expect(page.getByLabel("Project name")).toHaveValue("Kitchen tour");
+  expect(await captions()).toBeGreaterThan(0);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect.poll(captions).toBe(0);
+});
+
+test("a part the style says nothing about starts off, and a failed edit can be tried again", async ({
+  page,
+  baseURL,
+}) => {
+  await page.request.post("/test/project", { headers: { origin: baseURL! } });
+  await page.getByRole("button", { name: "Copy a style" }).click();
+  await page.getByRole("button", { name: "Use on a project" }).click();
+  const dialog = page.getByRole("dialog");
+  const pauses = dialog.getByRole("checkbox", { name: /Pauses/ });
+  await expect(pauses).not.toBeChecked();
+  await expect(dialog.getByText("does not say anything about it yet").first()).toBeVisible();
+  const edit = dialog.getByRole("button", { name: "Edit the project" });
+  await expect(edit).toBeDisabled();
+  await pauses.click();
+  await page.route("**/api/jobs/*", async (route) => {
+    const response = await route.fetch();
+    const broken = { status: "failed", error: "The project kept changing.", result: null };
+    await route.fulfill({ response, json: { ...(await response.json()), ...broken } });
+  });
+  // Without the news, only the stubbed answer counts.
+  await page.route("**/api/events*", (route) => route.abort());
+  await edit.click();
+  await expect(dialog.getByText("The project kept changing.")).toBeVisible();
+  await dialog.getByRole("button", { name: "Try again" }).click();
+  await expect(edit).toBeEnabled();
+});
+
 test("a failed video is tried again in its place, also when the style is full", async ({
   page,
 }) => {
-  await page.getByRole("button", { name: /Calm explainer/ }).click();
+  await page.getByRole("button", { name: /Calm talking head/ }).click();
   await expect(page.getByRole("textbox", { name: "Name of this style" })).toBeVisible();
   const url = `/api/styles/${page.url().split("/").at(-1)}`;
   const examples = Array.from({ length: 10 }, (_, i) => ({
