@@ -133,7 +133,7 @@ export const yawn = tell(
         see("class", "dot ann", "medium", {
           angle: 5,
           on: "dot",
-          does: [act("dot", "look", { to: "ann" })],
+          does: [act("dot", "cover-face", { at: 0 }), act("ann", "blink")],
         }),
         see("class", "ann ben", "close", {
           on: "ann",

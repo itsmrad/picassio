@@ -120,7 +120,7 @@ export const dogs = tell(
       [
         see("road", "queen gran", "full", {
           angle: 0,
-          does: [act("queen", "nod"), act("gran", "wave")],
+          does: [act("gran", "sit", { at: 0 }), act("queen", "nod")],
         }),
         see("road", "queen gran post", "close", {
           on: "queen",
