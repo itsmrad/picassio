@@ -1,13 +1,22 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createCanvas } from "@napi-rs/canvas";
-import { applyOps, Op, type ProjectDoc, TextStyle } from "@picassio/core";
+import {
+  applyOps,
+  CaptionLook,
+  captionLook,
+  Op,
+  type ProjectDoc,
+  SAFE,
+  TextStyle,
+} from "@picassio/core";
 import { describe, expect, it, vi } from "vitest";
 import { pageAt } from "../src/captions.ts";
 import { hasEastLetter } from "../src/east.ts";
 import {
   breakLines,
   type Ctx,
+  clipBox,
   contrast,
   drawableText,
   drawFrame,
@@ -707,6 +716,23 @@ describe("a picture that fills the frame", () => {
     const { opaque, ...unknown } = plain("#0000c8", true);
     expect(draw(crossfade, 1500, { a: plain("#c80000", true), b: unknown }).direct).toBe(0);
   });
+});
+
+it.each(
+  CaptionLook.options.flatMap((look) => ["water", "गरम"].map((word) => [look, word] as const)),
+)("keeps two lines of %s captions clear of what phone apps show: %s", (look, word) => {
+  const canvas = { width: 1080, height: 1920 };
+  const style = captionStyle({ ...captionLook({ canvas }, look), wordsPerCue: 12 });
+  const boxOf = (count: number) => {
+    const words = Array(count).fill(word).join(" ");
+    const doc = project({ trk_captions: [caption(words)] }, canvas, [style]);
+    const [clip] = doc.tracks.find((t) => t.id === "trk_captions")!.clips;
+    return clipBox(ctx, doc, clip!, 300)!;
+  };
+  const counts = Array.from({ length: 12 }, (_, i) => i + 1);
+  const box = counts.map(boxOf).find(({ height }) => height > boxOf(1).height * 1.2)!;
+  expect(box.y + box.height / 2).toBeLessThanOrEqual(SAFE.bottom * canvas.height + 1);
+  expect(box.x + box.width / 2).toBeLessThanOrEqual(SAFE.right * canvas.width + 1);
 });
 
 // A font file with one weight must say 900 inside, or the Node canvas draws it fatter from 600 on.
