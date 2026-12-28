@@ -35,6 +35,7 @@ const services = await createServices(
 );
 if (!liveKey) scriptModel();
 services.styles.registerJobs();
+services.styleUse.registerJobs();
 await services.jobs.start(2);
 
 const app = createApp(services);

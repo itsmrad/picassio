@@ -11,6 +11,7 @@ import { EmptyState } from "../ui/empty-state.tsx";
 import { IconButton } from "../ui/icon-button.tsx";
 import { Input } from "../ui/input.tsx";
 import { toast } from "../ui/toast.tsx";
+import { ApplyDialog } from "./apply-dialog.tsx";
 import { FieldRow } from "./field-row.tsx";
 import { SECTIONS } from "./fields.ts";
 import { CaptionSample, CutStrip, shapeOf, styleStrip } from "./samples.tsx";
@@ -55,6 +56,7 @@ function Profile({ style }: { style: Style }) {
   const queries = useQueryClient();
   const analyses = useAnalyses(style);
   const [removing, setRemoving] = useState(false);
+  const [applying, setApplying] = useState(false);
   const change = useMutation({
     mutationFn: (what: Change) => changeStyle(style.id, what),
     onSuccess(saved) {
@@ -97,10 +99,14 @@ function Profile({ style }: { style: Style }) {
           <Button look="quiet" onClick={() => setRemoving(true)}>
             Delete
           </Button>
+          <Button look="primary" onClick={() => setApplying(true)}>
+            Use on a project
+          </Button>
         </header>
         <Videos style={style} analyses={analyses} />
         <Measured style={style} analyses={analyses} onChange={(what) => change.mutate(what)} />
       </div>
+      <ApplyDialog style={style} open={applying} onClose={() => setApplying(false)} />
       <Dialog
         open={removing}
         onClose={() => setRemoving(false)}

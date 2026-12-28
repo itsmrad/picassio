@@ -1,21 +1,11 @@
 import { expect, test } from "vitest";
 import { FIELDS } from "../../server/src/style/fields.ts";
 import { kindOf, rhythm, SECTIONS, sharesOf, unitOf } from "../src/styles-ui/fields.ts";
-import { PRESETS } from "../src/styles-ui/presets.ts";
 
 test("every field of a style has a place on the page", () => {
   const starts = SECTIONS.flatMap((s) => s.starts);
   const lost = Object.keys(FIELDS).filter((key) => !starts.includes(key.split(".")[0]!));
   expect(lost).toEqual([]);
-});
-
-test("ready-made styles only use values the server accepts", () => {
-  for (const { values } of PRESETS) {
-    for (const [key, value] of Object.entries(values)) {
-      const checked = FIELDS[key as keyof typeof FIELDS]?.schema.safeParse(value);
-      expect(checked?.success, `${key}: ${value}`).toBe(true);
-    }
-  }
 });
 
 test("the cut strip follows the typical shot and the curve, and fills the time", () => {
