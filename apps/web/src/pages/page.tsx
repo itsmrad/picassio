@@ -21,13 +21,16 @@ export function Page({ children, wide }: { children: ReactNode; wide?: boolean }
   return (
     <div className="flex h-full flex-col bg-bg-1">
       <header className="flex h-11 shrink-0 items-center gap-1 border-line border-b px-4">
-        <Link href="/" className="rounded-clip font-semibold">
+        <Link
+          href="/"
+          className="inline-flex h-7 items-center rounded-clip font-semibold max-md:h-11"
+        >
           Picassio
         </Link>
         <span className="flex-1" />
         <Link
           href="/styles"
-          className="inline-flex h-7 items-center rounded-control px-3 font-medium text-text-2 hover:bg-bg-3 hover:text-text-1"
+          className="inline-flex h-7 items-center max-md:h-11 rounded-control px-3 font-medium text-text-2 hover:bg-bg-3 hover:text-text-1"
         >
           Styles
         </Link>
