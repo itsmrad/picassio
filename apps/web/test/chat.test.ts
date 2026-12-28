@@ -135,6 +135,7 @@ function fakeServer() {
     stop: async (_, id) => change(id, { status: "stopped" }),
     retry: async (_, id) => change(id, { status: "queued" }),
     decide: async (_, id) => change(id, {}),
+    answerOffer: async () => {},
     listen(handlers) {
       on = handlers;
       return () => {};

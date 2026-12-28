@@ -18,6 +18,18 @@ export interface Step {
   status: "running" | "done" | "failed" | "corrected";
   /** Why it failed, when the person can do something about it. */
   why?: string;
+  offer?: Offer;
+}
+
+/** A price that waits for a yes: of a plan, or of more of what stopped at its limit. */
+export interface Offer {
+  kind: "plan" | "more";
+  lines: { label: string; text: string }[];
+  items: { what: string; usd: number }[];
+  notes: string[];
+  usd: number;
+  upToUsd: number;
+  status: "open" | "agreed" | "declined";
 }
 export type Part = { type: "text"; text: string } | ({ type: "step" } & Step);
 

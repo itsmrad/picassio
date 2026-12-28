@@ -19,6 +19,7 @@ export const newId = (
     | "inv"
     | "sty"
     | "exm"
+    | "bdg"
     | "cht"
     | "msg"
     | "rec",

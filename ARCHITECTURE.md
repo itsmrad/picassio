@@ -354,6 +354,12 @@ closes. Text arrives as `chat.typing` events; every step is saved and sent as `c
 - What can be made depends on the keys of the person, so `generate/ready.ts` looks it up for each message
   (`<can_make>`) and for each call. When nothing can make a kind, `generate_media` refuses before any other
   work, with one message that names the one thing to do. The chat shows it under the step (`why`).
+- For more than that $1, `show_plan` works out the price from what can be made now, and the chat shows it
+  with a button. Pressing it (`chats.agree`, closed to API keys) saves a row in `budgets` together with the
+  message that goes on. From then on that sum is the limit of the work, over all answers of the chat, for a
+  day (`usage.budgetId`). Nothing a model writes can make or raise it. While a plan waits, nothing is
+  ordered. At a limit the answer orders nothing more, and shows one button for the rest.
+- Calls that only wait (`waits`) do not stand in line, because a program gives up on a call after a minute.
 - `transcribe` writes down what is said in a file, because captions and cuts by words need it. What it
   costs counts towards the same $1.
 - `make_clips` starts the same job as `POST /smart/clips`, and its price counts towards the same $1. Clips

@@ -21,7 +21,7 @@ import { menuRow } from "./picker.tsx";
 import { serverChat, toTurns, useEngines } from "./server.ts";
 import { type ChatStore, createChat } from "./store.ts";
 import { suggestions } from "./suggestions.ts";
-import { type TurnActions, TurnView } from "./turn.tsx";
+import { offerIn, type TurnActions, TurnView } from "./turn.tsx";
 import { type Chat, type Edit, isActive, type Mode, type Turn } from "./types.ts";
 
 /** Loaded when it is first opened. Most visits only need the conversation. */
@@ -115,6 +115,7 @@ function Conversation({ chat, focused, line, onVideo }: ConversationProps) {
   const field = useRef<HTMLTextAreaElement>(null);
   const model = engines.models.some((e) => e.id === chosen) ? chosen : usualModel(engines);
   const busy = turns.some(isActive);
+  const priced = turns.findLastIndex(offerIn);
   useEffect(() => {
     if (focused) field.current?.focus();
   }, [focused]);
@@ -123,11 +124,12 @@ function Conversation({ chat, focused, line, onVideo }: ConversationProps) {
   latest.current = { edits, model };
   const actions = useMemo<TurnActions>(() => {
     const undo = (turn: Turn) => editor.getState().undo(turn.groupId);
-    const { stop, retry, decide, send } = chat.getState();
+    const { stop, retry, decide, send, answerOffer } = chat.getState();
     return {
       stop,
       retry: (turn) => retry(turn, latest.current.model),
       decide,
+      answerOffer: (turn, step, accept) => answerOffer(turn, step, accept, latest.current.model),
       undo,
       async resend(turn, text, onArrived) {
         const { edits, model } = latest.current;
@@ -175,6 +177,7 @@ function Conversation({ chat, focused, line, onVideo }: ConversationProps) {
             turn={turn}
             edits={edits.get(turn.groupId) ?? NO_EDITS}
             last={i === turns.length - 1}
+            canAgree={i === priced && !busy}
             actions={actions}
           />
         ))}

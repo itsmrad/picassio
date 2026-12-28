@@ -14,6 +14,7 @@ import { type EditSession, MEDIA_LIMIT_USD, mediaRun } from "../session.ts";
 import { sec, span, Time } from "../time.ts";
 import { quoted } from "../view.ts";
 import { clipsFrom, clipsState } from "./many-clips.ts";
+import { alreadyStopped, limitReached } from "./plan.ts";
 import { defineTool } from "./tool.ts";
 import { ASK_EVERY_MS, dollars, isUnfinished, patienceMs, waitFor } from "./waiting.ts";
 
@@ -148,18 +149,20 @@ export const generateMedia = defineTool({
       .string()
       .max(100)
       .optional()
-      .describe('Only if the user names one. "list" lists them, and says which can be used now'),
+      .describe('Only if the user names one. "list" lists those that can be used now'),
   }),
   does: "generate",
   async run(session, input) {
     const { generate } = session.services;
-    const { ownerId, projectId, groupId } = session.options;
+    const { ownerId, projectId, actor } = session.options;
     const ready = (await whatIsReady(session.services, ownerId))[input.kind];
     if (input.model === "list") return { text: modelList(ready) };
     if (input.kind === "voice" && input.voice === "list") {
       const { text } = voicesOf(ready, input.model);
       return { text: [ready.problem, text].filter(Boolean).join("\n") };
     }
+    if (session.waitsForYes) throw new AppError(409, "waits_for_yes", WAITS_FOR_YES);
+    if (session.isOverLimit) throw alreadyStopped();
     if (ready.problem) throw new AppError(422, "no_key", ready.problem);
     refuseWithoutKey(ready, input.model);
     const request = GenerateRequest.parse({
@@ -174,21 +177,26 @@ export const generateMedia = defineTool({
     }
     const { model, usd, seconds } = await generate.estimate(request, ownerId);
     refuseWithoutKey(ready, model);
-    if (usd > MEDIA_LIMIT_USD) {
+    if (actor && usd > MEDIA_LIMIT_USD) {
       throw new AppError(
         402,
         "too_expensive",
-        `This would cost about ${dollars(usd)}. One message may spend ${dollars(MEDIA_LIMIT_USD)}. Make it shorter, or make it in the editor.`,
+        `This would cost about ${dollars(usd)}. One call may spend ${dollars(MEDIA_LIMIT_USD)}. Make it shorter, or make it in the editor.`,
       );
     }
-    const asset = await generate.start(
-      {
-        ...{ ownerId, projectId, purpose: input.kind },
-        runId: mediaRun(groupId),
-        runLimitUsd: MEDIA_LIMIT_USD,
-      },
-      request,
-    );
+    const stop = () => {
+      session.isOverLimit = true;
+      const { kind, name } = input;
+      return limitReached(session, { kind, count: 1, what: name, usd, model });
+    };
+    // Before the check for real people, which costs a little too.
+    if (!actor && (await session.mediaSpent()) + usd > session.limitUsd) throw await stop();
+    const spend = { ...{ ownerId, projectId, purpose: input.kind }, ...session.mediaSpend };
+    const asset = await generate.start(spend, request).catch(async (error) => {
+      const isLimit = error instanceof AppError && error.code === "run_limit";
+      // A program outside has no chat to show a button in.
+      throw isLimit && !actor ? await stop() : error;
+    });
     session.library.unshift(asset);
     const name = quoted(asset.name);
     return {
@@ -198,12 +206,18 @@ export const generateMedia = defineTool({
   },
 });
 
+const WAITS_FOR_YES =
+  "Nothing was made, because the plan waits for a yes.\nOnly the button under the plan agrees to its price: ask the user to press it. If they want something else, call show_plan with that.";
+
+/** Only what works now has a price. The rest is one line, so that nobody plans with it. */
 function modelList({ models, problem }: Ready): string {
-  const lines = models.map(({ id, note, price, provider, ready }) => {
-    const needs = ready ? "ready" : `needs a key for ${PROVIDERS[provider].label}`;
-    return `${id} (${needs}): ${note} ${price}`;
-  });
-  return [problem, ...lines].filter(Boolean).join("\n");
+  if (problem) return problem;
+  const lines = models
+    .filter((m) => m.ready)
+    .map(({ id, note, price }) => `${id}: ${note} ${price}`);
+  const others = new Set(models.filter((m) => !m.ready).map((m) => PROVIDERS[m.provider].label));
+  const more = others.size ? `More with a key in Settings for: ${[...others].join(", ")}.` : "";
+  return ["Ready now:", ...lines, more].filter(Boolean).join("\n");
 }
 
 /** Before anything is sent or paid. A name that is not known is refused later, with its own words. */
@@ -296,6 +310,7 @@ export const progress = defineTool({
     "How files being made, clips from a long video, and exports stand. Give files to wait until they, their transcripts, and clips from them are ready, for about a minute at most. If they need longer, call it again.",
   input: z.object({ files: z.array(z.string()).max(20).default([]) }),
   does: "read",
+  waits: true,
   async run(session, input, signal) {
     const { services, options } = session;
     const { ownerId, projectId, actor } = options;
@@ -320,7 +335,8 @@ export const progress = defineTool({
       await sleep(ASK_EVERY_MS, undefined, { signal });
     }
     const writing = await beingWritten();
-    await session.reloadFiles();
+    // Not while another call is adding a file.
+    await session.inTurn(() => session.reloadFiles());
     const files = session.library.filter((a) => ids.includes(a.id) || isBusy(a));
     const exports = (await services.jobs.list(ownerId, projectId, "export")).slice(0, MAX_EXPORTS);
     const link = (id: string) =>

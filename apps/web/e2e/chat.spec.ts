@@ -116,6 +116,28 @@ test("what cannot be made says why under its step, and leads to the right key", 
   await expect(done.getByText("(localhost")).toHaveCount(0);
 });
 
+test("a plan shows its price, and one press agrees to it", async ({ page, baseURL }) => {
+  await page.request.put("/api/providers/elevenlabs/key", {
+    headers: { origin: baseURL! },
+    data: { key: "a-key-that-is-long-enough" },
+  });
+  await say(page, "Make me a whole video");
+  const card = page.getByRole("region", { name: "Plan" });
+  await expect(card).toContainText("My wheel left without me.");
+  await expect(card).toContainText(/4 voices of 60 s, with .*\$/);
+  await expect(card).toContainText("Not possible now. Nothing here can make video clips yet.");
+  await expect(card.getByRole("link", { name: "Settings" })).toBeVisible();
+  const yes = card.getByRole("button", { name: /^Yes, make it, up to \$\d+\.\d\d$/ });
+  await expect(card).toContainText(/About \$\d\.\d\d, never more than \$\d+\.\d\d\./);
+  await yes.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("I start with the first shot.")).toBeVisible();
+  await expect(card).toContainText("You agreed to this.");
+  await expect(card.getByRole("button")).toHaveCount(0);
+  await page.reload();
+  await expect(card).toContainText("You agreed to this.");
+});
+
 test("a model that cannot answer says why before it is chosen, and after", async ({ page }) => {
   const model = page.getByRole("button", { name: /^Model:/ });
   // The usual model has a key here, so nothing is in the way.

@@ -4,7 +4,14 @@ import { playback } from "../editor/playback.ts";
 import type { ApiError } from "../lib/api.ts";
 import { addTyping, mergeLoaded, putMessage, type Typing } from "./live.ts";
 import type { ChatRemote, Message } from "./server.ts";
-import { type Attachment, type Chat, isActive, type NewTurn, type Turn } from "./types.ts";
+import {
+  type Attachment,
+  type Chat,
+  isActive,
+  type NewTurn,
+  type Step,
+  type Turn,
+} from "./types.ts";
 
 /** The server gives no more than this at once. */
 const NEWEST = 200;
@@ -49,6 +56,7 @@ export interface ChatState {
   retry(turn: Turn, model?: string): Promise<void>;
   /** False when it no longer fits the project. */
   decide(turn: Turn, accept: boolean): Promise<boolean>;
+  answerOffer(turn: Turn, step: Step, accept: boolean, model?: string): Promise<boolean>;
   remove(chatId: string): Promise<void>;
   close(): void;
 }
@@ -390,6 +398,13 @@ export function createChat(remote: ChatRemote, projectId: string) {
       },
       decide: (turn, accept) =>
         attempt(async () => receive(await remote.decide(get().chatId!, turn.id, accept))),
+      answerOffer: (turn, { id: partId, offer }, accept, model) =>
+        attempt(async () => {
+          const { upToUsd } = offer!;
+          const answer = accept ? { accept, upToUsd, model } : { accept };
+          await remote.answerOffer(get().chatId!, turn.id, { partId, ...answer });
+          await reload();
+        }),
       async remove(chatId) {
         if (!(await attempt(() => remote.remove(chatId)))) return;
         waiting.write(chatId, []);

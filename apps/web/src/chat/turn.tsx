@@ -9,6 +9,7 @@ import { IconButton } from "../ui/icon-button.tsx";
 import { Textarea } from "../ui/textarea.tsx";
 import { useAttachmentName } from "./attach.tsx";
 import { useMarkEdit, useMarkOps } from "./mark.ts";
+import { OfferCard } from "./offer.tsx";
 import { type Edit, isActive, type Part, type Step, type Turn } from "./types.ts";
 import { countChanges, dollars, isSettings, lasted, siteOf, tooLong } from "./words.ts";
 
@@ -20,6 +21,7 @@ export interface TurnActions {
   /** False when it could not be undone. */
   undo(turn: Turn): Promise<boolean>;
   decide(turn: Turn, accept: boolean): void;
+  answerOffer(turn: Turn, step: Step, accept: boolean): Promise<boolean>;
   /** Where the key is that the message is about. */
   openSettings(message: string): void;
 }
@@ -29,6 +31,8 @@ interface Props {
   edits: Edit[];
   /** The last one can be tried again. */
   last: boolean;
+  /** It shows the newest price, and no answer is being written. */
+  canAgree: boolean;
   actions: TurnActions;
 }
 
@@ -36,17 +40,29 @@ const standing = (edits: Edit[]) => edits.filter((e) => !e.undone);
 
 /** One request, what was done about it, and what it changed. Drawn again only when it changed. */
 export const TurnView = memo(function TurnView(props: Props) {
-  const { turn, edits } = props;
+  const { turn, edits, actions, canAgree } = props;
+  const priced = offerIn(turn);
   return (
     <article data-status={turn.status} className="flex flex-col gap-2">
       <Prompt {...props} />
       <Progress turn={turn} />
       {!isActive(turn) && edits.length > 0 && <Summary {...props} />}
       {turn.proposal && <Proposal {...props} />}
+      {priced?.offer && (
+        <OfferCard
+          offer={priced.offer}
+          open={canAgree}
+          onAnswer={(accept) => actions.answerOffer(turn, priced, accept)}
+        />
+      )}
       <Ending {...props} />
     </article>
   );
 });
+
+/** The last price in an answer. */
+export const offerIn = ({ parts }: Turn): Step | undefined =>
+  parts.findLast((part) => part.type === "step" && part.offer) as Step | undefined;
 
 function Prompt({ turn, edits, actions }: Props) {
   const nameOf = useAttachmentName();

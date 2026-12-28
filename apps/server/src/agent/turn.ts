@@ -23,6 +23,7 @@ import { type Call, serveTools } from "./tool-server.ts";
 import { type AgentTool, agentTools, type ToolResult, withRevision } from "./tools/index.ts";
 import { exportOf } from "./tools/making.ts";
 import { clipsPaidIn } from "./tools/many-clips.ts";
+import { LimitReached } from "./tools/plan.ts";
 
 const MAX_STEPS = 16;
 /** For programs, whose steps we do not see. */
@@ -58,6 +59,7 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
   let session: EditSession | undefined;
   const results: Results = new Map();
   try {
+    const { plan, budget } = await chats.work(chatId!, job.ownerId);
     const [request, ...older] = (await chats.before(message, HISTORY)).reverse();
     // A worker that died left this answer half done. What it did is in the project's history.
     const done = await projects.editsInGroup(chat.projectId, job.ownerId, message.groupId!);
@@ -72,6 +74,8 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
       undoable: job.payload.undoable as number[],
       hasUndone: done.some((r) => r.kind === "undo"),
       earlierTries: job.payload.earlierTries as string[] | undefined,
+      budget,
+      waitsForYes: plan?.status === "open",
     });
     await answer.start();
     const exportsOf = (exports: Job[]) =>
@@ -86,6 +90,7 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
       clipsMade: await clipsPaidIn(session, session.options.earlierTries ?? []),
       exportedBefore: exportsOf(await session.exportsOfEarlierTries()),
       ready: await whatIsReady(services, job.ownerId),
+      work: { plan, limitUsd: budget?.limitUsd, spentUsd: await session.mediaSpent() },
     });
     if (program) {
       await converseWithProgram(program, session, answer, messages, results, signal);
@@ -246,7 +251,11 @@ async function converseWithProgram(
       await answer.toolEnded(id, "done", result);
       return withRevision(session, tool, result);
     } catch (error) {
-      await answer.toolFailed(id, error);
+      // The program closed the call, for example because it waited long enough. Nothing is wrong.
+      if (callSignal.aborted && !signal.aborted && !(error instanceof AppError)) {
+        const status = tool.does === "read" ? "done" : "failed";
+        await answer.toolEnded(id, status, { text: "The program stopped waiting for this." });
+      } else await answer.toolFailed(id, error);
       throw error;
     }
   };
@@ -285,7 +294,7 @@ function act(
   signal: AbortSignal | undefined,
   planned = () => {},
 ) {
-  return session.inTurn(async () => {
+  const turn = async () => {
     signal?.throwIfAborted();
     try {
       if (tool.does === "edit") {
@@ -308,7 +317,9 @@ function act(
         "This tool failed on our side. Try another way, or tell the user.",
       );
     }
-  });
+  };
+  // Waiting in line for each other, two calls would take longer than their program waits.
+  return tool.waits ? session.settled().then(turn) : session.inTurn(turn);
 }
 
 function asSdkTool(agentTool: AgentTool, session: EditSession, results: Results) {
@@ -447,10 +458,11 @@ class Answer {
     await this.save();
   }
 
-  async toolEnded(id: string, status: "done" | "failed", { text, said }: ToolResult) {
+  async toolEnded(id: string, status: "done" | "failed", { text, said, offer }: ToolResult) {
     const part = this.parts.find((p) => p.type === "tool" && p.id === id);
     if (part?.type !== "tool" || part.status !== "running") return;
-    Object.assign(part, { status, summary: text.slice(0, 4000), ...(said && { said }) });
+    const more = { ...(said && { said }), ...(offer && { offer }) };
+    Object.assign(part, { status, summary: text.slice(0, 4000), ...more });
     await this.save();
   }
 
@@ -461,7 +473,9 @@ class Answer {
     if (part?.type === "tool" && part.name === "generate_media" && code !== "review_first") {
       part.why = message.split("\n")[0]!;
     }
-    await this.toolEnded(id, "failed", { text: message });
+    const cause = causeOf(error);
+    const offer = cause instanceof LimitReached ? cause.offer : undefined;
+    await this.toolEnded(id, "failed", { text: message, offer });
   }
 
   async finish(change: Partial<ChatMessage>) {

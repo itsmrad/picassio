@@ -1,0 +1,154 @@
+import { z } from "zod";
+import type { ChatOffer, OfferItem } from "../../db/schema.ts";
+import { AppError } from "../../errors.ts";
+import { MADE, type Ready, whatIsReady } from "../../generate/ready.ts";
+import { GenerateRequest, MediaKind } from "../../generate/request.ts";
+import { type EditSession, MEDIA_LIMIT_USD } from "../session.ts";
+import { defineTool } from "./tool.ts";
+import { dollars } from "./waiting.ts";
+
+/** For a picture or a voice that is made again. */
+const ROOM = 1.25;
+/** Nobody should agree to more than this with one press. */
+const MOST_USD = 50;
+/** A voice reads about this many letters in a second. */
+const LETTERS_A_SECOND = 15;
+
+/** Up to the next ten cents, so that the number on the button is easy to read. */
+export const roundUp = (usd: number) => Math.ceil(Math.round(usd * 1000) / 100) / 10;
+
+const Item = z.object({
+  kind: MediaKind,
+  count: z.number().int().min(1).max(100),
+  seconds: z.number().min(0.5).max(600).optional().describe("Of each one. Leave out for pictures"),
+  model: z.string().max(100).optional().describe("Leave out for the usual one"),
+});
+
+export const showPlan = defineTool({
+  name: "show_plan",
+  title: "Writing the plan",
+  description:
+    "Show the user a plan with its price, and a button to agree. Use it before you make a whole new video, or whenever new media will cost more than one message may spend. The price is worked out here, from what can be made now: do not write prices yourself. Then end your answer: only their press on the button sets the limit, and you are asked to go on after it. Call it again when they want the plan changed.",
+  outside:
+    "Work out what a plan costs, from what can be made now. Show the user the plan and the price, and wait for their yes before you make anything.",
+  input: z.object({
+    lines: z
+      .array(z.object({ label: z.string().min(1).max(30), text: z.string().min(1).max(600) }))
+      .min(1)
+      .max(8)
+      .describe("Such as First line, Story, Who, Look, Length, and I assumed. Short and plain"),
+    make: z.array(Item).min(1).max(12).describe("Everything new that has to be made"),
+  }),
+  does: "read",
+  async run(session, { lines, make }) {
+    const ready = await whatIsReady(session.services, session.options.ownerId);
+    const possible = make.filter(({ kind }) => !ready[kind].problem);
+    const missing = [...new Set(make.map(({ kind }) => ready[kind].problem))].filter(
+      (problem) => problem !== undefined,
+    );
+    if (!possible.length) throw new AppError(422, "no_key", missing[0]!);
+    const items = await Promise.all(possible.map((item) => priced(session, item, ready)));
+    const usd = items.reduce((sum, item) => sum + item.usd, 0);
+    const upToUsd = roundUp(usd * ROOM);
+    if (upToUsd > MOST_USD) {
+      const text = `This would cost about ${dollars(usd)}, and one plan can cost ${dollars(MOST_USD)}. Make it shorter, or plan the first part only.`;
+      throw new AppError(402, "too_expensive", text);
+    }
+    const notes = [...missing.map((problem) => `Not possible now. ${problem}`), ...risks(items)];
+    const offer: ChatOffer = { kind: "plan", lines, items, notes, usd, upToUsd, status: "open" };
+    const price = `about ${dollars(usd)}, never more than ${dollars(upToUsd)}`;
+    if (session.options.actor) {
+      const each = `Each call of generate_media may spend ${dollars(MEDIA_LIMIT_USD)}.`;
+      return { text: [...planLines(offer), `Price: ${price}. ${each}`].join("\n") };
+    }
+    session.waitsForYes = true;
+    return {
+      text: `The user sees the plan, with its price: ${price}. ${notes.join(" ")}\nEnd your answer now, in one short sentence. Nothing can be made before they press the button.`,
+      said: "Wrote the plan",
+      offer,
+    };
+  },
+});
+
+async function priced(
+  session: EditSession,
+  { kind, count, seconds, model }: z.output<typeof Item>,
+  ready: Record<MediaKind, Ready>,
+): Promise<OfferItem> {
+  const found = ready[kind].models.find((m) => m.id === model);
+  const isVoice = kind === "voice";
+  const request = GenerateRequest.parse({
+    kind,
+    // What it says does not change the price, except for a voice, which costs by the letter.
+    prompt: "a".repeat(isVoice ? Math.ceil((seconds ?? 30) * LETTERS_A_SECOND) : 1),
+    model: found?.ready ? found.id : undefined,
+    durationMs: isVoice || !seconds ? undefined : Math.round(seconds * 1000),
+    projectId: session.options.projectId,
+  });
+  const one = await session.services.generate.estimate(request, session.options.ownerId);
+  const { label } = ready[kind].models.find((m) => m.id === one.model)!;
+  const long = seconds && kind !== "image" ? ` of ${seconds} s` : "";
+  const what = `${count} ${count === 1 ? ONE[kind] : MADE[kind]}${long}, with ${label}`;
+  return { kind, count, what, usd: one.usd * count, model: one.model };
+}
+
+const ONE: Record<MediaKind, string> = {
+  image: "picture",
+  video: "video clip",
+  voice: "voice",
+  music: "piece of music",
+  sfx: "sound effect",
+};
+
+/** Said before anything is paid. */
+function risks(items: OfferItem[]) {
+  const clips = items.filter((i) => i.kind === "video").reduce((sum, i) => sum + i.count, 0);
+  const pictures = items.some((i) => i.kind === "image");
+  return clips > 1 && !pictures
+    ? ["Each clip is made by itself, so faces and clothes can change from one to the next."]
+    : [];
+}
+
+export const planLines = ({ lines, items, notes }: ChatOffer) => [
+  ...lines.map(({ label, text }) => `${label}: ${text}`),
+  ...items.map(({ what, usd }) => `To make: ${what}, about ${dollars(usd)}`),
+  ...notes,
+];
+
+/** Work stopped at its limit. Holds what the person can press to go on. */
+export class LimitReached extends AppError {
+  readonly offer: ChatOffer;
+  constructor(limitUsd: number, offer: ChatOffer) {
+    super(
+      402,
+      "run_limit",
+      `Stopped at the limit of ${dollars(limitUsd)}. What is made so far is kept.\n${AFTER_LIMIT}`,
+    );
+    this.offer = offer;
+  }
+}
+const AFTER_LIMIT =
+  "Order nothing more. Use what is made, say what is done and what is left, and end your answer. The user has a button to go on.";
+export const alreadyStopped = () =>
+  new AppError(402, "run_limit", `Not ordered, because the limit is reached.\n${AFTER_LIMIT}`);
+
+/** Enough for the rest of the plan, or without one for a few more like this. */
+export async function limitReached(session: EditSession, next: OfferItem) {
+  const { budget } = session.options;
+  const made = budget ? await session.services.spending.countOf(budget.id) : {};
+  const rest = (budget?.items ?? []).flatMap((item) => {
+    const done = Math.min(item.count, made[item.kind] ?? 0);
+    made[item.kind] = (made[item.kind] ?? 0) - done;
+    const count = item.count - done;
+    return count ? [{ ...item, count, usd: (item.usd / item.count) * count }] : [];
+  });
+  const left = rest.reduce((sum, item) => sum + item.usd, 0);
+  const usd = Math.max(left, next.usd);
+  const more = roundUp(usd * ROOM);
+  return new LimitReached(session.limitUsd, {
+    ...{ kind: "more", lines: [], notes: [], status: "open", usd },
+    items: rest.length ? rest : [next],
+    upToUsd: budget ? more : Math.max(more, MEDIA_LIMIT_USD),
+    budgetId: budget?.id,
+  });
+}

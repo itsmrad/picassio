@@ -12,6 +12,13 @@ const message = chat.messages[":messageId"];
 export type Loaded = InferResponseType<typeof chat.$get, 200>;
 export type Message = Loaded["messages"][number];
 
+interface OfferYes {
+  partId: string;
+  accept: true;
+  upToUsd: number;
+  model?: string;
+}
+
 /** What the chat needs from the server. Tests replace it. */
 export interface ChatRemote {
   chats(): Promise<Array<{ id: string; title: string; updatedAt: string }>>;
@@ -23,6 +30,12 @@ export interface ChatRemote {
   stop(chatId: string, messageId: string): Promise<Message>;
   retry(chatId: string, messageId: string, model?: string): Promise<Message>;
   decide(chatId: string, messageId: string, accept: boolean): Promise<Message>;
+  /** A yes makes the price on the button the limit. */
+  answerOffer(
+    chatId: string,
+    messageId: string,
+    answer: { partId: string; accept: false } | OfferYes,
+  ): Promise<unknown>;
   listen(on: {
     message(message: Message): void;
     typing(typing: Typing & { chatId: string }): void;
@@ -52,6 +65,8 @@ export const serverChat = (projectId: string): ChatRemote => ({
     read(message.retry.$post({ param: { id, messageId }, json: { model } })),
   decide: (id, messageId, accept) =>
     read(message.proposal.$post({ param: { id, messageId }, json: { accept } })),
+  answerOffer: (id, messageId, json) =>
+    read(message.offer.$post({ param: { id, messageId }, json })),
   listen: (on) =>
     listen(
       projectId,
@@ -133,12 +148,13 @@ function toParts(parts: Message["parts"]): Part[] {
     .toReversed()
     .map((part): Part => {
       if (part.type === "text") return part;
-      const { id, name, status, title, said, why } = part;
+      const { id, name, status, title, said, why, offer } = part;
       if (status === "done") worked.add(name);
       const corrected = status === "failed" && worked.has(name);
       return {
         ...{ type: "step", id, status: corrected ? "corrected" : status, text: said ?? title },
         ...(why && !corrected && { why }),
+        ...(offer && { offer }),
       };
     })
     .toReversed();

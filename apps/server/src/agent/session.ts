@@ -13,6 +13,7 @@ import {
   wordsOf,
 } from "@picassio/core";
 import type { Asset } from "../assets/service.ts";
+import type { OfferItem } from "../db/schema.ts";
 import { AppError } from "../errors.ts";
 import type { Services } from "../services.ts";
 import type { Translated } from "../smart/translate.ts";
@@ -43,6 +44,10 @@ export interface SessionOptions {
   hasUndone?: boolean;
   /** The groups of earlier tries at the same message. */
   earlierTries?: string[];
+  /** What the user agreed to pay for this work. */
+  budget?: { id: string; limitUsd: number; items: OfferItem[] };
+  /** A plan is on the screen that they have not agreed to yet. */
+  waitsForYes?: boolean;
 }
 
 /** Most that media may cost for one message, besides the answer itself. */
@@ -62,6 +67,9 @@ export class EditSession {
   library: Asset[] = [];
   readonly options: SessionOptions;
   readonly services: Services;
+  /** Nothing is ordered while a plan waits for its yes, or once the money is used. */
+  waitsForYes: boolean;
+  isOverLimit = false;
   /** Edits waiting for review. Only filled when proposing. */
   proposed: Op[] = [];
   proposedLabels: string[] = [];
@@ -80,6 +88,7 @@ export class EditSession {
     this.services = services;
     this.options = options;
     this.undoable = options.undoable && [...options.undoable];
+    this.waitsForYes = !!options.waitsForYes;
   }
 
   static async open(services: Services, options: SessionOptions) {
@@ -160,6 +169,22 @@ export class EditSession {
   /** Waits for a tool that is still at work, because an edit being saved cannot be called back. */
   async settled() {
     await this.queue;
+  }
+
+  /** What new media for this message may cost: what the user agreed to, or the usual limit. */
+  get limitUsd() {
+    return this.options.budget?.limitUsd ?? MEDIA_LIMIT_USD;
+  }
+  get mediaSpend() {
+    const { budget, groupId } = this.options;
+    const limit = budget ? { budgetId: budget.id } : { runLimitUsd: MEDIA_LIMIT_USD };
+    return { runId: mediaRun(groupId), ...limit };
+  }
+
+  mediaSpent() {
+    const { budget, groupId } = this.options;
+    const { spending } = this.services;
+    return budget ? spending.budgetTotal(budget.id) : spending.runTotal(mediaRun(groupId));
   }
 
   /** What was started for this message, also before an interruption. */
