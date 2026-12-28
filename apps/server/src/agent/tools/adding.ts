@@ -121,13 +121,15 @@ export const addMedia = defineTool({
       case "over": {
         picture();
         const durationMs = Math.min(length, Math.max(1, videoEnd - at) || length);
-        const track = draft.trackFor("overlay", at, durationMs);
         const clip = make(at, durationMs);
         if (clip.type === "video") clip.muted = !input.keep_sound;
         const sticker = await isSticker(session.services, asset, signal);
         if (sticker && clip.type === "image") {
           clip.transform = { fit: "contain", scale: STICKER_SCALE };
         }
+        const track = sticker
+          ? draft.trackFor("overlay", at, durationMs)
+          : draft.trackForPicture(at, durationMs);
         draft.do({ type: "clip.add", trackId: track.id, clip });
         return done(
           `Show ${asset.name}`,

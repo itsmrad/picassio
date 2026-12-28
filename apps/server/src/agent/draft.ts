@@ -107,6 +107,27 @@ export class Draft {
     return track;
   }
 
+  /** For a picture that fills the frame: over everything, but under a title that stands there. */
+  trackForPicture(startMs: number, durationMs: number): Track {
+    const { tracks } = this.doc;
+    const during = (t: Track) =>
+      t.clips.filter((c) => c.startMs < startMs + durationMs && clipEnd(c) > startMs);
+    const top = tracks.findLastIndex((t) => t.role === "overlay" && !t.hidden && during(t).length);
+    if (top < 0 || during(tracks[top]!).some((c) => c.type !== "text")) {
+      return this.trackFor("overlay", startMs, durationMs);
+    }
+    const below = tracks[top - 1];
+    if (below?.role === "overlay" && !below.locked && !below.hidden && !during(below).length) {
+      return below;
+    }
+    const track = Track.parse({
+      ...{ id: newId("trk"), kind: "visual", role: "overlay" },
+      name: `${NAMES.overlay} ${tracks.filter((t) => t.role === "overlay").length + 1}`,
+    });
+    this.do({ type: "track.add", track, index: top });
+    return track;
+  }
+
   /** Cuts every clip that is playing at this moment, except music. */
   splitAt(atMs: number, only?: (clip: Clip) => boolean) {
     for (const track of this.doc.tracks) {

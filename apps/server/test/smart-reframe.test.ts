@@ -26,6 +26,7 @@ function lookOf(durationMs: number, people: (atMs: number) => Person[], cuts: nu
         h,
         score: 0.9,
         talk,
+        eyes: 0.25,
       })),
       things: [],
     });
