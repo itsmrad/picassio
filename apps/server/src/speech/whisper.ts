@@ -1,12 +1,12 @@
 import { type ChildProcess, fork } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createReadStream } from "node:fs";
 import { mkdir, rename, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 import type { TranscriptWord } from "@picassio/core";
+import { hashOf } from "../assets/service.ts";
 import { saveTo } from "../download.ts";
 import { AppError } from "../errors.ts";
 import { findParts, lengthMs, readPart } from "./pcm.ts";
@@ -168,7 +168,7 @@ async function fetchModel(folder: string, signal: AbortSignal, say: ListenOption
   let have = 0;
   for (const file of FILES) {
     const path = join(folder, file.path);
-    if ((await sha256(path).catch(() => null)) === file.sha256) {
+    if ((await hashOf(createReadStream(path)).catch(() => null)) === file.sha256) {
       have += file.size;
       continue;
     }
@@ -199,7 +199,7 @@ async function fetchModel(folder: string, signal: AbortSignal, say: ListenOption
     const part = `${path}.${randomUUID()}`;
     try {
       await saveTo(part, response, { most: file.size, signal: both });
-      if ((await sha256(part)) !== file.sha256) {
+      if ((await hashOf(createReadStream(part))) !== file.sha256) {
         const message =
           "Something else arrived instead of the speech model. Check this server's internet connection, then try again.";
         throw new AppError(502, "wrong_file", message);
@@ -209,10 +209,4 @@ async function fetchModel(folder: string, signal: AbortSignal, say: ListenOption
       await rm(part, { force: true });
     }
   }
-}
-
-async function sha256(path: string): Promise<string> {
-  const hash = createHash("sha256");
-  await pipeline(createReadStream(path), hash);
-  return hash.digest("hex");
 }

@@ -499,8 +499,9 @@ const hills: Art = (s, area, quiet) => {
     cloud(s, c.x - r * 1.3 + drift * 7 * u, c.y + r * 0.35, r * 0.5, colors.surface);
   }
   const lift = (i: number) => (1 - s.arrive(i * 90, 700)) * 0.12 * h;
-  const base = quiet ? 0.985 : s.shape === "tall" ? 0.86 : 0.9;
-  const size = quiet ? 0.045 : 0.13;
+  // Tall frames have a lot of room under their words.
+  const base = quiet ? s.pick(0.985, 0.92, 0.985) : s.pick(0.9, 0.86, 0.9);
+  const size = quiet ? s.pick(0.045, 0.085, 0.045) : 0.13;
   hill(
     s,
     h * (base - (quiet ? 0.03 : 0.09)) + lift(0),

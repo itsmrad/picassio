@@ -49,7 +49,7 @@ export class DiskStorage implements Storage {
     return path;
   }
 
-  async putFile(key: string, path: string, _mime: string, { finished = false } = {}) {
+  async putFile(key: string, path: string, _mime?: string, { finished = false } = {}) {
     const target = this.path(key);
     await mkdir(dirname(target), { recursive: true });
     if (finished) {
@@ -66,8 +66,14 @@ export class DiskStorage implements Storage {
     }
     // Written beside the target first, so a reader never sees half a file.
     const partial = `${target}.partial`;
-    await pipeline(createReadStream(path), createWriteStream(partial));
-    await rename(partial, target);
+    try {
+      await pipeline(createReadStream(path), createWriteStream(partial));
+      await rename(partial, target);
+    } catch (error) {
+      // On a full disk, what was written so far would stay in the way.
+      await rm(partial, { force: true });
+      throw error;
+    }
   }
 
   async getFile(key: string, path: string, signal?: AbortSignal) {

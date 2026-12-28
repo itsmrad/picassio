@@ -102,7 +102,7 @@ async function imported(path: string) {
   await assets.ingest(made, path);
   const { files } = await until(async () => {
     const now = await assets.get(made.id, ana.userId);
-    return now.files.strip && now;
+    return now.files.strip ? now : null;
   }, 50_000);
   return { size, proxy: files.proxy! };
 }
