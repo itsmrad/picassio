@@ -1,8 +1,8 @@
 import { z } from "zod";
 import { currentKeyId } from "../../access/current.ts";
+import type { Asset } from "../../assets/service.ts";
 import { AppError } from "../../errors.ts";
 import type { Job } from "../../jobs/queue.ts";
-import type { Asset } from "../../assets/service.ts";
 import type { Clip } from "../../smart/clips.ts";
 import type { Highlight } from "../../smart/highlights.ts";
 import {
@@ -64,7 +64,7 @@ export const makeClips = defineTool({
   does: "generate",
   makesProjects: true,
   async run(session, { file, captions, part, picks, edited, ...wish }, signal) {
-    const { ownerId, groupId } = session.options;
+    const { ownerId } = session.options;
     if (!(await mayMakeProjects(session))) {
       const text =
         "The API key in use may not make projects, which clips need. Tell the user to use a key that may edit in all projects.";
@@ -76,11 +76,14 @@ export const makeClips = defineTool({
     if (await picksItself(session)) {
       if (!video.transcript) {
         const { language } = request;
-        const { text, said } = await transcribe.run(session, { file, ...(language && { language }) });
+        const { text, said } = await transcribe.run(session, {
+          file,
+          ...(language && { language }),
+        });
         const next = "When the words are there, call make_clips again the same way.";
         return { text: `${text} ${next}`, said };
       }
-      if (!picks) return linesFor(session, video, request, part);
+      if (!picks) return linesFor(video, request, part);
       if (!edited) return draftsFor(video, request, picks);
       const found = await highlightsFrom(
         ...([session.services, video, request, picks] as const),
@@ -129,7 +132,7 @@ async function picksItself({ services, options }: EditSession) {
   return options.isProgram || !(await services.ai.hasKey(options.ownerId, "anthropic"));
 }
 
-function linesFor(session: EditSession, video: Asset, request: ClipsRequest, part: number) {
+function linesFor(video: Asset, request: ClipsRequest, part: number) {
   const { rules, lines, parts } = linesToPickFrom(video, request, part);
   const more =
     part < parts
@@ -204,9 +207,9 @@ export function clipsState(session: EditSession, job: Job) {
   }
   if (job.status !== "succeeded") return `Making ${what}: ${job.status}. ${job.error ?? ""}`;
   const lines = clipsOf(job).map(
-    ({ title, startMs, endMs, score, reason, projectId, note, problem }) =>
+    ({ title, startMs, endMs, lengthMs, score, reason, projectId, note, problem }) =>
       projectId
-        ? `- [${inLink(title)}](${config.APP_URL}/project/${projectId}), ${clock(endMs - startMs)} long, score ${Math.round(score)}. ${quoted(reason)}${note ? ` ${note}` : ""}`
+        ? `- [${inLink(title)}](${config.APP_URL}/project/${projectId}), ${clock(lengthMs ?? endMs - startMs)} long, score ${Math.round(score)}. ${quoted(reason)}${note ? ` ${note}` : ""}`
         : `- ${inLink(title)}: could not be made. ${problem ?? ""}`,
   );
   return `Made ${what}, best first. Each is a project of its own. In your answer, list every one as a link, exactly as it is here:\n${lines.join("\n")}`;

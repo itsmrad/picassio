@@ -66,4 +66,8 @@ function refuseIfWrong(picks: Pick[], lines: ReturnType<typeof sentences>, wishe
 }
 
 const refusal = (problems: string[]) =>
-  new AppError(422, "bad_picks", `Mend these picks and call make_clips again:\n${problems.join("\n")}`);
+  new AppError(
+    422,
+    "bad_picks",
+    `Mend these picks and call make_clips again:\n${problems.join("\n")}`,
+  );

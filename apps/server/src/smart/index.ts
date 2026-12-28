@@ -508,7 +508,7 @@ export function registerSmartJobs(services: Services) {
     };
     const asset = await services.assets.get(assetId, ownerId);
     let note: string | undefined;
-    const project = await makeHighlightProject(services, asset, clip, {
+    const made = await makeHighlightProject(services, asset, clip, {
       ...{ job, signal, captionStyle },
       reframe: async (doc) => {
         const context = { ownerId, project: { doc }, signal, progress };
@@ -518,7 +518,7 @@ export function registerSmartJobs(services: Services) {
       },
       look: () => lookAt(services, asset, clip, { place: { ownerId }, signal }),
     });
-    return { projectId: project.id, note };
+    return { ...made, note };
   };
   jobs.handle(MAKE, makeProject, { perPerson: 1 });
   jobs.handle(CLIPS_JOB, (context) => makeClips(services, context), {

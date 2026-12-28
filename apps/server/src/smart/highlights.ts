@@ -12,6 +12,8 @@ import {
   type ProjectDoc,
   phrases,
   plain,
+  projectDurationMs,
+  type Range,
   SENTENCE_END,
   type SpokenWord,
   spokenWords,
@@ -24,7 +26,7 @@ import { tokenCost } from "../ai/catalog.ts";
 import { type Asset, Assets } from "../assets/service.ts";
 import { AppError } from "../errors.ts";
 import { type Job, PermanentError } from "../jobs/queue.ts";
-import { author, type Project } from "../projects/service.ts";
+import { author } from "../projects/service.ts";
 import type { Services } from "../services.ts";
 import { ask, type Effort } from "../studio/ask.ts";
 import { appErrorIn } from "../studio/runs.ts";
@@ -74,10 +76,15 @@ type Scores = z.infer<typeof Scores>;
 /** The opening counts most: whoever leaves there sees nothing of the rest. */
 const WEIGHTS: Scores = { hook: 0.35, flow: 0.25, value: 0.25, share: 0.15 };
 
+const Stretch = z.object({ startMs: z.number().int().min(0), endMs: z.number().int().min(1) });
+type Stretch = z.infer<typeof Stretch>;
+
 export const Highlight = z.object({
   /** Where it plays in the source. */
   startMs: z.number().int().min(0),
   endMs: z.number().int().min(1),
+  /** What is cut out in between, in order. */
+  without: z.array(Stretch).max(40).optional(),
   title: z.string().min(1).max(200),
   /** The words it opens with. */
   opening: z.string(),
@@ -94,6 +101,8 @@ export const Pick = z.object({
   firstLine: z.number(),
   firstWords: z.string(),
   lastLine: z.number(),
+  /** Lines in between that wander off. */
+  leaveOut: z.array(z.number()).max(40).optional(),
   title: z.string(),
   reason: z.string(),
   scores: Scores,
@@ -103,11 +112,12 @@ const Picks = z.object({ clips: z.array(Pick) });
 
 export const FIELDS = `- firstLine, lastLine: the numbers of the lines it starts in and ends with.
 - firstWords: the first four to six words of the clip, copied exactly from its first line.
-- title: at most eight words, in the language of the transcript. It says what the clip delivers, without promising more than it does.
+- leaveOut: the numbers of lines in between that are cut out, or []. Take out a line that wanders off, repeats, or only agrees. What stays must follow on by itself, and must mean what the speaker meant.
+- title: it stands large on the picture during the first seconds. Two to six words in the language of the transcript, such as a reader stops for: the surprise, the question, or the lesson, in plain words. True to what is said, and not the words the clip opens with.
 - reason: one short sentence on why someone would stop and watch.
 - scores: each 0 to 100, compared with the other clips. hook: how much the first two seconds make a stranger stay. flow: how well a stranger can follow it from its first word to its last. value: what the viewer learns or feels. share: how likely someone is to send it to a friend.`;
 const FORM = `Answer with JSON only:
-{"clips": [{"firstLine": 0, "firstWords": "", "lastLine": 0, "title": "", "reason": "", "scores": {"hook": 0, "flow": 0, "value": 0, "share": 0}}]}
+{"clips": [{"firstLine": 0, "firstWords": "", "lastLine": 0, "leaveOut": [], "title": "", "reason": "", "scores": {"hook": 0, "flow": 0, "value": 0, "share": 0}}]}
 ${FIELDS}`;
 
 export const pickRules = ({ length, count }: Wishes) => {
@@ -133,8 +143,9 @@ export const editRules = ({
 You get each clip with the lines around it. Lines with ">" are in the clip. For each clip:
 1. Read only its own lines, from the first word, as that stranger. Who speaks of what, and why does it matter? Words such as "it", "that", "he", "they", "there", or "the second one" must point at something said inside the clip. A story needs its beginning: what the person wanted, or where they were.
 2. Set the start. The first line is a whole sentence that says or asks something a stranger wants to hear more about. When the clip is an answer and the question names the subject, start with the question, also when it is not in the clip yet. Leave out a lead-in such as "so", "and", "well", or "um" by starting right after it. Never start in the middle of a sentence. Leave out a slow start: of two starts that a stranger understands, take the later one, closer to the surprise.
-3. Set the end. Stop on the sentence where the point lands: the outcome, the lesson, or the joke. Leave out what follows, such as agreement, thanks, or the next question. If the story or the joke is not over, go on until it is. The last sentence must sound like an ending.
-4. Leave the clip out if no start and end make it clear, complete, and worth a stranger's time. Fewer good clips are better than one that makes no sense.
+3. Tighten the middle. Take out lines that wander off, repeat, or only agree. A clip that says it in half the time is better.
+4. Set the end. Stop on the sentence where the point lands: the outcome, the lesson, or the joke. Leave out what follows, such as agreement, thanks, or the next question. If the story or the joke is not over, go on until it is. The last sentence must sound like an ending.
+5. Leave the clip out if no start and end make it clear, complete, and worth a stranger's time. Fewer good clips are better than one that makes no sense.
 
 Each clip is ${LENGTHS[length].ask}. Clips must not overlap. Give the best ${count ?? MOST} at most.
 Score each clip as you cut it, and be strict: 80 is a clip you would post yourself, and 50 is one you would not.
@@ -177,13 +188,14 @@ const AROUND = { before: 10, after: 10 };
 /** Each clip between its neighbours, for the editor, who has to see what would be missed. */
 export function drafts(picks: Pick[], lines: Phrase[]): string {
   return picks
-    .map(({ title, firstLine, lastLine }) => {
+    .map((pick) => {
+      const { title, firstLine, lastLine } = pick;
       const from = Math.max(0, firstLine - AROUND.before);
       const near = lines.slice(from, lastLine + 1 + AROUND.after).map((line, n) => {
         const i = from + n;
-        return `${i >= firstLine && i <= lastLine ? "> " : ""}${numbered(line, i)}`;
+        return `${isKept(pick, i) ? "> " : ""}${numbered(line, i)}`;
       });
-      return `Clip: ${title}\n${near.join("")}`;
+      return `Clip: ${title}, ${secondsOf(pick, lines)} s\n${near.join("")}`;
     })
     .join("\n");
 }
@@ -310,19 +322,39 @@ export function parts(lines: Phrase[], most = PART_CHARACTERS): string[] {
 const clock = (ms: number) =>
   `${Math.floor(ms / 60_000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
 
-export function problemsWith(
-  { title, firstLine, lastLine, firstWords }: Pick,
-  lines: Phrase[],
-  { length }: Wishes,
-): string[] {
+const isKept = ({ firstLine, lastLine, leaveOut }: Pick, line: number) =>
+  line >= firstLine && line <= lastLine && !leaveOut?.includes(line);
+
+/** Where the clip begins in its first line, once a lead-in is left out. */
+const openingOf = (first: Phrase, { firstWords }: Pick) =>
+  findWords(first.words, firstWords)[0]?.[0];
+
+/** How long it plays. Its lines exist. */
+function secondsOf(pick: Pick, lines: Phrase[]) {
+  const from = openingOf(lines[pick.firstLine]!, pick)?.startMs ?? lines[pick.firstLine]!.startMs;
+  const all = lines[pick.lastLine]!.endMs - from;
+  // With the pause after it, which goes too.
+  const gone = lines.map((line, i) =>
+    i > pick.firstLine && i < pick.lastLine && !isKept(pick, i)
+      ? lines[i + 1]!.startMs - line.startMs
+      : 0,
+  );
+  return Math.round((all - gone.reduce((sum, ms) => sum + ms, 0)) / 1000);
+}
+
+export function problemsWith(pick: Pick, lines: Phrase[], { length }: Wishes): string[] {
+  const { title, firstLine, lastLine, firstWords } = pick;
   const first = lines[firstLine];
   const last = lines[lastLine];
   if (!first || !last || lastLine < firstLine) {
     return [`"${title}": there are no lines ${firstLine} to ${lastLine}.`];
   }
-  const opening = findWords(first.words, firstWords)[0]?.[0];
-  if (!opening) return [`"${title}": line ${firstLine} does not contain "${firstWords}".`];
-  const seconds = Math.round((last.endMs - opening.startMs) / 1000);
+  if (!openingOf(first, pick))
+    return [`"${title}": line ${firstLine} does not contain "${firstWords}".`];
+  if (!isKept(pick, firstLine) || !isKept(pick, lastLine)) {
+    return [`"${title}" leaves out its own first or last line. Start or end it elsewhere.`];
+  }
+  const seconds = secondsOf(pick, lines);
   const { ask, least, most } = LENGTHS[length];
   if (seconds >= least && seconds < most) return [];
   return [`"${title}" is ${seconds} seconds long. Make it ${ask}, or leave it out.`];
@@ -349,12 +381,15 @@ export function chooseHighlights(
     );
     const opening = first.words.slice(said).find((word) => !isEmpty(word)) ?? first.words[said]!;
     const range = cutPoints(words, opening, last.words.at(-1)!, durationMs, peaks);
-    const seconds = (range.endMs - range.startMs) / 1000;
+    const without = leftOut(pick, lines, words, durationMs, peaks);
+    const gone = without.reduce((sum, { startMs, endMs }) => sum + endMs - startMs, 0);
+    const seconds = (range.endMs - range.startMs - gone) / 1000;
     if (seconds < least || seconds > most) continue;
     if (chosen.some((c) => c.startMs < range.endMs && range.startMs < c.endMs)) continue;
     const from = words.indexOf(opening);
     chosen.push({
       ...range,
+      ...(without.length && { without }),
       title: pick.title.trim().slice(0, 200) || "Clip",
       opening: words
         .slice(from, from + 12)
@@ -366,6 +401,24 @@ export function chooseHighlights(
     });
   }
   return chosen.slice(0, count ?? MOST);
+}
+
+/** The stretches between lines that stay, cut in the quiet beside them. */
+function leftOut(
+  pick: Pick,
+  lines: Phrase[],
+  words: SpokenWord[],
+  durationMs: number,
+  peaks?: Uint8Array,
+): Stretch[] {
+  const kept = lines.filter((_, i) => isKept(pick, i));
+  return kept.flatMap((line, i) => {
+    const next = kept[i + 1];
+    if (!next || lines[lines.indexOf(line) + 1] === next) return [];
+    const from = cutPoints(words, line.words[0]!, line.words.at(-1)!, durationMs, peaks).endMs;
+    const to = cutPoints(words, next.words[0]!, next.words.at(-1)!, durationMs, peaks).startMs;
+    return to > from ? [{ startMs: from, endMs: to }] : [];
+  });
 }
 
 /** Words that only join a sentence to the one before it, or agree with it. */
@@ -435,7 +488,9 @@ export async function loudness({ storage }: Services, asset: Asset, signal: Abor
 
 export const SHORTEST_CUT_MS = 1000;
 /** What a highlight needs to become a project: where it is and what to call it. */
-export const Cut = Highlight.pick({ startMs: true, endMs: true, title: true }).refine(
+export const Cut = Highlight.pick({
+  ...{ startMs: true, endMs: true, title: true, without: true },
+}).refine(
   ({ startMs, endMs }) => endMs - startMs >= SHORTEST_CUT_MS && endMs - startMs <= 10 * 60_000,
   "A clip is between one second and ten minutes long.",
 );
@@ -454,7 +509,7 @@ export async function makeHighlightProject(
     captionStyle?: CaptionLook;
     signal: AbortSignal;
   },
-): Promise<Project> {
+): Promise<{ projectId: string; lengthMs: number }> {
   const clip = {
     type: "video",
     id: newId("clip"),
@@ -473,7 +528,13 @@ export async function makeHighlightProject(
   const captionStyle = captionLook(shaped, options.captionStyle ?? "bold");
   const said = new Map([[asset.id, asset.transcript ? wordsOf(asset.transcript) : []]]);
   // After the new shape, so that the camera moves on over a cut instead of starting again.
-  const tightening = tighten(shaped, spokenWords(shaped, said));
+  const gone = (cut.without ?? []).map(
+    ({ startMs, endMs }): Range => [
+      Math.max(0, startMs - cut.startMs),
+      Math.min(clip.durationMs, endMs - cut.startMs),
+    ],
+  );
+  const tightening = tighten(shaped, spokenWords(shaped, said), gone);
   const tight = applyOps(shaped, tightening);
   const words = spokenWords(tight, said);
   ops.push(
@@ -493,7 +554,7 @@ export async function makeHighlightProject(
   const { projects } = services;
   const { id: commitId, ownerId } = options.job;
   const projectId = commitId.replace("tsk_", "prj_");
-  const project = await projects.get(projectId, ownerId).catch((error) => {
+  await projects.get(projectId, ownerId).catch((error) => {
     if (!(error instanceof AppError)) throw error;
     return projects.create(ownerId, cut.title, wide.canvas, projectId);
   });
@@ -502,5 +563,5 @@ export async function makeHighlightProject(
     label: "Clip from a longer video",
     author: author(),
   });
-  return project;
+  return { projectId, lengthMs: projectDurationMs(tight) };
 }

@@ -2,6 +2,7 @@ import {
   clipEnd,
   findCleanUp,
   isTall,
+  mergeRanges,
   newId,
   type Op,
   type ProjectDoc,
@@ -20,16 +21,21 @@ import type { Look } from "./look.ts";
 const PAUSE_MS = 650;
 const LEAVE_MS = 260;
 
-/** Takes out long pauses, "um", and words said twice by accident. */
-export function tighten(doc: ProjectDoc, words: SpokenWord[]): Op[] {
-  const cuts = findCleanUp(doc, words, {
+/** Takes out what is `gone` already, long pauses, "um", and words said twice by accident. */
+export function tighten(doc: ProjectDoc, words: SpokenWord[], gone: Range[] = []): Op[] {
+  const staying = words.filter(
+    (w) => !gone.some(([from, to]) => from <= w.startMs && w.endMs <= to),
+  );
+  const cuts = findCleanUp(doc, staying, {
     pausesOverMs: PAUSE_MS,
     leaveMs: LEAVE_MS,
     fillers: true,
     repeats: true,
   });
   const draft = new Draft(doc);
-  draft.removeTime(cuts.map(({ startMs, endMs }): Range => [startMs, endMs]));
+  draft.removeTime(
+    mergeRanges([...gone, ...cuts.map(({ startMs, endMs }): Range => [startMs, endMs])]),
+  );
   return draft.ops;
 }
 
@@ -90,8 +96,7 @@ export function headsIn(doc: ProjectDoc, look: Look, untilMs: number): Head[] {
     return look.sights.flatMap(({ atMs, faces }) => {
       const at = startMs + (atMs - inMs) / speed;
       if (at < startMs || at >= until) return [];
-      const now = (prop: "x" | "y" | "scale") =>
-        animated(transform, prop, offsetMs + at - startMs);
+      const now = (prop: "x" | "y" | "scale") => animated(transform, prop, offsetMs + at - startMs);
       const wide = covers * now("scale");
       const high = wide / shape;
       return faces

@@ -1,6 +1,6 @@
 import type { TranscriptWord } from "@picassio/core";
 import { describe, expect, it } from "vitest";
-import { chooseHighlights, sentences, Wishes } from "../src/smart/highlights.ts";
+import { chooseHighlights, problemsWith, sentences, Wishes } from "../src/smart/highlights.ts";
 
 /** Each word takes 300 ms and is followed by 100 ms of quiet. A sentence is followed by 700 ms. */
 function said(text: string): TranscriptWord[] {
@@ -111,5 +111,21 @@ describe("choosing highlights", () => {
       text: w.text.replace(".", ""),
     }));
     expect(sentences(plain).map((l) => l.text)).toEqual(["one two", "three four", "five six"]);
+  });
+
+  it("cuts out lines in between, and counts the length without them", () => {
+    const wishes = Wishes.parse({ length: "short" });
+    const wandering = pick(1, 3);
+    expect(problemsWith(wandering, lines, wishes)[0]).toContain("Make it 15 to 28 seconds long");
+    const tight = { ...wandering, leaveOut: [2] };
+    expect(problemsWith(tight, lines, wishes)).toEqual([]);
+    const [clip] = chooseHighlights(lines, [tight], total, undefined, wishes);
+    const [gone] = clip!.without!;
+    expect(gone!.startMs).toBeGreaterThan(lines[1]!.endMs);
+    expect(gone!.endMs).toBeLessThan(lines[3]!.startMs);
+    expect(clip!.endMs).toBeGreaterThan(lines[3]!.endMs);
+    expect(problemsWith({ ...wandering, leaveOut: [1] }, lines, wishes)[0]).toContain(
+      "its own first",
+    );
   });
 });

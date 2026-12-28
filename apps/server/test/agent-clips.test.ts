@@ -183,3 +183,38 @@ test("a key that may not make projects gets no clips, and no links to them", asy
   expect(model).toHaveBeenCalledTimes(calls);
   expect(await (await withKey(["read", "edit", "generate"])).progress()).toContain("/project/");
 }, 60_000);
+
+test("a linked program picks the clips itself, without a key and for free", async () => {
+  const { ai, projects } = server.services;
+  vi.mocked(ai.keyFor).mockRejectedValue(new Error("no key"));
+  const { use } = await longTalk({ isProgram: true });
+  const ask = { file: "talk.mp4", count: 2, length: "short" };
+  const read = await use("make_clips", ask);
+  expect(read.text).toContain("1 [0:30] word30 word31");
+  expect(read.text).toContain("up to 3 from different moments");
+
+  const wrong = { ...ask, picks: [{ ...pick(0, "Off", 90), lastLine: 9 }] };
+  await expect(use("make_clips", wrong)).rejects.toThrow("there are no lines 0 to 9");
+
+  const picks = [pick(1, "Second best", 60), pick(0, "The best", 90)];
+  const drafts = await use("make_clips", { ...ask, picks });
+  expect(drafts.text).toContain("Clip: The best\n> 0 [0:00] word0");
+  expect(drafts.text).toContain("edited true");
+
+  const { text } = await use("make_clips", { ...ask, picks, edited: true });
+  expect(text).toContain("It is free.");
+  expect(text.indexOf("[The best]")).toBeLessThan(text.indexOf("[Second best]"));
+  expect(model).not.toHaveBeenCalled();
+  const [, id] = text.match(/\/project\/(prj_\w+)\)/)!;
+  const { doc } = await projects.get(id!, ana.userId);
+  const title = doc.tracks.flatMap((t) => t.clips).find((c) => c.type === "text");
+  expect(title).toMatchObject({ text: "The best", startMs: 0 });
+}, 60_000);
+
+test("picks that lie over each other are sent back", async () => {
+  const { use } = await longTalk({ isProgram: true });
+  const picks = [pick(0, "One", 90), pick(0, "The same", 60)];
+  await expect(use("make_clips", { file: "talk.mp4", picks, edited: true })).rejects.toThrow(
+    '"The same": overlaps',
+  );
+});

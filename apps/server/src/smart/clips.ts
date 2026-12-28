@@ -43,7 +43,13 @@ export interface PaidBy {
   runId: string;
   runLimitUsd: number;
 }
-export type Clip = Highlight & { projectId?: string; note?: string; problem?: string };
+export type Clip = Highlight & {
+  projectId?: string;
+  /** How long it plays, once the pauses are out. */
+  lengthMs?: number;
+  note?: string;
+  problem?: string;
+};
 
 interface Work extends ClipsRequest, Partial<PaidBy> {
   /** What is done or on its way, so that a worker that takes over does not pay for it again. */
@@ -181,11 +187,14 @@ async function makeProjects(services: Services, { job, signal, progress }: JobCo
       );
     say(0);
     const { status, result, error } = await ended(services, one, signal, say);
-    const { projectId, note } = (result ?? {}) as Pick<Clip, "projectId" | "note">;
+    const { projectId, lengthMs, note } = (result ?? {}) as Pick<
+      Clip,
+      "projectId" | "lengthMs" | "note"
+    >;
     clips.push({
       ...found[i]!,
       ...(status === "succeeded"
-        ? { projectId, ...(note && { note }) }
+        ? { projectId, lengthMs, ...(note && { note }) }
         : { problem: error ?? "Making this clip was stopped." }),
     });
   }
