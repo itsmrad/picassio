@@ -1,6 +1,7 @@
 import { ChevronDown } from "lucide-react";
 import { type ReactNode, useEffect } from "react";
 import { Link, useLocation } from "wouter";
+import { helpAction } from "../help/help-dialog.tsx";
 import { auth } from "../lib/api.ts";
 import { themeActions, useTheme } from "../lib/theme.ts";
 import { settingsActions } from "../settings/names.ts";
@@ -71,6 +72,7 @@ function AccountMenu() {
       items={[
         { heading: data?.user.email ?? "" },
         menuItem(settings),
+        menuItem(helpAction),
         { label: "Theme", items: themeActions.map(menuItem) },
         "separator",
         menuItem(leave),

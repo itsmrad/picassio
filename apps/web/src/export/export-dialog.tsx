@@ -5,6 +5,7 @@ import { clock } from "../dock/clock.ts";
 import { ChoiceRow, NumberCell, Row } from "../dock/fields.tsx";
 import { LostGraphics } from "../dock/lost-graphics.tsx";
 import { MissingLetters } from "../dock/missing-letters.tsx";
+import { UploadMedia } from "../dock/upload-media.tsx";
 import { usePlayback } from "../editor/playback.ts";
 import { useEditor } from "../editor/store.ts";
 import { api, read } from "../lib/api.ts";
@@ -15,6 +16,7 @@ import { Menu } from "../ui/menu.tsx";
 import { Segmented } from "../ui/segmented.tsx";
 import { ExportList } from "./export-list.tsx";
 import { projectDownloads } from "./project-downloads.ts";
+import { PublishKit } from "./publish-kit.tsx";
 import { saveFile } from "./save-file.ts";
 import {
   type Choice,
@@ -147,7 +149,12 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   return (
     <Dialog open onClose={onClose} title="Export" width={480}>
       {lengthMs === 0 ? (
-        <p className="text-text-2">The timeline is empty. Add something to it first.</p>
+        <div className="flex flex-col items-start gap-3">
+          <p className="text-text-2">
+            The timeline is empty. Upload media, then add it to the timeline.
+          </p>
+          <UploadMedia onClick={onClose} />
+        </div>
       ) : (
         <form
           aria-label="Export settings"
@@ -304,6 +311,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
           </div>
         </form>
       )}
+      {lengthMs > 0 && <PublishKit />}
       <ExportList projectId={projectId} />
     </Dialog>
   );

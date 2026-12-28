@@ -23,6 +23,8 @@ and the sound wave. You can use the file as soon as it shows its picture.
 - **This project** shows the media of this project. **Everything** shows all your media.
 - Search looks in names and tags. The menu on a file lets you add, rename, tag, download, or
   delete it.
+- **Add on top** in that menu shows a picture or video over the others, from the playhead. A picture
+  with a clear background is made small, like a sticker. Drag it in the preview to its place.
 
 ## Deleting
 
@@ -32,6 +34,9 @@ A deleted file is kept for 7 days, so that undo can bring it back. Its space is 
 
 Each person may keep 100 GB. The person who runs the server can change this with `STORAGE_LIMIT_GB`
 (`0` means no limit).
+
+When it is full, uploads, exports, stock files, and anything made with AI are refused until you remove
+media. A file that AI was already making is still kept, because it is paid for.
 
 ## Where the files are
 

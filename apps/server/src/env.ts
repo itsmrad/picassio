@@ -101,6 +101,10 @@ const Env = z.object({
 
 export type Config = z.infer<typeof Env> & { AUTH_SECRET: string; ENCRYPTION_KEY: string };
 
+/** Whether only this computer opens the app at this address. */
+export const isAtHome = (address: string) =>
+  ["localhost", "127.0.0.1", "[::1]"].includes(new URL(address).hostname);
+
 export function loadConfig(source: NodeJS.ProcessEnv = process.env): Config {
   // An empty value in .env means "not set".
   const set = Object.fromEntries(Object.entries(source).filter(([, v]) => v !== ""));
@@ -112,10 +116,15 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): Config {
       "ROLE=web and ROLE=worker need DATABASE_URL: embedded Postgres is for one process.",
     );
   }
-  const home = ["localhost", "127.0.0.1", "[::1]"].includes(new URL(env.APP_URL).hostname);
+  const home = isAtHome(env.APP_URL);
   if (env.LOCAL_AGENTS && (env.NODE_ENV === "production" || !home)) {
     throw new Error(
       "LOCAL_AGENTS uses your own subscription, so it works only on your own computer: without NODE_ENV=production, and with APP_URL on localhost.",
+    );
+  }
+  if (env.NODE_ENV === "development" && !home && env.APP_URL.startsWith("https:")) {
+    throw new Error(
+      "Set NODE_ENV=production, because APP_URL is a public address. Without it, sign-in has no limit, and the log shows links that set a new password.",
     );
   }
   if (env.SMTP_URL && !env.MAIL_FROM) throw new Error("SMTP_URL needs MAIL_FROM.");

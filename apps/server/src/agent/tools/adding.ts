@@ -1,3 +1,6 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   AssetRef,
   type Canvas,
@@ -11,11 +14,14 @@ import {
   isVisual,
   newId,
   SAFE,
+  STICKER_SCALE,
   TextAnimation,
 } from "@picassio/core";
 import { z } from "zod";
-import { Assets } from "../../assets/service.ts";
+import { type Asset, Assets } from "../../assets/service.ts";
 import { AppError } from "../../errors.ts";
+import { canBeSeeThrough, isSeeThrough } from "../../media/convert.ts";
+import type { Services } from "../../services.ts";
 import { Draft } from "../draft.ts";
 import { sec, span, Time } from "../time.ts";
 import { quoted } from "../view.ts";
@@ -24,11 +30,24 @@ import { defineTool } from "./tool.ts";
 const STILL_MS = 4000;
 const MAX_REPEATS = 200;
 
+/** A picture with a clear background, which would cover the video if it were as large. */
+async function isSticker({ assets, ffmpeg, storage }: Services, asset: Asset, signal: AbortSignal) {
+  if (!canBeSeeThrough(asset.mime)) return false;
+  const folder = await mkdtemp(join(tmpdir(), "picassio-sticker-"));
+  try {
+    const path = join(folder, "original");
+    await storage.getFile(assets.fileKey(asset, "original"), path, signal);
+    return await isSeeThrough(ffmpeg, path, asset.mime, signal);
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+}
+
 export const addMedia = defineTool({
   name: "add_media",
   title: "Adding a file",
   description:
-    'Put a file from the list on the timeline. how: "end" after the last main clip; "insert" at "at" and push the rest later; "over" shows it on top from "at" while the sound below goes on (for B-roll and images); "sound" adds music, a voice, or an effect; "replace" swaps the file of the clip named in "replace", keeping its place, for example another song.',
+    'Put a file from the list on the timeline. how: "end" after the last main clip; "insert" at "at" and push the rest later; "over" shows it on top from "at" while the sound below goes on (for B-roll and images; one with a clear background is small, as a sticker); "sound" adds music, a voice, or an effect; "replace" swaps the file of the clip named in "replace", keeping its place, for example another song.',
   input: z.object({
     file: z.string(),
     how: z.enum(["end", "insert", "over", "sound", "replace"]),
@@ -41,7 +60,7 @@ export const addMedia = defineTool({
     keep_sound: z.boolean().default(false).describe('With "over": also play the file\'s sound'),
   }),
   does: "edit",
-  async run(session, input) {
+  async run(session, input, signal = new AbortController().signal) {
     const id = session.assets.find(input.file);
     const asset = session.library.find((a) => a.id === id)!;
     if (asset.status !== "ready") {
@@ -105,10 +124,14 @@ export const addMedia = defineTool({
         const track = draft.trackFor("overlay", at, durationMs);
         const clip = make(at, durationMs);
         if (clip.type === "video") clip.muted = !input.keep_sound;
+        const sticker = await isSticker(session.services, asset, signal);
+        if (sticker && clip.type === "image") {
+          clip.transform = { fit: "contain", scale: STICKER_SCALE };
+        }
         draft.do({ type: "clip.add", trackId: track.id, clip });
         return done(
           `Show ${asset.name}`,
-          `${name} now shows on top at ${span(at, at + durationMs)}.`,
+          `${name} now shows on top at ${span(at, at + durationMs)}${sticker ? ", small and in the middle, because its background is clear" : ""}.`,
         );
       }
       case "sound": {
