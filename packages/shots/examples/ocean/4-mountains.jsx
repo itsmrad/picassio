@@ -32,7 +32,7 @@ const RIDGE = [
 export default function Shot(props) {
   return props.t < props.at("circles") - 0.12 ? <Peaks {...props} /> : <Planet {...props} />;
 }
-function Peaks({ t, at }) {
+function Peaks({ t }) {
   return (
     <>
       <Paint
@@ -41,7 +41,7 @@ function Peaks({ t, at }) {
       <Space
         sharp={0.55}
         start={({ scene, camera }) => {
-          scene.fog = new THREE.Fog("#0a5a70", 5, 46);
+          scene.fog = new THREE.Fog("#0a5a70", 12, 62);
           const ground = new THREE.PlaneGeometry(70, 130, 110, 200);
           ground.rotateX(-Math.PI / 2);
           const spot = ground.attributes.position;
@@ -82,24 +82,26 @@ function Peaks({ t, at }) {
           );
           const glow = [];
           for (let z = -65; z < 65; z += 1)
-            glow.push(new THREE.Vector3(5 * Math.sin(z * 0.07), 0.9 + 0.4 * Math.sin(z), z));
+            glow.push(new THREE.Vector3(5 * Math.sin(z * 0.07), 1.5 + 0.3 * Math.sin(z), z));
           const lava = new THREE.Mesh(
-            new THREE.TubeGeometry(new THREE.CatmullRomCurve3(glow), 300, 0.16, 6),
+            new THREE.TubeGeometry(new THREE.CatmullRomCurve3(glow), 300, 0.3, 6),
             new THREE.MeshBasicMaterial({ color: "#ff7a2a" }),
           );
           scene.add(lava);
           const sun = new THREE.DirectionalLight("#c9fbff", 3.2);
           sun.position.set(-8, 14, 4);
           scene.add(sun, new THREE.HemisphereLight("#7fe9ff", "#02131c", 0.9));
-          const lamp = new THREE.PointLight("#ff6a1f", 60, 14);
+          const lamp = new THREE.PointLight("#ff6a1f", 160, 16);
           scene.add(lamp);
           return (now) => {
-            const z = 52 - now * 17,
+            const z = 52 - now * 11,
               x = 5 * Math.sin(z * 0.07);
-            camera.position.set(x + 2.2 * Math.sin(now * 1.3), 7.4 - 1.3 * now, z);
-            camera.lookAt(5 * Math.sin((z - 14) * 0.07), 3.4, z - 14);
-            camera.rotateZ(0.16 * Math.sin(now * 1.6));
-            lamp.position.set(5 * Math.sin((z - 9) * 0.07), 2, z - 9);
+            camera.fov = 52;
+            camera.updateProjectionMatrix();
+            camera.position.set(x + 1.6 * Math.sin(now * 1.3), 12.5 - 0.55 * now, z);
+            camera.lookAt(5 * Math.sin((z - 22) * 0.07), 2.6, z - 22);
+            camera.rotateZ(0.12 * Math.sin(now * 1.6));
+            lamp.position.set(5 * Math.sin((z - 9) * 0.07), 3, z - 14);
           };
         }}
       />

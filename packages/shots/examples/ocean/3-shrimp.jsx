@@ -77,7 +77,14 @@ export default function Shot({ t, at, duration }) {
     <>
       <Paint code={REEF} values={{ flash: kick * 2.2 }} />
       <Camera
-        x={540 + 26 * kick * Math.sin(t * 90)}
+        x={
+          keys(t, [
+            [0, 560],
+            [snap - 0.1, 440, "smooth"],
+            [bubble, 360],
+          ]) +
+          26 * kick * Math.sin(t * 90)
+        }
         y={
           keys(t, [
             [0, 1010],
@@ -88,8 +95,8 @@ export default function Shot({ t, at, duration }) {
         zoom={keys(t, [
           [0, 1.0],
           [snap - 0.1, 1.16, "smooth"],
-          [snap + 0.12, 1.5, "snap"],
-          [bubble, 1.75],
+          [snap + 0.12, 1.28, "snap"],
+          [bubble, 1.36],
         ])}
         turn={-3 * kick}
       >
@@ -116,7 +123,7 @@ export default function Shot({ t, at, duration }) {
               return (
                 <circle
                   key={i}
-                  cx={300 - 260 * p}
+                  cx={170 - 60 * p}
                   cy="980"
                   r={60 + 1900 * p}
                   fill="none"
@@ -128,7 +135,7 @@ export default function Shot({ t, at, duration }) {
             })}
           {hit > 0 && (
             <circle
-              cx={270 - 160 * hit}
+              cx={168 - 50 * hit}
               cy="980"
               r={30 + 60 * go(t, snap, 0.3, 0, 1, "over")}
               fill="#fff3b8"

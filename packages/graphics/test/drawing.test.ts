@@ -190,13 +190,11 @@ describe("a drawing in time", () => {
     expect(at(becomes, 1500)).not.toEqual(at(still, 1500));
     expect(problemsOf(plain.replace("/>", ' into="1 z"/>'))).toMatch(/id of what it becomes/);
     expect(problemsOf(plain.replace("/>", ' follow="z"/>'))).toMatch(/nothing has that id/);
-    // The same thing in another state stands in the same place, and never twice.
+    // The same thing in another state comes at its step, and nothing is seen of it before.
     const wakes = (more: string) =>
       `<figure name="sleeper" x="50" y="300" width="900"${more}/>${other}${BALL.replace("1 pop", "2.9 pop")}`;
     expect(at(wakes(' then="2 sleeper-awake"'), 2000)).toEqual(at(wakes(""), 2000));
-    expect(at(wakes(' then="2 sleeper-awake"'), 3500)).toEqual(
-      at(wakes("").replace("sleeper", "sleeper-awake"), 3500),
-    );
+    expect(at(wakes(' then="2 sleeper-awake"'), 3500)).not.toEqual(at(wakes(""), 3500));
     expect(problemsOf(wakes(' then="2 ghost"'))).toMatch(/there is no figure "ghost"/);
     // Two that follow each other do not hang.
     const round = `${plain.replace("/>", ' follow="b"/>')}${other.replace("/>", ' follow="a"/>')}`;

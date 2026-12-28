@@ -696,4 +696,10 @@ Without Neon, the same code runs on embedded Postgres and a local folder, with n
   wrong one, or trying it would show who had an account. Accounts made without a mail server need not confirm.
 - Users' provider keys are encrypted at rest and never sent to a browser, a log, or a model.
 - FFmpeg only opens local files, with time and size limits. Playlists and SVG are refused.
-- The server does not run code written by a model. Anything that must goes to an outside sandbox.
+- The server does not run code written by a model. Anything that must goes to an outside sandbox. One
+  exception: a shot that is a web page, in `apps/server/src/shots`. It runs only in a locked Chromium that is
+  started for one film and ended after it, with no network, no keys, and limits for time and memory. Node
+  only changes its text from JSX to JavaScript. The browser takes the pictures, not the page, and nothing
+  that the page says is believed. Without Chromium's own sandbox it refuses. Nothing in the app uses it
+  yet, and a hosted server may not until its security has been reviewed: `shot-browser.test.ts` holds what
+  such a page could try.

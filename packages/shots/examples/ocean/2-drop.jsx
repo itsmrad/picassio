@@ -5,7 +5,7 @@ const DARK = `vec3 paint(vec2 p){
   c += .05*clouds(p*5.+vec2(0.,t*.3));
   return c;
 }`;
-function Fall({ x, top, bottom, wide, t, count, seed }) {
+function Fall({ x, top, bottom, wide, t, count, seed, from = 0 }) {
   return (
     <Canvas
       draw={(pen) => {
@@ -21,6 +21,21 @@ function Fall({ x, top, bottom, wide, t, count, seed }) {
           pen.beginPath();
           pen.moveTo(px, y);
           pen.lineTo(px, Math.min(bottom, y + 30 + 90 * s));
+          pen.stroke();
+        }
+        // Over the cliff it comes from the side, and bends down at the edge.
+        for (let i = 0; i < (from ? 150 : 0); i++) {
+          const s = (chance(i, 11) + t * (0.5 + 0.3 * chance(i, 12))) % 1,
+            far = Math.min(1, s * 1.25),
+            down = Math.max(0, s - 0.8) * 5;
+          const px =
+              from + (x + wide * 0.3 - from) * far - down * wide * (0.2 + 0.5 * chance(i, 13)),
+            y = top - 26 * chance(i, 14) + 90 * down * down;
+          pen.strokeStyle = `rgba(190,240,255,${0.15 + 0.3 * chance(i, 15)})`;
+          pen.lineWidth = 3 + 7 * chance(i, 16);
+          pen.beginPath();
+          pen.moveTo(px, y);
+          pen.lineTo(px - 46 * (1 - down), y + 60 * down);
           pen.stroke();
         }
         for (let i = 0; i < 26; i++) {
@@ -48,19 +63,20 @@ export default function Shot({ t, at, duration }) {
   const half = at("half"),
     dark = at("dark");
   const grow = go(t, 0.15, half + 0.35, 0, 1, "smooth");
-  const deep = 60 + grow * 1230; // the turquoise bar sinks beside the fall
-  const m = Math.round((grow * 3500) / 10) * 10;
+  const g = 0.1 + 0.9 * grow,
+    deep = 1270 * g;
+  const m = Math.round(g * 350) * 10;
   const zoom = keys(t, [
-    [0, 1.7],
-    [half + 0.5, 1, "smooth"],
-    [dark, 1.03],
-    [duration, 2.6, "in"],
+    [0, 1.3],
+    [half + 0.4, 0.8, "smooth"],
+    [dark - 0.1, 0.83],
+    [duration, 2, "smooth"],
   ]);
   const y = keys(t, [
     [0, 560],
-    [half + 0.5, 960, "smooth"],
-    [dark, 980],
-    [duration, 1560, "in"],
+    [half + 0.4, 1127, "smooth"],
+    [dark - 0.1, 1120],
+    [duration, 1500, "smooth"],
   ]);
   const lights = 1 - 0.75 * go(t, dark - 0.35, 0.5, 0, 1);
   return (
@@ -71,22 +87,23 @@ export default function Shot({ t, at, duration }) {
       />
       <Camera
         x={keys(t, [
-          [0, 560],
+          [0, 500],
           [half + 0.5, 540, "smooth"],
-          [dark, 545],
-          [duration, 660, "in"],
+          [dark - 0.1, 545],
+          [duration, 600, "smooth"],
         ])}
         y={y}
         zoom={zoom}
       >
         <div style={{ opacity: lights }}>
           <Fall
-            x={690}
-            top={270}
-            bottom={270 + 1270 * Math.max(0.12, grow)}
+            from={1500}
+            x={704}
+            top={262}
+            bottom={270 + deep}
             wide={120}
             t={t}
-            count={420}
+            count={Math.round(60 + 360 * grow)}
             seed={1}
           />
           <Svg>
@@ -124,12 +141,12 @@ export default function Shot({ t, at, duration }) {
             opacity={go(t, half - 0.35, 0.25, 0, 1) * Math.max(0, lights * 4 - 3)}
             transform={`translate(0 ${go(t, half - 0.35, 0.4, 60, 0, "over")})`}
           >
-            <path fill="#0b5a58" d="M40 1192 L150 1184 L160 1545 L40 1545Z" />
-            <path d="M40 1192 L150 1184" stroke="#79e07f" strokeWidth="10" />
-            <text x="60" y="1120" fill="#fff" style={{ font: "800 40px Montserrat" }}>
+            <path fill="#0b5a58" d="M-300 1192 L150 1184 L160 1545 L-300 1545Z" />
+            <path d="M-300 1192 L150 1184" stroke="#79e07f" strokeWidth="10" />
+            <text x="-70" y="1090" fill="#fff" style={{ font: "800 58px Montserrat" }}>
               tallest on land
             </text>
-            <text x="60" y="1168" fill="#fff" style={{ font: "800 40px Montserrat" }}>
+            <text x="-70" y="1156" fill="#fff" style={{ font: "800 58px Montserrat" }}>
               979 m
             </text>
           </g>
@@ -145,7 +162,8 @@ export default function Shot({ t, at, duration }) {
             y={keys(t, [
               [0, 420],
               [half + 0.4, 900, "smooth"],
-              [duration, 1570, "smooth"],
+              [dark - 0.1, 960],
+              [duration, 1470, "smooth"],
             ])}
             t={t}
             on={go(t, dark - 0.4, 0.15, 0, 1)}

@@ -114,21 +114,22 @@ export default function Shot({ t, at, duration }) {
             x={keys(t, [
               [0, 470],
               [falling, 560, "smooth"],
-              [dark, 400, "smooth"],
-              [dark + 0.35, 330, "snap"],
-              [duration, 190, "in"],
+              [dark + 0.15, 520, "smooth"],
+              [dark + 0.5, 260, "snap"],
+              [duration, 150, "in"],
             ])}
             y={keys(t, [
               [0, 420],
-              [falling, 1000, "smooth"],
-              [dark, 1330, "smooth"],
-              [duration, 1560, "in"],
+              [falling, 900, "smooth"],
+              [dark + 0.15, 1010, "smooth"],
+              [dark + 0.5, 640, "snap"],
+              [duration, 560, "in"],
             ])}
             turn={keys(t, [
               [0, 50],
               [falling, 20],
               [dark + 0.1, 0],
-              [dark + 0.35, -24, "snap"],
+              [dark + 0.35, 24, "snap"],
             ])}
           />
         </Svg>

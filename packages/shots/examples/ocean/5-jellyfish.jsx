@@ -90,6 +90,60 @@ function Jelly({ pen, x, y, size, old, t, turn = 0 }) {
   }
   pen.restore();
 }
+/** The baby is a stalk that holds on to a rock, with its arms up. */
+function Polyp({ pen, x, y, size, t }) {
+  pen.fillStyle = "#2b1746";
+  pen.beginPath();
+  pen.moveTo(x - 1200, y + 900);
+  pen.bezierCurveTo(x - 700, y + 60, x - 260, y - 10, x, y);
+  pen.bezierCurveTo(x + 300, y + 10, x + 700, y + 130, x + 1200, y + 900);
+  pen.fill();
+  pen.save();
+  pen.translate(x, y + 6);
+  pen.scale(size * (1 + 0.05 * Math.sin(t * 9)), size * (1 - 0.06 * Math.sin(t * 9)));
+  pen.rotate(0.13 * Math.sin(t * 4));
+  pen.lineCap = "round";
+  for (let i = 0; i < 9; i++) {
+    const u = i / 4 - 1,
+      sway = 26 * Math.sin(t * 6 + i);
+    pen.strokeStyle = i % 2 ? "#ff9ad8" : "#ffc2ea";
+    pen.lineWidth = 13;
+    pen.beginPath();
+    pen.moveTo(u * 74, -206);
+    pen.quadraticCurveTo(u * 130, -290, u * 150 + sway, -350 + 60 * u * u);
+    pen.stroke();
+  }
+  const g = pen.createLinearGradient(0, -230, 0, 0);
+  g.addColorStop(0, "#ff8ed6");
+  g.addColorStop(1, "#b23c9c");
+  pen.fillStyle = g;
+  pen.beginPath();
+  pen.moveTo(-40, 0);
+  pen.bezierCurveTo(-24, -70, -100, -110, -88, -214);
+  pen.quadraticCurveTo(0, -250, 88, -214);
+  pen.bezierCurveTo(100, -110, 24, -70, 40, 0);
+  pen.fill();
+  for (const s of [-1, 1]) {
+    pen.fillStyle = "#fff";
+    pen.beginPath();
+    pen.arc(s * 34, -160, 23, 0, 7);
+    pen.fill();
+    pen.fillStyle = "#1a0b26";
+    pen.beginPath();
+    pen.arc(s * 34, -163, 13, 0, 7);
+    pen.fill();
+    pen.fillStyle = "#fff";
+    pen.beginPath();
+    pen.arc(s * 34 + 5, -168, 5, 0, 7);
+    pen.fill();
+  }
+  pen.strokeStyle = "#5b1450";
+  pen.lineWidth = 6;
+  pen.beginPath();
+  pen.arc(0, -130, 14, 0.3, 2.8);
+  pen.stroke();
+  pen.restore();
+}
 export default function Shot({ t, at, duration }) {
   const old = at("old"),
     turns = at("turns"),
@@ -178,15 +232,7 @@ export default function Shot({ t, at, duration }) {
                 pen.fill();
               }
               const s = 0.42 * spring(t, turns + 0.45, 0.4, 0.6);
-              Jelly({
-                pen,
-                x: 540 + 90 * Math.sin(p * 4),
-                y: 960 - 60 * Math.abs(Math.sin(p * 5)),
-                size: Math.max(0.01, s),
-                old: 0,
-                t: t * 1.7,
-                turn: 0.35 * Math.sin(p * 6),
-              });
+              Polyp({ pen, x: 540, y: 1120, size: Math.max(0.01, s / 0.42), t });
             }
             if (flash > 0.02) {
               const g = pen.createRadialGradient(540, 960, 0, 540, 960, 700);

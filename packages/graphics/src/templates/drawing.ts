@@ -290,6 +290,13 @@ function prepare(source: string) {
   const all = everyPart(parts);
   for (const { mark, clip } of all)
     if (clip && !ids.has(clip)) wrong(mark, `clip="${cut(clip)}": nothing has that id`);
+  for (const { mark, into, follow } of all) {
+    if (into && !ids.has(into.how))
+      wrong(mark, `into="${cut(into.how)}": write a step and the id of what it becomes`);
+    if (follow && !ids.has(follow)) wrong(mark, `follow="${cut(follow)}": nothing has that id`);
+    const next = all.find((p) => into && p.mark.at.id === into.how);
+    if (next && !next.in) next.in = { step: into!.step, how: "fade" };
+  }
   return { parts, problems };
 }
 
