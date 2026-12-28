@@ -5,6 +5,7 @@ import { Button } from "../ui/button.tsx";
 import { cx } from "../ui/cx.ts";
 import { Progress } from "../ui/progress.tsx";
 import { useActions } from "../ui/shortcuts.ts";
+import { downloadActions } from "./project-downloads.ts";
 import { isActive, useExportNews, useExports } from "./use-exports.ts";
 
 const loadDialog = () => import("./export-dialog.tsx");
@@ -16,7 +17,15 @@ export function ExportButton() {
   const [open, setOpen] = useState(false);
   const { data: exports = [] } = useExports(projectId);
   useExportNews(projectId);
-  useActions([{ label: "Export the video", group: "Editor", run: () => setOpen(true) }]);
+  const name = useEditor((s) => s.name);
+  const status = useEditor((s) => s.status);
+  useActions([
+    { label: "Export the video", group: "Editor", run: () => setOpen(true) },
+    ...downloadActions({ id: projectId, name }).map((action) => ({
+      ...action,
+      blocked: () => status !== "saved" && "Wait until your edits are saved.",
+    })),
+  ]);
   useEffect(() => void loadDialog().catch(() => {}), []);
   const running = exports.filter(isActive);
   const share = running.reduce((sum, e) => sum + e.progress, 0) / running.length;

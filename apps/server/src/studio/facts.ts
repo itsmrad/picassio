@@ -2,6 +2,8 @@ import { type Figure, figuresIn, overlap, sameUnit } from "./numbers.ts";
 
 /** Checks that what stands on screen agrees with the script. Works on plain text, in code. */
 
+type Fields = Record<string, unknown>;
+
 /** Counting this far is not a claim. */
 const HARMLESS = 12;
 
@@ -116,43 +118,93 @@ function theWhole(parts: { label: string; value: number }[], spoken: Figure[]) {
   return parts.find((p) => near(p.value, sum - p.value))?.label;
 }
 
-interface Sides {
-  left?: { name?: string };
-  right?: { name?: string };
-  rows?: { left?: string; right?: string }[];
+interface Named {
   bars?: { label?: string }[];
   parts?: { label?: string }[];
 }
 
-/** What makes a picture say too little: nothing to compare, names without meaning, or the same words again. */
-export function thinProblems(template: string, content: unknown): string[] {
-  const { left, right, rows, bars = [], parts = [] } = content as Sides;
+/** Whether two figures count different things, as far as the text says. */
+const differ = (a: Figure, b: Figure) =>
+  a.units.length > 0 && b.units.length > 0 && !a.units.some((unit) => b.units.includes(unit));
+
+/**
+ * Nobody hears one figure and reads another. It is wrong only when there is no doubt: the narrator gives
+ * figures of the same kind in this scene, such as amounts of money, and the big one is none of them. In
+ * other languages the words for figures cannot be read, so there it is never sure.
+ */
+export function otherFigure(
+  template: string,
+  content: Fields,
+  { narration, mustShow }: { narration: string; mustShow: string[] },
+  language = "en",
+): string[] {
+  if (template !== "number" || !language.startsWith("en")) return [];
+  const { from: _, ...now } = content;
+  const [big] = drawnFigures(now);
+  if (!big?.units.length) return [];
+  const numbersOf = (f: Figure) => [...f.values, ...f.bare];
+  const said = figuresIn(narration, language);
+  const wanted = [...said, ...mustShow.flatMap((text) => figuresIn(text, language))];
+  if (wanted.some((f) => overlap(numbersOf(f), numbersOf(big)))) return [];
+  const same = said.filter((f) => f.units.length && !differ(f, big));
+  if (!same.length) return [];
+  return [
+    `it shows ${big.text} while the narrator says ${same.map((f) => f.text.trim()).join(" and ")}. Show the figure that is said in this scene`,
+  ];
+}
+
+/** Whether the narrator says this value, with its unit when both have one. */
+export function isSaid(
+  value: number,
+  { prefix, suffix }: { prefix?: string; suffix?: string },
+  narration: string,
+  language: string,
+): boolean {
+  const [shown] = drawnFigures({ value, prefix, suffix });
+  return figuresIn(narration, language).some(
+    (f) => overlap(f.values, shown!.values) && !differ(f, shown!),
+  );
+}
+
+/**
+ * The one big figure of a "number" lands as it is said, whatever words the model chose for its cue. When
+ * the same figure is said twice, or counts something else, the cue of the model is the better guess.
+ */
+export function cueOnFigure(
+  template: string,
+  content: Fields,
+  narration: string,
+  language: string,
+): Fields {
+  if (template !== "number") return content;
+  const { from: _, ...now } = content;
+  const [big] = drawnFigures(now);
+  if (!big) return content;
+  const alike = figuresIn(narration, language).filter((f) => overlap(f.values, big.values));
+  const [said] = alike;
+  if (!said || alike.length > 1 || differ(said, big)) return content;
+  const parts = ` ${plain(narration)} `.split(` ${plain(said.text)} `);
+  return parts.length === 2 ? { ...content, cue: said.text } : content;
+}
+
+/** A journey shows its figures only when every stop has one. */
+export function hiddenFigures(template: string, content: unknown): string[] {
+  const { stops = [] } = content as { stops?: { label: string; value?: number }[] };
+  const bare = stops.filter((s) => s.value === undefined);
+  if (template !== "travel" || !bare.length || bare.length === stops.length) return [];
+  return [
+    `no figure is shown, because ${bare.map((s) => `"${s.label}"`).join(" and ")} has none. Give every stop its "value", or leave that stop out and say it in the title`,
+  ];
+}
+
+/** What makes a picture say too little: names without meaning, or the same words again. */
+export function thinProblems(content: unknown): string[] {
+  const { bars = [], parts = [] } = content as Named;
   const problems: string[] = [];
-  if (template === "compare")
-    for (const row of rows ?? [])
-      for (const [cell = "", name = ""] of [
-        [row.left, left?.name],
-        [row.right, right?.name],
-      ]) {
-        const known = plain(name).split(" ");
-        if (
-          cell &&
-          plain(cell)
-            .split(" ")
-            .every((word) => known.includes(word))
-        )
-          problems.push(
-            `"${cell}" under "${name}" says nothing new. Give this row other answers, or leave it out`,
-          );
-      }
   // A year can be the name of a bar, and an amount cannot.
   for (const { label = "" } of [...bars, ...parts])
     if (/[\p{Sc}%,]/u.test(label) && !/\p{L}/u.test(label))
       problems.push(`nobody can tell what "${label}" is the name of. Say it in words`);
-  if (template === "compare" && rows?.length === 1)
-    problems.push(
-      "one row is not much of a comparison. Give at least two, or use another template",
-    );
   const texts = textsOf(content).map(({ text }) => plain(text));
   // Two people can both pay "$100 a month".
   const long = (text: string) => text.length >= 10 && !/\d/.test(text);

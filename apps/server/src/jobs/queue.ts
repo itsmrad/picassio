@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { newId } from "@picassio/core";
-import { and, desc, eq, inArray, lt, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, lt, notLike, or, sql } from "drizzle-orm";
 import type { Logger } from "pino";
-import { actAs, currentKeyId } from "../access/current.ts";
+import { lockAsker } from "../access/asker.ts";
+import { actAs, currentAsker, currentKeyId } from "../access/current.ts";
 import type { Database, Db, Tx } from "../db/client.ts";
 import { olderThan, PAGE } from "../db/page.ts";
 import { jobs, workers } from "../db/schema.ts";
@@ -62,6 +63,15 @@ const MAX_WAITING_JOBS = 16;
 /** People whose last turn a worker remembers. */
 const MAX_SERVED = 1000;
 const CHANNEL = "picassio_jobs";
+/** Beginnings of the types that use no AI service. All others may spend money. */
+const FREE = [
+  "asset.ingest",
+  "asset.stock",
+  "asset.transcribe.local",
+  "export",
+  "smart.",
+  "webhook.",
+];
 /** By the database's clock, which also decides when a lease has ended or a job is due. */
 const fromNow = (ms: number) => sql`now() + ${ms} * interval '1 millisecond'`;
 const lease = fromNow(LEASE_MS);
@@ -103,7 +113,9 @@ export class Jobs {
   }
 
   /** Inside a transaction, the job exists only if the transaction commits. */
-  async enqueue(input: EnqueueInput, tx: Db | Tx = this.db): Promise<Job> {
+  async enqueue(input: EnqueueInput, tx?: Tx): Promise<Job> {
+    if (!tx) return this.db.transaction((tx) => this.enqueue(input, tx));
+    await this.checkAsker(input.type, tx);
     const [created] = await tx
       .insert(jobs)
       .values({ id: newId("tsk"), keyId: currentKeyId(), ...input })
@@ -119,6 +131,12 @@ export class Jobs {
       .from(jobs)
       .where(and(eq(jobs.ownerId, input.ownerId), eq(jobs.idempotencyKey, input.idempotencyKey!)));
     return existing!;
+  }
+
+  /** So that a request held open during a password reset cannot start to spend after it. */
+  private async checkAsker(type: string, tx: Tx) {
+    const asker = currentAsker();
+    if (asker && !FREE.some((free) => type.startsWith(free))) await lockAsker(tx, asker);
   }
 
   async get(jobId: string, ownerId: string): Promise<Job> {
@@ -179,23 +197,41 @@ export class Jobs {
     return job;
   }
 
+  /** Cancels all of a person's work that may spend money. */
+  async cancelPaid(ownerId: string) {
+    const rows = await this.db
+      .select({ id: jobs.id })
+      .from(jobs)
+      .where(
+        and(
+          eq(jobs.ownerId, ownerId),
+          inArray(jobs.status, ["queued", "running"]),
+          ...FREE.map((free) => notLike(jobs.type, `${free}%`)),
+        ),
+      );
+    await allUnlessFinished(rows.map(({ id }) => this.cancel(id, ownerId)));
+  }
+
   async retry(jobId: string, ownerId: string): Promise<Job> {
-    await this.get(jobId, ownerId);
-    const [job] = await this.db
-      .update(jobs)
-      .set({
-        status: "queued",
-        keyId: currentKeyId() ?? null,
-        attempts: 0,
-        error: null,
-        progress: 0,
-        message: null,
-        cancelRequested: false,
-        runAt: sql`now()`,
-        finishedAt: null,
-      })
-      .where(and(eq(jobs.id, jobId), sql`${jobs.status} in ('failed', 'cancelled')`))
-      .returning();
+    const { type } = await this.get(jobId, ownerId);
+    const [job] = await this.db.transaction(async (tx) => {
+      await this.checkAsker(type, tx);
+      return tx
+        .update(jobs)
+        .set({
+          status: "queued",
+          keyId: currentKeyId() ?? null,
+          attempts: 0,
+          error: null,
+          progress: 0,
+          message: null,
+          cancelRequested: false,
+          runAt: sql`now()`,
+          finishedAt: null,
+        })
+        .where(and(eq(jobs.id, jobId), sql`${jobs.status} in ('failed', 'cancelled')`))
+        .returning();
+    });
     if (!job)
       throw new AppError(409, "not_failed", "Only failed or cancelled jobs can be retried.");
     await this.announce(job);
@@ -497,6 +533,15 @@ export class Jobs {
     } catch (error) {
       this.log.error({ err: error, job: job.id }, "could not clean up after job");
     }
+  }
+}
+
+/** Waits for all, and passes over what had ended before it could be cancelled. */
+export async function allUnlessFinished(cancelling: Promise<unknown>[]) {
+  for (const done of await Promise.allSettled(cancelling)) {
+    if (done.status === "fulfilled") continue;
+    const { reason } = done;
+    if (!(reason instanceof AppError && reason.code === "finished")) throw reason;
   }
 }
 

@@ -1,5 +1,6 @@
 import { clipEnd, type OpInput } from "@picassio/core";
 import { expect, test, vi } from "vitest";
+import { until } from "./helpers.ts";
 import { clipsOf, good, idsIn, studioWorld, titles } from "./studio-world.ts";
 
 /** Changing a video that is finished, also after its person has edited it. */
@@ -100,6 +101,49 @@ test("one undo after a second review takes back only what that review changed", 
   };
   expect((await undo())[1]).toBe("Second s02");
   expect(await undo()).toEqual(before);
+});
+
+test.each(["stopped and continued", "went on"])(
+  "one undo takes back only the first review once the person has edited the video: it %s",
+  async (how) => {
+    let answer = () => {};
+    const looked = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    replies.reviewer = async () => {
+      await looked;
+      return { scenes: [FINDING] };
+    };
+    const { projectId, runId } = await start({ mode: "team" });
+    await until(async () => asked.some((a) => a.who === "reviewer"));
+    const note = { id: "note", atMs: 0, name: "Mine", notes: "" };
+    if (how === "went on") await edit(projectId, { type: "markers.set", markers: [note] });
+    else {
+      await ana("POST", `/api/runs/${runId}/cancel`);
+      expect((await ana("POST", `/api/runs/${runId}/resume`, {})).status).toBe(200);
+    }
+    const before = await project(projectId);
+    drawNow("Reviewed");
+    answer();
+    await reach(runId, "succeeded");
+    expect(titles(await project(projectId))[1]).toBe("Reviewed s02");
+    expect((await ana("POST", `/api/projects/${projectId}/undo`, {})).status).toBe(200);
+    const after = await project(projectId);
+    expect(titles(after)).toEqual(titles(before));
+    expect(after.doc.markers).toEqual(before.doc.markers);
+  },
+);
+
+test("a review orders nothing for a scene that is locked", async () => {
+  const { projectId, runId } = await finished({ mode: "team" });
+  const { doc } = await project(projectId);
+  const main = doc.tracks.find((t) => t.role === "main")!;
+  await edit(projectId, { type: "track.update", trackId: main.id, patch: { locked: true } });
+  replies.reviewer = () => ({ scenes: [FINDING] });
+  await redo(runId, "review");
+  const run = await reach(runId, "succeeded");
+  expect(asked.map((a) => a.who)).toEqual(["reviewer"]);
+  expect(run.message).toContain("locked");
 });
 
 test("one undo takes back the video and what the reviewer changed", async () => {

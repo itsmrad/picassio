@@ -14,8 +14,8 @@ import { useUsage } from "./spending.tsx";
 
 const GOOD_FOR: Record<string, string> = {
   anthropic: "Claude models for the chat.",
-  openai: "GPT models for the chat.",
-  google: "Gemini models for the chat.",
+  openai: "GPT models for the chat, and pictures.",
+  google: "Gemini models for the chat, and pictures.",
   openrouter: "Models of many companies for the chat, with one key.",
   custom: "Any service for the chat that answers in OpenAI's format.",
   fal: "Pictures, video clips, music and sound effects.",

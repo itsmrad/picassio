@@ -1,10 +1,10 @@
 import { z } from "zod";
 import { backdrop } from "../art.ts";
 import { follow } from "../camera.ts";
-import { mix } from "../color.ts";
+import { mix, readable } from "../color.ts";
 import { lerp } from "../ease.ts";
 import { fillBox } from "../shapes.ts";
-import { type Stage, split } from "../stage.ts";
+import { type Box, type Stage, split } from "../stage.ts";
 import { cue, readingMs, template, words } from "../template.ts";
 import { drawLayout, layout, type Motion, type TextLayout, text } from "../text.ts";
 import type { Ground } from "../theme.ts";
@@ -210,9 +210,14 @@ function steps(s: Stage, c: Content) {
   );
   bars.forEach((bar, i) => {
     const at = s.beat(i, count);
-    if (s.t < at) return;
-    const on = s.attention(i, count);
     const width = bar.w * (0.7 + (0.3 * (i + 1)) / count);
+    const wait = s.arrive(Math.min(at, s.place(i)), 560);
+    fillBox(ctx, { x: 0, y: bar.y, w: (bar.x + width) * wait, h: bar.h }, s.pale);
+    if (s.t < at) {
+      waiting(s, i, { x: bar.x, y: bar.y, w: 100 * u, h: bar.h }, 104);
+      return;
+    }
+    const on = s.attention(i, count);
     const p = s.arrive(at, 560);
     const box = { x: 0, y: bar.y, w: (bar.x + width) * p, h: bar.h };
     const fill = mix(colors.surface, colors.accent, on);
@@ -260,8 +265,10 @@ function staircase(s: Stage, c: Content) {
   });
   c.items.forEach((point, i) => {
     const from = starts[i]!;
-    if (s.t < from) return;
     const top = tread(i);
+    const wait = Math.min(1, s.arrive(Math.min(from, s.place(i)), 620));
+    const rise = s.h - (s.h - top) * wait;
+    fillBox(ctx, { x: wide * i, y: rise, w: wide + 1, h: s.h * 1.2 - rise }, s.pale);
     // A stair that overshoots would cover its own words.
     const p = Math.min(1, s.arrive(from, 620));
     const fill = mix(colors.bg, colors.accent, 0.3 + (0.7 * (i + 1)) / count);
@@ -270,6 +277,16 @@ function staircase(s: Stage, c: Content) {
     const left = i ? wide * i + 28 * u : safe.x;
     const right = i < count - 1 ? wide * (i + 1) - 16 * u : safe.x + safe.w;
     const base = safe.y + safe.h;
+    if (s.t < from) {
+      const spot = {
+        x: left,
+        y: top + 14 * u,
+        w: right - left,
+        h: Math.min(230 * u, base - top - 14 * u),
+      };
+      waiting(s, i, spot, 230);
+      return;
+    }
     text(
       s,
       String(i + 1),
@@ -293,6 +310,25 @@ function staircase(s: Stage, c: Content) {
       { at: from + s.after(240), opacity: lerp(s.attention(i, count), 1, away) },
     );
   });
+}
+
+/** The number of a step that has not been told yet. */
+function waiting(s: Stage, i: number, box: Box, max: number) {
+  const color = readable(mix(s.pale, s.colors.muted, 0.55), [s.pale], 3.1);
+  text(
+    s,
+    String(i + 1),
+    box,
+    {
+      role: max > 200 ? "hero" : "title",
+      max,
+      maxLines: 1,
+      valign: s.shape === "wide" ? "top" : "middle",
+      color,
+      on: s.pale,
+    },
+    { at: s.place(i) + s.after(160), enter: "fade", prop: true },
+  );
 }
 
 const item = (c: Content, i: number) => c.items[i]!.text;

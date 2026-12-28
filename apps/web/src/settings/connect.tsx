@@ -76,7 +76,9 @@ function ProgramRow({ program: { name, command, after } }: { program: Program })
             </p>
           </div>
         )}
-        {create.isPending && <p role="status">Making a key</p>}
+        <p role="status" className={key && "sr-only"}>
+          {create.isPending ? "Making a key" : key && "The command is ready to copy."}
+        </p>
         <Problem error={create.error} />
       </Dialog>
     </li>
