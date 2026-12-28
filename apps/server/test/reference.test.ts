@@ -63,6 +63,14 @@ test("every reference inside the document leads somewhere", () => {
   const edit = spec.paths["/projects/{id}/commits"]!.post!;
   expect(edit["x-scope"]).toBe("edit");
   const body = spec.components.schemas.postProjectsIdCommitsBody!;
+  expect(body.additionalProperties).toBe(false);
+  const once = operations().filter(([, o]) => o.parameters.some((p) => p.in === "header"));
+  expect(once.map(([name]) => name).sort()).toEqual([
+    "POST /generate",
+    "POST /generate/:assetId/retry",
+    "POST /generate/:assetId/vary",
+    "POST /runs",
+  ]);
   expect(body.properties!.ops!.items!.$ref).toBe("#/components/schemas/Op");
 });
 
@@ -113,6 +121,7 @@ test("real answers match what the reference says", async () => {
   await matches("GET /assets", "/assets");
   await matches("GET /assets/:id", `/assets/${asset.id}`);
   await matches("PATCH /assets/:id", `/assets/${asset.id}`, { tags: ["a"] });
+  await matches("GET /assets/:id/jobs", `/assets/${asset.id}/jobs`);
   await matches("GET /assets/:id/upload", `/assets/${asset.id}/upload`);
   await matches("PUT /assets/:id/upload", `/assets/${asset.id}/upload?offset=0`, new Uint8Array(3));
   await matches("GET /assets/:id/upload/hashes", `/assets/${asset.id}/upload/hashes`);

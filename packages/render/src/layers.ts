@@ -13,13 +13,23 @@ export function newCanvas(like: Ctx, width: number, height: number): Surface {
   return new NodeCanvas(w, h);
 }
 
-const spare: Surface[] = [];
+const drawn: Surface[] = [];
+const readable: Surface[] = [];
 
-/** Lends a clear canvas for the length of `use`. Creating one per frame would be slow. */
-export function borrowCanvas<T>(like: Ctx, size: Size, use: (ctx: Ctx, canvas: Surface) => T): T {
+/**
+ * Lends a clear canvas for the length of `use`. Creating one per frame would be slow. With `reads`
+ * its pixels lie in ordinary memory, where code can get at them quickly.
+ */
+export function borrowCanvas<T>(
+  like: Ctx,
+  size: Size,
+  use: (ctx: Ctx, canvas: Surface) => T,
+  reads = false,
+): T {
+  const spare = reads ? readable : drawn;
   const index = spare.findIndex((c) => c.width === size.width && c.height === size.height);
   const canvas = index >= 0 ? spare.splice(index, 1)[0]! : newCanvas(like, size.width, size.height);
-  const ctx = canvas.getContext("2d")!;
+  const ctx = canvas.getContext("2d", { willReadFrequently: reads })!;
   ctx.save();
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   try {

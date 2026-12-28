@@ -85,12 +85,13 @@ export function isFree(track: Track, startMs: number, durationMs: number, ignore
   );
 }
 
-/** An unlocked overlay track with room for a clip, where only captions would be drawn over it. */
+/** An overlay track that is shown and unlocked, with room for a clip, where only captions would be drawn over it. */
 export const freeOnTop = ({ tracks }: ProjectDoc, startMs: number, durationMs: number) =>
   tracks.find(
     (t, i) =>
       t.role === "overlay" &&
       !t.locked &&
+      !t.hidden &&
       tracks
         .slice(i)
         .every(
@@ -98,6 +99,10 @@ export const freeOnTop = ({ tracks }: ProjectDoc, startMs: number, durationMs: n
             over.kind !== "visual" || over.role === "captions" || isFree(over, startMs, durationMs),
         ),
   );
+
+/** Where a new track goes to be drawn over every picture, and under captions. */
+export const topIndex = ({ tracks }: ProjectDoc) =>
+  tracks.findLastIndex((t) => t.kind === "visual" && t.role !== "captions") + 1;
 
 /** A span of time that is about to be removed from every track. */
 type Span = { startMs: number; endMs: number };

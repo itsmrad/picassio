@@ -5,7 +5,7 @@ import type { Action } from "../ui/shortcuts.ts";
  * The pages themselves load later, so Ctrl+K reads only this.
  */
 export const SETTINGS = [
-  { id: "account", label: "Account", also: "email password" },
+  { id: "account", label: "Account", also: "email password delete" },
   { id: "appearance", label: "Appearance", also: "theme" },
   { id: "your-keys", label: "Your keys", also: "provider AI models" },
   { id: "spending", label: "Spending", also: "cost money limit" },

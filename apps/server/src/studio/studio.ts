@@ -1,4 +1,5 @@
 import { setTimeout } from "node:timers/promises";
+import { isDeepStrictEqual } from "node:util";
 import {
   type AssetRef,
   findSound,
@@ -16,6 +17,7 @@ import { THING_NAMES } from "@picassio/graphics/things";
 import type { Logger } from "pino";
 import { z } from "zod";
 import type { Ai } from "../ai/ai.ts";
+import { PROVIDERS, type ProviderId } from "../ai/providers.ts";
 import { type Asset, Assets } from "../assets/service.ts";
 import { AppError, reasonFor } from "../errors.ts";
 import { findCheckers } from "../generate/people.ts";
@@ -147,7 +149,12 @@ export class Studio {
         : [{ key: "plan", kind: "plan", title: "Script" }],
       idempotencyKey,
     });
-    return this.deps.runs.get(id, ownerId);
+    const run = await this.deps.runs.get(id, ownerId);
+    // As the database keeps it: without the fields that are undefined.
+    if (!isDeepStrictEqual(inputOf(run).request, JSON.parse(JSON.stringify(request)))) {
+      throw new AppError(409, "key_used", "This idempotency key belongs to another video.");
+    }
+    return run;
   }
 
   /** What `create` would probably cost, and how long it would take. Spends nothing. */
@@ -161,7 +168,23 @@ export class Studio {
     // Otherwise the script would be paid for before anybody hears of it.
     if (request.voice !== "none" || request.media !== "none")
       await findCheckers(this.deps.ai, ownerId);
+    await this.checkNarrator(ownerId, request);
     return chooseSetup(request, ownerId, this.deps.ai);
+  }
+
+  /** Before the script is paid for: without its key the video could never be finished. */
+  private async checkNarrator(ownerId: string, { voice }: StudioRequest) {
+    if (voice === "none") return;
+    const { ai, generate } = this.deps;
+    const { model } = await generate.estimate({ kind: "voice", prompt: "a", ...voice }, ownerId);
+    const provider = model.split("/")[0] as ProviderId;
+    if (await ai.hasKey(ownerId, provider)) return;
+    const { label } = PROVIDERS[provider];
+    throw new AppError(
+      422,
+      "no_key",
+      `The narrator needs a key for ${label}. Add it in Settings, or turn the narrator off.`,
+    );
   }
 
   /** Saves a script that a person edited, before the scenes are made. */
@@ -614,7 +637,9 @@ export class Studio {
     const { plan, pieces, drawn, pictures, look } = await this.gather(ctx);
     const music = await this.music(ctx, plan.bible.music);
     const { run } = ctx;
-    await this.deps.projects.rename(run.projectId, run.ownerId, plan.title, UNTITLED);
+    await this.deps.projects.rename(run.projectId, run.ownerId, plan.title, {
+      only: UNTITLED,
+    });
     const revision = await this.commitOnce(
       ctx,
       () => run.id,

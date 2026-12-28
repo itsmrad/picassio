@@ -36,7 +36,7 @@ export interface Operation {
   description?: string;
   tags: string[];
   "x-scope": string;
-  parameters: { name: string; in: "path" | "query"; required: boolean; schema: Shape }[];
+  parameters: { name: string; in: "path" | "query" | "header"; required: boolean; schema: Shape }[];
   requestBody?: Content;
   responses: Record<string, Content>;
 }
@@ -49,6 +49,18 @@ export interface Spec {
   components: { schemas: Record<string, Shape>; securitySchemes: Record<string, unknown> };
 }
 
+const ONCE = {
+  name: "Idempotency-Key",
+  in: "header" as const,
+  required: false,
+  schema: {
+    type: "string",
+    minLength: 1,
+    maxLength: 200,
+    description:
+      "Made by you, for each thing you want. Sent again with the same key, a request is answered with the first result and paid for once.",
+  },
+};
 const FILE = { "application/octet-stream": { schema: { type: "string", format: "binary" } } };
 
 /** Describes every route that API keys can use, from the same schemas that check the requests. */
@@ -107,6 +119,7 @@ export function describeApi(routes: Hono<AppEnv>["routes"], server: string): Spe
           schema: { type: "string" },
         })),
         ...(query ? queryParameters(schemas[`${id}Query`]!) : []),
+        ...(note?.once ? [ONCE] : []),
       ],
       ...(json && {
         requestBody: {

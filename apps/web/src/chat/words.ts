@@ -95,3 +95,9 @@ export function whereIs(doc: ProjectDoc, clipIds: string[]) {
     endMs: Math.max(...clips.map(clipEnd)),
   };
 }
+
+/** Where a link leads. Its words can come from somebody's file and name another site. */
+export function siteOf(href = "") {
+  const url = URL.canParse(href, location.href) ? new URL(href, location.href) : null;
+  return url?.host || href;
+}

@@ -115,8 +115,7 @@ export function readProbe(probe: Probe, frames: Frame[]): MediaInfo {
 const MATRICES = ["bt709", "fcc", "bt470bg", "smpte170m", "smpte240m", "bt2020nc", "gbr"];
 
 function readVideo(stream: Stream, rotation: number): VideoInfo {
-  const [sarW = 1, sarH = 1] = (stream.sample_aspect_ratio ?? "").split(":").map(Number);
-  const width = Math.round(stream.width! * (sarW && sarH ? sarW / sarH : 1));
+  const width = Math.max(1, Math.round(stream.width! * pixelShape(stream.sample_aspect_ratio)));
   const height = stream.height!;
   const turned = Math.abs(Math.round(rotation / 90)) % 2 === 1;
   const rate = steadyRate(stream.r_frame_rate, stream.avg_frame_rate);
@@ -147,6 +146,13 @@ function readVideo(stream: Stream, rotation: number): VideoInfo {
       /^(yuva|gbrap|rgba|bgra|argb|abgr|ya\d|pal8)/.test(stream.pix_fmt ?? "") ||
       (stream.tags?.alpha_mode ?? stream.tags?.ALPHA_MODE) === "1",
   };
+}
+
+/** Width of a pixel by its height. Far from 1, it is a mistake or a trick. */
+function pixelShape(ratio = "") {
+  const [width = 0, height = 0] = ratio.split(":").map(Number);
+  const shape = width / height;
+  return shape >= 0.1 && shape <= 10 ? shape : 1;
 }
 
 const toNumber = (rate = "") => {

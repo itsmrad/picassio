@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, rm, stat, writeFile } from "node:fs/promises";
 import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import {
@@ -18,6 +18,7 @@ import { assets as assetTable, jobs as jobTable } from "../db/schema.ts";
 import { AppError, inQuotes, PlainError } from "../errors.ts";
 import { type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
 import type { Services } from "../services.ts";
+import { newWork } from "../work.ts";
 import {
   type ExportPlan,
   ExportSettings,
@@ -73,17 +74,15 @@ export async function requestExport(
 
   const snapshot = `exports/${newId("tsk")}.json`;
   const folder = join(config.DATA_DIR, "work");
+  // Kept until a job names the saved project, so that `forgetUnasked` can find it after a crash.
   const file = join(folder, snapshot.replace("/", "-"));
   await mkdir(folder, { recursive: true });
+  const payload: ExportPayload = { settings, revision: project.revision, snapshot, bytes, runId };
+  let job: Job;
   try {
     await writeFile(file, JSON.stringify(doc));
     await storage.putFile(snapshot, file, "application/json");
-  } finally {
-    await rm(file, { force: true });
-  }
-  const payload: ExportPayload = { settings, revision: project.revision, snapshot, bytes, runId };
-  try {
-    return await database.db.transaction(async (tx) => {
+    job = await database.db.transaction(async (tx) => {
       // Again, because several asked for at once must not all see the same free room.
       await lockOwner(tx, ownerId);
       await checkRoom(tx);
@@ -91,8 +90,11 @@ export async function requestExport(
     });
   } catch (error) {
     await storage.remove([snapshot]);
+    await rm(file, { force: true });
     throw error;
   }
+  await rm(file, { force: true });
+  return job;
 }
 
 /** The room that this person's other exports will take once they are done. */
@@ -136,6 +138,24 @@ async function sources({ assets }: Services, doc: ProjectDoc, ownerId: string): 
   return found;
 }
 
+/** Where an export stores what it made. */
+const madeBy = (job: Pick<Job, "id">) => ({
+  original: `exports/${job.id}/original`,
+  thumb: `exports/${job.id}/thumb`,
+});
+
+/** The asset of what an export made, once there is one. */
+async function resultOf(db: Db | Tx, job: Job): Promise<Asset | undefined> {
+  const { original } = madeBy(job);
+  const [asset] = await db
+    .select()
+    .from(assetTable)
+    .where(
+      sql`${eq(assetTable.ownerId, job.ownerId)} and ${assetTable.files}->>'original' = ${original}`,
+    );
+  return asset;
+}
+
 /** Renders a project into one file. Finished parts stay on disk, so a second try goes on from there. */
 export async function runExport(services: Services, context: JobContext) {
   const { storage, ffmpeg, projects, assets, jobs, database } = services;
@@ -175,19 +195,14 @@ export async function runExport(services: Services, context: JobContext) {
         { signal },
       );
     }
-    const original = `exports/${job.id}/original`;
+    const { original, thumb: thumbKey } = madeBy(job);
     const { mime, kind } = FORMATS[settings.format];
     await storage.putFile(original, output, mime);
-    if (info.video) await storage.putFile(`exports/${job.id}/thumb`, thumb, "image/jpeg");
+    if (info.video) await storage.putFile(thumbKey, thumb, "image/jpeg");
 
     const project = await projects.get(job.projectId!, job.ownerId);
     // Set when an earlier run got this far.
-    let [asset] = await database.db
-      .select()
-      .from(assetTable)
-      .where(
-        sql`${eq(assetTable.ownerId, job.ownerId)} and ${assetTable.files}->>'original' = ${original}`,
-      );
+    let asset = await resultOf(database.db, job);
     asset ??= await assets.create({
       ownerId: job.ownerId,
       projectId: job.projectId,
@@ -202,7 +217,7 @@ export async function runExport(services: Services, context: JobContext) {
       height: info.video?.height ?? null,
       fps: isVideo ? info.video!.fps : null,
       hasAudio: info.audio !== null,
-      files: { original, ...(info.video && { thumb: `exports/${job.id}/thumb` }) },
+      files: { original, ...(info.video && { thumb: thumbKey }) },
       generation: { export: settings, revision },
     });
     // Previews for editing with the result. Nobody waits for these.
@@ -262,8 +277,7 @@ export async function lookAt(
       .filter((t) => t.kind === "visual" && !t.hidden)
       .map((t) => ({ ...t, clips: t.clips.filter(isNear) })),
   };
-  await mkdir(join(config.DATA_DIR, "work"), { recursive: true });
-  const work = await mkdtemp(join(config.DATA_DIR, "work", "look-"));
+  const work = await newWork(config.DATA_DIR, "look", ownerId);
   try {
     const files = await fetchFiles(services, seen, ownerId, work, signal, true);
     const parts = plans.map(({ from }, i) => ({
@@ -287,7 +301,7 @@ export async function lookAt(
   }
 }
 
-const workFolder = ({ config }: Services, job: Job) =>
+const workFolder = ({ config }: Pick<Services, "config">, job: Job) =>
   join(config.DATA_DIR, "work", `export-${job.id}`);
 
 /** A failed export keeps its finished parts for another try. A cancelled one starts from nothing. */
@@ -296,7 +310,10 @@ export async function exportStopped(services: Services, job: Job) {
   await rm(workFolder(services, job), { recursive: true, force: true });
 }
 
-/** Removes the saved projects of exports that are done, or that ended before `since`. */
+/**
+ * Removes what exports that are done, or that ended before `since`, left in the storage: the saved
+ * project, and a finished file that never became an asset.
+ */
 export async function forgetSnapshots({ database: { db }, storage }: Services, since: Date) {
   const over = and(
     eq(jobTable.type, "export"),
@@ -306,15 +323,50 @@ export async function forgetSnapshots({ database: { db }, storage }: Services, s
       and(inArray(jobTable.status, ["failed", "cancelled"]), lt(jobTable.finishedAt, since)),
     ),
   );
+  const problems: unknown[] = [];
   for (const { id, payload } of await db.select().from(jobTable).where(over)) {
-    // Checked again, because someone may have asked for another try just now.
-    const [row] = await db
-      .update(jobTable)
-      .set({ payload: sql`${jobTable.payload} - 'snapshot'` })
-      .where(and(eq(jobTable.id, id), over))
-      .returning();
-    if (row) await storage.remove([(payload as unknown as ExportPayload).snapshot]);
+    const forgotten = db.transaction(async (tx) => {
+      // Checked again, because someone may have asked for another try just now.
+      const [job] = await tx
+        .update(jobTable)
+        .set({ payload: sql`${jobTable.payload} - 'snapshot'` })
+        .where(and(eq(jobTable.id, id), over))
+        .returning();
+      if (!job) return;
+      const unused = (await resultOf(tx, job)) ? [] : Object.values(madeBy(job));
+      // Before the row forgets the name, so that the next round goes on after a crash.
+      await storage.remove([(payload as unknown as ExportPayload).snapshot, ...unused]);
+    });
+    await forgotten.catch((error) => problems.push(error));
   }
+  if (problems.length) throw new AggregateError(problems, "Some old exports could not go yet.");
+}
+
+/**
+ * Removes the saved project of an export that no job was made for, because the server stopped just
+ * then. `name` is that of the local copy it left in the work folder.
+ */
+export async function forgetUnasked({ database: { db }, storage }: Services, name: string) {
+  if (!/^exports-tsk_\w+\.json$/.test(name)) return;
+  const snapshot = name.replace("-", "/");
+  const [job] = await db
+    .select({ id: jobTable.id })
+    .from(jobTable)
+    .where(and(eq(jobTable.type, "export"), sql`${jobTable.payload}->>'snapshot' = ${snapshot}`));
+  if (!job) await storage.remove([snapshot]);
+}
+
+/** Deletes an export that is not running, with everything it stored, also one that stopped halfway. */
+export async function eraseExport(
+  services: Pick<Services, "config" | "database" | "storage">,
+  job: Job,
+) {
+  const { database, storage } = services;
+  const { snapshot } = job.payload as Partial<ExportPayload>;
+  await rm(workFolder(services, job), { recursive: true, force: true });
+  const made = ["original", "thumb"].map((name) => `exports/${job.id}/${name}`);
+  await storage.remove(snapshot ? [snapshot, ...made] : made);
+  await database.db.delete(jobTable).where(eq(jobTable.id, job.id));
 }
 
 async function text(stream: AsyncIterable<Buffer>) {

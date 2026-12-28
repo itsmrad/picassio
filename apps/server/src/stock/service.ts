@@ -87,7 +87,7 @@ export class Stock {
     ownerId: string,
     input: { source: StockSource; kind: AssetKind; id: string; projectId?: string | null },
   ): Promise<Asset> {
-    const { assets, jobs } = this.deps;
+    const { assets, database, jobs } = this.deps;
     const { source, key, shared } = await this.choose(ownerId, input.kind, input.source);
     // The address, author, and licence come from the source, and never from the browser.
     let item = this.seen(source, input.kind, input.id);
@@ -97,7 +97,8 @@ export class Stock {
     }
     if (!item) throw notFound("Stock file");
     const { title, author, license, licenseUrl, sourceUrl } = item;
-    const asset = await assets.create({
+    const url = item.fileUrl;
+    const values = {
       ownerId,
       projectId: input.projectId,
       kind: item.kind,
@@ -106,15 +107,15 @@ export class Stock {
       source: "stock",
       mime: item.mime,
       attribution: { source, id: item.id, title, author, license, licenseUrl, sourceUrl },
+    } as const;
+    // Together, because an asset that is "processing" without a job would stay so for ever.
+    return database.db.transaction(async (tx) => {
+      const asset = await assets.create(values, tx);
+      const { id: assetId, projectId } = asset;
+      const payload = { assetId, url };
+      await jobs.enqueue({ type: "asset.stock", ownerId, projectId, payload, priority: 5 }, tx);
+      return asset;
     });
-    await jobs.enqueue({
-      type: "asset.stock",
-      ownerId,
-      projectId: asset.projectId,
-      payload: { assetId: asset.id, url: item.fileUrl },
-      priority: 5,
-    });
-    return asset;
   }
 
   private seen(source: StockSource, kind: AssetKind, id: string): StockFile | undefined {
@@ -166,9 +167,13 @@ export class Stock {
 
   private async runJob({ job, signal, progress }: JobContext) {
     const { assetId, url } = job.payload as { assetId: string; url: string };
-    const { assets, database } = this.deps;
-    const asset = await assets.get(assetId, job.ownerId);
-    // Already on its way: this job was stopped just before it could say so.
+    const { assets, database, jobs } = this.deps;
+    // Already on its way: this job was stopped just before it could say so. An import that goes on
+    // reads the file, so it must stay as it is. Asked first, because that import may end meanwhile.
+    const { ownerId } = job;
+    if (await jobs.unfinished({ type: "asset.ingest", ownerId, payload: { assetId } }))
+      return { assetId };
+    const asset = await assets.get(assetId, ownerId);
     if (asset.status === "ready") return { assetId };
     if (asset.status === "failed")
       await assets.update(assetId, { status: "processing", error: null });

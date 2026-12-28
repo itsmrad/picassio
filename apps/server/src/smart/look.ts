@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Readable } from "node:stream";
 import type { Asset } from "../assets/service.ts";
@@ -6,6 +6,7 @@ import { PlainError } from "../errors.ts";
 import { CUT_SCORES, readCuts } from "../media/cuts.ts";
 import { seconds } from "../media/ffmpeg.ts";
 import type { Services } from "../services.ts";
+import { newWork } from "../work.ts";
 import { type Box, type Face, findFaces, findThings, type Picture, type Thing } from "./detect.ts";
 import { lookKey, PART_MS } from "./stored.ts";
 
@@ -54,8 +55,7 @@ export async function lookAt(
       const key = lookKey(asset, n);
       const stored = await storage.size(key);
       if (!work) {
-        await mkdir(join(config.DATA_DIR, "work"), { recursive: true });
-        work = await mkdtemp(join(config.DATA_DIR, "work", "look-"));
+        work = await newWork(config.DATA_DIR, "look", asset.ownerId);
       }
       const file = join(work, "look.json");
       if (stored) {
