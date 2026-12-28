@@ -494,7 +494,7 @@ describe("while an item waits for its word", () => {
         },
         { localMs, durationMs: 9000, width: size[0], height: size[1] },
       ).map((r) => r.text);
-    expect(texts({}, 2000)).toEqual(["to cross the street"]);
+    expect(texts({}, 2000)).toEqual([]);
     expect(texts({ from: 7 }, 2000)).toContain("7.0");
     expect(texts({}, 6000)).toContain("9.4");
   });

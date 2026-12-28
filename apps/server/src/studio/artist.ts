@@ -71,6 +71,7 @@ const RULES = `You make the pictures for a narrated video. The script is finishe
 - In a "compare", every row tells the viewer something that the two names at the top do not. Leave out a row that has nothing true to say about one side.
 - A label says what a figure is, for someone who has not heard the narrator: "Growth on $17,300", and never "$17,300" as the name of a bar worth $1,200. The title says what is measured.
 - A figure stands on screen while the narrator says it. A "number" shows a figure from the narration of its own scene. When that figure comes late in the scene, give the "number" a "context", which stands there first.
+- The "label" of a "number" is read right after its figure: "$18,000" and then "or more, in one year", never "more than, in one year".
 - An item with a "value" shows that figure by itself. Its label never says it again: "Paid in", and never "Paid in: $12,000".
 - A list of phrases needs punctuation to be read as phrases: "Let go."
 - Everything listed under "Must be on screen" must be there.
