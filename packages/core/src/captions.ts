@@ -2,7 +2,7 @@ import { z } from "zod";
 import { newId } from "./ids.ts";
 import { same } from "./same.ts";
 import { CaptionClip, CaptionStyle, type ClipOf, type ProjectDoc, type Track } from "./schema.ts";
-import type { SpokenWord } from "./speech.ts";
+import { SENTENCE_END, type SpokenWord } from "./speech.ts";
 import { clipEnd } from "./timeline.ts";
 
 const MAX_WORD = 80;
@@ -42,7 +42,7 @@ export function captionCues(words: SpokenWord[], wordsPerCue: number): ClipOf<"c
       last &&
       group.length < wordsPerCue &&
       word.startMs - last.endMs < 400 &&
-      !/[.?!।。！？]$/.test(last.text);
+      !SENTENCE_END.test(last.text);
     if (joins) group.push(word);
     else groups.push([word]);
   }

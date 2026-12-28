@@ -85,6 +85,22 @@ it("cuts a repeated take, but not what the other person says in between", () => 
   expect(found[0]![2]).toBeLessThanOrEqual(1200);
 });
 
+it("leaves a whole repeated take when the other person talks over one word of it", () => {
+  const ana: Said = [
+    ["I", 0, 100],
+    ["like", 100, 300],
+    ["the", 300, 400],
+    ["red", 400, 600],
+    ["one.", 600, 900],
+    ["I", 2000, 2100],
+    ["like", 2100, 2300],
+    ["the", 2300, 2400],
+    ["red", 2400, 2600],
+    ["car.", 2600, 4900],
+  ];
+  expect(cuts(ana, [["yeah", 650, 850]], { repeats: true })).toEqual([]);
+});
+
 it("ends a sentence at a full-width mark", () => {
   const words = ["你好。", "真的？", "好！", "再见"].map((text, i) => ({
     ...{ text, startMs: i * 400, endMs: i * 400 + 390 },
