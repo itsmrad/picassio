@@ -22,14 +22,17 @@ settings file: new settings are optional unless it says otherwise.
 ```sh
 git log -1 --format=%h
 git pull
-docker compose up --build --detach --wait
+docker compose build
+docker compose up --detach --wait
 curl http://localhost:8787/api/ready
 ```
 
 The first line shows the version you have now. Write it down, in case you want to go back. The server
 keeps working while the new version is built, and stops for a few seconds when it changes over.
 
-If you run several workers, add `--scale worker=3` (your number) again.
+Build and start in two steps, as here. With `up --build`, Docker Compose can build the new version and
+leave the old one running, for example after you changed a setting. If you run several workers, add
+`--scale worker=3` (your number) to `up`.
 
 Each update leaves the old image behind, about 1 GB. `docker image prune` deletes images without a
 name that nothing uses, also those of other programs.
