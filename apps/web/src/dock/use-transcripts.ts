@@ -75,6 +75,11 @@ export function useTranscripts(projectId: string, doc: ProjectDoc) {
     transcripts,
     loading: answers.some((a) => a.isPending),
     error: answers.find((a) => a.error)?.error,
+    files: assetIds.map((assetId, i) => ({
+      assetId,
+      loading: answers[i]!.isPending,
+      error: answers[i]!.error,
+    })),
     /** Files nobody has written down yet, with the last attempt. */
     missing: assetIds
       .filter((_, i) => loaded[i] === null)
@@ -88,7 +93,10 @@ export function useTranscripts(projectId: string, doc: ProjectDoc) {
         api.generate[":assetId"].transcript.$post({ param: { assetId }, json: { language } }),
       );
       started.current.add(job.id);
-      queries.setQueryData<Job[]>(jobsKey, (known = []) => [job, ...known]);
+      queries.setQueryData<Job[]>(jobsKey, (known = []) => [
+        job,
+        ...known.filter((k) => k.id !== job.id),
+      ]);
     },
   };
 }

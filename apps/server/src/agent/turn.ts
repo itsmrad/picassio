@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   isStepCount,
   type LanguageModel,
@@ -12,11 +13,15 @@ import { type JobContext, PermanentError } from "../jobs/queue.ts";
 import type { Services } from "../services.ts";
 import type { Chat, ChatMessage } from "./chats.ts";
 import { causeOf, forLog } from "./errors.ts";
-import { INSTRUCTIONS, turnMessages } from "./prompt.ts";
+import { findProgram, type Program, runProgram } from "./programs.ts";
+import { asOneText, INSTRUCTIONS, PROGRAM_INSTRUCTIONS, turnMessages } from "./prompt.ts";
 import { EditSession } from "./session.ts";
-import { type AgentTool, agentTools, type ToolResult } from "./tools/index.ts";
+import { type Call, serveTools } from "./tool-server.ts";
+import { type AgentTool, agentTools, type ToolResult, withRevision } from "./tools/index.ts";
 
 const MAX_STEPS = 16;
+/** For programs, whose steps we do not see. */
+const MAX_CALLS = 40;
 /** Most one answer may cost, whatever it does. */
 const TURN_LIMIT_USD = 0.5;
 const MAX_OUTPUT_TOKENS = 8000;
@@ -35,8 +40,10 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
   if (message.groupId !== groupId || !["queued", "running"].includes(message.status)) return {};
   const answer = new Answer(services, chat, message);
   const started = Date.now();
+  const program = findProgram(services.config, message.model!);
   const cost = async () => ({
-    costUsd: await services.spending.runTotal(message.groupId!),
+    // A subscription is not paid by the answer, and we do not guess what it was worth.
+    costUsd: program ? null : await services.spending.runTotal(message.groupId!),
     durationMs: Date.now() - started,
   });
 
@@ -62,20 +69,22 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
       request!,
       done.map((r) => r.label),
     );
-    const model = await services.ai.model(
-      {
+    if (program) {
+      await converseWithProgram(program, session, answer, messages, results, signal);
+    } else {
+      const context = {
         ownerId: job.ownerId,
         projectId: chat.projectId,
         jobId: job.id,
         purpose: "chat",
         runId: message.groupId!,
         runLimitUsd: TURN_LIMIT_USD,
-      },
-      message.model!,
-    );
-    const stopped = await converse(model, session, answer, messages, results, signal);
-    if (stopped === "steps") {
-      answer.say(`I stopped after ${MAX_STEPS} steps. Say "go on" and I will continue.`);
+      };
+      const model = await services.ai.model(context, message.model!);
+      const stopped = await converse(model, session, answer, messages, results, signal);
+      if (stopped === "steps") {
+        answer.say(`I stopped after ${MAX_STEPS} steps. Say "go on" and I will continue.`);
+      }
     }
     const proposal = session.proposed.length
       ? {
@@ -181,33 +190,111 @@ async function converse(
   return finish === "tool-calls" && steps >= MAX_STEPS ? "steps" : undefined;
 }
 
+/** The program does the thinking. It reaches the project only through the same tools. */
+async function converseWithProgram(
+  program: Program,
+  session: EditSession,
+  answer: Answer,
+  messages: ModelMessage[],
+  results: Results,
+  signal: AbortSignal,
+) {
+  const { services } = session;
+  let calls = 0;
+  const over = new AbortController();
+  const open = new Set<Promise<unknown>>();
+  const use: Call = async (tool, { revision, ...input }, callSignal) => {
+    signal.throwIfAborted();
+    over.signal.throwIfAborted();
+    if (++calls > MAX_CALLS) {
+      const text =
+        "This message may take no more steps. Tell the user what is done and what is left.";
+      throw new AppError(429, "too_many_steps", text);
+    }
+    const id = randomUUID();
+    await answer.toolStarted(id, tool.name, tool.title);
+    try {
+      const both = AbortSignal.any([signal, callSignal, over.signal]);
+      const planned = () => {
+        // It saw what it read last, or else it could not know the revision.
+        session.nextStep();
+        session.refuseIfNot(revision as number);
+      };
+      const result = await act(session, tool, tool.input.parse(input), results, id, both, planned);
+      await answer.toolEnded(id, "done", result);
+      return withRevision(session, tool, result);
+    } catch (error) {
+      await answer.toolEnded(id, "failed", { text: explain(error).message });
+      throw error;
+    }
+  };
+  const tools = await serveTools(services, (...call) => {
+    const result = use(...call);
+    open.add(result);
+    return result.finally(() => open.delete(result));
+  });
+  try {
+    await runProgram(program, services.config, {
+      tools,
+      instructions: PROGRAM_INSTRUCTIONS,
+      prompt: asOneText(messages, session.revision),
+      signal,
+      say: (text, starts) => {
+        if (starts) answer.newText();
+        if (text) answer.type(text);
+      },
+    });
+  } finally {
+    // A program that left in the middle of an edit does not call it back, so the answer waits.
+    over.abort();
+    await Promise.allSettled(open);
+    tools.close();
+  }
+}
+
+/** Uses one tool, after the ones before it. An edit is refused if it was planned on an old state. */
+function act(
+  session: EditSession,
+  tool: AgentTool,
+  input: Record<string, unknown>,
+  results: Results,
+  id: string,
+  signal: AbortSignal | undefined,
+  planned = () => {},
+) {
+  return session.inTurn(async () => {
+    signal?.throwIfAborted();
+    try {
+      if (tool.does === "edit") {
+        planned();
+        session.refuseIfOutdated();
+      }
+      const before = session.made.length;
+      const result = await tool.run(session, input, signal);
+      const made = session.made.slice(before).join("; ");
+      const told = { ...result, said: result.said ?? (made || undefined) };
+      results.set(id, { tool, result: told });
+      return told;
+    } catch (error) {
+      // Errors meant for people are useful to a model too. Others stay in our log.
+      if (error instanceof AppError || signal?.aborted) throw error;
+      session.services.log.error(forLog(error), "agent tool failed");
+      throw new AppError(
+        503,
+        "tool_failed",
+        "This tool failed on our side. Try another way, or tell the user.",
+      );
+    }
+  });
+}
+
 function asSdkTool(agentTool: AgentTool, session: EditSession, results: Results) {
-  const { description, input, does, run } = agentTool;
+  const { description, input } = agentTool;
   return tool({
     description,
     inputSchema: input,
     execute: (args, { abortSignal, toolCallId }) =>
-      session.inTurn(async () => {
-        abortSignal?.throwIfAborted();
-        try {
-          if (does === "edit") session.refuseIfOutdated();
-          const before = session.made.length;
-          const result = await run(session, args, abortSignal);
-          const made = session.made.slice(before).join("; ");
-          const told = { ...result, said: result.said ?? (made || undefined) };
-          results.set(toolCallId, { tool: agentTool, result: told });
-          return told;
-        } catch (error) {
-          // Errors meant for people are useful to a model too. Others stay in our log.
-          if (error instanceof AppError || abortSignal?.aborted) throw error;
-          session.services.log.error(forLog(error), "agent tool failed");
-          throw new AppError(
-            503,
-            "tool_failed",
-            "This tool failed on our side. Try another way, or tell the user.",
-          );
-        }
-      }),
+      act(session, agentTool, args as Record<string, unknown>, results, toolCallId, abortSignal),
     toModelOutput: ({ output }) => {
       const { text, images = [] } = output as ToolResult;
       if (!images.length) return { type: "text", value: text };

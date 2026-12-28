@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { newId } from "@picassio/core";
-import { and, desc, eq, inArray, lt, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, lt, or, sql } from "drizzle-orm";
 import type { Logger } from "pino";
 import { actAs, currentKeyId } from "../access/current.ts";
 import type { Database, Db, Tx } from "../db/client.ts";
@@ -22,8 +22,12 @@ export type JobHandler = (ctx: JobContext) => Promise<Record<string, unknown> | 
 export interface HandlerOptions {
   /** The handler mostly waits for an outside service, so many can run at once. */
   waits?: boolean;
+  /** It takes most of the machine, so these run one at a time, beside the other jobs. */
+  alone?: boolean;
   /** How many of one person's jobs run at once, so that slow ones do not hold up other people. */
   perPerson?: number;
+  /** These can take an hour, so a worker keeps its last place free for shorter jobs. */
+  long?: boolean;
   /**
    * Runs when a job fails for good or is cancelled, even if its handler never started. Others see
    * the new status only afterwards, so use the job given here, not the row in the database.
@@ -66,7 +70,7 @@ export class Jobs {
   private readonly handlers = new Map<string, HandlerOptions & { run: JobHandler }>();
   private readonly finishListeners: ((job: Job) => Promise<void>)[] = [];
   /** With the job each one is for. A job can be here twice, when its first run lost the lease. */
-  private readonly running = new Map<AbortController, string>();
+  private readonly running = new Map<AbortController, Job>();
   private lanes: Promise<void>[] = [];
   private closing = false;
   /** This process among the `workers`. Each run of a job has an id of its own. */
@@ -123,6 +127,7 @@ export class Jobs {
     return job;
   }
 
+  /** `type` also finds the kinds below it: "asset.transcribe" finds "asset.transcribe.local". */
   async list(ownerId: string, projectId: string, type?: string, before?: string) {
     return this.db
       .select()
@@ -131,7 +136,7 @@ export class Jobs {
         and(
           eq(jobs.ownerId, ownerId),
           eq(jobs.projectId, projectId),
-          type ? eq(jobs.type, type) : undefined,
+          type ? or(eq(jobs.type, type), sql`starts_with(${jobs.type}, ${`${type}.`})`) : undefined,
           await olderThan(this.db, jobs, ownerId, before),
         ),
       )
@@ -212,7 +217,7 @@ export class Jobs {
   async start(concurrency: number) {
     await this.database.listen(CHANNEL, (message) => {
       if (message.startsWith("cancel:")) {
-        for (const [controller, id] of this.running) {
+        for (const [controller, { id }] of this.running) {
           if (id === message.slice(7)) controller.abort("cancelled");
         }
       }
@@ -224,8 +229,13 @@ export class Jobs {
       ALIVE_MS,
     );
     this.lanes = [
-      this.lane((handler) => !handler.waits, concurrency),
+      this.lane(
+        (handler) =>
+          !handler.waits && !handler.alone && (!handler.long || this.roomForLong(concurrency)),
+        concurrency,
+      ),
       this.lane((handler) => !!handler.waits, MAX_WAITING_JOBS),
+      this.lane((handler) => !!handler.alone, 1),
     ];
   }
 
@@ -273,7 +283,7 @@ export class Jobs {
         }
         active++;
         const controller = new AbortController();
-        this.running.set(controller, job.id);
+        this.running.set(controller, job);
         void this.run(job, controller)
           .catch((error) => this.log.error({ err: error }, "could not finish job"))
           .finally(() => {
@@ -286,6 +296,11 @@ export class Jobs {
         await sleep(POLL_MS);
       }
     }
+  }
+
+  private roomForLong(limit: number): boolean {
+    const long = [...this.running.values()].filter((job) => this.handlers.get(job.type)?.long);
+    return long.length < Math.max(1, limit - 1);
   }
 
   private wakeAll() {
@@ -343,10 +358,12 @@ export class Jobs {
         eq(
           jobs.id,
           sql`(select id from jobs
+               left join unnest(${sql.param(served)}::text[]) with ordinality as turn(person, place)
+                 on turn.person = owner_id
                where type in (${list})
                  and ((status = 'queued' and run_at <= now()) or (status = 'running' and lease_until < now()))${sql.join(busy)}
-               order by priority desc, coalesce(array_position(${sql.param(served)}::text[], owner_id), 0), run_at
-               limit 1 for update skip locked)`,
+               order by priority desc, coalesce(turn.place, 0), run_at
+               limit 1 for update of jobs skip locked)`,
         ),
       )
       .returning();

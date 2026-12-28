@@ -121,6 +121,36 @@ test("the frame at the playhead is the one the export draws", async ({ project }
   expect(off / a!.length).toBeLessThan(0.01);
 });
 
+test("a video inside a graphic shows its first picture", async ({ project }) => {
+  const { page, assets, open } = project;
+  const graphic = {
+    template: "photo",
+    theme: "signal",
+    variant: "full",
+    content: { image: assets.counter.id },
+  };
+  await open([
+    {
+      type: "clip.add",
+      trackId: "trk_main",
+      clip: { type: "graphic", id: "g", startMs: 0, durationMs: 4000, graphic },
+    },
+  ]);
+  // Where a picture is missing, the graphic is grey. This video is full of colours.
+  const brightest = () =>
+    page.getByTestId("picture").evaluate((canvas: HTMLCanvasElement) => {
+      const { width, height } = canvas;
+      const { data } = canvas.getContext("2d")!.getImageData(0, 0, width, height);
+      let most = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        const [r, g, b] = [data[i]!, data[i + 1]!, data[i + 2]!];
+        most = Math.max(most, Math.max(r, g, b) - Math.min(r, g, b));
+      }
+      return most;
+    });
+  await expect.poll(brightest, { timeout: 15_000 }).toBeGreaterThan(200);
+});
+
 test("music that repeats goes on without a dip", { tag: "@realtime" }, async ({ project }) => {
   const { page, assets, open } = project;
   await listenIn(page);
@@ -173,11 +203,10 @@ test("a file that will never have a preview says why", async ({ project }) => {
   const { page, assets, open } = project;
   const { id } = assets.counter;
   const asset = await (await page.request.get(`/api/assets/${id}`)).json();
+  let error: string | null = null;
   await page.route(/\/api\/assets\?projectId=/, (route) =>
-    route.fulfill({ json: [{ ...asset, files: ["original", "thumb"] }] }),
+    route.fulfill({ json: [{ ...asset, error, files: ["original", "thumb"] }] }),
   );
-  let job = { assetId: id, status: "running", error: null as string | null };
-  await page.route(/\/jobs\?type=asset\.ingest$/, (route) => route.fulfill({ json: [job] }));
   // Each of these streams ends at once, so the page connects again and hears what is new.
   const stream = { contentType: "text/event-stream" };
   await page.route("**/api/events?*", (route) =>
@@ -185,8 +214,7 @@ test("a file that will never have a preview says why", async ({ project }) => {
   );
   await open([video(project)]);
   await expect(notes(project)).toContainText('"counter.mp4" is getting ready.');
-  const error = "The previews took too long to make. You can still use the file.";
-  job = { ...job, status: "failed", error };
+  error = "The previews took too long to make. You can still use the file.";
   await expect(notes(project)).toContainText(`"counter.mp4" has no preview. ${error}`);
 });
 

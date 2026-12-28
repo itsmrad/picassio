@@ -133,6 +133,8 @@ export interface Cut {
   endMs: number;
   /** What is removed, or the words around a pause. */
   text: string;
+  /** Where the removed words are said, or the word beside the pause. */
+  clipId: string;
   /** For a pause: its whole length. A part of it may stay. */
   pauseMs?: number;
 }
@@ -178,6 +180,8 @@ export function findCleanUp(doc: ProjectDoc, words: SpokenWord[], options: Clean
         }
         if (cut[1] - cut[0] >= 40) {
           const [first] = removed;
+          // A range has at least one word.
+          const beside = (first ?? previous ?? word)!;
           cuts.push({
             reason: first ? reasons.get(first)! : "pause",
             startMs: cut[0],
@@ -185,6 +189,7 @@ export function findCleanUp(doc: ProjectDoc, words: SpokenWord[], options: Clean
             text: removed.length
               ? removed.map((w) => w.text).join(" ")
               : `${previous ? `after "${previous.text}"` : "before the first word"}`,
+            clipId: beside.clipId,
             pauseMs: first ? undefined : Math.round(end - start),
           });
         }

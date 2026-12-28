@@ -36,6 +36,17 @@ beforeAll(async () => {
         signal.addEventListener("abort", () => reject(new Error("stopped")));
       }),
   );
+  let together = 0;
+  jobs.handle(
+    "heavy",
+    async (ctx) => {
+      count(ctx);
+      together++;
+      await new Promise((done) => setTimeout(done, 50));
+      return { together: together-- };
+    },
+    { alone: true },
+  );
   await jobs.start(3);
 });
 afterAll(() => server.close());
@@ -57,6 +68,21 @@ test("runs jobs once each, with their result", async () => {
     expect((await reach(job.id, "succeeded")).result).toEqual({ value });
     expect(attempts[job.id]).toBe(1);
   }
+});
+
+test("heavy jobs run one at a time, and hold up nothing else", async () => {
+  // One after another, so that the last of them is also the last in line.
+  const heavy = [];
+  for (let i = 0; i < 4; i++) heavy.push(await enqueue("heavy"));
+  await reach((await enqueue("ok")).id, "succeeded");
+  // One that still waits in line can be cancelled, and never starts.
+  const last = heavy.at(-1)!;
+  await ana("POST", `/api/jobs/${last.id}/cancel`);
+  for (const job of heavy.slice(0, -1)) {
+    expect((await reach(job.id, "succeeded")).result).toEqual({ together: 1 });
+  }
+  expect((await status(last.id)).status).toBe("cancelled");
+  expect(attempts[last.id]).toBeUndefined();
 });
 
 test("a repeated idempotency key returns the first job", async () => {
@@ -329,6 +355,29 @@ test("runs a job again when its start could not be announced", async () => {
   vi.spyOn(events, "publish").mockRejectedValueOnce(new Error("The database is away."));
   await queue.start(1);
   await reach(job.id, "succeeded");
+  await queue.stop();
+});
+
+test("long jobs leave a place for short ones", async () => {
+  const queue = worker();
+  const seen: string[] = [];
+  const end = new AbortController();
+  const wait = async ({ job }: { job: Job }) => {
+    seen.push(job.type);
+    if (job.type === "hours" && !end.signal.aborted)
+      await new Promise((done) => end.signal.addEventListener("abort", done));
+    return {};
+  };
+  queue.handle("hours", wait, { long: true });
+  queue.handle("seconds", wait);
+  const slow = [await enqueue("hours"), await enqueue("hours"), await enqueue("hours")];
+  await queue.start(3);
+  await until(async () => seen.length === 2);
+  const quick = await enqueue("seconds");
+  await reach(quick.id, "succeeded");
+  expect(seen).toEqual(["hours", "hours", "seconds"]);
+  end.abort();
+  for (const { id } of slow) await reach(id, "succeeded");
   await queue.stop();
 });
 
