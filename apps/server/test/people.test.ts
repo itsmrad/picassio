@@ -882,8 +882,9 @@ test("an import goes on when the person who added the file is removed", async ()
   const [row] = await db.select().from(jobTable).where(eq(jobTable.id, job.id));
   expect(row).toMatchObject({ ownerId: ana.userId, cancelRequested: false });
   // Also in a worker that took the job just before, and still has the old name on it.
+  const taken = { ...row!, ownerId: ed.userId };
   await ingest(server.services, {
-    job: { ...row!, ownerId: ed.userId },
+    job: taken,
     signal: new AbortController().signal,
     progress: async () => {},
   });
