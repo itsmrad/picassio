@@ -21,7 +21,7 @@ import { MAX_SECONDS, Place } from "./schema.ts";
 import { unreadable } from "./score.ts";
 import { FPS } from "./shapes.ts";
 import { usualPace } from "./ways/index.ts";
-import { findWords } from "./words.ts";
+import { findWords, wordsIn } from "./words.ts";
 import { signsOf } from "./worlds/all.ts";
 
 export type { Said, SaidWord, Voice, Voices } from "./clock.ts";
@@ -98,10 +98,7 @@ const DEED_SECONDS: Partial<Record<Deed["do"], number>> = {
 const QUICKEST = 0.5;
 /** About how long somebody takes to say it. */
 export const guessSeconds = (text: string) =>
-  Math.max(
-    0.5,
-    Math.round((text.trim().split(/\s+/).length / 2.6 + text.length * 0.012) * 100) / 100,
-  );
+  Math.max(0.5, Math.round((wordsIn(text).length / 2.6 + text.length * 0.012) * 100) / 100);
 
 /** Puts places, people, and times together. `problems` say what does not fit, in plain words. */
 export function planFilm(film: Film, voices: Voices = {}): { plan: FilmPlan; problems: string[] } {

@@ -230,6 +230,33 @@ test("a language without spaces has words too, and a shot can hang on them", () 
   expect(Math.abs(film.shots[1]!.from / FPS - said.from)).toBeLessThan(1 / FPS);
 });
 
+test("sentences without spaces get the time that it takes to say them, also before there is a voice", () => {
+  const texts = [
+    "昨日、私は市場で大きな帽子を買いました。",
+    "昨天我在市场买了一顶大帽子。",
+    "เมื่อวานฉันซื้อหมวกใบใหญ่ที่ตลาด",
+  ];
+  const narrated = texts.map((text, i) => ({ id: `s${i}`, place: "square", text }));
+  const films = [
+    {
+      narration: texts.map((text) => ({ text })),
+      shots: narrated.map(({ text: _, ...shot }) => shot),
+    },
+    {
+      narration: undefined,
+      shots: narrated.map(({ text, ...shot }) => ({
+        ...shot,
+        says: [{ who: "gus", text }],
+      })),
+    },
+  ];
+  for (const film of films) {
+    const { lines } = plan(film, {}).plan.sound;
+    expect(lines).toHaveLength(3);
+    for (const line of lines) expect(line.seconds, line.text).toBeGreaterThan(2);
+  }
+});
+
 test("a sound that comes after its shot is told", () => {
   const { problems } = plan({
     shots: [
