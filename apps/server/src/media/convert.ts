@@ -15,6 +15,8 @@ export async function convert(ffmpeg: Ffmpeg, args: string[], signal: AbortSigna
   }
 }
 
+export const canBeSeeThrough = (mime: string) => ["image/png", "image/webp"].includes(mime);
+
 /** Whether any part of a picture is. */
 export async function isSeeThrough(
   ffmpeg: Ffmpeg,
@@ -22,7 +24,7 @@ export async function isSeeThrough(
   mime: string,
   signal: AbortSignal,
 ) {
-  if (!["image/png", "image/webp"].includes(mime)) return false;
+  if (!canBeSeeThrough(mime)) return false;
   const lowest = "metadata=print:key=lavfi.signalstats.YMIN:file=-";
   const filter = `format=rgba,alphaextract,signalstats,${lowest}`;
   const args = ["-i", path, "-vf", filter, "-frames:v", "1", "-f", "null", "-"];

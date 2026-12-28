@@ -20,7 +20,7 @@ import {
 import { z } from "zod";
 import { type Asset, Assets } from "../../assets/service.ts";
 import { AppError } from "../../errors.ts";
-import { isSeeThrough } from "../../media/convert.ts";
+import { canBeSeeThrough, isSeeThrough } from "../../media/convert.ts";
 import type { Services } from "../../services.ts";
 import { Draft } from "../draft.ts";
 import { sec, span, Time } from "../time.ts";
@@ -32,7 +32,7 @@ const MAX_REPEATS = 200;
 
 /** A picture with a clear background, which would cover the video if it were as large. */
 async function isSticker({ assets, ffmpeg, storage }: Services, asset: Asset, signal: AbortSignal) {
-  if (asset.kind !== "image" || asset.mime === "image/jpeg") return false;
+  if (!canBeSeeThrough(asset.mime)) return false;
   const folder = await mkdtemp(join(tmpdir(), "picassio-sticker-"));
   try {
     const path = join(folder, "original");

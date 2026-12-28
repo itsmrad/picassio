@@ -2,6 +2,7 @@ import {
   type AssetRef,
   type ClipInput,
   clipEnd,
+  freeOnTop,
   newId,
   nextFreeStart,
   type OpInput,
@@ -34,8 +35,8 @@ type Unplaced<C> = C extends unknown ? Omit<C, "id" | "startMs"> : never;
 
 /**
  * Edits that put a clip on the timeline. In the main track it goes to the cut nearest to `atMs`, and
- * what follows makes room. An overlay starts exactly at `atMs`, on a new track if others are taken.
- * Sound goes to the first free place from `atMs`.
+ * what follows makes room. An overlay starts exactly at `atMs`, on a new track if there is no room or
+ * another picture would cover it. Sound goes to the first free place from `atMs`.
  */
 export function placeClip(
   doc: ProjectDoc,
@@ -49,12 +50,10 @@ export function placeClip(
   const visual = role === "main" || role === "overlay";
 
   // A locked main track is refused with a message. There is never a second one.
-  let track = doc.tracks.find(
-    (t) =>
-      t.role === role &&
-      (role === "main" || !t.locked) &&
-      (role !== "overlay" || nextFreeStart(t, from, durationMs) === from),
-  );
+  let track =
+    role === "overlay"
+      ? freeOnTop(doc, from, durationMs)
+      : doc.tracks.find((t) => t.role === role && (role === "main" || !t.locked));
   if (!track) {
     track = Track.parse({
       id: newId("trk"),

@@ -53,6 +53,15 @@ test("on top goes over the talk from the playhead, and never plays alone after i
   expect(spans(onTop(8000), "overlay")).toEqual([[8000, 10_000]]);
   expect(spans(onTop(10_000), "overlay")).toEqual([[9000, 10_000]]);
   expect(spans(onTop(0, false, emptyProject()), "overlay")).toEqual([[0, 4000]]);
+
+  // The lower overlay track is free at 6 s, but a picture on a track above it plays then.
+  const lower = onTop(1000);
+  const upper = onTop(4000, false, lower);
+  const top = onTop(6000, false, upper);
+  const pictures = top.tracks.filter((t) => t.role === "overlay").map((t) => t.clips[0]!.startMs);
+  expect(pictures).toEqual([1000, 4000, 6000]);
+  // Where nothing plays over it, a lower track is used again.
+  expect(onTop(8000, false, upper).tracks).toHaveLength(upper.tracks.length);
 });
 
 test("video goes into the nearest cut and makes room, sound to a free place at the playhead", () => {

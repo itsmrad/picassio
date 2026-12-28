@@ -72,6 +72,20 @@ export function isFree(track: Track, startMs: number, durationMs: number, ignore
   );
 }
 
+/** An unlocked overlay track with room for a clip, where only captions would be drawn over it. */
+export const freeOnTop = ({ tracks }: ProjectDoc, startMs: number, durationMs: number) =>
+  tracks.find(
+    (t, i) =>
+      t.role === "overlay" &&
+      !t.locked &&
+      tracks
+        .slice(i)
+        .every(
+          (over) =>
+            over.kind !== "visual" || over.role === "captions" || isFree(over, startMs, durationMs),
+        ),
+  );
+
 /** First start time at or after `fromMs` where a clip of this length fits. */
 export function nextFreeStart(track: Track, fromMs: number, durationMs: number): number {
   let start = fromMs;

@@ -2,6 +2,7 @@ import {
   applyOps,
   type Clip,
   clipEnd,
+  freeOnTop,
   isFree,
   mergeRanges,
   newId,
@@ -78,10 +79,16 @@ export class Draft {
     this.do(...last.map(([startMs, endMs]) => ({ type: "range.delete" as const, startMs, endMs })));
   }
 
-  /** An unlocked track of this kind with room for a clip. Adds one next to its kind if needed. */
+  /**
+   * An unlocked track of this kind with room for a clip. An overlay is never put under another
+   * picture. Adds a track next to its kind if needed.
+   */
   trackFor(role: TrackRole, startMs: number, durationMs: number): Track {
     const { tracks } = this.doc;
-    const free = tracks.find((t) => t.role === role && !t.locked && isFree(t, startMs, durationMs));
+    const free =
+      role === "overlay"
+        ? freeOnTop(this.doc, startMs, durationMs)
+        : tracks.find((t) => t.role === role && !t.locked && isFree(t, startMs, durationMs));
     if (free) return free;
     const same = tracks.findLastIndex((t) => t.role === role);
     const number = tracks.filter((t) => t.role === role).length + 1;

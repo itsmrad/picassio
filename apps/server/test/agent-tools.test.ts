@@ -111,6 +111,15 @@ test("the first and last seconds go, and everything stays in step", async () => 
   await expect(use("cut", { ranges: [{ from: 0, to: "end" }] })).rejects.toThrow("whole video");
 });
 
+test("what goes over the video is never under another picture", async () => {
+  const { session, use } = await talkingProject();
+  await use("add_media", { file: "pan.mp4", how: "over", at: 9 });
+  // The title's track is free from 10 s, but the first one plays above it until 13 s.
+  await use("add_media", { file: "pan.mp4", how: "over", at: 11 });
+  const overlays = session.doc.tracks.filter((t) => t.role === "overlay");
+  expect(overlays.map((t) => t.clips.map((c) => c.startMs))).toEqual([[8000], [9000], [11_000]]);
+});
+
 test("words are cut by quoting them, and an unclear quote asks which one", async () => {
   const { use, spoken } = await talkingProject();
   await expect(use("cut", { words: ["you wash"] })).rejects.toThrow("said 2 times: at 8.5s, 10.5s");
