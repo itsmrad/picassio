@@ -135,6 +135,8 @@ export function studioWorld() {
   const replies = { ...usual };
   const asked: { who: Who; model: string; request: string }[] = [];
   const provider = {
+    /** Reads the words for real people. */
+    check: findsNobody,
     /** The model wants to be paid first. */
     empty: false,
     say,
@@ -160,7 +162,7 @@ export function studioWorld() {
     person = await server.signUp("ana");
     vi.stubGlobal("fetch", async (address: string | URL, init: RequestInit = {}) => {
       const url = String(address);
-      const checked = findsNobody(url, init);
+      const checked = provider.check(url, init);
       if (checked) return checked;
       if (url.startsWith("https://api.elevenlabs.io")) {
         const { text } = JSON.parse(String(init.body));
@@ -193,7 +195,7 @@ export function studioWorld() {
   }, 30_000);
   afterEach(() => {
     Object.assign(provider, { empty: false, voices: [], pictures: 0 });
-    Object.assign(provider, { picture: noCredit, voice: say });
+    Object.assign(provider, { picture: noCredit, voice: say, check: findsNobody });
     Object.assign(replies, usual);
     asked.length = 0;
   });

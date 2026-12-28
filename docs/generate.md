@@ -42,7 +42,8 @@ Without a key they are refused, and nothing is charged:
 
 Before anything is made, a small model reads the words, usually for less than a cent. A request to show a real
 person, or to speak as one, is refused with `real_person`: describe an invented person instead. You may
-speak about people, as in news and history. The check needs a key for Anthropic, OpenAI, or Google
+speak about people, as in news and history, and show or play someone who died more than a hundred years
+ago. The check needs a key for Anthropic, OpenAI, or Google
 Gemini, on the server or your own. Without one, nothing is made. A model decides, so it can be wrong.
 
 ## Voices
