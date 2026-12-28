@@ -36,7 +36,7 @@ export const styleRoutes = ({ styles, styleUse }: Services) =>
     .get("/:id", requireScope("read"), async (c) => {
       const [id, userId] = [c.req.param("id"), c.get("userId")];
       const style = await styles.get(id, userId);
-      const examples = await styles.examples(id, userId);
+      const examples = await styles.withCosts(await styles.examples(id, userId));
       return c.json({ ...shownStyle(style), examples: examples.map(shownExample) });
     })
     .patch(
@@ -112,13 +112,20 @@ export const styleRoutes = ({ styles, styleUse }: Services) =>
       async (c) => {
         const input = c.req.valid("json");
         const example = await styles.addExample(c.req.param("id"), c.get("userId"), input);
-        return c.json(shownExample(example), 202);
+        return c.json(shownExample({ ...example, costUsd: 0 }), 202);
       },
     )
+    .post("/:id/examples/:exampleId/retry", requireScope("generate"), async (c) => {
+      const { id, exampleId } = c.req.param();
+      const example = await styles.retryExample(id, exampleId, c.get("userId"));
+      return c.json(shownExample((await styles.withCosts([example]))[0]!), 202);
+    })
     .get("/:id/examples/:exampleId", requireScope("read"), async (c) => {
       const { id, exampleId } = c.req.param();
-      const example = await styles.example(id, exampleId, c.get("userId"));
-      return c.json({ ...shownExample(example), analysis: example.analysis });
+      const [example] = await styles.withCosts([
+        await styles.example(id, exampleId, c.get("userId")),
+      ]);
+      return c.json({ ...shownExample(example!), analysis: example!.analysis });
     })
     .delete("/:id/examples/:exampleId", requireScope("edit"), async (c) => {
       const { id, exampleId } = c.req.param();

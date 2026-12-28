@@ -8,6 +8,7 @@ import {
   projects,
   revisions,
   runs,
+  styleExamples,
   styles,
   styleUses,
 } from "../src/db/schema.ts";
@@ -76,6 +77,10 @@ test("real answers match what the reference says", async () => {
     label: "Louder",
     baseRevision: 0,
     ops: [{ type: "project.update", masterGainDb: 3 }],
+  });
+  await matches("POST /projects/import", "/projects/import", {
+    ...{ name: "Back", media: {} },
+    doc: (await ana("GET", `/api/projects/${id}`)).body.doc,
   });
   await matches("GET /projects/:id/changes", `/projects/${id}/changes?after=0`);
   await matches("GET /projects/:id/history", `/projects/${id}/history`);
@@ -221,6 +226,15 @@ test("real answers match what the reference says", async () => {
     .set({ measured: { "pace.shotMs": measured } })
     .where(eq(styles.id, style.id));
   await matches("GET /styles/:id", `/styles/${style.id}`);
+  await server.services.database.db
+    .update(styleExamples)
+    .set({ status: "failed" })
+    .where(eq(styleExamples.id, example.id));
+  await matches(
+    "POST /styles/:id/examples/:exampleId/retry",
+    `${learning}/${example.id}/retry`,
+    {},
+  );
   await matches("GET /styles/:id/examples/:exampleId", `${learning}/${example.id}`);
   await matches("DELETE /styles/:id/examples/:exampleId", `${learning}/${example.id}`);
   await matches("DELETE /styles/:id", `/styles/${style.id}`);

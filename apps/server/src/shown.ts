@@ -85,11 +85,12 @@ export function shownStyle(style: Style) {
 }
 
 /** Without the analysis, which has pictures in it and is read one at a time. */
-export function shownExample({ analysis, ...example }: Example) {
+export function shownExample({ analysis, ...example }: Example & { costUsd: number }) {
   const { id, styleId, name, sourceUrl, assetId, keep, status, error, jobId, createdAt } = example;
   return {
     ...{ id, styleId, name, sourceUrl, assetId, keep, status, error, jobId, createdAt },
     durationMs: analysis?.durationMs ?? null,
+    costUsd: example.costUsd,
     notes: analysis?.notes ?? [],
   };
 }

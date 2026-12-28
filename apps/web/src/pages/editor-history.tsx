@@ -1,0 +1,182 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { History as HistoryIcon } from "lucide-react";
+import { type FormEvent, useState } from "react";
+import { useEditor } from "../editor/store.ts";
+import { api, read } from "../lib/api.ts";
+import { ago } from "../lib/format.ts";
+import { Button } from "../ui/button.tsx";
+import { cx } from "../ui/cx.ts";
+import { EmptyState } from "../ui/empty-state.tsx";
+import { Input } from "../ui/input.tsx";
+import { Popover } from "../ui/popover.tsx";
+import { Tabs } from "../ui/tabs.tsx";
+import { toast } from "../ui/toast.tsx";
+import { historyRows } from "./history-rows.ts";
+
+/** What was changed, and saved versions to go back to. */
+export function History() {
+  const [open, setOpen] = useState(false);
+  const [tab, setTab] = useState<"changes" | "versions">("changes");
+  return (
+    <Popover
+      label="History"
+      open={open}
+      onOpenChange={setOpen}
+      trigger={
+        <Button look="quiet" aria-label="History" className="max-md:w-11 max-md:px-0">
+          <HistoryIcon aria-hidden className="md:hidden" />
+          <span className="max-md:hidden">History</span>
+        </Button>
+      }
+      className="w-85 p-0!"
+    >
+      <Tabs
+        label="History"
+        value={tab}
+        onChange={setTab}
+        className="h-96!"
+        tabs={[
+          { value: "changes", label: "Changes", content: <Changes /> },
+          { value: "versions", label: "Versions", content: <Versions /> },
+        ]}
+      />
+    </Popover>
+  );
+}
+
+function Changes() {
+  const id = useEditor((s) => s.projectId);
+  const revision = useEditor((s) => s.revision);
+  const undo = useEditor((s) => s.undo);
+  const history = useQuery({
+    queryKey: ["history", id, revision],
+    queryFn: () => read(api.projects[":id"].history.$get({ param: { id }, query: {} })),
+    placeholderData: (before) => before,
+  });
+  const rows = historyRows(history.data ?? []);
+  if (history.error)
+    return <EmptyState title="The history did not load" hint={history.error.message} />;
+  if (history.data && !rows.length) {
+    return (
+      <EmptyState title="No changes yet" hint="Everything you or the agent edits is listed here." />
+    );
+  }
+  return (
+    <ul className="px-2 pb-2">
+      {rows.map((row) => (
+        <li key={row.key} className="flex min-h-9 items-center gap-2 rounded-control px-2 py-1">
+          <div className={cx("min-w-0 flex-1", row.undone && "text-text-2")}>
+            <p className={cx("truncate", row.undone && "line-through")}>
+              {row.label}
+              {row.count > 1 && !row.byAgent && ` (${row.count} times)`}
+            </p>
+            <p className="truncate text-sm text-text-2">
+              {row.byAgent && `Agent, ${row.count === 1 ? "1 change" : `${row.count} changes`}, `}
+              {ago(row.createdAt)}
+              {row.undone && ", undone"}
+            </p>
+          </div>
+          {row.groupId && !row.undone && (
+            <Button size="sm" onClick={() => void undo(row.groupId!)}>
+              Undo {row.count === 1 ? "this" : "these"}
+            </Button>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function Versions() {
+  const id = useEditor((s) => s.projectId);
+  const catchUp = useEditor((s) => s.catchUp);
+  const saving = useEditor((s) => s.status !== "saved");
+  const queries = useQueryClient();
+  const [name, setName] = useState("");
+  const key = ["versions", id];
+  const versions = useQuery({
+    queryKey: key,
+    queryFn: () => read(api.projects[":id"].versions.$get({ param: { id } })),
+    staleTime: 0,
+  });
+  const complain = (error: Error) => toast(error.message, { kind: "error" });
+  const save = useMutation({
+    mutationFn: (json: { name: string }) =>
+      read(api.projects[":id"].versions.$post({ param: { id }, json })),
+    onSuccess: (_, saved) => {
+      // Another name may have been typed while this one was being saved.
+      setName((typed) => (typed.trim() === saved.name ? "" : typed));
+      void queries.invalidateQueries({ queryKey: key });
+    },
+    onError: complain,
+  });
+  const restore = useMutation({
+    mutationFn: async (version: { id: string; name: string }) => {
+      const param = { id, versionId: version.id };
+      const { effects } = await read(
+        api.projects[":id"].versions[":versionId"].restore.$post({ param, json: {} }),
+      );
+      await catchUp();
+      toast(
+        effects.length
+          ? `Back to "${version.name}". Undo brings back what you had.`
+          : `Nothing changed. The project is the same as "${version.name}".`,
+      );
+    },
+    onError: complain,
+  });
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (name.trim()) save.mutate({ name: name.trim() });
+  };
+
+  return (
+    <>
+      <form onSubmit={submit} className="flex gap-2 px-4 pt-1 pb-3">
+        <Input
+          aria-label="Version name"
+          placeholder="Name this version"
+          maxLength={200}
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+        />
+        <Button type="submit" busy={save.isPending} disabled={!name.trim() || saving}>
+          Save
+        </Button>
+      </form>
+      {versions.error && (
+        <EmptyState title="The versions did not load" hint={versions.error.message} />
+      )}
+      {versions.data?.length === 0 && (
+        <EmptyState
+          title="No versions yet"
+          hint="Save one before a big change. You can come back to it at any time."
+        />
+      )}
+      <ul className="px-2 pb-2">
+        {versions.data?.map((version) => (
+          <li
+            key={version.id}
+            className="flex min-h-9 items-center gap-2 rounded-control px-2 py-1"
+          >
+            <div className="min-w-0 flex-1">
+              <p className="truncate">{version.name}</p>
+              <p className="text-sm text-text-2">
+                {version.auto && "Saved for you, "}
+                {ago(version.createdAt)}
+              </p>
+            </div>
+            <Button
+              size="sm"
+              disabled={restore.isPending || saving}
+              aria-label={`Restore ${version.name}`}
+              onClick={() => restore.mutate(version)}
+            >
+              Restore
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}

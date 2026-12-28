@@ -1,5 +1,6 @@
 import type { AssetRef } from "@picassio/core";
 import { type DragEvent, useRef } from "react";
+import { fitIn } from "../dock/fit.ts";
 import { playback } from "../editor/playback.ts";
 import { type Editor, useEditorStore } from "../editor/store.ts";
 import { api, read } from "../lib/api.ts";
@@ -31,8 +32,11 @@ export async function addAsset(editor: Editor, assetId: string, place: DropPlace
     }
   }
   const { doc, commit, select } = editor.getState();
-  const { ops, ids } = placeAsset(doc, asset, { ...place, closeGaps: view.getState().closeGaps });
-  if (commit(`Add ${asset.name}`.slice(0, 200), ops)) select(ids);
+  const placed = placeAsset(doc, asset, { ...place, closeGaps: view.getState().closeGaps });
+  const { ops, notice } = fitIn(doc, asset, placed.ops);
+  if (!commit(`Add ${asset.name}`.slice(0, 200), ops)) return;
+  select(placed.ids);
+  if (notice) say(notice);
 }
 
 /** Dropping media from the library. The line shows where it will start. */

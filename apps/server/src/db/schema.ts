@@ -196,6 +196,7 @@ export const webhooks = pgTable(
     ownerId,
     url: text("url").notNull(),
     events: jsonb("events").$type<WebhookEvent[]>().notNull(),
+    paused: boolean("paused").notNull().default(false),
     lastSentAt: time("last_sent_at"),
     /** Why the last attempt failed, or null if it worked. */
     lastError: text("last_error"),
@@ -241,6 +242,8 @@ export const assets = pgTable(
     fps: real("fps"),
     hasAudio: boolean("has_audio").notNull().default(false),
     files: jsonb("files").$type<AssetFiles>().notNull().default({}),
+    /** Of the original. null for older files until someone asks, see `Assets.contentHash`. */
+    sha256: text("sha256"),
     transcript: jsonb("transcript").$type<{ language: string; words: TranscriptWord[] }>(),
     /** For generated media: what made it, so it can be repeated or varied. */
     generation: jsonb("generation").$type<Record<string, unknown>>(),
