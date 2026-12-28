@@ -178,7 +178,8 @@ function attempt(edit: Edit, part: Part, step: () => void) {
   if (!closer || isDeepStrictEqual(edit.doc, doc)) {
     Object.assign(edit, { doc, made });
     edit.ops.length = done;
-    // Zooms the style never asked for go in any case, also when the distance cannot show it.
+    // What the style never asked for goes in any case, also when the distance cannot show it.
+    if (part === "shots") dropFramings(edit);
     if (part === "shots" && !edit.style["zoom.driftShare"]) setSlowZooms(edit);
   }
   if (!isDeepStrictEqual(edit.doc, doc)) {
@@ -448,20 +449,37 @@ function goesOn(edit: Edit, before: Clip, piece: Clip): boolean {
   return false;
 }
 
+/** Splitting one take makes jump cuts and punch-ins, so it is done no more often than in the style. */
+function splitsPerMinute(style: StyleValues): number {
+  const jumps =
+    (style["cuts.jump"] ?? 0) * (60_000 / Math.max(300, style["pace.shotMs"] ?? 60_000));
+  return Math.max(2 * (style["zoom.punchesPerMin"] ?? 0), jumps);
+}
+const FEWEST_SPLITS = 2;
+
+/** Takes back the closer framings of an earlier style, when this one has none. */
+function dropFramings(edit: Edit) {
+  if (splitsPerMinute(edit.style) >= FEWEST_SPLITS) return;
+  const wide = edit.shots().flatMap((clip) => {
+    const scale = sizeBefore(edit.made, clip);
+    return scale === clip.transform.scale ? [] : [update(clip, { transform: { scale } })];
+  });
+  if (wide.length) edit.do(...wide);
+}
+
 /**
  * Splits long takes at the style's pace and changes the framing at each cut inside a take, which is
  * how one take gets a rhythm. Splits go between words, after sentences when one ends nearby, or on beats.
  */
 function setShots(edit: Edit) {
   const { style } = edit;
+  dropFramings(edit);
   if (!style["pace.shotMs"]) return;
   edit.look(NO_FOOTAGE, isShot, "main");
   const usual = Math.max(300, style["pace.shotMs"]);
-  // Splitting one take makes jump cuts and punch-ins, so there are no more splits than the style has
-  // of those. Its other cuts go to another shot, which takes footage that is not here.
-  const jumpsPerMin = (style["cuts.jump"] ?? 0) * (60_000 / usual);
-  const splitsPerMin = Math.max(2 * (style["zoom.punchesPerMin"] ?? 0), jumpsPerMin);
-  const reframes = splitsPerMin >= 2;
+  // The style's other cuts go to another shot, which takes footage that is not here.
+  const splitsPerMin = splitsPerMinute(style);
+  const reframes = splitsPerMin >= FEWEST_SPLITS;
   const allowed = 60_000 / splitsPerMin;
   const apart = allowed < usual * 1.5 ? usual : allowed;
   const closer = clamp(style["zoom.punchScale"] ?? 1.18, 1.1, 1.5);

@@ -181,6 +181,28 @@ describe("applying a style", () => {
     }
   });
 
+  test("closer framings of an earlier style go when the next one says nothing about them", () => {
+    const parts = ["shots"] as const;
+    const near = (doc: ProjectDoc) => main(doc).filter((c) => scaleOf(c) > 1).length;
+    const stayed: string[] = [];
+    let tried = 0;
+    for (const { id, values } of PRESETS) {
+      const first = planStyle(project(), values, { ...context, parts });
+      if (!near(first.doc)) continue;
+      for (const { id: name, values: next } of PRESETS) {
+        const { "zoom.punchesPerMin": _, "cuts.jump": __, ...silent } = next;
+        const { "pace.shotMs": ___, ...noLength } = silent;
+        for (const style of [silent, noLength]) {
+          tried++;
+          const { doc } = planStyle(first.doc, style, { ...context, parts, made: first.made });
+          if (near(doc)) stayed.push(`${id}, then ${name} (${style["pace.shotMs"]})`);
+        }
+      }
+    }
+    expect(tried).toBeGreaterThan(20);
+    expect(stayed).toEqual([]);
+  });
+
   test("cuts by hand do not bring more closer framings than the style has", () => {
     const values: StyleValues = { "pace.shotMs": 2000, "zoom.punchesPerMin": 2, "cuts.jump": 0.1 };
     const cuts = Array.from({ length: 19 }, (_, i) => ({
