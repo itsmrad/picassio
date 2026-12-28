@@ -1,5 +1,5 @@
 import { clamp01 } from "./ease.ts";
-import { circle, type Point } from "./shapes.ts";
+import type { Point } from "./shapes.ts";
 import type { Stage } from "./stage.ts";
 
 /** Printed dots that shrink from one side to the other. */

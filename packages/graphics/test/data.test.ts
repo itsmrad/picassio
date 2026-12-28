@@ -153,7 +153,11 @@ test("a hundred dots are full only at 100%", () => {
       arc(x, y, radius, from, to);
     };
     const dots = spec("number", "dots", { value, suffix: "%", label: "done" });
-    textsIn(ctx, dots, { localMs: 4900, durationMs: 6000, width: 480, height: 270 });
+    textsIn(
+      ctx,
+      { ...dots, seed: 0 },
+      { localMs: 4900, durationMs: 6000, width: 480, height: 270 },
+    );
     const grid = seen.filter((size) => size === Math.max(...seen));
     return { filled: grid.length, all: seen.length };
   };

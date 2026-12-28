@@ -1,5 +1,5 @@
 import { alpha, isDark, mix } from "./color.ts";
-import { clamp01, noise } from "./ease.ts";
+import { clamp01, lerp, noise } from "./ease.ts";
 import { cloud, halftone, hill, leaf } from "./motifs.ts";
 import { arcPoints, circle, curvePoints, fillBox, line, type Point, trace } from "./shapes.ts";
 import type { Box, Stage } from "./stage.ts";
@@ -146,17 +146,21 @@ const globe: Art = (s, area, quiet) => {
 
 const strips: Art = (s, area, quiet) => {
   const { ctx, colors } = s;
-  const { x, y, r } = middle(area);
+  const { x, y } = middle(area);
+  const r = Math.max(middle(area).r, Math.max(area.w, area.h) * 0.36);
   hush(s, quiet, 0.22);
   ctx.save();
   if (!quiet) {
+    // A panel that runs off the frame on every side but the one with the words.
+    const beside = area.x > s.w * 0.3;
+    const [left, top] = beside ? [area.x, 0] : [0, area.y];
     ctx.beginPath();
-    ctx.rect(area.x, area.y, area.w, area.h);
+    ctx.rect(left, top, s.w - left, s.h - top);
     ctx.clip();
   }
   ctx.translate(x, y);
   ctx.rotate(-0.5);
-  const far = r * 3.4;
+  const far = r * 5;
   (
     [
       [-0.78, 0.34, colors.accent2],
@@ -280,18 +284,33 @@ const bends: Art = (s, area, quiet) => {
   const { x, y, r } = middle(area);
   hush(s, quiet, 0.3);
   const width = r * 0.17;
-  // Lines run side by side, turn one corner, and leave through the bottom.
+  // Beside the words, lines come from the top and leave to the right. Below them, they come from
+  // the left and leave through the bottom.
+  const beside = area.x > s.w * 0.3;
   [colors.ink, colors.accent, colors.accent2, colors.accent].forEach((color, i) => {
     const size = r * (0.36 + i * 0.27);
-    const corner = { x: x - r * 0.5, y: y + r * 0.35 };
+    if (quiet) {
+      // Around the corner of the frame only, far from any words.
+      const arc = arcPoints(s.w, s.h, size, Math.PI, Math.PI * 1.5);
+      line(s, arc, { color, width, progress: s.grow(i * 130, 900), cap: "butt", rough: 0 });
+      return;
+    }
+    const corner = beside
+      ? { x: x + r * 0.35, y: y - r * 0.3 }
+      : { x: x - r * 0.5, y: y + r * 0.35 };
+    const turn = beside ? [Math.PI, Math.PI / 2] : [-Math.PI / 2, 0];
     const path = [
-      { x: corner.x - r * 1.5, y: corner.y - size },
-      ...arcPoints(corner.x, corner.y, size, -Math.PI / 2, 0),
-      { x: corner.x + size, y: corner.y + r * 2.4 },
+      beside
+        ? { x: corner.x - size, y: -width }
+        : { x: Math.min(-width, corner.x - r * 1.5), y: corner.y - size },
+      ...arcPoints(corner.x, corner.y, size, turn[0]!, turn[1]!),
+      beside
+        ? { x: s.w + width, y: corner.y + size }
+        : { x: corner.x + size, y: corner.y + r * 2.4 },
     ];
     line(s, path, { color, width, progress: s.grow(i * 130, 1200), cap: "butt", rough: 0 });
     if (i !== 2 || s.t < 1200) return;
-    const train = around(corner.x, corner.y, size, -Math.PI / 2 + ((s.realMs / 4200) % 1) * 1.57);
+    const train = around(corner.x, corner.y, size, lerp(turn[0]!, turn[1]!, (s.realMs / 4200) % 1));
     disc(s, train.x, train.y, width * 0.26, colors.bg);
   });
 };
@@ -313,16 +332,17 @@ const fern: Art = (s, area, quiet) => {
   );
   const grown = s.grow(0, 1900);
   line(s, stem, { color: colors.ink, width: 5 * u, progress: grown, rough: 0.3 });
-  for (let i = 5; i < 40; i++) {
+  for (let i = 5; i < 40; i += 3) {
     const open = clamp01((grown - i / 42) * 7);
     if (open <= 0) continue;
     const at = stem[i]!;
     const before = stem[i - 1]!;
     const up = Math.atan2(at.y - before.y, at.x - before.x);
-    const size = area.w * 0.36 * Math.sin((1 - i / 42) * 2.4) ** 1.2 * open;
+    const size =
+      Math.min(area.w * 0.27, area.h * 0.24) * Math.sin((1 - i / 44) * 2.6) ** 0.9 * open;
     for (const side of [1, -1])
       leaf(s, at, up + side * (1.15 - i * 0.008), size, {
-        fill: i % 6 === 0 ? colors.accent2 : mix(colors.bg, colors.ink, side > 0 ? 0.62 : 0.8),
+        fill: i % 12 === 8 ? colors.accent2 : mix(colors.bg, colors.ink, side > 0 ? 0.62 : 0.8),
         stroke: colors.ink,
       });
   }
@@ -395,21 +415,30 @@ const bough: Art = (s, area, quiet) => {
   );
   const grown = s.grow(0, 1600);
   line(s, branch, { color: colors.ink, width: 9 * u, progress: grown, rough: 0.5 });
-  for (let i = 4; i < 30; i += 2) {
+  for (let i = 3; i < 30; i += 2) {
     const open = clamp01((grown - i / 32) * 6);
     if (open <= 0) continue;
     const at = branch[i]!;
-    const side = i % 4 ? 1 : -1;
+    const before = branch[i - 1]!;
+    const along = Math.atan2(at.y - before.y, at.x - before.x);
+    const side = i % 4 === 1 ? 1 : -1;
     const turn = noise(s.realMs / 1500, i) * 0.06;
-    leaf(s, at, 1.55 + side * 0.75 + turn, area.w * 0.3 * open, {
-      fill: i % 8 === 0 ? null : mix(colors.bg, colors.ink, side > 0 ? 0.55 : 0.78),
-      stroke: colors.ink,
-    });
-    if (i % 6 !== 4) continue;
-    const drop = { x: at.x + 8 * u, y: at.y + area.h * 0.15 * open };
+    // Smaller toward the tip, and alternately above and below the branch.
+    leaf(
+      s,
+      at,
+      along + side * 0.95 + turn,
+      Math.min(area.w * 0.26, area.h * 0.3) * (1 - i * 0.014) * open,
+      {
+        fill: mix(colors.bg, colors.ink, side > 0 ? 0.55 : 0.78),
+        stroke: colors.ink,
+      },
+    );
+    if (i % 8 !== 7) continue;
+    const drop = { x: at.x, y: at.y + area.h * 0.2 * open };
     line(s, [at, drop], { color: colors.ink, width: 3 * u, rough: 0.2 });
-    disc(s, drop.x, drop.y, 26 * u * open, colors.accent);
-    disc(s, drop.x + 26 * u, drop.y - 14 * u, 20 * u * open, colors.accent2);
+    disc(s, drop.x - 15 * u, drop.y, 26 * u * open, colors.accent);
+    disc(s, drop.x + 17 * u, drop.y + 14 * u, 21 * u * open, colors.accent2);
   }
 };
 
@@ -583,7 +612,7 @@ const bloom: Art = (s, area, quiet) => {
 // Instruments.
 
 const scope: Art = (s, area, quiet) => {
-  const { ctx, colors, u } = s;
+  const { ctx, u } = s;
   const { x, y, r } = middle(area);
   hush(s, quiet, 0.4);
   const w = r * 1.86;
@@ -776,13 +805,13 @@ const ridges: Art = (s, area, quiet) => {
   const { x } = middle(area);
   if (!quiet) {
     stars(s, { x: 0, y: 0, w: s.w, h: h * 0.6 }, 46);
-    disc(s, x, h * 0.6, h * 0.1 * s.grow(200, 1700), colors.accent);
+    disc(s, x, h * s.pick(0.66, 0.62, 0.7), h * 0.1 * s.grow(200, 1700), colors.accent);
   }
   const rows = quiet ? 2 : 4;
   for (let row = 0; row < rows; row++) {
     const near = (row + 1) / rows;
-    const base = quiet ? h * (0.965 + row * 0.02) : h * (0.6 + row * 0.1);
-    const tall = quiet ? h * 0.05 : h * (0.2 - row * 0.02);
+    const base = quiet ? h * (0.965 + row * 0.02) : h * (0.8 + row * 0.06);
+    const tall = quiet ? h * 0.05 : h * (0.15 - row * 0.02);
     const rise = (1 - s.grow(row * 160, 1500)) * h * 0.1;
     const slide = (s.realMs / 1000) * near * 5 * u;
     ctx.beginPath();
@@ -810,12 +839,19 @@ const beam: Art = (s, area, quiet) => {
   hush(s, quiet, 0.4);
   const from = { x: area.x + area.w * 1.02, y: quiet ? area.y + area.h * 0.2 : -20 * u };
   const p = s.grow(100, 1500);
+  const shine = isDark(colors.bg) ? colors.accent : mix(colors.bg, "#ffffff", 0.75);
   const wide = area.w * 1.1 * (0.6 + 0.4 * p);
   const foot = area.y + area.h * 1.02;
   const centre = area.x + area.w * 0.44 + noise(s.realMs / 3000, s.seed) * 14 * u;
   const light = ctx.createLinearGradient(from.x, from.y, centre, foot);
-  light.addColorStop(0, alpha(colors.accent, 0.62 * p));
-  light.addColorStop(1, alpha(colors.accent, 0.1 * p));
+  // Above the art stand the words, so there the light is not to be seen yet.
+  const words = Math.max(0, (area.y - from.y) / (foot - from.y));
+  if (area.x > s.w * 0.3) light.addColorStop(0, alpha(shine, 0.62 * p));
+  else {
+    light.addColorStop(words * 0.9, alpha(shine, 0));
+    light.addColorStop(Math.min(0.9, words + 0.2), alpha(shine, 0.4 * p));
+  }
+  light.addColorStop(1, alpha(shine, 0.1 * p));
   ctx.fillStyle = light;
   trace(
     ctx,
@@ -828,7 +864,7 @@ const beam: Art = (s, area, quiet) => {
     true,
   );
   ctx.fill();
-  ctx.fillStyle = alpha(colors.accent, 0.32 * p);
+  ctx.fillStyle = alpha(shine, 0.32 * p);
   ctx.beginPath();
   ctx.ellipse(centre, foot - area.h * 0.03, wide / 2, area.h * 0.055, 0, 0, TURN);
   ctx.fill();
@@ -873,16 +909,51 @@ const beam: Art = (s, area, quiet) => {
   }
 };
 
+/** Star signs that nobody named yet, each drawn in one line. */
+const FIGURES = [
+  [
+    [0.05, 0.2],
+    [0.24, 0.14],
+    [0.4, 0.27],
+    [0.52, 0.45],
+    [0.5, 0.76],
+    [0.84, 0.86],
+    [0.93, 0.52],
+    [0.52, 0.45],
+  ],
+  [
+    [0.12, 0.9],
+    [0.3, 0.62],
+    [0.2, 0.36],
+    [0.5, 0.1],
+    [0.74, 0.32],
+    [0.62, 0.58],
+    [0.3, 0.62],
+    [0.62, 0.58],
+    [0.92, 0.8],
+  ],
+  [
+    [0.08, 0.5],
+    [0.32, 0.4],
+    [0.55, 0.5],
+    [0.72, 0.24],
+    [0.94, 0.12],
+    [0.72, 0.24],
+    [0.55, 0.5],
+    [0.66, 0.78],
+    [0.45, 0.94],
+  ],
+] as const;
+
 const constellation: Art = (s, area, quiet) => {
   const { colors, u } = s;
   if (!quiet) stars(s, { x: 0, y: 0, w: s.w, h: s.h }, 44);
   hush(s, quiet, 0.5);
-  const next = s.random("figure");
   const drift = noise(s.realMs / 4200, s.seed) * 10 * u;
-  // A walk from the bottom to the top, so that its lines never tangle.
-  const points = Array.from({ length: 8 }, (_, i) => ({
-    x: area.x + area.w * (0.5 + (i % 2 ? 0.34 : -0.34) * (0.35 + next() * 0.65)) + drift,
-    y: area.y + area.h * (0.94 - i * 0.115 - next() * 0.05),
+  const figure = FIGURES[Math.floor(s.random("figure")() * FIGURES.length)]!;
+  const points = figure.map(([px, py]) => ({
+    x: area.x + area.w * px + drift,
+    y: area.y + area.h * py,
   }));
   points.slice(1).forEach((to, i) => {
     line(s, [points[i]!, to], {

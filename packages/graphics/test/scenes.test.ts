@@ -141,11 +141,14 @@ test("a journey keeps all its signs, and its words stay off them and off the sun
               if (spread > width * 0.03) bad.push(`${where}: words come apart by ${spread}`);
             }
             // The sky is the same behind every thing.
-            for (const localMs of thing === "ball" || thing === "ship" ? [900, 3000, 6400] : []) {
+            const skies = thing === "ball" || thing === "ship" ? [0, 1, 3] : [];
+            for (const [seed, localMs] of skies.flatMap((k) => [900, 6400].map((ms) => [k, ms]))) {
               suns.length = 0;
-              drawGraphic(watched, spec, { ...frame, localMs });
+              // By day every one of these skies has a sun.
+              const day = { ...spec, seed: seed!, theme: "herbarium" };
+              drawGraphic(watched, day, { ...frame, localMs: localMs! });
               const sun = suns[0]!;
-              const all = textsIn(ctx, spec, { ...frame, localMs });
+              const all = textsIn(ctx, day, { ...frame, localMs: localMs! });
               for (const { text, ink } of all.slice(all.findIndex((r) => r.role === "heading"))) {
                 const dx = sun.x - Math.max(ink.x, Math.min(sun.x, ink.x + ink.w));
                 const dy = sun.y - Math.max(ink.y, Math.min(sun.y, ink.y + ink.h));
@@ -222,3 +225,27 @@ test("figures with tails do not touch the name under them", () => {
   const red = data.filter((value, i) => i % 4 === 0 && value - data[i + 1]! > 90).length;
   expect(red).toBe(0);
 });
+
+test("scenes numbered one after another never have the same background", () => {
+  const same: string[] = [];
+  for (const theme of Object.keys(THEMES))
+    for (const [width, height] of SHAPES.map(([w, h]) => [w / 4, h / 4] as const)) {
+      const pictures = [0, 1, 2, 3, 4, 5].map((seed) => {
+        const { canvas, ctx } = context(width, height);
+        const content = { title: "The winter nobody planned for" };
+        const spec = { template: "title", variant: "side", theme, seed, content };
+        drawGraphic(ctx, spec, { localMs: 3500, durationMs: 5000, width, height });
+        return Buffer.from(canvas.data());
+      });
+      pictures.slice(1).forEach((picture, i) => {
+        const before = pictures[i]!;
+        const apart = (p: number) =>
+          [0, 1, 2].reduce((sum, k) => sum + Math.abs(picture[p + k]! - before[p + k]!), 0);
+        let changed = 0;
+        for (let p = 0; p < picture.length; p += 4) if (apart(p) > 60) changed++;
+        const share = changed / (width * height);
+        if (share < 0.03) same.push(`${theme} ${width}x${height} ${i} and ${i + 1}: ${share}`);
+      });
+    }
+  expect(same).toEqual([]);
+}, 60_000);
