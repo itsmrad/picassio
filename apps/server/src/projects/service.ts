@@ -1,5 +1,6 @@
 import {
   type AssetRef,
+  applyEffects,
   applyOps,
   Canvas,
   diffDocs,
@@ -22,6 +23,7 @@ import {
   inArray,
   isNull,
   lt,
+  lte,
   max,
   ne,
   or,
@@ -197,7 +199,7 @@ export class Projects {
   async get(projectId: string, ownerId: string, right: Right = "read"): Promise<Project> {
     const known = this.recent.get(projectId);
     const [row] = await this.query(this.db, projectId, ownerId, known);
-    const project = this.complete(row, known);
+    const project = await this.complete(this.db, row, known);
     refuseUnless(right, project.role);
     return project;
   }
@@ -233,16 +235,42 @@ export class Projects {
       );
   }
 
-  private complete(
+  private async complete(
+    db: Db | Tx,
     row: Awaited<ReturnType<Projects["query"]>>[number] | undefined,
     known?: Known,
-  ): Project {
+  ): Promise<Project> {
     if (!row) throw notFound("Project");
     // Fields added to the project format since this one was saved get their defaults.
-    const doc = row.doc ? ProjectDoc.parse(row.doc) : known!.doc;
-    const project = { ...row, doc };
+    const doc = row.doc ? await this.newest(db, row, ProjectDoc.parse(row.doc)) : known!.doc;
+    const project = { ...row, doc, docRevision: null };
     this.recent.keep(row.id, project);
     return project;
+  }
+
+  /** Completes a saved document with the revisions it lacks. */
+  private async newest(
+    db: Db | Tx,
+    { id, revision, docRevision }: Pick<Project, "id" | "revision" | "docRevision">,
+    doc: ProjectDoc,
+  ) {
+    if (docRevision === null) return doc;
+    const missing = await db
+      .select({ effects: revisions.effects })
+      .from(revisions)
+      .where(
+        and(
+          eq(revisions.projectId, id),
+          gt(revisions.revision, docRevision),
+          lte(revisions.revision, revision),
+        ),
+      )
+      .orderBy(asc(revisions.revision));
+    if (missing.length !== revision - docRevision) {
+      throw new Error(`Project ${id} lacks some of its revisions.`);
+    }
+    const effects = missing.flatMap((r) => r.effects);
+    return ProjectDoc.parse(applyEffects(doc, effects));
   }
 
   /**
@@ -348,7 +376,7 @@ export class Projects {
     const { updatedAt, ...result } = await this.db.transaction(async (tx) => {
       const known = this.recent.get(projectId);
       const [row] = await this.query(tx, projectId, ownerId, known).for("update");
-      const project = this.complete(row, known);
+      const project = await this.complete(tx, row, known);
       if (project.role !== "owner") await requireRight(tx, ownerId, projectId, "edit");
       const written = await edit(tx, project);
       const added = Object.keys(written.doc.assets).filter((id) => !project.doc.assets[id]);
@@ -372,6 +400,7 @@ export class Projects {
       .update(projects)
       .set({
         doc,
+        docRevision: null,
         revision,
         durationMs: projectDurationMs(doc),
         coverAssetId: coverOf(doc),
@@ -649,8 +678,10 @@ export class Projects {
     return this.change(projectId, ownerId, async (tx, project) => {
       if (commitId && (await this.savedAs(projectId, commitId, tx))) return unchanged(project);
       const byProgram = ofPrograms();
+      // Without what they changed, which can be large and is needed of one only.
+      const { revision, kind, author, label, targets } = revisions;
       const rows = await tx
-        .select()
+        .select({ revision, kind, author, label, targets })
         .from(revisions)
         .where(
           and(
@@ -675,7 +706,11 @@ export class Projects {
         }
       }
       if (!last?.targets) throw new AppError(409, "nothing_to_redo", "There is nothing to redo.");
-      const reversed = reverse(project.doc, [last.effects]);
+      const [undo] = await tx
+        .select({ effects: revisions.effects })
+        .from(revisions)
+        .where(and(eq(revisions.projectId, projectId), eq(revisions.revision, last.revision)));
+      const reversed = reverse(project.doc, [undo!.effects]);
       if (!reversed) {
         const text = `Later edits are in the way of "${last.label.replace("Undo", "Redo")}".`;
         throw new AppError(409, "redo_blocked", text);

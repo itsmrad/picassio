@@ -261,7 +261,8 @@ const PERSONAL = [
   "PUT /runs/:id/plan",
   // Makes projects of one's own from a file that one can see.
   "POST /smart/highlights/projects",
-  // One's own styles.
+  // One's own styles, also a copy of a shared one.
+  "POST /shares/:id/copy",
   /^\w+ \/styles(?!\/:id\/apply)/,
 ];
 

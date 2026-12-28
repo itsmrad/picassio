@@ -8,6 +8,7 @@ import {
   projectMembers,
   projects,
   providerKeys,
+  reports,
   session,
   shares,
   styles,
@@ -209,6 +210,10 @@ export class Accounts {
       update ${jobs} j set owner_id = a.owner_id, idempotency_key = null from ${assets} a
       where j.owner_id = ${userId} and j.type = 'export' and j.status = 'succeeded'
         and a.id = j.result->>'assetId' and a.owner_id <> ${userId}`);
+    // Without its reports, a hidden video would show again.
+    await this.db.execute(sql`
+      update ${reports} r set owner_id = a.owner_id from ${assets} a
+      where r.owner_id = ${userId} and a.id = r.asset_id and a.owner_id <> ${userId}`);
   }
 
   private async finish(userId: string) {
