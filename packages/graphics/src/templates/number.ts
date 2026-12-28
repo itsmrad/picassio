@@ -189,9 +189,12 @@ export const number = template({
   },
 });
 
-/** When the count is done. */
+/** When the count is done: with its word, and early enough to be read. */
 const landing = (s: Stage) =>
-  Math.min(s.durationMs * 0.6, Math.max(700, s.moment(0, 1, 1200) + 120));
+  Math.min(
+    Math.max(s.durationMs * 0.6, s.durationMs - 1300),
+    Math.max(700, s.moment(0, 1, 1200) + 120),
+  );
 
 /** Over footage: the figure and its words on a solid block in the lower corner. */
 function onPlate(s: Stage, c: Content) {
