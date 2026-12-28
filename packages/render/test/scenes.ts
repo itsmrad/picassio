@@ -186,6 +186,9 @@ const transitions = [
   "wipe",
   "zoom",
   "blur",
+  "iris",
+  "dots",
+  "ink",
 ] as const;
 
 /** One sentence in each script, as the words someone speaks. */

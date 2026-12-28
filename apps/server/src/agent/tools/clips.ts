@@ -468,7 +468,7 @@ export const transitions = defineTool({
   name: "transitions",
   title: "Adding transitions",
   description:
-    'Set how clips begin: the transition plays over the start of each named clip, coming from the clip before it. "track:main" sets every cut. type none removes it.',
+    'Set how clips begin: the transition plays over the start of each named clip, coming from the clip before it. "track:main" sets every cut. iris, dots, and ink open the next clip through a growing shape: good for one big change of scene, not for every cut. type none removes it.',
   input: z.object({
     clips: Clips,
     type: TransitionType.or(z.literal("none")),
