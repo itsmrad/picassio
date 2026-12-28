@@ -30,12 +30,13 @@ that provider.
 | `POST /generate` with the same body as `estimate` | Makes it. Answers with an asset to wait for, as after an upload |
 | `POST /generate/:assetId/vary` | Makes another from one you made |
 | `POST /generate/:assetId/retry` | Tries a failed one again |
-| `POST /generate/:assetId/transcript` | Writes down the speech. `{"language":"en"}` is optional |
+| `POST /generate/:assetId/transcript` | Writes down the speech. `{"language":"en"}` is optional with a key |
 
 Send the first three with an [`Idempotency-Key`](limits-and-errors.md#send-again-safely), so that a
 request sent twice is paid for once.
 
-Without a key for the provider they are refused, and nothing is charged:
+Without a key for speech, the server writes down English for free, unless `LOCAL_SPEECH` is off. Send
+`{"language":"en"}` for it. Everything else is refused without a key, and nothing is charged:
 
 ```
 {"error":{"code":"no_key","message":"Add a key for fal in Settings to use this model."}} 422

@@ -8,6 +8,7 @@ import {
   type ProjectDoc,
 } from "@picassio/core";
 import { expect, test } from "vitest";
+import { speedOps } from "../src/dock/clip-edits.ts";
 import {
   closeGapAt,
   copyClips,
@@ -17,8 +18,6 @@ import {
   moveClips,
   placeAsset,
   removeClips,
-  setSpeed,
-  setSpeeds,
   splitClips,
   trimClip,
 } from "../src/timeline/edit.ts";
@@ -223,23 +222,23 @@ test("split cuts the selected clip, or else the main one", () => {
 
 test("speed keeps the same part of the source and moves what follows", () => {
   const doc = project();
-  const fast = run(doc, setSpeed(doc, "a", 2, true));
+  const fast = run(doc, speedOps(doc, ["a"], 2, true));
   expect(places(fast, "trk_main")).toEqual(["a 0-2000", "b 2000-4000", "c 4000-7000"]);
-  const slow = run(fast, setSpeed(fast, "a", 0.5, true));
+  const slow = run(fast, speedOps(fast, ["a"], 0.5, true));
   expect(places(slow, "trk_main")).toEqual(["a 0-8000", "b 8000-10000", "c 10000-13000"]);
   expect(clip(slow, "a")).toMatchObject({ inMs: 2000, speed: 0.5 });
-  const crowded = run(doc, setSpeed(doc, "b", 0.5, false));
+  const crowded = run(doc, speedOps(doc, ["b"], 0.5, false));
   expect(places(crowded, "trk_main")).toEqual(["a 0-4000", "b 4000-8000", "c 8000-11000"]);
 });
 
 test("speed on several clips keeps the source of each", () => {
   const doc = project();
-  const fast = run(doc, setSpeeds(doc, ["a", "b", "c"], 2, true));
+  const fast = run(doc, speedOps(doc, ["a", "b", "c"], 2, true));
   expect(places(fast, "trk_main")).toEqual(["a 0-2000", "b 2000-3000", "c 3000-4500"]);
-  const slow = run(doc, setSpeeds(doc, ["c", "a", "b"], 0.5, true));
+  const slow = run(doc, speedOps(doc, ["c", "a", "b"], 0.5, true));
   expect(places(slow, "trk_main")).toEqual(["a 0-8000", "b 8000-12000", "c 12000-18000"]);
   // Shorter first, on a track where the others stay where they are.
-  const free = run(doc, setSpeeds(doc, ["a", "b"], 2, false));
+  const free = run(doc, speedOps(doc, ["a", "b"], 2, false));
   expect(places(free, "trk_main")).toEqual(["a 0-2000", "b 4000-5000", "c 6000-9000"]);
 });
 

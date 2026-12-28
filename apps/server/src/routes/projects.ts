@@ -109,6 +109,15 @@ export const projectRoutes = ({ assets, projects, jobs }: Services) =>
         "json",
         z.strictObject({
           clientId,
+          revision: z
+            .number()
+            .int()
+            .min(1)
+            .max(MAX_REVISION)
+            .optional()
+            .describe(
+              "The edit to undo, with the rest of its group. Use the revision your commit answered only if its effects were not empty. Otherwise it may be somebody else's edit: find yours in the history.",
+            ),
           commitId,
           groupId: z.string().max(64).optional(),
           /** Passes over edits that cannot be undone because later ones are in the way. */

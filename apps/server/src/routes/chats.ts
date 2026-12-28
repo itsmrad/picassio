@@ -39,7 +39,7 @@ export const chatRoutes = ({ chats, config, ai }: Services) => {
     );
   };
   return new Hono<AppEnv>()
-    .get("/models", requireScope("read"), async (c) => {
+    .get("/models", requireScope("read", "filtered"), async (c) => {
       const local = await Promise.all(
         programs(config).map(async (program) => ({
           id: program.id,

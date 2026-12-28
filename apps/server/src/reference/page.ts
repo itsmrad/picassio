@@ -17,6 +17,11 @@ const WEBHOOK_BODY = `{
   "type": "run.finished",
   "createdAt": "2027-01-31T09:30:00.000Z",
   "data": { "runId": "run_...", "projectId": "prj_...", "status": "failed", "message": "Scene 7 did not work: ..." }
+}
+{
+  "type": "run.waiting",
+  "createdAt": "2027-01-31T09:30:00.000Z",
+  "data": { "runId": "run_...", "projectId": "prj_...", "status": "review", "message": "Read the script ..." }
 }`;
 const WEBHOOK_TEST = `{ "type": "test", "createdAt": "2027-01-31T09:30:00.000Z", "data": { "message": "It works." } }`;
 const SCOPES = [
@@ -36,6 +41,7 @@ const PROBLEMS = [
   ["413", "Too large. A request can have 10 MB, and an upload part 16 MB."],
   ["422", "The request is valid, but cannot be done. The message says why."],
   ["429", "Too many requests. Wait for the seconds in retry-after."],
+  ["502", "A service we asked did not answer. Try again."],
 ];
 
 /** The API reference as one page: no scripts, and nothing loaded from elsewhere. */
@@ -106,8 +112,9 @@ export function referencePage(spec: Spec) {
           ${table(["Scope", "Allows"], SCOPES)}
           <p>
             A key can also be limited to one project, a date, and an amount of money a month.
-            Requests with a key for one project must name that project, or something in it. Keys
-            cannot manage keys or the account.
+            Requests with a key for one project must name that project, or something in it. Such a
+            key can put the project in a style whose id you give it, but cannot list or change
+            styles. Keys cannot manage keys or the account.
           </p>
 
           <h2 id="problems">Errors</h2>
@@ -120,9 +127,11 @@ export function referencePage(spec: Spec) {
           <h2 id="webhooks">Webhooks</h2>
           <p>
             Picassio can send a POST to your own https address when an export or a creative run has
-            finished or failed. One that you cancel sends nothing, and so does a run that waits for
-            you. A signed-in person adds the address, with <code>POST /api/webhooks</code>; an API key
-            cannot. The answer holds the secret, which is shown only then.
+            finished or failed, and when a run waits for you: its status is review when there is a
+            script to read, and paused at a spending limit or when your balance at a provider is
+            empty. One that you cancel sends nothing. A signed-in person adds the address, with
+            <code>POST /api/webhooks</code>; an API key cannot. The answer holds the secret, which
+            is shown only then.
           </p>
           <pre tabindex="0"><code>${WEBHOOK_BODY}</code></pre>
           <p>
