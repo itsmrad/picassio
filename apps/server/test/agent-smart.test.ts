@@ -220,11 +220,11 @@ async function recorded() {
   const key = `assets/${original.id}/original`;
   await storage.putFile(key, path, "audio/wav");
   await assets.update(original.id, { files: { original: key } });
-  const copy = await assets.create({
+  const { id } = await assets.create({
     ...{ ...values, name: "copy.wav", generation: { from: original.id, how: HOW } },
     ...{ kind: "audio" as const, status: "ready" as const, source: "edited" as const },
   });
-  return { original, copy };
+  return { original, copy: await assets.update(id, { files: { original: key } }) };
 }
 const HELLO = { language: "en", words: [{ text: "Hello", startMs: 100, endMs: 600 }] };
 
