@@ -285,6 +285,9 @@ interface Pose {
 /** Where the words of a line are now. The line makes room for each one as it comes. */
 function posesOf(s: Stage, line: Line): Pose[] {
   const { layout: l, tokens } = line;
+  const xOf = (i: number) => tokens[i]!.word.x;
+  const widthOf = (i: number) => tokens[i]!.word.width;
+  const bornOf = (i: number) => tokens[i]!.bornAt ?? Number.NEGATIVE_INFINITY;
   // The first word of an empty line has nobody to make room.
   const alone = tokens.some((t) => t.bornAt === null) ? -1 : tokens.findIndex((t) => !t.slot);
   const there = tokens.map(({ bornAt }, i) =>
@@ -293,10 +296,12 @@ function posesOf(s: Stage, line: Line): Pose[] {
   const rows = l.lines.map((_, r) =>
     tokens.flatMap((t, i) => (t.word.line === r ? [i] : [])).sort((a, b) => xOf(a) - xOf(b)),
   );
-  function xOf(i: number) {
-    return tokens[i]!.word.x;
-  }
   const rowShown = rows.map((row) => Math.max(0, ...row.map((i) => there[i]!)));
+  // The first word of a row comes in where it stands. Only the rows above move for it.
+  for (const row of rows) {
+    const first = row.reduce((a, b) => (bornOf(b) < bornOf(a) ? b : a), row[0]!);
+    if (!tokens[first]!.slot) there[first] = 1;
+  }
   const total = rowShown.reduce((sum, p) => sum + p, 0) * l.lineHeight;
   let top = l.box.y + (l.box.h - total) * (l.options.valign === "bottom" ? 1 : 0.5);
   const poses: Pose[] = [];
@@ -322,9 +327,6 @@ function posesOf(s: Stage, line: Line): Pose[] {
     top += l.lineHeight * rowShown[r]!;
   });
   return poses;
-  function widthOf(i: number) {
-    return tokens[i]!.word.width;
-  }
 }
 
 type Place = NonNullable<Token["from"]>;
