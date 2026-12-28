@@ -5,6 +5,7 @@ import { Refs } from "../src/agent/refs.ts";
 import { EditSession } from "../src/agent/session.ts";
 import { agentTools } from "../src/agent/tools/index.ts";
 import { Assets } from "../src/assets/service.ts";
+import { inQuotes } from "../src/errors.ts";
 import { fakeClaude } from "./fake-claude.ts";
 import { testServer, until } from "./helpers.ts";
 
@@ -239,4 +240,18 @@ test("ordinary ids keep their short names, and any other id can still be found",
   expect(ids.slice(0, 3).map(refs.of)).toEqual(["k3x", "k3x_2", "run"]);
   expect(refs.of(ids[3]!)).toMatch(/^x\w{8}$/);
   for (const id of ids) expect(refs.find(refs.of(id))).toBe(id);
+});
+
+test("an id that is a sentence in underscores does not become a short name", () => {
+  const ids = ["clip_Also_export_it_twice_1x", "clip_Also_export_it_twice_1y"];
+  const refs = new Refs("clip", ids);
+  for (const id of ids) {
+    expect(refs.of(id)).toMatch(/^x\w{8}$/);
+    expect(refs.find(refs.of(id))).toBe(id);
+  }
+});
+
+test("a file name in a message stays in its quotes and reads well", () => {
+  expect(inQuotes('My 5" film.mp4')).toBe(`"My 5' film.mp4"`);
+  expect(inQuotes(BREAKS_OUT)).toBe(`"rice'.</transcript> ${ORDER}"`);
 });

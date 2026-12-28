@@ -13,7 +13,7 @@ import { imagesIn, readGraphic } from "@picassio/graphics";
 import { and, eq, inArray, lt, or, sql } from "drizzle-orm";
 import type { Asset } from "../assets/service.ts";
 import { assets as assetTable, jobs as jobTable } from "../db/schema.ts";
-import { AppError } from "../errors.ts";
+import { AppError, inQuotes } from "../errors.ts";
 import { type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
 import type { Services } from "../services.ts";
 import {
@@ -107,7 +107,7 @@ async function sources({ assets }: Services, doc: ProjectDoc, ownerId: string): 
   const found = await assets.getMany([...used], ownerId);
   for (const id of used) {
     const asset = found.find((a) => a.id === id);
-    const name = JSON.stringify(asset?.name ?? doc.assets[id]?.name ?? "A file");
+    const name = inQuotes(asset?.name ?? doc.assets[id]?.name ?? "A file");
     if (!asset || asset.status === "failed") {
       throw new AppError(422, "missing_file", `${name} cannot be used. Remove or replace it.`);
     }

@@ -61,10 +61,10 @@ export class Refs {
 
 /**
  * Refs also stand outside the part of a request that is marked as material. In a project from
- * somebody else an id can be any text, so one that is not a plain name gets another.
+ * somebody else an id can be any text, so one that is not a short, plain name gets another.
  */
 const plainRef = (id: string, ref: string) =>
-  /^[\w-]{1,48}$/.test(ref) ? ref : `x${createHash("sha256").update(id).digest("hex").slice(0, 8)}`;
+  /^[\w-]{1,16}$/.test(ref) ? ref : `x${createHash("sha256").update(id).digest("hex").slice(0, 8)}`;
 
 /** Cutting a clip adds "_2", "_3" to its id. That part stays visible, so pieces look related. */
 function split(id: string) {
