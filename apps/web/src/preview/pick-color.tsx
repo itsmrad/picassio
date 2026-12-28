@@ -67,7 +67,7 @@ export function PickColor({ clipId }: { clipId: string }) {
         role="status"
         className="pointer-events-none absolute inset-x-2 top-2 mx-auto w-fit rounded-control bg-bg-2 px-2 py-1 text-center text-sm text-text-1"
       >
-        Click the colour to remove. Press Escape to stop.
+        Choose the colour to remove.<span className="touch:hidden"> Escape stops.</span>
       </p>
       {under && (
         <i

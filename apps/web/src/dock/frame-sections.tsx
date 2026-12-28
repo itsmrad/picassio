@@ -448,7 +448,7 @@ function RemoveColorSection({ clips: all }: { clips: AnimatedClip[] }) {
               size="sm"
               label="Pick it on the picture"
               pressed={picking !== null}
-              off={here ? undefined : "Move the playhead over the clip first"}
+              disabled={!here}
               onClick={() => {
                 playback.getState().pause();
                 options.setState({ picking: picking ? null : here });
@@ -457,6 +457,12 @@ function RemoveColorSection({ clips: all }: { clips: AnimatedClip[] }) {
               <Pipette />
             </IconButton>
           </Row>
+          {!here && (
+            <p className="text-sm text-text-3">
+              Move the playhead over {clips.length > 1 ? "one of these clips" : "this clip"} to pick
+              the colour from the picture.
+            </p>
+          )}
           {REMOVED.map(({ name, label }) => {
             const now = value(name);
             return (
