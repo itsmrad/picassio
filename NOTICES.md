@@ -12,3 +12,71 @@ Parts of Picassio made by others, where the licence asks us to say more than the
   `Xenova/modnet` on Hugging Face. It finds people when a background is removed. It is not in this
   repository: a server downloads it when somebody first needs it. Source: https://github.com/ZHKKKe/MODNet
 - **Fonts**: their licences are in `packages/render/fonts/licenses/`.
+
+## Music
+
+The music in `apps/server/library` is in the public domain under CC0 1.0
+(https://creativecommons.org/publicdomain/zero/1.0/), as the page of each piece said in December 2026.
+Nobody has to be named for it. We cut the pieces so that they repeat, and made them equally loud.
+
+- `all-alone`: "All The Way Sad" by HoliznaCC0, https://freemusicarchive.org/music/holiznacc0/lo-fi-and-chill/all-the-way-sad/
+- `alley-cats`: "Gang of alley cats" by Komiku, https://freemusicarchive.org/music/Komiku/Poupis_incredible_adventures_/Komiku_-_Poupis_incredible_adventures__-_17_Gang_of_alley_cats/
+- `beach-party`: "Funky House" by Of Far Different Nature, https://opengameart.org/content/funky-house
+- `big-hug`: "Hug Convoy" by Loyalty Freak Music, https://freemusicarchive.org/music/Loyalty_Freak_Music/POSITIVE_ATTITUDE_/Loyalty_Freak_Music_-_POSITIVE_ATTITUDE__-_02_Hug_Convoy/
+- `bright-keys`: "Variation 1 of the Goldberg Variations, played by Kimiko Ishizaka" by Open Goldberg Variations, https://archive.org/details/The_Open_Goldberg_Variations-11823
+- `bright-lights`: "Happy Dance" by HoliznaCC0, https://freemusicarchive.org/music/holiznacc0/power-pop/happy-dance-2/
+- `bubbles`: "Bubbles ( Lofi , Bright , Relaxed )" by HoliznaCC0, https://freemusicarchive.org/music/holiznacc0/public-domain-lofi/bubbles-lofi-bright-relaxed/
+- `card-table`: "A good bass for gambling" by Komiku, https://freemusicarchive.org/music/Komiku/Its_time_for_adventure__vol_3/Komiku_-_Its_time_for_adventure_vol_3_-_06_A_good_bass_for_gambling/
+- `city-evening`: "Tokyo Sunset ( Lofi , Peaceful , Soft )" by HoliznaCC0, https://freemusicarchive.org/music/holiznacc0/public-domain-lofi/tokyo-sunset-lofi-peaceful-soft/
+- `city-lights`: "Pop City" by Komiku, https://freemusicarchive.org/music/Komiku/Helice_Awesome_Dance_Adventure_/pop-city/
+- `clock-runs`: "Action Time Attack Research" by Komiku, https://freemusicarchive.org/music/Komiku/The_Binge_Watchers__Score_1/Komiku_-_The_Binge_Watchers_-_Score_1_-_02_Action_Time_Attack_Research/
+- `cosy-kitchen`: "Apple Cider" by Zane Little Music, https://opengameart.org/content/apple-cider
+- `creaky-stairs`: "Creepy Piano 1" by HoliznaCC0, https://freemusicarchive.org/music/holiznacc0/background-music/creepy-piano-1/
+- `cup-of-tea`: "A cup of tea (lofi Compilation)" by TAD, https://opengameart.org/content/lofi-compilation
+- `day-out`: "Day Dreams" by HoliznaCC0, https://freemusicarchive.org/music/holiznacc0/power-pop/day-dreams/
+- `easy-stroll`: by Komiku, https://freemusicarchive.org/music/Komiku/Helice_Awesome_Dance_Adventure_/cliff-road-chill/
+- `field-of-dreams`: "The Field of Dreams" by pauliuw, https://opengameart.org/content/the-field-of-dreams
+- `full-speed`: "Run against the universe" by Komiku, https://freemusicarchive.org/music/Komiku/Poupis_incredible_adventures_/Komiku_-_Poupis_incredible_adventures__-_07_Run_against_the_universe/
+- `good-news`: by Loyalty Freak Music, https://freemusicarchive.org/music/Loyalty_Freak_Music/POSITIVE_ATTITUDE_/Loyalty_Freak_Music_-_POSITIVE_ATTITUDE__-_03_Love_Train/
+- `ice-cream`: "Ice Cream with you" by Loyalty Freak Music, https://freemusicarchive.org/music/Loyalty_Freak_Music/POSITIVE_ATTITUDE_/Loyalty_Freak_Music_-_POSITIVE_ATTITUDE__-_05_Ice_Cream_with_you/
+- `last-row`: "Projector Screen ( LoFi , Happy ).mp3" by HoliznaCC0, https://freemusicarchive.org/music/holiznacc0/public-domain-lofi/projector-screen-lofi-happy-mp3/
+- `little-steps`: "One Cool Minute" by Loyalty Freak Music, https://freemusicarchive.org/music/Loyalty_Freak_Music/MINIMAL_AMBIENT_BOUNCE/Loyalty_Freak_Music_-_MINIMAL_AMBIENT_BOUNCE_-_02_One_Cool_Minute/
+- `long-look-back`: "Canon Event ( Lofi , Sad , Reflection )" by HoliznaCC0, https://freemusicarchive.org/music/holiznacc0/public-domain-lofi/canon-event-lofi-sad-reflection/
+- `looking-back`: by Komiku, https://freemusicarchive.org/music/Komiku/Tale_on_the_Late/Komiku_-_Tale_on_the_Late_-_02_Remember_the_time_we_use_to_play/
+- `low-lights`: "Insistent: background loop" by yd, https://opengameart.org/content/insistent-background-loop
+- `monster-parade`: "Monster Parade" by Loyalty Freak Music, https://freemusicarchive.org/music/Loyalty_Freak_Music/WITCHY_BATTY_SPOOKY_HALLOWEEN_IN_SEPTEMBER_/Monster_Parade/
+- `morning-coffee`: "Morning Coffee" by HoliznaCC0, https://freemusicarchive.org/music/holiznacc0/lo-fi-and-chill/morning-coffee/
+- `morning-walk`: by Komiku, https://freemusicarchive.org/music/Komiku/Poupis_incredible_adventures_/Komiku_-_Poupis_incredible_adventures__-_03_Time_for_the_walk_of_the_day/
+- `moving-on`: "Moving Forward" by HoliznaCC0, https://freemusicarchive.org/music/holiznacc0/city-slacker/moving-forward/
+- `neon-night`: "Back In The 80s" by HoliznaCC0, https://freemusicarchive.org/music/holiznacc0/power-pop/back-in-the-80s/
+- `new-idea`: "Spring On The Horizon" by HoliznaCC0, https://freemusicarchive.org/music/holiznacc0/background-music/spring-on-the-horizon/
+- `new-laces`: "Shoepop" by Loyalty Freak Music, https://freemusicarchive.org/music/Loyalty_Freak_Music/MELODIES_WITH_A_BEAT/Loyalty_Freak_Music_-_MELODIES_WITH_A_BEAT_-_09_Shoepop/
+- `night-skate`: by Loyalty Freak Music, https://freemusicarchive.org/music/Loyalty_Freak_Music/ROLLER_DISCO_DANCE_DANCE/Loyalty_Freak_Music_-_ROLLER_DISCO_DANCE_DANCE_-_01_Roller_Fever/
+- `old-arcade`: "Retro Synths" by HoliznaCC0, https://freemusicarchive.org/music/holiznacc0/power-pop/retro-synths/
+- `old-key`: "Old Key" by Loyalty Freak Music, https://freemusicarchive.org/music/Loyalty_Freak_Music/MINIMAL_AMBIENT_BOUNCE/Loyalty_Freak_Music_-_MINIMAL_AMBIENT_BOUNCE_-_03_Old_Key/
+- `old-tape`: "Retro Soundtrack" by HoliznaCC0, https://freemusicarchive.org/music/holiznacc0/power-pop/retro-soundtrack/
+- `on-foot`: "On Foot" by HoliznaCC0, https://freemusicarchive.org/music/holiznacc0/city-slacker/on-foot/
+- `on-the-move`: by Komiku, https://freemusicarchive.org/music/Komiku/The_Binge_Watchers__Score_1/Komiku_-_The_Binge_Watchers_-_Score_1_-_01_Action_Introduction/
+- `once-more`: "Once more with you" by Loyalty Freak Music, https://freemusicarchive.org/music/Loyalty_Freak_Music/MINIMAL_AMBIENT_BOUNCE/Loyalty_Freak_Music_-_MINIMAL_AMBIENT_BOUNCE_-_01_Once_more_with_you/
+- `open-question`: by Komiku, https://freemusicarchive.org/music/Komiku/The_Binge_Watchers__Score_1/Komiku_-_The_Binge_Watchers_-_Score_1_-_05_Ambiant_Shock/
+- `open-road`: "Road 2 Chill" by Komiku, https://freemusicarchive.org/music/Komiku/Helice_Awesome_Dance_Adventure_/road-2-chill/
+- `over-the-limit`: "50 Over The Speed Limit" by HoliznaCC0, https://freemusicarchive.org/music/holiznacc0/power-pop/50-over-the-speed-limit/
+- `puzzle-time`: "Intensive puzzle resolution" by Komiku, https://freemusicarchive.org/music/Komiku/Poupis_incredible_adventures_/Komiku_-_Poupis_incredible_adventures__-_36_Intensive_puzzle_resolution/
+- `quiet-temple`: "Serenity Temple" by Komiku, https://freemusicarchive.org/music/Komiku/Poupis_incredible_adventures_/Komiku_-_Poupis_incredible_adventures__-_34_Serenity_Temple/
+- `rainy-walk`: "Sad walk with sad melodica" by Komiku, https://freemusicarchive.org/music/Komiku/Its_time_for_adventure__vol_2/Komiku_-_Its_time_for_adventure_vol_2_-_14_Sad_walk_with_sad_melodica/
+- `robot-dance`: by Loyalty Freak Music, https://freemusicarchive.org/music/Loyalty_Freak_Music/ROLLER_DISCO_DANCE_DANCE/Loyalty_Freak_Music_-_ROLLER_DISCO_DANCE_DANCE_-_02_Dance_Robot_ACTIVATE/
+- `skate-park`: "Skate" by Komiku, https://freemusicarchive.org/music/Komiku/Captain_Glouglous_Incredible_Week_Soundtrack/Skate/
+- `slow-goodbye`: "Drifting Piano" by HoliznaCC0, https://freemusicarchive.org/music/holiznacc0/background-music/drifting-piano/
+- `small-fair`: by Komiku, https://freemusicarchive.org/music/Komiku/Poupis_incredible_adventures_/Komiku_-_Poupis_incredible_adventures__-_04_The_weekly_fair/
+- `small-sketch`: "Doodles ( LoFi , Happy ).mp3" by HoliznaCC0, https://freemusicarchive.org/music/holiznacc0/public-domain-lofi/doodles-lofi-happy-mp3/
+- `soft-hope`: "Ambiant Hope" by Komiku, https://freemusicarchive.org/music/Komiku/The_Binge_Watchers__Score_1/Komiku_-_The_Binge_Watchers_-_Score_1_-_10_Ambiant_Hope/
+- `sunny-side`: by Loyalty Freak Music, https://freemusicarchive.org/music/Loyalty_Freak_Music/POSITIVE_ATTITUDE_/Loyalty_Freak_Music_-_POSITIVE_ATTITUDE__-_04_Sweet_Sun/
+- `sweet-tooth`: "Sweet Me" by Loyalty Freak Music, https://freemusicarchive.org/music/Loyalty_Freak_Music/MELODIES_WITH_A_BEAT/Loyalty_Freak_Music_-_MELODIES_WITH_A_BEAT_-_07_Sweet_Me/
+- `sweet-treat`: "Shoe shop" by Komiku, https://freemusicarchive.org/music/Komiku/Helice_Awesome_Dance_Adventure_/shoe-shop/
+- `tick-along`: "Time Flute's place" by Komiku, https://freemusicarchive.org/music/Komiku/Poupis_incredible_adventures_/Komiku_-_Poupis_incredible_adventures__-_53_Time_Flutes_place/
+- `to-the-horizon`: "Travel to the Horizon" by Komiku, https://freemusicarchive.org/music/Komiku/Poupis_incredible_adventures_/Komiku_-_Poupis_incredible_adventures__-_43_Travel_to_the_Horizon/
+- `under-cover`: "Action Investigation" by Komiku, https://freemusicarchive.org/music/Komiku/The_Binge_Watchers__Score_1/Komiku_-_The_Binge_Watchers_-_Score_1_-_06_Action_Investigation/
+- `waiting-room`: "In the Lobby" by Umplix, https://opengameart.org/content/in-the-lobby
+- `walking-shoes`: "Walking Shoes" by Loyalty Freak Music, https://freemusicarchive.org/music/Loyalty_Freak_Music/INSTRUMENTAL_RB_BEATS_TO_SING_OR_RAP_ON/Loyalty_Freak_Music_-_INSTRUMENTAL_RB_BEATS_TO_SING_OR_RAP_ON_-_15_Walking_Shoes/
+- `warm-strings`: by Monplaisir, https://freemusicarchive.org/music/Monplaisir/Relaxing_Ukulele/Monplaisir_-_Relaxing_Ukulele_-_02_Sincere_Love/
+- `with-purpose`: "Sense Of Purpose" by HoliznaCC0, https://freemusicarchive.org/music/holiznacc0/spring-at-last-lofi-tape/sense-of-purpose/

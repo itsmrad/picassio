@@ -23,7 +23,7 @@ test("every sound has its files, and a waveform as long as the sound", async () 
     expect(Math.abs(waveform.length - sound.durationMs / 10), sound.id).toBeLessThanOrEqual(1);
     expect(Math.max(...waveform), sound.id).toBeGreaterThan(20);
   }
-  expect(bytes).toBeLessThan(24_000_000);
+  expect(bytes).toBeLessThan(60_000_000);
   expect(new Set(SOUNDS.map((s) => s.id)).size).toBe(SOUNDS.length);
 });
 
