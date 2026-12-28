@@ -2,9 +2,10 @@
 
 The timeline is at the bottom of the editor. To change the look or sound of a selected clip, use the
 **Inspect** tab on the right ([more](captions-and-text.md)). Time goes from left to right. Each row is a **track**.
-On a phone the video stays at the top, with **Chat**, **Inspect**, **Library**, **Captions**,
-**Graphics**, and **Generate** as tabs below it. You can upload in **Library** and add a file to the
-video with the button on it. A phone has no timeline; a window at least 640 pixels wide does.
+On a phone the video stays at the top, with **Chat**, **Timeline**, **Inspect**, **Library**,
+**Captions**, **Graphics**, and **Generate** as tabs below it. You can upload in **Library** and add a
+file to the video with the button on it. Drag the line under the picture to go to a moment. The buttons
+beside it split, delete, and add text.
 
 ## With the mouse
 
@@ -21,6 +22,20 @@ video with the button on it. A phone has no timeline; a window at least 640 pixe
 | Zoom | Ctrl or ⌘ and the scroll wheel |
 | More actions | Right-click: speed, mute, fades, detach audio, transitions |
 
+## With a finger
+
+| To | Do this |
+|---|---|
+| Move the playhead | Tap or drag on the time ruler |
+| Look along the timeline | Swipe. Two fingers zoom |
+| Select a clip | Tap it |
+| Move the selected clip | Drag it |
+| Trim the selected clip | Drag one of its ends |
+| More actions | Hold a clip |
+
+On a phone, tap a track's name to mute, hide, or lock it. Volume, fades, and transitions of a clip are
+under **Inspect**.
+
 ## Keyboard shortcuts
 
 On a Mac, use ⌘ where this says Ctrl. Press **?** in the app for the same list.
@@ -33,6 +48,7 @@ On a Mac, use ⌘ where this says Ctrl. Press **?** in the app for the same list
 | Shift+← Shift+→ | Back or forward ten frames |
 | ↑ ↓ | Previous or next cut |
 | Home, End | Go to the start or the end |
+| T | Add text at the playhead |
 | S or Ctrl+B | Split at the playhead |
 | Q, W | Trim the start or the end to the playhead |
 | Delete or Backspace | Delete |
@@ -40,8 +56,10 @@ On a Mac, use ⌘ where this says Ctrl. Press **?** in the app for the same list
 | Ctrl+C, Ctrl+X, Ctrl+V | Copy, cut, paste |
 | Ctrl+D | Duplicate |
 | Ctrl+A | Select all |
+| Shift+A | Select everything from here on |
 | Shift+M | Mute the clip |
 | M | Add a marker (double-click a marker to rename it) |
+| C | Write a comment at the playhead |
 | N | Snapping on or off |
 | P | Close gaps on or off |
 | , and . | Move the clip one frame earlier or later |
@@ -77,6 +95,13 @@ says when any of this happened.
 
 Each track has buttons to mute, hide, and lock it. Click the track name to rename it, change its
 volume, move it up or down, or delete it.
+
+## Comments
+
+Press **C** to write a comment at the playhead. A pin beside the markers shows where it is: click it to
+read the comment, mark it as done, or delete it. Comments that are close together share a pin until you
+zoom in. No export, copy, or saved version of a project has its comments. A comment keeps its time when
+you cut the video before it.
 
 ## One-click edits
 

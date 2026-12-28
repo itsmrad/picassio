@@ -20,7 +20,7 @@ const ORDINALS: Record<string, string> = {
   ...{ first: "one", third: "three", fifth: "five", eighth: "eight", ninth: "nine" },
   twelfth: "twelve",
 };
-const SCALES: Record<string, number> = {
+export const SCALES: Record<string, number> = {
   ...{ thousand: 1e3, k: 1e3, lakh: 1e5, lakhs: 1e5, million: 1e6, millions: 1e6, crore: 1e7 },
   ...{
     crores: 1e7,

@@ -228,8 +228,11 @@ export class Projects {
     return ProjectDoc.parse(applyEffects(doc, effects));
   }
 
-  /** The public pages of its videos follow, except those with a title of their own. */
-  async rename(projectId: string, ownerId: string, name: string) {
+  /**
+   * The public pages of its videos follow, except those with a title of their own.
+   * With `only`, nothing changes when it has another name by now.
+   */
+  async rename(projectId: string, ownerId: string, name: string, only?: string) {
     await this.db.transaction(async (tx) => {
       const mine = and(
         eq(projects.id, projectId),
@@ -242,6 +245,7 @@ export class Projects {
         .where(mine)
         .for("update");
       if (!before) throw notFound("Project");
+      if (only !== undefined && before.name !== only) return;
       await tx.update(projects).set({ name }).where(mine);
       const videos = tx
         .select({ id: assets.id })
