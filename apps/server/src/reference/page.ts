@@ -112,8 +112,9 @@ export function referencePage(spec: Spec) {
           ${table(["Scope", "Allows"], SCOPES)}
           <p>
             A key can also be limited to one project, a date, and an amount of money a month.
-            Requests with a key for one project must name that project, or something in it. Keys
-            cannot manage keys or the account.
+            Requests with a key for one project must name that project, or something in it. Such a
+            key can put the project in a style whose id you give it, but cannot list or change
+            styles. Keys cannot manage keys or the account.
           </p>
 
           <h2 id="problems">Errors</h2>
@@ -204,11 +205,18 @@ const table = (head: string[], rows: string[][]) => html`<div class="scroll"><ta
   )}</tbody>
 </table></div>`;
 
-const parameters = ({ parameters }: Operation) =>
-  parameters.length > 0 &&
-  html`<h3>Address</h3><ul>${parameters.map(({ name, required, schema }) =>
-    row(name, required, html`${typeName(schema)}`, schema),
-  )}</ul>`;
+function parameters({ parameters }: Operation) {
+  const list = (title: string, some: Operation["parameters"]) =>
+    some.length > 0 &&
+    html`<h3>${title}</h3><ul>${some.map(({ name, required, schema }) =>
+      row(name, required, html`${typeName(schema)}`, schema),
+    )}</ul>`;
+  const isHeader = (p: Operation["parameters"][number]) => p.in === "header";
+  return html`${list(
+    "Address",
+    parameters.filter((p) => !isHeader(p)),
+  )}${list("Header", parameters.filter(isHeader))}`;
+}
 
 function section(
   name: string,
