@@ -237,7 +237,9 @@ test("a title can be dragged, resized, turned, and typed on the picture", async 
   await expect.poll(async () => (await title()).transform.x).toBeCloseTo(0.5 + 10 / 1920, 4);
 });
 
-test("playing goes on when the window becomes narrow", async ({ project }) => {
+test("playing goes on when the window becomes narrow", { tag: "@realtime" }, async ({
+  project,
+}) => {
   const { page, open } = project;
   await open(onMain(project, pieces(16)));
   const frame = () => page.getByTestId("picture").getAttribute("data-frame").then(Number);
