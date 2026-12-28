@@ -1,6 +1,11 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "./setup.ts";
 
+test.skip(
+  ({ browserName }) => browserName !== "chromium",
+  "only Chromium has a made-up microphone",
+);
+
 // A microphone that beeps once a second. The browser of the tests cannot ask, so it always allows.
 test.use({
   launchOptions: {

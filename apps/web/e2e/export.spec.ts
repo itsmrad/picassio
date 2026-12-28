@@ -103,7 +103,9 @@ test("a video is exported, survives a reload, and can be downloaded and shared",
   await allow.click();
   await expect(allow).toBeChecked();
   await expect(page.getByText("the old link only plays the video.").first()).toBeVisible();
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`${url}?new`);
+  if (canReadClipboard) {
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`${url}?new`);
+  }
   await page.unroute("**/api/shares");
   await stranger.reload();
   await stranger.locator("video").evaluate((video: HTMLVideoElement) => {
@@ -112,7 +114,7 @@ test("a video is exported, survives a reload, and can be downloaded and shared",
   await expect(stranger.getByRole("heading", { name: "Comment at 0:01" })).toBeVisible();
   await stranger.getByLabel("Your name").fill("Cleo");
   await stranger.getByLabel("Comment", { exact: true }).fill("Louder here");
-  await send.click();
+  await send.press("Enter");
   await expect(stranger.getByRole("status")).toContainText("Sent.");
   await expect(send).toBeFocused();
   await stranger.close();
@@ -263,7 +265,7 @@ test("what a person needs to publish: text with its price first, chapters, and a
     );
   }
   const save = kit.getByRole("button", { name: "Save picture" });
-  await save.click();
+  await save.press("Enter");
   const picture = dialog.getByRole("listitem").filter({ hasText: "Cover picture" });
   await expect(picture.getByRole("button", { name: "Download" })).toBeVisible({ timeout: 30_000 });
   await expect(save).toBeFocused();
