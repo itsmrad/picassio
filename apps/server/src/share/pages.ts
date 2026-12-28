@@ -42,7 +42,7 @@ export function sharePages(db: Db, storage: Storage) {
   };
 
   /** Says which policy holds, because a Neon Function has nobody else to say it. */
-  const answer = (c: Context, title: string, body: unknown, status: 200 | 422 = 200) => {
+  const answer = (c: Context, title: string, body: unknown, status: 200 | 422 | 429 = 200) => {
     c.header("content-security-policy", pagePolicy({}));
     c.header("cache-control", "no-store");
     c.header("x-robots-tag", "noindex");
@@ -66,7 +66,8 @@ export function sharePages(db: Db, storage: Storage) {
       if (!reason) return answer(c, "Report this video", form, 422);
       const { title, asset } = row;
       const { id: assetId, ownerId } = asset;
-      await addReport(db, { ownerId, assetId, shareId, title, reason: reason.slice(0, 1000) });
+      const report = { ownerId, assetId, shareId, title, reason: reason.slice(0, 1000) };
+      if (!(await addReport(db, report))) return answer(c, "Not reported", tooMany, 429);
       c.get("log")?.warn({ assetId }, "a public link was reported, see docs/sharing.md");
       return answer(c, "Thank you", thanks);
     })
@@ -94,7 +95,7 @@ export function sharePages(db: Db, storage: Storage) {
                     ${files.thumb ? html`poster="${here}/poster"` : ""}></video>`
             }
             <h1>${row.title}</h1>
-            <p>Made with Picassio. <a href="${here}/report">Report this video</a></p>
+            <p>Made with Picassio. <a href="${new URL(here).pathname}/report">Report this video</a></p>
           </main>`,
           html`<meta property="og:type" content="video.other" />
             <meta property="og:image" content="${here}/poster" />
@@ -126,6 +127,11 @@ const form = html`<main class="words">
 const thanks = html`<main class="words">
   <h1>Thank you</h1>
   <p>Your report has arrived. The owner of this server will look at the video.</p>
+</main>`;
+
+const tooMany = html`<main class="words">
+  <h1>Your report was not saved</h1>
+  <p>Too many reports about this video are waiting. Try again tomorrow.</p>
 </main>`;
 
 const page = (title: string, body: unknown, meta: unknown = "") => html`<!doctype html>

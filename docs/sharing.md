@@ -16,7 +16,7 @@ curl -s $PICASSIO/api/v1/shares -H "Authorization: Bearer $PICASSIO_KEY" \
 ```
 
 ```json
-{"id":"Cb3wpvpNWDnIHGeyYqoyaA","assetId":"ast_85ovt0dmx0qi","title":"Our holiday","url":"http://localhost:5173/s/Cb3wpvpNWDnIHGeyYqoyaA"}
+{"id":"Cb3wpvpNWDnIHGeyYqoyaA","assetId":"ast_85ovt0dmx0qi","title":"Our holiday","url":"http://localhost:5173/s/Cb3wpvpNWDnIHGeyYqoyaA","hidden":false}
 ```
 
 Open `url` in a browser. Asking again for the same video keeps the link and changes the title.
@@ -29,7 +29,7 @@ curl -s -X DELETE $PICASSIO/api/v1/shares/SHARE_ID -H "Authorization: Bearer $PI
 ```
 
 ```
-{"id":"Cb3wpvpNWDnIHGeyYqoyaA","assetId":"ast_85ovt0dmx0qi","title":"Our holiday","url":"http://localhost:5173/s/Cb3wpvpNWDnIHGeyYqoyaA"}
+{"id":"Cb3wpvpNWDnIHGeyYqoyaA","assetId":"ast_85ovt0dmx0qi","title":"Our holiday","url":"http://localhost:5173/s/Cb3wpvpNWDnIHGeyYqoyaA","hidden":false}
 {"ok":true}
 ```
 
@@ -45,7 +45,8 @@ Good to know:
 ## When somebody reports a video
 
 Each public page has the link **Report this video**. After a report, nobody can open the video through a
-link until the owner of the server has looked. A new link to the same video stays hidden too. A video that
+link until the owner of the server has looked. The person who shared it sees that in the list of exports,
+and as `hidden` in the API. A new link to the same video stays hidden too. A video that
 is exported again counts as a new one.
 
 If you run the server, look for "a public link was reported" in its log, or ask it. In `apps/server`:
