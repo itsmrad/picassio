@@ -37,6 +37,9 @@ const AT_ONCE = 3;
 /** The parts that depend on how the footage looks and sounds. */
 const WATCHES: Part[] = ["shots", "color", "music"];
 
+/** Measuring video takes most of a processor, so nobody runs two at once. */
+const ONE = { perPerson: 1 };
+
 /** Puts styles to work: edits a project in one, learns from corrections, compares a finished video. */
 export class StyleUse {
   private readonly needs: Needs;
@@ -46,8 +49,8 @@ export class StyleUse {
   }
 
   registerJobs() {
-    this.needs.jobs.handle("style.apply", (context) => this.runApply(context));
-    this.needs.jobs.handle("style.compare", (context) => this.runCompare(context));
+    this.needs.jobs.handle("style.apply", (context) => this.runApply(context), ONE);
+    this.needs.jobs.handle("style.compare", (context) => this.runCompare(context), ONE);
   }
 
   async apply(styleId: string, ownerId: string, input: { projectId: string; parts?: Part[] }) {
@@ -69,12 +72,11 @@ export class StyleUse {
     const { values, guesses } = usable(style);
     // Another try of this job, after the first one saved its work and stopped.
     const saved = await projects.savedAs(projectId, job.id);
-    const earlier = await this.uses(projectId, ownerId);
-    const mine = earlier.find((use) => use.jobId === job.id);
-    if (saved !== undefined && mine) return { styleId, revision: saved, ...mine.report };
+    if (saved !== undefined) {
+      const mine = (await this.uses(projectId, ownerId)).find((use) => use.jobId === job.id);
+      if (mine) return { styleId, revision: saved, ...mine.report };
+    }
 
-    const made = Object.assign({}, ...earlier.map((use) => use.made));
-    const looksBefore = earlier.find((use) => use.styleId === styleId)?.looks;
     const watches = !only || only.some((part) => WATCHES.includes(part));
     const unread: string[] = [];
     const known = new Map<string, Footage>();
@@ -83,6 +85,10 @@ export class StyleUse {
     // The person can go on editing meanwhile. Then the style is planned again for the newer project.
     for (let attempt = 1; ; attempt++) {
       const project = await projects.get(projectId, ownerId);
+      // After the project: a style saved in between makes the commit fail, and this is read again.
+      const earlier = await this.uses(projectId, ownerId);
+      const made = Object.assign({}, ...earlier.map((use) => use.made));
+      const looksBefore = earlier.find((use) => use.styleId === styleId)?.looks;
       const assets = await this.needs.assets.getMany(Object.keys(project.doc.assets), ownerId);
       for (const { id, transcript } of assets)
         if (transcript) transcripts.set(id, transcript.words);
@@ -118,6 +124,8 @@ export class StyleUse {
         ...{ values, looks: { ...looksBefore, ...Object.fromEntries(looks) } },
         ...{ made: plan.made, jobId: job.id, report, updatedAt: new Date() },
       };
+      // Stopped while it was planned. After the commit it is too late.
+      signal.throwIfAborted();
       try {
         const { revision } = await projects.commit({
           ...{ projectId, ownerId, ops, baseRevision: project.revision, commitId: job.id },

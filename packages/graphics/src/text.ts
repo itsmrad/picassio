@@ -465,9 +465,11 @@ function drawEmphasis(
   for (const word of l.words) {
     if (!word.strong) continue;
     const run = runs.at(-1);
-    if (run && run.line === word.line && previous === word.index - 1)
-      run.right = word.x + word.width;
-    else runs.push({ x: word.x, right: word.x + word.width, line: word.line });
+    if (run && run.line === word.line && previous === word.index - 1) {
+      // Arabic words follow each other to the left.
+      run.x = Math.min(run.x, word.x);
+      run.right = Math.max(run.right, word.x + word.width);
+    } else runs.push({ x: word.x, right: word.x + word.width, line: word.line });
     previous = word.index;
   }
   for (const run of runs) {

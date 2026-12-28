@@ -16,8 +16,10 @@ import { chapter } from "./templates/chapter.ts";
 import { chat } from "./templates/chat.ts";
 import { code } from "./templates/code.ts";
 import { compare } from "./templates/compare.ts";
+import { crowd } from "./templates/crowd.ts";
 import { dialogue } from "./templates/dialogue.ts";
 import { end } from "./templates/end.ts";
+import { fill } from "./templates/fill.ts";
 import { hook } from "./templates/hook.ts";
 import { list } from "./templates/list.ts";
 import { lowerThird } from "./templates/lower-third.ts";
@@ -51,6 +53,8 @@ export const TEMPLATES: Record<string, GraphicTemplate> = Object.fromEntries(
     trend,
     travel,
     dialogue,
+    crowd,
+    fill,
     share,
     rank,
     map,
@@ -164,11 +168,44 @@ export function parseGraphic(
 
 const read = new WeakMap<object, GraphicSpec | null>();
 
+/**
+ * Limits may become stricter after a graphic was saved. Its long texts are then drawn as they are:
+ * small words are better than an empty clip.
+ */
+function parseSaved(graphic: Record<string, unknown>) {
+  const { template, content } = graphic;
+  const known = typeof template === "string" && Object.hasOwn(TEMPLATES, template);
+  const checked = known ? TEMPLATES[template]!.content.safeParse(content) : undefined;
+  if (!checked?.error) return parseGraphic(graphic);
+  const short = structuredClone(content);
+  const swapped: { path: PropertyKey[]; full: string; cut: string }[] = [];
+  for (const issue of checked.error.issues) {
+    const most = issue.code === "custom" && issue.params?.mostLetters;
+    if (!most) continue;
+    const full = at(content, issue.path) as string;
+    const cut = full.replaceAll("*", "").trim().slice(0, most).trim();
+    put(short, issue.path, cut);
+    swapped.push({ path: issue.path, full: full.trim(), cut });
+  }
+  const parsed = parseGraphic({ ...graphic, content: short });
+  if (parsed.ok)
+    for (const { path, full, cut } of swapped)
+      if (at(parsed.spec.content, path) === cut) put(parsed.spec.content, path, full);
+  return parsed;
+}
+
+const at = (value: unknown, path: PropertyKey[]) =>
+  path.reduce<unknown>((inner, key) => (inner as Record<PropertyKey, unknown>)?.[key], value);
+
+function put(value: unknown, path: PropertyKey[], text: string) {
+  (at(value, path.slice(0, -1)) as Record<PropertyKey, unknown>)[path.at(-1)!] = text;
+}
+
 /** A graphic from a project, checked once and remembered. null when it cannot be drawn. */
 export function readGraphic(graphic: Record<string, unknown>): GraphicSpec | null {
   let spec = read.get(graphic);
   if (spec === undefined) {
-    const parsed = parseGraphic(graphic);
+    const parsed = parseSaved(graphic);
     spec = parsed.ok ? parsed.spec : null;
     read.set(graphic, spec);
   }
@@ -415,9 +452,10 @@ function shorthand(schema: JsonSchema): string {
   return (schema.type ?? "any") + note;
 }
 
-/** The catalogue for a model's prompt: what each template is for, and what to fill in. */
-export function describeTemplates(): string {
-  const templates = Object.values(TEMPLATES).map((t) => {
+/** For a model's prompt: what templates are for, and what to fill in. All of them without `only`. */
+export function describeTemplates(only = Object.keys(TEMPLATES)): string {
+  const templates = only.map((id) => {
+    const t = TEMPLATES[id]!;
     const content = shorthand(z.toJSONSchema(t.content, { io: "input" }) as JsonSchema);
     const variants = Object.entries(t.variants).map(([name, what]) => `${name} = ${what}`);
     return `${t.id}: ${t.useFor}\n  content ${content}\n  variants ${variants.join("; ")}`;

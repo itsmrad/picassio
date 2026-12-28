@@ -1,7 +1,14 @@
 import { expect, test } from "vitest";
 import { contrast } from "../src/color.ts";
 import { figureAt } from "../src/data.ts";
-import { drawGraphic, lintGraphic, TEMPLATES, THEMES, textsIn } from "../src/index.ts";
+import {
+  drawGraphic,
+  lintGraphic,
+  parseGraphic,
+  TEMPLATES,
+  THEMES,
+  textsIn,
+} from "../src/index.ts";
 import data from "../src/people.json" with { type: "json" };
 import {
   CAST,
@@ -22,7 +29,10 @@ import { THING_NAMES } from "../src/things.ts";
 import { context, SHAPES } from "./templates.ts";
 
 test("a figure on its way between two stops has no name beside it", () => {
-  const cases = [["travel", "down", "stops"]] as const;
+  const cases = [
+    ["travel", "down", "stops"],
+    ["fill", "jar", "levels"],
+  ] as const;
   for (const [template, variant, list] of cases)
     for (const beats of [undefined, [900, 1500, 5000]]) {
       const content = TEMPLATES[template]!.example as Record<string, unknown>;
@@ -63,6 +73,171 @@ test("a mouth follows the sound, and only while its line is said", () => {
   expect(at(1100, words)).toBeGreaterThan(0);
   expect(at(1500, words)).toBe(0);
   expect(new Set([1100, 1300, 1500, 1700].map((ms) => at(ms))).size).toBeGreaterThan(2);
+});
+
+const people = (
+  variant: string,
+  content: Record<string, unknown>,
+  localMs: number,
+  frame: object,
+) => {
+  const { width, height } = { width: 1920, height: 1080, ...frame };
+  const { ctx } = context(width, height);
+  let shadows = 0;
+  const ellipse = ctx.ellipse.bind(ctx);
+  ctx.ellipse = (...args) => {
+    shadows++;
+    ellipse(...args);
+  };
+  const spec = { template: "crowd", variant, theme: "riso", seed: 1, content };
+  textsIn(ctx, spec, { localMs, durationMs: 8000, width, height, ...frame });
+  return shadows;
+};
+
+test("a crowd shows as many people as it says", () => {
+  const content = { headline: "2 in 6 left", count: 2, of: 6 };
+  expect(people("step", content, 700, {})).toBe(6);
+  expect(people("step", content, 7000, {})).toBe(6);
+  expect(people("leave", content, 700, {})).toBe(6);
+});
+
+test("the sun over a crowd stands on the side where the words end", () => {
+  const arabic = { headline: "*3 من 10* لا يملكون مدخرات", note: "ثلاجة واحدة معطلة أزمة" };
+  const english = { headline: "*3 in 10* adults have no savings", note: "One fridge is a crisis" };
+  for (const [width, height] of SHAPES)
+    for (const words of [arabic, english]) {
+      const { ctx } = context(width, height);
+      const suns: number[] = [];
+      const arc = ctx.arc.bind(ctx);
+      ctx.arc = (...args) => {
+        if (args[2] > 0.06 * Math.min(width, height)) suns.push(args[0]);
+        arc(...args);
+      };
+      const content = { ...words, count: 3, of: 10 };
+      const spec = { template: "crowd", variant: "step", theme: "signal", seed: 3, content };
+      const frame = { localMs: 5600, durationMs: 7000, width, height, captions: true };
+      const [headline] = textsIn(ctx, spec, frame);
+      const middle = headline!.ink.x + headline!.ink.w / 2;
+      const where = `${words.headline} ${width}x${height}`;
+      if (words === arabic) expect(suns[0], where).toBeLessThan(Math.min(middle, width / 2));
+      else expect(suns[0], where).toBeGreaterThan(Math.max(middle, width / 2));
+    }
+});
+
+test("those who leave keep their clothes on", () => {
+  const land = { light: "#ffffff", dark: "#101010", sky: "#88bbee" };
+  const reds = (name: (typeof NAMES)[number], pose: Pose) => {
+    const { canvas, ctx } = context(400, 600);
+    const actor = { name, pose, mood: "happy", top: "#ffaa00" } as const;
+    person({ ctx, realMs: 0 } as Stage, land, actor, 200, 560, 520);
+    const { data } = canvas.getContext("2d").getImageData(0, 0, 400, 600);
+    return (x: number, y: number) => data[(y * 400 + x) * 4]!;
+  };
+  for (const name of NAMES) {
+    const { idle } = CAST[name];
+    if (idle === "wheelchair") continue;
+    const [walks, stands] = [reds(name, "walk"), reds(name, idle)];
+    // Walking legs are shorter or longer, so the upper body may move, but must look the same.
+    let least = 1;
+    for (let down = -24; down <= 24; down++)
+      for (let right = -24; right <= 24; right++) {
+        let [other, all] = [0, 0];
+        for (let y = 130; y < 280; y += 4)
+          for (let x = 30; x < 370; x += 4, all++)
+            if (Math.abs(walks(x, y) - stands(x + right, y + down)) > 60) other++;
+        least = Math.min(least, other / all);
+      }
+    expect(least, name).toBeLessThan(0.025);
+  }
+});
+
+test("those who leave are gone before the clip ends, also in the shortest one", () => {
+  const { idealMs, minMs } = TEMPLATES.crowd!;
+  for (const [width, height] of SHAPES)
+    for (const [count, of] of [
+      [1, 2],
+      [5, 10],
+      [10, 10],
+    ] as const) {
+      const content = { headline: "They left", count, of };
+      for (const durationMs of [idealMs(content), minMs]) {
+        const left = people("leave", content, durationMs - 260, { durationMs, width, height });
+        expect(left, `${count} in ${of}, ${durationMs} ms, ${width}x${height}`).toBe(of - count);
+      }
+    }
+});
+
+test("a crowd is refused when its headline tells another figure", () => {
+  const ok = (headline: string, count: number, of = 10) =>
+    parseGraphic({ template: "crowd", theme: "riso", content: { headline, count, of } }).ok;
+  expect(ok("*7 in 10* people", 3)).toBe(false);
+  expect(ok("Only *3* of *10* stay", 4)).toBe(false);
+  expect(ok("3 out of 10 stay", 3)).toBe(true);
+  expect(ok("*1 in 4* people", 2, 8)).toBe(true);
+  expect(ok("From 2 in 10 to *3 in 10*", 3)).toBe(true);
+  expect(ok("Up 5 in 2023", 3)).toBe(true);
+  expect(ok("7/10 people", 3)).toBe(false);
+  expect(ok("7/10 people", 7)).toBe(true);
+  expect(ok("*30%* of adults", 7)).toBe(false);
+  expect(ok("*30%* of adults", 3)).toBe(true);
+  expect(ok("33% of adults", 1, 3)).toBe(true);
+  expect(ok("5 in 10 days, 30% of staff", 3)).toBe(true);
+  expect(ok("Since 9/11, prices are up 40%", 3)).toBe(true);
+});
+
+const lake = (title: string, ...levels: [string, number][]) => ({
+  of: "water",
+  title,
+  levels: levels.map(([label, value]) => ({ label, value })),
+});
+
+test("a jar at 0 holds no water", () => {
+  const { canvas, ctx } = context(1920, 1080);
+  // Down the middle of the jar, to its floor.
+  const inside = (of: string) => {
+    const content = { ...lake("The lake ran dry", ["January", 90], ["Now", 0]), of };
+    const at = { localMs: 4600, durationMs: 5000, width: 1920, height: 1080 };
+    drawGraphic(ctx, { template: "fill", theme: "signal", content }, at);
+    return Buffer.from(canvas.getContext("2d").getImageData(1238, 700, 1, 310).data);
+  };
+  // Coins leave nothing behind.
+  expect(inside("water").equals(inside("coins"))).toBe(true);
+});
+
+test("lint has nothing to say about Arabic in a tall frame, or a short jar with a long last name", () => {
+  const arabic = [
+    ["fill", lake("ماء البحيرة", ["يناير", 90], ["اليوم", 20])],
+    ["crowd", { headline: "*3 من 10* لا يملكون مدخرات", count: 3, of: 10 }],
+  ] as const;
+  for (const [template, content] of arabic)
+    expect(
+      lintGraphic({ template, theme: "riso", content }, { width: 1080, height: 1920 }),
+    ).toEqual([]);
+  const hindi = {
+    of: "water",
+    levels: [
+      { label: "पहले", value: 90 },
+      { label: "आज बचा है जो भी", value: 20 },
+    ],
+  };
+  const spec = { template: "fill", theme: "riso", content: hindi };
+  expect(lintGraphic(spec, { width: 1920, height: 1080 })).toEqual([]);
+});
+
+test("stressed words get their plate in Arabic too", () => {
+  const { canvas, ctx } = context(1920, 1080);
+  const content = { headline: "*3 من 10* لا يملكون مدخرات", count: 3, of: 10 };
+  const spec = { template: "crowd", theme: "signal", seed: 1, content };
+  const accent = (localMs: number) => {
+    drawGraphic(ctx, spec, { localMs, durationMs: 6000, width: 1920, height: 1080 });
+    // Around the headline, where nothing else has this colour.
+    const { data } = canvas.getContext("2d").getImageData(960, 60, 960, 200);
+    let count = 0;
+    for (let i = 0; i < data.length; i += 4) if (data[i]! > 230 && data[i + 2]! < 40) count++;
+    return count;
+  };
+  expect(accent(100)).toBeLessThan(100);
+  expect(accent(3000)).toBeGreaterThan(10_000);
 });
 
 test("who talks keeps their head in place and their clothes on", () => {
@@ -303,6 +478,10 @@ test("a journey keeps all its signs, and its words stay off them and off the sun
               .filter(({ label }) => texts.some((r) => r.role === "label" && r.text === label));
             if (signs.length < content.stops.length - 1)
               bad.push(`${where}: ${signs.length} of ${content.stops.length - 1} signs`);
+            const small =
+              signs.length && texts.find((r) => r.role === "label" && r.size < r.minSize);
+            if (small && variant === "down" && width > height)
+              bad.push(`${where}: ${small.text} is too small to read`);
             // The words of the story are drawn last.
             const words = texts.slice(texts.findIndex((r) => r.role === "heading"));
             if (content.stops.every((stop) => "value" in stop)) {
@@ -412,6 +591,11 @@ test("every theme has room for all signs of a journey down, also in a square wit
         const shown = textsIn(context(270, 270).ctx, spec, frame).map((r) => r.text);
         const lost = labels.filter((label) => !shown.includes(label));
         if (lost.length) bad.push(`${theme} ${thing} of ${labels.length}: ${lost}`);
+        // A wide frame has room beside the words too, so nothing there has to be tiny.
+        const wide = { width: 1920, height: 1080, durationMs: 10000, captions: true };
+        for (const said of lintGraphic(spec, wide))
+          if (/to read/.test(said))
+            bad.push(`${theme} ${thing} of ${labels.length}, wide: ${said}`);
       }
   expect(bad).toEqual([]);
 }, 60_000);

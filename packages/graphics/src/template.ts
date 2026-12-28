@@ -54,6 +54,7 @@ export const words = (max: number) =>
     .refine((value) => lengthOf(value) <= max, {
       error: (issue) => `use at most ${max} characters, this has ${lengthOf(String(issue.input))}`,
       abort: true,
+      params: { mostLetters: max },
     })
     .refine((value) => /[\p{L}\p{N}\p{P}\p{S}]/u.test(drawableText(value).replaceAll("*", "")), {
       error: "write at least one letter or number that our fonts can draw",

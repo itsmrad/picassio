@@ -16,12 +16,14 @@ type Draw = (ctx: CanvasRenderingContext2D, width: number, height: number) => vo
 function Picture(props: {
   span: Span;
   height: number;
+  /** Distance from the lower edge of the clip. */
+  bottom?: number;
   pxPerMs: number;
   /** What the picture depends on besides its size. A clip that only moves is not drawn again. */
   of: unknown[];
   draw: Draw;
 }) {
-  const { span, height, pxPerMs, draw, of } = props;
+  const { span, height, bottom = 1, pxPerMs, draw, of } = props;
   const ref = useRef<HTMLCanvasElement>(null);
   const zooming = useView((s) => s.zooming);
   const drawn = useRef<{ span: Span; pxPerMs: number } | null>(null);
@@ -32,7 +34,9 @@ function Picture(props: {
       canvas.style.width = `${width}px`;
     };
     const last = drawn.current;
-    if (zooming && last) {
+    if (zooming) {
+      // What only just came into view stays empty: drawn now, it would be the wrong size next frame.
+      if (!last) return;
       const scale = pxPerMs / last.pxPerMs;
       place(last.span.left * scale, last.span.width * scale);
       return;
@@ -50,8 +54,8 @@ function Picture(props: {
     <canvas
       ref={ref}
       aria-hidden
-      className="pointer-events-none absolute bottom-px"
-      style={{ height }}
+      className="pointer-events-none absolute"
+      style={{ height, bottom }}
     />
   );
 }
@@ -79,9 +83,10 @@ export function Filmstrip(props: {
   ratio: number;
   span: Span;
   height: number;
+  bottom: number;
   pxPerMs: number;
 }) {
-  const { clip, sourceMs, ratio, span, height, pxPerMs } = props;
+  const { clip, sourceMs, ratio, span, height, bottom, pxPerMs } = props;
   const strip = useStrip(clip.assetId);
   if (!strip) return null;
   const tileWidth = 2 * Math.round((strip.height * Math.min(8, Math.max(1 / 8, ratio))) / 2);
@@ -92,7 +97,9 @@ export function Filmstrip(props: {
     return [strip, tile * tileWidth, 0, tileWidth, strip.height];
   });
   const of = [strip, ratio, clip.inMs, clip.speed];
-  return <Picture span={span} height={height} pxPerMs={pxPerMs} of={of} draw={draw} />;
+  return (
+    <Picture span={span} height={height} bottom={bottom} pxPerMs={pxPerMs} of={of} draw={draw} />
+  );
 }
 
 export function Still(props: { assetId: string; span: Span; height: number; pxPerMs: number }) {

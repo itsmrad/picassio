@@ -24,6 +24,8 @@ test("a first video, from signing up to the finished file", async ({ page }, inf
   const main = async () => (await clips("main")) as ClipOf<"video">[];
   const onMain = page.getByRole("grid", { name: "Tracks" }).locator("[data-clip]");
   const tab = (name: string) => page.getByRole("tab", { name, exact: true }).click();
+  // Home alone would go to the first tab while a tab has the focus.
+  const toStart = () => page.getByRole("slider", { name: "Playhead" }).press("Home");
   const button = (name: string) => page.getByRole("button", { name, exact: true });
 
   await test.step("sign up", () => signUp(page));
@@ -70,7 +72,7 @@ test("a first video, from signing up to the finished file", async ({ page }, inf
   });
 
   await test.step("add music and turn it down", async () => {
-    await page.keyboard.press("Home");
+    await toStart();
     await upload(page, music);
     await addToTimeline(page, music);
     const sound = async () =>
@@ -88,15 +90,19 @@ test("a first video, from signing up to the finished file", async ({ page }, inf
 
   await test.step("play, and see the picture move", async () => {
     const canvas = page.getByRole("region", { name: "Preview" }).locator("canvas").first();
-    await expect.poll(() => litShare(canvas)).toBeGreaterThan(0.1);
-    const still = await canvas.screenshot();
+    await toStart();
+    // Black until the copy that plays is made.
+    await expect.poll(() => litShare(canvas), { timeout: 30_000 }).toBeGreaterThan(0.1);
+    let last = await shown(canvas);
     await button("Play").click();
-    await page.waitForTimeout(1000);
-    const moving = await canvas.screenshot();
-    await page.waitForTimeout(500);
-    const later = await canvas.screenshot();
-    expect(moving.equals(still)).toBe(false);
-    expect(later.equals(moving)).toBe(false);
+    for (let change = 0; change < 3; change++) {
+      const { frame, picture } = last;
+      await expect(async () => {
+        last = await shown(canvas);
+        expect(last.frame).toBeGreaterThan(frame);
+        expect(last.picture === picture, "the picture stands still").toBe(false);
+      }).toPass({ timeout: 3000, intervals: [100] });
+    }
     expect(await litShare(canvas)).toBeGreaterThan(0.1);
     await button("Pause").click();
   });
@@ -173,6 +179,17 @@ const litShare = (canvas: Locator) =>
     let lit = 0;
     for (let i = 0; i < data.length; i += 4) if (data[i]! + data[i + 1]! + data[i + 2]! > 60) lit++;
     return lit / (width * height);
+  });
+
+/** The frame at the playhead, and the upper half of its picture, where no caption changes it. */
+const shown = (canvas: Locator) =>
+  canvas.evaluate((element: HTMLCanvasElement) => {
+    const small = document.createElement("canvas");
+    const { width, height } = element;
+    small.width = 320;
+    small.height = 90;
+    small.getContext("2d")!.drawImage(element, 0, 0, width, height / 2, 0, 0, 320, 90);
+    return { frame: Number(element.dataset.frame), picture: small.toDataURL() };
   });
 
 const probe = (

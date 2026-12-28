@@ -42,12 +42,15 @@ export const addMedia = defineTool({
   }),
   does: "edit",
   async run(session, input) {
-    const asset = session.library.find((a) => a.id === session.assets.find(input.file))!;
+    const id = session.assets.find(input.file);
+    const asset = session.library.find((a) => a.id === id)!;
     if (asset.status !== "ready") {
       throw new AppError(
         422,
         "not_ready",
-        `${quoted(asset.name)} is still being prepared. Try later.`,
+        asset.status === "failed"
+          ? `${quoted(asset.name)} could not be made or read, so it cannot be used.`
+          : `${quoted(asset.name)} is not ready yet. Call progress with it to wait.`,
       );
     }
     const name = quoted(asset.name);

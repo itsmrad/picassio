@@ -14,6 +14,8 @@ export const TURN_JOB = "chat.turn";
 const BUSY = ["queued", "running"] as const;
 /** Answers written for one person at once, over all their chats. */
 const MAX_AT_ONCE = 3;
+/** Tries whose files an answer is told about. */
+const MAX_TRIES_KNOWN = 20;
 const stillWriting = () => new AppError(409, "busy", "This answer is still being written.");
 
 export interface SendInput {
@@ -247,7 +249,7 @@ export class Chats {
       await this.announce(chat, question!, tx);
       return {
         question: question!,
-        answer: await this.enqueue(tx, chat, answer, undoable),
+        answer: await this.enqueue(tx, chat, answer, { undoable }),
         isNew: true,
       };
     });
@@ -277,6 +279,8 @@ export class Chats {
     const undoable =
       (first?.payload.undoable as number[] | undefined) ??
       (await projects.undoable(chat.projectId, ownerId));
+    const before = (first?.payload.earlierTries as string[] | undefined) ?? [];
+    const earlierTries = [...before, message.groupId!].slice(-MAX_TRIES_KNOWN);
     return this.db.transaction(async (tx) => {
       await this.refuseIfTooMany(tx, ownerId);
       const [row] = await tx
@@ -301,17 +305,22 @@ export class Chats {
         )
         .returning();
       if (!row) throw stillWriting();
-      return this.enqueue(tx, chat, row, undoable);
+      return this.enqueue(tx, chat, row, { undoable, earlierTries });
     });
   }
 
-  private async enqueue(tx: Tx, chat: Chat, message: ChatMessage, undoable: number[]) {
+  private async enqueue(
+    tx: Tx,
+    chat: Chat,
+    message: ChatMessage,
+    more: { undoable: number[]; earlierTries?: string[] },
+  ) {
     const job = await this.services.jobs.enqueue(
       {
         type: TURN_JOB,
         ownerId: chat.ownerId,
         projectId: chat.projectId,
-        payload: { chatId: chat.id, messageId: message.id, groupId: message.groupId, undoable },
+        payload: { chatId: chat.id, messageId: message.id, groupId: message.groupId, ...more },
         // Someone is waiting for it.
         priority: 20,
       },

@@ -109,7 +109,7 @@ export class Speech {
     const paidBy = provider && (await this.deps.ai.keyFor(ownerId, provider)).paidBy;
     return database.db.transaction(async (tx) => {
       // Requests for one file wait for each other here.
-      await tx.select().from(assetTable).where(eq(assetTable.id, assetId)).for("update");
+      await tx.select().from(assetTable).where(eq(assetTable.id, assetId)).for("no key update");
       const [onItsWay] = await tx.select().from(jobTable).where(underWay(assetId, ownerId));
       if (onItsWay) {
         const { language } = onItsWay.payload as { language?: string };

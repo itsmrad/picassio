@@ -22,7 +22,13 @@ import { olderThan, PAGE } from "../db/page.ts";
 import { jobs as jobRows, projects, runs, runTasks } from "../db/schema.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { Events } from "../events.ts";
-import { type Job, type JobContext, type Jobs, PermanentError } from "../jobs/queue.ts";
+import {
+  allUnlessFinished,
+  type Job,
+  type JobContext,
+  type Jobs,
+  PermanentError,
+} from "../jobs/queue.ts";
 
 /**
  * Runs a graph of tasks on the job queue. The queue retries a task, moves it when a worker dies,
@@ -310,6 +316,16 @@ export class Runs {
     return this.get(runId, ownerId);
   }
 
+  /** Stops every run that has steps in progress. */
+  async cancelAll(ownerId: string) {
+    const rows = await this.db
+      .selectDistinct({ id: runs.id })
+      .from(runs)
+      .innerJoin(runTasks, eq(runTasks.runId, runs.id))
+      .where(and(eq(runs.ownerId, ownerId), eq(runTasks.status, "started")));
+    await allUnlessFinished(rows.map(({ id }) => this.cancel(id, ownerId)));
+  }
+
   /**
    * Continues after a review, a spending limit, a failure, or a cancellation. After a review,
    * `version` is the plan the person read, so that nobody approves one they have not seen. `input` is
@@ -451,7 +467,8 @@ export class Runs {
     await this.change(runId, async (_tx, run) => {
       if (run.status !== "review")
         throw new AppError(409, "not_in_review", "The script can be changed while the run waits.");
-      return { patch: { plan: edit(run.plan) } };
+      // The message was about the script as it was written.
+      return { patch: { plan: edit(run.plan), message: null } };
     });
     return this.get(runId, ownerId);
   }

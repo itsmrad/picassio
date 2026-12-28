@@ -196,6 +196,24 @@ test("a run that lost its lease stops, also when the same process has the job ag
   await queue.stop();
 });
 
+test("only work that may cost money is cancelled with the rest", async () => {
+  const { userId: ownerId } = await server.signUp("bea");
+  const { jobs, database } = server.services;
+  // Not due yet, so that no worker takes them.
+  const runAt = new Date(Date.now() + 3600_000);
+  const types = ["asset.stock", "asset.transcribe", "asset.transcribe.local", "generate"];
+  await database.db
+    .insert(rows)
+    .values(types.map((type) => ({ id: `tsk_${type}`, ownerId, type, payload: {}, runAt })));
+  await jobs.cancelPaid(ownerId);
+  const left = await database.db
+    .select({ type: rows.type })
+    .from(rows)
+    .where(and(eq(rows.ownerId, ownerId), eq(rows.status, "queued")))
+    .orderBy(rows.type);
+  expect(left).toEqual([{ type: "asset.stock" }, { type: "asset.transcribe.local" }]);
+});
+
 // Embedded Postgres runs on the clock of this process, so only a real one shows the difference.
 const realDatabase = process.env.TEST_DATABASE_URL;
 test.runIf(realDatabase)("a worker whose clock is slow still holds its lease", async () => {
@@ -379,6 +397,41 @@ test("long jobs leave a place for short ones", async () => {
   end.abort();
   for (const { id } of slow) await reach(id, "succeeded");
   await queue.stop();
+});
+
+test("jobs that wait for other jobs do not take their places, and both stop with the worker", async () => {
+  const queue = worker();
+  queue.handle("part", async () => ({}), { waits: true });
+  queue.handle(
+    "whole",
+    async ({ job, signal }) => {
+      const part = await queue.enqueue({ type: "part", ownerId: job.ownerId, payload: {} });
+      while ((await queue.get(part.id, job.ownerId)).status !== "succeeded") {
+        signal.throwIfAborted();
+        await new Promise((done) => setTimeout(done, 50));
+      }
+      return {};
+    },
+    { waitsForJobs: true },
+  );
+  let started = 0;
+  const untilStopped = ({ signal }: JobContext) => {
+    started++;
+    return new Promise<never>((_, reject) =>
+      signal.addEventListener("abort", () => reject(new Error("stopped"))),
+    );
+  };
+  queue.handle("long part", untilStopped, { waits: true });
+  queue.handle("long whole", untilStopped, { waitsForJobs: true });
+  const wholes = await Promise.all(Array.from({ length: 16 }, () => enqueue("whole")));
+  await queue.start(1);
+  for (const { id } of wholes) await reach(id, "succeeded");
+
+  const long = [await enqueue("long part"), await enqueue("long whole")];
+  await until(async () => started === 2);
+  await queue.stop();
+  for (const { id } of long) expect((await status(id)).status).toBe("queued");
+  for (const { id } of long) await queue.cancel(id, ana.userId);
 });
 
 test("thousands of jobs from one person do not slow down the next person's", async () => {

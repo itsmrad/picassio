@@ -13,6 +13,7 @@ import { AssetRef, Op } from "@picassio/core";
 import { createApp } from "@picassio/server/app";
 import { Assets } from "../../server/src/assets/service.ts";
 import { loadConfig } from "../../server/src/env.ts";
+import { registerMediaJobs } from "../../server/src/media/index.ts";
 import { createServices } from "../../server/src/services.ts";
 import { scriptModel } from "./script-model.ts";
 
@@ -28,14 +29,17 @@ const services = await createServices(
     DATA_DIR: dataDir,
     APP_URL: `http://localhost:${port}`,
     ANTHROPIC_API_KEY: liveKey ?? "scripted",
-    PLATFORM_LIMIT_USD: "0.25",
+    PLATFORM_LIMIT_USD: "100",
     ...(process.env.FFMPEG_PATH && { FFMPEG_PATH: process.env.FFMPEG_PATH }),
     ...(process.env.FFPROBE_PATH && { FFPROBE_PATH: process.env.FFPROBE_PATH }),
   }),
 );
+services.styleUse.registerJobs();
 if (!liveKey) scriptModel();
+registerMediaJobs(services);
 services.styles.registerJobs();
-await services.jobs.start(2);
+await services.jobs.start(4);
+services.runs.start();
 
 const app = createApp(services);
 /** Two talking clips, as if they were uploaded and transcribed. */
@@ -94,6 +98,7 @@ const server = serve({ fetch: app.fetch, port }, () => console.log(`listening on
 
 process.on("SIGTERM", async () => {
   server.close();
+  services.runs.stop();
   await services.jobs.stop();
   await services.database.close();
   process.exit(0);

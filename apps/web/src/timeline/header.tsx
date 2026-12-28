@@ -1,5 +1,5 @@
 import type { OpInput, Track } from "@picassio/core";
-import { Eye, EyeOff, Lock, LockOpen, Volume2, VolumeX } from "lucide-react";
+import { Eye, EyeOff, Lock, LockOpen, Plus, Volume2, VolumeX } from "lucide-react";
 import { memo } from "react";
 import { useEditorStore } from "../editor/store.ts";
 import { options, useOptions } from "../preview/options.ts";
@@ -7,13 +7,28 @@ import { cx } from "../ui/cx.ts";
 import { Field } from "../ui/field.tsx";
 import { IconButton } from "../ui/icon-button.tsx";
 import { Input } from "../ui/input.tsx";
+import { Menu, menuItem } from "../ui/menu.tsx";
 import { Popover } from "../ui/popover.tsx";
 import { type Action, asButton, perform } from "../ui/shortcuts.ts";
 import { Slider } from "../ui/slider.tsx";
 import { Switch } from "../ui/switch.tsx";
-import { trackActions } from "./actions.ts";
+import { addTrackActions, trackActions } from "./actions.ts";
 
 type Patch = Extract<OpInput, { type: "track.update" }>["patch"];
+
+export function AddTrack() {
+  const editor = useEditorStore();
+  return (
+    <Menu items={addTrackActions(editor).map(menuItem)}>
+      <button
+        type="button"
+        className="ml-2 flex h-full items-center gap-1 rounded-control px-1 text-sm text-text-2 hover:bg-bg-3 hover:text-text-1"
+      >
+        <Plus aria-hidden className="size-3.5" /> Add track
+      </button>
+    </Menu>
+  );
+}
 
 export const TrackHeader = memo(function TrackHeader({ track }: { track: Track }) {
   const editor = useEditorStore();

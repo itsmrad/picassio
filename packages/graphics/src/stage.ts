@@ -252,8 +252,8 @@ export class Stage {
     return Object.assign(Object.create(this), { ctx });
   }
 
-  /** The mirror image of a box, for words that are read from right to left. In the frame, or `within` a part. */
-  along(box: Box, within: Pick<Box, "x" | "w"> = { x: 0, w: this.w }): Box {
+  /** The mirror image of a box, for words that are read from right to left. In the safe area, or `within` a part. */
+  along(box: Box, within: Pick<Box, "x" | "w"> = this.safe): Box {
     return this.rtl ? { ...box, x: within.x * 2 + within.w - box.x - box.w } : box;
   }
 

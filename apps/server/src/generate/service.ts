@@ -80,7 +80,7 @@ export class Generate {
     this.deps = deps;
     deps.jobs.handle("generate", (job) => this.runJob(job), {
       waits: true,
-      // Half of those that wait at once. Videos take minutes, and other people's chats wait here too.
+      // Half of those that wait at once. Videos take minutes, and other people's files wait here too.
       perPerson: 8,
       stopped: (job) => this.jobStopped(job),
     });

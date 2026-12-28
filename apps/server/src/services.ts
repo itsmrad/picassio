@@ -81,6 +81,9 @@ export async function createServices(
   const auth = createAuth(database.db, config, log, async (userId) => {
     await access.revokeAll(userId);
     await webhooks.pauseAll(userId);
+    // Runs first, or they would start the next step when one is cancelled.
+    await runs.cancelAll(userId);
+    await jobs.cancelPaid(userId);
     // Its address may be a thief's, who would go on reading prompts.
     await ai.keys.remove(userId, "custom");
   });
@@ -142,7 +145,7 @@ export async function createServices(
     styleUse,
   };
   const services: Services = { ...parts, chats: new Chats(parts) };
-  // Waits for a model, so it must not queue behind exports. `Chats` limits how many a person has.
-  jobs.handle(TURN_JOB, (context) => runTurn(services, context), { waits: true });
+  // Waits for a model and for files being made. `Chats` limits how many a person has.
+  jobs.handle(TURN_JOB, (context) => runTurn(services, context), { waitsForJobs: true });
   return services;
 }
