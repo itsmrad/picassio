@@ -112,7 +112,7 @@ export function planFilm(film: Film, voices: Voices = {}): { plan: FilmPlan; pro
         problems.push(
           `places.${id}: there are no words "${name}" to change. There are: ${names(signs)}.`,
         );
-    places.set(id, place);
+    places.set(id, { ...place, props: withIds(place, film.shots, id) });
     for (const { prop, parts } of place.props) checkProp(`places.${id}`, prop, !!parts);
     for (const { prop } of place.scatter) checkProp(`places.${id}`, prop, false);
     checkPeople(`places.${id}`, place.people);
@@ -359,6 +359,27 @@ function mergePlace(base: Place | undefined, own: Place): Place {
     props: [...kept, ...own.props],
     scatter: own.scatter.length ? own.scatter : base.scatter,
   };
+}
+
+/** Deeds that are about what somebody holds, so that "thing" is not one that lies there. */
+const WITH_HELD: Deed["do"][] = ["give", "throw", "put-down", "pour", "write"];
+/** A thing that is spoken of by its kind gets that as its id, so that it is one thing from then on. */
+function withIds(place: Place, shots: Shot[], placeId: string): Place["props"] {
+  const named = new Set(
+    shots.flatMap((shot) => {
+      if (shot.place !== placeId) return [];
+      const people = peopleOf(place, shot);
+      return shot.does.filter(isHandDeed).flatMap((d) => {
+        const names = [d.to, ...(WITH_HELD.includes(d.do) ? [] : [d.thing])];
+        return names.filter((name) => name !== people[d.who]?.holds);
+      });
+    }),
+  );
+  for (const { id } of place.props) named.delete(id);
+  // Only the first of its kind.
+  return place.props.map((one) =>
+    !one.id && named.delete(one.prop) ? { ...one, id: one.prop } : one,
+  );
 }
 
 /** Deeds that only go towards somebody. The other need not be in the picture. */

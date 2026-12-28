@@ -1,39 +1,11 @@
 import * as THREE from "three";
 import { expect, test } from "vitest";
-import { Acting } from "../src/act.ts";
+import type { Acting } from "../src/act.ts";
 import { handAt } from "../src/deeds/limbs.ts";
 import { gripOf } from "../src/deeds/things.ts";
 import { buildFigure } from "../src/figure.ts";
-import { Film, type FilmInput, planFilm } from "../src/index.ts";
 import type { Way } from "../src/pose.ts";
-
-const CAST: FilmInput["cast"] = {
-  tom: { kind: "person" },
-  ivy: { kind: "person", size: 0.8 },
-  rusty: { kind: "animal", animal: "fox" },
-};
-type ShotInput = FilmInput["shots"][number];
-/** Shots in an empty garden, with what stands in it. */
-export function garden(shots: Partial<ShotInput>[], props: object[] = []) {
-  const film = Film.parse({
-    title: "Garden",
-    cast: CAST,
-    places: {
-      garden: {
-        props,
-        people: {
-          tom: { at: [0, 0], facing: 90 },
-          ivy: { at: [3, 0], facing: -90 },
-          rusty: { at: [0, 4], facing: 90 },
-        },
-      },
-    },
-    shots: shots.map((shot, i) => ({ id: `s${i}`, place: "garden", seconds: 4, ...shot })),
-  });
-  const { plan, problems } = planFilm(film);
-  return { problems, acting: plan.shots.map((shot) => new Acting(shot)), shots: plan.shots };
-}
-const apart = (a: Way, b: Way) => Math.hypot(...a.map((v, i) => v - b[i]!));
+import { apart, type DeedInput, garden } from "./garden.ts";
 
 test("the hand is where the drawing has it, for all kinds of bodies and poses", () => {
   const { acting } = garden(
@@ -135,7 +107,7 @@ test("no body jumps from one frame to the next", () => {
     { prop: "crate", id: "crate", at: [1.6, 0, 0] as Way },
     { prop: "table", id: "table", at: [1, 0, 0.4] as Way },
   ];
-  const deeds: NonNullable<ShotInput["does"]>[number][] = [
+  const deeds: DeedInput[] = [
     { who: "tom", do: "dig", at: 0.5, for: 3 },
     { who: "tom", do: "bury", thing: "key", to: [1, 0.5], at: 0.5, for: 3 },
     { who: "tom", do: "write", to: [1, 0.4], at: 0.5, for: 2.5 },

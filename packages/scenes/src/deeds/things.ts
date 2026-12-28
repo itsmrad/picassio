@@ -120,7 +120,10 @@ export class Things {
     for (const { d } of deeds)
       if (d.do === "dig" && usesShovel(this.acting, d) && !this.held(d.who, 0))
         this.start(`${d.who}/shovel`, ready("shovel"), { by: d.who });
-    for (const { d, at } of deeds) this.change(d, at);
+    for (const { d, at } of deeds) {
+      this.acting.approach(d);
+      this.change(d, at);
+    }
   }
 
   private start(id: string, prop: Prop, state: Partial<State>) {
@@ -226,7 +229,9 @@ export class Things {
       case "pull": {
         if (whom) break;
         const one = target();
-        if (!one || (d.do === "hit" && one.states.at(-1)!.by)) break;
+        const has = one && stateAt(one, c).by;
+        // What somebody has in their arms does not slide over the floor.
+        if (!one || (has && (d.do === "hit" || (d.do !== "kick" && has === d.who)))) break;
         const now = this.where(one, c);
         if (d.do === "kick" && isLight(one.prop)) this.fly(one, c, now.at, d, 10);
         else if (d.do === "push" || d.do === "pull" || d.do === "kick") {
@@ -363,6 +368,17 @@ export class Things {
     };
   }
 
+  /** Whose pose is being worked out to know where a thing is. */
+  private readonly asked = new Set<string>();
+  /** Nothing when it is asked for within itself: two people reach for what the other one has. */
+  private poseOf(who: string, t: number) {
+    if (this.asked.has(who)) return;
+    this.asked.add(who);
+    const pose = this.acting.pose(who, t);
+    this.asked.delete(who);
+    return pose;
+  }
+
   private of({ prop, id }: Thing, state: State, t: number): HeldNow {
     const { acting } = this;
     const base = acting.shot.place.props.some((p) => p.id === id)
@@ -372,7 +388,13 @@ export class Things {
     if (state.by && acting.shot.cast[state.by]) {
       const who = state.by;
       const figure = acting.shot.cast[who]!;
-      const pose = acting.pose(who, t);
+      const pose = this.poseOf(who, t);
+      if (!pose) {
+        // About there is good enough.
+        const { x, z, up, yaw } = acting.stand(who, t);
+        const { size } = figure;
+        return { ...all, at: beside([x, up, z], yaw, [0, 1.4 * size, 0.8 * size]), yaw, tip: 0 };
+      }
       const out = Math.min(0.12, sizeOf(prop).wide / 3);
       const right = handAt(figure, pose, 1, out);
       const [grip, { yaw }] = [gripOf(prop), pose];

@@ -135,7 +135,8 @@ function doing(acting: Acting, pose: Pose, id: string, d: PlannedDeed, t: number
         return arms(pose, own, [0.5, -0.3, 0.8], [-0.35, -0.3, 0.85]);
       }
       const held = acting.things.held(id, d.do === "put-down" ? c - 0.01 : c + 0.01);
-      if (!held) return;
+      // Nobody reaches for what they have already.
+      if (!held || (d.do !== "put-down" && acting.things.held(id, c - 0.01) === held)) return;
       const at = d.do === "put-down" ? aim(acting, d, c) : acting.things.where(held, c - 0.01).at;
       const grip = add(at, [0, gripOf(held.prop), 0]);
       pose.lean -= 0.12 * wind;
@@ -235,7 +236,7 @@ function doing(acting: Acting, pose: Pose, id: string, d: PlannedDeed, t: number
       }
       const pulled = d.do === "pull" && !whom && thingOf(d);
       const one = pulled ? acting.things.all.get(pulled) : undefined;
-      if (one) {
+      if (one && acting.things.held(id, t) !== one) {
         // The hands stay on its upper edge, and the weight hangs back from it.
         const { at } = acting.things.where(one, t);
         const { wide, deep } = sizeOf(one.prop);

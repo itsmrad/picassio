@@ -167,7 +167,6 @@ export class Acting {
 
   /** Follows what goes from hand to hand. */
   readonly things: Things;
-  private isFollowed = false;
 
   constructor(shot: PlannedShot) {
     this.shot = shot;
@@ -178,7 +177,6 @@ export class Acting {
     }
     this.things = new Things(this);
     this.things.follow();
-    this.isFollowed = true;
   }
 
   of(id: string) {
@@ -302,15 +300,28 @@ export class Acting {
   }
 
   stand(id: string, t: number, withFacing = true): Stand {
+    const { free: _, ...now } = this.path(id, t, withFacing);
+    if (withFacing) now.yaw = this.facesPartner(id, now.x, now.z, now.yaw, t);
+    return now;
+  }
+
+  /** What the deeds of somebody, or only those before one of them, make of where they stand. */
+  private path(
+    id: string,
+    t: number,
+    withFacing: boolean,
+    before?: PlannedDeed,
+  ): Stand & { free: number } {
     const home = this.home(id, withFacing);
     let { x, z, up } = home;
     let yaw = withFacing ? home.yaw : 0;
     let [pace, walked] = [0, 0];
     let free = 0;
     for (const deed of this.of(id)) {
+      if (deed === before) break;
       if (isHandDeed(deed)) {
-        const goes = this.approach(deed, x, z, free);
-        if (goes && t > goes.from) {
+        const goes = this.goes.get(deed);
+        if (goes && t >= goes.from) {
           const k = clamp((t - goes.from) / goes.takes);
           const way = goes.far * soft(k);
           x = goes.x + (goes.to.x - goes.x) * soft(k);
@@ -335,7 +346,8 @@ export class Acting {
         }
         free = deed.at + deed.for;
       }
-      if (deed.at > t) break;
+      // What comes later may have steps before it that have begun.
+      if (deed.at > t) continue;
       if (deed.do === "climb" && goesUp(this, deed)) {
         const { up: k, over } = climbed(deed, t);
         const top = goesUp(this, deed)!;
@@ -381,17 +393,24 @@ export class Acting {
         x = mix(x, home.x + Math.sin(way) * along, k);
         z = mix(z, home.z + Math.cos(way) * along, k);
         up = mix(up, deed.do === "sit" ? bed.at[1] + 0.8 * bed.size - 0.5 * size : 0, k);
+        free = deed.at + deed.for;
       }
       if (!isTravel(deed.do)) continue;
       // Whoever carries something takes it up first.
       const wait = deed.do === "carry" ? deed.for * 0.36 : 0;
-      if (t < deed.at + wait) continue;
+      if (t <= deed.at + wait) continue;
       const goal = deed.to === id ? undefined : this.spot(deed.to, deed.at);
       if (!goal) continue;
       const [dx, dz] = [goal[0] - x, goal[2] - z];
       const far = Math.hypot(dx, dz);
       // Next to somebody, not inside them.
-      const way = Math.max(0, far - (typeof deed.to === "string" ? 1.5 : 0));
+      // Two who go to each other meet in the middle.
+      const both =
+        typeof deed.to === "string" &&
+        this.of(deed.to).some(
+          (d) => d.to === id && isTravel(d.do) && Math.abs(d.at - deed.at) < 0.3,
+        );
+      const way = Math.max(0, far - (typeof deed.to === "string" ? 1.5 : 0)) / (both ? 2 : 1);
       if (way < 0.01) continue;
       const planned = this.shot.does.find((d) => d === deed)!.for;
       const fixed = deed.for !== undefined && planned < this.shot.seconds - deed.at - 0.01;
@@ -412,34 +431,31 @@ export class Acting {
           ? Math.min(ease(k * takes * 5), ease((1 - k) * takes * 5)) * (deed.do === "run" ? 1 : 0.6)
           : 0;
     }
-    if (withFacing) yaw = this.facesPartner(id, x, z, yaw, t);
-    return { x, z, up, yaw, pace, walked };
+    return { x, z, up, yaw, pace, walked, free };
   }
 
-  private readonly goes = new Map<PlannedDeed, Goes | undefined>();
-  private asked = 0;
-  /** The steps before a deed, so that the hands get to it. They end when the deed begins. */
-  private approach(deed: PlannedDeed, x: number, z: number, free: number): Goes | undefined {
-    if (this.goes.has(deed)) return this.goes.get(deed);
-    // Two people who both go to each other: the second one waits.
-    if (this.asked > 1) return;
-    this.asked++;
+  private readonly goes = new Map<PlannedDeed, Goes>();
+  /**
+   * The steps before a deed, so that the hands get to it. They end when the deed begins. `Things` asks for
+   * them once for each deed, in the order of the contacts, so that nothing depends on who asks where
+   * somebody is.
+   */
+  approach(deed: PlannedDeed) {
+    const { x, z, free } = this.path(deed.who, AFTER_ALL, false, deed);
     const to = spotFor(this, deed, x, z);
-    this.asked--;
-    let goes: Goes | undefined;
-    if (to) {
-      const isPart = deed.do === "hide";
-      const end = isPart ? deed.at + deed.for * 0.6 : deed.at + 0.12;
-      const long = Math.hypot(to.x - x, to.z - z);
-      const from = isPart ? deed.at : Math.max(free, end - Math.max(0.3, long / SPEED.walk));
-      const takes = Math.max(0.1, end - from);
-      // With no time to walk there they are on their way already when the shot begins.
-      const far = free === 0 && !isPart ? Math.min(long, takes * 3.4) : long;
-      const k = long ? 1 - far / long : 0;
-      goes = { from, takes, far, x: x + (to.x - x) * k, z: z + (to.z - z) * k, to };
-    }
-    if (this.isFollowed && !this.asked) this.goes.set(deed, goes);
-    return goes;
+    if (!to) return;
+    const isPart = deed.do === "hide";
+    const end = isPart ? deed.at + deed.for * 0.6 : deed.at + 0.12;
+    const long = Math.hypot(to.x - x, to.z - z);
+    const from = isPart ? deed.at : Math.max(free, end - Math.max(0.3, long / SPEED.walk));
+    const takes = Math.max(0.1, end - from);
+    // With no time to walk there they are on their way already when the shot begins.
+    const far = free === 0 && !isPart ? Math.min(long, takes * 3.4) : long;
+    const k = long ? 1 - far / long : 0;
+    this.goes.set(deed, {
+      ...{ from, takes, far, to },
+      ...{ x: x + (to.x - x) * k, z: z + (to.z - z) * k },
+    });
   }
 
   /** Whoever gets something, or is hugged, turns to the other one. */
@@ -906,6 +922,8 @@ export class Acting {
   }
 }
 
+/** A moment at which every deed is over. */
+const AFTER_ALL = 1e6;
 const isTravel = (deed: PlannedDeed["do"]) => ["walk", "run", "sneak", "carry"].includes(deed);
 
 interface Goes {
