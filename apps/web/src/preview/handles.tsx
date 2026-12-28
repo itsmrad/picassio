@@ -1,4 +1,11 @@
-import { type CaptionStyle, findClip, type OpInput, type ProjectDoc } from "@picassio/core";
+import {
+  type CaptionStyle,
+  findClip,
+  isTall,
+  type OpInput,
+  type ProjectDoc,
+  SAFE,
+} from "@picassio/core";
 import { animated, type ClipBox, clipBox } from "@picassio/render";
 import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
@@ -10,10 +17,8 @@ import {
   contains,
   type Guide,
   isPlaced,
-  isVertical,
   type PlacedClip,
   placeOp,
-  SAFE,
   snapAngle,
   snapBox,
   type TextClip,
@@ -47,7 +52,7 @@ export function Handles({ scale, guides }: { scale: number; guides: boolean }) {
   if (playing) return null;
   const showing = clipsAt(doc, ms);
   const chosen = showing.filter(({ clip }) => selection.includes(clip.id));
-  const safe = guides && isVertical(doc.canvas);
+  const safe = guides && isTall(doc.canvas);
   const edited = editing ? showing.find(({ clip }) => clip.id === editing)?.clip : null;
 
   const pointer = (e: { clientX: number; clientY: number }) => {
@@ -90,7 +95,8 @@ export function Handles({ scale, guides }: { scale: number; guides: boolean }) {
     else take(clip.id);
     if (track.locked) return;
     const start = { doc, box: clipBox(measuring, doc, clip, ms)!, ms };
-    const ids = selection.includes(clip.id) ? chosen.map((c) => c.clip.id) : [clip.id];
+    const free = chosen.filter((c) => !c.track.locked);
+    const ids = selection.includes(clip.id) ? free.map((c) => c.clip.id) : [clip.id];
     const drag =
       clip.type === "caption" ? captionDrag(start, track.id) : placeDrag(start, ids, part);
     cancelDrag.current = follow(
@@ -118,12 +124,13 @@ export function Handles({ scale, guides }: { scale: number; guides: boolean }) {
     );
   };
 
-  const onKeyDown = (e: React.KeyboardEvent) => {
-    const { clip, track } = chosen[0] ?? {};
-    if (!clip || !isPlaced(clip) || track!.locked || e.target !== e.currentTarget) return;
-    if (e.key === "Enter" && clip.type === "text") {
+  const onKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
+    const { framed } = e.currentTarget.dataset;
+    const at = chosen.find(({ clip }) => clip.id === framed);
+    if (!at || !isPlaced(at.clip) || at.track.locked || e.target !== e.currentTarget) return;
+    if (e.key === "Enter" && at.clip.type === "text") {
       e.preventDefault();
-      return setEditing(clip.id);
+      return setEditing(at.clip.id);
     }
     const step = e.shiftKey ? 10 : 1;
     const by = {
@@ -134,10 +141,13 @@ export function Handles({ scale, guides }: { scale: number; guides: boolean }) {
     }[e.key];
     if (!by) return;
     e.preventDefault();
-    const box = clipBox(measuring, doc, clip, ms)!;
     const { width, height } = doc.canvas;
-    const to = { x: (box.x + by[0]!) / width, y: (box.y + by[1]!) / height };
-    editor.getState().commit("Move on the picture", [placeOp(clip, to, ms)]);
+    const ops = chosen.flatMap(({ clip, track }) => {
+      if (!isPlaced(clip) || track.locked) return [];
+      const box = clipBox(measuring, doc, clip, ms)!;
+      return placeOp(clip, { x: (box.x + by[0]!) / width, y: (box.y + by[1]!) / height }, ms);
+    });
+    editor.getState().commit("Move on the picture", ops);
   };
 
   return (
@@ -188,11 +198,15 @@ export function Handles({ scale, guides }: { scale: number; guides: boolean }) {
 }
 
 const CORNERS = [
-  "-left-1.5 -top-1.5 cursor-nwse-resize",
-  "-right-1.5 -top-1.5 cursor-nesw-resize",
-  "-bottom-1.5 -left-1.5 cursor-nesw-resize",
-  "-bottom-1.5 -right-1.5 cursor-nwse-resize",
-];
+  ["left", "top", "cursor-nwse-resize"],
+  ["right", "top", "cursor-nesw-resize"],
+  ["left", "bottom", "cursor-nesw-resize"],
+  ["right", "bottom", "cursor-nwse-resize"],
+] as const;
+/** Pixels on screen. */
+const CORNER_PX = 12;
+/** On anything smaller, corners go around it, so that there is something left to hold. */
+const SMALL_PX = 36;
 
 function Frame(props: {
   id: string;
@@ -200,9 +214,11 @@ function Frame(props: {
   scale: number;
   label: string;
   handles: boolean;
-  onKeyDown(e: React.KeyboardEvent): void;
+  onKeyDown(e: React.KeyboardEvent<HTMLElement>): void;
 }) {
   const { box, scale, handles } = props;
+  const small = Math.min(box.width, box.height) * scale < SMALL_PX;
+  const out = small ? 2 - CORNER_PX : -CORNER_PX / 2;
   return (
     // biome-ignore lint/a11y/useSemanticElements: a button cannot hold the handles
     <div
@@ -224,11 +240,12 @@ function Frame(props: {
     >
       {handles && (
         <>
-          {CORNERS.map((place) => (
+          {CORNERS.map(([x, y, cursor]) => (
             <i
-              key={place}
+              key={x + y}
               data-part="scale"
-              className={`absolute size-3 rounded-full border border-[#0006] bg-[#fff] ${place}`}
+              className={`absolute rounded-full border border-[#0006] bg-[#fff] ${cursor}`}
+              style={{ width: CORNER_PX, height: CORNER_PX, [x]: out, [y]: out }}
             />
           ))}
           <i
@@ -248,8 +265,8 @@ const SafeArea = () => (
     style={{
       left: `${SAFE.left * 100}%`,
       top: `${SAFE.top * 100}%`,
-      right: `${SAFE.right * 100}%`,
-      bottom: `${SAFE.bottom * 100}%`,
+      right: `${(1 - SAFE.right) * 100}%`,
+      bottom: `${(1 - SAFE.bottom) * 100}%`,
     }}
   />
 );
@@ -320,7 +337,7 @@ function placeDrag(start: Start, ids: string[], part: Part | undefined): Drag {
       const moved = { ...box, x: box.x + dx, y: box.y + dy };
       const snap = alt
         ? { dx: 0, dy: 0, guides: [] }
-        : snapBox(moved, canvas, reach, isVertical(canvas));
+        : snapBox(moved, canvas, reach, isTall(canvas));
       return {
         guides: snap.guides,
         ops: clips.map((clip) => {
@@ -344,7 +361,7 @@ function captionDrag({ doc, box }: Start, trackId: string): Drag {
     label: "Move captions",
     change({ y, from, reach, alt }) {
       const moved = { ...box, y: box.y + y - from.y };
-      const snap = alt ? { dy: 0, guides: [] } : snapBox(moved, canvas, reach, isVertical(canvas));
+      const snap = alt ? { dy: 0, guides: [] } : snapBox(moved, canvas, reach, isTall(canvas));
       const place = Math.min(1, Math.max(0, (moved.y + snap.dy) / canvas.height));
       const style = { ...track.captionStyle, y: place } as CaptionStyle;
       return {

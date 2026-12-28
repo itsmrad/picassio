@@ -1,6 +1,7 @@
 import { type Asset, fileUrl, type Known, madeFile } from "../dock/assets.ts";
 import { ApiError, api, read } from "../lib/api.ts";
 import { openFile, type Picture, type SourceFile, UnplayableError } from "./media.ts";
+import { lacksPreview, type Stopped } from "./stopped.ts";
 
 /** The files a project uses: opened when they are first needed, closed when there are too many. */
 
@@ -92,7 +93,7 @@ class Shelf<T> {
 
 export class Files {
   /** Set this again whenever it changes: files are opened once they are made. */
-  known: Known = { isPending: true };
+  known: Known & { stopped?: Stopped } = { isPending: true };
   private readonly problems = new Map<string, string>();
   /** Video and sound. */
   readonly media: Shelf<SourceFile>;
@@ -139,8 +140,9 @@ export class Files {
     );
     this.stills = new Shelf(
       {
-        made: (id) => madeFile(this.known, id, ["original"]) !== undefined,
-        open: open(readStill),
+        made: (id) =>
+          madeFile(this.known, id, [this.isVideo(id) ? "proxy" : "original"]) !== undefined,
+        open: open((id) => (this.isVideo(id) ? firstPicture(id) : readStill(id))),
         size: ({ image }) => image.width * image.height,
         most: MOST_PIXELS,
         close: ({ image }) => image.close(),
@@ -150,10 +152,16 @@ export class Files {
     );
   }
 
+  /** A graphic can hold a video where a picture belongs. */
+  private isVideo(assetId: string) {
+    return this.known.data?.find((a) => a.id === assetId)?.kind === "video";
+  }
+
   /** Why a file cannot be shown or heard, for people. */
   problemOf(assetId: string): string | null {
     const asset = this.known.data?.find((a) => a.id === assetId);
-    return (asset && unfinished(asset)) ?? this.problems.get(assetId) ?? null;
+    const stopped = this.known.stopped?.[assetId];
+    return (asset && unfinished(asset, stopped)) ?? this.problems.get(assetId) ?? null;
   }
 
   close() {
@@ -166,10 +174,26 @@ export class Files {
 class PartError extends Error {}
 
 /** What to say about a file that the server has not made, or cannot make. */
-function unfinished({ name, status, error, kind, files }: Asset): string | null {
+function unfinished(asset: Asset, stopped?: string): string | null {
+  const { name, status, error } = asset;
   if (status === "failed") return `"${name}" cannot be used. ${error ?? "Upload it again."}`;
-  if (files.includes(kind === "image" ? "original" : "proxy")) return null;
+  if (!lacksPreview(asset)) return null;
+  if (status === "ready" && stopped) return `"${name}" has no preview. ${stopped}`;
   return `"${name}" is getting ready. It plays here as soon as it is.`;
+}
+
+/** A video inside a graphic stands still at its start, as in the export. */
+async function firstPicture(assetId: string) {
+  const file = await openFile(fileUrl(assetId, "proxy"), () => {});
+  try {
+    await file.load(0);
+    const picture = file.held(0);
+    if (!picture) throw new UnplayableError();
+    const image = await createImageBitmap(picture.image as ImageBitmapSource);
+    return { image, width: image.width, height: image.height, opaque: true };
+  } finally {
+    file.close();
+  }
 }
 
 async function readStill(assetId: string) {

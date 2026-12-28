@@ -99,7 +99,8 @@ test("a journey keeps all its signs, and its words stay off them and off the sun
     for (const variant of ["down", "up", "along"])
       for (const content of [
         { stops: short },
-        { title: "رحلة طويلة عبر البلاد", stops: arabicStops },
+        { prefix: "$", title: "رحلة طويلة عبر البلاد", stops: arabicStops },
+        { prefix: "$", stops: savings.stops.map((stop, i) => ({ ...stop, label: names[i]! })) },
         { title: "رحلة طويلة عبر البلاد", stops: arabic.map((label) => ({ label })) },
       ])
         for (const [width, height] of SHAPES)
