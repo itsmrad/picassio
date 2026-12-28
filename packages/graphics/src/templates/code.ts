@@ -98,6 +98,25 @@ const apart = (text: string): string[] =>
     ? [text]
     : (text.match(/[ -~](?!\p{M})|(?:[^ -~]|[ -~](?=\p{M}))+/gu) ?? []);
 
+/** Where a line starts anew when no more than `room` letters' widths fit beside each other. */
+function breaksOf(line: string, room: number, width: (text: string) => number): number[] {
+  const letters = characters(line);
+  const breaks: number[] = [];
+  let from = 0;
+  while (width(letters.slice(from).join("")) > room - (from ? HANG : 0)) {
+    let to = from + 1;
+    while (width(letters.slice(from, to + 1).join("")) <= room - (from ? HANG : 0)) to++;
+    // After a space, a comma or a slash where there is one, not in the middle of a word.
+    const last = letters.slice(from, to).findLastIndex((letter) => /[\s,;/(]/.test(letter));
+    if (last > (to - from) * 0.4) to = from + last + 1;
+    breaks.push(to);
+    from = to;
+  }
+  return breaks;
+}
+/** How far the rest of a broken line stands in, in widths of the font. */
+const HANG = 1.2;
+
 function draw(s: Stage, c: Content) {
   const { u, safe, ctx } = s;
   const notes = c.notes ?? [];
@@ -110,7 +129,7 @@ function draw(s: Stage, c: Content) {
   const [window, side] = notes.length
     ? wide
       ? split(safe, "columns", [2.3, 1], 60 * u)
-      : split(safe, "rows", [s.pick(1, 2.1, 1.9), 1], 44 * u)
+      : split(safe, "rows", [s.pick(1, 2.1, s.fitted ? 2.8 : 1.9), 1], 44 * u)
     : [safe, null];
   // Code sits on a dark or a pale screen, whichever stands out from the ground.
   const screen = s.on(s.ground === "alt" ? "base" : "alt");
@@ -119,22 +138,37 @@ function draw(s: Stage, c: Content) {
   const bar = 76 * u;
   const pad = 44 * u;
   const lines = c.lines.map((line) => drawableText(line.replaceAll("\t", "  ")));
-  const rows = lines.length;
   ctx.save();
   // Measured, because an emoji or a Chinese character is wider than a letter.
-  const widest = Math.max(
-    ...["0".repeat(24), ...lines].map((line) => {
-      ctx.font = cssFont(line || "a", s.theme.fonts.mono.family, 500, 100, s.region);
-      ctx.textRendering = "geometricPrecision";
-      return apart(line).reduce((sum, part) => sum + ctx.measureText(part).width, 0) / 100;
-    }),
+  const widthOf = (line: string) => {
+    ctx.font = cssFont(line || "a", s.theme.fonts.mono.family, 500, 100, s.region);
+    ctx.textRendering = "geometricPrecision";
+    return apart(line).reduce((sum, part) => sum + ctx.measureText(part).width, 0) / 100;
+  };
+  const widest = Math.max(...["0".repeat(s.fitted ? 16 : 24), ...lines].map(widthOf));
+  const across = window!.w - pad * 2 - (s.fitted ? 20 : 60) * u;
+  const down = window!.h - bar - pad * 1.6;
+  let size = Math.min(
+    (s.fitted ? s.pick(72, 64, 64) : s.pick(54, 46, 44)) * u,
+    across / widest,
+    down / (lines.length * 1.55),
   );
+  // Lines that would be too small to read on a phone go on in the next row instead.
+  let breaks = lines.map((): number[] => []);
+  if (s.fitted && size < 36 * u)
+    for (let larger = 44 * u; larger > size * 1.1; larger -= 2 * u) {
+      const broken = lines.map((line) => breaksOf(line, across / larger, widthOf));
+      const all = broken.reduce((sum, at) => sum + at.length + 1, 0);
+      if (all * 1.55 * larger > down) continue;
+      size = larger;
+      breaks = broken;
+      break;
+    }
   ctx.restore();
-  const size = Math.min(
-    s.pick(54, 46, 44) * u,
-    (window!.w - pad * 2 - 60 * u) / widest,
-    (window!.h - bar - pad * 1.6) / (rows * 1.55),
-  );
+  /** The first row of each line, and the row after the last. */
+  const rowOf = [0];
+  for (const at of breaks) rowOf.push(rowOf.at(-1)! + at.length + 1);
+  const rows = rowOf.at(-1)!;
   // Code is typed letter by letter, outside the text engine, so lint hears about small code here.
   if (size < 24 * u) {
     const line = lines.reduce((a, b) => (b.length > a.length ? b : a));
@@ -156,9 +190,11 @@ function draw(s: Stage, c: Content) {
   const spread = (window!.h - bar - pad * 1.6) / (rows * size);
   const gap = size * Math.max(1.55, Math.min(s.pick(1.75, 2.3, 1.9), spread));
   const height = bar + pad * 1.6 + gap * rows;
+  // With the note under it, a short piece of code stands in the middle of the frame.
+  const spare = (window!.h - height) / 2;
   const box: Box = {
     ...window!,
-    y: window!.y + (wide ? (window!.h - height) / 2 : 0) + (1 - p) * 90 * u,
+    y: window!.y + (wide || s.fitted ? spare : 0) + (1 - p) * 90 * u,
     h: height,
   };
   ctx.save();
@@ -185,8 +221,8 @@ function draw(s: Stage, c: Content) {
       {
         role: "label",
         font: "mono",
-        max: 32,
-        min: 20,
+        max: s.fitted ? 42 : 32,
+        min: s.fitted ? 24 : 20,
         maxLines: 1,
         valign: "middle",
         color: colors.muted,
@@ -196,23 +232,28 @@ function draw(s: Stage, c: Content) {
     );
 
   // The code is what opens the clip, so a note may wait for its word.
-  const noted = (i: number) => s.moment(i, notes.length, 700 + 330 * rows);
+  const noted = (i: number) => s.moment(i, notes.length, 700 + 330 * lines.length);
   // All the typing is done before the first note, or in half of the clip.
   const first = notes.length ? noted(0) : s.durationMs * 0.55;
   const start = s.after(350);
-  const each = Math.min(600, Math.max(60, (first - start - 200) / rows));
+  const each = Math.min(600, Math.max(60, (first - start - 200) / lines.length));
   const now = notes.findLastIndex((_, i) => s.t >= noted(i));
   const note = notes[now];
   const noteAt = note ? noted(now) : 0;
   const spotlight = note ? s.grow(noteAt, 360) : 0;
   const top = box.y + bar + pad * 0.8;
+  /** The row of a line, and between two rows on the way from one line to another. */
+  const rowAt = (line: number) => {
+    const before = Math.min(lines.length - 1, Math.floor(line));
+    return lerp(rowOf[before]!, rowOf[before + 1]!, line - before);
+  };
   if (note) {
     const [from, to] = range(note);
     const previous = now > 0 ? range(notes[now - 1]!) : [from, to];
     const slide = EASE.inOut(s.progress(noteAt - 100, 420));
     const a = lerp(previous[0]!, from, slide);
     const b = lerp(previous[1]!, to, slide);
-    const lit = { x: box.x, y: top + a * gap, w: box.w, h: (b - a + 1) * gap };
+    const lit = { x: box.x, y: top + rowAt(a) * gap, w: box.w, h: (rowAt(b + 1) - rowAt(a)) * gap };
     fillBox(ctx, lit, alpha(colors.accent, 0.22 * (now ? 1 : spotlight)));
     fillBox(ctx, { ...lit, w: 10 * u }, colors.accent);
   }
@@ -240,42 +281,58 @@ function draw(s: Stage, c: Content) {
     const typed = clamp01((s.t - at) / (each * 0.9));
     const length = characters(line).length;
     const shown = Math.ceil(length * typed);
-    const baseline = top + i * gap + gap * 0.5 + size * 0.34;
-    const [from, to] = note ? range(note) : [0, rows];
+    let baseline = top + rowOf[i]! * gap + gap * 0.5 + size * 0.34;
+    const [from, to] = note ? range(note) : [0, lines.length];
     const dim = note && (i < from || i > to) ? 1 - 0.5 * spotlight : 1;
     ctx.save();
     ctx.font = cssFont(line || "a", s.theme.fonts.mono.family, 500, size, s.region);
     ctx.textRendering = "geometricPrecision";
     ctx.textAlign = "left";
     ctx.textBaseline = "alphabetic";
+    const first = baseline;
     let x = left;
+    let right = left;
     let room = shown;
+    let written = 0;
     for (const token of pieces(line)) {
       if (room <= 0) break;
       const letters = characters(token.text);
       ctx.fillStyle = alpha(paint[token.kind], dim);
-      for (const part of apart(letters.slice(0, room).join(""))) {
-        ctx.fillText(part, x, baseline);
-        x += ctx.measureText(part).width;
+      const cuts = breaks[i]!.map((at) => at - written).filter(
+        (at) => at >= 0 && at < letters.length,
+      );
+      const ends = [...cuts, letters.length];
+      let from = 0;
+      for (const [k, end] of ends.entries()) {
+        for (const part of apart(letters.slice(from, Math.min(end, room)).join(""))) {
+          ctx.fillText(part, x, baseline);
+          x += ctx.measureText(part).width;
+        }
+        right = Math.max(right, x);
+        from = end;
+        if (k === cuts.length || end >= room) break;
+        x = left + HANG * size;
+        baseline += gap;
       }
       room -= letters.length;
+      written += letters.length;
     }
-    const written = { x: left, y: baseline - size, w: x - left, h: size * 1.3 };
+    const place = { x: left, y: first - size, w: right - left, h: baseline - first + size * 1.3 };
     if (shown)
       s.records?.push({
         text: line,
         role: "code",
         size: size / u,
         minSize: 24,
-        box: written,
-        ink: written,
+        box: place,
+        ink: place,
         color: colors.ink,
         on: colors.bg,
         opacity: s.staying,
         broken: false,
         prop: true,
       });
-    if (typed < 1 || (i === rows - 1 && Math.floor(s.realMs / 450) % 2)) {
+    if (typed < 1 || (i === lines.length - 1 && Math.floor(s.realMs / 450) % 2)) {
       ctx.fillStyle = on;
       ctx.fillRect(x + size * 0.1, baseline - size * 0.8, size * 0.5, size);
     }
