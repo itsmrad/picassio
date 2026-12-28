@@ -365,6 +365,17 @@ test("real answers match what the reference says", async () => {
     `${learning}/${example.id}/recipe`,
     { kind: "Two figures joke." },
   );
+  const like = { mine: { about: "Two figures and a bicycle." } };
+  await matches(
+    "POST /styles/:id/examples/:exampleId/make/estimate",
+    `${learning}/${example.id}/make/estimate`,
+    like,
+  );
+  await matches(
+    "POST /styles/:id/examples/:exampleId/make",
+    `${learning}/${example.id}/make`,
+    like,
+  );
   await matches("DELETE /styles/:id/examples/:exampleId", `${learning}/${example.id}`);
   await matches("DELETE /styles/:id", `/styles/${style.id}`);
   await matches("GET /sounds", "/sounds");

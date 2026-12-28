@@ -32,6 +32,9 @@ const file = (what: "png" | "mp4" | "wav") => {
 };
 const MIME = { png: "image/png", mp4: "video/mp4", wav: "audio/wav" };
 
+/** What reached the provider, and so costs money. */
+const sent: string[] = [];
+
 /** Makes whatever kind of file the address asks for. */
 const make = async (url: string): Promise<Response> => {
   const { hostname, pathname } = new URL(url);
@@ -54,6 +57,7 @@ const make = async (url: string): Promise<Response> => {
     return Response.json(answers[result as keyof typeof answers]);
   }
   const kind = pathname.includes("-to-video") ? "mp4" : pathname.includes("image") ? "png" : "wav";
+  sent.push(kind);
   const at = `https://queue.fal.run/r/${kind}`;
   return Response.json({ status_url: `${at}/status`, response_url: at, cancel_url: `${at}/c` });
 };
@@ -94,6 +98,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   orders.length = 0;
+  sent.length = 0;
 });
 
 const like = (recipe: Recipe, recreate = {}, extra = {}) => {
@@ -273,8 +278,9 @@ test("a run that is stopped halfway goes on without ordering anything twice", as
   await ana("POST", `/api/runs/${runId}/cancel`);
   await goOn(runId);
   const run = await reach(runId, "succeeded");
-  expect(ordered("image")).toHaveLength(7);
-  expect(ordered("video")).toHaveLength(4);
+  // Only what had not left yet is ordered once more.
+  expect(sent.filter((kind) => kind === "png")).toHaveLength(7);
+  expect(sent.filter((kind) => kind === "mp4")).toHaveLength(4);
   expect(provider.voices).toHaveLength(4);
   expect(run.spentUsd).toBeGreaterThan(0);
 }, 40_000);

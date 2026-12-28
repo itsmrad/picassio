@@ -961,7 +961,8 @@ const NONE: Price = { low: 0, high: 0 };
 const FREE = { price: NONE, check: NONE };
 const sum = (...prices: Price[]): Price =>
   prices.reduce((all, p) => ({ low: all.low + p.low, high: all.high + p.high }), NONE);
-const cents = (usd: number) => Math.ceil(usd * 100) / 100;
+/** Upwards, but not for the tiny errors of adding: seven times $0.01 is $0.07. */
+const cents = (usd: number) => Math.ceil(usd * 100 - 1e-6) / 100;
 const dollars = ({ low, high }: Price) => {
   const [from, to] = [cents(Math.max(0, low)).toFixed(2), cents(Math.max(0, high)).toFixed(2)];
   return from === to ? `about $${to}` : `$${from} to $${to}`;
