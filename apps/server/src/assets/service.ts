@@ -15,13 +15,14 @@ import {
   isNull,
   lt,
   ne,
+  notExists,
   or,
   type SQL,
   sql,
 } from "drizzle-orm";
 import { type Database, type Db, lockOwner, type Tx } from "../db/client.ts";
 import { olderThan, PAGE } from "../db/page.ts";
-import { type AssetFiles, assets, projects } from "../db/schema.ts";
+import { type AssetFiles, assets, projects, styleExamples } from "../db/schema.ts";
 import type { Config } from "../env.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { Events } from "../events.ts";
@@ -73,7 +74,8 @@ const TYPES: Record<string, AssetKind> = {
 };
 export const ACCEPTED_TYPES = Object.keys(TYPES);
 export const MAX_PART_BYTES = 16 * 1024 * 1024;
-const FILES: (keyof AssetFiles)[] = ["original", "proxy", "thumb", "strip", "peaks"];
+/** What an import stores for an asset. */
+const FILES = ["original", "proxy.mp4", "proxy.webm", "thumb", "strip", "peaks"];
 const ABANDONED_MS = 3 * 24 * 3600_000;
 
 export const SOUND_MIME = "audio/webm";
@@ -335,22 +337,36 @@ export class Assets {
     return started ?? this.get(asset.id, asset.ownerId);
   }
 
-  /** Uploads nobody finished, and the disk space they hold. */
+  /** Uploads nobody finished, videos no style learned from, and the space they hold. */
   async removeAbandoned() {
+    const isOld = lt(assets.createdAt, new Date(Date.now() - ABANDONED_MS));
     // In one step, because an upload can be finished at this very moment.
     const old = await this.db
       .delete(assets)
-      .where(
-        and(
-          eq(assets.status, "uploading"),
-          lt(assets.createdAt, new Date(Date.now() - ABANDONED_MS)),
-        ),
-      )
+      .where(and(eq(assets.status, "uploading"), isOld))
       .returning();
     for (const asset of old) {
       await rm(this.uploadPath(asset.id), { force: true });
       await this.announce({ ...asset, deletedAt: new Date() });
     }
+    // The page was closed between the upload and the style. No list shows these to their owner.
+    const learning = this.db
+      .select({ id: styleExamples.id })
+      .from(styleExamples)
+      .where(eq(styleExamples.assetId, assets.id));
+    const forgotten = await this.db
+      .select()
+      .from(assets)
+      .where(and(eq(assets.source, "reference"), isOld, notExists(learning)));
+    const problems: unknown[] = [];
+    for (const asset of forgotten) {
+      try {
+        await this.discardReference(asset);
+      } catch (error) {
+        problems.push(error);
+      }
+    }
+    if (problems.length) throw new AggregateError(problems, "Some style videos could not go yet.");
   }
 
   /**
@@ -378,6 +394,24 @@ export class Assets {
     if (!asset) throw notFound("Asset");
     await this.announce(asset, db);
     return asset;
+  }
+
+  /** Copies with a cleaned voice say the same, so nobody has to pay for their words again. */
+  async giveWordsToCopies({ id, ownerId }: Asset, transcript: NonNullable<Asset["transcript"]>) {
+    const copies = await this.db
+      .update(assets)
+      .set({ transcript })
+      .where(
+        and(
+          eq(assets.ownerId, ownerId),
+          eq(assets.source, "edited"),
+          sql`${assets.generation}->>'from' = ${id}`,
+          isNull(assets.transcript),
+          isNull(assets.deletedAt),
+        ),
+      )
+      .returning();
+    for (const copy of copies) await this.announce(copy);
   }
 
   /**
@@ -437,9 +471,13 @@ export class Assets {
     // An import that stopped halfway may have stored files that the row does not name yet.
     const names = [...FILES, "proxy.mp4", "proxy.webm"];
     const files = names.map((name) => `assets/${id}/${name}`);
+    // What was seen in a copy is stored with its original, which may have gone before the copy.
+    const from = asset.source === "edited" && (asset.generation?.from as string | undefined);
+    const last = from && !(await this.db.$count(assets, eq(assets.id, from)));
+    const seen = lookKeys(last ? { id: from, durationMs: asset.durationMs } : asset);
     // Files first: while the row is there, they still count and can be deleted later.
     await rm(this.uploadPath(id), { force: true });
-    await this.storage.remove([...Object.values(asset.files), ...files, ...lookKeys(asset)]);
+    await this.storage.remove([...Object.values(asset.files), ...files, ...seen]);
     await this.db.delete(assets).where(eq(assets.id, id));
     await this.announce({ ...asset, deletedAt: asset.deletedAt ?? new Date() });
   }
@@ -554,7 +592,8 @@ export class Assets {
   async discardReference(asset: Asset) {
     if (asset.source !== "reference") throw new Error("Only references can be discarded.");
     await rm(this.uploadPath(asset.id), { force: true });
-    await this.storage.remove(Object.values(asset.files));
+    // Stored under this name before the row says so, and the server can stop in between.
+    await this.storage.remove([...Object.values(asset.files), `assets/${asset.id}/original`]);
     await this.db.delete(assets).where(eq(assets.id, asset.id));
   }
 

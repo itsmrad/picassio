@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdir, mkdtemp, rm, stat } from "node:fs/promises";
+import { mkdir, rm, stat } from "node:fs/promises";
 import { setPriority } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -13,6 +13,7 @@ import { type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
 import { type Ffmpeg, FfmpegError, FROM_ZERO, seconds } from "../media/ffmpeg.ts";
 import { DISK_FULL, ingest } from "../media/ingest.ts";
 import type { Services } from "../services.ts";
+import { newWork } from "../work.ts";
 
 /** Raise this when the sound of a cleaned voice changes, so that stored ones are made again. */
 const VERSION = 3;
@@ -45,7 +46,7 @@ interface Options {
 
 /** The work on one file. Edits that need the same file at the same time wait for the same job. */
 export const CLEAN_FILE = "smart.cleanFile";
-const HOW = `clean-voice-${VERSION}`;
+export const HOW = `clean-voice-${VERSION}`;
 const FILE_GONE = "The file was deleted.";
 const FAILED = "We could not clean this voice. Please try again.";
 
@@ -121,7 +122,9 @@ async function findCopy(
 }
 
 /** The words are the same, so nobody has to pay for them twice. */
-async function withWords({ assets }: Services, clean: Asset, { transcript }: Asset) {
+async function withWords({ assets }: Services, clean: Asset, { id, ownerId }: Asset) {
+  // Read again, because they may have been written down while the voice was cleaned.
+  const { transcript } = (await assets.getMany([id], ownerId))[0] ?? {};
   return transcript && !clean.transcript ? assets.update(clean.id, { transcript }) : clean;
 }
 
@@ -132,8 +135,7 @@ export async function cleanFileJob(services: Services, { job, signal, progress }
   if (!asset || asset.deletedAt) throw new PermanentError(FILE_GONE);
   const generation = { from: asset.id, how: HOW };
   const unfinished = { ...generation, job: job.id };
-  await mkdir(join(config.DATA_DIR, "work"), { recursive: true });
-  const work = await mkdtemp(join(config.DATA_DIR, "work", "voice-"));
+  const work = await newWork(config.DATA_DIR, "voice", job.ownerId);
   try {
     const { ownerId, projectId, kind, durationMs, attribution } = asset;
     let path = join(work, "copy");

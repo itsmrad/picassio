@@ -21,7 +21,8 @@ export const sarvamVoice: Voicer = {
   async speak(key, { text, voice, speed, language }) {
     // The voice's own language, unless it speaks two and the text shows which one is meant.
     const own = voice.split("_")[1] ?? "en";
-    const spoken = language ?? (own === "enhi" ? guessLanguage(text) : own);
+    const guess = own === "enhi" ? guessLanguage(text) : own;
+    const spoken = language ?? (guess === "und" ? "en" : guess);
     if (!SARVAM_LANGUAGES.includes(spoken)) {
       throw new AppError(422, "language", "Sarvam does not speak this language.");
     }

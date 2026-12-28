@@ -26,7 +26,8 @@ with too many clips, is refused.
 Each commit is a revision that stores what was asked (`ops`) and what happened (`effects`, the
 values before and after). Undo reverses effects field by field, so undoing an agent's turn keeps
 what you changed by hand afterwards. If a clip it would move or trim was itself moved or trimmed
-since, the undo is refused. Commits with the same `groupId` are undone together. An agent passes the `baseRevision` it read; if you or another agent have since changed the same fields, or
+since, the undo is refused. Commits with the same `groupId` are undone together. With an
+API key, undo without a choice takes back only what programs or the chat did, never an edit by hand. An agent passes the `baseRevision` it read; if you or another agent have since changed the same fields, or
 moved, added, or removed any clip, its commit is refused.
 
 The browser applies operations at once and sends them. Each edit has a `commitId`, so one sent again
@@ -169,6 +170,11 @@ Until `proxy` is made, the preview plays the original, but only one that looks a
 its copy will, and has whole pictures often enough to step through it: `playsAsIs` in
 `apps/web/src/preview/original.ts`. For other files it says how far the copy is.
 
+A voice-over, the camera, or the screen is recorded in the browser (`apps/web/src/dock/recorder.ts`), and
+then is an ordinary upload.
+Each second is kept in IndexedDB while it records. A lock says which tab has a take, so that another
+tab, or the next visit, only offers one whose page is gone.
+
 An export is a job that works on the project as it was when asked. Pictures are rendered in parts of
 up to 20 seconds, in parallel threads, with `drawFrame`. Sound is mixed once for the whole length. The
 parts are then joined without encoding them again. Finished parts stay on disk, so a second try goes on
@@ -254,6 +260,10 @@ closes. Text arrives as `chat.typing` events; every step is saved and sent as `c
 - One answer can start two exports. Trying it again allows two more, because the edits may differ, and the
   new try is told what was exported before.
 - `look` draws frames as an export does, from the small copies of videos, and sends them as pictures.
+- `reframe` and `clean_voice` (`agent/tools/smart.ts`) are the one-click edits of `smart/`, as a part of the
+  answer and its undo. They can take longer than a tool may, so the work goes on by itself, and calling
+  the tool again waits for the rest. Stopping the answer during such a call stops the work. Between two
+  calls it goes on to its end, and what was found is kept for the next time. Each person has one at a time.
 - What a tool `does` is the scope that a key needs for it.
 
 ## Pages
@@ -358,6 +368,35 @@ searches a day with a key that everybody shares.
 `/api/v1` is the public address of the same routes. `/api/openapi.json` and the page at `/docs/api`
 are built from the schemas that check the requests. Words for them are in `reference/notes.ts`.
 
+## Deleting an account
+
+`access/accounts.ts`. People prove it with their password. Those without one need a sign-in from the last
+10 minutes, and type their email address. The person is out at once: one transaction deletes sessions,
+passwords, API keys, saved provider keys, webhooks, and public links, and takes the name and address off
+the `user` row. That row stays, with `deleted_at`, until nothing else is left. Every 15 seconds the web
+server goes on with such rows, so a crash or a storage that is away only delays it:
+
+1. Runs and jobs are cancelled, for the first time as soon as the person is out. From then on
+   `spending` refuses every call for them. Nothing is deleted while a job runs or is about to,
+   because it may store a file.
+2. Files go before the rows that name them.
+3. The `user` row is locked, so that nothing can be added, and goes if no file was added meanwhile.
+   Postgres then deletes every row that belongs to it.
+
+| What | How it goes |
+|---|---|
+| `projects`, `revisions`, `versions`, `comments`, `chats`, `chat_messages`, `runs`, `run_tasks`, `styles`, `style_examples`, `style_uses`, `ai_settings`, `events`, `jobs`, `generation_records`, `reports` | With the `user` row |
+| `session`, `account`, `verification`, `api_keys`, `provider_keys`, `webhooks`, `shares` | At once |
+| `assets`: `assets/<id>/`, `exports/<job>/`, `uploads/<id>` | One by one, files first |
+| Export jobs: `exports/<id>.json`, `exports/<job>/`, `work/export-<job>` | One by one, files first |
+| `work/<what>-<person>-*`, which a crash left behind | After the files, on the machine that deletes the account. On a worker with a disk of its own, the daily sweep takes them |
+| `usage` paid with the person's own key | Deleted |
+| `usage` paid with the server's key | Kept without person, project, run, job, or key. `PLATFORM_LIMIT_USD` counts it, or a new account would bring new money |
+
+No file is shared between accounts: each key in the storage holds the id of one asset or job. The sound
+library belongs to the server and stays. `delete-account.test.ts` fills every table for two people and
+compares all rows and files, so a new table fails it until somebody has thought about this.
+
 ## Limits
 
 `access/limits.ts` counts requests for each address, person, and key in the memory of the process:
@@ -369,7 +408,7 @@ scope have a lower limit without being told. The password limits are in `auth.ts
 ## Webhooks
 
 `services.webhooks.tell` queues a signed message to each address a person has added, for exports
-and runs that have finished. The address is checked when connecting, after the name is looked up.
+and runs that have finished, and for runs that wait for their person. The address is checked when connecting, after the name is looked up.
 
 ## Neon
 
