@@ -104,10 +104,17 @@ export interface Surroundings {
   /** Small things on the ground, such as leaves and grass. They take no shadow. */
   litter?: Piece[];
   /** Single things, each of which steps aside by itself. */
-  loose?: { pieces: Piece[]; at: Way; turn?: number; half: number }[];
+  loose?: Loose[];
   lights?: Glow[];
   passing?: Passing[];
   birds?: number;
+}
+export interface Loose {
+  pieces: Piece[];
+  at: Way;
+  turn?: number;
+  /** Half its width: how near to it the lens may look past. */
+  half: number;
 }
 export interface World {
   about: string;
@@ -117,3 +124,22 @@ export interface World {
   spots: Spot[];
   around: (isNight: boolean) => Surroundings;
 }
+
+/**
+ * Cuts something long into parts that stand next to each other, so that only the part before the
+ * lens steps aside. `edges` are the places along x where one part ends and the next begins.
+ */
+export const inParts = (pieces: Piece[], edges: number[], [x, y, z]: Way): Loose[] =>
+  edges.slice(1).map((end, i) => {
+    const start = edges[i]!;
+    const middle = (start + end) / 2;
+    const own = pieces.flatMap((p): Piece[] => {
+      const half = p.shape === "box" && !p.turn ? p.size[0] / 2 : 0;
+      const [from, to] = [Math.max(start, p.at[0] - half), Math.min(end, p.at[0] + half)];
+      const isHere = half ? to - from > 0.01 : p.at[0] >= start && p.at[0] < end;
+      if (!isHere) return [];
+      const at: Way = [(half ? (from + to) / 2 : p.at[0]) - middle, p.at[1], p.at[2]];
+      return [{ ...p, at, size: half ? [to - from, p.size[1], p.size[2]] : p.size }];
+    });
+    return { pieces: own, at: [x + middle, y, z], half: 0.35 };
+  });

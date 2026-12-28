@@ -1,6 +1,7 @@
 import {
   ball,
   box,
+  inParts,
   type Piece,
   range,
   type Spot,
@@ -135,6 +136,7 @@ function room(isNight: boolean): Surroundings {
       },
     ],
     loose: [
+      ...inParts(counter, [-3.85, -1.52, 0.51, 2.53, 3.85], [0.9, 0, -0.9]),
       ...tables.map(([at]) => ({ pieces: table, at, half: 1 })),
       ...(
         [
@@ -149,13 +151,11 @@ function room(isNight: boolean): Surroundings {
       })),
     ],
     floor: [
-      // It stands behind everybody, and nobody is ever behind it but the baker.
-      ...counter.map((p): Piece => ({ ...p, at: [p.at[0] + 0.9, p.at[1], p.at[2] - 0.9] })),
-      // Lamps over it.
+      // Lamps before the counter, so that they cover no sign.
       ...[-1.4, 0.9, 3.2].flatMap((x) => [
-        box([0.05, 1.1, 0.05], [x, 4.7, -0.7], DARK, "metal"),
-        tube([0.8, 0.3, 0.8], [x, 4.1, -0.7], "#f0b429", "metal"),
-        ball([0.4, 0.34, 0.4], [x, 3.92, -0.7], "#ffd890", "glow"),
+        box([0.05, 1.1, 0.05], [x, 4.9, 3], DARK, "metal"),
+        tube([0.8, 0.3, 0.8], [x, 4.3, 3], "#f0b429", "metal"),
+        ball([0.4, 0.34, 0.4], [x, 4.12, 3], "#ffd890", "glow"),
       ]),
     ],
     lights: [

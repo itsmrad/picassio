@@ -2,6 +2,7 @@ import {
   ball,
   box,
   foliage,
+  inParts,
   type Piece,
   range,
   type Spot,
@@ -247,6 +248,7 @@ function hospital(isNight: boolean): Surroundings {
       },
     ],
     loose: [
+      ...inParts(desk, [-2.45, -0.8, 0.45, 2.45], [0.6, 0, -1.5]),
       { pieces: ward, at: [-4.6, 0, 1.6], turn: 90, half: 1.8 },
       { pieces: ward, at: [-4.6, 0, 6], turn: 90, half: 1.8 },
       ...[0.6, 1.9, 3.2, 6.4].map((z, i) => ({
@@ -260,24 +262,22 @@ function hospital(isNight: boolean): Surroundings {
       { pieces: pot(1.3), at: [5.4, 0, -1.8], half: 0.8 },
     ],
     floor: [
-      // The desk where one asks.
-      box([4.6, 1.3, 1], [0.6, 0.65, -1.5], "#ffffff"),
-      box([4.6, 0.3, 1.04], [0.6, 0.9, -1.5], "#2f8f8a"),
-      box([4.9, 0.12, 1.24], [0.6, 1.36, -1.5], WOOD, "wood"),
-      box([0.9, 0.6, 0.08], [1.6, 1.8, -1.6], "#2a3144"),
-      ...range(3).map((i) =>
-        box([0.4, 0.06, 0.5], [-0.8 + i * 0.1, 1.45 + i * 0.05, -1.4], CREAM, "plastic", [
-          0,
-          i * 9,
-          0,
-        ]),
-      ),
       box([13, 0.03, 0.3], [0, 0.01, 0.2], "#2f8f8a"),
       ...[-3, 0.6, 4.2].map((x) => box([2.2, 0.08, 0.7], [x, 5.04, 1.6], "#fff7ea", "glow")),
     ],
     lights: [],
   };
 }
+/** The desk where one asks. */
+const desk: Piece[] = [
+  box([4.6, 1.3, 1], [0, 0.65, 0], "#ffffff"),
+  box([4.6, 0.3, 1.04], [0, 0.9, 0], "#2f8f8a"),
+  box([4.9, 0.12, 1.24], [0, 1.36, 0], WOOD, "wood"),
+  box([0.9, 0.6, 0.08], [1, 1.8, -0.1], "#2a3144"),
+  ...range(3).map((i) =>
+    box([0.4, 0.06, 0.5], [-1.4 + i * 0.1, 1.45 + i * 0.05, 0.1], CREAM, "plastic", [0, i * 9, 0]),
+  ),
+];
 const NURSE = {
   outfit: "coat",
   top: "#5fb0dc",
