@@ -25,6 +25,13 @@ async function tabTo(page: Page, control: Locator, key = "Tab") {
   throw new Error(`Tab does not reach ${control}`);
 }
 
+/** Goes to an item of the open menu by typing its first word, so the order of the menu is free to change. */
+async function typeTo(page: Page, name: string | RegExp, word: string, role = "menuitem") {
+  await expect(page.locator(`[role=${role}]:focus`)).toBeVisible();
+  await page.keyboard.type(word);
+  await expect(page.getByRole(role as "menuitem", { name })).toBeFocused();
+}
+
 const expectFocusIn = (page: Page, region: string) =>
   expect
     .poll(() =>
@@ -62,7 +69,7 @@ test("a video is made with the keyboard alone, from signing up to undo", async (
   await expect(page.getByRole("heading", { name: "Projects" })).toBeFocused();
   await tabTo(page, button("New project"));
   await keyboard.press("Enter");
-  await expect(page.getByRole("menuitem", { name: "Vertical, 9:16" })).toBeFocused();
+  await typeTo(page, "Vertical, 9:16", "Vertical");
   await keyboard.press("Enter");
   await expect(page.getByRole("heading", { name: "Untitled project" })).toBeFocused();
   const url = `/api/projects/${page.url().split("/").pop()}`;
@@ -78,13 +85,9 @@ test("a video is made with the keyboard alone, from signing up to undo", async (
   await expect(page).toHaveTitle("Keys only - Picassio");
   await expect(button("View options")).toBeFocused();
   await keyboard.press("Enter");
-  await expect(page.getByRole("menuitem", { name: "Show or hide chat" })).toBeFocused();
-  await keyboard.type("Theme");
-  await expect(page.getByRole("menuitem", { name: "Theme" })).toBeFocused();
+  await typeTo(page, "Theme", "Theme");
   await keyboard.press("ArrowRight");
-  await expect(page.getByRole("menuitemcheckbox", { name: "Dark" })).toBeFocused();
-  await keyboard.press("ArrowDown");
-  await expect(page.getByRole("menuitemcheckbox", { name: "Light" })).toBeFocused();
+  await typeTo(page, "Light", "Light", "menuitemcheckbox");
   await keyboard.press("Enter");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   await expect(button("View options")).toBeFocused();
@@ -174,9 +177,7 @@ test("a video is made with the keyboard alone, from signing up to undo", async (
   // Deleting a file takes away the button that opened the dialog.
   await tabTo(page, button("More for counter.mp4"), "Shift+Tab");
   await keyboard.press("Enter");
-  await expect(page.getByRole("menuitem", { name: "Add to timeline" })).toBeFocused();
-  await keyboard.press("End");
-  await expect(page.getByRole("menuitem", { name: "Delete" })).toBeFocused();
+  await typeTo(page, "Delete", "Delete");
   await keyboard.press("Enter");
   await expect(page.getByRole("dialog", { name: "Delete counter.mp4?" })).toBeVisible();
   await tabTo(page, page.getByRole("dialog").getByRole("button", { name: "Delete" }));
