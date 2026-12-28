@@ -7,6 +7,19 @@ import { AppError } from "../errors.ts";
 export const STOCK_SOURCES = ["pexels", "pixabay", "openverse"] as const;
 export type StockSource = (typeof STOCK_SOURCES)[number];
 
+/** Where the pictures and small copies in search results come from, for the page policy. */
+export const STOCK_HOSTS = [
+  "https://images.pexels.com",
+  "https://videos.pexels.com",
+  "https://pixabay.com",
+  "https://cdn.pixabay.com",
+  "https://api.openverse.org",
+  // The sounds that Openverse lists.
+  "https://cdn.freesound.org",
+  "https://*.jamendo.com",
+  "https://upload.wikimedia.org",
+];
+
 /** A picture, clip, or sound that others made and allow everyone to use and change. */
 export interface StockItem {
   source: StockSource;

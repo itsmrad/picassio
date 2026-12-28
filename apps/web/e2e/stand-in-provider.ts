@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Agent, MockAgent } from "../../server/node_modules/undici/index.js";
 import { FFMPEG } from "./ffmpeg.ts";
 
 /**
@@ -9,6 +10,7 @@ import { FFMPEG } from "./ffmpeg.ts";
  * the rest is real: the queue, the prices, the download, and the checks of the file.
  * The models and programs that run on this machine are free, so they are really downloaded. Every
  * other address is refused, so that no test can spend money.
+ * The stock sources are stood in for too, because their free searches are few.
  * A prompt with "slow" never gets its turn, and one with "forbidden" is refused the first time.
  */
 const QUEUE = "https://queue.fal.run";
@@ -25,6 +27,62 @@ function madeFile(ending: Ending): Buffer<ArrayBuffer> {
   return readFileSync(path);
 }
 
+const STOCK_FILES = "https://upload.wikimedia.org";
+const stockItem = (name: string, more: object) => ({
+  ...{
+    id: name.toLowerCase(),
+    title: name,
+    creator: "Asha",
+    foreign_landing_url: `${STOCK_FILES}/about/${name}`,
+  },
+  ...{
+    license: "by",
+    license_version: "4.0",
+    license_url: "https://creativecommons.org/licenses/by/4.0/",
+  },
+  ...more,
+});
+const HILLS = Array.from({ length: 21 }, (_, i) =>
+  stockItem(`Hill-${i + 1}`, {
+    ...{ url: `${STOCK_FILES}/hill.png`, filetype: "png", width: 640, height: 360 },
+    thumbnail: `https://api.openverse.org/thumb/${i + 1}`,
+  }),
+);
+const RAIN = stockItem("Rain", { url: `${STOCK_FILES}/rain.wav`, filetype: "wav", duration: 2000 });
+const PEXELS_CLIP = {
+  ...{ id: 7, width: 640, height: 360, duration: 2, user: { name: "Joey" } },
+  ...{ url: "https://www.pexels.com/video/7/", image: "https://images.pexels.com/7.png" },
+  video_files: [
+    { file_type: "video/mp4", width: 640, height: 360, link: "https://videos.pexels.com/7.mp4" },
+  ],
+};
+/** Answers to searches, as each source writes them. */
+function stockAnswer({ hostname, pathname, searchParams }: URL): unknown {
+  if (hostname === "api.pexels.com") return { videos: [PEXELS_CLIP], photos: [] };
+  if (hostname !== "api.openverse.org") return;
+  if (pathname.startsWith("/v1/audio")) return { page_count: 1, results: [RAIN] };
+  if (searchParams.get("q") !== "hill") return { page_count: 0, results: [] };
+  const page = Number(searchParams.get("page"));
+  return { page_count: 2, results: HILLS.slice(page * 20 - 20, page * 20) };
+}
+// Their files are not fetched with `fetch`, because they can be anywhere.
+const files = new MockAgent();
+for (const [path, ending] of [
+  ["/hill.png", "png"],
+  ["/rain.wav", "wav"],
+] as const) {
+  files
+    .get(STOCK_FILES)
+    .intercept({ path })
+    .reply(200, () => madeFile(ending))
+    .persist();
+}
+const dispatch = Agent.prototype.dispatch;
+Agent.prototype.dispatch = function (options, handler) {
+  const stands = String(options.origin) === STOCK_FILES;
+  return stands ? files.dispatch(options, handler) : dispatch.call(this, options, handler);
+};
+
 const real = globalThis.fetch;
 globalThis.fetch = async (input, init) => {
   const url = new URL(input instanceof Request ? input.url : input);
@@ -38,6 +96,8 @@ globalThis.fetch = async (input, init) => {
     const type = { png: "image/png", mp4: "video/mp4", wav: "audio/wav" }[ending];
     return new Response(madeFile(ending), { headers: { "content-type": type } });
   }
+  const stock = stockAnswer(url);
+  if (stock) return Response.json(stock);
   // Checking a key. One with "wrong" in it is refused.
   if (url.pathname === "/v1/user/subscription") {
     const key = new Headers(init?.headers).get("xi-api-key")!;

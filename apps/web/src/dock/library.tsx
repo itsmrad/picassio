@@ -25,6 +25,7 @@ import { type Asset, applyAssetEvent, refOf, useAssets } from "./assets.ts";
 import { fitIn, musicStart, takeShape } from "./fit.ts";
 import { placeAsset, roleOf } from "./place.ts";
 import { Sounds, useAddSound } from "./sounds.tsx";
+import { Stock } from "./stock.tsx";
 import { ACCEPT, addFiles, resumeUploads, sayProblems } from "./uploads.ts";
 
 type Scope = "project" | "all";
@@ -44,9 +45,10 @@ const KINDS: Option<Kind>[] = [
 export const upload = async (projectId: string, files: File[]) =>
   sayProblems(await addFiles(files, projectId));
 
-type Source = "media" | Sound["kind"];
+type Source = "media" | "stock" | Sound["kind"];
 const SOURCES: Option<Source>[] = [
   { value: "media", label: "Your media" },
+  { value: "stock", label: "Stock" },
   { value: "music", label: "Music" },
   { value: "effect", label: "Effects" },
 ];
@@ -220,6 +222,8 @@ export function Library({ onUpload }: { onUpload(): void }) {
       <div className="min-h-0 flex-1 overflow-y-auto">
         {source === "media" ? (
           <YourMedia onUpload={onUpload} />
+        ) : source === "stock" ? (
+          <Stock />
         ) : (
           <Sounds key={source} kind={source} />
         )}

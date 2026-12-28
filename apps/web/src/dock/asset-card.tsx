@@ -57,12 +57,25 @@ export function AssetCard({ asset, uses }: { asset: Asset; uses: number }) {
 
 export const KIND_ICON = { video: Video, image: Image, audio: AudioLines };
 
+type Credit = NonNullable<Asset["attribution"]>;
+
 function ReadyCard({ asset, uses }: { asset: Asset; uses: number }) {
   const add = useAddToTimeline();
   const { remove } = useAssetActions(asset);
+  const editor = useEditorStore();
   const [dialog, setDialog] = useState<"rename" | "tags" | "delete" | null>(null);
   const audio = asset.kind === "audio";
   const close = () => setDialog(null);
+  const copyCredit = async ({ title, author, license, sourceUrl }: Credit) => {
+    const { say } = editor.getState();
+    const by = author ? ` by ${author}` : "";
+    try {
+      await navigator.clipboard.writeText(`"${title}"${by}, ${license}, ${sourceUrl}`);
+      say("Credit copied. Paste it where you publish the video.");
+    } catch {
+      say("The credit could not be copied. Allow this page to use the clipboard.", "error");
+    }
+  };
 
   return (
     <li className="group relative min-w-0">
@@ -130,6 +143,10 @@ function ReadyCard({ asset, uses }: { asset: Asset; uses: number }) {
             {
               label: "Download",
               onSelect: () => window.location.assign(`/api/assets/${asset.id}/download`),
+            },
+            asset.attribution && {
+              label: "Copy credit",
+              onSelect: () => void copyCredit(asset.attribution!),
             },
             "separator",
             { label: "Delete", danger: true, onSelect: () => setDialog("delete") },
