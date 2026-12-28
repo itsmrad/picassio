@@ -1,3 +1,5 @@
+import { isTall } from "./caption-style.ts";
+import { FREE_IN_ALL } from "./covered.ts";
 import { newId } from "./ids.ts";
 import { CaptionClip, type ClipOf, type ProjectDoc, type Track } from "./schema.ts";
 import { byTrack, SENTENCE_END, type SpokenWord } from "./speech.ts";
@@ -130,11 +132,15 @@ export function shownWords(spoken: SpokenWord[], captions: SpokenWord[]): Spoken
 }
 
 /**
- * Moves the middle of a line of text so that all of it is in the picture.
+ * Moves the middle of a line of text so that all of it is in the picture, and in a tall one clear of the
+ * buttons of phone apps.
  * shortcut: guesses letters as 0.55 of their height, until the server measures with real fonts
  */
 export function insideX(canvas: ProjectDoc["canvas"], x: number, words: string, size: number) {
   const longest = Math.max(...words.split("\n").map((line) => [...line].length));
   const half = Math.min(0.45, (longest * 0.55 * size * canvas.height) / canvas.width / 2);
-  return Math.round(Math.min(0.96 - half, Math.max(0.04 + half, x)) * 1000) / 1000;
+  const { left, right } = isTall(canvas) ? FREE_IN_ALL : { left: 0.04, right: 0.96 };
+  // One that is too wide for that stays in the middle.
+  const inside = right - left < 2 * half ? 0.5 : Math.min(right - half, Math.max(left + half, x));
+  return Math.round(inside * 1000) / 1000;
 }
