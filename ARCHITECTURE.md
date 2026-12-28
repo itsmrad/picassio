@@ -86,6 +86,10 @@ up to 20 seconds, in parallel threads, with `drawFrame`. Sound is mixed once for
 parts are then joined without encoding them again. Finished parts stay on disk, so a second try goes on
 from them. The result is an asset with the source `export`.
 
+`media/hardware.ts` looks at start for a video encoder in the graphics chip, by encoding one frame. MP4
+exports above 1080p, or of high quality, use it, because there the software encoder is slower than the
+drawing. If it fails, software makes the video from the start. `HARDWARE_ENCODING=false` turns it off.
+
 ## Events
 
 `Events.publish` stores an event and tells every server process with Postgres `notify`. Browsers read

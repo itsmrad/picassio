@@ -51,6 +51,8 @@ const Env = z.object({
   GOOGLE_CLIENT_SECRET: z.string().optional(),
   FFMPEG_PATH: z.string().default(installed("ffmpeg")),
   FFPROBE_PATH: z.string().default(installed("ffprobe")),
+  /** Lets the graphics chip encode large and high-quality MP4 exports, where it is faster. */
+  HARDWARE_ENCODING: z.stringbool().default(true),
   WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(64).default(2),
   MAX_UPLOAD_BYTES: z.coerce
     .number()

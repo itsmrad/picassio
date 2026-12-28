@@ -1,10 +1,13 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readdirSync, statSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { Clip, type ClipInput, newId, type Op, type ProjectDoc, Track } from "@picassio/core";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
-import { forgetSnapshots } from "../src/media/export.ts";
+import { PER_MINUTE } from "../src/access/limits.ts";
+import { forgetSnapshots, runExport } from "../src/media/export.ts";
+import { ExportSettings } from "../src/media/export-settings.ts";
 import { FfmpegError } from "../src/media/ffmpeg.ts";
+import { type Chip, findChip, isWorthChip } from "../src/media/hardware.ts";
 import { registerMediaJobs } from "../src/media/index.ts";
 import { mostThreads, renderThreads } from "../src/media/render-pool.ts";
 import { testServer, until } from "./helpers.ts";
@@ -34,6 +37,8 @@ const numbered = (fps: string, seconds: number) => [
 
 beforeAll(async () => {
   server = await testServer();
+  // These tests make more exports than a person may ask for in a minute.
+  PER_MINUTE.export = 1000;
   ana = await server.signUp("ana");
   dir = mkdtempSync(join(server.services.config.DATA_DIR, "made-"));
   registerMediaJobs(server.services);
@@ -204,17 +209,60 @@ test("drawn frames are the same frames, at another size, rate, and format", asyn
   expect(await frameNumbers(part.path)).toEqual([...count(660, 60), ...count(165, 60, 0.25)]);
 }, 60_000);
 
+const colourLabels = (path: string) => {
+  const entries = ["-show_entries", "stream=color_space,color_transfer,color_primaries"];
+  const args = ["-v", "error", "-select_streams", "v", ...entries, "-of", "csv=p=0", path];
+  return execFileSync(server.services.config.FFPROBE_PATH, args).toString().trim();
+};
+
 test("every player is told which colours the video has", async () => {
   const id = await project([cuts(film)], { width: 480, height: 270 });
   for (const format of ["mp4", "webm"]) {
     const { path } = await exported(id, { format, endMs: 500 });
-    const entries = ["-show_entries", "stream=color_space,color_transfer,color_primaries"];
-    const found = execFileSync(server.services.config.FFPROBE_PATH, [
-      ...["-v", "error", "-select_streams", "v", ...entries, "-of", "csv=p=0", path],
-    ]);
-    expect(found.toString().trim()).toBe("bt709,bt709,bt709");
+    expect(colourLabels(path)).toBe("bt709,bt709,bt709");
   }
 }, 60_000);
+
+/** Exports once with this encoder in the graphics chip. Says if software made the video instead. */
+async function exportedWith(chip: Chip | null) {
+  const { jobs } = server.services;
+  const useChip = (encoder: Chip | null) =>
+    jobs.handle("export", (job) => runExport(server.services, job, Promise.resolve(encoder)));
+  const id = await project([cuts(film)], { width: 480, height: 270 });
+  useChip(chip);
+  const { path, info } = await exported(id, { format: "mp4", quality: "high" }).finally(() =>
+    registerMediaJobs(server.services),
+  );
+  // Our software encoder signs its work.
+  return { path, info, software: readFileSync(path).includes("x264 - core") };
+}
+
+test("the graphics chip makes the same frames, sound, and colours", async (context) => {
+  const chip = await findChip(server.services.ffmpeg);
+  if (!chip) return context.skip("This machine has no video encoder.");
+  const { path, info, software } = await exportedWith(chip);
+  expect(software).toBe(false);
+  expect(info.video).toMatchObject({ codec: "h264", width: 480, height: 270, rate: "30/1" });
+  expect(await frameNumbers(path)).toEqual(cutFrames);
+  inSync(await beepsOff(path, cutBeeps), 10);
+  expect(colourLabels(path)).toBe("bt709,bt709,bt709");
+}, 60_000);
+
+test("software takes over when the graphics chip fails", async () => {
+  const missing = process.platform === "darwin" ? "h264_nvenc" : "h264_videotoolbox";
+  const { path, software } = await exportedWith(missing);
+  expect(software).toBe(true);
+  expect(await frameNumbers(path)).toEqual(cutFrames);
+}, 60_000);
+
+test("the graphics chip is used only where it is faster", () => {
+  const worth = (format: "mp4" | "webm", quality: "standard" | "high", height: number) =>
+    isWorthChip(ExportSettings.parse({ format, quality }), { width: (height * 16) / 9, height });
+  expect(worth("mp4", "standard", 1080)).toBe(false);
+  expect(worth("mp4", "high", 1080)).toBe(true);
+  expect(worth("mp4", "standard", 2160)).toBe(true);
+  expect(worth("webm", "high", 2160)).toBe(false);
+});
 
 test("a see-through background shows the same in every frame", async () => {
   const clip = { type: "text", text: ".", startMs: 0, durationMs: 2000 } as const;

@@ -90,14 +90,15 @@ const CRF = {
   vp9: { small: "37", standard: "30", high: "22" },
 };
 
+// The encoder options in BT709 do not reach frames that arrive without a label.
+const LABELS = "setparams=color_primaries=bt709:color_trc=bt709";
+export const COLOURS = `scale=out_color_matrix=bt709:out_range=tv,${LABELS},setsar=1`;
+
 /** Every part of a video uses the same arguments, so the parts can be joined as they are. */
 export function pictureEncoder(settings: ExportSettings, fps: number, threads: number): string[] {
-  // The encoder options in BT709 do not reach frames that arrive without a label.
-  const labels = "setparams=color_primaries=bt709:color_trc=bt709";
-  const colours = `scale=out_color_matrix=bt709:out_range=tv,${labels},setsar=1`;
   const common = ["-an", "-threads", String(threads), "-g", String(2 * fps), ...BT709];
   if (settings.format === "webm") {
-    return ["-vf", `${colours},format=yuv420p`, "-c:v", "libvpx-vp9", ...common].concat(
+    return ["-vf", `${COLOURS},format=yuv420p`, "-c:v", "libvpx-vp9", ...common].concat(
       ["-crf", CRF.vp9[settings.quality], "-b:v", "0", "-row-mt", "1"],
       ["-deadline", "good", "-cpu-used", "4"],
     );
@@ -105,7 +106,7 @@ export function pictureEncoder(settings: ExportSettings, fps: number, threads: n
   // A GIF is made from this in a second step, so it keeps full colour until then.
   const [pixels, crf] =
     settings.format === "gif" ? ["yuv444p", "8"] : ["yuv420p", CRF.h264[settings.quality]];
-  return ["-vf", `${colours},format=${pixels}`, "-c:v", "libx264", ...common].concat(
+  return ["-vf", `${COLOURS},format=${pixels}`, "-c:v", "libx264", ...common].concat(
     ["-preset", settings.quality === "high" ? "medium" : "veryfast", "-crf", crf],
     ["-video_track_timescale", String(fps * 1000)],
   );

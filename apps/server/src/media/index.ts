@@ -2,15 +2,18 @@ import { readdir, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { Services } from "../services.ts";
 import { exportStopped, forgetSnapshots, runExport } from "./export.ts";
+import { findChip } from "./hardware.ts";
 import { ingest, ingestStopped } from "./ingest.ts";
 
 /** Registers the jobs that work on media files. */
 export function registerMediaJobs(services: Services) {
-  const { jobs, config, log } = services;
+  const { jobs, config, log, ffmpeg } = services;
+  const chip = config.HARDWARE_ENCODING ? findChip(ffmpeg) : Promise.resolve(null);
+  chip.then((encoder) => log.info({ encoder }, "hardware video encoder"));
   jobs.handle("asset.ingest", (context) => ingest(services, context), {
     stopped: (job) => ingestStopped(services, job),
   });
-  jobs.handle("export", (context) => runExport(services, context), {
+  jobs.handle("export", (context) => runExport(services, context, chip), {
     stopped: (job) => exportStopped(services, job),
   });
   const tidy = () => {
