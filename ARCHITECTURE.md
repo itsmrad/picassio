@@ -410,6 +410,24 @@ because a whole answer can have a thousand. `chat.message` has the whole message
 - One answer can start two exports. Trying it again allows two more, because the edits may differ, and the
   new try is told what was exported before.
 - `look` draws frames as an export does, from the small copies of videos, and sends them as pictures.
+- `check_film` (`agent/check`) looks at and listens to the whole film before it is called ready. Code measures
+  what it can alone: black and frozen parts, silence, music over the voice, a word cut in half, text that is
+  too short to read, outside the picture, or on a face. The pictures of the start, each shot, each text,
+  and the end come beside what is said there, as one or two sheets, and later only those that changed.
+  The assistant then answers for each new picture: what is left with the words covered, whether that shows
+  what is said, whether it could be in a film about something else, and which source a fact has.
+  `openingFaults` (`check/opening.ts`) fails every film that opens on words over a background. It reads only
+  the project. `check/pictures.ts` fails a film of mostly text, and figures that nobody gave.
+  `check/alive.ts` fails a film in which nobody speaks, unless the user wants that or it is their own photos or
+  footage, and pictures in which nothing happens for too long. Both read only the project, besides the movement
+  that the small pictures show.
+  A film is repaired twice at most, and then the answer names what is still wrong.
+  When an answer made most of a film and ends without it, `turn.ts` takes the last text back and asks for the
+  look. `isMuchChanged` decides that, so a small edit stays fast.
+- `look_up` opens the encyclopedia articles about up to 10 things in one call (`facts/articles.ts`). What was
+  opened stands in `session.opened`, and the check compares the figures of the film with it.
+- `<ways>` in each request (`agent/ways.ts`) says which ways of making a film can be done now, with the files
+  and services of this person.
 - `reframe` and `clean_voice` (`agent/tools/smart.ts`) are the one-click edits of `smart/`, as a part of the
   answer and its undo. They can take longer than a tool may, so the work goes on by itself, and calling
   the tool again waits for the rest. Stopping the answer during such a call stops the work. Between two

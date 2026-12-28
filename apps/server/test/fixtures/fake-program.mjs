@@ -46,7 +46,9 @@ if (!prompt.includes("PLAN")) {
   print({ type: "result", subtype: "success", is_error: false });
   process.exit(0);
 }
-const plan = JSON.parse(prompt.slice(prompt.lastIndexOf("PLAN") + 4));
+const plan = prompt.includes("Nobody has looked at this film yet")
+  ? [{ tool: "check_film" }, { say: "Now it is ready." }]
+  : JSON.parse(prompt.slice(prompt.lastIndexOf("PLAN") + 4));
 
 function toolsAt() {
   if (!isCodex) {

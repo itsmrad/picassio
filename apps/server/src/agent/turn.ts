@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { ProjectDoc } from "@picassio/core";
 import {
   isStepCount,
   type LanguageModel,
@@ -15,15 +16,25 @@ import { type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
 import type { ExportSettings } from "../media/export-settings.ts";
 import type { Services } from "../services.ts";
 import type { Chat, ChatMessage } from "./chats.ts";
+import { isMuchChanged } from "./check/changed.ts";
+import { wordsOn } from "./check/pictures.ts";
 import { causeOf, forLog } from "./errors.ts";
 import { findProgram, type Program, runProgram } from "./programs.ts";
-import { asOneText, INSTRUCTIONS, PROGRAM_INSTRUCTIONS, turnMessages } from "./prompt.ts";
+import {
+  asOneText,
+  INSTRUCTIONS,
+  lookFirst,
+  PROGRAM_INSTRUCTIONS,
+  turnMessages,
+} from "./prompt.ts";
 import { EditSession, mediaRun } from "./session.ts";
 import { type Call, serveTools } from "./tool-server.ts";
+import { showAgain, stillWrong } from "./tools/check.ts";
 import { type AgentTool, agentTools, type ToolResult, withRevision } from "./tools/index.ts";
 import { exportOf } from "./tools/making.ts";
 import { clipsPaidIn } from "./tools/many-clips.ts";
 import { LimitReached } from "./tools/plan.ts";
+import { waysNow } from "./ways.ts";
 
 const MAX_STEPS = 16;
 /**
@@ -83,6 +94,9 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
       budget,
       waitsForYes: plan?.status === "open",
     });
+    const asked = [...older, request!].filter((m) => m.role === "user").map(textOf);
+    const written = session.doc.tracks.flatMap((t) => t.clips.map(wordsOn));
+    session.given = [...asked, ...written].filter(Boolean).join("\n");
     await answer.start();
     const exportsOf = (exports: Job[]) =>
       exports.map((e) => exportOf(session!, e.payload.settings as ExportSettings));
@@ -95,25 +109,43 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
       ],
       clipsMade: await clipsPaidIn(session, session.options.earlierTries ?? []),
       exportedBefore: exportsOf(await session.exportsOfEarlierTries()),
+      ways: await waysNow(
+        session,
+        agentTools(services).map((t) => t.name),
+      ),
       ready: await whatIsReady(services, job.ownerId),
       work: { plan, limitUsd: budget?.limitUsd, spentUsd: await session.mediaSpent() },
     });
-    if (program) {
-      await converseWithProgram(program, session, answer, messages, results, signal);
-    } else {
-      const context = {
-        ownerId: job.ownerId,
-        projectId: chat.projectId,
-        jobId: job.id,
-        purpose: "chat",
-        runId: message.groupId!,
-        runLimitUsd: TURN_LIMIT_USD,
-      };
+    const context = {
+      ownerId: job.ownerId,
+      projectId: chat.projectId,
+      jobId: job.id,
+      purpose: "chat",
+      runId: message.groupId!,
+      runLimitUsd: TURN_LIMIT_USD,
+    };
+    const talk = async (said: ModelMessage[]) => {
+      if (program) return converseWithProgram(program, session!, answer, said, results, signal);
       const model = await services.ai.model(context, message.model!);
-      const stopped = await converse(model, session, answer, messages, results, signal);
-      if (stopped === "steps") {
-        answer.say(`I stopped after ${MAX_STEPS} steps. Say "go on" and I will continue.`);
-      }
+      return converse(model, session!, answer, said, results, signal);
+    };
+    const before = session.doc;
+    let stopped = await talk(messages);
+    if (stopped !== "steps" && needsLook(session, before, results)) {
+      // Nobody has seen what this calls ready, so the user does not read it yet.
+      const early = await answer.takeBack();
+      showAgain(session);
+      const request = lookFirst(session);
+      stopped = await talk([
+        ...messages,
+        ...(early ? [{ role: "assistant" as const, content: early }] : []),
+        { role: "user", content: request },
+      ]);
+    }
+    const wrong = await stillWrong(session, signal);
+    if (wrong) answer.say(wrong);
+    if (stopped === "steps") {
+      answer.say(`I stopped after ${MAX_STEPS} steps. Say "go on" and I will continue.`);
     }
     const proposal = session.proposed.length
       ? {
@@ -145,6 +177,20 @@ export async function runTurn(services: Services, { job, signal }: JobContext) {
     await answer.finish({ status: "failed", error: said, errorCode: code, ...(await cost()) });
     throw new PermanentError(said);
   }
+}
+
+/** A new film, or one that is mostly new, that nobody has looked at since. */
+function needsLook(session: EditSession, before: ProjectDoc, results: Results) {
+  // What the user has not agreed to yet is still missing from it.
+  if (session.options.propose || session.waitsForYes) return false;
+  // It saw the pictures, and said nothing about them.
+  if (session.check) return session.check.waiting.length > 0;
+  // It is not complete before its files are there.
+  if (session.startedMedia.some((a) => a.status !== "ready" && a.status !== "failed")) return false;
+  const tools = [...results.values()].flatMap(({ tool }) =>
+    tool.does === "edit" ? [tool.name] : [],
+  );
+  return isMuchChanged(before, session.doc, tools);
 }
 
 const textOf = (message: ChatMessage) =>
@@ -227,7 +273,7 @@ async function converseWithProgram(
   messages: ModelMessage[],
   results: Results,
   signal: AbortSignal,
-) {
+): Promise<undefined> {
   const { services } = session;
   const own = await services.programTokens.find(session.options.ownerId, program);
   const keyId = currentKeyId();
@@ -427,6 +473,15 @@ class Answer {
   say(text: string) {
     this.newText();
     this.type(text);
+  }
+
+  /** Removes what was written since the last step, and answers with it. */
+  async takeBack(): Promise<string> {
+    this.newText();
+    const from = this.parts.findLastIndex((p) => p.type === "tool") + 1;
+    const taken = this.parts.splice(from);
+    await this.save();
+    return taken.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n");
   }
 
   type(text: string) {

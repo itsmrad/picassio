@@ -12,6 +12,7 @@ import { type Auth, createAuth } from "./auth.ts";
 import { type Database, openDatabase } from "./db/client.ts";
 import type { Config } from "./env.ts";
 import { Events } from "./events.ts";
+import { Articles } from "./facts/articles.ts";
 import { Generate } from "./generate/service.ts";
 import { Jobs } from "./jobs/queue.ts";
 import { createLog } from "./log.ts";
@@ -54,6 +55,7 @@ export interface Services {
   generate: Generate;
   speech: Speech;
   stock: Stock;
+  articles: Articles;
   chats: Chats;
   programTokens: ProgramTokens;
   runs: Runs;
@@ -157,6 +159,7 @@ export async function createServices(
     generate,
     speech,
     stock,
+    articles: new Articles(config),
     runs,
     studio,
     styles,
