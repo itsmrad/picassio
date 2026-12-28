@@ -253,7 +253,9 @@ inProject("a button that goes off or away leaves the focus near it", async ({ pa
   await history.getByRole("button", { name: "Save" }).press("Enter");
   await expect(history.getByRole("button", { name: "Restore First" })).toBeVisible();
   await expect(history.getByRole("tabpanel")).toBeFocused();
+  await expect(history.getByRole("status")).toHaveText('Saved "First".');
   await keyboard.press("Escape");
+  await expect(history).toBeHidden();
 
   // Deleting a track takes its settings along. The two sounds overlap, so each has its own track.
   const { tracks } = await project.doc();
