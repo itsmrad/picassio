@@ -1,7 +1,9 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import { setTimeout as sleep } from "node:timers/promises";
 import { newId } from "@picassio/core";
-import { eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { styleExamples, styles } from "../src/db/schema.ts";
+import { jobs, styleExamples, styles } from "../src/db/schema.ts";
 import type { GenerateRequest } from "../src/generate/request.ts";
 import { cameraMove } from "../src/studio/camera.ts";
 import { cutLine, voicedOf } from "../src/studio/film.ts";
@@ -83,6 +85,8 @@ const story = (recipe: Recipe) => ({
 
 type Order = GenerateRequest & { made: string };
 const orders: Order[] = [];
+/** What the code that is running now makes. */
+const making = new AsyncLocalStorage<Order["kind"]>();
 const given = (order: Order) => order.references?.map((r) => r.assetId);
 const ordered = (kind: string) => orders.filter((o) => o.kind === kind);
 
@@ -91,7 +95,7 @@ beforeEach(() => {
   const makeNow = generate.makeNow.bind(generate);
   vi.spyOn(generate, "makeNow").mockImplementation(async (context, input, id, checked) => {
     orders.push({ ...input, made: id! });
-    return makeNow(context, input, id, checked);
+    return making.run(input.kind, () => makeNow(context, input, id, checked));
   });
   provider.picture = make;
 });
@@ -283,6 +287,96 @@ test("a run that is stopped halfway goes on without ordering anything twice", as
   expect(sent.filter((kind) => kind === "mp4")).toHaveLength(4);
   expect(provider.voices).toHaveLength(4);
   expect(run.spentUsd).toBeGreaterThan(0);
+}, 40_000);
+
+test("a picture that was arriving when the person stopped cannot spoil the one they continue with", async () => {
+  const png = await file("png");
+  let continued = false;
+  let begin = () => {};
+  const begun = new Promise<void>((done) => {
+    begin = done;
+  });
+  let arriving = 0;
+  const parts = (...body: (Buffer | (() => Promise<unknown>))[]) =>
+    new Response(
+      new ReadableStream({
+        async start(controller) {
+          for (const part of body)
+            if (typeof part === "function") await part();
+            else controller.enqueue(new Uint8Array(part));
+          controller.close();
+        },
+      }),
+      { headers: { "content-type": "image/png" } },
+    );
+  provider.picture = async (url) => {
+    // The first three are the people and the place.
+    if (!url.startsWith("https://v3.fal.media/a.png") || sent.length <= 3) return make(url);
+    if (!continued) {
+      arriving++;
+      await begun;
+      return parts(png.subarray(0, 8), () => sleep(1500));
+    }
+    // The old one begins to write when half of the new one is there.
+    const meanwhile = async () => {
+      await sleep(100);
+      begin();
+      await sleep(300);
+    };
+    return parts(png.subarray(0, 40), meanwhile, png.subarray(40));
+  };
+  const { runId } = await like(BLOCKY_JOKE, { first: "all" });
+  await vi.waitUntil(() => arriving === 4, { timeout: 15_000 });
+  await ana("POST", `/api/runs/${runId}/cancel`);
+  continued = true;
+  await goOn(runId);
+  const { tasks } = await reach(runId, "succeeded");
+  for (const { key } of tasks as { key: string }[]) {
+    const { body } = await ana("GET", `/api/runs/${runId}/tasks/${key}`);
+    expect(body.output?.failed, key).toBeUndefined();
+  }
+  expect(sent.filter((kind) => kind === "png")).toHaveLength(7);
+  expect(sent.filter((kind) => kind === "mp4")).toHaveLength(4);
+}, 40_000);
+
+test("a try that was about to hand in its picture lets the one that took over do it", async () => {
+  const { assets, database } = world.services;
+  const waiting = Promise.withResolvers<void>();
+  const takenOver = Promise.withResolvers<string>();
+  let held = false;
+  const { db } = database;
+  const transaction = db.transaction.bind(db);
+  vi.spyOn(db, "transaction").mockImplementation(async (work, config) => {
+    // The first shot whose picture is complete stands still right before it is handed in. Not a voice:
+    // it cannot be asked for again, so nobody takes it over.
+    const { stack = "" } = new Error();
+    const handsIn = stack.includes("Generate.make ") && !stack.includes("spending");
+    if (!held && handsIn && making.getStore() === "image" && ordered("image").length > 3) {
+      held = true;
+      waiting.resolve();
+      await takenOver.promise;
+    }
+    return transaction(work, config);
+  });
+  const update = assets.update.bind(assets);
+  vi.spyOn(assets, "update").mockImplementation(async (id, change, tx) => {
+    const asset = await update(id, change, tx);
+    if (held && change.error === null && !change.status) takenOver.resolve(id);
+    return asset;
+  });
+  const { runId } = await like(BLOCKY_JOKE, { first: "all" });
+  await waiting.promise;
+  await ana("POST", `/api/runs/${runId}/cancel`);
+  await goOn(runId);
+  await reach(runId, "succeeded");
+  // Two would read, and then remove, the same file.
+  const handedIn = and(
+    eq(jobs.type, "asset.ingest"),
+    sql`${jobs.payload}->>'assetId' = ${await takenOver.promise}`,
+  );
+  expect(await db.$count(jobs, handedIn)).toBe(1);
+  expect(sent.filter((kind) => kind === "png")).toHaveLength(7);
+  expect(sent.filter((kind) => kind === "mp4")).toHaveLength(4);
 }, 40_000);
 
 test("a picture is made again while the person looks, and a new script is taken over", async () => {
