@@ -132,7 +132,10 @@ for (const theme of ["dark", "light"]) {
       await button(page, "Continue").press("Enter");
       await expect(now).toHaveText("Your video is ready", { timeout: 20_000 });
       await check(page);
-      await page.getByRole("button", { name: "Make scene 2 again" }).press("Enter");
+      const again = page.getByRole("button", { name: "Make scene 2 again" });
+      await again.focus();
+      await expect(page.getByRole("tooltip")).toBeAttached();
+      await again.press("Enter");
       await expect(page.getByLabel("What should change?")).toBeFocused();
       await expect(page.getByRole("tooltip")).toHaveCount(0);
       await check(page);
