@@ -263,13 +263,6 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
               ))}
             </Row>
           )}
-          <Row label="Project">
-            <Menu items={projectDownloads({ id: projectId, name })}>
-              <Button size="sm" disabled={status !== "saved"}>
-                Download project
-              </Button>
-            </Menu>
-          </Row>
           {!isSound(format) && <MissingLetters doc={doc} />}
           <div className="mt-2 flex items-center gap-3">
             <p className="min-w-0 flex-1 text-sm text-text-2">{about.join(", ")}</p>
@@ -282,6 +275,15 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
               {problem}
             </p>
           )}
+          <div className="mt-2 border-line border-t pt-3">
+            <Row label="Project">
+              <Menu items={projectDownloads({ id: projectId, name })}>
+                <Button size="sm" disabled={status !== "saved"}>
+                  Download
+                </Button>
+              </Menu>
+            </Row>
+          </div>
         </form>
       )}
       <ExportList projectId={projectId} />

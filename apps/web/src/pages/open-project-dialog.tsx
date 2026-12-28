@@ -38,6 +38,9 @@ export function OpenProjectDialog({ files, onChooseAgain, onClose }: Props) {
       open
       onClose={onClose}
       title="Open a project file"
+      description={
+        files.length > 1 ? `${files[0]!.name} and ${files.length - 1} more` : files[0]?.name
+      }
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>

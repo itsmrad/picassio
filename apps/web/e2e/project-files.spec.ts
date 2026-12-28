@@ -17,7 +17,10 @@ test("a project is taken out, and opened in another account with its media", asy
 
   // The timeline alone, from the export dialog.
   await page.getByRole("button", { name: "Export", exact: true }).click();
-  await page.getByRole("button", { name: "Download project" }).click();
+  const dialogButton = page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Download", exact: true });
+  await dialogButton.click();
   const timeline = page.waitForEvent("download");
   await page.getByRole("menuitem", { name: "OpenTimelineIO (.otio)" }).click();
   expect((await timeline).suggestedFilename()).toBe("Test.otio");
@@ -50,6 +53,7 @@ test("a project is taken out, and opened in another account with its media", asy
   };
   await open(alone);
   const dialog = other.getByRole("dialog", { name: "Open a project file" });
+  await expect(dialog).toContainText("Test.json");
   await expect(dialog.getByRole("alert")).toContainText(/not in your library: .*walk\.mp4/);
 
   const again = other.waitForEvent("filechooser");

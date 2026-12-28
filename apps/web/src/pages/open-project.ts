@@ -57,7 +57,10 @@ async function projectIn(files: Files): Promise<unknown> {
   const name = files.has("project.json")
     ? "project.json"
     : [...files.keys()].find((name) => /\.json$/i.test(name));
-  if (!name) throw new Error("There is no project file here. Choose the zip, or project.json.");
+  if (!name)
+    throw new Error(
+      "There is no project file here. Choose the zip, or the .json file you downloaded.",
+    );
   try {
     return JSON.parse(await (await files.get(name)!()).text());
   } catch {
