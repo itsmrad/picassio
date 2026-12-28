@@ -62,6 +62,8 @@ export interface TaskResult {
   plan?: Data;
   /** Stops the run here until the person continues it. The text tells them what to do. */
   review?: string;
+  /** Like `review`, when there are results to look at and no script to approve. */
+  pause?: string;
   /** With `review`: this step is not done, and starts again when the person continues. */
   unfinished?: boolean;
   /** Something the person should know when the run is done. */
@@ -89,6 +91,11 @@ interface Kind {
   heavy?: boolean;
   /** Tasks of this kind need each other only so that few run at once. They use no results. */
   takesTurns?: boolean;
+  /**
+   * A task where the person looks at results before the rest is made. Once they have continued, doing
+   * one of those results again does not ask them again, or remake what came after.
+   */
+  gate?: boolean;
 }
 
 /** Most tasks wait for a provider. Heavy ones use this machine, so fewer run at once. */
@@ -105,6 +112,8 @@ const MAX_RESULT_BYTES = 1_000_000;
 const STEPS_PER_PERSON = 8;
 const RUNS_PER_PERSON = 3;
 /** Stands in `spawnedBy` for steps that change a finished run. The run stays finished without them. */
+/** Why a run waits for its person when no limit was reached. */
+const FIRST_PART = "first_part" as const;
 const LATER = "later";
 
 export class Runs {
@@ -241,9 +250,10 @@ export class Runs {
         .where(eq(runTasks.runId, runId))
         .orderBy(asc(runTasks.position)),
       this.deps.spending.runTotal(runId),
-      run.status === "paused" ? this.limitThatPaused(runId) : null,
+      run.status === "paused" && !run.reviewSteps.length ? this.limitThatPaused(runId) : null,
     ]);
-    return { ...run, spentUsd, pausedBy, tasks };
+    const looks = run.status === "paused" && run.reviewSteps.length > 0;
+    return { ...run, spentUsd, pausedBy: looks ? FIRST_PART : pausedBy, tasks };
   }
 
   /** The step that was refused last is the one that paused the run. */
@@ -343,12 +353,13 @@ export class Runs {
     { version, budgetUsd, input }: { version?: number; budgetUsd?: number; input?: Data } = {},
   ) {
     await this.owned(runId, ownerId);
-    await this.change(runId, async (tx, run) => {
+    await this.change(runId, async (tx, run, tasks) => {
       if (run.status === "active") throw new AppError(409, "active", "This run is already going.");
       if (run.status === "succeeded")
         throw new AppError(409, "finished", "This run has already finished.");
       const newest = run.plan?.version;
-      if (run.reviewSteps.length && newest !== undefined && version === undefined) {
+      const toRead = run.reviewSteps.some((key) => !this.isGate(tasks, key));
+      if (toRead && newest !== undefined && version === undefined) {
         if (run.status === "review")
           throw new AppError(422, "version_needed", "Send the version of the script you read.");
         // It was stopped before the person had read it.
@@ -394,7 +405,10 @@ export class Runs {
       for (const key of options.tasks)
         if (!tasks.some((t) => t.key === key)) throw notFound(`Task ${key}`);
       const uses = tasks.map((task) => {
-        if (!this.handlers.get(task.kind)?.takesTurns) return task;
+        const { takesTurns, gate } = this.handlers.get(task.kind) ?? {};
+        const passed = task.status === "succeeded" && !run.reviewSteps.includes(task.key);
+        if (gate && passed) return { ...task, needs: [] };
+        if (!takesTurns) return task;
         const turns = tasks.filter((t) => t.kind === task.kind).map((t) => t.key);
         return { ...task, needs: task.needs.filter((key) => !turns.includes(key)) };
       });
@@ -418,7 +432,14 @@ export class Runs {
       const reviewSteps = run.reviewSteps.filter((key) => ![...reset, ...gone].includes(key));
       return {
         patch: {
-          ...(reviewSteps.length ? { status: "review" as const, reviewSteps } : REOPENED),
+          ...(reviewSteps.length
+            ? {
+                status: reviewSteps.every((key) => this.isGate(tasks, key))
+                  ? ("paused" as const)
+                  : ("review" as const),
+                reviewSteps,
+              }
+            : REOPENED),
           keyId: currentKeyId() ?? null,
           ...(budgetUsd && { budgetUsd }),
         },
@@ -471,13 +492,17 @@ export class Runs {
   async savePlan(runId: string, ownerId: string, edit: (now: Data | null) => Data) {
     await this.owned(runId, ownerId);
     await this.change(runId, async (_tx, run) => {
-      if (run.status !== "review")
+      // Results that wait to be looked at can still change what the rest is made from.
+      if (run.status !== "review" && !(run.status === "paused" && run.reviewSteps.length))
         throw new AppError(409, "not_in_review", "The script can be changed while the run waits.");
       // The message was about the script as it was written.
       return { patch: { plan: edit(run.plan), message: null } };
     });
     return this.get(runId, ownerId);
   }
+
+  private isGate = (tasks: Pick<RunTask, "key" | "kind">[], key: string) =>
+    !!this.handlers.get(tasks.find((t) => t.key === key)?.kind ?? "")?.gate;
 
   private async checkRoom(tx: Tx, { id, ownerId }: Run) {
     // One at a time, or two starts could each see room for only one.
@@ -763,6 +788,11 @@ export class Runs {
         patch: {
           ...(result.plan && { plan: result.plan }),
           ...(result.note && { message: result.note }),
+          ...(result.pause && {
+            status: "paused" as const,
+            message: result.pause,
+            reviewSteps: [...run.reviewSteps, task.key],
+          }),
           ...(result.review && {
             status: "review" as const,
             message: result.review,

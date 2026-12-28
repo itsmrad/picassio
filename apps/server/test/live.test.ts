@@ -34,16 +34,15 @@ const probe = (path: string) => {
 beforeAll(async () => {
   if (!LIVE_AI) return;
   mkdirSync(OUT, { recursive: true });
-  server = await testServer();
-  const { config, jobs, assets, storage } = server.services;
   // Money is set aside before each call, so no call can start that would go past this.
+  server = await testServer({ PLATFORM_LIMIT_USD: String(LIMIT_USD) });
+  const { config, jobs, assets, storage } = server.services;
   Object.assign(config, {
     ANTHROPIC_API_KEY,
     FAL_KEY,
     MODAL_KEY,
     ELEVENLABS_API_KEY,
     SARVAM_API_KEY,
-    PLATFORM_LIMIT_USD: LIMIT_USD,
   });
   ana = await server.signUp("ana");
   // Stands in for the media worker.

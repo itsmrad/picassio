@@ -18,6 +18,7 @@ import { ExportSettings } from "../media/export-settings.ts";
 import { STOCK_SOURCES } from "../stock/sources.ts";
 import { FIELD_KEYS, FIELDS } from "../style/fields.ts";
 import { PARTS as STYLE_PARTS } from "../style/parts.ts";
+import { Recipe } from "../style/recipe.ts";
 
 /** What the API answers. Tests hold real answers against these. */
 const date = z.iso.datetime();
@@ -305,10 +306,10 @@ const Run = RunSummary.extend({
   spentUsd: z.number(),
   reviewSteps: z.array(z.string()).describe("Keys of the steps to read before you continue."),
   pausedBy: z
-    .enum(["run_limit", "key_limit", "platform_limit", "no_credit"])
+    .enum(["run_limit", "key_limit", "platform_limit", "no_credit", "first_part"])
     .nullable()
     .describe(
-      "Which limit paused it: the run's own budget, the API key's monthly limit, the server's allowance, or an empty balance at a provider. Only a higher budgetUsd helps with run_limit.",
+      "Why it paused. first_part: look at what is made so far, then continue for the rest. Otherwise which limit it was: the run's own budget, the API key's monthly limit, the server's allowance, or an empty balance at a provider. Only a higher budgetUsd helps with run_limit.",
     ),
   updatedAt: date,
   tasks: z.array(
@@ -320,6 +321,12 @@ const Run = RunSummary.extend({
     }),
   ),
 });
+const PartPrices = z
+  .strictObject({
+    ...{ script: z.number(), pictures: z.number(), clips: z.number() },
+    ...{ voices: z.number(), sounds: z.number(), checks: z.number() },
+  })
+  .describe("The most that each part costs. Pictures made on this server cost nothing.");
 const VideoEstimate = z.strictObject({
   mode: z.enum(["single", "team"]),
   reason: z.string().describe("Why one model or a team makes it."),
@@ -331,6 +338,16 @@ const VideoEstimate = z.strictObject({
   priceUnknown: z
     .boolean()
     .describe("One of the models is your own and has no price, so its cost is not counted here."),
+  shots: z.number().optional().describe("Only for a video made like a reference."),
+  picturesUsd: z
+    .number()
+    .optional()
+    .describe("The most it costs to see all pictures first, with the script."),
+  parts: PartPrices.optional(),
+  firstShotUsd: z
+    .number()
+    .optional()
+    .describe("The most it costs to see one finished shot first, with the script."),
 });
 const TaskDetails = Task.extend({ input: data, output: data.nullable() });
 const Share = z.strictObject({
@@ -401,6 +418,7 @@ const StyleExample = z.strictObject({
   costUsd: z.number().describe("What looking at it has cost so far."),
   notes: z.array(z.string()).describe("What could not be measured."),
   canRetry: z.boolean().describe("Whether it failed, or its pictures are not described yet."),
+  hasRecipe: z.boolean().describe("Whether analysis.recipe says what kind of video it is."),
   createdAt: date,
 });
 const Chat = z.strictObject({
@@ -969,7 +987,7 @@ export const NOTES: Record<string, Note> = {
   "POST /styles/:id/examples": {
     title: "Learn from a video",
     about:
-      "Upload the video with reference set to true, or send the link of one YouTube or Instagram video. Then wait until status is ready. This can cost money.",
+      "Upload the video with reference set to true, or send the link of one YouTube or Instagram video. Then wait until status is ready. With recipe set to true it also reads what kind of video it is, for videos of up to three minutes. This can cost money.",
     answer: StyleExample,
   },
   "POST /styles/:id/examples/:exampleId/retry": {
@@ -981,6 +999,64 @@ export const NOTES: Record<string, Note> = {
   "GET /styles/:id/examples/:exampleId": {
     title: "Read what a video shows",
     answer: StyleExample.extend({ analysis: data.nullable() }),
+  },
+  "GET /styles/recipe": {
+    title: "List what a recipe is made of",
+    about:
+      "A recipe says what kind of video a reference is: its characters, look, story, and shots. accepts is the JSON Schema of a correction. mostUsd is the most that reading one video can cost, counting every try, and mostUsdWithoutRecipe the same when only its style is learned. longestMs says how long a video may be. The server deletes its copy as soon as the video is read, unless keep is true. After a failure an upload stays until you try again or remove the video. An upload that is never added goes after unusedUploadGoesAfterMs.",
+    answer: z.strictObject({
+      mediums: z.record(z.string(), z.string()),
+      accepts: data,
+      mostUsd: z.number(),
+      mostUsdWithoutRecipe: z.number(),
+      longestMs: z.strictObject({ recipe: z.number(), link: z.number(), upload: z.number() }),
+      unusedUploadGoesAfterMs: z.number(),
+    }),
+  },
+  "GET /styles/recipe/estimate": {
+    title: "See what a recipe will probably cost",
+    about:
+      "Free. Send durationMs, and shots when you know how many there are. Without durationMs, as for a link, it answers for videos of 10 to 60 seconds, and lengthKnown is false. usd is a guess from real runs for one try, and mostUsd is the limit for all tries.",
+    answer: z.strictObject({
+      usd: z.strictObject({ low: z.number(), high: z.number() }),
+      mostUsd: z.number(),
+      lengthKnown: z.boolean(),
+    }),
+  },
+  "GET /styles/:id/examples/:exampleId/shots/:shotId": {
+    title: "See one shot of a video",
+    about:
+      "A small JPEG. shotId is the id of a shot in the recipe. It goes when the video is forgotten.",
+    answers: "file",
+  },
+  "PATCH /styles/:id/examples/:exampleId/recipe": {
+    title: "Correct a recipe",
+    about: "Each part you send replaces that whole part, and counts as certain.",
+    answer: Recipe,
+  },
+  "POST /styles/:id/examples/:exampleId/make": {
+    title: "Make a video like this one",
+    about:
+      "The example needs a recipe. first says what is made before you look and continue the run: every picture, one whole shot, or everything. This costs money, never more than budgetUsd.",
+    answer: z.strictObject({ projectId: z.string(), runId: z.string() }),
+  },
+  "POST /styles/:id/examples/:exampleId/make/estimate": {
+    title: "See what a video like this one costs",
+    about: "With the same body. This is free.",
+    answer: z.strictObject({
+      pictures: z
+        .number()
+        .describe("The most it costs to see all pictures first, with the script."),
+      shot: z
+        .number()
+        .describe("The most it costs to see one finished shot first, with the script."),
+      all: z
+        .tuple([z.number(), z.number()])
+        .describe("What everything usually costs, and the most."),
+      minutes: z.number(),
+      parts: PartPrices,
+      leastUsd: z.number().describe("A lower budgetUsd is refused."),
+    }),
   },
   "DELETE /styles/:id/examples/:exampleId": { title: "Forget a video", answer: Ok },
   "POST /imports/check": {

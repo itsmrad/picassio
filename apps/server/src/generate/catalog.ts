@@ -366,6 +366,7 @@ export const MEDIA_MODELS: PricedModel[] = [
     sound: true,
     price: "About $0.20 for 5 seconds, and half for each clip right after it. $30 a month is free",
     seconds: 180,
+    atOnce: 1,
     cost: (r) => modalCost(modalSeconds(r)),
   },
   {

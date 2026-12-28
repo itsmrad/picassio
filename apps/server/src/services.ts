@@ -113,14 +113,16 @@ export async function createServices(
   });
   const stock = new Stock({ ai, assets, config, database, jobs });
   const runs = new Runs({ database, events, jobs, spending, log });
-  const styles = new Styles({ config, database, events, jobs, assets, storage, ffmpeg, ai, log });
+  const styles = new Styles({
+    ...{ config, database, events, jobs, assets, storage, ffmpeg, ai, speech, log },
+  });
   const styleUse = new StyleUse({
     ...{ config, database, jobs, projects, assets, storage, ffmpeg, styles, log },
   });
   // Styles belong to a person, not to a project, so a key for one project cannot name them.
   for (const kind of ["sty", "exm"]) access.kinds.set(kind, async () => []);
   const webhooks = new Webhooks(database, events, log, jobs, runs, config);
-  const studio = new Studio({ ai, assets, generate, log, projects, runs, speech });
+  const studio = new Studio({ ai, assets, generate, log, projects, runs, speech, styles });
   const accounts = new Accounts({ config, database, storage, log, runs, jobs, assets });
   const parts = {
     config,

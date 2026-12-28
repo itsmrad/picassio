@@ -1,16 +1,5 @@
-import { setTimeout } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
-import {
-  type AssetRef,
-  findSound,
-  newId,
-  type Op,
-  OpError,
-  type ProjectDoc,
-  SOUNDS,
-  type Sound,
-  UNTITLED,
-} from "@picassio/core";
+import { type AssetRef, type Op, OpError, type ProjectDoc, SOUNDS, UNTITLED } from "@picassio/core";
 import { TEMPLATES, THEMES } from "@picassio/graphics";
 import { PLACES } from "@picassio/graphics/scenery";
 import { THING_NAMES } from "@picassio/graphics/things";
@@ -18,14 +7,15 @@ import type { Logger } from "pino";
 import { z } from "zod";
 import type { Ai } from "../ai/ai.ts";
 import { PROVIDERS, type ProviderId } from "../ai/providers.ts";
-import { type Asset, Assets } from "../assets/service.ts";
-import { AppError, reasonFor } from "../errors.ts";
+import { Assets } from "../assets/service.ts";
+import { AppError } from "../errors.ts";
 import { findCheckers } from "../generate/people.ts";
 import type { Generate } from "../generate/service.ts";
 import { PermanentError } from "../jobs/queue.ts";
 import type { Projects } from "../projects/service.ts";
 import type { Speech } from "../speech/service.ts";
 import { alignScript } from "../speech/words.ts";
+import type { Styles } from "../style/service.ts";
 import { type Drawn, drawScenes } from "./artist.ts";
 import {
   assemble,
@@ -47,23 +37,28 @@ import {
   type Menu,
   needsOutline,
   Outline,
+  SCRIPT_MAX_TOKENS,
   type Script,
   writeChapter,
   writeOutline,
   writePlan,
 } from "./director.ts";
 import { clipOf, estimateRun, leastBudget } from "./estimate.ts";
+import { Filming } from "./film.ts";
 import { chooseSetup, type Setup } from "./mode.ts";
+import { type Ordered, Orders } from "./orders.ts";
 import {
   Plan,
   type Scene,
   SceneDraft,
-  type StudioRequest,
+  Shot,
+  StudioRequest,
   spokenWords,
   WORDS_PER_MINUTE,
 } from "./plan.ts";
 import { type Finding, review } from "./reviewer.ts";
 import type { NewTask, Run, Runs, TaskContext, TaskResult } from "./runs.ts";
+import { checkShots, isRecreate, type MakeLike, withEditedWords } from "./shots.ts";
 
 /**
  * Turns a brief into a finished project. Models write the script and fill in the pictures; code
@@ -88,6 +83,10 @@ export const SceneChange = z.strictObject({
   show: SceneDraft.shape.show.optional(),
   /** What to change about the picture. */
   note: z.string().trim().min(1).max(600).optional(),
+  /** Makes the shot move, or stay a picture, in a video made like a reference. A clip costs money. */
+  picture: z.enum(["image", "video"]).optional(),
+  /** Who says what, in a video made like a reference. Use it when several people speak. */
+  says: Shot.shape.says.optional(),
 });
 export type SceneChange = z.infer<typeof SceneChange>;
 
@@ -108,10 +107,16 @@ export class Studio {
     projects: Projects;
     runs: Runs;
     speech: Speech;
+    styles: Styles;
   };
+  private readonly orders: Orders;
+  /** For videos made like a reference. */
+  private readonly filming: Filming;
 
   constructor(deps: Studio["deps"]) {
     this.deps = deps;
+    this.orders = new Orders(deps);
+    this.filming = new Filming({ ...deps, orders: this.orders });
     const { runs } = deps;
     runs.handle("plan", (ctx) => this.plan(ctx));
     runs.handle("outline", (ctx) => this.outline(ctx));
@@ -129,14 +134,8 @@ export class Studio {
   // What a person can do --------------------------------------------------------------------------
 
   async create(ownerId: string, request: StudioRequest, idempotencyKey?: string) {
-    const setup = await this.setup(ownerId, request);
-    const least = leastBudget(request, await this.deps.ai.describe(ownerId, setup.lead));
-    if (request.budgetUsd < least)
-      throw new AppError(
-        422,
-        "budget_too_low",
-        `Writing the script can cost up to $${least.toFixed(2)}. Set a budget of at least that.`,
-      );
+    await this.deps.projects.get(request.projectId, ownerId);
+    const setup = await this.checked(ownerId, request);
     const input: StudioInput = { request, setup };
     const { id } = await this.deps.runs.create({
       ownerId,
@@ -144,9 +143,10 @@ export class Studio {
       input: { ...input },
       budgetUsd: request.budgetUsd,
       maxParallel: request.maxParallel,
-      tasks: needsOutline(request)
-        ? [{ key: "outline", kind: "outline", title: "Outline" }]
-        : [{ key: "plan", kind: "plan", title: "Script" }],
+      tasks:
+        !request.recreate && needsOutline(request)
+          ? [{ key: "outline", kind: "outline", title: "Outline" }]
+          : [{ key: "plan", kind: "plan", title: "Script" }],
       idempotencyKey,
     });
     const run = await this.deps.runs.get(id, ownerId);
@@ -159,17 +159,93 @@ export class Studio {
 
   /** What `create` would probably cost, and how long it would take. Spends nothing. */
   async estimate(ownerId: string, request: StudioRequest) {
-    return estimateRun(request, await this.setup(ownerId, request), ownerId, this.deps);
+    const setup = await this.setup(ownerId, request);
+    if (!isRecreate(request)) return estimateRun(request, setup, ownerId, this.deps);
+    const lead = await this.deps.ai.describe(ownerId, setup.lead);
+    const leastUsd = leastBudget(request, lead);
+    return {
+      ...{ mode: setup.mode, reason: setup.reason, budgetUsd: request.budgetUsd, leastUsd },
+      ...(await this.filming.estimate(request, setup.makers!, lead, leastUsd, ownerId)),
+      priceUnknown: !!lead.priceUnknown,
+    };
+  }
+
+  /** The request for a video like one that was read. The style of that video is used for its captions. */
+  private async like(ownerId: string, styleId: string, exampleId: string, asked: MakeLike) {
+    const { analysis } = await this.deps.styles.example(styleId, exampleId, ownerId);
+    const recipe = analysis?.recipe;
+    if (!recipe)
+      throw new AppError(409, "no_recipe", "This video has not been read yet. Read it first.");
+    const { about, sameStory, cast } = asked.mine;
+    if (!about && !sameStory) throw new AppError(422, "invalid", "Say what your video is about.");
+    const { language } = recipe.narrator;
+    return {
+      brief: about.length < 3 ? `The same story again. ${about}` : about,
+      ...{ media: asked.clips ? "video" : "images", justMakeIt: true, budgetUsd: asked.budgetUsd },
+      ...(language.length > 1 && { language }),
+      recreate: { recipe, sameStory, cast, first: asked.first, styleId },
+    };
+  }
+
+  async makeLike(ownerId: string, styleId: string, exampleId: string, asked: MakeLike) {
+    const { projects } = this.deps;
+    const request = await this.like(ownerId, styleId, exampleId, asked);
+    const whole = (projectId: string) => StudioRequest.parse({ projectId, ...request });
+    // Refused here, it leaves no empty project behind.
+    await this.checked(ownerId, whole(""));
+    const project = await projects.create(ownerId, UNTITLED);
+    const run = await this.create(ownerId, whole(project.id));
+    return { projectId: project.id, runId: run.id };
+  }
+
+  async priceLike(ownerId: string, styleId: string, exampleId: string, asked: MakeLike) {
+    const like = await this.like(ownerId, styleId, exampleId, asked);
+    // What it costs does not depend on the limit.
+    const request = StudioRequest.parse({ projectId: "", ...like, budgetUsd: undefined });
+    if (!isRecreate(request)) throw new Error("There is no recipe.");
+    const { lead, makers } = await this.chosen(ownerId, request);
+    const info = await this.deps.ai.describe(ownerId, lead);
+    const least = leastBudget(request, info);
+    const price = await this.filming.estimate(request, makers!, info, least, ownerId);
+    return {
+      ...{ pictures: price.picturesUsd, shot: price.firstShotUsd },
+      all: [price.lowUsd, price.highUsd] as const,
+      ...{ minutes: price.minutes, parts: price.parts, leastUsd: least },
+    };
   }
 
   private async setup(ownerId: string, request: StudioRequest): Promise<Setup> {
     await this.deps.projects.get(request.projectId, ownerId);
+    return this.chosen(ownerId, request);
+  }
+
+  /** Refuses what would fail or cost too much, before a project is needed. */
+  private async checked(ownerId: string, request: StudioRequest) {
+    const setup = await this.chosen(ownerId, request);
+    const least = leastBudget(request, await this.deps.ai.describe(ownerId, setup.lead));
+    if (request.budgetUsd < least)
+      throw new AppError(
+        422,
+        "budget_too_low",
+        `Writing the script can cost up to $${least.toFixed(2)}. Set a budget of at least that.`,
+      );
+    return setup;
+  }
+
+  private async chosen(ownerId: string, request: StudioRequest): Promise<Setup> {
     checkRequest(request, MENU);
     // Otherwise the script would be paid for before anybody hears of it.
     if (request.voice !== "none" || request.media !== "none")
       await findCheckers(this.deps.ai, ownerId);
-    await this.checkNarrator(ownerId, request);
-    return chooseSetup(request, ownerId, this.deps.ai);
+    if (!isRecreate(request)) {
+      await this.checkNarrator(ownerId, request);
+      return chooseSetup(request, ownerId, this.deps.ai);
+    }
+    const makers = await this.filming.makers(request, ownerId);
+    const { lead } = request.models;
+    const single = { ...request, mode: "single" as const, models: { lead, reviewer: null } };
+    const reason = "One model writes all shots, so that the story holds together.";
+    return { ...(await chooseSetup(single, ownerId, this.deps.ai)), reason, makers };
   }
 
   /** Before the script is paid for: without its key the video could never be finished. */
@@ -189,11 +265,15 @@ export class Studio {
 
   /** Saves a script that a person edited, before the scenes are made. */
   async savePlan(runId: string, ownerId: string, plan: Plan) {
-    checkEdited(plan, inputOf(await this.deps.runs.get(runId, ownerId)).request, MENU);
+    const run = await this.deps.runs.get(runId, ownerId);
+    const { request } = inputOf(run);
+    // Whoever makes one shot of such a video move has chosen to pay for it.
+    checkEdited(plan, isRecreate(request) ? { media: "video" } : request, MENU);
+    const edited = isRecreate(request) ? this.filming.edited(plan, run) : plan;
     return this.deps.runs.savePlan(runId, ownerId, (now) => {
       if (plan.version !== Plan.parse(now).version)
         throw new AppError(409, "changed_meanwhile", "The script changed. Load it again.");
-      return { ...plan, version: plan.version + 1 };
+      return { ...edited, version: plan.version + 1 };
     });
   }
 
@@ -213,8 +293,8 @@ export class Studio {
     runId: string,
     ownerId: string,
     options: { scenes: SceneChange[]; budgetUsd?: number },
-    /** Scenes that get another voice, even for the same words. */
-    otherVoice: string[] = [],
+    /** Scenes that get another voice, even for the same words, and shots that keep their picture. */
+    { otherVoice = [], onlyClip = [] }: { otherVoice?: string[]; onlyClip?: string[] } = {},
   ) {
     const { projects, runs } = this.deps;
     const run = await runs.get(runId, ownerId);
@@ -228,10 +308,17 @@ export class Studio {
     const round = Math.max(0, ...rounds) + 1;
     const tasks: NewTask[] = [];
     const spoken: string[] = [];
-    for (const { id, narration, show, note } of options.scenes) {
+    for (const { id, narration, show, note, says, picture: moves } of options.scenes) {
       const scene = sceneOf(plan, id);
+      const before = structuredClone(scene);
       if (narration) scene.narration = narration;
       if (show) scene.show = show;
+      if (scene.shot) {
+        if (says) scene.shot.says = says;
+        if (moves) scene.picture = moves;
+        Object.assign(scene, withEditedWords(before, scene));
+      } else if (says || moves)
+        throw new AppError(422, "invalid", "This is only for videos made like a reference.");
       const { said, placed } = await this.lastVoice(run, id);
       const voice = said !== scene.narration || otherVoice.includes(id);
       if (voice || !placed) spoken.push(id);
@@ -239,6 +326,15 @@ export class Studio {
       if (blocked) {
         const which = sceneTitle(plan, id).replace("s", "S");
         throw new AppError(409, "no_place", `${which} ${blocked}, so it cannot be made again.`);
+      }
+      if (plan.film) {
+        const picture = !!show || !!note || !voice;
+        // The picture that is there starts the clip, or takes its place again.
+        const switched = !!moves && moves !== before.picture && !show && !note;
+        const keep = switched || (onlyClip.includes(id) && !show);
+        const how = { round, voice, picture: picture || switched, onlyClip: keep, note };
+        tasks.push(...this.filming.again(plan, scene, how));
+        continue;
       }
       const title = `Redo ${sceneTitle(plan, id)}`;
       const add = (kind: string, needs: NewTask[], input: NewTask["input"]) => {
@@ -252,6 +348,10 @@ export class Studio {
       if (scene.picture !== "graphic" && (show || note || !voice))
         add("picture", [drawing], { scene: id });
     }
+    if (plan.film) {
+      checkShots(plan);
+      this.filming.checkClips(plan, run.input as never);
+    }
     const ids = options.scenes.map((s) => s.id);
     return runs.extend(runId, ownerId, {
       tasks: [...tasks, updateTask(String(round), ids, tasks, spoken)],
@@ -263,10 +363,14 @@ export class Studio {
   /** The words of a scene's newest voice, and whether that one is on the timeline. */
   private async lastVoice(run: Awaited<ReturnType<Runs["get"]>>, scene: string) {
     const done = run.tasks.filter((t) => t.status === "succeeded" && t.scenes.includes(scene));
-    const voice = done.findLast((t) => t.kind === "voice")!;
-    const { output } = await this.deps.runs.task(run.id, run.ownerId, voice.key);
-    const first = voice.key === `voice:${scene}`;
+    const voice = done.findLast((t) => t.kind === "voice" || t.kind === "line");
+    // A shot in which nobody speaks.
+    if (!voice) return { said: "", placed: true };
+    const first = !/:\d+$/.test(voice.key);
     const placed = first || done.indexOf(voice) < done.findLastIndex((t) => t.kind === "update");
+    if (voice.kind === "line")
+      return { said: await this.filming.said(run, voice.key, scene), placed };
+    const { output } = await this.deps.runs.task(run.id, run.ownerId, voice.key);
     return { said: (output as { said?: string }).said, placed };
   }
 
@@ -277,20 +381,33 @@ export class Studio {
   async redo(
     runId: string,
     ownerId: string,
-    { tasks: keys, budgetUsd }: { tasks: string[]; budgetUsd?: number },
+    /** `note` says what to change about the picture or clip of a shot. */
+    { tasks: keys, budgetUsd, note }: { tasks: string[]; budgetUsd?: number; note?: string },
   ) {
     const { projects, runs } = this.deps;
     const run = await runs.get(runId, ownerId);
-    if (!isAssembled(run)) return runs.redo(runId, ownerId, { tasks: keys, budgetUsd });
+    const kinds = new Set(run.tasks.filter((t) => keys.includes(t.key)).map((t) => t.kind));
+    if (note && [...kinds].some((kind) => kind !== "frame" && kind !== "clip"))
+      throw new AppError(422, "invalid", "A note is only for the picture or the clip of a shot.");
+    if (!isAssembled(run))
+      return runs.redo(runId, ownerId, {
+        ...{ tasks: keys, budgetUsd },
+        input: note ? { note } : undefined,
+      });
     const chosen = keys.map((key) => {
       const task = run.tasks.find((t) => t.key === key);
       if (!task) throw new AppError(404, "not_found", `There is no step ${key}.`);
       return task;
     });
-    if (chosen.every((t) => ["voice", "draw", "picture"].includes(t.kind))) {
-      const scenes = [...new Set(chosen.flatMap((t) => t.scenes))].map((id) => ({ id }));
-      const voices = chosen.filter((t) => t.kind === "voice").flatMap((t) => t.scenes);
-      return this.redoScenes(runId, ownerId, { scenes, budgetUsd }, voices);
+    if (chosen.every((t) => AGAIN.includes(t.kind))) {
+      const scenes = [...new Set(chosen.flatMap((t) => t.scenes))].map((id) => ({ id, note }));
+      const of = (...some: string[]) =>
+        chosen.filter((t) => some.includes(t.kind)).flatMap((t) => t.scenes);
+      const pictures = of("frame");
+      return this.redoScenes(...([runId, ownerId, { scenes, budgetUsd }] as const), {
+        otherVoice: of("voice", "line"),
+        onlyClip: of("clip").filter((id) => !pictures.includes(id)),
+      });
     }
     const { doc } = await projects.get(run.projectId, ownerId);
     const there = hasClipsOf(doc, run.id);
@@ -324,7 +441,16 @@ export class Studio {
   }
 
   private async plan(ctx: TaskContext): Promise<TaskResult> {
-    const { tries, ...script } = await writePlan(await this.direction(ctx));
+    const direction = await this.direction(ctx);
+    if (direction.request.recreate) {
+      const theme = direction.request.theme ?? Object.keys(THEMES)[0]!;
+      const about = { maxOutputTokens: SCRIPT_MAX_TOKENS, theme };
+      const { tries, review, ...script } = await this.filming.plan(direction, ctx.run, about);
+      const shape = (doc: ProjectDoc) => this.filming.shape(ctx.run, doc);
+      await this.commitOnce(ctx, () => ctx.run.id, "Take the shape of the reference", shape);
+      return { ...this.planned(ctx, script, review), output: { tries } };
+    }
+    const { tries, ...script } = await writePlan(direction);
     return { ...this.planned(ctx, script), output: { tries } };
   }
 
@@ -374,8 +500,8 @@ export class Studio {
     return this.planned(ctx, assemblePlan(outline, chapters, { menu: MENU, request }));
   }
 
-  private planned({ run }: TaskContext, { plan, doubts }: Script): TaskResult {
-    const review = doubts ?? (inputOf(run).request.justMakeIt ? undefined : READ_IT);
+  private planned({ run }: TaskContext, { plan, doubts }: Script, readIt = READ_IT): TaskResult {
+    const review = doubts ?? (inputOf(run).request.justMakeIt ? undefined : readIt);
     // A script that is written again must not pass for the one a person has read.
     const version = run.plan ? Plan.parse(run.plan).version + 1 : plan.version;
     return {
@@ -398,6 +524,7 @@ export class Studio {
         return { review: `${error.message} Change the script, then continue.`, unfinished: true };
       }
     }
+    if (plan.film) return { spawn: this.filming.first(plan, run) };
     const voices: NewTask[] = plan.scenes.map(({ id }, index, all) => ({
       key: `voice:${id}`,
       kind: "voice",
@@ -451,7 +578,7 @@ export class Studio {
       return { output: { asset: null, words, durationMs, said: narration } };
     }
     const { voice } = request;
-    const asset = await this.order(ctx, async (id) => {
+    const asset = await this.orders.order(ctx, async (id) => {
       const input = {
         ...voice,
         text: spokenText(plan, scene),
@@ -525,12 +652,10 @@ export class Studio {
       name: `${id} ${scene.headline}`.slice(0, 300),
       ...(scene.picture === "video" && clipOf(durationMs)),
     };
-    return this.optional(ctx, () =>
-      this.order(ctx, (assetId) =>
-        this.deps.generate.makeNow(ctx.spend(scene.picture), input, assetId, {
-          signal: ctx.signal,
-        }),
-      ),
+    return this.orders.optional(ctx, (assetId) =>
+      this.deps.generate.makeNow(ctx.spend(scene.picture), input, assetId, {
+        signal: ctx.signal,
+      }),
     );
   }
 
@@ -540,63 +665,7 @@ export class Studio {
     const fitting = SOUNDS.filter((s) => s.kind === "music" && s.group === mood);
     // Another run gets another track, and the same run always the same one.
     const sound = fitting[run.id.charCodeAt(run.id.length - 1) % fitting.length]!;
-    return this.fromLibrary(run, sound);
-  }
-
-  private async fromLibrary(run: Run, sound: Sound): Promise<LibrarySound> {
-    const asset = await this.deps.assets.addSound(run.ownerId, sound.id, run.projectId);
-    return { asset: Assets.ref(asset), sound };
-  }
-
-  /**
-   * Something that is paid for by the piece. Its id is saved before it is ordered, so that a step
-   * that is done again, after a crash or a stop, takes that one and does not order another. One that
-   * failed after it may have been charged is ordered again only when the person says so.
-   */
-  private async order(ctx: TaskContext, make: (id: string) => Promise<Asset>): Promise<Asset> {
-    const { made, jobId } = (ctx.task.output ?? {}) as { made?: string; jobId?: string };
-    const { signal, task } = ctx;
-    // A person who continues the run gives the step a new job. A server that starts again does not.
-    const again = jobId !== task.jobId;
-    // They asked once, so this counts for one order, also when the server starts again meanwhile.
-    if (made && again) await ctx.keep({ made, jobId: task.jobId });
-    const earlier =
-      made &&
-      (await this.deps.generate.pickUp(made, ctx.run.ownerId, {
-        again,
-        signal,
-      }));
-    if (earlier) return this.ready(ctx, earlier);
-    const id = newId("ast");
-    await ctx.keep({ made: id, jobId: task.jobId });
-    return this.ready(ctx, await make(id));
-  }
-
-  /** A new file is measured and copied in the background. Its length is known only after that. */
-  private async ready(ctx: TaskContext, made: Asset): Promise<Asset> {
-    let asset = made;
-    while (asset.status === "processing") {
-      await setTimeout(200, undefined, { signal: ctx.signal });
-      asset = await this.deps.assets.get(made.id, ctx.run.ownerId);
-    }
-    // Trying again would pay again.
-    if (asset.status === "failed")
-      throw new PermanentError(asset.error || "The new file could not be read.");
-    return asset;
-  }
-
-  /** A video is still good without these, so a failure is noted instead of stopping the run. */
-  private async optional(ctx: TaskContext, make: () => Promise<Asset>): Promise<TaskResult> {
-    try {
-      return { output: { asset: Assets.ref(await make()) } };
-    } catch (error) {
-      ctx.signal.throwIfAborted();
-      // Money is for the person to decide about, and a step that was stopped has no result.
-      if (error instanceof AppError && (error.status === 402 || error.code === "stopped"))
-        throw error;
-      this.deps.log.warn({ err: error, run: ctx.run.id }, "a picture or sound was left out");
-      return { output: { failed: reasonFor(error) } };
-    }
+    return this.orders.fromLibrary(run, sound);
   }
 
   // The project -----------------------------------------------------------------------------------
@@ -604,13 +673,14 @@ export class Studio {
   private async gather(ctx: TaskContext) {
     const { request } = inputOf(ctx.run);
     const plan = Plan.parse(ctx.run.plan);
+    if (plan.film) return this.gatherShots(ctx, plan);
     const [voices, drawn, made, project] = await Promise.all([
       this.voices(ctx),
       this.drawn(ctx),
       ctx.outputs<{ asset?: AssetRef; failed?: string }>("picture:"),
       this.deps.projects.get(ctx.run.projectId, ctx.run.ownerId),
     ]);
-    const pictures = new Map<string, { asset?: AssetRef; failed?: string }>();
+    const pictures = new Map<string, Ordered>();
     for (const { key, output } of made) {
       const id = key.split(":")[1]!;
       // One that could not be made leaves the one from before.
@@ -625,7 +695,7 @@ export class Studio {
       })),
     );
     const pieces = request.music
-      ? withHits(varied, await this.fromLibrary(ctx.run, findSound("thud-soft")!))
+      ? withHits(varied, await this.orders.named(ctx.run, "thud-soft"))
       : varied;
     const look: Look = {
       captions: request.captions,
@@ -635,10 +705,25 @@ export class Studio {
     return { plan, pieces, drawn, pictures, look, project };
   }
 
+  private async gatherShots(ctx: TaskContext, plan: Plan) {
+    const { projectId, ownerId } = ctx.run;
+    const project = await this.deps.projects.get(projectId, ownerId);
+    const { pieces, pictures } = await this.filming.pieces(ctx, plan);
+    const look: Look = {
+      captions: inputOf(ctx.run).request.captions,
+      captionStyle: this.filming.captionStyle(project.doc.canvas),
+      transition: null,
+    };
+    return { plan, pieces, drawn: new Map<string, Drawn>(), pictures, look, project };
+  }
+
   private async assemble(ctx: TaskContext): Promise<TaskResult> {
     const { plan, pieces, drawn, pictures, look } = await this.gather(ctx);
-    const music = await this.music(ctx, plan.bible.music);
     const { run } = ctx;
+    const recipe = inputOf(run).request.recreate?.recipe;
+    const silent = recipe && !recipe.music.present;
+    const music = silent ? undefined : await this.music(ctx, plan.bible.music);
+    const styled = recipe && (await this.filming.styled(run));
     await this.deps.projects.rename(run.projectId, run.ownerId, plan.title, {
       only: UNTITLED,
     });
@@ -647,8 +732,16 @@ export class Studio {
       () => run.id,
       `Make "${plan.title}"`,
       // The step was stopped right after it had done this.
-      (doc) => (hasClipsOf(doc, run.id) ? [] : assemble(doc, run.id, pieces, look, music)),
+      (doc) => {
+        if (hasClipsOf(doc, run.id)) return [];
+        const ops = assemble(doc, run.id, pieces, look, music);
+        return styled ? styled(doc, ops) : ops;
+      },
     );
+    if (plan.film) {
+      const note = this.filming.notes(plan, pictures).join(" ") || undefined;
+      return { output: { revision }, note };
+    }
 
     const failed = [...pictures.entries()].filter(([, p]) => p.failed);
     const plainOnes = [...drawn.values()].filter((d) => d.by === "fallback").map((d) => d.scene);
@@ -761,7 +854,9 @@ export class Studio {
       missing = result.missing;
       return result.ops;
     });
-    const ordered = scenes.filter((id) => task.needs.some((n) => n.startsWith(`picture:${id}:`)));
+    const ordered = scenes.filter((id) =>
+      task.needs.some((n) => PICTURE_OF.test(n) && n.split(":")[1] === id),
+    );
     const failed = ordered.map((id) => pictures.get(id)?.failed).find(Boolean);
     const notes = [
       run.message,
@@ -775,6 +870,10 @@ export class Studio {
 /** Told to steps that change a video which its person already knows. */
 const SEEN = { seen: true };
 const STAYED = "Scenes that are locked or no longer on the timeline stayed as they are.";
+
+const PICTURE_OF = /^(picture|frame|clip):/;
+/** Steps that a finished video can take the results of. */
+const AGAIN = ["voice", "draw", "picture", "line", "frame", "clip"];
 
 /** Edits of a person that can come between, one after another, before a step gives up. */
 const COMMIT_TRIES = 8;
