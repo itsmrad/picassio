@@ -157,7 +157,7 @@ test("the parts of a copy can be read while it is made, and hold the same pictur
   expect(files).toMatchObject({ proxy: expect.any(String) });
   expect(files.parts).toBeUndefined();
   const url = `/api/assets/${id}/parts`;
-  const names = ["init.mp4", ...Array.from({ length: 10 }, (_, i) => `parts${i}.m4s`)];
+  const names = ["init.mp4", ...Array.from({ length: 40 }, (_, i) => `parts${i}.m4s`)];
   const pieces = names.map((name) => readFileSync(join(assets.partsPath(id), name)));
   const joined = join(config.DATA_DIR, "joined.mp4");
   writeFileSync(joined, Buffer.concat(pieces));
@@ -497,35 +497,80 @@ test("cancelled, deleted, or crashed before it starts: nothing is left waiting",
   await quiet.close();
 }, 60_000);
 
-test("three long imports of one person leave a place for another person's file", async () => {
+/** Holds every place that long work can take, for as long as a test needs. */
+async function fillPlaces(ownerId: string, ...types: string[]) {
+  const { db } = server.services.database;
+  const leaseUntil = new Date(Date.now() + 600_000);
+  const rows = types.map((type, i) => ({
+    ...{ id: `tsk_long_${i}`, type, ownerId, payload: {}, leaseUntil },
+    status: "running" as const,
+  }));
+  await db.insert(jobTable).values(rows);
+  return async () => {
+    for (const { id } of rows) await db.delete(jobTable).where(eq(jobTable.id, id));
+  };
+}
+
+/** Hands over a file as the end of an upload does, and says how its asset and its job are. */
+async function add(path: string, ownerId: string) {
   const { assets, config, database, jobs } = server.services;
-  const { db } = database;
+  const upload = join(config.DATA_DIR, `up-${crypto.randomUUID()}`);
+  copyFileSync(path, upload);
+  const file = { name: "file", mime: "video/mp4", sizeBytes: statSync(path).size };
+  const about = { kind: "video", status: "uploading", source: "upload" } as const;
+  const made = await assets.create({ ownerId, projectId: null, ...about, ...file });
+  await assets.ingest(made, upload);
+  const ofAsset = sql`${jobTable.payload}->>'assetId' = ${made.id}`;
+  const [row] = await database.db.select({ id: jobTable.id }).from(jobTable).where(ofAsset);
+  return { asset: () => assets.get(made.id, ownerId), job: () => jobs.get(row!.id, ownerId) };
+}
+
+test("a file can be used while the previews of others hold up its own", async () => {
   const bob = await server.signUp("bob");
   const path = await make("turns.mp4", "V");
-  const type = "asset.ingest";
-  // Two are at work somewhere, for as long as this test needs.
-  const long = { type, ownerId: ana.userId, payload: {}, status: "running" as const };
-  const leaseUntil = new Date(Date.now() + 600_000);
-  const running = ["tsk_long_1", "tsk_long_2"].map((id) => ({ ...long, id, leaseUntil }));
-  await db.insert(jobTable).values(running);
-  const add = async (ownerId: string) => {
-    const upload = join(config.DATA_DIR, `up-${crypto.randomUUID()}`);
-    copyFileSync(path, upload);
-    const file = { name: "file", mime: "video/mp4", sizeBytes: statSync(path).size };
-    const about = { kind: "video", status: "uploading", source: "upload" } as const;
-    const made = await assets.create({ ownerId, projectId: null, ...about, ...file });
-    await assets.ingest(made, upload);
-    const ofAsset = sql`${jobTable.payload}->>'assetId' = ${made.id}`;
-    const [row] = await db.select({ id: jobTable.id }).from(jobTable).where(ofAsset);
-    return async () => (await jobs.get(row!.id, ownerId)).status;
-  };
-  const third = await add(ana.userId);
-  const other = await add(bob.userId);
-  await until(async () => (await other()) === "succeeded", 40_000);
-  expect(await third()).toBe("queued");
-  for (const { id } of running) await db.delete(jobTable).where(eq(jobTable.id, id));
-  await until(async () => (await third()) === "succeeded", 40_000);
-});
+  // Two are at work somewhere, which is all that one person gets at a time.
+  const previews = "asset.ingest.previews";
+  const free = await fillPlaces(ana.userId, previews, previews);
+  const third = await add(path, ana.userId);
+  const other = await add(path, bob.userId);
+  await until(async () => (await other.job()).status === "succeeded", 40_000);
+  expect(await third.asset()).toMatchObject({ status: "ready", error: null });
+  expect((await third.asset()).files).toMatchObject({ original: expect.any(String) });
+  expect(await third.job()).toMatchObject({ status: "queued", type: previews, attempts: 0 });
+  await free();
+  await until(async () => (await third.job()).status === "succeeded", 40_000);
+  expect((await third.asset()).files).toMatchObject({ proxy: expect.any(String) });
+}, 90_000);
+
+test("the previews of a short file do not wait for those of films", async () => {
+  const { ffmpeg } = server.services;
+  const film = await make("film.mp4", ..."-f lavfi -i testsrc2=s=64x36:r=5:d=200".split(" "));
+  const run = ffmpeg.run.bind(ffmpeg);
+  let goOn = () => {};
+  const held = new Promise<void>((resolve) => {
+    goOn = resolve;
+  });
+  // The copy of a film takes until the test is done with it.
+  const spy = vi.spyOn(ffmpeg, "run").mockImplementation(async (args, options) => {
+    if (args.includes("libx264") && (options?.timeoutMs ?? 0) > 60 * 60_000) await held;
+    return run(args, options);
+  });
+  try {
+    const films = await Promise.all([add(film, ana.userId), add(film, ana.userId)]);
+    for (const { job } of films) {
+      await until(async () => (await job()).type === "asset.ingest.film", 20_000);
+      await until(async () => (await job()).status === "running", 20_000);
+    }
+    const clip = await add(await make("short.mp4", "V"), ana.userId);
+    await until(async () => (await clip.job()).status === "succeeded", 40_000);
+    for (const { job } of films) expect((await job()).status).toBe("running");
+    goOn();
+    for (const { job } of films) await until(async () => (await job()).finishedAt, 40_000);
+  } finally {
+    goOn();
+    spy.mockRestore();
+  }
+}, 120_000);
 
 test("previews that take too long are not tried again, and the file still works", async () => {
   const { ffmpeg, database } = server.services;

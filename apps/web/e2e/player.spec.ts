@@ -446,7 +446,7 @@ test("the finished parts of a copy play while the rest is made", async ({ projec
   await page.route(`**/api/assets/${id}/parts/parts.m3u8`, async (route) => {
     const response = await route.fetch();
     const list = await response.text();
-    const first = list.slice(0, list.indexOf("parts0.m4s") + "parts0.m4s\n".length);
+    const first = list.slice(0, list.indexOf("parts3.m4s") + "parts3.m4s\n".length);
     await route.fulfill({ body: isWhole ? list : first, contentType: "text/plain" });
   });
   await listenIn(page);
@@ -481,9 +481,9 @@ test("the copy plays on when its parts are deleted", async ({ project }) => {
   const { asked, made } = await beforeCopy(project, ["original", "thumb", "parts"]);
   const { id } = assets.counter;
   await page.route(/files\/original/, (route) => route.fulfill({ body: "not a video" }));
-  // The second part is gone, so playing breaks off where the first one ends.
+  // One part is gone, so playing breaks off where the one before it ends.
   await page.route(`**/api/assets/${id}/parts/*`, (route) =>
-    route.request().url().endsWith("parts1.m4s")
+    route.request().url().endsWith("parts4.m4s")
       ? route.fulfill({ status: 404 })
       : route.continue(),
   );
@@ -491,7 +491,7 @@ test("the copy plays on when its parts are deleted", async ({ project }) => {
   await open([video(project, { inMs: 1000 })]);
   await expect.poll(async () => (await readNumber(page)).number).toBe(FPS);
 
-  // The copy is made while the first part plays.
+  // The copy is made while the parts before that play.
   await page.keyboard.press("Space");
   await expect.poll(async () => (await readNumber(page)).frame).toBeGreaterThan(5);
   await made();

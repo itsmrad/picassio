@@ -5,12 +5,10 @@ import { GoOnAs, type Job, type JobContext } from "../jobs/queue.ts";
 import type { Services } from "../services.ts";
 import { exportStopped, forgetSnapshots, forgetUnasked, runExport } from "./export.ts";
 import { findChip } from "./hardware.ts";
-import { ingestStopped, makePreviews, makeReady } from "./ingest.ts";
+import { FILM_MS, ingestStopped, makePreviews, makeReady } from "./ingest.ts";
 
 const PREVIEWS = "asset.ingest.previews";
 const FILM = "asset.ingest.film";
-/** From this length on, the previews of a file wait only for those of other long files. */
-const FILM_MS = 3 * 60_000;
 
 /** Registers the jobs that work on media files. */
 export function registerMediaJobs(services: Services) {

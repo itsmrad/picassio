@@ -100,6 +100,8 @@ export const makePreviews = (services: Services, context: Context, limitMs: numb
     const info: Accepted = { ...(await ffmpeg.probe(path, { signal })), kind: asset.kind, limitMs };
     // Parts from an earlier try are made again.
     let files: AssetFiles = { ...asset.files, parts: undefined };
+    // What an earlier try said, unless it comes to the same end.
+    if (asset.error) await assets.update(assetId, { error: null, files });
     const add = async (name: keyof AssetFiles, file: string, type: string, ending = "") => {
       const key = `assets/${assetId}/${name}${ending}`;
       await storage.putFile(key, file, type, { finished: true });
@@ -376,8 +378,13 @@ async function makeThumb(
 const soundFilters = ({ channels }: AudioInfo) => `${plainSound(channels)},${FROM_ZERO}`;
 
 const PARTS_LIST = "parts.m3u8";
-/** Seconds in each part. A part begins with a whole picture. */
-const PART_S = 4;
+/** From this length on, a file is a film: its previews take minutes. */
+export const FILM_MS = 3 * MINUTE;
+/**
+ * Seconds in each part. A part begins with a whole picture. Nobody can play before the first is
+ * made, so they are short. A film would have thousands of those.
+ */
+const PART_S = { short: 1, film: 4 };
 /** In front of what the "tee" output of FFmpeg reads as its own signs. */
 const forTee = (path: string) => path.replace(/[\\'|]/g, "\\$&");
 
@@ -412,7 +419,7 @@ async function makeProxy(
         `${SOUND_KBITS}k`,
       ]
     : [];
-  const list = `hls_time=${PART_S}:hls_playlist_type=event:hls_segment_type=fmp4:hls_flags=temp_file`;
+  const list = `hls_time=${info.durationMs > FILM_MS ? PART_S.film : PART_S.short}:hls_playlist_type=event:hls_segment_type=fmp4:hls_flags=temp_file`;
   const both = [
     `[f=mp4:movflags=+faststart]${forTee(to)}`,
     `[f=hls:onfail=ignore:${list}]${forTee(join(parts, PARTS_LIST))}`,
@@ -484,6 +491,9 @@ async function makeStrip(
   await ffmpeg.run(
     [
       ...decoder(video),
+      // Whole pictures come every half second and are quick to read. For parts this long, one of
+      // those is as good as the very middle.
+      ...(tileMs > 4000 ? ["-skip_frame", "nokey"] : []),
       "-i",
       proxy,
       "-map",

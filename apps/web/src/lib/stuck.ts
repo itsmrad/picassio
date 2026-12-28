@@ -1,8 +1,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
-const ASK_MS = 5000;
-const ANSWER_WITHIN_MS = 8000;
+const ASK_MS = 3000;
+const ANSWER_WITHIN_MS = 6000;
 /** Even a large file is stored and looked at in less. */
 const SLOW_MS = 30_000;
 

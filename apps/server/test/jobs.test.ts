@@ -3,7 +3,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest";
 import { jobs as rows } from "../src/db/schema.ts";
 import { PlainError } from "../src/errors.ts";
-import { type Job, type JobContext, Jobs, PermanentError } from "../src/jobs/queue.ts";
+import { GoOnAs, type Job, type JobContext, Jobs, PermanentError } from "../src/jobs/queue.ts";
 import { FfmpegError } from "../src/media/ffmpeg.ts";
 import { testServer, until } from "./helpers.ts";
 
@@ -43,6 +43,12 @@ beforeAll(async () => {
         signal.addEventListener("abort", () => reject(new Error("stopped")));
       }),
   );
+  jobs.handle("begin", async (ctx) => {
+    if (count(ctx) === 1) throw new Error("Try again");
+    return new GoOnAs("begin.rest", { found: 7 });
+  });
+  jobs.handle("begin.rest", async ({ job }) => ({ ...job.payload, attempts: job.attempts }));
+  jobs.handle("quick", async () => ({}), { places: 1 });
   let together = 0;
   jobs.handle(
     "heavy",
@@ -100,6 +106,33 @@ test("heavy jobs run one at a time, and hold up nothing else", async () => {
   }
   expect((await status(last.id)).status).toBe("cancelled");
   expect(attempts[last.id]).toBeUndefined();
+});
+
+test("the rest of a job can wait for its turn as another type, and stays the same job", async () => {
+  const { id } = await enqueue("begin", { payload: { asked: 1 } });
+  expect(await reach(id, "succeeded")).toMatchObject({
+    type: "begin.rest",
+    // The try that failed before does not count against the rest.
+    result: { asked: 1, found: 7, attempts: 1 },
+  });
+  expect(attempts[id]).toBe(2);
+});
+
+test("jobs with places of their own start while all the others are taken", async () => {
+  const slow = await Promise.all([1, 2, 3].map(() => enqueue("slow")));
+  for (const { id } of slow) await reach(id, "running");
+  const waiting = await enqueue("ok");
+  await reach((await enqueue("quick")).id, "succeeded");
+  expect((await status(waiting.id)).status).toBe("queued");
+  for (const { id } of slow) await ana("POST", `/api/jobs/${id}/cancel`);
+  await reach(waiting.id, "succeeded");
+});
+
+test("says whether another try can help", async () => {
+  const hopeless = await enqueue("hopeless");
+  expect(await reach(hopeless.id, "failed")).toMatchObject({ canRetry: false });
+  const unlucky = await enqueue("breaks", { payload: { how: "our own words" }, maxAttempts: 1 });
+  expect(await reach(unlucky.id, "failed")).toMatchObject({ canRetry: true });
 });
 
 test("a repeated idempotency key returns the first job", async () => {
