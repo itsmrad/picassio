@@ -1,5 +1,17 @@
 import { newId } from "@picassio/core";
-import { and, eq, gte, inArray, lt, notExists, or, type SQL, sql } from "drizzle-orm";
+import {
+  and,
+  eq,
+  exists,
+  gte,
+  inArray,
+  isNull,
+  lt,
+  notExists,
+  or,
+  type SQL,
+  sql,
+} from "drizzle-orm";
 import { currentKeyId } from "../access/current.ts";
 import { startOfMonth } from "../access/service.ts";
 import type { Database, Tx } from "../db/client.ts";
@@ -25,7 +37,10 @@ export interface SpendContext {
 export interface Reservation {
   /** Keeps the reservation reachable from another process: see `Spending.resume`. */
   id: string;
-  /** Call it right before sending the request. Only the first call succeeds, so only one is sent. */
+  /**
+   * Call it right before sending the request. Only the first call succeeds, so only one is sent.
+   * Refuses when the API key behind it was revoked.
+   */
   sent(): Promise<void>;
   /** Without a cost that makes sense, the amount set aside is counted. */
   settle(costUsd: number | undefined, units: Record<string, number>): Promise<void>;
@@ -118,10 +133,16 @@ export class Spending {
     return {
       id,
       sent: async () => {
+        // It may have waited in the queue since the money was set aside.
+        const keyStillGood = db
+          .select()
+          .from(apiKeys)
+          .where(and(eq(apiKeys.id, usage.keyId), isNull(apiKeys.revokedAt)));
+        const allowed = or(isNull(usage.keyId), exists(keyStillGood));
         const rows = await db
           .update(usage)
           .set({ status: "sent" })
-          .where(and(eq(usage.id, id), eq(usage.status, "reserved")))
+          .where(and(eq(usage.id, id), eq(usage.status, "reserved"), allowed))
           .returning();
         if (!rows.length) {
           const message = "This was stopped, so its money is no longer set aside. Try again.";

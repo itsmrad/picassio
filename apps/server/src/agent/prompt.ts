@@ -3,6 +3,7 @@ import type { ModelMessage } from "ai";
 import type { ChatContext, chatMessages } from "../db/schema.ts";
 import type { EditSession } from "./session.ts";
 import { sec, span } from "./time.ts";
+import { agentTools } from "./tools/index.ts";
 import { clipLine, contained, projectView, quoted, transcriptView } from "./view.ts";
 
 type Message = typeof chatMessages.$inferSelect;
@@ -10,6 +11,8 @@ type Message = typeof chatMessages.$inferSelect;
 /** In characters, so that a long chat does not make every new answer dear. */
 const MAX_HISTORY = 30_000;
 const MAX_MESSAGE = 8000;
+/** Selected clips told in full. The others are only named. */
+const MAX_SELECTED = 20;
 
 /** For the chat, and for programs connected from outside. */
 export const HOW_TO_EDIT = `How to work
@@ -81,6 +84,10 @@ export function turnMessages(
   { alreadyDone, exportedBefore }: { alreadyDone: string[]; exportedBefore: string[] },
 ): ModelMessage[] {
   const messages: ModelMessage[] = [];
+  // What was only read is out of date by now.
+  const reads = new Set(
+    agentTools(session.services).flatMap((t) => (t.does === "read" ? [t.name] : [])),
+  );
   let edits: string[] = [];
   for (const message of recent(history)) {
     if (message.role === "user") {
@@ -88,7 +95,7 @@ export function turnMessages(
       edits = [];
     } else {
       edits = message.parts.flatMap((p) =>
-        p.type === "tool" && p.status === "done" && p.summary
+        p.type === "tool" && p.status === "done" && p.summary && !reads.has(p.name)
           ? [p.summary.split("\n")[0]!.slice(0, 300)]
           : [],
       );
@@ -165,7 +172,10 @@ function pointedAt(session: EditSession, context: ChatContext) {
     .filter((c) => context.clipIds?.includes(c.id));
   if (clips.length) {
     lines.push(`The user selected: ${clips.map((c) => session.clips.of(c.id)).join(", ")}.`);
-    details += `\n\nSelected:\n${clips.map((c) => clipLine(session, c)).join("\n")}`;
+    details += `\n\nSelected:\n${clips
+      .slice(0, MAX_SELECTED)
+      .map((c) => clipLine(session, c))
+      .join("\n")}`;
   }
   const files = session.library.filter((a) => context.assetIds?.includes(a.id));
   if (files.length) {
