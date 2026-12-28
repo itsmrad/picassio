@@ -1,10 +1,13 @@
 import { expect, test } from "vitest";
 import {
+  answerOf,
+  endsWait,
   howFar,
   leftOf,
   linesOf,
   type Making,
   mainOf,
+  shotOf,
   stepOf,
   stillAt,
   withNews,
@@ -63,6 +66,32 @@ test("each moment of a film has the picture of its shot", () => {
   expect(stillAt(stills, 2000)?.atMs).toBe(2000);
   expect(stillAt(stills, 90_000)?.atMs).toBe(5000);
   expect(stillAt([], 0)).toBe(undefined);
+});
+
+test("beside a film is the shot that is drawn, however little of the work is done", () => {
+  const stills = Array.from({ length: 12 }, (_, i) => ({ atMs: i * 3000 }));
+  const shown = stills.map(({ atMs }, i) =>
+    stillAt(stills, shotOf(job({ progress: (i / 12) * 0.2, result: { atMs } }))),
+  );
+  expect(shown).toEqual(stills);
+  expect(stillAt(stills, shotOf(job({ status: "queued" })))).toBe(stills[0]);
+});
+
+test("each chat has the step of its own answer", () => {
+  const all = [job({ id: "b", type: "chat.turn" }), job({ id: "a", type: "chat.turn" })];
+  expect(answerOf(all, { jobId: "a" })?.id).toBe("a");
+  expect(answerOf(all, { jobId: "b" })?.id).toBe("b");
+  expect(answerOf(all, { jobId: null })).toBe(undefined);
+  expect(answerOf([job({ id: "a", status: "succeeded" })], { jobId: "a" })).toBe(undefined);
+});
+
+test("the tab is not ready while the film is still being made", () => {
+  const answer = job({ id: "chat", type: "chat.turn", status: "succeeded" });
+  const film = job({ id: "film" });
+  expect(endsWait(answer, [film, answer])).toBe(false);
+  expect(endsWait(answer, [answer])).toBe(true);
+  const other = job({ id: "other", type: "chat.turn" });
+  expect(endsWait(job({ status: "succeeded" }), [other])).toBe(true);
 });
 
 test("a screen reader hears of a new step, and else once a minute", () => {

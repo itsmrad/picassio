@@ -8,7 +8,7 @@ import { useAssets } from "../dock/assets.ts";
 import { startsWithBrief } from "../dock/open.ts";
 import { useEditor, useEditorStore } from "../editor/store.ts";
 import { useKept } from "../lib/kept.ts";
-import { isAnswer, isGoing, useMakings } from "../making/making.ts";
+import { answerOf, useMakings } from "../making/making.ts";
 import { MakingList } from "../making/making-list.tsx";
 import { RunLine, useRunNews } from "../runs/run-line.tsx";
 import { useRun } from "../runs/server.ts";
@@ -120,7 +120,6 @@ function Conversation({ chat, focused, line, onVideo }: ConversationProps) {
   const busy = turns.some(isActive);
   const projectId = useEditor((s) => s.projectId);
   const makings = useMakings(projectId);
-  const answering = makings.find((one) => isAnswer(one) && isGoing(one));
   const queries = useQueryClient();
   useEffect(() => {
     // An answer can use up a subscription, or show that it works again.
@@ -186,7 +185,7 @@ function Conversation({ chat, focused, line, onVideo }: ConversationProps) {
             turn={turn}
             edits={edits.get(turn.groupId) ?? NO_EDITS}
             last={i === turns.length - 1}
-            now={isActive(turn) ? answering : undefined}
+            now={isActive(turn) ? answerOf(makings, turn) : undefined}
             actions={actions}
           />
         ))}

@@ -85,6 +85,13 @@ export const linesOf = (all: Making[]) =>
 export const mainOf = (all: Making[]) =>
   linesOf(all)[0] ?? all.find((one) => isAnswer(one) && isGoing(one));
 
+/** The work on one answer. Other chats of the project can have answers on their way too. */
+export const answerOf = (all: Making[], { jobId }: { jobId: string | null }) =>
+  all.find((one) => one.id === jobId && isGoing(one));
+
+/** Whether nobody has to wait any more: the film is there, or nothing else is being made. */
+export const endsWait = (ended: Making, all: Making[]) => isFilm(ended) || !mainOf(all);
+
 /** "Filming a quick draft". */
 export const stepOf = (one: Pick<Making, "type" | "status" | "message">) =>
   one.status === "queued"
@@ -117,6 +124,10 @@ export const howFar = (one: Pick<Making, "type" | "status" | "progress" | "leftM
 /** The pictures that an answer has looked at so far. */
 export const stillsOf = ({ result }: Pick<Making, "result">): string[] =>
   Array.isArray(result?.stills) ? (result.stills as string[]) : [];
+
+/** Where in the film the shot begins that is being drawn. */
+export const shotOf = ({ result }: Pick<Making, "result">): number =>
+  typeof result?.atMs === "number" ? result.atMs : 0;
 
 export const stillUrl = (projectId: string, still: string) =>
   `/api/projects/${projectId}/stills/${still}`;

@@ -133,8 +133,13 @@ test("a film from the first version opens, is drawn, and can be changed", async 
   const use = await open(ana, episodeId);
   const read = await use("scene_kit", { scene: "film", shots: ["boast"] });
   expect(read.text).toContain("I am a master chef!");
+  // A picture for people who wait cannot be saved. The look goes on.
+  const keep = vi.spyOn(server.services.scenes, "keepStill");
+  keep.mockRejectedValueOnce(new Error("The database is away"));
   const drawn = await use("scene_look", { shots: ["boast"] });
   expect(drawn.images).toHaveLength(1);
+  expect(keep).toHaveBeenCalledTimes(1);
+  keep.mockRestore();
   const changed = await use("scene", { shots: [{ id: "boast", camera: { angle: 30 } }] });
   expect(changed.text).not.toContain("NOT saved");
   const its = and(eq(scenes.projectId, episodeId), eq(scenes.name, "film"));

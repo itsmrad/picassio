@@ -275,7 +275,7 @@ export const sceneLook = defineTool({
   }),
   does: "read",
   async run(session, input, signal = NEVER, tell = () => {}) {
-    const { config, scenes } = session.services;
+    const { config, log, scenes } = session.services;
     const { ownerId, projectId } = session.options;
     const found = await sceneCalled(session, input.scene);
     const { film, name } = found;
@@ -319,7 +319,10 @@ export const sceneLook = defineTool({
         chosen,
         async (i, jpeg) => {
           const shot = plan.shots[i]!.id;
-          const still = await scenes.keepStill(ownerId, projectId, name, shot, jpeg);
+          // It is only for people who wait. The look goes on without it.
+          const still = await scenes
+            .keepStill(ownerId, projectId, name, shot, jpeg)
+            .catch((err) => log.warn({ err, projectId, shot }, "a picture of a shot is not kept"));
           if (still) stills.push(still);
           sayHow(chosen.indexOf(i) + 1);
         },

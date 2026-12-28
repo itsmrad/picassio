@@ -113,6 +113,7 @@ const toTurn = (question: Message, answer: Message): Turn => ({
   error: answer.error,
   errorCode: answer.errorCode,
   groupId: answer.groupId ?? "",
+  jobId: answer.jobId,
   proposal: answer.proposal as Turn["proposal"],
   costUsd: answer.costUsd,
   onSubscription: answer.model?.startsWith("local/") ?? false,

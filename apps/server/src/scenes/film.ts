@@ -56,6 +56,8 @@ export interface FilmedScene {
 export const sceneOf = ({ generation }: Pick<Asset, "generation">) =>
   generation?.scene as FilmedScene | undefined;
 
+const startOf = ({ from }: PlannedShot) => Math.round((from * 1000) / FPS);
+
 export const hashOfShot = (shot: PlannedShot, shape: Film["shape"]) => {
   // Where it is in the film changes nothing but the weather, and that a cut hides.
   const { from: _, ...drawn } = shot;
@@ -102,9 +104,9 @@ export async function startFilming(
   const about: FilmedScene = {
     ...{ name: scene.name, film: scene.film, voices: scene.voices },
     shots: plan.shots.map((shot) => ({ hash: hashOfShot(shot, plan.shape), frames: shot.frames })),
-    stills: plan.shots.flatMap(({ id, from }) => {
-      const still = stills.get(id);
-      return still ? [{ atMs: Math.round((from * 1000) / FPS), still }] : [];
+    stills: plan.shots.flatMap((shot) => {
+      const still = stills.get(shot.id);
+      return still ? [{ atMs: startOf(shot), still }] : [];
     }),
     // A draft is small, so nothing can be taken from it.
     ...(before &&
@@ -165,6 +167,9 @@ export async function filmScene(
       ...{ signal, progress: () => {} },
     });
   };
+  /** With the shot that is drawn, so that people see its picture. */
+  const say = (share: number, said: string, shot: number) =>
+    progress(share, said, { result: { atMs: startOf(plan.shots[shot]!) } });
   try {
     const kept = await keptShots(services, about, join(work, "before.mp4"), signal);
     /** What is wrong in the draft too is in the scene itself, and drawing it again would not help. */
@@ -174,7 +179,7 @@ export async function filmScene(
       const size = sizeAt(plan.shape, DRAFT_HIGH);
       const path = await draw(
         ...([services, plan, size, size, join(work, "draft"), signal] as const),
-        (part) => progress(part * DRAFT_PART, "Filming a quick draft"),
+        (part, shot) => say(part * DRAFT_PART, "Filming a quick draft", shot),
         undefined,
         2,
       );
@@ -188,7 +193,7 @@ export async function filmScene(
     const inFull = (name: string, said: string, from?: Kept) =>
       draw(
         ...([services, plan, size, { ...size, width, height }, join(work, name), signal] as const),
-        (part) => progress(DRAFT_PART + part * (0.97 - DRAFT_PART), said),
+        (part, shot) => say(DRAFT_PART + part * (0.97 - DRAFT_PART), said, shot),
         from,
       );
     let path = kept
@@ -296,7 +301,8 @@ export async function draw(
   shown: Size,
   path: string,
   jobSignal: AbortSignal,
-  onPart: (part: number) => void,
+  /** Also called with the newest shot that is being drawn. */
+  onPart: (part: number, shot: number) => void,
   kept?: Kept,
   /** Draws only every so many frames, for a draft. */
   every = 1,
@@ -317,9 +323,11 @@ export async function draw(
     0,
   );
   let done = 0;
+  /** The browsers take the pieces in order, so this only goes up. */
+  let newest = 0;
   const say = (frames: number) => {
     done += frames;
-    onPart(done / total);
+    onPart(done / total, newest);
   };
   const isLarger = shown.height !== drawn.height;
   const look = `${isLarger ? `scale=${shown.width}:${shown.height}:flags=lanczos:` : "scale="}in_range=pc:out_range=tv:in_color_matrix=bt601:out_color_matrix=bt709,format=yuv420p`;
@@ -336,6 +344,7 @@ export async function draw(
       await camera.open(shots, drawn);
       for (let n = toDraw.shift(); n !== undefined; n = toDraw.shift()) {
         const { i, from, to } = pieces[n]!;
+        newest = i;
         const input = [
           "-f",
           "image2pipe",

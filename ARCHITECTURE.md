@@ -122,7 +122,8 @@ People see how slow work goes in one way. A handler calls `progress(share, messa
 step in plain words, such as "Filming a quick draft". `jobs/pace.ts` measures how fast the share grows and saves
 when the job will be ready; `leftMs` is null until enough was measured, and nobody guesses a number. Services
 outside do not say how far they are, so their jobs take the usual time of the last ones, if there were three. An
-answer in the chat is a job too: its tools `tell` the step, and its `result.stills` are the shots it has looked at.
+answer in the chat is a job too: its tools `tell` the step, and its `result.stills` are the shots it has looked at. A film's
+`result.atMs` is where the shot begins that is being drawn.
 `apps/web/src/making` keeps one list of this for a project. The chat, the preview, and the library read it, and
 `news.ts` tells a screen reader of a new step or once a minute, and everybody of the end, also in the tab's name.
 

@@ -4,6 +4,7 @@ import { playback } from "../editor/playback.ts";
 import { useEditorStore } from "../editor/store.ts";
 import { toast } from "../ui/toast.tsx";
 import {
+  endsWait,
   hasLine,
   howFar,
   isAnswer,
@@ -54,6 +55,7 @@ export function useMakingNews(projectId: string) {
       if (!was || !isGoing(was) || isGoing(one)) continue;
       if (!isAnswer(one) && !shown.current.has(one.id)) continue;
       const name = latest.current.assets?.find((a) => a.id === one.assetId)?.name ?? "Your film";
+      if (endsWait(one, makings)) markTab(one);
       sayEnded(one, name);
     }
   }, [makings]);
@@ -79,8 +81,6 @@ export function useMakingNews(projectId: string) {
 }
 
 function sayEnded(one: Making, name: string) {
-  if (one.status === "succeeded") markTab("Ready");
-  if (one.status === "failed") markTab("Stopped");
   if (one.status === "succeeded" && isFilm(one)) {
     const run = () => {
       playback.getState().seek(0);
@@ -95,9 +95,9 @@ function sayEnded(one: Making, name: string) {
 }
 
 /** In front of the name of a tab that nobody looks at, until somebody does. */
-function markTab(word: string) {
-  if (!document.hidden) return;
-  const mark = `${word}: `;
+function markTab({ status }: Making) {
+  if (!document.hidden || status === "cancelled") return;
+  const mark = status === "failed" ? "Stopped: " : "Ready: ";
   const name = document.title.replace(/^(Ready|Stopped): /, "");
   document.title = mark + name;
   const seen = () => {

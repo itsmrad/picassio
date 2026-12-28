@@ -15,6 +15,8 @@ export interface FilmNews {
   progress: number;
   message: string;
   leftMs: number | null;
+  /** Where the shot begins that is being drawn. */
+  atMs?: number;
   /** The small film is there. */
   draft?: boolean;
   done?: boolean;
@@ -50,7 +52,8 @@ export function films(services: Services) {
     for (;;) {
       signal.throwIfAborted();
       const now = news.get(job.projectId!)!;
-      progress(now.progress, now.message, { leftMs: now.leftMs });
+      const { leftMs, atMs = 0 } = now;
+      progress(now.progress, now.message, { leftMs, result: { atMs } });
       if (now.draft && !drafted) {
         drafted = true;
         await store(DRAFT, false);

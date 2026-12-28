@@ -1,7 +1,16 @@
 import type { Asset } from "../dock/assets.ts";
 import { useAssets } from "../dock/assets.ts";
 import { Progress } from "../ui/progress.tsx";
-import { howFar, linesOf, type Making, stepOf, stillAt, stillsOf, stillUrl } from "./making.ts";
+import {
+  howFar,
+  linesOf,
+  type Making,
+  shotOf,
+  stepOf,
+  stillAt,
+  stillsOf,
+  stillUrl,
+} from "./making.ts";
 
 /** More would leave no room for the conversation. */
 const MOST_LINES = 3;
@@ -28,8 +37,7 @@ export function MakingList({ projectId, makings }: { projectId: string; makings:
 
 function Line({ one, asset }: { one: Making; asset?: Asset }) {
   const name = asset?.name ?? "Your file";
-  // The picture goes on with the film.
-  const still = stillAt(asset?.stills, one.progress * (asset?.durationMs ?? 0));
+  const still = stillAt(asset?.stills, shotOf(one));
   return (
     <li className="flex items-center gap-2.5">
       {still && asset?.projectId && (

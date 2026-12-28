@@ -52,6 +52,29 @@ test("while the assistant prepares a film, its step and first pictures show at o
   await shows();
 });
 
+test("two chats at work each show their own step and pictures", async ({ page, project: _ }) => {
+  const message = page.getByRole("textbox", { name: "Message" });
+  const answer = page.locator("article[data-status=running]");
+  const pictures = answer.getByRole("list", { name: "First pictures" });
+  await message.fill("Film a story of a fox");
+  await message.press("Enter");
+  await expect(answer).toContainText("Writing the story");
+  await tell(page, "answer", { message: "Looking at shot 2 of 3", leftMs: 170_000, shots: 2 });
+  await expect(pictures).toBeVisible();
+
+  await page.getByRole("button", { name: "New chat" }).click();
+  await message.fill("Film a story of a crow");
+  await message.press("Enter");
+  await expect(answer).toContainText("Writing the story");
+  await expect(answer).not.toContainText("Looking at shot");
+  await expect(pictures).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Past chats" }).click();
+  await page.getByRole("menuitem", { name: /fox/ }).click();
+  await expect(answer).toContainText("Looking at shot 2 of 3");
+  await expect(pictures).toBeVisible();
+});
+
 test("a film shows its shots, then its draft, then itself, and says when it is ready", async ({
   page,
   project: _,
@@ -70,9 +93,12 @@ test("a film shows its shots, then its draft, then itself, and says when it is r
     await expect.poll(() => color(page)).toBe("red");
   };
   await shows(10);
+  const beside = list.locator("img");
+  await expect(beside).toHaveAttribute("src", /bowl\/red/);
   // Every number is on the page, but nobody has to hear them all.
-  await tell(page, "film", { ...draft, progress: 0.11 });
+  await tell(page, "film", { ...draft, progress: 0.11, atMs: 1000 });
   await shows(11);
+  await expect(beside, "the shot that is drawn").toHaveAttribute("src", /bowl\/blue/);
   await expect(note).toHaveAttribute("aria-live", "off");
   await expect(page.locator("[data-told]")).not.toContainText("%");
 
