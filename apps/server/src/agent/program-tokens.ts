@@ -9,6 +9,7 @@ import {
   findProgram,
   forgetLimits,
   forgetRefusal,
+  holdRefusal,
   lastLimits,
   lastRefusal,
   type OwnToken,
@@ -56,18 +57,15 @@ export class ProgramTokens {
     return program.id === PROGRAM && !!(await this.row(ownerId));
   }
 
-  /**
-   * All that anyone gets to see, or null where this server runs no programs. `here`: asked on the
-   * computer that runs it, whose own sign-in is nobody else's business.
-   */
-  async state(ownerId: string, here: boolean) {
+  /** All that anyone gets to see, or null where this server runs no programs. */
+  async state(ownerId: string) {
     const program = findProgram(this.config, PROGRAM);
     if (!program) return null;
     const row = await this.row(ownerId);
     return {
       saved: row && { lastFour: row.lastFour, checkedAt: row.checkedAt },
       problem: row ? lastRefusal(program, ownerId) : null,
-      limits: row || here ? lastLimits(program, row ? ownerId : null) : null,
+      limits: lastLimits(program, row ? ownerId : null),
     };
   }
 
@@ -85,9 +83,10 @@ export class ProgramTokens {
     const ownerId = asker.userId;
     // The new token can be of another subscription.
     forgetLimits(program, ownerId);
+    const putBack = holdRefusal(program, ownerId);
     const checked = await this.check(program, { ownerId, token }).catch((error) => {
       // It is not saved, so this says nothing about the one that may be.
-      forgetRefusal(program, ownerId);
+      putBack();
       throw error;
     });
     const values = {
@@ -102,6 +101,8 @@ export class ProgramTokens {
         .values({ ownerId, provider: PROGRAM, ...values })
         .onConflictDoUpdate({ target: [providerKeys.ownerId, providerKeys.provider], set: values });
     });
+    // An answer that still uses the earlier token may end after this.
+    if (!checked.note) forgetRefusal(program, ownerId);
     return checked;
   }
 

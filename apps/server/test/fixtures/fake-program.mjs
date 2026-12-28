@@ -92,6 +92,7 @@ function say(text) {
 
 let revision = Number(/The project is at revision (\d+)/.exec(prompt)[1]);
 for (const step of plan) {
+  if (step.waits) await sleep(step.waits);
   if (step.say) say(step.say);
   if (step.used !== undefined) usage(step.used, step.more);
   if (step.leaves) {

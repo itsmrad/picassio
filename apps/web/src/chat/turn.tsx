@@ -349,6 +349,9 @@ function Ending({ turn, edits, last, actions }: Props) {
     "unreadable_key",
     "platform_limit",
   ].includes(turn.errorCode ?? "");
+  // Codex takes no token, so nothing in Settings signs it in.
+  const fixedThere =
+    settings && (turn.errorCode !== "signed_out" || saysSettings(turn.error ?? ""));
   return (
     <>
       <p role="status" className="grid grid-cols-[16px_1fr] gap-2 text-sm">
@@ -364,7 +367,7 @@ function Ending({ turn, edits, last, actions }: Props) {
         </span>
       </p>
       <Line text={spent}>
-        {settings && (
+        {fixedThere && (
           <Button size="sm" look="primary" onClick={() => actions.openSettings(turn.error ?? "")}>
             Open Settings
           </Button>

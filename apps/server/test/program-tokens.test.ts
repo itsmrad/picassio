@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest";
 import { seal } from "../src/ai/seal.ts";
@@ -153,6 +154,36 @@ test.each([
   expect(status).toBe(422);
   expect(body.error.message).toContain(why);
 });
+
+test("nobody else on the network can start Claude Code with a token", async () => {
+  const from = (method: string, path: string, body?: object) =>
+    server.app.request(
+      path,
+      {
+        method,
+        headers: {
+          ...{ cookie: ana.cookie, origin: "http://localhost:5173" },
+          ...{ "content-type": "application/json", "x-forwarded-for": "192.0.2.7" },
+        },
+        body: body && JSON.stringify(body),
+      },
+      { incoming: { socket: { remoteAddress: "127.0.0.1" } } },
+    );
+  expect((await from("PUT", AT, { token: GOOD })).status).toBe(403);
+  expect((await from("POST", `${AT}/test`)).status).toBe(403);
+  expect(await (await from("GET", AT)).json()).toEqual({ token: null });
+});
+
+test("a refusal of the earlier token does not count against the new one", async () => {
+  await save(ana, GOOD);
+  // This answer began with the earlier token, and is refused after the new one is saved.
+  const late = answerTo(ana, [{ waits: 6000 }, { fails: "Your subscription has ended." }]);
+  await sleep(1500);
+  expect((await save(ana, GOOD)).status).toBe(200);
+  expect(await late).toMatchObject({ status: "failed" });
+  expect(await inMenu(ana)).toBeNull();
+  expect((await state(ana)).problem).toBeNull();
+}, 30_000);
 
 test("a server that runs no programs takes no token", async () => {
   server.services.config.LOCAL_AGENTS = false;

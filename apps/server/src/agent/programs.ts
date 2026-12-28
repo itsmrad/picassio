@@ -262,8 +262,18 @@ export function lastRefusal(program: Program, tokenOf: string | null): string | 
   const last = refusals.get(account(program, tokenOf));
   return last && last.until > Date.now() ? last.why : null;
 }
-export const forgetRefusal = (program: Program, tokenOf: string | null) =>
+/** When an account last worked, or got another token. What started before that says nothing new. */
+const renewals = new Map<string, number>();
+export function forgetRefusal(program: Program, tokenOf: string | null) {
   refusals.delete(account(program, tokenOf));
+  renewals.set(account(program, tokenOf), performance.now());
+}
+/** For a try with another token. Puts back what was known before. */
+export function holdRefusal(program: Program, tokenOf: string | null) {
+  const name = account(program, tokenOf);
+  const last = refusals.get(name);
+  return () => (last ? refusals.set(name, last) : refusals.delete(name));
+}
 
 /** How much of the subscription was used at the last answer, or null when it has not said. */
 export function lastLimits(program: Program, tokenOf: string | null) {
@@ -315,6 +325,7 @@ interface Task {
 export async function runProgram(program: Program, config: Config, task: Task) {
   const { tools, own, instructions, prompt, signal, say } = task;
   signal.throwIfAborted();
+  const started = performance.now();
   // An empty folder, so that it finds nobody's files or instructions around it.
   const folder = await mkdtemp(join(tmpdir(), "picassio-program-"));
   try {
@@ -399,7 +410,9 @@ export async function runProgram(program: Program, config: Config, task: Task) {
     signal.removeEventListener("abort", stop);
     signal.throwIfAborted();
     if (error?.code === "ENOENT") throw new AppError(422, "no_program", missing(program));
-    if (error || problem || !ended) throw refusal(program, problem ?? { problem: "failed" }, task);
+    if (error || problem || !ended) {
+      throw refusal(program, problem ?? { problem: "failed" }, task, started);
+    }
     forgetRefusal(program, own?.ownerId ?? null);
   } finally {
     await rm(folder, { recursive: true, force: true, maxRetries: 3 });
@@ -416,15 +429,20 @@ function read(program: Program, line: string) {
 }
 
 /** What went wrong, as an error for people. What the provider says about the account is remembered. */
-function refusal(program: Program, { problem, resets }: Problem, { own, tools }: Task) {
+function refusal(
+  program: Program,
+  { problem, resets }: Problem,
+  { own, tools }: Task,
+  started: number,
+) {
   const { name } = program;
   const error = (status: 402 | 422 | 429 | 502 | 503, code: string, why: string) =>
     new AppError(status, code, tools ? `${why} Or pick another model.` : why);
   const ofAccount = (refused: AppError, why = refused.message) => {
-    refusals.set(account(program, own?.ownerId ?? null), {
-      until: Date.now() + REFUSED_FOR_MS,
-      why,
-    });
+    const name = account(program, own?.ownerId ?? null);
+    if (started > (renewals.get(name) ?? 0)) {
+      refusals.set(name, { until: Date.now() + REFUSED_FOR_MS, why });
+    }
     return refused;
   };
   switch (problem) {
