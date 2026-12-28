@@ -18,11 +18,27 @@ the page, it continues too. For files over 2 GB you may have to choose the file 
 After the upload, Picassio prepares the file: a small picture, a smaller copy for smooth playback,
 and the sound wave. You can use the file as soon as it shows its picture.
 
+## Recording
+
+In the **Library**, choose **Record**, then **Your voice**, and allow the microphone when your browser asks. **Start
+recording** plays the video from the playhead while you speak. Choose **Stop**, listen, then **Keep** or
+**Discard**. A recording you keep is uploaded and lands on a Voice track where you spoke it. If the page
+closes before you choose, the recording is offered again when you open the project in the same browser.
+
+**Your camera**, **Your screen**, and **Your screen and voice** work the same way, but do not play the
+video, and what you keep goes to your media only. Whether the sound of the screen is recorded depends on
+your browser and on what you share. A recording stops at 2 GB, after about 50 minutes. Phones cannot
+record their screen here.
+
+Browsers allow all this only at an address that starts with `https`, or on `localhost`.
+
 ## The Library
 
 - **This project** shows the media of this project. **Everything** shows all your media.
 - Search looks in names and tags. The menu on a file lets you add, rename, tag, download, or
   delete it.
+- **Add on top** in that menu shows a picture or video over the others, from the playhead. A picture
+  with a clear background is made small, like a sticker. Drag it in the preview to its place.
 
 ## Deleting
 

@@ -132,8 +132,10 @@ test("a full graphic joins the main track, one for footage starts at the playhea
     .map((t) => [t.role, ...t.clips.map((c) => [c.startMs, clipEnd(c)])]);
   expect(spans).toEqual([
     ["main", [0, 3000], [3000, 6000]],
-    ["overlay", [1000, 4000], [4000, 7000]],
+    ["overlay", [1000, 4000]],
     ["overlay", [2000, 5000]],
+    // The first track is free at 4 s, but the clip above it plays until 5 s.
+    ["overlay", [4000, 7000]],
   ]);
   expect(themeOf(doc)).toBe("signal");
 });
