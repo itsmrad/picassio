@@ -76,7 +76,7 @@ test("a long video becomes a page of finished clips with one press", async ({
     .nth(2)
     .getByRole("button", { name: /^Try again: / })
     .click();
-  await expect(clips.nth(2).getByRole("link", { name: /in the editor$/ })).toBeVisible({
+  await expect(clips.nth(2).getByRole("link", { name: /^Edit / })).toBeVisible({
     timeout: 60_000,
   });
 
@@ -104,7 +104,7 @@ test("a long video becomes a page of finished clips with one press", async ({
 
   await clips
     .first()
-    .getByRole("link", { name: /in the editor$/ })
+    .getByRole("link", { name: /^Edit / })
     .click();
   await expect(page.getByLabel("Project name")).toHaveValue("The one rule nobody tells you");
   await page.goBack();
