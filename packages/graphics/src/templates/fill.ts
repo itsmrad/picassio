@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { asOne, backdrop } from "../art.ts";
-import { alpha, contrast, isDark, mix, readable } from "../color.ts";
+import { alpha, contrast, isDark, mix, readable, watery } from "../color.ts";
 import { figureAt, type Stop, writer } from "../data.ts";
 import { clamp01, lerp } from "../ease.ts";
 import { goldOf, type Land, landOf, shelf, wallOf } from "../scenery.ts";
@@ -114,9 +114,9 @@ function scene(s: Stage, c: Content) {
     w: jarW,
     h: jarH,
   });
-  // Water is blue in every theme, in the shade that stands out from the wall.
+  // The shade that stands out from the wall.
   const blue = ["#2f86c1", "#8fd0f5", "#1b5f94"]
-    .map((shade) => mix(shade, colors.accent2, 0.12))
+    .map((shade) => watery(colors.accent2, shade))
     .reduce((a, b) => (contrast(a, wall) >= 1.7 || contrast(a, wall) > contrast(b, wall) ? a : b));
   const arrive = s.arrive(0, 520);
   ctx.save();

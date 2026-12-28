@@ -45,6 +45,9 @@ export const sourceTimeMs = (clip: SourcedClip, tMs: number) =>
 export const graphicLengthMs = (clip: ClipOf<"graphic">) =>
   clip.lengthMs ?? clip.offsetMs + clip.durationMs;
 
+/** Of a picture with a clear background that is put on top. The video stays visible around it. */
+export const STICKER_SCALE = 0.35;
+
 export const frameMs = (canvas: Pick<Canvas, "fps">) => 1000 / canvas.fps;
 
 /**
@@ -81,6 +84,20 @@ export function isFree(track: Track, startMs: number, durationMs: number, ignore
     (c) => !ignore?.has(c.id) && overlaps(startMs, startMs + durationMs, c.startMs, clipEnd(c)),
   );
 }
+
+/** An unlocked overlay track with room for a clip, where only captions would be drawn over it. */
+export const freeOnTop = ({ tracks }: ProjectDoc, startMs: number, durationMs: number) =>
+  tracks.find(
+    (t, i) =>
+      t.role === "overlay" &&
+      !t.locked &&
+      tracks
+        .slice(i)
+        .every(
+          (over) =>
+            over.kind !== "visual" || over.role === "captions" || isFree(over, startMs, durationMs),
+        ),
+  );
 
 /** A span of time that is about to be removed from every track. */
 type Span = { startMs: number; endMs: number };

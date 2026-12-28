@@ -30,3 +30,7 @@ export const reasonFor = (error: unknown): string =>
     : "Something went wrong on our side. Please try again.";
 
 export const notFound = (what: string) => new AppError(404, "not_found", `${what} was not found.`);
+
+/** A name inside a message that people and models both read. It cannot end its quotes or its line. */
+export const inQuotes = (name: string) =>
+  `"${name.replace(/[\s\u0085]+/g, " ").replaceAll('"', "'")}"`;

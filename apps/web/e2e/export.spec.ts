@@ -15,8 +15,12 @@ test("a video is exported, survives a reload, and can be downloaded and shared",
   const start = dialog.getByRole("button", { name: "Export", exact: true });
 
   await open();
-  await expect(dialog).toContainText("The timeline is empty. Add something to it first.");
-  await page.keyboard.press("Escape");
+  await expect(dialog).toContainText("The timeline is empty. Upload media, then add it");
+  const chooser = page.waitForEvent("filechooser");
+  await dialog.getByRole("button", { name: "Upload media" }).click();
+  await chooser;
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole("tab", { name: "Library" })).toHaveAttribute("aria-selected", "true");
 
   await upload(page, media("pour.mp4", "testsrc2=s=640x360:r=30:d=6", "sine=440:d=6"));
   await page.getByRole("button", { name: /^Add .*pour\.mp4 to the timeline$/ }).dblclick();
@@ -70,6 +74,10 @@ test("a video is exported, survives a reload, and can be downloaded and shared",
   await expect(item.getByLabel("Public link")).toBeFocused();
   const url = await page.evaluate(() => navigator.clipboard.readText());
   await expect(item.getByLabel("Public link")).toHaveValue(url);
+  // The message does not take the Escape for itself.
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await open();
   const stranger = await page.context().newPage();
   const played = stranger.waitForResponse((response) => response.url().endsWith("/video"));
   await stranger.goto(url);

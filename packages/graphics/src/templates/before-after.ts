@@ -55,6 +55,7 @@ function tag(
     min: 34,
     maxLines: 1,
     align: side,
+    keepAlign: true,
     valign: "middle",
     color: loud ? colors.onAccent : colors.ink,
     on: fill,

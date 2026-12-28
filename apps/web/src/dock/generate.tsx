@@ -7,6 +7,7 @@ import { KeyMessage, providerName } from "../settings/key-link.tsx";
 import { Button } from "../ui/button.tsx";
 import { Checkbox } from "../ui/checkbox.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
+import { Loading } from "../ui/loading.tsx";
 import { Segmented } from "../ui/segmented.tsx";
 import { Select } from "../ui/select.tsx";
 import { Textarea } from "../ui/textarea.tsx";
@@ -58,7 +59,7 @@ export function Generate() {
         action={<Button onClick={() => models.refetch()}>Try again</Button>}
       />
     );
-  if (!models.data) return null;
+  if (!models.data) return <Loading what="models" className="px-4 py-1.5" />;
   return (
     <div className="flex flex-col">
       <Form models={models.data} projectId={projectId} />
@@ -75,12 +76,11 @@ function Form({ models, projectId }: { models: MediaModel[]; projectId: string }
   return (
     <form
       aria-label="Generate"
-      className="flex flex-col gap-3 px-4 pt-1 pb-4"
+      className="flex flex-col gap-3 px-4 pt-1.5 pb-4"
       onSubmit={(event) => event.preventDefault()}
     >
       <Segmented
         label="What to make"
-        size="md"
         value={draft.kind}
         onChange={(kind) => change({ kind })}
         options={KINDS}

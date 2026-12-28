@@ -1,11 +1,13 @@
 import { findWords, phrases } from "@picassio/core";
 import { z } from "zod";
 import { span, Time } from "../time.ts";
-import { projectView, spoken, transcriptView } from "../view.ts";
+import { cutTo, oneLine, projectView, spoken, transcriptView } from "../view.ts";
 import { defineTool } from "./tool.ts";
 
 /** An hour of quick speech takes two calls. */
 const LONG_TRANSCRIPT = 40_000;
+/** Without full stops, everything somebody says is one line. */
+const MAX_LINE = 500;
 const part = { from: Time.optional(), to: Time.optional() };
 
 export const readProject = defineTool({
@@ -54,7 +56,7 @@ export const readTranscript = defineTool({
     const found = matches.map((m) => {
       const [first, last] = [m[0]!, m.at(-1)!];
       const line = lines.find((l) => l.words.includes(first));
-      return `[${span(first.startMs, last.endMs)}] in: ${line?.text.replace(/\s+/g, " ") ?? ""}`;
+      return `[${span(first.startMs, last.endMs)}] in: ${cutTo(oneLine(line?.text ?? ""), MAX_LINE)}`;
     });
     return { text: spoken(found.join("\n")) };
   },

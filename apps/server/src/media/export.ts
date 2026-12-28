@@ -15,7 +15,7 @@ import { and, eq, inArray, lt, or, sql } from "drizzle-orm";
 import type { Asset } from "../assets/service.ts";
 import { type Db, lockOwner, type Tx } from "../db/client.ts";
 import { assets as assetTable, jobs as jobTable } from "../db/schema.ts";
-import { AppError, PlainError } from "../errors.ts";
+import { AppError, inQuotes, PlainError } from "../errors.ts";
 import { type Job, type JobContext, PermanentError } from "../jobs/queue.ts";
 import type { Services } from "../services.ts";
 import {
@@ -125,12 +125,12 @@ async function sources({ assets }: Services, doc: ProjectDoc, ownerId: string): 
   const found = await assets.getMany([...used], ownerId);
   for (const id of used) {
     const asset = found.find((a) => a.id === id);
-    const name = asset?.name ?? doc.assets[id]?.name ?? "A file";
+    const name = inQuotes(asset?.name ?? doc.assets[id]?.name ?? "A file");
     if (!asset || asset.status === "failed") {
-      throw new AppError(422, "missing_file", `"${name}" cannot be used. Remove or replace it.`);
+      throw new AppError(422, "missing_file", `${name} cannot be used. Remove or replace it.`);
     }
     if (!asset.files.original) {
-      throw new AppError(409, "not_ready", `"${name}" is still being imported. Try again soon.`);
+      throw new AppError(409, "not_ready", `${name} is still being imported. Try again soon.`);
     }
   }
   return found;

@@ -1,6 +1,6 @@
-import { cloud, halftone } from "./art.ts";
-import { alpha, contrast, isDark, mix } from "./color.ts";
-import { noise } from "./ease.ts";
+import { alpha, contrast, isDark, mix, watery } from "./color.ts";
+import { lerp, noise } from "./ease.ts";
+import { cloud, halftone, stars } from "./motifs.ts";
 import { circle, type Point, shaky, trace } from "./shapes.ts";
 import type { Stage } from "./stage.ts";
 
@@ -33,7 +33,7 @@ const strength = (hex: string) => {
 export function landOf(s: Stage, place: Place): Land {
   const { bg, surface, ink, accent } = s.colors;
   const usual = s.theme.colors.base;
-  // Leaves and water need a real colour, and one that differs from the accent.
+  // Leaves need a real colour, and one that differs from the accent.
   const accent2 =
     [s.colors.accent2, usual.accent2, usual.accent].find(
       (c) => c && c !== accent && strength(c) > 40,
@@ -54,7 +54,7 @@ export function landOf(s: Stage, place: Place): Land {
     snow: mix(light, sky, 0.06),
     desert: mix(accent, light, night ? 0.25 : 0.45),
     city: mix(dark, sky, 0.45),
-    sea: mix(accent2, dark, night ? 0.35 : 0.2),
+    sea: mix(watery(accent2), dark, night ? 0.35 : 0.2),
   }[place];
   // Ground that would melt into the sky moves away from it.
   const ground = contrast(base, sky) < 1.4 ? mix(base, night ? light : dark, 0.35) : base;
@@ -106,50 +106,131 @@ export function shadow(s: Stage, points: Point[], land: Land, strength = 0.16) {
   s.ctx.fill();
 }
 
+/** What stands in the sky, within about 300 units of `at`. The rest of it is for words. */
+type Sky = (s: Stage, land: Land, at: Point) => void;
+
+const SUN = 130;
+const risen = (s: Stage, at: Point): Point => ({
+  x: at.x,
+  y: at.y + (1 - s.arrive(0, 900)) * SUN * 2 * s.u,
+});
+const sunlight = (s: Stage, land: Land) => mix(land.sky, s.colors.accent, 0.85);
+
+function sunAt(s: Stage, land: Land, at: Point, r = SUN) {
+  const { x, y } = risen(s, at);
+  s.ctx.fillStyle = sunlight(s, land);
+  circle(s.ctx, x, y, r * s.u);
+  s.ctx.fill();
+  if (s.theme.cartoon.shading === "dots")
+    halftone(s, x, y, r * 0.98 * s.u, mix(land.sky, s.colors.accent, 0.4), 2.6);
+}
+
+/** Clouds that drift slowly. Each has a place in units from `at`, how far chance moves it, and a speed. */
+function clouds(
+  s: Stage,
+  land: Land,
+  at: Point,
+  places: readonly (readonly [x: number, y: number, stray: number, speed: number])[],
+) {
+  const pale = mix(land.sky, land.light, isDark(land.sky) ? 0.16 : 0.8);
+  const veil = contrast(pale, land.sky) < 1.08 ? mix(land.sky, land.dark, 0.1) : pale;
+  const next = s.random("clouds");
+  for (const [x, y, stray, speed] of places) {
+    const size = (110 + next() * 80) * s.u;
+    const along = x + next() * stray + (s.realMs / 1000) * speed;
+    cloud(s, at.x + along * s.u, at.y + (y + next() * 52) * s.u, size, veil);
+  }
+}
+
+const cloudySun: Sky = (s, land, at) => {
+  sunAt(s, land, at);
+  clouds(s, land, at, [
+    [-91, -45.5, -65, 6],
+    [91, 71.5, 65, -5],
+  ]);
+};
+
+/** A thin moon at night. By day a sun in a pale ring. */
+const clearSky: Sky = (s, land, at) => {
+  const { ctx, u } = s;
+  if (!isDark(land.sky)) {
+    const { x, y } = risen(s, at);
+    ctx.fillStyle = mix(land.sky, s.colors.accent, 0.2);
+    circle(ctx, x, y, SUN * u * s.arrive(300, 1200));
+    ctx.fill();
+    return sunAt(s, land, at, SUN * 0.76);
+  }
+  const { x, y } = risen(s, at);
+  const r = SUN * 0.86 * u;
+  const rim = (from: number, to: number, cx: number, size: number) =>
+    Array.from({ length: 25 }, (_, i) => {
+      const a = lerp(from, to, i / 24);
+      return { x: (cx + Math.cos(a) * size) * r, y: Math.sin(a) * size * r };
+    });
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(-0.45);
+  // Around the back from tip to tip, and home along the inner edge.
+  trace(ctx, [...rim(1.15, 5.133, 0, 1), ...rim(4.558, 1.725, 0.55, 0.924)], true);
+  ctx.fillStyle = sunlight(s, land);
+  ctx.fill();
+  ctx.restore();
+};
+
+/** A flock on its way, between clouds. */
+const birds: Sky = (s, land, at) => {
+  clouds(s, land, at, [
+    [-190, 30, 60, 6],
+    [60, -110, 60, 3],
+    [130, 90, 60, -6],
+  ]);
+  const { ctx, u } = s;
+  ctx.strokeStyle = mix(land.sky, contrast(land.dark, land.sky) > 2 ? land.dark : land.light, 0.75);
+  ctx.lineWidth = 6 * u;
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  for (let i = 0; i < 6; i++) {
+    const side = i % 2 ? 1 : -1;
+    const back = Math.ceil(i / 2);
+    const x = at.x + (60 - back * 62 + (s.realMs / 1000) * 5) * u;
+    const y = at.y + (side * back * 26 - 10 + 8 * noise(s.realMs / 900, i)) * u;
+    const wing = 24 * u * s.arrive(200 + i * 70, 600);
+    const beat = (0.55 + 0.4 * Math.sin(s.realMs / 170 + i * 1.7)) * wing;
+    ctx.moveTo(x - wing, y - beat);
+    ctx.quadraticCurveTo(x - wing * 0.35, y - beat * 0.9, x, y);
+    ctx.quadraticCurveTo(x + wing * 0.35, y - beat * 0.9, x + wing, y - beat);
+  }
+  ctx.stroke();
+};
+
+/** A sun behind bands of mist, thicker toward the ground. */
+const mist: Sky = (s, land, at) => {
+  sunAt(s, land, at);
+  const { ctx, u } = s;
+  const { y } = risen(s, at);
+  ctx.fillStyle = land.sky;
+  for (let i = 0; i < 4; i++)
+    ctx.fillRect(at.x - SUN * 1.1 * u, y + (6 + i * 32) * u, SUN * 2.2 * u, (7 + i * 5) * u);
+};
+
+const SKIES: Sky[] = [cloudySun, clearSky, birds, mist];
+
 /** Everything behind the ground: sun, clouds, and two rows of hills that slide at their own speed. */
 export function distance(
   s: Stage,
   land: Land,
   seen: { along: number; horizon: number; sun: Point },
 ) {
-  const { ctx, w, h, u, colors } = s;
+  const { ctx, w, h, u } = s;
   ctx.fillStyle = land.sky;
   ctx.fillRect(0, 0, w, h);
-  if (isDark(land.sky) && land.place !== "snow") stars(s, land);
-  const r = 130 * u;
-  const sun = { x: seen.sun.x, y: seen.sun.y + (1 - s.arrive(0, 900)) * r * 2 };
-  ctx.fillStyle = mix(land.sky, colors.accent, 0.85);
-  circle(ctx, sun.x, sun.y, r);
-  ctx.fill();
-  if (s.theme.cartoon.shading === "dots")
-    halftone(s, sun.x, sun.y, r * 0.98, mix(land.sky, colors.accent, 0.4), 2.6);
-  const drift = s.realMs / 1000;
-  const pale = mix(land.sky, land.light, isDark(land.sky) ? 0.16 : 0.8);
-  const veil = contrast(pale, land.sky) < 1.08 ? mix(land.sky, land.dark, 0.1) : pale;
-  const next = s.random("clouds");
-  // Clouds keep to the side of the sun, because the other side is for words.
-  for (let i = 0; i < 2; i++) {
-    const size = (110 + next() * 80) * u;
-    const side = i ? 1 : -1;
-    const x = seen.sun.x + side * (0.7 + next() * 0.5) * r + drift * (6 - i * 11) * u;
-    cloud(s, x, seen.sun.y + (i ? 0.55 : -0.35) * r + next() * 0.4 * r, size, veil);
-  }
+  if (isDark(land.sky) && land.place !== "snow") stars(s, 0.55, land.light);
+  SKIES[s.look % SKIES.length]!(s, land, seen.sun);
   land.hills.forEach((color, i) => {
     const depth = 0.12 + i * 0.16;
     const height = (land.place === "sea" ? 70 : 300 - i * 110) * u;
     ridge(s, land, seen.horizon + i * 70 * u, height, seen.along * depth, color, i);
   });
-}
-
-function stars(s: Stage, land: Land) {
-  const { ctx, w, h, u } = s;
-  const next = s.random("stars");
-  for (let i = 0; i < 44; i++) {
-    const [x, y] = [next() * w, next() * h * 0.55];
-    ctx.fillStyle = alpha(land.light, 0.3 + 0.3 * Math.sin(s.realMs / 700 + i * 2));
-    circle(ctx, x, y, (1.4 + next() * 2.4) * u);
-    ctx.fill();
-  }
 }
 
 /** One row of far-off land: peaks, round hills, flat-topped rocks, or roofs. */

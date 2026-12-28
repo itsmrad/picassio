@@ -14,6 +14,7 @@ import { Textarea } from "../ui/textarea.tsx";
 import { refOf, useAssets } from "./assets.ts";
 import {
   choiceLabel,
+  fieldLabel,
   fillIn,
   newRow,
   type Order,
@@ -29,6 +30,10 @@ interface Props {
   /** Where the value sits, as in the problems: "content.items.0.text". */
   path: string;
   problems: string[];
+  template: string;
+  /** Who can say a line, in the order the lines count them. */
+  people: string[];
+  canLeaveOut(path: string): boolean;
   /** `done` is false while someone is still typing. `first` is what the value needs in the project. */
   onChange(path: string, value: unknown, done: boolean, first?: OpInput[]): void;
   /** Focus left a text field. */
@@ -63,7 +68,7 @@ function ContentField(props: Props & { name: string; optional: boolean }) {
   const { name, shape, optional, value, path, problems } = props;
   const onChange = (next: unknown, done: boolean) => props.onChange(path, next, done);
   const onLeave = () => props.onLeave(path);
-  const label = labelOf(name);
+  const label = fieldLabel(props.template, name);
   const problem = problems.find((p) => p.startsWith(`${path}: `))?.slice(path.length + 2);
   const missing = value === undefined || value === "";
   const field = {
@@ -89,6 +94,18 @@ function ContentField(props: Props & { name: string; optional: boolean }) {
     );
 
   if (name === "image") return <PictureField {...props} label={label} />;
+  if (name === "by" && props.people.length)
+    return (
+      <Field label={label} error={field.error}>
+        <Select
+          label={label}
+          className="w-full"
+          value={String(value ?? 0)}
+          onChange={(next) => onChange(Number(next), true)}
+          options={props.people.map((person, i) => ({ value: String(i), label: person }))}
+        />
+      </Field>
+    );
   if (name === "icon" && shape.enum)
     return (
       <IconField
@@ -131,7 +148,21 @@ function ContentField(props: Props & { name: string; optional: boolean }) {
     return (
       <fieldset className="grid gap-2">
         <legend className="mb-1 font-medium">{label}</legend>
-        <ContentFields {...props} />
+        <div className="flex items-start gap-1">
+          <div className="grid min-w-0 flex-1 gap-2">
+            <ContentFields {...props} />
+          </div>
+          {optional && (
+            <IconButton
+              label={`Remove ${label.toLowerCase()}`}
+              // Only a place on a map refuses: it needs a pin or a country.
+              off={props.canLeaveOut(path) ? undefined : "Choose a country first."}
+              onClick={() => onChange(undefined, true)}
+            >
+              <X />
+            </IconButton>
+          )}
+        </div>
       </fieldset>
     );
   }
@@ -196,7 +227,7 @@ function ListField(props: Props & { name: string; label: string }) {
           shape: item,
           value,
           path: `${path}.${i}`,
-          spokenLabel: only ? `${labelOf(only)} ${i + 1}` : undefined,
+          spokenLabel: only ? `${fieldLabel(props.template, only)} ${i + 1}` : undefined,
         };
         return (
           <fieldset

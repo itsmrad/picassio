@@ -52,7 +52,7 @@ export function tooLong(text: string): string | null {
 
 const KIND = {
   video: "Video",
-  image: "Image",
+  image: "Picture",
   audio: "Sound",
   text: "Text",
   caption: "Caption",
