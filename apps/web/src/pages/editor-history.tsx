@@ -128,7 +128,6 @@ function Versions() {
       // Another name may have been typed while this one was being saved.
       setName((typed) => (typed.trim() === saved.name ? "" : typed));
       void queries.invalidateQueries({ queryKey: key });
-      toast(`Saved "${saved.name}".`);
     },
     onError: complain,
   });
@@ -166,6 +165,10 @@ function Versions() {
           Save
         </Button>
       </form>
+      {/* Not a toast, which would take the Escape that closes this panel. */}
+      <p role="status" className="sr-only">
+        {save.isSuccess && `Saved "${save.variables.name}".`}
+      </p>
       {versions.error && (
         <EmptyState
           isError

@@ -200,7 +200,7 @@ function AskForLink({ hint, known, ask }: AskProps) {
   }
   if (asked && links === "log") {
     return (
-      <p ref={takeFocus} tabIndex={-1} role="status" className="break-words text-text-2">
+      <p ref={takeFocus} tabIndex={-1} className="break-words text-text-2">
         This server cannot send email. If {email} has an account, the link is in the server's log.
       </p>
     );

@@ -7,7 +7,9 @@ test("the email pages put the focus on what came of a press", async ({ page }) =
   await expect(page).toHaveTitle("Forgot password? - Picassio");
   await page.getByLabel("Email").fill("nobody@example.com");
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("heading", { name: "Check your email" })).toBeFocused();
+  const answer = page.getByRole("heading", { name: "Check your email" });
+  await expect(answer).toBeFocused();
+  await expect(answer).toHaveCSS("outline-style", "none");
 
   await page.goto("/new-password?token=wrong");
   await page.getByLabel("New password").fill("a very different one");

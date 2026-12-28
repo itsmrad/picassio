@@ -77,6 +77,7 @@ test("a video is exported, survives a reload, and can be downloaded and shared",
   await stranger.close();
   await item.getByRole("button", { name: "Stop sharing" }).click();
   await expect(item.getByRole("button", { name: "Create a public link" })).toBeVisible();
+  await expect(item.getByRole("status")).toContainText("Sharing stopped.");
   expect((await fetch(url)).status).toBe(404);
 
   // Deleted in the library, also while the list is open.
