@@ -1,6 +1,7 @@
 import type { ProjectDoc } from "@picassio/core";
-import { drawFrame, fontsUsed, loadFonts } from "../src/index.ts";
-import { around, SCENES, testMedia } from "./scenes.ts";
+import { fontNeeds } from "../src/fonts.ts";
+import { drawFrame, loadFonts, projectFonts } from "../src/index.ts";
+import { around, places, SCENES, testMedia } from "./scenes.ts";
 
 const media = testMedia((w, h) => new OffscreenCanvas(w, h));
 
@@ -16,10 +17,15 @@ function canvasFor(doc: ProjectDoc, longest: number) {
 const page = {
   async picture(name: string, longest: number): Promise<string> {
     const { doc, timeMs } = SCENES.find((s) => s.name === name)!;
-    await loadFonts(fontsUsed(doc));
+    await loadFonts(projectFonts(doc));
     const { canvas, ctx } = canvasFor(doc, longest);
     drawFrame(ctx, doc, timeMs, media);
     return canvas.toDataURL("image/png");
+  },
+
+  async places(content: string) {
+    await loadFonts(fontNeeds(content, "Inter", 700));
+    return places(document.createElement("canvas").getContext("2d")!, content);
   },
 
   /** Makes this tab like the browsers that have no canvas filters. */
@@ -31,7 +37,7 @@ const page = {
   /** Average milliseconds per frame, with the drawing really finished. */
   async msPerFrame(name: string, frames: number): Promise<number> {
     const { doc, timeMs } = SCENES.find((s) => s.name === name)!;
-    await loadFonts(fontsUsed(doc));
+    await loadFonts(projectFonts(doc));
     const { ctx } = canvasFor(doc, Math.max(doc.canvas.width, doc.canvas.height));
     // Reading one pixel waits until everything before it is drawn.
     const finish = () => ctx.getImageData(0, 0, 1, 1);
