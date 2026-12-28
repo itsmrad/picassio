@@ -1,4 +1,4 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "./base.ts";
 import { addTitle, newProject, PASSWORD, savedTitles, signUp } from "./helpers.ts";
 
 const cutOff = (page: Page) => page.route("**/api/**", (route) => route.abort());

@@ -1,9 +1,10 @@
 import { ChevronDown } from "lucide-react";
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect } from "react";
 import { Link, useLocation } from "wouter";
 import { auth } from "../lib/api.ts";
 import { setTheme, THEMES, useTheme } from "../lib/theme.ts";
 import { Button } from "../ui/button.tsx";
+import { focusHeading } from "../ui/focus-heading.ts";
 import { Menu } from "../ui/menu.tsx";
 import { toast } from "../ui/toast.tsx";
 
@@ -16,16 +17,20 @@ export async function signOut() {
 
 /** The frame of every page except the editor. */
 export function Page({ children, wide }: { children: ReactNode; wide?: boolean }) {
+  useEffect(focusHeading, []);
   return (
     <div className="flex h-full flex-col bg-bg-1">
       <header className="flex h-11 shrink-0 items-center gap-1 border-line border-b px-4">
-        <Link href="/" className="rounded-clip font-semibold">
+        <Link
+          href="/"
+          className="inline-flex h-7 items-center rounded-clip font-semibold max-md:h-11"
+        >
           Picassio
         </Link>
         <span className="flex-1" />
         <Link
           href="/styles"
-          className="inline-flex h-7 items-center rounded-control px-3 font-medium text-text-2 hover:bg-bg-3 hover:text-text-1"
+          className="inline-flex h-7 items-center max-md:h-11 rounded-control px-3 font-medium text-text-2 hover:bg-bg-3 hover:text-text-1"
         >
           Styles
         </Link>

@@ -66,7 +66,7 @@ export function Composer(props: Props) {
 
   return (
     <form
-      className="m-3 flex flex-none flex-col gap-1 rounded-dialog border border-line-control bg-bg-2 p-2 focus-within:border-focus"
+      className="m-3 flex flex-none flex-col gap-1 rounded-dialog border border-line-control bg-bg-2 p-2 has-[textarea:focus]:outline-2 has-[textarea:focus]:outline-focus"
       onSubmit={(e) => {
         e.preventDefault();
         void send();
