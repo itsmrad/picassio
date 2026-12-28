@@ -493,6 +493,10 @@ export class Assets {
       .returning();
     if (!unfinished) {
       await this.update(assetId, { deletedAt: new Date() });
+      const work = { type: "asset.ingest", ownerId: asset.ownerId, payload: { assetId } };
+      const job = await this.jobs.unfinished(work);
+      // One that ends at this moment needs no stop.
+      if (job) await this.jobs.cancelById(job.id).catch(() => {});
       return;
     }
     await rm(this.uploadPath(assetId), { force: true });
