@@ -1,6 +1,7 @@
 import { stripTileAt } from "@picassio/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
+import { flushSync } from "react-dom";
 import { Link } from "wouter";
 import { fileUrl } from "../dock/assets.ts";
 import { clock } from "../dock/clock.ts";
@@ -84,7 +85,8 @@ export function ClipCard(props: Props) {
               className="group absolute inset-0 grid place-items-center"
               onClick={() => {
                 playback.setState({ timeMs: 0, playing: false });
-                onOpen();
+                // The player that closes stops the playback, so it has to be gone before this plays.
+                flushSync(onOpen);
                 playback.getState().play();
               }}
             >
