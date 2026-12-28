@@ -1,5 +1,5 @@
 {
-  "id": "2a79a345-dc87-4be9-bf5d-fea89606b95e",
+  "id": "7bc93639-09ea-450c-9beb-a84bdaa1d1ba",
   "prevId": "7bfd9db7-c3af-4b32-8009-e4aeb96edeec",
   "version": "7",
   "dialect": "postgresql",
@@ -729,12 +729,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "waits_for": {
-          "name": "waits_for",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
         "cost_usd": {
           "name": "cost_usd",
           "type": "numeric(14, 8)",
@@ -810,22 +804,6 @@
           ],
           "isUnique": true,
           "where": "\"chat_messages\".\"status\" in ('queued', 'running')",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "chat_messages_waiting": {
-          "name": "chat_messages_waiting",
-          "columns": [
-            {
-              "expression": "chat_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"chat_messages\".\"waits_for\" is not null",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -2700,6 +2678,101 @@
         }
       },
       "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.scenes": {
+      "name": "scenes",
+      "schema": "",
+      "columns": {
+        "project_id": {
+          "name": "project_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "film": {
+          "name": "film",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "kept": {
+          "name": "kept",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "asset_id": {
+          "name": "asset_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "placed": {
+          "name": "placed",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
+        },
+        "seen": {
+          "name": "seen",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "scenes_project_id_projects_id_fk": {
+          "name": "scenes_project_id_projects_id_fk",
+          "tableFrom": "scenes",
+          "tableTo": "projects",
+          "columnsFrom": ["project_id"],
+          "columnsTo": ["id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "scenes_asset_id_assets_id_fk": {
+          "name": "scenes_asset_id_assets_id_fk",
+          "tableFrom": "scenes",
+          "tableTo": "assets",
+          "columnsFrom": ["asset_id"],
+          "columnsTo": ["id"],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "scenes_project_id_name_pk": {
+          "name": "scenes_project_id_name_pk",
+          "columns": ["project_id", "name"]
+        }
+      },
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},

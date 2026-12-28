@@ -312,7 +312,7 @@ function modelList({ models, problem }: Ready): string {
 }
 
 /** Before anything is sent or paid. A name that is not known is refused later, with its own words. */
-function refuseWithoutKey(ready: Ready, id: string | undefined) {
+export function refuseWithoutKey(ready: Ready, id: string | undefined) {
   const model = ready.models.find((m) => m.id === id);
   if (model && !model.ready) throw new AppError(422, "no_key", noKeyFor(model, ready));
 }

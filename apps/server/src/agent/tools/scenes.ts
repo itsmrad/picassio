@@ -41,7 +41,7 @@ import { Draft } from "../draft.ts";
 import type { EditSession } from "../session.ts";
 import { sec } from "../time.ts";
 import { contained, cutTo, quoted } from "../view.ts";
-import { findVoice, voicesOf as voicesToChoose } from "./making.ts";
+import { findVoice, refuseWithoutKey, voicesOf as voicesToChoose } from "./making.ts";
 import { checkLimit, refuseWhileClosed } from "./plan.ts";
 import { defineTool, refuseInReview } from "./tool.ts";
 import { ASK_EVERY_MS, forPrice, patienceMs } from "./waiting.ts";
@@ -229,13 +229,16 @@ export const sceneVoices = defineTool({
     const { generate, scenes } = session.services;
     const { ownerId, projectId } = session.options;
     const { film, name } = await sceneCalled(session, input.scene);
-    const ready = (await whatIsReady(session.services, ownerId)).voice;
     const ask = (prompt: string, title: string) =>
       GenerateRequest.parse({ kind: "voice", prompt, name: title, model: input.model, projectId });
+    const ready = (await whatIsReady(session.services, ownerId)).voice;
     if (!Object.keys(input.voices).length) {
       const { text } = voicesToChoose(ready, input.model);
       return { text: [ready.problem, text].filter(Boolean).join("\n") };
     }
+    refuseWhileClosed(session);
+    if (ready.problem) throw new AppError(422, "no_key", ready.problem);
+    refuseWithoutKey(ready, input.model);
     const wanted = linesOf(film).filter(
       (line) => (input.again || !line.voice) && Object.hasOwn(input.voices, speakerOf(line)),
     );
@@ -243,36 +246,44 @@ export const sceneVoices = defineTool({
       return {
         text: "Every line of these speakers has a voice already. To make them anew, send again: true.",
       };
-    refuseWhileClosed(session);
     const why = await whyMute(session, film);
     if (why && !input.model) throw new AppError(422, "no_key", why);
     // Read whole, because one line alone does not tell whose words it quotes.
     const script = wanted.map((line) => `${speakerOf(line)}: ${spokenText(line.text)}`);
     const whole = { kind: "voice" as const, prompt: script.join("\n\n"), params: {} };
     const check = (await generate.priceOfCheck(whole, ownerId)).mostUsd;
-    let [usd, mostUsd] = [check, check];
-    const requests = [];
-    for (const line of wanted) {
+    const priced = async (line: (typeof wanted)[number]) => {
       const text = spokenText(line.text);
       const request = ask(text, `${speakerOf(line)}: ${text.slice(0, 60)}`);
       const pace = film.pace ?? (film.way && usualPace(film.way));
       if (pace) request.params = { speed: speedOf(pace) };
       Object.assign(request, findVoice(ready, input.model, input.voices[speakerOf(line)]!));
-      const cost = await generate.price(request, ownerId);
-      usd += cost.usd;
-      mostUsd += cost.mostUsd;
-      requests.push({ line, request });
-    }
+      return { line, request, price: await generate.price(request, ownerId) };
+    };
+    const requests: Awaited<ReturnType<typeof priced>>[] = [];
+    for (const line of wanted) requests.push(await priced(line));
+    /** Refuses when these cost more than is left, with a button to go on. */
+    const limited = (some: typeof requests, more = 0) => {
+      const sum = (of: "usd" | "mostUsd") => some.reduce((all, { price }) => all + price[of], more);
+      const what = `${some.length === 1 ? "1 voice" : `${some.length} voices`} for ${quoted(film.title)}`;
+      const model = some[0]!.price.model;
+      const next = { kind: "voice" as const, count: some.length, what, usd: sum("usd"), model };
+      return checkLimit(session, next, sum("mostUsd"));
+    };
+    await limited(requests, check);
+    const usd = requests.reduce((all, one) => all + one.price.usd, 0);
     // A free voice is free, although reading its words can cost a part of a cent.
-    const price = forPrice(usd === check ? 0 : usd);
-    const model = requests[0]!.request.model!;
-    const what = `${wanted.length} voices`;
-    await checkLimit(session, { kind: "voice", count: wanted.length, what, usd, model }, mostUsd);
-    const context = { ownerId, projectId, purpose: "voice", ...session.mediaSpend };
-    await generate.checkScript(context, requests[0]!.request, whole.prompt);
+    const price = forPrice(usd && usd + check);
+    const spend = { ownerId, projectId, purpose: "voice", ...session.mediaSpend };
+    await generate.checkScript(spend, requests[0]!.request, whole.prompt);
     try {
-      for (const { line, request } of requests) {
-        const asset = await generate.start(context, request, undefined, true);
+      for (const [i, { line, request }] of requests.entries()) {
+        const asset = await generate.start(spend, request, undefined, true).catch(async (error) => {
+          // Another order at the same moment took what was left.
+          if (error instanceof AppError && error.code === "run_limit")
+            await limited(requests.slice(i));
+          throw error;
+        });
         session.library.unshift(asset);
         line.voice = asset.id;
       }
