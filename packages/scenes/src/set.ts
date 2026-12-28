@@ -105,8 +105,11 @@ export function buildProp(prop: Prop): PropBody {
   const ready = PROPS[prop.prop];
   const colour = prop.colour ?? ready?.colour ?? "#888888";
   const parts = prop.parts ?? ready?.parts(colour) ?? [];
-  const still = joined(group(...parts.map(partMesh)));
-  const inner = group(still);
+  // What is seen through an open door can be another in each shot.
+  const beyond = prop.prop === "door" ? parts.find((part) => part.material === "glow") : undefined;
+  const view = beyond && partMesh(beyond);
+  const still = joined(group(...parts.filter((part) => part !== beyond).map(partMesh)));
+  const inner = group(still, ...(view ? [view] : []));
   let leaf: THREE.Group | undefined;
   let grip: THREE.Group | undefined;
   if (ready?.door) {
@@ -148,7 +151,7 @@ export function buildProp(prop: Prop): PropBody {
   const out = paint("#2a2622");
   return {
     ...{ root, prop, lamp },
-    show({ at, yaw, size, open, tip, light, handle }) {
+    show({ at, yaw, size, open, tip, light, handle, behind }) {
       if (grip) grip.rotation.z = handle * 0.75;
       root.position.set(...at);
       root.rotation.y = yaw;
@@ -163,6 +166,7 @@ export function buildProp(prop: Prop): PropBody {
       }
       if (lamp) lamp.on = light;
       for (const [i, m] of shines.entries()) m.material = light > 0.3 || !lamp ? lit[i]! : out;
+      if (view) view.material = paint(behind ?? beyond!.colour, "glow");
     },
   };
 }

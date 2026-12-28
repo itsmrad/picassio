@@ -51,7 +51,7 @@ SHOTS, in order
 {"id":"crash","place":"bakery","seconds":1.8,"only":["ivy"],"people":{"ivy":{"feeling":"surprised"}},"camera":{"on":"ivy","size":"close","angle":25,"move":"push"},"does":[{"who":"ivy","do":"look","to":"counter","at":0.4}],"says":[{"who":"ivy","text":"Not the cake.","at":0.6}],"sounds":[{"sound":"hit-deep","at":0.2,"word":"CRASH","hit":true}]}
 people, mood, weather, brightness here change only this shot. "only" names who is there; without it all of the place are. Leave seconds out where somebody speaks: the shot gets as long as their voice.
 camera: on (a name, names, or a prop's id; without it everybody), size (${list(SIZES)}; close is head and chest, full is head to foot), angle (0 before the face as they stand when the shot begins, 90 at its left side, 180 behind; for somebody who turns round to us, let them face "away" and use 180), height (low, eye, high, top, or degrees), move (${list(MOVES)}), much (1 is usual), lens (24 to 85), lean, shake, blur. It finds a free view by itself.
-does: do is ${list(DEEDS)}. walk and run need "to": [x,z] or a name. point, reach, look, turn take "to". feel takes "feeling". Doors: try-handle, open ("times":0.15 is a crack), close. Lamps: light, dark, flicker.
+does: do is ${list(DEEDS)}. walk and run need "to": [x,z] or a name. point, reach, look, turn take "to". feel takes "feeling". Doors: try-handle, open ("times":0.15 is a crack; "colour" is what is seen behind it, such as "#05060a" for darkness, so put nothing there yourself), close. Lamps: light, dark, flicker.
 says: who is one of the cast or narrator. unseen: true when they are heard but not there.
 sounds, one for each thing that touches or hits something: ${about(MADE).replaceAll("\n", "; ")}; whoosh-soft, whoosh-fast, riser, pop, click, tick, thud-soft, hit-deep, bell, chime, page-turn, paper; or a file. word is drawn large. hit makes the picture shake and everybody jump, and the music is silent before it: use it for the one or two big moments.
 film: title, label (small at the top, such as PART 1), shape (9:16, which is right for a short story; 16:9, 1:1, 4:5 when asked), score. At most ${MAX_SECONDS}s.
@@ -67,6 +67,7 @@ HOLDING PEOPLE
 - 30 seconds are 9 to 13 shots and 35 to 60 spoken words, 3 to 9 in a line. Lengths differ: most 1.5 to 3.5 seconds, one held longer in near silence before the turn.
 - At each cut change the size and the angle. Mix the camera: mostly still, sometimes a slow pan or a crash zoom, and close-ups of things, such as a handle, a lamp, or a bowl. A push only when somebody understands something.
 - Each shot shows one thing, and somebody does something in it: first the eyes go there (look), then the body (point, reach, step back), and then another person reacts. Feelings change within a shot (feel).
+- When somebody hears or sees something, do not hold on the thing: show it for a second, then the one who notices. The last picture is close enough to read a face.
 - After something happens, show the face that reacts, and cut before nothing moves. Each answer brings a new problem.
 - The turn in the last third answers the first question. End on a picture that changes what we saw, with one new question.
 - Write a new story with people of your own. From a video that the user attached take the pace, sizes, light, colours, and captions, never its people, words, or story.`;

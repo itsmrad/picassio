@@ -156,7 +156,7 @@ export const PROPS: Record<string, ReadyProp> = {
     ],
   },
   door: {
-    about: "3.6 high, opens. Behind it is cold light",
+    about: "3.6 high, opens. Behind it is cold light, or the colour of its open",
     colour: "#5f3218",
     parts: () => [
       box([0.26, 3.9, 0.42], [-1.1, 1.95, 0], DARK, "wood"),
@@ -168,8 +168,9 @@ export const PROPS: Record<string, ReadyProp> = {
       hinge: [-0.95, 0, 0],
       degrees: 105,
       parts: (c) => [
-        box([1.86, 3.56, 0.18], [0, 1.82, 0], c, "wood"),
-        ...[0.7, 2.9].map((y) => box([1.8, 0.2, 0.12], [0, y, 0.1], "#2c2a2b", "metal")),
+        // A little wider than the opening, so that no light comes past it.
+        box([1.96, 3.62, 0.18], [0, 1.83, 0], c, "wood"),
+        ...[0.7, 2.9].map((y) => box([1.9, 0.2, 0.12], [0, y, 0.1], "#2c2a2b", "metal")),
         box([0.24, 0.5, 0.08], [0.68, 1.7, 0.12], "#8a6a2a", "metal"),
       ],
       handle: {

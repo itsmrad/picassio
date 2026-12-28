@@ -700,6 +700,7 @@ export class Acting {
       tip: 0,
       light: 1,
       handle: 0,
+      behind: this.of(id).find((d) => d.do === "open")?.colour,
     };
     for (const d of this.of(id)) {
       const l = t - d.at;
@@ -747,6 +748,8 @@ export interface PropNow {
   light: number;
   /** How far the handle of a door is pressed down. */
   handle: number;
+  /** The colour of what is behind an open door. */
+  behind?: string;
 }
 
 function blend(pose: Pose, k: number, left: Way, right: Way) {
