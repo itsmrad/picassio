@@ -79,7 +79,10 @@ test("a program finds a project, edits it, and its edits carry its name", async 
   expect(await names()).toEqual([
     "list_projects",
     "create_project",
-    ...agentTools(server.services).map((t) => t.name),
+    // This key may not generate or export.
+    ...agentTools(server.services).flatMap((t) =>
+      t.does === "read" || t.does === "edit" ? [t.name] : [],
+    ),
   ]);
   expect(client.getInstructions()).toContain("list_projects");
   expect((await use("list_projects")).text).toContain(`${project.id} "rice"`);
@@ -273,7 +276,7 @@ test("a key for one project cannot reach another, whatever it sends", async () =
 
 test("another person's key finds nothing", async () => {
   const project = await talk(ana, "salad");
-  const { use } = await connect((await newKey(eve, ["read", "edit"])).key);
+  const { use } = await connect((await newKey(eve, ["read", "edit", "generate", "export"])).key);
   expect((await use("list_projects")).text).not.toContain(project.id);
   for (const tool of agentTools(server.services)) {
     const result = await use(tool.name, { project: project.id, ...threeSeconds });

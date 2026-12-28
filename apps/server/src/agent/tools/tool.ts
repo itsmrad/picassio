@@ -1,7 +1,7 @@
 import type { z } from "zod";
 import { AppError } from "../../errors.ts";
 import type { EditSession } from "../session.ts";
-import { mainClips } from "../view.ts";
+import { mainClipsSince, mainTrack } from "../view.ts";
 
 export interface ToolResult {
   /** What changed, or what was asked for. Written for the model. */
@@ -33,12 +33,6 @@ export function withRevision(session: EditSession, tool: AgentTool, result: Tool
   return { ...result, text: `${result.text}\nRevision: ${session.revision}` };
 }
 
-const mainTimes = ({ doc }: EditSession) =>
-  doc.tracks
-    .find((t) => t.role === "main")
-    ?.clips.map((c) => `${c.id} ${c.startMs} ${c.durationMs}`)
-    .join();
-
 /**
  * Keeps the input's type while writing a tool, then forgets it so tools fit in one list. An edit
  * that moves main clips also answers with where they are now.
@@ -50,10 +44,10 @@ export function defineTool<Input extends z.ZodObject>(tool: AgentTool<Input>): A
         "The user wants to review first, so nothing is made or exported now. Say what you suggest.";
       throw new AppError(409, "review_first", text);
     }
-    const before = mainTimes(session);
+    const before = mainTrack(session);
     const result = await tool.run(session, input, signal);
-    if (tool.does !== "edit" || mainTimes(session) === before) return result;
-    return { ...result, text: result.text + mainClips(session) };
+    if (tool.does !== "edit") return result;
+    return { ...result, text: result.text + mainClipsSince(before, session) };
   };
   return { ...tool, run } as unknown as AgentTool;
 }

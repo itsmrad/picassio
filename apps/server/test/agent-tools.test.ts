@@ -555,6 +555,64 @@ test("an edit that moves main clips says where they are now", async () => {
   expect(await use("undo")).toContain('aaa video "talk.mp4" 0-8');
 });
 
+test("after an edit of many clips, the answer has the new times of some and says how far the rest moved", async () => {
+  const { use, track } = await talkingProject();
+  const split = Array.from({ length: 15 }, (_, i) => i + 0.5);
+  expect(await use("arrange", { action: "split", at: split })).toContain("more from");
+  expect(track("main")).toHaveLength(17);
+  const said = await use("cut", { ranges: [{ from: 0, to: 0.25 }] });
+  const lines = said.split("\n").filter((line) => line.startsWith("  "));
+  expect(lines).toHaveLength(13);
+  expect(lines.at(-1)).toBe("  and 5 more from 10.25s, moved by -0.25s");
+  // Every time that is told is the one in the project.
+  const times = track("main").map(
+    (c) => `${c.startMs / 1000}-${(c.startMs + c.durationMs) / 1000}`,
+  );
+  expect(lines.slice(0, 12).map((line) => / ([\d.]+-[\d.]+)/.exec(line)![1])).toEqual(
+    times.slice(0, 12),
+  );
+  expect(track("main")[12]!.startMs).toBe(10_250);
+  // The clips before the change stay out of the answer.
+  const late = await use("cut", { ranges: [{ from: 13, to: 13.1 }] });
+  expect(late).not.toContain(` ${times[0]} `);
+  expect(late).not.toContain("more from");
+});
+
+test("a 40 minute transcript read in parts gives every word once", async () => {
+  const { session, use, project } = await talkingProject();
+  const { assets, projects } = server.services;
+  const durationMs = 40 * 60_000;
+  // Times that are not whole hundredths, so that rounding could lose or repeat a word.
+  const words = Array.from({ length: 6000 }, (_, i) => ({
+    text: `word${i}${i % 9 ? "" : "."}`,
+    startMs: i * 400 + 3,
+    endMs: i * 400 + 398,
+  }));
+  const long = await assets.create({
+    ...{ ownerId, projectId: project.id, kind: "video", name: "long.mp4", status: "ready" },
+    ...{ source: "upload", mime: "video/mp4", durationMs, hasAudio: true },
+    transcript: { language: "en", words },
+  });
+  const clip = { type: "video", id: "clip_long11", assetId: long.id, startMs: 0, durationMs };
+  const ops = [
+    { type: "clip.remove", clipIds: ["clip_aaa111", "clip_bbb222"] },
+    { type: "asset.add", asset: AssetRef.parse(Assets.ref(long)) },
+    { type: "clip.add", trackId: "trk_main", clip: Clip.parse(clip) },
+  ].map((op) => Op.parse(op));
+  await projects.commit({ projectId: project.id, ownerId, author: "user", label: "Long", ops });
+  await session.reload();
+
+  const parts: string[] = [];
+  for (let from: string | undefined = "0"; from !== undefined && parts.length < 9; ) {
+    const part = await use("read_transcript", { from: Number(from) });
+    expect(part.length).toBeLessThan(41_000);
+    parts.push(part);
+    from = /read_transcript from ([\d.]+)\.$/.exec(part)?.[1];
+  }
+  expect(parts.length).toBeGreaterThan(1);
+  expect(parts.join("\n").match(/word\d+/g)).toEqual(words.map((w) => w.text.replace(".", "")));
+});
+
 test("a long transcript is cut short at first, and read in full when asked for", async () => {
   const { session, use, files } = await talkingProject();
   const words = Array.from({ length: 1500 }, (_, i) => ({

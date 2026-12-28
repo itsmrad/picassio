@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { AssetRef, Clip, Op, type OpInput } from "@picassio/core";
 import { TEMPLATES } from "@picassio/graphics";
+import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { actAs } from "../src/access/current.ts";
 import type { Scope } from "../src/access/service.ts";
@@ -8,8 +9,12 @@ import { EditSession, mediaRun, type SessionOptions } from "../src/agent/session
 import { agentTools } from "../src/agent/tools/index.ts";
 import { projectView } from "../src/agent/view.ts";
 import { Assets } from "../src/assets/service.ts";
+import { usage } from "../src/db/schema.ts";
 import { registerMediaJobs } from "../src/media/index.ts";
-import { testServer, until } from "./helpers.ts";
+import { saveKey, testServer, until } from "./helpers.ts";
+
+// Draws real pictures, which takes a while on a busy machine.
+vi.setConfig({ testTimeout: 30_000 });
 
 /** Graphics, looking, making media, and exporting: with real FFmpeg, and a provider we stand in for. */
 let server: Awaited<ReturnType<typeof testServer>>;
@@ -18,6 +23,9 @@ let film: Awaited<ReturnType<Assets["get"]>>;
 let photo: typeof film;
 const FAL = "https://queue.fal.run";
 let paidCalls = 0;
+/** The key that came with each paid call, and what fal answers instead of taking it. */
+let falKeys: (string | null)[] = [];
+let falRefuses: number | undefined;
 
 const WORDS = "Rice is grown on eleven percent of all farm land today"
   .split(" ")
@@ -57,7 +65,7 @@ beforeAll(async () => {
     cancel_url: `${FAL}/r/1/cancel`,
   };
   const file = "https://v3.fal.media/a.png";
-  vi.stubGlobal("fetch", async (input: string | URL) => {
+  vi.stubGlobal("fetch", async (input: string | URL, init?: RequestInit) => {
     const url = String(input).split("?")[0]!;
     if (url === ticket.status_url) return Response.json({ status: "COMPLETED" });
     if (url === ticket.response_url) {
@@ -66,6 +74,8 @@ beforeAll(async () => {
     if (url === file) return new Response(new Uint8Array(picture.stdout));
     if (!url.startsWith(FAL)) throw new Error(`Unexpected call to ${url}`);
     paidCalls++;
+    falKeys.push(new Headers(init?.headers).get("authorization"));
+    if (falRefuses) return Response.json({ detail: "no" }, { status: falRefuses });
     return Response.json(ticket);
   });
 }, 60_000);
@@ -133,7 +143,7 @@ test("a graphic goes over the video, its parts appear as they are said, and it c
   const { session, use, graphics } = await filmProject();
   expect(await use("graphic_templates", { templates: ["list"] })).toContain("content {");
   const content = {
-    title: "Where rice grows",
+    heading: "Where rice grows",
     items: [
       { text: "Eleven percent", cue: "eleven percent" },
       { text: "Farm land", cue: "farm land" },
@@ -152,9 +162,9 @@ test("a graphic goes over the video, its parts appear as they are said, and it c
   expect(await use("graphic_templates", { clip: ref })).toContain('"theme":"riso"');
   await use("graphic", { clip: ref, theme: "signal" });
   expect(graphics()[0]!.graphic).toMatchObject({ theme: "signal", beats: first!.graphic.beats });
-  await use("graphic", { clip: ref, content: { ...content, title: "Rice" } });
+  await use("graphic", { clip: ref, content: { ...content, heading: "Rice" } });
   expect(graphics()).toHaveLength(1);
-  expect(graphics()[0]!.graphic).toMatchObject({ theme: "signal", content: { title: "Rice" } });
+  expect(graphics()[0]!.graphic).toMatchObject({ theme: "signal", content: { heading: "Rice" } });
 });
 
 test("an inserted graphic gets time of its own, and later ones look the same", async () => {
@@ -229,6 +239,33 @@ test("a new picture is paid for once, waited for, and put on the timeline", asyn
   expect(paidCalls).toBe(1);
   const { spending } = server.services;
   expect(await spending.runTotal(mediaRun(session.options.groupId))).toBeCloseTo(0.006);
+});
+
+test("media is made with the person's own key, and a refused key is said plainly", async () => {
+  const { session, use } = await filmProject();
+  const { ai, database } = server.services;
+  await saveKey(server.services, ownerId, "fal", "anas-own-fal-key-0123456789");
+  falKeys = [];
+  try {
+    const ask = { kind: "image", prompt: "a rice field at dawn" };
+    await use("generate_media", { ...ask, name: "Mine" });
+    expect(await use("progress", { files: ["Mine"] })).toContain('"Mine": ready');
+    falRefuses = 401;
+    await use("generate_media", { ...ask, name: "Refused" });
+    expect(await use("progress", { files: ["Refused"] })).toContain(
+      '"Refused": failed. fal did not accept the key. Check it in Settings.',
+    );
+    // The server has a key too, but must not go on with it in silence.
+    expect(falKeys).toEqual(Array(2).fill("Key anas-own-fal-key-0123456789"));
+    const run = mediaRun(session.options.groupId);
+    const calls = await database.db.select().from(usage).where(eq(usage.runId, run));
+    // A refused request costs nothing, so only the first is booked.
+    expect(calls.map((c) => c.paidBy)).toEqual(["user"]);
+    expect(await server.services.spending.runTotal(run)).toBeCloseTo(0.006);
+  } finally {
+    falRefuses = undefined;
+    await ai.keys.remove(ownerId, "fal");
+  }
 });
 
 test("one message cannot spend more than a dollar on media", async () => {
