@@ -44,6 +44,18 @@ const pixel = (canvas: ReturnType<typeof render>, x: number, y: number) => [
 
 const fontsUsed = (doc: ProjectDoc) => [...projectFonts(doc).keys()];
 
+it("looks for the fonts of clips that look alike once, not for each clip", () => {
+  const cues = Array.from({ length: 400 }, (_, i) =>
+    caption(`cup ${i}`, { id: `cap${i}`, startMs: i * 1000, durationMs: 1000 }),
+  );
+  const doc = project({ trk_captions: cues });
+  const looks = vi.spyOn(RegExp.prototype, "test");
+  projectFonts(doc);
+  const count = looks.mock.calls.length;
+  looks.mockRestore();
+  expect(count).toBeLessThan(100);
+});
+
 describe("picturesAt", () => {
   const doc = project({
     trk_main: [
