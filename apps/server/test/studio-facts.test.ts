@@ -1,6 +1,8 @@
+import { timeToNarration } from "@picassio/graphics";
 import { expect, test } from "vitest";
 import {
   chartProblems,
+  cueOnFigure,
   hiddenFigures,
   inventedFigures,
   misspelledNames,
@@ -224,6 +226,22 @@ test("a figure on screen is the figure that is said in its scene", () => {
   const quiet = { narration: "Three things matter here.", mustShow: [] };
   expect(otherFigures("number", { value: 17300, label: "Growth" }, quiet)).toEqual([]);
   expect(otherFigures("title", { title: "Growth" }, scene)).toEqual([]);
+});
+
+test("a big figure lands as it is said, whatever its cue", () => {
+  const narration = "Because 7% of $262,000 is more than $18,000 a year.";
+  const words = narration
+    .split(" ")
+    .map((text, i) => ({ text, startMs: i * 500, endMs: i * 500 + 400 }));
+  const content = { value: 18000, prefix: "$", label: "in one year", cue: "7% of $262,000" };
+  const beatOf = (given: Record<string, unknown>) =>
+    timeToNarration({ template: "number", theme: "bench", content: given }, words, 9000).spec.beats;
+  const cued = cueOnFigure("number", content, narration, "en");
+  expect(beatOf(cued)![0]! - beatOf(content)![0]!).toBe(6 * 500);
+  expect(cueOnFigure("number", { ...content, value: 5 }, narration, "en")).toHaveProperty(
+    "cue",
+    "7% of $262,000",
+  );
 });
 
 test("a label does not say its own figure again", () => {

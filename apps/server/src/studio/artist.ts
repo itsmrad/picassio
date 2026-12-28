@@ -13,6 +13,7 @@ import { z } from "zod";
 import { ask, type Question } from "./ask.ts";
 import {
   chartProblems,
+  cueOnFigure,
   hiddenFigures,
   inventedFigures,
   misspelledNames,
@@ -318,7 +319,8 @@ function checkScene(
   // A source that nobody named is made up.
   const honest =
     typeof source === "string" && !shows({ said }, source, language) ? rest : parsed.spec.content;
-  const timed = timeToNarration({ ...parsed.spec, content: honest }, words, durationMs);
+  const cued = cueOnFigure(answer.template, honest, scene.narration, language);
+  const timed = timeToNarration({ ...parsed.spec, content: cued }, words, durationMs);
   const { missedCues } = timed;
   const shot = { ...canvas, durationMs };
   const spec = keepWithVoice(fillEarly(timed.spec, shot), scene.narration, language);

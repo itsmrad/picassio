@@ -2,6 +2,8 @@ import { type Figure, figuresIn, overlap, sameUnit } from "./numbers.ts";
 
 /** Checks that what stands on screen agrees with the script. Works on plain text, in code. */
 
+type Fields = Record<string, unknown>;
+
 /** Counting this far is not a claim. */
 const HARMLESS = 12;
 
@@ -150,6 +152,22 @@ export function otherFigures(
 /** Whether the narrator says this value. */
 export const isSaid = (value: number, narration: string, language: string) =>
   figuresIn(narration, language).some((f) => overlap(f.values, [value]));
+
+/** The one big figure of a "number" lands as it is said, whatever words the model chose for its cue. */
+export function cueOnFigure(
+  template: string,
+  content: Fields,
+  narration: string,
+  language: string,
+) {
+  if (template !== "number") return content;
+  const { from: _, ...now } = content;
+  const values = drawnFigures(now).flatMap((f) => f.values);
+  const said = figuresIn(narration, language).find((f) => overlap(f.values, values));
+  return said && plain(narration).includes(plain(said.text))
+    ? { ...content, cue: said.text }
+    : content;
+}
 
 /** A journey shows its figures only when every stop has one. */
 export function hiddenFigures(template: string, content: unknown): string[] {
