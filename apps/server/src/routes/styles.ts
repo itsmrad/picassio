@@ -79,7 +79,9 @@ export const styleRoutes = ({ styles }: Services) =>
       const [example] = await styles.withCosts([
         await styles.example(id, exampleId, c.get("userId")),
       ]);
-      return c.json({ ...shownExample(example!), analysis: example!.analysis });
+      // The sheet for the model is large, and only the server needs it.
+      const analysis = example!.analysis && { ...example!.analysis, unseen: undefined };
+      return c.json({ ...shownExample(example!), analysis });
     })
     .delete("/:id/examples/:exampleId", requireScope("edit"), async (c) => {
       const { id, exampleId } = c.req.param();

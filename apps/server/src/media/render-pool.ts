@@ -81,13 +81,16 @@ function allMemory(): number {
 
 /** What this machine, or the container, can still give. */
 function freeMemory(): number {
+  // On macOS `freemem` leaves out memory that is given back when someone asks for it. The other one
+  // counts files that were read as used when there is a limit, so it does not do for a container.
+  const machine = Math.max(freemem(), process.availableMemory());
   try {
     // Files that were only read count as used, but are dropped when the room is needed.
     const cached = Number(/^inactive_file (\d+)/m.exec(read("memory.stat"))?.[1] ?? 0);
     const left = Number(read("memory.max")) - Number(read("memory.current")) + cached;
-    return Math.min(freemem(), Number.isNaN(left) ? Number.POSITIVE_INFINITY : left);
+    return Math.min(machine, Number.isNaN(left) ? Number.POSITIVE_INFINITY : left);
   } catch {
-    return freemem();
+    return machine;
   }
 }
 
