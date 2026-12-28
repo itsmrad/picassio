@@ -146,7 +146,7 @@ test("the parts of a copy can be read while it is made, and hold the same pictur
   const whole = ingest(film, "video/mp4", "video", project.id);
   const early = await until(async () => {
     const [asset] = await assets.list(ana.userId, { projectId: project.id });
-    return asset?.files.parts && asset;
+    return asset?.files.parts ? asset : null;
   }, 40_000);
   expect(early).toMatchObject({ status: "ready", files: { original: expect.any(String) } });
   expect(early.files.proxy).toBeUndefined();

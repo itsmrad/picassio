@@ -46,6 +46,8 @@ export interface Stream {
   at(ms: number): { picture: Picture | null; late: boolean };
   /** Resolves when `at` has the picture for this moment, or when there will never be one. */
   ready(ms: number): Promise<void>;
+  /** Reading broke off, so there are no more pictures. */
+  readonly failed?: boolean;
   close(): void;
 }
 
@@ -243,6 +245,7 @@ export class DecodedStream implements Stream {
   private from = 0;
   private asked = 0;
   private ended = false;
+  failed = false;
   private closed = false;
   /** Goes up on every jump, so that reading from an older place knows to stop. */
   private reading = 0;
@@ -268,6 +271,7 @@ export class DecodedStream implements Stream {
     const reading = ++this.reading;
     this.from = from;
     this.ended = false;
+    this.failed = false;
     this.old = true;
     for (const sample of this.next) sample.close();
     this.next = [];
@@ -283,7 +287,10 @@ export class DecodedStream implements Stream {
         if (reading !== this.reading) return;
       }
     } catch (error) {
-      if (reading === this.reading && !this.closed) this.onFault(error);
+      if (reading === this.reading && !this.closed) {
+        this.failed = true;
+        this.onFault(error);
+      }
     }
     if (reading !== this.reading) return;
     this.ended = true;

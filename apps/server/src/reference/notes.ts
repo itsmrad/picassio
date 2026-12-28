@@ -101,7 +101,9 @@ const Asset = z.strictObject({
   tags: z.array(z.string()),
   files: z
     .array(z.enum(["original", "proxy", "parts", "thumb", "strip", "peaks"]))
-    .describe("What can be read now, with Read a file made from the media."),
+    .describe(
+      "What can be read now, with Read a file made from the media. parts has its own address: Read a preview that is still being made.",
+    ),
   hasTranscript: z.boolean(),
   generation: z
     .strictObject({ request: z.record(z.string(), z.unknown()), costUsd: z.number() })

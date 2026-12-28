@@ -39,6 +39,8 @@ export class Shelf<T> {
   /** Longest unused first. */
   private readonly open = new Map<string, { value: T; file: PreviewFile; usedAt: number }>();
   private readonly opening = new Map<string, Opening<T>>();
+  /** Replaced while they were still being read. */
+  private readonly leaving = new Set<T>();
   private closed = false;
 
   constructor(kind: Kind<T>, onProblem: (assetId: string, error: unknown) => void) {
@@ -61,9 +63,9 @@ export class Shelf<T> {
     const file = this.kind.made(assetId);
     this.takeOver(assetId);
     const open = this.get(assetId);
+    const from = this.open.get(assetId)?.file;
     // Another file is better than the open one: it takes over once it is open too.
-    const settled =
-      !file || this.open.get(assetId)?.file === file || (open && this.kind.busy(open));
+    const settled = !file || from === file || (open && from !== "parts" && this.kind.busy(open));
     if (open && settled) return Promise.resolve(open);
     if (!file) return null;
     let opening = this.opening.get(assetId);
@@ -91,13 +93,29 @@ export class Shelf<T> {
     return open ? Promise.resolve(open) : opening.value;
   }
 
-  /** Puts a file that has opened in place of the one before it, unless that is being read. */
+  /** The server deletes parts some time after the copy is whole, so nobody may stay on them. */
+  leaveParts() {
+    const old = [...this.open].filter(([, { file }]) => file === "parts");
+    for (const [assetId] of old) this.ready(assetId)?.catch(() => {});
+  }
+
+  /**
+   * Puts a file that has opened in place of the one before it, unless that is being read. Parts
+   * are replaced even then, and closed later: whatever starts from now on reads the copy.
+   */
   private takeOver(assetId: string) {
+    for (const value of this.leaving) {
+      if (this.kind.busy(value)) continue;
+      this.leaving.delete(value);
+      this.kind.close(value);
+    }
     const { waiting, file } = this.opening.get(assetId) ?? {};
-    const before = this.open.get(assetId)?.value;
-    if (!waiting || !file || (before && this.kind.busy(before))) return;
+    const before = this.open.get(assetId);
+    const isRead = before && this.kind.busy(before.value);
+    if (!waiting || !file || (isRead && before.file !== "parts")) return;
     this.opening.delete(assetId);
-    if (before) this.kind.close(before);
+    if (isRead) this.leaving.add(before.value);
+    else if (before) this.kind.close(before.value);
     this.open.set(assetId, { value: waiting, file, usedAt: performance.now() });
     this.tidy();
   }
@@ -119,6 +137,8 @@ export class Shelf<T> {
     this.closed = true;
     for (const { value } of this.open.values()) this.kind.close(value);
     for (const { waiting } of this.opening.values()) if (waiting) this.kind.close(waiting);
+    for (const value of this.leaving) this.kind.close(value);
+    this.leaving.clear();
     this.open.clear();
     this.opening.clear();
   }

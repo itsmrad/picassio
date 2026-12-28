@@ -439,6 +439,56 @@ test("the finished parts of a copy play while the rest is made", async ({ projec
   await expect.poll(async () => (await readNumber(page)).number).toBe(151);
 });
 
+test("the copy plays on when its parts are deleted", async ({ project }) => {
+  const { page, assets, open } = project;
+  const { asked, made } = await beforeCopy(project, ["original", "thumb", "parts"]);
+  const { id } = assets.counter;
+  await page.route(/files\/original/, (route) => route.fulfill({ body: "not a video" }));
+  // The second part is gone, so playing breaks off where the first one ends.
+  await page.route(`**/api/assets/${id}/parts/*`, (route) =>
+    route.request().url().endsWith("parts1.m4s")
+      ? route.fulfill({ status: 404 })
+      : route.continue(),
+  );
+  await listenIn(page);
+  await open([video(project, { inMs: 1000 })]);
+  await expect.poll(async () => (await readNumber(page)).number).toBe(FPS);
+
+  // The copy is made while the first part plays.
+  await page.keyboard.press("Space");
+  await expect.poll(async () => (await readNumber(page)).frame).toBeGreaterThan(5);
+  await made();
+  await expect.poll(() => asked).toContain("proxy");
+  await expect
+    .poll(async () => (await readNumber(page)).number, { timeout: 15_000 })
+    .toBeGreaterThan(FPS * 5);
+  await expect(notes(project)).toBeEmpty();
+  await page.keyboard.press("Space");
+});
+
+test("standing still on a part, the copy is opened before the part is deleted", async ({
+  project,
+}) => {
+  const { page, assets, open } = project;
+  const { asked, made } = await beforeCopy(project, ["original", "thumb", "parts"]);
+  await page.route(/files\/original/, (route) => route.fulfill({ body: "not a video" }));
+  await listenIn(page);
+  await open([video(project, { inMs: 1000 })]);
+  await expect.poll(async () => (await readNumber(page)).number).toBe(FPS);
+  expect(asked).not.toContain("proxy");
+  await made();
+  await expect.poll(() => asked).toContain("proxy");
+  await page.route(`**/api/assets/${assets.counter.id}/parts/*`, (route) =>
+    route.fulfill({ status: 404 }),
+  );
+  await page.keyboard.press("Space");
+  const { beeps, seen } = await record(page, 2500);
+  expect(beeps.length).toBeGreaterThanOrEqual(2);
+  expect(seen.at(-1)!.number).toBeGreaterThan(FPS * 2);
+  await expect(notes(project)).toBeEmpty();
+  await page.keyboard.press("Space");
+});
+
 test("a deleted file and one the browser cannot play say so", async ({ project }) => {
   const { page, assets, open } = project;
   await page.addInitScript(() => {

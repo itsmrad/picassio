@@ -77,7 +77,7 @@ export async function ingest(
     const add = async (name: keyof AssetFiles, file: string, type: string, ending = "") => {
       const key = `assets/${assetId}/${name}${ending}`;
       await storage.putFile(key, file, type);
-      files = { ...files, [name]: key };
+      files = { ...files, [name]: key, ...(name === "proxy" && { parts: undefined }) };
       if (ready) await assets.update(assetId, { files });
     };
 
@@ -98,7 +98,9 @@ export async function ingest(
       if (!hasGap(error) || info.kind !== "video") throw error;
       info.audio = null;
       leftOut = true;
-      await assets.update(assetId, { hasAudio: false });
+      // Whoever opened the first parts expects sound in the rest.
+      files = { ...files, parts: undefined };
+      await assets.update(assetId, { hasAudio: false, ...(ready && { files }) });
     };
     const parts = assets.partsPath(assetId);
     const tryProxy = () =>
@@ -143,7 +145,6 @@ export async function ingest(
         info.durationMs = durationMs;
         await assets.update(assetId, { durationMs });
       }
-      files = { ...files, parts: undefined };
       const container = small.video?.transparent ? "webm" : "mp4";
       await add("proxy", file, `${info.kind}/${container}`, `.${container}`);
       // Only now: until there is a preview, an error means that there will be none.
@@ -190,16 +191,20 @@ export async function ingestStopped({ assets }: Services, job: Job) {
   // When this machine was the problem, the upload waits a while for another try. See `sweep`.
   const canRetry = !cancelled && !asset?.deletedAt && job.attempts >= job.maxAttempts;
   if (!canRetry) await rm(upload, { force: true });
+  await rm(assets.partsPath(assetId), { recursive: true, force: true });
   if (!asset) return;
+  const files = { ...asset.files, parts: undefined };
   if (asset.status !== "ready") {
     const error = cancelled
       ? "The import was cancelled. Upload the file again to use it."
       : job.error;
-    await assets.update(assetId, { status: "failed", error });
+    await assets.update(assetId, { status: "failed", error, files });
   } else if (asset.kind !== "image" && !asset.files.proxy) {
     // It works, so it stays usable without a preview, and says why it has none.
     const error = cancelled ? "Making it was cancelled." : job.error;
-    await assets.update(assetId, { error, files: { ...asset.files, parts: undefined } });
+    await assets.update(assetId, { error, files });
+  } else if (asset.files.parts) {
+    await assets.update(assetId, { files });
   }
 }
 
