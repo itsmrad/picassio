@@ -515,8 +515,10 @@ letters that it hears, every 20 ms. From these come the times of the words, and 
 much was heard wrong is said again, up to four times. Both run in one process of their own, one line at a
 time for the whole server, with a limit on memory, and it ends after a minute without work. They are
 downloaded to `MODELS_DIR/voice` when first needed, about 160 MB, and each voice when it first speaks. Every
-file must have the checksum in `speech/free-voice.ts` or `speech/free-voices.ts`. Words are checked for real
-people as for every other voice. `speech/reading.ts` is the place for writing out figures as words before
+file must have the checksum in `speech/phonon.ts` or `speech/free-voices.ts`. `speech/phonon.ts` also holds
+all that would differ for another model: its files, its program, its languages, and whether it acts out
+directions. `speech/finish.ts` treats every line as a studio does: no rumble, softer peaks and sharp sounds,
+and each as loud as the others. Words are checked for real people as for every other voice. `speech/reading.ts` is the place for writing out figures as words before
 they are said.
 
 `smart/translate.ts` translates captions. It asks for whole sentences, because words change places
