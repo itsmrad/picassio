@@ -109,15 +109,8 @@ function OneGraphic({ clip }: { clip: GraphicClip }) {
   leaveAll.current = () => Object.keys(typed).forEach(leave);
   useEffect(() => () => leaveAll.current(), []);
 
-  if (!Object.hasOwn(TEMPLATES, clip.graphic.template as string)) {
-    return (
-      <Section title="Content">
-        <p className="text-sm text-text-2">
-          This graphic was made with a newer version. Reload the page to edit it.
-        </p>
-      </Section>
-    );
-  }
+  // The dock says above that this version does not know it.
+  if (!Object.hasOwn(TEMPLATES, clip.graphic.template as string)) return null;
 
   return (
     <>
