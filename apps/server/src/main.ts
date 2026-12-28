@@ -39,7 +39,8 @@ if (config.ROLE !== "worker") {
       events.prune(),
       assets.removeAbandoned(),
       assets.removeUnusedCopies(),
-      assets.purge(),
+      // In this order, or files of a project that is gone would go to its owner.
+      assets.rehome().then(() => assets.purge()),
       webhooks.removeOld(),
     ]) {
       clean.catch((err) => log.warn({ err }, "cleaning up failed"));

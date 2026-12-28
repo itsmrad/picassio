@@ -1,4 +1,4 @@
-import { and, eq, type SQL, type SQLWrapper, sql } from "drizzle-orm";
+import { and, eq, inArray, type SQL, type SQLWrapper, sql } from "drizzle-orm";
 import type { Db, Tx } from "../db/client.ts";
 import { assets, projectAssets, projectMembers, projects } from "../db/schema.ts";
 import { AppError, notFound } from "../errors.ts";
@@ -125,9 +125,65 @@ export async function shareFiles(tx: Tx, projectId: string, ownerId: string, ass
     on conflict do nothing`);
 }
 
+/**
+ * Checks and shares files that an edit has just put into a project. A member may name only their own
+ * files and those already here: whatever else they name, the owner could share later without knowing.
+ * A file that was here before comes back as it was, readable or not.
+ */
+export async function shareAdded(
+  tx: Tx,
+  project: { id: string; role: Role; revision: number },
+  userId: string,
+  added: string[],
+) {
+  if (project.role === "owner") return shareFiles(tx, project.id, userId, sql`${added}`);
+  const here = await tx
+    .select({ id: assets.id })
+    .from(assets)
+    .where(
+      and(
+        inArray(assets.id, added),
+        sql`(${assets.projectId} = ${project.id} or exists (select 1 from project_assets g
+          where g.asset_id = ${assets.id} and g.project_id = ${project.id}))`,
+      ),
+    );
+  let fresh = without(added, here);
+  if (!fresh.length) return;
+  const before = await tx
+    .select({ id: sql<string>`used.id` })
+    .from(sql`${filesBefore(project)} as used(id)`)
+    .where(sql`used.id in ${fresh}`);
+  fresh = without(fresh, before);
+  if (!fresh.length) return;
+  const own = and(inArray(assets.id, fresh), eq(assets.ownerId, userId), mayReadAsset(userId));
+  if ((await tx.$count(assets, own)) !== fresh.length) {
+    const text = "This file is not in this project. Use a file of your own, or one that is here.";
+    throw new AppError(403, "not_shared", text);
+  }
+  await shareFiles(tx, project.id, userId, sql`${fresh}`);
+}
+
+const without = (ids: string[], rows: { id: string }[]) =>
+  ids.filter((id) => !rows.some((row) => row.id === id));
+
+const filesBefore = ({ id, revision }: { id: string; revision: number }) => sql`(
+  select jsonb_object_keys(v.doc->'assets') from versions v where v.project_id = ${id}
+  union select substr(e->>'target', 7) from revisions r, jsonb_array_elements(r.effects) e
+    where r.project_id = ${id} and r.revision <= ${revision} and starts_with(e->>'target', 'asset:'))`;
+
+/** Before a person leaves a project: files they added there still work in projects of their own. */
+export async function keepOwnUploads(tx: Tx, projectId: string, userId: string) {
+  await tx.execute(sql`
+    insert into ${projectAssets} (project_id, asset_id)
+    select p.id, a.id from projects p join assets a
+      on a.project_id = ${projectId} and a.owner_id = ${userId}
+    where p.owner_id = ${userId} and a.id in ${filesEverIn(sql`p.id`)}
+    on conflict do nothing`);
+}
+
 /** Every file that a project uses, or used at some time, so that undo brings nothing unreadable. */
-export const filesEverIn = (projectId: string) => sql`(
-  select jsonb_object_keys(p.doc->'assets') from projects p where p.id = ${projectId}
+export const filesEverIn = (projectId: SQL | string) => sql`(
+  select jsonb_object_keys(f.doc->'assets') from projects f where f.id = ${projectId}
   union select jsonb_object_keys(v.doc->'assets') from versions v where v.project_id = ${projectId}
   union select substr(e->>'target', 7) from revisions r, jsonb_array_elements(r.effects) e
     where r.project_id = ${projectId} and starts_with(e->>'target', 'asset:'))`;

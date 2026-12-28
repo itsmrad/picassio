@@ -51,6 +51,8 @@ function Made({ asset, job, models }: { asset: Asset; job?: Job; models: MediaMo
   const add = useAddToTimeline();
   const { data: everything = [] } = useAssets(null);
   const { request, costUsd } = generationOf(asset)!;
+  // Not known for what somebody else in the project made.
+  const price = costUsd === null ? null : dollars(costUsd);
   const { params = {}, durationMs, voice } = request;
   const model = models.find((m) => m.id === request.model);
   const ready = asset.status === "ready";
@@ -98,7 +100,7 @@ function Made({ asset, job, models }: { asset: Asset; job?: Job; models: MediaMo
     request.resolution,
     voice && model?.voices?.find((v) => v.id === voice)?.name,
     params.sound === false && "no sound",
-    dollars(costUsd),
+    price,
   ].filter(Boolean);
 
   return (
@@ -121,7 +123,9 @@ function Made({ asset, job, models }: { asset: Asset; job?: Job; models: MediaMo
             align="end"
             items={[
               { label: "Use these settings", onSelect: () => fill(draftFrom(request, everything)) },
-              ...(ready ? [{ label: `Make another, ${dollars(costUsd)}`, onSelect: another }] : []),
+              ...(ready
+                ? [{ label: ["Make another", price].filter(Boolean).join(", "), onSelect: another }]
+                : []),
               ...(ready && asset.kind === "image"
                 ? [
                     { label: "Make a video from it", onSelect: () => startFrom("video") },

@@ -46,11 +46,13 @@ export const generateRoutes = ({ ai, generate, speech }: Services) =>
       async (c) => {
         const request = c.req.valid("json");
         const context = { ownerId: c.get("userId"), purpose: request.kind };
-        return c.json(shownAsset(await generate.start(context, request)), 201);
+        return c.json(shownAsset(await generate.start(context, request), c.get("userId")), 201);
       },
     )
     .post("/:assetId/retry", requireScope("generate", { param: "assetId" }), async (c) =>
-      c.json(shownAsset(await generate.retry(c.req.param("assetId"), c.get("userId")))),
+      c.json(
+        shownAsset(await generate.retry(c.req.param("assetId"), c.get("userId")), c.get("userId")),
+      ),
     )
     .post(
       "/:assetId/vary",
@@ -60,6 +62,7 @@ export const generateRoutes = ({ ai, generate, speech }: Services) =>
         c.json(
           shownAsset(
             await generate.vary(c.req.param("assetId"), c.get("userId"), c.req.valid("json")),
+            c.get("userId"),
           ),
           201,
         ),

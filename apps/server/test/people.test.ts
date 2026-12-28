@@ -1,3 +1,4 @@
+import { join as joinPath } from "node:path";
 import { AssetRef, newId, Op } from "@picassio/core";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
@@ -10,11 +11,15 @@ import {
   jobs as jobTable,
   projectInvites,
   projectMembers,
+  projects as projectTable,
   runs as runTable,
   shares,
   usage,
+  user,
 } from "../src/db/schema.ts";
+import { ingest } from "../src/media/ingest.ts";
 import { saveKey, testServer, until } from "./helpers.ts";
+import { openMailbox } from "./mailbox.ts";
 
 type Person = Awaited<ReturnType<typeof server.signUp>>;
 type Role = "editor" | "viewer";
@@ -333,7 +338,10 @@ test("members read the files of a project, but knowing an id opens nothing", asy
   // It is the owner's file, so an editor uses it and does not change or delete it.
   expect((await ed("DELETE", `/api/assets/${later.id}`)).status).toBe(403);
 
-  expect((await place(ed, id, secret)).status).toBe(200);
+  for (const wrong of [secret, { ...secret, id: "ast_nobody" }]) {
+    const { status, body } = await place(ed, id, wrong);
+    expect([status, body.error.code]).toEqual([403, "not_shared"]);
+  }
   expect((await ed("GET", `/api/assets/${secret.id}`)).status).toBe(404);
   const zip = await ed("GET", `/api/projects/${id}/package/project.json`);
   expect(Object.keys(zip.body.media)).not.toContain(secret.id);
@@ -351,6 +359,48 @@ test("members read the files of a project, but knowing an id opens nothing", asy
     .where(eq(assetTable.id, own.id));
   await assets.purge();
   expect((await assets.getMany([own.id], vic.userId)).length).toBe(1);
+});
+
+test("a file that a member named without having it is never shared by its owner later", async () => {
+  const { db } = server.services.database;
+  const { projects } = server.services;
+  const secret = await makeAsset(ana, null, { name: "secret.mp4" });
+  const hidden = async (person: Person) =>
+    expect((await person("GET", `/api/assets/${secret.id}`)).status).toBe(404);
+
+  // Ed tries, saves a version, and takes it out. Then somebody joins, and Ana restores that version.
+  const id = await sharedProject();
+  expect((await place(ed, id, secret)).status).toBe(403);
+  const { id: version } = await projects.saveVersion(id, ed.userId, "Trap");
+  await join(id, await server.signUp("cy"), "viewer");
+  await ana("POST", `/api/projects/${id}/versions/${version}/restore`, {});
+  await hidden(ed);
+
+  // The same in a project of his own, to which he invites her.
+  const own = (await ed("POST", "/api/projects", { name: "Mine" })).body.id;
+  expect((await place(ed, own, secret)).status).toBe(200);
+  const trap = await projects.saveVersion(own, ed.userId, "Trap");
+  await ed("POST", `/api/projects/${own}/undo`, {});
+  await db.insert(projectMembers).values({ projectId: own, userId: ana.userId, role: "editor" });
+  const restored = await ana("POST", `/api/projects/${own}/versions/${trap.id}/restore`, {});
+  expect(restored.status).toBe(200);
+  await hidden(ed);
+});
+
+test("a member takes out a file that is not theirs, and undo brings it back", async () => {
+  const id = await sharedProject();
+  const file = await makeAsset(ana, null);
+  await place(ana, id, file);
+  const { doc } = (await ed("GET", `/api/projects/${id}`)).body;
+  const without = {
+    ...doc,
+    assets: {},
+    tracks: doc.tracks.map((t: object) => ({ ...t, clips: [] })),
+  };
+  const commit = { label: "Clear", ops: [{ type: "doc.restore", doc: without }] };
+  expect((await ed("POST", `/api/projects/${id}/commits`, commit)).status).toBe(200);
+  expect((await ed("POST", `/api/projects/${id}/undo`, {})).status).toBe(200);
+  expect((await vic("GET", `/api/assets/${file.id}`)).status).toBe(200);
 });
 
 test("files that were there before the project was shared can be read, also after undo", async () => {
@@ -381,9 +431,10 @@ test("a file borrowed from one project cannot be passed on through another", asy
     expect((await eve("GET", `/api/assets/${asset.id}`)).status).toBe(404);
   }
   await remove(id, ed);
-  for (const asset of [uploaded, theirs]) {
-    expect((await ed("GET", `/api/assets/${asset.id}`)).status).toBe(404);
-  }
+  // His own upload goes on working in his own project. It is Ana's file now.
+  expect((await ed("GET", `/api/assets/${uploaded.id}`)).status).toBe(200);
+  expect((await ed("DELETE", `/api/assets/${uploaded.id}`)).status).toBe(403);
+  expect((await ed("GET", `/api/assets/${theirs.id}`)).status).toBe(404);
 });
 
 test("chats, jobs, and runs stay with whoever started them", async () => {
@@ -713,17 +764,134 @@ test("anyone who may edit can end a public link, also one that somebody else mad
   expect(await db.$count(shares, eq(shares.assetId, assetId))).toBe(0);
 });
 
+test("an editor cannot end a public link of a video from another project", async () => {
+  const id = await sharedProject();
+  const film = await makeAsset(ana, await newProject("Other"));
+  const { body } = await ana("POST", "/api/shares", { assetId: film.id, title: "Film" });
+  await place(ana, id, film);
+  expect((await ed("GET", `/api/shares?assetId=${film.id}`)).body.id).toBe(body.id);
+  expect((await ed("DELETE", `/api/shares/${body.id}`)).status).toBe(403);
+  expect((await ana("DELETE", `/api/shares/${body.id}`)).status).toBe(200);
+});
+
+test("nobody learns what others paid, or the name of a project they cannot see", async () => {
+  const id = await sharedProject();
+  const { db } = server.services.database;
+  const generation = { request: { kind: "image", prompt: "A cat" }, costUsd: 0.5 };
+  const page = await listen(ed, id);
+  const made = await makeAsset(ana, id, { generation });
+  const cost = async (person: Person) =>
+    (await person("GET", `/api/assets/${made.id}`)).body.generation.costUsd;
+  expect(await Promise.all([ana, ed, vic].map(cost))).toEqual([0.5, null, null]);
+  await until(async () => page.text().includes(made.id));
+  expect(page.text()).toContain('"costUsd":null');
+  expect(page.text()).not.toContain('"costUsd":0.5');
+  await page.stop();
+
+  const names = async () =>
+    (await ed("GET", "/api/usage")).body.byProject
+      .filter((row: { projectId: string }) => row.projectId === id)
+      .map((row: { name: string | null }) => row.name);
+  await db.insert(usage).values({
+    ...{ id: `usage-${id}`, ownerId: ed.userId, projectId: id, purpose: "image", provider: "fal" },
+    ...{ model: "m", paidBy: "user", status: "spent", costUsd: 1 },
+  } as typeof usage.$inferInsert);
+  expect(await names()).toEqual(["Trip"]);
+  await remove(id, ed);
+  expect(await names()).toEqual([null]);
+});
+
+test("the clean-up gives files back that their person could not reach", async () => {
+  const { db } = server.services.database;
+  const { assets } = server.services;
+  const [binned, left] = [await sharedProject(), await sharedProject()];
+  const [lost, stranded] = [await makeAsset(ed, binned), await makeAsset(ed, left)];
+  const hers = await makeAsset(ana, binned);
+  const status = async (person: Person, assetId: string) =>
+    (await person("GET", `/api/assets/${assetId}`)).status;
+
+  await ana("DELETE", `/api/projects/${binned}`);
+  await assets.rehome();
+  // It can still be restored.
+  expect((await assets.forCleanUp(lost.id))!.projectId).toBe(binned);
+  const longAgo = new Date(Date.now() - 8 * 24 * 3600_000);
+  await db.update(projectTable).set({ deletedAt: longAgo }).where(eq(projectTable.id, binned));
+  // As if the server had stopped right after taking him out.
+  await db.delete(projectMembers).where(eq(projectMembers.projectId, left));
+  expect([await status(ed, lost.id), await status(ed, stranded.id)]).toEqual([404, 404]);
+  await assets.rehome();
+
+  expect(await assets.forCleanUp(lost.id)).toMatchObject({ ownerId: ed.userId, projectId: null });
+  expect((await assets.forCleanUp(hers.id))!.projectId).toBe(binned);
+  expect((await ed("DELETE", `/api/assets/${lost.id}`)).status).toBe(200);
+  expect(await status(ana, stranded.id)).toBe(200);
+  expect((await assets.forCleanUp(stranded.id))!.ownerId).toBe(ana.userId);
+});
+
+test("an invitation needs a confirmed address when the server can send email", async () => {
+  const mailbox = await openMailbox();
+  const other = await testServer({ SMTP_URL: mailbox.url, MAIL_FROM: "P <hello@example.com>" });
+  try {
+    const [owner, guest] = [await other.signUp("owner"), await other.signUp("guest")];
+    const { email } = (await guest("GET", "/api/auth/get-session")).body.user;
+    const { id } = (await owner("POST", "/api/projects", { name: "Trip" })).body;
+    const made = await owner("POST", `/api/projects/${id}/invites`, { email, role: "editor" });
+    expect(made.body.link).toBeNull();
+    const link = await until(async () => mailbox.links(email).find((l) => l.includes("/join#")));
+    const token = link.split("#")[1];
+    const early = await guest("POST", "/api/invites/accept", { token });
+    expect([early.status, early.body.error.code]).toEqual([403, "confirm_email"]);
+    const { db } = other.services.database;
+    await db.update(user).set({ emailVerified: true }).where(eq(user.id, guest.userId));
+    expect((await guest("POST", "/api/invites/accept", { token })).status).toBe(200);
+  } finally {
+    await other.close();
+    await mailbox.close();
+  }
+});
+
+test("invitations that have ended make room for new ones", async () => {
+  const id = await newProject();
+  const { db } = server.services.database;
+  await db.insert(projectInvites).values(
+    Array.from({ length: 50 }, (_, n) => ({
+      ...{ id: newId("inv"), projectId: id, email: `old${n}@example.com`, role: "viewer" as const },
+      ...{ hash: `old-${id}-${n}`, expiresAt: new Date(Date.now() - 1000) },
+    })),
+  );
+  await invite(id, "new@example.com");
+});
+
 test("an import goes on when the person who added the file is removed", async () => {
   const id = await sharedProject();
   const { db } = server.services.database;
   const asset = await makeAsset(ed, id, { status: "processing" });
+  const picture = joinPath(server.services.config.DATA_DIR, "picture.png");
+  await server.services.ffmpeg.run([
+    "-f",
+    "lavfi",
+    "-i",
+    "color=red:s=64x64",
+    "-frames:v",
+    "1",
+    picture,
+  ]);
   const job = await server.services.jobs.enqueue({
     ...{ type: "asset.ingest", ownerId: ed.userId, projectId: id },
-    payload: { assetId: asset.id, path: "/nowhere" },
+    payload: { assetId: asset.id, path: picture },
   });
   await remove(id, ed);
   const [row] = await db.select().from(jobTable).where(eq(jobTable.id, job.id));
   expect(row).toMatchObject({ ownerId: ana.userId, cancelRequested: false });
+  // Also in a worker that took the job just before, and still has the old name on it.
+  await ingest(server.services, {
+    job: { ...row!, ownerId: ed.userId },
+    signal: new AbortController().signal,
+    progress: async () => {},
+  });
+  expect(await server.services.assets.get(asset.id, ana.userId)).toMatchObject({
+    ...{ status: "ready", kind: "image" },
+  });
 });
 
 test("an event about a project never names its content to people outside", async () => {

@@ -35,7 +35,7 @@ import {
   refuseUnless,
   requireRight,
   roleIn,
-  shareFiles,
+  shareAdded,
 } from "../access/project.ts";
 import type { Database, Db, Tx } from "../db/client.ts";
 import { PAGE } from "../db/page.ts";
@@ -232,8 +232,12 @@ export class Projects {
 
   async rename(projectId: string, ownerId: string, name: string) {
     await this.get(projectId, ownerId, "edit");
-    await this.db.update(projects).set({ name }).where(eq(projects.id, projectId));
-    await this.events.publish({ ownerId, projectId, type: "project.renamed", data: { name } });
+    await this.db.transaction(async (tx) => {
+      await requireRight(tx, ownerId, projectId, "edit");
+      await tx.update(projects).set({ name }).where(eq(projects.id, projectId));
+      const event = { ownerId, projectId, type: "project.renamed", data: { name } };
+      await this.events.publish(event, tx);
+    });
   }
 
   async duplicate(projectId: string, ownerId: string) {
@@ -295,7 +299,7 @@ export class Projects {
       if (project.role !== "owner") await requireRight(tx, ownerId, projectId, "edit");
       const written = await edit(tx, project);
       const added = Object.keys(written.doc.assets).filter((id) => !project.doc.assets[id]);
-      if (added.length) await shareFiles(tx, projectId, ownerId, sql`${added}`);
+      if (added.length) await shareAdded(tx, project, ownerId, added);
       return written;
     });
     this.recent.keep(projectId, { ...result, updatedAt });
@@ -711,23 +715,26 @@ export class Projects {
 
   async saveVersion(projectId: string, ownerId: string, name: string, auto = false) {
     const project = await this.get(projectId, ownerId, "edit");
-    const [row] = await this.db
-      .insert(versions)
-      .values({
-        id: newId("op"),
-        projectId,
-        revision: project.revision,
-        name,
-        auto,
-        doc: project.doc,
-      })
-      .returning({
-        id: versions.id,
-        revision: versions.revision,
-        name: versions.name,
-        auto: versions.auto,
-        createdAt: versions.createdAt,
-      });
+    const [row] = await this.db.transaction(async (tx) => {
+      await requireRight(tx, ownerId, projectId, "edit");
+      return tx
+        .insert(versions)
+        .values({
+          id: newId("op"),
+          projectId,
+          revision: project.revision,
+          name,
+          auto,
+          doc: project.doc,
+        })
+        .returning({
+          id: versions.id,
+          revision: versions.revision,
+          name: versions.name,
+          auto: versions.auto,
+          createdAt: versions.createdAt,
+        });
+    });
     if (auto) {
       const old = await this.db
         .select({ id: versions.id })

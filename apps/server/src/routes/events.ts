@@ -13,6 +13,12 @@ const HEARTBEAT_MS = 15_000;
 /** Events kept for a browser that has stopped reading. It asks for the rest when it returns. */
 const MAX_QUEUE = 1000;
 
+/** What a file cost is only for the person who has it. */
+const seenBy = (userId: string, { type, ownerId, data }: AppEvent) =>
+  type === "asset" && ownerId !== userId && data.generation
+    ? { ...data, generation: { ...data.generation, costUsd: null } }
+    : data;
+
 /** One stream per open page. Without a project it carries only account-wide events. */
 export const eventRoutes = ({ access, auth, database, events, projects }: Services) =>
   new Hono<AppEnv>().get(
@@ -58,7 +64,7 @@ export const eventRoutes = ({ access, auth, database, events, projects }: Servic
         const send = (event: AppEvent) =>
           stream.writeSSE({
             event: event.type,
-            data: JSON.stringify({ ...event.data, projectId: event.projectId }),
+            data: JSON.stringify({ ...seenBy(userId, event), projectId: event.projectId }),
             ...(event.id && { id: String(event.id) }),
           });
 

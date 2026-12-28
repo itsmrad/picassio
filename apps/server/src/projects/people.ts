@@ -1,11 +1,18 @@
 import { createHash, randomBytes } from "node:crypto";
 import { newId } from "@picassio/core";
-import { and, asc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNull, lte, sql } from "drizzle-orm";
 import type { Logger } from "pino";
 import { z } from "zod";
 import { type Asker, lockAsker } from "../access/asker.ts";
 import { Limits } from "../access/limits.ts";
-import { filesEverIn, type InvitedRole, requireRight, shareFiles } from "../access/project.ts";
+import {
+  filesEverIn,
+  type InvitedRole,
+  keepOwnUploads,
+  requireRight,
+  shareFiles,
+} from "../access/project.ts";
+import { HANDED_OVER } from "../assets/service.ts";
 import type { Database, Tx } from "../db/client.ts";
 import { assets, jobs, projectInvites, projectMembers, projects, user } from "../db/schema.ts";
 import type { Config } from "../env.ts";
@@ -88,6 +95,10 @@ export class People {
     const token = randomBytes(32).toString("base64url");
     const invite = await this.db.transaction(async (tx) => {
       await lockAsker(tx, asker);
+      const ofProject = eq(projectInvites.projectId, projectId);
+      await tx
+        .delete(projectInvites)
+        .where(and(ofProject, lte(projectInvites.expiresAt, sql`now()`)));
       const known = await tx
         .select({ id: user.id })
         .from(user)
@@ -103,7 +114,7 @@ export class People {
       }
       const count =
         (await tx.$count(projectMembers, eq(projectMembers.projectId, projectId))) +
-        (await tx.$count(projectInvites, eq(projectInvites.projectId, projectId)));
+        (await tx.$count(projectInvites, ofProject));
       if (count >= MAX_PEOPLE) {
         const text = `A project can have ${MAX_PEOPLE} people and open invitations. Remove one first.`;
         throw new AppError(422, "too_many_people", text);
@@ -195,6 +206,12 @@ export class People {
         const text = `This invitation is for ${invite.email}. Sign in with that address.`;
         throw new AppError(403, "other_address", text);
       }
+      // Anyone can sign up with an address that is not theirs. Without a mail server nobody can
+      // confirm one, so there the link itself is the key.
+      if (this.mail && !me!.emailVerified) {
+        const text = "Confirm your email address first. Then open the invitation again.";
+        throw new AppError(403, "confirm_email", text);
+      }
       const { role } = invite;
       if (userId !== ownerId) {
         await tx
@@ -234,30 +251,32 @@ export class People {
    */
   async remove(projectId: string, askerId: string, userId: string) {
     await this.right(projectId, askerId, askerId === userId ? "read" : "own");
+    const owner = sql`(select p.owner_id from projects p where p.id = ${projectId})`;
     await this.db.transaction(async (tx) => {
       const [gone] = await tx.delete(projectMembers).where(isMember(projectId, userId)).returning();
       if (!gone) throw notFound("Person");
       await this.deps.jobs.markCancelled(projectId, userId, tx);
+      // An import goes on for the owner, who gets the file.
+      await tx
+        .update(jobs)
+        .set({ ownerId: owner })
+        .where(
+          and(
+            eq(jobs.projectId, projectId),
+            eq(jobs.ownerId, userId),
+            eq(jobs.type, "asset.ingest"),
+            inArray(jobs.status, ["queued", "running"]),
+          ),
+        );
+      await keepOwnUploads(tx, projectId, userId);
       await this.deps.events.accessChanged(userId, projectId, tx);
     });
     await this.stopWork(projectId, userId);
     // Apart from the above, which must not wait for a file that someone is working on.
-    const { ownerId } = projects;
-    const owner = sql`(select ${ownerId} from ${projects} where ${projects.id} = ${projectId})`;
-    await this.db
-      .update(jobs)
-      .set({ ownerId: owner })
-      .where(
-        and(
-          eq(jobs.projectId, projectId),
-          eq(jobs.ownerId, userId),
-          eq(jobs.type, "asset.ingest"),
-          inArray(jobs.status, ["queued", "running"]),
-        ),
-      );
+    // If the server stops here, `assets.rehome` does it later.
     await this.db
       .update(assets)
-      .set({ ownerId: owner })
+      .set(HANDED_OVER)
       .where(and(eq(assets.projectId, projectId), eq(assets.ownerId, userId)));
   }
 
