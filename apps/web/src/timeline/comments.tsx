@@ -13,12 +13,14 @@ import { Popover } from "../ui/popover.tsx";
 import { useFinder } from "../ui/shortcuts.ts";
 import { Textarea } from "../ui/textarea.tsx";
 import { toast } from "../ui/toast.tsx";
-import { MARKERS_PX, timecode, useView, view } from "./view.ts";
+import { MARKERS_PX, ROW_GAP_PX, timecode, useView, view } from "./view.ts";
 
 const route = api.projects[":id"].comments;
 type Comment = InferResponseType<typeof route.$get, 200>[number];
 
 const PIN_PX = 20;
+/** Low in the row, so that a marker at the same moment can still be clicked above it. */
+const PIN_BOX = { width: PIN_PX, height: 16, top: MARKERS_PX + ROW_GAP_PX - 16 };
 
 function useComments() {
   const projectId = useEditor((s) => s.projectId);
@@ -87,9 +89,8 @@ export function Comments() {
     else pins.push([comment]);
   }
   const at = (ms: number) => ({
+    ...PIN_BOX,
     left: ms * pxPerMs - PIN_PX / 2,
-    width: PIN_PX,
-    height: MARKERS_PX,
   });
 
   return (
@@ -146,7 +147,14 @@ export function Comments() {
                     <Button size="sm" onClick={() => comments.setDone(comment, !comment.done)}>
                       {comment.done ? "Not done" : "Mark as done"}
                     </Button>
-                    <Delete onDelete={() => comments.remove(comment)} />
+                    <Delete
+                      onDelete={() => {
+                        // The popover stays open for the others under this pin.
+                        const other = pin.find((c) => c.id !== comment.id);
+                        if (other && open === comment.id) view.setState({ comment: other.id });
+                        void comments.remove(comment);
+                      }}
+                    />
                   </div>
                 </li>
               ))}
