@@ -1,4 +1,4 @@
-import { defineConfig, devices } from "@playwright/test";
+import { defineConfig, type PlaywrightWorkerOptions } from "@playwright/test";
 import { E2E_SECRET, freePort, serverEnv } from "./e2e/server.ts";
 
 // Every test process reads this file, and all must agree on the ports.
@@ -16,14 +16,31 @@ const scripted = `http://localhost:${process.env.SCRIPTED_PORT}`;
 /** These need a language model, so they use a second server whose model follows a script. */
 const needsModel = /(chat|runs|styles)\.spec/;
 
+/** E2E_BROWSER picks another browser: webkit or firefox. */
+const browserName = (process.env.E2E_BROWSER ||
+  "chromium") as PlaywrightWorkerOptions["browserName"];
+
 /** The built app on the real server, with an embedded database that starts empty. */
 export default defineConfig({
   testDir: "e2e",
   timeout: 30_000,
   workers: 2,
+  // Firefox itself now and then loses the press of a click right after a page opens: the page gets
+  // the move and the release only. And with the sound device of CI it sometimes stops, with every
+  // thread waiting. A second try is reported as flaky.
+  retries: browserName === "firefox" ? 1 : 0,
   forbidOnly: !!process.env.CI,
   reporter: "list",
-  use: { baseURL: env.APP_URL, trace: "retain-on-failure", ...devices["Desktop Chrome"] },
+  // No device: it would claim to be Windows, and then Command does nothing on a Mac.
+  use: {
+    baseURL: env.APP_URL,
+    trace: "retain-on-failure",
+    browserName,
+    // Without a window Chromium is silent, but Firefox is not. The tests listen before this.
+    ...(browserName === "firefox" && {
+      launchOptions: { firefoxUserPrefs: { "media.volume_scale": "0.0" } },
+    }),
+  },
   projects: [
     { name: "app", testIgnore: needsModel, grepInvert: /@realtime/ },
     {
@@ -32,7 +49,8 @@ export default defineConfig({
       fullyParallel: true,
       use: { baseURL: scripted, viewport: { width: 1440, height: 900 } },
     },
-    // Watch and listen in real time, so they run last, one by one, and nothing disturbs them.
+    // Every test that presses play. They watch and listen in real time, so they run last, one by
+    // one, and nothing disturbs them.
     {
       name: "realtime",
       grep: /@realtime/,
