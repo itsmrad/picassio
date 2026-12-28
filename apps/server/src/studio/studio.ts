@@ -9,7 +9,7 @@ import type { Ai } from "../ai/ai.ts";
 import { PROVIDERS, type ProviderId } from "../ai/providers.ts";
 import { Assets } from "../assets/service.ts";
 import { AppError } from "../errors.ts";
-import { findCheckers } from "../generate/people.ts";
+import { requireChecker } from "../generate/people.ts";
 import type { Generate } from "../generate/service.ts";
 import { PermanentError } from "../jobs/queue.ts";
 import type { Projects } from "../projects/service.ts";
@@ -267,7 +267,7 @@ export class Studio {
     checkRequest(request, MENU);
     // Otherwise the script would be paid for before anybody hears of it.
     if (request.voice !== "none" || request.media !== "none")
-      await findCheckers(this.deps.ai, ownerId);
+      await requireChecker(this.deps.ai, ownerId);
     if (!isRecreate(request)) {
       await this.checkNarrator(ownerId, request);
       return chooseSetup(request, ownerId, this.deps.ai);

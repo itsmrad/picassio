@@ -11,6 +11,7 @@ import {
   Cut,
   checkLength,
   findHighlights,
+  HIGHLIGHT_MODEL,
   type Highlight,
   highlightsEstimate,
   mustBeVideo,
@@ -52,7 +53,7 @@ const SECONDS_PER_CLIP = 25;
 /** What everything together costs, and about how long it takes. Nothing is started. */
 export async function estimateClips(services: Services, ownerId: string, request: ClipsRequest) {
   const { asset, listening } = await check(services, ownerId, request);
-  const picking = highlightsEstimate(services, asset, request);
+  const picking = await highlightsEstimate(services, ownerId, asset, request);
   return {
     usd: picking.usd + (listening?.usd ?? 0),
     seconds: picking.seconds + (listening?.seconds ?? 0) + SECONDS_PER_CLIP * (request.count ?? 5),
@@ -85,7 +86,7 @@ export async function startClips(
   // First, so that a viewer is not told what else is missing.
   const projectId = await assets.placeToEdit(await assets.get(request.assetId, ownerId), ownerId);
   await check(services, ownerId, request);
-  await ai.keyFor(ownerId, "anthropic");
+  await ai.ready(ownerId, HIGHLIGHT_MODEL);
   return startOnce(
     services,
     {

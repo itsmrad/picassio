@@ -55,11 +55,13 @@ export const chatRoutes = ({ chats, config, ai, programTokens }: Services) => {
             note: program.models ? "The usual model of your plan." : null,
             // How much somebody works is not for an API key to read.
             limits: here && !currentKeyId() ? lastLimits(program, tokenOf) : null,
+            alsoOutsideChat: false,
           };
           const { id, name, models = [] } = program;
           const choices = models.map((m) => ({
             ...usual,
             ...{ id: `${id}/${m.id}`, label: `${name}: ${m.name}`, note: m.note },
+            alsoOutsideChat: !!ai.linked?.models.some((l) => l.id === `${id}/${m.id}`),
           }));
           return [usual, ...choices];
         }),
@@ -75,8 +77,14 @@ export const chatRoutes = ({ chats, config, ai, programTokens }: Services) => {
           : `Add a key for ${PROVIDERS[providerOf(m.id)].label} in Settings.`,
         note: null,
         limits: null,
+        alsoOutsideChat: true,
       }));
-      return c.json({ default: DEFAULT_MODEL, models: [...models, ...local.flat()] });
+      const defaultOutsideChat = await ai.standIn(userId, DEFAULT_MODEL);
+      return c.json({
+        default: DEFAULT_MODEL,
+        defaultOutsideChat,
+        models: [...models, ...local.flat()],
+      });
     })
     .get(
       "/",
