@@ -54,6 +54,8 @@ export default defineConfig({
       name: "realtime",
       grep: /@realtime/,
       workers: 1,
+      // Still one by one. It lets CI split them by test, not by file.
+      fullyParallel: true,
       dependencies: ["app", "scripted"],
     },
   ],
