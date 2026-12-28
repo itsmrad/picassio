@@ -5,7 +5,7 @@ import {
   projectDurationMs,
   sourceTimeMs,
 } from "@picassio/core";
-import { drawFrame, type FrameMedia, fontsUsed, loadFonts, picturesAt } from "@picassio/render";
+import { drawFrame, type FrameMedia, loadFonts, picturesAt, projectFonts } from "@picassio/render";
 import type { Known } from "../dock/assets.ts";
 import { playback } from "../editor/playback.ts";
 import type { Editor } from "../editor/store.ts";
@@ -233,8 +233,8 @@ export class Player {
 
   private loadFonts(doc: ProjectDoc) {
     // One by one, so that no text waits for the large font of another.
-    for (const font of fontsUsed(doc)) {
-      loadFonts([font]).then(
+    for (const need of projectFonts(doc)) {
+      loadFonts([need]).then(
         () => this.redraw(),
         () => {},
       );
@@ -305,7 +305,7 @@ export class Player {
     const { doc } = this;
     if (projectDurationMs(doc) === 0) return null;
     const { ms } = this.frameOn(playback.getState().timeMs);
-    await loadFonts(fontsUsed(doc));
+    await loadFonts(projectFonts(doc));
     const pictures = picturesAt(doc, ms);
     await Promise.all(pictures.map((w) => this.loadStill(w)));
     if (pictures.some((w) => !this.stillOf(w.clip, w.sourceMs))) {

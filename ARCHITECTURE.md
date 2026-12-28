@@ -51,6 +51,9 @@ have one file each, made by `scripts/east-fonts.py`. `src/east.ts` picks the one
 or the project when the clip could be either, because the same letter looks different in each region.
 Rare letters are left out to keep the files small, and `missingFonts(doc)` names them.
 The script pins its sources by checksum, and `fonts/noto-sans-east.sha256` says what it must make.
+The browser loads these four in slices of about a hundred letters, only those the text needs.
+`scripts/slice-fonts.py` cuts the slices from the whole files, so run it after the other. Letters that
+are kerned share a slice, because a browser does not kern across two files.
 
 ## Loading
 

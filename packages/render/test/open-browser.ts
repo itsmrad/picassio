@@ -24,6 +24,11 @@ export async function openBrowser(args: string[] = []) {
         name,
         longest,
       ] as const),
+    lines: (content: string, font: string) =>
+      tab.evaluate(([c, f]) => (globalThis as unknown as { page: Page }).page.lines(c, f), [
+        content,
+        font,
+      ] as const),
     removeFilters: () =>
       tab.evaluate(() => (globalThis as unknown as { page: Page }).page.removeFilters()),
     msPerFrame: (name: string, frames: number) =>

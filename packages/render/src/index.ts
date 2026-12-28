@@ -8,10 +8,10 @@ export {
   FONT_NAMES,
   FONTS,
   type FontFile,
-  fontsUsed,
   loadFonts,
   type MissingFont,
   missingFonts,
+  projectFonts,
 } from "./fonts.ts";
 export { drawFrame, type FrameMedia, type Picture, picturesAt } from "./frame.ts";
 export type { Ctx } from "./layers.ts";

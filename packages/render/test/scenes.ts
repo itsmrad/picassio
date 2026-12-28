@@ -6,7 +6,8 @@ import {
   type OpInput,
   type ProjectDoc,
 } from "@picassio/core";
-import type { FrameMedia } from "../src/index.ts";
+import { cssFont } from "../src/fonts.ts";
+import { breakLines, type Ctx, type FrameMedia } from "../src/index.ts";
 
 /** Pictures made with canvas calls, so Node and the browser start from the same pixels. */
 export function testMedia(
@@ -26,6 +27,13 @@ export function testMedia(
       return { image: canvas, width, height, opaque: clip.assetId !== "logo" };
     },
   };
+}
+
+/** A text broken into lines, with the width of each. */
+export function measuredLines(ctx: Ctx, content: string, font: string) {
+  ctx.font = cssFont(content, font, 700, 60);
+  const width = (text: string) => ctx.measureText(text).width;
+  return breakLines(content, 700, width).map((text) => ({ text, width: width(text) }));
 }
 
 function paint(canvas: OffscreenCanvas, name: string) {

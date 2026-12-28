@@ -1,9 +1,11 @@
 import { writeFileSync } from "node:fs";
 import { createCanvas, loadImage } from "@napi-rs/canvas";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { Ctx } from "../src/index.ts";
+import { registerFonts } from "../src/node.ts";
 import { render } from "./node.ts";
 import { openBrowser } from "./open-browser.ts";
-import { SCENES } from "./scenes.ts";
+import { measuredLines, SCENES } from "./scenes.ts";
 
 /** The edges of letters are smoothed a little differently. Frames full of text need more pixels to judge. */
 const longest = (name: string) => (name.startsWith("script-") ? 1920 : 960);
@@ -22,6 +24,28 @@ describe("a frame looks the same in Node and in Chromium", () => {
     const { average, off } = await compare(scene);
     expect(average).toBeLessThan(1);
     expect(off).toBeLessThan(0.004);
+  });
+});
+
+// The browser draws with slices of the fonts, Node with whole files.
+it.each([
+  "今日は、自宅で美味しいコーヒーを淹れる方法を紹介します。まず、新鮮な豆を挽いて、お湯を九十度まで冷まします。ゆっくり注ぐのが大切です。",
+  "ァイスクリームとチョコレートケーキ、ヴァイオリンのレッスン。「きょうは、いいてんきですね。」",
+  "오늘은 집에서 맛있는 커피를 내리는 방법을 소개합니다. 먼저 신선한 원두를 갈고 물을 구십 도까지 식힙니다.",
+  "今天我们一起学习怎么用手机拍摄好看的视频，然后分享给朋友。先把镜头擦干净，再找一个光线好的地方。",
+  "今天我們一起學習怎麼用手機拍攝好看的影片，然後分享給朋友。先把鏡頭擦乾淨，再找一個光線好的地方。",
+])("breaks lines the same in Node and in Chromium: %s", async (content) => {
+  registerFonts();
+  const node = measuredLines(
+    createCanvas(1, 1).getContext("2d") as unknown as Ctx,
+    content,
+    "Inter",
+  );
+  const web = await browser.lines(content, "Inter");
+  expect(node.length).toBeGreaterThan(2);
+  expect(web.map((l) => l.text)).toEqual(node.map((l) => l.text));
+  web.forEach((line, i) => {
+    expect(Math.abs(line.width - node[i]!.width)).toBeLessThan(0.5);
   });
 });
 

@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createCanvas } from "@napi-rs/canvas";
 import { applyOps, Op, type ProjectDoc, TextStyle } from "@picassio/core";
 import { describe, expect, it, vi } from "vitest";
 import { pageAt } from "../src/captions.ts";
+import { lettersFor, type Region } from "../src/east.ts";
 import {
   breakLines,
   type Ctx,
@@ -11,11 +12,11 @@ import {
   drawableText,
   drawFrame,
   FONTS,
-  fontsUsed,
   loadFonts,
   missingFonts,
   type Picture,
   picturesAt,
+  projectFonts,
   textOn,
 } from "../src/index.ts";
 import { layoutText, layoutWords } from "../src/layout.ts";
@@ -29,6 +30,8 @@ const HD = { width: 1920, height: 1080 };
 const pixel = (canvas: ReturnType<typeof render>, x: number, y: number) => [
   ...canvas.getContext("2d").getImageData(x, y, 1, 1).data,
 ];
+
+const fontsUsed = (doc: ProjectDoc) => [...projectFonts(doc).keys()];
 
 describe("picturesAt", () => {
   const doc = project({
@@ -380,6 +383,32 @@ describe("Chinese, Japanese, and Korean", () => {
     }
   });
 
+  it("are in slices cut from those files, each letter in one slice", async () => {
+    const sums = (path: string) =>
+      readFileSync(new URL(`../fonts/${path}`, import.meta.url), "utf8");
+    // Different: run scripts/slice-fonts.py again.
+    expect(sums("slices/cut-from.sha256")).toBe(sums("noto-sans-east.sha256"));
+    for (const region of ["sc", "tc", "jp", "kr"] as Region[]) {
+      const { SLICES } = await import(`../src/slices/${region}.ts`);
+      const sliced: string[] = [];
+      for (const [letters, file] of SLICES as [string, URL][]) {
+        expect(existsSync(file)).toBe(true);
+        for (const range of letters.split(",")) {
+          const [first, last = first] = range
+            .slice(2)
+            .split("-")
+            .map((n) => Number.parseInt(n, 16));
+          for (let code = first!; code <= last!; code++) sliced.push(String.fromCodePoint(code));
+        }
+      }
+      expect(new Set(sliced).size).toBe(sliced.length);
+      const all = Array.from({ length: 0x323b0 }, (_, code) => String.fromCodePoint(code));
+      const drawn = lettersFor(all.join(""), region).get(region)!;
+      const found = new Set(sliced);
+      expect([...drawn].filter((letter) => !found.has(letter))).toEqual([]);
+    }
+  });
+
   it("break a sentence that came as one spoken word, and sweep through it in order", () => {
     const sentence = "今天我们一起学习怎么用手机拍摄好看的视频然后分享给朋友";
     const style = TextStyle.parse({ size: 0.08, maxWidth: 0.4 });
@@ -419,7 +448,9 @@ it("measures text again when a font arrives, even if another one failed", async 
     },
   );
   const measured = () => layoutText(ctx, "Late", TextStyle.parse({ font: "Anton" }), HD);
-  const needed = FONTS.filter((f) => ["Anton", "Gloock"].includes(f.family));
+  const needed = FONTS.filter((f) => ["Anton", "Gloock"].includes(f.family)).map(
+    (f) => [f, ""] as const,
+  );
   await expect(loadFonts(needed)).rejects.toThrow("offline");
   const before = measured();
   expect(measured()).toBe(before);

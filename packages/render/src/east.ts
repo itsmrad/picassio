@@ -42,13 +42,16 @@ export function regionOf(text: string, usual?: Region): Region | undefined {
   return usual && best.includes(usual) ? usual : best[0];
 }
 
-/** Regions whose fonts are needed for a text, in the order they are tried. */
-export function regionsFor(text: string, region = regionOf(text)): Region[] {
+/** The letters each region's font draws in a text, with the regions in the order they are tried. */
+export function lettersFor(text: string, region = regionOf(text)): Map<Region, string> {
   let left: string[] = text.match(EACH) ?? [];
+  const found = new Map<Region, string>();
   // Korean, and what a region's font lacks, is mostly written with the traditional letters.
-  return [...new Set<Region>([region!, "tc", "jp", "sc", "kr"])].filter((r) => {
-    const before = left.length;
-    if (before) left = left.filter((l) => !has(r, l));
-    return left.length < before;
-  });
+  for (const r of new Set<Region>([region!, "tc", "jp", "sc", "kr"])) {
+    if (!left.length) break;
+    const letters = left.filter((l) => has(r, l));
+    if (letters.length) found.set(r, letters.join(""));
+    left = left.filter((l) => !has(r, l));
+  }
+  return found;
 }
