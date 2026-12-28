@@ -1,6 +1,7 @@
 import type { UseQueryResult } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Button } from "../ui/button.tsx";
+import { cx } from "../ui/cx.ts";
 import { Dialog } from "../ui/dialog.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
 
@@ -71,7 +72,7 @@ export function Loaded<T>(props: {
 }
 
 /** Text to take somewhere else, such as a key or a command. */
-export function CopyText({ text, label }: { text: string; label: string }) {
+export function CopyText({ text, label, prose }: { text: string; label: string; prose?: boolean }) {
   const code = useRef<HTMLTextAreaElement>(null);
   const [said, setSaid] = useState("");
   useEffect(() => {
@@ -99,7 +100,10 @@ export function CopyText({ text, label }: { text: string; label: string }) {
         spellCheck={false}
         aria-label={label}
         value={text}
-        className="field-sizing-content max-h-48 min-w-0 flex-1 resize-none self-center bg-transparent font-mono text-sm outline-none wrap-anywhere"
+        className={cx(
+          "field-sizing-content max-h-48 min-w-0 flex-1 resize-none self-center bg-transparent outline-none wrap-anywhere",
+          !prose && "font-mono text-sm",
+        )}
       />
       <Button size="sm" onClick={copy} aria-label={`Copy ${label}`}>
         {said || "Copy"}

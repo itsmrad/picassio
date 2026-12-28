@@ -10,6 +10,7 @@ import {
   projectDurationMs,
 } from "@picassio/core";
 import { imagesIn, readGraphic } from "@picassio/graphics";
+import { withCover } from "@picassio/render";
 import { and, eq, inArray, lt, or, sql } from "drizzle-orm";
 import type { Asset } from "../assets/service.ts";
 import { assets as assetTable, jobs as jobTable } from "../db/schema.ts";
@@ -55,11 +56,14 @@ export async function requestExport(
   const { projects, jobs, storage, config } = services;
   const { projectId, ownerId, settings, runId } = input;
   const project = await projects.get(projectId, ownerId);
+  const { format, cover, startMs } = settings;
   const plan = planExport(project.doc, settings);
-  if (FORMATS[settings.format].kind === "audio" && !hasSound(project.doc)) {
+  const doc =
+    format === "png" && cover !== undefined ? withCover(project.doc, cover, startMs) : project.doc;
+  if (FORMATS[format].kind === "audio" && !hasSound(doc)) {
     throw new AppError(422, "no_sound", "This project has no sound. Export it as a video instead.");
   }
-  await sources(services, project.doc, ownerId);
+  await sources(services, doc, ownerId);
   const bytes = expectedBytes(plan, settings);
   await services.assets.checkRoom(ownerId, bytes + (await unfinishedBytes(services, ownerId)));
 
@@ -68,7 +72,7 @@ export async function requestExport(
   const file = join(folder, snapshot.replace("/", "-"));
   await mkdir(folder, { recursive: true });
   try {
-    await writeFile(file, JSON.stringify(project.doc));
+    await writeFile(file, JSON.stringify(doc));
     await storage.putFile(snapshot, file, "application/json");
   } finally {
     await rm(file, { force: true });

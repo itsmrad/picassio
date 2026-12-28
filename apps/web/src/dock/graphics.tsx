@@ -1,12 +1,13 @@
 import { snapToFrame } from "@picassio/core";
 import { type GraphicSpec, type GraphicTemplate, TEMPLATES, THEMES } from "@picassio/graphics";
+import { themeOf } from "@picassio/render";
 import { useMemo, useState } from "react";
 import { playback } from "../editor/playback.ts";
 import { useEditor, useEditorStore } from "../editor/store.ts";
 import { labelOf } from "../lib/format.ts";
 import { Select } from "../ui/select.tsx";
 import { Row } from "./fields.tsx";
-import { goesOver, startingContent, themeOf } from "./graphic-content.ts";
+import { goesOver, startingContent } from "./graphic-content.ts";
 import { GraphicPreview, settledMs } from "./graphic-preview.tsx";
 import { placeClip } from "./place.ts";
 
