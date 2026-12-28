@@ -2,7 +2,14 @@ import { type Plan, WORDS_PER_MINUTE } from "@picassio/server/plan";
 import { expect, test } from "vitest";
 import { FIRST, limitOf, toRequest } from "../src/runs/brief.ts";
 import { applyJob, applyRun, type RunEvent, runTitle, sceneState } from "../src/runs/live.ts";
-import { moveScene, planMs, removeScene, restoreScene, sceneMs } from "../src/runs/plan.ts";
+import {
+  isRewritten,
+  moveScene,
+  planMs,
+  removeScene,
+  restoreScene,
+  sceneMs,
+} from "../src/runs/plan.ts";
 import type { Run, Task } from "../src/runs/server.ts";
 
 const task = (key: string, status: Task["status"], scenes: string[] = []) =>
@@ -90,6 +97,13 @@ test("a removed scene comes back to its place, once", () => {
   expect(restoreScene(back, plan.scenes[1]!, 1)).toBe(back);
   const short = { ...plan, scenes: plan.scenes.slice(0, 1) };
   expect(restoreScene(short, plan.scenes[2]!, 2).scenes.map((s) => s.id)).toEqual(["s01", "s03"]);
+});
+
+test("a script with one scene left as it was is changed, one without is rewritten", () => {
+  const said = (...words: string[]) =>
+    ({ scenes: words.map((w, i) => scene(`s0${i + 1}`, 0, w)) }) as Plan;
+  expect(isRewritten(said("one", "two"), said("one", "three"))).toBe(false);
+  expect(isRewritten(said("one", "two"), said("three", "four"))).toBe(true);
 });
 
 test("a scene lasts as long as its words take to say", () => {

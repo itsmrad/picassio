@@ -211,9 +211,10 @@ test("the spending limit is raised when work stopped at it", async ({ page }) =>
 test("a limit that is too low, or too many videos at once, is said before anything is lost", async ({
   page,
 }) => {
+  let known = { lowUsd: 0, highUsd: 0, leastUsd: 0 };
   await page.route("**/api/runs/estimate", async (route) => {
     const response = await route.fetch();
-    const json = { ...(await response.json()), leastUsd: 0.42, priceUnknown: true };
+    const json = { ...(await response.json()), ...known, priceUnknown: true };
     await route.fulfill({ response, json });
   });
   const message = "You are making three videos already. Wait until one is finished, or stop one.";
@@ -222,8 +223,11 @@ test("a limit that is too low, or too many videos at once, is said before anythi
       ? route.fulfill({ status: 429, json: { error: { code: "too_many_runs", message } } })
       : route.continue(),
   );
-  await fillBrief(page, "Why rivers bend");
+  await page.getByLabel("What is the video about?").fill("Why rivers bend");
+  await expect(page.getByText(/^Ready in about \d+ min/)).toBeVisible();
   await expect(page.getByText("The price of a chosen model is not known")).toBeVisible();
+  known = { lowUsd: 0.1, highUsd: 0.5, leastUsd: 0.42 };
+  await fillBrief(page, "Why rivers bend");
   await limit(page).fill("0.4");
   await limit(page).press("Enter");
   await expect(page.getByText("can cost up to $0.42. Set a limit of at least that.")).toBeVisible();
@@ -267,17 +271,31 @@ test("a change that was not saved stays, and a video that did not load is not a 
   await saved;
   await expect.poll(() => asksBeforeLeaving(page)).toBe(false);
 
+  // Changed in another window too: both changes stay, and nobody approves what they have not read.
   const [{ id }] = await (await page.request.get(`/api/runs?projectId=${projectId}`)).json();
-  const { plan } = await (await page.request.get(`/api/runs/${id}`)).json();
-  const elsewhere = { ...plan, title: "Written in another window" };
-  const headers = { origin: baseURL! };
-  await page.request.put(`/api/runs/${id}/plan`, { headers, data: elsewhere });
-  await page.getByLabel("Title").fill("Too late");
-  await page.getByLabel("Title").press("Tab");
-  await expect(
-    page.getByText(/This is the newest one, without your last change/).first(),
-  ).toBeVisible();
+  const stored = async () => (await (await page.request.get(`/api/runs/${id}`)).json()).plan;
+  const elsewhere = async (change: object) => {
+    const data = { ...(await stored()), ...change };
+    const headers = { origin: baseURL! };
+    expect((await page.request.put(`/api/runs/${id}/plan`, { headers, data })).ok()).toBe(true);
+  };
+  await elsewhere({ title: "Written in another window" });
+  await scene(page, 1).getByLabel("Headline").fill("Written here");
+  await button(page, "Make the video").click();
+  await expect(page.getByText(/Your change was added to it/).first()).toBeVisible();
   await expect(page.getByLabel("Title")).toHaveValue("Written in another window");
+  await expect(scene(page, 1).getByLabel("Headline")).toHaveValue("Written here");
+  await expect.poll(async () => (await stored()).scenes[0].headline).toBe("Written here");
+  expect((await stored()).title).toBe("Written in another window");
+  await expect(button(page, "Make the video")).toBeEnabled();
+
+  // The scene is gone there, so the change to it has no place.
+  await elsewhere({ scenes: (await stored()).scenes.slice(0, 3) });
+  await scene(page, 4).getByLabel("Headline").fill("Too late");
+  await scene(page, 4).getByLabel("Headline").press("Tab");
+  await expect(page.getByText(/without your last change/).first()).toBeVisible();
+  await expect(page.getByText("3 scenes")).toBeVisible();
+  expect(await asksBeforeLeaving(page)).toBe(false);
 
   await page.route(/\/api\/runs\?/, (route) => route.fulfill(broken));
   await page.reload();

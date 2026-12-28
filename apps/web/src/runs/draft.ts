@@ -3,8 +3,10 @@ import type { QueryClient } from "@tanstack/react-query";
 import { createStore } from "zustand";
 import type { ApiError } from "../lib/api.ts";
 import { toast } from "../ui/toast.tsx";
+import { isRewritten } from "./plan.ts";
 import { getRun, isOutdated, runKey, savePlan } from "./server.ts";
 
+type Change = (plan: Plan) => Plan;
 export type Draft = ReturnType<typeof createDraft>;
 
 /** Kept while the app is open: a change that is not saved must survive leaving the screen. */
@@ -41,6 +43,10 @@ function createDraft(queries: QueryClient, runId: string, first: Plan) {
     unsaved: string | null;
   }>(() => ({ plan: first, unsaved: null }));
   let onServer = first;
+  /** What the person did since `onServer`, to do again on a newer script. */
+  let changes: Change[] = [];
+  /** How often a script from somewhere else came on the screen. */
+  let replaced = 0;
   let version = first.version;
   let saving = Promise.resolve(true);
   const isSaved = () => store.getState().plan === onServer;
@@ -52,25 +58,49 @@ function createDraft(queries: QueryClient, runId: string, first: Plan) {
     stopAsking = dropped || isSaved() ? undefined : askBeforeLeaving();
   };
 
-  const take = (plan: Plan) => {
-    onServer = plan;
-    version = plan.version;
+  /** Shows a script from the server, with these changes on it. Says whether all of them fit. */
+  const take = (newest: Plan, mine: Change[] = []) => {
+    onServer = newest;
+    version = newest.version;
+    replaced++;
+    changes = [];
+    let plan = newest;
+    for (const change of mine) {
+      const next = change(plan);
+      if (JSON.stringify(next) === JSON.stringify(plan)) continue;
+      changes.push(change);
+      plan = next;
+    }
     store.setState({ plan, unsaved: null });
     guard();
+    return changes.length === mine.length;
   };
-  /** Changed in another window, or already approved: shows what the server has. */
+  /** Already approved, or changed in another window: shows what the server has. */
   const takeNewest = async () => {
     const newest = await getRun(runId);
-    queries.setQueryData(runKey(runId), newest);
     if (newest.plan) take(newest.plan);
+    queries.setQueryData(runKey(runId), newest);
   };
-  const saveLatest = async () => {
+  /** Changed in another window: puts the changes made here on that script. */
+  const join = async () => {
+    const newest = await getRun(runId);
+    if (!newest.plan) return;
+    const rewritten = isRewritten(onServer, newest.plan);
+    const fit = take(newest.plan, rewritten ? [] : changes) && !rewritten;
+    queries.setQueryData(runKey(runId), newest);
+    const news = "The script was changed in another window.";
+    if (fit) toast(`${news} Your change was added to it: read it again.`);
+    else toast(`${news} This is the newest one, without your last change.`, { kind: "error" });
+  };
+  const saveLatest = async (): Promise<boolean> => {
     if (isSaved()) return true;
     const { plan } = store.getState();
+    const sent = changes.length;
     try {
       const answer = await savePlan(runId, { ...plan, version });
       version = answer.plan!.version;
       onServer = plan;
+      changes = changes.slice(sent);
       guard();
       queries.setQueryData(runKey(runId), answer);
       store.setState({ unsaved: null });
@@ -79,19 +109,26 @@ function createDraft(queries: QueryClient, runId: string, first: Plan) {
       const { message, code } = error as ApiError;
       try {
         if (!isOutdated(error)) throw error;
-        await takeNewest();
-        const changed =
-          "The script was changed in another window. This is the newest one, without your last change.";
-        toast(code === "changed_meanwhile" ? changed : message, { kind: "error" });
+        if (code !== "changed_meanwhile") {
+          await takeNewest();
+          toast(message, { kind: "error" });
+          return false;
+        }
+        await join();
       } catch {
         store.setState({ unsaved: message });
+        return false;
       }
-      return false;
+      return saveLatest();
     }
   };
-  /** Resolves to false when the script on the screen is not the one on the server. */
+  /**
+   * Resolves to false when the script the person had on the screen is not the one on the server:
+   * it could not be saved, or another one took its place.
+   */
   const save = () => {
-    saving = saving.then(saveLatest);
+    const seen = replaced;
+    saving = saving.then(saveLatest).then((saved) => saved && seen === replaced);
     return saving;
   };
   return {
@@ -99,8 +136,12 @@ function createDraft(queries: QueryClient, runId: string, first: Plan) {
     version: () => version,
     takeNewest,
     save,
-    edit(change: (plan: Plan) => Plan) {
-      store.setState(({ plan }) => ({ plan: change(plan) }));
+    edit(change: Change) {
+      const { plan } = store.getState();
+      const next = change(plan);
+      if (next === plan) return;
+      changes.push(change);
+      store.setState({ plan: next });
       guard();
       void save();
     },
